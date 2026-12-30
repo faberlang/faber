@@ -3096,6 +3096,12 @@ impl Resolver {
         meta.derived_deps = deps;
     }
 
+    /// Record named space `DefId`s referenced by `space_def_id`'s axis domains.
+    pub fn register_space_axis_domain_deps(&mut self, space_def_id: DefId, deps: Vec<DefId>) {
+        let meta = self.declarations.spaces.entry(space_def_id).or_default();
+        meta.axis_domain_deps = deps;
+    }
+
     /// Look up the resolved `DefId` of a named axis declared on `space_def_id`.
     #[must_use]
     pub fn space_axis_def_id(&self, space_def_id: DefId, name: LexSymbol) -> Option<DefId> {

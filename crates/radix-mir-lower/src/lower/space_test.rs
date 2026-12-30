@@ -2843,6 +2843,36 @@ fn missing_space_domain_lookup_reports_error() {
 }
 
 #[test]
+fn nested_point_axis_space_declines_mir_lowering_explicitly() {
+    for (body, expected_issue) in [
+        (
+            "fn query(signed i) → point<Link> { return Link[i] }",
+            "unsupported_mir_lowering_space_lookup_requires_a_concrete_domain_not_yet",
+        ),
+        (
+            "fn query(point<Link> p) → signed { return Link.ordinal(p) }",
+            "unsupported_mir_lowering_space_point_query_requires_a_concrete_dense_layout_not_yet",
+        ),
+        (
+            "fn query(point<Link> p) → list<signed, [2]> { return Link.indices(p) }",
+            "unsupported_mir_lowering_space_point_query_requires_a_concrete_dense_layout_not_yet",
+        ),
+        (
+            "fn query() → signed { mut signed n ← 0\n for from Link let p { n ← n + 1 }\n return n }",
+            "unsupported_mir_lowering_space_traversal_requires_a_concrete_domain_not_yet",
+        ),
+    ] {
+        let source = format!(
+            "space Worker {{ axis unsigned id ∈ 0 ‥ 4 }}\nspace Link {{ axis point<Worker> sender ∈ Worker\n axis point<Worker> receiver ∈ Worker }}\n{body}\n"
+        );
+        let errors =
+            try_lower_source_to_mir_with_analysis_edit(&source, crate::lower::MirLoweringOptions::default(), |_, _| {})
+                .expect_err("nested point axis MIR lowering must decline explicitly");
+        assert!(errors.iter().any(|error| error.issue == expected_issue), "{body}: {errors:?}");
+    }
+}
+
+#[test]
 fn mapping_closure_subset_identity_lowers() {
     let source = r#"
 space Bit { axis bool value ∈ [false, true] }

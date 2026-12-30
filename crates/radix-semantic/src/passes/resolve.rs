@@ -255,6 +255,27 @@ fn collect_space_expr_deps(
     }
 }
 
+fn resolve_space_axis_domain_dep(
+    resolver: &Resolver,
+    expr: &radix_syntax::Expr,
+) -> Option<radix_types::DefId> {
+    let def_id = match &expr.kind {
+        radix_syntax::ExprKind::Ident(ident) => resolver.lookup(ident.name)?,
+        radix_syntax::ExprKind::Member(member) => {
+            let radix_syntax::ExprKind::Ident(base) = &member.object.kind else {
+                return None;
+            };
+            let namespace_def = resolver.lookup(base.name)?;
+            if resolver.get_symbol(namespace_def)?.kind != crate::SymbolKind::Module {
+                return None;
+            }
+            resolver.namespace_file_type_def(base.name, member.member.name)?
+        }
+        _ => return None,
+    };
+    resolver.bare_space_def_id(def_id)
+}
+
 fn resolve_space_derived_edges_and_cycles(
     program: &Program,
     resolver: &mut Resolver,
@@ -267,6 +288,10 @@ fn resolve_space_derived_edges_and_cycles(
     let mut spans: handroll::FxHashMap<
         radix_types::DefId,
         (radix_lexer::Symbol, radix_lexer::Span),
+    > = handroll::FxHashMap::default();
+    let mut axis_dep_spans: handroll::FxHashMap<
+        radix_types::DefId,
+        Vec<(radix_types::DefId, radix_lexer::Span)>,
     > = handroll::FxHashMap::default();
 
     for statement in &program.statements {
@@ -282,10 +307,25 @@ fn resolve_space_derived_edges_and_cycles(
         };
         nodes.insert(def_id);
         spans.insert(def_id, (decl.name.name, decl.name.span));
+        let mut deps = Vec::new();
         if let Some(derived) = &decl.derived {
-            let mut deps = Vec::new();
             collect_space_expr_deps(resolver, derived, &mut deps);
             resolver.register_space_derived(def_id, deps.clone());
+        }
+        let mut axis_deps = Vec::new();
+        let mut dep_spans = Vec::new();
+        for axis in &decl.axes {
+            if let Some(dep_id) = resolve_space_axis_domain_dep(resolver, &axis.domain) {
+                axis_deps.push(dep_id);
+                dep_spans.push((dep_id, axis.domain.span));
+                deps.push(dep_id);
+            }
+        }
+        if !axis_deps.is_empty() {
+            resolver.register_space_axis_domain_deps(def_id, axis_deps);
+            axis_dep_spans.insert(def_id, dep_spans);
+        }
+        if !deps.is_empty() {
             edges.insert(def_id, deps);
         }
     }
@@ -298,7 +338,7 @@ fn resolve_space_derived_edges_and_cycles(
     for &comp in sccs.values() {
         *component_counts.entry(comp).or_insert(0) += 1;
     }
-    for (def_id, (name, span)) in spans {
+    for (def_id, (name, decl_span)) in spans {
         let Some(&comp) = sccs.get(&def_id) else {
             continue;
         };
@@ -307,6 +347,16 @@ fn resolve_space_derived_edges_and_cycles(
             .is_some_and(|deps| deps.contains(&def_id));
         let in_multi_cycle = component_counts.get(&comp).copied().unwrap_or(0) > 1;
         if is_self_cycle || in_multi_cycle {
+            let span = axis_dep_spans
+                .get(&def_id)
+                .and_then(|deps| {
+                    deps.iter().find_map(|&(dep_id, dep_span)| {
+                        let in_same_cycle =
+                            (is_self_cycle && dep_id == def_id) || sccs.get(&dep_id) == Some(&comp);
+                        in_same_cycle.then_some(dep_span)
+                    })
+                })
+                .unwrap_or(decl_span);
             errors.push(
                 SemanticError::from_id(
                     radix_diagnostics::DiagnosticId::SpaceDerivedCycle,

@@ -185,6 +185,175 @@ impl TypeChecker<'_> {
         });
     }
 
+    /// Check any `spatium` declaration (base or derived) once its local space dependencies
+    /// are registered (or on `final_pass`, regardless, so diagnostics are always emitted).
+    pub(crate) fn try_check_space_decl(
+        &mut self,
+        space_def_id: DefId,
+        space_span: Span,
+        space: &mut HirSpaceDecl,
+        local_spaces: &FxHashSet<DefId>,
+        final_pass: bool,
+    ) -> bool {
+        if let Some(derived) = &space.derived {
+            if !final_pass && !self.space_expr_bases_ready_in(derived, local_spaces) {
+                return false;
+            }
+            return self.try_check_derived_space_decl(space_def_id, space, true);
+        }
+        if !final_pass && !self.space_axis_deps_ready(space, local_spaces) {
+            return false;
+        }
+        self.check_base_space_decl(space_def_id, space_span, space);
+        true
+    }
+
+    fn space_axis_deps_ready(&self, space: &HirSpaceDecl, local_spaces: &FxHashSet<DefId>) -> bool {
+        for axis in &space.axes {
+            if let Some(source_def) = self.named_space_axis_source(&axis.domain)
+                && self.local_space_pending(source_def, local_spaces)
+            {
+                return false;
+            }
+            if let Type::Point(dest_ref) = self.types.get(axis.ty)
+                && !self.space_ref_bases_ready_in(dest_ref, local_spaces)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn local_space_pending(&self, def_id: DefId, local_spaces: &FxHashSet<DefId>) -> bool {
+        local_spaces.contains(&def_id)
+            && self.types.space_domain(def_id).is_none()
+            && self.types.space_mapping(def_id).is_none()
+    }
+
+    fn space_ref_bases_ready_in(&self, space: &SpaceRef, local_spaces: &FxHashSet<DefId>) -> bool {
+        match space {
+            SpaceRef::Named(def_id) => !self.local_space_pending(*def_id, local_spaces),
+            SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => {
+                self.space_ref_bases_ready_in(base, local_spaces)
+            }
+            SpaceRef::Mapping {
+                domain: left,
+                codomain: right,
+            }
+            | SpaceRef::Binary { left, right, .. } => {
+                self.space_ref_bases_ready_in(left, local_spaces)
+                    && self.space_ref_bases_ready_in(right, local_spaces)
+            }
+        }
+    }
+
+    fn space_expr_bases_ready_in(
+        &self,
+        expr: &HirSpaceExpr,
+        local_spaces: &FxHashSet<DefId>,
+    ) -> bool {
+        match &expr.kind {
+            HirSpaceExprKind::Named {
+                def_id: Some(def_id),
+                ..
+            } => !self.local_space_pending(*def_id, local_spaces),
+            HirSpaceExprKind::Named { def_id: None, .. } => true,
+            HirSpaceExprKind::Paren(inner)
+            | HirSpaceExprKind::Specialize { base: inner, .. }
+            | HirSpaceExprKind::Refine { base: inner, .. } => {
+                self.space_expr_bases_ready_in(inner, local_spaces)
+            }
+            HirSpaceExprKind::Mapping {
+                domain: left,
+                codomain: right,
+            }
+            | HirSpaceExprKind::Binary { left, right, .. } => {
+                self.space_expr_bases_ready_in(left, local_spaces)
+                    && self.space_expr_bases_ready_in(right, local_spaces)
+            }
+        }
+    }
+
+    /// Resolve a bare or module-qualified named space used as an axis domain.
+    fn named_space_axis_source(&self, expr: &HirExpression) -> Option<DefId> {
+        named_space_axis_source_with(expr, self.resolver)
+    }
+
+    /// Check a named ordinary space domain supplying coordinates for a point-valued axis
+    /// (Rulings 2, 3, and 5).
+    fn check_space_axis_named_domain(
+        &mut self,
+        axis: &mut HirSpaceAxis,
+        source_def: DefId,
+    ) -> Option<SpaceAxisSpec> {
+        let axis_ty = axis.ty;
+        let axis_name = axis.name;
+        let domain_span = axis.domain.span;
+        axis.domain.ty = Some(self.types.space(source_def));
+
+        if self.types.space_mapping(source_def).is_some() {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceMappingNotImplemented,
+                domain_span,
+            );
+            return None;
+        }
+        let dest_ref = match self.types.get(axis_ty).clone() {
+            Type::Point(space_ref) => space_ref,
+            Type::Error => return None,
+            _ => {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    DiagnosticId::SpaceAxisElementTypeMismatch,
+                    domain_span,
+                );
+                return None;
+            }
+        };
+        let Some(source_spec) = self.types.space_domain(source_def) else {
+            return None;
+        };
+        if !source_spec.type_param_names.is_empty() {
+            self.emit_axis_error(
+                DiagnosticId::SpaceAxisDomainShapeUnsupported,
+                SemanticErrorKind::TypeMismatch,
+                axis_name,
+                domain_span,
+            );
+            return None;
+        }
+        let source_ref = SpaceRef::Named(source_def);
+        // Ruling 5: every admitted member of the source domain must satisfy the axis's
+        // declared coordinate type. Later outer constraints cannot repair an invalid axis.
+        if self.types.space_ref_subset(&source_ref, &dest_ref) != Some(true) {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceAxisElementTypeMismatch,
+                domain_span,
+            );
+            return None;
+        }
+        let domain = SpaceAxisDomain::Space(source_ref);
+        let extent = match domain.compute_extent(self.types) {
+            Ok(extent) => extent,
+            Err(arith) => {
+                self.emit_axis_arithmetic_error(axis_name, arith, domain_span);
+                return None;
+            }
+        };
+        Some(SpaceAxisSpec {
+            def_id: axis.def_id,
+            origin: None,
+            name: axis_name,
+            order: axis.order,
+            ty: axis_ty,
+            domain,
+            extent,
+            requires_runtime_uniqueness_check: false,
+        })
+    }
+
     /// Try to specialize and register a derived `spatium` declaration (`spatium S = expr`).
     ///
     /// Returns `true` if the derived base is ready (either specialized successfully or errored),
@@ -729,6 +898,9 @@ impl TypeChecker<'_> {
         let axis_ty = axis.ty;
         let axis_name = axis.name;
         let domain_span = axis.domain.span;
+        if let Some(source_def) = self.named_space_axis_source(&axis.domain) {
+            return self.check_space_axis_named_domain(axis, source_def);
+        }
         let site = StoreSite::new(HirStoreKind::Element)
             .named(axis_name)
             .compile_time()
@@ -3015,35 +3187,22 @@ pub fn reconstruct_space_domains_from_hir(
     let env = collect_hir_static_const_env(hir);
     let error_type = types.intern(Type::Error);
 
-    for item in &hir.items {
-        let HirItemKind::Space(space) = &item.kind else {
-            continue;
-        };
-        if space.derived.is_some() || types.space_domain(item.def_id).is_some() {
-            continue;
-        }
-        if let Some(spec) =
-            reconstruct_base_space_domain(item.def_id, space, &env, types, resolver, error_type)
-            && spec.metrics(types).is_ok()
-        {
-            types.register_space_domain(item.def_id, spec);
-        }
-    }
-
-    let mut derived_indices: Vec<usize> = hir
+    let local_spaces: FxHashSet<DefId> = hir
+        .items
+        .iter()
+        .filter_map(|item| matches!(&item.kind, HirItemKind::Space(_)).then_some(item.def_id))
+        .collect();
+    let mut space_indices: Vec<usize> = hir
         .items
         .iter()
         .enumerate()
-        .filter_map(|(idx, item)| {
-            matches!(&item.kind, HirItemKind::Space(space) if space.derived.is_some())
-                .then_some(idx)
-        })
+        .filter_map(|(idx, item)| matches!(&item.kind, HirItemKind::Space(_)).then_some(idx))
         .collect();
-    let max_rounds = derived_indices.len();
+    let max_rounds = space_indices.len();
     for round in 0..=max_rounds {
         let final_pass = round == max_rounds;
         let mut remaining = Vec::new();
-        for idx in derived_indices {
+        for idx in space_indices {
             let def_id = hir.items[idx].def_id;
             let HirItemKind::Space(space) = &hir.items[idx].kind else {
                 continue;
@@ -3051,24 +3210,43 @@ pub fn reconstruct_space_domains_from_hir(
             if types.space_domain(def_id).is_some() || types.space_mapping(def_id).is_some() {
                 continue;
             }
-            let Some(derived) = &space.derived else {
-                continue;
-            };
-            if !final_pass && !hir_space_expr_bases_ready(derived, resolver, types) {
-                remaining.push(idx);
-                continue;
-            }
-            if let Some(reference) = hir_mapping_reference(derived, types)
-                && let Some(mut spec) = mapping_spec_from_ref(&reference, types)
-            {
-                let size_params = space
+            if let Some(derived) = &space.derived {
+                if !final_pass && !hir_space_expr_bases_ready_in(derived, &local_spaces, types) {
+                    remaining.push(idx);
+                    continue;
+                }
+                if let Some(reference) = hir_mapping_reference(derived, types)
+                    && let Some(mut spec) = mapping_spec_from_ref(&reference, types)
+                {
+                    let size_params = space
+                        .type_params
+                        .iter()
+                        .filter(|p| p.kind == radix_syntax::GenericParamKind::Size)
+                        .map(|p| (p.def_id, p.name))
+                        .collect();
+                    let numeric_params =
+                        super::item::numeric_type_param_families(&space.type_params);
+                    reconstruct_mapping_refinements(
+                        derived,
+                        &size_params,
+                        &numeric_params,
+                        &env,
+                        types,
+                        resolver,
+                        error_type,
+                    );
+                    spec.type_param_names = space.type_params.iter().map(|p| p.name).collect();
+                    types.register_space_mapping(def_id, spec);
+                    continue;
+                }
+                let size_params: FxHashMap<DefId, Symbol> = space
                     .type_params
                     .iter()
                     .filter(|p| p.kind == radix_syntax::GenericParamKind::Size)
                     .map(|p| (p.def_id, p.name))
                     .collect();
                 let numeric_params = super::item::numeric_type_param_families(&space.type_params);
-                reconstruct_mapping_refinements(
+                if let Some(mut spec) = reconstruct_hir_space_expr(
                     derived,
                     &size_params,
                     &numeric_params,
@@ -3076,64 +3254,90 @@ pub fn reconstruct_space_domains_from_hir(
                     types,
                     resolver,
                     error_type,
-                );
-                spec.type_param_names = space.type_params.iter().map(|p| p.name).collect();
-                types.register_space_mapping(def_id, spec);
-                continue;
-            }
-            let size_params: FxHashMap<DefId, Symbol> = space
-                .type_params
-                .iter()
-                .filter(|p| p.kind == radix_syntax::GenericParamKind::Size)
-                .map(|p| (p.def_id, p.name))
-                .collect();
-            let numeric_params = super::item::numeric_type_param_families(&space.type_params);
-            if let Some(mut spec) = reconstruct_hir_space_expr(
-                derived,
-                &size_params,
-                &numeric_params,
-                &env,
-                types,
-                resolver,
-                error_type,
-            ) {
-                spec.space_def_id = def_id;
-                spec.type_param_names = space.type_params.iter().map(|p| p.name).collect();
-                types.register_space_domain(def_id, spec);
+                ) {
+                    spec.space_def_id = def_id;
+                    spec.type_param_names = space.type_params.iter().map(|p| p.name).collect();
+                    types.register_space_domain(def_id, spec);
+                }
+            } else {
+                let deps_ready = space.axes.iter().all(|axis| {
+                    named_space_axis_source_with(&axis.domain, resolver).is_none_or(|source_def| {
+                        !local_space_pending_in(source_def, &local_spaces, types)
+                    })
+                });
+                if !final_pass && !deps_ready {
+                    remaining.push(idx);
+                    continue;
+                }
+                if let Some(spec) =
+                    reconstruct_base_space_domain(def_id, space, &env, types, resolver, error_type)
+                    && spec.metrics(types).is_ok()
+                {
+                    types.register_space_domain(def_id, spec);
+                }
             }
         }
-        derived_indices = remaining;
-        if derived_indices.is_empty() {
+        space_indices = remaining;
+        if space_indices.is_empty() {
             break;
         }
     }
 }
 
-fn hir_space_expr_bases_ready(expr: &HirSpaceExpr, resolver: &Resolver, types: &TypeTable) -> bool {
+fn local_space_pending_in(
+    def_id: DefId,
+    local_spaces: &FxHashSet<DefId>,
+    types: &TypeTable,
+) -> bool {
+    local_spaces.contains(&def_id)
+        && types.space_domain(def_id).is_none()
+        && types.space_mapping(def_id).is_none()
+}
+
+fn hir_space_expr_bases_ready_in(
+    expr: &HirSpaceExpr,
+    local_spaces: &FxHashSet<DefId>,
+    types: &TypeTable,
+) -> bool {
     match &expr.kind {
         HirSpaceExprKind::Named {
             def_id: Some(def_id),
             ..
-        } => !resolver.space_metadata(*def_id).is_some_and(|meta| {
-            meta.is_derived
-                && types.space_domain(*def_id).is_none()
-                && types.space_mapping(*def_id).is_none()
-        }),
+        } => !local_space_pending_in(*def_id, local_spaces, types),
         HirSpaceExprKind::Named { def_id: None, .. } => true,
         HirSpaceExprKind::Paren(inner)
         | HirSpaceExprKind::Specialize { base: inner, .. }
         | HirSpaceExprKind::Refine { base: inner, .. } => {
-            hir_space_expr_bases_ready(inner, resolver, types)
+            hir_space_expr_bases_ready_in(inner, local_spaces, types)
         }
         HirSpaceExprKind::Mapping {
             domain: left,
             codomain: right,
         }
         | HirSpaceExprKind::Binary { left, right, .. } => {
-            hir_space_expr_bases_ready(left, resolver, types)
-                && hir_space_expr_bases_ready(right, resolver, types)
+            hir_space_expr_bases_ready_in(left, local_spaces, types)
+                && hir_space_expr_bases_ready_in(right, local_spaces, types)
         }
     }
+}
+
+fn named_space_axis_source_with(expr: &HirExpression, resolver: &Resolver) -> Option<DefId> {
+    let def_id = match &expr.kind {
+        HirExpressionKind::Path(def_id) => *def_id,
+        HirExpressionKind::Field(base, member) => {
+            let HirExpressionKind::Path(namespace_def) = &base.kind else {
+                return None;
+            };
+            let namespace = resolver.get_symbol(*namespace_def)?;
+            if namespace.kind != crate::SymbolKind::Module {
+                return None;
+            }
+            resolver.namespace_file_type(namespace.name, *member)?;
+            resolver.namespace_file_type_def(namespace.name, *member)?
+        }
+        _ => return None,
+    };
+    resolver.bare_space_def_id(def_id)
 }
 
 fn reconstruct_base_space_domain(
@@ -3276,7 +3480,24 @@ fn reconstruct_space_axis(
                 step: step_val,
             }
         }
-        _ => return None,
+        _ => {
+            let source_def = named_space_axis_source_with(&axis.domain, resolver)?;
+            if types.space_mapping(source_def).is_some() {
+                return None;
+            }
+            let Type::Point(dest_ref) = types.get(axis.ty).clone() else {
+                return None;
+            };
+            let source_spec = types.space_domain(source_def)?;
+            if !source_spec.type_param_names.is_empty() {
+                return None;
+            }
+            let source_ref = SpaceRef::Named(source_def);
+            if types.space_ref_subset(&source_ref, &dest_ref) != Some(true) {
+                return None;
+            }
+            SpaceAxisDomain::Space(source_ref)
+        }
     };
 
     let extent = domain.compute_extent(types).ok()?;

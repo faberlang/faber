@@ -31,6 +31,7 @@ pub(super) fn integer_bounds(domain: &SpaceAxisDomain, types: &TypeTable) -> Opt
                 lo.checked_add(distance.checked_div(step)?.checked_mul(step)?)?,
             )
         }
+        SpaceAxisDomain::Space(_) => return None,
     };
     (lo <= hi).then_some((lo, hi))
 }

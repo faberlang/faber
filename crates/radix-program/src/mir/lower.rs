@@ -2035,6 +2035,19 @@ fn rehome_space_metadata(
                         fields,
                     )?;
                 }
+                SpaceAxisDomain::Space(space_ref) => match space_ref {
+                    radix_types::SpaceRef::Named(def_id) => {
+                        *def_id = *definitions.get(def_id).ok_or_else(|| {
+                            "nested space axis domain has no destination identity".to_owned()
+                        })?;
+                    }
+                    _ => {
+                        return Err(
+                            "nested non-named space axis domain lowering is not yet supported"
+                                .to_owned(),
+                        );
+                    }
+                },
             }
         }
         for method in &mut domain.methods {

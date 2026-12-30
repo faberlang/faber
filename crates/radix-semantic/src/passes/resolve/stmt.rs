@@ -17,7 +17,8 @@ use radix_syntax::{
 
 use super::ISSUE_OUTPUT_WORD_SHADOWED;
 use super::expr::{
-    builtin_word_shadow_error, is_enum_iteration_source, member_segments, resolve_expr,
+    builtin_word_shadow_error, is_enum_iteration_source, mark_space_operand, member_segments,
+    resolve_expr, space_operand_namespace,
 };
 use super::pattern::{elige_case_not_member_error, resolve_discerne};
 use super::type_expr::{resolve_conversion_target_type, resolve_type_expr, resolve_type_ident};
@@ -1661,7 +1662,7 @@ fn resolve_space_decl(
             );
         }
         resolve_type_expr(resolver, interner, &axis.ty, errors);
-        resolve_expr(resolver, interner, &axis.domain, errors);
+        resolve_space_axis_domain(resolver, interner, &axis.ty, &axis.domain, errors);
     }
 
     if let Some(derived) = &decl.derived {
@@ -1708,6 +1709,62 @@ fn resolve_space_decl(
     }
 
     resolver.exit_scope();
+}
+
+/// Resolve an axis domain expression, accepting named ordinary spaces for point axes
+/// without triggering `name_not_value`, and diagnosing absent or non-space names at
+/// the authored span when the axis declares a `point<...>` coordinate type.
+fn resolve_space_axis_domain(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    axis_ty: &TypeExpr,
+    domain: &Expr,
+    errors: &mut Vec<SemanticError>,
+) {
+    if let Some(namespace) = space_operand_namespace(resolver, domain) {
+        mark_space_operand(resolver, namespace);
+        return;
+    }
+    if matches!(&axis_ty.kind, TypeExprKind::Point(_))
+        && let ExprKind::Ident(ident) = &domain.kind
+    {
+        match resolver.lookup(ident.name) {
+            None => {
+                errors.push(
+                    SemanticError::from_id(
+                        radix_diagnostics::DiagnosticId::SpaceUnknown,
+                        SemanticErrorKind::TypeUndefined,
+                        ident.span,
+                    )
+                    .with_arg("name", interner.resolve(ident.name)),
+                );
+                return;
+            }
+            Some(def_id) => {
+                if let Some(sym) = resolver.get_symbol(def_id)
+                    && matches!(
+                        sym.kind,
+                        SymbolKind::Struct
+                            | SymbolKind::Enum
+                            | SymbolKind::Interface
+                            | SymbolKind::TypeAlias
+                            | SymbolKind::Schema
+                    )
+                {
+                    errors.push(
+                        SemanticError::from_id(
+                            radix_diagnostics::DiagnosticId::SpaceNameNotSpace,
+                            SemanticErrorKind::TypeMismatch,
+                            ident.span,
+                        )
+                        .with_arg("name", interner.resolve(ident.name)),
+                    );
+                    return;
+                }
+            }
+        }
+    }
+    resolve_expr(resolver, interner, domain, errors);
 }
 
 #[cfg(test)]

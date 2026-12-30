@@ -743,3 +743,359 @@ spatium S {
             .any(|d| { d.diagnostic_id == Some(DiagnosticId::SpaceAxisDomainRuntimeDependent) })
     );
 }
+
+#[test]
+fn named_point_axes_same_domain_distinct_binders_and_metrics() {
+    let fixture = analyze_ok_en(
+        r#"
+space Worker {
+    axis unsigned team ∈ 0 ‥ 4
+    axis unsigned slot ∈ 0 ‥ 8
+}
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+}
+"#,
+    );
+    let worker_id = space_def_id(&fixture, "Worker");
+    let link_id = space_def_id(&fixture, "Link");
+    let types = &fixture.result.types;
+
+    // Scalar Worker axes stay completely unchanged.
+    let worker_spec = types.space_domain(worker_id).expect("Worker domain");
+    assert_eq!(worker_spec.rank(), 2);
+    assert!(matches!(
+        worker_spec.axes[0].domain,
+        SpaceAxisDomain::IntRange { .. }
+    ));
+    assert!(matches!(
+        worker_spec.axes[1].domain,
+        SpaceAxisDomain::IntRange { .. }
+    ));
+
+    let link_spec = types.space_domain(link_id).expect("Link domain");
+    assert_eq!(link_spec.rank(), 2);
+    assert_eq!(fixture.interner.resolve(link_spec.axes[0].name), "sender");
+    assert_eq!(fixture.interner.resolve(link_spec.axes[1].name), "receiver");
+    assert_ne!(link_spec.axes[0].def_id, link_spec.axes[1].def_id);
+    assert_eq!(link_spec.axes[0].order, 0);
+    assert_eq!(link_spec.axes[1].order, 1);
+    for axis in &link_spec.axes {
+        assert_eq!(*types.get(axis.ty), Type::Point(SpaceRef::Named(worker_id)));
+        assert_eq!(
+            axis.domain,
+            SpaceAxisDomain::Space(SpaceRef::Named(worker_id))
+        );
+        assert_eq!(*types.get_index(axis.extent), IndexExpr::Literal(32));
+        assert!(!axis.requires_runtime_uniqueness_check);
+    }
+
+    let metrics = link_spec.metrics(types).expect("Link metrics");
+    assert_eq!(metrics.shape, vec![Some(32), Some(32)]);
+    assert_eq!(
+        metrics.capacity,
+        Some(radix_types::space_count::SpaceCount::from(1024_u128))
+    );
+    assert_eq!(
+        metrics.cardinality,
+        radix_types::SpaceCardinality::Exact(radix_types::space_count::SpaceCount::from(1024_u128))
+    );
+}
+
+#[test]
+fn named_point_axis_preserves_filtered_source_and_ruling_5() {
+    // Declare dependent spaces before Worker and Senior to exercise dependency ordering.
+    let fixture = analyze_ok_en(
+        r#"
+space SupervisorLink {
+    axis point<Worker> supervisor ∈ Senior
+}
+space SeniorOnly {
+    axis point<Senior> supervisor ∈ Senior
+}
+space Worker {
+    axis unsigned id ∈ 0 ‥ 8
+}
+space Senior = Worker {
+    with id ≽ 4
+}
+"#,
+    );
+    let worker_id = space_def_id(&fixture, "Worker");
+    let senior_id = space_def_id(&fixture, "Senior");
+    let types = &fixture.result.types;
+
+    // Widened coordinate type with filtered source domain retains point<Worker> and extent 4.
+    let sup_spec = types
+        .space_domain(space_def_id(&fixture, "SupervisorLink"))
+        .expect("SupervisorLink domain");
+    assert_eq!(sup_spec.rank(), 1);
+    assert_eq!(
+        *types.get(sup_spec.axes[0].ty),
+        Type::Point(SpaceRef::Named(worker_id))
+    );
+    assert_eq!(
+        sup_spec.axes[0].domain,
+        SpaceAxisDomain::Space(SpaceRef::Named(senior_id))
+    );
+    assert_eq!(
+        *types.get_index(sup_spec.axes[0].extent),
+        IndexExpr::Literal(4)
+    );
+    let sup_metrics = sup_spec.metrics(types).expect("SupervisorLink metrics");
+    assert_eq!(sup_metrics.shape, vec![Some(4)]);
+    assert_eq!(
+        sup_metrics.cardinality,
+        radix_types::SpaceCardinality::Exact(radix_types::space_count::SpaceCount::from(4_u128))
+    );
+
+    // Exact coordinate type with filtered source domain retains point<Senior> and extent 4.
+    let senior_only = types
+        .space_domain(space_def_id(&fixture, "SeniorOnly"))
+        .expect("SeniorOnly domain");
+    assert_eq!(
+        *types.get(senior_only.axes[0].ty),
+        Type::Point(SpaceRef::Named(senior_id))
+    );
+    assert_eq!(
+        senior_only.axes[0].domain,
+        SpaceAxisDomain::Space(SpaceRef::Named(senior_id))
+    );
+    assert_eq!(
+        *types.get_index(senior_only.axes[0].extent),
+        IndexExpr::Literal(4)
+    );
+
+    // Reverse declaration (point<Senior> drawn from Worker) must fail at Worker's authored span.
+    let reverse_src = r#"
+space Worker {
+    axis unsigned id ∈ 0 ‥ 8
+}
+space Senior = Worker {
+    with id ≽ 4
+}
+space Bad {
+    axis point<Senior> supervisor ∈ Worker
+}
+"#;
+    let reverse = analyze_source_with_config(reverse_src, {
+        let mut config = PassConfig::for_checking();
+        config.locale_pack = Some(en_pack());
+        config
+    });
+    let diag = expect_error_diag(&reverse, DiagnosticId::SpaceAxisElementTypeMismatch);
+    let expected_start = reverse_src.rfind("Worker").expect("Worker domain span") as u32;
+    assert_eq!(diag.span.start, expected_start);
+
+    // Outer constraint cannot repair an invalid axis declaration (Ruling 5 rule 4).
+    let repaired_src = r#"
+space Worker {
+    axis unsigned id ∈ 0 ‥ 8
+}
+space Senior = Worker {
+    with id ≽ 4
+}
+space StillBad {
+    axis point<Senior> supervisor ∈ Worker
+    with supervisor.id ≽ 4
+}
+"#;
+    let repaired = analyze_source_with_config(repaired_src, {
+        let mut config = PassConfig::for_checking();
+        config.locale_pack = Some(en_pack());
+        config
+    });
+    let diag = expect_error_diag(&repaired, DiagnosticId::SpaceAxisElementTypeMismatch);
+    let expected_start = repaired_src.rfind("Worker").expect("Worker domain span") as u32;
+    assert_eq!(diag.span.start, expected_start);
+
+    // Unrelated domain is incompatible.
+    let unrelated_src = r#"
+space Worker { axis unsigned id ∈ 0 ‥ 8 }
+space Other { axis unsigned id ∈ 0 ‥ 8 }
+space Bad { axis point<Other> x ∈ Worker }
+"#;
+    let unrelated = analyze_source_with_config(unrelated_src, {
+        let mut config = PassConfig::for_checking();
+        config.locale_pack = Some(en_pack());
+        config
+    });
+    let diag = expect_error_diag(&unrelated, DiagnosticId::SpaceAxisElementTypeMismatch);
+    assert_eq!(
+        diag.span.start,
+        unrelated_src.rfind("Worker").expect("Worker span") as u32
+    );
+
+    // Mapping space as an axis domain is explicitly refused until #4412.
+    let mapping = analyze_source_with_config(
+        r#"
+space Bit { axis bool b ∈ [false, true] }
+space Map = Bit → Bit
+space Bad { axis point<Map> m ∈ Map }
+"#,
+        {
+            let mut config = PassConfig::for_checking();
+            config.locale_pack = Some(en_pack());
+            config
+        },
+    );
+    expect_error_diag(&mapping, DiagnosticId::SpaceMappingNotImplemented);
+}
+
+#[test]
+fn named_point_axis_absent_non_space_and_cycles_report_authored_spans() {
+    let en = || {
+        let mut config = PassConfig::for_checking();
+        config.locale_pack = Some(en_pack());
+        config
+    };
+
+    let absent_src = r#"
+space Worker { axis unsigned id ∈ 0 ‥ 8 }
+space Bad { axis point<Worker> w ∈ Missing }
+"#;
+    let absent = analyze_source_with_config(absent_src, en());
+    let diag = expect_error_diag(&absent, DiagnosticId::SpaceUnknown);
+    assert_eq!(
+        diag.span.start,
+        absent_src.rfind("Missing").expect("Missing span") as u32
+    );
+
+    let non_space_src = r#"
+class Foo {}
+space Worker { axis unsigned id ∈ 0 ‥ 8 }
+space Bad { axis point<Worker> w ∈ Foo }
+"#;
+    let non_space = analyze_source_with_config(non_space_src, en());
+    let diag = expect_error_diag(&non_space, DiagnosticId::SpaceNameNotSpace);
+    assert_eq!(
+        diag.span.start,
+        non_space_src.rfind("Foo").expect("Foo span") as u32
+    );
+
+    let self_cycle_src = "space A {\n    axis point<A> x ∈ A\n}\n";
+    let self_cycle = analyze_source_with_config(self_cycle_src, en());
+    let diag = expect_error_diag(&self_cycle, DiagnosticId::SpaceDerivedCycle);
+    assert_eq!(
+        diag.span.start,
+        self_cycle_src.rfind('A').expect("self-cycle domain span") as u32
+    );
+
+    let mutual_src = r#"
+space A { axis point<B> x ∈ B }
+space B { axis point<A> y ∈ A }
+"#;
+    let mutual = analyze_source_with_config(mutual_src, en());
+    let cycle_diags: Vec<_> = mutual
+        .result
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::SpaceDerivedCycle))
+        .collect();
+    assert_eq!(cycle_diags.len(), 2, "{cycle_diags:?}");
+    let starts: Vec<u32> = cycle_diags.iter().map(|d| d.span.start).collect();
+    assert!(starts.contains(&(mutual_src.find("∈ B").unwrap() as u32 + "∈ ".len() as u32)));
+    assert!(starts.contains(&(mutual_src.find("∈ A").unwrap() as u32 + "∈ ".len() as u32)));
+
+    let mixed_src = r#"
+space A { axis point<B> x ∈ B }
+space B = A
+"#;
+    let mixed = analyze_source_with_config(mixed_src, en());
+    expect_error_diag(&mixed, DiagnosticId::SpaceDerivedCycle);
+
+    // Scalar axis given a space domain is rejected.
+    let scalar_src = r#"
+space Worker { axis unsigned id ∈ 0 ‥ 8 }
+space Bad { axis unsigned x ∈ Worker }
+"#;
+    let scalar = analyze_source_with_config(scalar_src, en());
+    expect_error_diag(&scalar, DiagnosticId::SpaceAxisElementTypeMismatch);
+}
+
+#[test]
+fn named_point_axis_count_query_does_not_expand_large_or_empty_domain() {
+    let fixture = analyze_ok_en(
+        r#"
+space Big {
+    axis unsigned a ∈ 0 ‥ 1000000
+    axis unsigned b ∈ 0 ‥ 1000000
+}
+space BigPairs {
+    axis point<Big> first ∈ Big
+    axis point<Big> second ∈ Big
+}
+space Small {
+    axis unsigned id ∈ 0 ‥ 4
+}
+space Empty = Small {
+    without id ≽ 0
+}
+space OverEmpty {
+    axis point<Empty> e ∈ Empty
+    axis bool b ∈ [false, true]
+}
+"#,
+    );
+    let types = &fixture.result.types;
+    let big_id = space_def_id(&fixture, "Big");
+    let big_pairs = types
+        .space_domain(space_def_id(&fixture, "BigPairs"))
+        .expect("BigPairs domain");
+    assert_eq!(
+        big_pairs.axes[0].domain,
+        SpaceAxisDomain::Space(SpaceRef::Named(big_id))
+    );
+    assert_eq!(
+        *types.get_index(big_pairs.axes[0].extent),
+        IndexExpr::Literal(1_000_000_000_000)
+    );
+    let expected =
+        radix_types::space_count::SpaceCount::from(1_000_000_000_000_u128 * 1_000_000_000_000_u128);
+    let metrics = big_pairs.metrics(types).expect("BigPairs metrics");
+    assert_eq!(metrics.capacity, Some(expected.clone()));
+    assert_eq!(
+        metrics.cardinality,
+        radix_types::SpaceCardinality::Exact(expected)
+    );
+
+    let over_empty = types
+        .space_domain(space_def_id(&fixture, "OverEmpty"))
+        .expect("OverEmpty domain");
+    assert_eq!(
+        *types.get_index(over_empty.axes[0].extent),
+        IndexExpr::Literal(0)
+    );
+    let empty_metrics = over_empty.metrics(types).expect("OverEmpty metrics");
+    assert_eq!(empty_metrics.shape, vec![Some(0), Some(2)]);
+    assert_eq!(
+        empty_metrics.capacity,
+        Some(radix_types::space_count::SpaceCount::ZERO)
+    );
+    assert_eq!(
+        empty_metrics.cardinality,
+        radix_types::SpaceCardinality::Exact(radix_types::space_count::SpaceCount::ZERO)
+    );
+
+    // Rehydration from HIR preserves named point-axis domains and extents.
+    let hir = fixture.result.hir.as_ref().expect("HIR");
+    let mut rebuilt = types.clone();
+    rebuilt.remove_space_domain(space_def_id(&fixture, "BigPairs"));
+    rebuilt.remove_space_domain(space_def_id(&fixture, "OverEmpty"));
+    super::space::reconstruct_space_domains_from_hir(hir, &mut rebuilt, &fixture.result.resolver);
+    let rebuilt_pairs = rebuilt
+        .space_domain(space_def_id(&fixture, "BigPairs"))
+        .expect("rebuilt BigPairs");
+    assert_eq!(
+        rebuilt_pairs.axes[0].domain,
+        SpaceAxisDomain::Space(SpaceRef::Named(big_id))
+    );
+    let rebuilt_empty = rebuilt
+        .space_domain(space_def_id(&fixture, "OverEmpty"))
+        .expect("rebuilt OverEmpty");
+    assert_eq!(
+        *rebuilt.get_index(rebuilt_empty.axes[0].extent),
+        IndexExpr::Literal(0)
+    );
+}

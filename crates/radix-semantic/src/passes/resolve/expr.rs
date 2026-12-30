@@ -73,7 +73,7 @@ pub(super) fn is_enum_iteration_source(resolver: &Resolver, expr: &Expr) -> bool
         .is_some_and(|symbol| symbol.kind == SymbolKind::Enum)
 }
 
-fn space_operand_namespace(
+pub(super) fn space_operand_namespace(
     resolver: &Resolver,
     expr: &Expr,
 ) -> Option<Option<radix_lexer::Symbol>> {
@@ -97,7 +97,7 @@ fn space_operand_namespace(
     resolver.bare_space_def_id(def_id).map(|_| namespace)
 }
 
-fn mark_space_operand(resolver: &mut Resolver, namespace: Option<radix_lexer::Symbol>) {
+pub(super) fn mark_space_operand(resolver: &mut Resolver, namespace: Option<radix_lexer::Symbol>) {
     if let Some(namespace) = namespace {
         resolver.mark_namespace_used(namespace);
     }
