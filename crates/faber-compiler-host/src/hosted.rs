@@ -91,4 +91,5 @@ impl Drop for HostedSession {
     }
 }
 
+pub mod completion;
 pub mod driver;
