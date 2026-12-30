@@ -710,6 +710,59 @@ fn space_mapping_operands_spans_and_locale_parity() {
 }
 
 #[test]
+fn space_mapping_multiline_continuations_and_point_grouping() {
+    use radix_syntax::{SpaceExprKind, TypeExprKind};
+
+    for result in [
+        parse_en("space S = A\n    → B\n    → C\n"),
+        parse_en("space S = A →\n    B →\n    C\n"),
+        parse_la("spatium S = A\n    → B\n    → C\n"),
+        parse_la("spatium S = A →\n    B →\n    C\n"),
+    ] {
+        let SpaceExprKind::Mapping { domain, codomain } = &derived_expr(&result).kind else {
+            panic!("expected outer mapping");
+        };
+        assert!(matches!(&domain.kind, SpaceExprKind::Named(path)
+            if result.interner.resolve(path[0].name) == "A"));
+        let SpaceExprKind::Mapping { domain, codomain } = &codomain.kind else {
+            panic!("expected right-associated mapping");
+        };
+        assert!(matches!(&domain.kind, SpaceExprKind::Named(path)
+            if result.interner.resolve(path[0].name) == "B"));
+        assert!(matches!(&codomain.kind, SpaceExprKind::Named(path)
+            if result.interner.resolve(path[0].name) == "C"));
+    }
+
+    for result in [
+        parse_en("fn f(point<(A → B) → C> left, point<A → (B → C)> right) {}\n"),
+        parse_la("functio f(punctum<(A → B) → C> left, punctum<A → (B → C)> right) {}\n"),
+    ] {
+        assert!(result.success(), "{:?}", result.errors);
+        let StmtKind::Func(func) = &result.program.as_ref().unwrap().statements[0].kind else {
+            panic!("expected function");
+        };
+        let TypeExprKind::Point(left) = &func.params[0].ty.kind else {
+            panic!("expected point type");
+        };
+        assert!(
+            matches!(&left.kind, SpaceExprKind::Mapping { domain, codomain }
+            if matches!(&domain.kind, SpaceExprKind::Paren(inner)
+                if matches!(&inner.kind, SpaceExprKind::Mapping { .. }))
+                && matches!(&codomain.kind, SpaceExprKind::Named(_)))
+        );
+        let TypeExprKind::Point(right) = &func.params[1].ty.kind else {
+            panic!("expected point type");
+        };
+        assert!(
+            matches!(&right.kind, SpaceExprKind::Mapping { domain, codomain }
+            if matches!(&domain.kind, SpaceExprKind::Named(_))
+                && matches!(&codomain.kind, SpaceExprKind::Paren(inner)
+                    if matches!(&inner.kind, SpaceExprKind::Mapping { .. })))
+        );
+    }
+}
+
+#[test]
 fn space_point_algebra_derived_specialization_and_refinement_en_la() {
     use radix_syntax::{GenericArgExpr, ShapeExpr, SpaceExprKind};
 
@@ -842,6 +895,11 @@ fn space_point_algebra_binary_precedence_and_associativity() {
         ),
         ("space S = A ∪ B → C ∖ D\n", "([A ∪ B] → [C ∖ D])"),
         ("space S = A → (B → C)\n", "(A → ((B → C)))"),
+        ("space S = (A → B) → C\n", "(((A → B)) → C)"),
+        (
+            "space S = A { with edge ≡ 2 } → B ∩ C × D\n",
+            "(A{..} → [B ∩ [C × D]])",
+        ),
     ];
 
     for (source, expected) in cases {
