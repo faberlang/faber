@@ -197,7 +197,7 @@ fn empty(state.Emitter em, signed node, list<signed> ks) → string ⇥ string {
     if em.expr_type(node) ≡ "tensor" {
         let _ el ← expr_values.tensor_elem(em, ks[3])
         let _ sh ← expr_values.tensor_shape_str(em, ks[3])
-        return "[§] * math.prod(§)"(expr_values.elem_zero(el), sh)
+        return expr_values.repeat_zero(expr_values.elem_zero(el), "math.prod(§)"(sh), expr_values.is_register_elem(el))
     }
 
     throw "unsupported empty value"
