@@ -876,7 +876,7 @@ impl FunctionBuilder<'_> {
         if let Some(target) = self.genus_method_target(receiver, method) {
             let mut lowered_args = Vec::with_capacity(args.len() + 1);
             lowered_args.push(self.lower_expr_value(receiver)?);
-            lowered_args.extend(self.lower_method_call_args(target.def_id, args, expr.span)?);
+            lowered_args.extend(self.lower_method_call_args(target.def_id, receiver, args, expr.span)?);
             // A zero-argument method has no ordinary operand from which to infer
             // its explicit generic arguments; preserve those for specialization.
             let explicit = if args.is_empty() {
@@ -1944,7 +1944,7 @@ impl FunctionBuilder<'_> {
                 |this, captured_base| {
                     let mut call_args = Vec::with_capacity(args.len() + 1);
                     call_args.push(captured_base.clone());
-                    call_args.extend(this.lower_method_call_args(target.def_id, args, expr.span)?);
+                    call_args.extend(this.lower_method_call_args(target.def_id, object, args, expr.span)?);
                     this.coerce_call_args_for_definition(
                         target.def_id,
                         None,
