@@ -1806,3 +1806,122 @@ fn narrow_integer_scalar_constants_print_llvm_ir() {
         }
     }
 }
+
+/// A valid `SplitLanes` stage mirroring `emit_window_guard` prints both words
+/// of its replay window into the LLVM IR guard: `extractelement` 0 offsets the
+/// lane and `extractelement` 1 feeds `icmp uge` guarding `ret void`.
+#[test]
+fn a_split_lanes_window_guard_emits_both_first_and_end_words() {
+    use radix_kir::build::expr::{self, add, convert, group_size_x, group_x, mul, thread_x};
+    use radix_kir::validate::validate;
+    use radix_kir::{OwnedWrite, StageSpan, WriteTarget};
+
+    let target = Target::amdgcn_gfx942();
+    let mut k = KernelBuilder::new("windowed");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::F32, Access::Read);
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let window = k.range("window");
+    let first = k.bind(convert(expr::extract(window.clone(), 0), ScalarType::U64));
+    let end = k.bind(convert(expr::extract(window, 1), ScalarType::U64));
+    let position = k.bind(add(
+        mul(
+            convert(group_x(), ScalarType::U64),
+            convert(group_size_x(), ScalarType::U64),
+        ),
+        convert(thread_x(), ScalarType::U64),
+    ));
+    let lane = k.bind(add(first, position));
+    k.if_then(expr::ge(lane.clone(), end), |k| {
+        k.return_();
+    });
+    k.store(out.at(lane.clone()), x.load(lane));
+
+    let mut p = ProgramBuilder::new("windowed", &target, KernelTier::Default);
+    p.stage(k.finish(), Launch::linear(Size::lit(8), Size::lit(4)));
+    p.span(StageSpan::SplitLanes {
+        range: "window".into(),
+        lanes: Size::lit(32),
+        owned: vec![OwnedWrite {
+            target: WriteTarget::Buffer("out".into()),
+            order: radix_kir::UnitOrder::Ascending,
+            bytes_per_unit: Size::lit(4),
+            total_bytes: Size::lit(128),
+        }],
+        reads: Vec::new(),
+    });
+    let program = p.build();
+    assert_eq!(program.stages[0].lane_window(), Some("window"));
+    validate(&program, &target).unwrap_or_else(|errors| panic!("{errors:#?}"));
+
+    let printed = LlvmPrinter::amdgcn_gfx942()
+        .print(&program, &target)
+        .expect("windowed SplitLanes program prints");
+    let ir = printed.artifact.text().expect("text");
+    let lines: Vec<&str> = ir.lines().map(str::trim).collect();
+
+    assert!(
+        lines.iter().any(|line| {
+            line.starts_with("%k_stage.0.v = load <2 x i32>, ptr addrspace(1) %k_stage.0, align 8")
+        }),
+        "no <2 x i32> window load:\n{ir}"
+    );
+    let extract_dest = |lane_index: u8| {
+        let needle = format!("= extractelement <2 x i32> %k_stage.0.v, i32 {lane_index}");
+        let line = lines
+            .iter()
+            .find(|line| line.ends_with(&needle))
+            .unwrap_or_else(|| panic!("no extractelement for window word {lane_index}:\n{ir}"));
+        line.split_whitespace().next().unwrap_or("").to_owned()
+    };
+    let first32 = extract_dest(0);
+    let end32 = extract_dest(1);
+    assert_ne!(first32, end32, "{ir}");
+
+    let zext_dest = |src: &str| {
+        let needle = format!("= zext i32 {src} to i64");
+        let line = lines
+            .iter()
+            .find(|line| line.ends_with(&needle))
+            .unwrap_or_else(|| panic!("no zext i32 {src} to i64:\n{ir}"));
+        line.split_whitespace().next().unwrap_or("").to_owned()
+    };
+    let first64 = zext_dest(&first32);
+    let end64 = zext_dest(&end32);
+
+    let lane_line = lines
+        .iter()
+        .find(|line| {
+            line.contains("= add i64 ")
+                && (line.contains(&format!(" {first64},"))
+                    || line.ends_with(&format!(", {first64}")))
+        })
+        .unwrap_or_else(|| panic!("window first `{first64}` does not offset lane:\n{ir}"));
+    let lane_ssa = lane_line.split_whitespace().next().unwrap_or("");
+
+    let cmp_line = lines
+        .iter()
+        .find(|line| line.ends_with(&format!("= icmp uge i64 {lane_ssa}, {end64}")))
+        .unwrap_or_else(|| panic!("no icmp uge comparing `{lane_ssa}` against `{end64}`:\n{ir}"));
+    let cond = cmp_line.split_whitespace().next().unwrap_or("");
+
+    let br_line = lines
+        .iter()
+        .find(|line| line.starts_with(&format!("br i1 {cond}, label %")))
+        .unwrap_or_else(|| panic!("no branch on guard condition `{cond}`:\n{ir}"));
+    let then_label = br_line
+        .split("label %")
+        .nth(1)
+        .and_then(|rest| rest.split(',').next())
+        .unwrap_or("");
+    let then_index = lines
+        .iter()
+        .position(|line| *line == format!("{then_label}:"))
+        .unwrap_or_else(|| panic!("missing then label `{then_label}`:\n{ir}"));
+    assert!(
+        lines
+            .get(then_index + 1)
+            .is_some_and(|line| *line == "ret void"),
+        "guard then-block does not immediately return:\n{ir}"
+    );
+}

@@ -277,3 +277,130 @@ fn bool_scalar_launch_argument_prints_as_byte() {
     assert!(text.contains("ld.param.u8"));
     assert!(text.contains("setp.ne.u32"));
 }
+
+/// A valid `SplitLanes` stage mirroring `emit_window_guard` prints both words
+/// of its replay window into the PTX guard: word 0 (`+0`) offsets the lane and
+/// word 1 (`+4`) feeds `setp.ge.u64` guarding `ret;`.
+#[test]
+fn a_split_lanes_window_guard_emits_both_first_and_end_words() {
+    use radix_kir::build::expr::{self, add, convert, group_size_x, group_x, mul, thread_x};
+    use radix_kir::build::{KernelBuilder, ProgramBuilder};
+    use radix_kir::{
+        Access, KernelTier, Launch, OwnedWrite, ScalarType, Size, StageSpan, WriteTarget,
+    };
+
+    let target = nvptx();
+    let mut k = KernelBuilder::new("windowed");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::F32, Access::Read);
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let window = k.range("window");
+    let first = k.bind(convert(expr::extract(window.clone(), 0), ScalarType::U64));
+    let end = k.bind(convert(expr::extract(window, 1), ScalarType::U64));
+    let position = k.bind(add(
+        mul(
+            convert(group_x(), ScalarType::U64),
+            convert(group_size_x(), ScalarType::U64),
+        ),
+        convert(thread_x(), ScalarType::U64),
+    ));
+    let lane = k.bind(add(first, position));
+    k.if_then(expr::ge(lane.clone(), end), |k| {
+        k.return_();
+    });
+    k.store(out.at(lane.clone()), x.load(lane));
+
+    let mut p = ProgramBuilder::new("windowed", &target, KernelTier::Default);
+    p.stage(k.finish(), Launch::linear(Size::lit(8), Size::lit(4)));
+    p.span(StageSpan::SplitLanes {
+        range: "window".into(),
+        lanes: Size::lit(32),
+        owned: vec![OwnedWrite {
+            target: WriteTarget::Buffer("out".into()),
+            order: radix_kir::UnitOrder::Ascending,
+            bytes_per_unit: Size::lit(4),
+            total_bytes: Size::lit(128),
+        }],
+        reads: Vec::new(),
+    });
+    let program = p.build();
+    assert_eq!(program.stages[0].lane_window(), Some("window"));
+    validate(&program, &target).unwrap_or_else(|errors| panic!("{errors:#?}"));
+
+    let text = PtxPrinter::nvptx()
+        .print(&program, &target)
+        .expect("windowed SplitLanes program prints")
+        .artifact
+        .text()
+        .expect("text")
+        .to_owned();
+    lint(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let param_dest = |suffix: &str| {
+        let line = lines
+            .iter()
+            .find(|line| line.starts_with("ld.param.u32 ") && line.ends_with(suffix))
+            .unwrap_or_else(|| panic!("no parameter load ending in `{suffix}`:\n{text}"));
+        line.split_whitespace()
+            .nth(1)
+            .unwrap_or("")
+            .trim_end_matches(',')
+            .to_owned()
+    };
+    let first_reg = param_dest("_constants+0];");
+    let end_reg = param_dest("_constants+4];");
+    assert_ne!(first_reg, end_reg, "{text}");
+
+    let widened_to = |src: &str| {
+        let line = lines
+            .iter()
+            .find(|line| line.starts_with("cvt.u64.u32 ") && line.ends_with(&format!(", {src};")))
+            .unwrap_or_else(|| panic!("no cvt.u64.u32 from `{src}`:\n{text}"));
+        line.split_whitespace()
+            .nth(1)
+            .unwrap_or("")
+            .trim_end_matches(',')
+            .to_owned()
+    };
+    let first64 = widened_to(&first_reg);
+    let end64 = widened_to(&end_reg);
+
+    let lane_line = lines
+        .iter()
+        .find(|line| {
+            line.starts_with("add.u64 ")
+                && (line.contains(&format!(", {first64}, "))
+                    || line.ends_with(&format!(", {first64};")))
+        })
+        .unwrap_or_else(|| panic!("window first `{first64}` does not offset lane:\n{text}"));
+    let lane_reg = lane_line
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or("")
+        .trim_end_matches(',');
+
+    let cmp_index = lines
+        .iter()
+        .position(|line| {
+            line.starts_with("setp.ge.u64 ") && line.ends_with(&format!(", {lane_reg}, {end64};"))
+        })
+        .unwrap_or_else(|| {
+            panic!("no setp.ge.u64 comparing `{lane_reg}` against `{end64}`:\n{text}")
+        });
+    let pred = lines[cmp_index]
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or("")
+        .trim_end_matches(',');
+    assert!(
+        lines
+            .get(cmp_index + 1)
+            .is_some_and(|line| line.starts_with(&format!("@!{pred} bra "))),
+        "guard predicate `{pred}` does not branch over return:\n{text}"
+    );
+    assert!(
+        lines.get(cmp_index + 2).is_some_and(|line| *line == "ret;"),
+        "guard branch does not immediately return:\n{text}"
+    );
+}
