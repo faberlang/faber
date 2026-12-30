@@ -14,6 +14,7 @@ use radix_types::{TypeId, TypeTable};
 
 #[derive(Debug, Default)]
 pub(super) struct TensorEdgePolicyPlan {
+    calls: FxHashMap<HirId, ResolvedTensorEdgePolicy>,
     requirements: FxHashMap<DefId, Vec<TensorEdgePolicyRequirement>>,
     all_provider_impls: Vec<TensorEdgePolicyProviderImpl>,
     provider_impls_to_emit: Option<Vec<TensorEdgePolicyProviderImpl>>,
@@ -29,6 +30,7 @@ impl TensorEdgePolicyPlan {
             return Self::default();
         };
         let mut plan = Self {
+            calls: table.calls.clone(),
             requirements: table.function_requirements.clone(),
             order_comparisons: table.ordo_order.comparisons.clone(),
             word_routes: table.word_routes.clone(),
@@ -40,6 +42,32 @@ impl TensorEdgePolicyPlan {
             }
         }
         plan
+    }
+
+    pub(super) fn call_policy(&self, call_id: HirId) -> Option<ResolvedTensorEdgePolicy> {
+        self.calls.get(&call_id).copied()
+    }
+
+    pub(super) fn custom_provider_type(
+        &self,
+        policy_def: DefId,
+        element_type: TypeId,
+        rank: usize,
+        types: &TypeTable,
+    ) -> Option<TypeId> {
+        let mut matches = self.all_provider_impls.iter().filter(|provider| {
+            provider.rank == rank
+                && types.equals(provider.element_type, element_type)
+                && matches!(
+                    provider.policy,
+                    ResolvedTensorEdgePolicy::Custom { policy_def: def, .. } if def == policy_def
+                )
+        });
+        let first = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        Some(first.policy_type)
     }
 
     pub(super) fn order_comparison_rows(&self, lhs: HirId) -> Option<&[(DefId, i64)]> {

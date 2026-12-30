@@ -1034,11 +1034,13 @@ fn gather_no_carrier_refusal() -> CodegenError {
 
 /// Emit the static policy adapter consumed by `faber::Tensor::limes`.
 ///
-/// The carrier's function pointers stay noncapturing. Custom policy identity
-/// is resolved from the concrete source type argument, and its zero-field
-/// instance is reconstructed inside each callback.
+/// The carrier's function pointers stay noncapturing. Resolved builtin,
+/// custom, and deferred policies are read from the checked edge-policy table
+/// keyed by `call_id` so locale-sensitive `via` markers never leak into Rust
+/// type positions.
 pub(super) fn generate_tensor_limes(
     emitter: &mut ExprEmitter<'_, '_>,
+    call_id: radix_hir::HirId,
     receiver: &HirExpression,
     shifted_element_ty: TypeId,
     shape: radix_types::IndexId,
@@ -1080,62 +1082,116 @@ pub(super) fn generate_tensor_limes(
         });
     }
     let elem_rust = type_to_rust(emitter.codegen, limes_element_ty, emitter.types);
-    let mark = match type_from_id(*policy_ty, emitter.types) {
-        Type::TensorEdgePolicy(policy) => {
-            let variant = match policy {
-                radix_types::BuiltinTensorEdgePolicy::Clamp => "Clamp",
-                radix_types::BuiltinTensorEdgePolicy::Reflect => "Reflect",
-                radix_types::BuiltinTensorEdgePolicy::Wrap => "Wrap",
-            };
-            let mark =
-                crate::expr::conversion_outcome::begin_handled_conversion_match(emitter, None);
-            emitter.generate_narrowed_use(receiver)?;
-            emitter.writer.write(".limes(faber::TensorEdgePolicy::<");
-            emitter.writer.write(&elem_rust);
-            emitter.writer.write(">::");
-            emitter.writer.write(variant);
-            emitter.writer.write(")");
-            mark
+    let mark = match emitter.codegen.tensor_edge_call_policy(call_id) {
+        Some(radix_hir::ResolvedTensorEdgePolicy::Builtin(policy)) => {
+            write_builtin_tensor_limes(emitter, receiver, &elem_rust, policy)?
         }
-        Type::Param(policy_param) => {
+        Some(radix_hir::ResolvedTensorEdgePolicy::Custom { policy_def, .. }) => {
             let rank = tensor_rank(shape, emitter)?;
-            let policy_rust = emitter.codegen.resolve_symbol(policy_param);
-            let mark =
-                crate::expr::conversion_outcome::begin_handled_conversion_match(emitter, None);
-            emitter.generate_narrowed_use(receiver)?;
-            write_tensor_limes_provider_call(emitter, policy_rust, &elem_rust, rank);
-            mark
-        }
-        Type::Struct(_) | Type::Applied(_, _) => {
-            let rank = tensor_rank(shape, emitter)?;
-            if !emitter.codegen.has_tensor_edge_policy_provider(
-                *policy_ty,
-                limes_element_ty,
-                rank,
-                emitter.types,
-            ) {
-                return Err(CodegenError {
+            let provider_ty = emitter
+                .codegen
+                .tensor_edge_custom_provider_type(policy_def, limes_element_ty, rank, emitter.types)
+                .ok_or_else(|| CodegenError {
                     message:
                         "custom tensor edge policy has no checked Rust provider implementation"
                             .to_owned(),
                     args: Vec::new(),
+                })?;
+            let policy_rust = provider_type_to_rust(emitter, provider_ty);
+            write_provider_tensor_limes(emitter, receiver, &policy_rust, &elem_rust, rank)?
+        }
+        Some(radix_hir::ResolvedTensorEdgePolicy::Deferred { policy_type }) => {
+            let rank = tensor_rank(shape, emitter)?;
+            let Type::Param(policy_param) = type_from_id(policy_type, emitter.types) else {
+                return Err(CodegenError {
+                    message:
+                        "deferred tensor edge resolution policy must name a policy type parameter"
+                            .to_owned(),
+                    args: Vec::new(),
+                });
+            };
+            let raw = emitter.codegen.resolve_symbol(policy_param);
+            let policy_rust = radix_types::parse_explicit_policy(raw).unwrap_or(raw);
+            write_provider_tensor_limes(emitter, receiver, policy_rust, &elem_rust, rank)?
+        }
+        None => match type_from_id(*policy_ty, emitter.types) {
+            Type::TensorEdgePolicy(policy) => {
+                write_builtin_tensor_limes(emitter, receiver, &elem_rust, policy)?
+            }
+            Type::Param(policy_param) => {
+                let raw = emitter.codegen.resolve_symbol(policy_param);
+                if let Some(operand) = radix_types::parse_explicit_policy(raw) {
+                    if let Some(policy) = radix_types::BuiltinTensorEdgePolicy::from_latin(operand)
+                    {
+                        write_builtin_tensor_limes(emitter, receiver, &elem_rust, policy)?
+                    } else {
+                        let rank = tensor_rank(shape, emitter)?;
+                        let mut matches = emitter
+                            .codegen
+                            .tensor_edge_policy_provider_rows()
+                            .iter()
+                            .filter(|provider| {
+                                provider.rank == rank
+                                    && emitter
+                                        .types
+                                        .equals(provider.element_type, limes_element_ty)
+                                    && matches!(
+                                        provider.policy,
+                                        radix_hir::ResolvedTensorEdgePolicy::Custom {
+                                            policy_def,
+                                            ..
+                                        } if emitter.codegen.resolve_def(policy_def) == operand
+                                    )
+                            });
+                        let first = matches.next();
+                        let ambiguous = matches.next().is_some();
+                        let Some(provider) = first.filter(|_| !ambiguous) else {
+                            return Err(CodegenError {
+                                message: "tensor edge resolution policy has no checked Rust builtin or provider implementation".to_owned(),
+                                args: Vec::new(),
+                            });
+                        };
+                        let policy_rust = provider_type_to_rust(emitter, provider.policy_type);
+                        write_provider_tensor_limes(
+                            emitter,
+                            receiver,
+                            &policy_rust,
+                            &elem_rust,
+                            rank,
+                        )?
+                    }
+                } else {
+                    let rank = tensor_rank(shape, emitter)?;
+                    write_provider_tensor_limes(emitter, receiver, raw, &elem_rust, rank)?
+                }
+            }
+            Type::Struct(_) | Type::Applied(_, _) => {
+                let rank = tensor_rank(shape, emitter)?;
+                if !emitter.codegen.has_tensor_edge_policy_provider(
+                    *policy_ty,
+                    limes_element_ty,
+                    rank,
+                    emitter.types,
+                ) {
+                    return Err(CodegenError {
+                        message:
+                            "custom tensor edge policy has no checked Rust provider implementation"
+                                .to_owned(),
+                        args: Vec::new(),
+                    });
+                }
+                let policy_rust = type_to_rust(emitter.codegen, *policy_ty, emitter.types);
+                write_provider_tensor_limes(emitter, receiver, &policy_rust, &elem_rust, rank)?
+            }
+            _ => {
+                return Err(CodegenError {
+                    message:
+                        "tensor edge resolution policy type must be a built-in marker or concrete nominal class"
+                            .to_owned(),
+                    args: Vec::new(),
                 });
             }
-            let policy_rust = type_to_rust(emitter.codegen, *policy_ty, emitter.types);
-            let mark =
-                crate::expr::conversion_outcome::begin_handled_conversion_match(emitter, None);
-            emitter.generate_narrowed_use(receiver)?;
-            write_tensor_limes_provider_call(emitter, &policy_rust, &elem_rust, rank);
-            mark
-        }
-        _ => {
-            return Err(CodegenError {
-                message:
-                    "tensor edge resolution policy type must be a built-in marker or concrete nominal class"
-                        .to_owned(),
-                args: Vec::new(),
-            });
-        }
+        },
     };
     write_tensor_result_outcome(
         emitter,
@@ -1143,6 +1199,47 @@ pub(super) fn generate_tensor_limes(
         "tensor edge resolution requires an unresolved shifted view",
     )?;
     Ok(true)
+}
+
+fn provider_type_to_rust(emitter: &ExprEmitter<'_, '_>, mut provider_ty: TypeId) -> String {
+    while let Type::Alias(_, inner) = emitter.types.get(provider_ty) {
+        provider_ty = *inner;
+    }
+    type_to_rust(emitter.codegen, provider_ty, emitter.types)
+}
+
+fn write_builtin_tensor_limes(
+    emitter: &mut ExprEmitter<'_, '_>,
+    receiver: &HirExpression,
+    elem_rust: &str,
+    policy: radix_types::BuiltinTensorEdgePolicy,
+) -> Result<crate::expr::trap_wrap::ReceiverMark, CodegenError> {
+    let variant = match policy {
+        radix_types::BuiltinTensorEdgePolicy::Clamp => "Clamp",
+        radix_types::BuiltinTensorEdgePolicy::Reflect => "Reflect",
+        radix_types::BuiltinTensorEdgePolicy::Wrap => "Wrap",
+    };
+    let mark = crate::expr::conversion_outcome::begin_handled_conversion_match(emitter, None);
+    emitter.generate_narrowed_use(receiver)?;
+    emitter.writer.write(".limes(faber::TensorEdgePolicy::<");
+    emitter.writer.write(elem_rust);
+    emitter.writer.write(">::");
+    emitter.writer.write(variant);
+    emitter.writer.write(")");
+    Ok(mark)
+}
+
+fn write_provider_tensor_limes(
+    emitter: &mut ExprEmitter<'_, '_>,
+    receiver: &HirExpression,
+    policy_rust: &str,
+    elem_rust: &str,
+    rank: usize,
+) -> Result<crate::expr::trap_wrap::ReceiverMark, CodegenError> {
+    let mark = crate::expr::conversion_outcome::begin_handled_conversion_match(emitter, None);
+    emitter.generate_narrowed_use(receiver)?;
+    write_tensor_limes_provider_call(emitter, policy_rust, elem_rust, rank);
+    Ok(mark)
 }
 
 fn tensor_rank(
