@@ -507,6 +507,7 @@ fn chained_int_arithmetic_lowers_wide_intermediates_via_magnus_and_matches_exact
     }
 
     let driver = r#"import Foundation
+import FaberRuntime
 
 let mode = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "ok"
 switch mode {
@@ -529,6 +530,16 @@ case "ok":
     print(wide_true_div(a: 1, b: 5, c: 7))
     print(wide_to_string(a: 1, b: Int.max, c: Int.max))
     print(wide_neg_abs(a: -2, b: 3, c: 4))
+    let two96 = faberMShl(Magnus(Int64(1)), Magnus(Int64(96)))
+    let two127 = faberMShl(Magnus(Int64(1)), Magnus(Int64(127)))
+    let two128 = faberMShl(Magnus(Int64(1)), Magnus(Int64(128)))
+    print(faberMClamp(two96, UInt128.self) == (UInt128(1) << 96))
+    print(faberMClamp(Magnus(Int64(-1)), UInt128.self) == 0)
+    print(faberMWrap((two128 + two96) + Magnus(Int64(7)), UInt128.self) == ((UInt128(1) << 96) | 7))
+    print(faberMClamp(-two96, Int128.self) == -(Int128(1) << 96))
+    print(faberMClamp(two127, Int128.self) == Int128.max)
+    print(faberMClamp(-two128, Int128.self) == Int128.min)
+    print(faberMWrap(two127, Int128.self) == Int128.min)
 case "overflow":
     print(weighted_split(whole: Int.min, length: Int.min, rem: Int.min, dim: 1))
 case "divzero":
@@ -571,6 +582,13 @@ true
 12.0
 36893488147419103228
 -28
+true
+true
+true
+true
+true
+true
+true
 "
     );
 

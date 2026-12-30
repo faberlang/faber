@@ -155,11 +155,27 @@ func faberMToDec(_ value: Magnus) -> Int64? {
 // `inf ↦ wrapping<W>`: the low W bits, signed or unsigned.
 func faberMWrap<T: FixedWidthInteger>(_ value: Magnus, _ ty: T.Type) -> T {
     let words = value.lowUInt128WordsWrapping()
-    return T(truncatingIfNeeded: words.low)
+    if T.bitWidth <= 64 { return T(truncatingIfNeeded: words.low) }
+    return T(truncatingIfNeeded: (UInt128(words.high) << 64) | UInt128(words.low))
 }
 
 // `inf ↦ saturating<W>`: clamp the whole value without narrowing first.
 func faberMClamp<T: FixedWidthInteger>(_ value: Magnus, _ ty: T.Type) -> T {
+    if T.bitWidth > 64 {
+        if T.isSigned {
+            if let words = value.toInt128Words() {
+                let wide = Int128(bitPattern: (UInt128(UInt64(bitPattern: words.high)) << 64) | UInt128(words.low))
+                if let exact = T(exactly: wide) { return exact }
+            }
+            return value.isNegative ? T.min : T.max
+        }
+        if value.isNegative { return 0 }
+        if let words = value.toUInt128Words() {
+            let wide = (UInt128(words.high) << 64) | UInt128(words.low)
+            if let exact = T(exactly: wide) { return exact }
+        }
+        return T.max
+    }
     if value.isNegative {
         if let whole = value.toInt64() { return T(clamping: whole) }
         return T.min
