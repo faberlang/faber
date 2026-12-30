@@ -8836,8 +8836,8 @@ message = "specializatio invalida `{spatium}` in axe `{axis}`: {reason}"
 help = "praebe argumenta `{magnitudo}` quae omnem expressionem dominii axis validam servent"
 
 [diagnostics.E2039]
-message = "spatia functionum finitarum nondum sustinentur"
-help = "utere alio spatio donec semantica spatiorum functionum perficiatur"
+message = "haec operatio in spatio functionum finitarum nondum sustinetur"
+help = "utere operatione pro spatiis functionum finitarum sustentata"
 
 [diagnostics.E2008]
 message = "typus exitus invalidus `{ty}` pro methodo `{spatium}` `{method}`"

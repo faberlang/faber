@@ -702,6 +702,11 @@ fn render_space_ref(space: &radix_module::file_interface::InterfaceSpaceRef, sur
             format!("{}<{}>", render_space_ref(base, surface), args.join(", "))
         }
         radix_module::file_interface::InterfaceSpaceRef::Refine { base, .. } => render_space_ref(base, surface),
+        radix_module::file_interface::InterfaceSpaceRef::Mapping { domain, codomain } => format!(
+            "({} → {})",
+            render_space_ref(domain, surface),
+            render_space_ref(codomain, surface)
+        ),
         radix_module::file_interface::InterfaceSpaceRef::Binary { left, op, right } => {
             let op_s = match op {
                 radix_module::syntax::SpaceBinOp::Product => "×",

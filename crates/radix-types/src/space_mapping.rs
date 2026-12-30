@@ -1,0 +1,439 @@
+//! Member counts for finite mappings and their space operands.
+//!
+//! Expression and index handles are local to the supplied arena and type table.
+//! Generic mappings are instantiated before counting, so opaque index arithmetic
+//! is re-evaluated after specialization rather than guessed from its display.
+
+use handroll::{FxHashMap, FxHashSet};
+use radix_lexer::Symbol;
+
+use crate::space::{
+    SpaceCapacityError, SpaceCardinality, SpaceDomainSpec, SpacePredicateExpr, SpaceSetError,
+    SpaceSpecializeError, substitute_index_expr,
+};
+use crate::space_count::SpaceCount;
+use crate::space_expr::{SpaceExprArena, SpaceExprId, SpaceExprLimit, SpaceMemberCount};
+use crate::{AppliedArg, DefId, IndexArithmeticError, IndexExpr, IndexId, SpaceRef, TypeTable};
+
+/// Failure to resolve or count a mapping operand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MappingCountError {
+    /// An operand's specialization failed.
+    Specialize(SpaceSpecializeError),
+    /// An index substitution or extent is invalid.
+    Arithmetic(IndexArithmeticError),
+    /// Existing rectangular count computation failed.
+    Capacity(SpaceCapacityError),
+    /// Recursive mapping declarations or excessive nesting.
+    Recursion,
+    /// Symbolic expression resource limit reached.
+    ExpressionLimit,
+}
+
+impl From<SpaceExprLimit> for MappingCountError {
+    fn from(_: SpaceExprLimit) -> Self {
+        Self::ExpressionLimit
+    }
+}
+
+/// Count admitted members of a space, including nested finite mappings.
+///
+/// `Ok(None)` means an operand or a scalar extent cannot yet be resolved.
+/// Predicates that cannot be counted yield `UnknownPredicate`, never capacity.
+/// Specialization may append index nodes to `types`. The returned IDs belong to `arena`.
+pub fn member_count(
+    space: &SpaceRef,
+    types: &mut TypeTable,
+    arena: &mut SpaceExprArena,
+) -> Result<Option<SpaceMemberCount>, MappingCountError> {
+    count_ref(
+        space,
+        types,
+        arena,
+        &mut FxHashSet::default(),
+        &FxHashMap::default(),
+        0,
+    )
+}
+
+fn count_ref(
+    space: &SpaceRef,
+    types: &mut TypeTable,
+    arena: &mut SpaceExprArena,
+    active: &mut FxHashSet<DefId>,
+    overlay: &FxHashMap<(u32, u32), SpacePredicateExpr>,
+    depth: usize,
+) -> Result<Option<SpaceMemberCount>, MappingCountError> {
+    if depth >= 128 {
+        return Err(MappingCountError::Recursion);
+    }
+    match space {
+        SpaceRef::Mapping { domain, codomain } => {
+            count_mapping(domain, codomain, types, arena, active, overlay, depth + 1)
+        }
+        SpaceRef::Named(id) if types.space_mapping(*id).is_some() => {
+            let Some(spec) = types.space_mapping(*id).cloned() else {
+                return Ok(None);
+            };
+            if !active.insert(*id) {
+                return Err(MappingCountError::Recursion);
+            }
+            let result = if let Some(alias) = &spec.alias {
+                count_ref(alias, types, arena, active, overlay, depth + 1)
+            } else {
+                count_mapping(
+                    &spec.domain,
+                    &spec.codomain,
+                    types,
+                    arena,
+                    active,
+                    overlay,
+                    depth + 1,
+                )
+            };
+            active.remove(id);
+            result
+        }
+        SpaceRef::Specialize { base, args } => {
+            if let SpaceRef::Named(id) = base.as_ref() {
+                if let Some(spec) = types.space_mapping(*id).cloned() {
+                    if spec.type_param_names.len() != args.len() {
+                        return Err(MappingCountError::Specialize(
+                            SpaceSpecializeError::ArityMismatch,
+                        ));
+                    }
+                    let mut subst = FxHashMap::default();
+                    for (&name, arg) in spec.type_param_names.iter().zip(args) {
+                        match arg {
+                            AppliedArg::Size(index) => {
+                                subst.insert(name, *index);
+                            }
+                            AppliedArg::Type(_) | AppliedArg::Policy(_) => {
+                                return Err(MappingCountError::Specialize(
+                                    SpaceSpecializeError::SortMismatch,
+                                ));
+                            }
+                        }
+                    }
+                    if !active.insert(*id) {
+                        return Err(MappingCountError::Recursion);
+                    }
+                    let result = (|| {
+                        let mut local_overlay = overlay.clone();
+                        let mut visited = FxHashSet::default();
+                        if let Some(alias) = &spec.alias {
+                            let alias = substitute_ref(
+                                alias,
+                                types,
+                                &subst,
+                                &mut local_overlay,
+                                &mut visited,
+                                depth + 1,
+                            )?;
+                            return count_ref(
+                                &alias,
+                                types,
+                                arena,
+                                active,
+                                &local_overlay,
+                                depth + 1,
+                            );
+                        }
+                        let domain = substitute_ref(
+                            &spec.domain,
+                            types,
+                            &subst,
+                            &mut local_overlay,
+                            &mut visited,
+                            depth + 1,
+                        )?;
+                        let codomain = substitute_ref(
+                            &spec.codomain,
+                            types,
+                            &subst,
+                            &mut local_overlay,
+                            &mut visited,
+                            depth + 1,
+                        )?;
+                        count_mapping(
+                            &domain,
+                            &codomain,
+                            types,
+                            arena,
+                            active,
+                            &local_overlay,
+                            depth + 1,
+                        )
+                    })();
+                    active.remove(id);
+                    return result;
+                }
+            }
+            count_rectangular(space, types, arena, overlay)
+        }
+        SpaceRef::Refine { span, .. }
+            if !overlay.contains_key(span) && types.space_refinement(*span).is_none() =>
+        {
+            Ok(None)
+        }
+        SpaceRef::Named(_) | SpaceRef::Refine { .. } | SpaceRef::Binary { .. } => {
+            count_rectangular(space, types, arena, overlay)
+        }
+    }
+}
+
+fn count_mapping(
+    domain: &SpaceRef,
+    codomain: &SpaceRef,
+    types: &mut TypeTable,
+    arena: &mut SpaceExprArena,
+    active: &mut FxHashSet<DefId>,
+    overlay: &FxHashMap<(u32, u32), SpacePredicateExpr>,
+    depth: usize,
+) -> Result<Option<SpaceMemberCount>, MappingCountError> {
+    let Some(domain) = count_ref(domain, types, arena, active, overlay, depth)? else {
+        return Ok(None);
+    };
+    let Some(codomain) = count_ref(codomain, types, arena, active, overlay, depth)? else {
+        return Ok(None);
+    };
+    Ok(Some(arena.mapping_count(domain, codomain)?))
+}
+
+fn count_rectangular(
+    space: &SpaceRef,
+    types: &mut TypeTable,
+    arena: &mut SpaceExprArena,
+    overlay: &FxHashMap<(u32, u32), SpacePredicateExpr>,
+) -> Result<Option<SpaceMemberCount>, MappingCountError> {
+    let Some(domain) = resolve_domain(space, types, overlay, 0)? else {
+        return Ok(None);
+    };
+    count_domain(&domain, types, arena)
+}
+
+fn resolve_domain(
+    space: &SpaceRef,
+    types: &mut TypeTable,
+    overlay: &FxHashMap<(u32, u32), SpacePredicateExpr>,
+    depth: usize,
+) -> Result<Option<SpaceDomainSpec>, MappingCountError> {
+    if depth >= 128 {
+        return Err(MappingCountError::Recursion);
+    }
+    match space {
+        SpaceRef::Named(id) => Ok(types.space_domain(*id).cloned()),
+        SpaceRef::Mapping { .. } => Ok(None),
+        SpaceRef::Specialize { base, args } => {
+            let Some(domain) = resolve_domain(base, types, overlay, depth + 1)? else {
+                return Ok(None);
+            };
+            domain
+                .specialize(args, types)
+                .map(Some)
+                .map_err(MappingCountError::Specialize)
+        }
+        SpaceRef::Refine { base, span } => {
+            let Some(mut domain) = resolve_domain(base, types, overlay, depth + 1)? else {
+                return Ok(None);
+            };
+            let Some(predicate) = overlay
+                .get(span)
+                .or_else(|| types.space_refinement(*span))
+                .cloned()
+            else {
+                return Ok(None);
+            };
+            domain.predicate = SpacePredicateExpr::conjoin(domain.predicate, predicate);
+            Ok(Some(domain))
+        }
+        SpaceRef::Binary { left, op, right } => {
+            let Some(left) = resolve_domain(left, types, overlay, depth + 1)? else {
+                return Ok(None);
+            };
+            let Some(right) = resolve_domain(right, types, overlay, depth + 1)? else {
+                return Ok(None);
+            };
+            if *op == radix_syntax::SpaceBinOp::Product {
+                return Ok(left.product(&right).ok());
+            }
+            left.set_operation(&right, *op, types)
+                .map(Some)
+                .map_err(|error| {
+                    MappingCountError::Specialize(match error {
+                        SpaceSetError::Unspecialized => SpaceSpecializeError::ArityMismatch,
+                        SpaceSetError::IncompatibleAxes | SpaceSetError::IncompatibleMethods => {
+                            SpaceSpecializeError::IncompatibleSpaceOperands
+                        }
+                    })
+                })
+        }
+    }
+}
+
+/// Count one resolved rectangular domain, preserving an unknown predicate.
+pub fn count_domain(
+    domain: &SpaceDomainSpec,
+    types: &TypeTable,
+    arena: &mut SpaceExprArena,
+) -> Result<Option<SpaceMemberCount>, MappingCountError> {
+    match domain
+        .cardinality(types)
+        .map_err(MappingCountError::Capacity)?
+    {
+        SpaceCardinality::Exact(value) => {
+            return Ok(Some(SpaceMemberCount::Exact(arena.constant(value.into())?)));
+        }
+        SpaceCardinality::Unknown { .. } => {}
+    }
+    if domain.predicate.constant_bool(Some(types)) != Some(true) {
+        return Ok(Some(SpaceMemberCount::UnknownPredicate));
+    }
+    let mut product = arena.constant(SpaceCount::ONE)?;
+    for axis in &domain.axes {
+        let Some(extent) = index_count(axis.extent, types, arena, 0)? else {
+            return Ok(None);
+        };
+        product = arena.product(product, extent)?;
+    }
+    Ok(Some(SpaceMemberCount::Exact(product)))
+}
+
+fn index_count(
+    index: IndexId,
+    types: &TypeTable,
+    arena: &mut SpaceExprArena,
+    depth: usize,
+) -> Result<Option<SpaceExprId>, MappingCountError> {
+    if depth >= 128 {
+        return Err(MappingCountError::Recursion);
+    }
+    let expr = types.get_index(index);
+    let id = match expr {
+        IndexExpr::Literal(n) => arena.constant(SpaceCount::from(u128::from(*n)))?,
+        IndexExpr::Param(name) => arena.symbol(format!("size#{}", name.0))?,
+        IndexExpr::Scale { base, factor } => {
+            let Some(base) = index_count(*base, types, arena, depth + 1)? else {
+                return Ok(None);
+            };
+            let factor = arena.constant(SpaceCount::from(u128::from(*factor)))?;
+            arena.product(base, factor)?
+        }
+        IndexExpr::Unspecified | IndexExpr::Tuple(_) => return Ok(None),
+        IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. }
+        | IndexExpr::Affine { .. }
+        | IndexExpr::Divide { .. }
+        | IndexExpr::Infer(_)
+        | IndexExpr::Add { .. }
+        | IndexExpr::Subtract { .. } => arena.symbol(format!("index#{}", index.0))?,
+    };
+    Ok(Some(id))
+}
+
+fn substitute_ref(
+    space: &SpaceRef,
+    types: &mut TypeTable,
+    subst: &FxHashMap<Symbol, IndexId>,
+    overlay: &mut FxHashMap<(u32, u32), SpacePredicateExpr>,
+    visited: &mut FxHashSet<(u32, u32)>,
+    depth: usize,
+) -> Result<SpaceRef, MappingCountError> {
+    if depth >= 128 {
+        return Err(MappingCountError::Recursion);
+    }
+    Ok(match space {
+        SpaceRef::Named(id) => SpaceRef::Named(*id),
+        SpaceRef::Mapping { domain, codomain } => SpaceRef::Mapping {
+            domain: Box::new(substitute_ref(
+                domain,
+                types,
+                subst,
+                overlay,
+                visited,
+                depth + 1,
+            )?),
+            codomain: Box::new(substitute_ref(
+                codomain,
+                types,
+                subst,
+                overlay,
+                visited,
+                depth + 1,
+            )?),
+        },
+        SpaceRef::Specialize { base, args } => {
+            let base = Box::new(substitute_ref(
+                base,
+                types,
+                subst,
+                overlay,
+                visited,
+                depth + 1,
+            )?);
+            let mut new_args = Vec::with_capacity(args.len());
+            for arg in args {
+                new_args.push(match arg {
+                    AppliedArg::Size(index) => AppliedArg::Size(
+                        substitute_index_expr(types, *index, subst)
+                            .map_err(MappingCountError::Arithmetic)?,
+                    ),
+                    AppliedArg::Type(ty) => AppliedArg::Type(*ty),
+                    AppliedArg::Policy(policy) => AppliedArg::Policy(policy.clone()),
+                });
+            }
+            SpaceRef::Specialize {
+                base,
+                args: new_args,
+            }
+        }
+        SpaceRef::Refine { base, span } => {
+            if visited.insert(*span) {
+                if let Some(predicate) = overlay
+                    .get(span)
+                    .or_else(|| types.space_refinement(*span))
+                    .cloned()
+                {
+                    let predicate = predicate
+                        .substitute(subst, types)
+                        .map_err(MappingCountError::Arithmetic)?;
+                    overlay.insert(*span, predicate);
+                }
+            }
+            SpaceRef::Refine {
+                base: Box::new(substitute_ref(
+                    base,
+                    types,
+                    subst,
+                    overlay,
+                    visited,
+                    depth + 1,
+                )?),
+                span: *span,
+            }
+        }
+        SpaceRef::Binary { left, op, right } => SpaceRef::Binary {
+            left: Box::new(substitute_ref(
+                left,
+                types,
+                subst,
+                overlay,
+                visited,
+                depth + 1,
+            )?),
+            op: *op,
+            right: Box::new(substitute_ref(
+                right,
+                types,
+                subst,
+                overlay,
+                visited,
+                depth + 1,
+            )?),
+        },
+    })
+}
+
+#[cfg(test)]
+#[path = "space_mapping_test.rs"]
+mod tests;

@@ -689,6 +689,15 @@ impl super::FaberCodegen<'_> {
             radix_types::SpaceRef::Refine { base, .. } => {
                 self.format_space_ref_prec(base, parent_prec, names, surface)
             }
+            radix_types::SpaceRef::Mapping { domain, codomain } => {
+                let l = self.format_space_ref_prec(domain, 1, names, surface);
+                let r = self.format_space_ref_prec(codomain, 0, names, surface);
+                if parent_prec > 0 {
+                    format!("({l} → {r})")
+                } else {
+                    format!("{l} → {r}")
+                }
+            }
             radix_types::SpaceRef::Binary { left, op, right } => {
                 let my_prec = space_binop_precedence(*op);
                 let l = self.format_space_ref_prec(left, my_prec, names, surface);

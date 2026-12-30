@@ -1046,7 +1046,8 @@ pub struct FunctionProvenanceTableWire {
 /// Version 172 carries space map positional bindings and the checked traversal marker.
 /// Version 173 adds `HirTypeFormArg::Space` to preserve authored inline space refinements in point type annotations.
 /// Version 174 adds finite function-space syntax nodes.
-pub const SCHEMA_VERSION: u32 = 174;
+/// Version 175 adds semantic mapping space references.
+pub const SCHEMA_VERSION: u32 = 175;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

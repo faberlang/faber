@@ -430,7 +430,11 @@ fn type_children(ty: &Type) -> Vec<TypeId> {
                     radix_types::SpaceRef::Refine { base, .. } => {
                         collect_space_children(base, out);
                     }
-                    radix_types::SpaceRef::Binary { left, right, .. } => {
+                    radix_types::SpaceRef::Mapping {
+                        domain: left,
+                        codomain: right,
+                    }
+                    | radix_types::SpaceRef::Binary { left, right, .. } => {
                         collect_space_children(left, out);
                         collect_space_children(right, out);
                     }

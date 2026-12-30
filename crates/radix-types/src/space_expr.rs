@@ -52,6 +52,27 @@ pub struct SpaceExprArena {
 }
 
 impl SpaceExprArena {
+    /// Count total functions using admitted member counts, never rectangular capacity.
+    /// An unknown predicate count stays unknown unless an identity determines the result.
+    pub fn mapping_count(
+        &mut self,
+        domain: SpaceMemberCount,
+        codomain: SpaceMemberCount,
+    ) -> Result<SpaceMemberCount, SpaceExprLimit> {
+        match (domain, codomain) {
+            (SpaceMemberCount::Exact(d), SpaceMemberCount::Exact(c)) => {
+                Ok(SpaceMemberCount::Exact(self.power(c, d)?))
+            }
+            (SpaceMemberCount::Exact(d), _) if self.value(d) == Some(&SpaceCount::ZERO) => {
+                Ok(SpaceMemberCount::Exact(self.constant(SpaceCount::ONE)?))
+            }
+            (_, SpaceMemberCount::Exact(c)) if self.value(c) == Some(&SpaceCount::ONE) => {
+                Ok(SpaceMemberCount::Exact(self.constant(SpaceCount::ONE)?))
+            }
+            _ => Ok(SpaceMemberCount::UnknownPredicate),
+        }
+    }
+
     fn intern(&mut self, node: Node, depth: u16) -> Result<SpaceExprId, SpaceExprLimit> {
         if let Some(id) = self.intern.get(&node) {
             return Ok(*id);

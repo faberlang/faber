@@ -146,7 +146,11 @@ pub(super) fn check_arena(
                                 }
                             }
                             radix_types::SpaceRef::Refine { base, .. } => add_space(base, add),
-                            radix_types::SpaceRef::Binary { left, right, .. } => {
+                            radix_types::SpaceRef::Mapping {
+                                domain: left,
+                                codomain: right,
+                            }
+                            | radix_types::SpaceRef::Binary { left, right, .. } => {
                                 add_space(left, add);
                                 add_space(right, add);
                             }

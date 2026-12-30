@@ -37,6 +37,13 @@ pub enum SpaceRef {
         /// Refinement block byte range `(start, end)` distinguishing distinct inline refinements.
         span: (u32, u32),
     },
+    /// Total finite mappings from each admitted domain point to a codomain point.
+    Mapping {
+        /// Input space, ordered by its compact member ordinal.
+        domain: Box<SpaceRef>,
+        /// Output space.
+        codomain: Box<SpaceRef>,
+    },
     /// Binary set-algebra operation (`A × B`, `A ∩ B`, `A ∪ B`, `A ∖ B`).
     Binary {
         /// Left operand.
@@ -63,7 +70,11 @@ impl SpaceRef {
                     })
             }
             Self::Refine { base, .. } => base.refs_in_bounds(types_len, indices_len),
-            Self::Binary { left, right, .. } => {
+            Self::Mapping {
+                domain: left,
+                codomain: right,
+            }
+            | Self::Binary { left, right, .. } => {
                 left.refs_in_bounds(types_len, indices_len)
                     && right.refs_in_bounds(types_len, indices_len)
             }

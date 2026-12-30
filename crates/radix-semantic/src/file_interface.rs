@@ -935,6 +935,13 @@ pub enum InterfaceSpaceRef {
         /// Refinement block byte range `(start, end)`.
         span: (u32, u32),
     },
+    /// Space of total functions from the domain to the codomain.
+    Mapping {
+        /// Input space.
+        domain: Box<InterfaceSpaceRef>,
+        /// Output space.
+        codomain: Box<InterfaceSpaceRef>,
+    },
     /// Binary domain algebra operation (`A × B`, `A ∩ B`, `A ∪ B`, `A ∖ B`).
     Binary {
         /// Left operand.
@@ -2112,6 +2119,22 @@ fn snapshot_space_ref(
             )?),
             span: *span,
         }),
+        radix_types::SpaceRef::Mapping { domain, codomain } => Ok(InterfaceSpaceRef::Mapping {
+            domain: Box::new(snapshot_space_ref(
+                domain,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?),
+            codomain: Box::new(snapshot_space_ref(
+                codomain,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?),
+        }),
         radix_types::SpaceRef::Binary { left, op, right } => Ok(InterfaceSpaceRef::Binary {
             left: Box::new(snapshot_space_ref(
                 left,
@@ -2602,6 +2625,10 @@ fn import_space_ref(
         InterfaceSpaceRef::Refine { base, span } => Ok(radix_types::SpaceRef::Refine {
             base: Box::new(import_space_ref(base, types, interner, resolver)?),
             span: *span,
+        }),
+        InterfaceSpaceRef::Mapping { domain, codomain } => Ok(radix_types::SpaceRef::Mapping {
+            domain: Box::new(import_space_ref(domain, types, interner, resolver)?),
+            codomain: Box::new(import_space_ref(codomain, types, interner, resolver)?),
         }),
         InterfaceSpaceRef::Binary { left, op, right } => Ok(radix_types::SpaceRef::Binary {
             left: Box::new(import_space_ref(left, types, interner, resolver)?),

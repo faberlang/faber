@@ -3127,6 +3127,32 @@ fn validate_space_expr_matches_ref(
             check_index,
         ),
         (
+            radix_hir::HirSpaceExprKind::Mapping { domain, codomain },
+            radix_types::SpaceRef::Mapping {
+                domain: expected_domain,
+                codomain: expected_codomain,
+            },
+        ) => {
+            validate_space_expr_matches_ref(
+                domain,
+                expected_domain,
+                site,
+                check_symbol,
+                check_def,
+                check_type,
+                check_index,
+            )?;
+            validate_space_expr_matches_ref(
+                codomain,
+                expected_codomain,
+                site,
+                check_symbol,
+                check_def,
+                check_type,
+                check_index,
+            )
+        }
+        (
             radix_hir::HirSpaceExprKind::Binary { left, op, right },
             radix_types::SpaceRef::Binary {
                 left: expected_left,

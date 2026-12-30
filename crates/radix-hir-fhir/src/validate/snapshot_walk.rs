@@ -392,7 +392,11 @@ pub(super) fn validate_type(
                         Ok(())
                     }
                     radix_types::SpaceRef::Refine { base, .. } => check_space_ref(base, checks),
-                    radix_types::SpaceRef::Binary { left, right, .. } => {
+                    radix_types::SpaceRef::Mapping {
+                        domain: left,
+                        codomain: right,
+                    }
+                    | radix_types::SpaceRef::Binary { left, right, .. } => {
                         check_space_ref(left, checks)?;
                         check_space_ref(right, checks)
                     }

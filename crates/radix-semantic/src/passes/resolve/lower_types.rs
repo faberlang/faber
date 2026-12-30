@@ -622,7 +622,19 @@ fn lower_space_expr_to_ref(
     types: &mut TypeTable,
 ) -> Result<Option<radix_types::SpaceRef>, TypeLowerError> {
     match &space.kind {
-        radix_syntax::SpaceExprKind::Mapping { .. } => Ok(None),
+        radix_syntax::SpaceExprKind::Mapping { domain, codomain } => {
+            let Some(domain) = lower_space_expr_to_ref(domain, resolver, interner, types)? else {
+                return Ok(None);
+            };
+            let Some(codomain) = lower_space_expr_to_ref(codomain, resolver, interner, types)?
+            else {
+                return Ok(None);
+            };
+            Ok(Some(radix_types::SpaceRef::Mapping {
+                domain: Box::new(domain),
+                codomain: Box::new(codomain),
+            }))
+        }
         radix_syntax::SpaceExprKind::Named(path) => Ok(resolver
             .resolve_space_path_def_id(path)
             .map(radix_types::SpaceRef::Named)),
