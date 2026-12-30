@@ -26,6 +26,7 @@ pub mod literal;
 mod littera_conversion;
 pub mod ops;
 pub mod option;
+pub(crate) mod product;
 mod reduction;
 mod sort;
 pub(crate) mod tensor_lift;
@@ -1717,6 +1718,17 @@ fn generate_slot_expr_control(
             mutable,
             ..
         } => {
+            let product_plan = product::plan_for_product(
+                codegen,
+                expr,
+                *mode,
+                coordinates,
+                filum.is_some(),
+                *binding,
+                *binding_ty,
+                iter,
+                block,
+            );
             let materialized = radix_codegen_shared::for_guards::materialize_for_guards(
                 block,
                 *guard_prelude_len,
@@ -1724,33 +1736,40 @@ fn generate_slot_expr_control(
                 filter.as_deref(),
                 expr.ty,
             );
-            let prev_carried = codegen.enter_carried_loop(expr.id);
-            let previous_lane = if filum.is_some() && codegen.current_kernel().is_none() {
-                codegen.lane_body.replace(Some((
-                    materialized.as_ref() as *const _,
-                    format!("_fab_lane_exit{}", expr.id.0),
-                )))
-            } else {
-                None
+            let emit_for = |writer: &mut CodeWriter| {
+                let prev_carried = codegen.enter_carried_loop(expr.id);
+                let previous_lane = if filum.is_some() && codegen.current_kernel().is_none() {
+                    codegen.lane_body.replace(Some((
+                        materialized.as_ref() as *const _,
+                        format!("_fab_lane_exit{}", expr.id.0),
+                    )))
+                } else {
+                    None
+                };
+                let result = control::generate_for_expr(
+                    codegen,
+                    *mode,
+                    coordinates,
+                    filum.is_some(),
+                    *binding,
+                    *binding_name,
+                    *binding_ty,
+                    *mutable,
+                    iter,
+                    materialized.as_ref(),
+                    writer,
+                );
+                if filum.is_some() && codegen.current_kernel().is_none() {
+                    codegen.lane_body.replace(previous_lane);
+                }
+                codegen.leave_carried_loop(prev_carried);
+                result
             };
-            let result = control::generate_for_expr(
-                codegen,
-                *mode,
-                coordinates,
-                filum.is_some(),
-                *binding,
-                *binding_name,
-                *binding_ty,
-                *mutable,
-                iter,
-                materialized.as_ref(),
-                writer,
-            );
-            if filum.is_some() && codegen.current_kernel().is_none() {
-                codegen.lane_body.replace(previous_lane);
+            if let Some(plan) = product_plan {
+                product::with_product_frame(codegen, expr.id.0, &plan, writer, emit_for)?;
+            } else {
+                emit_for(writer)?;
             }
-            codegen.leave_carried_loop(prev_carried);
-            result?;
         }
         HirExpressionKind::ForLockstep {
             sources,
@@ -1769,6 +1788,8 @@ fn generate_slot_expr_control(
                     vec![DiagnosticArg::new("issue", "swift_lockstep_thread_lane")],
                 ));
             }
+            let product_plan =
+                product::plan_lockstep_product(codegen, expr, sources, coordinates, bindings, body);
             let materialized = radix_codegen_shared::for_guards::materialize_for_guards(
                 body,
                 *guard_prelude_len,
@@ -1776,18 +1797,25 @@ fn generate_slot_expr_control(
                 filter.as_deref(),
                 expr.ty,
             );
-            let prev_carried = codegen.enter_carried_loop(expr.id);
-            let result = control::generate_lockstep_walk(
-                codegen,
-                sources,
-                coordinates,
-                bindings,
-                *mutable,
-                materialized.as_ref(),
-                writer,
-            );
-            codegen.leave_carried_loop(prev_carried);
-            result?;
+            let emit_lockstep = |writer: &mut CodeWriter| {
+                let prev_carried = codegen.enter_carried_loop(expr.id);
+                let result = control::generate_lockstep_walk(
+                    codegen,
+                    sources,
+                    coordinates,
+                    bindings,
+                    *mutable,
+                    materialized.as_ref(),
+                    writer,
+                );
+                codegen.leave_carried_loop(prev_carried);
+                result
+            };
+            if let Some(plan) = product_plan {
+                product::with_product_frame(codegen, expr.id.0, &plan, writer, emit_lockstep)?;
+            } else {
+                emit_lockstep(writer)?;
+            }
         }
         HirExpressionKind::ForFields {
             source,
