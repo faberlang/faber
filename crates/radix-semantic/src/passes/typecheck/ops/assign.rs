@@ -177,11 +177,22 @@ impl TypeChecker<'_> {
         // self-updates (`acc ← acc + 1`) see pre-store bounds, while any call/mutation
         // inside `value` has already taken effect on `range_flow`.
         let assigned_range = (!refused_value).then(|| self.range_of_expr(value));
+        let pre_store_snap = self.flow.range_flow.snapshot();
         // The store happens after its right-hand side: prove an indexed target
         // against the facts that survive it.
         self.record_store_index_proof(target);
         self.invalidate_assignment_target(target);
         if let Some(range) = assigned_range {
+            if let HirExpressionKind::Path(def_id) = target.kind {
+                self.promote_pending_when_degradation(def_id, value);
+            }
+            self.record_mut_store_fact_degradation(
+                target,
+                saved_target_range.as_ref(),
+                &pre_store_snap,
+                &range,
+                target.span,
+            );
             self.seed_assigned_integer_range(target, range);
         }
         if let HirExpressionKind::Path(def_id) = &target.kind {
@@ -425,8 +436,16 @@ impl TypeChecker<'_> {
                 route.is_none(),
             )
         });
+        let pre_store_snap = self.flow.range_flow.snapshot();
         self.invalidate_assignment_target(target);
         if let Some(range) = assigned_range {
+            self.record_mut_store_fact_degradation(
+                target,
+                saved_target_range.as_ref(),
+                &pre_store_snap,
+                &range,
+                span,
+            );
             self.seed_assigned_integer_range(target, range);
         }
         self.invalidate_loop_alias_binding(target);

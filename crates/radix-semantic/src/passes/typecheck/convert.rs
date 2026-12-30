@@ -1650,6 +1650,16 @@ impl TypeChecker<'_> {
             rounded,
             span,
         ) {
+            if result_ty != self.error_type {
+                self.warn_static_fact_lost_conversion(
+                    source,
+                    target_resolved,
+                    params,
+                    None,
+                    true,
+                    span,
+                );
+            }
             return result_ty;
         }
         // `↦` dispatch is value-transparent through applied aliases — the
@@ -1744,6 +1754,14 @@ impl TypeChecker<'_> {
 
         if let Some(recovery) = recovery {
             self.note_conversion_recovery_checked(recovery, target_resolved);
+            self.warn_static_fact_lost_conversion(
+                source,
+                target_resolved,
+                params,
+                Some(recovery),
+                route.is_none(),
+                span,
+            );
         } else {
             self.check_conversion_propagation_channel(source_ty, target_resolved, span);
             if self.numeric_conversion_can_fail(source, source_ty, target_resolved, params)
@@ -4666,7 +4684,8 @@ impl TypeChecker<'_> {
     /// Applied aliases, access markers, and inference substitutions are not
     /// expanded here. The caller must ensure an acyclic alias chain; unlike
     /// `resolve_inferred_type`, this query leaves inference variables untouched.
-    fn peel_alias_chain(&self, ty: TypeId) -> TypeId {
+    /// Make `peel_alias_chain` visible to sibling typecheck helpers.
+    pub(super) fn peel_alias_chain(&self, ty: TypeId) -> TypeId {
         let mut ty = ty;
         while let Type::Alias(_, inner) = self.types.get(ty) {
             ty = *inner;
@@ -4679,7 +4698,7 @@ impl TypeChecker<'_> {
     /// Peels alias wrappers, including ranged cells with either policy. This
     /// classification says nothing about source finiteness: rounded float
     /// sources have a separate NaN/infinity failure check.
-    fn is_policy_word(&self, ty: TypeId) -> bool {
+    pub(super) fn is_policy_word(&self, ty: TypeId) -> bool {
         matches!(
             self.types.get(self.peel_alias_chain(ty)),
             Type::ModularWord(_)

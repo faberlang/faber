@@ -172,7 +172,9 @@ const fn diagnostic_groups_for(
         DiagnosticId::UnprovenKernelIndex
         | DiagnosticId::NarrowingAnnotationGuard
         | DiagnosticId::WarnBatchHostSync
-        | DiagnosticId::WarnBatchHostSync038 => DiagnosticGroups::PERF,
+        | DiagnosticId::WarnBatchHostSync038
+        | DiagnosticId::StaticFactLostConversion
+        | DiagnosticId::StaticFactDegradedLocal => DiagnosticGroups::PERF,
         DiagnosticId::WarnPreferStringTemplate
         | DiagnosticId::WarnPreferStringTemplate018
         | DiagnosticId::PreferGuillemetQuote
@@ -2300,6 +2302,8 @@ define_diagnostic_registry! {
     (LicenseComment, "W0071", Warning),
     (UnitStepUnboundedLoop, "W0072", Warning),
     (PreferMembership, "W0073", Warning),
+    (StaticFactLostConversion, "W0074", Warning),
+    (StaticFactDegradedLocal, "W0075", Warning),
 }
 
 impl DiagnosticId {

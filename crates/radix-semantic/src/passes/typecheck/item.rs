@@ -200,6 +200,7 @@ impl TypeChecker<'_> {
                     && let Some(body) = &mut func.body
                 {
                     tc.check_test_block(body, None, func.test.as_ref());
+                    tc.flush_static_fact_degradations(body);
                 }
             });
 

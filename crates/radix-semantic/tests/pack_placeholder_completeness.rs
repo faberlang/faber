@@ -210,6 +210,8 @@ const ROW_IN_LA_AND_EN_ONLY: &[DiagnosticId] = &[
     DiagnosticId::BoundedBufferNamedPlace,
     DiagnosticId::ExplicitValueNeedsMarker,
     DiagnosticId::PreferMembership,
+    DiagnosticId::StaticFactLostConversion,
+    DiagnosticId::StaticFactDegradedLocal,
 ];
 
 fn load_pack(locale: &str) -> LocalePack {

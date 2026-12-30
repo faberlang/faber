@@ -684,6 +684,11 @@ pub(super) struct RangeSnapshot {
 }
 
 impl RangeSnapshot {
+    /// Read-only view of binding intervals captured in this snapshot.
+    pub(super) fn facts(&self) -> &FxHashMap<DefId, IntRange> {
+        &self.facts
+    }
+
     /// Strip endpoints whose live-length version differs from their source's current version,
     /// then drop facts left with no endpoints. Versions are identities, not numeric orderings.
     fn prune_stale(&mut self) {

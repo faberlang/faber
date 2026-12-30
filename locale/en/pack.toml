@@ -8239,6 +8239,14 @@ help = "write `{suggestion}`: a bounded range can be unrolled and spread across 
 message = "repeated comparisons against the same value can use `{operator}`"
 help = "replace with `{suggestion}`"
 
+[diagnostics.W0074]
+message = "this conversion discards a known static range or symbolic axis bound inside a kernel or thread lane"
+help = "assert the bound (for example `{adfirma} N ∈ 1 … max`) and bind directly without a fallback or lossy conversion"
+
+[diagnostics.W0075]
+message = "this assignment or branch merge degrades a known static range or symbolic axis bound inside a kernel or thread lane"
+help = "bind with `{sit}` using `.maximum()` / `.minimum()`, or store into a ranged integer cell such as `{exactus}<i32, 0 … C>`"
+
 [diagnostics.ERR001]
 message = "file not found"
 help = "Verify that the path exists and is accessible."

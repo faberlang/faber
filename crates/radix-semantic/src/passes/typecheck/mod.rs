@@ -169,6 +169,11 @@ mod flow_range_produce_test;
 #[cfg(test)]
 #[path = "flow_range_test.rs"]
 mod flow_range_test;
+/// Performance warnings when kernels or thread lanes discard static range/axis facts.
+mod flow_range_warn;
+#[cfg(test)]
+#[path = "flow_range_warn_test.rs"]
+mod flow_range_warn_test;
 #[cfg(test)]
 #[path = "generic_policy_test.rs"]
 mod generic_policy_test;
@@ -673,6 +678,8 @@ pub(crate) struct TypeChecker<'a> {
     lane_destination_stack: Vec<(u32, HirId)>,
     /// Active enclosing control destinations and forbidden boundaries.
     control_stack: Vec<expr::ControlFrame>,
+    /// Per-body accumulator for `W0075` static fact degradation warnings.
+    fact_warnings: flow_range_warn::FactWarningState,
 
     /// Lowering-produced error expressions already reported during checking.
     pub errored_exprs: FxHashSet<HirId>,
@@ -1142,6 +1149,7 @@ impl<'a> TypeChecker<'a> {
             comma_head_coord_stack: Vec::new(),
             lane_destination_stack: Vec::new(),
             control_stack: Vec::new(),
+            fact_warnings: flow_range_warn::FactWarningState::default(),
             errored_exprs: FxHashSet::default(),
             error_type,
         }
@@ -1428,6 +1436,7 @@ impl<'a> TypeChecker<'a> {
             let entry_is_async = hir.entry_is_async;
             self.with_body_frame(BodyFrame::for_main_entry(entry_is_async), |tc| {
                 let entry_ty = tc.check_block(entry, None);
+                tc.flush_static_fact_degradations(entry);
                 if let Some(exit_expr) = entry.expr.as_deref() {
                     if !tc.is_integer(entry_ty) {
                         tc.error_id(

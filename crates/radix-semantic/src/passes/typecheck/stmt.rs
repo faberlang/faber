@@ -705,6 +705,9 @@ impl TypeChecker<'_> {
         if namespace_alias {
             self.imports.namespace_aliases.insert(local.def_id);
         }
+        if let Some(init) = local.init.as_ref() {
+            self.promote_pending_when_degradation(local.def_id, init);
+        }
         self.seed_let_range(local);
         if !local.mutable {
             self.const_locals.insert(local.def_id);
