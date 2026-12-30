@@ -478,83 +478,10 @@ impl FnLowerer<'_> {
     ) -> Result<ValId, LowerError> {
         let spread = self.lower_typed_operand(op, cursor, completed, None)?;
         match spread {
-            LoweredValue::RuntimeArray { handle: src_handle } => {
-                if !matches!(*info.elem, ValueRepr::Physical(_)) {
-                    let imp = self.imports.array_extend();
-                    return Ok(self.call_rt_import_val(
-                        &mut cursor.insts,
-                        imp,
-                        &[handle, src_handle],
-                        Ty::Ptr,
-                    ));
-                }
-                let src_len = self.emit_array_length(&mut cursor.insts, src_handle);
-                let idx_slot = self.alloc_layout_slot(8, 8);
-                let idx_addr = self.emit_stack_addr(&mut cursor.insts, idx_slot);
-                let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
-                self.store_i64(&mut cursor.insts, idx_addr, zero);
-                let elem_clone = (*info.elem).clone();
-                let handle_slot = self.alloc_layout_slot(8, 8);
-                let handle_addr = self.emit_stack_addr(&mut cursor.insts, handle_slot);
-                cursor.insts.push(Inst {
-                    results: vec![],
-                    op: Op::Store {
-                        addr: handle_addr,
-                        offset: 0,
-                        val: handle,
-                        flags: MemFlags::natural(),
-                    },
-                });
-                self.emit_spread_loop(
-                    cursor,
-                    completed,
-                    idx_addr,
-                    src_len,
-                    |this, cur_i, body_cursor, body_completed| {
-                        let raw = this.emit_array_get(&mut body_cursor.insts, src_handle, cur_i);
-                        let val =
-                            this.decode_array_elem_value(&mut body_cursor.insts, raw, &elem_clone);
-                        let encoded = this.encode_array_elem_value(
-                            val,
-                            &elem_clone,
-                            body_cursor,
-                            body_completed,
-                        )?;
-                        let cur_h = this.alloc_val();
-                        body_cursor.insts.push(Inst {
-                            results: vec![(cur_h, Ty::Ptr)],
-                            op: Op::Load {
-                                addr: handle_addr,
-                                offset: 0,
-                                ty: Ty::Ptr,
-                                flags: MemFlags::natural(),
-                            },
-                        });
-                        let next_h = this.emit_array_push(&mut body_cursor.insts, cur_h, encoded);
-                        body_cursor.insts.push(Inst {
-                            results: vec![],
-                            op: Op::Store {
-                                addr: handle_addr,
-                                offset: 0,
-                                val: next_h,
-                                flags: MemFlags::natural(),
-                            },
-                        });
-                        Ok(())
-                    },
-                )?;
-                let out_h = self.alloc_val();
-                cursor.insts.push(Inst {
-                    results: vec![(out_h, Ty::Ptr)],
-                    op: Op::Load {
-                        addr: handle_addr,
-                        offset: 0,
-                        ty: Ty::Ptr,
-                        flags: MemFlags::natural(),
-                    },
-                });
-                Ok(out_h)
-            }
+            LoweredValue::RuntimeArray { handle: src_handle } => self
+                .lower_runtime_array_spread_from_array(
+                    handle, src_handle, op, info, cursor, completed,
+                ),
             LoweredValue::Physical {
                 addr: src_addr,
                 layout: src_layout,
@@ -569,6 +496,8 @@ impl FnLowerer<'_> {
                 else {
                     return Err(refuse("runtime-array-spread", &self.name));
                 };
+                let (elem_ty, memo_slot) =
+                    self.begin_spread_deep_copy(op, &info.elem, &mut cursor.insts);
                 let src_len = self.load_i64(&mut cursor.insts, src_addr);
                 let idx_slot = self.alloc_layout_slot(8, 8);
                 let idx_addr = self.emit_stack_addr(&mut cursor.insts, idx_slot);
@@ -604,9 +533,11 @@ impl FnLowerer<'_> {
                             src_doff_v,
                         );
                         let val = this.load_from_addr(&mut body_cursor.insts, src_e, &src_elem);
-                        let encoded = this.encode_array_elem_value(
+                        let encoded = this.encode_spread_elem(
                             val,
+                            elem_ty,
                             &elem_clone,
+                            memo_slot,
                             body_cursor,
                             body_completed,
                         )?;
