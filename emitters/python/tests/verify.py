@@ -1263,6 +1263,72 @@ main {
     json_py.write_text(run(PLUGIN, "emit", data=json_hir).stdout)
     assert run("python3", json_py).stdout == '{"k":1}\n' + ('true\n' * 18)
 
+    # Declared JSON defaults through the preview emitter: absent keys fill
+    # non-const field defaults (including under a renamed `@ json` wire key
+    # and on a `signed ∪ none` field) instead of raising ERR016, present
+    # wire keys win, a field-name key does not satisfy a renamed wire key,
+    # and a bare `optional` field fills none when its key is absent.
+    json_defaults_src = root / "json_defaults.fab"
+    json_defaults_src.write_text('''import from "norma:console"
+import from "norma:json"
+@ json
+class Defaults {
+    mut signed count = 7
+    @ json { name = "wire_label" }
+    mut string label = "fallback"
+    mut signed ∪ none bonus = 9
+    mut signed note optional
+}
+fn show(string tag, Defaults d) → void {
+    console.out ⇇ "§ count=§\\n"(tag, d.count)
+    console.out ⇇ "§ label=§\\n"(tag, d.label)
+    if d.bonus ⊨ none {
+        console.out ⇇ "§ bonus=none\\n"(tag)
+    }
+    else {
+        console.out ⇇ "§ bonus=§\\n"(tag, d.bonus)
+    }
+    if d.note ⊨ none {
+        console.out ⇇ "§ note=none\\n"(tag)
+    }
+    else {
+        console.out ⇇ "§ note=§\\n"(tag, d.note)
+    }
+}
+fn decode(string tag, string wire) → void {
+    do {
+        let json doc ← json.parse(wire) ⊥ {}
+        let Defaults d ← doc ↦ Defaults
+        show(tag, d)
+    }
+    catch err {
+        console.out ⇇ "§ failed\\n"(tag)
+    }
+}
+main {
+    decode("absent", "{}")
+    decode("present", «{"count":42,"wire_label":"provided","bonus":11,"note":5}»)
+    decode("field_name", «{"label":"field-name-value"}»)
+}
+''')
+    json_defaults_hir = run(FABER, "emit", "--target", "hir", json_defaults_src).stdout
+    json_defaults_py = root / "json_defaults.py"
+    json_defaults_py.write_text(run(PLUGIN, "emit", data=json_defaults_hir).stdout)
+    assert run("python3", json_defaults_py).stdout == (
+        "absent count=7\n"
+        "absent label=fallback\n"
+        "absent bonus=9\n"
+        "absent note=none\n"
+        "present count=42\n"
+        "present label=provided\n"
+        "present bonus=11\n"
+        "present note=5\n"
+        "field_name count=7\n"
+        "field_name label=fallback\n"
+        "field_name bonus=9\n"
+        "field_name note=none\n"
+    )
+
     fs_target = root / "sample.txt"
     fs_missing = root / "missing.txt"
     fs_src = root / "fs_shim.fab"
