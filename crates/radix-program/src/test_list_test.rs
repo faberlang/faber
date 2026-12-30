@@ -2,8 +2,11 @@ use std::fs;
 
 use radix_module::driver::Config;
 
-use super::{discover_package_tests_parse_only, parse_single_source_for_test_list};
+use super::{
+    ParsedTestInventory, discover_package_tests_parse_only, parse_single_source_for_test_list,
+};
 use crate::analyze::{TestDiscoveryScope, analyze_package_for_tests_with_scope};
+use crate::test_source_filter::TestSourceFilter;
 use crate::test_support::{test_analysis_seams, test_temp_dir};
 
 fn write_test_package_fixture(root: &std::path::Path) {
@@ -300,4 +303,208 @@ test "doubled" {
         err.iter().any(|d| d.is_error() && d.line == Some(11)),
         "expected physical line 11 in broken.fab: {err:?}"
     );
+}
+
+fn listed_file_names(inventory: &ParsedTestInventory) -> Vec<String> {
+    inventory
+        .units
+        .iter()
+        .map(|unit| {
+            unit.path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("")
+                .to_owned()
+        })
+        .collect()
+}
+
+fn observed_file_names(
+    records: &[(crate::read_observer::Kind, std::path::PathBuf)],
+    kind: crate::read_observer::Kind,
+) -> std::collections::BTreeSet<String> {
+    records
+        .iter()
+        .filter(|(recorded, _)| *recorded == kind)
+        .filter_map(|(_, path)| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+fn focused_filter(includes: &[&str]) -> TestSourceFilter {
+    TestSourceFilter {
+        include: includes
+            .iter()
+            .map(|include| (*include).to_owned())
+            .collect(),
+        exclude: Vec::new(),
+    }
+}
+
+#[test]
+fn focused_parse_only_list_skips_excluded_malformed_candidates_in_directory_entry() {
+    use crate::read_observer::{Kind, Observer};
+
+    let dir = test_temp_dir("parse-list-focused-dir");
+    write_test_package_fixture(dir.path());
+    fs::write(
+        dir.join("src/focus.proba"),
+        "+++ toml\nlocale = \"en\"\n+++ faber\ntest \"focus case\" {\n    assert 1 ≡ 1\n}\n",
+    )
+    .expect("focus.proba");
+    fs::write(
+        dir.join("src/other.proba"),
+        "+++ toml\nlocale = \"en\"\n+++ faber\ntest \"other case\" {\n    let signed x ←\n}\n",
+    )
+    .expect("other.proba");
+    fs::write(
+        dir.join("src/archive.fab"),
+        "+++ toml\nlocale = \"en\"\n+++ faber\n@ public\nfn archived() → signed { return 1 }\n+++ faber test\ntest \"archived case\" {\n    let signed x ←\n}\n",
+    )
+    .expect("archive.fab");
+    fs::write(
+        dir.join("src/colocated.fab"),
+        "+++ toml\nlocale = \"en\"\n+++ faber\n@ public\nfn colocated_value() → signed { return 2 }\n+++ faber test\ntest \"colocated case\" {\n    assert colocated_value() ≡ 2\n}\n",
+    )
+    .expect("colocated.fab");
+    fs::write(
+        dir.join("src/helper.fab"),
+        "+++ toml\nlocale = \"en\"\n+++ faber\n@ public\nfn helper_value() → signed { return 3 }\n",
+    )
+    .expect("helper.fab");
+
+    let observer = Observer::install();
+    let inventory = discover_package_tests_parse_only(
+        &Config::default(),
+        dir.path(),
+        Some(&focused_filter(&["focus.proba"])),
+        TestDiscoveryScope::PackageWide,
+        &test_analysis_seams(),
+    )
+    .expect("focused list must skip excluded malformed candidates");
+    let records = observer.collect();
+    assert_eq!(listed_file_names(&inventory), vec!["focus.proba"]);
+    assert_eq!(
+        observed_file_names(&records, Kind::Body),
+        std::collections::BTreeSet::from(["focus.proba".to_owned()]),
+        "excluded candidates must get zero content reads: {records:?}"
+    );
+    assert_eq!(
+        observed_file_names(&records, Kind::Discovery),
+        std::collections::BTreeSet::new(),
+        "directory-entry path must not probe contents during enumeration"
+    );
+    assert_eq!(
+        observed_file_names(&records, Kind::Fingerprint),
+        std::collections::BTreeSet::new(),
+        "parse-only listing must not fingerprint"
+    );
+
+    let colocated_only = discover_package_tests_parse_only(
+        &Config::default(),
+        dir.path(),
+        Some(&focused_filter(&["colocated.fab"])),
+        TestDiscoveryScope::PackageWide,
+        &test_analysis_seams(),
+    )
+    .expect("selected colocated section must list");
+    assert_eq!(
+        listed_file_names(&colocated_only),
+        vec!["colocated.fab::test"]
+    );
+
+    let both = discover_package_tests_parse_only(
+        &Config::default(),
+        dir.path(),
+        Some(&focused_filter(&["focus.proba", "colocated.fab"])),
+        TestDiscoveryScope::PackageWide,
+        &test_analysis_seams(),
+    )
+    .expect("selected standalone and colocated roots must list");
+    assert_eq!(
+        listed_file_names(&both),
+        vec!["colocated.fab::test", "focus.proba"]
+    );
+
+    for selected in ["other.proba", "archive.fab"] {
+        let err = discover_package_tests_parse_only(
+            &Config::default(),
+            dir.path(),
+            Some(&focused_filter(&[selected])),
+            TestDiscoveryScope::PackageWide,
+            &test_analysis_seams(),
+        )
+        .err()
+        .unwrap_or_else(|| panic!("selected malformed {selected} must fail closed"));
+        assert!(err.iter().any(|d| d.is_error()), "{selected}: {err:?}");
+    }
+}
+
+#[test]
+fn focused_parse_only_list_probes_only_selected_fab_in_package_wide_non_directory_entry() {
+    use crate::read_observer::{Kind, Observer};
+
+    let dir = test_temp_dir("parse-list-focused-nondir");
+    fs::create_dir_all(dir.join("src")).expect("mkdir src");
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"list_probe\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    )
+    .expect("manifest");
+    fs::write(
+        dir.join("src/main.fab"),
+        "+++ toml\nlocale = \"en\"\n+++ faber\n@ public\nfn value() → signed { return 1 }\n",
+    )
+    .expect("main.fab");
+    fs::write(
+        dir.join("src/colocated.fab"),
+        "+++ toml\nlocale = \"en\"\n+++ faber\n@ public\nfn colocated_value() → signed { return 2 }\n+++ faber test\ntest \"colocated case\" {\n    assert colocated_value() ≡ 2\n}\n",
+    )
+    .expect("colocated.fab");
+    fs::write(
+        dir.join("src/archive.fab"),
+        "+++ toml\nlocale = \"en\"\n+++ faber\n@ public\nfn archived() → signed { return 1 }\n+++ faber test\ntest \"archived case\" {\n    let signed x ←\n}\n",
+    )
+    .expect("archive.fab");
+    fs::write(
+        dir.join("src/other.proba"),
+        "+++ toml\nlocale = \"en\"\n+++ faber\ntest \"other case\" {\n    let signed x ←\n}\n",
+    )
+    .expect("other.proba");
+
+    let observer = Observer::install();
+    let inventory = discover_package_tests_parse_only(
+        &Config::default(),
+        dir.path(),
+        Some(&focused_filter(&["colocated.fab"])),
+        TestDiscoveryScope::PackageWide,
+        &test_analysis_seams(),
+    )
+    .expect("focused non-directory list must skip excluded malformed candidates");
+    let records = observer.collect();
+    assert_eq!(listed_file_names(&inventory), vec!["colocated.fab::test"]);
+    assert_eq!(
+        observed_file_names(&records, Kind::Discovery),
+        std::collections::BTreeSet::from(["colocated.fab".to_owned()]),
+        "only the selected .fab may be probed for a test section: {records:?}"
+    );
+    assert_eq!(
+        observed_file_names(&records, Kind::Body),
+        std::collections::BTreeSet::from(["colocated.fab".to_owned(), "main.fab".to_owned()]),
+        "entry root plus selected candidate, never excluded bodies: {records:?}"
+    );
+
+    let err = discover_package_tests_parse_only(
+        &Config::default(),
+        dir.path(),
+        Some(&focused_filter(&["archive.fab"])),
+        TestDiscoveryScope::PackageWide,
+        &test_analysis_seams(),
+    )
+    .err()
+    .expect("selected malformed archive must fail closed");
+    assert!(err.iter().any(|d| d.is_error()), "{err:?}");
 }

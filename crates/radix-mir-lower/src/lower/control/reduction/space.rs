@@ -323,6 +323,9 @@ impl FunctionBuilder<'_> {
         let Type::Space(space) = self.normalized_type(source.ty?).clone() else {
             return None;
         };
+        if self.types.space_mapping(space).is_some() {
+            return self.lower_mapping_reduction(space, reduction);
+        }
         self.check_space_execution_capacity(
             space,
             source.span,
@@ -767,6 +770,198 @@ impl FunctionBuilder<'_> {
             rank: descriptor.rank(),
             unfiltered: filter.is_none() && known_nonempty,
             dimensions: known_nonempty.then_some(&dimensions),
+            span: expr.span,
+        })
+    }
+
+    fn lower_mapping_reduction(&mut self, space: DefId, reduction: ReductionExpr<'_>) -> Option<MirOperand> {
+        use radix_hir::HirReductionOp as Op;
+        let ReductionExpr { op, coordinates, binding, filter, body, identity, conversion, expr, .. } = reduction;
+        if !coordinates.is_empty()
+            || reduction.group.is_some()
+            || identity.is_some()
+            || binding.is_none()
+            || body.is_none()
+            || conversion.is_some_and(|(prelude, raw)| !prelude.is_empty() || raw.is_some())
+            || !matches!(op, Op::Sum | Op::Product | Op::Count | Op::All | Op::Any)
+        {
+            self.errors.push(MirError::not_yet(
+                expr.span,
+                "mapping reduction requires an ungrouped whole-point binder and a supported fold",
+            ));
+            return None;
+        }
+        let count = self.mapping_traversal_count(space, expr.span)?;
+        let point_id = self
+            .types
+            .find_equal(&Type::Point(radix_types::SpaceRef::Named(space)))?;
+        let point_ty = MirType::semantic(point_id);
+        let result_ty = MirType::semantic(expr.ty?);
+        let body = body?;
+        let binding = binding?;
+        struct TermType(Option<TypeId>);
+        impl HirVisitor for TermType {
+            fn visit_stmt(&mut self, stmt: &HirStatement) {
+                if let HirStatementKind::Return(Some(value)) = &stmt.kind {
+                    self.0 = value.ty;
+                }
+                radix_hir::visit::walk_stmt(self, stmt);
+            }
+        }
+        let mut term = TermType(None);
+        term.visit_block(body);
+        let term_id = term.0?;
+        let term_ty = MirType::semantic(term_id);
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let integer = MirType::semantic(self.types.primitive(Primitive::Int));
+        let inf = self.mapping_inf()?;
+        let accumulator_ty = if matches!(op, Op::All | Op::Any) {
+            boolean
+        } else {
+            result_ty
+        };
+        let initial = match op {
+            Op::All => MirConstant::Bool(true),
+            Op::Any => MirConstant::Bool(false),
+            Op::Product
+                if matches!(
+                    self.types.get(accumulator_ty.semantic_id()),
+                    Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _)
+                ) =>
+            {
+                MirConstant::Float(1.0)
+            }
+            Op::Product => MirConstant::Int(1),
+            _ if matches!(
+                self.types.get(accumulator_ty.semantic_id()),
+                Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _)
+            ) =>
+            {
+                MirConstant::Float(0.0)
+            }
+            _ => MirConstant::Int(0),
+        };
+        let buckets = self.initialize_reduction_buckets(ReductionBucketSetup {
+            op,
+            count: 1,
+            initial,
+            term: term_id,
+            term_ty,
+            accumulator_ty,
+            boolean,
+            integer,
+            grouped_arg: false,
+            rank: 0,
+            span: expr.span,
+        });
+        let after = self.fresh_block(expr.span);
+        self.with_bindings_snapshot(|builder| {
+            let index = builder.next_local_id();
+            builder.storage.locals.push(MirLocalDecl {
+                id: index,
+                name: None,
+                ty: integer,
+                mutable: true,
+                span: expr.span,
+            });
+            builder.assign(
+                MirPlace::local(index),
+                MirOperand::Constant(MirConstant::Int(0)),
+                integer,
+                expr.span,
+            );
+            let point = builder.next_local_id();
+            builder.storage.locals.push(MirLocalDecl {
+                id: point,
+                name: Some(binding.1),
+                ty: point_ty,
+                mutable: true,
+                span: expr.span,
+            });
+            builder
+                .bindings
+                .insert(binding.0, LocalBinding { local: point, ty: point_ty });
+            let condition = builder.fresh_block(expr.span);
+            let visit = builder.fresh_block(expr.span);
+            let increment = builder.fresh_block(expr.span);
+            builder.terminate_current(MirTerminatorKind::Goto(condition), expr.span);
+            builder.switch_to(condition);
+            let live = builder.binary_temp(
+                MirBinOp::Lt,
+                MirOperand::Place(MirPlace::local(index)),
+                MirOperand::Constant(MirConstant::Int(count)),
+                boolean,
+                expr.span,
+            );
+            builder.terminate_current(
+                MirTerminatorKind::Branch { condition: live, then_block: visit, else_block: after },
+                expr.span,
+            );
+            builder.switch_to(visit);
+            let ordinal = builder.convert_space_operand(
+                MirOperand::Place(MirPlace::local(index)),
+                integer.semantic_id(),
+                inf,
+                expr.span,
+            )?;
+            let value = builder.mapping_construct(ordinal, point_ty, expr.span);
+            builder.assign(MirPlace::local(point), value, point_ty, expr.span);
+            if let Some(filter) = filter {
+                let value = builder.lower_expr_value(filter)?;
+                let admitted = builder.fresh_block(filter.span);
+                builder.terminate_current(
+                    MirTerminatorKind::Branch { condition: value, then_block: admitted, else_block: increment },
+                    filter.span,
+                );
+                builder.switch_to(admitted);
+            }
+            let fold = ReductionFoldContext {
+                ordered: None,
+                op,
+                term_ty,
+                accumulator_ty,
+                buckets: buckets.clone(),
+                coordinates: Vec::new(),
+                coordinate_ty: integer,
+                group: None,
+                group_dims: Vec::new(),
+                error_tensor: None,
+                dynamic_output: None,
+                element: Some(point),
+            };
+            builder.with_return_target(
+                super::super::super::ReturnTarget::ReductionFold(Box::new(fold)),
+                |builder| {
+                    builder.visit_block(body);
+                    Some(())
+                },
+            )?;
+            builder.terminate_open_current(MirTerminatorKind::Goto(increment), expr.span);
+            builder.switch_to(increment);
+            let next = builder.binary_temp(
+                MirBinOp::Add,
+                MirOperand::Place(MirPlace::local(index)),
+                MirOperand::Constant(MirConstant::Int(1)),
+                integer,
+                expr.span,
+            );
+            builder.assign(MirPlace::local(index), next, integer, expr.span);
+            builder.terminate_current(MirTerminatorKind::Goto(condition), expr.span);
+            Some(())
+        })?;
+        self.switch_to(after);
+        self.finish_tensor_reduction(TensorReductionResult {
+            op,
+            grouped: false,
+            dynamic_output: None,
+            identity: None,
+            buckets: &buckets,
+            result_ty,
+            accumulator_ty,
+            group_dims: &[],
+            rank: 0,
+            unfiltered: false,
+            dimensions: None,
             span: expr.span,
         })
     }

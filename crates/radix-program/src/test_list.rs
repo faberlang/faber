@@ -5,6 +5,23 @@
 //! library resolution, or MIR lowering. Preserves [`crate::analyze::AnalyzedProgram`] unit
 //! ordering (`module_segments` / `ModuleId` order), reader-locale selection, edition checks,
 //! frontmatter validation, and fail-closed syntax/parse diagnostics.
+//!
+//! Minimum reads for a focused run: enumeration reads directory entries and file
+//! metadata only, never source contents. Selection is applied to those paths
+//! before any candidate content is read, so an excluded candidate gets zero
+//! content reads, peels, or parses. In the directory-entry path a selected
+//! candidate gets one content read, peeled to find its test section or inline
+//! tests and parsed only if test-bearing. In the non-directory path the entry
+//! file is seeded as the root (mirroring analyze); a non-entry `.fab` file is
+//! probed for a test section only when its path is selected, and that
+//! selection-gated seeding probe is a Discovery read before the candidate's
+//! selection-dependent content read and parse in the loop below. This
+//! parse-only inventory does not resolve imports; import following belongs to
+//! the analyze root closure. Cache fingerprinting is a separate bound: when a
+//! caller hashes package inputs for the cache in test mode, every package
+//! source is hashed, excluded files included, but hashed files are never
+//! parsed, so a malformed excluded file fails neither a cache-on nor a
+//! cache-off focused run. Selected-file errors still fail closed.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -186,6 +203,8 @@ pub fn discover_package_tests_parse_only_for_spec(
         if !seen.insert(canonical.clone()) {
             continue;
         }
+        #[cfg(test)]
+        crate::read_observer::record(crate::read_observer::Kind::Body, &canonical);
         let raw_source = match fs::read_to_string(&canonical) {
             Ok(source) => source,
             Err(error) => {

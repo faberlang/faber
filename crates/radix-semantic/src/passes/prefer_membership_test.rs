@@ -444,9 +444,97 @@ fn prefer_membership_skips_mismatched_ops_operands_types_and_paren_boundaries() 
 }
 
 #[test]
+fn prefer_membership_omits_one_scalar_string_slash_backslash_chain() {
+    // `"\\"` decodes to one scalar, so both literals would infer
+    // `list<string[1]>` in an unannotated list and `string ∈ list<string[1]>`
+    // fails with E0962; W0073 must stay silent in either operand orientation.
+    let source = r#"fn is_separator(string third) → bool {
+    if third ≡ "/" or third ≡ "\\" {
+        return true
+    }
+    return false
+}
+
+fn is_reversed_separator(string third) → bool {
+    return "/" ≡ third or "\\" ≡ third
+}
+"#;
+    let fixture = analyze_en(source);
+    assert!(fixture.success(), "diagnostics: {:?}", fixture.diagnostics);
+    let warnings = membership_warnings(&fixture);
+    assert!(
+        warnings.is_empty(),
+        "one-scalar string chain must not emit W0073, got: {warnings:?}"
+    );
+}
+
+#[test]
+fn prefer_membership_omits_one_scalar_string_negative_chain() {
+    let source = r#"fn not_separator(string third) → bool {
+    return third ≢ "/" and third ≢ "\\"
+}
+
+fn not_reversed_separator(string third) → bool {
+    return "/" ≢ third and "\\" ≢ third
+}
+"#;
+    let fixture = analyze_en(source);
+    assert!(fixture.success(), "diagnostics: {:?}", fixture.diagnostics);
+    let warnings = membership_warnings(&fixture);
+    assert!(
+        warnings.is_empty(),
+        "one-scalar negative string chain must not emit W0073, got: {warnings:?}"
+    );
+}
+
+#[test]
+fn prefer_membership_omits_one_byte_ascii_chain() {
+    // `'\\'` decodes to one byte, so the list would infer `list<ascii[1]>`
+    // and fail against an unbounded `ascii` subject with E0962.
+    let source = r#"fn is_letter(ascii value) → bool {
+    return value ≡ 'a' or value ≡ '\\'
+}
+
+fn is_not_letter(ascii value) → bool {
+    return value ≢ 'a' and value ≢ '\\'
+}
+"#;
+    let fixture = analyze_en(source);
+    assert!(fixture.success(), "diagnostics: {:?}", fixture.diagnostics);
+    let warnings = membership_warnings(&fixture);
+    assert!(
+        warnings.is_empty(),
+        "one-byte ascii chain must not emit W0073, got: {warnings:?}"
+    );
+}
+
+#[test]
+fn prefer_membership_keeps_one_scalar_string_chain_with_widening_constant() {
+    // An unbounded `string` constant widens the joined list element type to
+    // `string`, so the membership rewrite type-checks and must still fire.
+    let source = r#"const string SEPARATOR = "--"
+
+fn is_separator_or_dashdash(string third) → bool {
+    return third ≡ "/" or third ≡ SEPARATOR
+}
+"#;
+    let fixture = analyze_en(source);
+    assert!(fixture.success(), "diagnostics: {:?}", fixture.diagnostics);
+    let warnings = membership_warnings(&fixture);
+    assert_eq!(warnings.len(), 1, "warnings: {warnings:?}");
+    assert_eq!(
+        arg(warnings[0], "suggestion"),
+        Some(r#"third ∈ ["/", SEPARATOR]"#)
+    );
+
+    let rewritten = apply_all_machine_fixes(source, &warnings);
+    assert_rewritten_checks_and_is_quiet_en(&rewritten);
+}
+
+#[test]
 fn prefer_membership_omits_machine_fix_without_source_text() {
     let source = r#"fn without_source(string s) → bool {
-    return s ≡ "a" or s ≡ "b"
+    return s ≡ "aa" or s ≡ "bb"
 }
 "#;
     let fixture = analyze_en(source);
@@ -463,7 +551,7 @@ fn prefer_membership_omits_machine_fix_without_source_text() {
         Target::HirFaber,
     );
     assert_eq!(warnings.len(), 1, "warnings: {warnings:?}");
-    assert_eq!(arg(&warnings[0], "suggestion"), Some(r#"s ∈ ["a", "b"]"#));
+    assert_eq!(arg(&warnings[0], "suggestion"), Some(r#"s ∈ ["aa", "bb"]"#));
     assert!(
         warnings[0].fixes.is_empty(),
         "without source text, no machine-applicable edit may be attached"

@@ -306,6 +306,13 @@ fn itera_apud_coordinates(
 ) -> IteraApud {
     let index_types = match types.get(dispatch_ty) {
         Type::Space(def_id) => {
+            if types.space_mapping(*def_id).is_some() {
+                return if has_coordinates {
+                    IteraApud::RequiresIndexed
+                } else {
+                    IteraApud::Admitted(Vec::new())
+                };
+            }
             let Some(domain) = types.space_domain(*def_id) else {
                 return IteraApud::RequiresIndexed;
             };
@@ -2081,7 +2088,7 @@ impl TypeChecker<'_> {
             None
         } else {
             self.enum_iteration_source_type(iter)
-                .or_else(|| self.space_iteration_source_type(iter))
+                .or_else(|| self.space_method_source_type(iter))
         };
         let iter_ty = if matches!(mode, radix_hir::HirForMode::Range) {
             self.check_expr_allowing_unbounded_intervallum(iter)
@@ -2371,6 +2378,11 @@ impl TypeChecker<'_> {
         } else {
             self.itera_element_type(dispatch_ty, mode, iter.span)
         };
+        if matches!(self.types.get(dispatch_ty), Type::Space(id) if self.types.space_mapping(*id).is_some())
+        {
+            self.types
+                .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
+        }
 
         // Array loop binders lower to numeric projections of a hidden element.
         // For a point, those positions denote named axes in declaration order.
