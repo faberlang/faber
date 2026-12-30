@@ -313,6 +313,19 @@ fn dense_tensor_to_bytes_signature_matches_runtime() {
     );
     let exports = runtime_exports();
     assert!(exports.contains(symbol.name));
+
+    let packed = &radix_mir_clif::abi::device::TENSOR_TO_PACKED_BYTES;
+    assert_eq!(packed.name, "__faber_clif_v1_tensor_to_packed_bytes");
+    assert_eq!(packed.params, &[I64, I32, I32]);
+    assert_eq!(packed.ret, Some(Ptr));
+    assert!(
+        RUNTIME_SYMBOLS
+            .iter()
+            .any(|entry| entry.name == packed.name),
+        "{} missing from RUNTIME_SYMBOLS",
+        packed.name
+    );
+    assert!(exports.contains(packed.name));
 }
 
 #[test]

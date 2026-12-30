@@ -124,6 +124,143 @@ pub(crate) fn packed_new_from(arena: *const Arena, bytes: &[u8]) -> *mut PackedB
     })
 }
 
+#[cfg(target_endian = "little")]
+fn packed_byte_list_from_le_words<T: Copy>(
+    arena: &Arena,
+    words: &[T],
+) -> Option<*mut PackedByteList> {
+    const { assert!(size_of::<T>() == 4) };
+    let byte_len = words.len().checked_mul(4)?;
+    isize::try_from(byte_len).ok()?;
+    let arena_ptr: *const Arena = arena;
+    if byte_len == 0 {
+        return Some(packed_new_from(arena_ptr, &[]));
+    }
+    let mut items: ArenaBuf<u8> = ArenaBuf::with_capacity(arena_ptr, byte_len);
+    // SAFETY: `words` holds `byte_len` contiguous initialized bytes, `items` has
+    // exact capacity `byte_len`, and the fresh arena buffer cannot overlap `words`.
+    unsafe {
+        std::ptr::copy_nonoverlapping(words.as_ptr().cast::<u8>(), items.items, byte_len);
+    }
+    items.length = byte_len;
+    Some(arena_ptr.put(PackedByteList { items }))
+}
+
+/// Allocate a fresh [`PackedByteList`] sized for exactly `elem_count * 4` bytes
+/// and encode each 32-bit word yielded by `words` directly into the arena buffer.
+///
+/// If `words` yields fewer than `elem_count` items, the returned length stops
+/// at the bytes actually written so uninitialized memory is never exposed.
+/// Returns `None` if `elem_count * 4` overflows `isize`.
+pub fn packed_byte_list_from_four_byte_words(
+    arena: &Arena,
+    elem_count: usize,
+    big_endian: bool,
+    words: impl Iterator<Item = u32>,
+) -> Option<*mut PackedByteList> {
+    let byte_len = elem_count.checked_mul(4)?;
+    isize::try_from(byte_len).ok()?;
+    let arena_ptr: *const Arena = arena;
+    if byte_len == 0 {
+        return Some(packed_new_from(arena_ptr, &[]));
+    }
+    let mut items: ArenaBuf<u8> = ArenaBuf::with_capacity(arena_ptr, byte_len);
+    let mut written = 0_usize;
+    for word in words.take(elem_count) {
+        let bytes = if big_endian {
+            word.to_be_bytes()
+        } else {
+            word.to_le_bytes()
+        };
+        // SAFETY: `items` has capacity `byte_len == elem_count * 4`, and
+        // `written <= (elem_count - 1) * 4`, so `written..written + 4` is in bounds.
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), items.items.add(written), 4);
+        }
+        written += 4;
+    }
+    items.length = written;
+    Some(arena_ptr.put(PackedByteList { items }))
+}
+
+/// Encode a slice of 32-bit unsigned words directly into an exact-sized [`PackedByteList`].
+///
+/// Returns `None` if `words.len() * 4` overflows `isize`.
+pub fn packed_byte_list_from_u32_bytes(
+    arena: &Arena,
+    words: &[u32],
+    big_endian: bool,
+) -> Option<*mut PackedByteList> {
+    #[cfg(target_endian = "little")]
+    if !big_endian {
+        return packed_byte_list_from_le_words(arena, words);
+    }
+    packed_byte_list_from_four_byte_words(arena, words.len(), big_endian, words.iter().copied())
+}
+
+/// Encode a slice of 32-bit signed words directly into an exact-sized [`PackedByteList`].
+///
+/// Returns `None` if `words.len() * 4` overflows `isize`.
+pub fn packed_byte_list_from_i32_bytes(
+    arena: &Arena,
+    words: &[i32],
+    big_endian: bool,
+) -> Option<*mut PackedByteList> {
+    #[cfg(target_endian = "little")]
+    if !big_endian {
+        return packed_byte_list_from_le_words(arena, words);
+    }
+    packed_byte_list_from_four_byte_words(
+        arena,
+        words.len(),
+        big_endian,
+        words.iter().map(|&word| word.cast_unsigned()),
+    )
+}
+
+/// Encode a slice of `f32` values directly into an exact-sized [`PackedByteList`], preserving
+/// the runtime's existing `f64`-carrier to binary32 bit-conversion rules.
+///
+/// Returns `None` if `values.len() * 4` overflows `isize`.
+pub fn packed_byte_list_from_f32_bytes(
+    arena: &Arena,
+    values: &[f32],
+    big_endian: bool,
+) -> Option<*mut PackedByteList> {
+    packed_byte_list_from_four_byte_words(
+        arena,
+        values.len(),
+        big_endian,
+        values
+            .iter()
+            .map(|&value| crate::numeric::f32_bits_from_carrier(f64::from(value).to_bits())),
+    )
+}
+
+/// Allocate an exact-sized zero-filled [`PackedByteList`] for `elem_count` 4-byte elements.
+///
+/// Returns `None` if `elem_count * 4` overflows `isize`.
+pub fn packed_byte_list_zeroed_four_byte(
+    arena: &Arena,
+    elem_count: usize,
+) -> Option<*mut PackedByteList> {
+    let byte_len = elem_count.checked_mul(4)?;
+    isize::try_from(byte_len).ok()?;
+    let arena_ptr: *const Arena = arena;
+    let items = if byte_len == 0 {
+        ArenaBuf::new()
+    } else {
+        let mut buf: ArenaBuf<u8> = ArenaBuf::with_capacity(arena_ptr, byte_len);
+        // SAFETY: `buf.items` has exact capacity `byte_len`.
+        unsafe {
+            std::ptr::write_bytes(buf.items, 0, byte_len);
+        }
+        buf.length = byte_len;
+        buf
+    };
+    Some(arena_ptr.put(PackedByteList { items }))
+}
+
 /// Lexicographic unsigned-byte comparison of two packed byte lists.
 pub(crate) fn packed_order(left: &PackedByteList, right: &PackedByteList) -> std::cmp::Ordering {
     left.items.as_slice().cmp(right.items.as_slice())

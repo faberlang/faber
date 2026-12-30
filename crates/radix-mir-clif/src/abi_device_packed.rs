@@ -17,6 +17,20 @@ pub const TENSOR_FROM_PACKED_BYTES: RuntimeSymbol = RuntimeSymbol {
     ret: Some(I64),
 };
 
+/// Encode a dense `i32`, `u32` or `f32` tensor's logical cells directly into an exact-sized
+/// 1 B/byte `PackedByteList`: `(handle, byte width, flags) -> packed byte list handle`.
+///
+/// Flags follow [`crate::abi::LIST_ENCODE_BYTES`] (bit 0 big-endian, bit 2 float).
+/// Contiguous row-major dense storage is read without intermediate value vectors, typed
+/// lists, tagged byte vectors, or list-to-packed repacking. Reads of device-resident cells
+/// make the required host range current first, and download failures end the run with the
+/// device error.
+pub const TENSOR_TO_PACKED_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_tensor_to_packed_bytes",
+    params: &[I64, I32, I32],
+    ret: Some(Ptr),
+};
+
 /// Build a packed tensor from a byte stream: (byte list, shape list of
 /// `TAG_INT` cells, element width, signed flag, big-endian flag) -> handle.
 /// The bridge returns the zero handle when the byte count is not

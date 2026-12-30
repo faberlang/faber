@@ -5100,6 +5100,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_SHAPE,
     device::TENSOR_FLATTEN,
     device::TENSOR_TO_BYTES,
+    device::TENSOR_TO_PACKED_BYTES,
     device::TENSOR_FROM_FLAT,
     device::TENSOR_FLAT_FAILURE,
     device::TENSOR_NARROW_CHECKED,

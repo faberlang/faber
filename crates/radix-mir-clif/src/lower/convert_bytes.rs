@@ -520,7 +520,7 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Encode a dense tensor's logical elements to bytes, routing `i32`, `u32` and `f32` directly
-    /// through `TENSOR_TO_BYTES` and keeping `TENSOR_FLATTEN` + `LIST_ENCODE_BYTES` for all
+    /// through `TENSOR_TO_PACKED_BYTES` and keeping `TENSOR_FLATTEN` + `LIST_ENCODE_BYTES` for all
     /// other dense element widths.
     pub(super) fn dense_tensor_bytes_call(
         &mut self,
@@ -530,7 +530,7 @@ impl FunctionLower<'_, '_> {
         bytes: u32,
         float: bool,
         wide: bool,
-    ) -> Lowered<Option<super::Value>> {
+    ) -> Lowered<(super::Value, Rep)> {
         let resolved = resolve(self.state.input.types, element);
         let big = if wide {
             self.byte_order_flag(conversion, "tensor byte conversion without a byte order")?
@@ -555,10 +555,19 @@ impl FunctionLower<'_, '_> {
             Type::SizedNumeric(Primitive::Int, NumericWidth::U32 | NumericWidth::I32)
                 | Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
         ) {
-            self.call_runtime(&abi::device::TENSOR_TO_BYTES, &[tensor, width, flags])
+            let packed = self
+                .call_runtime(
+                    &abi::device::TENSOR_TO_PACKED_BYTES,
+                    &[tensor, width, flags],
+                )?
+                .ok_or_else(|| Decline::new("tensor byte encoding result"))?;
+            Ok((packed, Rep::PackedBytes))
         } else {
             let list = self.dense_tensor_list(tensor, element)?;
-            self.call_runtime(&abi::LIST_ENCODE_BYTES, &[list, width, flags])
+            let raw = self
+                .call_runtime(&abi::LIST_ENCODE_BYTES, &[list, width, flags])?
+                .ok_or_else(|| Decline::new("tensor byte encoding result"))?;
+            Ok((raw, Rep::List))
         }
     }
 
