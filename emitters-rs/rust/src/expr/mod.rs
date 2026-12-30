@@ -1326,6 +1326,7 @@ fn generate_optional_type_check_with_emitter(
                 .writer
                 .write(&crate::heritage::union_member_variant_name(
                     emitter.codegen,
+                    source_members,
                     *member,
                     emitter.types,
                 ));
@@ -1535,6 +1536,7 @@ fn generate_expr_with_emitter_inner(
                     .union_wrapper_name_for(&members, emitter.types);
                 let variant = crate::heritage::union_member_variant_name(
                     emitter.codegen,
+                    &members,
                     *member,
                     emitter.types,
                 );
@@ -2236,6 +2238,7 @@ fn generate_expr_with_emitter_inner(
                         .writer
                         .write(&crate::heritage::union_member_variant_name(
                             emitter.codegen,
+                            &source_members,
                             *member,
                             emitter.types,
                         ));
@@ -4008,6 +4011,7 @@ fn generate_expr_as_type(
                 .writer
                 .write(&crate::heritage::union_member_variant_name(
                     emitter.codegen,
+                    &members,
                     *member,
                     emitter.types,
                 ));
@@ -4019,8 +4023,12 @@ fn generate_expr_as_type(
                 && source_expr_ty(emitter, expr)
                     .is_some_and(|ty| emitter.types.is_assignable(ty, **member))
         }) {
-            let variant =
-                crate::heritage::union_member_variant_name(emitter.codegen, *member, emitter.types);
+            let variant = crate::heritage::union_member_variant_name(
+                emitter.codegen,
+                &members,
+                *member,
+                emitter.types,
+            );
             emitter.writer.write(&wrapper);
             emitter.writer.write("::");
             emitter.writer.write(&variant);

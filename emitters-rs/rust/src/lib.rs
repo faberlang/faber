@@ -30,6 +30,9 @@ mod space_admission_test;
 #[path = "target_import_test.rs"]
 mod target_import_test;
 #[cfg(test)]
+#[path = "union_member_disambiguation_test.rs"]
+mod union_member_disambiguation_test;
+#[cfg(test)]
 #[path = "wasm_codegen_fixes_test.rs"]
 mod wasm_codegen_fixes_test;
 

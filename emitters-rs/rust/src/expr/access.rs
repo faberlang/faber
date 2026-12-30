@@ -548,8 +548,12 @@ fn generate_union_field_expr(
     emitter.generate_narrowed_use(object)?;
     emitter.writer.write(") {");
     for member in members {
-        let variant =
-            crate::heritage::union_member_variant_name(emitter.codegen, *member, emitter.types);
+        let variant = crate::heritage::union_member_variant_name(
+            emitter.codegen,
+            members,
+            *member,
+            emitter.types,
+        );
         let shape = union_member_projection_shape(emitter, *member, field);
         emitter.writer.write(" ");
         emitter.writer.write(&wrapper);

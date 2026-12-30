@@ -220,7 +220,7 @@ pub(crate) fn generate_type_test_pattern(
         && crate::heritage::union_is_nominal(&members, types)
     {
         let wrapper = codegen.union_wrapper_name_for(&members, types);
-        let variant = crate::heritage::union_member_variant_name(codegen, *ty, types);
+        let variant = crate::heritage::union_member_variant_name(codegen, &members, *ty, types);
         writer.write(&wrapper);
         writer.write("::");
         writer.write(&variant);

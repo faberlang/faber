@@ -126,11 +126,10 @@ impl<'a> HeritageGraph<'a> {
     }
 }
 
-/// Sanitize a Faber name into one Rust identifier segment.
-pub(crate) fn sanitize_ident(name: &str) -> String {
-    let last = name.rsplit("::").next().unwrap_or(name);
-    let mut out = String::with_capacity(last.len());
-    for ch in last.chars() {
+/// Sanitize a single path segment into one Rust identifier fragment.
+fn sanitize_ident_segment(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    for ch in segment.chars() {
         if ch.is_ascii_alphanumeric() || ch == '_' {
             out.push(ch);
         } else {
@@ -141,6 +140,26 @@ pub(crate) fn sanitize_ident(name: &str) -> String {
         out.insert(0, '_');
     }
     out
+}
+
+/// Sanitize a Faber name into one Rust identifier segment.
+pub(crate) fn sanitize_ident(name: &str) -> String {
+    let last = name.rsplit("::").next().unwrap_or(name);
+    sanitize_ident_segment(last)
+}
+
+/// Sanitize a module-qualified path into one Rust identifier segment.
+///
+/// Leading `crate::` is omitted so names stay concise; path separators become
+/// `__` so `a::b::T` and `a_b::T` do not collapse together.
+fn sanitize_path(path: &str) -> String {
+    let trimmed = path.strip_prefix("crate::").unwrap_or(path);
+    trimmed
+        .split("::")
+        .filter(|segment| !segment.is_empty())
+        .map(sanitize_ident_segment)
+        .collect::<Vec<_>>()
+        .join("__")
 }
 
 /// Whether a payload type renders as an unsized `dyn Trait` dispatch type:
@@ -495,12 +514,13 @@ fn generate_union_wrappers(
         } else {
             writer.writeln("#[derive(Clone, Debug)]");
         }
+        let variants = union_member_variant_names(codegen, &members, types);
         writer.write("pub enum ");
         writer.write(&name);
         writer.writeln(" {");
         writer.indented(|writer| {
-            for member in &members {
-                writer.write(&union_member_variant_name(codegen, *member, types));
+            for (member, variant) in members.iter().zip(&variants) {
+                writer.write(variant);
                 writer.write("(");
                 writer.write(&union_member_payload_type(codegen, *member, types));
                 writer.writeln("),");
@@ -516,8 +536,7 @@ fn generate_union_wrappers(
                 writer.indented(|writer| {
                     writer.writeln("match self {");
                     writer.indented(|writer| {
-                        for member in &members {
-                            let variant = union_member_variant_name(codegen, *member, types);
+                        for (member, variant) in members.iter().zip(&variants) {
                             if crate::types::type_is_function_value(*member, types) {
                                 writer.writeln(&format!(
                                     "Self::{variant}(_) => f.write_str(\"<closure>\"),"
@@ -566,8 +585,7 @@ fn generate_union_wrappers(
                 writer.indented(|writer| {
                     writer.writeln("match self {");
                     writer.indented(|writer| {
-                        for member in &members {
-                            let variant = union_member_variant_name(codegen, *member, types);
+                        for (member, variant) in members.iter().zip(&variants) {
                             if crate::decl::is_builtin_fault_enum_type(codegen, *member, types) {
                                 writer.writeln(&format!(
                                     "Self::{variant}(value) => ::core::fmt::Display::fmt(value, f),"
@@ -631,18 +649,17 @@ fn generate_union_wrappers(
             });
             writer.writeln("}");
         }
-        if let Some(member) = members.iter().find(|member| {
+        if let Some((member, variant)) = members.iter().zip(&variants).find(|(member, _)| {
             !matches!(
                 types.get(**member),
                 Type::Interface(_) | Type::Intersection(_)
             ) && !crate::types::type_is_function_value(**member, types)
         }) {
-            let variant = union_member_variant_name(codegen, *member, types);
             let payload = union_member_payload_type(codegen, *member, types);
             writer.writeln(&format!("impl faber::FaberZero for {name} {{"));
             writer.indented(|writer| {
                 writer.write("fn faber_zero() -> Self { Self::");
-                writer.write(&variant);
+                writer.write(variant);
                 writer.write("(<");
                 writer.write(&payload);
                 writer.writeln(" as faber::FaberZero>::faber_zero()) }");
@@ -651,11 +668,10 @@ fn generate_union_wrappers(
         }
         writer.newline();
 
-        for member in &members {
+        for (member, variant) in members.iter().zip(&variants) {
             if crate::types::type_is_function_value(*member, types) {
                 continue;
             }
-            let variant = union_member_variant_name(codegen, *member, types);
             let payload = union_member_payload_type(codegen, *member, types);
             let wrap = if matches!(types.get(*member), Type::Interface(_)) {
                 format!("Self::{variant}(Box::new(value))")
@@ -673,8 +689,8 @@ fn generate_union_wrappers(
     Ok(())
 }
 
-/// Variant name for one canonical union member.
-pub(crate) fn union_member_variant_name(
+/// Base (leaf) variant name for one union member.
+fn union_member_base_variant_name(
     codegen: &RustCodegen<'_>,
     member: TypeId,
     types: &TypeTable,
@@ -721,6 +737,135 @@ pub(crate) fn union_member_variant_name(
     }
 }
 
+/// Module-qualified variant name used when two or more members of the same
+/// union share a leaf base name.
+fn union_member_qualified_variant_name(
+    codegen: &RustCodegen<'_>,
+    member: TypeId,
+    types: &TypeTable,
+    fallback: &str,
+) -> String {
+    let qualified = match types.get(member) {
+        Type::Struct(def_id) | Type::Enum(def_id) | Type::Interface(def_id) => {
+            sanitize_path(&codegen.rust_type_path_for_def(*def_id))
+        }
+        Type::Func(sig) => {
+            let carrier = sanitize_path(&crate::types::type_to_rust(codegen, member, types));
+            format!(
+                "{carrier}_c{}p{}r{}s{}a{}g{}",
+                u8::from(sig.is_capturing),
+                u8::from(sig.is_pure),
+                u8::from(sig.is_readonly),
+                u8::from(sig.is_static),
+                u8::from(sig.is_async),
+                u8::from(sig.is_generator)
+            )
+        }
+        _ => sanitize_path(&crate::types::type_to_rust(codegen, member, types)),
+    };
+    if qualified.is_empty() {
+        fallback.to_owned()
+    } else {
+        qualified
+    }
+}
+
+/// Variant names for every member of one canonical union, in member order.
+///
+/// Unique base names keep their existing spelling so unaffected unions and
+/// wrappers do not churn. Any group of members sharing a base name is
+/// disambiguated using each member's sanitized module-qualified Rust path;
+/// if two distinct members still collide, a deterministic `_d<def_id>` or
+/// `_m<index>` suffix breaks the remaining tie.
+pub(crate) fn union_member_variant_names(
+    codegen: &RustCodegen<'_>,
+    members: &[TypeId],
+    types: &TypeTable,
+) -> Vec<String> {
+    let base: Vec<String> = members
+        .iter()
+        .map(|member| union_member_base_variant_name(codegen, *member, types))
+        .collect();
+    let mut base_counts: FxHashMap<&str, usize> = FxHashMap::default();
+    for name in &base {
+        *base_counts.entry(name.as_str()).or_insert(0) += 1;
+    }
+
+    let mut names: Vec<String> = members
+        .iter()
+        .zip(&base)
+        .map(|(member, short)| {
+            if base_counts.get(short.as_str()).copied().unwrap_or(0) > 1 {
+                union_member_qualified_variant_name(codegen, *member, types, short)
+            } else {
+                short.clone()
+            }
+        })
+        .collect();
+
+    let mut name_counts: FxHashMap<String, usize> = FxHashMap::default();
+    for name in &names {
+        *name_counts.entry(name.clone()).or_insert(0) += 1;
+    }
+    if name_counts.values().any(|count| *count > 1) {
+        let mut seen: FxHashMap<String, usize> = FxHashMap::default();
+        for (index, member) in members.iter().enumerate() {
+            if name_counts.get(&names[index]).copied().unwrap_or(0) > 1 {
+                let candidate = match types.get(*member) {
+                    Type::Struct(def_id) | Type::Enum(def_id) | Type::Interface(def_id) => {
+                        format!("{}_d{}", names[index], def_id.0)
+                    }
+                    _ => {
+                        let occ = seen.entry(names[index].clone()).or_insert(0);
+                        let suffix = *occ;
+                        *occ += 1;
+                        format!("{}_m{suffix}", names[index])
+                    }
+                };
+                names[index] = candidate;
+            }
+        }
+        let mut used: FxHashSet<String> = FxHashSet::default();
+        for name in &mut names {
+            if !used.insert(name.clone()) {
+                let mut n = 1usize;
+                loop {
+                    let alt = format!("{name}_{n}");
+                    if used.insert(alt.clone()) {
+                        *name = alt;
+                        break;
+                    }
+                    n += 1;
+                }
+            }
+        }
+    }
+
+    names
+}
+
+/// Variant name for one canonical union member within `members`.
+pub(crate) fn union_member_variant_name(
+    codegen: &RustCodegen<'_>,
+    members: &[TypeId],
+    member: TypeId,
+    types: &TypeTable,
+) -> String {
+    let index = members
+        .iter()
+        .position(|candidate| *candidate == member)
+        .or_else(|| {
+            members
+                .iter()
+                .position(|candidate| types.equals(*candidate, member))
+        });
+    if let Some(index) = index {
+        let names = union_member_variant_names(codegen, members, types);
+        return names[index].clone();
+    }
+    union_member_base_variant_name(codegen, member, types)
+}
+
 /// Payload type for one union member: primitives and sized nominals inline,
 /// interfaces boxed (`Box<dyn Trait>` — the spec's wrapper shape).
 pub(crate) fn union_member_payload_type(
@@ -747,9 +892,9 @@ pub(crate) fn union_wrapper_name(
     types: &TypeTable,
 ) -> String {
     let mut name = String::from("__U");
-    for member in members {
+    for variant in union_member_variant_names(codegen, members, types) {
         name.push('_');
-        name.push_str(&union_member_variant_name(codegen, *member, types));
+        name.push_str(&variant);
     }
     name
 }

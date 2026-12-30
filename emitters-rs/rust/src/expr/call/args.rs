@@ -112,8 +112,12 @@ fn write_mut_union_place_arg(
     let wrapper = emitter
         .codegen
         .union_wrapper_name_for(&members, emitter.types);
-    let variant =
-        crate::heritage::union_member_variant_name(emitter.codegen, *member, emitter.types);
+    let variant = crate::heritage::union_member_variant_name(
+        emitter.codegen,
+        &members,
+        *member,
+        emitter.types,
+    );
 
     // A temporary wrapper lets dispatch mutate its active member. The guard's
     // destructor restores that member into the concrete caller place at the end
