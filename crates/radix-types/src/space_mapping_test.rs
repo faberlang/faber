@@ -288,3 +288,31 @@ fn space_mapping_generic_inline_refinement_has_scoped_substitution() {
         assert_eq!(types.space_refinement(span), Some(&predicate));
     }
 }
+
+#[test]
+fn space_mapping_numeric_budget_distinguishes_unresolved_and_wide() {
+    let mut types = TypeTable::new();
+    let input = domain(&mut types, 41, 65_535);
+    let over = domain(&mut types, 42, 131_072);
+    let bit = domain(&mut types, 43, 2);
+    let mapping = |domain: SpaceRef| SpaceRef::Mapping {
+        domain: Box::new(domain),
+        codomain: Box::new(bit.clone()),
+    };
+    assert_eq!(
+        numeric_count(&mapping(input), &mut types).map(|count| count.bit_len()),
+        Ok(65_536)
+    );
+    assert_eq!(
+        numeric_count(&mapping(over), &mut types),
+        Err(MappingNumericError::BudgetExceeded)
+    );
+    let mut symbolic = types.space_domain(DefId(41)).unwrap().clone();
+    symbolic.space_def_id = DefId(44);
+    symbolic.axes[0].extent = types.intern_index(IndexExpr::Param(Symbol(77)));
+    types.register_space_domain(DefId(44), symbolic);
+    assert_eq!(
+        numeric_count(&mapping(SpaceRef::Named(DefId(44))), &mut types),
+        Err(MappingNumericError::Unresolved)
+    );
+}
