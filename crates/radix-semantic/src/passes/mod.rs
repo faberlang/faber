@@ -651,3 +651,6 @@ mod targeted_control_test;
 
 #[cfg(test)]
 mod kernel_requirements_narrow_test;
+
+#[cfg(test)]
+mod kernel_requirements_ascribed_bounds_test;

@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/kernel_requirements_ascribed_bounds_test.rs::ascribed_literal_bounds_reject_unguarded_overflow_and_post_branch_doubling"
+locale = "en"
+diagnostics = ["E0696"]
+
++++ faber
+# Overflow-admitting ascribed literal bounds ([-5e18, 5e18]) must still report
+# E0696 when doubling x because [-1e19, 1e19] fits neither i64 nor u64.
+@ public
+kernel overflow_ascribed_bound(tensor<i64, [4]> src, mut tensor<i64, [4]> dst) → void {
+    for from dst at [i] thread lane {
+        let i64 x ← src[[i]]
+        assert x ∈ (-5000000000000000000 ∷ i64) … (5000000000000000000 ∷ i64)
+        dst[[i]] ← x + x
+    }
+}
+
+main {}
