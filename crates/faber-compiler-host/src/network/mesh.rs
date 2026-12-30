@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 
 const PUMP_POLL_MS: i64 = 25;
 const PUMP_MAX_BATCH: i64 = 64;
+const MAX_PENDING_REQUESTS: usize = MAX_RECORDED_EVENTS;
+const PENDING_OVERLOAD_ERROR: &str = "mesh node pending request capacity exceeded";
 const STOP_WAIT_TIMEOUT: Duration = Duration::from_millis(300);
 const DEFAULT_LINK_WAIT_MS: u64 = 2_000;
 const DEFAULT_CALL_ROUTE_WAIT_MS: u64 = 500;
@@ -51,6 +53,7 @@ struct MeshCallOutcome {
     error: Option<String>,
 }
 
+#[derive(Clone)]
 struct RecordedMeshEvent {
     seq: u64,
     in_id: i64,
@@ -60,6 +63,12 @@ struct RecordedMeshEvent {
     pending: bool,
     replied: bool,
     cancelled: bool,
+}
+
+#[derive(Default)]
+struct MeshNodeEventState {
+    events: VecDeque<RecordedMeshEvent>,
+    pending_requests: BTreeMap<i64, RecordedMeshEvent>,
 }
 
 impl RecordedMeshEvent {
@@ -90,13 +99,11 @@ struct MeshNodeEntry {
     running: AtomicBool,
     done_signal: DoneSignalSlot,
     pending_calls: Mutex<HashMap<i64, mpsc::Sender<MeshCallOutcome>>>,
-    events: Mutex<VecDeque<RecordedMeshEvent>>,
+    state: Mutex<MeshNodeEventState>,
 }
 
 impl MeshNodeEntry {
-    fn summary(&self) -> Value {
-        let events = lock_unpoisoned(&self.events);
-        let pending = events.iter().filter(|e| e.pending).count();
+    fn summary_from_state(&self, state: &MeshNodeEventState) -> Value {
         let task_id = lock_unpoisoned(&self.task_id).map(|id| id.to_string());
         json!({
             "handle": self.handle,
@@ -107,32 +114,90 @@ impl MeshNodeEntry {
             "running": self.running.load(Ordering::Acquire),
             "notify": self.notify,
             "echo": self.echo,
-            "recorded_events": events.len(),
-            "pending_requests": pending,
+            "recorded_events": state.events.len(),
+            "pending_requests": state.pending_requests.len(),
         })
     }
 
-    fn record_event(&self, event: RecordedMeshEvent) {
-        let mut guard = lock_unpoisoned(&self.events);
-        if guard.len() >= MAX_RECORDED_EVENTS {
-            drop(guard.pop_front());
+    fn summary(&self) -> Value {
+        let state = lock_unpoisoned(&self.state);
+        self.summary_from_state(&state)
+    }
+
+    fn events_snapshot(
+        &self,
+        since_seq: u64,
+        pending_only: bool,
+        limit: usize,
+    ) -> (Value, Vec<Value>) {
+        let state = lock_unpoisoned(&self.state);
+        let events = if pending_only {
+            let mut pending: Vec<&RecordedMeshEvent> = state
+                .pending_requests
+                .values()
+                .filter(|e| e.seq > since_seq)
+                .collect();
+            pending.sort_by_key(|e| e.seq);
+            pending
+                .into_iter()
+                .take(limit)
+                .map(RecordedMeshEvent::to_json)
+                .collect()
+        } else {
+            state
+                .events
+                .iter()
+                .filter(|e| e.seq > since_seq)
+                .take(limit)
+                .map(RecordedMeshEvent::to_json)
+                .collect()
+        };
+        (self.summary_from_state(&state), events)
+    }
+
+    fn record_event(&self, event: RecordedMeshEvent) -> bool {
+        let mut state = lock_unpoisoned(&self.state);
+        if event.pending {
+            if !state.pending_requests.contains_key(&event.in_id)
+                && state.pending_requests.len() >= MAX_PENDING_REQUESTS
+            {
+                return false;
+            }
+            state.pending_requests.insert(event.in_id, event.clone());
         }
-        guard.push_back(event);
+        if state.events.len() >= MAX_RECORDED_EVENTS {
+            drop(state.events.pop_front());
+        }
+        state.events.push_back(event);
+        true
     }
 
     fn mark_replied(&self, in_id: i64) {
-        let mut guard = lock_unpoisoned(&self.events);
-        if let Some(item) = guard.iter_mut().rev().find(|e| e.in_id == in_id) {
+        let mut state = lock_unpoisoned(&self.state);
+        state.pending_requests.remove(&in_id);
+        if let Some(item) = state.events.iter_mut().rev().find(|e| e.in_id == in_id) {
             item.pending = false;
             item.replied = true;
         }
     }
 
     fn mark_cancelled(&self, in_id: i64) {
-        let mut guard = lock_unpoisoned(&self.events);
-        if let Some(item) = guard.iter_mut().rev().find(|e| e.in_id == in_id) {
+        let mut state = lock_unpoisoned(&self.state);
+        state.pending_requests.remove(&in_id);
+        if let Some(item) = state.events.iter_mut().rev().find(|e| e.in_id == in_id) {
             item.pending = false;
             item.cancelled = true;
+        }
+    }
+
+    fn clear_pending_requests(&self) {
+        let mut state = lock_unpoisoned(&self.state);
+        state.pending_requests.clear();
+        for item in &mut state.events {
+            if item.pending {
+                item.pending = false;
+                item.cancelled = true;
+            }
         }
     }
 
@@ -189,6 +254,7 @@ impl MeshRegistry {
     fn stop_entry(entry: &MeshNodeEntry) -> bool {
         entry.stop_flag.store(true, Ordering::Release);
         entry.fail_pending_calls("mesh node stopped");
+        entry.clear_pending_requests();
         wait_done_signal(&entry.done_signal, STOP_WAIT_TIMEOUT * 2)
     }
 
@@ -294,7 +360,7 @@ impl AgentTool for MeshNodeStartTool {
             running: AtomicBool::new(true),
             done_signal: Mutex::new(None),
             pending_calls: Mutex::new(HashMap::new()),
-            events: Mutex::new(VecDeque::new()),
+            state: Mutex::new(MeshNodeEventState::default()),
         });
         lock_unpoisoned(&self.manager.mesh.nodes).insert(handle, Arc::clone(&entry));
 
@@ -710,16 +776,11 @@ impl AgentTool for MeshEventsTool {
         let pending_only = optional_bool(arguments, "pending_only", false)?;
         let limit = usize::try_from(optional_u64(arguments, "limit", 50, 1, 256)?).unwrap_or(50);
 
-        let events: Vec<Value> = lock_unpoisoned(&entry.events)
-            .iter()
-            .filter(|e| e.seq > since_seq && (!pending_only || e.pending))
-            .take(limit)
-            .map(RecordedMeshEvent::to_json)
-            .collect();
+        let (node, events) = entry.events_snapshot(since_seq, pending_only, limit);
         let routes = query_mesh_json("mesh:routes", handle);
         let stats = query_mesh_json("mesh:stats", handle);
         let payload = json!({
-            "node": entry.summary(),
+            "node": node,
             "routes": routes,
             "stats": stats,
             "events": events,
@@ -841,6 +902,7 @@ fn run_mesh_pump(
     control.on_cancel(move || {
         cancel_entry.stop_flag.store(true, Ordering::Release);
         cancel_entry.fail_pending_calls("mesh node cancelled");
+        cancel_entry.clear_pending_requests();
     });
 
     while !entry.stop_flag.load(Ordering::Acquire) && !control.is_cancelled() {
@@ -886,6 +948,7 @@ fn run_mesh_pump(
     // observe a removed handle before the first call has finished teardown.
     let stopped = faber_leaf::serve("mesh:stop_node", &[Arg::Int(entry.handle)]);
     entry.fail_pending_calls("mesh node stopped");
+    entry.clear_pending_requests();
     entry.running.store(false, Ordering::Release);
     if !matches!(stopped, Some(Ok(Reply::Bool(true)))) {
         return TaskOutcome::ShutdownUnconfirmed("mesh node shutdown unconfirmed".to_owned());
@@ -946,7 +1009,8 @@ fn handle_mesh_request_event(
         }
     });
 
-    let replied = if let Some(reply_val) = auto_reply {
+    let mut replied = auto_reply.is_some();
+    if let Some(reply_val) = auto_reply {
         drop(faber_leaf::serve(
             "mesh:reply",
             &[
@@ -955,13 +1019,10 @@ fn handle_mesh_request_event(
                 json_to_leaf_arg(&reply_val),
             ],
         ));
-        true
-    } else {
-        false
-    };
+    }
 
     let seq = manager.mesh.next_event_seq.fetch_add(1, Ordering::Relaxed);
-    entry.record_event(RecordedMeshEvent {
+    let event = RecordedMeshEvent {
         seq,
         in_id,
         route: route.clone(),
@@ -970,12 +1031,35 @@ fn handle_mesh_request_event(
         pending: !replied,
         replied,
         cancelled: false,
-    });
+    };
+    let mut overloaded = false;
+    if !entry.record_event(event.clone()) {
+        overloaded = true;
+        replied = true;
+        drop(faber_leaf::serve(
+            "mesh:reply_error",
+            &[
+                Arg::Int(entry.handle),
+                Arg::Int(in_id),
+                Arg::Str(PENDING_OVERLOAD_ERROR.to_owned()),
+            ],
+        ));
+        let _ = entry.record_event(RecordedMeshEvent {
+            pending: false,
+            replied: true,
+            ..event
+        });
+    }
 
     if entry.notify {
         let raw_payload = payload.to_string();
         let (snippet, _) = truncate_utf8_preview(&raw_payload, 512);
-        let note = if replied {
+        let note = if overloaded {
+            format!(
+                "mesh node {} (handle {}) rejected in_id={} route={} ({PENDING_OVERLOAD_ERROR})\n{}",
+                entry.node_id, entry.handle, in_id, route, snippet
+            )
+        } else if replied {
             format!(
                 "mesh node {} (handle {}) auto-replied to in_id={} route={}\n{}",
                 entry.node_id, entry.handle, in_id, route, snippet
