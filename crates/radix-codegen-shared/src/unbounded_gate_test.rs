@@ -543,3 +543,238 @@ fn device_only_plugin_inf_admission_is_scoped_to_kernel_unit() {
             .is_err()
     );
 }
+
+#[test]
+fn scan_device_unit_reports_external_refs_without_visiting_unrelated_defs() {
+    use super::{DeviceUnitScan, DeviceUnitVisited, scan_device_unit_for_inf};
+    use radix_hir::{
+        DefId, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirId, HirItem,
+        HirItemKind, HirModule, HirStatement, HirStatementKind,
+    };
+    use radix_lexer::{Interner, Span, Symbol};
+
+    fn make_func(
+        name: Symbol,
+        is_kernel: bool,
+        ret_ty: Option<radix_types::TypeId>,
+        stmts: Vec<HirStatement>,
+    ) -> HirFunction {
+        HirFunction {
+            name,
+            type_params: Vec::new(),
+            params: Vec::new(),
+            cli_args: None,
+            ret_ty,
+            err_ty: None,
+            body: Some(HirBlock {
+                statements: stmts,
+                expr: None,
+                span: Span::default(),
+                discipline: Default::default(),
+                breakable: None,
+                end: None,
+            }),
+            posture: Default::default(),
+            is_async: false,
+            is_generator: false,
+            is_capturing: false,
+            is_pure: false,
+            is_readonly: false,
+            is_static: false,
+            is_arena: false,
+            is_kernel,
+            test: None,
+            field_walk_template: false,
+            field_walk_instance: false,
+        }
+    }
+
+    fn make_item(id: u32, kind: HirItemKind) -> HirItem {
+        HirItem {
+            id: HirId(id),
+            def_id: DefId(id),
+            annotations: Vec::new(),
+            kind,
+            span: Span::default(),
+        }
+    }
+
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let i32_ty = types.primitive(Primitive::Int);
+    let inf_ty = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+    let imported_struct_def = DefId(900);
+    let imported_struct_ty = types.intern(radix_types::Type::Struct(imported_struct_def));
+    let namespace_def = DefId(901);
+    let selective_def = DefId(902);
+    let imported_const_def = DefId(903);
+
+    let kernel_name = interner.intern("dev_kernel");
+    let host_name = interner.intern("host_only");
+    let ns_fn = interner.intern("ns_helper");
+    let imported_method = interner.intern("bad_method");
+    let const_member = interner.intern("BIG_CONST");
+
+    let call_ns = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Call(
+            Box::new(HirExpression {
+                id: HirId(2),
+                kind: HirExpressionKind::Field(
+                    Box::new(HirExpression {
+                        id: HirId(3),
+                        kind: HirExpressionKind::Path(namespace_def),
+                        ty: None,
+                        span: Span::default(),
+                    }),
+                    ns_fn,
+                ),
+                ty: None,
+                span: Span::default(),
+            }),
+            Vec::new(),
+            Vec::new(),
+            None,
+        ),
+        ty: Some(i32_ty),
+        span: Span::default(),
+    };
+    let call_selective = HirExpression {
+        id: HirId(4),
+        kind: HirExpressionKind::Call(
+            Box::new(HirExpression {
+                id: HirId(5),
+                kind: HirExpressionKind::Path(selective_def),
+                ty: None,
+                span: Span::default(),
+            }),
+            Vec::new(),
+            Vec::new(),
+            None,
+        ),
+        ty: Some(i32_ty),
+        span: Span::default(),
+    };
+    let call_imported_method = HirExpression {
+        id: HirId(6),
+        kind: HirExpressionKind::MethodCall(
+            Box::new(HirExpression {
+                id: HirId(7),
+                kind: HirExpressionKind::Path(DefId(904)),
+                ty: Some(imported_struct_ty),
+                span: Span::default(),
+            }),
+            imported_method,
+            Vec::new(),
+            Vec::new(),
+            None,
+        ),
+        ty: Some(i32_ty),
+        span: Span::default(),
+    };
+    let read_imported_const = HirExpression {
+        id: HirId(8),
+        kind: HirExpressionKind::Field(
+            Box::new(HirExpression {
+                id: HirId(9),
+                kind: HirExpressionKind::Path(imported_const_def),
+                ty: None,
+                span: Span::default(),
+            }),
+            const_member,
+        ),
+        ty: Some(i32_ty),
+        span: Span::default(),
+    };
+
+    let module = HirModule {
+        items: vec![
+            make_item(
+                1,
+                HirItemKind::Function(Box::new(make_func(
+                    host_name,
+                    false,
+                    Some(inf_ty),
+                    Vec::new(),
+                ))),
+            ),
+            make_item(
+                2,
+                HirItemKind::Function(Box::new(make_func(
+                    kernel_name,
+                    true,
+                    Some(i32_ty),
+                    vec![
+                        HirStatement {
+                            id: HirId(10),
+                            kind: HirStatementKind::Expr(call_ns),
+                            span: Span::default(),
+                        },
+                        HirStatement {
+                            id: HirId(11),
+                            kind: HirStatementKind::Expr(call_selective),
+                            span: Span::default(),
+                        },
+                        HirStatement {
+                            id: HirId(12),
+                            kind: HirStatementKind::Expr(call_imported_method),
+                            span: Span::default(),
+                        },
+                        HirStatement {
+                            id: HirId(13),
+                            kind: HirStatementKind::Expr(read_imported_const),
+                            span: Span::default(),
+                        },
+                    ],
+                ))),
+            ),
+        ],
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+
+    let mut visited = DeviceUnitVisited::default();
+    let DeviceUnitScan::Clean(externals) =
+        scan_device_unit_for_inf(&module, &types, None, &mut visited)
+    else {
+        panic!("expected clean local scan with external references");
+    };
+    assert!(externals.defs.contains(&selective_def));
+    assert!(externals.defs.contains(&imported_struct_def));
+    assert!(
+        externals
+            .method_calls
+            .iter()
+            .any(|(_, owner, name)| *owner == Some(namespace_def) && *name == ns_fn)
+    );
+    assert!(
+        externals
+            .method_calls
+            .iter()
+            .any(|(ty, _, name)| *ty == Some(imported_struct_ty) && *name == imported_method)
+    );
+    assert!(
+        externals
+            .member_refs
+            .contains(&(imported_const_def, const_member))
+    );
+
+    // Re-running with the same visited state terminates cleanly without re-emitting defs.
+    let DeviceUnitScan::Clean(repeat) =
+        scan_device_unit_for_inf(&module, &types, None, &mut visited)
+    else {
+        panic!("expected clean repeat scan");
+    };
+    assert!(repeat.defs.is_empty());
+    assert!(repeat.method_calls.is_empty());
+    assert!(repeat.member_refs.is_empty());
+
+    // Seeding the unrelated host function directly reports `FoundInf`.
+    let mut host_visited = DeviceUnitVisited::default();
+    assert!(matches!(
+        scan_device_unit_for_inf(&module, &types, Some(&[DefId(1)]), &mut host_visited),
+        DeviceUnitScan::FoundInf
+    ));
+}

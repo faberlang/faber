@@ -130,11 +130,30 @@ pub fn reject_unbounded_integer_for_plugin_in_hir(
     target: &str,
     plugin: &str,
 ) -> Result<(), CodegenError> {
+    reject_unbounded_integer_for_plugin_with_device_scan(types, target, plugin, || {
+        device_unit_names_inf(hir, types)
+    })
+}
+
+/// Reject unbounded integers for external emitters, letting device-only routes run a custom scan.
+///
+/// Admitted routes (`rust`, `wasm`/`wasm-text`, `isa`, `python`) always return `Ok(())`.
+/// Device-only routes (`cuda`, `wgsl`/`wgsl-text`) invoke `device_names_inf` and refuse with
+/// `inf_target_unsupported` when it returns `true`. All other routes scan all entries in `types`.
+///
+/// # Errors
+/// Returns a named unsupported-target error (`inf_target_unsupported`) when the route rejects `inf`.
+pub fn reject_unbounded_integer_for_plugin_with_device_scan(
+    types: &TypeTable,
+    target: &str,
+    plugin: &str,
+    device_names_inf: impl FnOnce() -> bool,
+) -> Result<(), CodegenError> {
     if is_admitted_plugin(target, plugin) {
         return Ok(());
     }
     if is_device_only_plugin(target, plugin) {
-        if device_unit_names_inf(hir, types) {
+        if device_names_inf() {
             return Err(unbounded_integer_error(target, Some(plugin)));
         }
         return Ok(());
@@ -249,12 +268,24 @@ impl<'a> ModuleDeviceIndex<'a> {
         }
         (index, kernel_defs)
     }
+
+    fn contains_def(&self, def_id: DefId) -> bool {
+        self.functions.contains_key(&def_id)
+            || self.methods_by_def.contains_key(&def_id)
+            || self.structs.contains_key(&def_id)
+            || self.enums.contains_key(&def_id)
+            || self.interfaces.contains_key(&def_id)
+            || self.aliases.contains_key(&def_id)
+            || self.constants.contains_key(&def_id)
+            || self.variant_to_enum.contains_key(&def_id)
+    }
 }
 
 struct DeviceReachCollector<'a> {
     roots: &'a mut Vec<TypeId>,
     refs: &'a mut Vec<DefId>,
     method_calls: &'a mut Vec<(Option<TypeId>, Option<DefId>, Symbol)>,
+    member_refs: &'a mut Vec<(DefId, Symbol)>,
 }
 
 impl DeviceReachCollector<'_> {
@@ -321,6 +352,11 @@ impl HirVisitor for DeviceReachCollector<'_> {
                     self.method_calls.push((base.ty, Some(*owner), *member));
                 }
             }
+            HirExpressionKind::Field(base, member) => {
+                if let HirExpressionKind::Path(owner) = &base.kind {
+                    self.member_refs.push((*owner, *member));
+                }
+            }
             HirExpressionKind::MethodCall(receiver, method, _, _, err_conv) => {
                 if let Some(def_id) = err_conv {
                     self.refs.push(*def_id);
@@ -337,7 +373,11 @@ impl HirVisitor for DeviceReachCollector<'_> {
     }
 }
 
-fn collect_receiver_struct_defs(
+/// Collect nominal struct `DefId`s reachable through wrapper types around a method receiver.
+///
+/// Sets `*is_open = true` when the receiver type contains an unresolved type parameter or
+/// inference variable.
+pub fn collect_receiver_struct_defs(
     types: &TypeTable,
     ty: TypeId,
     seen: &mut HashSet<TypeId>,
@@ -365,27 +405,70 @@ fn collect_receiver_struct_defs(
     }
 }
 
-fn device_unit_names_inf(hir: &HirModule, types: &TypeTable) -> bool {
-    let (index, pending_defs) = ModuleDeviceIndex::from_hir(hir);
+/// Cross-module references encountered while scanning one module's device compilation unit.
+#[derive(Debug, Default)]
+pub struct DeviceUnitExternals {
+    /// Referenced `DefId`s with no local definition in the scanned module.
+    pub defs: Vec<DefId>,
+    /// Method or namespace calls whose owner/receiver is not resolved solely to local structs.
+    pub method_calls: Vec<(Option<TypeId>, Option<DefId>, Symbol)>,
+    /// Field/member accesses rooted at an external `DefId` (e.g., namespace consts or callbacks).
+    pub member_refs: Vec<(DefId, Symbol)>,
+}
+
+/// Result of scanning a single module's device-reachable HIR subset for `inf`.
+#[derive(Debug)]
+pub enum DeviceUnitScan {
+    /// An unbounded integer (`inf`) was reached within this module.
+    FoundInf,
+    /// No unbounded integer was reached locally; follow these external references cross-module.
+    Clean(DeviceUnitExternals),
+}
+
+/// Reusable visited sets for incremental device-unit scans of a single module.
+#[derive(Debug, Default)]
+pub struct DeviceUnitVisited {
+    defs: HashSet<DefId>,
+    types: HashSet<TypeId>,
+}
+
+/// Scan the device-reachable subset of `hir` for unbounded integers.
+///
+/// When `seeds` is `None`, traversal starts at every `HirFunction::is_kernel` function and struct
+/// method in `hir`. When `seeds` is `Some(defs)`, traversal starts at the supplied local `DefId`s
+/// (for example, helpers or methods reached from another module's kernel). Unrelated host
+/// functions and uncalled struct methods in `hir` are never visited.
+#[must_use]
+pub fn scan_device_unit_for_inf(
+    hir: &HirModule,
+    types: &TypeTable,
+    seeds: Option<&[DefId]>,
+    visited: &mut DeviceUnitVisited,
+) -> DeviceUnitScan {
+    let (index, kernel_defs) = ModuleDeviceIndex::from_hir(hir);
+    let mut pending_defs = match seeds {
+        Some(defs) => defs.to_vec(),
+        None => kernel_defs,
+    };
     if pending_defs.is_empty() {
-        return false;
+        return DeviceUnitScan::Clean(DeviceUnitExternals::default());
     }
 
-    let mut visited_defs = HashSet::new();
-    let mut visited_types = HashSet::new();
-    let mut pending_defs = pending_defs;
     let mut pending_types = Vec::new();
     let mut method_calls = Vec::new();
+    let mut member_refs = Vec::new();
+    let mut externals = DeviceUnitExternals::default();
 
     while !pending_defs.is_empty() || !pending_types.is_empty() || !method_calls.is_empty() {
         while let Some(def_id) = pending_defs.pop() {
-            if !visited_defs.insert(def_id) {
+            if !visited.defs.insert(def_id) {
                 continue;
             }
             let mut collector = DeviceReachCollector {
                 roots: &mut pending_types,
                 refs: &mut pending_defs,
                 method_calls: &mut method_calls,
+                member_refs: &mut member_refs,
             };
             if let Some(func) = index
                 .functions
@@ -434,6 +517,8 @@ fn device_unit_names_inf(hir: &HirModule, types: &TypeTable) -> bool {
                 collector.roots.push(alias.ty);
             } else if let Some(&enum_def) = index.variant_to_enum.get(&def_id) {
                 pending_defs.push(enum_def);
+            } else {
+                externals.defs.push(def_id);
             }
         }
 
@@ -461,6 +546,7 @@ fn device_unit_names_inf(hir: &HirModule, types: &TypeTable) -> bool {
                         &mut owner_defs,
                         &mut is_open,
                     );
+                    let mut has_external = is_open;
                     if is_open {
                         for strukt in index.structs.values() {
                             for method in &strukt.methods {
@@ -477,28 +563,40 @@ fn device_unit_names_inf(hir: &HirModule, types: &TypeTable) -> bool {
                                         pending_defs.push(method.def_id);
                                     }
                                 }
+                            } else {
+                                has_external = true;
                             }
                         }
+                    }
+                    if has_external {
+                        externals
+                            .method_calls
+                            .push((receiver_ty, path_owner, method_name));
                     }
                 } else {
-                    for strukt in index.structs.values() {
-                        for method in &strukt.methods {
-                            if method.func.name == method_name {
-                                pending_defs.push(method.def_id);
+                    if !path_owner.is_some_and(|owner| !index.contains_def(owner)) {
+                        for strukt in index.structs.values() {
+                            for method in &strukt.methods {
+                                if method.func.name == method_name {
+                                    pending_defs.push(method.def_id);
+                                }
                             }
                         }
                     }
+                    externals
+                        .method_calls
+                        .push((receiver_ty, path_owner, method_name));
                 }
             }
         }
 
         while let Some(ty_id) = pending_types.pop() {
-            if (ty_id.0 as usize) >= types.type_count() || !visited_types.insert(ty_id) {
+            if (ty_id.0 as usize) >= types.type_count() || !visited.types.insert(ty_id) {
                 continue;
             }
             let ty = types.get(ty_id);
             if is_unbounded_int(ty) {
-                return true;
+                return DeviceUnitScan::FoundInf;
             }
             match ty {
                 Type::Struct(def_id) | Type::Enum(def_id) | Type::Interface(def_id) => {
@@ -509,7 +607,21 @@ fn device_unit_names_inf(hir: &HirModule, types: &TypeTable) -> bool {
         }
     }
 
-    false
+    for (owner, member) in member_refs {
+        if !index.contains_def(owner) {
+            externals.member_refs.push((owner, member));
+        }
+    }
+
+    DeviceUnitScan::Clean(externals)
+}
+
+fn device_unit_names_inf(hir: &HirModule, types: &TypeTable) -> bool {
+    let mut visited = DeviceUnitVisited::default();
+    matches!(
+        scan_device_unit_for_inf(hir, types, None, &mut visited),
+        DeviceUnitScan::FoundInf
+    )
 }
 
 /// Reject a rational type for an emitter route unless it explicitly supports it.

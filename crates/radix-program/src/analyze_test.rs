@@ -2148,5 +2148,438 @@ functio dev_kernel(i32 x) → i32 { redde clean_helper(x) }
     let _ = fs::remove_dir_all(dir);
 }
 
+#[test]
+fn preflight_external_emitter_checks_imported_callees_for_device_only_routes() {
+    let config = Config::default().with_locale_pack(radix_module::locale::latin_locale_pack());
+
+    let assert_both = |package: &AnalyzedProgram, target: &str, plugin: &str, expect_ok: bool| {
+        let pkg_res = preflight_external_emitter(package, target, plugin);
+        assert_eq!(
+            pkg_res.is_ok(),
+            expect_ok,
+            "package preflight {target}/{plugin}: {pkg_res:?}"
+        );
+        let node = package.entry_node().expect("entry node");
+        let node_res =
+            super::preflight_external_emitter_node(&node.path, &node.analysis, target, plugin);
+        assert_eq!(
+            node_res.is_ok(),
+            expect_ok,
+            "node preflight {target}/{plugin}: {node_res:?}"
+        );
+        if let Err(diag) = pkg_res {
+            for (key, value) in [
+                ("issue", "inf_target_unsupported_not_yet"),
+                ("type", "inf"),
+                ("target", target),
+                ("plugin", plugin),
+            ] {
+                assert!(
+                    diag.args
+                        .iter()
+                        .any(|arg| arg.name == key && arg.value == value),
+                    "{diag:?}"
+                );
+            }
+        }
+    };
+
+    let inject_inf_local = |provider: &radix_module::driver::CarriedProviderUnit,
+                            struct_name: Option<&str>,
+                            fn_name: &str| {
+        let radix_module::driver::CarriedProviderUnit::Unit(arc) = provider else {
+            panic!("expected provider unit");
+        };
+        let mut guard = arc.lock().expect("lock provider");
+        let inf_ty = guard.types.sized_numeric(
+            radix_module::semantic::Primitive::Int,
+            radix_types::NumericWidth::Inf,
+        );
+        let target_sym = guard.interner.intern(fn_name);
+        let struct_sym = struct_name.map(|name| guard.interner.intern(name));
+        let local_name = guard.interner.intern("hidden_inf");
+        let local_stmt = radix_module::hir::HirStatement {
+            id: radix_module::hir::HirId(9500),
+            kind: radix_module::hir::HirStatementKind::Local(radix_module::hir::HirLocal {
+                def_id: radix_module::hir::DefId(9501),
+                name: local_name,
+                ty: Some(inf_ty),
+                init: None,
+                mutable: false,
+                is_await: false,
+                runtime_provided: false,
+                await_store: None,
+                size: Default::default(),
+            }),
+            span: radix_module::lexer::Span::default(),
+        };
+        let mut injected = false;
+        for item in &mut guard.hir.items {
+            match (&mut item.kind, struct_sym) {
+                (radix_module::hir::HirItemKind::Function(func), None)
+                    if func.name == target_sym =>
+                {
+                    func.body
+                        .as_mut()
+                        .expect("function body")
+                        .statements
+                        .push(local_stmt.clone());
+                    injected = true;
+                }
+                (radix_module::hir::HirItemKind::Struct(strukt), Some(s_sym))
+                    if strukt.name == s_sym =>
+                {
+                    for method in &mut strukt.methods {
+                        if method.func.name == target_sym {
+                            method
+                                .func
+                                .body
+                                .as_mut()
+                                .expect("method body")
+                                .statements
+                                .push(local_stmt.clone());
+                            injected = true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            injected,
+            "failed to inject inf local into {struct_name:?}.{fn_name}"
+        );
+    };
+
+    // 1. Producer with host-only `inf` + clean pure-static helper called by kernel.
+    let dir_direct = temp_root("device-inf-imported-helper");
+    let helper_direct = dir_direct.join("helper.fab");
+    let entry_direct = dir_direct.join("main.fab");
+    fs::write(
+        &helper_direct,
+        r#"
+@ publica
+functio clean_helper(i32 x) purus generis → i32 {
+    redde x
+}
+@ publica
+functio host_only(inf x) → inf {
+    redde x
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        &entry_direct,
+        r#"
+importa ex "./helper" helper
+@ nucleum
+functio dev_kernel(i32 x) → i32 {
+    redde helper.clean_helper(x)
+}
+"#,
+    )
+    .unwrap();
+    let clean_pkg =
+        analyze_package(&config, &entry_direct, &test_seams()).expect("analyze clean helper pkg");
+    assert_both(&clean_pkg, "cuda", "faber-emit-cuda", true);
+    assert_both(&clean_pkg, "wgsl", "faber-emit-wgsl", true);
+    assert_both(&clean_pkg, "wgsl-text", "faber-emit-wgsl", true);
+    assert!(preflight_external_emitter(&clean_pkg, "go", "faber-emit-go").is_err());
+    assert!(preflight_external_emitter(&clean_pkg, "c", "faber-emit-c").is_err());
+
+    // Inject an `inf`-typed local into the imported non-kernel helper body (signature stays clean).
+    {
+        let entry = clean_pkg.entry_node().expect("entry node");
+        let helper = entry
+            .analysis
+            .provider_units
+            .get("./helper")
+            .expect("carried helper");
+        inject_inf_local(helper, None, "clean_helper");
+    }
+    assert_both(&clean_pkg, "cuda", "faber-emit-cuda", false);
+    assert_both(&clean_pkg, "wgsl", "faber-emit-wgsl", false);
+    assert_both(&clean_pkg, "wgsl-text", "faber-emit-wgsl", false);
+    assert_both(&clean_pkg, "rust", "faber-emit-rust", true);
+    assert_both(&clean_pkg, "wasm-text", "faber-emit-wasm", true);
+
+    // Same case via selective import (`importa ex "./helper" sit { clean_helper }`).
+    fs::write(
+        &entry_direct,
+        r#"
+importa ex "./helper" sit { clean_helper }
+@ nucleum
+functio dev_kernel(i32 x) → i32 {
+    redde clean_helper(x)
+}
+"#,
+    )
+    .unwrap();
+    let selective_pkg = analyze_package(&config, &entry_direct, &test_seams())
+        .expect("analyze selective helper pkg");
+    assert_both(&selective_pkg, "cuda", "faber-emit-cuda", true);
+    {
+        let entry = selective_pkg.entry_node().expect("entry node");
+        let helper = entry
+            .analysis
+            .provider_units
+            .get("./helper")
+            .expect("carried helper");
+        inject_inf_local(helper, None, "clean_helper");
+    }
+    assert_both(&selective_pkg, "cuda", "faber-emit-cuda", false);
+    assert_both(&selective_pkg, "wgsl", "faber-emit-wgsl", false);
+    let _ = fs::remove_dir_all(dir_direct);
+
+    // 2. Transitive imported helper (`main.dev_kernel -> mid.hop -> leaf.deep_helper`).
+    let dir_trans = temp_root("device-inf-imported-transitive");
+    let leaf = dir_trans.join("leaf.fab");
+    let mid = dir_trans.join("mid.fab");
+    let entry_trans = dir_trans.join("main.fab");
+    fs::write(
+        &leaf,
+        r#"
+@ publica
+functio deep_helper(i32 x) purus generis → i32 {
+    redde x
+}
+@ publica
+functio host_only(inf x) → inf {
+    redde x
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        &mid,
+        r#"
+importa ex "./leaf" leaf
+@ publica
+functio hop(i32 x) purus generis → i32 {
+    redde x
+}
+functio host_bridge(i32 x) → i32 {
+    redde leaf.deep_helper(x)
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        &entry_trans,
+        r#"
+importa ex "./mid" mid
+@ nucleum
+functio dev_kernel(i32 x) → i32 {
+    redde mid.hop(x)
+}
+"#,
+    )
+    .unwrap();
+    let trans_pkg = analyze_package(&config, &entry_trans, &test_seams())
+        .expect("analyze transitive helper pkg");
+    assert_both(&trans_pkg, "cuda", "faber-emit-cuda", true);
+    assert_both(&trans_pkg, "wgsl", "faber-emit-wgsl", true);
+    {
+        let entry = trans_pkg.entry_node().expect("entry node");
+        let mid_unit = entry
+            .analysis
+            .provider_units
+            .get("./mid")
+            .expect("carried mid");
+        // Wire `mid.hop` to execute the real compiler-analyzed `leaf.deep_helper(x)` call
+        // from `host_bridge`, and inject an `inf` local into `leaf.deep_helper`.
+        let leaf_unit = {
+            let radix_module::driver::CarriedProviderUnit::Unit(arc) = mid_unit else {
+                panic!("expected mid provider unit");
+            };
+            let mut guard = arc.lock().expect("lock mid");
+            let hop_sym = guard.interner.intern("hop");
+            let bridge_sym = guard.interner.intern("host_bridge");
+            let bridge_body = guard
+                .hir
+                .items
+                .iter()
+                .find_map(|item| match &item.kind {
+                    radix_module::hir::HirItemKind::Function(func) if func.name == bridge_sym => {
+                        func.body.clone()
+                    }
+                    _ => None,
+                })
+                .expect("host_bridge body");
+            let hop = guard
+                .hir
+                .items
+                .iter_mut()
+                .find_map(|item| match &mut item.kind {
+                    radix_module::hir::HirItemKind::Function(func) if func.name == hop_sym => {
+                        Some(func)
+                    }
+                    _ => None,
+                })
+                .expect("hop");
+            hop.body = Some(bridge_body);
+            guard.nested.get("./leaf").expect("carried leaf").clone()
+        };
+        // Still clean before `leaf.deep_helper` carries `inf`.
+        assert_both(&trans_pkg, "cuda", "faber-emit-cuda", true);
+        inject_inf_local(&leaf_unit, None, "deep_helper");
+    }
+    assert_both(&trans_pkg, "cuda", "faber-emit-cuda", false);
+    assert_both(&trans_pkg, "wgsl", "faber-emit-wgsl", false);
+    let _ = fs::remove_dir_all(dir_trans);
+
+    // 3. Imported struct method whose body names `inf` vs uncalled `inf` method on same struct.
+    let dir_method = temp_root("device-inf-imported-method");
+    let geom = dir_method.join("geom.fab");
+    let entry_method = dir_method.join("main.fab");
+    fs::write(
+        &geom,
+        r#"
+@ publica
+genus Boxed {
+    varia i32 v
+
+    functio clean_method() → i32 {
+        redde ego.v
+    }
+
+    functio bad_method() → i32 {
+        sit inf tmp ← 0
+        redde ego.v
+    }
+}
+@ publica
+functio host_only(inf x) → inf {
+    redde x
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        &entry_method,
+        r#"
+importa ex "./geom" geom
+@ nucleum
+functio dev_kernel(i32 x) → i32 {
+    redde x
+}
+"#,
+    )
+    .unwrap();
+    let method_pkg =
+        analyze_package(&config, &entry_method, &test_seams()).expect("analyze method pkg");
+    // Wire `dev_kernel` to take `geom.Boxed` and call `clean_method` first, then `bad_method`.
+    // Wait: first verify the clean module passes preflight.
+    assert_both(&method_pkg, "cuda", "faber-emit-cuda", true);
+    let mut method_pkg = method_pkg;
+    {
+        let entry = method_pkg
+            .nodes
+            .values_mut()
+            .find(|n| n.is_entry)
+            .expect("entry node");
+        let geom_sym = entry.analysis.interner.intern("geom");
+        let geom_id = entry
+            .analysis
+            .resolver
+            .namespace_file_identity(geom_sym)
+            .expect("geom identity")
+            .clone();
+        let boxed_def = entry
+            .analysis
+            .resolver
+            .imported_nominal_def_id_by_name(
+                radix_module::file_interface::InterfaceNominalKind::Struct,
+                Some(&geom_id),
+                "Boxed",
+                &entry.analysis.interner,
+            )
+            .expect("Boxed def");
+        let boxed_ty = entry
+            .analysis
+            .types
+            .intern(radix_types::Type::Struct(boxed_def));
+        let clean_sym = entry.analysis.interner.intern("clean_method");
+        let call_expr = radix_module::hir::HirExpression {
+            id: radix_module::hir::HirId(9600),
+            kind: radix_module::hir::HirExpressionKind::MethodCall(
+                Box::new(radix_module::hir::HirExpression {
+                    id: radix_module::hir::HirId(9601),
+                    kind: radix_module::hir::HirExpressionKind::Path(radix_module::hir::DefId(
+                        9602,
+                    )),
+                    ty: Some(boxed_ty),
+                    span: radix_module::lexer::Span::default(),
+                }),
+                clean_sym,
+                Vec::new(),
+                Vec::new(),
+                None,
+            ),
+            ty: None,
+            span: radix_module::lexer::Span::default(),
+        };
+        let kernel = entry
+            .analysis
+            .hir
+            .items
+            .iter_mut()
+            .find_map(|item| match &mut item.kind {
+                radix_module::hir::HirItemKind::Function(func) if func.is_kernel => Some(func),
+                _ => None,
+            })
+            .expect("kernel");
+        kernel
+            .body
+            .as_mut()
+            .expect("body")
+            .statements
+            .push(radix_module::hir::HirStatement {
+                id: radix_module::hir::HirId(9603),
+                kind: radix_module::hir::HirStatementKind::Expr(call_expr),
+                span: radix_module::lexer::Span::default(),
+            });
+    }
+    // Calling `clean_method` ignores uncalled `bad_method` and producer `host_only`.
+    assert_both(&method_pkg, "cuda", "faber-emit-cuda", true);
+    assert_both(&method_pkg, "wgsl", "faber-emit-wgsl", true);
+
+    // Calling `bad_method` on the same imported struct refuses for `cuda`/`wgsl`.
+    {
+        let entry = method_pkg
+            .nodes
+            .values_mut()
+            .find(|n| n.is_entry)
+            .expect("entry node");
+        let bad_sym = entry.analysis.interner.intern("bad_method");
+        let kernel = entry
+            .analysis
+            .hir
+            .items
+            .iter_mut()
+            .find_map(|item| match &mut item.kind {
+                radix_module::hir::HirItemKind::Function(func) if func.is_kernel => Some(func),
+                _ => None,
+            })
+            .expect("kernel");
+        let last_stmt = kernel
+            .body
+            .as_mut()
+            .expect("body")
+            .statements
+            .last_mut()
+            .expect("call stmt");
+        if let radix_module::hir::HirStatementKind::Expr(expr) = &mut last_stmt.kind
+            && let radix_module::hir::HirExpressionKind::MethodCall(_, method, ..) = &mut expr.kind
+        {
+            *method = bad_sym;
+        }
+    }
+    assert_both(&method_pkg, "cuda", "faber-emit-cuda", false);
+    assert_both(&method_pkg, "wgsl", "faber-emit-wgsl", false);
+    let _ = fs::remove_dir_all(dir_method);
+}
+
 #[path = "read_observer_test.rs"]
 mod read_observer_test;
