@@ -103,5 +103,6 @@ pub mod conversation;
 
 pub mod driver;
 pub mod http_completion;
+pub mod mixed_wait;
 pub mod plugins;
 pub mod reference;
