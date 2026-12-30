@@ -568,8 +568,20 @@ impl State {
             return;
         }
         if let Some(token) = session.inbox.pop_front() {
-            let incoming = &self.incoming[&token];
-            done.push((cmd.call, Ok(json!({"token":token,"conversation":incoming.envelope.conversation,"message":incoming.envelope.payload}).to_string())));
+            let result = self
+                .incoming
+                .get(&token)
+                .filter(|inbound| inbound.owner == cmd.owner)
+                .map(|incoming| {
+                    json!({
+                        "token": token,
+                        "conversation": incoming.envelope.conversation,
+                        "message": incoming.envelope.payload
+                    })
+                    .to_string()
+                })
+                .ok_or_else(|| "queued conversation request no longer exists".to_owned());
+            done.push((cmd.call, result));
         } else if self.waiting_count < self.capacity {
             session.waiting = Some(cmd.call);
             self.waiting_count += 1;
@@ -590,6 +602,10 @@ impl State {
             .incoming
             .get(&token)
             .is_some_and(|inbound| inbound.owner == cmd.owner)
+            || !self
+                .sessions
+                .get(&cmd.owner)
+                .is_some_and(|session| !session.inbox.contains(&token))
         {
             done.push((cmd.call, Err("unknown reply token".into())));
             return;
@@ -694,5 +710,90 @@ impl State {
                 done.push((request.call, Err("cancelled".into())));
             }
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::HandleKind;
+    use crate::agent_address::RuntimeId;
+    use crate::hosted_mesh::MeshLimits;
+    use faber_leaf::Arg;
+    use radix_mcp::{Server, ServerConfig};
+
+    #[test]
+    fn reply_requires_the_owner_to_receive_the_request() {
+        let runtime = RuntimeId::generate().unwrap();
+        let owner = AgentHandle::allocate(HandleKind::Agent).unwrap();
+        let peer = AgentAddress::new(
+            RuntimeId::generate().unwrap(),
+            AgentHandle::allocate(HandleKind::Agent).unwrap(),
+        )
+        .unwrap();
+        let mesh = HostedMesh::start(
+            runtime,
+            448,
+            "tcp://127.0.0.1:0",
+            Arg::Nil,
+            None,
+            MeshLimits::default(),
+        )
+        .unwrap();
+        let service = HostedConversations::new(mesh, 4, || {}).unwrap();
+        let dispatch = CliDispatch::new(Server::new(ServerConfig::default()));
+        let local = service
+            .register(&dispatch, owner, vec![peer.clone()])
+            .unwrap();
+        let mut state = service.state.lock().unwrap();
+        let mut done = Vec::new();
+        state.deliver(
+            AgentEnvelope {
+                origin: peer,
+                destination: local,
+                conversation: "fixture".into(),
+                request: "request-1".into(),
+                kind: MessageKind::Request,
+                tool_call_id: Some("provider-1".into()),
+                payload: json!("question"),
+            },
+            &mut done,
+        );
+        assert!(done.is_empty());
+        let token = *state.sessions[&owner].inbox.front().unwrap();
+        let mut command = |state: &mut State, action, args| {
+            state.command(
+                Command {
+                    owner,
+                    action,
+                    call_id: "local-1".into(),
+                    args,
+                    call: Call {
+                        done: Box::new(|_| {}),
+                        cancelled: Arc::new(AtomicBool::new(false)),
+                    },
+                },
+                &mut done,
+            );
+            done.pop().map(|(_, result)| result)
+        };
+        let reply = json!({"token": token, "message": "answer"});
+        assert_eq!(
+            command(&mut state, Action::Reply, reply.clone()),
+            Some(Err("unknown reply token".into()))
+        );
+        let receipt = command(&mut state, Action::Receive, json!({}))
+            .unwrap()
+            .unwrap();
+        let receipt: Value = serde_json::from_str(&receipt).unwrap();
+        assert_eq!(receipt["token"], token);
+        assert_eq!(receipt["message"], "question");
+        assert!(command(&mut state, Action::Reply, reply).is_none());
+        let response = state.outbound.pop_front().unwrap().envelope;
+        assert_eq!(response.kind, MessageKind::Reply);
+        assert_eq!(response.request, "request-1");
+        assert_eq!(response.tool_call_id.as_deref(), Some("provider-1"));
+        assert_eq!(response.payload, "answer");
+        assert!(state.incoming.is_empty());
     }
 }
