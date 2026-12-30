@@ -505,7 +505,7 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
                     return NULL;
                 }
                 if (i + 2 < n && pattern[i + 2] == '>') {
-                    *error = "atomic groups are not supported";
+                    *error = "atomic_group: atomic groups are not supported";
                     return NULL;
                 }
                 if (i + 2 < n && pattern[i + 2] == '(') {
@@ -1863,8 +1863,8 @@ static inline faber_regex *faber_regex_literal(faber_arena *arena, const char *p
     return value;
 }
 
-static inline const char *faber_regex_display(const faber_regex *value) {
-    return value->pattern;
+static inline faber_text faber_regex_display(faber_arena *arena, const faber_regex *value) {
+    return faber_text_from_cstr(arena, value->pattern);
 }
 
 static inline faber_regex *faber_regex_from_text(faber_arena *arena, const char *pattern) {

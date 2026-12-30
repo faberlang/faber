@@ -146,8 +146,8 @@ impl Emitter<'_> {
     /// expressions are not cached: repeated holes can render a held value more than once.
     ///
     /// Multi-piece output joins in the arena; a single piece reuses its text and
-    /// includes the argument prelude. An empty piece list currently emits a bare
-    /// `""` directly, without the prelude or a pooled runtime text header. The
+    /// includes the argument prelude. An empty piece list returns a pooled empty
+    /// text with its runtime header and preserves the argument prelude. The
     /// returned text operand has no fold or stored-cell fact and carries the union
     /// of the argument effect flags. A failure does not undo names, display
     /// requests, literal pooling, or support requirements.
@@ -217,7 +217,10 @@ impl Emitter<'_> {
             }
         }
         let text = match parts.as_slice() {
-            [] => "\"\"".to_owned(),
+            [] => {
+                let empty = self.text_literal("")?;
+                crate::expr::wrap(&prelude, &empty)
+            }
             // One piece is already the text: a join would allocate and copy
             // the same immutable bytes a second time.
             [only] => crate::expr::wrap(&prelude, only),
@@ -231,7 +234,11 @@ impl Emitter<'_> {
     }
 
     /// Build a C expression rendering a raw-bits value as width-padded lowercase hex.
-    fn bits_show(&mut self, width: BitsWidth, text: &str) -> Result<String, CodegenError> {
+    pub(crate) fn bits_show(
+        &mut self,
+        width: BitsWidth,
+        text: &str,
+    ) -> Result<String, CodegenError> {
         let digits = match width {
             BitsWidth::B8 => 2,
             BitsWidth::B16 => 4,
@@ -319,7 +326,12 @@ impl Emitter<'_> {
                 Ok(format!("faber_dec_fmt(faber_a, {})", operand.text))
             }
             Value::List(elem) | Value::Set(elem) => self.show_list(&operand.text, elem),
-            Value::Regex => Ok(format!("faber_regex_display({})", operand.text)),
+            Value::Regex => {
+                // WHY: `faber_regex_display` copies `value->pattern` into a headered `faber_text`
+                // on `faber_a` so `faber_join` / `faber_text_hdr` see valid byte and code-point counts.
+                self.support.need(Helper::TextAlloc);
+                Ok(format!("faber_regex_display(faber_a, {})", operand.text))
+            }
             Value::Match => Err(not_yet("showing a regex match value")),
             Value::Map(..) => Err(not_yet("showing a map")),
             Value::Tensor(_) => Err(not_yet("showing a tensor")),

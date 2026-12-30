@@ -1451,6 +1451,9 @@ impl Emitter<'_> {
             self.support.need(Helper::Quoted);
             return Ok(format!("faber_quoted(faber_a, {read})"));
         }
+        if let Ty::Bits(width) = ty {
+            return self.bits_show(width, read);
+        }
         let read = if ty == Ty::Bool {
             format!("({read})")
         } else {
