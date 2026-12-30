@@ -112,6 +112,16 @@ pub fn lower_kernel(
     let context = scoped.as_ref().unwrap_or(base_context);
     let functions = &validated.program().functions;
     let types = context.types.as_table();
+    let source = functions
+        .iter()
+        .find(|function| function.id == unit.function);
+    reject_source_and_emission_mapping_values(
+        source,
+        base_context.types.as_table(),
+        &emission.function,
+        types,
+        target,
+    )?;
     let tier = metadata
         .get(&unit.function)
         .map_or(KernelTier::Default, |m| m.tier);
@@ -437,6 +447,112 @@ pub fn lower_kernel(
     drop_unused_hidden_size_scalars(&mut programs, unit, emission, metadata, target, context);
     Ok(programs)
 }
+
+fn mapping_space(space: &radix_types::SpaceRef, types: &radix_types::TypeTable) -> bool {
+    match space {
+        radix_types::SpaceRef::Named(id) => types.space_mapping(*id).is_some(),
+        radix_types::SpaceRef::Specialize { base, .. }
+        | radix_types::SpaceRef::Refine { base, .. } => mapping_space(base, types),
+        radix_types::SpaceRef::Mapping { .. } => true,
+        radix_types::SpaceRef::Binary { .. } => false,
+    }
+}
+
+fn mapping_point_type(ty: radix_types::TypeId, types: &radix_types::TypeTable) -> bool {
+    let mut pending = vec![ty];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) || id.0 as usize >= types.type_count() {
+            continue;
+        }
+        match types.get(id) {
+            radix_types::Type::Space(def) if types.space_mapping(*def).is_some() => return true,
+            radix_types::Type::Point(space) if mapping_space(space, types) => return true,
+            radix_types::Type::Alias(_, inner)
+            | radix_types::Type::Array(inner)
+            | radix_types::Type::Queue(inner)
+            | radix_types::Type::Stack(inner)
+            | radix_types::Type::Set(inner)
+            | radix_types::Type::Cursor(inner)
+            | radix_types::Type::Promise(inner)
+            | radix_types::Type::Option(inner)
+            | radix_types::Type::Ref(_, inner)
+            | radix_types::Type::BoundedArray { element: inner, .. }
+            | radix_types::Type::RangedArray { element: inner, .. }
+            | radix_types::Type::BoundedQueue { element: inner, .. }
+            | radix_types::Type::BoundedStack { element: inner, .. }
+            | radix_types::Type::Tensor(inner, _)
+            | radix_types::Type::Vector(inner, _)
+            | radix_types::Type::Matrix(inner, _)
+            | radix_types::Type::Sparse(inner, _) => pending.push(*inner),
+            radix_types::Type::Map(key, value)
+            | radix_types::Type::Ledger(key, value)
+            | radix_types::Type::AsyncCursor(key, value)
+            | radix_types::Type::PromiseFailable(key, value) => pending.extend([*key, *value]),
+            radix_types::Type::Tuple(members)
+            | radix_types::Type::Union(members)
+            | radix_types::Type::Intersection(members) => {
+                pending.extend(members.iter().copied());
+            }
+            radix_types::Type::Record(fields) => pending.extend(fields.values().copied()),
+            radix_types::Type::Func(sig) => {
+                pending.push(sig.ret);
+                pending.extend(sig.err);
+                pending.extend(sig.params.iter().map(|param| param.ty));
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn function_has_mapping_value(
+    function: &radix_mir::MirFunction,
+    types: &radix_types::TypeTable,
+) -> bool {
+    std::iter::once(function.return_ty)
+        .chain(function.error_ty)
+        .chain(function.params.iter().map(|param| param.ty))
+        .chain(function.locals.iter().map(|local| local.ty))
+        .chain(function.temps.iter().map(|temp| temp.ty))
+        .any(|ty| mapping_point_type(ty.semantic_id(), types))
+}
+
+fn reject_mapping_values(
+    function: &radix_mir::MirFunction,
+    types: &radix_types::TypeTable,
+    target: &Target,
+) -> Result<(), LowerError> {
+    if function_has_mapping_value(function, types) {
+        return Err(LowerError::Unsupported {
+            form: format!(
+                "function_space_device_value_not_yet on target `{}`",
+                target.id.0
+            ),
+            class: crate::RefusalClass::NotYet,
+        });
+    }
+    Ok(())
+}
+
+// The original function and base table share a validated identity namespace. Projected
+// snapshots intentionally omit transient mapping metadata; never copy names across tables.
+fn reject_source_and_emission_mapping_values(
+    source: Option<&radix_mir::MirFunction>,
+    source_types: &radix_types::TypeTable,
+    emission: &radix_mir::MirFunction,
+    emission_types: &radix_types::TypeTable,
+    target: &Target,
+) -> Result<(), LowerError> {
+    if let Some(source) = source {
+        reject_mapping_values(source, source_types, target)?;
+    }
+    reject_mapping_values(emission, emission_types, target)
+}
+
+#[cfg(test)]
+#[path = "profile_mapping_test.rs"]
+mod mapping_tests;
 
 /// Drop unused compiler-owned hidden size carrier `i64` scalar parameters on
 /// targets without [`radix_kir::capability::Feature::Int64`].
