@@ -30,6 +30,19 @@ fn deferred_f32_tensor(bytes: usize) -> Tensor {
     Rc::new(RefCell::new(value))
 }
 
+fn deferred_f32_vec4_tensor(bytes: usize) -> Tensor {
+    let lanes: u8 = 4;
+    let vec_bytes = usize::from(lanes) * size_of::<f32>();
+    assert_eq!(bytes % vec_bytes, 0);
+    let len = bytes / vec_bytes;
+    let value = TensorValue::try_contiguous_typed(
+        DenseStorage::fresh_zeros_vector(DenseKind::F32, lanes, len),
+        vec![len as i64],
+    )
+    .expect("deferred f32 vector tensor");
+    Rc::new(RefCell::new(value))
+}
+
 fn pin_small_survivors(registry: &mut TensorRegistry, count: usize) -> Vec<Tensor> {
     let keep = (0..count).map(|_| tensor()).collect::<Vec<_>>();
     for held in &keep {
@@ -313,6 +326,37 @@ fn deferred_zero_tensors_count_toward_byte_threshold() {
     assert!(
         registry.collection_due(),
         "deferred-zero logical bytes must trigger collection"
+    );
+
+    registry.collect([]);
+    assert!(!registry.collection_due());
+    assert!(registry.get(first_handle).is_none());
+    assert!(registry.get(second_handle).is_none());
+    assert_eq!(registry.stats().live, 200);
+    assert_eq!(registry.stats().freed, 2);
+}
+
+#[test]
+fn deferred_vector_zero_tensors_count_toward_byte_threshold() {
+    let mut registry = TensorRegistry::new();
+    let _pinned = pin_small_survivors(&mut registry, 200);
+    let half = (COLLECT_BYTES_FLOOR / 2) as usize;
+
+    let first = deferred_f32_vec4_tensor(half);
+    assert_eq!(first.borrow().data.backing_bytes(), 0);
+    assert_eq!(first.borrow().data.deferred_logical_bytes(), Some(half));
+    let first_handle = registry.handle(&first);
+    assert!(first.borrow().data.is_deferred_zeros());
+    assert!(!registry.collection_due());
+
+    let second = deferred_f32_vec4_tensor(half);
+    assert_eq!(second.borrow().data.backing_bytes(), 0);
+    assert_eq!(second.borrow().data.deferred_logical_bytes(), Some(half));
+    let second_handle = registry.handle(&second);
+    assert!(second.borrow().data.is_deferred_zeros());
+    assert!(
+        registry.collection_due(),
+        "deferred-zero vector logical bytes must trigger collection"
     );
 
     registry.collect([]);

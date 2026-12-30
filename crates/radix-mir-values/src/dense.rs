@@ -934,6 +934,27 @@ impl DenseStorage {
         )
     }
 
+    /// Logical byte size of deferred zero storage, or `None` for materialized storage.
+    ///
+    /// Does not materialize the backing. Uses saturating multiplication so overflowing estimates
+    /// clamp to `usize::MAX` instead of panicking.
+    #[must_use]
+    pub fn deferred_logical_bytes(&self) -> Option<usize> {
+        match self {
+            Self::FreshZeros { kind, len } => Some(len.saturating_mul(kind.width())),
+            Self::FreshRecordZeros { layout, len } => Some(len.saturating_mul(layout.size())),
+            Self::FreshVectorZeros {
+                lane_kind,
+                lanes,
+                len,
+            } => Some(
+                len.saturating_mul(usize::from(*lanes))
+                    .saturating_mul(lane_kind.width()),
+            ),
+            _ => None,
+        }
+    }
+
     /// Replace deferred zeros with their materialized array; every other
     /// storage is unchanged. Each vector receives independent lane storage. This may allocate the
     /// full logical array; [`Self::slice`] and [`Self::slice_mut`] do not call it automatically.
@@ -2030,6 +2051,12 @@ impl DenseCell {
     #[must_use]
     pub fn is_deferred_zeros(&self) -> bool {
         self.read(DenseStorage::is_deferred_zeros)
+    }
+
+    /// Read [`DenseStorage::deferred_logical_bytes`] without materializing the backing.
+    #[must_use]
+    pub fn deferred_logical_bytes(&self) -> Option<usize> {
+        self.read(DenseStorage::deferred_logical_bytes)
     }
 
     /// Read as [`DenseStorage::get`] does; `None` is an invalid index or undecodable row.
