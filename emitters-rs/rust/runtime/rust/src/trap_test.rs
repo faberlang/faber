@@ -195,3 +195,202 @@ fn canonical_conversion_labels_render_as_contract_words() {
         "custom to character conversion failed"
     );
 }
+
+#[test]
+fn fault_display_covers_all_five_builtin_families_and_keeps_table_synced() {
+    assert_eq!(crate::contract::trap::FAULT_CODES.len(), 37);
+    assert_eq!(
+        crate::contract::trap::fault_code("IoFault", "NotFound"),
+        Some("ERR001")
+    );
+    assert_eq!(
+        crate::contract::trap::fault_code("IoFault", "Cancelled"),
+        Some("ERR015")
+    );
+    let cases = [
+        (
+            "ConversioFault",
+            "Failed",
+            "textus",
+            "numerus",
+            "[ERR016] text to integer conversion failed",
+        ),
+        (
+            "ConversioFault",
+            "Failed",
+            "text",
+            "integer",
+            "[ERR016] text to integer conversion failed",
+        ),
+        (
+            "ConversioFault",
+            "OutOfRange",
+            "textus",
+            "numerus",
+            "[ERR017] text to integer conversion out of range",
+        ),
+        (
+            "ConversioFault",
+            "OutOfRange",
+            "fractus",
+            "numerus",
+            "[ERR017] float to integer conversion out of range",
+        ),
+        (
+            "ConversioFault",
+            "OutOfRange",
+            "numerus",
+            "integer",
+            "[ERR017] integer conversion out of range",
+        ),
+        (
+            "IndexFault",
+            "NegativeIndex",
+            "",
+            "",
+            "[ERR018] expected non-negative integer index",
+        ),
+        (
+            "IndexFault",
+            "ListIndexOutOfBounds",
+            "",
+            "",
+            "[ERR019] array index out of bounds",
+        ),
+        (
+            "IndexFault",
+            "ListWindowOutOfBounds",
+            "",
+            "",
+            "[ERR020] list window out of bounds",
+        ),
+        (
+            "IndexFault",
+            "TextIndexOutOfBounds",
+            "",
+            "",
+            "[ERR021] text index out of bounds",
+        ),
+        (
+            "IndexFault",
+            "TextWindowOutOfBounds",
+            "",
+            "",
+            "[ERR022] text window out of bounds",
+        ),
+        (
+            "IndexFault",
+            "BytesIndexOutOfBounds",
+            "",
+            "",
+            "[ERR023] list<b8> index trap",
+        ),
+        (
+            "IndexFault",
+            "TensorStoreOutOfBounds",
+            "",
+            "",
+            "[ERR024] tensor set invalid index",
+        ),
+        ("MapFault", "MissingKey", "", "", "[ERR025] map missing key"),
+        (
+            "MapFault",
+            "ChangedDuringIteration",
+            "",
+            "",
+            "[ERR026] map changed size during iteration",
+        ),
+        (
+            "MapFault",
+            "PushAtCapacity",
+            "",
+            "",
+            "[ERR027] bounded collection push at capacity",
+        ),
+        (
+            "RangeFault",
+            "RangeStep",
+            "",
+            "",
+            "[ERR028] range step must be positive",
+        ),
+        (
+            "RangeFault",
+            "IntervalStep",
+            "",
+            "",
+            "[ERR029] interval step must be positive",
+        ),
+        (
+            "RangeFault",
+            "IntervalBoundsMonotonic",
+            "",
+            "",
+            "[ERR030] interval bounds must be monotonic (start ≼ end)",
+        ),
+        (
+            "RangeFault",
+            "IntervalClampEmpty",
+            "",
+            "",
+            "[ERR031] interval clamp produced an empty interval",
+        ),
+        (
+            "ArithmeticaFault",
+            "DivideByZero",
+            "",
+            "",
+            "[ERR032] integer division failed",
+        ),
+        (
+            "ArithmeticaFault",
+            "Overflow",
+            "",
+            "",
+            "[ERR033] integer overflow",
+        ),
+        (
+            "ArithmeticaFault",
+            "ModulusDivideByZero",
+            "",
+            "",
+            "[ERR034] modular division failed",
+        ),
+        (
+            "ArithmeticaFault",
+            "NegativeShiftCount",
+            "",
+            "",
+            "[ERR035] negative shift count",
+        ),
+        (
+            "ArithmeticaFault",
+            "ShiftCountTooLarge",
+            "",
+            "",
+            "[ERR036] integer overflow",
+        ),
+        (
+            "ArithmeticaFault",
+            "NegativeExponent",
+            "",
+            "",
+            "[ERR037] integer power failed: negative exponent",
+        ),
+    ];
+    for (family, variant, from, to, expected) in cases {
+        assert_eq!(
+            crate::trap::fault_display(family, variant, from, to).as_deref(),
+            Some(expected),
+            "{family}.{variant}({from}, {to})"
+        );
+    }
+    assert_eq!(
+        crate::trap::fault_display("IoFault", "NotFound", "", ""),
+        None
+    );
+    assert_eq!(
+        crate::trap::fault_display("ConversioFault", "Unknown", "text", "integer"),
+        None
+    );
+}

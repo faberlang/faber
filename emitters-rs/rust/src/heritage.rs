@@ -554,6 +554,83 @@ fn generate_union_wrappers(
             });
             writer.writeln("}");
         }
+        let has_builtin_fault = members
+            .iter()
+            .any(|member| crate::decl::is_builtin_fault_enum_type(codegen, *member, types));
+        if has_builtin_fault {
+            writer.writeln(&format!("impl ::core::fmt::Display for {name} {{"));
+            writer.indented(|writer| {
+                writer.writeln(
+                    "fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {",
+                );
+                writer.indented(|writer| {
+                    writer.writeln("match self {");
+                    writer.indented(|writer| {
+                        for member in &members {
+                            let variant = union_member_variant_name(codegen, *member, types);
+                            if crate::decl::is_builtin_fault_enum_type(codegen, *member, types) {
+                                writer.writeln(&format!(
+                                    "Self::{variant}(value) => ::core::fmt::Display::fmt(value, f),"
+                                ));
+                            } else if crate::types::type_is_function_value(*member, types) {
+                                writer.writeln(&format!(
+                                    "Self::{variant}(_) => f.write_str(\"<closure>\"),"
+                                ));
+                            } else {
+                                match crate::type_shape::type_from_id(*member, types) {
+                                    Type::Primitive(
+                                        Primitive::String
+                                        | Primitive::Int
+                                        | Primitive::Signed
+                                        | Primitive::Unsigned,
+                                    ) => writer.writeln(&format!(
+                                        "Self::{variant}(value) => ::core::fmt::Display::fmt(value, f),"
+                                    )),
+                                    Type::SizedNumeric(Primitive::Int, width)
+                                        if !width.is_decimal() && !width.is_unbounded() =>
+                                    {
+                                        writer.writeln(&format!(
+                                            "Self::{variant}(value) => ::core::fmt::Display::fmt(value, f),"
+                                        ));
+                                    }
+                                    Type::Primitive(Primitive::Bool) => {
+                                        let tokens = codegen.display_tokens();
+                                        let yes = crate::display_tokens::literal(&tokens.true_);
+                                        let no = crate::display_tokens::literal(&tokens.false_);
+                                        writer.writeln(&format!(
+                                            "Self::{variant}(value) => f.write_str(if *value {{ {yes} }} else {{ {no} }}),"
+                                        ));
+                                    }
+                                    Type::Primitive(Primitive::Float)
+                                    | Type::SizedNumeric(Primitive::Float, _) => {
+                                        let helper = crate::runtime_spelling::runtime_helper(
+                                            &radix_codegen_shared::runtime_api::DISPLAY_FRACTUS,
+                                        );
+                                        writer.writeln(&format!(
+                                            "Self::{variant}(value) => f.write_str(&{helper}(*value)),"
+                                        ));
+                                    }
+                                    Type::Primitive(Primitive::None) => {
+                                        let none = crate::display_tokens::literal(
+                                            &codegen.display_tokens().none,
+                                        );
+                                        writer.writeln(&format!(
+                                            "Self::{variant}(_) => f.write_str({none}),"
+                                        ));
+                                    }
+                                    _ => writer.writeln(&format!(
+                                        "Self::{variant}(value) => ::core::fmt::Debug::fmt(value, f),"
+                                    )),
+                                }
+                            }
+                        }
+                    });
+                    writer.writeln("}");
+                });
+                writer.writeln("}");
+            });
+            writer.writeln("}");
+        }
         if let Some(member) = members.iter().find(|member| {
             !matches!(
                 types.get(**member),

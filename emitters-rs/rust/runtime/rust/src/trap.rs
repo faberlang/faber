@@ -112,6 +112,19 @@ fn type_word(label: &str) -> &str {
     }
 }
 
+fn conversion_failed_text(from: &str, to: &str) -> String {
+    format!("{} to {} conversion failed", type_word(from), type_word(to))
+}
+
+fn conversion_out_of_range_text(from: &str, to: &str) -> String {
+    let (from, to) = (type_word(from), type_word(to));
+    if from == to {
+        format!("{to} conversion out of range")
+    } else {
+        format!("{from} to {to} conversion out of range")
+    }
+}
+
 impl fmt::Display for Trap {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -127,22 +140,8 @@ impl fmt::Display for Trap {
             Trap::ListaLength => f.write_str("list elementwise length mismatch"),
             Trap::Capacity => f.write_str("bounded list literal exceeds capacity"),
             Trap::FailableCall => f.write_str("failable call failed"),
-            Trap::Conversion(from, to) => {
-                write!(
-                    f,
-                    "{} to {} conversion failed",
-                    type_word(from),
-                    type_word(to)
-                )
-            }
-            Trap::OutOfRange(from, to) => {
-                let (from, to) = (type_word(from), type_word(to));
-                if from == to {
-                    write!(f, "{to} conversion out of range")
-                } else {
-                    write!(f, "{from} to {to} conversion out of range")
-                }
-            }
+            Trap::Conversion(from, to) => f.write_str(&conversion_failed_text(from, to)),
+            Trap::OutOfRange(from, to) => f.write_str(&conversion_out_of_range_text(from, to)),
             Trap::ShiftCountTooLarge => f.write_str("integer overflow"),
             Trap::Other(text) => f.write_str(text),
         }
@@ -216,6 +215,49 @@ impl Trap {
             None => format!("{TRAP_LINE_PREFIX}{self}"),
         }
     }
+}
+
+/// Format a caught built-in fault variant using its registered `ERRnnn` code
+/// and the contract sentence: `[ERRnnn] <text>`. Returns `None` for `IoFault`
+/// and any identity absent from the five built-in fault families.
+#[must_use]
+pub fn fault_display(family: &str, variant: &str, from: &str, to: &str) -> Option<String> {
+    let code = fault_code(family, variant)?;
+    let text = match (family, variant) {
+        ("ConversioFault", "Failed") => conversion_failed_text(from, to),
+        ("ConversioFault", "OutOfRange") => conversion_out_of_range_text(from, to),
+        ("IndexFault", "NegativeIndex") => Trap::NegativeIndex.to_string(),
+        ("IndexFault", "ListIndexOutOfBounds") => Trap::ListaIndex.to_string(),
+        ("IndexFault", "ListWindowOutOfBounds") => "list window out of bounds".to_owned(),
+        ("IndexFault", "TextIndexOutOfBounds") => Trap::TextusIndex.to_string(),
+        ("IndexFault", "TextWindowOutOfBounds") => "text window out of bounds".to_owned(),
+        ("IndexFault", "BytesIndexOutOfBounds") => Trap::OctetiIndex.to_string(),
+        ("IndexFault", "TensorStoreOutOfBounds") => {
+            crate::contract::tensor::ERR_PONDE_INVALID_INDEX.to_owned()
+        }
+        ("MapFault", "MissingKey") => Trap::TabulaKey.to_string(),
+        ("MapFault", "ChangedDuringIteration") => "map changed size during iteration".to_owned(),
+        ("MapFault", "PushAtCapacity") => "bounded collection push at capacity".to_owned(),
+        ("RangeFault", "RangeStep") => Trap::RangeStep.to_string(),
+        ("RangeFault", "IntervalStep") => "interval step must be positive".to_owned(),
+        ("RangeFault", "IntervalBoundsMonotonic") => {
+            "interval bounds must be monotonic (start ≼ end)".to_owned()
+        }
+        ("RangeFault", "IntervalClampEmpty") => {
+            "interval clamp produced an empty interval".to_owned()
+        }
+        ("ArithmeticaFault", "DivideByZero") => "integer division failed".to_owned(),
+        ("ArithmeticaFault", "Overflow") | ("ArithmeticaFault", "ShiftCountTooLarge") => {
+            "integer overflow".to_owned()
+        }
+        ("ArithmeticaFault", "ModulusDivideByZero") => "modular division failed".to_owned(),
+        ("ArithmeticaFault", "NegativeShiftCount") => "negative shift count".to_owned(),
+        ("ArithmeticaFault", "NegativeExponent") => {
+            "integer power failed: negative exponent".to_owned()
+        }
+        _ => return None,
+    };
+    Some(format!("[{code}] {text}"))
 }
 
 /// Make a trap end the process with its exit class (see the module doc)

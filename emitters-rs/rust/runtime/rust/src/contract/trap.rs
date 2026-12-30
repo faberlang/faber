@@ -30,6 +30,21 @@ pub fn trap_line_with_code(code: &str, text: &str) -> String {
 /// KEEP IN SYNC with that registry; the standalone package cannot depend on
 /// it.
 pub const FAULT_CODES: &[(&str, &str, &str)] = &[
+    ("ERR001", "IoFault", "NotFound"),
+    ("ERR002", "IoFault", "Permission"),
+    ("ERR003", "IoFault", "NotADirectory"),
+    ("ERR004", "IoFault", "IsADirectory"),
+    ("ERR005", "IoFault", "InvalidArgument"),
+    ("ERR006", "IoFault", "AlreadyExists"),
+    ("ERR007", "IoFault", "TimedOut"),
+    ("ERR008", "IoFault", "ConnectionRefused"),
+    ("ERR009", "IoFault", "ConnectionReset"),
+    ("ERR010", "IoFault", "AddrInUse"),
+    ("ERR011", "IoFault", "Io"),
+    ("ERR012", "IoFault", "Closed"),
+    ("ERR013", "IoFault", "Unset"),
+    ("ERR014", "IoFault", "Unavailable"),
+    ("ERR015", "IoFault", "Cancelled"),
     ("ERR016", "ConversioFault", "Failed"),
     ("ERR017", "ConversioFault", "OutOfRange"),
     ("ERR018", "IndexFault", "NegativeIndex"),
