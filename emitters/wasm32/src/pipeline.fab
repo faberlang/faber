@@ -329,7 +329,6 @@ import from "./encode"
 import from "norma:isa/dump"
 import from "norma:isa/effects"
 import from "norma:isa/ir"
-import from "norma:isa/lower"
 import from "norma:isa/opt_scalar"
 import from "norma:isa/profile"
 import from "norma:isa/replay"
@@ -337,11 +336,9 @@ import from "norma:isa/stack_plan"
 import from "norma:isa/stack_validate"
 import from "norma:isa/validate"
 import from "norma:isa/wasm_memory"
-import from "norma:lir"
-import from "norma:lir/program"
-import from "norma:lir/validate" let validator
 import from "./binary"
 import from "./pipeline"
+import from "./slot_promote_test"
 
 fn mk_p(signed val, ir.ScalarTy ty, signed f) → ir.FuncParam {
     return ir.FuncParam { val ← val, ty ← ty, origin ← ir.origin(f, 0, -1, 0) }
@@ -364,35 +361,6 @@ fn must_verify_mod(ir.Module m) → validate.VerifiedModule {
     }
 }
 
-fn lower_and_promote_isa(string sexp) → opt_scalar.OptResult {
-    mut validate.VerifiedModule vm ← validate.VerifiedModule { module ← ir.Module { name ← "", revision ← -1, functions ← empty, exports ← empty }, verified_revision ← -1 }
-
-    do {
-        let program.Program prog ← lir.decode(sexp)
-
-        do {
-            let validator.ValidatedLir valid ← lir.validate_proof(prog)
-
-            do {
-                vm ← lower.lower_validated(valid)
-            }
-            catch err {
-                panic "unexpected lower failure: §"(lower.format_lower_error(err))
-            }
-        }
-        catch errs {
-            panic "unexpected lir-validate failure: §"(lir.format_error(errs[0]))
-        }
-    }
-    catch err {
-        panic "unexpected decode failure: §"(lir.format_codec_error(err))
-    }
-
-    let ir.Func f ← vm.module.functions[0]
-    let validate.VerifiedFunc vf ← validate.VerifiedFunc { func ← f, verified_revision ← f.revision }
-    return opt_scalar.promote_stack_slots(vf)
-}
-
 fn assert_refused_at_lower(string sexp, signed expected_slots) → void {
     do {
         let _ ? ← pipeline.compile_lir_sexp(sexp, true)
@@ -402,7 +370,7 @@ fn assert_refused_at_lower(string sexp, signed expected_slots) → void {
         if err.stage ≢ "lower" then panic "expected lower refusal, got §"(pipeline.format_pipeline_error(err))
     }
 
-    let opt_scalar.OptResult promoted ← lower_and_promote_isa(sexp)
+    let opt_scalar.OptResult promoted ← slot_promote_test.lower_and_promote_isa(sexp)
     assert promoted.verified.func.slots.length() ≡ expected_slots
 }
 
@@ -654,139 +622,6 @@ describe "wasm32 norma:isa scalar pipeline" {
         }
         catch err {
             assert false
-        }
-    }
-
-    test "opt_scalar remaps IntBinOvf across blocks and BitNot, IntBinSat, Call, and unpromoted Store" {
-        let string ovf_sexp ← «(lir (schema 1) (name "abs_diff_mod")↵  (entries (entry export "abs_diff" fn0))↵  (functions↵    (fn fn0 "abs_diff" (sig (cc fast) (params i64 i64) (rets i64))↵      (slots (slot s0 local (size 8) (align 8)) (slot s1 local (size 8) (align 8)))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 ptr)) (stack.addr s0))↵        (inst (res) (store v2 +0 v0 natural))↵        (inst (res (v3 ptr)) (stack.addr s1))↵        (inst (res) (store v3 +0 v1 natural))↵        (inst (res (v4 ptr)) (stack.addr s0))↵        (inst (res (v5 i64)) (load i64 v4 +0 natural))↵        (inst (res (v6 ptr)) (stack.addr s1))↵        (inst (res (v7 i64)) (load i64 v6 +0 natural))↵        (inst (res (v8 i8)) (cmp slt v5 v7))↵        (br v8 (bb1) (bb2)))↵      (block bb1 (params)↵        (inst (res (v10 ptr)) (stack.addr s1))↵        (inst (res (v11 i64)) (load i64 v10 +0 natural))↵        (inst (res (v12 ptr)) (stack.addr s0))↵        (inst (res (v13 i64)) (load i64 v12 +0 natural))↵        (inst (res (v14 i64) (v15 i8)) (int.ovf ssub.ovf v11 v13))↵        (ret v14))↵      (block bb2 (params)↵        (inst (res (v20 ptr)) (stack.addr s0))↵        (inst (res (v21 i64)) (load i64 v20 +0 natural))↵        (inst (res (v22 ptr)) (stack.addr s1))↵        (inst (res (v23 i64)) (load i64 v22 +0 natural))↵        (inst (res (v24 i64) (v25 i8)) (int.ovf ssub.ovf v21 v23))↵        (ret v24)))))»
-        let opt_scalar.OptResult ovf_res ← lower_and_promote_isa(ovf_sexp)
-        assert ovf_res.verified.func.slots.is_empty()
-        let ir.Block bb1 ← ovf_res.verified.func.blocks[1]
-        assert bb1.params.length() ≡ 2
-        assert bb1.insts.length() ≡ 1
-        let ir.ScalarOp ovf_op1 ← bb1.insts[0].op
-        match ovf_op1 {
-            case ir.ScalarOp.IntBinOvf let oop, lhs, rhs {
-                assert oop ≡ ir.IntOvfOp.SSubOvf
-                assert lhs ≡ bb1.params[1].val
-                assert rhs ≡ bb1.params[0].val
-            }
-            case _ then assert false
-        }
-        let ir.Block bb2 ← ovf_res.verified.func.blocks[2]
-        assert bb2.params.length() ≡ 2
-        assert bb2.insts.length() ≡ 1
-        let ir.ScalarOp ovf_op2 ← bb2.insts[0].op
-        match ovf_op2 {
-            case ir.ScalarOp.IntBinOvf let oop, lhs, rhs {
-                assert oop ≡ ir.IntOvfOp.SSubOvf
-                assert lhs ≡ bb2.params[0].val
-                assert rhs ≡ bb2.params[1].val
-            }
-            case _ then assert false
-        }
-
-        let string ops_sexp ← «(lir (schema 1) (name "ops_mod")↵  (entries (entry export "use_ops" fn0))↵  (functions↵    (fn fn0 "use_ops" (sig (cc fast) (params ptr i64 i64) (rets i64))↵      (slots (slot s0 local (size 8) (align 8)) (slot s1 local (size 8) (align 8)))↵      (block bb0 (params (v0 ptr) (v1 i64) (v2 i64))↵        (inst (res (v3 ptr)) (stack.addr s0))↵        (inst (res) (store v3 +0 v1 natural))↵        (inst (res (v4 ptr)) (stack.addr s1))↵        (inst (res) (store v4 +0 v2 natural))↵        (inst (res (v5 ptr)) (stack.addr s0))↵        (inst (res (v6 i64)) (load i64 v5 +0 natural))↵        (inst (res (v7 ptr)) (stack.addr s1))↵        (inst (res (v8 i64)) (load i64 v7 +0 natural))↵        (inst (res (v9 i64)) (bitnot v6))↵        (inst (res (v10 i64)) (int.sat sadd.sat v9 v8))↵        (inst (res (v11 i64)) (call fn1 v6 v10))↵        (inst (res) (store v0 +0 v11 natural))↵        (ret v11)))↵    (fn fn1 "helper" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (int add v0 v1))↵        (ret v2)))))»
-        let opt_scalar.OptResult ops_res ← lower_and_promote_isa(ops_sexp)
-        assert ops_res.verified.func.slots.is_empty()
-        let list<ir.Inst> insts ← ops_res.verified.func.blocks[0].insts
-        assert insts.length() ≡ 4
-        let ir.ScalarOp ops_op0 ← insts[0].op
-        match ops_op0 {
-            case ir.ScalarOp.BitNot let val then assert val ≡ 1
-            case _ then assert false
-        }
-        let ir.ScalarOp ops_op1 ← insts[1].op
-        match ops_op1 {
-            case ir.ScalarOp.IntBinSat let sop, lhs, rhs {
-                assert sop ≡ ir.IntSatOp.SAddSat
-                assert lhs ≡ 9
-                assert rhs ≡ 2
-            }
-            case _ then assert false
-        }
-        let ir.ScalarOp ops_op2 ← insts[2].op
-        match ops_op2 {
-            case ir.ScalarOp.Call let func, args {
-                assert func ≡ 1
-                assert args.length() ≡ 2
-                assert args[0] ≡ 1
-                assert args[1] ≡ 10
-            }
-            case _ then assert false
-        }
-        let ir.ScalarOp ops_op3 ← insts[3].op
-        match ops_op3 {
-            case ir.ScalarOp.Store let addr, offset, val, ? {
-                assert addr ≡ 0
-                assert offset ≡ 0
-                assert val ≡ 11
-            }
-            case _ then assert false
-        }
-    }
-
-    test "opt_scalar remaps memory, call.import, call.indirect, and atomic ops" {
-        let string sexp ← «(lir (schema 1) (name "mem_ops_mod")↵  (imports (import imp0 "ext_sink" (sig (cc fast) (params i64) (rets))))↵  (entries (entry export "mem_ops" fn0))↵  (functions↵    (fn fn0 "mem_ops" (sig (cc fast) (params ptr ptr ptr i64 i64) (rets i64))↵      (slots (slot s0 local (size 8) (align 8)) (slot s1 local (size 8) (align 8)))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 ptr) (v3 i64) (v4 i64))↵        (inst (res (v5 ptr)) (stack.addr s0))↵        (inst (res) (store v5 +0 v3 natural))↵        (inst (res (v6 ptr)) (stack.addr s1))↵        (inst (res) (store v6 +0 v4 natural))↵        (inst (res (v7 ptr)) (stack.addr s0))↵        (inst (res (v8 i64)) (load i64 v7 +0 natural))↵        (inst (res (v9 ptr)) (stack.addr s1))↵        (inst (res (v10 i64)) (load i64 v9 +0 natural))↵        (inst (res (v11 ptr)) (ptr.add v0 v8))↵        (inst (res) (memcpy v0 v1 v8))↵        (inst (res) (memzero v11 v10))↵        (inst (res) (call.import imp0 v8))↵        (inst (res) (call.indirect (sig (cc fast) (params i64 i64) (rets)) v2 v8 v10))↵        (inst (res (v12 i64)) (atomic cmpxchg seq-cst v0 v8 v10))↵        (ret v12)))))»
-        let opt_scalar.OptResult res ← lower_and_promote_isa(sexp)
-        assert res.verified.func.slots.is_empty()
-        let list<ir.Inst> insts ← res.verified.func.blocks[0].insts
-        assert insts.length() ≡ 6
-        let ir.ScalarOp mem_op0 ← insts[0].op
-        match mem_op0 {
-            case ir.ScalarOp.PtrAdd let base, offset {
-                assert base ≡ 0
-                assert offset ≡ 3
-            }
-            case _ then assert false
-        }
-        let ir.ScalarOp mem_op1 ← insts[1].op
-        match mem_op1 {
-            case ir.ScalarOp.MemCopy let dst, src, len {
-                assert dst ≡ 0
-                assert src ≡ 1
-                assert len ≡ 3
-            }
-            case _ then assert false
-        }
-        let ir.ScalarOp mem_op2 ← insts[2].op
-        match mem_op2 {
-            case ir.ScalarOp.MemZero let dst, len {
-                assert dst ≡ 11
-                assert len ≡ 4
-            }
-            case _ then assert false
-        }
-        let ir.ScalarOp mem_op3 ← insts[3].op
-        match mem_op3 {
-            case ir.ScalarOp.CallImport let import_id, args {
-                assert import_id ≡ 0
-                assert args.length() ≡ 1
-                assert args[0] ≡ 3
-            }
-            case _ then assert false
-        }
-        let ir.ScalarOp mem_op4 ← insts[4].op
-        match mem_op4 {
-            case ir.ScalarOp.CallIndirect let callee, ?, args {
-                assert callee ≡ 2
-                assert args.length() ≡ 2
-                assert args[0] ≡ 3
-                assert args[1] ≡ 4
-            }
-            case _ then assert false
-        }
-        let ir.ScalarOp mem_op5 ← insts[5].op
-        match mem_op5 {
-            case ir.ScalarOp.Atomic let aop, addr, val, expected, ? {
-                assert aop ≡ ir.AtomicOp.CompareExchange
-                assert addr ≡ 0
-                assert val ≢ null
-                assert val ≡ 3
-                assert expected ≢ null
-                assert expected ≡ 4
-            }
-            case _ then assert false
         }
     }
 

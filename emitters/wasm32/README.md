@@ -66,6 +66,10 @@ faber build -t clif --library-home native -o "$out" emitters/wasm32
 faber run --library-home native emitters/wasm32/tests/verify.fab -- --emitter "$out/faber-emit-wasm32" --lir-oracle target/debug/radix-lir-oracle
 ```
 
+`src/slot_promote_test.fab` hosts the shared `lower_and_promote_isa` helper and
+the standalone `opt_scalar` operand-remapping and `Switch` slot-promotion tests
+so they execute independently of `src/pipeline.fab`'s encoder import graph.
+
 `verify.fab` probes `<oracle> --version` (default `radix-lir-oracle`, override
 with `--lir-oracle <path>`). If the provider binary cannot be spawned, the
 harness prints `skip lir-oracle differential: radix-lir-oracle unavailable` once
