@@ -1387,27 +1387,259 @@ fn emit_block_arg_copies(mut ArmEmitter fe, opt.AllocPlan plan, list<string> dst
     }
 }
 
-fn max_outgoing_arg_bytes(lir.LirFunc func, map<string, list<string>> fn_param_tys_map) → signed ⇥ string {
+fn inst_outgoing_arg_bytes(lir.LirInst inst, map<string, list<string>> fn_param_tys_map) → signed ⇥ string {
+    if inst.op ∈ ["call", "call.import"] {
+        if ¬ (inst.a ∈ fn_param_tys_map) then return 0
+
+        let abi.DarwinArgPlan ap ← abi.compute_darwin_args(fn_param_tys_map[inst.a])
+        return ap.aligned_stack_bytes
+    }
+
+    if inst.op ≡ "call.indirect" {
+        let abi.DarwinArgPlan ap ← abi.compute_darwin_args(inst.call_param_tys)
+        return ap.aligned_stack_bytes
+    }
+
+    return 0
+}
+
+fn block_outgoing_arg_bytes(lir.LirBlock blk, map<string, list<string>> fn_param_tys_map) → signed ⇥ string {
+    mut signed max_bytes ← 0
+
+    for from blk.insts let inst {
+        let signed inst_bytes ← inst_outgoing_arg_bytes(inst, fn_param_tys_map)
+
+        if inst_bytes ≻ max_bytes then max_bytes ← inst_bytes
+    }
+
+    return max_bytes
+}
+
+class ColdBlockFrame {
+    mut signed delta
+    mut map<string, signed> val_stack
+}
+
+fn max_outgoing_arg_bytes_excluding(lir.LirFunc func, map<string, list<string>> fn_param_tys_map, map<string, ColdBlockFrame> excluded) → signed ⇥ string {
     mut signed max_bytes ← 0
 
     for from func.blocks let blk {
-        for from blk.insts let inst {
-            if inst.op ≡ "call" or inst.op ≡ "call.import" {
-                if inst.a ∈ fn_param_tys_map {
-                    let abi.DarwinArgPlan ap ← abi.compute_darwin_args(fn_param_tys_map[inst.a])
+        if blk.id ∈ excluded then continue
 
-                    if ap.aligned_stack_bytes ≻ max_bytes then max_bytes ← ap.aligned_stack_bytes
-                }
-            }
-            elif inst.op ≡ "call.indirect" {
-                let abi.DarwinArgPlan ap ← abi.compute_darwin_args(inst.call_param_tys)
+        let signed blk_bytes ← block_outgoing_arg_bytes(blk, fn_param_tys_map)
 
-                if ap.aligned_stack_bytes ≻ max_bytes then max_bytes ← ap.aligned_stack_bytes
+        if blk_bytes ≻ max_bytes then max_bytes ← blk_bytes
+    }
+
+    return max_bytes
+}
+
+fn max_outgoing_arg_bytes(lir.LirFunc func, map<string, list<string>> fn_param_tys_map) → signed ⇥ string {
+    return max_outgoing_arg_bytes_excluding(func, fn_param_tys_map, {})
+}
+
+class ValDefUseInfo {
+    mut map<string, string> def_block
+    mut map<string, signed> def_count
+    mut map<string, map<string, bool>> use_blocks
+}
+
+fn find_cold_trap_candidates(lir.LirFunc func) → map<string, bool> {
+    mut map<string, bool> candidates ← {}
+
+    for from func.blocks let blk {
+        # Retain the conservative single-frame plan whenever any non-terminal-trap call exists.
+        if block_has_non_trap_call(blk) then return {}
+
+        if is_cold_trap_frame_block(blk) then candidates[blk.id] ← true
+    }
+
+    return candidates
+}
+
+fn block_has_non_trap_call(lir.LirBlock blk) → bool {
+    for range 0 ‥ blk.insts.length() let ii {
+        if lir.is_call_op(blk.insts[ii].op) and ¬ opt.is_terminal_trap_call(blk, ii) then return true
+    }
+
+    return false
+}
+
+fn is_cold_trap_frame_block(lir.LirBlock blk) → bool {
+    if blk.id ≡ "bb0" or ¬ blk.is_cold or blk.param_names.length() ≻ 0 then return false
+
+    return blk.term_op ∈ ["trap", "unreachable"]
+}
+
+fn record_val_def(mut ValDefUseInfo info, string name, string blk_id) → void {
+    let signed prev ← when name ∈ info.def_count then info.def_count[name] else 0
+    info.def_count[name] ← prev + 1
+    info.def_block[name] ← blk_id
+}
+
+fn record_val_use(mut ValDefUseInfo info, string name, string blk_id) → void {
+    mut map<string, bool> bs ← when name ∈ info.use_blocks then info.use_blocks[name] else {}
+    bs[blk_id] ← true
+    info.use_blocks[name] ← bs
+}
+
+fn record_block_def_uses(mut ValDefUseInfo info, lir.LirBlock blk) → void {
+    for from blk.param_names let pn {
+        record_val_def(mut info, pn, blk.id)
+    }
+
+    for from blk.insts let inst {
+        for from inst.res_names let rv {
+            record_val_def(mut info, rv, blk.id)
+        }
+
+        for from lir.inst_used_vals(inst) let u {
+            record_val_use(mut info, u, blk.id)
+        }
+    }
+
+    for from lir.term_used_vals(blk) let u {
+        record_val_use(mut info, u, blk.id)
+    }
+}
+
+fn collect_val_def_uses(lir.LirFunc func) → ValDefUseInfo {
+    mut ValDefUseInfo info ← ValDefUseInfo { def_block ← {}, def_count ← {}, use_blocks ← {} }
+
+    for from func.blocks let blk {
+        record_block_def_uses(mut info, blk)
+    }
+
+    return info
+}
+
+fn is_block_local_stack_val(opt.AllocPlan plan, ValDefUseInfo info, string blk_id, string rv) → bool {
+    if ¬ (rv ∈ plan.val_stack) then return false
+
+    if (when rv ∈ info.def_count then info.def_count[rv] else 0) ≢ 1 then return false
+
+    if (when rv ∈ info.def_block then info.def_block[rv] else "") ≢ blk_id then return false
+
+    if ¬ (rv ∈ info.use_blocks) then return true
+
+    let map<string, bool> ubs ← info.use_blocks[rv]
+    return ubs.length() ≡ 1 and blk_id ∈ ubs
+}
+
+fn assign_stack_slot(mut map<string, signed> out, string name, string ty, signed cursor) → signed {
+    if lir.is_wide128_ty(ty) {
+        let signed off ← lir.align_up(cursor, 16)
+        out[name] ← off
+        return off + 16
+    }
+
+    let signed off ← lir.align_up(cursor, 8)
+    out[name] ← off
+    return off + 8
+}
+
+fn layout_cold_block_frame(lir.LirBlock blk, opt.AllocPlan plan, ValDefUseInfo info, map<string, list<string>> fn_param_tys_map, mut map<string, bool> deferred_vals) → ColdBlockFrame ∪ none ⇥ string {
+    mut signed cursor ← block_outgoing_arg_bytes(blk, fn_param_tys_map)
+    mut map<string, signed> offsets ← {}
+
+    for from blk.insts let inst {
+        for from inst.res_names let rv {
+            if is_block_local_stack_val(plan, info, blk.id, rv) and ¬ (rv ∈ offsets) {
+                cursor ← assign_stack_slot(mut offsets, rv, plan.val_types[rv], cursor)
+                deferred_vals[rv] ← true
             }
         }
     }
 
-    return max_bytes
+    if offsets.length() ≡ 0 then return null
+
+    return ColdBlockFrame { delta ← lir.align_up(cursor, 16), val_stack ← offsets }
+}
+
+fn compact_hot_vals(mut map<string, signed> hot_val_stack, opt.AllocPlan plan, map<string, bool> deferred_vals, list<string> names, signed cursor) → signed {
+    mut signed cur ← cursor
+
+    for from names let name {
+        if name ∈ plan.val_stack and ¬ (name ∈ deferred_vals) and ¬ (name ∈ hot_val_stack) {
+            cur ← assign_stack_slot(mut hot_val_stack, name, plan.val_types[name], cur)
+        }
+    }
+
+    return cur
+}
+
+fn compact_hot_val_stack(mut opt.AllocPlan plan, lir.LirFunc func, map<string, bool> deferred_vals) → void {
+    mut signed hot_cursor ← plan.slots_region_bytes
+    mut map<string, signed> hot_val_stack ← {}
+
+    for from func.blocks let blk {
+        hot_cursor ← compact_hot_vals(mut hot_val_stack, plan, deferred_vals, blk.param_names, hot_cursor)
+
+        for from blk.insts let inst {
+            hot_cursor ← compact_hot_vals(mut hot_val_stack, plan, deferred_vals, inst.res_names, hot_cursor)
+        }
+    }
+
+    plan.val_stack ← hot_val_stack
+    plan.frame_size ← lir.align_up(hot_cursor, 16)
+}
+
+fn plan_cold_trap_frames(mut opt.AllocPlan plan, lir.LirFunc func, map<string, list<string>> fn_param_tys_map) → map<string, ColdBlockFrame> ⇥ string {
+    let map<string, bool> candidate_blocks ← find_cold_trap_candidates(func)
+
+    if candidate_blocks.length() ≡ 0 then return {}
+
+    let ValDefUseInfo info ← collect_val_def_uses(func)
+    mut map<string, ColdBlockFrame> cold_frames ← {}
+    mut map<string, bool> deferred_vals ← {}
+
+    for from func.blocks let blk {
+        if ¬ (blk.id ∈ candidate_blocks) then continue
+
+        let ColdBlockFrame ∪ none frame ← layout_cold_block_frame(blk, plan, info, fn_param_tys_map, mut deferred_vals)
+
+        if frame ≢ null {
+            let ColdBlockFrame cf ↤ frame
+            cold_frames[blk.id] ← cf
+        }
+    }
+
+    if cold_frames.length() ≡ 0 then return {}
+
+    compact_hot_val_stack(mut plan, func, deferred_vals)
+    return cold_frames
+}
+
+fn make_cold_block_plan(opt.AllocPlan hot_plan, ColdBlockFrame cold) → opt.AllocPlan {
+    mut map<string, signed> shifted_slots ← {}
+
+    for from hot_plan.slot_stack.keys() let sk {
+        shifted_slots[sk] ← hot_plan.slot_stack[sk] + cold.delta
+    }
+
+    mut map<string, signed> merged_vals ← {}
+
+    for from hot_plan.val_stack.keys() let vk {
+        merged_vals[vk] ← hot_plan.val_stack[vk] + cold.delta
+    }
+
+    for from cold.val_stack.keys() let ck {
+        merged_vals[ck] ← cold.val_stack[ck]
+    }
+
+    return opt.AllocPlan {
+        slot_reg ← hot_plan.slot_reg,
+        slot_stack ← shifted_slots,
+        val_reg ← hot_plan.val_reg,
+        val_stack ← merged_vals,
+        val_types ← hot_plan.val_types,
+        promoted_addr_of ← hot_plan.promoted_addr_of,
+        slot_load_alias ← hot_plan.slot_load_alias,
+        used_callee_saved ← hot_plan.used_callee_saved,
+        val_use_counts ← hot_plan.val_use_counts,
+        slots_region_bytes ← hot_plan.slots_region_bytes,
+        frame_size ← hot_plan.frame_size
+    }
 }
 
 fn reg_for_val_if_any(opt.AllocPlan plan, string v) → signed {
@@ -3499,7 +3731,8 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
     }
 
     mut opt.AllocPlan plan ← when opt_basic then allocate_aarch64(func, block_order, elided_vals) else opt.allocate_baseline(func)
-    let signed outgoing_arg_bytes ← max_outgoing_arg_bytes(func, fn_param_tys_map)
+    let map<string, ColdBlockFrame> cold_frames ← when opt_basic then plan_cold_trap_frames(mut plan, func, fn_param_tys_map) else {}
+    let signed outgoing_arg_bytes ← max_outgoing_arg_bytes_excluding(func, fn_param_tys_map, cold_frames)
     shift_alloc_plan_stack(mut plan, func, outgoing_arg_bytes)
 
     mut map<string, signed> block_pos ← {}
@@ -3617,6 +3850,13 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
         if opt_basic and blk.id ∈ loop_headers then fe.align_to(16)
 
         fe.bind("L_" + blk.id)
+        mut opt.AllocPlan bb_plan ← plan
+
+        if blk.id ∈ cold_frames {
+            let ColdBlockFrame cold ← cold_frames[blk.id]
+            fe.sub_sp(cold.delta, ADDR_SCRATCH0)
+            bb_plan ← make_cold_block_plan(plan, cold)
+        }
 
         # Check fused branch on the last instruction.
         mut signed fused_kind ← 0
@@ -3659,8 +3899,8 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
                             let signed cmp_cond ← when c_inst.subop ≡ "ult" then COND_CC else COND_CS
                             let string sel_v ← sel_inst.res_names[0]
                             let string sel_ty ← sel_inst.res_tys[0]
-                            let signed coal ← coalesced_promoted_store_dst(blk.insts, ii + 3, inst_count, sel_v, plan)
-                            emit_fused_bin_select(mut fe, plan, imm_consts, "usub.ovf", s_inst.a, s_inst.b, sub_v, cmp_cond, sel_v, sel_ty, sel_inst.b, sel_inst.c, coal)
+                            let signed coal ← coalesced_promoted_store_dst(blk.insts, ii + 3, inst_count, sel_v, bb_plan)
+                            emit_fused_bin_select(mut fe, bb_plan, imm_consts, "usub.ovf", s_inst.a, s_inst.b, sub_v, cmp_cond, sel_v, sel_ty, sel_inst.b, sel_inst.c, coal)
                             ii ← ii + (when coal ≽ 0 then 4 else 3)
                             continue
                         }
@@ -3675,8 +3915,8 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
                     if o_inst.op ≡ "int.ovf" and is_supported_ovf_subop(o_inst.subop) and o_inst.res_names.length() ≡ 2 and (o_inst.res_tys[0] ≡ "i32" or o_inst.res_tys[0] ≡ "i64") and sel_inst.op ≡ "select" {
                         let string res_v ← o_inst.res_names[0]
                         let string ovf_v ← o_inst.res_names[1]
-                        let signed res_uc ← when res_v ∈ plan.val_use_counts then plan.val_use_counts[res_v] else 0
-                        let signed ovf_uc ← when ovf_v ∈ plan.val_use_counts then plan.val_use_counts[ovf_v] else 0
+                        let signed res_uc ← when res_v ∈ bb_plan.val_use_counts then bb_plan.val_use_counts[res_v] else 0
+                        let signed ovf_uc ← when ovf_v ∈ bb_plan.val_use_counts then bb_plan.val_use_counts[ovf_v] else 0
 
                         if res_uc ≡ 1 and ovf_uc ≡ 1 and sel_inst.a ≡ ovf_v and ((sel_inst.b ≡ res_v and sel_inst.c ≢ res_v) or (sel_inst.c ≡ res_v and sel_inst.b ≢ res_v)) {
                             mut signed ovf_cond ← COND_VS
@@ -3686,8 +3926,8 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
 
                             let string sel_v ← sel_inst.res_names[0]
                             let string sel_ty ← sel_inst.res_tys[0]
-                            let signed coal ← coalesced_promoted_store_dst(blk.insts, ii + 2, inst_count, sel_v, plan)
-                            emit_fused_bin_select(mut fe, plan, imm_consts, o_inst.subop, o_inst.a, o_inst.b, res_v, ovf_cond, sel_v, sel_ty, sel_inst.b, sel_inst.c, coal)
+                            let signed coal ← coalesced_promoted_store_dst(blk.insts, ii + 2, inst_count, sel_v, bb_plan)
+                            emit_fused_bin_select(mut fe, bb_plan, imm_consts, o_inst.subop, o_inst.a, o_inst.b, res_v, ovf_cond, sel_v, sel_ty, sel_inst.b, sel_inst.c, coal)
                             ii ← ii + (when coal ≽ 0 then 3 else 2)
                             continue
                         }
@@ -3699,15 +3939,15 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
                     let lir.LirInst c_inst ← blk.insts[ii]
                     let lir.LirInst sel_inst ← blk.insts[ii + 1]
 
-                    if c_inst.op ≡ "cmp" and ¬ lir.is_float_cmp_op(c_inst.subop) and c_inst.res_names.length() ≡ 1 and sel_inst.op ≡ "select" and ¬ lir.is_wide128_ty(sel_inst.res_tys[0]) and ¬ lir.is_i128_ty(plan.val_types[c_inst.a]) {
+                    if c_inst.op ≡ "cmp" and ¬ lir.is_float_cmp_op(c_inst.subop) and c_inst.res_names.length() ≡ 1 and sel_inst.op ≡ "select" and ¬ lir.is_wide128_ty(sel_inst.res_tys[0]) and ¬ lir.is_i128_ty(bb_plan.val_types[c_inst.a]) {
                         let string cmp_v ← c_inst.res_names[0]
-                        let signed cmp_uc ← when cmp_v ∈ plan.val_use_counts then plan.val_use_counts[cmp_v] else 0
+                        let signed cmp_uc ← when cmp_v ∈ bb_plan.val_use_counts then bb_plan.val_use_counts[cmp_v] else 0
 
                         if cmp_uc ≡ 1 and sel_inst.a ≡ cmp_v {
                             let string sel_v ← sel_inst.res_names[0]
                             let string sel_ty ← sel_inst.res_tys[0]
-                            let signed coal ← coalesced_promoted_store_dst(blk.insts, ii + 2, inst_count, sel_v, plan)
-                            emit_fused_cmp_select(mut fe, plan, imm_consts, c_inst.subop, c_inst.a, c_inst.b, sel_v, sel_ty, sel_inst.b, sel_inst.c, coal)
+                            let signed coal ← coalesced_promoted_store_dst(blk.insts, ii + 2, inst_count, sel_v, bb_plan)
+                            emit_fused_cmp_select(mut fe, bb_plan, imm_consts, c_inst.subop, c_inst.a, c_inst.b, sel_v, sel_ty, sel_inst.b, sel_inst.c, coal)
                             ii ← ii + (when coal ≽ 0 then 3 else 2)
                             continue
                         }
@@ -3720,11 +3960,11 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
 
                     if b_inst.op ≡ "int" and (b_inst.subop ≡ "add" or b_inst.subop ≡ "sub" or b_inst.subop ≡ "mul") and (b_inst.res_tys[0] ≡ "i32" or b_inst.res_tys[0] ≡ "i64") {
                         let string rv ← b_inst.res_names[0]
-                        let signed coal ← coalesced_promoted_store_dst(blk.insts, ii + 1, inst_count, rv, plan)
+                        let signed coal ← coalesced_promoted_store_dst(blk.insts, ii + 1, inst_count, rv, bb_plan)
 
                         if coal ≽ 0 {
                             let signed sf ← when lir.ty_is64(b_inst.res_tys[0]) then 1 else 0
-                            emit_int_add_sub_mul(mut fe, plan, imm_consts, b_inst.subop, sf, b_inst.a, b_inst.b, coal)
+                            emit_int_add_sub_mul(mut fe, bb_plan, imm_consts, b_inst.subop, sf, b_inst.a, b_inst.b, coal)
                             ii ← ii + 2
                             continue
                         }
@@ -3732,7 +3972,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
                 }
             }
 
-            lower_inst(mut fe, plan, imm_consts, const_ints, blk.insts[ii], base_byte_off, fn_sym_map, data_sym_map, fn_param_tys_map)
+            lower_inst(mut fe, bb_plan, imm_consts, const_ints, blk.insts[ii], base_byte_off, fn_sym_map, data_sym_map, fn_param_tys_map)
             ii ↑
         }
 
@@ -4995,6 +5235,152 @@ describe "terminal trap call register allocation" {
             assert asm.contains("bl ___faber_rt_v1_trap_store_wide")
             assert asm.contains("bl ___faber_rt_v1_trap_kind_site")
             assert asm.contains("brk #1")
+            assert ¬ asm.contains("add sp, sp, #80")
+            let list<string> parts ← asm.split("\n    ret\n")
+            assert parts.length() ≡ 2
+            assert ¬ parts[0].contains("sub sp, sp, ")
+            assert parts[1].contains("sub sp, sp, #80")
+        }
+        catch err { panic err }
+    }
+
+    test "cold trap frame keeps hot spills compacted and shifts offsets in cold block" {
+        let string input ← «(lir (schema 1) (name "spill_and_cold_trap")
+          (data (obj data0 "__faber_trap_suffix_0" (align 1) (readonly #true) (bytes 65 66 67 68)))
+          (imports (import imp0 "__faber_rt_v1_trap_store_wide" (sig (cc c) (params ptr i64 i64 ptr i64 i8) (rets))))
+          (entries (entry export "spill_checked" fn0))
+          (functions
+            (fn fn0 "spill_checked" (sig (cc fast) (params ptr i64 i64) (rets i64))
+              (block bb0 (params (v0 ptr) (v1 i64) (v2 i64))
+                (inst (res (v30 i128)) (convert sext v1 i128))
+                (inst (res (v3 i64) (v4 i8)) (int.ovf sadd.ovf v1 v2))
+                (br v4 (bb1) (bb2)))
+              (block bb2
+                (inst (res (v31 i64)) (convert trunc v30 i64))
+                (inst (res (v32 i64)) (int add v3 v31))
+                (ret v32))
+              (block bb1 (hint cold)
+                (inst (res (v11 i128)) (convert sext v1 i128))
+                (inst (res (v12 i128)) (convert sext v2 i128))
+                (inst (res (v13 i128)) (int add v11 v12))
+                (inst (res (v33 i64)) (convert trunc v30 i64))
+                (inst (res (v14 ptr)) (data.addr data0))
+                (inst (res (v15 i64)) (const (i64 +4)))
+                (inst (res (v16 i8)) (const (i8 +0)))
+                (inst (res (v17 i64)) (convert trunc v13 i64))
+                (inst (res (v18 i128)) (const (i128 +64)))
+                (inst (res (v19 i128)) (bit ashr v13 v18))
+                (inst (res (v20 i64)) (convert trunc v19 i64))
+                (inst (res) (call.import imp0 v0 v17 v33 v14 v15 v16))
+                (trap store-overflow 0)))))»
+        do {
+            let string asm ← compile_lir_asm(input, true, lir.default_display_tokens())
+            assert ¬ asm.contains(".long")
+            assert asm.contains("sub sp, sp, #16")
+            assert asm.contains("add sp, sp, #16")
+            let list<string> parts ← asm.split("\n    ret\n")
+            assert parts.length() ≡ 2
+            assert parts[0].contains("sub sp, sp, #16")
+            assert parts[0].contains("add sp, sp, #16")
+            assert ¬ parts[0].contains("sub sp, sp, #80")
+            assert parts[1].contains("sub sp, sp, #80")
+            assert arm_count_substr(asm, "sub sp, sp, #16") ≡ 1
+            assert arm_count_substr(asm, "add sp, sp, #16") ≡ 1
+            # Hot w0 lives at [sp, #0] on hot path and shifts to [sp, #80] in cold bb1.
+            assert parts[1].contains("ldr x9, [sp, #80]")
+        }
+        catch err { panic err }
+    }
+
+    test "mixed lifetime wide temp and returning call keep conservative frame plan" {
+        let string mixed ← «(lir (schema 1) (name "mixed_wide")
+          (imports (import imp0 "__faber_rt_v1_trap_store_wide" (sig (cc c) (params ptr i64 i64 ptr i64 i8) (rets))))
+          (entries (entry export "f" fn0))
+          (functions
+            (fn fn0 "f" (sig (cc fast) (params ptr i64 i64) (rets i64))
+              (block bb0 (params (v0 ptr) (v1 i64) (v2 i64))
+                (inst (res (v30 i128)) (convert sext v1 i128))
+                (inst (res (v3 i64) (v4 i8)) (int.ovf sadd.ovf v1 v2))
+                (br v4 (bb1) (bb2)))
+              (block bb2
+                (inst (res (v31 i64)) (convert trunc v30 i64))
+                (inst (res (v32 i64)) (int add v3 v31))
+                (ret v32))
+              (block bb1 (hint cold)
+                (inst (res (v11 i128)) (convert sext v2 i128))
+                (inst (res (v12 i128)) (int add v30 v11))
+                (inst (res (v13 i64)) (convert trunc v12 i64))
+                (inst (res (v14 i64)) (const (i64 +0)))
+                (inst (res (v15 i8)) (const (i8 +0)))
+                (inst (res) (call.import imp0 v0 v13 v14 v0 v14 v15))
+                (trap store-overflow 0)))))»
+        let string ret_call_trap ← «(lir (schema 1) (name "ret_call_wide_trap")
+          (imports
+            (import imp0 "prep" (sig (cc c) (params i64) (rets)))
+            (import imp1 "__faber_rt_v1_trap_store_wide" (sig (cc c) (params ptr i64 i64 ptr i64 i8) (rets))))
+          (entries (entry export "f" fn0))
+          (functions
+            (fn fn0 "f" (sig (cc fast) (params ptr i64 i64) (rets i64))
+              (block bb0 (params (v0 ptr) (v1 i64) (v2 i64))
+                (inst (res (v3 i64) (v4 i8)) (int.ovf sadd.ovf v1 v2))
+                (br v4 (bb1) (bb2)))
+              (block bb2 (ret v3))
+              (block bb1 (hint cold)
+                (inst (res (v11 i128)) (convert sext v1 i128))
+                (inst (res (v12 i128)) (convert sext v2 i128))
+                (inst (res (v13 i128)) (int add v11 v12))
+                (inst (res (v14 i64)) (convert trunc v13 i64))
+                (inst (res (v15 i64)) (const (i64 +0)))
+                (inst (res (v16 i8)) (const (i8 +0)))
+                (inst (res) (call.import imp0 v14))
+                (inst (res) (call.import imp1 v0 v14 v15 v0 v15 v16))
+                (trap store-overflow 0)))))»
+        do {
+            let string mixed_asm ← compile_lir_asm(mixed, true, lir.default_display_tokens())
+            assert ¬ mixed_asm.contains(".long")
+            assert mixed_asm.contains("sub sp, sp, #16")
+            assert mixed_asm.contains("add sp, sp, #16")
+            let list<string> mixed_parts ← mixed_asm.split("\n    ret\n")
+            assert mixed_parts.length() ≡ 2
+            assert mixed_parts[0].contains("sub sp, sp, #16")
+            assert mixed_parts[0].contains("add sp, sp, #16")
+            assert mixed_parts[1].contains("sub sp, sp, #32")
+            let string ret_call_asm ← compile_lir_asm(ret_call_trap, true, lir.default_display_tokens())
+            assert ¬ ret_call_asm.contains(".long")
+            assert ret_call_asm.contains("sub sp, sp, #48")
+            assert ret_call_asm.contains("add sp, sp, #48")
+            assert arm_count_substr(ret_call_asm, "sub sp, sp, ") ≡ 1
+        }
+        catch err { panic err }
+    }
+
+    test "cold trap call with stack arguments keeps hot path frameless and aligns cold frame" {
+        let string input ← «(lir (schema 1) (name "stack_arg_cold_trap")
+          (imports (import imp0 "trap_many" (sig (cc c) (params ptr i64 i64 i64 i64 i64 i64 i64 i64) (rets))))
+          (entries (entry export "f" fn0))
+          (functions
+            (fn fn0 "f" (sig (cc fast) (params ptr i64 i64) (rets i64))
+              (block bb0 (params (v0 ptr) (v1 i64) (v2 i64))
+                (inst (res (v3 i64) (v4 i8)) (int.ovf sadd.ovf v1 v2))
+                (br v4 (bb1) (bb2)))
+              (block bb2 (ret v3))
+              (block bb1 (hint cold)
+                (inst (res (v11 i128)) (convert sext v1 i128))
+                (inst (res (v12 i128)) (convert sext v2 i128))
+                (inst (res (v13 i128)) (int add v11 v12))
+                (inst (res (v14 i64)) (convert trunc v13 i64))
+                (inst (res (v15 i64)) (const (i64 +0)))
+                (inst (res) (call.import imp0 v0 v1 v2 v14 v15 v15 v15 v15 v14))
+                (trap store-overflow 0)))))»
+        do {
+            let string asm ← compile_lir_asm(input, true, lir.default_display_tokens())
+            assert ¬ asm.contains(".long")
+            assert ¬ asm.contains("add sp, sp, ")
+            let list<string> parts ← asm.split("\n    ret\n")
+            assert parts.length() ≡ 2
+            assert ¬ parts[0].contains("sub sp, sp, ")
+            assert parts[1].contains("sub sp, sp, #64")
+            assert arm_count_substr(asm, "sub sp, sp, ") ≡ 1
         }
         catch err { panic err }
     }
