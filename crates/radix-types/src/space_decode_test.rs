@@ -2001,3 +2001,128 @@ fn nested_bounded_budget_defers_count_and_guards_cycles() {
         Err(SpaceDecodeError::UnsupportedNestedDomain)
     );
 }
+
+#[test]
+fn nested_branching_dag_memoizes_extents_and_depth_limit_declines() {
+    use crate::SpaceRef;
+    use crate::space::{SpaceCardinality, SpaceCardinalityUnknownReason};
+    use crate::space_count::SpaceCount;
+
+    let mut types = TypeTable::new();
+    let unspec = types.unspecified_shape();
+
+    // 1. 20-level binary DAG: S_k has two axes over S_{k-1}.
+    //    Without per-call memoization this performs 2^20 recursive metrics evaluations.
+    let base_def = DefId(1000);
+    let base_spec = SpaceDomainSpec {
+        space_def_id: base_def,
+        type_param_names: Vec::new(),
+        axes: vec![make_int_values_axis(&mut types, 0, vec![0])],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    types.register_space_domain(base_def, base_spec);
+
+    let mut prev_def = base_def;
+    for level in 1_u32..=20 {
+        let prev_ref = SpaceRef::Named(prev_def);
+        let prev_pt = types.point(prev_ref.clone());
+        let def_id = DefId(1000 + level);
+        let spec = SpaceDomainSpec {
+            space_def_id: def_id,
+            type_param_names: Vec::new(),
+            axes: vec![
+                SpaceAxisSpec {
+                    def_id: DefId(1100 + level * 2),
+                    origin: None,
+                    name: Symbol(60),
+                    order: 0,
+                    ty: prev_pt,
+                    domain: SpaceAxisDomain::Space(prev_ref.clone()),
+                    extent: unspec,
+                    requires_runtime_uniqueness_check: false,
+                },
+                SpaceAxisSpec {
+                    def_id: DefId(1101 + level * 2),
+                    origin: None,
+                    name: Symbol(61),
+                    order: 1,
+                    ty: prev_pt,
+                    domain: SpaceAxisDomain::Space(prev_ref),
+                    extent: unspec,
+                    requires_runtime_uniqueness_check: false,
+                },
+            ],
+            methods: Vec::new(),
+            predicate: SpacePredicateExpr::bool(true),
+        };
+        types.register_space_domain(def_id, spec);
+        prev_def = def_id;
+    }
+
+    let top = types.space_domain(prev_def).expect("S_20").clone();
+    let metrics = top.metrics(&types).expect("S_20 metrics");
+    assert_eq!(metrics.rank, 2);
+    assert_eq!(metrics.shape, vec![Some(1), Some(1)]);
+    assert_eq!(metrics.capacity, Some(SpaceCount::ONE));
+    assert_eq!(
+        metrics.cardinality,
+        SpaceCardinality::Exact(SpaceCount::ONE)
+    );
+
+    let computed_extent = top.axes[0]
+        .domain
+        .compute_extent(&mut types)
+        .expect("S_20 axis extent");
+    assert_eq!(*types.get_index(computed_extent), IndexExpr::Literal(1));
+
+    // 2. Linear chain exceeding MAX_NESTED_SPACE_DEPTH (64) declines cleanly without overflow.
+    let deep_base_def = DefId(2000);
+    let deep_base_spec = SpaceDomainSpec {
+        space_def_id: deep_base_def,
+        type_param_names: Vec::new(),
+        axes: vec![make_int_values_axis(&mut types, 0, vec![0])],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    types.register_space_domain(deep_base_def, deep_base_spec);
+
+    let mut deep_prev = deep_base_def;
+    for level in 1_u32..=65 {
+        let prev_ref = SpaceRef::Named(deep_prev);
+        let prev_pt = types.point(prev_ref.clone());
+        let def_id = DefId(2000 + level);
+        let spec = SpaceDomainSpec {
+            space_def_id: def_id,
+            type_param_names: Vec::new(),
+            axes: vec![SpaceAxisSpec {
+                def_id: DefId(2200 + level),
+                origin: None,
+                name: Symbol(62),
+                order: 0,
+                ty: prev_pt,
+                domain: SpaceAxisDomain::Space(prev_ref),
+                extent: unspec,
+                requires_runtime_uniqueness_check: false,
+            }],
+            methods: Vec::new(),
+            predicate: SpacePredicateExpr::bool(true),
+        };
+        types.register_space_domain(def_id, spec);
+        deep_prev = def_id;
+    }
+
+    let deep_top = types.space_domain(deep_prev).expect("D_65");
+    assert_eq!(
+        deep_top.metrics(&types).expect("D_65 metrics").cardinality,
+        SpaceCardinality::Unknown {
+            reason: SpaceCardinalityUnknownReason::PredicateError(
+                SpacePredicateEvalError::UnsupportedDomain
+            )
+        }
+    );
+    assert_eq!(
+        deep_top.axes[0].domain.resolve_concrete(&types),
+        Err(SpaceDecodeError::UnsupportedNestedDomain)
+    );
+}

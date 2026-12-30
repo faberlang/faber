@@ -70,7 +70,14 @@ impl SpaceWideDenseLayout {
     /// Returns an error for symbolic or invalid extents.
     pub fn from_spec(spec: &SpaceDomainSpec, types: &TypeTable) -> Result<Self, SpaceDecodeError> {
         let mut visited = FxHashSet::default();
-        Self::from_spec_with_budget_visited(spec, types, EXACT_COUNT_BUDGET, &mut visited)
+        let mut memo = FxHashMap::default();
+        Self::from_spec_with_budget_visited(
+            spec,
+            types,
+            EXACT_COUNT_BUDGET,
+            &mut visited,
+            &mut memo,
+        )
     }
 
     pub(super) fn from_spec_with_budget_visited(
@@ -78,9 +85,10 @@ impl SpaceWideDenseLayout {
         types: &TypeTable,
         budget: u128,
         visited: &mut FxHashSet<SpaceRef>,
+        memo: &mut FxHashMap<SpaceRef, AxisExtentResult>,
     ) -> Result<Self, SpaceDecodeError> {
         let shape = spec
-            .shape_with_budget_visited(types, budget, visited)
+            .shape_with_budget_visited(types, budget, visited, memo)
             .map_err(SpaceDecodeError::from)?;
         let extents = shape
             .into_iter()
@@ -190,11 +198,12 @@ impl<'a> SpaceWideCoordinateCodec<'a> {
         budget: u128,
         visited: &mut FxHashSet<SpaceRef>,
     ) -> Result<Self, SpaceDecodeError> {
+        let mut memo = FxHashMap::default();
         Ok(Self {
             spec,
             types,
             layout: SpaceWideDenseLayout::from_spec_with_budget_visited(
-                spec, types, budget, visited,
+                spec, types, budget, visited, &mut memo,
             )?,
         })
     }

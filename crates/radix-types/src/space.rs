@@ -1858,7 +1858,8 @@ impl SpaceDomainSpec {
     /// Returns [`SpaceCapacityError::Arithmetic`] if evaluating any concrete axis extent fails.
     pub fn shape(&self, types: &TypeTable) -> Result<Vec<Option<u64>>, SpaceCapacityError> {
         let mut visited = FxHashSet::default();
-        self.shape_with_budget_visited(types, EXACT_COUNT_BUDGET, &mut visited)
+        let mut memo = FxHashMap::default();
+        self.shape_with_budget_visited(types, EXACT_COUNT_BUDGET, &mut visited, &mut memo)
     }
 
     fn shape_with_budget_visited(
@@ -1866,10 +1867,11 @@ impl SpaceDomainSpec {
         types: &TypeTable,
         budget: u128,
         visited: &mut FxHashSet<SpaceRef>,
+        memo: &mut FxHashMap<SpaceRef, AxisExtentResult>,
     ) -> Result<Vec<Option<u64>>, SpaceCapacityError> {
         let mut out = Vec::with_capacity(self.axes.len());
         for axis in &self.axes {
-            match axis_extent_with_budget(axis, types, budget, visited) {
+            match axis_extent_with_budget(axis, types, budget, visited, memo) {
                 AxisExtentResult::Concrete(n) => out.push(Some(n)),
                 AxisExtentResult::Deferred(_) => out.push(None),
                 AxisExtentResult::Arithmetic(err) => {
@@ -1947,7 +1949,8 @@ impl SpaceDomainSpec {
         budget: u128,
     ) -> Result<SpaceDomainMetrics, SpaceCapacityError> {
         let mut visited = FxHashSet::default();
-        self.metrics_with_budget_visited(types, budget, &mut visited)
+        let mut memo = FxHashMap::default();
+        self.metrics_with_budget_visited(types, budget, &mut visited, &mut memo)
     }
 
     fn metrics_with_budget_visited(
@@ -1955,13 +1958,14 @@ impl SpaceDomainSpec {
         types: &TypeTable,
         budget: u128,
         visited: &mut FxHashSet<SpaceRef>,
+        memo: &mut FxHashMap<SpaceRef, AxisExtentResult>,
     ) -> Result<SpaceDomainMetrics, SpaceCapacityError> {
         let rank = self.rank();
         let extents = self.extents();
         let mut shape = Vec::with_capacity(rank);
         let mut deferred_reason: Option<SpaceCardinalityUnknownReason> = None;
         for axis in &self.axes {
-            match axis_extent_with_budget(axis, types, budget, visited) {
+            match axis_extent_with_budget(axis, types, budget, visited, memo) {
                 AxisExtentResult::Concrete(n) => shape.push(Some(n)),
                 AxisExtentResult::Deferred(reason) => {
                     if deferred_reason.is_none() {
@@ -1982,6 +1986,7 @@ impl SpaceDomainSpec {
             types,
             budget,
             visited,
+            memo,
         );
         Ok(SpaceDomainMetrics {
             rank,
@@ -1992,6 +1997,7 @@ impl SpaceDomainSpec {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn compute_cardinality_from_parts(
         &self,
         shape: &[Option<u64>],
@@ -2000,6 +2006,7 @@ impl SpaceDomainSpec {
         types: &TypeTable,
         budget: u128,
         visited: &mut FxHashSet<SpaceRef>,
+        memo: &mut FxHashMap<SpaceRef, AxisExtentResult>,
     ) -> SpaceCardinality {
         match self.predicate.constant_bool(Some(types)) {
             Some(false) => return SpaceCardinality::Exact(SpaceCount::ZERO),
@@ -2043,7 +2050,7 @@ impl SpaceDomainSpec {
             .iter()
             .map(|e| e.expect("capacity is Some so every axis extent is concrete"))
             .collect();
-        self.count_constrained_streaming(&concrete_extents, types, budget, visited)
+        self.count_constrained_streaming(&concrete_extents, types, budget, visited, memo)
     }
 
     /// Stream over the concrete rectangular product using a single O(rank) odometer buffer
@@ -2054,10 +2061,11 @@ impl SpaceDomainSpec {
         types: &TypeTable,
         budget: u128,
         visited: &mut FxHashSet<SpaceRef>,
+        memo: &mut FxHashMap<SpaceRef, AxisExtentResult>,
     ) -> SpaceCardinality {
         let rank = self.axes.len();
         let mut cursors =
-            match build_axis_cursors(&self.axes, concrete_extents, types, budget, visited) {
+            match build_axis_cursors(&self.axes, concrete_extents, types, budget, visited, memo) {
                 Ok(cursors) => cursors,
                 Err(SpaceDecodeError::SymbolicDomain) => {
                     return SpaceCardinality::Unknown {
@@ -2167,9 +2175,16 @@ impl SpaceDomainSpec {
     /// fails concrete arithmetic.
     pub fn resolve_concrete(&self, types: &TypeTable) -> Result<Self, SpaceDecodeError> {
         let mut visited = FxHashSet::default();
+        let mut memo = FxHashMap::default();
         let mut resolved_axes = Vec::with_capacity(self.axes.len());
         for axis in &self.axes {
-            let ext = match axis_extent_with_budget(axis, types, EXACT_COUNT_BUDGET, &mut visited) {
+            let ext = match axis_extent_with_budget(
+                axis,
+                types,
+                EXACT_COUNT_BUDGET,
+                &mut visited,
+                &mut memo,
+            ) {
                 AxisExtentResult::Concrete(ext) => ext,
                 AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::BudgetExceeded {
                     bound,
@@ -2619,7 +2634,14 @@ impl SpaceDenseLayout {
     /// or dense strides overflows `u128`.
     pub fn from_spec(spec: &SpaceDomainSpec, types: &TypeTable) -> Result<Self, SpaceDecodeError> {
         let mut visited = FxHashSet::default();
-        Self::from_spec_with_budget_visited(spec, types, EXACT_COUNT_BUDGET, &mut visited)
+        let mut memo = FxHashMap::default();
+        Self::from_spec_with_budget_visited(
+            spec,
+            types,
+            EXACT_COUNT_BUDGET,
+            &mut visited,
+            &mut memo,
+        )
     }
 
     fn from_spec_with_budget_visited(
@@ -2627,9 +2649,10 @@ impl SpaceDenseLayout {
         types: &TypeTable,
         budget: u128,
         visited: &mut FxHashSet<SpaceRef>,
+        memo: &mut FxHashMap<SpaceRef, AxisExtentResult>,
     ) -> Result<Self, SpaceDecodeError> {
         let shape = spec
-            .shape_with_budget_visited(types, budget, visited)
+            .shape_with_budget_visited(types, budget, visited, memo)
             .map_err(SpaceDecodeError::from)?;
         let mut extents = Vec::with_capacity(shape.len());
         for ext in shape {
@@ -3411,27 +3434,30 @@ impl SpaceAxisSpec {
         types: &TypeTable,
     ) -> Result<SpaceAxisValue, SpaceDecodeError> {
         let mut visited = FxHashSet::default();
-        let extent = match axis_extent_with_budget(self, types, EXACT_COUNT_BUDGET, &mut visited) {
-            AxisExtentResult::Concrete(extent) => extent,
-            AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::BudgetExceeded {
-                bound,
-                limit,
-            }) => {
-                return Err(SpaceDecodeError::BudgetExceeded {
-                    bound: bound.to_u128().unwrap_or(u128::MAX),
+        let mut memo = FxHashMap::default();
+        let extent =
+            match axis_extent_with_budget(self, types, EXACT_COUNT_BUDGET, &mut visited, &mut memo)
+            {
+                AxisExtentResult::Concrete(extent) => extent,
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::BudgetExceeded {
+                    bound,
                     limit,
-                });
-            }
-            AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::PredicateError(err)) => {
-                return Err(SpaceDecodeError::from_predicate_error(err));
-            }
-            AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::Symbolic) => {
-                return Err(SpaceDecodeError::SymbolicDomain);
-            }
-            AxisExtentResult::Arithmetic(err) => {
-                return Err(map_index_error(err));
-            }
-        };
+                }) => {
+                    return Err(SpaceDecodeError::BudgetExceeded {
+                        bound: bound.to_u128().unwrap_or(u128::MAX),
+                        limit,
+                    });
+                }
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::PredicateError(err)) => {
+                    return Err(SpaceDecodeError::from_predicate_error(err));
+                }
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::Symbolic) => {
+                    return Err(SpaceDecodeError::SymbolicDomain);
+                }
+                AxisExtentResult::Arithmetic(err) => {
+                    return Err(map_index_error(err));
+                }
+            };
         if idx >= extent {
             return Err(SpaceDecodeError::AxisIndexOutOfRange {
                 axis_order: self.order,
@@ -3461,27 +3487,30 @@ impl SpaceAxisSpec {
         types: &TypeTable,
     ) -> Result<u64, SpaceDecodeError> {
         let mut visited = FxHashSet::default();
-        let _ = match axis_extent_with_budget(self, types, EXACT_COUNT_BUDGET, &mut visited) {
-            AxisExtentResult::Concrete(extent) => extent,
-            AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::BudgetExceeded {
-                bound,
-                limit,
-            }) => {
-                return Err(SpaceDecodeError::BudgetExceeded {
-                    bound: bound.to_u128().unwrap_or(u128::MAX),
+        let mut memo = FxHashMap::default();
+        let _ =
+            match axis_extent_with_budget(self, types, EXACT_COUNT_BUDGET, &mut visited, &mut memo)
+            {
+                AxisExtentResult::Concrete(extent) => extent,
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::BudgetExceeded {
+                    bound,
                     limit,
-                });
-            }
-            AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::PredicateError(err)) => {
-                return Err(SpaceDecodeError::from_predicate_error(err));
-            }
-            AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::Symbolic) => {
-                return Err(SpaceDecodeError::SymbolicDomain);
-            }
-            AxisExtentResult::Arithmetic(err) => {
-                return Err(map_index_error(err));
-            }
-        };
+                }) => {
+                    return Err(SpaceDecodeError::BudgetExceeded {
+                        bound: bound.to_u128().unwrap_or(u128::MAX),
+                        limit,
+                    });
+                }
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::PredicateError(err)) => {
+                    return Err(SpaceDecodeError::from_predicate_error(err));
+                }
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::Symbolic) => {
+                    return Err(SpaceDecodeError::SymbolicDomain);
+                }
+                AxisExtentResult::Arithmetic(err) => {
+                    return Err(map_index_error(err));
+                }
+            };
         let declared_space = axis_ty_space_ref(self.ty, types);
         self.domain.encode_value_for_axis(
             self.order,
@@ -3751,6 +3780,10 @@ fn axis_values_strictly_equal(lhs: &SpaceAxisValue, rhs: &SpaceAxisValue) -> boo
     }
 }
 
+/// Maximum nesting depth for recursive ordinary space-axis resolution and metrics evaluation.
+const MAX_NESTED_SPACE_DEPTH: usize = 64;
+
+#[derive(Clone)]
 enum AxisExtentResult {
     Concrete(u64),
     Deferred(SpaceCardinalityUnknownReason),
@@ -3778,16 +3811,20 @@ fn axis_extent_with_budget(
     types: &TypeTable,
     budget: u128,
     visited: &mut FxHashSet<SpaceRef>,
+    memo: &mut FxHashMap<SpaceRef, AxisExtentResult>,
 ) -> AxisExtentResult {
     if let SpaceAxisDomain::Space(source_ref) = &axis.domain {
-        if !visited.insert(source_ref.clone()) {
+        if let Some(cached) = memo.get(source_ref) {
+            return cached.clone();
+        }
+        if visited.len() >= MAX_NESTED_SPACE_DEPTH || !visited.insert(source_ref.clone()) {
             return AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::PredicateError(
                 SpacePredicateEvalError::UnsupportedDomain,
             ));
         }
         let inner_result = match types.resolve_space_ref_domain_readonly(source_ref) {
             Ok(Some(inner)) if inner.type_param_names.is_empty() => {
-                match inner.metrics_with_budget_visited(types, budget, visited) {
+                match inner.metrics_with_budget_visited(types, budget, visited, memo) {
                     Ok(metrics) => match metrics.cardinality {
                         SpaceCardinality::Exact(count) => {
                             match count.to_u128().and_then(|v| u64::try_from(v).ok()) {
@@ -3810,6 +3847,14 @@ fn axis_extent_with_budget(
         };
         visited.remove(source_ref);
         if let Some(result) = inner_result {
+            if !matches!(
+                result,
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::PredicateError(
+                    SpacePredicateEvalError::UnsupportedDomain
+                ))
+            ) {
+                memo.insert(source_ref.clone(), result.clone());
+            }
             return result;
         }
     }
@@ -3825,7 +3870,7 @@ fn resolve_concrete_nested_space(
     types: &TypeTable,
     visited: &mut FxHashSet<SpaceRef>,
 ) -> Result<SpaceDomainSpec, SpaceDecodeError> {
-    if !visited.insert(source_ref.clone()) {
+    if visited.len() >= MAX_NESTED_SPACE_DEPTH || !visited.insert(source_ref.clone()) {
         return Err(SpaceDecodeError::UnsupportedNestedDomain);
     }
     let result = (|| {
@@ -3904,7 +3949,7 @@ fn decode_nested_index(
     budget: u128,
     visited: &mut FxHashSet<SpaceRef>,
 ) -> Result<SpaceAxisValue, SpaceDecodeError> {
-    if !visited.insert(source_ref.clone()) {
+    if visited.len() >= MAX_NESTED_SPACE_DEPTH || !visited.insert(source_ref.clone()) {
         return Err(SpaceDecodeError::UnsupportedNestedDomain);
     }
     let result = (|| {
@@ -3966,7 +4011,7 @@ fn encode_nested_value(
     budget: u128,
     visited: &mut FxHashSet<SpaceRef>,
 ) -> Result<u64, SpaceDecodeError> {
-    if !visited.insert(source_ref.clone()) {
+    if visited.len() >= MAX_NESTED_SPACE_DEPTH || !visited.insert(source_ref.clone()) {
         return Err(SpaceDecodeError::UnsupportedNestedDomain);
     }
     let result = (|| {
@@ -4182,6 +4227,7 @@ fn build_axis_cursors(
     types: &TypeTable,
     budget: u128,
     visited: &mut FxHashSet<SpaceRef>,
+    memo: &mut FxHashMap<SpaceRef, AxisExtentResult>,
 ) -> Result<Vec<AxisCursor>, SpaceDecodeError> {
     let mut cursors = Vec::with_capacity(axes.len());
     let mut prior_product = 1_u128;
@@ -4189,7 +4235,7 @@ fn build_axis_cursors(
         let cursor = match &axis.domain {
             SpaceAxisDomain::Values(_) | SpaceAxisDomain::IntRange { .. } => AxisCursor::Direct,
             SpaceAxisDomain::Space(source_ref) => {
-                if !visited.insert(source_ref.clone()) {
+                if visited.len() >= MAX_NESTED_SPACE_DEPTH || !visited.insert(source_ref.clone()) {
                     return Err(SpaceDecodeError::UnsupportedNestedDomain);
                 }
                 let built = (|| {
@@ -4210,6 +4256,7 @@ fn build_axis_cursors(
                         types,
                         budget,
                         visited,
+                        memo,
                     )?;
                     let dest_space =
                         axis_ty_space_ref(axis.ty, types).unwrap_or_else(|| source_ref.clone());
@@ -4312,10 +4359,11 @@ fn decode_axis_indices_impl_with_budget_visited(
             actual: indices.len(),
         });
     }
+    let mut memo = FxHashMap::default();
     let mut coords = Vec::with_capacity(axes.len());
     for (axis, &idx) in axes.iter().zip(indices.iter()) {
         let declared_space = if let Some(types) = types {
-            match axis_extent_with_budget(axis, types, budget, visited) {
+            match axis_extent_with_budget(axis, types, budget, visited, &mut memo) {
                 AxisExtentResult::Concrete(_) => {}
                 AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::BudgetExceeded {
                     bound,
@@ -4380,10 +4428,11 @@ fn encode_coordinates_impl_with_budget_visited(
             actual: coords.len(),
         });
     }
+    let mut memo = FxHashMap::default();
     let mut indices = Vec::with_capacity(axes.len());
     for (axis, val) in axes.iter().zip(coords.iter()) {
         let declared_space = if let Some(types) = types {
-            match axis_extent_with_budget(axis, types, budget, visited) {
+            match axis_extent_with_budget(axis, types, budget, visited, &mut memo) {
                 AxisExtentResult::Concrete(_) => {}
                 AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::BudgetExceeded {
                     bound,
@@ -4467,8 +4516,16 @@ fn dense_position_to_member_ordinal_impl_visited(
     }
 
     let rank = spec.axes.len();
+    let mut memo = FxHashMap::default();
     let mut cursors = match types {
-        Some(types) => build_axis_cursors(&spec.axes, &layout.extents, types, budget, visited)?,
+        Some(types) => build_axis_cursors(
+            &spec.axes,
+            &layout.extents,
+            types,
+            budget,
+            visited,
+            &mut memo,
+        )?,
         None => (0..rank).map(|_| AxisCursor::Direct).collect(),
     };
     let mut indices = vec![0_u64; rank];
@@ -4576,8 +4633,16 @@ fn member_ordinal_to_dense_position_impl_visited(
     }
 
     let rank = spec.axes.len();
+    let mut memo = FxHashMap::default();
     let mut cursors = match types {
-        Some(types) => build_axis_cursors(&spec.axes, &layout.extents, types, budget, visited)?,
+        Some(types) => build_axis_cursors(
+            &spec.axes,
+            &layout.extents,
+            types,
+            budget,
+            visited,
+            &mut memo,
+        )?,
         None => (0..rank).map(|_| AxisCursor::Direct).collect(),
     };
     let mut indices = vec![0_u64; rank];
