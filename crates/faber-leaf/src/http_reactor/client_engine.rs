@@ -10,10 +10,8 @@ mod unix_engine {
     };
     use super::super::parser::{serialize_chunk, serialize_final_chunk};
     use super::super::slab::{SlabKey, TimerKind};
-    use faber_channel_wire::sys::{close_fd, drain_wake};
-    use std::os::unix::io::RawFd;
+    use crate::reactor_wake::{CommandReceiver, DrainOutcome};
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::mpsc::{Receiver, TryRecvError};
     use std::time::Instant;
 
     /// Sentinel reactor token reserved for the cross-thread wake pipe.
@@ -294,38 +292,34 @@ mod unix_engine {
 
         pub(in crate::http_reactor) fn run(
             mut self,
-            cmd_rx: &Receiver<ClientCmd>,
-            wake_read_fd: RawFd,
-            wake_pending: &AtomicBool,
+            cmd_rx: &mut CommandReceiver<ClientCmd>,
             closed: &AtomicBool,
         ) {
             let mut events = Vec::with_capacity(256);
             let mut dns_buf = Vec::new();
             let mut shutting_down = false;
+            let mut saw_wake = false;
+            let mut wake_registered = true;
             loop {
-                wake_pending.store(false, Ordering::SeqCst);
-                loop {
-                    match cmd_rx.try_recv() {
-                        Ok(cmd) => {
-                            if self.handle_command(cmd) {
-                                shutting_down = true;
-                            }
-                        }
-                        Err(TryRecvError::Empty) => break,
-                        Err(TryRecvError::Disconnected) => {
-                            shutting_down = true;
-                            break;
-                        }
+                let outcome = cmd_rx.drain_commands(saw_wake, |cmd| {
+                    if self.handle_command(cmd) {
+                        shutting_down = true;
                     }
+                });
+                saw_wake = false;
+                if outcome == DrainOutcome::WakePipeClosed && wake_registered {
+                    if let Some(fd) = cmd_rx.read_fd() {
+                        self.reactor.del_read(fd);
+                    }
+                    wake_registered = false;
                 }
                 self.handle_dns_results(&mut dns_buf);
                 self.handle_timers();
                 self.flush_events();
-                if shutting_down {
+                if shutting_down || outcome == DrainOutcome::Closed {
                     break;
                 }
-                if wake_pending.load(Ordering::Acquire) {
-                    drain_wake(wake_read_fd);
+                if cmd_rx.is_pending() {
                     continue;
                 }
                 let timeout_ms = self.timers.next_deadline().map(|dl| {
@@ -337,7 +331,7 @@ mod unix_engine {
                 }
                 for ev in &events {
                     if ev.token == WAKE_TOKEN {
-                        drain_wake(wake_read_fd);
+                        saw_wake = true;
                     } else {
                         let key = SlabKey::unpack_token(ev.token);
                         self.on_conn_event(key, *ev);
@@ -352,8 +346,10 @@ mod unix_engine {
             closed.store(true, Ordering::Release);
             let (_lock, cvar) = &*self.event_queue;
             cvar.notify_all();
-            self.reactor.del_read(wake_read_fd);
-            close_fd(wake_read_fd);
+            if wake_registered && let Some(fd) = cmd_rx.read_fd() {
+                self.reactor.del_read(fd);
+            }
+            cmd_rx.close_read_fd();
         }
     }
 }
