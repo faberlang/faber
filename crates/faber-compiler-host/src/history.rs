@@ -422,11 +422,21 @@ impl ConversationView {
 }
 
 /// Immutable request-owned ordering. It remains valid after its view closes.
+#[derive(Clone)]
 pub struct HistorySnapshot {
     entries: Arc<Vec<Arc<OwnedEntry>>>,
 }
 
+/// Weak identity for cursor invalidation; it does not retain history entries.
+pub(crate) struct HistoryStamp(std::sync::Weak<Vec<Arc<OwnedEntry>>>);
+
 impl HistorySnapshot {
+    pub(crate) fn stamp(&self) -> HistoryStamp {
+        HistoryStamp(Arc::downgrade(&self.entries))
+    }
+    pub(crate) fn matches_stamp(&self, stamp: &HistoryStamp) -> bool {
+        std::sync::Weak::ptr_eq(&Arc::downgrade(&self.entries), &stamp.0)
+    }
     /// Read the immediate ordered originals of an entry owned by this snapshot.
     pub fn originals(&self, index: usize) -> Option<Self> {
         self.entries
