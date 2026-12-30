@@ -761,6 +761,419 @@ mod unix_tests {
         srv.join().unwrap();
     }
 
+    fn header_list(pairs: &[(&str, &str)]) -> Arg {
+        Arg::List(
+            pairs
+                .iter()
+                .map(|(name, value)| {
+                    Arg::Map(vec![
+                        ("name".to_owned(), Arg::Str((*name).to_owned())),
+                        ("value".to_owned(), Arg::Str((*value).to_owned())),
+                    ])
+                })
+                .collect(),
+        )
+    }
+
+    fn read_raw_http_head<S: Read>(stream: &mut S) -> (String, Vec<(String, String)>, Vec<u8>) {
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 4096];
+        loop {
+            let n = stream.read(&mut tmp).unwrap();
+            assert!(n > 0, "unexpected EOF reading HTTP request head");
+            buf.extend_from_slice(&tmp[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head_end = pos + 4;
+                let head = String::from_utf8_lossy(&buf[..pos]).into_owned();
+                let mut lines = head.split("\r\n");
+                let req_line = lines.next().unwrap_or("").to_owned();
+                let headers = lines
+                    .filter_map(|line| {
+                        let (k, v) = line.split_once(':')?;
+                        Some((k.to_owned(), v.trim_start().to_owned()))
+                    })
+                    .collect();
+                return (req_line, headers, buf[head_end..].to_vec());
+            }
+        }
+    }
+
+    fn read_until_chunked_terminator<S: Read>(stream: &mut S, mut raw: Vec<u8>) -> Vec<u8> {
+        let mut tmp = [0u8; 4096];
+        while !raw.ends_with(b"0\r\n\r\n") {
+            let n = stream.read(&mut tmp).unwrap();
+            if n == 0 {
+                break;
+            }
+            raw.extend_from_slice(&tmp[..n]);
+        }
+        raw
+    }
+
+    #[test]
+    fn encode_http_request_validates_streaming_framing() {
+        use crate::http_reactor::client_io::encode_http_request;
+        use crate::http_reactor::parser::ParseError;
+
+        let mut out = Vec::new();
+        encode_http_request(&mut out, "POST", "/s", "127.0.0.1", &[], &[], true).unwrap();
+        let head = String::from_utf8(out).unwrap();
+        assert_eq!(head.matches("Transfer-Encoding: chunked\r\n").count(), 1);
+        assert!(!head.to_ascii_lowercase().contains("content-length:"));
+
+        let mut preserved = Vec::new();
+        encode_http_request(
+            &mut preserved,
+            "POST",
+            "/s",
+            "127.0.0.1",
+            &[("tRaNsFeR-eNcOdInG".to_owned(), " ChUnKeD\t".to_owned())],
+            &[],
+            true,
+        )
+        .unwrap();
+        let preserved_head = String::from_utf8(preserved).unwrap();
+        assert_eq!(
+            preserved_head
+                .to_ascii_lowercase()
+                .matches("transfer-encoding:")
+                .count(),
+            1
+        );
+        assert!(preserved_head.contains("tRaNsFeR-eNcOdInG:  ChUnKeD\t\r\n"));
+
+        let bad_cases: &[&[(&str, &str)]] = &[
+            &[("Content-Length", "0")],
+            &[("CoNtEnT-lEnGtH", "5")],
+            &[("Transfer-Encoding", "gzip")],
+            &[("transfer-encoding", "chunked, gzip")],
+            &[("TRANSFER-ENCODING", "chunked, chunked")],
+            &[("Transfer-Encoding", "")],
+            &[("Transfer-Encoding", "\rchunked")],
+            &[
+                ("Transfer-Encoding", "chunked"),
+                ("transfer-encoding", "chunked"),
+            ],
+            &[("Content-Length", "5"), ("Transfer-Encoding", "chunked")],
+            &[("transfer-encoding", "chunked"), ("CONTENT-LENGTH", "0")],
+        ];
+        for headers in bad_cases {
+            let owned: Vec<(String, String)> = headers
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect();
+            let mut buf = Vec::new();
+            let err = encode_http_request(&mut buf, "POST", "/s", "127.0.0.1", &owned, &[], true)
+                .unwrap_err();
+            assert!(
+                matches!(err, ParseError::InvalidHeader(_)),
+                "expected InvalidHeader for {headers:?}, got {err:?}"
+            );
+            assert!(buf.is_empty(), "must not serialize bytes for {headers:?}");
+        }
+
+        let mut fixed = Vec::new();
+        encode_http_request(
+            &mut fixed,
+            "POST",
+            "/f",
+            "127.0.0.1",
+            &[
+                ("Content-Length".to_owned(), "999".to_owned()),
+                ("Transfer-Encoding".to_owned(), "chunked".to_owned()),
+            ],
+            b"hello",
+            false,
+        )
+        .unwrap();
+        let fixed_str = String::from_utf8(fixed).unwrap();
+        assert_eq!(fixed_str.matches("Content-Length: 5\r\n").count(), 1);
+        assert!(
+            !fixed_str
+                .to_ascii_lowercase()
+                .contains("transfer-encoding:")
+        );
+        assert!(fixed_str.ends_with("\r\n\r\nhello"));
+    }
+
+    #[test]
+    fn start_stream_rejects_invalid_framing_before_queueing_or_writing() {
+        let _guard = test_lock();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let accepted_srv = Arc::clone(&accepted);
+        let stop_srv = Arc::clone(&stop);
+        let srv = thread::spawn(move || {
+            while !stop_srv.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut sock, _)) => {
+                        accepted_srv.fetch_add(1, Ordering::Relaxed);
+                        let mut sink = [0u8; 64];
+                        let _ = sock.read(&mut sink);
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(2));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let pool_id = as_int(&call_ok("http:client_open_pool", &[]));
+        let url = format!("http://{addr}/stream");
+        let list_cases: &[&[(&str, &str)]] = &[
+            &[("Content-Length", "0")],
+            &[("content-length", "5")],
+            &[("CoNtEnT-lEnGtH", "1")],
+            &[("Transfer-Encoding", "gzip")],
+            &[("transfer-encoding", "identity")],
+            &[("TRANSFER-ENCODING", "chunked, gzip")],
+            &[("Transfer-Encoding", "gzip, chunked")],
+            &[("Transfer-Encoding", "chunked, chunked")],
+            &[("Transfer-Encoding", "")],
+            &[("Transfer-Encoding", "   ")],
+            &[("Transfer-Encoding", "\rchunked")],
+            &[
+                ("Transfer-Encoding", "chunked"),
+                ("transfer-encoding", "chunked"),
+            ],
+            &[
+                ("Transfer-Encoding", "chunked"),
+                ("Transfer-Encoding", "gzip"),
+            ],
+            &[("Content-Length", "5"), ("Transfer-Encoding", "chunked")],
+            &[("transfer-encoding", "chunked"), ("CONTENT-LENGTH", "0")],
+        ];
+        for headers in list_cases {
+            let err = serve(
+                "http:client_start_stream",
+                &[
+                    Arg::Int(pool_id),
+                    Arg::Str("POST".to_owned()),
+                    Arg::Str(url.clone()),
+                    header_list(headers),
+                ],
+            )
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(
+                err.kind(),
+                crate::error::LeafErrorKind::InvalidArgument,
+                "expected InvalidArgument for {headers:?}"
+            );
+            assert_eq!(err.route(), "http:client_start_stream");
+        }
+
+        let map_headers = Arg::Map(vec![
+            ("tRaNsFeR-eNcOdInG".to_owned(), Arg::Str("gzip".to_owned())),
+            ("cOnTeNt-LeNgTh".to_owned(), Arg::Str("3".to_owned())),
+        ]);
+        let err = serve(
+            "http:client_start_stream",
+            &[
+                Arg::Int(pool_id),
+                Arg::Str("POST".to_owned()),
+                Arg::Str(url),
+                map_headers,
+            ],
+        )
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(err.kind(), crate::error::LeafErrorKind::InvalidArgument);
+        assert_eq!(err.route(), "http:client_start_stream");
+
+        assert!(poll_events(pool_id, 50, 16).is_empty());
+        let stats = stats_map(pool_id);
+        assert_eq!(field_int(&stats, "total_requests"), 0);
+        assert_eq!(field_int(&stats, "in_flight_reqs"), 0);
+        assert_eq!(field_int(&stats, "active_conns"), 0);
+        assert_eq!(field_int(&stats, "idle_conns"), 0);
+        assert_eq!(field_int(&stats, "pool_misses"), 0);
+        assert_eq!(field_int(&stats, "pool_hits"), 0);
+        assert_eq!(field_int(&stats, "bytes_out"), 0);
+        assert_eq!(field_int(&stats, "errors"), 0);
+        assert_eq!(accepted.load(Ordering::Relaxed), 0);
+
+        stop.store(true, Ordering::Relaxed);
+        call_ok("http:client_close_pool", &[Arg::Int(pool_id)]);
+        srv.join().unwrap();
+    }
+
+    #[test]
+    fn streaming_request_wire_framing_and_fixed_body_control() {
+        let _guard = test_lock();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = thread::spawn(move || {
+            let mut captured = Vec::new();
+            for i in 0..3 {
+                let (mut sock, _) = listener.accept().unwrap();
+                sock.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let (line, headers, leftover) = read_raw_http_head(&mut sock);
+                let body = if i < 2 {
+                    read_until_chunked_terminator(&mut sock, leftover)
+                } else {
+                    let mut raw = leftover;
+                    let mut tmp = [0u8; 64];
+                    while raw.len() < 5 {
+                        let n = sock.read(&mut tmp).unwrap();
+                        assert!(n > 0, "unexpected EOF reading fixed body");
+                        raw.extend_from_slice(&tmp[..n]);
+                    }
+                    raw
+                };
+                captured.push((line, headers, body));
+                sock.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                )
+                .unwrap();
+                sock.flush().unwrap();
+            }
+            captured
+        });
+
+        let pool_id = as_int(&call_ok("http:client_open_pool", &[]));
+
+        // 1. Streaming request with absent framing headers emits exactly one chunked header.
+        let r1 = as_int(&call_ok(
+            "http:client_start_stream",
+            &[
+                Arg::Int(pool_id),
+                Arg::Str("POST".to_owned()),
+                Arg::Str(format!("http://{addr}/absent")),
+                Arg::Nil,
+            ],
+        ));
+        assert!(as_bool(&call_ok(
+            "http:client_send_body",
+            &[
+                Arg::Int(pool_id),
+                Arg::Int(r1),
+                Arg::Str("part-one".to_owned()),
+            ],
+        )));
+        assert!(as_bool(&call_ok(
+            "http:client_send_body",
+            &[
+                Arg::Int(pool_id),
+                Arg::Int(r1),
+                Arg::Bytes(b"|part-two".to_vec()),
+            ],
+        )));
+        call_ok(
+            "http:client_finish_body",
+            &[Arg::Int(pool_id), Arg::Int(r1)],
+        );
+        let ev1 = poll_events(pool_id, 2000, 8);
+        assert_eq!(field_str(&ev1[0], "kind"), "response");
+        assert_eq!(field_int(&ev1[0], "status"), 200);
+
+        // 2. Streaming request with single valid mixed-case chunked header preserves it.
+        let r2 = as_int(&call_ok(
+            "http:client_start_stream",
+            &[
+                Arg::Int(pool_id),
+                Arg::Str("POST".to_owned()),
+                Arg::Str(format!("http://{addr}/valid-mixed")),
+                header_list(&[("tRaNsFeR-eNcOdInG", "ChUnKeD")]),
+            ],
+        ));
+        assert!(as_bool(&call_ok(
+            "http:client_send_body",
+            &[Arg::Int(pool_id), Arg::Int(r2), Arg::Str("ab".to_owned())],
+        )));
+        assert!(as_bool(&call_ok(
+            "http:client_send_body",
+            &[Arg::Int(pool_id), Arg::Int(r2), Arg::Bytes(b"cde".to_vec()),],
+        )));
+        call_ok(
+            "http:client_finish_body",
+            &[Arg::Int(pool_id), Arg::Int(r2)],
+        );
+        let ev2 = poll_events(pool_id, 2000, 8);
+        assert_eq!(field_str(&ev2[0], "kind"), "response");
+        assert_eq!(field_int(&ev2[0], "status"), 200);
+
+        // 3. Fixed-body control remains Content-Length framed and unaffected.
+        let _r3 = as_int(&call_ok(
+            "http:client_start",
+            &[
+                Arg::Int(pool_id),
+                Arg::Str("POST".to_owned()),
+                Arg::Str(format!("http://{addr}/fixed")),
+                header_list(&[("Content-Length", "999"), ("Transfer-Encoding", "chunked")]),
+                Arg::Bytes(b"hello".to_vec()),
+            ],
+        ));
+        let ev3 = poll_events(pool_id, 2000, 8);
+        assert_eq!(field_str(&ev3[0], "kind"), "response");
+        assert_eq!(field_int(&ev3[0], "status"), 200);
+
+        call_ok("http:client_close_pool", &[Arg::Int(pool_id)]);
+        let captured = srv.join().unwrap();
+        assert_eq!(captured.len(), 3);
+
+        // Verify absent-header streaming request.
+        assert!(captured[0].0.starts_with("POST /absent HTTP/1.1"));
+        let te0: Vec<_> = captured[0]
+            .1
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case("transfer-encoding"))
+            .collect();
+        assert_eq!(
+            te0,
+            vec![&("Transfer-Encoding".to_owned(), "chunked".to_owned())]
+        );
+        assert!(
+            !captured[0]
+                .1
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+        );
+        assert_eq!(
+            captured[0].2,
+            b"8\r\npart-one\r\n9\r\n|part-two\r\n0\r\n\r\n"
+        );
+
+        // Verify preserved mixed-case valid chunked request.
+        assert!(captured[1].0.starts_with("POST /valid-mixed HTTP/1.1"));
+        let te1: Vec<_> = captured[1]
+            .1
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case("transfer-encoding"))
+            .collect();
+        assert_eq!(
+            te1,
+            vec![&("tRaNsFeR-eNcOdInG".to_owned(), "ChUnKeD".to_owned())]
+        );
+        assert!(
+            !captured[1]
+                .1
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+        );
+        assert_eq!(captured[1].2, b"2\r\nab\r\n3\r\ncde\r\n0\r\n\r\n");
+
+        // Verify fixed-body control.
+        assert!(captured[2].0.starts_with("POST /fixed HTTP/1.1"));
+        let cl2: Vec<_> = captured[2]
+            .1
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+            .collect();
+        assert_eq!(cl2, vec![&("Content-Length".to_owned(), "5".to_owned())]);
+        assert!(
+            !captured[2]
+                .1
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("transfer-encoding"))
+        );
+        assert_eq!(captured[2].2, b"hello");
+    }
+
     #[test]
     fn reset_handles_closes_open_client_pools() {
         let _guard = test_lock();
