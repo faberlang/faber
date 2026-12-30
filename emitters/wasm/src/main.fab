@@ -45,12 +45,7 @@ fn capabilities_json() → string {
 }
 
 fn refusal_result(signed status, string category, string issue, string shape, string message) → EmitResult {
-    return EmitResult {
-        ok ← false,
-        status ← status,
-        output ← [],
-        refusal_json ← protocol.format_refusal("refusal", category, issue, shape, message)
-    }
+    return EmitResult { ok ← false, status ← status, output ← [], refusal_json ← protocol.format_refusal("refusal", category, issue, shape, message) }
 }
 
 fn emit_loaded_package(mut emit.WasmEmitter em, pkg.LoadedPackage loaded, fc.FragmentCacheConfig frag_cfg) → EmitResult {
@@ -63,30 +58,12 @@ fn emit_loaded_package(mut emit.WasmEmitter em, pkg.LoadedPackage loaded, fc.Fra
         return refusal_result(2, cat, em.err_issue, em.err_shape, em.err_msg)
     }
 
-    return EmitResult {
-        ok ← true,
-        status ← 0,
-        output ← binary.to_b8_list(wasm_bytes),
-        refusal_json ← ""
-    }
+    return EmitResult { ok ← true, status ← 0, output ← binary.to_b8_list(wasm_bytes), refusal_json ← "" }
 }
 
 @ public
-fn emit_document_with_cache(
-    string document,
-    string cache_dir,
-    string stage_dir,
-    signed max_stage_bytes,
-    string stats_file,
-    string temp_suffix
-) → EmitResult {
-    let fc.FragmentCacheConfig frag_cfg ← fc.FragmentCacheConfig {
-        cache_dir ← cache_dir,
-        stage_dir ← stage_dir,
-        max_stage_bytes ← max_stage_bytes,
-        stats_file ← stats_file,
-        temp_suffix ← temp_suffix
-    }
+fn emit_document_with_cache(string document, string cache_dir, string stage_dir, signed max_stage_bytes, string stats_file, string temp_suffix) → EmitResult {
+    let fc.FragmentCacheConfig frag_cfg ← fc.FragmentCacheConfig { cache_dir ← cache_dir, stage_dir ← stage_dir, max_stage_bytes ← max_stage_bytes, stats_file ← stats_file, temp_suffix ← temp_suffix }
 
     do {
         mut emit.WasmEmitter em ← emit.new_package_emitter()
@@ -104,21 +81,8 @@ fn emit_document(string document) → EmitResult {
 }
 
 @ public
-fn emit_package_dir_with_cache(
-    string dir,
-    string cache_dir,
-    string stage_dir,
-    signed max_stage_bytes,
-    string stats_file,
-    string temp_suffix
-) → EmitResult {
-    let fc.FragmentCacheConfig frag_cfg ← fc.FragmentCacheConfig {
-        cache_dir ← cache_dir,
-        stage_dir ← stage_dir,
-        max_stage_bytes ← max_stage_bytes,
-        stats_file ← stats_file,
-        temp_suffix ← temp_suffix
-    }
+fn emit_package_dir_with_cache(string dir, string cache_dir, string stage_dir, signed max_stage_bytes, string stats_file, string temp_suffix) → EmitResult {
+    let fc.FragmentCacheConfig frag_cfg ← fc.FragmentCacheConfig { cache_dir ← cache_dir, stage_dir ← stage_dir, max_stage_bytes ← max_stage_bytes, stats_file ← stats_file, temp_suffix ← temp_suffix }
 
     do {
         mut emit.WasmEmitter em ← emit.new_package_emitter()
@@ -172,13 +136,7 @@ fn read_fragment_config_from_env() → fc.FragmentCacheConfig {
         stats_file ← sf
     }
 
-    return fc.FragmentCacheConfig {
-        cache_dir ← cache_dir,
-        stage_dir ← stage_dir,
-        max_stage_bytes ← max_stage_bytes,
-        stats_file ← stats_file,
-        temp_suffix ← "§"(process.pid())
-    }
+    return fc.FragmentCacheConfig { cache_dir ← cache_dir, stage_dir ← stage_dir, max_stage_bytes ← max_stage_bytes, stats_file ← stats_file, temp_suffix ← "§"(process.pid()) }
 }
 
 fn load_input(list<string> args, mut list<sexp.Tree> trees) → pkg.LoadedPackage {
@@ -280,7 +238,7 @@ main {
     let pkg.LoadedPackage loaded ← load_input(args, mut em.trees)
     let EmitResult result ← emit_loaded_package(mut em, loaded, read_fragment_config_from_env())
 
-    if ¬result.ok {
+    if ¬ result.ok {
         do {
             console.warn_line(result.refusal_json)
         }

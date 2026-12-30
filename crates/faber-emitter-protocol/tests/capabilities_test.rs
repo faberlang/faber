@@ -756,9 +756,9 @@ fn wasm_advertised_hir_schema_is_checked_against_current_compiler() {
     let json = source
         .split_once("return «")
         .and_then(|(_, rest)| rest.split_once('»'))
-        .map(|(json, _)| json)
+        .map(|(json, _)| json.replace('↵', "\n"))
         .expect("WASM capabilities document");
-    let caps: Capabilities = serde_json::from_str(json).expect("WASM capabilities parse");
+    let caps: Capabilities = serde_json::from_str(&json).expect("WASM capabilities parse");
     let hir = caps
         .input_tiers
         .iter()

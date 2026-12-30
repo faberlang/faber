@@ -124,14 +124,7 @@ class UnitFragSlot {
 
 @ public
 fn new_unit_frag_slot() → UnitFragSlot {
-    return UnitFragSlot {
-        decl_idxs ← [],
-        hit ← false,
-        cursor ← 0,
-        frag ← empty_fragment(),
-        cacheable ← false,
-        built ← []
-    }
+    return UnitFragSlot { decl_idxs ← [], hit ← false, cursor ← 0, frag ← empty_fragment(), cacheable ← false, built ← [] }
 }
 
 class LoadResult {
@@ -147,7 +140,7 @@ class FragHasher {
     mut wrapping<u32> h3
 
     fn mix_byte(signed raw) → void {
-        let wrapping<u32> v ← (raw ∧ 0xFF) ↦ wrapping<u32>
+        let wrapping<u32> v ↤ raw ∧ 0xFF
         self.h0 ← (self.h0 ⊻ v) * FNV_PRIME_0
         self.h1 ← (self.h1 + v) * FNV_PRIME_1
         self.h1 ← self.h1 ⊻ (self.h1 ⇒ 13)
@@ -223,32 +216,27 @@ class FragHasher {
 }
 
 fn new_hasher() → FragHasher {
-    return FragHasher {
-        h0 ← FNV_OFFSET_0,
-        h1 ← FNV_OFFSET_1,
-        h2 ← FNV_OFFSET_2,
-        h3 ← FNV_OFFSET_3
-    }
+    return FragHasher { h0 ← FNV_OFFSET_0, h1 ← FNV_OFFSET_1, h2 ← FNV_OFFSET_2, h3 ← FNV_OFFSET_3 }
 }
 
 fn hex_nibble(signed n) → string {
     switch n ∧ 0x0F {
-        case 0 { return "0" }
-        case 1 { return "1" }
-        case 2 { return "2" }
-        case 3 { return "3" }
-        case 4 { return "4" }
-        case 5 { return "5" }
-        case 6 { return "6" }
-        case 7 { return "7" }
-        case 8 { return "8" }
-        case 9 { return "9" }
-        case 10 { return "a" }
-        case 11 { return "b" }
-        case 12 { return "c" }
-        case 13 { return "d" }
-        case 14 { return "e" }
-        default { return "f" }
+        case 0 then return "0"
+        case 1 then return "1"
+        case 2 then return "2"
+        case 3 then return "3"
+        case 4 then return "4"
+        case 5 then return "5"
+        case 6 then return "6"
+        case 7 then return "7"
+        case 8 then return "8"
+        case 9 then return "9"
+        case 10 then return "a"
+        case 11 then return "b"
+        case 12 then return "c"
+        case 13 then return "d"
+        case 14 then return "e"
+        default then return "f"
     }
 }
 
@@ -256,9 +244,9 @@ fn u32_to_hex(wrapping<u32> v) → string {
     mut list<string> parts ← []
     mut signed shift ← 28
 
-    for range 0 ‥ 8 let ? {
+    for range 0 ‥ 8 {
         let wrapping<u32> shifted ← (v ⇒ shift) ∧ MASK_NIB
-        let signed nib ← (shifted ↦ u32) ↦ signed ⊥ 0
+        let signed nib ↤ (shifted ↦ u32) ⊥ 0
         parts.append(hex_nibble(nib))
         shift ← shift - 4
     }
@@ -284,9 +272,9 @@ fn hash_bytes_trailer(list<signed> data, signed end_idx) → list<signed> {
 fn append_wrap_u32_le(mut list<signed> out, wrapping<u32> val) → void {
     mut signed shift ← 0
 
-    for range 0 ‥ 4 let ? {
+    for range 0 ‥ 4 {
         let wrapping<u32> shifted ← (val ⇒ shift) ∧ MASK_BYTE
-        let signed byte ← (shifted ↦ u32) ↦ signed ⊥ 0
+        let signed byte ↤ (shifted ↦ u32) ⊥ 0
         out.append(byte)
         shift ← shift + 8
     }
@@ -321,9 +309,11 @@ class BufReader {
     }
 
     fn read_u8() → signed {
-        if self.failed or self.pos ≽ self.limit then {
-            self.failed ← true
-            return 0
+        if self.failed or self.pos ≽ self.limit {
+            {
+                self.failed ← true
+                return 0
+            }
         }
 
         let signed v ← self.data[self.pos] ∧ 0xFF
@@ -377,7 +367,7 @@ class BufReader {
         mut list<b8> raw ← []
 
         for range 0 ‥ n let i {
-            let u8 u ← (self.data[self.pos + i] ∧ 0xFF) ↦ u8 ⊥ 0
+            let u8 u ↤ self.data[self.pos + i] ∧ 0xFF ⊥ 0
             raw.append(u ↦ b8)
         }
 
@@ -405,7 +395,7 @@ class BufReader {
 
         let signed fmt_ver ← self.read_u32_le()
         let signed hir_ver ← self.read_u32_le()
-        return ¬self.failed and fmt_ver ≡ FRAG_FORMAT_VERSION and hir_ver ≡ FRAG_HIR_SCHEMA_VERSION
+        return ¬ self.failed and fmt_ver ≡ FRAG_FORMAT_VERSION and hir_ver ≡ FRAG_HIR_SCHEMA_VERSION
     }
 
     fn read_str_relocs(list<signed> code) → list<StrReloc> {
@@ -420,7 +410,7 @@ class BufReader {
         mut list<StrReloc> relocs ← []
         mut signed min_next_pos ← 1
 
-        for range 0 ‥ reloc_count let ? {
+        for range 0 ‥ reloc_count {
             let signed rpos ← self.read_u32_le()
             let signed rlen ← self.read_u32_le()
             let string rtext ← self.read_str()
@@ -430,7 +420,7 @@ class BufReader {
                 return []
             }
 
-            if (code[rpos - 1] ∧ 0xFF) ≢ binary.OP_I32_CONST {
+            if code[rpos - 1] ∧ 0xFF ≢ binary.OP_I32_CONST {
                 self.failed ← true
                 return []
             }
@@ -465,15 +455,7 @@ class BufReader {
         let signed code_len ← self.read_u32_le()
         let list<signed> code ← self.read_bytes(code_len)
         let list<StrReloc> relocs ← self.read_str_relocs(code)
-        return CachedFnBody {
-            decl_idx ← decl_idx,
-            def_id ← def_id,
-            policy_key ← policy_key,
-            type_idx ← type_idx,
-            extra_locals ← extra_locals,
-            code ← code,
-            relocs ← relocs
-        }
+        return CachedFnBody { decl_idx ← decl_idx, def_id ← def_id, policy_key ← policy_key, type_idx ← type_idx, extra_locals ← extra_locals, code ← code, relocs ← relocs }
     }
 }
 
@@ -515,24 +497,15 @@ fn hash_sexp_subtree(mut FragHasher h, sexp.Tree tree, signed nid) → void {
 }
 
 fn unit_key_of(list<ug.UnitInfo> units, signed uid) → string {
-    if uid ≺ 0 or uid ≽ units.length() then return ""
+    if uid ≺ 0 or uid ≽ units.length() {
+        return ""
+    }
 
     return units[uid].canonical_key
 }
 
 @ public
-fn compute_sym_ctx_digest(
-    list<sexp.Tree> trees,
-    list<ug.UnitInfo> units,
-    mb.WasmModule mod,
-    list<es.FnDecl> fn_decls,
-    list<es.ConstDecl> const_decls,
-    list<es.StructMethod> struct_methods,
-    list<es.StructIfaceImpl> iface_impls,
-    list<signed> struct_fn_sidx,
-    list<signed> struct_fn_slot,
-    list<signed> struct_fn_ty_id
-) → string {
+fn compute_sym_ctx_digest(list<sexp.Tree> trees, list<ug.UnitInfo> units, mb.WasmModule mod, list<es.FnDecl> fn_decls, list<es.ConstDecl> const_decls, list<es.StructMethod> struct_methods, list<es.StructIfaceImpl> iface_impls, list<signed> struct_fn_sidx, list<signed> struct_fn_slot, list<signed> struct_fn_ty_id) → string {
     mut FragHasher h ← new_hasher()
     h.mix_str("faber.wasm.sym-ctx.v1")
     h.mix_u32(FRAG_FORMAT_VERSION)
@@ -645,57 +618,24 @@ fn compute_sym_ctx_digest(
 
 @ public
 fn empty_stats(bool enabled) → CacheStats {
-    return CacheStats {
-        enabled ← enabled,
-        hits ← 0,
-        misses ← 0,
-        uncacheable ← 0,
-        corrupt_fallbacks ← 0,
-        stored_modules ← 0,
-        skipped_funcs ← 0,
-        lowered_funcs ← 0
-    }
+    return CacheStats { enabled ← enabled, hits ← 0, misses ← 0, uncacheable ← 0, corrupt_fallbacks ← 0, stored_modules ← 0, skipped_funcs ← 0, lowered_funcs ← 0 }
 }
 
 @ public
 fn disabled_fragment_config() → FragmentCacheConfig {
-    return FragmentCacheConfig {
-        cache_dir ← "",
-        stage_dir ← "",
-        max_stage_bytes ← 0,
-        stats_file ← "",
-        temp_suffix ← ""
-    }
+    return FragmentCacheConfig { cache_dir ← "", stage_dir ← "", max_stage_bytes ← 0, stats_file ← "", temp_suffix ← "" }
 }
 
 @ public
 fn open_fragment_cache_with_config(FragmentCacheConfig cfg) → FragmentCache {
     if cfg.cache_dir.length() ≡ 0 and cfg.stage_dir.length() ≡ 0 {
-        return FragmentCache {
-            enabled ← false,
-            cache_dir ← "",
-            stage_dir ← "",
-            max_stage_bytes ← 0,
-            staged_bytes ← 0,
-            stats_file ← "",
-            temp_suffix ← "",
-            stats ← empty_stats(false)
-        }
+        return FragmentCache { enabled ← false, cache_dir ← "", stage_dir ← "", max_stage_bytes ← 0, staged_bytes ← 0, stats_file ← "", temp_suffix ← "", stats ← empty_stats(false) }
     }
 
     let string suffix ← when cfg.temp_suffix.length() ≻ 0 then cfg.temp_suffix else "0"
     let signed max_bytes ← when cfg.max_stage_bytes ≻ 0 then cfg.max_stage_bytes else 0
 
-    return FragmentCache {
-        enabled ← true,
-        cache_dir ← cfg.cache_dir,
-        stage_dir ← cfg.stage_dir,
-        max_stage_bytes ← max_bytes,
-        staged_bytes ← 0,
-        stats_file ← cfg.stats_file,
-        temp_suffix ← suffix,
-        stats ← empty_stats(true)
-    }
+    return FragmentCache { enabled ← true, cache_dir ← cfg.cache_dir, stage_dir ← cfg.stage_dir, max_stage_bytes ← max_bytes, staged_bytes ← 0, stats_file ← cfg.stats_file, temp_suffix ← suffix, stats ← empty_stats(true) }
 }
 
 @ public
@@ -741,17 +681,11 @@ fn open_fragment_cache() → FragmentCache {
         stats_file ← sf
     }
 
-    return open_fragment_cache_with_config(FragmentCacheConfig {
-        cache_dir ← cache_dir,
-        stage_dir ← stage_dir,
-        max_stage_bytes ← max_stage_bytes,
-        stats_file ← stats_file,
-        temp_suffix ← "§"(process.pid())
-    })
+    return open_fragment_cache_with_config(FragmentCacheConfig { cache_dir ← cache_dir, stage_dir ← stage_dir, max_stage_bytes ← max_stage_bytes, stats_file ← stats_file, temp_suffix ← "§"(process.pid()) })
 }
 
 fn fragment_path(string cache_dir, string module_digest) → string {
-    return fs.join([cache_dir, «§.fwlf»(module_digest)])
+    return fs.join([cache_dir, "§.fwlf"(module_digest)])
 }
 
 fn ensure_dir_recursive(string dir) → bool {
@@ -761,8 +695,8 @@ fn ensure_dir_recursive(string dir) → bool {
 
     let string par ← fs.parent(dir)
 
-    if par.length() ≻ 0 and par ≢ dir and ¬fs.is_directory(par) {
-        if ¬ensure_dir_recursive(par) then return false
+    if par.length() ≻ 0 and par ≢ dir and ¬ fs.is_directory(par) {
+        if ¬ ensure_dir_recursive(par) then return false
     }
 
     do {
@@ -811,37 +745,24 @@ fn verify_trailer(list<signed> raw, signed payload_len) → bool {
     let list<signed> expected ← hash_bytes_trailer(raw, payload_len)
 
     for range 0 ‥ FRAG_TRAILER_BYTES let i {
-        if (raw[payload_len + i] ∧ 0xFF) ≢ expected[i] then return false
+        if raw[payload_len + i] ∧ 0xFF ≢ expected[i] then return false
     }
 
     return true
 }
 
-fn decode_and_validate_fragment(
-    list<signed> raw,
-    string expected_digest,
-    string expected_unit_key,
-    string expected_sym_ctx,
-    list<signed> expected_decl_idxs,
-    list<es.FnDecl> fn_decls
-) → LoadResult {
+fn decode_and_validate_fragment(list<signed> raw, string expected_digest, string expected_unit_key, string expected_sym_ctx, list<signed> expected_decl_idxs, list<es.FnDecl> fn_decls) → LoadResult {
     let signed min_len ← 4 + 4 + 4 + FRAG_TRAILER_BYTES
 
-    if raw.length() ≺ min_len {
-        return LoadResult { hit ← false, corrupt ← true, frag ← empty_fragment() }
-    }
+    if raw.length() ≺ min_len then return LoadResult { hit ← false, corrupt ← true, frag ← empty_fragment() }
 
     let signed payload_len ← raw.length() - FRAG_TRAILER_BYTES
 
-    if ¬verify_trailer(raw, payload_len) {
-        return LoadResult { hit ← false, corrupt ← true, frag ← empty_fragment() }
-    }
+    if ¬ verify_trailer(raw, payload_len) then return LoadResult { hit ← false, corrupt ← true, frag ← empty_fragment() }
 
     mut BufReader br ← BufReader { data ← raw, limit ← payload_len, pos ← 0, failed ← false }
 
-    if ¬br.verify_magic_and_versions() {
-        return LoadResult { hit ← false, corrupt ← true, frag ← empty_fragment() }
-    }
+    if ¬ br.verify_magic_and_versions() then return LoadResult { hit ← false, corrupt ← true, frag ← empty_fragment() }
 
     let string mod_digest ← br.read_str()
     let string unit_key ← br.read_str()
@@ -854,48 +775,31 @@ fn decode_and_validate_fragment(
 
     # Context mismatch (e.g., sibling signature/import/struct/const shifted):
     # clean miss, not corruption.
-    if sym_ctx ≢ expected_sym_ctx {
-        return LoadResult { hit ← false, corrupt ← false, frag ← empty_fragment() }
-    }
+    if sym_ctx ≢ expected_sym_ctx then return LoadResult { hit ← false, corrupt ← false, frag ← empty_fragment() }
 
-    if fn_count ≢ expected_decl_idxs.length() {
-        return LoadResult { hit ← false, corrupt ← true, frag ← empty_fragment() }
-    }
+    if fn_count ≢ expected_decl_idxs.length() then return LoadResult { hit ← false, corrupt ← true, frag ← empty_fragment() }
 
     mut list<CachedFnBody> funcs ← []
 
     for range 0 ‥ fn_count let fi {
         let CachedFnBody fb ← br.read_fn_body(expected_decl_idxs[fi], fn_decls)
 
-        if br.failed {
-            return LoadResult { hit ← false, corrupt ← true, frag ← empty_fragment() }
-        }
+        if br.failed then return LoadResult { hit ← false, corrupt ← true, frag ← empty_fragment() }
 
         funcs.append(fb)
     }
 
-    if br.pos ≢ payload_len {
-        return LoadResult { hit ← false, corrupt ← true, frag ← empty_fragment() }
-    }
+    if br.pos ≢ payload_len then return LoadResult { hit ← false, corrupt ← true, frag ← empty_fragment() }
 
-    return LoadResult {
-        hit ← true,
-        corrupt ← false,
-        frag ← ModuleFragment {
-            module_digest ← mod_digest,
-            unit_key ← unit_key,
-            sym_ctx_digest ← sym_ctx,
-            funcs ← funcs
-        }
-    }
+    return LoadResult { hit ← true, corrupt ← false, frag ← ModuleFragment { module_digest ← mod_digest, unit_key ← unit_key, sym_ctx_digest ← sym_ctx, funcs ← funcs } }
 }
 
 fn b8_list_to_ints(list<b8> raw) → list<signed> {
     mut list<signed> out ← []
 
     for from raw let b {
-        let u8 u ← b ↦ u8
-        let signed v ← u ↦ signed ⊥ 0
+        let u8 u ↤ b
+        let signed v ↤ u ⊥ 0
         out.append(v ∧ 0xFF)
     }
 
@@ -903,15 +807,10 @@ fn b8_list_to_ints(list<b8> raw) → list<signed> {
 }
 
 @ public
-fn try_load_module_fragment(
-    mut FragmentCache cache,
-    string module_digest,
-    string unit_key,
-    string sym_ctx_digest,
-    list<signed> expected_decl_idxs,
-    list<es.FnDecl> fn_decls
-) → ModuleFragment ∪ none {
-    if ¬cache.enabled or ¬pkg.is_sha256_hex(module_digest) then return null
+fn try_load_module_fragment(mut FragmentCache cache, string module_digest, string unit_key, string sym_ctx_digest, list<signed> expected_decl_idxs, list<es.FnDecl> fn_decls) → ModuleFragment ∪ none {
+    if ¬ cache.enabled or ¬ pkg.is_sha256_hex(module_digest) {
+        return null
+    }
 
     if cache.cache_dir.length() ≡ 0 {
         cache.stats.misses ← cache.stats.misses + 1
@@ -920,7 +819,7 @@ fn try_load_module_fragment(
 
     let string path ← fragment_path(cache.cache_dir, module_digest)
 
-    if ¬fs.exists(path) {
+    if ¬ fs.exists(path) {
         cache.stats.misses ← cache.stats.misses + 1
         return null
     }
@@ -938,14 +837,7 @@ fn try_load_module_fragment(
     }
 
     let list<signed> raw ← b8_list_to_ints(raw_b8)
-    let LoadResult res ← decode_and_validate_fragment(
-        raw,
-        module_digest,
-        unit_key,
-        sym_ctx_digest,
-        expected_decl_idxs,
-        fn_decls
-    )
+    let LoadResult res ← decode_and_validate_fragment(raw, module_digest, unit_key, sym_ctx_digest, expected_decl_idxs, fn_decls)
 
     if res.hit {
         cache.stats.hits ← cache.stats.hits + 1
@@ -989,18 +881,22 @@ fn replay_fn_body(CachedFnBody fb, mut mb.WasmModule mod) → list<signed> {
 fn save_module_fragment(mut FragmentCache cache, ModuleFragment frag) → void {
     # Child processes never write directly into the shared read-only `cache_dir`;
     # newly lowered fragments go solely into the private `stage_dir` (#730).
-    if ¬cache.enabled or cache.stage_dir.length() ≡ 0 or ¬pkg.is_sha256_hex(frag.module_digest) then return
+    if ¬ cache.enabled or cache.stage_dir.length() ≡ 0 or ¬ pkg.is_sha256_hex(frag.module_digest) {
+        return
+    }
 
     let list<signed> encoded ← encode_fragment(frag)
     let signed byte_len ← encoded.length()
 
-    if cache.max_stage_bytes ≻ 0 and cache.staged_bytes + byte_len ≻ cache.max_stage_bytes then return
+    if cache.max_stage_bytes ≻ 0 and cache.staged_bytes + byte_len ≻ cache.max_stage_bytes {
+        return
+    }
 
-    if ¬ensure_dir_recursive(cache.stage_dir) then return
+    if ¬ ensure_dir_recursive(cache.stage_dir) then return
 
     let list<b8> raw ← binary.to_b8_list(encoded)
     let string dst ← fragment_path(cache.stage_dir, frag.module_digest)
-    let string tmp ← «§.tmp-§»(dst, cache.temp_suffix)
+    let string tmp ← "§.tmp-§"(dst, cache.temp_suffix)
 
     do {
         fs.write_bytes(tmp, raw)
@@ -1022,18 +918,11 @@ fn save_module_fragment(mut FragmentCache cache, ModuleFragment frag) → void {
 
 @ public
 fn write_stats_if_configured(FragmentCache cache) → void {
-    if ¬cache.enabled or cache.stats_file.length() ≡ 0 then return
+    if ¬ cache.enabled or cache.stats_file.length() ≡ 0 {
+        return
+    }
 
-    let string payload ← «{"schema":§,"enabled":true,"hits":§,"misses":§,"uncacheable":§,"corrupt_fallbacks":§,"stored_modules":§,"skipped_funcs":§,"lowered_funcs":§}↵»(
-        FRAG_FORMAT_VERSION,
-        cache.stats.hits,
-        cache.stats.misses,
-        cache.stats.uncacheable,
-        cache.stats.corrupt_fallbacks,
-        cache.stats.stored_modules,
-        cache.stats.skipped_funcs,
-        cache.stats.lowered_funcs
-    )
+    let string payload ← «{"schema":§,"enabled":true,"hits":§,"misses":§,"uncacheable":§,"corrupt_fallbacks":§,"stored_modules":§,"skipped_funcs":§,"lowered_funcs":§}↵»(FRAG_FORMAT_VERSION, cache.stats.hits, cache.stats.misses, cache.stats.uncacheable, cache.stats.corrupt_fallbacks, cache.stats.stored_modules, cache.stats.skipped_funcs, cache.stats.lowered_funcs)
 
     do {
         fs.write_file(cache.stats_file, payload)

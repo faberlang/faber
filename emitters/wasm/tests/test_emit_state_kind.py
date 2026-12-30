@@ -36,7 +36,7 @@ class EmitStateKindTest(unittest.TestCase):
             return match.group(1)
 
         self.assertRegex(body("host_kind_code"), r'k ≡ "d64"[^\n]*\{\s*return 3')
-        self.assertRegex(body("wty_for_kind"), r'if k ≡ "d64" or is_i32_handle_kind\(k\) then return binary\.VAL_I32')
+        self.assertRegex(body("wty_for_kind"), r'if k ≡ "d64" or is_i32_handle_kind\(k\) \{\s*return binary\.VAL_I32\s*\}')
         self.assertNotIn('"d64"', body("is_i32_handle_kind"))
 
 
