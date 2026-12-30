@@ -550,9 +550,18 @@ impl FunctionBuilder<'_> {
             self.lower_expr_value(expr);
             return (!self.current_is_open()).then_some(());
         }
+        // Keep unresolved point-store obligations routed through `lower_expr_value` so the
+        // source is evaluated once into a temp and checked before writing to `destination`.
+        let has_point_membership_check = self
+            .context
+            .shapes
+            .point_membership_checks
+            .contains_key(&expr.id);
         match &expr.kind {
-            HirExpressionKind::Block(block) => self.lower_block_to_destination(block, destination, ty, expr.span),
-            HirExpressionKind::If { cond, then_block, then_catch, else_block } => {
+            HirExpressionKind::Block(block) if !has_point_membership_check => {
+                self.lower_block_to_destination(block, destination, ty, expr.span)
+            }
+            HirExpressionKind::If { cond, then_block, then_catch, else_block } if !has_point_membership_check => {
                 if then_catch.is_some() {
                     self.errors.push(MirError::not_yet(
                         expr.span,

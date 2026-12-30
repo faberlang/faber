@@ -3790,39 +3790,313 @@ fn verify_mappings() {
     );
 }
 
-#[test]
-fn unresolved_point_membership_obligation_refuses_mir_lowering() {
-    let unresolved = r#"
-space Worker { axis unsigned id ∈ 0 ‥ 8 }
-space Senior = Worker { with id ≽ 4 }
-fn narrow(point<Worker> worker) → point<Senior> {
-    let point<Senior> s ← worker
-    return s
+fn count_point_membership_traps(func: &crate::lower::MirFunction, interner: &radix_lexer::Interner) -> usize {
+    func.blocks
+        .iter()
+        .flat_map(|b| b.statements.iter())
+        .filter(|stmt| {
+            matches!(
+                &stmt.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if call.intrinsic == MirIntrinsic::Panic
+                        && call.args.iter().any(|arg| matches!(
+                            arg,
+                            MirOperand::Constant(MirConstant::String(sym))
+                                if interner.resolve(*sym).contains("point coordinate fails space membership")
+                        ))
+            )
+        })
+        .count()
 }
-"#;
-    let err = try_lower_source_to_mir(unresolved, crate::lower::MirLoweringOptions::default())
-        .expect_err("unresolved compatible point-membership store must refuse MIR lowering until #4479");
-    assert!(
-        err.iter().any(|e| {
-            e.message
-                .contains("runtime checked point destination membership")
-                && e.issue.ends_with("_not_yet")
-        }),
-        "expected MirError::not_yet for runtime checked point destination membership, got: {err:?}"
-    );
 
-    let proven = r#"
+fn find_point_membership_trap_block(
+    func: &crate::lower::MirFunction,
+    interner: &radix_lexer::Interner,
+) -> Option<crate::lower::MirBlockId> {
+    func.blocks.iter().find_map(|block| {
+        block
+            .statements
+            .iter()
+            .any(|stmt| {
+                matches!(
+                    &stmt.kind,
+                    MirStatementKind::RuntimeCall { call, .. }
+                        if call.intrinsic == MirIntrinsic::Panic
+                            && call.args.iter().any(|arg| matches!(
+                                arg,
+                                MirOperand::Constant(MirConstant::String(sym))
+                                    if interner.resolve(*sym).contains("point coordinate fails space membership")
+                            ))
+                )
+            })
+            .then_some(block.id)
+    })
+}
+
+fn assert_traps_on_point_membership(lowered: &crate::lower::LoweredMirUnit<'static>, fn_name: &str) {
+    let func = find_mir_function(lowered, fn_name);
+    let result =
+        crate::clif_jit_test::run_clif_jit_function_catch_abort(&lowered.validated, &lowered.interner, func.id);
+    let message = match result {
+        Err(message) => message,
+        Ok(_) => panic!("{fn_name}: expected point membership trap, but execution succeeded"),
+    };
+    assert!(
+        message.contains("point coordinate fails space membership"),
+        "{fn_name}: expected point membership failure message, got: {message}"
+    );
+}
+
+#[test]
+fn unresolved_point_membership_lowers_single_trap_before_host_store() {
+    let source = r#"
 space Worker { axis unsigned id ∈ 0 ‥ 8 }
 space Senior = Worker { with id ≽ 4 }
-fn proven(point<Worker> worker) → unsigned {
-    let point<Senior> known ← Worker[6]
+
+fn takes_senior(point<Senior> s) → unsigned {
+    return s.id
+}
+
+fn proven_subset(point<Senior> senior) → point<Worker> {
+    let point<Worker> w ← senior
+    return w
+}
+
+fn guarded_path(point<Senior> known, point<Worker> worker) → unsigned {
     if worker ∈ Senior {
         let point<Senior> guarded ← worker
         return known.id + guarded.id
     }
     return known.id
 }
+
+fn dynamic_let(point<Worker> worker) → point<Senior> {
+    let point<Senior> s ← worker
+    return s
+}
+
+fn dynamic_assign(point<Senior> initial, point<Worker> worker) → point<Senior> {
+    mut point<Senior> s ← initial
+    s ← worker
+    return s
+}
+
+fn dynamic_arg(point<Worker> worker) → unsigned {
+    return takes_senior(worker)
+}
+
+fn dynamic_return(point<Worker> worker) → point<Senior> {
+    return worker
+}
+
+fn dynamic_selected_store(bool pick, point<Worker> a, point<Worker> b) → point<Senior> {
+    let point<Worker> chosen ← when pick then a else b
+    let point<Senior> s ← chosen
+    return s
+}
+
+class Counter {
+    mut unsigned count
+}
+
+fn next_worker(mut Counter calls, unsigned id) → point<Worker> {
+    calls.count ← calls.count + 1
+    return Worker[id]
+}
+
+fn verify_passing_and_coordinate_preservation() {
+    let point<Worker> pass_worker ← Worker[6]
+    let point<Senior> via_let ← dynamic_let(pass_worker)
+    assert via_let.id ≡ 6
+
+    let point<Senior> seed ← Senior[0]
+    let point<Worker> widened ← proven_subset(seed)
+    assert widened.id ≡ 4
+    assert Worker.ordinal(widened) ≡ 4
+
+    let point<Senior> via_assign ← dynamic_assign(seed, pass_worker)
+    assert via_assign.id ≡ 6
+
+    assert dynamic_arg(pass_worker) ≡ 6
+    assert dynamic_return(pass_worker).id ≡ 6
+    assert dynamic_selected_store(true, pass_worker, Worker[2]).id ≡ 6
+    assert guarded_path(seed, pass_worker) ≡ 10
+    assert guarded_path(seed, Worker[2]) ≡ 4
+
+    mut Counter calls ← Counter { count ← 0 }
+    let point<Senior> s1 ← next_worker(mut calls, 6)
+    assert s1.id ≡ 6
+    assert calls.count ≡ 1
+
+    mut point<Senior> slot ← Senior[0]
+    slot ← next_worker(mut calls, 7)
+    assert slot.id ≡ 7
+    assert calls.count ≡ 2
+
+    assert takes_senior(next_worker(mut calls, 5)) ≡ 5
+    assert calls.count ≡ 3
+}
+
+fn trap_let() {
+    let point<Worker> bad ← Worker[2]
+    dynamic_let(bad)
+}
+
+fn trap_assign() {
+    let point<Senior> seed ← Senior[0]
+    let point<Worker> bad ← Worker[2]
+    dynamic_assign(seed, bad)
+}
+
+fn trap_arg() {
+    let point<Worker> bad ← Worker[2]
+    dynamic_arg(bad)
+}
+
+fn trap_return() {
+    let point<Worker> bad ← Worker[2]
+    dynamic_return(bad)
+}
+
+fn trap_selected_store() {
+    let point<Worker> ok ← Worker[6]
+    let point<Worker> bad ← Worker[2]
+    dynamic_selected_store(false, ok, bad)
+}
 "#;
-    let _ = try_lower_source_to_mir(proven, crate::lower::MirLoweringOptions::default())
-        .expect("proven-fit point stores must lower without a runtime membership refusal");
+    let lowered = try_lower_source_to_mir(source, crate::lower::MirLoweringOptions::default())
+        .expect("host point stores with unresolved membership must lower cleanly");
+
+    // Emitted MIR comparison: zero checks on proven paths, exactly one check on unresolved paths.
+    assert_eq!(
+        count_point_membership_traps(find_mir_function(&lowered, "proven_subset"), &lowered.interner),
+        0,
+        "proven subset store must emit zero membership traps"
+    );
+    assert_eq!(
+        count_point_membership_traps(find_mir_function(&lowered, "guarded_path"), &lowered.interner),
+        0,
+        "guard-narrowed store must emit zero extra membership traps"
+    );
+    for fn_name in [
+        "dynamic_let",
+        "dynamic_assign",
+        "dynamic_arg",
+        "dynamic_return",
+        "dynamic_selected_store",
+    ] {
+        assert_eq!(
+            count_point_membership_traps(find_mir_function(&lowered, fn_name), &lowered.interner),
+            1,
+            "{fn_name} must emit exactly one membership trap"
+        );
+    }
+
+    // Verify dynamic_assign traps strictly BEFORE writing to destination local `s`.
+    let assign_fn = find_mir_function(&lowered, "dynamic_assign");
+    let s_local = assign_fn
+        .locals
+        .iter()
+        .find(|local| {
+            local
+                .name
+                .is_some_and(|sym| lowered.interner.resolve(sym) == "s")
+        })
+        .expect("dynamic_assign must have local `s`")
+        .id;
+    let trap_block = find_point_membership_trap_block(assign_fn, &lowered.interner)
+        .expect("dynamic_assign must have a membership trap block");
+    let check_branch_block = assign_fn
+        .blocks
+        .iter()
+        .find(|block| {
+            matches!(
+                &block.terminator.kind,
+                MirTerminatorKind::Branch { else_block, .. } if *else_block == trap_block
+            )
+        })
+        .expect("trap block must be targeted by a membership branch");
+    let MirTerminatorKind::Branch { then_block: pass_block, .. } = check_branch_block.terminator.kind else {
+        unreachable!();
+    };
+    let s_writes: Vec<_> = assign_fn
+        .blocks
+        .iter()
+        .flat_map(|block| {
+            block
+                .statements
+                .iter()
+                .enumerate()
+                .filter_map(move |(idx, stmt)| match &stmt.kind {
+                    MirStatementKind::Assign { place: destination, .. }
+                        if destination.base == crate::lower::MirPlaceBase::Local(s_local)
+                            && destination.projections.is_empty() =>
+                    {
+                        Some((block.id, idx))
+                    }
+                    _ => None,
+                })
+        })
+        .collect();
+    assert_eq!(
+        s_writes.len(),
+        2,
+        "expected initial store plus guarded overwrite to `s`, got: {s_writes:?}"
+    );
+    assert_eq!(
+        s_writes[0].0,
+        crate::lower::MirBlockId(0),
+        "initial store to `s` must run in entry block before the membership check"
+    );
+    assert_eq!(
+        s_writes[1].0, pass_block,
+        "overwrite `s ← worker` must be published only in the passing branch block, not before trapping"
+    );
+
+    // Live CLIF JIT execution: passing values, coordinate preservation, single evaluation.
+    let verify = find_mir_function(&lowered, "verify_passing_and_coordinate_preservation");
+    assert!(
+        crate::clif_jit_test::run_clif_jit_function_catch_abort(&lowered.validated, &lowered.interner, verify.id,)
+            .is_ok(),
+        "passing dynamic point stores, Senior[0] -> Worker ID 4, and single eval must succeed on CLIF JIT"
+    );
+
+    // Live CLIF JIT execution: failing dynamic keys trap at every host store boundary.
+    for trap_fn in [
+        "trap_let",
+        "trap_assign",
+        "trap_arg",
+        "trap_return",
+        "trap_selected_store",
+    ] {
+        assert_traps_on_point_membership(&lowered, trap_fn);
+    }
+}
+
+#[test]
+fn unresolved_point_membership_refuses_device_lowering() {
+    let device_source = r#"
+space Worker { axis u32 id ∈ 0 ‥ 8 }
+space Senior = Worker { with id ≽ 4 }
+@ kernel
+@ public
+fn narrow_device(point<Worker> worker) → u32 {
+    let point<Senior> s ← worker
+    return s.id
+}
+"#;
+    let options = crate::lower::MirLoweringOptions {
+        kernel_lowering: crate::lower::KernelLowering::Device,
+        ..crate::lower::MirLoweringOptions::default()
+    };
+    let err = try_lower_source_to_mir(device_source, options)
+        .expect_err("unresolved compatible point-membership store must refuse device lowering");
+    assert!(
+        err.iter().any(|e| {
+            e.message
+                .contains("device runtime checked point destination membership")
+                && e.issue.ends_with("_not_yet")
+        }),
+        "expected MirError::not_yet for device runtime checked point destination membership, got: {err:?}"
+    );
 }

@@ -398,6 +398,116 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Emit the destination-space predicate check against an already-materialized point `place`.
+    /// Callers own evaluating the source expression once into `place`.
+    fn lower_point_domain_predicate_bool(
+        &mut self,
+        domain: &SpaceDomainSpec,
+        place: &MirPlace,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let coords: Vec<_> = domain
+            .axes
+            .iter()
+            .map(|axis| {
+                let mut coordinate = place.clone();
+                coordinate.projections.push(MirProjection::Field(axis.name));
+                coordinate
+            })
+            .collect();
+        self.lower_space_predicate_bool(&domain.predicate, domain, &coords, span)
+    }
+
+    /// Enforce an unresolved compatible destination-membership obligation (Ruling 4) once at a
+    /// host point store, evaluating/capturing `value` once into a local and trapping before the
+    /// caller publishes the store into its destination.
+    pub(super) fn enforce_point_store_membership(
+        &mut self,
+        value: MirOperand,
+        expr: &HirExpression,
+        obligation: &radix_hir::shape_obligations::PointStoreObligation,
+    ) -> Option<MirOperand> {
+        if self.is_device_lowering() {
+            self.errors.push(MirError::not_yet(
+                obligation.span,
+                "device runtime checked point destination membership",
+            ));
+            return None;
+        }
+        let domain = match self
+            .types
+            .resolve_space_ref_domain_readonly(&obligation.destination)
+        {
+            Ok(Some(spec)) => spec,
+            Ok(None) => {
+                self.errors.push(MirError::not_yet(
+                    obligation.span,
+                    "runtime checked point destination membership missing space domain",
+                ));
+                return None;
+            }
+            Err(_) => {
+                self.errors.push(MirError::not_yet(
+                    obligation.span,
+                    "runtime checked point destination membership invalid space specialization",
+                ));
+                return None;
+            }
+        };
+        if self.types.space_mapping(domain.space_def_id).is_some() {
+            self.errors.push(MirError::not_yet(
+                obligation.span,
+                "mapping runtime checked point destination membership",
+            ));
+            return None;
+        }
+        self.emit_space_axis_uniqueness_checks(&domain.axes, obligation.span)?;
+        let point_ty = self.expr_ty(expr)?;
+        let local = self.alloc_point_coord_local(point_ty, value, expr.span);
+        let place = MirPlace::local(local);
+        match domain.predicate.constant_bool(Some(self.types)) {
+            Some(true) => {}
+            Some(false) => {
+                let mut trap_block = None;
+                self.emit_branch_or_trap(
+                    MirOperand::Constant(MirConstant::Bool(false)),
+                    &mut trap_block,
+                    obligation.span,
+                );
+                self.emit_point_membership_trap_block(trap_block, obligation.span);
+            }
+            None => {
+                let member = self.lower_point_domain_predicate_bool(&domain, &place, obligation.span)?;
+                let mut trap_block = None;
+                self.emit_branch_or_trap(member, &mut trap_block, obligation.span);
+                self.emit_point_membership_trap_block(trap_block, obligation.span);
+            }
+        }
+        if self
+            .types
+            .equals(point_ty.semantic_id(), obligation.destination_ty)
+        {
+            return Some(MirOperand::Place(place));
+        }
+        // Re-wrap the verified underlying coordinates at the destination point type without
+        // reinterpreting ordinals so assignments, call arguments, and returns all validate cleanly.
+        let ordered_coords = domain
+            .axes
+            .iter()
+            .map(|axis| {
+                let mut coordinate = place.clone();
+                coordinate.projections.push(MirProjection::Field(axis.name));
+                MirAggregateItem::Operand(MirOperand::Place(coordinate))
+            })
+            .collect();
+        Some(self.construct_temp(
+            MirAggregateKind::Point,
+            MirAggregateFields::Ordered(ordered_coords),
+            MirType::semantic(obligation.destination_ty),
+            expr.span,
+        ))
+    }
+
     pub(super) fn lower_point_space_membership(
         &mut self,
         point: &HirExpression,

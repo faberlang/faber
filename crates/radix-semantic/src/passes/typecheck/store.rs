@@ -793,21 +793,11 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Apply Ruling 4 individual point-store classification at a value-store site.
-    ///
-    /// Returns `None` for non-point stores, disabled sites (e.g. domain intrinsics),
-    /// already-proven subsets (handled by ordinary assignability with zero obligation),
-    /// and incompatible origins (handled by the existing mismatch error).
-    fn check_point_store(
-        &mut self,
-        expr: &HirExpression,
+    fn extract_point_store_spaces(
+        &self,
         ty: TypeId,
         slot_ty: TypeId,
-        site: StoreSite,
-    ) -> Option<TypeId> {
-        if !site.allow_checked_point_store || self.store_state.disallow_checked_point_store {
-            return None;
-        }
+    ) -> Option<(radix_types::SpaceRef, radix_types::SpaceRef, TypeId)> {
         let src_resolved = self.peel_nominal_aliases(self.resolve_inferred_type(ty));
         let dst_resolved = self.peel_nominal_aliases(self.resolve_inferred_type(slot_ty));
         let (_, src_payload) = self.types.peel_access_marker(src_resolved);
@@ -825,6 +815,38 @@ impl TypeChecker<'_> {
         ) else {
             return None;
         };
+        Some((src_space, dst_space, dst_inner))
+    }
+
+    /// Return whether `ty` and `slot_ty` are compatible point types that the
+    /// enclosing store site will classify under Ruling 4.
+    pub(super) fn is_compatible_point_store_candidate(&self, ty: TypeId, slot_ty: TypeId) -> bool {
+        if self.store_state.disallow_checked_point_store {
+            return false;
+        }
+        let Some((src_space, dst_space, _)) = self.extract_point_store_spaces(ty, slot_ty) else {
+            return false;
+        };
+        self.types.space_ref_subset(&src_space, &dst_space) == Some(true)
+            || self.types.space_refs_compatible(&src_space, &dst_space)
+    }
+
+    /// Apply Ruling 4 individual point-store classification at a value-store site.
+    ///
+    /// Returns `None` for non-point stores, disabled sites (e.g. domain intrinsics),
+    /// already-proven subsets (handled by ordinary assignability with zero obligation),
+    /// and incompatible origins (handled by the existing mismatch error).
+    fn check_point_store(
+        &mut self,
+        expr: &HirExpression,
+        ty: TypeId,
+        slot_ty: TypeId,
+        site: StoreSite,
+    ) -> Option<TypeId> {
+        if !site.allow_checked_point_store || self.store_state.disallow_checked_point_store {
+            return None;
+        }
+        let (src_space, dst_space, dst_ty) = self.extract_point_store_spaces(ty, slot_ty)?;
         if self.types.space_ref_subset(&src_space, &dst_space) == Some(true) {
             return None;
         }
@@ -869,6 +891,7 @@ impl TypeChecker<'_> {
                     expr.id,
                     radix_hir::shape_obligations::PointStoreObligation {
                         destination: dst_space,
+                        destination_ty: dst_ty,
                         span: expr.span,
                     },
                 );
