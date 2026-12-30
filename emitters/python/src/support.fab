@@ -1316,10 +1316,10 @@ fn prelude_tail() → string {
             def parse_int(raw, label, kind_word, reject):
                 digits = raw[1:] if raw.startswith(('+', '-')) else raw
                 if not digits or not digits.isascii() or not digits.isdecimal():
-                    reject(f"invalid numerus value '{raw}' for {kind_word} '{label}'")
+                    reject(f"invalid signatus value '{raw}' for {kind_word} '{label}'")
                 value = int(raw)
                 if not -(1 << 63) <= value < (1 << 63):
-                    reject(f"invalid numerus value '{raw}' for {kind_word} '{label}'")
+                    reject(f"invalid signatus value '{raw}' for {kind_word} '{label}'")
                 return value
 
             def convert_value(raw, kind, label, kind_word, reject):

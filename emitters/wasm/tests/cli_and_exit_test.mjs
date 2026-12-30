@@ -199,6 +199,13 @@ const wasmBytes = buildCliUnitHarnessWasm();
     (e) => e.faberExitCode === 2 && e.faberStderr.includes("missing value for --name") && e.faberStderr.includes("Usage: tool"),
   );
 
+  // non-numeric integer option -> exit 2 with canonical `signatus` wording
+  const badInt = instantiateFaber(wasmBytes, { argv: ["--count", "not-a-number"] });
+  assert.throws(
+    () => badInt.exports.cli_parse(badInt.texts.intern(singleSpec)),
+    (e) => e.faberExitCode === 2 && e.faberStderr.includes("invalid signatus value 'not-a-number' for option 'count'"),
+  );
+
   // --version -> stdout + exit 0
   let out = "";
   const ver = instantiateFaber(wasmBytes, { argv: ["--version"], onStdout: (s) => { out += s; } });
