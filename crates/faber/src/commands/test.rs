@@ -34,9 +34,14 @@ use crate::test_discovery::{
     effective_test_scope, list_package_with_options, list_report, merge_in_memory_test_section,
     unmatched_include_filter,
 };
-use crate::test_report::{
-    RunMetadata, print_report, record_case_results, result_is_failure, result_key,
+#[cfg(test)]
+use crate::test_execution::resolve_parallel_cpu_workers;
+use crate::test_execution::{
+    UnitFailure, UnitJitSession, blocked_unit_report_with_options,
+    run_package_test_unit_with_options as run_shared_package_test_unit,
+    run_unit_cases_with_shared_jit,
 };
+use crate::test_report::{RunMetadata, print_report, result_is_failure};
 #[cfg(test)]
 use crate::test_report::{blocking_gap, json_report_value};
 pub(super) use crate::test_selection::TestRunOptions;
@@ -46,20 +51,51 @@ use crate::test_selection::{case_matches_options, focused_cases};
 use faber_cli::exit_status;
 use faber_cli::input_shape::locale_without_package_error;
 use faber_cli::package;
-use faber_cli::package::{
-    CaseDeviceSession, ForkAttemptSpec, JitCaseExecutor, UnitJitPlan, run_attempts_parallel,
-};
-use proba::{
-    Attempt, AttemptVerdict, CaseOutcome, CaseResult, CaseRunOptions, PlannedCase, ProbaReport,
-    TestCase, TestSelection, finish_attempt, has_solum_cases, inventory_cases,
-    inventory_parsed_cases, plan_case, run_proba_cases, source_skip_reason,
-};
+use faber_cli::package::{CaseDeviceSession, UnitJitPlan};
+#[cfg(test)]
+use proba::CaseResult;
+use proba::{ProbaReport, TestCase, has_solum_cases, inventory_cases, inventory_parsed_cases};
 use radix::module::driver::{Config, Session};
 use radix::program::mir::DeviceSelection;
 use radix::program::test_source_filter::TestSourceFilter;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::time::Instant;
+
+/// Host-only pre-fork JIT session adapter over `package::UnitJitPlan`.
+struct HostUnitJitSession<'v, 'mir, 'i, 's, 'sa, 'sm> {
+    plan: UnitJitPlan,
+    validated: &'v radix::module::mir::ValidatedMir<'mir>,
+    interner: &'i radix::module::lexer::Interner,
+    session: &'s CaseDeviceSession<'sa, 'sm>,
+}
+
+impl<'v, 'mir, 'i, 's, 'sa, 'sm> HostUnitJitSession<'v, 'mir, 'i, 's, 'sa, 'sm> {
+    fn prepare(
+        validated: &'v radix::module::mir::ValidatedMir<'mir>,
+        interner: &'i radix::module::lexer::Interner,
+        session: &'s CaseDeviceSession<'sa, 'sm>,
+        planned_runs: &[(radix::module::mir::MirFunctionId, usize)],
+    ) -> Self {
+        Self {
+            plan: UnitJitPlan::prepare(validated, interner, session, planned_runs),
+            validated,
+            interner,
+            session,
+        }
+    }
+}
+
+impl UnitJitSession for HostUnitJitSession<'_, '_, '_, '_, '_, '_> {
+    fn run_case(&self, function: radix::module::mir::MirFunctionId) -> std::convert::Infallible {
+        self.plan
+            .run_test_case(self.validated, self.interner, function, self.session)
+    }
+
+    unsafe fn free_memory(self) {
+        // SAFETY: caller guarantees every forked child has exited and been reaped.
+        unsafe { self.plan.free_memory() };
+    }
+}
 
 /// Resolve CLI policy, discover/select cases, execute or list them, then terminate the process.
 ///
@@ -721,9 +757,6 @@ fn run_source_with_options(
         &cases,
         options,
         include_ignored,
-        validated,
-        interner,
-        &session,
         |case| {
             validated
                 .program()
@@ -732,6 +765,7 @@ fn run_source_with_options(
                 .find(|function| function.source == Some(case.def_id))
                 .map(|function| function.id)
         },
+        |planned_runs| HostUnitJitSession::prepare(validated, interner, &session, planned_runs),
         &mut metadata,
     );
     Ok((report, metadata))
@@ -742,231 +776,6 @@ fn run_source_with_options(
 /// callers can override in either direction via `-j` / `--jobs`.
 fn default_test_jobs_for_cpus(available_cpus: usize) -> usize {
     (available_cpus / 2).clamp(1, 4)
-}
-
-/// Scale per-child CPU device workers when running multiple test processes concurrently, unless
-/// the user or package manifest explicitly specified `--threads` / `[device] threads`.
-#[cfg(test)]
-fn resolve_parallel_cpu_workers(
-    explicit_workers: Option<std::num::NonZeroU32>,
-    jobs: usize,
-    available_cpus: usize,
-) -> Option<std::num::NonZeroU32> {
-    if explicit_workers.is_some() || jobs <= 1 {
-        return explicit_workers;
-    }
-    let per_job = (available_cpus / jobs.saturating_mul(2)).max(1);
-    let capped = u32::try_from(per_job).unwrap_or(u32::MAX);
-    std::num::NonZeroU32::new(capped)
-}
-
-/// Prepare a shared pre-fork [`UnitJitPlan`] for the runnable cases in one unit, execute them
-/// (serially or concurrently across `-j` forked children), and release all JIT memory mappings
-/// once every child has been reaped.
-#[allow(clippy::too_many_arguments)]
-fn run_unit_cases_with_shared_jit<F>(
-    unit_path: &Path,
-    cases: &[TestCase],
-    options: &TestRunOptions,
-    include_ignored: bool,
-    validated: &radix::module::mir::ValidatedMir<'_>,
-    interner: &radix::module::lexer::Interner,
-    session: &CaseDeviceSession<'_, '_>,
-    function_for: F,
-    metadata: &mut RunMetadata,
-) -> ProbaReport
-where
-    F: Fn(&TestCase) -> Option<radix::module::mir::MirFunctionId>,
-{
-    let case_opts = case_run_options(options, include_ignored);
-    let has_focused = has_solum_cases(cases);
-    let mut planned_runs = Vec::new();
-    for case in cases {
-        if let Some(PlannedCase::Run { repeats, .. }) =
-            plan_case(unit_path, case, &case_opts, has_focused)
-            && let Some(function) = function_for(case)
-        {
-            let attempts = usize::try_from(repeats).unwrap_or(usize::MAX).max(1);
-            planned_runs.push((function, attempts));
-        }
-    }
-    let plan = UnitJitPlan::prepare(validated, interner, session, &planned_runs);
-    let report = execute_unit_cases(
-        unit_path,
-        cases,
-        options,
-        include_ignored,
-        function_for,
-        |function| plan.run_test_case(validated, interner, function, session),
-        metadata,
-    );
-    // SAFETY: `execute_unit_cases` waits for and reaps every forked child before returning, so no
-    // process or entry pointer can invoke code inside `plan` after this point.
-    unsafe { plan.free_memory() };
-    report
-}
-
-/// Execute `cases` for one unit serially (`jobs <= 1`) or across up to `jobs` concurrent forked
-/// children while keeping the parent single-threaded and preserving deterministic report order.
-fn execute_unit_cases<F, C>(
-    unit_path: &Path,
-    cases: &[TestCase],
-    options: &TestRunOptions,
-    include_ignored: bool,
-    function_for: F,
-    child: C,
-    metadata: &mut RunMetadata,
-) -> ProbaReport
-where
-    F: Fn(&TestCase) -> Option<radix::module::mir::MirFunctionId>,
-    C: Fn(radix::module::mir::MirFunctionId) -> std::convert::Infallible,
-{
-    if options.jobs <= 1 || cases.len() <= 1 {
-        let mut executor = JitCaseExecutor::new(&function_for, &child);
-        let mut report = ProbaReport::default();
-        for case in cases {
-            let started = Instant::now();
-            let one = run_proba_cases(
-                unit_path,
-                std::slice::from_ref(case),
-                &case_run_options(options, include_ignored),
-                &mut executor,
-            );
-            let elapsed = started.elapsed().as_millis();
-            let stop = record_case_results(&mut report, metadata, one, unit_path, elapsed);
-            if options.fail_fast && stop {
-                break;
-            }
-        }
-        return report;
-    }
-
-    let case_opts = case_run_options(options, include_ignored);
-    let has_focused = has_solum_cases(cases);
-    let mut slots: Vec<Option<(CaseResult, u128)>> = vec![None; cases.len()];
-    let mut pending_parallel: Vec<(usize, bool, Option<ForkAttemptSpec>)> = Vec::new();
-    let mut executor = JitCaseExecutor::new(&function_for, &child);
-
-    let flush_parallel = |pending: &mut Vec<(usize, bool, Option<ForkAttemptSpec>)>,
-                          slots: &mut [Option<(CaseResult, u128)>]|
-     -> bool {
-        if pending.is_empty() {
-            return false;
-        }
-        let entries = std::mem::take(pending);
-        let specs: Vec<Option<ForkAttemptSpec>> =
-            entries.iter().map(|(_, _, spec)| *spec).collect();
-        let mut stopped = false;
-        run_attempts_parallel(&child, &specs, options.jobs, |p_idx, result, elapsed_ms| {
-            let (orig_idx, expect_failure, spec) = entries[p_idx];
-            let case = &cases[orig_idx];
-            let attempt = match result {
-                Ok(attempt) => attempt,
-                Err(reason) => {
-                    let message = if spec.is_none() {
-                        format!(
-                            "proba case {:?} has no lowered MIR function (def #{})",
-                            case.name, case.def_id.0
-                        )
-                    } else {
-                        reason
-                    };
-                    Attempt::without_output(AttemptVerdict::Refused(message))
-                }
-            };
-            let row = finish_attempt(unit_path, case, attempt, expect_failure);
-            let stop = options.fail_fast && result_is_failure(&row);
-            if stop {
-                stopped = true;
-            }
-            slots[orig_idx] = Some((row, elapsed_ms));
-            stop
-        });
-        stopped
-    };
-
-    for (idx, case) in cases.iter().enumerate() {
-        let Some(planned) = plan_case(unit_path, case, &case_opts, has_focused) else {
-            continue;
-        };
-        match planned {
-            PlannedCase::Skipped(row) => {
-                slots[idx] = Some((row, 0));
-            }
-            PlannedCase::Failed(row) => {
-                if options.fail_fast {
-                    // Preserve serial prefix semantics: flush already-queued earlier cases before
-                    // recording this planned failure and stopping.
-                    if flush_parallel(&mut pending_parallel, &mut slots) {
-                        break;
-                    }
-                    slots[idx] = Some((row, 0));
-                    break;
-                }
-                slots[idx] = Some((row, 0));
-            }
-            PlannedCase::Run {
-                timeout,
-                repeats,
-                expect_failure,
-            } => {
-                if repeats <= 1 {
-                    let spec =
-                        function_for(case).map(|function| ForkAttemptSpec { function, timeout });
-                    pending_parallel.push((idx, expect_failure, spec));
-                } else {
-                    // Flush preceding parallel cases so repeated cases execute in inventory order.
-                    if flush_parallel(&mut pending_parallel, &mut slots) {
-                        break;
-                    }
-                    let started = Instant::now();
-                    let one = run_proba_cases(
-                        unit_path,
-                        std::slice::from_ref(case),
-                        &case_opts,
-                        &mut executor,
-                    );
-                    let elapsed = started.elapsed().as_millis();
-                    if let Some(mut row) = one.results.into_iter().next() {
-                        row.unit_path = unit_path.to_path_buf();
-                        let stop = options.fail_fast && result_is_failure(&row);
-                        slots[idx] = Some((row, elapsed));
-                        if stop {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    flush_parallel(&mut pending_parallel, &mut slots);
-
-    let mut report = ProbaReport::default();
-    for slot in slots.into_iter().flatten() {
-        let (mut row, elapsed_ms) = slot;
-        row.unit_path = unit_path.to_path_buf();
-        metadata.record_duration(&row, elapsed_ms);
-        report.results.push(row);
-    }
-    report
-}
-
-/// Proba's selection inputs for one already-selected case: this module owns selection, so proba
-/// sees an unconstrained selection and decides only modifiers, skips, and verdicts.
-fn case_run_options(options: &TestRunOptions, include_ignored: bool) -> CaseRunOptions<'static> {
-    static NO_SELECTION: TestSelection = TestSelection {
-        name: None,
-        suite: None,
-        tag: None,
-    };
-    CaseRunOptions {
-        selection: &NO_SELECTION,
-        harness_filter: None,
-        exact: false,
-        include_ignored,
-        default_timeout_secs: options.default_timeout_secs,
-    }
 }
 
 /// Analyze the package once, establish package-wide focus, then list or run its test units.
@@ -1127,32 +936,8 @@ fn run_analyzed_package_with_options(
     Ok((combined, false, metadata))
 }
 
-/// Why one test unit could not run: it could not be scoped out of the
-/// package analysis, or the MIR link/lowering of its closure failed.
-enum UnitFailure {
-    /// The requested unit was missing from the graph or its scoped local import closure.
-    Setup(Vec<radix::module::diagnostics::Diagnostic>),
-    /// Linking, lowering, or validation of the scoped test package returned diagnostics.
-    Link(Vec<radix::module::diagnostics::Diagnostic>),
-}
-
-/// Isolate, link, and run one test unit of an already-analyzed package.
-///
-/// The package is analyzed once for the whole run, so local imports still
-/// resolve. The MIR linker only receives a copy of this unit's local import
-/// closure, so an unrelated unit's unsupported lowering cannot fail this run. Frontend errors
-/// anywhere in the package have already been checked by the caller; this is lowering isolation,
-/// not permission to ignore invalid source in another unit.
-///
-/// `unit_path` must identify an analyzed node; absence is a setup error. Selected source
-/// definitions and their unit path seed the test scope. Proba receives the linker's remapped
-/// function-ID table, never a guessed conversion of the original HIR IDs. No selected cases
-/// returns an empty report without linking. Execution appends per-case wall time to `metadata`.
-///
-/// CPU sessions retain device-form kernels; each attempt's child opens its own session when the
-/// case reaches kernels, so session setup is included in the case's wall time and its deadline.
-/// Link/lower failures are returned for the caller to turn into blocked results; runtime outcomes
-/// remain in the returned report.
+/// Isolate, link, and run one test unit of an already-analyzed package using the host-only
+/// backend (`CaseDeviceSession::Absent`).
 fn run_package_test_unit_with_options(
     config: &Config,
     _input: &Path,
@@ -1163,144 +948,33 @@ fn run_package_test_unit_with_options(
     focused: bool,
     metadata: &mut RunMetadata,
 ) -> Result<ProbaReport, UnitFailure> {
-    let Some((root_id, _)) = analyzed.node_by_path(unit_path) else {
-        return Err(UnitFailure::Setup(vec![
-            radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
-                radix::module::diagnostics::DiagnosticId::TestUnitMissingFromPackage,
-                format!(
-                    "test unit is not part of the analyzed package: {}",
-                    unit_path.display()
-                ),
-            )
-            .with_file(unit_path.display().to_string()),
-        ]));
-    };
-    let root_id = root_id.clone();
-    let package = analyzed.scoped_to_closure(&root_id);
-
-    let Some(unit) = package.nodes.get(&root_id) else {
-        return Err(UnitFailure::Setup(vec![
-            radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
-                radix::module::diagnostics::DiagnosticId::TestUnitMissingFromPackage,
-                format!(
-                    "test unit was not retained in its local package closure: {}",
-                    unit_path.display()
-                ),
-            )
-            .with_file(unit_path.display().to_string()),
-        ]));
-    };
-    let all_cases = inventory_cases(&unit.analysis.hir, &unit.analysis.interner);
-    let available = if focused {
-        focused_cases(&all_cases)
-    } else {
-        all_cases.clone()
-    };
-    let cases: Vec<_> = available
-        .iter()
-        .filter(|case| case_matches_options(unit_path, case, options))
-        .cloned()
-        .collect();
-    if cases.is_empty() {
-        return Ok(ProbaReport::default());
-    }
-
-    // A source definition ID is module-local. Keep the unit path with it through test scoping;
-    // the linker supplies the corresponding MIR identity after merging the import closure.
-    let functions = cases
-        .iter()
-        .map(|case| (unit.path.clone(), case.def_id))
-        .collect();
-    let scope = radix::program::mir::TestPackageScope::for_program(&package, functions);
-
-    // Run the selected cases serially. `session` says how a case reaches device work: the CPU
-    // session over the linked package, or none (host tensors only, kernels refused by name).
-    let mut run_cases = |validated: &radix::module::mir::ValidatedMir<'_>,
-                         function_ids: &radix::program::mir::TestFunctionIds,
-                         session: CaseDeviceSession<'_, '_>| {
-        let Some(interner) = validated.validation().interner.as_interner() else {
-            return blocked_unit_report_with_options(
-                unit_path,
-                &cases,
-                options,
-                false,
-                "test lowering produced no interner context",
-            );
-        };
-        // The linker's map names each case's merged function; a case it did not map is blocked.
-        run_unit_cases_with_shared_jit(
-            unit_path,
-            &cases,
-            options,
-            include_ignored,
-            validated,
-            interner,
-            &session,
-            |case| {
-                function_ids
-                    .get(&(unit_path.to_path_buf(), case.def_id))
-                    .copied()
-            },
-            metadata,
-        )
-    };
-
-    package::mir::with_linked_test_package_mir(
-        package,
-        &scope,
-        config,
-        |validated, function_ids| run_cases(validated, function_ids, CaseDeviceSession::Absent),
-    )
-    .map_err(UnitFailure::Link)
-}
-
-/// Represent a unit setup/link failure for the same focused, filtered selection as execution.
-///
-/// Source-skipped cases remain skipped; all other selected cases become blocked with the unit
-/// path appended to the reason. No captured output, meter snapshot, or duration is fabricated,
-/// and no case is executed. This fallback does not interpret other execution-time modifiers.
-fn blocked_unit_report_with_options(
-    unit_path: &Path,
-    cases: &[TestCase],
-    options: &TestRunOptions,
-    focused: bool,
-    reason: &str,
-) -> ProbaReport {
-    let available = if focused {
-        focused_cases(cases)
-    } else {
-        cases.to_vec()
-    };
-    let mut report = ProbaReport::default();
-    for case in available {
-        if !case_matches_options(unit_path, &case, options) {
-            continue;
-        }
-        if let Some(skip_reason) = source_skip_reason(&case) {
-            report.results.push(CaseResult {
-                unit_path: unit_path.to_path_buf(),
-                name: case.name,
-                suite_path: case.suite_path,
-                outcome: CaseOutcome::Skipped {
-                    reason: skip_reason,
+    run_shared_package_test_unit(
+        analyzed,
+        unit_path,
+        options,
+        include_ignored,
+        focused,
+        metadata,
+        |package, scope, runner| {
+            package::mir::with_linked_test_package_mir(
+                package,
+                scope,
+                config,
+                |validated, function_ids| {
+                    let session = CaseDeviceSession::Absent;
+                    runner.run_with_session(validated, function_ids, |interner, plan_runner| {
+                        let jit = HostUnitJitSession::prepare(
+                            validated,
+                            interner,
+                            &session,
+                            plan_runner.planned_runs(),
+                        );
+                        plan_runner.run(jit)
+                    })
                 },
-                stdout: Vec::new(),
-                stderr: Vec::new(),
-            });
-            continue;
-        }
-        report.results.push(CaseResult {
-            unit_path: unit_path.to_path_buf(),
-            name: case.name,
-            suite_path: case.suite_path,
-            outcome: CaseOutcome::Blocked {
-                reason: format!("{reason} ({})", unit_path.display()),
-            },
-            stdout: Vec::new(),
-            stderr: Vec::new(),
-        });
-    }
-    report
+            )
+        },
+    )
 }
 
 /// Unit-link failure reason: name the blocking MIR gap from diagnostics when
