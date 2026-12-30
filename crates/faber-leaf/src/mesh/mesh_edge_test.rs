@@ -95,10 +95,13 @@ fn node_id_65535_routes_and_splices_multihop_traffic() {
             if ev.get_str("kind") == Some("request") {
                 let in_id = ev.get_i64("in_id").unwrap();
                 assert_eq!(ev.get_i64("hops"), Some(2));
+                let (tx, rx) = std::sync::mpsc::channel();
                 assert!(n2.send_cmd(NodeCmd::Reply {
                     in_id,
                     payload: Value::Str("reached-via-65535".to_owned()),
+                    tx,
                 }));
+                assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok(Ok(())));
             }
         }
         for ev in n0.next_events(20, 8) {

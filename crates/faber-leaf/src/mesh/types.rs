@@ -230,10 +230,12 @@ pub(super) enum NodeCmd {
     Reply {
         in_id: i64,
         payload: Value,
+        tx: mpsc::Sender<Result<(), String>>,
     },
     ReplyError {
         in_id: i64,
         message: String,
+        tx: mpsc::Sender<Result<(), String>>,
     },
     PushItem {
         in_id: i64,

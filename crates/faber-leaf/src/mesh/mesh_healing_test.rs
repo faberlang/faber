@@ -142,10 +142,13 @@ fn link_erasure_tears_down_inflight_splice_without_leaks_and_heals_via_alternate
         for ev in nodes[3].next_events(20, 8) {
             if ev.get_str("kind") == Some("request") {
                 let in_id = ev.get_i64("in_id").unwrap();
+                let (tx, rx) = std::sync::mpsc::channel();
                 assert!(nodes[3].send_cmd(NodeCmd::Reply {
                     in_id,
                     payload: Value::Str("healed-ok".to_owned()),
+                    tx,
                 }));
+                assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok(Ok(())));
             }
         }
         for ev in nodes[0].next_events(20, 8) {

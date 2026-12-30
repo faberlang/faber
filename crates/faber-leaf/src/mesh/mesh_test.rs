@@ -213,7 +213,9 @@ fn four_node_chain_converges_and_zero_copy_splices_large_payload() {
                     assert_eq!(ev.get_i64("hops"), Some(3));
                     let payload = ev.get("payload").cloned().unwrap();
                     assert_eq!(payload, Value::Bytes(blob.clone()));
-                    assert!(nodes[3].send_cmd(NodeCmd::Reply { in_id, payload }));
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    assert!(nodes[3].send_cmd(NodeCmd::Reply { in_id, payload, tx }));
+                    assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok(Ok(())));
                     served = true;
                 }
             }
@@ -403,5 +405,647 @@ fn anycast_selects_shortest_path_and_deterministic_lowest_origin_tiebreak() {
     for node in &nodes {
         node.stop();
     }
+    crate::mesh::reset_handles();
+}
+
+#[cfg(unix)]
+#[test]
+fn reply_ack_covers_loopback_stream_remote_rejects_and_race() {
+    use crate::{Arg, Reply, serve};
+    use std::sync::{Arc, Barrier};
+
+    let _guard = TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    crate::mesh::reset_handles();
+
+    let mut buffered: std::collections::HashMap<i64, std::collections::VecDeque<Reply>> =
+        std::collections::HashMap::new();
+    let take_matching =
+        |h: i64,
+         buffered: &mut std::collections::HashMap<i64, std::collections::VecDeque<Reply>>,
+         mut pred: &mut dyn FnMut(&Reply) -> bool|
+         -> Reply {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                let q = buffered.entry(h).or_default();
+                if let Some(pos) = q.iter().position(&mut pred) {
+                    return q.remove(pos).unwrap();
+                }
+                let Reply::List(evs) = serve(
+                    "mesh:next_events",
+                    &[Arg::Int(h), Arg::Int(25), Arg::Int(64)],
+                )
+                .unwrap()
+                .unwrap() else {
+                    panic!("expected event list");
+                };
+                q.extend(evs);
+            }
+            panic!("timed out waiting for matching event on node {h}");
+        };
+    let wait_request_in_id =
+        |h: i64,
+         expected_route: &str,
+         buffered: &mut std::collections::HashMap<i64, std::collections::VecDeque<Reply>>|
+         -> i64 {
+            let ev = take_matching(h, buffered, &mut |ev| {
+                field_str(ev, "kind") == Some("request")
+                    && field_str(ev, "route") == Some(expected_route)
+            });
+            field_i64(&ev, "in_id").unwrap()
+        };
+    let wait_reply =
+        |h: i64,
+         req_id: i64,
+         buffered: &mut std::collections::HashMap<i64, std::collections::VecDeque<Reply>>|
+         -> Reply {
+            take_matching(h, buffered, &mut |ev| {
+                field_str(ev, "kind") == Some("reply") && field_i64(ev, "req_id") == Some(req_id)
+            })
+        };
+    let wait_event_kind =
+        |h: i64,
+         kind: &str,
+         stream_id: Option<i64>,
+         buffered: &mut std::collections::HashMap<i64, std::collections::VecDeque<Reply>>|
+         -> Reply {
+            take_matching(h, buffered, &mut |ev| {
+                field_str(ev, "kind") == Some(kind)
+                    && stream_id.is_none_or(|sid| field_i64(ev, "stream_id") == Some(sid))
+            })
+        };
+    let field_bool = |ev: &Reply, name: &str| -> Option<bool> {
+        let Reply::Map(entries) = ev else {
+            return None;
+        };
+        entries.iter().find_map(|(k, v)| match v {
+            Reply::Bool(b) if k == name => Some(*b),
+            _ => None,
+        })
+    };
+
+    let Reply::Int(n1) = serve(
+        "mesh:start_node",
+        &[
+            Arg::Int(1),
+            Arg::Str("tcp://127.0.0.1:0".into()),
+            Arg::Strs(vec!["@local/rpc".into(), "@local/stream".into()]),
+            Arg::Nil,
+            Arg::Nil,
+            Arg::Bool(true),
+        ],
+    )
+    .unwrap()
+    .unwrap() else {
+        panic!("expected handle");
+    };
+    let Reply::Str(addr1) = serve("mesh:addr", &[Arg::Int(n1)]).unwrap().unwrap() else {
+        panic!("expected addr");
+    };
+    let Reply::Int(n2) = serve(
+        "mesh:start_node",
+        &[
+            Arg::Int(2),
+            Arg::Str("tcp://127.0.0.1:0".into()),
+            Arg::Strs(vec!["@remote/rpc".into(), "@remote/stream".into()]),
+            Arg::Nil,
+            Arg::Nil,
+            Arg::Bool(true),
+        ],
+    )
+    .unwrap()
+    .unwrap() else {
+        panic!("expected handle");
+    };
+    let Reply::Str(addr2) = serve("mesh:addr", &[Arg::Int(n2)]).unwrap().unwrap() else {
+        panic!("expected addr");
+    };
+
+    // 1. Unknown IDs reject for both reply and reply_error.
+    assert!(
+        serve(
+            "mesh:reply",
+            &[Arg::Int(n1), Arg::Int(9999), Arg::Str("x".into())]
+        )
+        .unwrap()
+        .is_err()
+    );
+    assert!(
+        serve(
+            "mesh:reply_error",
+            &[Arg::Int(n1), Arg::Int(9999), Arg::Str("bad".into())],
+        )
+        .unwrap()
+        .is_err()
+    );
+
+    // 2. Loopback RPC success/error + duplicate rejection.
+    serve(
+        "mesh:call_async",
+        &[
+            Arg::Int(n1),
+            Arg::Int(1),
+            Arg::Str("@local/rpc".into()),
+            Arg::Int(1),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    let lb_ok_id = wait_request_in_id(n1, "@local/rpc", &mut buffered);
+    assert_eq!(
+        serve(
+            "mesh:reply",
+            &[Arg::Int(n1), Arg::Int(lb_ok_id), Arg::Str("lb-ok".into())],
+        )
+        .unwrap()
+        .unwrap(),
+        Reply::Unit
+    );
+    assert!(
+        serve(
+            "mesh:reply",
+            &[Arg::Int(n1), Arg::Int(lb_ok_id), Arg::Str("dup".into())],
+        )
+        .unwrap()
+        .is_err()
+    );
+    assert!(
+        serve(
+            "mesh:reply_error",
+            &[Arg::Int(n1), Arg::Int(lb_ok_id), Arg::Str("dup-err".into())],
+        )
+        .unwrap()
+        .is_err()
+    );
+    let rep = wait_reply(n1, 1, &mut buffered);
+    assert_eq!(field_bool(&rep, "ok"), Some(true));
+    assert_eq!(field_str(&rep, "data"), Some("lb-ok"));
+
+    serve(
+        "mesh:call_async",
+        &[
+            Arg::Int(n1),
+            Arg::Int(2),
+            Arg::Str("@local/rpc".into()),
+            Arg::Int(2),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    let lb_err_id = wait_request_in_id(n1, "@local/rpc", &mut buffered);
+    assert_eq!(
+        serve(
+            "mesh:reply_error",
+            &[Arg::Int(n1), Arg::Int(lb_err_id), Arg::Str("lb-err".into())],
+        )
+        .unwrap()
+        .unwrap(),
+        Reply::Unit
+    );
+    assert!(
+        serve(
+            "mesh:reply_error",
+            &[Arg::Int(n1), Arg::Int(lb_err_id), Arg::Str("dup".into())],
+        )
+        .unwrap()
+        .is_err()
+    );
+    let rep = wait_reply(n1, 2, &mut buffered);
+    assert_eq!(field_bool(&rep, "ok"), Some(false));
+    assert_eq!(field_str(&rep, "error"), Some("lb-err"));
+
+    // 3. Cancelled loopback RPC rejects reply and reply_error.
+    serve(
+        "mesh:call_async",
+        &[
+            Arg::Int(n1),
+            Arg::Int(3),
+            Arg::Str("@local/rpc".into()),
+            Arg::Int(3),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    let lb_cancel_id = wait_request_in_id(n1, "@local/rpc", &mut buffered);
+    assert_eq!(
+        serve("mesh:cancel_call", &[Arg::Int(n1), Arg::Int(3)])
+            .unwrap()
+            .unwrap(),
+        Reply::Bool(true)
+    );
+    assert!(
+        serve(
+            "mesh:reply",
+            &[
+                Arg::Int(n1),
+                Arg::Int(lb_cancel_id),
+                Arg::Str("late".into())
+            ],
+        )
+        .unwrap()
+        .is_err()
+    );
+    assert!(
+        serve(
+            "mesh:reply_error",
+            &[
+                Arg::Int(n1),
+                Arg::Int(lb_cancel_id),
+                Arg::Str("late".into())
+            ],
+        )
+        .unwrap()
+        .is_err()
+    );
+
+    // 4. Loopback stream success/error + duplicate + close rejection.
+    let Reply::Int(ls_ok) = serve(
+        "mesh:open",
+        &[Arg::Int(n1), Arg::Str("@local/stream".into())],
+    )
+    .unwrap()
+    .unwrap() else {
+        panic!("expected stream id");
+    };
+    let ls_ok_in = wait_request_in_id(n1, "@local/stream", &mut buffered);
+    assert_eq!(
+        serve(
+            "mesh:reply",
+            &[Arg::Int(n1), Arg::Int(ls_ok_in), Arg::Str("s-ok".into())],
+        )
+        .unwrap()
+        .unwrap(),
+        Reply::Unit
+    );
+    assert!(
+        serve(
+            "mesh:reply",
+            &[Arg::Int(n1), Arg::Int(ls_ok_in), Arg::Str("dup".into())],
+        )
+        .unwrap()
+        .is_err()
+    );
+    let item = wait_event_kind(n1, "item", Some(ls_ok), &mut buffered);
+    assert_eq!(field_str(&item, "data"), Some("s-ok"));
+    let _ = wait_event_kind(n1, "done", Some(ls_ok), &mut buffered);
+
+    let Reply::Int(ls_err) = serve(
+        "mesh:open",
+        &[Arg::Int(n1), Arg::Str("@local/stream".into())],
+    )
+    .unwrap()
+    .unwrap() else {
+        panic!("expected stream id");
+    };
+    let ls_err_in = wait_request_in_id(n1, "@local/stream", &mut buffered);
+    assert_eq!(
+        serve(
+            "mesh:reply_error",
+            &[Arg::Int(n1), Arg::Int(ls_err_in), Arg::Str("s-err".into())],
+        )
+        .unwrap()
+        .unwrap(),
+        Reply::Unit
+    );
+    assert!(
+        serve(
+            "mesh:reply",
+            &[Arg::Int(n1), Arg::Int(ls_err_in), Arg::Str("dup".into())],
+        )
+        .unwrap()
+        .is_err()
+    );
+    let err_ev = wait_event_kind(n1, "error", Some(ls_err), &mut buffered);
+    assert_eq!(field_str(&err_ev, "error"), Some("s-err"));
+
+    let Reply::Int(ls_closed) = serve(
+        "mesh:open",
+        &[Arg::Int(n1), Arg::Str("@local/stream".into())],
+    )
+    .unwrap()
+    .unwrap() else {
+        panic!("expected stream id");
+    };
+    let ls_closed_in = wait_request_in_id(n1, "@local/stream", &mut buffered);
+    serve("mesh:close", &[Arg::Int(n1), Arg::Int(ls_closed)])
+        .unwrap()
+        .unwrap();
+    assert!(
+        serve(
+            "mesh:reply",
+            &[
+                Arg::Int(n1),
+                Arg::Int(ls_closed_in),
+                Arg::Str("late".into())
+            ],
+        )
+        .unwrap()
+        .is_err()
+    );
+
+    // 5. Link n1 <-> n2 for remote single-reply, remote stream, cancel, and race checks.
+    serve(
+        "mesh:add_link",
+        &[
+            Arg::Int(n1),
+            Arg::Int(2),
+            Arg::Str(addr2),
+            Arg::Nil,
+            Arg::Nil,
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    serve(
+        "mesh:add_link",
+        &[
+            Arg::Int(n2),
+            Arg::Int(1),
+            Arg::Str(addr1),
+            Arg::Nil,
+            Arg::Nil,
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let Reply::Map(entries) = serve("mesh:routes", &[Arg::Int(n1)]).unwrap().unwrap() else {
+            panic!("expected routes map");
+        };
+        let has_remote = entries.iter().any(|(k, v)| {
+            k == "routes"
+                && matches!(v, Reply::List(rows) if rows.iter().any(|r| field_str(r, "route") == Some("@remote/rpc")))
+        });
+        if has_remote {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for @remote/rpc"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // Remote RPC success + duplicate rejection.
+    serve(
+        "mesh:call_async",
+        &[
+            Arg::Int(n1),
+            Arg::Int(10),
+            Arg::Str("@remote/rpc".into()),
+            Arg::Int(10),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    let rem_ok_in = wait_request_in_id(n2, "@remote/rpc", &mut buffered);
+    assert_eq!(
+        serve(
+            "mesh:reply",
+            &[Arg::Int(n2), Arg::Int(rem_ok_in), Arg::Str("r-ok".into())],
+        )
+        .unwrap()
+        .unwrap(),
+        Reply::Unit
+    );
+    assert!(
+        serve(
+            "mesh:reply",
+            &[Arg::Int(n2), Arg::Int(rem_ok_in), Arg::Str("dup".into())],
+        )
+        .unwrap()
+        .is_err()
+    );
+    let rep = wait_reply(n1, 10, &mut buffered);
+    assert_eq!(field_bool(&rep, "ok"), Some(true));
+    assert_eq!(field_str(&rep, "data"), Some("r-ok"));
+
+    // Remote RPC error + duplicate rejection.
+    serve(
+        "mesh:call_async",
+        &[
+            Arg::Int(n1),
+            Arg::Int(11),
+            Arg::Str("@remote/rpc".into()),
+            Arg::Int(11),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    let rem_err_in = wait_request_in_id(n2, "@remote/rpc", &mut buffered);
+    assert_eq!(
+        serve(
+            "mesh:reply_error",
+            &[Arg::Int(n2), Arg::Int(rem_err_in), Arg::Str("r-err".into())],
+        )
+        .unwrap()
+        .unwrap(),
+        Reply::Unit
+    );
+    assert!(
+        serve(
+            "mesh:reply_error",
+            &[Arg::Int(n2), Arg::Int(rem_err_in), Arg::Str("dup".into())],
+        )
+        .unwrap()
+        .is_err()
+    );
+    let rep = wait_reply(n1, 11, &mut buffered);
+    assert_eq!(field_bool(&rep, "ok"), Some(false));
+    assert_eq!(field_str(&rep, "error"), Some("r-err"));
+
+    // Remote stream success and error + duplicate rejection.
+    let Reply::Int(rs_ok) = serve(
+        "mesh:open",
+        &[Arg::Int(n1), Arg::Str("@remote/stream".into())],
+    )
+    .unwrap()
+    .unwrap() else {
+        panic!("expected stream id");
+    };
+    let rs_ok_in = wait_request_in_id(n2, "@remote/stream", &mut buffered);
+    assert_eq!(
+        serve(
+            "mesh:reply",
+            &[Arg::Int(n2), Arg::Int(rs_ok_in), Arg::Str("rs-ok".into())],
+        )
+        .unwrap()
+        .unwrap(),
+        Reply::Unit
+    );
+    assert!(
+        serve(
+            "mesh:reply",
+            &[Arg::Int(n2), Arg::Int(rs_ok_in), Arg::Str("dup".into())],
+        )
+        .unwrap()
+        .is_err()
+    );
+    assert_eq!(
+        field_str(
+            &wait_event_kind(n1, "item", Some(rs_ok), &mut buffered),
+            "data"
+        ),
+        Some("rs-ok")
+    );
+    let _ = wait_event_kind(n1, "done", Some(rs_ok), &mut buffered);
+
+    let Reply::Int(rs_err) = serve(
+        "mesh:open",
+        &[Arg::Int(n1), Arg::Str("@remote/stream".into())],
+    )
+    .unwrap()
+    .unwrap() else {
+        panic!("expected stream id");
+    };
+    let rs_err_in = wait_request_in_id(n2, "@remote/stream", &mut buffered);
+    assert_eq!(
+        serve(
+            "mesh:reply_error",
+            &[Arg::Int(n2), Arg::Int(rs_err_in), Arg::Str("rs-err".into())],
+        )
+        .unwrap()
+        .unwrap(),
+        Reply::Unit
+    );
+    assert!(
+        serve(
+            "mesh:reply_error",
+            &[Arg::Int(n2), Arg::Int(rs_err_in), Arg::Str("dup".into())],
+        )
+        .unwrap()
+        .is_err()
+    );
+    assert_eq!(
+        field_str(
+            &wait_event_kind(n1, "error", Some(rs_err), &mut buffered),
+            "error"
+        ),
+        Some("rs-err")
+    );
+
+    // Remote cancel rejects subsequent reply and reply_error.
+    serve(
+        "mesh:call_async",
+        &[
+            Arg::Int(n1),
+            Arg::Int(12),
+            Arg::Str("@remote/rpc".into()),
+            Arg::Int(12),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    let rem_cancel_in = wait_request_in_id(n2, "@remote/rpc", &mut buffered);
+    assert_eq!(
+        serve("mesh:cancel_call", &[Arg::Int(n1), Arg::Int(12)])
+            .unwrap()
+            .unwrap(),
+        Reply::Bool(true)
+    );
+    let cancel_ev = wait_event_kind(n2, "inbound_cancel", None, &mut buffered);
+    assert_eq!(field_i64(&cancel_ev, "in_id"), Some(rem_cancel_in));
+    assert!(
+        serve(
+            "mesh:reply",
+            &[
+                Arg::Int(n2),
+                Arg::Int(rem_cancel_in),
+                Arg::Str("late".into())
+            ],
+        )
+        .unwrap()
+        .is_err()
+    );
+    assert!(
+        serve(
+            "mesh:reply_error",
+            &[
+                Arg::Int(n2),
+                Arg::Int(rem_cancel_in),
+                Arg::Str("late".into())
+            ],
+        )
+        .unwrap()
+        .is_err()
+    );
+
+    // Race two concurrent replies for the same live inbound request: exactly one wins.
+    serve(
+        "mesh:call_async",
+        &[
+            Arg::Int(n1),
+            Arg::Int(13),
+            Arg::Str("@remote/rpc".into()),
+            Arg::Int(13),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    let race_in = wait_request_in_id(n2, "@remote/rpc", &mut buffered);
+    let barrier = Arc::new(Barrier::new(2));
+    let b1 = Arc::clone(&barrier);
+    let t1 = std::thread::spawn(move || {
+        b1.wait();
+        serve(
+            "mesh:reply",
+            &[
+                Arg::Int(n2),
+                Arg::Int(race_in),
+                Arg::Str("winner-ok".into()),
+            ],
+        )
+        .unwrap()
+        .is_ok()
+    });
+    let b2 = Arc::clone(&barrier);
+    let t2 = std::thread::spawn(move || {
+        b2.wait();
+        serve(
+            "mesh:reply_error",
+            &[
+                Arg::Int(n2),
+                Arg::Int(race_in),
+                Arg::Str("winner-err".into()),
+            ],
+        )
+        .unwrap()
+        .is_ok()
+    });
+    let r1 = t1.join().unwrap();
+    let r2 = t2.join().unwrap();
+    assert_eq!(usize::from(r1) + usize::from(r2), 1);
+    let race_rep = wait_reply(n1, 13, &mut buffered);
+    assert_eq!(field_bool(&race_rep, "ok"), Some(r1));
+
+    // Stopped node rejects replies promptly without hanging.
+    serve("mesh:stop_node", &[Arg::Int(n1)]).unwrap().unwrap();
+    serve("mesh:stop_node", &[Arg::Int(n2)]).unwrap().unwrap();
+    assert!(
+        serve(
+            "mesh:reply",
+            &[
+                Arg::Int(n2),
+                Arg::Int(race_in),
+                Arg::Str("after-stop".into())
+            ],
+        )
+        .unwrap()
+        .is_err()
+    );
+    assert!(
+        serve(
+            "mesh:reply_error",
+            &[
+                Arg::Int(n2),
+                Arg::Int(race_in),
+                Arg::Str("after-stop".into())
+            ],
+        )
+        .unwrap()
+        .is_err()
+    );
     crate::mesh::reset_handles();
 }

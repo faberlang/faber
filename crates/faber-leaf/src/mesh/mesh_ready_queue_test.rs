@@ -630,10 +630,13 @@ fn two_hop_reversed_replies_leave_zero_splices() {
     assert_eq!(query_stats(&n1).get_i64("active_splices"), Some(2));
 
     // Reply second first, then first.
+    let (tx, rx) = std::sync::mpsc::channel();
     assert!(n2.send_cmd(NodeCmd::Reply {
         in_id: second_in_id,
         payload: Value::Str("reply-2".to_owned()),
+        tx,
     }));
+    assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok(Ok(())));
     let mut got_second = false;
     let mut got_first = false;
     let rep_deadline = Instant::now() + Duration::from_secs(5);
@@ -650,10 +653,13 @@ fn two_hop_reversed_replies_leave_zero_splices() {
     assert!(got_second, "second (reversed) reply timed out");
     assert_eq!(query_stats(&n1).get_i64("active_splices"), Some(1));
 
+    let (tx, rx) = std::sync::mpsc::channel();
     assert!(n2.send_cmd(NodeCmd::Reply {
         in_id: first_in_id,
         payload: Value::Str("reply-1".to_owned()),
+        tx,
     }));
+    assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok(Ok(())));
     while !got_first && Instant::now() < rep_deadline {
         for ev in n0.next_events(20, 8) {
             if ev.get_str("kind") == Some("reply") && ev.get_i64("req_id") == Some(1) {
@@ -764,10 +770,13 @@ fn forwarding_after_dropped_link_succeeds_without_leaked_splices() {
             if ev.get_str("kind") == Some("request") {
                 let in_id = ev.get_i64("in_id").unwrap();
                 let payload = ev.get_str("payload").unwrap_or("").to_owned();
+                let (tx, rx) = std::sync::mpsc::channel();
                 assert!(nodes[3].send_cmd(NodeCmd::Reply {
                     in_id,
                     payload: Value::Str(format!("ack:{payload}")),
+                    tx,
                 }));
+                assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok(Ok(())));
             }
         }
         for ev in nodes[0].next_events(10, 8) {

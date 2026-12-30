@@ -178,6 +178,7 @@ impl MeshNodeEntry {
         if let Some(item) = state.events.iter_mut().rev().find(|e| e.in_id == in_id) {
             item.pending = false;
             item.replied = true;
+            item.cancelled = false;
         }
     }
 
@@ -695,28 +696,30 @@ impl AgentTool for MeshReplyTool {
             .filter(|s| !s.is_empty());
 
         if let Some(msg) = error_msg {
-            drop(
-                faber_leaf::serve(
-                    "mesh:reply_error",
-                    &[Arg::Int(handle), Arg::Int(in_id), Arg::Str(msg.to_owned())],
-                )
-                .ok_or_else(|| "mesh:reply_error leaf unavailable".to_owned())?
-                .map_err(|err| err.to_string())?,
-            );
+            match faber_leaf::serve(
+                "mesh:reply_error",
+                &[Arg::Int(handle), Arg::Int(in_id), Arg::Str(msg.to_owned())],
+            ) {
+                Some(Ok(Reply::Unit)) => {}
+                Some(Ok(_)) => return Err("unexpected mesh:reply_error reply".to_owned()),
+                Some(Err(err)) => return Err(err.to_string()),
+                None => return Err("mesh:reply_error leaf unavailable".to_owned()),
+            }
         } else {
             let payload_val = arguments.get("payload").cloned().unwrap_or(Value::Null);
-            drop(
-                faber_leaf::serve(
-                    "mesh:reply",
-                    &[
-                        Arg::Int(handle),
-                        Arg::Int(in_id),
-                        json_to_leaf_arg(&payload_val),
-                    ],
-                )
-                .ok_or_else(|| "mesh:reply leaf unavailable".to_owned())?
-                .map_err(|err| err.to_string())?,
-            );
+            match faber_leaf::serve(
+                "mesh:reply",
+                &[
+                    Arg::Int(handle),
+                    Arg::Int(in_id),
+                    json_to_leaf_arg(&payload_val),
+                ],
+            ) {
+                Some(Ok(Reply::Unit)) => {}
+                Some(Ok(_)) => return Err("unexpected mesh:reply reply".to_owned()),
+                Some(Err(err)) => return Err(err.to_string()),
+                None => return Err("mesh:reply leaf unavailable".to_owned()),
+            }
         }
 
         entry.mark_replied(in_id);
@@ -1009,16 +1012,23 @@ fn handle_mesh_request_event(
         }
     });
 
-    let mut replied = auto_reply.is_some();
+    let is_auto_reply = auto_reply.is_some();
+    let mut replied = false;
+    let mut auto_reply_error: Option<String> = None;
     if let Some(reply_val) = auto_reply {
-        drop(faber_leaf::serve(
+        match faber_leaf::serve(
             "mesh:reply",
             &[
                 Arg::Int(entry.handle),
                 Arg::Int(in_id),
                 json_to_leaf_arg(&reply_val),
             ],
-        ));
+        ) {
+            Some(Ok(Reply::Unit)) => replied = true,
+            Some(Ok(_)) => auto_reply_error = Some("unexpected mesh:reply reply".to_owned()),
+            Some(Err(err)) => auto_reply_error = Some(err.to_string()),
+            None => auto_reply_error = Some("mesh:reply leaf unavailable".to_owned()),
+        }
     }
 
     let seq = manager.mesh.next_event_seq.fetch_add(1, Ordering::Relaxed);
@@ -1028,25 +1038,33 @@ fn handle_mesh_request_event(
         route: route.clone(),
         hops,
         payload: payload.clone(),
-        pending: !replied,
+        pending: !is_auto_reply,
         replied,
         cancelled: false,
     };
     let mut overloaded = false;
+    let mut overload_reply_error: Option<String> = None;
     if !entry.record_event(event.clone()) {
         overloaded = true;
-        replied = true;
-        drop(faber_leaf::serve(
+        match faber_leaf::serve(
             "mesh:reply_error",
             &[
                 Arg::Int(entry.handle),
                 Arg::Int(in_id),
                 Arg::Str(PENDING_OVERLOAD_ERROR.to_owned()),
             ],
-        ));
+        ) {
+            Some(Ok(Reply::Unit)) => replied = true,
+            Some(Ok(_)) => {
+                overload_reply_error = Some("unexpected mesh:reply_error reply".to_owned());
+            }
+            Some(Err(err)) => overload_reply_error = Some(err.to_string()),
+            None => overload_reply_error = Some("mesh:reply_error leaf unavailable".to_owned()),
+        }
         let _ = entry.record_event(RecordedMeshEvent {
             pending: false,
-            replied: true,
+            replied,
+            cancelled: false,
             ..event
         });
     }
@@ -1055,8 +1073,20 @@ fn handle_mesh_request_event(
         let raw_payload = payload.to_string();
         let (snippet, _) = truncate_utf8_preview(&raw_payload, 512);
         let note = if overloaded {
+            if let Some(err) = overload_reply_error {
+                format!(
+                    "mesh node {} (handle {}) rejected in_id={} route={} ({PENDING_OVERLOAD_ERROR}; reply_error rejected: {err})\n{}",
+                    entry.node_id, entry.handle, in_id, route, snippet
+                )
+            } else {
+                format!(
+                    "mesh node {} (handle {}) rejected in_id={} route={} ({PENDING_OVERLOAD_ERROR})\n{}",
+                    entry.node_id, entry.handle, in_id, route, snippet
+                )
+            }
+        } else if let Some(err) = auto_reply_error {
             format!(
-                "mesh node {} (handle {}) rejected in_id={} route={} ({PENDING_OVERLOAD_ERROR})\n{}",
+                "mesh node {} (handle {}) auto-reply rejected for in_id={} route={} ({err})\n{}",
                 entry.node_id, entry.handle, in_id, route, snippet
             )
         } else if replied {

@@ -258,17 +258,22 @@ impl NodeState {
     }
 
     pub(super) fn send_frame_to_cid(&mut self, cid: u64, frame: &RawFrame) {
+        let _ = self.try_send_frame_to_cid(cid, frame);
+    }
+
+    pub(super) fn try_send_frame_to_cid(&mut self, cid: u64, frame: &RawFrame) -> bool {
         let ok = if let Some(conn) = self.conns.get_mut(&cid) {
             if conn.raw.closing {
-                return;
+                return false;
             }
             conn.raw.queue_frame(frame, &mut self.reactor)
         } else {
-            return;
+            return false;
         };
         if !ok {
             self.pending_drops.push(cid);
         }
+        ok
     }
 
     pub(super) fn drain_pending_drops(&mut self) {
@@ -300,6 +305,16 @@ impl NodeState {
     }
 
     pub(super) fn send_error_frame(&mut self, cid: u64, conv_id: u32, hops: u8, msg: &str) {
+        let _ = self.try_send_error_frame(cid, conv_id, hops, msg);
+    }
+
+    pub(super) fn try_send_error_frame(
+        &mut self,
+        cid: u64,
+        conv_id: u32,
+        hops: u8,
+        msg: &str,
+    ) -> bool {
         let frame = RawFrame {
             kind: FrameKind::Error,
             flags: FLAG_END_STREAM,
@@ -311,7 +326,7 @@ impl NodeState {
             route: String::new(),
             payload: encode_value_vec(&Value::Str(msg.to_owned())),
         };
-        self.send_frame_to_cid(cid, &frame);
+        self.try_send_frame_to_cid(cid, &frame)
     }
 
     pub(super) fn drop_conn(&mut self, cid: u64) {
