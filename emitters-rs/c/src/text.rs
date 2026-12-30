@@ -177,8 +177,11 @@ impl Emitter<'_> {
         // Construct display source for every argument before selecting holes:
         // subset acceptance must not depend on whether an argument is used. Characters
         // and raw bits share integer C carriers, but their semantic types select Unicode
-        // text or width-padded hex display. Direct indexing of `list<b8, [N]>` / `bytes`
-        // types as `u8` in HIR while displaying as `b8` hex on the reference runner.
+        // text or width-padded hex display. Single-scalar string literals also classify
+        // as `Ty::Char`, yet remain counted `Value::Text` pointers; let `show` pass
+        // them through instead of casting a pointer to `uint32_t`. Direct indexing of
+        // `list<b8, [N]>` / `bytes` types as `u8` in HIR while displaying as `b8` hex
+        // on the reference runner.
         let shown = args
             .iter()
             .zip(&operands)
@@ -187,7 +190,7 @@ impl Emitter<'_> {
                     .ty
                     .map(|ty| classify(self.type_view(), ty))
                     .transpose()?;
-                if class == Some(Ty::Char) {
+                if class == Some(Ty::Char) && operand.value != Value::Text {
                     self.support.need(Helper::TextAlloc);
                     Ok(format!(
                         "faber_char_text(faber_a, (uint32_t)({}))",
