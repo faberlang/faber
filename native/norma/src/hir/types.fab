@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-# Views into the validated, ordered schema-176 interner, index arena, and type arena.
+# Views into the validated, ordered schema-177 interner, index arena, and type arena.
 # Decodes all 60 radix_types::Type variants and all 12 IndexExpr / 14 RuntimeExtentId variants.
 import from "faber:hir/envelope"
 import from "faber:ir/wire"
@@ -1299,7 +1299,7 @@ fn nth_child(sexp.Tree tree, signed parent, signed idx) → signed ⇥ envelope.
 
 fn make_envelope_doc(string table_sexp) → string {
     let string resolved_table ← table_sexp.replace("@", "\u{0023}")
-    let string pre ← «(artifact (header 176 13998333498519506865) (source "abc123" "test.faber") (interner "Salve, Munde!") »
+    let string pre ← «(artifact (header 177 2343621345650358680) (source "abc123" "test.faber") (interner "Salve, Munde!") »
     let string mid ← « (resolved-generic-calls) (tensor-edge-policies (calls) (shifted-expressions) (shifted-view-expressions) (shifted-bindings) (shifted-view-bindings) (checked-call-contexts) (function-requirements) (provider-impls) (ordering-comparisons) (word-routes)) (shape-obligations (calls) (call-size-bindings) (functions) (stores) (function-size-bindings) (proven-indexes)) (provenance) (kernel-requirements) (discard-exprs) (module (items) (block (statements (statement 0 (span 0 0) (expr (expression 2 (span 0 0) 5 (output print (arguments (expression 1 (span 0 0) 0 (literal (string "Salve, Munde!"))))))))) @nil (span 0 0) (discipline @false @false @false) @nil @nil) (annotations) @nil @false) (presentation (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 0)) implicit @nil) (exprs (marks) (payloads)) (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords)) (bindings (discards) (destructures) (modifiers)) (decls (dmarks) (ordered-enums) (variant-paths)) (authored-types) (reduction-preludes) (test-hooks)) @nil (resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles)) (libraries (bindings) (items) (exports) (reexports)) (function-facts (entries) @nil) (resolved-uses) (lanes) (gpu-builtins) (providers) (contract-roles (ordering @nil) (ordering-bindings) (closing @nil) (sinking @nil) (sinking-bindings)) (kernel-eligibility) (display-tokens "true" "false" "none" "tuple") @nil (deprecations (module @nil) (policies) (definitions) (members)) (stamp 42) (portable-policy "") (callable-discipline) (conversion-policy-verdicts) (local-constant-facts))»
     return pre + resolved_table + mid.replace("@", "\u{0023}")
 }
