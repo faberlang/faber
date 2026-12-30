@@ -18,7 +18,7 @@
 
 use crate::kernel::KernelPrinter;
 use crate::memory::{Addr, Space};
-use crate::types::{Class, Ty};
+use crate::types::{Class, Ty, float_literal};
 use crate::{internal, not_yet};
 use radix_kir::printer::PrintError;
 use radix_kir::{Expr, FragEpilogue, FragId, FragShape, FragmentSpec, Place, Stmt};
@@ -40,6 +40,28 @@ pub(crate) enum Fragment {
     Acc(Vec<String>),
     /// The `tf32` bit registers of an operand.
     Operand(Vec<String>),
+}
+
+/// Validated operands for a fragment store epilogue, hoisted before the element loop.
+enum PreparedEpilogue {
+    Plain,
+    Bias(Addr),
+    BiasSilu(Addr),
+    Silu,
+    ScaledResidual {
+        residual: Addr,
+        scale: String,
+    },
+    PairedSwiGLU {
+        gate: Vec<String>,
+        bias_a: Option<Addr>,
+        bias_b: Option<Addr>,
+    },
+    PairedGlu {
+        gate: Vec<String>,
+        bias_a: Option<Addr>,
+        bias_b: Option<Addr>,
+    },
 }
 
 fn roles_of(block: &[Stmt], roles: &mut BTreeMap<FragId, Vec<Role>>) {
@@ -319,6 +341,193 @@ impl KernelPrinter<'_> {
         Ok(())
     }
 
+    fn acc_registers(&self, frag: FragId, message: &str) -> Result<Vec<String>, PrintError> {
+        let Some(Fragment::Acc(registers)) = self.frags.get(&frag).cloned() else {
+            return Err(internal(message));
+        };
+        Ok(registers)
+    }
+
+    fn div_f32_op(&self) -> &'static str {
+        if self.fast() {
+            "div.approx.ftz.f32"
+        } else {
+            "div.rn.f32"
+        }
+    }
+
+    fn load_bias_add(&mut self, base: &Addr, col: &str, value: &str, plain_add: bool) -> String {
+        let address = self.tile_element(base, col);
+        let bias = self.reg(Class::Float);
+        self.line(format!("ld.{}.f32 {bias}, [{address}];", base.space.name()));
+        let out = self.reg(Class::Float);
+        let add = if plain_add {
+            "add.f32".to_owned()
+        } else {
+            self.contractible_op("add", Ty::F32)
+        };
+        self.line(format!("{add} {out}, {value}, {bias};"));
+        out
+    }
+
+    /// `numerator / (1.0f + exp(-x))`: `silu` passes `x`, `sigmoid` passes `0f3F800000`.
+    fn emit_activation_f32(&mut self, x: &str, numerator: &str) -> Result<String, PrintError> {
+        let one = float_literal(1.0);
+        let neg = self.reg(Class::Float);
+        self.line(format!("neg.f32 {neg}, {x};"));
+        let exp = self.exp_f32(&neg)?;
+        let denom = self.reg(Class::Float);
+        let add = self.contractible_op("add", Ty::F32);
+        self.line(format!("{add} {denom}, {exp}, {one};"));
+        let out = self.reg(Class::Float);
+        self.line(format!(
+            "{} {out}, {numerator}, {denom};",
+            self.div_f32_op()
+        ));
+        Ok(out)
+    }
+
+    fn prepare_paired_epilogue(
+        &mut self,
+        gate: FragId,
+        bias_a: Option<&Place>,
+        bias_b: Option<&Place>,
+        acc_len: usize,
+        is_swiglu: bool,
+    ) -> Result<PreparedEpilogue, PrintError> {
+        let gate = self.acc_registers(
+            gate,
+            "a paired fragment epilogue gate that is not an accumulator",
+        )?;
+        if gate.len() != acc_len {
+            return Err(internal(
+                "a paired fragment epilogue whose gate does not match the accumulator",
+            ));
+        }
+        let bias_a = bias_a
+            .map(|place| self.tile_base(place, Ty::F32))
+            .transpose()?;
+        let bias_b = bias_b
+            .map(|place| self.tile_base(place, Ty::F32))
+            .transpose()?;
+        if is_swiglu {
+            Ok(PreparedEpilogue::PairedSwiGLU {
+                gate,
+                bias_a,
+                bias_b,
+            })
+        } else {
+            Ok(PreparedEpilogue::PairedGlu {
+                gate,
+                bias_a,
+                bias_b,
+            })
+        }
+    }
+
+    fn prepare_epilogue(
+        &mut self,
+        epilogue: Option<&FragEpilogue>,
+        acc_len: usize,
+    ) -> Result<PreparedEpilogue, PrintError> {
+        match epilogue {
+            None => Ok(PreparedEpilogue::Plain),
+            Some(FragEpilogue::Bias { place }) => {
+                Ok(PreparedEpilogue::Bias(self.tile_base(place, Ty::F32)?))
+            }
+            Some(FragEpilogue::BiasSilu { place }) => {
+                Ok(PreparedEpilogue::BiasSilu(self.tile_base(place, Ty::F32)?))
+            }
+            Some(FragEpilogue::Silu) => Ok(PreparedEpilogue::Silu),
+            Some(FragEpilogue::ScaledResidual { residual, scale }) => {
+                let residual = self.tile_base(residual, Ty::F32)?;
+                let scale = self.expr(scale)?;
+                if scale.ty != Ty::F32 {
+                    return Err(not_yet("a residual scale that is not an f32"));
+                }
+                Ok(PreparedEpilogue::ScaledResidual {
+                    residual,
+                    scale: scale.reg,
+                })
+            }
+            Some(FragEpilogue::PairedSwiGLU {
+                gate,
+                bias_a,
+                bias_b,
+            }) => {
+                self.prepare_paired_epilogue(*gate, bias_a.as_ref(), bias_b.as_ref(), acc_len, true)
+            }
+            Some(FragEpilogue::PairedGlu {
+                gate,
+                bias_a,
+                bias_b,
+            }) => self.prepare_paired_epilogue(
+                *gate,
+                bias_a.as_ref(),
+                bias_b.as_ref(),
+                acc_len,
+                false,
+            ),
+        }
+    }
+
+    fn apply_paired_epilogue(
+        &mut self,
+        register: &str,
+        gate: &str,
+        bias_a: Option<&Addr>,
+        bias_b: Option<&Addr>,
+        col: &str,
+        is_swiglu: bool,
+    ) -> Result<String, PrintError> {
+        let v = match bias_a {
+            Some(base) => self.load_bias_add(base, col, register, false),
+            None => register.to_owned(),
+        };
+        let g = match bias_b {
+            Some(base) => self.load_bias_add(base, col, gate, false),
+            None => gate.to_owned(),
+        };
+        let (lhs, rhs) = if is_swiglu {
+            (self.emit_activation_f32(&v, &v)?, g)
+        } else {
+            let one = float_literal(1.0);
+            (v, self.emit_activation_f32(&g, &one)?)
+        };
+        let out = self.reg(Class::Float);
+        let mul = self.contractible_op("mul", Ty::F32);
+        self.line(format!("{mul} {out}, {lhs}, {rhs};"));
+        Ok(out)
+    }
+
+    fn emit_scaled_residual_elem(
+        &mut self,
+        residual: &Addr,
+        scale: &str,
+        register: &str,
+        row: &str,
+        col: &str,
+        pitch: &str,
+    ) {
+        let offset = self.tile_offset(row, col, pitch, false);
+        let address = self.tile_element(residual, &offset);
+        let prev = self.reg(Class::Float);
+        self.line(format!(
+            "ld.{}.f32 {prev}, [{address}];",
+            residual.space.name()
+        ));
+        let scaled = self.reg(Class::Float);
+        let mul = self.contractible_op("mul", Ty::F32);
+        self.line(format!("{mul} {scaled}, {scale}, {register};"));
+        let out = self.reg(Class::Float);
+        let add = self.contractible_op("add", Ty::F32);
+        self.line(format!("{add} {out}, {prev}, {scaled};"));
+        self.line(format!(
+            "st.{}.f32 [{address}], {out};",
+            residual.space.name()
+        ));
+    }
+
     pub(crate) fn frag_store(
         &mut self,
         frag: FragId,
@@ -326,14 +535,8 @@ impl KernelPrinter<'_> {
         pitch: &Expr,
         epilogue: Option<&FragEpilogue>,
     ) -> Result<(), PrintError> {
-        let bias = match epilogue {
-            None => None,
-            Some(FragEpilogue::Bias { place }) => Some(place),
-            Some(_) => return Err(not_yet("a fragment store epilogue")),
-        };
-        let Some(Fragment::Acc(registers)) = self.frags.get(&frag).cloned() else {
-            return Err(internal("a store of a fragment that is not an accumulator"));
-        };
+        let registers =
+            self.acc_registers(frag, "a store of a fragment that is not an accumulator")?;
         let pitch = self.pitch(pitch)?;
         let lane = self.special("%laneid").reg;
         let group = self.int("shr.u32", &lane, 2);
@@ -343,23 +546,63 @@ impl KernelPrinter<'_> {
         let odd = self.int("add.u32", &even, 1);
         let rows = [group.clone(), group, group_plus.clone(), group_plus];
         let cols = [even.clone(), odd.clone(), even, odd];
-        let base = self.tile_base(to, Ty::F32)?;
-        let bias_base = bias
-            .map(|place| self.tile_base(place, Ty::F32))
-            .transpose()?;
+        let is_residual = matches!(epilogue, Some(FragEpilogue::ScaledResidual { .. }));
+        let base = if is_residual {
+            None
+        } else {
+            Some(self.tile_base(to, Ty::F32)?)
+        };
+        let prepared = self.prepare_epilogue(epilogue, registers.len())?;
         for (index, register) in registers.iter().enumerate() {
-            let value = if let Some(base) = &bias_base {
-                let address = self.tile_element(base, &cols[index]);
-                let bias = self.reg(Class::Float);
-                self.line(format!("ld.{}.f32 {bias}, [{address}];", base.space.name()));
-                let value = self.reg(Class::Float);
-                self.line(format!("add.f32 {value}, {register}, {bias};"));
-                value
-            } else {
-                register.clone()
+            let value = match &prepared {
+                PreparedEpilogue::Plain => register.clone(),
+                PreparedEpilogue::Bias(bias_base) => {
+                    self.load_bias_add(bias_base, &cols[index], register, true)
+                }
+                PreparedEpilogue::BiasSilu(bias_base) => {
+                    let biased = self.load_bias_add(bias_base, &cols[index], register, false);
+                    self.emit_activation_f32(&biased, &biased)?
+                }
+                PreparedEpilogue::Silu => self.emit_activation_f32(register, register)?,
+                PreparedEpilogue::ScaledResidual { residual, scale } => {
+                    self.emit_scaled_residual_elem(
+                        residual,
+                        scale,
+                        register,
+                        &rows[index],
+                        &cols[index],
+                        &pitch,
+                    );
+                    continue;
+                }
+                PreparedEpilogue::PairedSwiGLU {
+                    gate,
+                    bias_a,
+                    bias_b,
+                } => self.apply_paired_epilogue(
+                    register,
+                    &gate[index],
+                    bias_a.as_ref(),
+                    bias_b.as_ref(),
+                    &cols[index],
+                    true,
+                )?,
+                PreparedEpilogue::PairedGlu {
+                    gate,
+                    bias_a,
+                    bias_b,
+                } => self.apply_paired_epilogue(
+                    register,
+                    &gate[index],
+                    bias_a.as_ref(),
+                    bias_b.as_ref(),
+                    &cols[index],
+                    false,
+                )?,
             };
+            let base = base.as_ref().expect("non-residual store has base");
             let offset = self.tile_offset(&rows[index], &cols[index], &pitch, false);
-            let address = self.tile_element(&base, &offset);
+            let address = self.tile_element(base, &offset);
             self.line(format!(
                 "st.{}.f32 [{address}], {value};",
                 base.space.name()

@@ -243,6 +243,16 @@ impl KernelPrinter<'_> {
         out
     }
 
+    /// `exp(x)` for a single `f32` register, following this kernel's math tier.
+    pub(crate) fn exp_f32(&mut self, value: &str) -> Result<String, PrintError> {
+        let out = self.transcendental(
+            MathFn::Exp,
+            Function::Exp,
+            &[Value::new(value.to_owned(), Ty::F32)],
+        )?;
+        Ok(out.reg)
+    }
+
     /// A transcendental of `operands`: the hardware's approximate instruction
     /// under `relaxed` and `unsafe` where PTX has one, the expansion otherwise.
     fn transcendental(
