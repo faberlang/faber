@@ -3300,3 +3300,7 @@ mod matrix_determinant_test;
 #[cfg(test)]
 #[path = "glyph_dot_dense_test.rs"]
 mod glyph_dot_dense_test;
+
+#[cfg(test)]
+#[path = "unsigned_call_arg_test.rs"]
+mod unsigned_call_arg_test;
