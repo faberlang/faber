@@ -6,6 +6,10 @@ locale = "en"
 
 import from "norma:console"
 
+import from "norma:hir/envelope"
+
+import from "norma:sexp"
+
 @ public
 const string TARGET = "pascal"
 
@@ -13,7 +17,7 @@ const string TARGET = "pascal"
 const string OUTPUT_EXT = "pas"
 
 @ public
-const signed HIR_SCHEMA = 169
+const string ISSUE_SCHEMA = "pascal_schema_error"
 
 @ public
 const string ISSUE_UNSUPPORTED = "pascal_target_unsupported"
@@ -31,8 +35,72 @@ const string ISSUE_NON_NATIVE = "non_native_int_width_target_unsupported_not_yet
 const string ISSUE_WIDE_OP = "wide_int_operation_target_unsupported_not_yet"
 
 @ public
+class HeaderCheck {
+    let bool ok
+    let string issue
+    let string shape
+    let string message
+}
+
+@ public
+fn hir_schema_version() → signed {
+    return envelope.schema_version()
+}
+
+@ public
+fn hir_shape_hash() → string {
+    return envelope.shape_hash()
+}
+
+fn header_fail(string shape, string message) → HeaderCheck {
+    return HeaderCheck { ok ← false, issue ← ISSUE_SCHEMA, shape ← shape, message ← message }
+}
+
+fn tree_head_sym(sexp.Tree tree, signed node_id) → string {
+    if node_id ≺ 0 or ¬ sexp.is_list(tree, node_id) {
+        return ""
+    }
+
+    let list<signed> ks ← sexp.kids_of(tree, node_id)
+
+    if ks.length() ≡ 0 then return ""
+
+    return sexp.text(tree, ks[0])
+}
+
+@ public
+fn check_hir_header(sexp.Tree tree, signed root) → HeaderCheck {
+    let string root_tag ← tree_head_sym(tree, root)
+
+    if root_tag ≡ "hir" then return header_fail("artifact", "canonical HIR format is not supported on target pascal (expected schema §)"(envelope.schema_version()))
+
+    if root_tag ≢ "artifact" then return header_fail("artifact", "expected top-level (artifact ...) HIR document")
+
+    let list<signed> ks ← sexp.kids_of(tree, root)
+
+    if ks.length() ≺ 2 then return header_fail("header", "missing HIR header")
+
+    do {
+        envelope.verify_header_version(tree, ks[1])
+        return HeaderCheck { ok ← true, issue ← "", shape ← "", message ← "" }
+    }
+    catch err {
+        match err {
+            case UnsupportedSchema let reason then return header_fail("header", "§ (expected §)"(reason, envelope.schema_version()))
+            case UnsupportedShape let reason then return header_fail("header", "§ (expected shape §)"(reason, envelope.shape_hash()))
+            case Malformed let reason, node {
+                let _ ? ← node
+                return header_fail("header", reason)
+            }
+            case _ then return header_fail("header", "invalid HIR header")
+        }
+    }
+}
+
+@ public
 fn capabilities_json() → string {
-    return «{↵  "protocol_version": 1,↵  "target": "pascal",↵  "description": "Pure-Faber Free Pascal source emitter plugin consuming +++ sexp hir",↵  "output_extension": "pas",↵  "supports_package": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": ["hir"],↵  "schema_versions": {↵    "hir": 169↵  }↵}»
+    let signed schema ← envelope.schema_version()
+    return «{↵  "protocol_version": 1,↵  "target": "pascal",↵  "description": "Pure-Faber Free Pascal source emitter plugin consuming +++ sexp hir",↵  "output_extension": "pas",↵  "supports_package": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": ["hir"],↵  "schema_versions": {↵    "hir": §↵  }↵}»(schema)
 }
 
 @ public
@@ -53,4 +121,65 @@ fn write_refusal(string kind, string category, string issue, string shape, strin
 fn json_escape(string s) → string {
     let string escaped ← s.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
     return «"§"»(escaped)
+}
+
++++ faber test
+import from "./protocol" let protocol
+import from "norma:sexp" let sexp
+
+fn parse_doc(string text) → sexp.Tree {
+    return sexp.parse(text) ⊥ sexp.Tree { nodes ← [], kids ← [], root ← 0 }
+}
+
+describe "pascal protocol HIR identity" {
+    test "capabilities advertise the shared Norma HIR schema version" {
+        let string caps ← protocol.capabilities_json()
+        assert caps.contains(«"target": "pascal"»)
+        assert caps.contains(«"hir": §»(protocol.hir_schema_version()))
+        assert ¬ caps.contains(«"hir": 169»)
+    }
+
+    test "accepts matching shared HIR header and leading-zero shape" {
+        let string ok_doc ← "(artifact (header § §) (module))"(protocol.hir_schema_version(), protocol.hir_shape_hash())
+        let sexp.Tree t_ok ← parse_doc(ok_doc)
+        assert protocol.check_hir_header(t_ok, t_ok.root).ok
+        let sexp.Tree t_zero ← parse_doc("(artifact (header § 00§) (module))"(protocol.hir_schema_version(), protocol.hir_shape_hash()))
+        assert protocol.check_hir_header(t_zero, t_zero.root).ok
+    }
+
+    test "refuses stale, future, mismatched-shape, malformed, missing, and canonical headers" {
+        let sexp.Tree t_169 ← parse_doc("(artifact (header 169 8636301201451487047) (module))")
+        let protocol.HeaderCheck r_169 ← protocol.check_hir_header(t_169, t_169.root)
+        assert ¬ r_169.ok
+        assert r_169.issue ≡ protocol.ISSUE_SCHEMA
+        assert r_169.shape ≡ "header"
+        assert r_169.message.contains("unsupported HIR schema")
+
+        let sexp.Tree t_171 ← parse_doc("(artifact (header 171 8886903966102475540) (module))")
+        assert ¬ protocol.check_hir_header(t_171, t_171.root).ok
+
+        let sexp.Tree t_future ← parse_doc("(artifact (header § §) (module))" (protocol.hir_schema_version() + 1, protocol.hir_shape_hash()))
+        assert ¬ protocol.check_hir_header(t_future, t_future.root).ok
+
+        let sexp.Tree t_shape ← parse_doc("(artifact (header § 8636301201451487047) (module))" (protocol.hir_schema_version()))
+        let protocol.HeaderCheck r_shape ← protocol.check_hir_header(t_shape, t_shape.root)
+        assert ¬ r_shape.ok
+        assert r_shape.issue ≡ protocol.ISSUE_SCHEMA
+        assert r_shape.message.contains("unsupported HIR shape")
+
+        let sexp.Tree t_overflow ← parse_doc("(artifact (header § 99999999999999999999) (module))" (protocol.hir_schema_version()))
+        assert ¬ protocol.check_hir_header(t_overflow, t_overflow.root).ok
+
+        let sexp.Tree t_missing ← parse_doc("(artifact)")
+        assert ¬ protocol.check_hir_header(t_missing, t_missing.root).ok
+
+        let sexp.Tree t_no_hdr ← parse_doc("(artifact (module))")
+        assert ¬ protocol.check_hir_header(t_no_hdr, t_no_hdr.root).ok
+
+        let sexp.Tree t_canon ← parse_doc("(hir (format 1) (requires ()))")
+        let protocol.HeaderCheck r_canon ← protocol.check_hir_header(t_canon, t_canon.root)
+        assert ¬ r_canon.ok
+        assert r_canon.issue ≡ protocol.ISSUE_SCHEMA
+        assert r_canon.shape ≡ "artifact"
+    }
 }

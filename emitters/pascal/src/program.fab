@@ -131,7 +131,9 @@ fn emit_module_body(sexp.Tree tree, signed root, signed mod_node) → EmitOutput
 fn emit_hir_tree(sexp.Tree tree) → EmitOutput {
     let signed root ← tree.root
 
-    if hir.head_sym(tree, root) ≢ "artifact" then return emit_err("pascal_schema_error", "artifact", "expected top-level (artifact ...) HIR document")
+    let protocol.HeaderCheck header_res ← protocol.check_hir_header(tree, root)
+
+    if ¬ header_res.ok then return emit_err(header_res.issue, header_res.shape, header_res.message)
 
     let signed mod_node ← hir.find_child_by_tag(tree, root, "module")
 
@@ -222,7 +224,11 @@ fn collect_one_item(mut state.Emitter em, signed def_id, signed payload, mut lis
                 em.fail_not_yet("import (library modules)")
             }
         }
-        default {}
+        case "space" then em.fail_not_yet("space declaration")
+        default {
+            let string item_tag ← hir.head_sym(em.tree, payload)
+            em.fail_not_yet(when item_tag.length() ≻ 0 then "module item (§)"(item_tag) else "unknown module item")
+        }
     }
 }
 

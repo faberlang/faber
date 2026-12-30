@@ -45,7 +45,15 @@ fn emit_parsed(fast_sexp.LoadResult parsed) → DocumentResult {
     let program.EmitOutput res ← program.emit_hir_tree(tree)
 
     if ¬ res.ok {
-        let string cat ← when res.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"
+        mut string cat ← "unsupported"
+
+        if res.err_issue ≡ protocol.ISSUE_SCHEMA {
+            cat ← "schema"
+        }
+        elif res.err_issue.ends_with("_not_yet") {
+            cat ← "not_yet"
+        }
+
         return DocumentResult { ok ← false, status ← 2, output ← "", refusal_json ← protocol.format_refusal("refusal", cat, res.err_issue, res.err_shape, res.err_msg) }
     }
 

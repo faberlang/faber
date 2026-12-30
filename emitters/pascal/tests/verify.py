@@ -287,6 +287,12 @@ INLINE_REFUSALS = [
         "pascal_target_unsupported_not_yet",
         "operand order is observable",
     ),
+    (
+        "space_declaration",
+        "+++ toml\nlocale = \"en\"\n+++ faber\nspace Grid {\n    axis i64 x ∈ [2, 4]\n}\nmain {\n    print 1\n}\n",
+        "pascal_target_unsupported_not_yet",
+        "space declaration",
+    ),
 ]
 
 
@@ -442,6 +448,59 @@ def check_one_inline_refusal(plugin_bin: Path, tmpdir: Path, name: str, source: 
     return f"ok   refusal/{name} (issue={rec['issue']}, shape={rec['shape']!r})"
 
 
+def check_hir_header_refusals(plugin_bin: Path, tmpdir: Path) -> list[str]:
+    results: list[str] = []
+    scalar = tmpdir / "header_scalar.fab"
+    scalar.write_text(
+        "+++ toml\nlocale = \"en\"\n+++ faber\nmain {\n    let i64 x ← 1\n    print x\n}\n",
+        encoding="utf-8",
+    )
+    hir = subprocess.run(
+        [FABER, "emit", "--target", "hir", "--no-package", str(scalar)],
+        capture_output=True,
+        text=True,
+    )
+    if hir.returncode != 0:
+        raise AssertionError(f"hir emit failed for header refusal fixture:\n{hir.stderr}")
+
+    cases = [
+        ("stale_169", "(header 173 12096131061528053179)", "(header 169 8636301201451487047)", "unsupported HIR schema"),
+        ("bad_shape", "(header 173 12096131061528053179)", "(header 173 8636301201451487047)", "unsupported HIR shape"),
+    ]
+    for name, old, new, msg_sub in cases:
+        assert old in hir.stdout, f"expected {old!r} in host HIR output"
+        mutated = hir.stdout.replace(old, new, 1)
+        proc = subprocess.run([str(plugin_bin), "emit", "-"], input=mutated, capture_output=True, text=True)
+        if proc.returncode != 2:
+            raise AssertionError(f"header/{name}: expected exit 2, got {proc.returncode}\nstderr={proc.stderr}")
+        rec = json.loads(proc.stderr.strip().splitlines()[-1])
+        if rec.get("issue") != "pascal_schema_error" or msg_sub not in rec.get("message", ""):
+            raise AssertionError(f"header/{name}: unexpected refusal payload: {rec}")
+        results.append(f"ok   header/{name} (issue={rec['issue']}, category={rec.get('category')})")
+
+    break_src = tmpdir / "targeted_break.fab"
+    break_src.write_text(
+        "+++ toml\nlocale = \"en\"\n+++ faber\nmain {\n    mut i64 t ← 0\n    for range 0 ‥ 4 let i {\n        if i ≡ 2 then break\n        t ← t + i\n    }\n    print t\n}\n",
+        encoding="utf-8",
+    )
+    bhir = subprocess.run(
+        [FABER, "emit", "--target", "hir", "--no-package", str(break_src)],
+        capture_output=True,
+        text=True,
+    )
+    if bhir.returncode != 0 or "(break)" not in bhir.stdout:
+        raise AssertionError(f"failed to generate bare (break) fixture:\n{bhir.stderr}")
+    targeted = bhir.stdout.replace("(break)", "(break (control-target (sequential 0 0) #nil #nil))", 1)
+    proc = subprocess.run([str(plugin_bin), "emit", "-"], input=targeted, capture_output=True, text=True)
+    if proc.returncode != 2:
+        raise AssertionError(f"jump/targeted_break: expected exit 2, got {proc.returncode}\nstderr={proc.stderr}")
+    rec = json.loads(proc.stderr.strip().splitlines()[-1])
+    if rec.get("issue") != "pascal_target_unsupported_not_yet" or "targeted break jump" not in rec.get("shape", ""):
+        raise AssertionError(f"jump/targeted_break: unexpected refusal payload: {rec}")
+    results.append(f"ok   jump/targeted_break (issue={rec['issue']}, shape={rec['shape']!r})")
+    return results
+
+
 def main() -> int:
     if not Path(FPC).exists():
         sys.stderr.write(f"Free Pascal compiler (`fpc`) not found at {FPC}; set FPC=/path/to/fpc\n")
@@ -476,7 +535,7 @@ def main() -> int:
         assert caps["target"] == "pascal"
         assert caps["output_extension"] == "pas"
         assert caps["input_tiers"] == ["hir"]
-        assert caps["schema_versions"] == {"hir": 169}
+        assert caps["schema_versions"] == {"hir": 173}
         env = dict(os.environ)
         env["PATH"] = f"{out_dir}{os.pathsep}{env.get('PATH', '')}"
         tgt = subprocess.run([FABER, "targets"], capture_output=True, text=True, env=env)
@@ -500,6 +559,8 @@ def main() -> int:
             print(check_one_refusal_fixture(plugin_bin, f))
         for (n, s, iss, shp) in INLINE_REFUSALS:
             print(check_one_inline_refusal(plugin_bin, work_dir, n, s, iss, shp))
+        for line in check_hir_header_refusals(plugin_bin, work_dir):
+            print(line)
 
         print(
             f"\nALL PASSED: golden loop_and_recursion.pas, {len(run_fixtures)} fixture + "
