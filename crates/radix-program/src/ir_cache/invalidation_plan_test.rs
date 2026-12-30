@@ -1617,3 +1617,225 @@ fn space_external_library_predicate_and_method_edits_invalidate_consumers_and_no
         "external library space method body edit must invalidate downstream consumer"
     );
 }
+
+#[test]
+fn mapping_import_roundtrip_and_provider_edit_invalidation() {
+    use radix_module::hir::HirItemKind;
+    use radix_types::{
+        SpaceRef,
+        space_count::SpaceCount,
+        space_expr::{SpaceExprArena, SpaceMemberCount},
+        space_mapping::member_count,
+    };
+
+    let p = pkg("mapping-cache", "0.1.0", "root");
+    let main_id = mod_id(&p, "src/main.fab");
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path().join("pkg");
+    let vendor = tmp.path().join("vendor");
+    write_file(
+        &root.join("faber.toml"),
+        "[package]\nname = \"mapping-cache\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+    );
+    let provider = |end: u32, hole: u32| {
+        format!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nspace A<size N> {{ axis size x ∈ 0 ‥ N }}\n@ public\nspace B {{ axis size y ∈ [0, {end}] }}\n@ public\nspace D<size N> = A<size N> {{ without x ≡ 1 }}\n@ public\nspace Maps<size N> = D<size N> → B\n@ public\nspace Inline<size N> = (A<size N> {{ without x ≡ {hole} }}) → B\n@ public\nspace Wide {{ axis size w0 ∈ 0 ‥ 4294967296\naxis size w1 ∈ 0 ‥ 4294967296\naxis size w2 ∈ 0 ‥ 4294967296\naxis size w3 ∈ 0 ‥ 4294967296\naxis size w4 ∈ 0 ‥ 4294967296 }}\n"
+        )
+    };
+    write_file(&root.join("src/geom.fab"), &provider(1, 1));
+    write_file(
+        &root.join("src/main.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./geom\" let geom\n@ public\nspace Imported = geom.Maps<size 3>\n@ public\nspace Local = geom.D<size 3> → geom.B\n@ public\nspace Nested = geom.B → Imported\n@ public\nspace ImportedInline = geom.Inline<size 3>\n@ public\nspace WideLocal = geom.Wide\n",
+    );
+    let analyze = || {
+        let config = Config::default().with_target(Target::HirRust);
+        analyze_package_spec(
+            &config,
+            discover_package(&root).unwrap(),
+            &LibraryResolver::with_optional_home(Some(vendor.clone())),
+            false,
+            None,
+            &test_analysis_seams(),
+        )
+        .expect("analyze mapping package")
+    };
+    let program = analyze();
+    let node = program.nodes.values().find(|node| node.analysis.hir.items.iter().any(|item| matches!(&item.kind, HirItemKind::Space(space) if node.analysis.interner.resolve(space.name) == "Imported"))).expect("consumer");
+    let mut types = node.analysis.types.clone();
+    let mut arena = SpaceExprArena::default();
+    for (name, expected) in [
+        ("Imported", 4_u128),
+        ("Local", 4),
+        ("Nested", 16),
+        ("ImportedInline", 4),
+    ] {
+        let id = node
+            .analysis
+            .hir
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                HirItemKind::Space(space) if node.analysis.interner.resolve(space.name) == name => {
+                    Some(item.def_id)
+                }
+                _ => None,
+            })
+            .expect("space");
+        let Some(SpaceMemberCount::Exact(count)) =
+            member_count(&SpaceRef::Named(id), &mut types, &mut arena).expect("valid count")
+        else {
+            panic!("exact count")
+        };
+        assert_eq!(
+            arena.materialize(count, 128),
+            Some(SpaceCount::from(expected)),
+            "{name}"
+        );
+    }
+    let wide = node
+        .analysis
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Space(space)
+                if node.analysis.interner.resolve(space.name) == "WideLocal" =>
+            {
+                Some(item.def_id)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        types
+            .space_domain(wide)
+            .unwrap()
+            .metrics(&types)
+            .unwrap()
+            .capacity
+            .unwrap()
+            .bit_len(),
+        161
+    );
+    let artifact =
+        radix_module::hir::serialize::from_analyzed(&node.analysis, "mapping-fixture", "main.fab");
+    let encoded = radix_hir_fhir::encode_sexp(&artifact).expect("encode HIR");
+    let loaded = radix_module::hir::artifact::load_package_unit_sexp(&encoded).expect("load HIR");
+    let mut restored_types = loaded.types.clone();
+    let mut restored_arena = SpaceExprArena::default();
+    let nested = loaded
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Space(space) if loaded.interner.resolve(space.name) == "Nested" => {
+                Some(item.def_id)
+            }
+            _ => None,
+        })
+        .expect("loaded nested mapping");
+    let Some(SpaceMemberCount::Exact(count)) = member_count(
+        &SpaceRef::Named(nested),
+        &mut restored_types,
+        &mut restored_arena,
+    )
+    .expect("loaded count") else {
+        panic!("loaded exact count")
+    };
+    assert_eq!(
+        restored_arena.materialize(count, 128),
+        Some(SpaceCount::from(16_u128))
+    );
+    let inline = loaded
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Space(space)
+                if loaded.interner.resolve(space.name) == "ImportedInline" =>
+            {
+                Some(item.def_id)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let Some(SpaceMemberCount::Exact(count)) = member_count(
+        &SpaceRef::Named(inline),
+        &mut restored_types,
+        &mut restored_arena,
+    )
+    .expect("loaded inline count") else {
+        panic!("loaded inline exact count")
+    };
+    assert_eq!(
+        restored_arena.materialize(count, 128),
+        Some(SpaceCount::from(4_u128))
+    );
+    let wide = loaded
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Space(space) if loaded.interner.resolve(space.name) == "WideLocal" => {
+                Some(item.def_id)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        restored_types
+            .space_domain(wide)
+            .unwrap()
+            .metrics(&restored_types)
+            .unwrap()
+            .capacity
+            .unwrap()
+            .bit_len(),
+        161
+    );
+    let (base, _) = analyze_and_capture_declaration_only(
+        &p,
+        &root,
+        &vendor,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    let (warm, _) = analyze_and_capture_declaration_only(
+        &p,
+        &root,
+        &vendor,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    assert!(
+        plan_invalidation(Some(&base), &warm).units[&main_id]
+            .frontend_analysis
+            .is_hit()
+    );
+    write_file(&root.join("src/geom.fab"), &provider(1, 2));
+    let (changed_predicate, _) = analyze_and_capture_declaration_only(
+        &p,
+        &root,
+        &vendor,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    assert!(
+        !plan_invalidation(Some(&base), &changed_predicate).units[&main_id]
+            .frontend_analysis
+            .is_hit()
+    );
+    write_file(&root.join("src/geom.fab"), &provider(2, 1));
+    let (changed, _) = analyze_and_capture_declaration_only(
+        &p,
+        &root,
+        &vendor,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    assert!(
+        !plan_invalidation(Some(&base), &changed).units[&main_id]
+            .frontend_analysis
+            .is_hit()
+    );
+}

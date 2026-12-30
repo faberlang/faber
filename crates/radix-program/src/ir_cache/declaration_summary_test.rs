@@ -764,9 +764,9 @@ genus WithDefault {
 #[test]
 fn unknown_missing_and_invalid_schema_versions_are_refused() {
     assert_eq!(
-        DeclarationSummary::from_canonical_json(r#"{"schema_version":5,"future":"ignored"}"#),
+        DeclarationSummary::from_canonical_json(r#"{"schema_version":6,"future":"ignored"}"#),
         Err(DeclarationSummaryError::UnsupportedVersion {
-            found: 5,
+            found: 6,
             expected: DECLARATION_SUMMARY_SCHEMA_VERSION,
         })
     );
@@ -786,7 +786,7 @@ fn unknown_missing_and_invalid_schema_versions_are_refused() {
         Err(DeclarationSummaryError::InvalidVersion { .. })
     ));
     assert!(matches!(
-        DeclarationSummary::from_canonical_json(r#"{"schema_version":4,"unexpected":true}"#),
+        DeclarationSummary::from_canonical_json(r#"{"schema_version":5,"unexpected":true}"#),
         Err(DeclarationSummaryError::InvalidEncoding { .. })
     ));
 
@@ -1024,6 +1024,7 @@ fn space_export_roundtrips_preserving_axis_and_method_order() {
                 ret: InterfaceTypeSnapshot::Primitive(Primitive::Int),
             }],
             is_derived: false,
+            mapping: None,
             domain: None,
         }),
     });

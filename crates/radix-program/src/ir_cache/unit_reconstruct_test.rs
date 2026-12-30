@@ -1197,3 +1197,101 @@ fn target_refusal_and_source_error_are_preserved_and_retry_is_clean() {
         &prov_handle,
     ));
 }
+
+#[test]
+fn persisted_mapping_and_wide_space_reconstruct_from_provider() {
+    use radix_types::{
+        SpaceRef,
+        space_count::SpaceCount,
+        space_expr::{SpaceExprArena, SpaceMemberCount},
+        space_mapping::member_count,
+    };
+    let provider_src = "@ public\nspace Bit { axis bool x ∈ [false, true] }\n@ public\nspace Maps = Bit → Bit\n@ public\nspace Wide { axis size a ∈ 0 ‥ 4294967296\naxis size b ∈ 0 ‥ 4294967296\naxis size c ∈ 0 ‥ 4294967296\naxis size d ∈ 0 ‥ 4294967296\naxis size e ∈ 0 ‥ 4294967296 }\n";
+    let main_src = "import from \"./provider\" prov\n@ public\nspace Local = prov.Maps\n@ public\nspace Huge = prov.Wide\n";
+    let dir = TempDir::new().expect("tempdir");
+    let root = dir.path().join("pkg");
+    write_file(&root.join("src/provider.fab"), provider_src.as_bytes());
+    write_file(&root.join("src/main.fab"), main_src.as_bytes());
+    let session = Session::new(Config::default().with_target(Target::HirFhir));
+    let fresh = analyze_package(&session.config, &root.join("src/main.fab"), &test_seams())
+        .expect("analyze");
+    let main = &fresh.entry_node().expect("entry").analysis;
+    let provider = &fresh
+        .node_by_path(&root.join("src/provider.fab"))
+        .expect("provider")
+        .1
+        .analysis;
+    let fixture = persist_package(
+        main_src,
+        provider_src,
+        serialize_reduced_module(main, "main", "src/main.fab"),
+        serialize_reduced_module(provider, "provider", "src/provider.fab"),
+    );
+    let mut providers = ProviderUnitView::default();
+    providers.insert(
+        "./provider",
+        provider_unit_for_target(
+            &session,
+            &fixture.root.join("src/provider.fab"),
+            provider_src,
+        ),
+    );
+    let table = empty_relocation_table(&fixture.pkg, "src/main.fab");
+    let request = AnalyzeRequest::default();
+    let admissions = PackageKernelTemplateAdmissions::default();
+    let provider_exports = ProviderExportMap::new();
+    let ctx = UnitReconstructContext {
+        session: &session,
+        request: &request,
+        admissions: &admissions,
+        expected_derivation_digest: &fixture.loaded.admission_record.exact_key.derivation_digest,
+        expected_policy_digest: &fixture.loaded.admission_record.policy.digest,
+        expected_target: WASM_TARGET_NAME,
+        expected_route: PackageRouteKind::Build,
+        source_text: Some(main_src),
+        provider_exports: &provider_exports,
+        current_providers: &providers,
+    };
+    let UnitReconstructOutcome::Reconstructed(restored) =
+        reconstruct_package_unit(&fixture.loaded, "src/main.fab", &table, &ctx)
+    else {
+        panic!("expected persisted cache hit")
+    };
+    let unit = restored.unit;
+    let get_def = |name: &str| {
+        unit.hir
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                HirItemKind::Space(space) if unit.interner.resolve(space.name) == name => {
+                    Some(item.def_id)
+                }
+                _ => None,
+            })
+            .expect("space")
+    };
+    let local = get_def("Local");
+    let huge = get_def("Huge");
+    let mut types = unit.types.clone();
+    let mut arena = SpaceExprArena::default();
+    let Some(SpaceMemberCount::Exact(count)) =
+        member_count(&SpaceRef::Named(local), &mut types, &mut arena).expect("count")
+    else {
+        panic!("exact mapping count")
+    };
+    assert_eq!(
+        arena.materialize(count, 128),
+        Some(SpaceCount::from(4_u128))
+    );
+    assert_eq!(
+        types
+            .space_domain(huge)
+            .expect("wide domain")
+            .metrics(&types)
+            .unwrap()
+            .capacity
+            .unwrap()
+            .bit_len(),
+        161
+    );
+}

@@ -1627,18 +1627,40 @@ fn apply_checked_space_exports(
         if !allowed.contains(&name) {
             continue;
         }
-        let Some(spec) = unit.types.space_domain(item.def_id) else {
+        let domain = unit.types.space_domain(item.def_id).and_then(|spec| {
+            snapshot_space_domain_with_identity(
+                spec,
+                &unit.types,
+                &unit.interner,
+                &unit.resolver,
+                interface.identity.as_ref(),
+            )
+            .ok()
+        });
+        let mapping = unit.types.space_mapping(item.def_id).and_then(|spec| {
+            let snapshot = |reference| {
+                crate::file_interface::snapshot_space_ref(
+                    reference,
+                    &unit.types,
+                    &unit.interner,
+                    Some(&unit.resolver),
+                    interface.identity.as_ref(),
+                )
+            };
+            Some(crate::file_interface::InterfaceSpaceMapping {
+                type_param_names: spec
+                    .type_param_names
+                    .iter()
+                    .map(|name| unit.interner.resolve(*name).to_owned())
+                    .collect(),
+                domain: snapshot(&spec.domain).ok()?,
+                codomain: snapshot(&spec.codomain).ok()?,
+                alias: spec.alias.as_ref().map(snapshot).transpose().ok()?,
+            })
+        });
+        if domain.is_none() && mapping.is_none() {
             continue;
-        };
-        let Ok(domain) = snapshot_space_domain_with_identity(
-            spec,
-            &unit.types,
-            &unit.interner,
-            &unit.resolver,
-            interface.identity.as_ref(),
-        ) else {
-            continue;
-        };
+        }
         let descriptors = unit
             .resolver
             .generic_param_descriptors(item.def_id)
@@ -1654,8 +1676,8 @@ fn apply_checked_space_exports(
             continue;
         };
         let axes = domain
-            .axes
             .iter()
+            .flat_map(|domain| domain.axes.iter())
             .filter(|axis| {
                 space
                     .axes
@@ -1665,8 +1687,8 @@ fn apply_checked_space_exports(
             .map(|axis| InterfaceSpaceAxis { name: axis.name.clone(), ty: axis.ty.clone() })
             .collect();
         let methods = domain
-            .methods
             .iter()
+            .flat_map(|domain| domain.methods.iter())
             .filter(|method| {
                 space
                     .methods
@@ -1683,7 +1705,8 @@ fn apply_checked_space_exports(
                 axes,
                 methods,
                 is_derived: space.derived.is_some(),
-                domain: Some(domain),
+                mapping,
+                domain,
             }),
         });
     }

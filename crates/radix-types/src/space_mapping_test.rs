@@ -203,6 +203,13 @@ fn space_mapping_unknown_predicates_and_cycles() {
         member_count(&missing, &mut types, &mut arena).unwrap(),
         None
     );
+    assert!(
+        types
+            .resolve_space_ref_domain_readonly(&missing)
+            .unwrap()
+            .is_none()
+    );
+    assert!(types.resolve_space_ref_domain(&missing).unwrap().is_none());
     types.register_space_mapping(
         DefId(9),
         SpaceMappingSpec {
@@ -314,5 +321,44 @@ fn space_mapping_numeric_budget_distinguishes_unresolved_and_wide() {
     assert_eq!(
         numeric_count(&mapping(SpaceRef::Named(DefId(44))), &mut types),
         Err(MappingNumericError::Unresolved)
+    );
+}
+
+#[test]
+fn refinement_reservations_are_monotonic_past_65536_and_seeded_after_restore() {
+    let mut types = TypeTable::new();
+    let retained = SpaceRef::Mapping {
+        domain: Box::new(SpaceRef::Refine {
+            base: Box::new(SpaceRef::Named(DefId(1))),
+            span: (u32::MAX, u32::MAX),
+        }),
+        codomain: Box::new(SpaceRef::Named(DefId(2))),
+    };
+    types.point(retained);
+    types.register_space_mapping(
+        DefId(3),
+        SpaceMappingSpec {
+            type_param_names: vec![],
+            domain: SpaceRef::Refine {
+                base: Box::new(SpaceRef::Named(DefId(1))),
+                span: (u32::MAX - 2, u32::MAX - 2),
+            },
+            codomain: SpaceRef::Named(DefId(2)),
+            alias: None,
+        },
+    );
+    assert_eq!(
+        types.reserve_imported_space_refinement(),
+        Some((u32::MAX - 1, u32::MAX - 1))
+    );
+    let mut last = None;
+    for _ in 0..65536 {
+        last = types.reserve_imported_space_refinement();
+    }
+    assert_eq!(last, Some((u32::MAX - 65538, u32::MAX - 65538)));
+    let mut restored = TypeTable::from_snapshot(types.snapshot()).expect("restore");
+    assert_eq!(
+        restored.reserve_imported_space_refinement(),
+        Some((u32::MAX - 1, u32::MAX - 1))
     );
 }

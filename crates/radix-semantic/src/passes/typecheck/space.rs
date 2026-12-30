@@ -3038,6 +3038,22 @@ pub fn reconstruct_space_domains_from_hir(
             if let Some(reference) = hir_mapping_reference(derived, types)
                 && let Some(mut spec) = mapping_spec_from_ref(&reference, types)
             {
+                let size_params = space
+                    .type_params
+                    .iter()
+                    .filter(|p| p.kind == radix_syntax::GenericParamKind::Size)
+                    .map(|p| (p.def_id, p.name))
+                    .collect();
+                let numeric_params = super::item::numeric_type_param_families(&space.type_params);
+                reconstruct_mapping_refinements(
+                    derived,
+                    &size_params,
+                    &numeric_params,
+                    &env,
+                    types,
+                    resolver,
+                    error_type,
+                );
                 spec.type_param_names = space.type_params.iter().map(|p| p.name).collect();
                 types.register_space_mapping(def_id, spec);
                 continue;
@@ -3303,6 +3319,59 @@ fn reconstruct_space_constraints(
     Some(SpacePredicateExpr::conjunction(clauses))
 }
 
+fn reconstruct_mapping_refinements(
+    expr: &HirSpaceExpr,
+    size_params: &FxHashMap<DefId, Symbol>,
+    numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
+    env: &HirStaticConstEnv,
+    types: &mut TypeTable,
+    resolver: &Resolver,
+    error_type: TypeId,
+) {
+    match &expr.kind {
+        HirSpaceExprKind::Mapping { domain, codomain } => {
+            reconstruct_mapping_refinements(
+                domain,
+                size_params,
+                numeric_params,
+                env,
+                types,
+                resolver,
+                error_type,
+            );
+            reconstruct_mapping_refinements(
+                codomain,
+                size_params,
+                numeric_params,
+                env,
+                types,
+                resolver,
+                error_type,
+            );
+        }
+        HirSpaceExprKind::Paren(inner) => reconstruct_mapping_refinements(
+            inner,
+            size_params,
+            numeric_params,
+            env,
+            types,
+            resolver,
+            error_type,
+        ),
+        _ => {
+            let _ = reconstruct_hir_space_expr(
+                expr,
+                size_params,
+                numeric_params,
+                env,
+                types,
+                resolver,
+                error_type,
+            );
+        }
+    }
+}
+
 fn reconstruct_hir_space_expr(
     expr: &HirSpaceExpr,
     size_params: &FxHashMap<DefId, Symbol>,
@@ -3364,6 +3433,7 @@ fn reconstruct_hir_space_expr(
                 resolver,
                 error_type,
             )?;
+            types.register_space_refinement((expr.span.start, expr.span.end), pred.clone());
             spec.predicate = SpacePredicateExpr::conjoin(spec.predicate, pred);
             spec.metrics(types).is_ok().then_some(spec)
         }

@@ -686,6 +686,7 @@ fn imported_spellings_record_bare_name_for_selective_space_import() {
             axes: Vec::new(),
             methods: Vec::new(),
             is_derived: false,
+            mapping: None,
             domain: None,
         }),
     });
@@ -1258,4 +1259,202 @@ fn restore_artifact_nominals_unwraps_reexported_facade_names_and_identities() {
         ),
         None
     );
+}
+
+#[test]
+fn portable_mapping_cycle_is_rejected() {
+    use crate::file_interface::{InterfaceSpaceMapping, InterfaceSpaceRef};
+    let named = |name: &str| {
+        InterfaceSpaceRef::Named(InterfaceNominalType {
+            kind: InterfaceNominalKind::Space,
+            name: name.into(),
+            identity: None,
+            kind_guessed: false,
+        })
+    };
+    let mut iface = FileInterface::new();
+    for (name, target) in [("A", "B"), ("B", "A")] {
+        iface.insert(FileExport {
+            name: name.into(),
+            kind: FileExportKind::Space(InterfaceSpaceExport {
+                name: name.into(),
+                params: vec![],
+                axes: vec![],
+                methods: vec![],
+                is_derived: true,
+                domain: None,
+                mapping: Some(InterfaceSpaceMapping {
+                    type_param_names: vec![],
+                    domain: named(target),
+                    codomain: named("Leaf"),
+                    alias: None,
+                }),
+            }),
+        });
+    }
+    assert!(portable_mapping_has_cycle(&iface, "A"));
+    assert!(portable_mapping_has_cycle(&iface, "B"));
+    let FileExportKind::Space(space) = &mut iface.exports.get_mut("B").unwrap().kind else {
+        panic!("space")
+    };
+    space.mapping.as_mut().unwrap().domain = named("Leaf");
+    assert!(!portable_mapping_has_cycle(&iface, "A"));
+}
+
+#[test]
+fn refined_point_snapshot_import_preserves_unknown_predicate_and_unique_witnesses() {
+    use crate::file_interface::{
+        import_interface_type_with_resolver, snapshot_interface_type_with_resolver,
+    };
+    use radix_types::{SpaceAxisValue, SpacePredicateExpr, SpaceRef};
+
+    let mut producer_interner = Interner::new();
+    let mut producer_types = TypeTable::new();
+    let mut producer_resolver = Resolver::new();
+    let name = producer_interner.intern("Grid");
+    let def = producer_resolver.fresh_def_id();
+    let space_ty = producer_types.intern(Type::Space(def));
+    producer_resolver.register_unbound_symbol(Symbol {
+        def_id: def,
+        name,
+        kind: SymbolKind::Space,
+        ty: Some(space_ty),
+        mutable: false,
+        span: Span::default(),
+    });
+    let original_span = (12, 27);
+    let point = producer_types.point(SpaceRef::Refine {
+        base: Box::new(SpaceRef::Named(def)),
+        span: original_span,
+    });
+    let unknown = snapshot_interface_type_with_resolver(
+        point,
+        &producer_types,
+        &producer_interner,
+        &producer_resolver,
+    )
+    .expect("snapshot unknown refined point");
+    assert!(
+        matches!(&unknown, InterfaceTypeSnapshot::Point(space) if matches!(space.as_ref(), crate::file_interface::InterfaceSpaceRef::Refine { predicate: None, .. }))
+    );
+    producer_types.register_space_refinement(
+        original_span,
+        SpacePredicateExpr::Value(SpaceAxisValue::Bool(false)),
+    );
+    let known = snapshot_interface_type_with_resolver(
+        point,
+        &producer_types,
+        &producer_interner,
+        &producer_resolver,
+    )
+    .expect("snapshot known refined point");
+
+    let mut consumer_types = TypeTable::new();
+    let mut consumer_interner = Interner::new();
+    let mut consumer_resolver = Resolver::new();
+    let mut iface = FileInterface::new();
+    iface.insert(FileExport {
+        name: "Grid".into(),
+        kind: FileExportKind::Space(InterfaceSpaceExport {
+            name: "Grid".into(),
+            params: vec![],
+            axes: vec![],
+            methods: vec![],
+            is_derived: false,
+            domain: None,
+            mapping: None,
+        }),
+    });
+    assert!(
+        consumer_resolver
+            .set_file_interfaces_from_snapshots(
+                &BTreeMap::from([("geom".into(), iface)]),
+                &mut consumer_interner,
+                &mut consumer_types
+            )
+            .expect("install")
+            .is_empty()
+    );
+    let imported_unknown = import_interface_type_with_resolver(
+        &unknown,
+        &mut consumer_types,
+        &mut consumer_interner,
+        &consumer_resolver,
+    )
+    .expect("import unknown point");
+    let imported_known = import_interface_type_with_resolver(
+        &known,
+        &mut consumer_types,
+        &mut consumer_interner,
+        &consumer_resolver,
+    )
+    .expect("import known point");
+    let Type::Point(SpaceRef::Refine {
+        span: unknown_span,
+        base,
+    }) = consumer_types.get(imported_unknown)
+    else {
+        panic!("unknown refined point")
+    };
+    let unknown_span = *unknown_span;
+    let SpaceRef::Named(consumer_def) = **base else {
+        panic!("nominal base")
+    };
+    let Type::Point(SpaceRef::Refine {
+        span: known_span, ..
+    }) = consumer_types.get(imported_known)
+    else {
+        panic!("known refined point")
+    };
+    let known_span = *known_span;
+    assert_ne!(unknown_span, known_span);
+    assert!(consumer_types.space_refinement(unknown_span).is_none());
+    assert_eq!(
+        consumer_types.space_refinement(known_span),
+        Some(&SpacePredicateExpr::Value(SpaceAxisValue::Bool(false)))
+    );
+    consumer_types.register_space_domain(
+        consumer_def,
+        radix_types::SpaceDomainSpec {
+            space_def_id: consumer_def,
+            type_param_names: vec![],
+            axes: vec![],
+            methods: vec![],
+            predicate: SpacePredicateExpr::Value(SpaceAxisValue::Bool(true)),
+        },
+    );
+    let unknown_ref = match consumer_types.get(imported_unknown) {
+        Type::Point(space) => space.clone(),
+        _ => unreachable!(),
+    };
+    assert!(
+        consumer_types
+            .resolve_space_ref_domain_readonly(&unknown_ref)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        consumer_types
+            .resolve_space_ref_domain(&unknown_ref)
+            .unwrap()
+            .is_none()
+    );
+
+    let mut restored = TypeTable::from_snapshot(consumer_types.snapshot()).expect("restore");
+    let third = import_interface_type_with_resolver(
+        &known,
+        &mut restored,
+        &mut consumer_interner,
+        &consumer_resolver,
+    )
+    .expect("import after restore");
+    let Type::Point(SpaceRef::Refine {
+        span: third_span, ..
+    }) = restored.get(third)
+    else {
+        panic!("restored refined point")
+    };
+    assert_ne!(*third_span, unknown_span);
+    assert_ne!(*third_span, known_span);
+    assert!(restored.space_refinement(unknown_span).is_none());
 }

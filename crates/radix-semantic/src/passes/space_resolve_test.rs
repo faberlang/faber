@@ -254,6 +254,7 @@ fn make_geom_interface() -> (FileInterface, BTreeMap<String, VisibilityTier>) {
                 ret: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
             }],
             is_derived: false,
+            mapping: None,
             domain: None,
         }),
     });
@@ -784,4 +785,58 @@ spatium B = A {
 "#,
     );
     expect_diagnostic(&mutual_cycle, DiagnosticId::SpaceDerivedCycle);
+}
+
+#[test]
+fn function_space_mapping_rehydrates_from_authoritative_hir() {
+    let fixture = analyze_ok_la(
+        "spatium A { axis magnitudo x ∈ [0, 1, 2] }\nspatium B { axis magnitudo y ∈ [0, 1] }\nspatium D = A { sine x ≡ 1 }\nspatium F = D → B\nspatium G = B → F\n",
+    );
+    let (f, _) = find_space(&fixture, "F");
+    let (g, _) = find_space(&fixture, "G");
+    let mut restored = radix_types::TypeTable::from_snapshot(fixture.result.types.snapshot())
+        .expect("restore type snapshot");
+    assert!(restored.space_mapping(f).is_none());
+    super::typecheck::space::reconstruct_space_domains_from_hir(
+        fixture.result.hir.as_ref().unwrap(),
+        &mut restored,
+        &fixture.result.resolver,
+    );
+    let mut arena = radix_types::space_expr::SpaceExprArena::default();
+    for (id, expected) in [(f, 4_u128), (g, 16)] {
+        let Some(radix_types::space_expr::SpaceMemberCount::Exact(count)) =
+            radix_types::space_mapping::member_count(
+                &SpaceRef::Named(id),
+                &mut restored,
+                &mut arena,
+            )
+            .unwrap()
+        else {
+            panic!("exact count")
+        };
+        assert_eq!(
+            arena.materialize(count, 128),
+            Some(radix_types::space_count::SpaceCount::from(expected))
+        );
+    }
+}
+
+#[test]
+fn cyclic_mapping_metadata_is_rejected_when_counted() {
+    let mut types = radix_types::TypeTable::new();
+    let id = DefId(9001);
+    types.register_space_mapping(
+        id,
+        radix_types::space::SpaceMappingSpec {
+            type_param_names: vec![],
+            domain: SpaceRef::Named(id),
+            codomain: SpaceRef::Named(id),
+            alias: None,
+        },
+    );
+    let mut arena = radix_types::space_expr::SpaceExprArena::default();
+    assert_eq!(
+        radix_types::space_mapping::member_count(&SpaceRef::Named(id), &mut types, &mut arena),
+        Err(radix_types::space_mapping::MappingCountError::Recursion)
+    );
 }
