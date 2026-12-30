@@ -1423,3 +1423,176 @@ space A { axis point<M> x ∈ M }
         SpaceAxisDomain::Space(SpaceRef::Named(space_def_id(&ok_product, "Nested")))
     );
 }
+
+#[test]
+fn mapping_axis_configuration_counts_cover_automaton_topology_nested_empty_and_deferred() {
+    use radix_types::space_count::SpaceCount;
+    use radix_types::space_expr::{SpaceExprArena, SpaceMemberCount};
+    use radix_types::space_mapping::{MappingNumericError, member_count, numeric_count};
+
+    let mut fixture = analyze_ok_en(
+        r#"
+space Bit { axis bool value ∈ [false, true] }
+space Triple {
+    axis bool a ∈ [false, true]
+    axis bool b ∈ [false, true]
+    axis bool c ∈ [false, true]
+}
+space Cell { axis unsigned i ∈ 0 ‥ 8 }
+space Rule = Triple → Bit
+space Board = Cell → Bit
+space Automaton {
+    axis point<Rule> rule ∈ Rule
+    axis point<Board> board ∈ Board
+}
+
+space Worker {
+    axis unsigned team ∈ 0 ‥ 4
+    axis unsigned slot ∈ 0 ‥ 8
+}
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+    with sender.team ≡ receiver.team
+    without sender.slot ≡ receiver.slot
+}
+space Topology = Link → Bit
+space Config {
+    axis point<Worker> lead ∈ Worker
+    axis point<Topology> topology ∈ Topology
+}
+
+space AllPairs {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+}
+space BigTopo = AllPairs → Bit
+space HyperTopo = BigTopo → Bit
+space HyperConfig {
+    axis point<Worker> lead ∈ Worker
+    axis point<HyperTopo> topo ∈ HyperTopo
+}
+
+space Empty { axis unsigned id ∈ 0 ‥ 0 }
+space EmptyMap = Empty → Bit
+space NoMap = Worker → Empty
+space WithEmptyMap {
+    axis point<Worker> lead ∈ Worker
+    axis point<EmptyMap> m ∈ EmptyMap
+}
+space WithNoMap {
+    axis point<Worker> lead ∈ Worker
+    axis point<NoMap> m ∈ NoMap
+}
+space WithEmptyAxis {
+    axis point<Empty> e ∈ Empty
+    axis point<Topology> topo ∈ Topology
+}
+
+space FilteredConfig {
+    axis point<Worker> lead ∈ Worker
+    axis point<Topology> topology ∈ Topology
+    with lead.team ≡ 0
+}
+space Large {
+    axis unsigned i ∈ 0 ‥ 1000000
+    with i ≡ 2
+}
+space DeferredMap = Large → Bit
+space WithDeferredMap {
+    axis point<Worker> lead ∈ Worker
+    axis point<DeferredMap> m ∈ DeferredMap
+}
+"#,
+    );
+    let auto_id = space_def_id(&fixture, "Automaton");
+    let cfg_id = space_def_id(&fixture, "Config");
+    let hyper_id = space_def_id(&fixture, "HyperConfig");
+    let empty_map_id = space_def_id(&fixture, "WithEmptyMap");
+    let no_map_id = space_def_id(&fixture, "WithNoMap");
+    let empty_axis_id = space_def_id(&fixture, "WithEmptyAxis");
+    let filtered_id = space_def_id(&fixture, "FilteredConfig");
+    let deferred_id = space_def_id(&fixture, "WithDeferredMap");
+
+    let auto_metrics = fixture
+        .result
+        .types
+        .space_domain(auto_id)
+        .expect("Automaton")
+        .metrics(&fixture.result.types)
+        .expect("Automaton metrics");
+    assert_eq!(auto_metrics.rank, 2);
+    assert_eq!(auto_metrics.shape, vec![Some(256), Some(256)]);
+    assert_eq!(auto_metrics.capacity, Some(SpaceCount::from(65_536)));
+    assert_eq!(
+        auto_metrics.cardinality,
+        radix_types::SpaceCardinality::Exact(SpaceCount::from(65_536))
+    );
+
+    let cfg_metrics = fixture
+        .result
+        .types
+        .space_domain(cfg_id)
+        .expect("Config")
+        .metrics(&fixture.result.types)
+        .expect("Config metrics");
+    assert_eq!(cfg_metrics.rank, 2);
+    assert_eq!(cfg_metrics.shape, vec![Some(32), None]);
+    assert_eq!(cfg_metrics.capacity, None);
+
+    let types = &mut fixture.result.types;
+    let mut arena = SpaceExprArena::default();
+    let expected_cfg = SpaceCount::from_magnus(handroll::Magnus::one().shl(229).unwrap()).unwrap();
+    assert_eq!(
+        numeric_count(&SpaceRef::Named(cfg_id), types),
+        Ok(expected_cfg)
+    );
+    assert_eq!(
+        numeric_count(&SpaceRef::Named(auto_id), types),
+        Ok(SpaceCount::from(65_536))
+    );
+    let Some(SpaceMemberCount::Exact(hyper_expr)) =
+        member_count(&SpaceRef::Named(hyper_id), types, &mut arena).unwrap()
+    else {
+        panic!("expected exact factored expression for HyperConfig");
+    };
+    assert!(arena.is_concrete(hyper_expr));
+    assert!(
+        arena
+            .render(hyper_expr, 4096)
+            .unwrap()
+            .starts_with("(32 × (2 ^ ")
+    );
+    assert_eq!(
+        numeric_count(&SpaceRef::Named(hyper_id), types),
+        Err(MappingNumericError::BudgetExceeded)
+    );
+    assert_eq!(
+        numeric_count(&SpaceRef::Named(empty_map_id), types),
+        Ok(SpaceCount::from(32))
+    );
+    assert_eq!(
+        numeric_count(&SpaceRef::Named(no_map_id), types),
+        Ok(SpaceCount::ZERO)
+    );
+    assert_eq!(
+        numeric_count(&SpaceRef::Named(empty_axis_id), types),
+        Ok(SpaceCount::ZERO)
+    );
+    assert_eq!(
+        member_count(&SpaceRef::Named(filtered_id), types, &mut arena).unwrap(),
+        Some(SpaceMemberCount::UnknownPredicate)
+    );
+    assert_eq!(
+        numeric_count(&SpaceRef::Named(filtered_id), types),
+        Err(MappingNumericError::DeferredPredicate)
+    );
+    assert_eq!(
+        member_count(&SpaceRef::Named(deferred_id), types, &mut arena).unwrap(),
+        Some(SpaceMemberCount::UnknownPredicate)
+    );
+    assert_eq!(
+        numeric_count(&SpaceRef::Named(deferred_id), types),
+        Err(MappingNumericError::DeferredPredicate)
+    );
+}

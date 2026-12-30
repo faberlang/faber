@@ -104,3 +104,153 @@ fn documented_source_reports_all_four_outcomes() {
     );
     assert!(output.contains("Factored: exact (2 ^ 30000000000000000000000000000000000000000000000000000000000); numeric unavailable (exceeds 131072-bit budget)"), "{output}");
 }
+
+#[test]
+fn reports_configuration_counts_with_mapping_axes() {
+    let source = r#"+++
+locale = "en"
++++
+space Bit { axis bool value ∈ [false, true] }
+space Triple {
+    axis bool a ∈ [false, true]
+    axis bool b ∈ [false, true]
+    axis bool c ∈ [false, true]
+}
+space Cell { axis unsigned i ∈ 0 ‥ 8 }
+space Rule = Triple → Bit
+space Board = Cell → Bit
+space Automaton {
+    axis point<Rule> rule ∈ Rule
+    axis point<Board> board ∈ Board
+}
+
+space Worker {
+    axis unsigned team ∈ 0 ‥ 4
+    axis unsigned slot ∈ 0 ‥ 8
+}
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+    with sender.team ≡ receiver.team
+    without sender.slot ≡ receiver.slot
+}
+space Topology = Link → Bit
+space Config {
+    axis point<Worker> lead ∈ Worker
+    axis point<Topology> topology ∈ Topology
+}
+
+space AllPairs {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+}
+space BigTopo = AllPairs → Bit
+space HyperTopo = BigTopo → Bit
+space HyperConfig {
+    axis point<Worker> lead ∈ Worker
+    axis point<HyperTopo> topo ∈ HyperTopo
+}
+
+space Generic<size N> { axis size x ∈ 0 ‥ N }
+space SymbolicFirst<size N> = Generic<size N> → Bit
+space SymbolicNested<size N> = SymbolicFirst<size N> → Bit
+
+space Empty { axis unsigned id ∈ 0 ‥ 0 }
+space EmptyMap = Empty → Bit
+space NoMap = Worker → Empty
+space WithEmptyMap {
+    axis point<Worker> lead ∈ Worker
+    axis point<EmptyMap> m ∈ EmptyMap
+}
+space WithNoMap {
+    axis point<Worker> lead ∈ Worker
+    axis point<NoMap> m ∈ NoMap
+}
+space WithEmptyAxis {
+    axis point<Empty> e ∈ Empty
+    axis point<Topology> topo ∈ Topology
+}
+
+space FilteredConfig {
+    axis point<Worker> lead ∈ Worker
+    axis point<Topology> topology ∈ Topology
+    with lead.team ≡ 0
+}
+space Large {
+    axis unsigned i ∈ 0 ‥ 1000000
+    with i ≡ 2
+}
+space DeferredMap = Large → Bit
+space WithDeferredMap {
+    axis point<Worker> lead ∈ Worker
+    axis point<DeferredMap> m ∈ DeferredMap
+}
+"#;
+    let mut unit = analyze_source(
+        &Session::new(Config::default()),
+        "mapping_configs.fab",
+        source,
+        AnalyzeRequest::default(),
+    )
+    .unwrap_or_else(|diags| panic!("{diags:?}"));
+    let render = |unit: &mut AnalyzedModule, numeric| {
+        let mut output = Vec::new();
+        inspect_spaces(unit, numeric, &mut output).unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    let expected_cfg = radix_types::space_count::SpaceCount::from_magnus(
+        handroll::Magnus::one().shl(229).unwrap(),
+    )
+    .unwrap();
+    let factored = render(&mut unit, false);
+    assert!(factored.contains("Automaton: exact 65536\n"), "{factored}");
+    assert!(
+        factored.contains(&format!("Config: exact {expected_cfg}\n")),
+        "{factored}"
+    );
+    assert!(
+        factored.contains("HyperConfig: exact (32 × (2 ^ "),
+        "{factored}"
+    );
+    assert!(
+        factored.contains("SymbolicNested: symbolic (2 ^ (2 ^ size(N)))\n"),
+        "{factored}"
+    );
+    assert!(factored.contains("WithEmptyMap: exact 32\n"), "{factored}");
+    assert!(factored.contains("WithNoMap: exact 0\n"), "{factored}");
+    assert!(factored.contains("WithEmptyAxis: exact 0\n"), "{factored}");
+    assert!(
+        factored.contains("FilteredConfig: deferred predicate\n"),
+        "{factored}"
+    );
+    assert!(
+        factored.contains("WithDeferredMap: deferred predicate\n"),
+        "{factored}"
+    );
+    let numeric = render(&mut unit, true);
+    assert!(
+        numeric.contains(&format!("Config: exact {expected_cfg}\n")),
+        "{numeric}"
+    );
+    assert!(
+        numeric.contains("HyperConfig: exact (32 × (2 ^ ")
+            && numeric.contains("numeric unavailable (exceeds 131072-bit budget)"),
+        "{numeric}"
+    );
+    assert!(
+        numeric.contains("SymbolicNested: symbolic (2 ^ (2 ^ size(N))); numeric unavailable (unresolved dependency)"),
+        "{numeric}"
+    );
+    assert!(
+        numeric.contains(
+            "FilteredConfig: deferred predicate; numeric unavailable (membership not counted)"
+        ),
+        "{numeric}"
+    );
+    assert!(
+        numeric.contains(
+            "WithDeferredMap: deferred predicate; numeric unavailable (membership not counted)"
+        ),
+        "{numeric}"
+    );
+}

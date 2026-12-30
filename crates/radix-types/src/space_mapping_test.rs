@@ -437,3 +437,253 @@ fn mapping_axis_extent_computes_exact_or_leaves_wide_unspecified() {
         .expect("topology extent");
     assert_eq!(*types.get_index(topology_extent), IndexExpr::Unspecified);
 }
+
+#[test]
+fn configuration_counts_retain_mapping_extents_empty_deferred_and_cycles() {
+    let mut types = TypeTable::new();
+    let bit = domain(&mut types, 60, 2);
+    let triple = domain(&mut types, 61, 8);
+    let cell = domain(&mut types, 62, 8);
+    let worker = domain(&mut types, 63, 32);
+    let link = domain(&mut types, 64, 224);
+    let all_pairs = domain(&mut types, 65, 1024);
+    let empty = domain(&mut types, 66, 0);
+
+    let register_map = |types: &mut TypeTable, id: u32, dom: SpaceRef, cod: SpaceRef| {
+        types.register_space_mapping(
+            DefId(id),
+            SpaceMappingSpec {
+                alias: None,
+                type_param_names: vec![],
+                domain: dom,
+                codomain: cod,
+            },
+        );
+        SpaceRef::Named(DefId(id))
+    };
+    let register_config =
+        |types: &mut TypeTable, id: u32, axes: Vec<SpaceRef>, pred: SpacePredicateExpr| {
+            let mut spec_axes = Vec::with_capacity(axes.len());
+            for (order, source) in axes.into_iter().enumerate() {
+                let axis_domain = SpaceAxisDomain::Space(source.clone());
+                let extent = axis_domain.compute_extent(types).expect("axis extent");
+                spec_axes.push(SpaceAxisSpec {
+                    def_id: DefId(id * 10 + order as u32 + 1000),
+                    origin: None,
+                    name: Symbol(id * 10 + order as u32),
+                    order: order as u32,
+                    ty: types.point(source),
+                    domain: axis_domain,
+                    extent,
+                    requires_runtime_uniqueness_check: false,
+                });
+            }
+            types.register_space_domain(
+                DefId(id),
+                SpaceDomainSpec {
+                    space_def_id: DefId(id),
+                    type_param_names: vec![],
+                    axes: spec_axes,
+                    methods: vec![],
+                    predicate: pred,
+                },
+            );
+            SpaceRef::Named(DefId(id))
+        };
+
+    // 1. 256-rule × 256-board = 65536.
+    let rule = register_map(&mut types, 70, triple, bit.clone());
+    let board = register_map(&mut types, 71, cell, bit.clone());
+    let automaton = register_config(
+        &mut types,
+        72,
+        vec![rule, board],
+        SpacePredicateExpr::Value(SpaceAxisValue::Bool(true)),
+    );
+    let auto_metrics = types
+        .space_domain(DefId(72))
+        .unwrap()
+        .metrics(&types)
+        .unwrap();
+    assert_eq!(auto_metrics.rank, 2);
+    assert_eq!(auto_metrics.shape, vec![Some(256), Some(256)]);
+    assert_eq!(auto_metrics.capacity, Some(SpaceCount::from(65_536)));
+    assert_eq!(
+        auto_metrics.cardinality,
+        SpaceCardinality::Exact(SpaceCount::from(65_536))
+    );
+    let mut arena = SpaceExprArena::default();
+    assert_eq!(
+        exact(
+            member_count(&automaton, &mut types, &mut arena).unwrap(),
+            &arena
+        ),
+        Some(SpaceCount::from(65_536))
+    );
+
+    // 2. 32-worker × 2^224 topology = 2^229, even though shape[1] is None.
+    let topology = register_map(&mut types, 73, link, bit.clone());
+    let config = register_config(
+        &mut types,
+        74,
+        vec![worker.clone(), topology.clone()],
+        SpacePredicateExpr::Value(SpaceAxisValue::Bool(true)),
+    );
+    let cfg_metrics = types
+        .space_domain(DefId(74))
+        .unwrap()
+        .metrics(&types)
+        .unwrap();
+    assert_eq!(cfg_metrics.rank, 2);
+    assert_eq!(cfg_metrics.shape, vec![Some(32), None]);
+    assert_eq!(cfg_metrics.capacity, None);
+    let expected_cfg = SpaceCount::from_magnus(handroll::Magnus::one().shl(229).unwrap()).unwrap();
+    assert_eq!(
+        exact(
+            member_count(&config, &mut types, &mut arena).unwrap(),
+            &arena
+        ),
+        Some(expected_cfg.clone())
+    );
+    assert_eq!(numeric_count(&config, &mut types), Ok(expected_cfg));
+    assert!(count_at_least(&config, &mut types, 1_u128 << 64));
+
+    // 3. Direct count_domain with wide mapping axis retains exact factored count.
+    let cfg_spec = types.space_domain(DefId(74)).unwrap().clone();
+    assert_eq!(
+        exact(
+            count_domain(&cfg_spec, &mut types, &mut arena).unwrap(),
+            &arena
+        ),
+        Some(SpaceCount::from_magnus(handroll::Magnus::one().shl(229).unwrap()).unwrap())
+    );
+
+    // 4. Nested exponent beyond NUMERIC_COUNT_BITS stays factored without expanding.
+    let big_topo = register_map(&mut types, 75, all_pairs, bit.clone());
+    let hyper_topo = register_map(&mut types, 76, big_topo, bit.clone());
+    let hyper_cfg = register_config(
+        &mut types,
+        77,
+        vec![worker.clone(), hyper_topo],
+        SpacePredicateExpr::Value(SpaceAxisValue::Bool(true)),
+    );
+    let Some(SpaceMemberCount::Exact(hyper_id)) =
+        member_count(&hyper_cfg, &mut types, &mut arena).unwrap()
+    else {
+        panic!("expected exact factored expression");
+    };
+    assert!(arena.is_concrete(hyper_id));
+    let rendered = arena.render(hyper_id, 4096).unwrap();
+    assert!(rendered.starts_with("(32 × (2 ^ "), "{rendered}");
+    assert_eq!(
+        numeric_count(&hyper_cfg, &mut types),
+        Err(MappingNumericError::BudgetExceeded)
+    );
+    assert!(count_at_least(&hyper_cfg, &mut types, 1_u128 << 64));
+
+    // 5. Empty operands: 2^0 = 1, 0^32 = 0, and 0 × 2^224 = 0.
+    let empty_map = register_map(&mut types, 78, empty.clone(), bit.clone());
+    let no_map = register_map(&mut types, 79, worker.clone(), empty.clone());
+    let with_empty_map = register_config(
+        &mut types,
+        80,
+        vec![worker.clone(), empty_map],
+        SpacePredicateExpr::Value(SpaceAxisValue::Bool(true)),
+    );
+    let with_no_map = register_config(
+        &mut types,
+        81,
+        vec![worker.clone(), no_map],
+        SpacePredicateExpr::Value(SpaceAxisValue::Bool(true)),
+    );
+    let with_empty_topo = register_config(
+        &mut types,
+        82,
+        vec![empty.clone(), topology.clone()],
+        SpacePredicateExpr::Value(SpaceAxisValue::Bool(true)),
+    );
+    assert_eq!(
+        numeric_count(&with_empty_map, &mut types),
+        Ok(SpaceCount::from(32))
+    );
+    assert_eq!(
+        numeric_count(&with_no_map, &mut types),
+        Ok(SpaceCount::ZERO)
+    );
+    assert_eq!(
+        numeric_count(&with_empty_topo, &mut types),
+        Ok(SpaceCount::ZERO)
+    );
+
+    // 6. Deferred filtered counts stay deferred (both outer filter and inner mapping filter).
+    let filtered_cfg = register_config(
+        &mut types,
+        83,
+        vec![worker.clone(), topology.clone()],
+        SpacePredicateExpr::Axis(0),
+    );
+    assert_eq!(
+        member_count(&filtered_cfg, &mut types, &mut arena).unwrap(),
+        Some(SpaceMemberCount::UnknownPredicate)
+    );
+    assert_eq!(
+        numeric_count(&filtered_cfg, &mut types),
+        Err(MappingNumericError::DeferredPredicate)
+    );
+    let mut deferred_inner = types.space_domain(DefId(65)).unwrap().clone();
+    deferred_inner.space_def_id = DefId(84);
+    deferred_inner.predicate = SpacePredicateExpr::Axis(0);
+    types.register_space_domain(DefId(84), deferred_inner);
+    let deferred_map = register_map(&mut types, 85, SpaceRef::Named(DefId(84)), bit.clone());
+    let with_deferred_map = register_config(
+        &mut types,
+        86,
+        vec![worker, deferred_map.clone()],
+        SpacePredicateExpr::Value(SpaceAxisValue::Bool(true)),
+    );
+    assert_eq!(
+        member_count(&with_deferred_map, &mut types, &mut arena).unwrap(),
+        Some(SpaceMemberCount::UnknownPredicate)
+    );
+    let empty_with_deferred_map = register_config(
+        &mut types,
+        87,
+        vec![empty, deferred_map],
+        SpacePredicateExpr::Value(SpaceAxisValue::Bool(true)),
+    );
+    assert_eq!(
+        member_count(&empty_with_deferred_map, &mut types, &mut arena).unwrap(),
+        Some(SpaceMemberCount::UnknownPredicate)
+    );
+
+    // 7. Mixed ordinary/mapping cycles report Recursion cleanly without hanging.
+    let cyc_map = register_map(&mut types, 88, SpaceRef::Named(DefId(89)), bit);
+    let cyc_space = register_config(
+        &mut types,
+        89,
+        vec![cyc_map],
+        SpacePredicateExpr::Value(SpaceAxisValue::Bool(true)),
+    );
+    assert_eq!(
+        member_count(&cyc_space, &mut types, &mut arena),
+        Err(MappingCountError::Recursion)
+    );
+
+    // 8. Diamond DAG of wide mapping-backed spaces stays memoized and fast.
+    let mut prev = topology;
+    for step in 0..20_u32 {
+        prev = register_config(
+            &mut types,
+            200 + step,
+            vec![prev.clone(), prev],
+            SpacePredicateExpr::Value(SpaceAxisValue::Bool(true)),
+        );
+    }
+    let Some(SpaceMemberCount::Exact(diamond_id)) =
+        member_count(&prev, &mut types, &mut arena).unwrap()
+    else {
+        panic!("expected exact diamond DAG count");
+    };
+    assert!(arena.is_concrete(diamond_id));
+    assert!(arena.proves_at_least(diamond_id, 1_u128 << 64));
+}
