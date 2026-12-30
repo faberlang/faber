@@ -2126,3 +2126,6 @@ E2037	SpaceRelationNotProvable	Error			active
 E2038	RationalOperatorRefused	Error			active
 E2039	SpaceMappingNotImplemented	Error			active
 E2040	SpaceMappingClosureUnproven	Error			active
+E2041	SpaceCountBudgetExceeded	Error			active
+E2042	SpaceCountUnresolved	Error			active
+E2043	SpaceCountPredicateDeferred	Error			active

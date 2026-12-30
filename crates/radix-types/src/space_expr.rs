@@ -216,6 +216,26 @@ impl SpaceExprArena {
         Ok(result)
     }
 
+    /// Whether every leaf is a concrete constant. Handles belong to this arena.
+    pub fn is_concrete(&self, root: SpaceExprId) -> bool {
+        let mut pending = vec![root];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            match self.node(id) {
+                Ok(Node::Constant(_)) => {}
+                Ok(Node::Symbol(_)) | Err(_) => return false,
+                Ok(Node::Product(a, b) | Node::Power(a, b)) => {
+                    pending.push(*a);
+                    pending.push(*b);
+                }
+            }
+        }
+        true
+    }
+
     /// Materialize an exact expression only when every intermediate fits the bit budget.
     /// Returns `None` for unresolved symbols or when the conservative bound is exceeded.
     pub fn materialize(&self, root: SpaceExprId, max_bits: u64) -> Option<SpaceCount> {

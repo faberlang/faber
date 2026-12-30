@@ -168,6 +168,7 @@ mod shell_interactive_test;
 mod shell_test;
 pub(crate) mod skills;
 mod source;
+mod space_inspect;
 /// Display target capabilities reported by the current binary.
 pub(crate) mod targets;
 #[cfg(feature = "run")]
@@ -509,6 +510,9 @@ fn dispatch_debug_command(command: crate::cli::DebugCommand) {
         DebugCommand::Hir(args) => {
             reject_mixed_stdin(&args.input, "debug hir");
             cmd_inspect_hir(&args.input, args.load);
+        }
+        DebugCommand::Spaces(args) => {
+            space_inspect::cmd_inspect_spaces(&args);
         }
         DebugCommand::Air(args) => {
             reject_mixed_stdin(&args.input.input, "debug air");
