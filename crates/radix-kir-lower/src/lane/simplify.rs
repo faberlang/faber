@@ -1035,7 +1035,7 @@ fn arith(op: ArithOp, a: Expr, b: Expr) -> Expr {
             }
         }
         ArithOp::Rem => {
-            if is_int(&b, 1) {
+            if is_int(&b, 1) && total_range_condition(&a) {
                 return int_const(0);
             }
         }
@@ -2216,6 +2216,26 @@ fn narrow_expr(
                 } else {
                     narrowed
                 }
+            } else if op == ArithOp::Rem
+                && infer_scalar(&a, params, vars) == Some(ScalarType::I64)
+                && infer_scalar(&b, params, vars) == Some(ScalarType::I64)
+                && let Expr::Const(Constant::Int { value, .. }) = &b
+                && let Ok(divisor) = i64::try_from(*value)
+                && divisor > 0
+                && (divisor & (divisor - 1)) == 0
+            {
+                // Under two's-complement floor remainder, `a % 2^k` equals
+                // `a & (2^k - 1)` for every signed `i64` (including negative
+                // dividends and `i64::MIN`) when `0 <= k <= 62`. Keep `a` so
+                // its evaluation, type identity, and prior faults stay intact.
+                Expr::Arith(
+                    ArithOp::BitAnd,
+                    Box::new(a),
+                    Box::new(Expr::Const(Constant::Int {
+                        ty: ScalarType::I64,
+                        value: i128::from(divisor - 1),
+                    })),
+                )
             } else if infer_scalar(&a, params, vars) == Some(ScalarType::I64)
                 && infer_scalar(&b, params, vars) == Some(ScalarType::I64)
                 && facts.range(&a).0.is_some_and(|low| low >= 0)
