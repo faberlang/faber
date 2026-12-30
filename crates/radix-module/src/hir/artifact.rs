@@ -447,7 +447,7 @@ pub(crate) fn reconstruct_unit_with_kernel_facts(
     // The emission-facing import snapshot omits ordinary definitions, scopes, and builtin
     // registrations. Do not resume source resolution against the resulting reset counters.
     let mut resolver = Resolver::from_snapshot(artifact.resolver);
-    resolver.restore_artifact_nominals(&artifact.hir, &types, &interner);
+    resolver.restore_artifact_nominals(&artifact.hir, &types, &mut interner);
     resolver
         .restore_artifact_sizes(&artifact.hir, &artifact.presentation, &types)
         .map_err(|id| HirArtifactError::InvalidPresentation {
@@ -874,7 +874,7 @@ fn provider_units_live(
                     local_constant_facts,
                 } = *unit;
                 let mut resolver = Resolver::from_snapshot(artifact.resolver);
-                resolver.restore_artifact_nominals(&artifact.hir, &types, &interner);
+                resolver.restore_artifact_nominals(&artifact.hir, &types, &mut interner);
                 if let Some(def_id) = artifact.conversation_constructor {
                     resolver.restore_artifact_conversation_constructor(def_id);
                 }

@@ -1093,3 +1093,169 @@ fn library_identity_twins_resolve_signatures_without_cross_module_binding() {
         assert!(resolver.canonical_identity_known(referenced));
     }
 }
+
+#[test]
+fn restore_artifact_nominals_unwraps_reexported_facade_names_and_identities() {
+    let empty_hir = radix_hir::HirModule {
+        items: Vec::new(),
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let facade_identity = InterfaceLibraryIdentity {
+        provider: "package".into(),
+        package: Some("norma".into()),
+        module_path: vec!["lir".into()],
+    };
+    let child_identity = InterfaceLibraryIdentity {
+        provider: "package".into(),
+        package: Some("norma".into()),
+        module_path: vec!["lir".into(), "program".into()],
+    };
+
+    // Case 1: both facade re-export (`program.DataObject`) and direct child import
+    // (`DataObject`) share one `DefId`; reload must never record the dotted name or
+    // facade identity regardless of map iteration order.
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let mut resolver = Resolver::new();
+    let def_id = DefId(42);
+    let ty = types.intern(Type::Struct(def_id));
+    let struct_export = ImportedFileExport::Struct(ImportedFileStruct {
+        is_json: false,
+        implements: Vec::new(),
+        def_id,
+        ty,
+        fields: Vec::new(),
+        methods: Vec::new(),
+        type_params: Vec::new(),
+    });
+    let dotted = interner.intern("program.DataObject");
+    let short = interner.intern("DataObject");
+    let lir_ns = interner.intern("lir");
+    let program_ns = interner.intern("program");
+
+    let mut facade_exports = FxHashMap::default();
+    facade_exports.insert(dotted, struct_export.clone());
+    let mut child_exports = FxHashMap::default();
+    child_exports.insert(short, struct_export);
+
+    resolver.imported_interfaces.file_interfaces.insert(
+        lir_ns,
+        ImportedFileInterface::new(
+            facade_exports,
+            FxHashMap::default(),
+            false,
+            Some(facade_identity.clone()),
+        ),
+    );
+    resolver.imported_interfaces.file_interfaces.insert(
+        program_ns,
+        ImportedFileInterface::new(
+            child_exports,
+            FxHashMap::default(),
+            false,
+            Some(child_identity.clone()),
+        ),
+    );
+
+    resolver.restore_artifact_nominals(&empty_hir, &types, &mut interner);
+
+    let sym = resolver.get_symbol(def_id).expect("restored struct symbol");
+    assert_eq!(interner.resolve(sym.name), "DataObject");
+    assert_eq!(
+        resolver.imported_nominal_type_by_identity(
+            InterfaceNominalKind::Struct,
+            Some(&child_identity),
+            short,
+        ),
+        Some(ty)
+    );
+    assert_eq!(
+        resolver.imported_nominal_type_by_identity(
+            InterfaceNominalKind::Struct,
+            Some(&facade_identity),
+            dotted,
+        ),
+        None
+    );
+    let identities: Vec<_> = resolver
+        .imported_nominal_identities()
+        .map(|(id, kind, identity, name)| {
+            (
+                id,
+                kind,
+                identity.clone(),
+                interner.resolve(name).to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        identities,
+        vec![(
+            def_id,
+            InterfaceNominalKind::Struct,
+            child_identity.clone(),
+            "DataObject".to_owned(),
+        )]
+    );
+
+    // Case 2: facade-only localized re-export where the unqualified name was never
+    // interned before reload.
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let mut resolver = Resolver::new();
+    let def_id = DefId(77);
+    let ty = types.intern(Type::Struct(def_id));
+    let canonical_dotted = interner.intern("program.DataObject");
+    let localized_dotted = interner.intern("programma.DataObject");
+    let lir_ns = interner.intern("lir");
+    let mut exports = FxHashMap::default();
+    exports.insert(
+        localized_dotted,
+        ImportedFileExport::Struct(ImportedFileStruct {
+            is_json: false,
+            implements: Vec::new(),
+            def_id,
+            ty,
+            fields: Vec::new(),
+            methods: Vec::new(),
+            type_params: Vec::new(),
+        }),
+    );
+    let mut canonical_exports = FxHashMap::default();
+    canonical_exports.insert(canonical_dotted, localized_dotted);
+    resolver.imported_interfaces.file_interfaces.insert(
+        lir_ns,
+        ImportedFileInterface::new(
+            exports,
+            canonical_exports,
+            false,
+            Some(facade_identity.clone()),
+        ),
+    );
+
+    assert!(interner.lookup("DataObject").is_none());
+    resolver.restore_artifact_nominals(&empty_hir, &types, &mut interner);
+
+    let sym = resolver.get_symbol(def_id).expect("restored struct symbol");
+    assert_eq!(interner.resolve(sym.name), "DataObject");
+    let short = interner.lookup("DataObject").expect("interned short name");
+    assert_eq!(
+        resolver.imported_nominal_type_by_identity(
+            InterfaceNominalKind::Struct,
+            Some(&child_identity),
+            short,
+        ),
+        Some(ty)
+    );
+    assert_eq!(
+        resolver.imported_nominal_type_by_identity(
+            InterfaceNominalKind::Struct,
+            Some(&facade_identity),
+            canonical_dotted,
+        ),
+        None
+    );
+}
