@@ -1,70 +1,13 @@
 +++ toml
 locale = "en"
 
-+++ latex explain
-\subsection*{Ownership and Boundary}
-\texttt{norma:ir/document} performs pure, in-memory section selection and
-envelope validation over caller-supplied UTF-8 byte buffers. It performs no
-filesystem I/O, does not decode any tier schema or version, and does not
-authenticate IR content. Failures are reported as \texttt{string} messages
-rather than \texttt{PackageError} or \texttt{fault.IoFault}.
-
-\subsection*{Limits and Input Encoding}
-\begin{itemize}
-  \item \texttt{max\_bytes} bounds the entire input buffer, including all
-        markers; negative values or longer inputs fail with
-        \texttt{"input limit exceeded"}.
-  \item \texttt{max\_sections} bounds the total count of \texttt{+++} marker
-        lines, including both lines of a legacy header pair; negative values
-        or excess markers fail with \texttt{"section limit exceeded"}.
-  \item Valid tiers are \texttt{hir}, \texttt{mir}, \texttt{kir}, \texttt{air},
-        and \texttt{lir}; any other tier fails with \texttt{"unknown tier"}.
-  \item Strict UTF-8 validation rejects truncated sequences, bad continuations,
-        overlong encodings, surrogates, and code points above
-        \texttt{U+10FFFF}.
-  \item An optional line-1 \texttt{\#!} shebang is skipped before scanning
-        (advancing the expected first header to line 2). A leading UTF-8 BOM
-        (\texttt{EF BB BF}) is rejected.
-\end{itemize}
-
-\subsection*{Section Markers and Verification}
-Input without any \texttt{+++} marker line is returned verbatim as raw IR for
-the requested tier with an empty digest. When markers are present, a trailing
-blank line immediately preceding the next marker is excluded from the previous
-section's half-open byte range \texttt{[start, end)}.
-
-\begin{itemize}
-  \item Inside \texttt{+++ faber} and \texttt{+++ faber test} bodies,
-        \texttt{+++} lines inside backtick or nested guillemet literals are
-        ignored; single-line quotes and \texttt{\#} comments are tracked per
-        line. Non-Faber section bodies (including \texttt{+++ sexp}) do not
-        suppress markers.
-  \item Permitted non-IR markers are a legacy header pair \texttt{+++} (only
-        when starting at the first header line), \texttt{+++ toml} (first
-        header line only, with no prior program), \texttt{+++ faber} (at most
-        one program, including implicit leading content or legacy headers),
-        \texttt{+++ faber test}, \texttt{+++ latex explain},
-        \texttt{+++ lean proof}, \texttt{+++ lean model [sha256:<64 hex>]},
-        \texttt{+++ license <name>} (name matching
-        \texttt{\^[A-Za-z0-9.\_+-]+\$}, deduplicated per full marker line), and
-        streams \texttt{+++ <text|json|jsonl|base64> <stdin|stdout|stderr>}
-        (deduplicated per stream name).
-  \item \texttt{+++ sexp <tier> [sha256:<64 lowercase hex>]} rejects duplicate
-        tiers, malformed digest syntax, and empty bodies. The digest field is
-        metadata only: IR payloads are not hashed here.
-  \item Non-IR \texttt{+++ base64} streams require a \texttt{sha256:} marker
-        digest and are strictly checked: ASCII whitespace is stripped, the
-        payload must round-trip canonically through Base64, and the decoded
-        bytes must match the declared SHA-256 digest.
-  \item Non-empty bodies are required for \texttt{+++ faber}, legacy header
-        bodies, \texttt{+++ faber test}, \texttt{+++ lean *},
-        \texttt{+++ license *}, and all \texttt{+++ sexp *} sections.
-\end{itemize}
-
 +++ faber
 # Pure in-memory IR section selection and marker validation over UTF-8 bytes.
-# Performs no filesystem I/O, does not decode tier schemas, and reports errors
-# as `string` values. See the `latex explain` section for limits and rules.
+# Performs no filesystem I/O, decodes no tier schemas, and throws `string`
+# errors (not `PackageError` or `fault.IoFault`). `max_bytes` bounds the whole
+# input and `max_sections` counts every `+++` marker line. IR digests are
+# syntax-checked metadata only; non-IR `base64` streams are hash-verified.
+# Kept to `toml`/`faber` sections only (standalone KIR reader closure rule).
 import from "faber:encoding"
 import from "faber:crypto"
 
@@ -82,6 +25,9 @@ fn valid_tier(string tier) → bool {
     return ["hir", "mir", "kir", "air", "lir"].contains(tier)
 }
 
+# =============================================================================
+# UTF-8 & WHITESPACE VALIDATION
+# =============================================================================
 fn blank(list<b8> bytes, signed start, signed end) → bool {
     mut signed i ← start
 
@@ -170,6 +116,9 @@ fn validate_utf8_bytes(list<b8> bytes, signed n) → void ⇥ string {
     }
 }
 
+# =============================================================================
+# MARKER & STREAM VALIDATION
+# =============================================================================
 fn line_starts_with_marker(list<b8> bytes, signed start, signed end) → bool {
     if end - start ≺ 3 then return false
 
@@ -304,6 +253,9 @@ fn digest_of(string marker, string tier) → string ⇥ string {
     return suffix
 }
 
+# =============================================================================
+# SECTION SCANNER
+# =============================================================================
 class SelectState {
     let list<b8> bytes
     let string tier
@@ -667,6 +619,9 @@ class SelectState {
     }
 }
 
+# =============================================================================
+# ENTRY POINT
+# =============================================================================
 # `max_bytes` includes markers; `max_sections` counts every marker. Marker-free
 # input is raw IR for the requested tier. Invalid UTF-8 is rejected. An empty
 # digest denotes absent metadata; no tier schema or version is decoded here.
