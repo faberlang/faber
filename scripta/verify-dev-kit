@@ -179,12 +179,20 @@ def positive_checks(
 
     if no_exec:
         is_windows = binary.name.lower().endswith(".exe")
-        size = binary.stat().st_size if binary.is_file() else 0
-        mode_ok = is_windows or bool(binary.stat().st_mode & 0o111)
+        if binary.is_file():
+            st = binary.stat()
+            size = st.st_size
+            mode = st.st_mode & 0o777
+            mode_ok = is_windows or bool(mode & 0o111)
+            ok = size > 0 and mode_ok
+            detail = f"path={binary} size={size} mode={oct(mode)}"
+        else:
+            ok = False
+            detail = f"path={binary} missing"
         check(
             "launcher binary present and non-empty (exec skipped for cross-target)",
-            binary.is_file() and size > 0 and mode_ok,
-            detail=f"path={binary} size={size} mode={oct(binary.stat().st_mode & 0o777)}",
+            ok,
+            detail=detail,
         )
     else:
         result = run([str(binary), "--version"], env=env, cwd=work)
@@ -229,13 +237,20 @@ def positive_checks(
             detail=f"stderr={result.stderr.strip()!r}",
         )
 
-    launcher_digest = sha256_file(binary)
     expected_launcher = parse_pack_digest(manifest_text, "launcher")
-    check(
-        "launcher digest matches manifest",
-        launcher_digest == expected_launcher,
-        detail=f"manifest={expected_launcher} computed={launcher_digest}",
-    )
+    if binary.is_file():
+        launcher_digest = sha256_file(binary)
+        check(
+            "launcher digest matches manifest",
+            launcher_digest == expected_launcher,
+            detail=f"manifest={expected_launcher} computed={launcher_digest}",
+        )
+    else:
+        check(
+            "launcher digest matches manifest",
+            False,
+            detail=f"manifest={expected_launcher} computed=<missing>",
+        )
 
 
 def negative_checks(prefix: Path, work: Path, *, no_exec: bool = False) -> None:
@@ -246,6 +261,13 @@ def negative_checks(prefix: Path, work: Path, *, no_exec: bool = False) -> None:
     tampered = work / "tampered"
     shutil.copytree(prefix, tampered)
     tampered_launcher = launcher_binary(tampered)
+    if not tampered_launcher.is_file():
+        check(
+            "tampered launcher detected by digest mismatch",
+            False,
+            detail=f"path={tampered_launcher} missing",
+        )
+        return
     with tampered_launcher.open("ab") as handle:
         handle.write(b"# tampered\n")
     manifest_text = read_manifest(work / "manifest.yaml")

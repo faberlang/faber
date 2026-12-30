@@ -91,17 +91,26 @@ class VerifyDevKitTests(unittest.TestCase):
     def tearDown(self) -> None:
         shutil.rmtree(self.root, ignore_errors=True)
 
-    def verify(self) -> tuple[int, str]:
+    def verify(
+        self,
+        *,
+        no_exec: bool = False,
+        payload: Path | None = None,
+        text: str | None = None,
+        work: Path | None = None,
+    ) -> tuple[int, str]:
         """Run the verification on the stub payload; return its exit status and output."""
-        text = manifest_text(self.launcher)
+        self.mod.FAILURES.clear()
+        if text is None:
+            text = manifest_text(self.launcher)
         self.manifest.write_text(text, encoding="utf-8")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             status = self.mod.verify(
-                argparse.Namespace(manifest=self.manifest, version=VERSION),
-                self.payload,
+                argparse.Namespace(manifest=self.manifest, version=VERSION, no_exec=no_exec),
+                payload or self.payload,
                 text,
-                self.root / "work",
+                work or (self.root / "work"),
             )
         return status, out.getvalue()
 
@@ -153,6 +162,103 @@ class VerifyDevKitTests(unittest.TestCase):
         self.assertIn('[FAIL] [reader] locale = "la" package check', out)
         self.assertIn("error[E1746]: target `rust` is not compiled into this faber build", out)
         self.assertIn("verify FAILED (1 failing check(s))", out)
+
+    def test_no_exec_passes_without_executing_launcher(self) -> None:
+        status, out = self.verify(no_exec=True, work=self.root / "work-pass")
+        self.assertEqual(status, 0, out)
+        self.assertIn(
+            "[PASS] launcher binary present and non-empty (exec skipped for cross-target)", out
+        )
+        self.assertIn("[PASS] launcher digest matches manifest", out)
+        self.assertIn("[PASS] tampered launcher detected by digest mismatch", out)
+        self.assertNotIn("unknown reader locale", out)
+        self.assertIn("verify PASSED", out)
+        self.assertFalse(self.log.exists(), "stub launcher must not execute under --no-exec")
+
+    def test_no_exec_fails_on_missing_launcher(self) -> None:
+        missing_payload = self.root / "missing-payload"
+        (missing_payload / "bin").mkdir(parents=True)
+        status, out = self.verify(
+            no_exec=True,
+            payload=missing_payload,
+            text=manifest_text(self.launcher),
+            work=self.root / "work-missing",
+        )
+        self.assertEqual(status, 1, out)
+        self.assertIn(
+            "[FAIL] launcher binary present and non-empty (exec skipped for cross-target)", out
+        )
+        self.assertIn("missing", out)
+        self.assertIn("[FAIL] launcher digest matches manifest", out)
+        self.assertIn("[FAIL] tampered launcher detected by digest mismatch", out)
+        self.assertIn("verify FAILED (3 failing check(s))", out)
+        self.assertFalse(self.log.exists(), "stub launcher must not execute under --no-exec")
+
+    def test_no_exec_fails_on_zero_byte_launcher(self) -> None:
+        empty_payload = self.root / "empty-payload"
+        empty_launcher = empty_payload / "bin" / "faber"
+        empty_launcher.parent.mkdir(parents=True)
+        empty_launcher.write_bytes(b"")
+        empty_launcher.chmod(0o755)
+        status, out = self.verify(
+            no_exec=True,
+            payload=empty_payload,
+            text=manifest_text(empty_launcher),
+            work=self.root / "work-empty",
+        )
+        self.assertEqual(status, 1, out)
+        self.assertIn(
+            "[FAIL] launcher binary present and non-empty (exec skipped for cross-target)", out
+        )
+        self.assertIn("size=0", out)
+        self.assertIn("[PASS] launcher digest matches manifest", out)
+        self.assertIn("verify FAILED (1 failing check(s))", out)
+        self.assertFalse(self.log.exists(), "stub launcher must not execute under --no-exec")
+
+    def test_no_exec_fails_on_non_executable_launcher(self) -> None:
+        self.launcher.chmod(0o644)
+        status, out = self.verify(no_exec=True, work=self.root / "work-nonexec")
+        self.assertEqual(status, 1, out)
+        self.assertIn(
+            "[FAIL] launcher binary present and non-empty (exec skipped for cross-target)", out
+        )
+        self.assertIn("mode=0o644", out)
+        self.assertIn("[PASS] launcher digest matches manifest", out)
+        self.assertIn("verify FAILED (1 failing check(s))", out)
+        self.assertFalse(self.log.exists(), "stub launcher must not execute under --no-exec")
+
+    def test_no_exec_fails_on_tampered_digest(self) -> None:
+        expected_text = manifest_text(self.launcher)
+        with self.launcher.open("ab") as handle:
+            handle.write(b"# altered\n")
+        status, out = self.verify(
+            no_exec=True, text=expected_text, work=self.root / "work-tampered"
+        )
+        self.assertEqual(status, 1, out)
+        self.assertIn(
+            "[PASS] launcher binary present and non-empty (exec skipped for cross-target)", out
+        )
+        self.assertIn("[FAIL] launcher digest matches manifest", out)
+        self.assertIn("verify FAILED (1 failing check(s))", out)
+        self.assertFalse(self.log.exists(), "stub launcher must not execute under --no-exec")
+
+    def test_no_exec_isolates_failures_across_sequential_runs(self) -> None:
+        bad_payload = self.root / "bad-payload"
+        bad_launcher = bad_payload / "bin" / "faber"
+        bad_launcher.parent.mkdir(parents=True)
+        bad_launcher.write_bytes(b"")
+        bad_launcher.chmod(0o755)
+        bad_status, _ = self.verify(
+            no_exec=True,
+            payload=bad_payload,
+            text=manifest_text(bad_launcher),
+            work=self.root / "work-seq-bad",
+        )
+        self.assertEqual(bad_status, 1)
+        ok_status, ok_out = self.verify(no_exec=True, work=self.root / "work-seq-ok")
+        self.assertEqual(ok_status, 0, ok_out)
+        self.assertIn("verify PASSED", ok_out)
+        self.assertFalse(self.log.exists(), "stub launcher must not execute under --no-exec")
 
 
 if __name__ == "__main__":

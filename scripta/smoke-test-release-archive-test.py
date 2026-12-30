@@ -80,24 +80,34 @@ RUSTLESS_CHECK_STUB = (
 )
 
 
-def build_release_archive(root: Path, *, stub: str, version: str) -> Path:
+def build_release_archive(
+    root: Path,
+    *,
+    stub: str,
+    version: str,
+    triple: str = TRIPLE,
+    binary_rel: str = "bin/faber",
+    mode: int = 0o755,
+) -> Path:
     staging = root / "staging"
     out = root / "out"
-    write_binary(staging / "bin" / "faber", stub)
+    binary_path = staging / binary_rel
+    write_binary(binary_path, stub)
+    binary_path.chmod(mode)
     res = subprocess.run(
         [
             sys.executable, str(PACKAGE_ARCHIVE),
             "--staging", str(staging),
             "--component", COMPONENT,
             "--version", version,
-            "--triple", TRIPLE,
+            "--triple", triple,
             "--out", str(out),
         ],
         check=False, capture_output=True, text=True,
     )
     if res.returncode != 0:
         raise RuntimeError(f"package-archive failed: {res.stdout}\n{res.stderr}")
-    return out / f"{COMPONENT}-v{version}-{TRIPLE}.tar.gz"
+    return out / f"{COMPONENT}-v{version}-{triple}.tar.gz"
 
 
 class SmokeTestReleaseArchiveTests(unittest.TestCase):
@@ -375,6 +385,147 @@ class SmokeTestReleaseArchiveTests(unittest.TestCase):
         res = self.mod.run(cmd, env, work)
         self.assertEqual(res.returncode, 69, res.stdout + res.stderr)
         self.assertIn("error[E1746]: target `rust` is not compiled into this faber build", res.stderr)
+
+    def _never_exec_stub(self, log: Path) -> str:
+        return f'#!/bin/sh\necho executed >> "{log}"\nexit 1\n'
+
+    def test_no_exec_passes_without_executing_binary(self) -> None:
+        log = self.root / "exec.log"
+        archive = build_release_archive(
+            self.root / "posix", stub=self._never_exec_stub(log), version=VERSION
+        )
+        res = self.run_script(
+            "--archive", str(archive), "--version", VERSION, "--triple", TRIPLE, "--no-exec",
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn(
+            "[PASS] archive binary faber present, non-empty, and valid mode (exec deferred)",
+            res.stdout,
+        )
+        self.assertIn("[PASS] archive layout: bin/faber", res.stdout)
+        self.assertIn("RELEASABLE", res.stdout)
+        self.assertFalse(log.exists(), "binary must not execute under --no-exec")
+
+    def test_no_exec_windows_triple_passes_with_exe_and_non_exec_mode(self) -> None:
+        log = self.root / "win-exec.log"
+        win_triple = "x86_64-pc-windows-msvc"
+        archive = build_release_archive(
+            self.root / "win",
+            stub=self._never_exec_stub(log),
+            version=VERSION,
+            triple=win_triple,
+            binary_rel="bin/faber.exe",
+            mode=0o644,
+        )
+        res = self.run_script(
+            "--archive", str(archive), "--version", VERSION, "--triple", win_triple, "--no-exec",
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn(
+            "[PASS] archive binary faber.exe present, non-empty, and valid mode (exec deferred)",
+            res.stdout,
+        )
+        self.assertIn("[PASS] archive layout: bin/faber.exe", res.stdout)
+        self.assertIn("RELEASABLE", res.stdout)
+        self.assertFalse(log.exists(), "binary must not execute under --no-exec")
+
+    def test_no_exec_rejects_wrong_binary_name_for_windows_triple(self) -> None:
+        win_triple = "x86_64-pc-windows-msvc"
+        archive = build_release_archive(
+            self.root / "win-wrong-name",
+            stub=passing_stub(VERSION),
+            version=VERSION,
+            triple=win_triple,
+            binary_rel="bin/faber",
+        )
+        res = self.run_script(
+            "--archive", str(archive), "--version", VERSION, "--triple", win_triple, "--no-exec",
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn(
+            "[FAIL] archive binary faber.exe present, non-empty, and valid mode (exec deferred)",
+            res.stdout,
+        )
+        self.assertIn("UNRELEASABLE:", res.stdout)
+        self.assertIn("(class layout)", res.stdout)
+        self.assertIn("name=faber", res.stdout)
+
+    def test_no_exec_rejects_wrong_binary_name_for_posix_triple(self) -> None:
+        archive = build_release_archive(
+            self.root / "posix-wrong-name",
+            stub=passing_stub(VERSION),
+            version=VERSION,
+            triple=TRIPLE,
+            binary_rel="bin/faber.exe",
+        )
+        res = self.run_script(
+            "--archive", str(archive), "--version", VERSION, "--triple", TRIPLE, "--no-exec",
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn(
+            "[FAIL] archive binary faber present, non-empty, and valid mode (exec deferred)",
+            res.stdout,
+        )
+        self.assertIn("UNRELEASABLE:", res.stdout)
+        self.assertIn("(class layout)", res.stdout)
+        self.assertIn("name=faber.exe", res.stdout)
+
+    def test_no_exec_rejects_non_executable_posix_binary(self) -> None:
+        archive = build_release_archive(
+            self.root / "nonexec",
+            stub=passing_stub(VERSION),
+            version=VERSION,
+            mode=0o644,
+        )
+        res = self.run_script(
+            "--archive", str(archive), "--version", VERSION, "--triple", TRIPLE, "--no-exec",
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn(
+            "[FAIL] archive binary faber present, non-empty, and valid mode (exec deferred)",
+            res.stdout,
+        )
+        self.assertIn("UNRELEASABLE:", res.stdout)
+        self.assertIn("(class layout)", res.stdout)
+        self.assertIn("mode=0o644", res.stdout)
+
+    def test_no_exec_rejects_zero_byte_binary(self) -> None:
+        archive = build_release_archive(
+            self.root / "empty",
+            stub="",
+            version=VERSION,
+            mode=0o755,
+        )
+        res = self.run_script(
+            "--archive", str(archive), "--version", VERSION, "--triple", TRIPLE, "--no-exec",
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn(
+            "[FAIL] archive binary faber present, non-empty, and valid mode (exec deferred)",
+            res.stdout,
+        )
+        self.assertIn("UNRELEASABLE:", res.stdout)
+        self.assertIn("(class layout)", res.stdout)
+        self.assertIn("size=0", res.stdout)
+
+    def test_no_exec_rejects_wrapped_layout_missing_bin_entry(self) -> None:
+        archive = build_release_archive(
+            self.root / "wrapped-layout",
+            stub=passing_stub(VERSION),
+            version=VERSION,
+            binary_rel=f"faber-v{VERSION}-{TRIPLE}/bin/faber",
+        )
+        res = self.run_script(
+            "--archive", str(archive), "--version", VERSION, "--triple", TRIPLE, "--no-exec",
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn(
+            "[PASS] archive binary faber present, non-empty, and valid mode (exec deferred)",
+            res.stdout,
+        )
+        self.assertIn("[FAIL] archive layout: bin/faber", res.stdout)
+        self.assertIn("UNRELEASABLE:", res.stdout)
+        self.assertIn("(class layout)", res.stdout)
 
 
 if __name__ == "__main__":
