@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
++++ faber
+# Runnable coverage for public `faber:emitter/writer.hex_nibble`.
+
+import from "faber:emitter/writer"
+import from "norma:console"
+
+main {
+    assert writer.hex_nibble(0) ≡ "0"
+    assert writer.hex_nibble(9) ≡ "9"
+    assert writer.hex_nibble(10) ≡ "a"
+    assert writer.hex_nibble(15) ≡ "f"
+    assert writer.hex_nibble(16) ≡ "0"
+    assert writer.hex_nibble(255) ≡ "f"
+    assert writer.hex_nibble(-1) ≡ "f"
+    assert writer.hex_nibble(-16) ≡ "0"
+    console.out ⇇ "ok\n"
+}
+
++++ text stdout
+ok
