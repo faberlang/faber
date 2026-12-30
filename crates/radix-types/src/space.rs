@@ -4655,3 +4655,10 @@ fn predicate_has_conjunct(source: &SpacePredicateExpr, target: &SpacePredicateEx
         _ => false,
     }
 }
+
+#[path = "space_wide.rs"]
+mod wide;
+pub use wide::{
+    SpaceWideCoordinateCodec, SpaceWideDenseLayout, WideDecodedSpacePoint, WideDensePosition,
+    WideMemberOrdinal, WideSpaceDecodeError,
+};

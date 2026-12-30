@@ -716,3 +716,117 @@ fn empty_extents_out_of_range_and_checked_overflow_errors() {
     );
     let _ = SpacePredicateUnOp::Not;
 }
+
+#[test]
+fn wide_space_round_trips_1024_bit_positions() {
+    use crate::space::{
+        SpaceWideCoordinateCodec, WideDensePosition, WideMemberOrdinal, WideSpaceDecodeError,
+    };
+    use crate::space_count::SpaceCount;
+
+    let mut types = TypeTable::new();
+    let axes = (0..32)
+        .map(|i| make_int_range_axis(&mut types, i, 3, 3 + 2 * (1_i128 << 32), false, 2))
+        .collect();
+    let spec = SpaceDomainSpec {
+        space_def_id: DefId(55),
+        type_param_names: vec![],
+        axes,
+        methods: vec![],
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    let codec = SpaceWideCoordinateCodec::new(&spec, &types).unwrap();
+    let two128 = "340282366920938463463374607431768211456"
+        .parse::<SpaceCount>()
+        .unwrap();
+    let max1024 = codec.layout.capacity.checked_sub(&SpaceCount::ONE).unwrap();
+    for value in [
+        SpaceCount::ZERO,
+        SpaceCount::from(u128::MAX),
+        two128,
+        max1024.clone(),
+    ] {
+        let ordinal = WideMemberOrdinal(value.clone());
+        let pos = codec.member_ordinal_to_dense_position(&ordinal, 0).unwrap();
+        let point = codec.decode_position(&pos).unwrap();
+        assert!(point.is_member);
+        assert_eq!(codec.encode_coordinates(&point.coordinates).unwrap(), pos);
+        assert_eq!(
+            codec.dense_position_to_member_ordinal(&pos, 0).unwrap(),
+            Some(ordinal)
+        );
+    }
+    let last = codec.decode_position(&WideDensePosition(max1024)).unwrap();
+    assert_eq!(last.axis_indices, vec![(1_u64 << 32) - 1; 32]);
+    assert_eq!(
+        last.coordinates,
+        vec![SpaceAxisValue::Int(3 + 2 * ((1_i128 << 32) - 1)); 32]
+    );
+    let one_past = WideMemberOrdinal(codec.layout.capacity.clone());
+    assert!(matches!(
+        codec.member_ordinal_to_dense_position(&one_past, 0),
+        Err(WideSpaceDecodeError::OrdinalOutOfRange { .. })
+    ));
+    // This upper bound counts bits held in each suffix and the capacity, independent of
+    // the 2^1024 points. Vec/newtype and allocator metadata are additional O(rank) bytes.
+    let payload_bits: u64 = codec
+        .layout
+        .strides
+        .iter()
+        .map(SpaceCount::bit_len)
+        .sum::<u64>()
+        + codec.layout.capacity.bit_len();
+    assert_eq!(payload_bits, 16_929);
+}
+
+#[test]
+fn wide_space_empty_order_and_filtered_holes() {
+    use crate::space::{
+        SpaceWideCoordinateCodec, SpaceWideDenseLayout, WideDensePosition, WideMemberOrdinal,
+        WideSpaceDecodeError,
+    };
+    use crate::space_count::SpaceCount;
+
+    let empty = SpaceWideDenseLayout::from_extents(vec![0, u64::MAX, u64::MAX, u64::MAX]);
+    assert_eq!(empty.capacity, SpaceCount::ZERO);
+    assert_eq!(
+        empty.decode_indices(&WideDensePosition(SpaceCount::ZERO)),
+        Err(WideSpaceDecodeError::Decode(SpaceDecodeError::EmptyDomain))
+    );
+    let layout = SpaceWideDenseLayout::from_extents(vec![2, 3, 4]);
+    assert_eq!(
+        layout.strides,
+        vec![SpaceCount::from(12), SpaceCount::from(4), SpaceCount::ONE]
+    );
+    assert_eq!(
+        layout
+            .decode_indices(&WideDensePosition(SpaceCount::from(17)))
+            .unwrap(),
+        vec![1, 1, 1]
+    );
+    assert_eq!(
+        layout.encode_indices(&[1, 1, 1]).unwrap(),
+        WideDensePosition(SpaceCount::from(17))
+    );
+
+    let mut types = TypeTable::new();
+    let spec = patch16_spec(&mut types);
+    let codec = SpaceWideCoordinateCodec::new(&spec, &types).unwrap();
+    for n in 0..9_u128 {
+        let pos = WideDensePosition(SpaceCount::from(n));
+        let narrow = spec
+            .dense_position_to_member_ordinal(DensePosition(n), &types)
+            .unwrap();
+        let wide = codec.dense_position_to_member_ordinal(&pos, 9).unwrap();
+        assert_eq!(
+            wide,
+            narrow.map(|x| WideMemberOrdinal(SpaceCount::from(x.0)))
+        );
+        if let Some(ordinal) = wide {
+            assert_eq!(
+                codec.member_ordinal_to_dense_position(&ordinal, 9).unwrap(),
+                pos
+            );
+        }
+    }
+}
