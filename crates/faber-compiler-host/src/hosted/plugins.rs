@@ -279,7 +279,15 @@ impl HostedPlugins {
                 _ if name.is_empty() => {
                     complete(TaskOutcome::Failed("tool name must not be empty".into()))
                 }
-                Ok(args) if args.get("detached").is_some() || args.get("notify").is_some() => {
+                Ok(args)
+                    if (args.get("detached").is_some() || args.get("notify").is_some())
+                        && !self
+                            .dispatch
+                            .inner
+                            .registry
+                            .get(&name)
+                            .is_some_and(|tool| tool.manages_own_task()) =>
+                {
                     complete(TaskOutcome::Failed(
                         "hosted detached and notify controls are unsupported".into(),
                     ));
