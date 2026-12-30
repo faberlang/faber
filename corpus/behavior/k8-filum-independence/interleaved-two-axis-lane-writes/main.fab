@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+origin = "issue-3994"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+# Issue 3161 reproducer: interleaved two-axis lane writes `dst[[r, w * 3 + s]]`
+# must match an independent serial control in every cell on CPU.
+
+@ public
+kernel interleave(tensor<i32, [2, 3]> src, mut tensor<i32, [2, 12]> dst) → void {
+    for from src at [r, s] thread lane {
+        for exclusive 4 let w ↦ i32 {
+            dst[[r, w * 3 + s]] ← w + 1
+        }
+    }
+}
+
+main {
+    let tensor<i32, [2, 3]> src ← empty
+    mut tensor<i32, [2, 12]> dst ← empty
+    mut tensor<i32, [2, 12]> control ← empty
+
+    for exclusive 2 let r {
+        for exclusive 12 let c ↦ i32 {
+            control[[r, c]] ← c / 3 + 1
+        }
+    }
+
+    do device {
+        interleave(src, mut dst)
+    }
+
+    for exclusive 2 let r {
+        for exclusive 12 let c {
+            assert dst[[r, c]] ≡ control[[r, c]]
+        }
+    }
+}

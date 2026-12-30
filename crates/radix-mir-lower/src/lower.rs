@@ -4561,6 +4561,10 @@ mod byte_view_checked_helper_test;
 mod list_tensor_distinct_shapes_test;
 
 #[cfg(test)]
+#[path = "lower/interleaved_two_axis_test.rs"]
+mod interleaved_two_axis_test;
+
+#[cfg(test)]
 #[path = "lower/tensor_permute_kernel_runner_test.rs"]
 mod tensor_permute_kernel_runner_test;
 
