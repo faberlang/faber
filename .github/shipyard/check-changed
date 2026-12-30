@@ -116,22 +116,346 @@ for product in faber radix; do
     [ "$f" = "$c" ] && continue          # not a radix-/faber- crate
     if printf '%s\n' $declared | grep -qx "$f"; then feats="$feats,$product/$f"; fi
   done
-  # Touched crates/faber/*.rs files gated on off-default `lir` (such as `#![cfg(feature = "lir")]`
-  # integration tests) compile to empty modules under default features unless `faber/lir` is enabled.
+  # Touched crates/faber/*.rs files gated on off-default `lir` — directly (such as
+  # `#![cfg(feature = "lir")]` integration tests) or via a parent module's `#[path = "..."]` /
+  # `mod <stem>;` declaration (such as `emit_lir_test.rs`) — compile to empty modules or are
+  # skipped under default features unless `faber/lir` is enabled.
   if [ "$product" = "faber" ] && printf '%s\n' $declared | grep -qx lir; then
     case ",$feats," in
       *,faber/lir,*) ;;
       *)
+        has_faber_rs=0
         for f in $files; do
-          case "$f" in crates/faber/*.rs) ;; *) continue ;; esac
-          [ -f "$f" ] || continue
-          if grep -E '^[[:space:]]*#!?\[cfg\(' "$f" \
-            | sed -E 's/not\([[:space:]]*feature[[:space:]]*=[[:space:]]*"lir"[[:space:]]*\)//g' \
-            | grep -Eq 'feature[[:space:]]*=[[:space:]]*"lir"'; then
-            feats="$feats,faber/lir"
-            break
-          fi
+          case "$f" in crates/faber/*.rs) [ -f "$f" ] && has_faber_rs=1 && break ;; esac
         done
+        if [ "$has_faber_rs" = 1 ] && CHECK_CHANGED_FILES="$files" python3 - <<'PY'
+import os
+import sys
+
+def norm(path):
+    return os.path.normpath(path).replace(os.sep, "/")
+
+def skip_comment(src, i, n):
+    """If src[i:] starts a // or (nested) /* comment, return end index else -1."""
+    if src[i] != "/" or i + 1 >= n:
+        return -1
+    if src[i + 1] == "/":
+        nl = src.find("\n", i + 2)
+        return n if nl == -1 else nl + 1
+    if src[i + 1] != "*":
+        return -1
+    depth = 1
+    i += 2
+    while i < n and depth > 0:
+        if src[i] == "/" and i + 1 < n and src[i + 1] == "*":
+            depth += 1
+            i += 2
+        elif src[i] == "*" and i + 1 < n and src[i + 1] == "/":
+            depth -= 1
+            i += 2
+        else:
+            i += 1
+    return i
+
+def read_raw_string(src, i, n):
+    """If src[i:] starts r/br/cr + #* + ", return (inner_text, end_index) else None."""
+    j = i + 1 if src[i] in ("b", "c") else i
+    if j >= n or src[j] != "r":
+        return None
+    j += 1
+    k = j
+    while j < n and src[j] == "#":
+        j += 1
+    if j >= n or src[j] != '"':
+        return None
+    delim = '"' + "#" * (j - k)
+    end = src.find(delim, j + 1)
+    if end == -1:
+        return src[j + 1:], n
+    return src[j + 1:end], end + len(delim)
+
+def read_quoted_string(src, i, n):
+    """Read a quoted string starting at src[i] == '"', returning (value, end_index)."""
+    out = []
+    i += 1
+    while i < n:
+        ch = src[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = src[i + 1]
+            out.append(nxt if nxt in ('"', "\\") else ch + nxt)
+            i += 2
+            continue
+        if ch == '"':
+            return "".join(out), i + 1
+        out.append(ch)
+        i += 1
+    return "".join(out), n
+
+def skip_char_literal(src, i, n):
+    """If src[i:] is a char literal (not a lifetime like 'a), return end index else -1."""
+    if i + 2 >= n or src[i] != "'":
+        return -1
+    if src[i + 1] == "\\":
+        j = i + 2
+        if j < n and src[j] == "x" and j + 3 < n and src[j + 3] == "'":
+            return j + 4
+        if j < n and src[j] == "u" and j + 1 < n and src[j + 1] == "{":
+            close = src.find("}", j + 2)
+            return close + 2 if close != -1 and close + 1 < n and src[close + 1] == "'" else -1
+        return j + 2 if j + 1 < n and src[j + 1] == "'" else -1
+    return i + 3 if src[i + 2] == "'" else -1
+
+def skip_trivia_or_literal(src, i, n):
+    """Advance past a comment, string, or char literal starting at i; return -1 if none."""
+    ch = src[i]
+    ce = skip_comment(src, i, n)
+    if ce != -1:
+        return ce
+    if ch in ("r", "b", "c"):
+        rs = read_raw_string(src, i, n)
+        if rs is not None:
+            return rs[1]
+    if ch == '"':
+        return read_quoted_string(src, i, n)[1]
+    if ch == "'":
+        return skip_char_literal(src, i, n)
+    return -1
+
+def tokenize(src, in_attr=False):
+    """Yield (kind, value) tokens for Rust source or an attribute body."""
+    i, n = 0, len(src)
+    while i < n:
+        ch = src[i]
+        if ch.isspace():
+            i += 1
+            continue
+        ce = skip_comment(src, i, n)
+        if ce != -1:
+            i = ce
+            continue
+        if not in_attr and ch == "#" and i + 1 < n:
+            inner = src[i + 1] == "!" and i + 2 < n and src[i + 2] == "["
+            if inner or src[i + 1] == "[":
+                start = i + (3 if inner else 2)
+                j, depth = start, 1
+                while j < n and depth > 0:
+                    adv = skip_trivia_or_literal(src, j, n)
+                    if adv != -1:
+                        j = adv
+                        continue
+                    if src[j] == "[":
+                        depth += 1
+                    elif src[j] == "]":
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    j += 1
+                yield ("inner_attr" if inner else "outer_attr", src[start:j])
+                i = j + 1 if j < n else n
+                continue
+        if ch in ("r", "b", "c"):
+            rs = read_raw_string(src, i, n)
+            if rs is not None:
+                if in_attr:
+                    yield ("str", rs[0])
+                i = rs[1]
+                continue
+        if ch == '"':
+            val, i = read_quoted_string(src, i, n)
+            if in_attr:
+                yield ("str", val)
+            continue
+        if ch == "'":
+            ce = skip_char_literal(src, i, n)
+            if ce != -1:
+                i = ce
+                continue
+        if ch == "r" and i + 1 < n and src[i + 1] == "#":
+            j = i + 2
+            while j < n and (src[j].isalnum() or src[j] == "_"):
+                j += 1
+            if j > i + 2:
+                yield ("ident", src[i:j])
+                i = j
+                continue
+        if ch.isalpha() or ch == "_":
+            j = i + 1
+            while j < n and (src[j].isalnum() or src[j] == "_"):
+                j += 1
+            yield ("ident", src[i:j])
+            i = j
+            continue
+        if ch in ("{", "}", ";", "(", ")", "=", ","):
+            yield ("punct", ch)
+        i += 1
+
+def has_positive_lir_cfg(attr):
+    toks = list(tokenize(attr, in_attr=True))
+    if len(toks) < 3 or toks[0] != ("ident", "cfg") or toks[1] != ("punct", "("):
+        return False
+    not_stack, not_depth, k, end = [], 0, 2, len(toks)
+    while k < end:
+        tok = toks[k]
+        if tok == ("ident", "not") and k + 1 < end and toks[k + 1] == ("punct", "("):
+            not_stack.append(True)
+            not_depth += 1
+            k += 2
+        elif tok == ("punct", "("):
+            not_stack.append(False)
+            k += 1
+        elif tok == ("punct", ")"):
+            if not not_stack:
+                break
+            if not_stack.pop():
+                not_depth -= 1
+            k += 1
+        elif (
+            tok == ("ident", "feature")
+            and k + 2 < end
+            and toks[k + 1] == ("punct", "=")
+            and toks[k + 2] == ("str", "lir")
+        ):
+            if not_depth % 2 == 0:
+                return True
+            k += 3
+        else:
+            k += 1
+    return False
+
+def path_attr_value(attr):
+    toks = list(tokenize(attr, in_attr=True))
+    if len(toks) == 3 and toks[0] == ("ident", "path") and toks[1] == ("punct", "=") and toks[2][0] == "str":
+        return toks[2][1]
+    return None
+
+def module_dir(rel):
+    parent, base = os.path.split(rel)
+    if base == "mod.rs" or (base in ("lib.rs", "main.rs") and not parent.endswith("/bin")):
+        return parent
+    if base == "main.rs":
+        return os.path.join(parent, "main")
+    return os.path.join(parent, os.path.splitext(base)[0])
+
+def read_text(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+def file_has_direct_lir_cfg(path):
+    src = read_text(path)
+    return src is not None and any(
+        kind in ("inner_attr", "outer_attr") and has_positive_lir_cfg(val)
+        for kind, val in tokenize(src)
+    )
+
+def parse_edges(rel):
+    src = read_text(rel)
+    if src is None:
+        return False, []
+    file_dir = os.path.dirname(rel)
+    # Scope entries: (lir_gated, current_mod_dir, has_explicit_path_dir, is_inline_mod)
+    scopes = [(False, module_dir(rel), False, False)]
+    file_inner_lir = False
+    pending_attrs, mod_attrs, in_mod, mod_name = [], [], False, None
+    edges = []
+
+    for kind, val in tokenize(src):
+        if kind == "inner_attr":
+            if has_positive_lir_cfg(val):
+                _, mdir, exp, is_m = scopes[-1]
+                scopes[-1] = (True, mdir, exp, is_m)
+                if len(scopes) == 1:
+                    file_inner_lir = True
+        elif kind == "outer_attr":
+            pending_attrs.append(val)
+        elif kind == "ident":
+            if in_mod and mod_name is None:
+                mod_name = val
+            elif val == "mod":
+                in_mod, mod_name, mod_attrs, pending_attrs = True, None, pending_attrs, []
+        elif kind == "punct" and val == ";":
+            if in_mod and mod_name:
+                cur_lir, cur_mdir, cur_exp, cur_is_m = scopes[-1]
+                edge_lir = cur_lir or any(has_positive_lir_cfg(a) for a in mod_attrs)
+                pvals = [p for p in (path_attr_value(a) for a in mod_attrs) if p is not None]
+                if pvals:
+                    bases = ([cur_mdir] if (cur_exp or cur_is_m) else [])
+                    if file_dir not in bases:
+                        bases.append(file_dir)
+                    for pv in pvals:
+                        for base in bases:
+                            cand = norm(os.path.join(base, pv))
+                            if os.path.isfile(cand):
+                                edges.append((cand, edge_lir))
+                                break
+                else:
+                    for cand in (
+                        norm(os.path.join(cur_mdir, mod_name + ".rs")),
+                        norm(os.path.join(cur_mdir, mod_name, "mod.rs")),
+                    ):
+                        if os.path.isfile(cand):
+                            edges.append((cand, edge_lir))
+            pending_attrs, mod_attrs, in_mod, mod_name = [], [], False, None
+        elif kind == "punct" and val == "{":
+            cur_lir, cur_mdir, cur_exp, _ = scopes[-1]
+            attrs = mod_attrs if in_mod else pending_attrs
+            next_lir = cur_lir or any(has_positive_lir_cfg(a) for a in attrs)
+            if in_mod and mod_name:
+                pvals = [p for p in (path_attr_value(a) for a in mod_attrs) if p is not None]
+                if pvals:
+                    next_mdir = norm(os.path.join(cur_mdir if cur_exp else file_dir, pvals[-1]))
+                    next_exp = True
+                else:
+                    next_mdir, next_exp = norm(os.path.join(cur_mdir, mod_name)), cur_exp
+                scopes.append((next_lir, next_mdir, next_exp, True))
+            else:
+                scopes.append((next_lir, cur_mdir, cur_exp, False))
+            pending_attrs, mod_attrs, in_mod, mod_name = [], [], False, None
+        elif kind == "punct" and val == "}":
+            if len(scopes) > 1:
+                scopes.pop()
+            pending_attrs, mod_attrs, in_mod, mod_name = [], [], False, None
+
+    return file_inner_lir, edges
+
+touched = [
+    norm(raw) for raw in os.environ.get("CHECK_CHANGED_FILES", "").splitlines()
+    if raw and norm(raw).startswith("crates/faber/") and raw.endswith(".rs") and os.path.isfile(norm(raw))
+]
+if not touched:
+    sys.exit(1)
+if any(file_has_direct_lir_cfg(p) for p in touched):
+    sys.exit(0)
+
+parents_of, file_inner_lir = {}, {}
+for dirpath, dirnames, filenames in os.walk("crates/faber"):
+    dirnames[:] = [d for d in dirnames if d != "target"]
+    for fn in filenames:
+        if not fn.endswith(".rs"):
+            continue
+        rel = norm(os.path.join(dirpath, fn))
+        inner, edges = parse_edges(rel)
+        if inner:
+            file_inner_lir[rel] = True
+        for child, gated in edges:
+            parents_of.setdefault(child, []).append((rel, gated))
+
+seen, queue = set(touched), list(touched)
+while queue:
+    cur = queue.pop(0)
+    for parent, gated in parents_of.get(cur, ()):
+        if gated or file_inner_lir.get(parent, False):
+            sys.exit(0)
+        if parent not in seen:
+            seen.add(parent)
+            queue.append(parent)
+sys.exit(1)
+PY
+        then
+          feats="$feats,faber/lir"
+        fi
         ;;
     esac
   fi
