@@ -36,7 +36,7 @@ use crate::CollectionKernelPlan;
 use crate::KernelEmission;
 use crate::LowerError;
 use crate::kernel_plan::{MatMulDims, MatMulPlan};
-use crate::product::{BiasOrder, ProductBias, ProductSpec, RightLayout, ScaledProduct};
+use crate::product::{BiasKind, BiasOrder, ProductBias, ProductSpec, RightLayout, ScaledProduct};
 use crate::recipes::buffer_name;
 use radix_kir::{Determinism, KernelTier, Program, ScalarType, Size, Target};
 use radix_mir::{
@@ -64,38 +64,89 @@ pub struct ProductOperands {
     /// The bindings of a block-scaled contraction: the left or right buffer
     /// (by orientation and layout) is then the physical narrow weight buffer.
     pub scaled: Option<ScaledBindings>,
-    /// Optional same-shape `[batch, M, N]` bias epilogue added to the product
-    /// result.
+    /// Optional same-shape `[batch, M, N]` or column `[N]` bias epilogue added
+    /// to the product result.
     pub bias: Option<BiasBinding>,
 }
 
-/// The resource binding and operand order of a same-shape `[batch, M, N]` bias
-/// epilogue.
+/// The resource binding, shape kind, and operand order of a bias epilogue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BiasBinding {
     pub buffer: u32,
+    pub kind: BiasKind,
     pub order: BiasOrder,
 }
 
-/// The refusal for a bias addition whose shape or element type does not match
-/// the product output exactly.
+/// The refusal for a bias addition whose shape or element type is neither
+/// same-shape with the product output nor a rank-one column bias `[N]`.
 pub const NON_SAME_SHAPE_BIAS_REFUSAL: &str =
     "a matrix product with a non-same-shape bias addition";
 
-fn same_tensor_type(types: &radix_types::TypeTable, a: MirType, b: MirType) -> bool {
-    let peel = |ty: MirType| {
-        let id = types.peel_access_marker(ty.semantic_id()).1;
-        match types.get(id) {
-            radix_types::Type::Tensor(elem, shape) => {
-                Some((types.peel_access_marker(*elem).1, types.get_index(*shape)))
-            }
-            _ => None,
+fn peel_tensor(
+    types: &radix_types::TypeTable,
+    ty: MirType,
+) -> Option<(radix_types::TypeId, &radix_types::IndexExpr)> {
+    let id = types.peel_access_marker(ty.semantic_id()).1;
+    match types.get(id) {
+        radix_types::Type::Tensor(elem, shape) => {
+            Some((types.peel_access_marker(*elem).1, types.get_index(*shape)))
         }
-    };
-    let (Some((a_elem, a_shape)), Some((b_elem, b_shape))) = (peel(a), peel(b)) else {
+        _ => None,
+    }
+}
+
+fn same_tensor_type(types: &radix_types::TypeTable, a: MirType, b: MirType) -> bool {
+    let (Some((a_elem, a_shape)), Some((b_elem, b_shape))) =
+        (peel_tensor(types, a), peel_tensor(types, b))
+    else {
         return false;
     };
     types.get(a_elem) == types.get(b_elem) && a_shape == b_shape
+}
+
+fn column_bias_type(types: &radix_types::TypeTable, bias_ty: MirType, output_ty: MirType) -> bool {
+    let (Some((bias_elem, bias_shape)), Some((out_elem, out_shape))) =
+        (peel_tensor(types, bias_ty), peel_tensor(types, output_ty))
+    else {
+        return false;
+    };
+    if types.get(bias_elem) != types.get(out_elem) {
+        return false;
+    }
+    if matches!(
+        bias_shape,
+        radix_types::IndexExpr::Tuple(_)
+            | radix_types::IndexExpr::Unspecified
+            | radix_types::IndexExpr::LengthRange { .. }
+            | radix_types::IndexExpr::Infer(_)
+    ) {
+        return false;
+    }
+    let radix_types::IndexExpr::Tuple(out_dims) = out_shape else {
+        return false;
+    };
+    let Some(last_dim) = out_dims.last() else {
+        return false;
+    };
+    out_dims.len() >= 2 && types.get_index(*last_dim) == bias_shape
+}
+
+fn classify_bias_type(
+    types: &radix_types::TypeTable,
+    bias_ty: MirType,
+    output_ty: MirType,
+    add_return_ty: MirType,
+) -> Option<BiasKind> {
+    if !same_tensor_type(types, add_return_ty, output_ty) {
+        return None;
+    }
+    if same_tensor_type(types, bias_ty, output_ty) {
+        return Some(BiasKind::SameShape);
+    }
+    if column_bias_type(types, bias_ty, output_ty) {
+        return Some(BiasKind::Column);
+    }
+    None
 }
 
 /// The ranks of a run-time plan's operands (the number of axes each bound
@@ -732,26 +783,24 @@ pub fn product_operands(
             if bias_resource.binding == emission.signature.output.binding {
                 return Err(fused());
             }
-            if let Some(snapshot) = &emission.types {
+            let kind = if let Some(snapshot) = &emission.types {
                 let table = radix_types::TypeTable::from_snapshot(snapshot.clone())
                     .map_err(|_| shape("invalid type snapshot for product bias check"))?;
-                if !same_tensor_type(
+                classify_bias_type(
                     &table,
                     bias_resource.element_ty,
                     emission.signature.output.element_ty,
-                ) || !same_tensor_type(
-                    &table,
                     add_return_ty,
-                    emission.signature.output.element_ty,
-                ) {
-                    return Err(not_yet(NON_SAME_SHAPE_BIAS_REFUSAL));
-                }
-            } else if bias_resource.element_ty != emission.signature.output.element_ty
-                || add_return_ty != emission.signature.output.element_ty
+                )
+                .ok_or_else(|| not_yet(NON_SAME_SHAPE_BIAS_REFUSAL))?
+            } else if bias_resource.element_ty == emission.signature.output.element_ty
+                && add_return_ty == emission.signature.output.element_ty
             {
+                BiasKind::SameShape
+            } else {
                 return Err(not_yet(NON_SAME_SHAPE_BIAS_REFUSAL));
-            }
-            Some((bias_resource, order))
+            };
+            Some((bias_resource, kind, order))
         }
     };
     let output = &signature.output;
@@ -795,10 +844,14 @@ pub fn product_operands(
         if !whole {
             return Err(not_yet("a matrix product over a window of a larger buffer"));
         }
-        if let Some((bias_resource, _)) = &bias
-            && bias_resource.element_count != output.element_count
-        {
-            return Err(not_yet(NON_SAME_SHAPE_BIAS_REFUSAL));
+        if let Some((bias_resource, kind, _)) = &bias {
+            let expected_count = match kind {
+                BiasKind::SameShape => output.element_count,
+                BiasKind::Column => n,
+            };
+            if bias_resource.element_count != expected_count {
+                return Err(not_yet(NON_SAME_SHAPE_BIAS_REFUSAL));
+            }
         }
     }
     Ok(ProductOperands {
@@ -810,8 +863,9 @@ pub fn product_operands(
         left_widened,
         right_widened,
         scaled,
-        bias: bias.map(|(resource, order)| BiasBinding {
+        bias: bias.map(|(resource, kind, order)| BiasBinding {
             buffer: resource.binding,
+            kind,
             order,
         }),
     })
@@ -1000,6 +1054,7 @@ pub fn product_spec(
             }
             Some(ProductBias {
                 buffer: (buffer_name(bias.buffer), bias_elem),
+                kind: bias.kind,
                 order: bias.order,
             })
         }
