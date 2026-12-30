@@ -298,6 +298,7 @@ fn runtime_matrix_vector_product_lowers_to_aligned_and_fallback_gemv_classes() {
         left_widened: false,
         right_widened: false,
         scaled: None,
+        bias: None,
     };
     let elems = BTreeMap::from([
         (0, ScalarType::F32),
@@ -387,6 +388,7 @@ fn runtime_vector_product_rejects_unsupported_ranks_and_transposed_vector() {
         left_widened: false,
         right_widened: false,
         scaled: None,
+        bias: None,
     };
     let elems = BTreeMap::from([
         (0, ScalarType::F32),
@@ -449,6 +451,7 @@ fn literal_outer_update_is_admitted_but_gemv_still_refused() {
         left_widened: false,
         right_widened: false,
         scaled: None,
+        bias: None,
     };
     let elems = BTreeMap::from([
         (0, ScalarType::F32),
@@ -536,6 +539,7 @@ fn mixed_narrow_f32_gemv_and_gemm_lower_to_metal_with_f32_accumulation() {
                 left_widened: false,
                 right_widened: false,
                 scaled: None,
+                bias: None,
             };
             let gemv_programs = lower_product_kernel(
                 "gemv_mixed",
@@ -563,6 +567,7 @@ fn mixed_narrow_f32_gemv_and_gemm_lower_to_metal_with_f32_accumulation() {
                 left_widened: false,
                 right_widened: false,
                 scaled: None,
+                bias: None,
             };
             let gemm_programs = lower_product_kernel(
                 "gemm_mixed_t",
@@ -583,6 +588,8 @@ fn mixed_narrow_f32_gemv_and_gemm_lower_to_metal_with_f32_accumulation() {
     }
 }
 
+#[path = "product_bias_recipe_test.rs"]
+mod product_bias_recipe_test;
 #[path = "scaled_contraction_recipe_test.rs"]
 mod scaled_contraction_recipe_test;
 

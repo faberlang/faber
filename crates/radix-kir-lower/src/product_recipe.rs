@@ -36,7 +36,7 @@ use crate::CollectionKernelPlan;
 use crate::KernelEmission;
 use crate::LowerError;
 use crate::kernel_plan::{MatMulDims, MatMulPlan};
-use crate::product::{ProductSpec, RightLayout, ScaledProduct};
+use crate::product::{BiasOrder, ProductBias, ProductSpec, RightLayout, ScaledProduct};
 use crate::recipes::buffer_name;
 use radix_kir::{Determinism, KernelTier, Program, ScalarType, Size, Target};
 use radix_mir::{
@@ -64,6 +64,38 @@ pub struct ProductOperands {
     /// The bindings of a block-scaled contraction: the left or right buffer
     /// (by orientation and layout) is then the physical narrow weight buffer.
     pub scaled: Option<ScaledBindings>,
+    /// Optional same-shape `[batch, M, N]` bias epilogue added to the product
+    /// result.
+    pub bias: Option<BiasBinding>,
+}
+
+/// The resource binding and operand order of a same-shape `[batch, M, N]` bias
+/// epilogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BiasBinding {
+    pub buffer: u32,
+    pub order: BiasOrder,
+}
+
+/// The refusal for a bias addition whose shape or element type does not match
+/// the product output exactly.
+pub const NON_SAME_SHAPE_BIAS_REFUSAL: &str =
+    "a matrix product with a non-same-shape bias addition";
+
+fn same_tensor_type(types: &radix_types::TypeTable, a: MirType, b: MirType) -> bool {
+    let peel = |ty: MirType| {
+        let id = types.peel_access_marker(ty.semantic_id()).1;
+        match types.get(id) {
+            radix_types::Type::Tensor(elem, shape) => {
+                Some((types.peel_access_marker(*elem).1, types.get_index(*shape)))
+            }
+            _ => None,
+        }
+    };
+    let (Some((a_elem, a_shape)), Some((b_elem, b_shape))) = (peel(a), peel(b)) else {
+        return false;
+    };
+    types.get(a_elem) == types.get(b_elem) && a_shape == b_shape
 }
 
 /// The ranks of a run-time plan's operands (the number of axes each bound
@@ -426,6 +458,7 @@ pub fn product_operands(
         0..0
     };
     let mut product = None;
+    let mut bias_add: Option<(Slot, &MirOperand, &MirOperand, MirType)> = None;
     let mut scaled: Option<radix_types::scaled_contraction::ScaledContraction> = None;
     let mut transposes: BTreeMap<Slot, &MirOperand> = BTreeMap::new();
     // A shaped widening of one whole buffer that nothing but the product
@@ -478,6 +511,12 @@ pub fn product_operands(
                     (MirIntrinsic::TensorPermute(map), [source]) if map.as_slice() == [1, 0] => {
                         transposes.insert(slot, source);
                     }
+                    (MirIntrinsic::Collection(MirCollectionOp::TensorAdd), [lhs, rhs]) => {
+                        if bias_add.is_some() {
+                            return Err(fused());
+                        }
+                        bias_add = Some((slot, lhs, rhs, call.return_ty));
+                    }
                     _ => return Err(fused()),
                 }
             }
@@ -495,6 +534,9 @@ pub fn product_operands(
         }
     }
     let (result, args) = product.ok_or(shape("the kernel body holds no matrix product"))?;
+    if scaled.is_some() && bias_add.is_some() {
+        return Err(fused());
+    }
     // A scaled contraction's peer takes its side; the weights take the other,
     // transposed on the right when the orientation says so. A transposed left
     // has no ordinary binding yet.
@@ -528,7 +570,8 @@ pub fn product_operands(
         }
     };
     let (left_arg, right_arg) = (left.clone(), right.clone());
-    let reads_result = |operand: &MirOperand| slot_of_operand(operand) == Some(result);
+    let effective_result = bias_add.map_or(result, |(slot, _, _, _)| slot);
+    let reads_result = |operand: &MirOperand| slot_of_operand(operand) == Some(effective_result);
     let output_local = emission.signature.output.source_local;
     let returned = matches!(
         &block.terminator.kind,
@@ -538,9 +581,11 @@ pub fn product_operands(
         return Err(fused());
     }
     // A decomposition group writes the result straight into the output's local.
-    let mut stored = matches!(result, Slot::Local(local) if Some(local) == output_local);
+    let mut stored = matches!(effective_result, Slot::Local(local) if Some(local) == output_local);
     // A resident transpose bound to a local (`let wt <- w.transpose()`).
     let mut transposed_locals: BTreeMap<radix_mir::MirLocalId, &MirOperand> = BTreeMap::new();
+    // An intermediate local holding the matmul result before its bias add.
+    let mut product_alias: Option<radix_mir::MirLocalId> = None;
     for (place, operand) in &moves {
         if let (
             MirPlace {
@@ -555,6 +600,19 @@ pub fn product_operands(
             && Some(*local) != output_local
         {
             transposed_locals.insert(*local, source);
+            continue;
+        }
+        if bias_add.is_some()
+            && product_alias.is_none()
+            && let MirPlace {
+                base: MirPlaceBase::Local(local),
+                projections,
+            } = place
+            && projections.is_empty()
+            && Some(*local) != output_local
+            && slot_of_operand(operand) == Some(result)
+        {
+            product_alias = Some(*local);
             continue;
         }
         let into_output = matches!(
@@ -650,6 +708,52 @@ pub fn product_operands(
             "a batched product with a resident transposed right",
         ));
     }
+    let bias = match bias_add {
+        None => None,
+        Some((_, lhs, rhs, add_return_ty)) => {
+            let is_product_slot = |operand: &MirOperand| {
+                let slot = slot_of_operand(operand);
+                slot == Some(result)
+                    || product_alias.is_some_and(|local| slot == Some(Slot::Local(local)))
+            };
+            let (prod_operand, bias_operand, order) =
+                match (is_product_slot(lhs), is_product_slot(rhs)) {
+                    (true, false) => (lhs, rhs, BiasOrder::ProductFirst),
+                    (false, true) => (rhs, lhs, BiasOrder::BiasFirst),
+                    _ => return Err(fused()),
+                };
+            if let Some(local) = product_alias
+                && slot_of_operand(prod_operand) != Some(Slot::Local(local))
+            {
+                return Err(fused());
+            }
+            let bias_local = operand_local(bias_operand).ok_or_else(fused)?;
+            let bias_resource = local_resource(bias_local)?;
+            if bias_resource.binding == emission.signature.output.binding {
+                return Err(fused());
+            }
+            if let Some(snapshot) = &emission.types {
+                let table = radix_types::TypeTable::from_snapshot(snapshot.clone())
+                    .map_err(|_| shape("invalid type snapshot for product bias check"))?;
+                if !same_tensor_type(
+                    &table,
+                    bias_resource.element_ty,
+                    emission.signature.output.element_ty,
+                ) || !same_tensor_type(
+                    &table,
+                    add_return_ty,
+                    emission.signature.output.element_ty,
+                ) {
+                    return Err(not_yet(NON_SAME_SHAPE_BIAS_REFUSAL));
+                }
+            } else if bias_resource.element_ty != emission.signature.output.element_ty
+                || add_return_ty != emission.signature.output.element_ty
+            {
+                return Err(not_yet(NON_SAME_SHAPE_BIAS_REFUSAL));
+            }
+            Some((bias_resource, order))
+        }
+    };
     let output = &signature.output;
     if let MatMulDims::Literal { m, k, n } = mm.dims {
         let right_count = if let Some(view) = &mm.right_view {
@@ -691,6 +795,11 @@ pub fn product_operands(
         if !whole {
             return Err(not_yet("a matrix product over a window of a larger buffer"));
         }
+        if let Some((bias_resource, _)) = &bias
+            && bias_resource.element_count != output.element_count
+        {
+            return Err(not_yet(NON_SAME_SHAPE_BIAS_REFUSAL));
+        }
     }
     Ok(ProductOperands {
         left: left.binding,
@@ -701,6 +810,10 @@ pub fn product_operands(
         left_widened,
         right_widened,
         scaled,
+        bias: bias.map(|(resource, order)| BiasBinding {
+            buffer: resource.binding,
+            order,
+        }),
     })
 }
 
@@ -877,14 +990,25 @@ pub fn product_spec(
             })
         }
     };
+    let output_elem = elem_of(elems, operands.output)?;
+    let bias = match operands.bias {
+        None => None,
+        Some(bias) => {
+            let bias_elem = elem_of(elems, bias.buffer)?;
+            if bias_elem != output_elem {
+                return Err(not_yet(NON_SAME_SHAPE_BIAS_REFUSAL));
+            }
+            Some(ProductBias {
+                buffer: (buffer_name(bias.buffer), bias_elem),
+                order: bias.order,
+            })
+        }
+    };
     Ok(ProductSpec {
         name: name.to_owned(),
         left: (left, elem_of(elems, operands.left)?),
         right: (right, elem_of(elems, operands.right)?),
-        output: (
-            buffer_name(operands.output),
-            elem_of(elems, operands.output)?,
-        ),
+        output: (buffer_name(operands.output), output_elem),
         m,
         k,
         n,
@@ -895,6 +1019,7 @@ pub fn product_spec(
         determinism,
         gemm_extents,
         scaled,
+        bias,
     })
 }
 

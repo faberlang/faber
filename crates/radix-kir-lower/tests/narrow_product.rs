@@ -18,6 +18,7 @@ fn spec(elem: ScalarType) -> ProductSpec {
         determinism: Determinism::Bounded,
         gemm_extents: None,
         scaled: None,
+        bias: None,
     }
 }
 

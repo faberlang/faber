@@ -117,8 +117,8 @@ use crate::LowerError;
 use crate::gemv::{CrossLaneFold, DEFAULT_CROSS_LANE_FOLD, GemvProduct, GemvSpec, ScaledGemv};
 use crate::row_stats::{nonzero, size_expr};
 use radix_kir::build::expr::{
-    add, and, convert, div, eq, extract, fma, group_x, gt, index, le, lit_f32, lit_u32, lit_u64,
-    load_wide, lt, mul, rem, select, sub, thread_x,
+    add, and, convert, div, eq, extract, fma, group_x, gt, index, le, lit_f32, lit_u32, load_wide,
+    lt, mul, rem, select, sub, thread_x,
 };
 use radix_kir::build::{BufferRef, KernelBuilder, ProgramBuilder};
 use radix_kir::ir::{CompareOp, StorePolicy};
@@ -299,6 +299,9 @@ pub struct ProductSpec {
     pub gemm_extents: Option<((String, u8), (String, u8), (String, u8))>,
     /// Optional block-scaled contraction parameters fused into tile/element loads.
     pub scaled: Option<ScaledProduct>,
+    /// Optional same-shape `[batch, M, N]` bias epilogue added to the product
+    /// result before storing to the output buffer.
+    pub bias: Option<ProductBias>,
 }
 
 /// The core a tile body multiplies with.
@@ -445,6 +448,7 @@ fn classes_of(spec: &ProductSpec) -> Classes {
 fn is_direct_gemv(spec: &ProductSpec) -> bool {
     spec.layout == RightLayout::RowMajor
         && spec.left.0 != spec.right.0
+        && spec.bias.is_none()
         && spec.n.literal().ok().flatten() == Some(1)
         && spec.batch.literal().ok().flatten() == Some(1)
         && spec.right_batch.literal().ok().flatten() == Some(1)
@@ -528,7 +532,12 @@ pub fn build_classes(
     })
 }
 
+pub mod bias;
 pub mod matmul2d;
+mod scaled;
+
+pub use bias::{BiasOrder, ProductBias};
+use scaled::ScaledBuffers;
 
 /// Build classes for a backend that prints the target's narrow fragments.
 /// The generic builder remains usable by printers that do not implement them.
@@ -557,7 +566,7 @@ fn exact_narrow_product(
     target: &Target,
     tier: KernelTier,
 ) -> Result<Option<Program>, LowerError> {
-    if spec.scaled.is_some() {
+    if spec.scaled.is_some() || spec.bias.is_some() {
         return Ok(None);
     }
     let shape = match (target.kind, spec.left.1, spec.right.1) {
@@ -863,6 +872,7 @@ fn check(spec: &ProductSpec) -> Result<(), LowerError> {
     if spec.left.0 == spec.output.0 || spec.right.0 == spec.output.0 {
         return Err(shape("a product whose operands share a buffer"));
     }
+    bias::check(spec, supported)?;
     // Each physical batch count must divide the output batch count.
     let literal = |size: &Size| size.literal().ok().flatten();
     let (batch, right_batch) = (literal(&spec.batch), literal(&spec.right_batch));
@@ -927,138 +937,6 @@ fn check(spec: &ProductSpec) -> Result<(), LowerError> {
     Ok(())
 }
 
-/// Bound scale/bias buffers and group width for a scaled product.
-#[derive(Clone)]
-struct ScaledBuffers {
-    orientation: radix_types::scaled_contraction::ScaledOrientation,
-    weight_elem: ScalarType,
-    scales: BufferRef,
-    biases: Option<BufferRef>,
-    groups: u64,
-    group_width: Expr,
-}
-
-impl ScaledBuffers {
-    fn new(
-        kernel: &mut KernelBuilder,
-        spec: &ProductSpec,
-        m: &Expr,
-        k: &Expr,
-        n: &Expr,
-    ) -> Result<Option<Self>, LowerError> {
-        use radix_types::scaled_contraction::ScaledOrientation;
-        let Some(scaled) = &spec.scaled else {
-            return Ok(None);
-        };
-        let weight_elem = match scaled.orientation {
-            ScaledOrientation::Left | ScaledOrientation::TransposedLeft => spec.left.1,
-            ScaledOrientation::TransposedRight | ScaledOrientation::UntransposedRight => {
-                spec.right.1
-            }
-        };
-        let scales = kernel.buffer(&scaled.scales.0, scaled.scales.1, Access::Read);
-        let biases = scaled
-            .biases
-            .as_ref()
-            .map(|b| kernel.buffer(&b.0, b.1, Access::Read));
-        let gw = match scaled.group_width {
-            Some(w) => lit_u32(u32::try_from(w).unwrap_or(u32::MAX)),
-            None => {
-                let physical_k = match scaled.orientation {
-                    ScaledOrientation::Left | ScaledOrientation::TransposedRight => k.clone(),
-                    ScaledOrientation::TransposedLeft => m.clone(),
-                    ScaledOrientation::UntransposedRight => n.clone(),
-                };
-                div(
-                    physical_k,
-                    lit_u32(u32::try_from(scaled.groups).unwrap_or(u32::MAX)),
-                )
-            }
-        };
-        let group_width = kernel.bind(gw);
-        Ok(Some(Self {
-            orientation: scaled.orientation,
-            weight_elem,
-            scales,
-            biases,
-            groups: scaled.groups,
-            group_width,
-        }))
-    }
-
-    fn dequant(&self, raw_w: Expr, n_phys: Expr, k_phys: Expr) -> Expr {
-        let w_f32 = if matches!(
-            self.weight_elem,
-            ScalarType::F32 | ScalarType::F16 | ScalarType::Bf16
-        ) {
-            raw_w
-        } else {
-            convert(raw_w, ScalarType::F32)
-        };
-        let g = div(k_phys, self.group_width.clone());
-        let s_addr = add(
-            mul(convert(n_phys, ScalarType::U64), lit_u64(self.groups)),
-            convert(g, ScalarType::U64),
-        );
-        let scaled = mul(w_f32, self.scales.load(s_addr.clone()));
-        match &self.biases {
-            Some(biases) => add(scaled, biases.load(s_addr)),
-            None => scaled,
-        }
-    }
-
-    fn load_left(
-        &self,
-        left: &BufferRef,
-        a_base: &Expr,
-        row: Expr,
-        kk: Expr,
-        m: Expr,
-        k: Expr,
-    ) -> Expr {
-        use radix_types::scaled_contraction::ScaledOrientation;
-        match self.orientation {
-            ScaledOrientation::Left => {
-                let raw_w = left.load(at(
-                    a_base,
-                    index(add(index_product(row.clone(), k), kk.clone())),
-                ));
-                self.dequant(raw_w, row, kk)
-            }
-            ScaledOrientation::TransposedLeft => {
-                let raw_w = left.load(at(
-                    a_base,
-                    index(add(index_product(kk.clone(), m), row.clone())),
-                ));
-                self.dequant(raw_w, kk, row)
-            }
-            ScaledOrientation::TransposedRight | ScaledOrientation::UntransposedRight => {
-                left.load(at(a_base, index(add(index_product(row, k), kk))))
-            }
-        }
-    }
-
-    fn load_right(
-        &self,
-        right: &BufferRef,
-        b_base: &Expr,
-        layout: RightLayout,
-        kk: Expr,
-        col: Expr,
-        k: Expr,
-        n: Expr,
-    ) -> Expr {
-        use radix_types::scaled_contraction::ScaledOrientation;
-        let source = layout.in_batch(kk.clone(), col.clone(), k, n);
-        let raw_b = right.load(at(b_base, source));
-        match self.orientation {
-            ScaledOrientation::TransposedRight => self.dequant(raw_b, col, kk),
-            ScaledOrientation::UntransposedRight => self.dequant(raw_b, kk, col),
-            ScaledOrientation::Left | ScaledOrientation::TransposedLeft => raw_b,
-        }
-    }
-}
-
 /// Bind each physical read resource exactly once. The logical right layout is
 /// carried by the product spec and indexing, not by a second buffer parameter.
 fn read_buffers(kernel: &mut KernelBuilder, spec: &ProductSpec) -> (BufferRef, BufferRef) {
@@ -1087,7 +965,7 @@ pub const CPU_ROW_MAX_COLUMNS: u64 = 8_192;
 /// one column. A resident transposed right operand or a run-time width has no
 /// four-column walk, and keeps the element class.
 fn cpu_row_columns(spec: &ProductSpec) -> Option<u64> {
-    if spec.scaled.is_some() || spec.layout != RightLayout::RowMajor {
+    if spec.scaled.is_some() || spec.bias.is_some() || spec.layout != RightLayout::RowMajor {
         return None;
     }
     let n = spec.n.literal().ok().flatten()?;
@@ -1127,7 +1005,7 @@ fn prepend_cpu_routine(
     tier: KernelTier,
     classes: &mut Vec<Program>,
 ) {
-    if spec.scaled.is_some() {
+    if spec.scaled.is_some() || spec.bias.is_some() {
         return;
     }
     if let Some(routine) = target.routine(RoutineOpKind::Gemm, ScalarType::F32)
@@ -1459,6 +1337,7 @@ pub fn build_cpu_element(
     let name = format!("{}.cpu", spec.name);
     let mut kernel = KernelBuilder::new(&name);
     let (left, right) = read_buffers(&mut kernel, spec);
+    let bias = bias::bind(&mut kernel, spec, &left, &right);
     let output = kernel.buffer(&spec.output.0, spec.output.1, Access::Write);
     let bound = |kernel: &mut KernelBuilder, size: &Size| -> Result<Expr, LowerError> {
         let value = size_expr(kernel, size)?;
@@ -1512,8 +1391,9 @@ pub fn build_cpu_element(
             kb.assign(total, fma(a, b, total.get()));
         });
     }
-    let place = output.at(at(&o_base, index(add(index_product(row, n), col))));
-    kernel.store(place, total.get());
+    let addr = at(&o_base, index(add(index_product(row, n), col)));
+    let value = bias::apply(bias.as_ref(), addr.clone(), total.get());
+    kernel.store(output.at(addr), value);
 
     let elements = Size::Mul(
         Box::new(spec.batch.clone()),
@@ -1553,6 +1433,7 @@ fn build_outer_update(
     let name = format!("{}.outer_update", spec.name);
     let mut kernel = KernelBuilder::new(&name);
     let (left, right) = read_buffers(&mut kernel, spec);
+    let bias = bias::bind(&mut kernel, spec, &left, &right);
     let output = kernel.buffer(&spec.output.0, spec.output.1, Access::Write);
     let bound = |kernel: &mut KernelBuilder, size: &Size| -> Result<Expr, LowerError> {
         let value = size_expr(kernel, size)?;
@@ -1629,7 +1510,9 @@ fn build_outer_update(
             (a, b)
         };
         let out_index = index(add(mul(row, n.clone()), col));
-        kb.store(output.at(at(&o_base, out_index)), fma(a, b, lit_f32(0.0)));
+        let addr = at(&o_base, out_index);
+        let value = bias::apply(bias.as_ref(), addr.clone(), fma(a, b, lit_f32(0.0)));
+        kb.store(output.at(addr), value);
     });
     let groups = if lanes == 1 {
         elements
@@ -1665,7 +1548,9 @@ pub fn build_one_row(
     check(spec)?;
     let name = format!("{}.one_row", spec.name);
     match (spec.layout, spec.batch.literal().ok().flatten()) {
-        (RightLayout::OutIn, Some(1)) if spec.left.0 != spec.right.0 && spec.scaled.is_none() => {
+        (RightLayout::OutIn, Some(1))
+            if spec.left.0 != spec.right.0 && spec.scaled.is_none() && spec.bias.is_none() =>
+        {
             crate::gemv::build(
                 &GemvSpec {
                     name,
@@ -1705,6 +1590,7 @@ fn build_column(
     let lanes = COLUMN_LANES * COLUMN_SLICES;
     let mut kernel = KernelBuilder::new(name);
     let (left, right) = read_buffers(&mut kernel, spec);
+    let bias = bias::bind(&mut kernel, spec, &left, &right);
     let output = kernel.buffer(&spec.output.0, spec.output.1, Access::Write);
     let k = size_expr(&mut kernel, &spec.k)?;
     let k = kernel.bind(k);
@@ -1784,7 +1670,9 @@ fn build_column(
                 let at = index(add(lit_u32(s * COLUMN_LANES), column_in_group.clone()));
                 kb.assign(sum, add(sum.get(), partial.load(at)));
             }
-            kb.store(output.at(at(&o_base, index(column))), sum.get());
+            let addr = at(&o_base, index(column));
+            let value = bias::apply(bias.as_ref(), addr.clone(), sum.get());
+            kb.store(output.at(addr), value);
         });
     }
     let groups = Size::Mul(
@@ -1840,6 +1728,7 @@ struct Tile {
     arena: radix_kir::build::ArrayRef,
     staging: Staging,
     scaled: Option<ScaledBuffers>,
+    bias: Option<bias::BoundBias>,
 }
 
 /// How the tile stages a slice.
@@ -2136,10 +2025,13 @@ impl Tile {
             lt(row.clone(), self.m.clone()),
             lt(col.clone(), self.n.clone()),
         );
-        let place = self
-            .output
-            .at(at(&self.o_base, index(add(mul(row, self.n.clone()), col))));
-        kernel.if_then(inside, |kb| kb.store(place, value));
+        let addr = at(&self.o_base, index(add(mul(row, self.n.clone()), col)));
+        let place = self.output.at(addr.clone());
+        let bias = self.bias.clone();
+        kernel.if_then(inside, |kb| {
+            let value = bias::apply(bias.as_ref(), addr, value);
+            kb.store(place, value);
+        });
     }
 }
 
@@ -2209,6 +2101,7 @@ fn build_tile_of(
     };
     let mut kernel = KernelBuilder::new(&name);
     let (left, right) = read_buffers(&mut kernel, spec);
+    let bias = bias::bind(&mut kernel, spec, &left, &right);
     let output = kernel.buffer(&spec.output.0, spec.output.1, Access::Write);
     let bound = |kernel: &mut KernelBuilder, size: &Size| -> Result<Expr, LowerError> {
         let value = size_expr(kernel, size)?;
@@ -2277,6 +2170,7 @@ fn build_tile_of(
         arena,
         staging,
         scaled: scaled_bufs,
+        bias,
     };
 
     match core {
@@ -2442,7 +2336,7 @@ fn fragment_body(kernel: &mut KernelBuilder, ctx: &Tile, shape: FragShape, width
             );
         }
     };
-    if ctx.output_elem == ScalarType::F32 {
+    if ctx.output_elem == ScalarType::F32 && ctx.bias.is_none() {
         let direct = |kb: &mut KernelBuilder| {
             for i in 0..frags_m {
                 for j in 0..frags_n {

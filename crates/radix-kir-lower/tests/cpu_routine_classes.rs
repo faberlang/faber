@@ -33,6 +33,7 @@ fn spec(m: u64, k: u64, n: u64) -> ProductSpec {
         determinism: Determinism::Bounded,
         gemm_extents: Some((("a".into(), 0), ("a".into(), 1), ("w".into(), 1))),
         scaled: None,
+        bias: None,
     }
 }
 

@@ -16,6 +16,7 @@ fn spec() -> ProductSpec {
         determinism: Determinism::Bounded,
         gemm_extents: Some(gemm_extents()),
         scaled: None,
+        bias: None,
     }
 }
 
