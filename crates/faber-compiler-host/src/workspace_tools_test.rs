@@ -1,4 +1,4 @@
-use super::{WorkspaceToolConfig, register_workspace_tools};
+use super::{MUTATION_LOCKS, MutationLock, WorkspaceToolConfig, register_workspace_tools};
 use crate::CliDispatch;
 use radix_mcp::{Server, ServerConfig, WorkspaceRoots};
 use serde_json::json;
@@ -6,6 +6,142 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+
+#[test]
+fn workspace_tools_coordinate_mutations_across_dispatches() {
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::Instant;
+
+    let dir = scratch_dir("coordination");
+    fs::create_dir(dir.join("sub")).expect("create subdirectory");
+    fs::write(dir.join("file.txt"), "alpha beta").expect("write fixture");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.join("file.txt"), dir.join("alias.txt")).expect("create alias");
+    let target = fs::canonicalize(dir.join("file.txt")).expect("canonical target");
+    let entry = MutationLock::for_path(target.clone());
+    let guard = entry.lock.lock().expect("hold mutation lock");
+    let first_dir = dir.clone();
+    let first = thread::spawn(move || {
+        dispatch_for(&first_dir, false).call_tool(
+            "edit_file",
+            &json!({ "path": "sub/../file.txt", "old_text": "alpha", "new_text": "ALPHA" }),
+        )
+    });
+    let wait_for = |count| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Arc::strong_count(&entry.lock) < count {
+            assert!(Instant::now() < deadline, "mutation did not reach lock");
+            thread::yield_now();
+        }
+    };
+    wait_for(2);
+    let second_dir = dir.clone();
+    let second = thread::spawn(move || {
+        #[cfg(unix)]
+        let path = "alias.txt";
+        #[cfg(not(unix))]
+        let path = "./file.txt";
+        dispatch_for(&second_dir, false).call_tool(
+            "edit_file",
+            &json!({ "path": path, "old_text": "beta", "new_text": "BETA" }),
+        )
+    });
+    wait_for(3);
+    // An unrelated destination must complete while both edits are blocked.
+    let independent = dispatch_for(&dir, false).call_tool(
+        "write_file",
+        &json!({ "path": "other.txt", "content": "independent" }),
+    );
+    assert!(independent.starts_with("wrote"), "{independent}");
+    drop(guard);
+    assert!(first.join().expect("first thread").starts_with("edited"));
+    assert!(second.join().expect("second thread").starts_with("edited"));
+    assert_eq!(
+        fs::read_to_string(&target).expect("read result"),
+        "ALPHA BETA"
+    );
+    drop(entry);
+    assert!(
+        !MUTATION_LOCKS
+            .get()
+            .expect("registry")
+            .lock()
+            .expect("registry lock")
+            .contains_key(&target)
+    );
+
+    let host = dispatch_for(&dir, false);
+    assert!(
+        host.call_tool(
+            "write_file",
+            &json!({ "path": "missing/file", "content": "x" })
+        )
+        .starts_with("error:")
+    );
+    fs::create_dir(dir.join("missing")).expect("create parent");
+    assert!(
+        host.call_tool(
+            "write_file",
+            &json!({ "path": "missing/file", "content": "created" })
+        )
+        .starts_with("wrote")
+    );
+    assert!(
+        dispatch_for(&dir, false)
+            .call_tool(
+                "edit_file",
+                &json!({ "path": "missing/./file", "old_text": "created", "new_text": "edited" })
+            )
+            .starts_with("edited")
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("missing/file")).expect("read created file"),
+        "edited"
+    );
+
+    let created_target = fs::canonicalize(&dir)
+        .expect("canonical root")
+        .join("race.txt");
+    let create_entry = MutationLock::for_path(created_target.clone());
+    let create_guard = create_entry.lock.lock().expect("hold create lock");
+    let create_dir = dir.clone();
+    let create = thread::spawn(move || {
+        dispatch_for(&create_dir, false).call_tool(
+            "write_file",
+            &json!({ "path": "race.txt", "content": "created" }),
+        )
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Arc::strong_count(&create_entry.lock) < 2 {
+        assert!(Instant::now() < deadline, "create did not reach lock");
+        thread::yield_now();
+    }
+    let edit_dir = dir.clone();
+    let edit = thread::spawn(move || {
+        dispatch_for(&edit_dir, false).call_tool(
+            "edit_file",
+            &json!({ "path": "./race.txt", "old_text": "created", "new_text": "edited" }),
+        )
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Arc::strong_count(&create_entry.lock) < 3 {
+        assert!(Instant::now() < deadline, "edit did not reach lock");
+        thread::yield_now();
+    }
+    drop(create_guard);
+    assert!(create.join().expect("create thread").starts_with("wrote"));
+    let edit_reply = edit.join().expect("edit thread");
+    let actual = fs::read_to_string(&created_target).expect("read race result");
+    if edit_reply.starts_with("edited") {
+        assert_eq!(actual, "edited");
+    } else {
+        assert!(edit_reply.starts_with("error:"), "{edit_reply}");
+        assert_eq!(actual, "created");
+    }
+    drop(create_entry);
+    let _ = fs::remove_dir_all(&dir);
+}
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
