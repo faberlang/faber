@@ -1166,11 +1166,6 @@ fn decode_space_ref_at(Tables tables, signed node, signed depth) → SpaceRef �
     throw variant Malformed { reason = "invalid space ref", node = node }
 }
 
-@ public
-fn space_ref_at(Tables tables, signed node) → SpaceRef ⇥ envelope.HirError {
-    return decode_space_ref_at(tables, node, 0)
-}
-
 fn decode_symbolic_type(Tables tables, signed node, string tag) → TypeNode ∪ none ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
 
@@ -1645,7 +1640,7 @@ describe "hir types provenance and type_of" {
     }
 
     test "type_of decodes space and point variants and rejects malformed space refs" {
-        let string table_doc ← «(type-table (next-index-var 1) (unspecified-shape @nil) (authored-bits 0) (authored-page-width @f) (indices (literal 4)) (types (primitive int) (space (def user 0)) (point (named (def user 0))) (point (refine (named (def user 0)) 102 118)) (point (specialize (binary (named (def user 0)) intersection (named (def user 2))) (args (type 0) (size 0)))) (point (refine (named (def user 0)) 20 10)) (point (binary (named (def user 0)) bogus (named (def user 2))))))»
+        let string table_doc ← «(type-table (next-index-var 1) (unspecified-shape @nil) (authored-bits 0) (authored-page-width @f) (indices (literal 4)) (types (primitive int) (space (def user 0)) (point (named (def user 0))) (point (refine (named (def user 0)) 102 118)) (point (specialize (binary (named (def user 0)) intersection (named (def user 2))) (args (type 0) (size 0)))) (point (refine (named (def user 0)) 20 10)) (point (binary (named (def user 0)) bogus (named (def user 2)))) (point (binary (named (def user 0)) union (named (def user 2))))))»
         let envelope.OwnerId owner ← envelope.OwnerId { value = 1 }
         mut bool saw_span_err ← false
         mut bool saw_op_err ← false
@@ -1693,13 +1688,24 @@ describe "hir types provenance and type_of" {
                 case Point let space {
                     match space {
                         case Specialize let base_node, args {
+                            assert base_node ≽ 0
                             assert args.length() ≡ 2
-                            let types.SpaceRef inner ← types.space_ref_at(tables, base_node)
+                        }
+                        case _ then assert false
+                    }
+                }
+                case _ then assert false
+            }
 
-                            match inner {
-                                case Binary let left_node, op, right_node then assert op ≡ "intersection"
-                                case _ then assert false
-                            }
+            let types.TypeNode pt_bin ← types.type_of(tables, envelope.TypeId { owner = owner, index = 7 })
+
+            match pt_bin {
+                case Point let space {
+                    match space {
+                        case Binary let left_node, op, right_node {
+                            assert left_node ≽ 0
+                            assert op ≡ "union"
+                            assert right_node ≽ 0
                         }
                         case _ then assert false
                     }

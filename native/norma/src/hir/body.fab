@@ -2671,15 +2671,15 @@ import from "faber:sexp" let sexp
 
 fn make_tables(string table_src, string interner_src, string items_src) → types.Tables ⇥ envelope.HirError {
     let string head ← "(\n  artifact\n  (header 169 8636301201451487047)\n  (source \"abc123\" \"test.fab\")\n  " + interner_src + "\n  " + table_src + "\n  "
-    let string mid ← "(resolved-generic-calls) (tensor-edge-policies (calls) (shifted-expressions) (shifted-view-expressions) (shifted-bindings) (shifted-view-bindings) (checked-call-contexts) (function-requirements) (provider-impls) (ordering-comparisons) (word-routes)) (shape-obligations (calls) (call-size-bindings) (functions) (stores) (function-size-bindings) (proven-indexes)) (provenance) (kernel-requirements) (discard-exprs) (module " + items_src + " #nil (annotations) #nil #false) (presentation (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 0)) implicit #nil) (exprs (marks) (payloads)) (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords)) (bindings (discards) (destructures) (modifiers)) (decls (dmarks) (ordered-enums) (variant-paths)) (authored-types) (reduction-preludes) (test-hooks)) #nil (resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles)) (libraries (bindings) (items) (exports) (reexports)) (function-facts (entries) #nil) (resolved-uses) (lanes) (gpu-builtins) (providers) (contract-roles (ordering #nil) (ordering-bindings) (closing #nil) (sinking #nil) (sinking-bindings)) (kernel-eligibility) (display-tokens \"true\" \"false\" \"none\" \"tuple\") #nil (deprecations (module #nil) (policies) (definitions) (members)) (stamp 42) (portable-policy \"\") (callable-discipline) (conversion-policy-verdicts) (local-constant-facts))"
+    let string mid ← ("(resolved-generic-calls) (tensor-edge-policies (calls) (shifted-expressions) (shifted-view-expressions) (shifted-bindings) (shifted-view-bindings) (checked-call-contexts) (function-requirements) (provider-impls) (ordering-comparisons) (word-routes)) (shape-obligations (calls) (call-size-bindings) (functions) (stores) (function-size-bindings) (proven-indexes)) (provenance) (kernel-requirements) (discard-exprs) (module " + items_src + " ~nil (annotations) ~nil ~false) (presentation (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 0)) implicit ~nil) (exprs (marks) (payloads)) (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords)) (bindings (discards) (destructures) (modifiers)) (decls (dmarks) (ordered-enums) (variant-paths)) (authored-types) (reduction-preludes) (test-hooks)) ~nil (resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles)) (libraries (bindings) (items) (exports) (reexports)) (function-facts (entries) ~nil) (resolved-uses) (lanes) (gpu-builtins) (providers) (contract-roles (ordering ~nil) (ordering-bindings) (closing ~nil) (sinking ~nil) (sinking-bindings)) (kernel-eligibility) (display-tokens \"true\" \"false\" \"none\" \"tuple\") ~nil (deprecations (module ~nil) (policies) (definitions) (members)) (stamp 42) (portable-policy \"\") (callable-discipline) (conversion-policy-verdicts) (local-constant-facts))").replace("~", "#")
     let sexp.Limits budget ← sexp.Limits { bytes = 65536, nodes = 8192, children = 8192, atom_bytes = 4096, depth = 128 }
     let envelope.Envelope art ← envelope.decode((head + mid) ↦ list<b8>, envelope.OwnerId { value = 1 }, envelope.Limits { wire = budget, sections = 10 })
     return types.decode(art)
 }
 
 fn tables_with_expr(string expr_src, string interner_src) → types.Tables ⇥ envelope.HirError {
-    let string full_table ← "(type-table (next-index-var 0) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices (literal 3)) (types (primitive int) (point (named (def user 0)))))"
-    let string items_src ← "(items (item 0 (def user 9) (annotations) (constant \"k\" 0 " + expr_src + " #false #false #nil) (span 0 0)))"
+    let string full_table ← "(type-table (next-index-var 0) (unspecified-shape ~nil) (authored-bits 0) (authored-page-width ~f) (indices (literal 3)) (types (primitive int) (point (named (def user 0)))))".replace("~", "#")
+    let string items_src ← ("(items (item 0 (def user 9) (annotations) (constant \"k\" 0 " + expr_src + " ~false ~false ~nil) (span 0 0)))").replace("~", "#")
     return make_tables(full_table, interner_src, items_src)
 }
 
@@ -2715,12 +2715,12 @@ fn find_expr_node(types.Tables tables) → signed {
 describe "schema 170-173 body and module reader boundaries" {
     test "distinguishes targeted break and continue from untargeted jumps" {
         let string interner ← "(interner \"f\" \"i\")"
-        let string tbl ← "(type-table (next-index-var 0) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices) (types (primitive int)))"
-        let string block_src ← "(block (statements (statement 0 (span 0 0) (break)) (statement 1 (span 0 0) (continue)) (statement 2 (span 0 0) (break (target (coords (coord (def hir-synthetic 3) \"i\")) (sequential 57 0)))) (statement 3 (span 0 0) (continue (target (coords (coord (def hir-synthetic 3) \"i\")) #nil)))) #nil (span 0 0) (discipline #false #false #false) #nil #nil)"
+        let string tbl ← "(type-table (next-index-var 0) (unspecified-shape ~nil) (authored-bits 0) (authored-page-width ~f) (indices) (types (primitive int)))".replace("~", "#")
+        let string block_src ← "(block (statements (statement 0 (span 0 0) (break)) (statement 1 (span 0 0) (continue)) (statement 2 (span 0 0) (break (target (coords (coord (def hir-synthetic 3) \"i\")) (sequential 57 0)))) (statement 3 (span 0 0) (continue (target (coords (coord (def hir-synthetic 3) \"i\")) ~nil)))) ~nil (span 0 0) (discipline ~false ~false ~false) ~nil ~nil)".replace("~", "#")
         mut bool saw_err ← false
 
         do {
-            let string blk_in_art ← "(items (item 0 (def user 1) (annotations) (function \"f\" (type-params) (parameters) #nil 0 #nil " + block_src + " sync-finite (flags #false #false #false #false #false #false #false #false #false #false) #nil) (span 0 0)))"
+            let string blk_in_art ← ("(items (item 0 (def user 1) (annotations) (function \"f\" (type-params) (parameters) ~nil 0 ~nil " + block_src + " sync-finite (flags ~false ~false ~false ~false ~false ~false ~false ~false ~false ~false) ~nil) (span 0 0)))").replace("~", "#")
             let types.Tables tables ← make_tables(tbl, interner, blk_in_art)
             let module.Module mod ← module.decode(tables.artifact, 4, 4)
             let body.Block blk ← body.decode_block(tables, mod.units[0].functions[0].body)
@@ -2729,7 +2729,7 @@ describe "schema 170-173 body and module reader boundaries" {
             assert blk.statements[1].kind ≡ "continue"
             assert blk.statements[2].kind ≡ "break-targeted"
             assert blk.statements[3].kind ≡ "continue-targeted"
-            let string bad_blk ← "(items (item 0 (def user 1) (annotations) (function \"f\" (type-params) (parameters) #nil 0 #nil (block (statements (statement 0 (span 0 0) (break (target (coords) #nil)))) #nil (span 0 0) (discipline #false #false #false) #nil #nil) sync-finite (flags #false #false #false #false #false #false #false #false #false #false) #nil) (span 0 0)))"
+            let string bad_blk ← "(items (item 0 (def user 1) (annotations) (function \"f\" (type-params) (parameters) ~nil 0 ~nil (block (statements (statement 0 (span 0 0) (break (target (coords) ~nil)))) ~nil (span 0 0) (discipline ~false ~false ~false) ~nil ~nil) sync-finite (flags ~false ~false ~false ~false ~false ~false ~false ~false ~false ~false) ~nil) (span 0 0)))".replace("~", "#")
 
             do {
                 let types.Tables bad_t ← make_tables(tbl, interner, bad_blk)
@@ -2752,12 +2752,12 @@ describe "schema 170-173 body and module reader boundaries" {
 
     test "validates map-fields arity 10 and 11 and marks space-map detail" {
         let string interner ← "(interner \"p\" \"i\")"
-        let string empty_block ← "(block (statements) #nil (span 0 0) (discipline #false #false #false) #nil #nil)"
+        let string empty_block ← "(block (statements) ~nil (span 0 0) (discipline ~false ~false ~false) ~nil ~nil)".replace("~", "#")
         let string src_expr ← "(expression 1 (span 0 0) 0 (path (def user 0)))"
         let string sm_expr ← "(expression 2 (span 0 0) 0 (map-fields " + src_expr + " (def hir-synthetic 9) \"p\" 0 " + empty_block + " (field-steps) (map-sources) (binding (def hir-synthetic 10) \"i\") (map-coordinates) (space-map)))"
-        let string nil_sm_expr ← "(expression 2 (span 0 0) 0 (map-fields " + src_expr + " (def hir-synthetic 9) \"p\" 0 " + empty_block + " (field-steps) (map-sources) (binding (def hir-synthetic 10) \"i\") (map-coordinates (binding (def hir-synthetic 11) \"i\")) #nil))"
+        let string nil_sm_expr ← ("(expression 2 (span 0 0) 0 (map-fields " + src_expr + " (def hir-synthetic 9) \"p\" 0 " + empty_block + " (field-steps) (map-sources) (binding (def hir-synthetic 10) \"i\") (map-coordinates (binding (def hir-synthetic 11) \"i\")) ~nil))").replace("~", "#")
         let string bad_arity ← "(expression 2 (span 0 0) 0 (map-fields " + src_expr + " (def hir-synthetic 9) \"p\" 0 " + empty_block + " (field-steps) (map-sources)))"
-        let string bad_coords ← "(expression 2 (span 0 0) 0 (map-fields " + src_expr + " (def hir-synthetic 9) \"p\" 0 " + empty_block + " (field-steps) (map-sources) #nil (wrong-coords)))"
+        let string bad_coords ← ("(expression 2 (span 0 0) 0 (map-fields " + src_expr + " (def hir-synthetic 9) \"p\" 0 " + empty_block + " (field-steps) (map-sources) ~nil (wrong-coords)))").replace("~", "#")
         mut bool saw_arity ← false
         mut bool saw_coords ← false
 
@@ -2833,8 +2833,8 @@ describe "schema 170-173 body and module reader boundaries" {
 
     test "decodes space item declarations and rejects duplicate lookup entries" {
         let string interner ← "(interner \"Grid\" \"x\")"
-        let string tbl ← "(type-table (next-index-var 0) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices) (types (primitive int)))"
-        let string sp_item ← "(items (item 0 (def user 0) (annotations) (space \"Grid\" (type-params) #nil (axes (axis (def user 1) \"x\" 0 (expression 0 (span 0 0) 0 (literal (int 1))) (annotations) 0 (span 0 0))) (axis-lookup (entry \"x\" (def user 1))) (constraints) (methods) (method-lookup)) (span 0 0)))"
+        let string tbl ← "(type-table (next-index-var 0) (unspecified-shape ~nil) (authored-bits 0) (authored-page-width ~f) (indices) (types (primitive int)))".replace("~", "#")
+        let string sp_item ← "(items (item 0 (def user 0) (annotations) (space \"Grid\" (type-params) ~nil (axes (axis (def user 1) \"x\" 0 (expression 0 (span 0 0) 0 (literal (int 1))) (annotations) 0 (span 0 0))) (axis-lookup (entry \"x\" (def user 1))) (constraints) (methods) (method-lookup)) (span 0 0)))".replace("~", "#")
         let string dup_item ← sp_item.replace("(axis-lookup (entry \"x\" (def user 1)))", "(axis-lookup (entry \"x\" (def user 1)) (entry \"x\" (def user 2)))")
         mut bool saw_dup ← false
 

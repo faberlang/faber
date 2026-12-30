@@ -5179,12 +5179,12 @@ describe "schema 170-173 shape validation with schema-169 gate intact" {
         let string fixture ← hir_fixture()
         let string valid_cont ← "(continue (target (coords (coord (def hir-synthetic 3) \"i\")) (sequential 57 0)))"
         let string valid_break ← "(break (target (coords (coord (def hir-synthetic 3) \"i\")) (lane 12)))"
-        let string valid_brk_nil ← "(break (target (coords (coord (def hir-synthetic 3) \"i\")) #nil))"
+        let string valid_brk_nil ← "(break (target (coords (coord (def hir-synthetic 3) \"i\")) ~nil))".replace("~", "#")
         let string old_stmt ← "(\n          statement\n          0\n          (span 0 0)\n          (\n            expr\n            (\n              expression\n              2\n              (span 0 0)\n              5\n              (\n                output\n                print\n                (\n                  arguments\n                  (\n                    expression\n                    1\n                    (span 0 0)\n                    0\n                    (literal (string \"Salve, Munde!\"))\n                  )\n                )\n              )\n            )\n          )\n        )"
         assert result(fixture.replace(old_stmt, "(statement 0 (span 0 0) " + valid_cont + ")")) ≡ "ok"
         assert result(fixture.replace(old_stmt, "(statement 0 (span 0 0) " + valid_break + ")")) ≡ "ok"
         assert result(fixture.replace(old_stmt, "(statement 0 (span 0 0) " + valid_brk_nil + ")")) ≡ "ok"
-        assert result(fixture.replace(old_stmt, "(statement 0 (span 0 0) (continue (target (coords) #nil)))")) ≡ "control target coordinates must be non-empty"
+        assert result(fixture.replace(old_stmt, "(statement 0 (span 0 0) (continue (target (coords) ~nil)))".replace("~", "#"))) ≡ "control target coordinates must be non-empty"
         assert result(fixture.replace(old_stmt, "(statement 0 (span 0 0) (break (target (coords (coord (def hir-synthetic 3) \"i\")) (bogus 1))))")) ≡ "invalid control target id"
         assert result(fixture.replace(old_stmt, "(statement 0 (span 0 0) (break (target) extra))")) ≡ "invalid jump statement arity"
     }
@@ -5193,9 +5193,9 @@ describe "schema 170-173 shape validation with schema-169 gate intact" {
         let string fixture ← hir_fixture()
         let string valid_authored ← «(authored-types (authored (site (def hir-synthetic 0) (parameter 0)) (form 1 (semantic 0) (args (space (space-expr 15 (refine (space-expr 11 (named (def user 0) (path "Grid")) (span 97 101)) (constraints (constraint with (annotations) (expression 12 (span 109 116) ~nil (path (def user 1))) (span 104 116)))) (span 97 118)))) ~nil)))».replace("~", "#")
         assert result(fixture.replace("(authored-types)", valid_authored)) ≡ "ok"
-        assert result(fixture.replace("(authored-types)", "(authored-types (authored (site (def hir-synthetic 0) (parameter 0)) (form 1 infer (args) #nil)))")) ≡ "ok"
+        assert result(fixture.replace("(authored-types)", "(authored-types (authored (site (def hir-synthetic 0) (parameter 0)) (form 1 infer (args) ~nil)))".replace("~", "#"))) ≡ "ok"
         assert result(fixture.replace("(authored-types)", "(authored-types (authored (site (def hir-synthetic 0) (parameter 0)) (form 1)))")) ≡ "wrong arity"
-        assert result(fixture.replace("(authored-types)", "(authored-types (authored (site (def hir-synthetic 0) (parameter 0)) (form 1 (semantic 0) (args (bogus 0)) #nil)))")) ≡ "invalid type form arg"
+        assert result(fixture.replace("(authored-types)", "(authored-types (authored (site (def hir-synthetic 0) (parameter 0)) (form 1 (semantic 0) (args (bogus 0)) ~nil)))".replace("~", "#"))) ≡ "invalid type form arg"
         assert result(fixture.replace("(authored-types)", valid_authored.replace("(space-expr 15", "(bad-expr 15"))) ≡ "wrong tag"
     }
 }
