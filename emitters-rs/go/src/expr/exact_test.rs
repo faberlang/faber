@@ -140,3 +140,285 @@ fn exact_root_and_node_predicates_agree() {
     assert!(exact::is_exact_root(&cg, &sum) && exact::is_exact_node(&cg, &sum));
     assert!(!exact::is_exact_root(&cg, &plain) && !exact::is_exact_node(&cg, &plain));
 }
+
+fn emit_go_source(source: &str) -> String {
+    let fixture = radix_semantic::test_support::analyze_source_for_target_la(
+        source,
+        radix_target::Target::HirGo,
+    );
+    assert!(fixture.success(), "{:?}", fixture.diagnostics);
+    let hir = fixture.hir.as_ref().expect("HIR module");
+    let codegen = GoCodegen::new(hir, &fixture.types, &fixture.interner);
+    let mut writer = CodeWriter::new();
+    for item in &hir.items {
+        codegen
+            .generate_item(item, &mut writer)
+            .expect("generate Go item");
+    }
+    writer.finish()
+}
+
+fn fn_body<'a>(go: &'a str, name: &str) -> &'a str {
+    let needle = format!("func {name}(");
+    let start = go
+        .find(&needle)
+        .unwrap_or_else(|| panic!("missing function {name} in:\n{go}"));
+    let rest = &go[start..];
+    let end = rest.find("\n}\n").map_or(rest.len(), |idx| idx + 3);
+    &rest[..end]
+}
+
+#[test]
+fn direct_i64_add_avoids_inf_helpers_while_wide_controls_stay_exact() {
+    let source = r"
+functio side(i64 x) → i64 { redde x }
+functio add(i64 a, i64 b) → i64 { redde a + b }
+functio add_signed(signatus a, signatus b) → signatus { redde a + b }
+functio add_local(i64 a, i64 b) → i64 {
+    varia i64 s ← a + b
+    redde s
+}
+functio add_assign(i64 a, i64 b) → i64 {
+    varia i64 s ← 0
+    s ← a + b
+    redde s
+}
+functio add_mixed(i64 a, i32 b) → i64 { redde a + b }
+functio add_lit(i64 a) → i64 { redde a + 1 }
+functio add_neg_lit(i64 a) → i64 { redde a + (-1) }
+functio add_min_lit(i64 a) → i64 { redde a + (-9223372036854775808) }
+functio add_side(i64 a, i64 b) → i64 { redde side(a) + side(b) }
+functio add_nested(i64 a, i64 b, i64 c) → i64 { redde (a + b) + c }
+functio add_mul_add(i64 a, i64 b, i64 c) → i64 { redde (a * b) + c }
+functio add_i64_u64(i64 a, u64 b) → i64 { redde a + b }
+functio add_to_i32(i64 a, i64 b) → i32 { redde a + b }
+functio add_to_sat(i64 a, i64 b) → saturatus<i64> { redde a + b }
+functio add_big_lit(i64 a) → i64 { redde a + 9223372036854775808 }
+";
+    let go = emit_go_source(source);
+    for eligible in [
+        "add",
+        "add_signed",
+        "add_local",
+        "add_assign",
+        "add_mixed",
+        "add_lit",
+        "add_neg_lit",
+        "add_min_lit",
+        "add_side",
+    ] {
+        let body = fn_body(&go, eligible);
+        assert!(
+            !body.contains("Inf"),
+            "{eligible} must avoid Inf helpers:\n{body}"
+        );
+        assert!(
+            !body.contains("ExactAdd") && !body.contains("ExactStore"),
+            "{eligible} must avoid ExactX add/store helpers:\n{body}"
+        );
+        assert!(
+            body.contains("rt.ExactTrapAddI64("),
+            "{eligible} must call rt.ExactTrapAddI64 on overflow:\n{body}"
+        );
+    }
+    assert!(
+        fn_body(&go, "add").contains(r#"rt.ExactTrapAddI64(__l, __r, "return")"#),
+        "{go}"
+    );
+    assert!(
+        fn_body(&go, "add_local").contains(r#"rt.ExactTrapAddI64(__l, __r, "declaration of `s`")"#),
+        "{go}"
+    );
+    assert!(
+        fn_body(&go, "add_assign").contains(r#"rt.ExactTrapAddI64(__l, __r, "assignment to `s`")"#),
+        "{go}"
+    );
+    for wide_control in [
+        "add_nested",
+        "add_mul_add",
+        "add_i64_u64",
+        "add_to_i32",
+        "add_to_sat",
+    ] {
+        let body = fn_body(&go, wide_control);
+        assert!(
+            body.contains("rt.InfAdd("),
+            "{wide_control} must stay on exact Inf arithmetic:\n{body}"
+        );
+    }
+    let big_lit_body = fn_body(&go, "add_big_lit");
+    assert!(
+        big_lit_body.contains("rt.ExactAdd(") || big_lit_body.contains("rt.InfAdd("),
+        "add_big_lit must stay on exact arithmetic:\n{big_lit_body}"
+    );
+}
+
+#[test]
+fn genuine_inf_add_to_i64_stays_on_inf_path() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let inf_ty = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
+    let i64_ty = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I64);
+    let cg = codegen(&types, &mut interner, &[(2, "a", inf_ty), (3, "b", inf_ty)]);
+    let sum = binary(HirBinOp::Add, path(2, inf_ty), path(3, inf_ty), inf_ty);
+    let mut writer = CodeWriter::new();
+    exact::generate_implicit_store(&cg, &sum, i64_ty, &exact::carrier_exit_site(), &mut writer)
+        .expect("inf store into i64");
+    let emitted = writer.finish();
+    assert!(emitted.contains("rt.InfStoreI("), "{emitted}");
+    assert!(emitted.contains("rt.InfAdd("), "{emitted}");
+    assert!(!emitted.contains("ExactTrapAddI64"), "{emitted}");
+}
+
+#[test]
+fn direct_i64_add_matches_inf_reference_at_runtime() {
+    if std::process::Command::new("go")
+        .arg("version")
+        .output()
+        .is_err()
+    {
+        return;
+    }
+    let source = r"
+functio add(i64 a, i64 b) → i64 { redde a + b }
+functio add_local(i64 a, i64 b) → i64 {
+    varia i64 s ← a + b
+    redde s
+}
+functio add_assign(i64 a, i64 b) → i64 {
+    varia i64 s ← 0
+    s ← a + b
+    redde s
+}
+functio add_nested(i64 a, i64 b, i64 c) → i64 { redde (a + b) + c }
+";
+    let emitted = emit_go_source(source);
+    let harness = format!(
+        r#"package main
+
+import (
+    "fmt"
+    "math"
+    rt "faber/rt"
+)
+
+{emitted}
+
+var trace []string
+
+func side(x int64) int64 {{
+    trace = append(trace, fmt.Sprintf("%d", x))
+    return x
+}}
+
+func add_side(p_a int64, p_b int64) int64 {{
+    return {side_body}
+}}
+
+func capture(fn func() int64) (val int64, trap string) {{
+    defer func() {{
+        if r := recover(); r != nil {{
+            trap = fmt.Sprint(r)
+        }}
+    }}()
+    return fn(), ""
+}}
+
+func refAdd(a, b int64, pos string) int64 {{
+    return int64(rt.InfStoreI(rt.InfCheckWidth(rt.InfAdd(rt.InfI(a), rt.InfI(b)), 128, true), math.MinInt64, math.MaxInt64, "i64", pos, ""))
+}}
+
+func main() {{
+    pairs := [][2]int64{{
+        {{0, 0}},
+        {{0, 5}},
+        {{-5, 0}},
+        {{0, math.MaxInt64}},
+        {{0, math.MinInt64}},
+        {{5, -3}},
+        {{-5, 3}},
+        {{math.MaxInt64, math.MinInt64}},
+        {{math.MinInt64, math.MaxInt64}},
+        {{math.MaxInt64, -1}},
+        {{math.MinInt64, 1}},
+        {{math.MaxInt64, 0}},
+        {{math.MinInt64, 0}},
+        {{4611686018427387904, 4611686018427387903}},
+        {{-4611686018427387904, -4611686018427387904}},
+        {{math.MaxInt64, 1}},
+        {{math.MaxInt64, math.MaxInt64}},
+        {{math.MinInt64, -1}},
+        {{math.MinInt64, math.MinInt64}},
+    }}
+    for _, p := range pairs {{
+        a, b := p[0], p[1]
+        for _, tc := range []struct {{
+            name string
+            pos  string
+            got  func() int64
+        }}{{
+            {{"add", "return", func() int64 {{ return add(a, b) }}}},
+            {{"add_local", "declaration of `s`", func() int64 {{ return add_local(a, b) }}}},
+            {{"add_assign", "assignment to `s`", func() int64 {{ return add_assign(a, b) }}}},
+        }} {{
+            gv, gt := capture(tc.got)
+            rv, rtMsg := capture(func() int64 {{ return refAdd(a, b, tc.pos) }})
+            if gv != rv || gt != rtMsg {{
+                panic(fmt.Sprintf("%s(%d,%d): got (%d,%q) want (%d,%q)", tc.name, a, b, gv, gt, rv, rtMsg))
+            }}
+        }}
+        trace = nil
+        sv, st := capture(func() int64 {{ return add_side(a, b) }})
+        rv, rtMsg := capture(func() int64 {{ return refAdd(a, b, "return") }})
+        if sv != rv || st != rtMsg {{
+            panic(fmt.Sprintf("add_side(%d,%d): got (%d,%q) want (%d,%q)", a, b, sv, st, rv, rtMsg))
+        }}
+        wantTrace := fmt.Sprintf("[%d %d]", a, b)
+        if fmt.Sprint(trace) != wantTrace {{
+            panic(fmt.Sprintf("add_side(%d,%d) trace = %v, want %s", a, b, trace, wantTrace))
+        }}
+    }}
+    if got := add_nested(math.MaxInt64, 1, -1); got != math.MaxInt64 {{
+        panic(fmt.Sprintf("add_nested(MAX,1,-1) = %d, want MAX", got))
+    }}
+    fmt.Println("ok")
+}}
+"#,
+        side_body = {
+            let side_go = emit_go_source(
+                "functio side(i64 x) → i64 { redde x }\nfunctio add_side(i64 a, i64 b) → i64 { redde side(a) + side(b) }",
+            );
+            let body = fn_body(&side_go, "add_side");
+            body.split_once("return ")
+                .expect("return in add_side")
+                .1
+                .trim_end()
+                .trim_end_matches('}')
+                .trim()
+                .to_owned()
+        }
+    );
+    let dir = tempfile::tempdir().expect("tempdir");
+    let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime");
+    std::fs::write(
+        dir.path().join("go.mod"),
+        format!(
+            "module test\n\ngo 1.22\nrequire faber/rt v0.0.0\nreplace faber/rt => {}\n",
+            runtime.display()
+        ),
+    )
+    .expect("write go.mod");
+    std::fs::write(dir.path().join("main.go"), harness).expect("write main.go");
+    let run = std::process::Command::new("go")
+        .args(["run", "."])
+        .current_dir(dir.path())
+        .output()
+        .expect("go run");
+    assert!(
+        run.status.success(),
+        "stderr:\n{}\nstdout:\n{}",
+        String::from_utf8_lossy(&run.stderr),
+        String::from_utf8_lossy(&run.stdout)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "ok");
+}

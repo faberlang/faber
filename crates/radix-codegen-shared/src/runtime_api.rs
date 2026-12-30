@@ -294,6 +294,10 @@ pub const EXACT_EQ_F: RuntimeItem = exact_row_for("eq_f", RuntimeKind::Fn, EXACT
 pub const EXACT_STR: RuntimeItem = exact_row_for("str", RuntimeKind::Fn, EXACT_GO);
 /// `exact.trap`: Failure entry in the Go exact family; spelling it does not execute a trap.
 pub const EXACT_TRAP: RuntimeItem = exact_row_for("trap", RuntimeKind::Fn, EXACT_GO);
+/// `exact.trap_add_i64`: Trap reporting the exact mathematical sum of two `i64` operands that
+/// overflowed `i64` at a trapping store boundary. Go-only.
+pub const EXACT_TRAP_ADD_I64: RuntimeItem =
+    exact_row_for("trap_add_i64", RuntimeKind::StoreFn, EXACT_GO);
 /// `exact.float`: Floating-point conversion entry in the Go exact family.
 pub const EXACT_FLOAT: RuntimeItem = exact_row_for("float", RuntimeKind::Fn, EXACT_GO);
 /// `exact.fits_i`: Signed-width fit query from an exact integer intermediate.
@@ -1652,6 +1656,7 @@ pub const TABLE: &[RuntimeItem] = &[
     EXACT_EQ_F,
     EXACT_STR,
     EXACT_TRAP,
+    EXACT_TRAP_ADD_I64,
     EXACT_FLOAT,
     EXACT_FITS_I,
     EXACT_FITS_U,
