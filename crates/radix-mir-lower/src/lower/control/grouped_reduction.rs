@@ -865,11 +865,7 @@ impl FunctionBuilder<'_> {
             let predicate_captures = u32::try_from(predicate_args.len()).ok()?;
             args.extend(predicate_args);
             args.push(MirOperand::Constant(MirConstant::Function(predicate)));
-            Some(radix_mir::MirVirtualReduceDomain {
-                extents: domain.extents().to_vec(),
-                has_fallback,
-                predicate_captures,
-            })
+            Some(radix_mir::MirVirtualReduceDomain { extents: domain.extents_u64()?, has_fallback, predicate_captures })
         } else {
             None
         };

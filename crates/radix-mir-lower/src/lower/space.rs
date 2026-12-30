@@ -1196,7 +1196,19 @@ impl FunctionBuilder<'_> {
         span: Span,
     ) -> Option<MirOperand> {
         let bool_ty = self.types.primitive(Primitive::Bool);
-        let (val, _) = self.lower_space_predicate_expr(pred, bool_ty, domain, coord_places, span)?;
+        let (val, _) = self.lower_space_predicate_expr(pred, bool_ty, domain, coord_places, None, span)?;
+        Some(val)
+    }
+
+    pub(super) fn lower_space_predicate_bool_virtual(
+        &mut self,
+        pred: &SpacePredicateExpr,
+        domain: &SpaceDomainSpec,
+        virtual_values: &[super::virtual_space_lane::VirtualAxisValue],
+        span: Span,
+    ) -> Option<MirOperand> {
+        let bool_ty = self.types.primitive(Primitive::Bool);
+        let (val, _) = self.lower_space_predicate_expr(pred, bool_ty, domain, &[], Some(virtual_values), span)?;
         Some(val)
     }
 
@@ -1206,6 +1218,7 @@ impl FunctionBuilder<'_> {
         hint_ty: TypeId,
         domain: &SpaceDomainSpec,
         coord_places: &[MirPlace],
+        virtual_values: Option<&[super::virtual_space_lane::VirtualAxisValue]>,
         span: Span,
     ) -> Option<(MirOperand, TypeId)> {
         let bool_ty = self.types.primitive(Primitive::Bool);
@@ -1229,10 +1242,41 @@ impl FunctionBuilder<'_> {
                         .push(MirError::not_yet(span, "space predicate axis out of range"));
                     return None;
                 };
-                let place = coord_places[*order as usize].clone();
+                let place = if let Some(values) = virtual_values {
+                    match values.get(*order as usize) {
+                        Some(super::virtual_space_lane::VirtualAxisValue::Scalar { local }) => MirPlace::local(*local),
+                        Some(super::virtual_space_lane::VirtualAxisValue::MappingOrdinal { .. }) => {
+                            self.errors.push(MirError::not_yet(
+                                span,
+                                "virtual space predicate referencing mapping coordinate",
+                            ));
+                            return None;
+                        }
+                        Some(super::virtual_space_lane::VirtualAxisValue::Nested { .. }) | None => {
+                            self.errors.push(MirError::not_yet(
+                                span,
+                                "virtual space predicate requires scalar axis coordinate",
+                            ));
+                            return None;
+                        }
+                    }
+                } else {
+                    coord_places[*order as usize].clone()
+                };
                 Some((MirOperand::Place(place), axis.ty))
             }
             SpacePredicateExpr::Projection { axis, steps, ty } => {
+                if let Some(values) = virtual_values {
+                    let local = super::virtual_space_lane::resolve_virtual_projection_local(
+                        values,
+                        domain,
+                        *axis as usize,
+                        steps,
+                        &mut self.errors,
+                        span,
+                    )?;
+                    return Some((MirOperand::Place(MirPlace::local(local)), *ty));
+                }
                 let Some(outer_axis) = domain.axes.get(*axis as usize) else {
                     self.errors
                         .push(MirError::not_yet(span, "space predicate axis out of range"));
@@ -1279,7 +1323,8 @@ impl FunctionBuilder<'_> {
                 Some((MirOperand::Place(place), *ty))
             }
             SpacePredicateExpr::Unary { op, operand } => {
-                let (val, val_ty) = self.lower_space_predicate_expr(operand, hint_ty, domain, coord_places, span)?;
+                let (val, val_ty) =
+                    self.lower_space_predicate_expr(operand, hint_ty, domain, coord_places, virtual_values, span)?;
                 let (mir_op, res_ty) = match op {
                     SpacePredicateUnOp::Not => (MirUnOp::Not, bool_ty),
                     SpacePredicateUnOp::Neg => (MirUnOp::Neg, val_ty),
@@ -1296,7 +1341,8 @@ impl FunctionBuilder<'_> {
                 SpacePredicateBinOp::And => {
                     let out_local =
                         self.alloc_point_coord_local(bool_mir, MirOperand::Constant(MirConstant::Bool(false)), span);
-                    let (lhs_val, _) = self.lower_space_predicate_expr(lhs, bool_ty, domain, coord_places, span)?;
+                    let (lhs_val, _) =
+                        self.lower_space_predicate_expr(lhs, bool_ty, domain, coord_places, virtual_values, span)?;
                     let rhs_block = self.fresh_block(span);
                     let join_block = self.fresh_block(span);
                     self.terminate_current(
@@ -1304,7 +1350,8 @@ impl FunctionBuilder<'_> {
                         span,
                     );
                     self.switch_to(rhs_block);
-                    let (rhs_val, _) = self.lower_space_predicate_expr(rhs, bool_ty, domain, coord_places, span)?;
+                    let (rhs_val, _) =
+                        self.lower_space_predicate_expr(rhs, bool_ty, domain, coord_places, virtual_values, span)?;
                     self.assign(MirPlace::local(out_local), rhs_val, bool_mir, span);
                     self.terminate_current(MirTerminatorKind::Goto(join_block), span);
                     self.switch_to(join_block);
@@ -1313,7 +1360,8 @@ impl FunctionBuilder<'_> {
                 SpacePredicateBinOp::Or => {
                     let out_local =
                         self.alloc_point_coord_local(bool_mir, MirOperand::Constant(MirConstant::Bool(true)), span);
-                    let (lhs_val, _) = self.lower_space_predicate_expr(lhs, bool_ty, domain, coord_places, span)?;
+                    let (lhs_val, _) =
+                        self.lower_space_predicate_expr(lhs, bool_ty, domain, coord_places, virtual_values, span)?;
                     let rhs_block = self.fresh_block(span);
                     let join_block = self.fresh_block(span);
                     self.terminate_current(
@@ -1321,7 +1369,8 @@ impl FunctionBuilder<'_> {
                         span,
                     );
                     self.switch_to(rhs_block);
-                    let (rhs_val, _) = self.lower_space_predicate_expr(rhs, bool_ty, domain, coord_places, span)?;
+                    let (rhs_val, _) =
+                        self.lower_space_predicate_expr(rhs, bool_ty, domain, coord_places, virtual_values, span)?;
                     self.assign(MirPlace::local(out_local), rhs_val, bool_mir, span);
                     self.terminate_current(MirTerminatorKind::Goto(join_block), span);
                     self.switch_to(join_block);
@@ -1330,14 +1379,14 @@ impl FunctionBuilder<'_> {
                 SpacePredicateBinOp::TrueDiv => {
                     let child_hint = self.infer_predicate_operand_hint(lhs, rhs, domain);
                     let (lhs_val, lhs_ty) =
-                        self.lower_space_predicate_expr(lhs, child_hint, domain, coord_places, span)?;
+                        self.lower_space_predicate_expr(lhs, child_hint, domain, coord_places, virtual_values, span)?;
                     let rhs_hint = if self.infer_predicate_expr_type(lhs, domain).is_some() {
                         lhs_ty
                     } else {
                         child_hint
                     };
                     let (rhs_val, rhs_ty) =
-                        self.lower_space_predicate_expr(rhs, rhs_hint, domain, coord_places, span)?;
+                        self.lower_space_predicate_expr(rhs, rhs_hint, domain, coord_places, virtual_values, span)?;
                     let float_ty = self.types.primitive(Primitive::Float);
                     let float_mir = MirType::semantic(float_ty);
                     let lhs_f = self.convert_space_operand(lhs_val, lhs_ty, float_mir, span)?;
@@ -1348,14 +1397,14 @@ impl FunctionBuilder<'_> {
                 _ => {
                     let child_hint = self.infer_predicate_operand_hint(lhs, rhs, domain);
                     let (lhs_val, lhs_ty) =
-                        self.lower_space_predicate_expr(lhs, child_hint, domain, coord_places, span)?;
+                        self.lower_space_predicate_expr(lhs, child_hint, domain, coord_places, virtual_values, span)?;
                     let rhs_hint = if self.infer_predicate_expr_type(lhs, domain).is_some() {
                         lhs_ty
                     } else {
                         child_hint
                     };
                     let (rhs_val, rhs_ty) =
-                        self.lower_space_predicate_expr(rhs, rhs_hint, domain, coord_places, span)?;
+                        self.lower_space_predicate_expr(rhs, rhs_hint, domain, coord_places, virtual_values, span)?;
                     let op_ty = self.join_predicate_operand_type(lhs_ty, rhs_ty);
                     let op_mir = MirType::semantic(op_ty);
                     let lhs_val = self.convert_space_operand(lhs_val, lhs_ty, op_mir, span)?;
@@ -1390,9 +1439,12 @@ impl FunctionBuilder<'_> {
                 let hint = self
                     .infer_predicate_expr_type(value, domain)
                     .unwrap_or(int_ty);
-                let (val, val_ty) = self.lower_space_predicate_expr(value, hint, domain, coord_places, span)?;
-                let (lo, _) = self.lower_space_predicate_expr(start, val_ty, domain, coord_places, span)?;
-                let (hi, _) = self.lower_space_predicate_expr(end, val_ty, domain, coord_places, span)?;
+                let (val, val_ty) =
+                    self.lower_space_predicate_expr(value, hint, domain, coord_places, virtual_values, span)?;
+                let (lo, _) =
+                    self.lower_space_predicate_expr(start, val_ty, domain, coord_places, virtual_values, span)?;
+                let (hi, _) =
+                    self.lower_space_predicate_expr(end, val_ty, domain, coord_places, virtual_values, span)?;
                 let out_local =
                     self.alloc_point_coord_local(bool_mir, MirOperand::Constant(MirConstant::Bool(*negated)), span);
                 if *step == 0 {
@@ -1458,7 +1510,8 @@ impl FunctionBuilder<'_> {
                 let hint = self
                     .infer_predicate_expr_type(value, domain)
                     .unwrap_or(int_ty);
-                let (candidate, cand_ty) = self.lower_space_predicate_expr(value, hint, domain, coord_places, span)?;
+                let (candidate, cand_ty) =
+                    self.lower_space_predicate_expr(value, hint, domain, coord_places, virtual_values, span)?;
                 let out_local =
                     self.alloc_point_coord_local(bool_mir, MirOperand::Constant(MirConstant::Bool(*negated)), span);
                 if elements.is_empty() {
@@ -1467,7 +1520,8 @@ impl FunctionBuilder<'_> {
                 let matched_block = self.fresh_block(span);
                 let join_block = self.fresh_block(span);
                 for (i, elem) in elements.iter().enumerate() {
-                    let (elem_val, _) = self.lower_space_predicate_expr(elem, cand_ty, domain, coord_places, span)?;
+                    let (elem_val, _) =
+                        self.lower_space_predicate_expr(elem, cand_ty, domain, coord_places, virtual_values, span)?;
                     let eq = self.binary_temp(MirBinOp::Eq, candidate.clone(), elem_val, bool_mir, span);
                     let next_block = if i + 1 < elements.len() {
                         self.fresh_block(span)

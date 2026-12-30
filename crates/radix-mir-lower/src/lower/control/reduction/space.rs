@@ -239,25 +239,22 @@ impl FunctionBuilder<'_> {
         let Type::Space(space) = self.normalized_type(source.ty?).clone() else {
             return None;
         };
-        self.check_space_execution_capacity(
-            space,
+        let Some(spec) = self.types.space_domain(space).cloned() else {
+            self.errors.push(MirError::not_yet(
+                source.span,
+                "virtual grid reduction requires a concrete domain",
+            ));
+            return None;
+        };
+        let plan = self.resolve_virtual_space_plan(
+            &spec,
             source.span,
             "space_reduction_device_grid_limit",
             "space reduction",
-            "device grid",
             i32::MAX as u128,
+            false,
         )?;
-        let descriptor = match SpaceLoweringDescriptor::from_space_def(space, self.types) {
-            Some(Ok(domain)) => domain,
-            _ => {
-                self.errors.push(MirError::not_yet(
-                    source.span,
-                    "virtual grid reduction requires a concrete domain",
-                ));
-                return None;
-            }
-        };
-        if !coordinates.is_empty() && coordinates.len() != descriptor.rank() {
+        if !coordinates.is_empty() && coordinates.len() != plan.rank() {
             self.errors
                 .push(MirError::not_yet(expr.span, "virtual grid reduction coordinate rank"));
             return None;
@@ -294,7 +291,7 @@ impl FunctionBuilder<'_> {
             (None, Vec::new())
         };
         self.lower_filum_term_function(FilumTermFunction {
-            virtual_domain: Some(&descriptor),
+            virtual_domain: Some(&plan),
             virtual_filter: filter,
             op,
             form: MirFilumForm::Grid,
