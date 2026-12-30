@@ -629,6 +629,7 @@ function createTextStore(getMemory, decodedMemCache = new Map()) {
   const strings = [""]; // handle 0 = ""
   const byValue = new Map([["", 0]]);
   const memHandles = new Map();
+  const memKeysById = new Map();
 
   function intern(str) {
     const s = typeof str === "string" ? str : String(str);
@@ -669,10 +670,33 @@ function createTextStore(getMemory, decodedMemCache = new Map()) {
     if (cached !== undefined) return cached;
     const id = intern(readMem(p, l));
     memHandles.set(key, id);
+    const ks = memKeysById.get(id);
+    if (ks) ks.push(key);
+    else memKeysById.set(id, [key]);
     return id;
   }
 
-  return { intern, internMem, read, readMem };
+  function mark() {
+    return strings.length;
+  }
+
+  function truncate(m) {
+    const target = m < 1 ? 1 : m;
+    if (strings.length <= target) return 0;
+    const popped = strings.length - target;
+    for (let i = target; i < strings.length; i += 1) {
+      byValue.delete(strings[i]);
+      const ks = memKeysById.get(i);
+      if (ks) {
+        for (let k = 0; k < ks.length; k += 1) memHandles.delete(ks[k]);
+        memKeysById.delete(i);
+      }
+    }
+    strings.length = target;
+    return popped;
+  }
+
+  return { intern, internMem, read, readMem, mark, truncate };
 }
 
 function createHandleTable() {
@@ -692,7 +716,17 @@ function createHandleTable() {
     if (id <= 0 || id >= items.length) return null;
     return items[id];
   }
-  return { alloc, get, tryGet };
+  function mark() {
+    return items.length;
+  }
+  function truncate(m) {
+    const target = m < 1 ? 1 : m;
+    if (items.length <= target) return 0;
+    const popped = items.length - target;
+    items.length = target;
+    return popped;
+  }
+  return { alloc, get, tryGet, mark, truncate };
 }
 
 function formatFloat(v) {
@@ -1482,7 +1516,8 @@ function intRangeOfDesc(desc) {
 
 function descHostKindCode(desc) {
   if (desc === "f64" || desc === "f32") return 2;
-  if (desc === "bool" || desc === "str") return 4;
+  if (desc === "str") return 4;
+  if (desc === "bool") return 6;
   if (
     desc === "inf" || desc === "d64" || desc === "ins" || desc.startsWith("ins:") ||
     desc === "json" || desc === "val" ||
@@ -1498,7 +1533,8 @@ function descStructFieldKind(field) {
   if (field.opt) return "h";
   const desc = field.desc;
   if (desc === "f64" || desc === "f32") return "f";
-  if (desc === "bool" || desc === "str") return "s";
+  if (desc === "str") return "s";
+  if (desc === "bool") return "b";
   if (intRangeOfDesc(desc)) return "i";
   return "h";
 }
@@ -1580,7 +1616,9 @@ export function buildFaberHost({
   let displayTokens = { true: "true", false: "false", none: "none", tuple: "tuple" };
   let errActive = 0;
   let errPayload = 0n;
+  let errKind = 0;
   let catchDepth = 0;
+  let arenaStack = [];
   const structSchemas = new Map();
 
   function getValueObj(h) {
@@ -2129,9 +2167,245 @@ export function buildFaberHost({
     if (catchDepth > 0) {
       errActive = 1;
       errPayload = BigInt(texts.intern(msg));
+      errKind = 4;
       return true;
     }
     return false;
+  }
+
+  function arenaFieldKindToCode(ch) {
+    if (ch === "s") return 4;
+    if (ch === "h") return 3;
+    if (ch === "w") return 5;
+    if (ch === "f") return 2;
+    if (ch === "b") return 6;
+    return 1;
+  }
+
+  function arenaPromoteHandle(rootH, textMark, handleMark) {
+    if (!Number.isInteger(rootH) || rootH < handleMark) {
+      texts.truncate(textMark);
+      handles.truncate(handleMark);
+      return rootH;
+    }
+    const detached = new Map();
+
+    function detachVal(kindCode, raw) {
+      if (kindCode === 4) {
+        const isBig = typeof raw === "bigint";
+        const tid = Number(raw);
+        if (Number.isInteger(tid) && tid >= textMark) {
+          return { __arenaText: texts.read(tid), isBig };
+        }
+        return { __arenaRaw: raw };
+      }
+      if (kindCode === 3) {
+        const isBig = typeof raw === "bigint";
+        const hid = Number(raw);
+        if (Number.isInteger(hid) && hid >= handleMark) {
+          return { __arenaHandle: detachHandle(hid), isBig };
+        }
+        return { __arenaRaw: raw };
+      }
+      if (kindCode === 5) {
+        const b = BigInt(raw);
+        if ((b & 1n) === 1n) {
+          const hid = Number(b >> 1n);
+          if (Number.isInteger(hid) && hid >= handleMark) {
+            return { __arenaWide: detachHandle(hid) };
+          }
+        }
+        return { __arenaRaw: raw };
+      }
+      return { __arenaRaw: raw };
+    }
+
+    function detachHandle(id) {
+      if (!Number.isInteger(id) || id < handleMark) return { __arenaRef: id };
+      const existing = detached.get(id);
+      if (existing) return existing;
+      const obj = handles.tryGet(id);
+      if (!obj) return { __arenaRef: id };
+      const node = { id, kind: obj.kind };
+      detached.set(id, node);
+      if (obj.kind === "array") {
+        node.elemKind = obj.elemKind;
+        if (typeof obj.cap === "number" && obj.cap >= 0) node.cap = obj.cap;
+        node.items = obj.items.map((x) => detachVal(obj.elemKind, x));
+      } else if (obj.kind === "queue" || obj.kind === "stack") {
+        node.elemKind = obj.elemKind;
+        node.cap = obj.cap;
+        node.items = obj.items.map((x) => detachVal(obj.elemKind, x));
+      } else if (obj.kind === "heap") {
+        node.elemKind = obj.elemKind;
+        node.cmpKind = obj.cmpKind;
+        node.cap = obj.cap;
+        node.desc = obj.desc;
+        node.items = obj.items.map((x) => detachVal(obj.elemKind, x));
+      } else if (obj.kind === "map") {
+        node.keyKind = obj.keyKind;
+        node.valKind = obj.valKind;
+        node.ordered = Boolean(obj.ordered);
+        node.entries = Array.from(obj.entries, ([k, v]) => [
+          detachVal(obj.keyKind, k),
+          detachVal(obj.valKind, v),
+        ]);
+      } else if (obj.kind === "set") {
+        node.elemKind = obj.elemKind;
+        node.items = Array.from(obj.items, (x) => detachVal(obj.elemKind, x));
+      } else if (obj.kind === "struct") {
+        node.genusId = obj.genusId;
+        node.fieldKinds = obj.fieldKinds;
+        node.fields = obj.fields.map((f, i) =>
+          detachVal(obj.fieldKinds ? arenaFieldKindToCode(obj.fieldKinds[i]) : 1, f)
+        );
+      } else if (obj.kind === "tuple") {
+        node.kinds = obj.kinds.slice();
+        node.items = obj.items.map((x, i) => detachVal(obj.kinds[i], x));
+      } else if (obj.kind === "option") {
+        node.elemKind = obj.elemKind;
+        node.present = obj.present;
+        node.value = obj.present ? detachVal(obj.elemKind, obj.value) : { __arenaRaw: 0n };
+      } else if (obj.kind === "closure") {
+        node.tableIdx = obj.tableIdx;
+        node.env = detachHandle(obj.env);
+      } else {
+        node.leaf = obj;
+      }
+      return node;
+    }
+
+    const rootNode = detachHandle(rootH);
+    texts.truncate(textMark);
+    handles.truncate(handleMark);
+
+    const restored = new Map();
+
+    function restoreVal(dv) {
+      if (dv.__arenaText !== undefined) {
+        const tid = texts.intern(dv.__arenaText);
+        return dv.isBig ? BigInt(tid) : tid;
+      }
+      if (dv.__arenaHandle !== undefined) {
+        const hid = restoreNode(dv.__arenaHandle);
+        return dv.isBig ? BigInt(hid) : hid;
+      }
+      if (dv.__arenaWide !== undefined) {
+        const hid = restoreNode(dv.__arenaWide);
+        return (BigInt(hid) << 1n) | 1n;
+      }
+      return dv.__arenaRaw;
+    }
+
+    function restoreNode(node) {
+      if (node.__arenaRef !== undefined) return node.__arenaRef;
+      const existing = restored.get(node.id);
+      if (existing !== undefined) return existing;
+      if (node.leaf !== undefined) {
+        const newId = handles.alloc(node.leaf);
+        restored.set(node.id, newId);
+        return newId;
+      }
+      if (node.kind === "array") {
+        const out = { kind: "array", elemKind: node.elemKind, items: [] };
+        if (typeof node.cap === "number" && node.cap >= 0) out.cap = node.cap;
+        const newId = handles.alloc(out);
+        restored.set(node.id, newId);
+        out.items = node.items.map(restoreVal);
+        return newId;
+      }
+      if (node.kind === "queue" || node.kind === "stack") {
+        const out = { kind: node.kind, elemKind: node.elemKind, cap: node.cap, items: [] };
+        const newId = handles.alloc(out);
+        restored.set(node.id, newId);
+        out.items = node.items.map(restoreVal);
+        return newId;
+      }
+      if (node.kind === "heap") {
+        const out = { kind: "heap", elemKind: node.elemKind, cmpKind: node.cmpKind, cap: node.cap, desc: node.desc, items: [] };
+        const newId = handles.alloc(out);
+        restored.set(node.id, newId);
+        out.items = node.items.map(restoreVal);
+        return newId;
+      }
+      if (node.kind === "map") {
+        const entries = new Map();
+        const out = { kind: "map", keyKind: node.keyKind, valKind: node.valKind, ordered: node.ordered, entries };
+        const newId = handles.alloc(out);
+        restored.set(node.id, newId);
+        for (let i = 0; i < node.entries.length; i += 1) {
+          entries.set(restoreVal(node.entries[i][0]), restoreVal(node.entries[i][1]));
+        }
+        return newId;
+      }
+      if (node.kind === "set") {
+        const items = new Set();
+        const out = { kind: "set", elemKind: node.elemKind, items };
+        const newId = handles.alloc(out);
+        restored.set(node.id, newId);
+        for (let i = 0; i < node.items.length; i += 1) {
+          items.add(restoreVal(node.items[i]));
+        }
+        return newId;
+      }
+      if (node.kind === "struct") {
+        const out = { kind: "struct", genusId: node.genusId, fields: [], fieldKinds: node.fieldKinds };
+        const newId = handles.alloc(out);
+        restored.set(node.id, newId);
+        out.fields = node.fields.map(restoreVal);
+        return newId;
+      }
+      if (node.kind === "tuple") {
+        const out = { kind: "tuple", items: [], kinds: node.kinds };
+        const newId = handles.alloc(out);
+        restored.set(node.id, newId);
+        out.items = node.items.map(restoreVal);
+        return newId;
+      }
+      if (node.kind === "option") {
+        const out = { kind: "option", elemKind: node.elemKind, present: node.present, value: 0n };
+        const newId = handles.alloc(out);
+        restored.set(node.id, newId);
+        if (node.present) out.value = restoreVal(node.value);
+        return newId;
+      }
+      if (node.kind === "closure") {
+        const out = { kind: "closure", tableIdx: node.tableIdx, env: 0 };
+        const newId = handles.alloc(out);
+        restored.set(node.id, newId);
+        out.env = restoreNode(node.env);
+        return newId;
+      }
+      return 0;
+    }
+
+    return restoreNode(rootNode);
+  }
+
+  function arenaPromoteText(h, textMark, handleMark) {
+    if (!Number.isInteger(h) || h < textMark) {
+      texts.truncate(textMark);
+      handles.truncate(handleMark);
+      return h;
+    }
+    const s = texts.read(h);
+    texts.truncate(textMark);
+    handles.truncate(handleMark);
+    return texts.intern(s);
+  }
+
+  function arenaPromoteWide(bits, textMark, handleMark) {
+    const b = BigInt(bits);
+    if ((b & 1n) === 1n) {
+      const hid = Number(b >> 1n);
+      if (Number.isInteger(hid) && hid >= handleMark) {
+        const newId = arenaPromoteHandle(hid, textMark, handleMark);
+        return (BigInt(newId) << 1n) | 1n;
+      }
+    }
+    texts.truncate(textMark);
+    handles.truncate(handleMark);
+    return b;
   }
 
   function elemEq(kindCode, av, bv, seen) {
@@ -2849,14 +3123,34 @@ export function buildFaberHost({
       if (catchDepth > 0) {
         errActive = 1;
         errPayload = BigInt(payload);
+        errKind = 1;
         return;
       }
       throw faberError(`uncaught faber error: ${payload}`, `error: ${payload}`, 70);
+    },
+    __faber_rt_v1_err_throw_handle(h) {
+      if (catchDepth > 0) {
+        errActive = 1;
+        errPayload = BigInt(h);
+        errKind = 3;
+        return;
+      }
+      throw faberError(`uncaught faber error: ${h}`, `error: ${h}`, 70);
+    },
+    __faber_rt_v1_err_throw_wide(bits) {
+      if (catchDepth > 0) {
+        errActive = 1;
+        errPayload = BigInt(bits);
+        errKind = 5;
+        return;
+      }
+      throw faberError(`uncaught faber error: ${bits}`, `error: ${bits}`, 70);
     },
     __faber_rt_v1_err_throw_text(textH) {
       if (catchDepth > 0) {
         errActive = 1;
         errPayload = BigInt(textH);
+        errKind = 4;
         return;
       }
       const msg = texts.read(textH);
@@ -2872,7 +3166,52 @@ export function buildFaberHost({
       const p = errPayload;
       errActive = 0;
       errPayload = 0n;
+      errKind = 0;
       return p;
+    },
+    __faber_rt_v1_arena_enter() {
+      arenaStack.push({ textMark: texts.mark(), handleMark: handles.mark() });
+    },
+    __faber_rt_v1_arena_exit_void() {
+      const frame = arenaStack.pop();
+      if (!frame) return;
+      texts.truncate(frame.textMark);
+      handles.truncate(frame.handleMark);
+    },
+    __faber_rt_v1_arena_exit_text(h) {
+      const frame = arenaStack.pop();
+      if (!frame) return h;
+      return arenaPromoteText(h, frame.textMark, frame.handleMark);
+    },
+    __faber_rt_v1_arena_exit_handle(h) {
+      const frame = arenaStack.pop();
+      if (!frame) return h;
+      return arenaPromoteHandle(h, frame.textMark, frame.handleMark);
+    },
+    __faber_rt_v1_arena_exit_wide(bits) {
+      const frame = arenaStack.pop();
+      if (!frame) return BigInt(bits);
+      return arenaPromoteWide(bits, frame.textMark, frame.handleMark);
+    },
+    __faber_rt_v1_arena_exit_err() {
+      const frame = arenaStack.pop();
+      if (!frame) return;
+      if (errActive) {
+        if (errKind === 4) {
+          errPayload = BigInt(arenaPromoteText(Number(errPayload), frame.textMark, frame.handleMark));
+          return;
+        }
+        if (errKind === 3) {
+          errPayload = BigInt(arenaPromoteHandle(Number(errPayload), frame.textMark, frame.handleMark));
+          return;
+        }
+        if (errKind === 5) {
+          errPayload = arenaPromoteWide(errPayload, frame.textMark, frame.handleMark);
+          return;
+        }
+      }
+      texts.truncate(frame.textMark);
+      handles.truncate(frame.handleMark);
     },
     __faber_rt_v1_aggregate_eq(aH, bH) {
       return aggregateEq(aH, bH);
@@ -5826,7 +6165,9 @@ export function buildFaberHost({
     const sDisplayTokens = { true: "true", false: "false", none: "none", tuple: "tuple" };
     let sErrActive = 0;
     let sErrPayload = 0n;
+    let sErrKind = 0;
     let sCatchDepth = 0;
+    const sArenaStack = [];
     let sRouteTable = null;
 
     // Session state is dynamically scoped and only supports synchronous callbacks.
@@ -5842,7 +6183,10 @@ export function buildFaberHost({
       const prevDisplayTokens = displayTokens;
       const prevErrActive = errActive;
       const prevErrPayload = errPayload;
+      const prevErrKind = errKind;
       const prevCatchDepth = catchDepth;
+      const prevArenaStack = arenaStack;
+      const entryArenaDepth = sArenaStack.length;
 
       texts = sTexts;
       handles = sHandles;
@@ -5852,12 +6196,23 @@ export function buildFaberHost({
       displayTokens = sDisplayTokens;
       errActive = sErrActive;
       errPayload = sErrPayload;
+      errKind = sErrKind;
       catchDepth = sCatchDepth;
+      arenaStack = sArenaStack;
       try {
         return fn();
+      } catch (err) {
+        if (sArenaStack.length > entryArenaDepth) {
+          const earliest = sArenaStack[entryArenaDepth];
+          sArenaStack.length = entryArenaDepth;
+          sTexts.truncate(earliest.textMark);
+          sHandles.truncate(earliest.handleMark);
+        }
+        throw err;
       } finally {
         sErrActive = errActive;
         sErrPayload = errPayload;
+        sErrKind = errKind;
         sCatchDepth = catchDepth;
         texts = prevTexts;
         handles = prevHandles;
@@ -5867,7 +6222,9 @@ export function buildFaberHost({
         displayTokens = prevDisplayTokens;
         errActive = prevErrActive;
         errPayload = prevErrPayload;
+        errKind = prevErrKind;
         catchDepth = prevCatchDepth;
+        arenaStack = prevArenaStack;
       }
     }
 

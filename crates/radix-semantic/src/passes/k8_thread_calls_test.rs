@@ -302,6 +302,164 @@ functio peek(de tensor<f32, [4]> t, i32 at) → f32 { redde t[at + 1] }
 }
 
 // =============================================================================
+// Helper-local counted reads in a lane-owned row
+//
+// A serial counted loop inside a read-only helper reads `keys[[r, q, j]]`
+// under a `[r, q]` lane: the leading axes name the lane's own row (the row
+// the caller's `keys[[r, q, 2]]` write certifies) and `j` is a helper-local
+// serial binder the frame cannot map to a caller coordinate.
+// =============================================================================
+
+fn counted_row_kernel(helpers: &str, prelude: &str, statement: &str) -> String {
+    format!(
+        r"{helpers}
+@ nucleum
+@ publica
+functio select_row(in tensor<i32, [2, 3, 4]> keys, in tensor<i32, [2, 3]> out) → vacuum {{
+    {prelude}
+    itera ex out apud [r, q] filum lane sit value {{
+        {statement}
+    }}
+}}
+"
+    )
+}
+
+fn counted_read_helper(read: &str) -> String {
+    format!(
+        r"
+@ nucleum
+functio read_cell(de tensor<i32, [2, 3, 4]> keys, i32 r, i32 q) → i32 {{
+    adfirma r ∈ 0 … 1 et q ∈ 0 … 2
+    varia i32 found ← 0
+    itera ab 0‥4 sit j {{
+        found ← keys[[{read}]]
+    }}
+    redde found
+}}
+"
+    )
+}
+
+const COUNTED_ROW_STATEMENT: &str = "sit i32 result ← read_cell(keys, r, q)\n        keys[[r, q, 2]] ← result\n        out[[r, q]] ← result";
+
+#[test]
+fn helper_local_counted_read_matches_inlined_read() {
+    // Through the helper: `j` is absent from the call frame, so the read
+    // mapping must preserve the serial suffix beside `[r, q]`.
+    accepted(&counted_row_kernel(
+        &counted_read_helper("r, q, j"),
+        "",
+        COUNTED_ROW_STATEMENT,
+    ));
+    // Inlined in the caller, the same serial loop reads the same row.
+    accepted(&counted_row_kernel(
+        "",
+        "",
+        "varia i32 result ← 0\n        itera ab 0‥4 sit j { result ← keys[[r, q, j]] }\n        keys[[r, q, 2]] ← result\n        out[[r, q]] ← result",
+    ));
+}
+
+#[test]
+fn helper_local_counted_read_with_shifted_prefix_is_rejected() {
+    // Preserving `j` must not rescue a shifted leading axis: `[r + 1, q]`
+    // is another lane's row, not the certified `[r, q]` prefix.
+    rejected(
+        &counted_row_kernel(
+            &counted_read_helper("r + 1, q, j"),
+            "",
+            COUNTED_ROW_STATEMENT,
+        ),
+        "written_storage_neighbor_read",
+    );
+}
+
+#[test]
+fn helper_local_counted_read_with_foreign_prefix_is_rejected() {
+    // A swapped leading prefix names a foreign row order, and a constant
+    // leading axis names one fixed row for every lane; neither is the
+    // certified `[r, q]` prefix, however the counted suffix is preserved.
+    rejected(
+        &counted_row_kernel(&counted_read_helper("q, r, j"), "", COUNTED_ROW_STATEMENT),
+        "written_storage_neighbor_read",
+    );
+    rejected(
+        &counted_row_kernel(&counted_read_helper("0, q, j"), "", COUNTED_ROW_STATEMENT),
+        "written_storage_neighbor_read",
+    );
+}
+
+#[test]
+fn helper_local_counted_read_from_unknown_storage_is_rejected() {
+    // An `own` parameter gets no storage root, so the helper read cannot
+    // be placed in (or out of) a written row, however its counted suffix
+    // would map.
+    rejected(
+        &format!(
+            r"{}
+@ nucleum
+@ publica
+functio select_row(own tensor<i32, [2, 3, 4]> keys, in tensor<i32, [2, 3]> out) → vacuum {{
+    itera ex out apud [r, q] filum lane sit value {{
+        sit i32 result ← read_cell(keys, r, q)
+        out[[r, q]] ← result
+    }}
+}}
+",
+            counted_read_helper("r, q, j")
+        ),
+        "unknown_read_storage_identity",
+    );
+}
+
+#[test]
+fn helper_local_counted_read_used_as_loop_bound_is_rejected() {
+    // The bound read keeps the stricter rule: a counted-loop bound selects
+    // lane control flow, so even the certified cell `keys[[r, q, 2]]` may
+    // not be read from written storage to bound the helper's loop,
+    // although the body's counted read on its own is preserved.
+    let bound_helper = r"
+@ nucleum
+functio read_cell(de tensor<i32, [2, 3, 4]> keys, i32 r, i32 q) → i32 {
+    adfirma r ∈ 0 … 1 et q ∈ 0 … 2
+    varia i32 found ← 0
+    itera ab 0‥keys[[r, q, 2]] sit j {
+        found ← keys[[r, q, j]]
+    }
+    redde found
+}
+";
+    rejected(
+        &counted_row_kernel(bound_helper, "", COUNTED_ROW_STATEMENT),
+        "written_storage_neighbor_read",
+    );
+}
+
+#[test]
+fn helper_local_counted_read_with_unmapped_parameter_is_rejected() {
+    // A parameter whose argument has no coordinate (`r * r`, or the lane
+    // element `value`) stays unknown: preserving the serial suffix must
+    // not manufacture a leading prefix for it.
+    let helper = counted_read_helper("r, q, j");
+    rejected(
+        &counted_row_kernel(
+            &helper,
+            "",
+            "sit i32 result ← read_cell(keys, r * r, q)\n        keys[[r, q, 2]] ← result\n        out[[r, q]] ← result",
+        ),
+        "written_storage_neighbor_read",
+    );
+    rejected(
+        &counted_row_kernel(
+            &helper,
+            "",
+            "sit i32 result ← read_cell(keys, value, q)\n        keys[[r, q, 2]] ← result\n        out[[r, q]] ← result",
+        ),
+        "written_storage_neighbor_read",
+    );
+}
+
+// =============================================================================
 // Depth, recursion and the callees that stay declined
 // =============================================================================
 

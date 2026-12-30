@@ -574,6 +574,7 @@ fn compute_sym_ctx_digest_for_identity(list<sexp.Tree> trees, list<ug.UnitInfo> 
         h.mix_i64(fd.ret_wasm_type)
         h.mix_str(fd.ret_kind)
         h.mix_bool(fd.is_failable)
+        h.mix_bool(fd.is_arena)
         h.mix_i64(fd.type_idx)
         h.mix_i64(fd.wasm_fn_idx)
         h.mix_bool(fd.is_exported)

@@ -1539,6 +1539,14 @@ impl FnLowerer<'_> {
             let fh = self.emit_load_ptr(&mut cur.insts, ha, 0);
             let imp = self.imports.list_to_set();
             let set = self.call_rt_import_val(&mut cur.insts, imp, &[fh], Ty::Ptr);
+            let elem_ty = match self
+                .types
+                .get(peel_aliases(self.mir_ctx, dst_ty).unwrap_or(dst_ty))
+            {
+                Type::Set(elem) => Some(*elem),
+                _ => None,
+            };
+            let set = self.maybe_attach_key_desc_ext(set, elem_ty, se, cur);
             let lv = LoweredValue::Handle {
                 ptr: set,
                 kind: HandleKind::Set,
