@@ -51,6 +51,7 @@ impl TypeTable {
             space_domains: FxHashMap::default(),
             space_mappings: FxHashMap::default(),
             space_refinements: FxHashMap::default(),
+            imported_space_refinements: FxHashMap::default(),
             reserved_space_refinements: FxHashSet::default(),
             next_imported_space_refinement: Some(u32::MAX),
         };
@@ -754,6 +755,7 @@ impl TypeTable {
             space_domains: FxHashMap::default(),
             space_mappings: FxHashMap::default(),
             space_refinements: FxHashMap::default(),
+            imported_space_refinements: FxHashMap::default(),
             reserved_space_refinements,
             next_imported_space_refinement: Some(u32::MAX),
         })

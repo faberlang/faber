@@ -1154,14 +1154,31 @@ pub fn reconstruct_unit_space_domains_with_providers(
 
         if let Some(mapping) = mapping {
             let imported = (|| {
-                let domain = crate::file_interface::import_space_ref(&mapping.domain, types, interner, Some(resolver))?;
-                let codomain =
-                    crate::file_interface::import_space_ref(&mapping.codomain, types, interner, Some(resolver))?;
+                let domain = crate::file_interface::import_space_ref_with_identity(
+                    &mapping.domain,
+                    types,
+                    interner,
+                    Some(resolver),
+                    surface.identity.as_ref(),
+                )?;
+                let codomain = crate::file_interface::import_space_ref_with_identity(
+                    &mapping.codomain,
+                    types,
+                    interner,
+                    Some(resolver),
+                    surface.identity.as_ref(),
+                )?;
                 let alias = mapping
                     .alias
                     .as_ref()
                     .map(|reference| {
-                        crate::file_interface::import_space_ref(reference, types, interner, Some(resolver))
+                        crate::file_interface::import_space_ref_with_identity(
+                            reference,
+                            types,
+                            interner,
+                            Some(resolver),
+                            surface.identity.as_ref(),
+                        )
                     })
                     .transpose()?;
                 Ok::<_, crate::file_interface::FileInterfaceError>(radix_types::space::SpaceMappingSpec {

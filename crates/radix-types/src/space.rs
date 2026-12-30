@@ -37,6 +37,19 @@ pub(crate) fn collect_space_refinement_spans(space: &SpaceRef, out: &mut FxHashS
     }
 }
 
+/// Consumer-local deduplication key for an imported [`SpaceRef::Refine`] witness.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ImportedSpaceRefinementKey {
+    /// Stable provider/package/module identity of the owning interface, when known.
+    pub interface_identity: Option<(String, Option<String>, Vec<String>)>,
+    /// Imported base space reference, keeping identity-less imports of distinct spaces separate.
+    pub base: SpaceRef,
+    /// Producer source byte range `(start, end)` of the refinement block.
+    pub source_span: (u32, u32),
+    /// Normalized membership predicate in the consumer's symbol/definition space.
+    pub predicate: SpacePredicateExpr,
+}
+
 /// Static compile-time value of a coordinate or bound in a finite space axis domain.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SpaceAxisValue {
@@ -4445,6 +4458,8 @@ impl TypeTable {
         self.space_domains.clone_from(&other.space_domains);
         self.space_mappings.clone_from(&other.space_mappings);
         self.space_refinements.clone_from(&other.space_refinements);
+        self.imported_space_refinements
+            .clone_from(&other.imported_space_refinements);
         self.reserved_space_refinements
             .extend(other.reserved_space_refinements.iter().copied());
         self.next_imported_space_refinement = self
@@ -4525,6 +4540,16 @@ impl TypeTable {
         for refinement in self.space_refinements.values_mut() {
             predicate(refinement, &mut remap);
         }
+        if !self.imported_space_refinements.is_empty() {
+            let old = std::mem::take(&mut self.imported_space_refinements);
+            self.imported_space_refinements = old
+                .into_iter()
+                .map(|(mut key, span)| {
+                    predicate(&mut key.predicate, &mut remap);
+                    (key, span)
+                })
+                .collect();
+        }
         self.invalidate_assignability_memo();
     }
 
@@ -4582,6 +4607,26 @@ impl TypeTable {
             }
         }
         None
+    }
+
+    /// Look up a previously reserved consumer-local refinement witness for an imported key.
+    #[must_use]
+    pub fn imported_space_refinement(
+        &self,
+        key: &ImportedSpaceRefinementKey,
+    ) -> Option<(u32, u32)> {
+        self.imported_space_refinements.get(key).copied()
+    }
+
+    /// Record a consumer-local refinement witness and its normalized predicate for `key`.
+    pub fn register_imported_space_refinement(
+        &mut self,
+        key: ImportedSpaceRefinementKey,
+        span: (u32, u32),
+        predicate: SpacePredicateExpr,
+    ) {
+        self.imported_space_refinements.insert(key, span);
+        self.register_space_refinement(span, predicate);
     }
 
     /// Register a normalized static membership predicate for a [`SpaceRef::Refine`] span.
