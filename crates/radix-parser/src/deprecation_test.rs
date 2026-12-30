@@ -604,3 +604,172 @@ fn indexed_spelling_dedup_survives_reparse_and_rollback() {
     }
     assert_eq!(parser.deprecated_spellings, first);
 }
+
+#[test]
+fn indexed_syntax_deprecation_dedup_survives_reparse_and_rollback() {
+    let soft_spec = DeprecationSpec {
+        diagnostic: DiagnosticId::DotGlyphRetired,
+        category: DeprecationCategory::Syntax,
+        since: "1.28",
+        retired: Some(Edition::Hyginus),
+        purged: None,
+        migration: None,
+    };
+    let lexed = lex_with_options(
+        "fixum x ← 1",
+        None,
+        LexOptions {
+            edition: Edition::Balbus,
+        },
+    );
+    let mut parser = Parser::new(
+        lexed.tokens,
+        lexed.interner,
+        ParseOptions {
+            edition: Edition::Balbus,
+            ..ParseOptions::default()
+        },
+    );
+    let emit_soft = |parser: &mut Parser, span: Span| {
+        parser.evaluate_syntax_deprecation(
+            DiagnosticId::DotGlyphRetired,
+            ParseErrorKind::ExpressionInvalid,
+            span,
+            &[("glyph", "·"), ("replacement", "⋅")],
+            Some(DiagnosticFix::single(
+                FixApplicability::MachineApplicable,
+                span,
+                "⋅".to_owned(),
+            )),
+            Some(&soft_spec),
+        )
+    };
+
+    let start = parser.checkpoint();
+    for (label, target) in [("N", 100usize), ("2N", 200usize)] {
+        for i in parser.syntax_deprecations.len()..target {
+            let span = Span::new((i * 4) as u32, (i * 4 + 2) as u32);
+            assert_eq!(
+                emit_soft(&mut parser, span),
+                SyntaxLifecycleOutcome::SoftDeprecated
+            );
+        }
+        assert_eq!(parser.syntax_deprecations.len(), target, "{label}");
+        assert!(parser.errors.is_empty(), "{label}");
+        // Re-evaluating every existing span suppresses duplicates and leaves order/fixes intact.
+        let before: Vec<_> = parser
+            .syntax_deprecations
+            .iter()
+            .map(|e| (e.span, e.diagnostic_id, e.fixes.clone()))
+            .collect();
+        for i in 0..target {
+            let span = Span::new((i * 4) as u32, (i * 4 + 2) as u32);
+            assert_eq!(
+                emit_soft(&mut parser, span),
+                SyntaxLifecycleOutcome::SoftDeprecated
+            );
+        }
+        assert_eq!(parser.syntax_deprecation_index.len(), target, "{label}");
+        assert_eq!(parser.syntax_deprecation_indexed_len, target, "{label}");
+        let after: Vec<_> = parser
+            .syntax_deprecations
+            .iter()
+            .map(|e| (e.span, e.diagnostic_id, e.fixes.clone()))
+            .collect();
+        assert_eq!(before, after, "{label}");
+    }
+
+    // Speculative rollback drops both newly indexed entries and unindexed direct pushes
+    // without leaving stale suppression behind.
+    let mid = parser.checkpoint();
+    let rollback_span = Span::new(2000, 2002);
+    assert_eq!(
+        emit_soft(&mut parser, rollback_span),
+        SyntaxLifecycleOutcome::SoftDeprecated
+    );
+    let direct_unindexed = Span::new(2010, 2012);
+    parser.syntax_deprecations.push(ParseError::from_id(
+        DiagnosticId::UnindentedPostfixContinuation,
+        ParseErrorKind::ExpressionInvalid,
+        direct_unindexed,
+    ));
+    assert_eq!(parser.syntax_deprecations.len(), 202);
+    assert!(parser.has_syntax_deprecation(
+        direct_unindexed,
+        DiagnosticId::UnindentedPostfixContinuation
+    ));
+    // Direct duplicate of an already-indexed span must not evict the earlier index entry.
+    let existing_span = Span::new(0, 2);
+    let dup_mark = parser.checkpoint();
+    parser.syntax_deprecations.push(ParseError::from_id(
+        DiagnosticId::DotGlyphRetired,
+        ParseErrorKind::ExpressionInvalid,
+        existing_span,
+    ));
+    assert!(parser.has_syntax_deprecation(existing_span, DiagnosticId::DotGlyphRetired));
+    parser.restore(dup_mark);
+    assert!(parser.has_syntax_deprecation(existing_span, DiagnosticId::DotGlyphRetired));
+    // Direct push followed by immediate evaluate_syntax_deprecation deduplicates lazily.
+    let direct_soft_span = Span::new(2020, 2022);
+    parser.syntax_deprecations.push(ParseError::from_id(
+        DiagnosticId::DotGlyphRetired,
+        ParseErrorKind::ExpressionInvalid,
+        direct_soft_span,
+    ));
+    assert_eq!(
+        emit_soft(&mut parser, direct_soft_span),
+        SyntaxLifecycleOutcome::SoftDeprecated
+    );
+    assert_eq!(
+        parser
+            .syntax_deprecations
+            .iter()
+            .filter(|e| e.span == direct_soft_span)
+            .count(),
+        1
+    );
+
+    // Direct push truncated before ever being indexed is also safe.
+    let pre_unindexed = parser.checkpoint();
+    parser.syntax_deprecations.push(ParseError::from_id(
+        DiagnosticId::UnindentedPostfixContinuation,
+        ParseErrorKind::ExpressionInvalid,
+        Span::new(2030, 2032),
+    ));
+    parser.restore(pre_unindexed);
+
+    parser.restore(mid);
+    assert_eq!(parser.syntax_deprecations.len(), 200);
+    assert_eq!(parser.syntax_deprecation_index.len(), 200);
+    assert_eq!(parser.syntax_deprecation_indexed_len, 200);
+    assert!(!parser.has_syntax_deprecation(rollback_span, DiagnosticId::DotGlyphRetired));
+    assert!(!parser.has_syntax_deprecation(
+        direct_unindexed,
+        DiagnosticId::UnindentedPostfixContinuation
+    ));
+    assert!(!parser.has_syntax_deprecation(direct_soft_span, DiagnosticId::DotGlyphRetired));
+    assert_eq!(
+        emit_soft(&mut parser, rollback_span),
+        SyntaxLifecycleOutcome::SoftDeprecated
+    );
+    assert_eq!(parser.syntax_deprecations.len(), 201);
+    assert_eq!(parser.syntax_deprecations[200].span, rollback_span);
+    assert_eq!(parser.syntax_deprecations[200].fixes.len(), 1);
+
+    parser.restore(start);
+    assert!(parser.syntax_deprecations.is_empty());
+    assert!(parser.syntax_deprecation_index.is_empty());
+    assert_eq!(parser.syntax_deprecation_indexed_len, 0);
+
+    // Taking advisories clears the index state cleanly.
+    assert_eq!(
+        emit_soft(&mut parser, rollback_span),
+        SyntaxLifecycleOutcome::SoftDeprecated
+    );
+    assert!(parser.has_syntax_deprecation(rollback_span, DiagnosticId::DotGlyphRetired));
+    let taken = parser.take_syntax_deprecations();
+    assert_eq!(taken.len(), 1);
+    assert!(parser.syntax_deprecations.is_empty());
+    assert!(parser.syntax_deprecation_index.is_empty());
+    assert_eq!(parser.syntax_deprecation_indexed_len, 0);
+}
