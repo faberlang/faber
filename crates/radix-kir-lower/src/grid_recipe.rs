@@ -2086,6 +2086,38 @@ fn analyze_grid_operands(
     })
 }
 
+/// Whether a grouped copy-into reduction is a proven plain direct-store `f32`
+/// sum that GPU targets lower directly through the staged `build_grouped`
+/// program (writing `out` only in `.combine` after `.chunks` completes).
+///
+/// `analyze_grid_operands` has already verified the body has no trailing work,
+/// assigns the whole unprojected mutable output storage buffer of matching
+/// tensor type, and has `element_count == product(group_shape)`.
+fn is_direct_gpu_grouped_sum_copy(
+    operands: &GridOperands,
+    elems: &BTreeMap<u32, ScalarType>,
+    target: &Target,
+) -> bool {
+    let Some(source) = operands.source else {
+        return false;
+    };
+    matches!(
+        target.kind,
+        TargetKind::Metal | TargetKind::Nvptx | TargetKind::Amdgcn(_)
+    ) && !operands.ordered
+        && operands.cpu_only_group_copy
+        && !operands.cpu_only_group_key
+        && operands.group.is_some()
+        && operands.op == MirReduceOp::Sum
+        && operands.term.is_none()
+        && operands.group_captures.is_empty()
+        && operands.virtual_domain.is_none()
+        && matches!(operands.out_index, OutOperand::Const(0))
+        && operands.value != ReduceValue::D64
+        && elems.get(&source).copied() == Some(ScalarType::F32)
+        && elems.get(&operands.output).copied() == Some(ScalarType::F32)
+}
+
 /// The grid-reduce spec of a plan over its operands, each typed by `elems`
 /// (MIR binding to element type) and computed under `determinism`.
 ///
@@ -2105,8 +2137,9 @@ pub fn grid_spec(
             "an ordered thread reduction whose key is not proven to land in its bucket",
         ));
     }
+    let direct_gpu_grouped_sum_copy = is_direct_gpu_grouped_sum_copy(operands, elems, target);
     if target.kind != radix_kir::TargetKind::Cranelift {
-        if operands.cpu_only_group_copy {
+        if operands.cpu_only_group_copy && !direct_gpu_grouped_sum_copy {
             return Err(refuse(
                 "a grouped or arg grid reduction followed by more body",
             ));
@@ -2150,12 +2183,14 @@ pub fn grid_spec(
         }
     };
     // The declared identity form is executable on Metal for the rank-three,
-    // two-coordinate f32 reduction. Other declared sums keep their previous
-    // refusal rather than inheriting this path without its coverage.
+    // two-coordinate f32 reduction, and on GPU targets for proven direct-store
+    // f32 grouped sums. Other declared sums keep their previous refusal rather
+    // than inheriting this path without their coverage.
     if operands.declared_body
         && operands.group.is_some()
         && operands.op == MirReduceOp::Sum
         && target.kind != TargetKind::Cranelift
+        && !direct_gpu_grouped_sum_copy
         && !(target.kind == TargetKind::Metal
             && operands.rank == 3
             && operands
@@ -2432,3 +2467,7 @@ mod light_axis_tests;
 #[cfg(test)]
 #[path = "grid_half_capture_test.rs"]
 mod half_capture_tests;
+
+#[cfg(test)]
+#[path = "grid_axis_sum_copy_test.rs"]
+mod axis_sum_copy_tests;
