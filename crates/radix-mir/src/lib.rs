@@ -247,7 +247,8 @@ pub use rank2_reduction_readiness::{
 };
 // Deterministic MIR reachability query and artifact root policies.
 pub use reachability::{
-    ArtifactRootKind, ArtifactRoots, MirReachability, ReachabilityReason, program_reachability,
+    ArtifactRootKind, ArtifactRoots, DependencyClass, DependencySite, DependencyTarget,
+    MirReachability, ReachabilityDependency, ReachabilityReason, program_reachability,
 };
 // Shader contract records and code-to-contract converters.
 pub use shader_contract::{

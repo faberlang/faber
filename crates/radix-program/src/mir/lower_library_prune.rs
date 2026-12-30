@@ -567,6 +567,18 @@ fn remap_statement_function_ids(
                     remap_function_id(transform, remap);
                 }
             }
+            // Conversion-owned fallbacks live outside `args` and are scanned as observable
+            // dependencies, so they must compact with every other handled reference.
+            if let MirIntrinsic::Convert(conversion) = &mut call.intrinsic {
+                if let Some(recovery) = &mut conversion.recovery {
+                    remap_operand_function_ids(recovery, remap);
+                }
+                for defaults in &mut conversion.struct_defaults {
+                    for field in &mut defaults.fields {
+                        remap_operand_function_ids(&mut field.value, remap);
+                    }
+                }
+            }
         }
         MirStatementKind::Construct { aggregate, .. } => {
             remap_aggregate_function_ids(aggregate, remap);
@@ -748,6 +760,19 @@ fn scan_statement_references(statement: &MirStatement, scan: &mut MirReferenceSc
         MirStatementKind::RuntimeCall { call, .. } => {
             for arg in &call.args {
                 scan_operand_references(arg, scan);
+            }
+            // Conversion-owned fallbacks live outside `args`: a recovery handler runs on the
+            // failure path and struct defaults are implicit lowering-supplied operands, so both
+            // are observable dependencies this scan must keep.
+            if let MirIntrinsic::Convert(conversion) = &call.intrinsic {
+                if let Some(recovery) = &conversion.recovery {
+                    scan_operand_references(recovery, scan);
+                }
+                for defaults in &conversion.struct_defaults {
+                    for field in &defaults.fields {
+                        scan_operand_references(&field.value, scan);
+                    }
+                }
             }
             if let MirIntrinsic::HostLaneLaunch(launch) = &call.intrinsic {
                 scan.functions.push(launch.body);
