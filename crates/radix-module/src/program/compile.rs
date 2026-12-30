@@ -1501,9 +1501,14 @@ fn cached_import_target(
     let effective_identity = module_identity
         .as_ref()
         .or_else(|| package_origin.as_ref().map(|(identity, _)| identity));
-    let relative_base_path = package_origin
+    let provider_relative_base = module_identity
         .as_ref()
-        .map(|(_, parent_path)| parent_path.as_slice());
+        .map(|identity| relative_base_path_for_module(&target_path, identity));
+    let relative_base_path = provider_relative_base.as_deref().or_else(|| {
+        package_origin
+            .as_ref()
+            .map(|(_, parent_path)| parent_path.as_slice())
+    });
     let mut interface = file_interface_for_program_with_origin(
         target_program,
         target_interner,
@@ -2663,7 +2668,18 @@ fn collect_transitive_same_package_interfaces(
         };
         let mut interface = target.interface.clone();
         if interface.identity.is_none() || from_identity.is_some_and(|identity| identity.provider != "package") {
-            if let Some(identity) = import_target_identity(import_path, from_identity) {
+            let relative_from;
+            let edge_from = if is_relative && let Some(identity) = from_identity {
+                relative_from = InterfaceLibraryIdentity {
+                    provider: identity.provider.clone(),
+                    package: identity.package.clone(),
+                    module_path: relative_base_path_for_module(from_file, identity),
+                };
+                Some(&relative_from)
+            } else {
+                from_identity
+            };
+            if let Some(identity) = import_target_identity(import_path, edge_from) {
                 interface.identity = Some(identity);
             }
         }
@@ -3316,6 +3332,25 @@ fn import_target_identity(
         });
     }
     None
+}
+
+/// Derive the directory-level module path used to resolve relative `./` imports
+/// inside a module with `module_identity` located at `target_path`.
+///
+/// Directory entry modules (`mod.fab` / `main.fab`) keep all segments of `module_identity`;
+/// file modules drop their trailing file segment, matching `module_segments_relative_to`.
+fn relative_base_path_for_module(target_path: &Path, module_identity: &InterfaceLibraryIdentity) -> Vec<String> {
+    let is_dir_entry = matches!(
+        target_path.file_name().and_then(|name| name.to_str()),
+        Some("main.fab" | "mod.fab")
+    );
+    if is_dir_entry {
+        module_identity.module_path.clone()
+    } else if module_identity.module_path.is_empty() {
+        Vec::new()
+    } else {
+        module_identity.module_path[..module_identity.module_path.len() - 1].to_vec()
+    }
 }
 
 /// Derive a package module identity and its parent-directory module path for a file inside a

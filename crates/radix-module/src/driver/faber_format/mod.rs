@@ -50,4 +50,6 @@ mod imported_width_test;
 #[cfg(test)]
 mod map_fields_test;
 #[cfg(test)]
+mod provider_relative_import_test;
+#[cfg(test)]
 mod text_bytes_view_test;
