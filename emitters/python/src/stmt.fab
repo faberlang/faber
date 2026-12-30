@@ -7,6 +7,7 @@ locale = "en"
 import from "./hir"
 import from "./state"
 import from "./expr"
+import from "./expr_values"
 
 fn block_expr(state.Emitter em, signed node) → signed ⇥ string {
     let _ expression ← em.kids(node)
@@ -449,6 +450,7 @@ fn store_ranged_array(state.Emitter em, signed type_atom, string value, string c
     return "(lambda _v: _v if § <= len(_v) <= § else _trap(f'ranged list length {len(_v)} outside §..§' + §))(§)"(lo, hi, lo, hi, state.literal(context), value)
 }
 
+@ public
 fn is_cell_checked_element(string el) → bool {
     if ["f16", "bf16", "f32", "d64", "b8", "b16", "b32", "b64"].contains(el) then return true
 
@@ -1121,11 +1123,16 @@ fn tensor_list_convert(mut state.Emitter em, signed target_type_atom, string src
     return tensor_list_convert_at(mut em, target_type_atom, src_code, allow_symbolic, -1)
 }
 
+@ public
+fn tensor_list_preserves_elements(string elem) → bool {
+    return expr_values.is_register_elem(elem) or ["struct", "record", "enum", "array", "bounded-array"].contains(elem)
+}
+
 fn tensor_list_convert_at(mut state.Emitter em, signed target_type_atom, string src_code, bool allow_symbolic, signed site_node) → string ⇥ string {
     let _ fields ← em.tensor_fields(target_type_atom)
     let _ elem ← try_element_kind(em, fields[1])
     let _ wrap ← when is_cell_checked_element(elem) then "[_cell(_x, §) for _x in _vs]"(state.literal(elem)) else "list(_vs)"
-    let _ flat ← when ["struct", "record", "enum", "vector", "matrix", "array", "bounded-array"].contains(elem) then "_raw" else "(lambda _f: lambda _xs: _f(_f, _xs))(lambda _s, _xs: [_y for _x in _xs for _y in (_s(_s, _x) if isinstance(_x, list) else [_x])])(_raw) if _raw and isinstance(_raw[0], list) else _raw"
+    let _ flat ← when tensor_list_preserves_elements(elem) then "_raw" else "(lambda _f: lambda _xs: _f(_f, _xs))(lambda _s, _xs: [_y for _x in _xs for _y in (_s(_s, _x) if isinstance(_x, list) else [_x])])(_raw) if _raw and isinstance(_raw[0], list) else _raw"
 
     if ¬ has_dynamic_tensor_dim(em, target_type_atom) {
         let _ shape ← em.tensor_shape(target_type_atom)
@@ -3972,4 +3979,22 @@ fn emit_block_slice(mut state.Emitter em, signed node, signed start_idx, signed 
     if out.length() ≡ 0 then out.append(indent + "pass")
 
     return out
+}
+
++++ faber test
+test "tensor_list_preserves_elements keeps encoded register cells intact" {
+    assert tensor_list_preserves_elements("vector:4:f32")
+    assert tensor_list_preserves_elements("matrix:2:2:f32")
+    assert tensor_list_preserves_elements("struct")
+    assert tensor_list_preserves_elements("record")
+    assert tensor_list_preserves_elements("enum")
+    assert tensor_list_preserves_elements("array")
+    assert tensor_list_preserves_elements("bounded-array")
+    assert ¬ tensor_list_preserves_elements("f32")
+    assert ¬ tensor_list_preserves_elements("i32")
+}
+
+test "is_cell_checked_element keeps _cell wrapping for encoded register cells" {
+    assert is_cell_checked_element("vector:4:f32")
+    assert is_cell_checked_element("matrix:2:2:f32")
 }
