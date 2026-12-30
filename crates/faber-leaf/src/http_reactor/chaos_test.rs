@@ -803,3 +803,571 @@ fn simultaneous_chaos_fast_slow_ghost_rst_streaming_and_ws() {
     srv_handle.join().expect("srv");
     stop_server(id);
 }
+
+fn count_open_fds() -> usize {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd"
+    ))]
+    const FD_DIR: &std::ffi::CStr = c"/dev/fd";
+    #[cfg(target_os = "linux")]
+    const FD_DIR: &std::ffi::CStr = c"/proc/self/fd";
+
+    // SAFETY: `FD_DIR` is a static valid NUL-terminated path.
+    let dir = unsafe { libc::opendir(FD_DIR.as_ptr()) };
+    if dir.is_null() {
+        return 0;
+    }
+    let mut count = 0usize;
+    loop {
+        // SAFETY: `dir` is an open directory stream returned by `opendir`.
+        let entry = unsafe { libc::readdir(dir) };
+        if entry.is_null() {
+            break;
+        }
+        // SAFETY: `entry` is non-null from `readdir` and `d_name` is NUL-terminated.
+        let name = unsafe { std::ffi::CStr::from_ptr((*entry).d_name.as_ptr()) };
+        if name != c"." && name != c".." {
+            count += 1;
+        }
+    }
+    // SAFETY: `dir` is open and closed once.
+    unsafe { libc::closedir(dir) };
+    // Exclude the temporary directory descriptor opened by `opendir`.
+    count.saturating_sub(1)
+}
+
+fn process_cpu_micros() -> u64 {
+    // SAFETY: `rusage` is a C POD struct valid when zeroed.
+    let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
+    // SAFETY: `ru` points to valid writable storage.
+    let rc = unsafe { libc::getrusage(libc::RUSAGE_SELF, &raw mut ru) };
+    if rc != 0 {
+        return 0;
+    }
+    let to_us = |tv: libc::timeval| -> u64 {
+        let s = u64::try_from(tv.tv_sec.max(0)).unwrap_or(0);
+        let u = u64::try_from(tv.tv_usec.max(0)).unwrap_or(0);
+        s.saturating_mul(1_000_000).saturating_add(u)
+    };
+    to_us(ru.ru_utime).saturating_add(to_us(ru.ru_stime))
+}
+
+#[derive(Debug)]
+struct CohortReport {
+    mode: &'static str,
+    total_conns: usize,
+    verified_reqs: usize,
+    connect_errors: usize,
+    io_errors: usize,
+    traffic_ms: u128,
+    p50_us: u64,
+    p95_us: u64,
+    p99_us: u64,
+    idle_cpu_us_per_s: u64,
+    fds_baseline: usize,
+    fds_after_traffic: usize,
+    fds_at_4s: usize,
+    active_after_traffic: i64,
+    idle_after_traffic: i64,
+    in_flight_after_traffic: i64,
+    resets_after_traffic: i64,
+    active_at_4s: i64,
+    idle_at_4s: i64,
+    in_flight_at_4s: i64,
+    resets_at_4s: i64,
+    total_accepted: i64,
+    total_requests: i64,
+    settle_ms: Option<u128>,
+}
+
+fn run_multi_listener_cohort(
+    mode: &'static str,
+    listeners: usize,
+    workers_per_listener: i64,
+    senders: usize,
+    total_conns: usize,
+    reqs_per_conn: usize,
+    hold_ms: u64,
+    reset_on_close: bool,
+    wait_budget: Duration,
+    idle_sample_ms: u64,
+) -> CohortReport {
+    let fds_baseline = count_open_fds();
+    let mut ids = Vec::with_capacity(listeners);
+    let mut ports = Vec::with_capacity(listeners);
+    let mut srv_handles = Vec::with_capacity(listeners);
+    let stop = Arc::new(AtomicBool::new(false));
+
+    for _ in 0..listeners {
+        let (id, port) = bind_server(vec![
+            ("workers", Arg::Int(workers_per_listener)),
+            ("header_timeout_ms", Arg::Int(5000)),
+            ("idle_timeout_ms", Arg::Int(30_000)),
+        ]);
+        ids.push(id);
+        ports.push(port);
+        let stop_srv = Arc::clone(&stop);
+        srv_handles.push(thread::spawn(move || {
+            let mut delayed: Vec<(Instant, String)> = Vec::new();
+            while !stop_srv.load(Ordering::Relaxed) {
+                let wait_ms = if delayed.is_empty() { 10 } else { 1 };
+                let Ok(Reply::List(items)) = serve(
+                    "http:server_next_events",
+                    &[Arg::Int(id), Arg::Int(wait_ms), Arg::Int(256)],
+                )
+                .expect("route") else {
+                    break;
+                };
+                let now = Instant::now();
+                for item in items {
+                    let Reply::Map(ev) = item else { continue };
+                    if field_str(&ev, "kind") == "request" {
+                        let req_id = field_str(&ev, "id").to_owned();
+                        if hold_ms == 0 {
+                            drop(serve(
+                                "http:server_reply",
+                                &[
+                                    Arg::Str(req_id),
+                                    Arg::Int(200),
+                                    Arg::List(Vec::new()),
+                                    Arg::Bytes(b"ok".to_vec()),
+                                ],
+                            ));
+                        } else {
+                            delayed.push((now + Duration::from_millis(hold_ms), req_id));
+                        }
+                    }
+                }
+                if !delayed.is_empty() {
+                    let now = Instant::now();
+                    let mut i = 0usize;
+                    while i < delayed.len() {
+                        if delayed[i].0 <= now {
+                            let (_, req_id) = delayed.swap_remove(i);
+                            drop(serve(
+                                "http:server_reply",
+                                &[
+                                    Arg::Str(req_id),
+                                    Arg::Int(200),
+                                    Arg::List(Vec::new()),
+                                    Arg::Bytes(b"ok".to_vec()),
+                                ],
+                            ));
+                        } else {
+                            i += 1;
+                        }
+                    }
+                }
+            }
+        }));
+    }
+
+    let idle_cpu_start = process_cpu_micros();
+    let idle_wall_start = Instant::now();
+    if idle_sample_ms > 0 {
+        thread::sleep(Duration::from_millis(idle_sample_ms));
+    }
+    let idle_wall_us = idle_wall_start.elapsed().as_micros().max(1);
+    let idle_cpu_delta = process_cpu_micros().saturating_sub(idle_cpu_start);
+    let idle_cpu_us_per_s = if idle_sample_ms > 0 {
+        u64::try_from(u128::from(idle_cpu_delta).saturating_mul(1_000_000) / idle_wall_us)
+            .unwrap_or(u64::MAX)
+    } else {
+        0
+    };
+
+    let t_start = Instant::now();
+    let next_conn = Arc::new(AtomicUsize::new(0));
+    let verified = Arc::new(AtomicUsize::new(0));
+    let conn_errs = Arc::new(AtomicUsize::new(0));
+    let io_errs = Arc::new(AtomicUsize::new(0));
+    let mut workers = Vec::with_capacity(senders);
+    let req_bytes = b"GET /ok HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n";
+
+    for _ in 0..senders {
+        let ports_c = ports.clone();
+        let next_c = Arc::clone(&next_conn);
+        let ver_c = Arc::clone(&verified);
+        let ce_c = Arc::clone(&conn_errs);
+        let ie_c = Arc::clone(&io_errs);
+        workers.push(thread::spawn(move || {
+            let mut lats = Vec::with_capacity((total_conns / senders + 1) * reqs_per_conn);
+            let mut carry = Vec::with_capacity(256);
+            loop {
+                let idx = next_c.fetch_add(1, Ordering::Relaxed);
+                if idx >= total_conns {
+                    break;
+                }
+                let port = ports_c[idx % ports_c.len()];
+                let mut stream = match TcpStream::connect(("127.0.0.1", port)) {
+                    Ok(s) => s,
+                    Err(_) => {
+                        ce_c.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
+                };
+                drop(stream.set_nodelay(true));
+                drop(stream.set_read_timeout(Some(Duration::from_secs(5))));
+                drop(stream.set_write_timeout(Some(Duration::from_secs(5))));
+                carry.clear();
+                let mut ok = true;
+                for _ in 0..reqs_per_conn {
+                    let req_t0 = Instant::now();
+                    if stream.write_all(req_bytes).is_err() {
+                        ie_c.fetch_add(1, Ordering::Relaxed);
+                        ok = false;
+                        break;
+                    }
+                    match read_http_response(&mut stream, &mut carry) {
+                        Some((200, body)) if body == b"ok" => {
+                            let us =
+                                u64::try_from(req_t0.elapsed().as_micros()).unwrap_or(u64::MAX);
+                            lats.push(us);
+                            ver_c.fetch_add(1, Ordering::Relaxed);
+                        }
+                        _ => {
+                            ie_c.fetch_add(1, Ordering::Relaxed);
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if reset_on_close && ok {
+                    close_with_rst(stream);
+                } else {
+                    drop(stream);
+                }
+            }
+            lats
+        }));
+    }
+
+    let mut all_lats = Vec::with_capacity(total_conns * reqs_per_conn);
+    for w in workers {
+        all_lats.extend(w.join().expect("sender"));
+    }
+    let traffic_ms = t_start.elapsed().as_millis();
+    all_lats.sort_unstable();
+    let pct = |num: usize, den: usize| -> u64 {
+        if all_lats.is_empty() {
+            return 0;
+        }
+        let i = ((all_lats.len() - 1) * num) / den;
+        all_lats[i]
+    };
+
+    let sum_stat =
+        |ids: &[i64], key: &str| -> i64 { ids.iter().map(|&id| stats_int(id, key)).sum() };
+
+    let active_after_traffic = sum_stat(&ids, "active_conns");
+    let idle_after_traffic = sum_stat(&ids, "idle_conns");
+    let in_flight_after_traffic = sum_stat(&ids, "in_flight_reqs");
+    let resets_after_traffic = sum_stat(&ids, "peer_resets");
+    let fds_after_traffic = count_open_fds();
+
+    let settle_start = Instant::now();
+    let mut settle_ms = if active_after_traffic == 0 {
+        Some(0)
+    } else {
+        None
+    };
+    while settle_ms.is_none() && settle_start.elapsed() < wait_budget {
+        if sum_stat(&ids, "active_conns") == 0 {
+            settle_ms = Some(settle_start.elapsed().as_millis());
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let active_at_4s = sum_stat(&ids, "active_conns");
+    let idle_at_4s = sum_stat(&ids, "idle_conns");
+    let in_flight_at_4s = sum_stat(&ids, "in_flight_reqs");
+    let resets_at_4s = sum_stat(&ids, "peer_resets");
+    let fds_at_4s = count_open_fds();
+    let total_accepted = sum_stat(&ids, "total_accepted");
+    let total_requests = sum_stat(&ids, "total_requests");
+
+    stop.store(true, Ordering::Relaxed);
+    for h in srv_handles {
+        h.join().expect("srv");
+    }
+    for id in ids {
+        stop_server(id);
+    }
+
+    CohortReport {
+        mode,
+        total_conns,
+        verified_reqs: verified.load(Ordering::Relaxed),
+        connect_errors: conn_errs.load(Ordering::Relaxed),
+        io_errors: io_errs.load(Ordering::Relaxed),
+        traffic_ms,
+        p50_us: pct(50, 100),
+        p95_us: pct(95, 100),
+        p99_us: pct(99, 100),
+        idle_cpu_us_per_s,
+        fds_baseline,
+        fds_after_traffic,
+        fds_at_4s,
+        active_after_traffic,
+        idle_after_traffic,
+        in_flight_after_traffic,
+        resets_after_traffic,
+        active_at_4s,
+        idle_at_4s,
+        in_flight_at_4s,
+        resets_at_4s,
+        total_accepted,
+        total_requests,
+        settle_ms,
+    }
+}
+
+#[test]
+fn reset_vs_graceful_close_settles_active_conns_and_fds() {
+    let _guard = crate::test_support::handle_table_guard();
+    let graceful = run_multi_listener_cohort(
+        "graceful",
+        8,
+        2,
+        4,
+        256,
+        2,
+        1,
+        false,
+        Duration::from_secs(4),
+        100,
+    );
+    let reset = run_multi_listener_cohort(
+        "reset",
+        8,
+        2,
+        4,
+        256,
+        2,
+        1,
+        true,
+        Duration::from_secs(4),
+        100,
+    );
+    eprintln!("CONTROL: {graceful:?}");
+    eprintln!("CONTROL: {reset:?}");
+    assert_eq!(graceful.verified_reqs, 512);
+    assert_eq!(reset.verified_reqs, 512);
+    assert_eq!(graceful.active_at_4s, 0, "{graceful:?}");
+    assert_eq!(reset.active_at_4s, 0, "{reset:?}");
+    assert_eq!(graceful.in_flight_at_4s, 0, "{graceful:?}");
+    assert_eq!(reset.in_flight_at_4s, 0, "{reset:?}");
+}
+
+#[test]
+#[ignore]
+fn scale_reset_vs_graceful_64k_probe() {
+    let _guard = crate::test_support::handle_table_guard();
+    let graceful = run_multi_listener_cohort(
+        "graceful_64k",
+        8,
+        2,
+        4,
+        64_000,
+        2,
+        0,
+        false,
+        Duration::from_secs(4),
+        200,
+    );
+    let reset = run_multi_listener_cohort(
+        "reset_64k",
+        8,
+        2,
+        4,
+        64_000,
+        2,
+        0,
+        true,
+        Duration::from_secs(4),
+        200,
+    );
+    eprintln!("SCALE: {graceful:?}");
+    eprintln!("SCALE: {reset:?}");
+}
+
+#[test]
+#[ignore]
+fn scale_reset_first_wave_probe() {
+    let _guard = crate::test_support::handle_table_guard();
+    // Test concurrent waves (4 senders x 64 open sockets per wave) with 2 reqs/conn,
+    // brief 1ms hold, and reset-on-close (SO_LINGER(1,0)) vs graceful close.
+    for &(label, total_conns, wave_size, reset_on_close) in &[
+        ("reset_64k_w64", 64_000usize, 64usize, true),
+        ("reset_64k_w1024", 64_000usize, 1024usize, true),
+        ("graceful_8k_w64", 8_000usize, 64usize, false),
+    ] {
+        let listeners = 8usize;
+        let workers_per_listener = 2i64;
+        let senders = 4usize;
+        let reqs_per_conn = 2usize;
+        let hold_ms = 1u64;
+        let fds_baseline = count_open_fds();
+        let mut ids = Vec::with_capacity(listeners);
+        let mut ports = Vec::with_capacity(listeners);
+        let mut srv_handles = Vec::with_capacity(listeners);
+        let stop = Arc::new(AtomicBool::new(false));
+        for _ in 0..listeners {
+            let (id, port) = bind_server(vec![
+                ("workers", Arg::Int(workers_per_listener)),
+                ("header_timeout_ms", Arg::Int(5000)),
+                ("idle_timeout_ms", Arg::Int(30_000)),
+            ]);
+            ids.push(id);
+            ports.push(port);
+            let stop_srv = Arc::clone(&stop);
+            srv_handles.push(thread::spawn(move || {
+                let mut delayed: Vec<(Instant, String)> = Vec::new();
+                while !stop_srv.load(Ordering::Relaxed) {
+                    let wait_ms = if delayed.is_empty() { 10 } else { 1 };
+                    let Ok(Reply::List(items)) = serve(
+                        "http:server_next_events",
+                        &[Arg::Int(id), Arg::Int(wait_ms), Arg::Int(256)],
+                    )
+                    .expect("route") else {
+                        break;
+                    };
+                    let now = Instant::now();
+                    for item in items {
+                        let Reply::Map(ev) = item else { continue };
+                        if field_str(&ev, "kind") == "request" {
+                            let req_id = field_str(&ev, "id").to_owned();
+                            delayed.push((now + Duration::from_millis(hold_ms), req_id));
+                        }
+                    }
+                    if !delayed.is_empty() {
+                        let now = Instant::now();
+                        let mut i = 0usize;
+                        while i < delayed.len() {
+                            if delayed[i].0 <= now {
+                                let (_, req_id) = delayed.swap_remove(i);
+                                drop(serve(
+                                    "http:server_reply",
+                                    &[
+                                        Arg::Str(req_id),
+                                        Arg::Int(200),
+                                        Arg::List(Vec::new()),
+                                        Arg::Bytes(b"ok".to_vec()),
+                                    ],
+                                ));
+                            } else {
+                                i += 1;
+                            }
+                        }
+                    }
+                }
+            }));
+        }
+        let t0 = Instant::now();
+        let next_wave = Arc::new(AtomicUsize::new(0));
+        let verified = Arc::new(AtomicUsize::new(0));
+        let conn_errs = Arc::new(AtomicUsize::new(0));
+        let io_errs = Arc::new(AtomicUsize::new(0));
+        let req_bytes = b"GET /ok HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n";
+        let mut handles = Vec::with_capacity(senders);
+        for _ in 0..senders {
+            let ports_c = ports.clone();
+            let nw = Arc::clone(&next_wave);
+            let ver = Arc::clone(&verified);
+            let ce = Arc::clone(&conn_errs);
+            let ie = Arc::clone(&io_errs);
+            handles.push(thread::spawn(move || {
+                let mut conns = Vec::with_capacity(wave_size);
+                let mut carries = Vec::with_capacity(wave_size);
+                loop {
+                    let start_idx = nw.fetch_add(wave_size, Ordering::Relaxed);
+                    if start_idx >= total_conns {
+                        break;
+                    }
+                    let count = (total_conns - start_idx).min(wave_size);
+                    conns.clear();
+                    carries.clear();
+                    for j in 0..count {
+                        let port = ports_c[(start_idx + j) % ports_c.len()];
+                        match TcpStream::connect(("127.0.0.1", port)) {
+                            Ok(s) => {
+                                drop(s.set_nodelay(true));
+                                drop(s.set_read_timeout(Some(Duration::from_secs(5))));
+                                drop(s.set_write_timeout(Some(Duration::from_secs(5))));
+                                conns.push(s);
+                                carries.push(Vec::new());
+                            }
+                            Err(_) => {
+                                ce.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                    for _ in 0..reqs_per_conn {
+                        for s in &mut conns {
+                            if s.write_all(req_bytes).is_err() {
+                                ie.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                        for (s, carry) in conns.iter_mut().zip(carries.iter_mut()) {
+                            match read_http_response(s, carry) {
+                                Some((200, body)) if body == b"ok" => {
+                                    ver.fetch_add(1, Ordering::Relaxed);
+                                }
+                                _ => {
+                                    ie.fetch_add(1, Ordering::Relaxed);
+                                }
+                            }
+                        }
+                    }
+                    if reset_on_close {
+                        for s in conns.drain(..) {
+                            close_with_rst(s);
+                        }
+                    } else {
+                        conns.clear();
+                    }
+                }
+            }));
+        }
+        for h in handles {
+            h.join().expect("sender");
+        }
+        let traffic_ms = t0.elapsed().as_millis();
+        let sum_stat = |key: &str| -> i64 { ids.iter().map(|&id| stats_int(id, key)).sum() };
+        let samples_ms = [0u64, 50, 200, 500, 1000, 2000, 4000];
+        let mut prev_ms = 0u64;
+        for &target in &samples_ms {
+            if target > prev_ms {
+                thread::sleep(Duration::from_millis(target - prev_ms));
+                prev_ms = target;
+            }
+            eprintln!(
+                "WAVE[{label}] t={target}ms active={} idle={} inflight={} resets={} accepted={} reqs={} fds={}/{} verified={} cerr={} ierr={} traffic_ms={traffic_ms}",
+                sum_stat("active_conns"),
+                sum_stat("idle_conns"),
+                sum_stat("in_flight_reqs"),
+                sum_stat("peer_resets"),
+                sum_stat("total_accepted"),
+                sum_stat("total_requests"),
+                count_open_fds(),
+                fds_baseline,
+                verified.load(Ordering::Relaxed),
+                conn_errs.load(Ordering::Relaxed),
+                io_errs.load(Ordering::Relaxed),
+            );
+            if sum_stat("active_conns") == 0 && target > 0 {
+                break;
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        for h in srv_handles {
+            h.join().expect("srv");
+        }
+        for id in ids {
+            stop_server(id);
+        }
+    }
+}

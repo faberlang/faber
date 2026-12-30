@@ -4,7 +4,7 @@
 
 #[cfg(unix)]
 mod unix_dns {
-    use faber_channel_wire::sys::trigger_wake;
+    use crate::reactor_wake::signal_wake_fd;
     use std::io;
     use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
     use std::os::unix::io::RawFd;
@@ -58,7 +58,7 @@ mod unix_dns {
                         {
                             break;
                         }
-                        trigger_wake(wake_write_fd);
+                        signal_wake_fd(wake_write_fd);
                     }
                 })?;
             Ok(Self {

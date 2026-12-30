@@ -14,19 +14,15 @@ use super::server_types::{
 #[cfg(unix)]
 use super::slab::{DeadlineHeap, Slab, SlabKey, TimerKind};
 #[cfg(unix)]
+use crate::reactor_wake::{CommandReceiver, DrainOutcome};
+#[cfg(unix)]
+use crate::ready_queue::ReadyQueue;
+#[cfg(unix)]
 use faber_channel_wire::reactor::Reactor;
-#[cfg(unix)]
-use faber_channel_wire::sys::{close_fd, drain_wake};
-#[cfg(unix)]
-use std::collections::VecDeque;
-#[cfg(unix)]
-use std::os::unix::io::RawFd;
 #[cfg(unix)]
 use std::sync::Arc;
 #[cfg(unix)]
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-#[cfg(unix)]
-use std::sync::mpsc::Receiver;
+use std::sync::atomic::{AtomicI64, Ordering};
 #[cfg(unix)]
 use std::time::Instant;
 
@@ -44,12 +40,9 @@ pub(crate) struct Shard {
     pub(super) next_conn: Arc<AtomicI64>,
     pub(super) next_request: Arc<AtomicI64>,
     pub(super) reactor: Reactor,
-    wake_rx: RawFd,
-    wake_pending: Arc<AtomicBool>,
-    cmd_rx: Receiver<ShardCmd>,
     pub(super) conns: Slab<Conn>,
     pub(super) timers: DeadlineHeap,
-    pub(super) fair_queue: VecDeque<SlabKey>,
+    pub(super) ready_queue: ReadyQueue<SlabKey>,
     pub(super) events: Vec<ServerEvent>,
     pub(super) scratch: Vec<u8>,
     pub(super) shutdown: bool,
@@ -65,16 +58,18 @@ pub(crate) struct ShardInit {
     pub cleanup: Arc<HandleCleanup>,
     pub next_conn: Arc<AtomicI64>,
     pub next_request: Arc<AtomicI64>,
-    pub wake_rx: RawFd,
-    pub wake_pending: Arc<AtomicBool>,
-    pub cmd_rx: Receiver<ShardCmd>,
 }
 
 #[cfg(unix)]
 impl Shard {
-    pub(crate) fn new(init: ShardInit) -> std::io::Result<Self> {
+    pub(crate) fn new(
+        init: ShardInit,
+        cmd_rx: &CommandReceiver<ShardCmd>,
+    ) -> std::io::Result<Self> {
         let mut reactor = Reactor::new()?;
-        reactor.add_read(init.wake_rx, WAKE_TOKEN)?;
+        if let Some(wake_fd) = cmd_rx.read_fd() {
+            reactor.add_read(wake_fd, WAKE_TOKEN)?;
+        }
         Ok(Self {
             listener_id: init.listener_id,
             worker_idx: init.shard_idx,
@@ -85,104 +80,129 @@ impl Shard {
             next_conn: init.next_conn,
             next_request: init.next_request,
             reactor,
-            wake_rx: init.wake_rx,
-            wake_pending: init.wake_pending,
-            cmd_rx: init.cmd_rx,
             conns: Slab::new(),
             timers: DeadlineHeap::new(),
-            fair_queue: VecDeque::new(),
+            ready_queue: ReadyQueue::new(),
             events: Vec::with_capacity(64),
             scratch: vec![0u8; 64 * 1024],
             shutdown: false,
         })
     }
 
-    pub(crate) fn run(mut self) {
+    pub(crate) fn run(mut self, cmd_rx: &mut CommandReceiver<ShardCmd>) {
         let mut ready = Vec::with_capacity(256);
+        let mut saw_wake = false;
+        let mut wake_registered = true;
         while !self.shutdown {
+            let outcome = cmd_rx.drain_commands(saw_wake, |cmd| {
+                self.handle_cmd(cmd);
+            });
+            saw_wake = false;
+            if outcome == DrainOutcome::WakePipeClosed && wake_registered {
+                if let Some(fd) = cmd_rx.read_fd() {
+                    self.reactor.del_read(fd);
+                }
+                wake_registered = false;
+            }
+            if self.shutdown || outcome == DrainOutcome::Closed {
+                break;
+            }
+            self.drain_fair_queue();
+            self.expire_timers();
+            push_events(&self.inbox, &mut self.events);
+            if self.shutdown || cmd_rx.is_pending() {
+                continue;
+            }
             let timeout_ms = self.next_wait_ms();
             if self.reactor.wait(&mut ready, timeout_ms).is_err() {
                 break;
             }
-            let mut saw_wake = false;
             for ev in &ready {
                 if ev.token == WAKE_TOKEN {
                     saw_wake = true;
-                    break;
-                }
-            }
-            if saw_wake || self.wake_pending.load(Ordering::Acquire) {
-                if saw_wake {
-                    drain_wake(self.wake_rx);
-                }
-                self.wake_pending.store(false, Ordering::SeqCst);
-                self.drain_commands();
-            }
-            for ev in &ready {
-                if ev.token == WAKE_TOKEN {
                     continue;
                 }
                 let key = SlabKey::unpack_token(ev.token);
-                if ev.is_writable() {
-                    self.drive_conn(key, true, false);
+                if ev.is_writable() && self.drive_conn(key, true, false) {
+                    self.enqueue_fair(key);
                 }
-                if ev.is_readable() || ev.is_hup() {
-                    self.drive_conn(key, false, true);
+                if (ev.is_readable() || ev.is_hup()) && self.drive_conn(key, false, true) {
+                    self.enqueue_fair(key);
                 }
-            }
-            if self.wake_pending.load(Ordering::Acquire) {
-                drain_wake(self.wake_rx);
-                self.wake_pending.store(false, Ordering::SeqCst);
-                self.drain_commands();
             }
             self.drain_fair_queue();
             self.expire_timers();
             push_events(&self.inbox, &mut self.events);
         }
-        self.drain_commands();
+        cmd_rx.drain_commands(saw_wake, |cmd| {
+            self.handle_cmd(cmd);
+        });
         let live_keys: Vec<SlabKey> = self.conns.iter_mut().map(|(k, _)| k).collect();
         for key in live_keys {
             self.close_conn(key, "listener_stopped", false);
         }
         push_events(&self.inbox, &mut self.events);
-        close_fd(self.wake_rx);
+        if wake_registered && let Some(fd) = cmd_rx.read_fd() {
+            self.reactor.del_read(fd);
+        }
+        cmd_rx.close_read_fd();
     }
 
     fn next_wait_ms(&mut self) -> Option<u64> {
-        if !self.fair_queue.is_empty() || self.wake_pending.load(Ordering::Acquire) {
+        if self.ready_queue.has_ready() {
             return Some(0);
         }
         let now = Instant::now();
         let next = self.timers.next_deadline()?;
         let wait = next.saturating_duration_since(now);
-        Some(u64::try_from(wait.as_millis()).unwrap_or(100).min(100))
+        if wait.is_zero() {
+            Some(0)
+        } else {
+            Some(u64::try_from(wait.as_millis()).unwrap_or(u64::MAX).max(1))
+        }
+    }
+
+    pub(super) fn enqueue_fair(&mut self, key: SlabKey) {
+        if let Some(token) = self.conns.get(key).and_then(|c| c.ready_token) {
+            self.ready_queue.mark_ready(token);
+        }
     }
 
     fn drain_fair_queue(&mut self) {
-        let count = self.fair_queue.len();
+        let count = self.ready_queue.ready_len();
         for _ in 0..count {
-            let Some(key) = self.fair_queue.pop_front() else {
+            let Some(token) = self.ready_queue.pop_ready() else {
                 break;
             };
-            let has_buf = self.conns.get(key).is_some_and(|c| !c.read_buf.is_empty());
-            let has_write = self
-                .conns
-                .get(key)
-                .is_some_and(|c| !c.write_buf.is_empty() || c.transport.wants_write());
+            let Some(&key) = self.ready_queue.get(token) else {
+                continue;
+            };
+            let Some((has_buf, has_write)) = self.conns.get(key).map(|c| {
+                (
+                    !c.read_buf.is_empty(),
+                    !c.write_buf.is_empty() || c.transport.wants_write(),
+                )
+            }) else {
+                continue;
+            };
+            let mut yield_again = false;
             if has_write {
-                self.drive_conn(key, true, false);
+                yield_again |= self.drive_conn(key, true, false);
             }
             if has_buf {
-                self.drive_buffered(key);
+                yield_again |= self.drive_buffered(key);
             } else {
-                self.drive_conn(key, false, true);
+                yield_again |= self.drive_conn(key, false, true);
+            }
+            if yield_again {
+                self.ready_queue.finish_turn(token, true);
             }
         }
     }
 
-    fn drive_buffered(&mut self, key: SlabKey) {
+    fn drive_buffered(&mut self, key: SlabKey) -> bool {
         let Some(conn) = self.conns.get_mut(key) else {
-            return;
+            return false;
         };
         let mut env = ShardEnv {
             listener_id: self.listener_id,
@@ -197,13 +217,19 @@ impl Shard {
             scratch: &mut self.scratch,
         };
         let outcome = process_buffered(conn, &mut env);
-        self.apply_outcome(key, outcome);
+        match outcome {
+            StepOutcome::YieldFair => true,
+            other => {
+                self.apply_outcome(key, other);
+                false
+            }
+        }
     }
 
-    fn drive_conn(&mut self, key: SlabKey, do_write: bool, do_read: bool) {
+    fn drive_conn(&mut self, key: SlabKey, do_write: bool, do_read: bool) -> bool {
         let outcome = {
             let Some(conn) = self.conns.get_mut(key) else {
-                return;
+                return false;
             };
             let mut env = ShardEnv {
                 listener_id: self.listener_id,
@@ -237,17 +263,19 @@ impl Shard {
                 StepOutcome::Continue
             }
         };
-        self.apply_outcome(key, outcome);
+        match outcome {
+            StepOutcome::YieldFair => true,
+            other => {
+                self.apply_outcome(key, other);
+                false
+            }
+        }
     }
 
     pub(super) fn apply_outcome(&mut self, key: SlabKey, outcome: StepOutcome) {
         match outcome {
             StepOutcome::Continue => {}
-            StepOutcome::YieldFair => {
-                if self.conns.get(key).is_some() {
-                    self.fair_queue.push_back(key);
-                }
-            }
+            StepOutcome::YieldFair => self.enqueue_fair(key),
             StepOutcome::Close(reason, is_reset) => {
                 self.close_conn(key, reason, is_reset);
             }
@@ -288,6 +316,9 @@ impl Shard {
         let Some(conn) = self.conns.remove(key) else {
             return;
         };
+        if let Some(ready_token) = conn.ready_token {
+            self.ready_queue.unregister(ready_token);
+        }
         let token = key.pack_token();
         cancel_conn_timers(token, &mut self.timers);
         let fd = conn.transport.fd();
@@ -330,11 +361,5 @@ impl Shard {
             });
         }
         conn.transport.close();
-    }
-
-    fn drain_commands(&mut self) {
-        while let Ok(cmd) = self.cmd_rx.try_recv() {
-            self.handle_cmd(cmd);
-        }
     }
 }
