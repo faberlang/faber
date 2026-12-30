@@ -269,6 +269,11 @@ fn embedded(workspace: &Path, args: Vec<String>) -> String {
     assert_eq!(result.unconfirmed_plugins, 0);
     assert_eq!(result.unconfirmed_http, 0);
     assert!(result.tasks_confirmed);
+    assert!(
+        result.shutdown_errors.is_empty(),
+        "shutdown errors: {:?}",
+        result.shutdown_errors
+    );
     result.session.stdout
 }
 
@@ -394,6 +399,11 @@ fn hosted_http_interruption(workspace: &Path) {
         result.unconfirmed_http, 0,
         "HTTP cancellation was not confirmed"
     );
+    assert!(
+        result.shutdown_errors.is_empty(),
+        "shutdown errors: {:?}",
+        result.shutdown_errors
+    );
 }
 
 #[cfg(unix)]
@@ -451,6 +461,11 @@ fn hosted_tool_interruption(workspace: &Path) {
     );
     assert_eq!(result.unconfirmed_plugins, 0);
     assert!(result.tasks_confirmed);
+    assert!(
+        result.shutdown_errors.is_empty(),
+        "shutdown errors: {:?}",
+        result.shutdown_errors
+    );
     runner.join().unwrap();
     server.join().unwrap();
 }
