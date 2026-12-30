@@ -953,9 +953,8 @@ fn in_process_sealed_hir_matches_document_bytes_and_honors_document_fallbacks() 
     );
 
     // 3. File path with preflight reuse (`prepare_sealed_single_hir_from_preflight`).
-    //    Reuses package analysis (so `source.content_hash` is empty, unlike standalone
-    //    `prepare_sealed_hir_artifact` and `emit_executable_canonical_hir_document`);
-    //    all remaining canonical HIR bytes must still match the document route identically.
+    //    Reuses package analysis while populating `source_identity.content_hash`
+    //    to match standalone `prepare_sealed_hir_artifact` and the document route.
     let sealed_preflight_out = dir.path().join("sealed_preflight.txt");
     let preflight =
         preflight_external_input("sealedhirparitytest", src_str, None, None, false, true)
@@ -990,37 +989,27 @@ fn in_process_sealed_hir_matches_document_bytes_and_honors_document_fallbacks() 
     assert_eq!(prepare_calls.get(), 1);
     assert_eq!(MOCK.sealed_hits.load(Ordering::SeqCst), 2);
     assert_eq!(MOCK.document_hits.load(Ordering::SeqCst), 1);
-    let preflight_text =
-        std::fs::read_to_string(&sealed_preflight_out).expect("read sealed_preflight.txt");
-    let mut preflight_doc = radix_hir_fhir::decode_canonical_sexp(&preflight_text)
+    let preflight_bytes = std::fs::read(&sealed_preflight_out).expect("read sealed_preflight.txt");
+    let preflight_text = std::str::from_utf8(&preflight_bytes).expect("utf8 preflight HIR");
+    let preflight_doc = radix_hir_fhir::decode_canonical_sexp(preflight_text)
         .expect("decode preflight canonical HIR");
     let standalone_doc = radix_hir_fhir::decode_canonical_sexp(sealed_file_text)
         .expect("decode standalone canonical HIR");
     assert!(
-        preflight_doc
+        !preflight_doc
             .artifact
             .source_identity
             .content_hash
             .is_empty()
     );
-    assert!(
-        !standalone_doc
-            .artifact
-            .source_identity
-            .content_hash
-            .is_empty()
-    );
-    preflight_doc.artifact.source_identity.content_hash =
-        standalone_doc.artifact.source_identity.content_hash;
-    let mut normalized_preflight = radix_hir_fhir::encode_canonical_sexp(&preflight_doc.artifact)
-        .expect("re-encode normalized preflight HIR");
-    if !normalized_preflight.ends_with('\n') {
-        normalized_preflight.push('\n');
-    }
     assert_eq!(
-        normalized_preflight.as_bytes(),
-        doc_file_bytes.as_slice(),
-        "preflight-reused sealed HIR must match document output outside source.content_hash"
+        preflight_doc.artifact.source_identity.content_hash,
+        standalone_doc.artifact.source_identity.content_hash,
+        "preflight-reused sealed HIR content_hash must match standalone/document hash"
+    );
+    assert_eq!(
+        preflight_bytes, doc_file_bytes,
+        "preflight-reused sealed HIR must be byte-identical to document output"
     );
 
     // 4. Stdin path: exercises `prepare_sealed_hir_artifact` directly (no preflight reuse).

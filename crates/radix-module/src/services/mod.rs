@@ -100,6 +100,7 @@ pub use portable_hir::{
     encode_portable_hir_package_document_with_omitted_providers,
     encode_portable_hir_package_document_with_omitted_providers_compact, prepare_canonical_hir_package_bfab,
     prepare_canonical_hir_package_document, prepare_executable_hir_artifact, prepare_portable_hir_package_artifact,
+    prepare_portable_hir_package_artifact_with_content_hash,
     prepare_portable_hir_package_artifact_with_omitted_providers, prepare_portable_hir_package_bfab,
     prepare_portable_hir_package_document, prepare_portable_hir_package_document_compact,
     prepare_portable_hir_package_document_with_omitted_providers,
