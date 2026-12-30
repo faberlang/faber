@@ -50,6 +50,8 @@ fn request(index: usize) -> CaseRequest {
         has_tests: false,
         test_only: false,
         needs_device_only: false,
+        bound_target: None,
+        package_library_home: None,
         behavior: BehaviorDiagnostic {
             status: BehaviorStatus::Runnable,
             stdin: None,

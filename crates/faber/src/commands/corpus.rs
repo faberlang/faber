@@ -1315,11 +1315,8 @@ fn frontmatter_build_target(table: &toml::Table) -> Option<String> {
     Some(target.to_owned())
 }
 
-fn corpus_binding_target(target: &str) -> Option<radix::module::Target> {
-    match target {
-        "clif" | "clif-jit" => Some(radix::module::Target::MirClif),
-        _ => radix::module::Target::from_import_word(target),
-    }
+fn corpus_binding_target(target: &str) -> Option<&str> {
+    manifest::canonical_binding_target(target)
 }
 
 /// The reject-oracle tokens a single-file header declares: the `["CODE:issue", ...]`
@@ -1451,16 +1448,12 @@ fn read_suite_manifest(root: &Path) -> Result<SuiteManifest, SuiteError> {
     Ok(suite)
 }
 
-/// Ensure `target` is either a built-in executor, declared in `corpus.toml`, or a harness default.
+/// Ensure `target` is declared in `corpus.toml` or is a known compiler/emitter target.
 fn validate_suite_target_name(
     suite_targets: &BTreeMap<String, SuiteTarget>,
     target: &str,
 ) -> Result<(), SuiteError> {
-    if !matches!(target, "interpreter" | "clif-jit")
-        && !suite_targets.contains_key(target)
-        && !standard_targets::has_default(target)
-        && !standard_targets::has_opt_in(target)
-    {
+    if !manifest::is_valid_suite_target(suite_targets, target) {
         return Err(SuiteError::with_status(
             exit_status::USAGE,
             format!("suite has no [targets.{target}] recipe"),
@@ -2173,10 +2166,8 @@ fn resolve_case(
             expectation.threads = None;
         }
     }
-    if !matches!(
-        target,
-        "interpreter" | "clif-jit" | "rust" | "canonical" | "roundtrip" | "mir"
-    ) && let Some(mut interpreter_pin) = interpreter_pin
+    if manifest::inherits_cpu_engine_from_interpreter(target)
+        && let Some(mut interpreter_pin) = interpreter_pin
         && interpreter_pin.engine.as_deref() == Some("cpu")
     {
         expectation.engine.get_or_insert_with(|| "cpu".to_owned());
