@@ -1335,10 +1335,20 @@ fn emit_assembly_program(program.Program prog, string arch, bool opt_basic, Disp
 +++ faber test
 import from "./asm"
 import from "./encode"
+import from "./lir_flatten"
+import from "./lir_lower"
 import from "./pipeline"
 import from "./select_abi"
 import from "norma:emitter/protocol"
+import from "norma:fs"
+import from "norma:isa/ir"
+import from "norma:isa/lower"
 import from "norma:isa/profile"
+import from "norma:isa/validate"
+import from "norma:lir/decode" let decoder
+import from "norma:lir/program"
+import from "norma:lir/types"
+import from "norma:lir/validate" let validator
 import from "norma:object/elf"
 
 fn u16_le(list<b8> raw, signed off) → signed {
@@ -1493,5 +1503,357 @@ locale = "en"
         }
 
         assert coff_stage ≡ "container"
+    }
+}
+
+fn find_lir_fixture(string name) → string {
+    let list<string> prefixes ← ["fixtures/lir/", "../../fixtures/lir/", "../../../fixtures/lir/"]
+
+    for from prefixes let p {
+        let string candidate ← p + name
+
+        if fs.exists(candidate) then return candidate
+    }
+
+    panic "missing LIR fixture `§`"(name)
+}
+
+fn strip_lir_header(string doc) → string {
+    let string trimmed ← doc.trim()
+
+    if trimmed.starts_with("+++ sexp lir") {
+        return trimmed.slice(12, trimmed.length()).trim() ⊥ trimmed
+    }
+
+    return trimmed
+}
+
+fn entry_kind_tag(ir.EntryKind kind) → string {
+    match kind {
+        case ir.EntryKind.Main then return "main"
+        case ir.EntryKind.Test then return "test"
+        case ir.EntryKind.Export then return "export"
+    }
+}
+
+fn format_entries_ordered(list<ir.ExportEntry> entries) → list<string> {
+    mut list<string> out ← empty
+
+    for from entries let e {
+        out.append("§:§:§"(entry_kind_tag(ir.export_kind(e)), e.name, e.func_id))
+    }
+
+    return out
+}
+
+fn assert_str_list_eq(list<string> got, list<string> expected) → void {
+    assert got.length() ≡ expected.length()
+
+    for range 0 ‥ got.length() let i {
+        assert got[i] ≡ expected[i]
+    }
+}
+
+fn assert_edge_list_eq(list<ir.Edge> got, list<ir.Edge> expected) → void {
+    assert got.length() ≡ expected.length()
+
+    for range 0 ‥ got.length() let i {
+        assert got[i].id ≡ expected[i].id
+        assert got[i].target ≡ expected[i].target
+        assert got[i].args.length() ≡ expected[i].args.length()
+
+        for range 0 ‥ got[i].args.length() let j {
+            assert got[i].args[j] ≡ expected[i].args[j]
+        }
+    }
+}
+
+fn assert_sig_eq(ir.FuncSig a, ir.FuncSig b) → void {
+    assert a.cc ≡ b.cc
+    assert a.params.length() ≡ b.params.length()
+    assert a.rets.length() ≡ b.rets.length()
+
+    for range 0 ‥ a.params.length() let i {
+        assert a.params[i] ≡ b.params[i]
+    }
+
+    for range 0 ‥ a.rets.length() let i {
+        assert a.rets[i] ≡ b.rets[i]
+    }
+}
+
+fn assert_data_eq(list<ir.DataObject> got, list<ir.DataObject> expected) → void {
+    assert got.length() ≡ expected.length()
+
+    for range 0 ‥ got.length() let i {
+        let ir.DataObject a ← got[i]
+        let ir.DataObject b ← expected[i]
+        assert a.id ≡ b.id and a.name ≡ b.name and a.align ≡ b.align
+        assert a.readonly ≡ b.readonly and (a.section ⁇ "") ≡ (b.section ⁇ "")
+        assert a.bytes.length() ≡ b.bytes.length()
+
+        for range 0 ‥ a.bytes.length() let j {
+            assert a.bytes[j] ≡ b.bytes[j]
+        }
+    }
+}
+
+fn assert_imports_eq(list<ir.Import> got, list<ir.Import> expected) → void {
+    assert got.length() ≡ expected.length()
+
+    for range 0 ‥ got.length() let i {
+        let ir.Import a ← got[i]
+        let ir.Import b ← expected[i]
+        assert a.id ≡ b.id and a.name ≡ b.name
+        assert_sig_eq(a.sig, b.sig)
+    }
+}
+
+fn assert_func_meta_eq(ir.Func sf, ir.Func af) → void {
+    assert sf.id ≡ af.id and sf.name ≡ af.name and sf.revision ≡ af.revision
+    assert sf.entry_block ≡ af.entry_block and ir.func_cc(sf) ≡ ir.func_cc(af)
+    assert (sf.section ⁇ "") ≡ (af.section ⁇ "")
+    assert sf.params.length() ≡ af.params.length()
+
+    for range 0 ‥ sf.params.length() let i {
+        assert sf.params[i].val ≡ af.params[i].val
+        assert sf.params[i].ty ≡ af.params[i].ty
+        assert sf.params[i].origin ≡ af.params[i].origin
+    }
+
+    assert sf.rets.length() ≡ af.rets.length()
+
+    for range 0 ‥ sf.rets.length() let i {
+        assert sf.rets[i] ≡ af.rets[i]
+    }
+
+    assert sf.slots.length() ≡ af.slots.length()
+
+    for range 0 ‥ sf.slots.length() let i {
+        assert sf.slots[i].id ≡ af.slots[i].id and sf.slots[i].size ≡ af.slots[i].size
+        assert sf.slots[i].align ≡ af.slots[i].align and sf.slots[i].kind ≡ af.slots[i].kind
+    }
+}
+
+fn assert_module_ir_eq(ir.Module sm, ir.Module am) → void {
+    assert sm.name ≡ am.name and sm.revision ≡ 1 and am.revision ≡ 1
+    assert_data_eq(sm.data, am.data)
+    assert_imports_eq(sm.imports, am.imports)
+    assert_str_list_eq(format_entries_ordered(sm.entries), format_entries_ordered(am.entries))
+    assert_str_list_eq(format_entries_ordered(sm.exports), format_entries_ordered(am.exports))
+    assert sm.functions.length() ≡ am.functions.length()
+
+    for range 0 ‥ sm.functions.length() let fi {
+        let ir.Func sf ← sm.functions[fi]
+        let ir.Func af ← am.functions[fi]
+        assert_func_meta_eq(sf, af)
+        assert sf.blocks.length() ≡ af.blocks.length()
+
+        for range 0 ‥ sf.blocks.length() let bi {
+            let ir.Block sb ← sf.blocks[bi]
+            let ir.Block ab ← af.blocks[bi]
+            assert sb.id ≡ ab.id and sb.hint ≡ ab.hint
+            assert sb.params.length() ≡ ab.params.length()
+
+            for range 0 ‥ sb.params.length() let pi {
+                assert sb.params[pi].val ≡ ab.params[pi].val
+                assert sb.params[pi].ty ≡ ab.params[pi].ty
+                assert sb.params[pi].origin ≡ ab.params[pi].origin
+            }
+
+            assert sb.term_origin ≡ ab.term_origin
+            assert sb.insts.length() ≡ ab.insts.length()
+
+            for range 0 ‥ sb.insts.length() let ii {
+                let ir.Inst si ← sb.insts[ii]
+                let ir.Inst ai ← ab.insts[ii]
+                assert si.id ≡ ai.id and si.result ≡ ai.result and si.ty ≡ ai.ty
+                assert si.origin ≡ ai.origin and si.op ≡ ai.op
+                let list<ir.ValBinding> sr ← ir.inst_results(si)
+                let list<ir.ValBinding> ar ← ir.inst_results(ai)
+                assert sr.length() ≡ ar.length()
+
+                for range 0 ‥ sr.length() let ri {
+                    assert sr[ri].val ≡ ar[ri].val and sr[ri].ty ≡ ar[ri].ty
+                }
+            }
+
+            assert sb.term ≡ ab.term
+            assert_edge_list_eq(ir.term_edges(sb.term), ir.term_edges(ab.term))
+        }
+    }
+}
+
+fn assert_lowering_parity(string label, string raw_sexp) → ir.Module {
+    do {
+        let decoder.DecodedLir dec ← decoder.decode_with_header(strip_lir_header(raw_sexp))
+        let validator.ValidatedLir valid ← validator.validate_proof(dec.prog)
+        let validate.VerifiedModule shared_vm ← lower.lower_validated(valid)
+        let lir_flatten.FlatProgram fp ← lir_flatten.flatten_program(valid.program)
+        let validate.VerifiedModule adapter_vm ← lir_lower.lower_flat_to_isa(fp)
+        assert validate.is_module_proof_current(shared_vm, shared_vm.module)
+        assert validate.is_module_proof_current(adapter_vm, adapter_vm.module)
+        assert_module_ir_eq(shared_vm.module, adapter_vm.module)
+        return shared_vm.module
+    }
+    catch err {
+        panic "differential parity failure on `§`: §"(label, err)
+    }
+}
+
+describe "x86_64 shared lowering differential parity (#4208)" {
+    test "matches norma:isa/lower across all 19 core and native LIR fixtures before optimization" {
+        let list<string> names ← ["abi-c-interop.lir", "abi-large-frames.lir", "abi-spilled-int.lir", "abi-spilled-mixed.lir", "add-checked.lir", "atomic.lir", "call-indirect-matrix.lir", "float-ops.lir", "fma.lir", "func-addr-globals.lir", "i128-edge-cases.lir", "i128-ops.lir", "scalar-int-ops.lir", "v128.lir", "native/pthread-add.lir", "native/pthread-cas.lir", "native/pthread-message.lir", "native/pthread-xchg.lir", "native/pthread-xchg-seqcst-i64.lir"]
+
+        for from names let name {
+            do {
+                let string raw ← fs.read_file<string>(find_lir_fixture(name))
+                let ir.Module m ← assert_lowering_parity(name, raw)
+
+                if name ≡ "scalar-int-ops.lir" {
+                    assert m.functions.length() ≡ 66
+                    let ir.Term sw_term ← m.functions[48].blocks[0].term
+
+                    match sw_term {
+                        case ir.Term.Switch let val, cases, default_edge {
+                            assert val ≡ 0 and cases.length() ≡ 4
+                            assert cases[0].value ≡ -5 and cases[3].value ≡ 5000000000
+                            assert default_edge.args.length() ≡ 2 and default_edge.args[0] ≡ 5 and default_edge.args[1] ≡ 1
+                        }
+                        case _ then assert false
+                    }
+                }
+                elif name ≡ "call-indirect-matrix.lir" {
+                    assert_str_list_eq(format_entries_ordered(m.exports), ["export:fast_pair_target:0", "export:call_ind_fast_pair:1", "export:call_ind_fast_v128_ret:2", "export:call_ind_table_loop:3"])
+                    assert ir.inst_result_count(m.functions[1].blocks[0].insts[0]) ≡ 2
+                }
+                elif name ≡ "abi-c-interop.lir" {
+                    assert m.imports.length() ≡ 1 and m.imports[0].sig.cc ≡ types.CallConv.PlatformC
+                    assert m.imports[0].sig.params.length() ≡ 24
+                }
+                elif name ≡ "i128-edge-cases.lir" {
+                    let ir.Inst ovf ← m.functions[5].blocks[0].insts[0]
+                    assert ir.inst_result_count(ovf) ≡ 2
+                    assert ir.inst_def_vals(ovf).length() ≡ 2 and ir.inst_def_vals(ovf)[0] ≡ 2 and ir.inst_def_vals(ovf)[1] ≡ 3
+                    assert ir.inst_results(ovf)[0].ty ≡ ir.ScalarTy.I128 and ir.inst_results(ovf)[1].ty ≡ ir.ScalarTy.I8
+                }
+                elif name ≡ "i128-ops.lir" {
+                    assert m.functions[0].slots.length() ≡ 1 and m.functions[0].slots[0].size ≡ 16
+                    assert m.functions[0].slots[0].kind ≡ ir.SlotKind.Local
+                }
+                elif name ≡ "v128.lir" {
+                    assert m.functions[0].blocks[0].insts[0].ty ≡ variant ir.ScalarTy.V128 { lane ← types.LaneTy.I8 }
+                    assert ¬ ir.has_result(m.functions[0].blocks[0].insts[1])
+                    assert m.functions[2].params[2].ty ≡ variant ir.ScalarTy.V128 { lane ← types.LaneTy.F32 }
+                }
+                elif name ≡ "native/pthread-add.lir" {
+                    assert m.data.length() ≡ 5 and m.imports.length() ≡ 3
+                    assert_str_list_eq(format_entries_ordered(m.entries), ["main:main:1", "export:at_add_i64_acqrel:3", "export:at_add_i32_acqrel:4"])
+                }
+            }
+            catch err {
+                panic "failed reading fixture `§`: §"(name, err)
+            }
+        }
+    }
+
+    test "preserves entry ordering, exports filtering, cold hints, and unreachable terminators" {
+        let string doc ← «(lir (schema 1) (name "meta_parity")
+  (data (obj data0 "ro_msg" (align 4) (readonly #true) (section ".rodata") (bytes 65 66)))
+  (entries
+    (entry main "main" fn0)
+    (entry test "t_fn" fn0)
+    (entry export "exp_fn" fn0))
+  (functions
+    (fn fn0 "entry_fn"
+      (sig (cc c) (params) (rets))
+      (section ".text.hot")
+      (block bb0 (jmp (bb1)))
+      (block bb1 (hint cold) (inst (res (v0 ptr)) (data.addr data0)) (unreachable)))))»
+        let ir.Module m ← assert_lowering_parity("meta_parity", doc)
+        assert_str_list_eq(format_entries_ordered(m.entries), ["main:main:0", "test:t_fn:0", "export:exp_fn:0"])
+        assert_str_list_eq(format_entries_ordered(m.exports), ["main:main:0", "export:exp_fn:0"])
+        assert m.functions[0].blocks[1].hint ≡ ir.BlockHint.Cold
+        assert m.functions[0].blocks[1].term ≡ variant ir.Term.Unreachable
+    }
+
+    test "matches named refusals for empty-block functions, duplicate exports, and invalid LIR" {
+        let program.Function empty_fn ← program.Function { id ← 0, name ← "empty_fn", sig ← types.Sig { params ← empty, rets ← empty, cc ← types.CallConv.FaberFast }, section ← null, slots ← empty, blocks ← empty }
+        let program.Program empty_prog ← program.Program { name ← "empty_mod", data ← empty, imports ← empty, entries ← empty, functions ← [empty_fn] }
+        let validator.ValidatedLir fake_valid ← validator.ValidatedLir { program ← empty_prog }
+
+        mut string shared_kind ← ""
+        mut string shared_msg ← ""
+
+        do {
+            let _ ? ← lower.lower_validated(fake_valid)
+        }
+        catch err {
+            shared_kind ← err.kind
+            shared_msg ← err.message
+        }
+
+        mut string adapter_msg ← ""
+
+        do {
+            let lir_flatten.FlatProgram fp ← lir_flatten.flatten_program(empty_prog)
+            let _ ? ← lir_lower.lower_flat_to_isa(fp)
+        }
+        catch msg {
+            adapter_msg ← msg
+        }
+
+        assert shared_kind ≡ "invalid-lir"
+        assert shared_msg.contains("has no blocks")
+        assert adapter_msg.contains("has no blocks")
+        assert shared_msg ≡ adapter_msg
+
+        let string dup_doc ← «(lir (schema 1) (name "dup_mod")
+  (entries (entry export "dup_exp" fn0) (entry export "dup_exp" fn0))
+  (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))»
+
+        mut string dup_shared_kind ← ""
+        mut string dup_shared_msg ← ""
+        mut string dup_adapter_msg ← ""
+
+        do {
+            let decoder.DecodedLir dec ← decoder.decode_with_header(dup_doc)
+            let validator.ValidatedLir valid ← validator.validate_proof(dec.prog)
+
+            do {
+                let _ ? ← lower.lower_validated(valid)
+            }
+            catch err {
+                dup_shared_kind ← err.kind
+                dup_shared_msg ← err.message
+            }
+
+            do {
+                let lir_flatten.FlatProgram fp ← lir_flatten.flatten_program(valid.program)
+                let _ ? ← lir_lower.lower_flat_to_isa(fp)
+            }
+            catch msg {
+                dup_adapter_msg ← msg
+            }
+        }
+        catch err {
+            panic "unexpected decode/validate failure on dup_doc: §"(err)
+        }
+
+        assert dup_shared_kind ≡ "invalid-lir"
+        assert dup_shared_msg ≡ "duplicate export entry name dup_exp"
+        assert dup_adapter_msg ≡ dup_shared_msg
+
+        let string bad_lir ← «(lir (schema 1) (name "bad_ssa") (functions (fn fn0 "f" (sig (cc fast) (params) (rets i64)) (block bb0 (ret v99)))))»
+        mut string pipe_stage ← ""
+
+        do {
+            let _ ? ← pipeline.emit_payload(bad_lir, "x86_64-unknown-linux-gnu", false, pipeline.default_display_tokens())
+        }
+        catch err {
+            pipe_stage ← err.stage
+        }
+
+        assert pipe_stage ≡ "lir-validate"
     }
 }
