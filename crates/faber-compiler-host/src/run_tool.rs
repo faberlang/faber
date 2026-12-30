@@ -45,7 +45,16 @@ impl AgentTool for RunTool {
         }
     }
 
-    fn call(&self, _ctx: &ToolCtx, args: &Value) -> Result<String, String> {
+    fn call(&self, ctx: &ToolCtx, args: &Value) -> Result<String, String> {
+        self.call_controlled(ctx, args, &crate::ToolInvocation::default())
+    }
+
+    fn call_controlled(
+        &self,
+        _ctx: &ToolCtx,
+        args: &Value,
+        invocation: &crate::ToolInvocation,
+    ) -> Result<String, String> {
         if let Some(fields) = args.as_object() {
             for name in fields.keys() {
                 if !matches!(
@@ -89,7 +98,10 @@ impl AgentTool for RunTool {
                 );
             }
         }
-        let result = self.0.execute(cmd)?;
+        let result = self
+            .0
+            .execute(cmd, invocation.control.as_ref(), &invocation.processes)
+            .map_err(|error| error.to_string())?;
         let report = json!({
             "target":target,
             "requested_device":args.get("device"),

@@ -334,3 +334,152 @@ fn shell_scrubs_configured_secret_env_and_enforces_timeout() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn shell_cancel_waits_for_process_group_cleanup() {
+    use std::time::Instant;
+    let dir = tempfile::tempdir().unwrap();
+    let control = crate::TaskControl::new();
+    let worker_control = control.clone();
+    let cwd = dir.path().to_owned();
+    let worker = std::thread::spawn(move || {
+        super::run_bounded_shell(
+            "(sleep 0.5; printf late > marker) & printf ready > ready; wait",
+            &cwd,
+            Duration::from_secs(3),
+            &[],
+            Some(&worker_control),
+            None,
+        )
+    });
+    let until = Instant::now() + Duration::from_secs(2);
+    while !dir.path().join("ready").exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(dir.path().join("ready").exists(), "fixture did not start");
+    let started = Instant::now();
+    control.cancel();
+    let result = worker.join().unwrap();
+    assert!(result.unwrap_err().contains("process cancelled"));
+    assert!(started.elapsed() < Duration::from_secs(1));
+    std::thread::sleep(Duration::from_millis(650));
+    assert!(!dir.path().join("marker").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn shell_deadline_covers_descendant_output_pipe() {
+    use std::time::Instant;
+    let dir = tempfile::tempdir().unwrap();
+    let started = Instant::now();
+    let result = super::run_bounded_shell(
+        "printf before; printf warning >&2; sleep 2 & exit 0",
+        dir.path(),
+        Duration::from_millis(150),
+        &[],
+        None,
+        None,
+    );
+    let error = result.unwrap_err();
+    assert!(error.contains("timed out"), "{error}");
+    assert!(error.contains("before"), "{error}");
+    assert!(error.contains("warning"), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+#[cfg(unix)]
+#[test]
+fn shell_collects_normal_and_bounded_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let normal = super::run_bounded_shell(
+        "printf done",
+        dir.path(),
+        Duration::from_secs(2),
+        &[],
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(normal.contains("exit: 0\nstdout:\ndone"));
+    let large = super::run_bounded_shell(
+        "head -c 2200000 /dev/zero",
+        dir.path(),
+        Duration::from_secs(2),
+        &[],
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(large.contains("[stream output truncated]"));
+    assert!(large.len() < 2_100_000);
+}
+
+#[test]
+fn shell_cancel_does_not_mask_unconfirmed_cleanup() {
+    use crate::cli_tool::{ProcessSummary, ProcessTracking};
+    let tracking = ProcessTracking::default();
+    tracking.unconfirmed("fixture cleanup failed".into());
+    let control = crate::TaskControl::new();
+    control.cancel();
+    let dir = tempfile::tempdir().unwrap();
+    let result = super::run_bounded_shell(
+        "printf unexpected > marker",
+        dir.path(),
+        Duration::from_secs(1),
+        &[],
+        Some(&control),
+        Some(&tracking),
+    );
+    assert!(result.unwrap_err().contains("process cancelled"));
+    assert!(!dir.path().join("marker").exists());
+    assert!(
+        matches!(tracking.summary(), ProcessSummary::UnconfirmedCleanup(reason) if reason == "fixture cleanup failed")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn shell_cancel_tracked_task_confirms_after_cleanup() {
+    use std::time::Instant;
+    let dir = tempfile::tempdir().unwrap();
+    let host = dispatch_for(&dir.path().to_owned(), false);
+    let request = json!({"calls": [{"id": "a", "name": "shell", "arguments": {
+        "detached": true,
+        "command": "(sleep 0.5; printf late > marker) & printf ready > ready; wait"
+    }}]});
+    let response: serde_json::Value =
+        serde_json::from_str(&host.answer_tasks_submit(&request.to_string()).unwrap()).unwrap();
+    let receipt: serde_json::Value =
+        serde_json::from_str(response["results"][0]["output"].as_str().unwrap()).unwrap();
+    let task_id = receipt["task_id"].as_str().unwrap();
+    let until = Instant::now() + Duration::from_secs(2);
+    while !dir.path().join("ready").exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(dir.path().join("ready").exists());
+    let started = Instant::now();
+    assert_eq!(
+        host.tasks().cancel_task(task_id).unwrap()["status"],
+        "cancelling"
+    );
+    assert!(host.tasks().wait_for_idle(Duration::from_secs(1)));
+    assert_eq!(
+        host.tasks().status_json(Some(task_id)).unwrap()["status"],
+        "cancelled"
+    );
+    assert!(started.elapsed() < Duration::from_secs(1));
+    std::thread::sleep(Duration::from_millis(650));
+    assert!(!dir.path().join("marker").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn shell_process_lifecycle_end_to_end() {
+    shell_scrubs_configured_secret_env_and_enforces_timeout();
+    shell_collects_normal_and_bounded_output();
+    shell_deadline_covers_descendant_output_pipe();
+    shell_cancel_does_not_mask_unconfirmed_cleanup();
+    shell_cancel_waits_for_process_group_cleanup();
+    shell_cancel_tracked_task_confirms_after_cleanup();
+}

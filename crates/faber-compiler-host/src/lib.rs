@@ -96,6 +96,13 @@ impl std::fmt::Debug for ToolCtx {
     }
 }
 
+/// Host-owned process control for an invocation. Existing tools can ignore it.
+#[derive(Clone, Default)]
+pub struct ToolInvocation {
+    pub(crate) control: Option<TaskControl>,
+    pub(crate) processes: cli_tool::ProcessTracking,
+}
+
 /// One agent tool plugin: a self-contained definition plus its
 /// execution. Registering a tool makes it appear in `tools_list`,
 /// gain the route `faber:compiler/<op>`, and dispatch through
@@ -120,6 +127,15 @@ pub trait AgentTool: Send + Sync {
     /// Panics are caught by the dispatch and degrade to error
     /// text, never wedging the session.
     fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String>;
+    /// Execute with host-managed process control when the tool supports it.
+    fn call_controlled(
+        &self,
+        ctx: &ToolCtx,
+        arguments: &Value,
+        _invocation: &ToolInvocation,
+    ) -> Result<String, String> {
+        self.call(ctx, arguments)
+    }
 }
 
 /// Registry of agent tools by name. Registration order is the
@@ -519,6 +535,21 @@ impl CliDispatch {
     /// (a tool whose definition does not declare
     /// `read_only_hint: true` is refused in read-only mode).
     pub fn call_tool(&self, tool: &str, arguments: &Value) -> String {
+        self.call_tool_controlled(
+            tool,
+            arguments,
+            self.inner.parent_control.clone(),
+            cli_tool::ProcessTracking::default(),
+        )
+    }
+
+    fn call_tool_controlled(
+        &self,
+        tool: &str,
+        arguments: &Value,
+        control: Option<TaskControl>,
+        processes: cli_tool::ProcessTracking,
+    ) -> String {
         let Some(entry) = self.inner.registry.get(tool) else {
             if is_compiler_tool(tool) {
                 return format!("error: tool '{tool}' is not available in this session");
@@ -529,7 +560,7 @@ impl CliDispatch {
             return format!("error: tool '{tool}' is not available in read-only mode");
         }
         if !is_compiler_tool(tool) {
-            return self.call_plugin(entry, arguments);
+            return self.call_plugin(entry, arguments, control, processes);
         }
         let (reply, receiver) = channel();
         let sent = self.inner.requests.send(Request::Call {
@@ -546,7 +577,13 @@ impl CliDispatch {
         }
     }
 
-    fn call_plugin(&self, plugin: Arc<dyn AgentTool>, arguments: &Value) -> String {
+    fn call_plugin(
+        &self,
+        plugin: Arc<dyn AgentTool>,
+        arguments: &Value,
+        control: Option<TaskControl>,
+        processes: cli_tool::ProcessTracking,
+    ) -> String {
         let definition = plugin.definition();
         if self.inner.read_only && definition.annotations.read_only_hint != Some(true) {
             return format!(
@@ -558,9 +595,17 @@ impl CliDispatch {
             read_only: self.inner.read_only,
             tasks: self.inner.tasks.clone(),
         };
+        let invocation = ToolInvocation { control, processes };
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            plugin.call(&ctx, arguments)
+            plugin.call_controlled(&ctx, arguments, &invocation)
         }));
+        if matches!(
+            invocation.processes.summary(),
+            cli_tool::ProcessSummary::ConfirmedCancel
+        ) && let Some(control) = &invocation.control
+        {
+            control.observe_cancellation();
+        }
         match outcome {
             Ok(Ok(text)) => text,
             Ok(Err(err)) => format!("error: {err}"),
@@ -718,7 +763,23 @@ impl CliDispatch {
                     }
                     // Once a synchronous tool starts, its actual result wins a race
                     // with a cancellation request. Only its backend can confirm a stop.
-                    TaskOutcome::Completed(dispatch.call_tool(&tool_name, &args))
+                    let processes = cli_tool::ProcessTracking::default();
+                    let result = dispatch.call_tool_controlled(
+                        &tool_name,
+                        &args,
+                        Some(control.clone()),
+                        processes.clone(),
+                    );
+                    match processes.summary() {
+                        cli_tool::ProcessSummary::UnconfirmedCleanup(reason) => {
+                            TaskOutcome::ShutdownUnconfirmed(reason)
+                        }
+                        cli_tool::ProcessSummary::ConfirmedCancel if control.is_cancelled() => {
+                            TaskOutcome::Cancelled
+                        }
+                        _ if control.cancellation_observed() => TaskOutcome::Cancelled,
+                        _ => TaskOutcome::Completed(result),
+                    }
                 },
             );
             pending.push(match task {
