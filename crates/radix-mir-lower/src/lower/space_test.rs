@@ -378,37 +378,32 @@ fn word() → u64 {
             } else {
                 use radix_kir::printer::Printer as _;
                 let program = &programs[0];
-                assert_eq!(program.stages.len(), 3);
-                assert_eq!(program.scratch.len(), 3);
+                assert_eq!(program.stages.len(), 2);
+                assert_eq!(program.scratch.len(), 1);
                 let extents = radix_kir::NamedExtents::new();
-                for (name, ty, bytes) in [
-                    ("virtual_terms", radix_kir::ScalarType::U64, 72),
-                    ("virtual_membership", radix_kir::ScalarType::U32, 36),
-                    ("virtual_partials", radix_kir::ScalarType::U64, 8),
-                ] {
-                    let scratch = program
-                        .scratch
-                        .iter()
-                        .find(|scratch| scratch.name == name)
-                        .expect("staged scratch");
-                    assert_eq!(scratch.elem, radix_kir::Type::Scalar(ty));
-                    assert_eq!(scratch.len.eval(&extents).unwrap() * u64::from(ty.size_bytes()), bytes);
-                }
-                assert!(
-                    !program
-                        .scratch
-                        .iter()
-                        .any(|scratch| scratch.name.contains("point"))
+                let scratch = program
+                    .scratch
+                    .iter()
+                    .find(|scratch| scratch.name == "virtual_partials")
+                    .expect("virtual_partials scratch");
+                assert_eq!(scratch.elem, radix_kir::Type::Scalar(radix_kir::ScalarType::U64));
+                assert_eq!(
+                    scratch.len.eval(&extents).unwrap() * u64::from(radix_kir::ScalarType::U64.size_bytes()),
+                    8
                 );
+                assert!(!program.scratch.iter().any(|scratch| {
+                    scratch.name == "virtual_terms"
+                        || scratch.name == "virtual_membership"
+                        || scratch.name.contains("point")
+                }));
                 let printed = faber_emit_metal::kir::MetalPrinter
                     .print(&programs[0], &target)
                     .expect("size Metal");
-                println!(
-                    "{} scratch: {:?}\n{}",
-                    kernel.entry,
-                    programs[0].scratch,
-                    printed.artifact.text().unwrap()
-                );
+                let metal = printed.artifact.text().unwrap();
+                assert!(!metal.contains("virtual_terms"), "{metal}");
+                assert!(!metal.contains("virtual_membership"), "{metal}");
+                assert!(metal.contains("threadgroup_barrier"), "{metal}");
+                println!("{} scratch: {:?}\n{}", kernel.entry, programs[0].scratch, metal);
             }
         }
     }

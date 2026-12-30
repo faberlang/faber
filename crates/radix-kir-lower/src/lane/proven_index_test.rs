@@ -964,3 +964,49 @@ fn term_fusion_preserves_equal_branch_bindings_without_exponential_selects() {
     );
     assert_eq!(result, Some(i64_value(7)));
 }
+
+#[test]
+fn term_fusion_prunes_dead_bindings_before_branch_copies() {
+    use super::proven_index::term_value_expr_budget;
+    let coord = VarId(1000);
+    let edge = VarId(1001);
+    let mut block = vec![Stmt::Var {
+        var: edge,
+        ty: ScalarType::I64.into(),
+    }];
+    // Build a chain of dead single-use temporaries derived from a branch.
+    let mut prev = Expr::Var(coord);
+    for step in 0..12 {
+        let temp = VarId(1010 + step);
+        block.push(Stmt::Let {
+            var: temp,
+            value: Expr::arith(ArithOp::Add, prev, i64_value(1)),
+        });
+        prev = Expr::Var(temp);
+    }
+    block.push(Stmt::If {
+        cond: Expr::compare(CompareOp::Eq, Expr::Var(coord), i64_value(0)),
+        then_block: vec![Stmt::Assign {
+            var: edge,
+            value: i64_value(2),
+        }],
+        else_block: vec![Stmt::Assign {
+            var: edge,
+            value: i64_value(4),
+        }],
+    });
+    let mut budget = 400;
+    let result = term_value_expr_budget(
+        &block,
+        &Expr::Var(edge),
+        &HashMap::new(),
+        &[coord],
+        &[],
+        &HashMap::from([(coord, (0, 1))]),
+        &mut budget,
+    );
+    assert!(
+        result.is_some(),
+        "dead temps should not blow branch copy budget"
+    );
+}
