@@ -436,6 +436,182 @@ fn wide_space_negative_ordinal_traps() {
 }
 
 #[test]
+fn wide_filtered_space_ordinal_skips_hole() {
+    let source = "space Grid {\n\
+        axis size a ∈ 0 ‥ 4294967296\n\
+        axis size b ∈ 0 ‥ 4294967296\n\
+        axis size c ∈ 0 ‥ 4294967296\n\
+        without a ≡ 0 and b ≡ 0 and c ≡ 1\n\
+        }\n\
+        fn probe(inf i) {\n\
+        let _ p ← Grid[i]\n\
+        print p.a\n print p.b\n print p.c\n\
+        print Grid.ordinal(p)\n\
+        print Grid.indices(p)[2]\n\
+        }\n\
+        main {\n probe(0)\n probe(1)\n probe(2)\n }\n";
+    let (_dir, entry) = package("wide-filtered-space-ordinal", source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert_eq!(
+        out.assert_ok(),
+        &[
+            "0", "0", "0", "0", "0", "0", "0", "2", "1", "2", "0", "0", "3", "2", "3",
+        ]
+    );
+    let over_budget = "space Grid {\n\
+        axis size a ∈ 0 ‥ 4294967296\n\
+        axis size b ∈ 0 ‥ 4294967296\n\
+        axis size c ∈ 0 ‥ 4294967296\n\
+        without a ≡ 0 and b ≡ 0 and c ≡ 1\n\
+        }\n\
+        fn probe(inf i) {\n let _ p ← Grid[i]\n print p.c\n }\n\
+        main { probe(100000) }\n";
+    let (_dir, entry) = package("wide-filtered-space-budget", over_budget);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert!(
+        !out.prepare_failed && out.exit_code == Some(70) && !out.stderr.is_empty(),
+        "wide filtered lookup over budget must trap at execution: {out:?}"
+    );
+    let one_past = "space Grid {\n\
+        axis size a ∈ 0 ‥ 4294967296\n\
+        axis size b ∈ 0 ‥ 4294967296\n\
+        axis size c ∈ 0 ‥ 4294967296\n\
+        without a ≡ 0 and b ≡ 0 and c ≡ 1\n\
+        }\n\
+        fn probe(inf i) {\n let _ p ← Grid[i]\n print p.c\n }\n\
+        main { probe(Grid.capacity()) }\n";
+    let (_dir, entry) = package("wide-filtered-space-one-past", one_past);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert!(
+        !out.prepare_failed && out.exit_code == Some(70) && !out.stderr.is_empty(),
+        "wide filtered lookup past capacity must trap at execution: {out:?}"
+    );
+    let ordinal_over_budget = "space Grid {\n\
+        axis size a ∈ 0 ‥ 4294967296\n\
+        axis size b ∈ 0 ‥ 4294967296\n\
+        axis size c ∈ 0 ‥ 4294967296\n\
+        without a ≡ 0 and b ≡ 0 and c ≡ 1\n\
+        }\n\
+        main {\n let point<Grid> p ← point<Grid> { a ← 0, b ← 0, c ← 70000 }\n print Grid.ordinal(p)\n }\n";
+    let (_dir, entry) = package("wide-filtered-ordinal-budget", ordinal_over_budget);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert!(
+        !out.prepare_failed && out.exit_code == Some(70) && !out.stderr.is_empty(),
+        "wide filtered ordinal past budget must trap at execution: {out:?}"
+    );
+    let empty_wide = "space EmptyWide {\n\
+        axis size a ∈ 0 ‥ 4294967296\n\
+        axis size b ∈ 0 ‥ 4294967296\n\
+        with false\n\
+        }\n\
+        fn probe(inf i) {\n let _ p ← EmptyWide[i]\n print p.a\n }\n\
+        main { probe(0) }\n";
+    let (_dir, entry) = package("wide-filtered-empty", empty_wide);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert!(
+        !out.prepare_failed && out.exit_code == Some(70) && !out.stderr.is_empty(),
+        "constantly-empty wide filtered lookup must trap at execution: {out:?}"
+    );
+}
+
+#[test]
+fn wide_single_axis_extent_round_trip() {
+    let source = "space U {\n\
+        axis unsigned x ∈ 0 ‥ 18446744073709551615\n\
+        }\n\
+        space S {\n\
+        axis signed x ∈ -9223372036854775808 ‥ 9223372036854775807\n\
+        }\n\
+        space Filtered {\n\
+        axis unsigned x ∈ 0 ‥ 9223372036854775809\n\
+        axis size y ∈ 0 ‥ 4\n\
+        without x ≡ 0 and y ≡ 1\n\
+        }\n\
+        fn probe_u(unsigned[65] i) {\n\
+        let _ p ← U[i]\n\
+        print p.x\n\
+        print U.ordinal(p)\n\
+        }\n\
+        fn probe_s(unsigned[65] i) {\n\
+        let _ p ← S[i]\n\
+        print p.x\n\
+        print S.ordinal(p)\n\
+        }\n\
+        fn probe_f(inf i) {\n\
+        let _ p ← Filtered[i]\n\
+        print p.x\n print p.y\n\
+        print Filtered.ordinal(p)\n\
+        print Filtered.indices(p)[1]\n\
+        }\n\
+        main {\n\
+        probe_u(0)\n\
+        probe_u(9223372036854775808)\n\
+        probe_u(18446744073709551614)\n\
+        print U.indices(U[5])[0]\n\
+        probe_s(0)\n\
+        probe_s(9223372036854775808)\n\
+        probe_s(18446744073709551614)\n\
+        probe_f(1)\n\
+        probe_f(3)\n\
+        }\n";
+    let (_dir, entry) = package("wide-single-axis-extent", source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert_eq!(
+        out.assert_ok(),
+        &[
+            "0",
+            "0",
+            "9223372036854775808",
+            "9223372036854775808",
+            "18446744073709551614",
+            "18446744073709551614",
+            "5",
+            "-9223372036854775808",
+            "0",
+            "0",
+            "9223372036854775808",
+            "9223372036854775806",
+            "18446744073709551614",
+            "0",
+            "2",
+            "1",
+            "2",
+            "1",
+            "0",
+            "3",
+            "0",
+        ]
+    );
+    let out_of_range = "space U { axis unsigned x ∈ 0 ‥ 18446744073709551615 }\n\
+        fn probe(unsigned[65] i) { let _ p ← U[i]\n print p.x\n }\n\
+        main { probe(18446744073709551615) }\n";
+    let (_dir, entry) = package("wide-single-axis-one-past", out_of_range);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert!(
+        !out.prepare_failed && out.exit_code == Some(70) && !out.stderr.is_empty(),
+        "single-axis extent one past must trap at execution: {out:?}"
+    );
+    let negative = "space U { axis unsigned x ∈ 0 ‥ 18446744073709551615 }\n\
+        fn probe(inf i) { let _ p ← U[i]\n print p.x\n }\n\
+        main { probe(-1) }\n";
+    let (_dir, entry) = package("wide-single-axis-negative", negative);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert!(
+        !out.prepare_failed && out.exit_code == Some(70) && !out.stderr.is_empty(),
+        "single-axis negative ordinal must trap at execution: {out:?}"
+    );
+    let indices_overflow = "space U { axis unsigned x ∈ 0 ‥ 18446744073709551615 }\n\
+        fn probe(unsigned[65] i) { print U.indices(U[i])[0]\n }\n\
+        main { probe(9223372036854775808) }\n";
+    let (_dir, entry) = package("wide-single-axis-indices-overflow", indices_overflow);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert!(
+        !out.prepare_failed && out.exit_code == Some(65) && out.stderr.contains("ERR017"),
+        "indices beyond i64::MAX must trap instead of wrapping: {out:?}"
+    );
+}
+
+#[test]
 fn mapping_points_execute_selection_application_and_inverse() {
     let source = r#"
 space Bit { axis bool value ∈ [false, true] }
