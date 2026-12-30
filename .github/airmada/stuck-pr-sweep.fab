@@ -1,0 +1,1436 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Stuck PR sweep workflow script.
+#
+# Finds open, non-draft PRs older than the stuck threshold (default 2h) not
+# yet swept at their head SHA, gathers checks/reviews/issues/diff context,
+# asks a read-only Legatus agent for rescue / close / needs-human, and applies:
+#   - rescue: comment diagnosis + rescue steps, clear am:stuck.
+#   - close: file follow-up triage issue first (preserving head branch/SHA),
+#     comment linking it, then close the PR.
+#   - needs-human: comment + label am:needs-human; never close.
+# Invalid verdicts fail closed: no mutation, no marker, retried next run.
+
+import from "norma:console"
+import from "norma:fs"
+import from "norma:http" let { send_request }
+import from "norma:http/response"
+import from "norma:json"
+import from "norma:process"
+import from "norma:value"
+
+const string OPT_IN_LABEL = "airmada"
+const string TRIAGE_LABEL = "am:triage"
+const string STUCK_LABEL = "am:stuck"
+const string NEEDS_HUMAN_LABEL = "am:needs-human"
+const string IGNORE_LABEL = "am:ignore"
+const string DEFAULT_MODEL = "airmada/stuck-pr-sweep"
+const signed DEFAULT_MIN_AGE_HOURS = 2
+const signed DEFAULT_MAX_PRS = 5
+const signed INLINE_DIFF_CAP = 30000
+const signed MAX_RESCUE_STEPS = 6
+const signed PULL_PAGE_SIZE = 30
+const signed MAX_PULL_PAGES = 5
+const signed COMMENT_PAGE_SIZE = 50
+const signed ISSUE_PAGE_SIZE = 30
+const signed OPEN_ISSUE_MAX_PAGES = 6
+const string MARKER_PREFIX = "<!-- stuck-pr-sweep sha="
+
+class GhResponse {
+    mut signed status = 0
+    mut string body = ""
+}
+
+class GhCfg {
+    mut string base = ""
+    mut string repo = ""
+    mut string token = ""
+}
+
+class SweepEnv {
+    mut string workspace = ""
+    mut string tmp_dir = ""
+    mut string legatus_bin = ""
+    mut string gateway = ""
+    mut string api_key = ""
+    mut string model = ""
+    mut string job_id = ""
+    mut signed max_prs = DEFAULT_MAX_PRS
+    mut signed min_age_s = DEFAULT_MIN_AGE_HOURS * 3600
+    mut signed max_steps = 24
+    mut bool dry_run = false
+}
+
+class PrItem {
+    mut signed number = 0
+    mut string title = ""
+    mut string created_at = ""
+    mut signed created_epoch = 0
+    mut string head_sha = ""
+    mut string head_ref = ""
+}
+
+@ public
+class SweepVerdict {
+    mut string verdict = ""
+    mut string summary = ""
+    mut string reason = ""
+    mut list<string> rescue_steps = empty
+    mut string followup_title = ""
+    mut string followup_body = ""
+}
+
+class PrResult {
+    mut signed number = 0
+    mut string label = "error"
+    mut string summary = ""
+}
+
+fn env_or(list<string> keys, string fallback) → string {
+    for from keys let k {
+        let string ∪ none v ← process.read_env(k)
+
+        if v ≢ null and v.trim() ≢ "" {
+            return v.trim()
+        }
+    }
+
+    return fallback
+}
+
+fn clip(string s, signed n) → string {
+    if n ≼ 0 or s.length() ≼ n {
+        return s
+    }
+
+    return s.slice(0, n) ⊥ s
+}
+
+fn trim_trailing_slash(string raw) → string {
+    mut string s ← raw.trim()
+
+    for ∞ while s.ends_with("/") {
+        s ← s.slice(0, s.length() - 1) ⊥ ""
+    }
+
+    return s
+}
+
+fn json_quote(string s) → string {
+    mut string out ← «"»
+
+    for range 0 ‥ s.length() let i {
+        let string ch ← s.slice(i, i + 1) ⊥ ""
+
+        if ch ≡ «"» {
+            out ← out + «\"»
+        }
+        elif ch ≡ "\\" {
+            out ← out + "\\\\"
+        }
+        elif ch ≡ "\n" {
+            out ← out + "\\n"
+        }
+        elif ch ≡ "\r" {
+            out ← out + "\\r"
+        }
+        elif ch ≡ "\t" {
+            out ← out + "\\t"
+        }
+        else {
+            out ← out + ch
+        }
+    }
+
+    return out + «"»
+}
+
+fn is_digit(string ch) → bool {
+    return ch ≽ "0" and ch ≼ "9"
+}
+
+fn parse_signed(string raw) → signed {
+    let string s ← raw.trim()
+    let list<b8> bs ↤ s
+
+    if bs.length() ≡ 0 then return 0
+
+    mut signed i ← 0
+    mut signed sign ← 1
+    let signed b0 ↤ bs[0] ↦ u8
+
+    if b0 ≡ 45 {
+        sign ← -1
+        i ← 1
+    }
+    elif b0 ≡ 43 {
+        i ← 1
+    }
+
+    mut signed out ← 0
+
+    for range i ‥ bs.length() let idx {
+        let signed delta ← ((bs[idx] ↦ u8) ↦ signed) - 48
+
+        if delta ≽ 0 and delta ≼ 9 {
+            out ← out * 10 + delta
+        }
+    }
+
+    return out * sign
+}
+
+# Convert a UTC ISO timestamp (YYYY-MM-DDTHH:MM:SSZ) to Unix seconds.
+fn iso_epoch(string raw) → signed {
+    let string iso ← raw.trim()
+
+    if iso.length() ≺ 19 then return 0
+
+    let signed y ← parse_signed(iso.slice(0, 4) ⊥ "")
+    let signed mo ← parse_signed(iso.slice(5, 7) ⊥ "")
+    let signed d ← parse_signed(iso.slice(8, 10) ⊥ "")
+    let signed h ← parse_signed(iso.slice(11, 13) ⊥ "")
+    let signed mi ← parse_signed(iso.slice(14, 16) ⊥ "")
+    let signed se ← parse_signed(iso.slice(17, 19) ⊥ "")
+    mut signed yy ← y
+
+    if mo ≼ 2 {
+        yy ← yy - 1
+    }
+
+    let signed era ← yy / 400
+    let signed yoe ← yy - era * 400
+    let signed mp ← when mo ≻ 2 then mo - 3 else mo + 9
+    let signed doy ← (153 * mp + 2) / 5 + d - 1
+    let signed doe ← yoe * 365 + yoe / 4 - yoe / 100 + doy
+    let signed days ← era * 146097 + doe - 719468
+    return days * 86400 + h * 3600 + mi * 60 + se
+}
+
+fn now_epoch() → signed ⇥ string {
+    mut value cap ← null
+
+    do {
+        let value c ← process.capture(["date", "-u", "+%s"])
+        cap ← c
+    }
+    catch err {
+        throw "date failed: §"(err)
+    }
+
+    let signed st ↤ (value.get(cap, "status")) ⊥ -1
+
+    if st ≢ 0 then throw "date failed with status §"(st)
+
+    let string out ↤ (value.get(cap, "stdout")) ⊥ ""
+    return parse_signed(out)
+}
+
+fn has_label(value item, string label) → bool {
+    let value labels_v ← value.get(item, "labels")
+
+    if ¬ value.is_list(labels_v) then return false
+
+    let list<value> labs ↤ labels_v ⊥ empty
+    let string want ← label.trim().lowercase()
+
+    for from labs let l {
+        let value nm ← value.get(l, "name")
+        let string name ↤ nm ⊥ ""
+
+        if name.trim().lowercase() ≡ want then return true
+    }
+
+    return false
+}
+
+fn label_names_csv(value item) → string {
+    let value labels_v ← value.get(item, "labels")
+
+    if ¬ value.is_list(labels_v) then return ""
+
+    let list<value> labs ↤ labels_v ⊥ empty
+    mut list<string> names ← empty
+
+    for from labs let l {
+        let value nm ← value.get(l, "name")
+        let string name ↤ nm ⊥ ""
+
+        if name.trim() ≢ "" {
+            names.append(name.trim())
+        }
+    }
+
+    return names.join(", ")
+}
+
+fn contains_signed(list<signed> xs, signed needle) → bool {
+    for from xs let x {
+        if x ≡ needle then return true
+    }
+
+    return false
+}
+
+@ public
+fn is_stuck_age(signed created_epoch, signed now_s, signed min_age_s) → bool {
+    return created_epoch ≻ 0 and now_s - created_epoch ≽ min_age_s
+}
+
+@ public
+fn has_sweep_marker(string text, string head_sha) → bool {
+    if head_sha ≡ "" then return false
+
+    return text.contains("§§§"(MARKER_PREFIX, head_sha, " "))
+}
+
+fn gh_call(GhCfg cfg, string method, string path, string body, string accept) async → GhResponse ⇥ string {
+    let string url ← when path.starts_with("http") then path else cfg.base + path
+    mut map<string, string> headers ← empty
+    headers["Accept"] ← accept
+    headers["Authorization"] ← "Bearer §"(cfg.token)
+    headers["User-Agent"] ← "airmada-stuck-pr-sweep"
+    headers["X-GitHub-Api-Version"] ← "2022-11-28"
+
+    if body ≢ "" {
+        headers["Content-Type"] ← "application/json"
+    }
+
+    mut response.Response resp ← response.Response {}
+
+    do {
+        let response.Response r ↢ send_request(method, url, headers, body)
+        resp ← r
+    }
+    catch err {
+        throw "GitHub § § transport error: §"(method, path, err)
+    }
+
+    return GhResponse { status ← resp.status, body ← resp.body }
+}
+
+fn gh_json(GhCfg cfg, string method, string path, string body) async → value ⇥ string {
+    let GhResponse r ↢ gh_call(cfg, method, path, body, "application/vnd.github+json")
+
+    if r.status ≺ 200 or r.status ≽ 300 {
+        throw "GitHub § § HTTP §: §"(method, path, r.status, clip(r.body.trim(), 300))
+    }
+
+    let string trimmed ← r.body.trim()
+
+    if trimmed ≡ "" then return null
+
+    mut value parsed ← null
+
+    do {
+        let json doc ← json.parse(trimmed)
+        parsed ↤ doc
+    }
+    catch err {
+        throw "GitHub § § returned invalid JSON: §"(method, clip(path, 120), err)
+    }
+
+    return parsed
+}
+
+fn scan_issue_digits(string text, signed start, signed n) → string {
+    mut string digits ← ""
+
+    for range start ‥ n let j {
+        let string d ← text.slice(j, j + 1) ⊥ ""
+
+        if ¬ is_digit(d) then break
+
+        digits ← digits + d
+    }
+
+    return digits
+}
+
+fn maybe_append_issue_num(string digits, signed pr_num, mut list<signed> out) → void {
+    if digits.length() ≡ 0 or digits.length() ≻ 6 {
+        return
+    }
+
+    let signed num ← parse_signed(digits)
+
+    if num ≻ 0 and num ≢ pr_num and ¬ contains_signed(out, num) {
+        out.append(num)
+    }
+}
+
+@ public
+fn extract_issue_nums(string text, signed pr_num) → list<signed> {
+    mut list<signed> out ← empty
+    let signed n ← text.length()
+    mut signed i ← 0
+
+    for ∞ while i ≺ n and out.length() ≺ 6 {
+        let string ch ← text.slice(i, i + 1) ⊥ ""
+
+        if ch ≡ "#" {
+            let string digits ← scan_issue_digits(text, i + 1, n)
+            maybe_append_issue_num(digits, pr_num, mut out)
+            i ← i + 1 + digits.length()
+            continue
+        }
+
+        i ← i + 1
+    }
+
+    return out
+}
+
+fn strip_lockfile_diff(string diff) → string {
+    let list<string> lines ← diff.split("\n")
+    mut list<string> kept ← empty
+    mut bool skipping ← false
+
+    for from lines let line {
+        if line.starts_with("diff --git ") {
+            skipping ← line.starts_with("diff --git a/Cargo.lock ")
+        }
+
+        if ¬ skipping {
+            kept.append(line)
+        }
+    }
+
+    return kept.join("\n")
+}
+
+fn is_word_char(string ch) → bool {
+    return (ch ≽ "a" and ch ≼ "z") or (ch ≽ "A" and ch ≼ "Z") or is_digit(ch)
+}
+
+fn is_mention_char(string ch) → bool {
+    return is_word_char(ch) or ch ≡ "-"
+}
+
+fn sanitize_mentions(string s) → string {
+    mut string out ← ""
+    let signed n ← s.length()
+    mut signed i ← 0
+
+    for ∞ while i ≺ n {
+        let string ch ← s.slice(i, i + 1) ⊥ ""
+
+        if ch ≡ "@" and (i ≡ 0 or (s.slice(i - 1, i) ⊥ "") ≢ "`") {
+            mut signed j ← i + 1
+
+            for ∞ while j ≺ n and is_mention_char(s.slice(j, j + 1) ⊥ "") {
+                j ← j + 1
+            }
+
+            if j ≻ i + 1 {
+                let string mention ← s.slice(i, j) ⊥ ""
+                out ← out + "`§`"(mention)
+                i ← j
+                continue
+            }
+        }
+
+        out ← out + ch
+        i ← i + 1
+    }
+
+    return out
+}
+
+fn closing_keyword_len(string low, signed i) → signed {
+    for from ["closes", "closed", "close", "fixes", "fixed", "fix", "resolves", "resolved", "resolve"] let kw {
+        let signed n ← kw.length()
+
+        if i + n ≼ low.length() and (low.slice(i, i + n) ⊥ "") ≡ kw {
+            return n
+        }
+    }
+
+    return 0
+}
+
+fn has_closing_issue_target(string low, signed start, signed n) → bool {
+    mut signed j ← start
+    mut signed spaces ← 0
+
+    for ∞ while j ≺ n and (low.slice(j, j + 1) ⊥ "") ≡ " " {
+        j ← j + 1
+        spaces ← spaces + 1
+    }
+
+    if spaces ≡ 0 or j + 1 ≽ n {
+        return false
+    }
+
+    return (low.slice(j, j + 1) ⊥ "") ≡ "#" and is_digit(low.slice(j + 1, j + 2) ⊥ "")
+}
+
+@ public
+fn sanitize_closing_keywords(string s) → string {
+    let string low ← s.lowercase()
+    mut string out ← ""
+    let signed n ← s.length()
+    mut signed i ← 0
+
+    for ∞ while i ≺ n {
+        let signed kl ← closing_keyword_len(low, i)
+        let string prev ← when i ≻ 0 then s.slice(i - 1, i) ⊥ "" else ""
+        let bool boundary ← i ≡ 0 or (¬ is_word_char(prev) and prev ≢ "_")
+
+        if kl ≻ 0 and boundary and has_closing_issue_target(low, i + kl, n) {
+            out ← out + "relates to"
+            i ← i + kl
+            continue
+        }
+
+        out ← out + (s.slice(i, i + 1) ⊥ "")
+        i ← i + 1
+    }
+
+    return out
+}
+
+@ public
+fn sanitize_body(string s) → string {
+    let string cleaned ← s.replace("\r\n", "\n").replace("\r", "\n")
+    return sanitize_closing_keywords(sanitize_mentions(cleaned)).trim()
+}
+
+fn extract_json_object(string raw) → string {
+    let string s ← raw.trim()
+
+    if s.starts_with("{") and s.ends_with("}") {
+        return s
+    }
+
+    mut signed first ← -1
+    mut signed last ← -1
+
+    for range 0 ‥ s.length() let i {
+        if (s.slice(i, i + 1) ⊥ "") ≡ "{" {
+            first ← i
+            break
+        }
+    }
+
+    for range 0 ‥ s.length() let j {
+        let signed idx ← s.length() - 1 - j
+
+        if (s.slice(idx, idx + 1) ⊥ "") ≡ "}" {
+            last ← idx
+            break
+        }
+    }
+
+    if first ≽ 0 and last ≻ first {
+        return s.slice(first, last + 1) ⊥ ""
+    }
+
+    return ""
+}
+
+fn verdict_steps(value root) → list<string> {
+    mut list<string> out ← empty
+    let value steps_v ← value.get(root, "rescue_steps")
+
+    if ¬ value.is_list(steps_v) then return out
+
+    let list<value> items ↤ steps_v ⊥ empty
+
+    for range 0 ‥ items.length() let i {
+        if out.length() ≽ MAX_RESCUE_STEPS then break
+
+        let string step ← sanitize_body(items[i] ↦ string ⊥ "")
+
+        if step ≢ "" {
+            out.append(clip(step, 300))
+        }
+    }
+
+    return out
+}
+
+@ public
+fn parse_verdict(string raw, mut SweepVerdict out) → string ⇥ string {
+    let string json_text ← extract_json_object(raw)
+
+    if json_text ≡ "" then throw "sweep output contained no JSON object"
+
+    mut value root ← null
+
+    do {
+        let json doc ← json.parse(json_text)
+        root ↤ doc
+    }
+    catch err {
+        throw "sweep returned malformed JSON: §"(err)
+    }
+
+    if root ≡ null or ¬ value.is_map(root) {
+        throw "sweep JSON is not an object"
+    }
+
+    let string verdict ← (value.get(root, "verdict") ↦ string ⊥ "").trim().lowercase()
+    let string summary ← clip(sanitize_body(value.get(root, "summary") ↦ string ⊥ ""), 300)
+    let string reason ← clip(sanitize_body(value.get(root, "reason") ↦ string ⊥ ""), 2000)
+    let list<string> steps ← verdict_steps(root)
+
+    if verdict ∉ ["rescue", "close", "needs-human"] then throw "invalid verdict '§'"(verdict)
+
+    if summary ≡ "" or reason ≡ "" {
+        throw "verdict=§ missing summary/reason"(verdict)
+    }
+
+    if verdict ≡ "rescue" and steps.length() ≡ 0 {
+        throw "verdict=rescue without rescue_steps"
+    }
+
+    mut string fu_title ← ""
+    mut string fu_body ← ""
+
+    if verdict ≡ "close" {
+        let value fu ← value.get(root, "followup")
+
+        if fu ≢ null and value.is_map(fu) {
+            fu_title ← clip((value.get(fu, "title") ↦ string ⊥ "").trim(), 120)
+            fu_body ← clip(sanitize_body(value.get(fu, "body") ↦ string ⊥ ""), 6000)
+        }
+
+        if fu_title ≡ "" or fu_body ≡ "" {
+            throw "verdict=close without followup title/body"
+        }
+    }
+
+    out.verdict ← verdict
+    out.summary ← summary
+    out.reason ← reason
+    out.rescue_steps ← steps
+    out.followup_title ← fu_title
+    out.followup_body ← fu_body
+    return verdict
+}
+
+fn fetch_open_issues_index(GhCfg cfg, string out_path) async → void ⇥ string {
+    mut list<string> lines ← empty
+    lines.append("# Open issues on § (grep before filing a follow-up to avoid duplicates)"(cfg.repo))
+    lines.append("")
+    mut signed count ← 0
+    let signed max_issues ← ISSUE_PAGE_SIZE * OPEN_ISSUE_MAX_PAGES
+
+    for range 1 ‥ OPEN_ISSUE_MAX_PAGES + 1 let page {
+        if count ≽ max_issues then break
+
+        let value arr ↢ gh_json(cfg, "GET", "/repos/§/issues?state=open&per_page=§&page=§"(cfg.repo, ISSUE_PAGE_SIZE, page), "")
+
+        if ¬ value.is_list(arr) then break
+
+        let list<value> items ↤ arr ⊥ empty
+
+        if items.length() ≡ 0 then break
+
+        for from items let it {
+            if ¬ value.is_null(value.get(it, "pull_request")) then continue
+
+            let signed num ↤ (value.get(it, "number")) ⊥ 0
+            let string title ↤ (value.get(it, "title")) ⊥ ""
+            let string labels ← label_names_csv(it)
+            lines.append("- #§ [§]: §"(num, labels, title))
+            count ← count + 1
+
+            if count ≽ max_issues then break
+        }
+
+        if items.length() ≺ ISSUE_PAGE_SIZE then break
+    }
+
+    do {
+        fs.write_file(out_path, lines.join("\n") + "\n")
+    }
+    catch err {
+        throw "cannot write open issues index: §"(err)
+    }
+}
+
+fn maybe_append_candidate(value pr, string repo, signed now_s, signed min_age_s, mut list<PrItem> all) → void {
+    if (value.get(pr, "draft") ↦ string ⊥ "").trim().lowercase() ≡ "true" then return
+
+    if has_label(pr, IGNORE_LABEL) then return
+
+    let string head_repo ← (value.find(pr, "head.repo.full_name") ↦ string ⊥ "").trim().lowercase()
+
+    if head_repo ≢ repo.trim().lowercase() then return
+
+    let string created ← (value.get(pr, "created_at") ↦ string ⊥ "").trim()
+    let signed created_epoch ← iso_epoch(created)
+
+    if ¬ is_stuck_age(created_epoch, now_s, min_age_s) then return
+
+    let signed num ↤ (value.get(pr, "number")) ⊥ 0
+    let string head_sha ← (value.find(pr, "head.sha") ↦ string ⊥ "").trim()
+    let string head_ref ← (value.find(pr, "head.ref") ↦ string ⊥ "").trim()
+
+    if num ≼ 0 or ¬ is_hex_sha_text(head_sha) {
+        return
+    }
+
+    all.append(PrItem { number ← num, title ↤ (value.get(pr, "title")) ⊥ "", created_at ← created, created_epoch ← created_epoch, head_sha ← head_sha, head_ref ← head_ref })
+}
+
+fn is_hex_sha_text(string s) → bool {
+    let string t ← s.trim()
+
+    if t.length() ≢ 40 then return false
+
+    for range 0 ‥ 40 let i {
+        let string ch ← t.slice(i, i + 1) ⊥ ""
+        let bool ok ← is_digit(ch) or (ch ≽ "a" and ch ≼ "f") or (ch ≽ "A" and ch ≼ "F")
+
+        if ¬ ok then return false
+    }
+
+    return true
+}
+
+fn sort_oldest_first(mut list<PrItem> all) → void {
+    for range 1 ‥ all.length() let i {
+        let PrItem cur ← all[i]
+        mut signed k ← i
+
+        for ∞ while k ≻ 0 and all[k - 1].created_epoch ≻ cur.created_epoch {
+            all[k] ← all[k - 1]
+            k ← k - 1
+        }
+
+        all[k] ← cur
+    }
+}
+
+fn find_stuck_prs(GhCfg cfg, signed now_s, signed min_age_s) async → list<PrItem> ⇥ string {
+    mut list<PrItem> all ← empty
+
+    for range 1 ‥ MAX_PULL_PAGES + 1 let page {
+        let value arr ↢ gh_json(cfg, "GET", "/repos/§/pulls?state=open&sort=created&direction=asc&per_page=§&page=§"(cfg.repo, PULL_PAGE_SIZE, page), "")
+
+        if ¬ value.is_list(arr) then break
+
+        let list<value> items ↤ arr ⊥ empty
+        let signed before ← all.length()
+
+        for from items let pr {
+            maybe_append_candidate(pr, cfg.repo, now_s, min_age_s, mut all)
+        }
+
+        if items.length() ≺ PULL_PAGE_SIZE or (all.length() ≡ before and items.length() ≡ 0) {
+            break
+        }
+    }
+
+    sort_oldest_first(mut all)
+    return all
+}
+
+fn fetch_pr_comments_text(GhCfg cfg, signed pr_num) async → string ⇥ string {
+    mut list<string> bodies ← empty
+
+    for range 1 ‥ 3 let page {
+        let value arr ↢ gh_json(cfg, "GET", "/repos/§/issues/§/comments?per_page=§&page=§"(cfg.repo, pr_num, COMMENT_PAGE_SIZE, page), "")
+
+        if ¬ value.is_list(arr) then break
+
+        let list<value> items ↤ arr ⊥ empty
+
+        if items.length() ≡ 0 then break
+
+        for from items let c {
+            bodies.append(value.get(c, "body") ↦ string ⊥ "")
+        }
+
+        if items.length() ≺ COMMENT_PAGE_SIZE then break
+    }
+
+    return bodies.join("\n")
+}
+
+fn append_issue_comments(GhCfg cfg, signed inum, mut list<string> lines) async → void {
+    mut value comments ← null
+
+    do {
+        let value c ↢ gh_json(cfg, "GET", "/repos/§/issues/§/comments?per_page=§"(cfg.repo, inum, COMMENT_PAGE_SIZE), "")
+        comments ← c
+    }
+    catch err {
+        let string ? ← "§"(err)
+        return
+    }
+
+    if comments ≡ null or ¬ value.is_list(comments) {
+        return
+    }
+
+    let list<value> cs ↤ comments ⊥ empty
+    let signed total ← cs.length()
+    let signed start ← when total ≻ 6 then total - 6 else 0
+
+    for range start ‥ total let idx {
+        let value c ← cs[idx]
+        let string trimmed ← (value.get(c, "body") ↦ string ⊥ "").trim()
+
+        if trimmed ≡ "" then continue
+
+        let string author ↤ (value.find(c, "user.login")) ⊥ "?"
+        let string created ↤ (value.get(c, "created_at")) ⊥ ""
+        lines.append("")
+        lines.append("### Comment by § (§):"(author, created))
+        lines.append(clip(trimmed, 1500))
+    }
+}
+
+fn build_one_issue_block(GhCfg cfg, signed inum) async → string {
+    mut value iss ← null
+
+    do {
+        let value v ↢ gh_json(cfg, "GET", "/repos/§/issues/§"(cfg.repo, inum), "")
+        iss ← v
+    }
+    catch err {
+        let string ? ← "§"(err)
+        return ""
+    }
+
+    if iss ≡ null or value.is_null(iss) {
+        return ""
+    }
+
+    let string title ↤ (value.get(iss, "title")) ⊥ ""
+    let string state ↤ (value.get(iss, "state")) ⊥ ""
+    let string body ↤ (value.get(iss, "body")) ⊥ ""
+    let string labels ← label_names_csv(iss)
+    mut list<string> lines ← empty
+    lines.append("## Issue #§ (§; §): §"(inum, state, labels, title))
+    lines.append("")
+    lines.append(clip(body, 3000))
+    let void ? ↢ append_issue_comments(cfg, inum, mut lines)
+    return lines.join("\n")
+}
+
+fn build_issues_context(GhCfg cfg, list<signed> nums) async → string ⇥ string {
+    mut list<string> blocks ← empty
+
+    for from nums let inum {
+        let string block ↢ build_one_issue_block(cfg, inum)
+
+        if block ≢ "" {
+            blocks.append(block)
+        }
+    }
+
+    return blocks.join("\n\n")
+}
+
+fn check_run_line(value r, mut signed failing) → string {
+    let string status ← (value.get(r, "status") ↦ string ⊥ "").trim().lowercase()
+    let string concl ← (value.get(r, "conclusion") ↦ string ⊥ "").trim().lowercase()
+    let string name ← (value.get(r, "name") ↦ string ⊥ "?").trim()
+
+    if status ≢ "completed" then return "- pending: §"(name)
+
+    if concl ∉ ["success", "neutral", "skipped"] {
+        failing ← failing + 1
+        return "- § (§): §"(concl, name, clip(value.get(r, "html_url") ↦ string ⊥ "", 160))
+    }
+
+    return ""
+}
+
+fn summarize_checks(GhCfg cfg, string head_sha) async → string {
+    mut list<string> lines ← empty
+
+    do {
+        let value runs ↢ gh_json(cfg, "GET", "/repos/§/commits/§/check-runs?per_page=100"(cfg.repo, head_sha), "")
+        let value arr ← value.get(runs, "check_runs")
+
+        if value.is_list(arr) {
+            let list<value> items ↤ arr ⊥ empty
+            mut signed failing ← 0
+
+            for from items let r {
+                let string line ← check_run_line(r, mut failing)
+
+                if line ≢ "" {
+                    lines.append(line)
+                }
+            }
+
+            lines.append("total=§ failing=§"(items.length(), failing))
+        }
+    }
+    catch err {
+        lines.append("(check-runs unavailable: §)"(clip("§"(err), 200)))
+    }
+
+    if lines.length() ≡ 0 {
+        lines.append("(no check runs on head SHA)")
+    }
+
+    return lines.join("\n")
+}
+
+fn summarize_reviews(GhCfg cfg, signed pr_num) async → string {
+    mut list<string> lines ← empty
+
+    do {
+        let value arr ↢ gh_json(cfg, "GET", "/repos/§/pulls/§/reviews?per_page=50"(cfg.repo, pr_num), "")
+
+        if value.is_list(arr) {
+            let list<value> items ↤ arr ⊥ empty
+            let signed total ← items.length()
+            let signed start ← when total ≻ 12 then total - 12 else 0
+
+            for range start ‥ total let idx {
+                let value r ← items[idx]
+                let string author ↤ (value.find(r, "user.login")) ⊥ "?"
+                let string state ← (value.get(r, "state") ↦ string ⊥ "").trim()
+                let string body ← clip((value.get(r, "body") ↦ string ⊥ "").trim(), 600)
+                lines.append("- §: § §"(author, state, body))
+            }
+        }
+    }
+    catch err {
+        lines.append("(reviews unavailable: §)"(clip("§"(err), 200)))
+    }
+
+    if lines.length() ≡ 0 {
+        lines.append("(no reviews)")
+    }
+
+    return lines.join("\n")
+}
+
+fn summarize_files(GhCfg cfg, signed pr_num) async → string {
+    mut list<string> lines ← empty
+
+    do {
+        let value arr ↢ gh_json(cfg, "GET", "/repos/§/pulls/§/files?per_page=100"(cfg.repo, pr_num), "")
+
+        if value.is_list(arr) {
+            let list<value> items ↤ arr ⊥ empty
+
+            for range 0 ‥ items.length() let i {
+                if i ≽ 40 {
+                    lines.append("… (§ more files)"(items.length() - 40))
+                    break
+                }
+
+                let value f ← items[i]
+                lines.append("- § (§ +§/−§) changed § lines"(value.get(f, "filename") ↦ string ⊥ "?", value.get(f, "status") ↦ string ⊥ "?", value.get(f, "additions") ↦ signed ⊥ 0, value.get(f, "deletions") ↦ signed ⊥ 0, value.get(f, "changes") ↦ signed ⊥ 0))
+            }
+        }
+    }
+    catch err {
+        lines.append("(files unavailable: §)"(clip("§"(err), 200)))
+    }
+
+    if lines.length() ≡ 0 {
+        lines.append("(no files)")
+    }
+
+    return lines.join("\n")
+}
+
+fn fetch_pr_diff(GhCfg cfg, signed pr_num) async → string {
+    mut GhResponse resp ← GhResponse {}
+
+    do {
+        let GhResponse r ↢ gh_call(cfg, "GET", "/repos/§/pulls/§"(cfg.repo, pr_num), "", "application/vnd.github.diff")
+        resp ← r
+    }
+    catch err {
+        return "(diff unavailable: §)"(clip("§"(err), 200))
+    }
+
+    if resp.status ≽ 200 and resp.status ≺ 300 and resp.body.trim() ≢ "" {
+        return strip_lockfile_diff(resp.body)
+    }
+
+    return "(diff unavailable: HTTP §)"(resp.status)
+}
+
+fn system_prompt_text() → string {
+    mut list<string> lines ← empty
+    lines.append("You are the Stuck PR Sweeper. You have read-only tools (`read_file`, `list_dir`, `grep`); you cannot modify files, run shell commands, or mutate GitHub. A separate script applies your verdict.")
+    lines.append("The PR has been open longer than the stuck threshold. Determine whether it can be rescued as-is, must be closed with a follow-up issue preserving salvageable work, or needs a human decision.")
+    lines.append("")
+    lines.append("Output ONLY a single valid JSON object with this exact shape:")
+    lines.append(«{"verdict":"rescue"|"close"|"needs-human","summary":"one concise line","reason":"evidence-backed explanation","rescue_steps":["concrete step"],"followup":{"title":"...","body":"..."}}»)
+    lines.append("- `rescue` requires 1 to 6 concrete rescue_steps. Use when the intent is clear, scope is coherent, the premise still holds on live main, and blockers are mechanical/transient (awaiting review, pending or clearly fixable checks, behind base, resolvable conflict, missing requeue).")
+    lines.append("- `close` requires followup with title and Markdown body. Use only when the PR is unrescuable as-is: premise obsolete/superseded/duplicated/already on main, incoherent or oversized scope beyond salvage, abandoned/broken head, wrong direction per rulings, or duplicate PR. The followup body must preserve salvageable intent (link this PR, head branch + SHA), state verifiable `### Done when` criteria, and name the first concrete step.")
+    lines.append("- `needs-human` requires no steps/followup. Use whenever uncertain, evidence is thin, or a language/policy/human ruling is needed. When in doubt, choose needs-human — never guess a destructive close.")
+    lines.append("- Cite exact checks, reviews, labels, linked issues/rulings, file paths, and SHAs. Do not invent failures you did not observe.")
+    lines.append("- Do not include anything before or after the JSON object.")
+    return lines.join("\n")
+}
+
+fn build_pr_prompt(GhCfg cfg, value pr, PrItem item, string checks_md, string reviews_md, string files_md, string diff_clean, string diff_path, string issues_md, string comments_text, string open_issues_path) → string {
+    let string title ↤ (value.get(pr, "title")) ⊥ item.title
+    let string body ↤ (value.get(pr, "body")) ⊥ ""
+    let string author ↤ (value.find(pr, "user.login")) ⊥ "?"
+    let string labels ← label_names_csv(pr)
+    let string mergeable ← (value.get(pr, "mergeable_state") ↦ string ⊥ "?").trim()
+    let string base_ref ← (value.find(pr, "base.ref") ↦ string ⊥ "?").trim()
+    let string shown ← clip(diff_clean, INLINE_DIFF_CAP)
+    let string trunc ← when diff_clean.length() ≻ INLINE_DIFF_CAP then "\n[TRUNCATED at ~30 KB of § bytes; full diff: §]"(diff_clean.length(), diff_path) else ""
+
+    mut list<string> lines ← empty
+    lines.append("You are the Stuck PR Sweeper for `§`, PR #§."(cfg.repo, item.number))
+    lines.append("")
+    lines.append("# PR #§: §"(item.number, title))
+    lines.append("- Author: §; created: §; updated: §"(author, item.created_at, value.get(pr, "updated_at") ↦ string ⊥ "?"))
+    lines.append("- Base: §; head: § @ §; mergeable_state: §"(base_ref, item.head_ref, clip(item.head_sha, 40), mergeable))
+    lines.append("- Labels: §"(when labels ≡ "" then "(none)" else labels))
+    lines.append("")
+    lines.append(clip(body, 6000))
+    lines.append("")
+    lines.append("# Check runs on head SHA")
+    lines.append(checks_md)
+    lines.append("")
+    lines.append("# Reviews (latest last)")
+    lines.append(reviews_md)
+    lines.append("")
+    lines.append("# Changed files")
+    lines.append(files_md)
+    lines.append("")
+    lines.append("# Linked issues & comments (check for **Ruling:** or mid-thread changes)")
+    lines.append(when issues_md.trim() ≢ "" then issues_md else "(no linked issues)")
+    lines.append("")
+    lines.append("# PR comments (recent)")
+    lines.append(clip(comments_text, 6000))
+    lines.append("")
+    lines.append("# PR diff (Cargo.lock omitted; full diff at §)"(diff_path))
+    lines.append("```diff")
+    lines.append(shown)
+    lines.append("```§"(trunc))
+    lines.append("")
+    lines.append("# Instructions")
+    lines.append("1. Verify the PR premise against the live checkout (`read_file`/`grep`): is the work already on main, superseded, or still missing?")
+    lines.append("2. Classify by the system rules: rescue (viable, mechanical blockers), close (unrescuable as-is, with a salvage-preserving followup), or needs-human (uncertain/ruling). Grep § before proposing a followup title to avoid duplicates."(open_issues_path))
+    lines.append("3. For close, the followup body must include `### Done when` with in-lane verifiable criteria and the salvage refs (PR #, head branch § @ §)."(item.head_ref, clip(item.head_sha, 40)))
+    return lines.join("\n")
+}
+
+fn legatus_bin_path() → string {
+    let string explicit ← env_or(["AIRMADA_LEGATUS_BIN"], "")
+
+    if explicit ≢ "" then return explicit
+
+    let string home ← env_or(["HOME"], "")
+
+    if home ≢ "" {
+        let string candidate ← "§/.local/bin/legatus"(home)
+
+        if fs.is_regular(candidate) then return candidate
+    }
+
+    return "legatus"
+}
+
+fn run_legatus(SweepEnv env, string sys_path, string prompt_path) → string ⇥ string {
+    let list<string> argv ← [env.legatus_bin, "--system-file", sys_path, "--prompt-file", prompt_path, "--gateway", env.gateway, "--model", env.model, "--api-key", env.api_key, "--max-steps", "§"(env.max_steps), "--read-only"]
+    let list<string> scrub ← ["GH_TOKEN", "GITHUB_TOKEN", "AIRMADA_FORGE_TOKEN", "AIRMADA_MANAGED_LLM_TOKEN", "AIRMADA_LLM_API_KEY"]
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← env.workspace, env_remove ← scrub }
+    mut value cap ← null
+
+    do {
+        let value c ← process.capture_with(argv, opts)
+        cap ← c
+    }
+    catch err {
+        throw "legatus failed to launch: §"(err)
+    }
+
+    let signed st ↤ (value.get(cap, "status")) ⊥ -1
+    let string out ↤ (value.get(cap, "stdout")) ⊥ ""
+    let string err_out ↤ (value.get(cap, "stderr")) ⊥ ""
+
+    if st ≢ 0 then throw "legatus exited §: §"(st, clip(err_out.trim(), 300))
+
+    return out
+}
+
+fn marker_line(PrItem item, string verdict) → string {
+    return "§§ verdict=§ -->"(MARKER_PREFIX, item.head_sha, verdict)
+}
+
+fn post_comment(GhCfg cfg, signed pr_num, string comment_body) async → void ⇥ string {
+    let string req ← «{"body":§}»(json_quote(comment_body))
+    let GhResponse r ↢ gh_call(cfg, "POST", "/repos/§/issues/§/comments"(cfg.repo, pr_num), req, "application/vnd.github+json")
+
+    if r.status ≺ 200 or r.status ≽ 300 {
+        throw "comment on PR #§ failed (HTTP §): §"(pr_num, r.status, clip(r.body.trim(), 200))
+    }
+}
+
+fn ensure_label(GhCfg cfg, string name, string color, string desc) async → void {
+    let string body ← «{"name":§,"color":§,"description":§}»(json_quote(name), json_quote(color), json_quote(desc))
+
+    do {
+        let GhResponse r ↢ gh_call(cfg, "POST", "/repos/§/labels"(cfg.repo), body, "application/vnd.github+json")
+        let string ? ← "§"(r.status)
+    }
+    catch err {
+        let string ? ← "§"(err)
+    }
+}
+
+fn add_labels(GhCfg cfg, signed pr_num, list<string> labels) async → void ⇥ string {
+    mut list<string> quoted ← empty
+
+    for from labels let l {
+        quoted.append(json_quote(l))
+    }
+
+    let string body ← «{"labels":[§]}»(quoted.join(","))
+    let GhResponse r ↢ gh_call(cfg, "POST", "/repos/§/issues/§/labels"(cfg.repo, pr_num), body, "application/vnd.github+json")
+
+    if r.status ≺ 200 or r.status ≽ 300 {
+        throw "label PR #§ failed (HTTP §): §"(pr_num, r.status, clip(r.body.trim(), 200))
+    }
+}
+
+fn remove_label(GhCfg cfg, signed pr_num, string label) async → void {
+    do {
+        let GhResponse r ↢ gh_call(cfg, "DELETE", "/repos/§/issues/§/labels/§"(cfg.repo, pr_num, label), "", "application/vnd.github+json")
+        let string ? ← "§"(r.status)
+    }
+    catch err {
+        let string ? ← "§"(err)
+    }
+}
+
+fn find_open_issue_by_exact_title(GhCfg cfg, string title) async → signed ⇥ string {
+    for range 1 ‥ OPEN_ISSUE_MAX_PAGES + 1 let page {
+        let value arr ↢ gh_json(cfg, "GET", "/repos/§/issues?state=open&per_page=§&page=§"(cfg.repo, ISSUE_PAGE_SIZE, page), "")
+
+        if ¬ value.is_list(arr) then break
+
+        let list<value> items ↤ arr ⊥ empty
+
+        for from items let it {
+            if ¬ value.is_null(value.get(it, "pull_request")) then continue
+
+            if (value.get(it, "title") ↦ string ⊥ "").trim() ≡ title.trim() then return value.get(it, "number") ↦ signed ⊥ 0
+        }
+
+        if items.length() ≺ ISSUE_PAGE_SIZE then break
+    }
+
+    return 0
+}
+
+fn create_followup_issue(GhCfg cfg, PrItem item, SweepVerdict v, string job_id) async → signed ⇥ string {
+    let signed existing ↢ find_open_issue_by_exact_title(cfg, v.followup_title)
+
+    if existing ≻ 0 then return existing
+
+    let string footer ← when job_id ≢ "" then "\n\n---\nFiled by stuck PR sweep (PR #§ closed as unrescuable; salvage: branch `§` @ `§`; Airmada job `§`)."(item.number, item.head_ref, clip(item.head_sha, 40), job_id) else "\n\n---\nFiled by stuck PR sweep (PR #§ closed as unrescuable; salvage: branch `§` @ `§`)."(item.number, item.head_ref, clip(item.head_sha, 40))
+    let string body_s ← v.followup_body + footer
+    let string req ← «{"title":§,"labels":[§,§],"body":§}»(json_quote(v.followup_title), json_quote(OPT_IN_LABEL), json_quote(TRIAGE_LABEL), json_quote(body_s))
+    let value created ↢ gh_json(cfg, "POST", "/repos/§/issues"(cfg.repo), req)
+    let signed num ↤ (value.get(created, "number")) ⊥ 0
+
+    if num ≼ 0 then throw "followup creation returned no number"
+
+    return num
+}
+
+fn close_pr(GhCfg cfg, signed pr_num) async → void ⇥ string {
+    let GhResponse r ↢ gh_call(cfg, "PATCH", "/repos/§/pulls/§"(cfg.repo, pr_num), «{"state":"closed"}», "application/vnd.github+json")
+
+    if r.status ≺ 200 or r.status ≽ 300 {
+        throw "close PR #§ failed (HTTP §): §"(pr_num, r.status, clip(r.body.trim(), 200))
+    }
+}
+
+fn verdict_comment(PrItem item, SweepVerdict v, string extra_line) async → string {
+    mut list<string> lines ← empty
+    lines.append(marker_line(item, v.verdict))
+    lines.append("**Stuck PR sweep: §** — §"(v.verdict, v.summary))
+    lines.append("")
+    lines.append(clip(v.reason, 2000))
+
+    if v.verdict ≡ "rescue" {
+        lines.append("")
+        lines.append("Rescue steps:")
+
+        for range 0 ‥ v.rescue_steps.length() let i {
+            lines.append("§. §"(i + 1, v.rescue_steps[i]))
+        }
+    }
+
+    if extra_line ≢ "" {
+        lines.append("")
+        lines.append(extra_line)
+    }
+
+    lines.append("")
+    lines.append("_Sweep marker for head `§`; a new push re-arms the sweep._"(clip(item.head_sha, 40)))
+    return lines.join("\n")
+}
+
+fn apply_verdict(GhCfg cfg, SweepEnv env, PrItem item, SweepVerdict v) async → string ⇥ string {
+    if v.verdict ≡ "rescue" {
+        let string comment ↢ verdict_comment(item, v, "")
+        let void ? ↢ post_comment(cfg, item.number, comment)
+        let void ? ↢ remove_label(cfg, item.number, STUCK_LABEL)
+        return "rescued"
+    }
+
+    if v.verdict ≡ "needs-human" {
+        let string comment ↢ verdict_comment(item, v, "Labeling `§` for an operator decision; not closing."(NEEDS_HUMAN_LABEL))
+        let void ? ↢ post_comment(cfg, item.number, comment)
+        let void ? ↢ ensure_label(cfg, NEEDS_HUMAN_LABEL, "d93f0b", "Airmada stuck sweep needs an operator decision")
+        let void ? ↢ add_labels(cfg, item.number, [NEEDS_HUMAN_LABEL])
+        return "needs-human"
+    }
+
+    let signed fu ↢ create_followup_issue(cfg, item, v, env.job_id)
+    let string comment ↢ verdict_comment(item, v, "Closing in favor of follow-up #§, which preserves the salvage refs above."(fu))
+    let void ? ↢ post_comment(cfg, item.number, comment)
+    let void ? ↢ close_pr(cfg, item.number)
+    return "closed → #§"(fu)
+}
+
+fn sweep_one_pr(GhCfg cfg, SweepEnv env, PrItem item, string open_issues_path) async → PrResult ⇥ string {
+    let string pr_path ← "/repos/§/pulls/§"(cfg.repo, item.number)
+    let value pr ↢ gh_json(cfg, "GET", pr_path, "")
+
+    if pr ≡ null or ¬ value.is_map(pr) {
+        throw "PR #§ detail unavailable"(item.number)
+    }
+
+    let string comments_text ↢ fetch_pr_comments_text(cfg, item.number)
+
+    if has_sweep_marker(comments_text, item.head_sha) then return PrResult { number ← item.number, label ← "skipped (already swept at head)", summary ← "marker present" }
+
+    let string checks_md ↢ summarize_checks(cfg, item.head_sha)
+    let string reviews_md ↢ summarize_reviews(cfg, item.number)
+    let string files_md ↢ summarize_files(cfg, item.number)
+    let string title ↤ (value.get(pr, "title")) ⊥ item.title
+    let string body ↤ (value.get(pr, "body")) ⊥ ""
+    let list<signed> inums ← extract_issue_nums("§\n§"(title, body), item.number)
+    let string issues_md ↢ build_issues_context(cfg, inums)
+    let string raw_diff ↢ fetch_pr_diff(cfg, item.number)
+    let string diff_clean ← strip_lockfile_diff(raw_diff)
+    let string diff_path ← "§/pr-§.diff"(env.tmp_dir, item.number)
+
+    do {
+        fs.write_file(diff_path, diff_clean)
+    }
+    catch err {
+        throw "cannot write PR diff: §"(err)
+    }
+
+    if env.dry_run {
+        console.out ⇇ "  dry-run: PR #§ diff=§ bytes checks=§ lines files=§ lines issues=[§]\n"(item.number, diff_clean.length(), checks_md.split("\n").length(), files_md.split("\n").length(), inums.length())
+        return PrResult { number ← item.number, label ← "dry:stuck", summary ← "would evaluate" }
+    }
+
+    let string prompt_text ← build_pr_prompt(cfg, pr, item, checks_md, reviews_md, files_md, diff_clean, diff_path, issues_md, comments_text, open_issues_path)
+    let string prompt_path ← "§/prompt-§.md"(env.tmp_dir, item.number)
+    let string sys_path ← "§/system.md"(env.tmp_dir)
+
+    do {
+        fs.write_file(prompt_path, prompt_text)
+        fs.write_file(sys_path, system_prompt_text())
+    }
+    catch err {
+        throw "cannot write prompt files: §"(err)
+    }
+
+    let string out ← run_legatus(env, sys_path, prompt_path)
+    mut SweepVerdict v ← SweepVerdict {}
+    let string verdict ← parse_verdict(out, mut v)
+
+    if verdict ∉ ["rescue", "close", "needs-human"] then throw "unexpected verdict §"(verdict)
+
+    let string applied ↢ apply_verdict(cfg, env, item, v)
+    return PrResult { number ← item.number, label ← "§ (§)"(applied, verdict), summary ← v.summary }
+}
+
+main async {
+    let string dry_env ← env_or(["STUCK_SWEEP_DRY_RUN"], "")
+    let bool dry_run ← dry_env ≡ "1" or dry_env.lowercase() ≡ "true"
+    let string repo ← env_or(["GITHUB_REPOSITORY"], "")
+    let string token ← env_or(["GH_TOKEN", "GITHUB_TOKEN"], "")
+    let string workspace ← env_or(["GITHUB_WORKSPACE", "REPO_DIR"], "")
+    mut string workspace_abs ← workspace
+
+    if workspace_abs ≡ "" {
+        workspace_abs ← "."
+    }
+
+    let string tmp_root ← env_or(["RUNNER_TEMP", "TMPDIR"], "/tmp")
+    let string job_id ← env_or(["AIRMADA_JOB_ID"], "")
+    let string suffix ← when job_id ≢ "" then job_id else "§"(process.pid())
+    let string tmp_dir ← "§/stuck-pr-sweep-§"(tmp_root, suffix)
+    let signed max_prs_raw_n ← parse_signed(env_or(["MAX_PRS", "STUCK_SWEEP_MAX_PRS"], ""))
+    let signed max_prs ← when max_prs_raw_n ≻ 0 then max_prs_raw_n else DEFAULT_MAX_PRS
+    let signed age_h_raw_n ← parse_signed(env_or(["STUCK_SWEEP_MIN_AGE_HOURS"], ""))
+    let signed age_h ← when age_h_raw_n ≻ 0 then age_h_raw_n else DEFAULT_MIN_AGE_HOURS
+
+    do {
+        if repo ≡ "" then throw "GITHUB_REPOSITORY is required"
+
+        if token ≡ "" then throw "GH_TOKEN is required"
+
+        do {
+            fs.create_dir(tmp_dir)
+        }
+        catch err {
+            throw "cannot create temp dir '§': §"(tmp_dir, err)
+        }
+
+        let string base ← trim_trailing_slash(env_or(["GITHUB_API_URL", "AIRMADA_FORGE_API_URL"], "https://api.github.com"))
+        let GhCfg cfg ← GhCfg { base ← base, repo ← repo, token ← token }
+        let string gateway ← env_or(["AIRMADA_MANAGED_LLM_GATEWAY", "AIRMADA_LLM_GATEWAY"], "")
+        let string api_key ← env_or(["AIRMADA_MANAGED_LLM_TOKEN", "AIRMADA_LLM_API_KEY"], "")
+        let string model ← env_or(["STUCK_SWEEP_MODEL"], DEFAULT_MODEL)
+        let signed max_steps_n ← parse_signed(env_or(["STUCK_SWEEP_MAX_STEPS"], "24"))
+        let signed max_steps ← when max_steps_n ≻ 0 then max_steps_n else 24
+        let SweepEnv env ← SweepEnv { workspace ← workspace_abs, tmp_dir ← tmp_dir, legatus_bin ← legatus_bin_path(), gateway ← gateway, api_key ← api_key, model ← model, job_id ← job_id, max_prs ← max_prs, min_age_s ← age_h * 3600, max_steps ← max_steps, dry_run ← dry_run }
+
+        if ¬ dry_run and (gateway ≡ "" or api_key ≡ "") {
+            throw "AIRMADA_LLM_GATEWAY and AIRMADA_LLM_API_KEY are required"
+        }
+
+        let signed now_s ← now_epoch()
+        console.out ⇇ "Stuck PR sweep: repo=§ threshold=§h max_prs=§ dry_run=§\n"(repo, age_h, max_prs, when dry_run then "true" else "false")
+
+        let list<PrItem> candidates ↢ find_stuck_prs(cfg, now_s, env.min_age_s)
+
+        if candidates.length() ≡ 0 {
+            console.out ⇇ "No stuck PRs older than §h.\n"(age_h)
+        }
+        else {
+            console.out ⇇ "§ stuck candidate(s) (oldest first); evaluating up to § this run.\n"(candidates.length(), max_prs)
+            let string open_issues_path ← "§/open-issues.md"(tmp_dir)
+            let void ? ↢ fetch_open_issues_index(cfg, open_issues_path)
+
+            mut list<PrResult> rows ← empty
+            mut signed evaluated ← 0
+
+            for from candidates let item {
+                if evaluated ≽ max_prs then break
+
+                console.out ⇇ "=== PR #§: § (created §, head §) ===\n"(item.number, item.title, item.created_at, clip(item.head_sha, 10))
+
+                do {
+                    let PrResult r ↢ sweep_one_pr(cfg, env, item, open_issues_path)
+                    rows.append(r)
+
+                    if r.label ≢ "skipped (already swept at head)" {
+                        evaluated ← evaluated + 1
+                    }
+                }
+                catch err {
+                    evaluated ← evaluated + 1
+                    console.out ⇇ "PR #§: error (no marker written): §\n"(item.number, clip("§"(err), 400))
+                    rows.append(PrResult { number ← item.number, label ← "error (no marker)", summary ← clip("§"(err), 160) })
+                }
+            }
+
+            console.out ⇇ "\n| PR | Outcome | Summary |\n|---|---|---|\n"
+
+            for from rows let r {
+                console.out ⇇ "| #§ | § | § |\n"(r.number, r.label, r.summary)
+            }
+
+            console.out ⇇ "\nEvaluated § of § candidate(s) this run.\n"(evaluated, candidates.length())
+        }
+    }
+    catch err {
+        console.err ⇇ "stuck-pr-sweep error: §\n"(err)
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+
+describe "stuck age and sweep marker" {
+    test "is_stuck_age enforces the threshold inclusively" {
+        assert is_stuck_age(0, 100000, 7200) ≡ false
+        assert is_stuck_age(100000 - 7199, 100000, 7200) ≡ false
+        assert is_stuck_age(100000 - 7200, 100000, 7200) ≡ true
+        assert is_stuck_age(100000 - 90000, 100000, 7200) ≡ true
+    }
+
+    test "has_sweep_marker matches only the current head SHA" {
+        let string text ← "hello\n<!-- stuck-pr-sweep sha=93ae9b44364bcad6eec50a7590ec869546167440 verdict=rescue -->\nbye"
+        assert has_sweep_marker(text, "93ae9b44364bcad6eec50a7590ec869546167440")
+        assert ¬ has_sweep_marker(text, "0000000000000000000000000000000000000000")
+        assert ¬ has_sweep_marker(text, "")
+    }
+}
+
+describe "verdict validation fails closed" {
+    test "parse_verdict accepts rescue, close, and needs-human shapes" {
+        do {
+            mut SweepVerdict v ← SweepVerdict {}
+            let string v1 ← parse_verdict(«{"verdict":"rescue","summary":"viable","reason":"checks green","rescue_steps":["re-request review"]}», mut v)
+            assert v1 ≡ "rescue"
+            assert v.rescue_steps.length() ≡ 1
+            let string v2 ← parse_verdict(«{"verdict":"close","summary":"obsolete","reason":"already on main","followup":{"title":"Redo X","body":"### Done when\n- done"}}», mut v)
+            assert v2 ≡ "close"
+            assert v.followup_title ≡ "Redo X"
+            let string v3 ← parse_verdict(«{"verdict":"needs-human","summary":"unclear","reason":"policy question"}», mut v)
+            assert v3 ≡ "needs-human"
+        }
+        catch err {
+            let string ? ← "§"(err)
+            assert false
+        }
+    }
+
+    test "parse_verdict rejects close without followup and rescue without steps" {
+        do {
+            mut SweepVerdict v ← SweepVerdict {}
+            let string ? ← parse_verdict(«{"verdict":"close","summary":"obsolete","reason":"stale"}», mut v)
+            assert false
+        }
+        catch err1 {
+            let string ? ← "§"(err1)
+        }
+
+        do {
+            mut SweepVerdict v ← SweepVerdict {}
+            let string ? ← parse_verdict(«{"verdict":"rescue","summary":"ok","reason":"fine","rescue_steps":[]}», mut v)
+            assert false
+        }
+        catch err2 {
+            let string ? ← "§"(err2)
+        }
+
+        do {
+            mut SweepVerdict v ← SweepVerdict {}
+            let string ? ← parse_verdict("not json at all", mut v)
+            assert false
+        }
+        catch err3 {
+            let string ? ← "§"(err3)
+        }
+    }
+
+    test "sanitize rewrites closing keywords and mentions in followup bodies" {
+        assert sanitize_closing_keywords("Closes #42 and fixes #7") ≡ "relates to #42 and relates to #7"
+        assert sanitize_body("ping @alice about #9") ≡ "ping `@alice` about #9"
+    }
+
+    test "extract_issue_nums deduplicates and excludes self PR number" {
+        let list<signed> nums ← extract_issue_nums("Fix #100 and #200, relates to #100 and #999", 999)
+        assert nums.length() ≡ 2
+        assert nums[0] ≡ 100
+        assert nums[1] ≡ 200
+    }
+}
