@@ -227,19 +227,7 @@ fn block_diverges(block: &HirBlock) -> bool {
 
 /// The binding a nil-guard statement `si x est nihil { …exit… }` tests, from
 /// the HIR shape alone (the emitter confirms the binding is rebindable).
-pub(crate) fn nil_guard_candidate(expr: &HirExpression) -> Option<DefId> {
-    let HirExpressionKind::If {
-        cond,
-        then_block,
-        then_catch: None,
-        else_block: None,
-    } = &expr.kind
-    else {
-        return None;
-    };
-    if !block_diverges(then_block) {
-        return None;
-    }
+pub(crate) fn nil_guard_cond_candidate(cond: &HirExpression) -> Option<DefId> {
     match &cond.kind {
         HirExpressionKind::TypeCheck {
             positive: true,
@@ -259,6 +247,22 @@ pub(crate) fn nil_guard_candidate(expr: &HirExpression) -> Option<DefId> {
     }
 }
 
+pub(crate) fn nil_guard_candidate(expr: &HirExpression) -> Option<DefId> {
+    let HirExpressionKind::If {
+        cond,
+        then_block,
+        then_catch: None,
+        else_block: None,
+    } = &expr.kind
+    else {
+        return None;
+    };
+    if !block_diverges(then_block) {
+        return None;
+    }
+    nil_guard_cond_candidate(cond)
+}
+
 /// Emit a nil-guard statement as `let Some(x) = &x else { …exit… };` when
 /// every later use of `x` in its block can read the rebound reference.
 /// `false` leaves the statement to the ordinary `if`.
@@ -276,13 +280,30 @@ pub(crate) fn try_generate_guard_rebinding(
     else {
         return Ok(false);
     };
+    if !block_diverges(then_block) {
+        return Ok(false);
+    }
+    try_generate_nil_guard_rebinding(codegen, types, writer, policy, cond, then_block, uses)
+}
+
+/// Same as [`try_generate_guard_rebinding`] for a borrowed condition and
+/// diverging branch block without requiring a materialized `If` node.
+pub(crate) fn try_generate_nil_guard_rebinding(
+    codegen: &RustCodegen<'_>,
+    types: &TypeTable,
+    writer: &mut radix_codegen_shared::CodeWriter,
+    policy: ExprEmitPolicy,
+    cond: &HirExpression,
+    then_block: &HirBlock,
+    uses: &[(HirId, Option<TypeId>)],
+) -> Result<bool, CodegenError> {
     if !codegen.in_body() {
         return Ok(false);
     }
     let Some(def_id) = null_check_target(codegen, types, cond, false) else {
         return Ok(false);
     };
-    if nil_guard_candidate(expr) != Some(def_id) || codegen.guard_shadow_banned(def_id) {
+    if nil_guard_cond_candidate(cond) != Some(def_id) || codegen.guard_shadow_banned(def_id) {
         return Ok(false);
     }
     // The occurrence collector records the binding path's storage type. A

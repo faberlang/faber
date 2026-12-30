@@ -14,7 +14,7 @@
 //! and `perge` returns to it while `rumpe` skips it.
 
 use super::super::trap_form::{self, TrapKind};
-use super::{CodegenError, ExprEmitter, HirBlock, HirExpression, HirExpressionKind};
+use super::{CodegenError, ExprEmitter, HirExpression, HirExpressionKind};
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{DefId, HirNonNullKind};
 
@@ -31,10 +31,10 @@ impl MapSizeGuard {
     /// The guard for a loop over `iter` with body `body`, or `None` when
     /// `iter` is not a map local or parameter that the body bracket-stores
     /// into.
-    pub(super) fn detect(
+    pub(super) fn detect_in_view(
         emitter: &ExprEmitter<'_, '_>,
         iter: &HirExpression,
-        body: &HirBlock,
+        view: radix_codegen_shared::for_guards::ForGuardView<'_>,
     ) -> Option<Self> {
         let source = match &iter.kind {
             HirExpressionKind::NonNull(inner, HirNonNullKind::Value) => inner,
@@ -43,7 +43,7 @@ impl MapSizeGuard {
         let HirExpressionKind::Path(def) = &source.kind else {
             return None;
         };
-        if !body_bracket_stores_into(body, *def) {
+        if !view_bracket_stores_into(view, *def) {
             return None;
         }
         Some(Self {
@@ -104,10 +104,13 @@ impl MapSizeGuard {
     }
 }
 
-/// Whether `body` holds a bracket store `place[k] ← v` whose `place` is the
+/// Whether `view` holds a bracket store `place[k] ← v` whose `place` is the
 /// local or parameter `def`. Same sameness rule as the MIR lowering
 /// (`body_bracket_stores_into`) and the check-time loop shape.
-fn body_bracket_stores_into(body: &HirBlock, def: DefId) -> bool {
+fn view_bracket_stores_into(
+    view: radix_codegen_shared::for_guards::ForGuardView<'_>,
+    def: DefId,
+) -> bool {
     struct Stores {
         def: DefId,
         found: bool,
@@ -139,6 +142,6 @@ fn body_bracket_stores_into(body: &HirBlock, def: DefId) -> bool {
         }
     }
     let mut stores = Stores { def, found: false };
-    stores.visit_block(body);
+    view.visit_with(&mut stores);
     stores.found
 }

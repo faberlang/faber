@@ -14,10 +14,11 @@ use super::super::trap_form;
 use super::map_size_guard::MapSizeGuard;
 use super::{
     CodegenError, DefId, ExprEmitter, HirBlock, HirExpression, HirExpressionKind, HirForMode,
-    HirRangeKind, Type, TypeId, TypeTable, generate_block_with_emitter, type_from_id,
+    HirRangeKind, Type, TypeId, TypeTable, type_from_id,
 };
 use crate::stmt::{counted_list_fill_range_bounds, generate_handled_stmt};
 use crate::types::type_to_rust;
+use radix_codegen_shared::for_guards::ForGuardView;
 use radix_hir::{HirCatch, HirLiteral, HirStatementKind};
 use radix_intrinsics::IntrinsicId;
 use radix_types::{NumericWidth, Primitive, SemanticMutability};
@@ -30,10 +31,17 @@ fn generate_plain_loop_body(
     emitter: &mut ExprEmitter<'_, '_>,
     block: &HirBlock,
 ) -> Result<(), CodegenError> {
+    generate_plain_loop_body_view(emitter, ForGuardView::new(block, 0, None, None, None))
+}
+
+fn generate_plain_loop_body_view(
+    emitter: &mut ExprEmitter<'_, '_>,
+    view: ForGuardView<'_>,
+) -> Result<(), CodegenError> {
     let saved = emitter.policy.loop_break_label;
     emitter.policy = emitter.policy.with_loop_break_label(None);
-    let bases = super::super::range_index_proof::push_body_read_bases(emitter, block)?;
-    let result = generate_block_with_emitter(emitter, block);
+    let bases = super::super::range_index_proof::push_view_read_bases(emitter, view)?;
+    let result = super::super::block::generate_for_guard_view_with_emitter(emitter, view);
     if bases {
         super::super::range_index_proof::pop_body_read_bases(emitter);
     }
@@ -80,15 +88,14 @@ pub(in crate::expr) fn generate_for_expr_with_emitter(
     let binding = *binding;
     let mutable_binder = *mutable;
     let thread_lane = filum.is_some();
-    let materialized = radix_codegen_shared::for_guards::materialize_for_guards(
+    let view = ForGuardView::new(
         body,
         *guard_prelude_len,
         guard.as_ref(),
         filter.as_deref(),
         loop_expr.ty,
     );
-    let block = materialized.as_ref();
-    let proven_list = list_length_range_proof(emitter, mode, iter, block, catch);
+    let proven_list = list_length_range_proof(emitter, mode, iter, view, catch);
     if let Some(list) = proven_list {
         emitter.codegen.push_range_list_index_binding(list, binding);
     }
@@ -112,7 +119,7 @@ pub(in crate::expr) fn generate_for_expr_with_emitter(
         mutable_binder,
         thread_lane,
         iter,
-        block,
+        view,
         catch,
     );
     if range_fact.is_some() {
@@ -136,58 +143,102 @@ fn generate_for_expr_with_emitter_inner(
     mutable_binder: bool,
     thread_lane: bool,
     iter: &HirExpression,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     catch: Option<&HirCatch>,
 ) -> Result<(), CodegenError> {
     if thread_lane && emitter.codegen.current_kernel() {
-        if super::tensor_loop_access::try_emit_kernel_lane_loop(
-            emitter,
-            mode,
-            coordinates,
-            binding,
-            thread_lane,
-            iter,
-            block,
-            catch,
-        )? {
-            return Ok(());
-        }
-        // The pool admits one input and output; scoped dense lane sets also
-        // support multiple tensors, with a checked fallback on runtime decline.
-        if super::tensor_loop_access::try_emit_kernel_plain_lane_loop(
-            emitter,
-            mode,
-            coordinates,
-            binding,
-            thread_lane,
-            iter,
-            block,
-            catch,
-        )? {
-            return Ok(());
-        }
-        if super::tensor_loop_access::try_emit_loop_access(
-            emitter,
-            mode,
-            coordinates,
-            binding,
-            thread_lane,
-            iter,
-            block,
-            catch,
-        )? {
-            return Ok(());
+        if let Some(block) = view.as_unguarded_block() {
+            if super::tensor_loop_access::try_emit_kernel_lane_loop(
+                emitter,
+                mode,
+                coordinates,
+                binding,
+                thread_lane,
+                iter,
+                block,
+                catch,
+            )? {
+                return Ok(());
+            }
+            // The pool admits one input and output; scoped dense lane sets also
+            // support multiple tensors, with a checked fallback on runtime decline.
+            if super::tensor_loop_access::try_emit_kernel_plain_lane_loop(
+                emitter,
+                mode,
+                coordinates,
+                binding,
+                thread_lane,
+                iter,
+                block,
+                catch,
+            )? {
+                return Ok(());
+            }
+            if super::tensor_loop_access::try_emit_loop_access(
+                emitter,
+                mode,
+                coordinates,
+                binding,
+                thread_lane,
+                iter,
+                block,
+                catch,
+            )? {
+                return Ok(());
+            }
+        } else if view.guard.is_none()
+            && view.filter.is_some()
+            && matches!(mode, HirForMode::From)
+            && catch.is_none()
+            && matches!(
+                iter_source_type(iter, emitter.types),
+                Some(Type::Tensor(_, _))
+            )
+        {
+            // Filter-only tensor lane loops can still match the tensor access planners.
+            let materialized = view.materialize();
+            let block = materialized.as_ref();
+            if super::tensor_loop_access::try_emit_kernel_lane_loop(
+                emitter,
+                mode,
+                coordinates,
+                binding,
+                thread_lane,
+                iter,
+                block,
+                catch,
+            )? || super::tensor_loop_access::try_emit_kernel_plain_lane_loop(
+                emitter,
+                mode,
+                coordinates,
+                binding,
+                thread_lane,
+                iter,
+                block,
+                catch,
+            )? || super::tensor_loop_access::try_emit_loop_access(
+                emitter,
+                mode,
+                coordinates,
+                binding,
+                thread_lane,
+                iter,
+                block,
+                catch,
+            )? {
+                return Ok(());
+            }
         }
         // The sequential coordinate fallback preserves view shifts and edge
         // semantics through checked indices when the dense forms decline.
-        if try_emit_coordinate_for_loop(
+        if try_emit_coordinate_for_loop_view(
             emitter,
             mode,
             coordinates,
             binding,
             thread_lane,
             iter,
-            block,
+            view,
             catch,
         )? {
             return Ok(());
@@ -204,33 +255,35 @@ fn generate_for_expr_with_emitter_inner(
     {
         return Ok(());
     }
-    // Rank-three and higher proven ranges take the plain-slice linear form;
-    // rank two keeps its admitted per-row slice form below.
-    if super::tensor_loop_access::try_emit_plain_range_access(
-        emitter,
-        mode,
-        coordinates,
-        binding,
-        thread_lane,
-        iter,
-        block,
-        catch,
-    )? {
-        return Ok(());
+    if let Some(block) = view.as_unguarded_block() {
+        // Rank-three and higher proven ranges take the plain-slice linear form;
+        // rank two keeps its admitted per-row slice form below.
+        if super::tensor_loop_access::try_emit_plain_range_access(
+            emitter,
+            mode,
+            coordinates,
+            binding,
+            thread_lane,
+            iter,
+            block,
+            catch,
+        )? {
+            return Ok(());
+        }
+        if super::tensor_loop_access::try_emit_nested_range_access(
+            emitter,
+            mode,
+            coordinates,
+            binding,
+            thread_lane,
+            iter,
+            block,
+            catch,
+        )? {
+            return Ok(());
+        }
     }
-    if super::tensor_loop_access::try_emit_nested_range_access(
-        emitter,
-        mode,
-        coordinates,
-        binding,
-        thread_lane,
-        iter,
-        block,
-        catch,
-    )? {
-        return Ok(());
-    }
-    generate_for_expr_without_nested_access(
+    generate_for_expr_without_nested_access_view(
         emitter,
         mode,
         coordinates,
@@ -238,7 +291,7 @@ fn generate_for_expr_with_emitter_inner(
         mutable_binder,
         thread_lane,
         iter,
-        block,
+        view,
         catch,
     )
 }
@@ -416,7 +469,7 @@ fn list_length_range_proof(
     emitter: &ExprEmitter<'_, '_>,
     mode: HirForMode,
     iter: &HirExpression,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     catch: Option<&HirCatch>,
 ) -> Option<DefId> {
     if mode != HirForMode::Range {
@@ -456,7 +509,7 @@ fn list_length_range_proof(
         list_root: emitter.codegen.alias_bind_root(list),
         safe: true,
     };
-    radix_hir::visit::HirVisitor::visit_block(&mut safety, block);
+    view.visit_with(&mut safety);
     if let Some(catch) = catch {
         radix_hir::visit::HirVisitor::visit_block(&mut safety, &catch.body);
     }
@@ -613,6 +666,30 @@ pub(super) fn generate_for_expr_without_nested_access(
     block: &HirBlock,
     catch: Option<&HirCatch>,
 ) -> Result<(), CodegenError> {
+    generate_for_expr_without_nested_access_view(
+        emitter,
+        mode,
+        coordinates,
+        binding,
+        mutable_binder,
+        thread_lane,
+        iter,
+        ForGuardView::new(block, 0, None, None, None),
+        catch,
+    )
+}
+
+fn generate_for_expr_without_nested_access_view(
+    emitter: &mut ExprEmitter<'_, '_>,
+    mode: HirForMode,
+    coordinates: &[(DefId, radix_lexer::Symbol)],
+    binding: DefId,
+    mutable_binder: bool,
+    thread_lane: bool,
+    iter: &HirExpression,
+    view: ForGuardView<'_>,
+    catch: Option<&HirCatch>,
+) -> Result<(), CodegenError> {
     if mode == HirForMode::Range
         && let HirExpressionKind::Range {
             start, end, step, ..
@@ -627,40 +704,65 @@ pub(super) fn generate_for_expr_without_nested_access(
             start,
             step.as_deref(),
             direction,
-            block,
+            view,
             catch,
         );
     }
-    if super::tensor_loop_access::try_emit_loop_access(
-        emitter,
-        mode,
-        coordinates,
-        binding,
-        thread_lane,
-        iter,
-        block,
-        catch,
-    )? {
-        return Ok(());
+    if let Some(block) = view.as_unguarded_block() {
+        if super::tensor_loop_access::try_emit_loop_access(
+            emitter,
+            mode,
+            coordinates,
+            binding,
+            thread_lane,
+            iter,
+            block,
+            catch,
+        )? {
+            return Ok(());
+        }
+    } else if view.guard.is_none()
+        && view.filter.is_some()
+        && thread_lane
+        && matches!(mode, HirForMode::From)
+        && catch.is_none()
+        && matches!(
+            iter_source_type(iter, emitter.types),
+            Some(Type::Tensor(_, _))
+        )
+    {
+        let materialized = view.materialize();
+        if super::tensor_loop_access::try_emit_loop_access(
+            emitter,
+            mode,
+            coordinates,
+            binding,
+            thread_lane,
+            iter,
+            materialized.as_ref(),
+            catch,
+        )? {
+            return Ok(());
+        }
     }
-    if try_emit_coordinate_for_loop(
+    if try_emit_coordinate_for_loop_view(
         emitter,
         mode,
         coordinates,
         binding,
         thread_lane,
         iter,
-        block,
+        view,
         catch,
     )? {
         return Ok(());
     }
     // Tuus cursor expressions also have Type::Cursor, so consume their
     // provenance before the generic cursor iteration arm materializes them.
-    if try_emit_tuus_cursor_for_loop(emitter, mode, binding, iter, block, catch)? {
+    if try_emit_tuus_cursor_for_loop(emitter, mode, binding, iter, view, catch)? {
         return Ok(());
     }
-    if try_emit_bound_live_tuus_cursor_for_loop(emitter, mode, binding, iter, block, catch)? {
+    if try_emit_bound_live_tuus_cursor_for_loop(emitter, mode, binding, iter, view, catch)? {
         return Ok(());
     }
     if try_emit_typed_for_loop(
@@ -671,24 +773,27 @@ pub(super) fn generate_for_expr_without_nested_access(
         mutable_binder,
         thread_lane,
         iter,
-        block,
+        view,
         catch,
     )? {
         return Ok(());
     }
-    if let (Some(reservation), Some(lists)) = (
-        emitter.counted_list_reservation,
-        emitter.counted_list_fill.clone(),
-    ) && try_emit_counted_list_fill(
-        emitter,
-        mode,
-        binding,
-        iter,
-        block,
-        catch,
-        reservation,
-        &lists,
-    )? {
+    if let Some(block) = view.as_unguarded_block()
+        && let (Some(reservation), Some(lists)) = (
+            emitter.counted_list_reservation,
+            emitter.counted_list_fill.clone(),
+        )
+        && try_emit_counted_list_fill(
+            emitter,
+            mode,
+            binding,
+            iter,
+            block,
+            catch,
+            reservation,
+            &lists,
+        )?
+    {
         return Ok(());
     }
 
@@ -713,7 +818,7 @@ pub(super) fn generate_for_expr_without_nested_access(
         }
     }
     emitter.writer.write(" ");
-    generate_braced_loop_body_with_cape(emitter, block, catch, loop_label)
+    generate_braced_loop_body_view_with_cape(emitter, view, catch, loop_label)
 }
 
 pub(in crate::expr) fn threaded_lockstep() -> CodegenError {
@@ -749,19 +854,13 @@ pub(in crate::expr) fn try_generate_handled_loop_expr_with_emitter(
             loop_ty,
             loop_body,
         }) => {
-            let guarded = radix_codegen_shared::for_guards::materialize_for_guards(
-                loop_body,
-                guard_prelude_len,
-                guard,
-                filter,
-                loop_ty,
-            );
+            let guarded = ForGuardView::new(loop_body, guard_prelude_len, guard, filter, loop_ty);
             generate_lockstep_for_expr_with_emitter(
                 emitter,
                 sources,
                 coordinates,
                 bindings,
-                guarded.as_ref(),
+                guarded,
                 Some(catch),
             )?;
             Ok(true)
@@ -829,15 +928,29 @@ fn generate_braced_loop_body_with_cape(
     catch: Option<&HirCatch>,
     loop_label: Option<&'static str>,
 ) -> Result<(), CodegenError> {
-    let Some(catch) = catch else {
-        return generate_plain_loop_body(emitter, block);
-    };
-    generate_handled_loop_body_block_with_emitter(emitter, block, catch, loop_label)
+    generate_braced_loop_body_view_with_cape(
+        emitter,
+        ForGuardView::new(block, 0, None, None, None),
+        catch,
+        loop_label,
+    )
 }
 
-fn generate_handled_loop_body_block_with_emitter(
+fn generate_braced_loop_body_view_with_cape(
     emitter: &mut ExprEmitter<'_, '_>,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
+    catch: Option<&HirCatch>,
+    loop_label: Option<&'static str>,
+) -> Result<(), CodegenError> {
+    let Some(catch) = catch else {
+        return generate_plain_loop_body_view(emitter, view);
+    };
+    generate_handled_loop_body_block_view_with_emitter(emitter, view, catch, loop_label)
+}
+
+fn generate_handled_loop_body_block_view_with_emitter(
+    emitter: &mut ExprEmitter<'_, '_>,
+    view: ForGuardView<'_>,
     catch: &HirCatch,
     loop_label: Option<&'static str>,
 ) -> Result<(), CodegenError> {
@@ -849,8 +962,11 @@ fn generate_handled_loop_body_block_with_emitter(
     emitter.writer.writeln("{");
     emitter.writer.indented(|writer| {
         let mut inner_emitter = ExprEmitter::new(codegen, types, writer, policy);
-        result =
-            super::super::generate_handled_loop_body_with_emitter(&mut inner_emitter, block, catch);
+        result = super::super::generate_handled_loop_guard_view_with_emitter(
+            &mut inner_emitter,
+            view,
+            catch,
+        );
         if result.is_ok() {
             // A loop body expects a unit tail: the handled match result is
             // dropped here, so terminate it as a statement (E0308 otherwise).
@@ -862,18 +978,18 @@ fn generate_handled_loop_body_block_with_emitter(
     Ok(())
 }
 
-pub(in crate::expr) fn generate_loop_body_with_cape(
+fn generate_loop_body_view_with_cape(
     emitter: &mut ExprEmitter<'_, '_>,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     catch: Option<&HirCatch>,
     loop_label: Option<&'static str>,
 ) -> Result<(), CodegenError> {
     let Some(catch) = catch else {
-        return generate_plain_loop_body(emitter, block);
+        return generate_plain_loop_body_view(emitter, view);
     };
     let saved = emitter.policy.loop_break_label;
     emitter.policy = emitter.policy.with_loop_break_label(loop_label);
-    let result = super::super::generate_handled_loop_body_with_emitter(emitter, block, catch);
+    let result = super::super::generate_handled_loop_guard_view_with_emitter(emitter, view, catch);
     emitter.policy = emitter.policy.with_loop_break_label(saved);
     result?;
     emitter.writer.newline();
@@ -885,7 +1001,7 @@ fn try_emit_bound_live_tuus_cursor_for_loop(
     mode: HirForMode,
     binding: DefId,
     iter: &HirExpression,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     catch: Option<&HirCatch>,
 ) -> Result<bool, CodegenError> {
     if !matches!(mode, HirForMode::From) {
@@ -921,7 +1037,7 @@ fn try_emit_bound_live_tuus_cursor_for_loop(
     emitter.writer.write(" = ");
     write_scrinium_from_runtime_frame_var(emitter, frame_prefix, "runtime_frame", payload_ty)?;
     emitter.writer.writeln(";");
-    generate_loop_body_after_scope_lets(emitter, block, catch, loop_label, &[binding_name])?;
+    generate_loop_body_view_after_scope_lets(emitter, view, catch, loop_label, &[binding_name])?;
     emitter.writer.writeln("}");
     Ok(true)
 }
@@ -930,58 +1046,80 @@ fn try_emit_bound_live_tuus_cursor_for_loop(
 /// braces. A plain body with no tail value, label scope or `perge` routing
 /// joins that scope when its top-level declarations shadow none of
 /// `scope_names`; every other body keeps its block.
-pub(in crate::expr) fn generate_loop_body_after_scope_lets(
+pub(in crate::expr) fn generate_loop_body_view_after_scope_lets(
     emitter: &mut ExprEmitter<'_, '_>,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     catch: Option<&HirCatch>,
     loop_label: Option<&'static str>,
     scope_names: &[&str],
 ) -> Result<(), CodegenError> {
-    if catch.is_none() && body_joins_loop_scope(emitter.codegen, block, scope_names) {
-        generate_loop_body_statements(emitter, block)
+    if catch.is_none() && view_joins_loop_scope(emitter.codegen, view, scope_names) {
+        generate_loop_body_view_statements(emitter, view)
     } else {
-        generate_loop_body_with_cape(emitter, block, catch, loop_label)
+        generate_loop_body_view_with_cape(emitter, view, catch, loop_label)
     }
 }
 
-fn body_joins_loop_scope(
+fn view_joins_loop_scope(
     codegen: &crate::RustCodegen<'_>,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     scope_names: &[&str],
 ) -> bool {
-    block.expr.is_none()
-        && block.breakable.is_none()
-        && codegen.perge_routes().wrapper(block).is_none()
-        && !codegen.is_carried_step_target(block.span)
-        && block.statements.iter().all(|stmt| match &stmt.kind {
+    if let Some(block) = view.as_unguarded_block() {
+        return block.expr.is_none()
+            && block.breakable.is_none()
+            && codegen.perge_routes().wrapper(block).is_none()
+            && !codegen.is_carried_step_target(block.span)
+            && block.statements.iter().all(|stmt| match &stmt.kind {
+                HirStatementKind::Local(local) => {
+                    let name = codegen.resolve_def(local.def_id);
+                    !scope_names.contains(&name) && name != "runtime_frame"
+                }
+                _ => true,
+            });
+    }
+    (view.filter.is_some() || view.tail_expr.is_none())
+        && !codegen.is_carried_step_target(view.body.span)
+        && view.prelude.iter().all(|stmt| match &stmt.kind {
             HirStatementKind::Local(local) => {
                 let name = codegen.resolve_def(local.def_id);
                 !scope_names.contains(&name) && name != "runtime_frame"
             }
             _ => true,
         })
+        && (view.filter.is_some()
+            || view.tail_statements.iter().all(|stmt| match &stmt.kind {
+                HirStatementKind::Local(local) => {
+                    let name = codegen.resolve_def(local.def_id);
+                    !scope_names.contains(&name) && name != "runtime_frame"
+                }
+                _ => true,
+            }))
 }
 
 /// Write a loop body's statements without a block of their own.
-fn generate_loop_body_statements(
+fn generate_loop_body_view_statements(
     emitter: &mut ExprEmitter<'_, '_>,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
 ) -> Result<(), CodegenError> {
-    let codegen = emitter.codegen;
-    let types = emitter.types;
-    let policy = emitter.policy.with_loop_break_label(None);
-    let facts = crate::stmt::LocalUseFacts::collect(&block.statements, None, types);
-    for stmt in &block.statements {
-        crate::stmt::generate_stmt_with_policy_and_hygiene(
-            codegen,
-            stmt,
-            types,
-            emitter.writer,
-            policy,
-            &facts,
-        )?;
+    if let Some(block) = view.as_unguarded_block() {
+        let codegen = emitter.codegen;
+        let types = emitter.types;
+        let policy = emitter.policy.with_loop_break_label(None);
+        let facts = crate::stmt::LocalUseFacts::collect(&block.statements, None, types);
+        for stmt in &block.statements {
+            crate::stmt::generate_stmt_with_policy_and_hygiene(
+                codegen,
+                stmt,
+                types,
+                emitter.writer,
+                policy,
+                &facts,
+            )?;
+        }
+        return Ok(());
     }
-    Ok(())
+    super::super::block::generate_for_guard_view_statements(emitter, view)
 }
 
 pub(super) fn try_emit_coordinate_for_loop(
@@ -994,17 +1132,39 @@ pub(super) fn try_emit_coordinate_for_loop(
     block: &HirBlock,
     catch: Option<&HirCatch>,
 ) -> Result<bool, CodegenError> {
+    try_emit_coordinate_for_loop_view(
+        emitter,
+        mode,
+        coordinates,
+        binding,
+        thread_lane,
+        iter,
+        ForGuardView::new(block, 0, None, None, None),
+        catch,
+    )
+}
+
+fn try_emit_coordinate_for_loop_view(
+    emitter: &mut ExprEmitter<'_, '_>,
+    mode: HirForMode,
+    coordinates: &[(DefId, radix_lexer::Symbol)],
+    binding: DefId,
+    thread_lane: bool,
+    iter: &HirExpression,
+    view: ForGuardView<'_>,
+    catch: Option<&HirCatch>,
+) -> Result<bool, CodegenError> {
     if !matches!(mode, HirForMode::From) || coordinates.is_empty() {
         return Ok(false);
     }
     let iter_ty = iter_source_type(iter, emitter.types);
     match iter_ty {
         Some(Type::Array(_)) => {
-            emit_list_apud_walk(emitter, coordinates, binding, iter, block, catch)?;
+            emit_list_apud_walk(emitter, coordinates, binding, iter, view, catch)?;
             return Ok(true);
         }
         Some(Type::Map(_, _)) => {
-            emit_tabula_apud_walk(emitter, coordinates, binding, iter, block, catch)?;
+            emit_tabula_apud_walk(emitter, coordinates, binding, iter, view, catch)?;
             return Ok(true);
         }
         _ => {}
@@ -1017,7 +1177,7 @@ pub(super) fn try_emit_coordinate_for_loop(
             iter,
             shape,
             thread_lane,
-            block,
+            view,
             catch,
         );
     }
@@ -1065,7 +1225,7 @@ pub(super) fn try_emit_coordinate_for_loop(
     emitter.writer.write(" as usize)][(");
     emitter.writer.write(emitter.codegen.resolve_def(column.0));
     emitter.writer.write(" as usize)].clone(); ");
-    generate_loop_body_with_cape(emitter, block, catch, loop_label)?;
+    generate_loop_body_view_with_cape(emitter, view, catch, loop_label)?;
     emitter.writer.write(" } } }");
     Ok(true)
 }
@@ -1118,7 +1278,7 @@ fn emit_list_apud_walk(
     coordinates: &[(DefId, radix_lexer::Symbol)],
     binding: DefId,
     iter: &HirExpression,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     catch: Option<&HirCatch>,
 ) -> Result<(), CodegenError> {
     let [(index, _)] = coordinates else {
@@ -1148,7 +1308,7 @@ fn emit_list_apud_walk(
     emitter.writer.write(" = ");
     emitter.writer.write(&item);
     emitter.writer.write(".clone(); ");
-    generate_loop_body_with_cape(emitter, block, catch, loop_label)?;
+    generate_loop_body_view_with_cape(emitter, view, catch, loop_label)?;
     emitter.writer.write(" }");
     Ok(())
 }
@@ -1162,12 +1322,12 @@ fn emit_tabula_apud_walk(
     coordinates: &[(DefId, radix_lexer::Symbol)],
     binding: DefId,
     iter: &HirExpression,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     catch: Option<&HirCatch>,
 ) -> Result<(), CodegenError> {
     let key = emitter.codegen.temp_name('t', iter.id.0);
     let item = emitter.codegen.temp_name('i', binding.0);
-    let guard = MapSizeGuard::detect(emitter, iter, block);
+    let guard = MapSizeGuard::detect_in_view(emitter, iter, view);
     let loop_label = if let Some(guard) = &guard {
         guard.write_open(emitter, iter)?;
         None
@@ -1226,7 +1386,7 @@ fn emit_tabula_apud_walk(
     emitter.writer.write(" = ");
     emitter.writer.write(&item);
     emitter.writer.write("; ");
-    generate_loop_body_with_cape(emitter, block, catch, loop_label)?;
+    generate_loop_body_view_with_cape(emitter, view, catch, loop_label)?;
     if guard.is_some() {
         MapSizeGuard::write_close(emitter);
     } else {
@@ -1250,7 +1410,7 @@ fn try_emit_tensor_coordinate_walk(
     iter: &HirExpression,
     shape: radix_types::IndexId,
     thread_lane: bool,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     catch: Option<&HirCatch>,
 ) -> Result<bool, CodegenError> {
     let Some(axes) = index_axes(shape, emitter.types) else {
@@ -1314,7 +1474,7 @@ fn try_emit_tensor_coordinate_walk(
             .write(&coordinate_i64_expression(emitter, *coordinate));
     }
     emitter.writer.write("]); ");
-    generate_loop_body_with_cape(emitter, block, catch, loop_label)?;
+    generate_loop_body_view_with_cape(emitter, view, catch, loop_label)?;
     for _ in coordinates {
         emitter.writer.write(" }");
     }
@@ -1330,7 +1490,7 @@ fn try_emit_typed_for_loop(
     mutable_binder: bool,
     thread_lane: bool,
     iter: &HirExpression,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     catch: Option<&HirCatch>,
 ) -> Result<bool, CodegenError> {
     let iter_ty = iter_source_type(iter, emitter.types);
@@ -1346,7 +1506,7 @@ fn try_emit_typed_for_loop(
             && emitter.codegen.is_failable_def(callee_def)
         {
             generate_failable_sync_generator_for_expr_with_emitter(
-                emitter, binding, iter, block, catch,
+                emitter, binding, iter, view, catch,
             )?;
             return Ok(true);
         }
@@ -1359,7 +1519,7 @@ fn try_emit_typed_for_loop(
             emitter,
             binding,
             iter,
-            block,
+            view,
             ArrayWalk::Owned,
             false,
             catch,
@@ -1374,7 +1534,7 @@ fn try_emit_typed_for_loop(
                 emitter,
                 binding,
                 iter,
-                block,
+                view,
                 ArrayWalk::Owned,
                 false,
                 catch,
@@ -1382,7 +1542,7 @@ fn try_emit_typed_for_loop(
             Ok(true)
         }
         (HirForMode::From, Some(Type::AsyncCursor(_, _))) => {
-            generate_async_cursor_for_expr_with_emitter(emitter, binding, iter, block, catch)?;
+            generate_async_cursor_for_expr_with_emitter(emitter, binding, iter, view, catch)?;
             Ok(true)
         }
         (HirForMode::From, Some(Type::Array(_) | Type::RangedArray { .. })) => {
@@ -1390,7 +1550,7 @@ fn try_emit_typed_for_loop(
                 emitter,
                 binding,
                 iter,
-                block,
+                view,
                 ArrayWalk::Slice,
                 mutable_binder,
                 catch,
@@ -1411,7 +1571,7 @@ fn try_emit_typed_for_loop(
                 emitter,
                 binding,
                 iter,
-                block,
+                view,
                 ArrayWalk::Lista,
                 mutable_binder,
                 catch,
@@ -1424,22 +1584,22 @@ fn try_emit_typed_for_loop(
                 Type::BoundedBytes { .. } | Type::BoundedAscii { .. } | Type::BoundedString { .. },
             ),
         ) => {
-            generate_scalar_buffer_for_expr_with_emitter(emitter, binding, iter, block, catch)?;
+            generate_scalar_buffer_for_expr_with_emitter(emitter, binding, iter, view, catch)?;
             Ok(true)
         }
         (HirForMode::From, Some(Type::Tensor(_, _))) if coordinates.is_empty() => {
-            generate_flat_tensor_for_expr_with_emitter(
+            generate_flat_tensor_for_expr_view_with_emitter(
                 emitter,
                 binding,
                 thread_lane,
                 iter,
-                block,
+                view,
                 catch,
             )?;
             Ok(true)
         }
         (HirForMode::From, Some(Type::Map(_, _))) => {
-            generate_map_for_expr_with_emitter(emitter, binding, iter, block, "values", catch)?;
+            generate_map_for_expr_with_emitter(emitter, binding, iter, view, "values", catch)?;
             Ok(true)
         }
         (HirForMode::From, Some(Type::Set(_))) => {
@@ -1451,7 +1611,7 @@ fn try_emit_typed_for_loop(
             emitter.writer.write(" in (");
             emitter.generate_narrowed_use(iter)?;
             emitter.writer.write(").iter().cloned() ");
-            generate_braced_loop_body_with_cape(emitter, block, catch, loop_label)?;
+            generate_braced_loop_body_view_with_cape(emitter, view, catch, loop_label)?;
             Ok(true)
         }
         (HirForMode::Range, Some(Type::Range(..)))
@@ -1468,18 +1628,18 @@ fn try_emit_typed_for_loop(
             emitter.writer.write(" in ");
             emitter.generate_narrowed_use(iter)?;
             emitter.writer.write(".ambula() ");
-            generate_braced_loop_body_with_cape(emitter, block, catch, loop_label)?;
+            generate_braced_loop_body_view_with_cape(emitter, view, catch, loop_label)?;
             Ok(true)
         }
         (
             HirForMode::Ref,
             Some(Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }),
         ) => {
-            generate_array_index_for_expr_with_emitter(emitter, binding, iter, block, catch)?;
+            generate_array_index_for_expr_with_emitter(emitter, binding, iter, view, catch)?;
             Ok(true)
         }
         (HirForMode::Ref, Some(Type::Map(_, _))) => {
-            generate_map_for_expr_with_emitter(emitter, binding, iter, block, "keys", catch)?;
+            generate_map_for_expr_with_emitter(emitter, binding, iter, view, "keys", catch)?;
             Ok(true)
         }
         _ => Ok(false),
@@ -1491,39 +1651,46 @@ fn try_emit_typed_for_loop(
 // expression emitter, while statements retain their enclosing policy.
 fn emit_iteration_body(
     emitter: &mut ExprEmitter<'_, '_>,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     catch: Option<&HirCatch>,
     statement_policy: crate::expr::ExprEmitPolicy,
     result: &mut Result<(), CodegenError>,
 ) {
     if let Some(catch) = catch {
-        *result = super::super::generate_handled_loop_body_with_emitter(emitter, block, catch);
+        *result = super::super::generate_handled_loop_guard_view_with_emitter(emitter, view, catch);
         if result.is_ok() {
             emitter.writer.newline();
         }
         return;
     }
-    let carried = emitter.codegen.enter_carried_body(block.span);
+    let carried = emitter.codegen.enter_carried_body(view.body.span);
     if let Some(next_label) = &carried.next_label {
         emitter.writer.writeln(&format!("'{next_label}: {{"));
         emitter.writer.indent();
     }
-    for stmt in &block.statements {
-        if result.is_err() {
-            break;
+    if let Some(block) = view.as_unguarded_block() {
+        for stmt in &block.statements {
+            if result.is_err() {
+                break;
+            }
+            *result = generate_handled_stmt(
+                emitter.codegen,
+                stmt,
+                emitter.types,
+                emitter.writer,
+                statement_policy,
+            );
         }
-        *result = generate_handled_stmt(
-            emitter.codegen,
-            stmt,
-            emitter.types,
-            emitter.writer,
-            statement_policy,
-        );
-    }
-    if result.is_ok()
-        && let Some(expr) = &block.expr
-    {
-        *result = emitter.expr(expr);
+        if result.is_ok()
+            && let Some(expr) = &block.expr
+        {
+            *result = emitter.expr(expr);
+        }
+    } else {
+        let saved = emitter.policy;
+        emitter.policy = statement_policy;
+        *result = super::super::block::generate_for_guard_view_inner(emitter, view, None);
+        emitter.policy = saved;
     }
     if carried.next_label.is_some() {
         emitter.writer.ensure_line_start();
@@ -1537,7 +1704,7 @@ fn generate_failable_sync_generator_for_expr_with_emitter(
     emitter: &mut ExprEmitter<'_, '_>,
     binding: DefId,
     iter: &HirExpression,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     catch: Option<&HirCatch>,
 ) -> Result<(), CodegenError> {
     let cursor = emitter.codegen.temp_name('w', binding.0);
@@ -1614,7 +1781,7 @@ fn generate_failable_sync_generator_for_expr_with_emitter(
             loop_emitter.writer.write(" = ");
             loop_emitter.writer.write(&item);
             loop_emitter.writer.writeln(";");
-            emit_iteration_body(&mut loop_emitter, block, catch, policy, &mut result);
+            emit_iteration_body(&mut loop_emitter, view, catch, policy, &mut result);
         });
         inner.writer.writeln("}");
     });
@@ -1637,7 +1804,7 @@ fn generate_async_cursor_for_expr_with_emitter(
     emitter: &mut ExprEmitter<'_, '_>,
     binding: DefId,
     iter: &HirExpression,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     catch: Option<&HirCatch>,
 ) -> Result<(), CodegenError> {
     let cursor = emitter.codegen.temp_name('w', binding.0);
@@ -1723,7 +1890,7 @@ fn generate_async_cursor_for_expr_with_emitter(
             loop_emitter.writer.write(" = ");
             loop_emitter.writer.write(&item);
             loop_emitter.writer.writeln(";");
-            emit_iteration_body(&mut loop_emitter, block, catch, policy, &mut block_result);
+            emit_iteration_body(&mut loop_emitter, view, catch, policy, &mut block_result);
         });
         inner_emitter.writer.writeln("}");
     });
@@ -1960,7 +2127,7 @@ fn generate_array_index_for_expr_with_emitter(
     emitter: &mut ExprEmitter<'_, '_>,
     binding: DefId,
     iter: &HirExpression,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     catch: Option<&HirCatch>,
 ) -> Result<(), CodegenError> {
     let loop_label = write_handled_loop_label(emitter, catch);
@@ -1969,7 +2136,7 @@ fn generate_array_index_for_expr_with_emitter(
     emitter.writer.write(" in 0..((");
     emitter.generate_narrowed_use(iter)?;
     emitter.writer.write(").len() as i64) ");
-    generate_braced_loop_body_with_cape(emitter, block, catch, loop_label)
+    generate_braced_loop_body_view_with_cape(emitter, view, catch, loop_label)
 }
 
 /// Walk ranges and collections only after their lengths agree.
@@ -1978,7 +2145,7 @@ pub(in crate::expr) fn generate_lockstep_for_expr_with_emitter(
     sources: &[HirExpression],
     coordinates: &[(DefId, radix_lexer::Symbol)],
     bindings: &[(DefId, radix_lexer::Symbol)],
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     catch: Option<&HirCatch>,
 ) -> Result<(), CodegenError> {
     if sources.len() != bindings.len() || sources.len() < 2 || coordinates.len() > 1 {
@@ -1992,10 +2159,10 @@ pub(in crate::expr) fn generate_lockstep_for_expr_with_emitter(
         .filter(|source| matches!(source.kind, HirExpressionKind::Range { .. }))
         .count();
     if ranges > 0 && ranges < sources.len() {
-        return generate_mixed_lockstep(emitter, sources, coordinates, bindings, block, catch);
+        return generate_mixed_lockstep(emitter, sources, coordinates, bindings, view, catch);
     }
     if ranges == sources.len() {
-        return generate_range_lockstep(emitter, sources, coordinates, bindings, block, catch);
+        return generate_range_lockstep(emitter, sources, coordinates, bindings, view, catch);
     }
     if sources.iter().any(|source| {
         matches!(source.kind, HirExpressionKind::Range { .. })
@@ -2128,7 +2295,7 @@ pub(in crate::expr) fn generate_lockstep_for_expr_with_emitter(
                     }
                 }
             }
-            emit_iteration_body(&mut loop_emitter, block, catch, policy, &mut block_result);
+            emit_iteration_body(&mut loop_emitter, view, catch, policy, &mut block_result);
         });
         inner_emitter.writer.writeln("}");
     });
@@ -2143,7 +2310,7 @@ fn generate_mixed_lockstep(
     sources: &[HirExpression],
     coordinates: &[(DefId, radix_lexer::Symbol)],
     bindings: &[(DefId, radix_lexer::Symbol)],
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     catch: Option<&HirCatch>,
 ) -> Result<(), CodegenError> {
     // Reject unsupported carriers before writing any output.
@@ -2274,7 +2441,7 @@ fn generate_mixed_lockstep(
         }
         emitter.writer.writeln(";");
     }
-    generate_braced_loop_body_with_cape(emitter, block, catch, loop_label)?;
+    generate_braced_loop_body_view_with_cape(emitter, view, catch, loop_label)?;
     emitter.writer.newline();
     emitter.writer.dedent();
     emitter.writer.writeln("}");
@@ -2380,7 +2547,7 @@ fn generate_range_lockstep(
     sources: &[HirExpression],
     coordinates: &[(DefId, radix_lexer::Symbol)],
     bindings: &[(DefId, radix_lexer::Symbol)],
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     catch: Option<&HirCatch>,
 ) -> Result<(), CodegenError> {
     for source in sources {
@@ -2400,7 +2567,7 @@ fn generate_range_lockstep(
         .iter()
         .any(|source| range_uses_wide_carrier(emitter, source))
     {
-        return generate_wide_range_lockstep(emitter, sources, coordinates, bindings, block, catch);
+        return generate_wide_range_lockstep(emitter, sources, coordinates, bindings, view, catch);
     }
     emitter.writer.writeln("{");
     emitter.writer.indent();
@@ -2497,7 +2664,7 @@ fn generate_range_lockstep(
         }
         emitter.writer.writeln(";");
     }
-    generate_braced_loop_body_with_cape(emitter, block, catch, loop_label)?;
+    generate_braced_loop_body_view_with_cape(emitter, view, catch, loop_label)?;
     emitter.writer.newline();
     emitter.writer.dedent();
     emitter.writer.writeln("}");
@@ -2512,7 +2679,7 @@ fn generate_wide_range_lockstep(
     sources: &[HirExpression],
     coordinates: &[(DefId, radix_lexer::Symbol)],
     bindings: &[(DefId, radix_lexer::Symbol)],
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     catch: Option<&HirCatch>,
 ) -> Result<(), CodegenError> {
     emitter.writer.writeln("{");
@@ -2618,7 +2785,7 @@ fn generate_wide_range_lockstep(
         }
         emitter.writer.writeln(";");
     }
-    generate_braced_loop_body_with_cape(emitter, block, catch, loop_label)?;
+    generate_braced_loop_body_view_with_cape(emitter, view, catch, loop_label)?;
     emitter.writer.newline();
     emitter.writer.dedent();
     emitter.writer.writeln("}");
@@ -2695,13 +2862,13 @@ fn generate_map_for_expr_with_emitter(
     emitter: &mut ExprEmitter<'_, '_>,
     binding: DefId,
     iter: &HirExpression,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     projection: &str,
     catch: Option<&HirCatch>,
 ) -> Result<(), CodegenError> {
     // O1(3): a body that bracket-stores into the walked map walks a snapshot
     // and compares the map size at every step.
-    if let Some(guard) = MapSizeGuard::detect(emitter, iter, block) {
+    if let Some(guard) = MapSizeGuard::detect_in_view(emitter, iter, view) {
         guard.write_open(emitter, iter)?;
         emitter.generate_narrowed_use(iter)?;
         emitter.writer.write(".");
@@ -2715,7 +2882,7 @@ fn generate_map_for_expr_with_emitter(
             emitter.codegen.resolve_def(binding)
         );
         guard.write_step_head(emitter, iter, &pattern)?;
-        generate_braced_loop_body_with_cape(emitter, block, catch, loop_label)?;
+        generate_braced_loop_body_view_with_cape(emitter, view, catch, loop_label)?;
         MapSizeGuard::write_close(emitter);
         return Ok(());
     }
@@ -2727,7 +2894,7 @@ fn generate_map_for_expr_with_emitter(
     emitter.writer.write(").");
     emitter.writer.write(projection);
     emitter.writer.write("().cloned() ");
-    generate_braced_loop_body_with_cape(emitter, block, catch, loop_label)
+    generate_braced_loop_body_view_with_cape(emitter, view, catch, loop_label)
 }
 
 /// Pattern binder mutability prefix for a `let Some(..)` step head.
@@ -2747,7 +2914,7 @@ fn generate_scalar_buffer_for_expr_with_emitter(
     emitter: &mut ExprEmitter<'_, '_>,
     binding: DefId,
     iter: &HirExpression,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     catch: Option<&HirCatch>,
 ) -> Result<(), CodegenError> {
     let adapter = match iter.ty.map(|ty| type_from_id(ty, emitter.types)) {
@@ -2794,7 +2961,7 @@ fn generate_scalar_buffer_for_expr_with_emitter(
     emitter.writer.write(")");
     emitter.writer.write(adapter);
     emitter.writer.write(" ");
-    generate_braced_loop_body_with_cape(emitter, block, catch, loop_label)
+    generate_braced_loop_body_view_with_cape(emitter, view, catch, loop_label)
 }
 
 /// Coordinate-free `itera ex` over a rank-1 tensor: the flat lane walk (MIR
@@ -2807,6 +2974,24 @@ pub(super) fn generate_flat_tensor_for_expr_with_emitter(
     thread_lane: bool,
     iter: &HirExpression,
     block: &HirBlock,
+    catch: Option<&HirCatch>,
+) -> Result<(), CodegenError> {
+    generate_flat_tensor_for_expr_view_with_emitter(
+        emitter,
+        binding,
+        thread_lane,
+        iter,
+        ForGuardView::new(block, 0, None, None, None),
+        catch,
+    )
+}
+
+fn generate_flat_tensor_for_expr_view_with_emitter(
+    emitter: &mut ExprEmitter<'_, '_>,
+    binding: DefId,
+    thread_lane: bool,
+    iter: &HirExpression,
+    view: ForGuardView<'_>,
     catch: Option<&HirCatch>,
 ) -> Result<(), CodegenError> {
     let axes = match iter_source_type(iter, emitter.types) {
@@ -2842,7 +3027,7 @@ pub(super) fn generate_flat_tensor_for_expr_with_emitter(
     emitter.writer.write(".index_get(&[");
     emitter.writer.write(&lane);
     emitter.writer.write("]); ");
-    generate_loop_body_with_cape(emitter, block, catch, loop_label)?;
+    generate_loop_body_view_with_cape(emitter, view, catch, loop_label)?;
     emitter.writer.write(" } }");
     Ok(())
 }
@@ -2870,7 +3055,7 @@ fn emit_unbounded_range_for_loop(
     start: &HirExpression,
     step: Option<&HirExpression>,
     direction: radix_hir::HirUnboundedRangeDirection,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     catch: Option<&HirCatch>,
 ) -> Result<(), CodegenError> {
     let binder_name = emitter.codegen.resolve_def(binding).to_owned();
@@ -2881,7 +3066,7 @@ fn emit_unbounded_range_for_loop(
     if simple_binderless {
         let loop_label = write_handled_loop_label(emitter, catch);
         emitter.writer.write("loop { ");
-        generate_loop_body_with_cape(emitter, block, catch, loop_label)?;
+        generate_loop_body_view_with_cape(emitter, view, catch, loop_label)?;
         emitter.writer.write(" }");
         return Ok(());
     }
@@ -3023,7 +3208,7 @@ fn emit_unbounded_range_for_loop(
             }
             let mut body_emitter =
                 ExprEmitter::new(emitter.codegen, emitter.types, body_writer, inner.policy);
-            err = generate_loop_body_with_cape(&mut body_emitter, block, catch, loop_label);
+            err = generate_loop_body_view_with_cape(&mut body_emitter, view, catch, loop_label);
         });
         inner.writer.writeln("}");
     });
@@ -3057,7 +3242,7 @@ fn generate_borrowed_array_for_expr_with_emitter(
     emitter: &mut ExprEmitter<'_, '_>,
     binding: DefId,
     iter: &HirExpression,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
     walk: ArrayWalk,
     mutable_binder: bool,
     catch: Option<&HirCatch>,
@@ -3109,7 +3294,7 @@ fn generate_borrowed_array_for_expr_with_emitter(
                 list_root,
                 safe: true,
             };
-            radix_hir::visit::HirVisitor::visit_block(&mut safety, block);
+            view.visit_with(&mut safety);
             if let Some(catch) = catch {
                 radix_hir::visit::HirVisitor::visit_block(&mut safety, &catch.body);
             }
@@ -3118,7 +3303,7 @@ fn generate_borrowed_array_for_expr_with_emitter(
                     emitter.codegen,
                     emitter.types,
                     binding,
-                    block,
+                    view,
                 )
         } else {
             true
@@ -3135,12 +3320,7 @@ fn generate_borrowed_array_for_expr_with_emitter(
         );
     let borrow_item = !indexed_alias
         && walk != ArrayWalk::Owned
-        && loop_binder_is_read_only_and_non_escaping(
-            emitter.codegen,
-            emitter.types,
-            binding,
-            block,
-        );
+        && loop_binder_is_read_only_and_non_escaping(emitter.codegen, emitter.types, binding, view);
     struct RebindFinder {
         binding: DefId,
         found: bool,
@@ -3159,7 +3339,7 @@ fn generate_borrowed_array_for_expr_with_emitter(
         binding,
         found: false,
     };
-    radix_hir::visit::HirVisitor::visit_block(&mut finder, block);
+    view.visit_with(&mut finder);
     let rebind = borrow_mut_item && finder.found;
     let loop_label = write_handled_loop_label(emitter, catch);
     emitter.writer.write("for ");
@@ -3256,7 +3436,7 @@ fn generate_borrowed_array_for_expr_with_emitter(
         && !borrow_mut_item
         && !mutable_binder
     {
-        single_loop_binder_call_arg(binding, block)
+        single_loop_binder_call_arg(binding, view)
     } else {
         None
     };
@@ -3284,7 +3464,7 @@ fn generate_borrowed_array_for_expr_with_emitter(
         } else {
             inner_emitter.writer.writeln(".clone();");
         }
-        emit_iteration_body(&mut inner_emitter, block, catch, policy, &mut block_result);
+        emit_iteration_body(&mut inner_emitter, view, catch, policy, &mut block_result);
     });
     if let Some(id) = movable_arg {
         codegen.movable_loop_args.borrow_mut().remove(&id);
@@ -3306,7 +3486,7 @@ fn generate_borrowed_array_for_expr_with_emitter(
 
 // Restrict the move to a direct, once-per-iteration call statement. A call
 // nested in another loop or closure could consume the same local repeatedly.
-fn single_loop_binder_call_arg(binding: DefId, block: &HirBlock) -> Option<radix_hir::HirId> {
+fn single_loop_binder_call_arg(binding: DefId, view: ForGuardView<'_>) -> Option<radix_hir::HirId> {
     struct Uses {
         binding: DefId,
         count: usize,
@@ -3320,11 +3500,11 @@ fn single_loop_binder_call_arg(binding: DefId, block: &HirBlock) -> Option<radix
         }
     }
     let mut uses = Uses { binding, count: 0 };
-    radix_hir::visit::HirVisitor::visit_block(&mut uses, block);
+    view.visit_with(&mut uses);
     if uses.count != 1 {
         return None;
     }
-    block.statements.iter().find_map(|stmt| {
+    let direct_call_arg = |stmt: &radix_hir::HirStatement| {
         let HirStatementKind::Expr(HirExpression {
             kind: HirExpressionKind::Call(_, _, args, _),
             ..
@@ -3337,6 +3517,13 @@ fn single_loop_binder_call_arg(binding: DefId, block: &HirBlock) -> Option<radix
                 && matches!(arg.expr.kind, HirExpressionKind::Path(id) if id == binding))
             .then_some(arg.expr.id)
         })
+    };
+    view.prelude.iter().find_map(direct_call_arg).or_else(|| {
+        if view.filter.is_some() {
+            None
+        } else {
+            view.tail_statements.iter().find_map(direct_call_arg)
+        }
     })
 }
 
@@ -3349,7 +3536,7 @@ fn loop_binder_is_read_only_and_non_escaping(
     codegen: &crate::module::RustCodegen<'_>,
     types: &TypeTable,
     binding: DefId,
-    block: &HirBlock,
+    view: ForGuardView<'_>,
 ) -> bool {
     struct BinderUses<'b, 'c> {
         codegen: &'b crate::module::RustCodegen<'c>,
@@ -3445,7 +3632,7 @@ fn loop_binder_is_read_only_and_non_escaping(
         escapes: false,
         closure_depth: 0,
     };
-    radix_hir::visit::HirVisitor::visit_block(&mut uses, block);
+    view.visit_with(&mut uses);
     !uses.escapes
 }
 

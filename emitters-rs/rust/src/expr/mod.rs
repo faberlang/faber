@@ -136,8 +136,8 @@ use control::{
 };
 pub(crate) use convert::generate_conversion_expr_with_emitter;
 pub(crate) use narrow_shadow::{
-    nil_guard_candidate, try_generate_guard_rebinding, write_guard_shadowed_read,
-    write_shadowed_read,
+    nil_guard_candidate, nil_guard_cond_candidate, try_generate_guard_rebinding,
+    write_guard_shadowed_read, write_shadowed_read,
 };
 pub(crate) use ops::write_alias_place_borrow;
 pub(crate) use ref_cursor::write_optional_ref_value;
@@ -1820,7 +1820,7 @@ fn generate_expr_with_emitter_inner(
                 return Err(control::threaded_lockstep());
             }
             let prev_carried = emitter.codegen.enter_carried_loop(expr.id);
-            let guarded = radix_codegen_shared::for_guards::materialize_for_guards(
+            let guarded = radix_codegen_shared::for_guards::ForGuardView::new(
                 body,
                 *guard_prelude_len,
                 guard.as_ref(),
@@ -1832,7 +1832,7 @@ fn generate_expr_with_emitter_inner(
                 sources,
                 coordinates,
                 bindings,
-                guarded.as_ref(),
+                guarded,
                 None,
             );
             emitter.codegen.leave_carried_loop(prev_carried);
@@ -2676,6 +2676,290 @@ pub(super) fn generate_handled_loop_body_with_emitter(
     catch: &HirCatch,
 ) -> Result<(), CodegenError> {
     generate_handled_expr_core(emitter, None, body, catch, true, false)
+}
+
+/// A guarded loop body wrapped by a whole-loop `cape`, borrowing the loop tail
+/// through [`radix_codegen_shared::for_guards::ForGuardView`] without cloning.
+pub(super) fn generate_handled_loop_guard_view_with_emitter(
+    emitter: &mut ExprEmitter<'_, '_>,
+    view: radix_codegen_shared::for_guards::ForGuardView<'_>,
+    catch: &HirCatch,
+) -> Result<(), CodegenError> {
+    if let Some(body) = view.as_unguarded_block() {
+        return generate_handled_loop_body_with_emitter(emitter, body, catch);
+    }
+    let body_return_ty = handled_guard_view_return_ty(view, emitter.types);
+    let success_ty = body_return_ty.unwrap_or_else(|| emitter.types.primitive(Primitive::Void));
+    let success_rust = handled_success_rust(emitter, success_ty);
+    let success_is_unit = matches!(
+        type_from_id(success_ty, emitter.types),
+        Type::Primitive(Primitive::Void)
+    );
+    let return_on_success = body_return_ty.is_some() && !emitter.policy.inside_entrypoint;
+
+    let catch_err_ty = catch.binding_ty.filter(|ty| {
+        !matches!(
+            type_from_id(*ty, emitter.types),
+            Type::Primitive(Primitive::Unknown)
+        )
+    });
+    let callee_err_ty = handled_guard_view_callee_err_ty(emitter.codegen, view, emitter.types)
+        .filter(|ty| {
+            super::types::error_type_resolves_for_emission(emitter.codegen, *ty, emitter.types)
+        });
+    let catch_owns_callee = match (catch_err_ty, callee_err_ty) {
+        (Some(catch), Some(callee)) => {
+            matches!(type_from_id(catch, emitter.types), Type::Union(_))
+                && crate::error_delivery::error_delivery(
+                    emitter.codegen,
+                    Some(callee),
+                    Some(catch),
+                    emitter.types,
+                )
+                .is_ok_and(|delivery| match delivery {
+                    crate::error_delivery::ErrorDelivery::PassThrough => {
+                        emitter.types.equals(callee, catch)
+                    }
+                    _ => true,
+                })
+        }
+        _ => false,
+    };
+    let handled_err_ty = if catch_owns_callee {
+        catch_err_ty
+    } else {
+        callee_err_ty
+            .or(catch_err_ty)
+            .or_else(|| emitter.codegen.current_err_ty())
+    };
+    let err_rust =
+        super::types::failable_error_type_to_rust(emitter.codegen, handled_err_ty, emitter.types)?;
+    emitter.writer.write("match ");
+    let previous_err_ty = emitter.codegen.replace_current_err_ty(handled_err_ty);
+    let body_result = write_handled_guard_view_result(
+        emitter,
+        view,
+        &success_rust,
+        &err_rust,
+        handled_err_ty,
+        success_is_unit,
+    );
+    emitter.codegen.replace_current_err_ty(previous_err_ty);
+    body_result?;
+    let wrap_success_ok = emitter.policy.enclosing_fn_failable && !emitter.policy.inside_entrypoint;
+    let always_throws = view.filter.is_none()
+        && view.tail_expr.is_none()
+        && view.tail_statements.iter().any(|stmt| match &stmt.kind {
+            HirStatementKind::Expr(expr) => {
+                matches!(expr.kind, HirExpressionKind::Throw(_))
+            }
+            _ => false,
+        });
+    if success_is_unit
+        && !return_on_success
+        && enclosing_return_needs_divergent_tail(emitter)
+        && always_throws
+    {
+        emitter.writer.write(" { Ok(_) => unreachable!()");
+    } else if success_is_unit && !return_on_success {
+        emitter.writer.write(" { Ok(()) => {}");
+    } else {
+        emitter.writer.write(&format!(
+            " {{ Ok({}) => ",
+            radix_codegen_shared::hygiene::FAC_OK
+        ));
+        if return_on_success {
+            emitter.writer.write("return ");
+        }
+        write_handled_success_arm(emitter, wrap_success_ok, previous_err_ty)?;
+    }
+    emitter.writer.write(&format!(
+        ", Err({}) => ",
+        radix_codegen_shared::hygiene::FAC_ERR
+    ));
+    write_handled_catch_block(
+        emitter,
+        catch,
+        true,
+        return_on_success,
+        false,
+        previous_err_ty,
+    )?;
+    emitter.writer.write(" }");
+    Ok(())
+}
+
+fn handled_guard_view_return_ty(
+    view: radix_codegen_shared::for_guards::ForGuardView<'_>,
+    types: &TypeTable,
+) -> Option<TypeId> {
+    view.prelude
+        .iter()
+        .find_map(|stmt| handled_stmt_return_ty(stmt, types))
+        .or_else(|| {
+            view.guard
+                .and_then(|guard| handled_expr_return_ty(&guard.cond, types))
+        })
+        .or_else(|| {
+            view.filter
+                .and_then(|filter| handled_expr_return_ty(filter, types))
+        })
+        .or_else(|| {
+            view.tail_statements
+                .iter()
+                .find_map(|stmt| handled_stmt_return_ty(stmt, types))
+        })
+        .or_else(|| {
+            view.tail_expr
+                .and_then(|expr| handled_expr_return_ty(expr, types))
+        })
+}
+
+fn handled_guard_view_callee_err_ty(
+    codegen: &RustCodegen<'_>,
+    view: radix_codegen_shared::for_guards::ForGuardView<'_>,
+    types: &TypeTable,
+) -> Option<TypeId> {
+    view.prelude
+        .iter()
+        .find_map(|stmt| handled_stmt_callee_err_ty(codegen, stmt, types))
+        .or_else(|| {
+            view.guard
+                .and_then(|guard| handled_expr_callee_err_ty(codegen, &guard.cond, types))
+        })
+        .or_else(|| {
+            view.filter
+                .and_then(|filter| handled_expr_callee_err_ty(codegen, filter, types))
+        })
+        .or_else(|| {
+            view.tail_statements
+                .iter()
+                .find_map(|stmt| handled_stmt_callee_err_ty(codegen, stmt, types))
+        })
+        .or_else(|| {
+            view.tail_expr
+                .and_then(|expr| handled_expr_callee_err_ty(codegen, expr, types))
+        })
+}
+
+fn handled_guard_view_contains_fallible_conversion(
+    view: radix_codegen_shared::for_guards::ForGuardView<'_>,
+) -> bool {
+    view.prelude
+        .iter()
+        .any(handled_stmt_contains_fallible_conversion)
+        || view
+            .guard
+            .is_some_and(|guard| handled_expr_contains_fallible_conversion(&guard.cond))
+        || view
+            .filter
+            .is_some_and(handled_expr_contains_fallible_conversion)
+        || view
+            .tail_statements
+            .iter()
+            .any(handled_stmt_contains_fallible_conversion)
+        || view
+            .tail_expr
+            .is_some_and(handled_expr_contains_fallible_conversion)
+}
+
+fn write_handled_guard_view_result(
+    emitter: &mut ExprEmitter<'_, '_>,
+    view: radix_codegen_shared::for_guards::ForGuardView<'_>,
+    success_rust: &str,
+    err_rust: &str,
+    handled_err_ty: Option<TypeId>,
+    success_is_unit: bool,
+) -> Result<(), CodegenError> {
+    let codegen = emitter.codegen;
+    let types = emitter.types;
+    let closing_redde = if view.filter.is_some() {
+        None
+    } else {
+        match view.tail_statements.last().map(|stmt| &stmt.kind) {
+            Some(HirStatementKind::Return(value)) => Some(value.as_ref()),
+            _ => None,
+        }
+    };
+    let has_direct_err = handled_guard_view_callee_err_ty(codegen, view, types).is_some()
+        || handled_guard_view_contains_fallible_conversion(view);
+    let err_ascription = if has_direct_err
+        && !handled_err_ty.is_some_and(|ty| matches!(type_from_id(ty, types), Type::Union(_)))
+    {
+        "_"
+    } else {
+        err_rust
+    };
+    let ascription = Some((success_rust, err_ascription));
+    let policy = ExprEmitPolicy::new(true, false, false)
+        .with_async_materialization(emitter.policy.async_materialization)
+        .with_handled_result_label(HANDLED_RESULT_LABEL, handled_err_ty)
+        .with_enclosing_fn_failable(emitter.policy.enclosing_fn_failable)
+        .with_loop_break_label(emitter.policy.loop_break_label);
+    let mut result = Ok(());
+    emitter.writer.write(&format!("'{HANDLED_RESULT_LABEL}: "));
+    emitter.writer.writeln("{");
+    emitter.writer.indented(|writer| {
+        for stmt in view.prelude {
+            if result.is_err() {
+                return;
+            }
+            result = super::stmt::generate_handled_stmt(codegen, stmt, types, writer, policy);
+        }
+        if result.is_ok()
+            && let Some(guard) = view.guard
+            && let Some(break_block) = view.guard_break_block()
+        {
+            let mut inner = ExprEmitter::new(codegen, types, writer, policy);
+            result =
+                block::generate_guard_if_stmt(&mut inner, guard, &break_block, view.loop_ty, None);
+            inner.writer.ensure_line_start();
+        }
+        if result.is_ok() {
+            if let Some(filter) = view.filter {
+                let mut inner = ExprEmitter::new(codegen, types, writer, policy);
+                result = block::generate_filter_if_stmt(&mut inner, filter, view);
+                inner.writer.ensure_line_start();
+            } else {
+                let last = view.tail_statements.len().saturating_sub(1);
+                for (index, stmt) in view.tail_statements.iter().enumerate() {
+                    if result.is_err() {
+                        return;
+                    }
+                    result = match (closing_redde, ascription) {
+                        (Some(value), Some(ascription)) if index == last => {
+                            super::stmt::generate_handled_ascribed_redde(
+                                codegen, value, types, writer, policy, ascription,
+                            )
+                        }
+                        _ => {
+                            super::stmt::generate_handled_stmt(codegen, stmt, types, writer, policy)
+                        }
+                    };
+                }
+            }
+        }
+        if result.is_ok() {
+            let tail_expr = if view.filter.is_some() {
+                None
+            } else {
+                view.tail_expr
+            };
+            if let Some(expr) = tail_expr {
+                writer.write(&format!("Ok::<{success_rust}, {err_ascription}>("));
+                let mut inner = ExprEmitter::new(codegen, types, writer, policy);
+                result = inner.expr(expr);
+                if result.is_ok() {
+                    inner.writer.writeln(")");
+                }
+            } else if success_is_unit {
+                writer.writeln(&format!("Ok::<{success_rust}, {err_ascription}>(())"));
+            }
+        }
+    });
+    result?;
+    emitter.writer.write("}");
+    Ok(())
 }
 
 fn generate_handled_expr_core(

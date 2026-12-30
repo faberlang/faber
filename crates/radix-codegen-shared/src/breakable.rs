@@ -197,7 +197,7 @@ pub fn passthrough_perge_sites(body: &HirBlock) -> Vec<HirId> {
 /// Nested scope statements become reissue sites rather than exposing their
 /// internal sites to the outer wrapper; their catch bodies still run outside
 /// the nested wrapper and must remain in the outer search.
-fn perge_sites(statements: &[HirStatement], tail: Option<&HirExpression>) -> Vec<HirId> {
+pub fn perge_sites(statements: &[HirStatement], tail: Option<&HirExpression>) -> Vec<HirId> {
     struct PergeSites {
         sites: Vec<HirId>,
     }
