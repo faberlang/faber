@@ -125,6 +125,7 @@ const KEY_DESC_STRUCT: u32 = 2;
 const KEY_DESC_OPTION: u32 = 3;
 const KEY_DESC_DEREF_PTR: u32 = 4;
 const KEY_DESC_ROOT_MAGNUS: u32 = 5;
+const KEY_DESC_TAGGED: u32 = 6;
 
 fn desc_read_u32(desc: *const u8, cursor: &mut usize) -> u32 {
     let val = unsafe { desc.add(*cursor).cast::<u32>().read_unaligned() };
@@ -222,6 +223,32 @@ unsafe fn key_desc_eq_at(desc: *const u8, cursor: &mut usize, a: *const u8, b: *
                 unsafe { key_desc_eq_at(desc, cursor, pa, pb) }
             }
         }
+        KEY_DESC_TAGGED => {
+            let tag_off = desc_read_u32(desc, cursor) as usize;
+            let member_count = desc_read_u32(desc, cursor);
+            let ta = i32::from_le(unsafe { a.add(tag_off).cast::<i32>().read_unaligned() });
+            let tb = i32::from_le(unsafe { b.add(tag_off).cast::<i32>().read_unaligned() });
+            let mut matched = false;
+            let mut ok = ta == tb;
+            let ta_u32 = u32::try_from(ta).ok();
+            for _ in 0..member_count {
+                let tag = desc_read_u32(desc, cursor);
+                let field_count = desc_read_u32(desc, cursor);
+                let is_match = ok && !matched && ta_u32 == Some(tag);
+                if is_match {
+                    matched = true;
+                }
+                for _ in 0..field_count {
+                    let off = desc_read_u32(desc, cursor) as usize;
+                    if is_match && ok {
+                        ok = unsafe { key_desc_eq_at(desc, cursor, a.add(off), b.add(off)) };
+                    } else {
+                        skip_key_desc(desc, cursor);
+                    }
+                }
+            }
+            matched && ok
+        }
         _ => false,
     }
 }
@@ -243,6 +270,27 @@ fn skip_key_desc(desc: *const u8, cursor: &mut usize) {
             skip_key_desc(desc, cursor);
         }
         KEY_DESC_DEREF_PTR => skip_key_desc(desc, cursor),
+        KEY_DESC_TAGGED => {
+            let Some(after_tag_off) = cursor.checked_add(4) else {
+                return;
+            };
+            *cursor = after_tag_off;
+            let member_count = desc_read_u32(desc, cursor);
+            for _ in 0..member_count {
+                let Some(after_tag) = cursor.checked_add(4) else {
+                    return;
+                };
+                *cursor = after_tag;
+                let field_count = desc_read_u32(desc, cursor);
+                for _ in 0..field_count {
+                    let Some(after_off) = cursor.checked_add(4) else {
+                        return;
+                    };
+                    *cursor = after_off;
+                    skip_key_desc(desc, cursor);
+                }
+            }
+        }
         _ => {}
     }
 }

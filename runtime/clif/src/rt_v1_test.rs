@@ -1170,6 +1170,279 @@ fn rt_v1_map_set_key_desc_handles_struct_option_and_magnus_keys() {
     }
 }
 
+#[test]
+fn rt_v1_map_set_key_desc_handles_tagged_keys() {
+    use crate::rt_v1::__faber_rt_v1_map_set_key_desc;
+    use crate::rt_v1_collections::{
+        __faber_rt_v1_map_contains, __faber_rt_v1_map_delete, __faber_rt_v1_map_length,
+    };
+
+    #[repr(C)]
+    struct TaggedKey {
+        tag: i32,
+        _pad: i32,
+        f0: u64,
+        f1: u64,
+    }
+
+    #[repr(C)]
+    struct OptTaggedWithSibling {
+        opt_tag: u8,
+        _pad: [u8; 7],
+        inner: TaggedKey,
+        sibling: i64,
+    }
+
+    fn encode_desc(words: &[u32]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(words.len() * 4);
+        for w in words {
+            out.extend_from_slice(&w.to_le_bytes());
+        }
+        out
+    }
+
+    // Tagged layout: tag at 0, 3 members:
+    //   tag 0: 1 field (i64 at 8)
+    //   tag 1: 1 field (text ptr at 8)
+    //   tag 2: 2 fields (i64 at 8, i64 at 16) — exercises short-circuit + skip_key_desc
+    let tagged_words: [u32; 21] = [
+        6, 0, 3, // KEY_DESC_TAGGED, tag_offset=0, member_count=3
+        0, 1, 8, 1, 4, // tag=0, 1 field: off=8, LEAF I64
+        1, 1, 8, 1, 14, // tag=1, 1 field: off=8, LEAF TEXT
+        2, 2, 8, 1, 4, 16, 1, 4, // tag=2, 2 fields: off=8 I64, off=16 I64
+    ];
+    let tagged_desc = encode_desc(&tagged_words);
+
+    // Outer struct: field 0 = Option<Tagged> (tag_off=0, pay_off=8), field 1 = sibling i64 at 32.
+    let mut nested_words = vec![2u32, 2, 0, 3, 0, 8];
+    nested_words.extend_from_slice(&tagged_words);
+    nested_words.extend_from_slice(&[32, 1, 4]);
+    let nested_desc = encode_desc(&nested_words);
+
+    let arena = Arena::new();
+    let arena_ptr = std::ptr::from_ref(&arena);
+
+    unsafe {
+        let m = __faber_rt_v1_map_new(arena_ptr, 7, 4);
+        __faber_rt_v1_map_set_key_desc(arena_ptr, m, tagged_desc.as_ptr());
+
+        let t0_a = TaggedKey {
+            tag: 0,
+            _pad: 0,
+            f0: 42,
+            f1: 0,
+        };
+        let t0_b = TaggedKey {
+            tag: 0,
+            _pad: 0,
+            f0: 42,
+            f1: 999,
+        };
+        let t0_diff = TaggedKey {
+            tag: 0,
+            _pad: 0,
+            f0: 43,
+            f1: 0,
+        };
+        let t1_a_str = make_static_text(b"alpha");
+        let t1_b_str = make_static_text(b"alpha");
+        assert_ne!(t1_a_str, t1_b_str);
+        let t1_a = TaggedKey {
+            tag: 1,
+            _pad: 0,
+            f0: t1_a_str as u64,
+            f1: 0,
+        };
+        let t1_b = TaggedKey {
+            tag: 1,
+            _pad: 0,
+            f0: t1_b_str as u64,
+            f1: 777,
+        };
+        // Cross-tag with identical payload bytes as t0_a (42).
+        let t_cross = TaggedKey {
+            tag: 2,
+            _pad: 0,
+            f0: 42,
+            f1: 0,
+        };
+        let t2_a = TaggedKey {
+            tag: 2,
+            _pad: 0,
+            f0: 10,
+            f1: 20,
+        };
+        let t2_diff_f0 = TaggedKey {
+            tag: 2,
+            _pad: 0,
+            f0: 11,
+            f1: 20,
+        };
+        let t2_diff_f1 = TaggedKey {
+            tag: 2,
+            _pad: 0,
+            f0: 10,
+            f1: 21,
+        };
+        let unknown_a = TaggedKey {
+            tag: 99,
+            _pad: 0,
+            f0: 42,
+            f1: 0,
+        };
+        let unknown_b = TaggedKey {
+            tag: 99,
+            _pad: 0,
+            f0: 42,
+            f1: 0,
+        };
+
+        __faber_rt_v1_map_put(arena_ptr, m, std::ptr::from_ref(&t0_a) as i64, 100);
+        __faber_rt_v1_map_put(arena_ptr, m, std::ptr::from_ref(&t1_a) as i64, 200);
+        __faber_rt_v1_map_put(arena_ptr, m, std::ptr::from_ref(&t2_a) as i64, 300);
+        __faber_rt_v1_map_put(arena_ptr, m, std::ptr::from_ref(&unknown_a) as i64, 400);
+
+        // Equal same-tag distinct allocations match across get/contains/delete.
+        assert_eq!(
+            __faber_rt_v1_map_contains(arena_ptr, m, std::ptr::from_ref(&t0_b) as i64),
+            1
+        );
+        assert_eq!(
+            __faber_rt_v1_map_get(arena_ptr, m, std::ptr::from_ref(&t0_b) as i64),
+            100
+        );
+        assert_eq!(
+            __faber_rt_v1_map_contains(arena_ptr, m, std::ptr::from_ref(&t1_b) as i64),
+            1
+        );
+        assert_eq!(
+            __faber_rt_v1_map_get(arena_ptr, m, std::ptr::from_ref(&t1_b) as i64),
+            200
+        );
+
+        // Cross-tag identical payload and same-tag differing payload do not match.
+        assert_eq!(
+            __faber_rt_v1_map_contains(arena_ptr, m, std::ptr::from_ref(&t_cross) as i64),
+            0
+        );
+        assert_eq!(
+            __faber_rt_v1_map_contains(arena_ptr, m, std::ptr::from_ref(&t0_diff) as i64),
+            0
+        );
+        assert_eq!(
+            __faber_rt_v1_map_contains(arena_ptr, m, std::ptr::from_ref(&t2_diff_f0) as i64),
+            0
+        );
+        assert_eq!(
+            __faber_rt_v1_map_contains(arena_ptr, m, std::ptr::from_ref(&t2_diff_f1) as i64),
+            0
+        );
+
+        // Unknown tag returns false and never panics.
+        assert_eq!(
+            __faber_rt_v1_map_contains(arena_ptr, m, std::ptr::from_ref(&unknown_b) as i64),
+            0
+        );
+
+        assert_eq!(
+            __faber_rt_v1_map_delete(arena_ptr, m, std::ptr::from_ref(&t1_b) as i64),
+            1
+        );
+        assert_eq!(
+            __faber_rt_v1_map_contains(arena_ptr, m, std::ptr::from_ref(&t1_a) as i64),
+            0
+        );
+        assert_eq!(__faber_rt_v1_map_length(arena_ptr, m), 3);
+
+        // Nested kind-6 under KEY_DESC_OPTION none: skip_key_desc ignores bogus inner ptr
+        // and preserves the cursor for the trailing sibling field.
+        let m_nested = __faber_rt_v1_map_new(arena_ptr, 7, 4);
+        __faber_rt_v1_map_set_key_desc(arena_ptr, m_nested, nested_desc.as_ptr());
+        let opt_none_a = OptTaggedWithSibling {
+            opt_tag: 0,
+            _pad: [0; 7],
+            inner: TaggedKey {
+                tag: 1,
+                _pad: 0,
+                f0: 0xDEAD_BEEF,
+                f1: 0,
+            },
+            sibling: 77,
+        };
+        let opt_none_same_sib = OptTaggedWithSibling {
+            opt_tag: 0,
+            _pad: [0; 7],
+            inner: TaggedKey {
+                tag: 99,
+                _pad: 0,
+                f0: 0xCAFE_BABE,
+                f1: 123,
+            },
+            sibling: 77,
+        };
+        let opt_none_diff_sib = OptTaggedWithSibling {
+            opt_tag: 0,
+            _pad: [0; 7],
+            inner: TaggedKey {
+                tag: 1,
+                _pad: 0,
+                f0: 0xDEAD_BEEF,
+                f1: 0,
+            },
+            sibling: 88,
+        };
+        let opt_some_diff_f0 = OptTaggedWithSibling {
+            opt_tag: 1,
+            _pad: [0; 7],
+            inner: t2_a,
+            sibling: 77,
+        };
+        let opt_some_diff_f0_probe = OptTaggedWithSibling {
+            opt_tag: 1,
+            _pad: [0; 7],
+            inner: t2_diff_f0,
+            sibling: 77,
+        };
+        __faber_rt_v1_map_put(
+            arena_ptr,
+            m_nested,
+            std::ptr::from_ref(&opt_none_a) as i64,
+            55,
+        );
+        __faber_rt_v1_map_put(
+            arena_ptr,
+            m_nested,
+            std::ptr::from_ref(&opt_some_diff_f0) as i64,
+            66,
+        );
+        assert_eq!(
+            __faber_rt_v1_map_get(
+                arena_ptr,
+                m_nested,
+                std::ptr::from_ref(&opt_none_same_sib) as i64,
+            ),
+            55
+        );
+        assert_eq!(
+            __faber_rt_v1_map_contains(
+                arena_ptr,
+                m_nested,
+                std::ptr::from_ref(&opt_none_diff_sib) as i64,
+            ),
+            0
+        );
+        // Short-circuit inside tag 2 still skips f1 and reaches sibling cleanly.
+        assert_eq!(
+            __faber_rt_v1_map_contains(
+                arena_ptr,
+                m_nested,
+                std::ptr::from_ref(&opt_some_diff_f0_probe) as i64,
+            ),
+            0
+        );
+    }
+}
+
 fn make_static_text(bytes: &[u8]) -> *const u8 {
     let mut buf = Vec::with_capacity(8 + bytes.len());
     buf.extend_from_slice(&(bytes.len() as i64).to_le_bytes());

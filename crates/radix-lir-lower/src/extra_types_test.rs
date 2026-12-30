@@ -3444,11 +3444,20 @@ fn failing_structural_key_emits_null_key_desc_and_non_structural_keys_emit_none(
     let key_id = types.intern(Type::Struct(key_def));
     let struct_map_ty = MirType::semantic(types.intern(Type::Map(key_id, i64_id)));
     let struct_set_ty = MirType::semantic(types.intern(Type::Set(key_id)));
+    let bad_enum_def = DefId(9412);
+    let ok_var_def = DefId(9413);
+    let raw_var_def = DefId(9414);
+    let ok_val_sym = interner.intern("v");
+    let bad_enum_id = types.intern(Type::Enum(bad_enum_def));
+    let bad_enum_map_ty = MirType::semantic(types.intern(Type::Map(bad_enum_id, i64_id)));
+    let bad_enum_set_ty = MirType::semantic(types.intern(Type::Set(bad_enum_id)));
 
     let structural_prog = MirProgram {
         functions: vec![
             empty_container_fn(0, struct_map_ty, MirAggregateKind::Map),
             empty_container_fn(1, struct_set_ty, MirAggregateKind::Set),
+            empty_container_fn(2, bad_enum_map_ty, MirAggregateKind::Map),
+            empty_container_fn(3, bad_enum_set_ty, MirAggregateKind::Set),
         ],
         ..MirProgram::default()
     };
@@ -3461,14 +3470,33 @@ fn failing_structural_key_emits_null_key_desc_and_non_structural_keys_emit_none(
             .collect(),
     );
     ctx.struct_field_order.insert(key_def, vec![payload_sym]);
+    ctx.enum_variants
+        .insert(bad_enum_def, vec![ok_var_def, raw_var_def]);
+    ctx.variant_parents.insert(ok_var_def, bad_enum_def);
+    ctx.variant_parents.insert(raw_var_def, bad_enum_def);
+    ctx.variant_field_order.insert(ok_var_def, vec![ok_val_sym]);
+    ctx.variant_field_order
+        .insert(raw_var_def, vec![payload_sym]);
+    ctx.variant_fields.insert(
+        ok_var_def,
+        [(ok_val_sym, MirType::semantic(i64_id))]
+            .into_iter()
+            .collect(),
+    );
+    ctx.variant_fields.insert(
+        raw_var_def,
+        [(payload_sym, MirType::semantic(bytes_id))]
+            .into_iter()
+            .collect(),
+    );
     let validated = ValidatedMir::new(structural_prog, ctx).expect("valid MIR");
     let lir = lower_program(&validated).expect("lower structural-key containers");
     let decoded = sexp::decode(&sexp::encode(&lir).to_string_pretty()).expect("decode LIR");
     validate(&decoded).expect("validate LIR");
 
     // Map and set construct (`maybe_attach_key_desc_ext`)
-    // both emit the call with the null descriptor marker.
-    for func_id in [FuncId(0), FuncId(1)] {
+    // emit the call with the null descriptor marker for both structs and enums.
+    for func_id in [FuncId(0), FuncId(1), FuncId(2), FuncId(3)] {
         let markers = map_set_key_desc_null_markers(&decoded, func_id);
         assert!(
             !markers.is_empty(),
@@ -3793,3 +3821,6 @@ fn direct_fault_union_nuntius_emits_direct_traps() {
         "expected direct trap blocks for both direct fault union and nested fault enum fallbacks"
     );
 }
+
+#[path = "extra_types_enum_key_test.rs"]
+mod enum_key_tests;
