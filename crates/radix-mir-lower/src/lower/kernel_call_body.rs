@@ -159,6 +159,7 @@ impl MirLowerer<'_> {
                     tier,
                     prelaunch: None,
                     symbol_suffix,
+                    hidden_size_start: parts.hidden_size_start,
                 },
             );
             self.carried_seeds

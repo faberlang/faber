@@ -434,7 +434,106 @@ pub fn lower_kernel(
     for program in &mut programs {
         crate::constant_fold::optimize(program);
     }
+    drop_unused_hidden_size_scalars(&mut programs, unit, emission, metadata, target, context);
     Ok(programs)
+}
+
+/// Drop unused compiler-owned hidden size carrier `i64` scalar parameters on
+/// targets without [`radix_kir::capability::Feature::Int64`].
+///
+/// Constant-argument specialization rewrites literal carrier reads inside the
+/// kernel body while keeping the declared MIR and signature parameters intact
+/// for targets that carry 64-bit integer scalars. On 32-bit-only targets
+/// (WGSL), keeping a dead hidden carrier parameter makes the capability gate
+/// refuse an otherwise 32-bit kernel. Only parameters at or past
+/// `MirDeviceFunctionMetadata::hidden_size_start` with `Owned` `Primitive::Int`
+/// type that are unreferenced in both `body` and `assumptions` qualify; every
+/// authored parameter and every live runtime carrier stays declared.
+fn drop_unused_hidden_size_scalars(
+    programs: &mut [Program],
+    unit: &KernelUnit,
+    emission: &KernelEmission,
+    metadata: &MirDeviceFunctionMetadataMap,
+    target: &Target,
+    context: &radix_mir::MirValidationContext<'_>,
+) {
+    if target.supports(radix_kir::capability::Feature::Int64) {
+        return;
+    }
+    if emission.function.id != unit.function {
+        return;
+    }
+    let Some(start) = metadata
+        .get(&unit.function)
+        .and_then(|row| row.hidden_size_start)
+    else {
+        return;
+    };
+    let types = context.types.as_table();
+    let hidden_locals: std::collections::BTreeSet<_> = emission
+        .function
+        .params
+        .iter()
+        .skip(start as usize)
+        .filter(|param| {
+            let mut id = param.ty.semantic_id();
+            while let radix_types::Type::Alias(_, inner) = types.get(id) {
+                id = *inner;
+            }
+            param.mode == radix_mir::MirParamMode::Owned
+                && matches!(
+                    types.get(id),
+                    radix_types::Type::Primitive(radix_types::Primitive::Int)
+                )
+        })
+        .map(|param| param.local)
+        .collect();
+    if hidden_locals.is_empty() {
+        return;
+    }
+    let hidden_names: std::collections::BTreeSet<String> = emission
+        .signature
+        .resources_by_binding()
+        .filter(|resource| {
+            resource.class_origin.is_none()
+                && resource
+                    .source_local
+                    .is_some_and(|local| hidden_locals.contains(&local))
+        })
+        .map(|resource| crate::lane::param_name(resource.binding))
+        .collect();
+    if hidden_names.is_empty() {
+        return;
+    }
+    for program in programs {
+        for stage in &mut program.stages {
+            let Some(kernel) = stage.kernel_mut() else {
+                continue;
+            };
+            let mut referenced = std::collections::BTreeSet::new();
+            let mut record = |expr: &radix_kir::Expr| match expr {
+                radix_kir::Expr::ScalarOf(name) | radix_kir::Expr::FieldOf { param: name, .. } => {
+                    referenced.insert(name.clone());
+                }
+                _ => {}
+            };
+            radix_kir::for_each_expr_in_block(&kernel.body, &mut record);
+            for assumption in &kernel.assumptions {
+                radix_kir::for_each_expr(assumption, &mut record);
+            }
+            let drop_param = |param: &radix_kir::Param| {
+                matches!(
+                    param,
+                    radix_kir::Param::Scalar {
+                        name,
+                        ty: radix_kir::Type::Scalar(radix_kir::ScalarType::I64),
+                    } if hidden_names.contains(name) && !referenced.contains(name)
+                )
+            };
+            kernel.params.retain(|param| !drop_param(param));
+            kernel.signature.retain(|param| !drop_param(param));
+        }
+    }
 }
 
 /// The fault-record slots of a kernel the host reflects for its entry: the

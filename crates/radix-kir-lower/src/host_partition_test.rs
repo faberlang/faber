@@ -129,6 +129,7 @@ fn fixture_metadata(program: &MirProgram) -> MirDeviceFunctionMetadataMap {
                     tier: radix_mir::device::KernelTier::Default,
                     prelaunch: None,
                     symbol_suffix: None,
+                    hidden_size_start: None,
                 },
             )
         })
@@ -921,6 +922,7 @@ fn synthetic_row(function_id: u32) -> (MirFunctionId, MirDeviceFunctionMetadata)
             tier: radix_mir::device::KernelTier::Default,
             prelaunch: None,
             symbol_suffix: None,
+            hidden_size_start: None,
         },
     )
 }

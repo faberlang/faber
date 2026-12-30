@@ -433,3 +433,183 @@ fn unwitnessed_kernel_size_bounds_carry_independent_scalar_formals() {
         }
     }
 }
+
+#[test]
+fn wgsl_accepts_literal_size_carriers_and_gates_runtime_forwarded_instance() {
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("locale");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(SOURCE, &pack));
+    assert!(parsed.errors.is_empty(), "parse: {:?}", parsed.errors);
+    let mut config = PassConfig::for_target(radix_target::Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(
+        parsed.program.as_ref().expect("parsed program"),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(analysis.success(), "semantic: {:?}", analysis.diagnostics);
+    let libraries = LibraryRegistry::default();
+    let view = AnalyzedModuleApplicationView {
+        stamp: AnalysisStamp::from_persisted(1),
+        hir: analysis.hir.as_ref().expect("hir"),
+        types: &analysis.types,
+        shape_obligations: &analysis.shape_obligations,
+        kernel_requirements: &analysis.kernel_requirements,
+        kernel_eligibility: &analysis.kernel_eligibility,
+        tensor_edge_policies: &analysis.tensor_edge_policies,
+        resolver: &analysis.resolver,
+        annotation_contracts: &analysis.annotation_contracts,
+        libraries: &libraries,
+        function_facts: &FunctionFactTable::default(),
+        resolved_uses: &ResolvedUseIndex::default(),
+        qualified_identities: &QualifiedIdentityTable::default(),
+        package_import_identities: None,
+        provenance: &FunctionProvenanceTable::default(),
+        radix_lanes: &analysis.radix_lanes,
+        gpu_builtins: &analysis.gpu_builtins,
+        cli_program: None,
+        display_tokens: &DisplayTokens::latin(),
+        interner: &parsed.interner,
+    };
+    let lowered = lower_analyzed_unit(view, MirLoweringOptions::default())
+        .expect("MIR lowering succeeds for unwitnessed kernel size parameters");
+    let interner = &lowered.interner;
+    let fn_by_id = |id| {
+        lowered
+            .validated
+            .program()
+            .functions
+            .iter()
+            .find(|function| function.id == id)
+            .expect("function id exists")
+    };
+    let fn_name =
+        |function: &MirFunction| function.name.map(|name| interner.resolve(name).to_owned());
+    let (device, _, emissions) = build_device_program_with_emissions(
+        &lowered.validated,
+        &lowered.interner,
+        &lowered.companions,
+        None,
+        DeviceProgramLifetime::SingleRun,
+        &lowered.device_function_metadata,
+        &DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .expect("device program builds with hidden size carrier formals");
+    let positions: Vec<_> = device
+        .kernels
+        .iter()
+        .enumerate()
+        .filter(|(_, unit)| {
+            fn_name(fn_by_id(unit.function)).as_deref() == Some("accumulate_bounds")
+        })
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(
+        positions.len(),
+        3,
+        "expected three specialized accumulate_bounds kernels (two literal + one runtime-forwarded)"
+    );
+
+    let wgsl = KirTarget::wgsl();
+    for (unit_idx, position) in positions.into_iter().enumerate() {
+        let kernel_unit = &device.kernels[position];
+        let emission = &emissions[position];
+        if unit_idx < 2 {
+            // Literal instances constant-specialize both hidden size carriers away,
+            // so WGSL drops the dead `i64` carrier formals and emits valid 32-bit KIR.
+            radix_kir_lower::profile::emit_document(
+                &lowered.validated,
+                &lowered.device_function_metadata,
+                std::slice::from_ref(kernel_unit),
+                std::slice::from_ref(emission),
+                &wgsl,
+                Determinism::Bounded,
+            )
+            .unwrap_or_else(|error| {
+                panic!("wgsl: literal accumulate_bounds[{unit_idx}] must emit without refusal: {error:?}")
+            });
+            let kir_programs = radix_kir_lower::profile::lower_kernel(
+                &lowered.validated,
+                &lowered.device_function_metadata,
+                kernel_unit,
+                emission,
+                &wgsl,
+                Determinism::Bounded,
+            )
+            .expect("literal accumulate_bounds lowers for wgsl");
+            assert_eq!(kir_programs.len(), 1);
+            let kir = &kir_programs[0];
+            let cap = radix_kir::capability::report(kir, &wgsl);
+            assert!(
+                cap.is_supported(),
+                "wgsl: literal accumulate_bounds[{unit_idx}] capability report: {}",
+                cap.render()
+            );
+            radix_kir::validate(kir, &wgsl).unwrap_or_else(|errors| {
+                panic!("wgsl: literal accumulate_bounds[{unit_idx}] failed validation: {errors:?}")
+            });
+            let radix_kir::StageWork::Kernel(kernel) = &kir.stages[0].work else {
+                panic!("wgsl: expected kernel stage");
+            };
+            assert!(
+                !kernel
+                    .params
+                    .iter()
+                    .any(|param| matches!(param, radix_kir::Param::Scalar { .. })),
+                "wgsl: dead hidden size carrier params must be dropped, got {:?}",
+                kernel.params
+            );
+            let out_name = kernel
+                .params
+                .iter()
+                .find_map(|param| match param {
+                    radix_kir::Param::Buffer { name, .. } => Some(name.clone()),
+                    _ => None,
+                })
+                .expect("output buffer param");
+            let want = if unit_idx == 0 {
+                expected_sum(3, 5)
+            } else {
+                expected_sum(5, 3)
+            };
+            let mut memory = Memory::new()
+                .with_buffer(&out_name, Buffer::zeroed(ScalarType::F32, 2))
+                .with_extent(&out_name, 0, 2);
+            let run = radix_kir_oracle::run_legalized(kir, &wgsl, &mut memory)
+                .unwrap_or_else(|error| panic!("wgsl: oracle failed: {error:?}"));
+            assert_eq!(run.fault, None, "wgsl: unexpected fault");
+            for lane in 0..2_i128 {
+                let got = memory
+                    .buffer(&out_name)
+                    .expect("output buffer")
+                    .read(lane)
+                    .expect("cell");
+                match got {
+                    Value::F32(value) => assert_eq!(
+                        value, want,
+                        "wgsl: unit={unit_idx}, lane={lane}, want={want}, got={value}"
+                    ),
+                    other => panic!("unexpected output value: {other:?}"),
+                }
+            }
+        } else {
+            // The runtime-forwarded instance reads both hidden carriers dynamically and
+            // evaluates `r * 10 + c`, which can exceed 32-bit range for valid `i32` bounds;
+            // WGSL must keep those carriers declared and refuse via `Feature::Int64`.
+            let err = radix_kir_lower::profile::emit_document(
+                &lowered.validated,
+                &lowered.device_function_metadata,
+                std::slice::from_ref(kernel_unit),
+                std::slice::from_ref(emission),
+                &wgsl,
+                Determinism::Bounded,
+            )
+            .expect_err("wgsl: runtime-forwarded accumulate_bounds must stay gated on Int64");
+            assert!(
+                err.reason.contains("Int64") || err.reason.contains("int64"),
+                "wgsl: expected Int64 refusal for runtime-forwarded instance, got: {}",
+                err.reason
+            );
+        }
+    }
+}

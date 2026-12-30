@@ -293,6 +293,7 @@ pub(super) fn fixture_metadata(functions: &[MirFunction]) -> MirDeviceFunctionMe
                     tier: radix_mir::device::KernelTier::Default,
                     prelaunch: None,
                     symbol_suffix: None,
+                    hidden_size_start: None,
                 },
             )
         })

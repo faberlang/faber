@@ -143,6 +143,7 @@ impl TestFixture {
             tier: KernelTier::Default,
             prelaunch: None,
             symbol_suffix: None,
+            hidden_size_start: None,
         }
     }
 
