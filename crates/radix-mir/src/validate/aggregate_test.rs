@@ -755,6 +755,119 @@ fn struct_aggregate_validates_nominal_identity_optional_fields_and_applied_gener
 }
 
 #[test]
+fn named_aggregate_missing_field_error_names_owner_fields_and_falls_back() {
+    let mut types = TypeTable::new();
+    let num = types.primitive(Primitive::Int);
+    let num_ty = MirType::semantic(num);
+    let struct_def = DefId(10);
+    let variant_def = DefId(30);
+    let enum_def = DefId(20);
+    let struct_ty = MirType::semantic(types.intern(Type::Struct(struct_def)));
+    let enum_ty = MirType::semantic(types.intern(Type::Enum(enum_def)));
+    let literal_span = Span::new(14, 38);
+
+    let mut interner = radix_lexer::Interner::new();
+    let name = interner.intern("name");
+    let dtype = interner.intern("dtype");
+    let shape = interner.intern("shape");
+    let value = interner.intern("value");
+
+    let mut context = MirValidationContext::new(&types);
+    context.interner = MirInterner::Borrowed(&interner);
+    context
+        .display_names
+        .insert(struct_def, "PlanSpec".to_owned());
+    context
+        .display_names
+        .insert(variant_def, "Carrier.Primum".to_owned());
+    context.struct_fields.insert(
+        struct_def,
+        FxHashMap::from_iter([(name, num_ty), (dtype, num_ty), (shape, num_ty)]),
+    );
+    context
+        .struct_field_order
+        .insert(struct_def, vec![name, dtype, shape]);
+    context.variant_parents.insert(variant_def, enum_def);
+    context
+        .variant_fields
+        .insert(variant_def, FxHashMap::from_iter([(value, num_ty)]));
+    context.variant_field_order.insert(variant_def, vec![value]);
+
+    // Single missing field names the struct and field, preserving issue and span.
+    let mut one_missing = construct_program(
+        &types,
+        struct_ty,
+        vec![],
+        MirAggregateKind::Struct(struct_def),
+        MirAggregateFields::Named(vec![
+            named(name.0, int_const(1)),
+            named(shape.0, int_const(2)),
+        ]),
+    );
+    one_missing.functions[0].blocks[0].statements[0].span = literal_span;
+    let errors = validate_program(&one_missing, &context).unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].issue, NAMED_AGGREGATE_MISSING_REQUIRED_FIELD);
+    assert_eq!(
+        errors[0].message,
+        "struct `PlanSpec` is missing required field `dtype`"
+    );
+    assert_eq!(errors[0].span, literal_span);
+
+    // Multiple missing fields produce one diagnostic ordered by declaration order.
+    let many_missing = construct_program(
+        &types,
+        struct_ty,
+        vec![],
+        MirAggregateKind::Struct(struct_def),
+        MirAggregateFields::Named(vec![]),
+    );
+    let errors = validate_program(&many_missing, &context).unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].issue, NAMED_AGGREGATE_MISSING_REQUIRED_FIELD);
+    assert_eq!(
+        errors[0].message,
+        "struct `PlanSpec` is missing required fields: `name`, `dtype`, `shape`"
+    );
+
+    // Variant missing field names the variant display name and field.
+    let variant_missing = construct_program(
+        &types,
+        enum_ty,
+        vec![],
+        MirAggregateKind::EnumVariant(variant_def),
+        MirAggregateFields::Named(vec![]),
+    );
+    let errors = validate_program(&variant_missing, &context).unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].issue, NAMED_AGGREGATE_MISSING_REQUIRED_FIELD);
+    assert_eq!(
+        errors[0].message,
+        "variant `Carrier.Primum` is missing required field `value`"
+    );
+
+    // Absent display_names and absent interner fall back cleanly to numeric IDs.
+    let mut fallback_ctx = MirValidationContext::new(&types);
+    fallback_ctx
+        .struct_fields
+        .insert(struct_def, FxHashMap::from_iter([(Symbol(7), num_ty)]));
+    let fallback_missing = construct_program(
+        &types,
+        struct_ty,
+        vec![],
+        MirAggregateKind::Struct(struct_def),
+        MirAggregateFields::Named(vec![]),
+    );
+    let errors = validate_program(&fallback_missing, &fallback_ctx).unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].issue, NAMED_AGGREGATE_MISSING_REQUIRED_FIELD);
+    assert_eq!(
+        errors[0].message,
+        "struct def#10 is missing required field field#7"
+    );
+}
+
+#[test]
 fn enum_variant_aggregates_validate_parentage_generics_and_missing_metadata() {
     let mut types = TypeTable::new();
     let num = types.primitive(Primitive::Int);

@@ -1482,3 +1482,146 @@ fn rewritten_parameter_rows_follow_nominal_destinations() {
     );
     assert_eq!(context.enum_type_params.get(&plain_dest), Some(&vec![]));
 }
+
+#[test]
+fn rewrite_lowered_type_ids_missing_field_names_struct_fields_and_literal_span() {
+    let dir = crate::test_support::test_temp_dir("mir-e0470-linked-span");
+    let unit_path = dir.join("caller.fab");
+    let source_text = "fn header() {\n    let s = PlanSpec { name = 1 }\n}\n";
+    let header_span = radix_module::lexer::Span::new(0, "fn header()".len() as u32);
+    let literal_start = source_text.find("PlanSpec").expect("fixture literal") as u32;
+    let literal_end = literal_start + "PlanSpec { name = 1 }".len() as u32;
+    let literal_span = radix_module::lexer::Span::new(literal_start, literal_end);
+    std::fs::write(&unit_path, source_text).expect("write caller fixture");
+
+    let mut types = TypeTable::new();
+    let num = types.primitive(Primitive::Int);
+    let num_ty = MirType::semantic(num);
+    let source_struct = DefId(4100);
+    let dest_struct = DefId(4200);
+    let struct_ty_id = types.intern(Type::Struct(source_struct));
+    let dest_struct_ty_id = types.intern(Type::Struct(dest_struct));
+    let struct_ty = MirType::semantic(struct_ty_id);
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+
+    let mut interner = Interner::new();
+    let name = interner.intern("name");
+    let dtype = interner.intern("dtype");
+    let shape = interner.intern("shape");
+
+    // Source unit validates initially with only `name` required.
+    let mut source = radix_mir::MirValidationContext::new(&types);
+    source.interner = radix_mir::MirInterner::Owned(std::sync::Arc::new(interner.clone()));
+    source
+        .display_names
+        .insert(source_struct, "PlanSpec".to_owned());
+    source.struct_fields.insert(
+        source_struct,
+        HashMap::from([(name, num_ty)]).into_iter().collect(),
+    );
+    source.struct_field_order.insert(source_struct, vec![name]);
+
+    let program = MirProgram {
+        functions: vec![radix_mir::MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![radix_mir::MirLocal {
+                id: radix_mir::MirLocalId(0),
+                ty: struct_ty,
+                name: None,
+                mutable: false,
+                span: header_span,
+            }],
+            temps: vec![],
+            blocks: vec![radix_mir::MirBlock {
+                id: radix_mir::MirBlockId(0),
+                statements: vec![radix_mir::MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: MirPlace::local(radix_mir::MirLocalId(0)),
+                        aggregate: radix_mir::MirAggregate {
+                            kind: radix_mir::MirAggregateKind::Struct(source_struct),
+                            ty: struct_ty,
+                            fields: radix_mir::MirAggregateFields::Named(vec![
+                                radix_mir::MirNamedOperand {
+                                    name,
+                                    value: MirOperand::Constant(MirConstant::Int(1)),
+                                },
+                            ]),
+                        },
+                    },
+                    span: literal_span,
+                }],
+                terminator: radix_mir::MirTerminator {
+                    kind: radix_mir::MirTerminatorKind::Return(None),
+                    span: header_span,
+                },
+                span: header_span,
+            }],
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span: header_span,
+        }],
+    };
+    let validated = radix_mir::ValidatedMir::new(program, source)
+        .expect("source unit validates before cross-package schema supplement");
+    let lowered = LoweredMirUnit {
+        interner: interner.clone(),
+        monomorphizations: Vec::new(),
+        closure_environments: Vec::new(),
+        device_function_metadata: MirDeviceFunctionMetadataMap::default(),
+        kernel_eligibility_rejections: Vec::new(),
+        generic_templates: Vec::new(),
+        generic_params: Vec::new(),
+        tensor_edge_policy_metadata: MirTensorEdgePolicyMetadata::default(),
+        validated,
+        companions: Default::default(),
+        imported_device_routes: Default::default(),
+        imported_device_registrations: Vec::new(),
+        display_tokens: radix_module::runtime_contract::display_tokens::DisplayTokens::latin(),
+    };
+
+    // Linked supplement expands `PlanSpec` with required fields `dtype` and `shape`.
+    let mut remapped = RemappedValidation::default();
+    remapped
+        .display_names
+        .insert(dest_struct, "PlanSpec".to_owned());
+    remapped.struct_fields.insert(
+        dest_struct,
+        HashMap::from([(name, num_ty), (dtype, num_ty), (shape, num_ty)]),
+    );
+    remapped
+        .struct_field_order
+        .insert(dest_struct, vec![name, dtype, shape]);
+
+    let struct_remap = HashMap::from([(source_struct, dest_struct)]);
+    let err = rewrite_lowered_type_ids(
+        lowered,
+        &[(struct_ty_id, dest_struct_ty_id)],
+        &types,
+        &HashMap::new(),
+        &struct_remap,
+        &remapped,
+        &unit_path,
+    )
+    .expect_err("linked revalidation must reject the literal missing required fields");
+
+    assert_eq!(err.len(), 1);
+    let diag = &err[0];
+    assert_eq!(
+        diag.issue(),
+        Some(radix_mir::validate::NAMED_AGGREGATE_MISSING_REQUIRED_FIELD)
+    );
+    assert_eq!(
+        diag.message,
+        "struct `PlanSpec` is missing required fields: `dtype`, `shape`"
+    );
+    assert_eq!(diag.span, Some(literal_span));
+    assert_eq!(diag.line, Some(2));
+    assert_eq!(diag.file, unit_path.to_string_lossy().as_ref());
+}
