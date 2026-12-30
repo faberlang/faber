@@ -75,11 +75,11 @@ import from "norma:fs"
 
 import from "norma:process"
 
-import from "faber:air" let air
+import from "faber:air"
 
-import from "faber:air/types" let types
+import from "faber:air/types"
 
-import from "faber:air/ir" let ir
+import from "faber:air/ir"
 
 import from "faber:air/validate" let validator
 
@@ -94,7 +94,9 @@ fn air_marker(string line) → bool ⇥ string {
 
     if ¬ line.starts_with("+++ sexp air") then return false
 
-    if ¬ line.starts_with(prefix) or line.length() ≢ prefix.length() + 64 then throw "invalid AIR marker"
+    if ¬ line.starts_with(prefix) or line.length() ≢ prefix.length() + 64 {
+        throw "invalid AIR marker"
+    }
 
     for from line[prefix.length() ‥ line.length()] let ch {
         if ¬ "0123456789abcdef".contains(ch ↦ string) then throw "invalid AIR digest"
@@ -112,9 +114,13 @@ fn air_section(string document) → string ⇥ string {
         if line.starts_with("+++") {
             active ← air_marker(line)
 
-            if active and seen then throw "duplicate AIR section"
+            if active and seen {
+                throw "duplicate AIR section"
+            }
 
-            if active then seen ← true
+            if active {
+                seen ← true
+            }
         }
         elif active {
             lines.append(line)
@@ -175,7 +181,9 @@ fn resolve_element(types.TypeElement elem, list<types.AirType> raw_types) → st
         case types.TypeElement.Bool then return element_type("bool")
         case types.TypeElement.Width let marker then return element_type(marker)
         case types.TypeElement.Ref let id {
-            if id ≺ 0 or id ≽ raw_types.length() then throw "unknown AIR element type"
+            if id ≺ 0 or id ≽ raw_types.length() {
+                throw "unknown AIR element type"
+            }
 
             let types.AirType target ← raw_types[id]
 
@@ -195,7 +203,7 @@ fn lower_type(types.AirType ty, signed index, list<types.AirType> raw_types, lis
         case types.AirType.Width let marker then return tensor_type([], element_type(marker))
         case types.AirType.Tensor let elem, dims {
             for from dims let dim {
-                let signed extent ↤ dim ⊥ (-1)
+                let signed extent ↤ dim ⊥ -1
 
                 if extent ≺ 0 then throw "invalid tensor extent"
             }
@@ -206,7 +214,9 @@ fn lower_type(types.AirType ty, signed index, list<types.AirType> raw_types, lis
             mut list<string> parts ← []
 
             for from members let m {
-                if m ≺ 0 or m ≽ mlir_types.length() then throw "unknown tuple member"
+                if m ≺ 0 or m ≽ mlir_types.length() {
+                    throw "unknown tuple member"
+                }
 
                 parts.append(mlir_types[m])
             }
@@ -218,7 +228,9 @@ fn lower_type(types.AirType ty, signed index, list<types.AirType> raw_types, lis
             mut list<string> parts ← []
 
             for from fields let f {
-                if f.ty ≺ 0 or f.ty ≽ mlir_types.length() then throw "unknown record field type"
+                if f.ty ≺ 0 or f.ty ≽ mlir_types.length() {
+                    throw "unknown record field type"
+                }
 
                 ordered.append(f.name)
                 parts.append(mlir_types[f.ty])
@@ -269,7 +281,9 @@ fn translate(ir.AirDocument doc) → string ⇥ string {
     mut set<string> used ← empty
 
     for from doc.functions let func {
-        if symbols.has(func.source) or used.has(func.name) then throw "duplicate function"
+        if symbols.has(func.source) or used.has(func.name) {
+            throw "duplicate function"
+        }
 
         used.add(func.name)
         symbols[func.source] ← symbol_text(func.name)
@@ -302,7 +316,9 @@ fn scatter_policy_word(ir.ScatterPolicy policy) → string {
 fn axis_index(signed axis, signed rank) → signed ⇥ string {
     let signed n ← when axis ≺ 0 then rank + axis else axis
 
-    if n ≺ 0 or n ≽ rank then throw "axis out of bounds"
+    if n ≺ 0 or n ≽ rank {
+        throw "axis out of bounds"
+    }
 
     return n
 }
@@ -311,7 +327,9 @@ fn except_axis(list<string> items, signed axis) → list<string> {
     mut list<string> result ← []
 
     for exclusive items.length() let i {
-        if i ≢ axis then result.append(items[i])
+        if i ≢ axis {
+            result.append(items[i])
+        }
     }
 
     return result
@@ -357,7 +375,9 @@ class Writer {
     mut signed serial = 0
 
     fn ty(signed id) → string ⇥ string {
-        if id ≺ 0 or id ≽ self.mlir_types.length() then throw "unknown AIR type"
+        if id ≺ 0 or id ≽ self.mlir_types.length() {
+            throw "unknown AIR type"
+        }
 
         return self.mlir_types[id]
     }
@@ -376,7 +396,7 @@ class Writer {
 
         for from self.func.params let param {
             match param.mode {
-                case Owned then pass
+                case Owned {}
                 case _ then throw "unsupported parameter mode"
             }
 
@@ -401,7 +421,9 @@ class Writer {
     fn bind_stmt(signed bind_idx) → void ⇥ string {
         let ir.AirBinding bind ← self.func.bindings[bind_idx]
 
-        if self.names.has(bind.value) or self.exacts.has(bind.value) then throw "duplicate binding"
+        if self.names.has(bind.value) or self.exacts.has(bind.value) {
+            throw "duplicate binding"
+        }
 
         let string kind ← self.ty(bind.ty)
         self.kinds[bind.value] ← kind
@@ -416,7 +438,9 @@ class Writer {
     }
 
     fn block_result(signed block_id, string ret) → string ⇥ string {
-        if block_id ≺ 0 or block_id ≽ self.func.blocks.length() then throw "expected AIR block"
+        if block_id ≺ 0 or block_id ≽ self.func.blocks.length() {
+            throw "expected AIR block"
+        }
 
         let ir.AirBlock blk ← self.func.blocks[block_id]
 
@@ -428,7 +452,9 @@ class Writer {
 
         let signed result_id ← blk.result
 
-        if ¬ self.names.has(result_id) or self.kinds[result_id] ≢ ret then throw "invalid block result"
+        if ¬ self.names.has(result_id) or self.kinds[result_id] ≢ ret {
+            throw "invalid block result"
+        }
 
         return self.names[result_id]
     }
@@ -461,7 +487,9 @@ class Writer {
     }
 
     fn conditional(signed cond_id, signed then_blk, signed ∪ none else_blk, string kind) → string ⇥ string {
-        if ¬ self.kinds.has(cond_id) or self.kinds[cond_id] ≢ "tensor<i1>" then throw "expected scalar condition"
+        if ¬ self.kinds.has(cond_id) or self.kinds[cond_id] ≢ "tensor<i1>" {
+            throw "expected scalar condition"
+        }
 
         if else_blk ≡ null then throw "incomplete AIR form"
 
@@ -577,7 +605,9 @@ class Writer {
             case Name let name then idx ← self.record_field_index(obj_id, name)
         }
 
-        if idx ≺ 0 or ¬ self.names.has(obj_id) then throw "invalid tuple projection"
+        if idx ≺ 0 or ¬ self.names.has(obj_id) {
+            throw "invalid tuple projection"
+        }
 
         return self.put(«"stablehlo.get_tuple_element"(§) <{index = § : i32}> : (§) -> §»(self.names[obj_id], idx, self.kinds[obj_id], kind))
     }
@@ -619,7 +649,9 @@ class Writer {
             case ir.AirExpr.If let cond, then_blk, else_blk then return self.conditional(cond, then_blk, else_blk, kind)
             case ir.AirExpr.Block let blk then return self.block_result(blk, kind)
             case ir.AirExpr.Copy let key {
-                if ¬ self.names.has(key) or self.kinds[key] ≢ kind then throw "invalid copy"
+                if ¬ self.names.has(key) or self.kinds[key] ≢ kind {
+                    throw "invalid copy"
+                }
 
                 return self.names[key]
             }
@@ -788,7 +820,9 @@ class Writer {
                     let string scalar ← tensor_type([], element(tys[0]))
                     mut string eps ← args[1]
 
-                    if tys[1] ≢ scalar then eps ← self.put("stablehlo.convert § : (§) -> §"(eps, tys[1], scalar))
+                    if tys[1] ≢ scalar {
+                        eps ← self.put("stablehlo.convert § : (§) -> §"(eps, tys[1], scalar))
+                    }
 
                     return self.rms(args[0], args[2], tys[0], tys[2], axis, eps)
                 }
@@ -843,9 +877,13 @@ class Writer {
         let string direction ← op.replace("not-eq", "ne").replace("lt-eq", "le").replace("gt-eq", "ge").uppercase()
         mut string mode ← "SIGNED"
 
-        if ty.contains("f") then mode ← "FLOAT"
+        if ty.contains("f") {
+            mode ← "FLOAT"
+        }
 
-        if ty.contains("ui") then mode ← "UNSIGNED"
+        if ty.contains("ui") {
+            mode ← "UNSIGNED"
+        }
 
         return self.put(«"stablehlo.compare"(§, §) <{comparison_direction = #stablehlo<comparison_direction §>, compare_type = #stablehlo<comparison_type §>}> : (§, §) -> §»(x, y, direction, mode, ty, ty, kind))
     }
@@ -856,9 +894,13 @@ class Writer {
         let list<string> dims ← shape(ty)
         let list<string> target ← shape(kind)
 
-        if dims.length() ≡ 1 and target.length() ≡ 2 and dims[0] ≡ target[1] and element(ty) ≡ element(kind) then return self.broadcast(arg, ty, kind, "1")
+        if dims.length() ≡ 1 and target.length() ≡ 2 and dims[0] ≡ target[1] and element(ty) ≡ element(kind) {
+            return self.broadcast(arg, ty, kind, "1")
+        }
 
-        if dims.length() ≢ 0 or ¬ kind.ends_with("x" + ty[7 ‥ ty.length()]) then throw "unsupported broadcast"
+        if dims.length() ≢ 0 or ¬ kind.ends_with("x" + ty[7 ‥ ty.length()]) {
+            throw "unsupported broadcast"
+        }
 
         return self.broadcast(arg, ty, kind, "")
     }
@@ -885,11 +927,15 @@ class Writer {
         let signed rank ← left.length()
         let signed count ← right.length()
 
-        if ¬ [2, 3, 4].contains(rank) or count ≺ 1 or count ≻ rank then throw "invalid matmul rank"
+        if ¬ [2, 3, 4].contains(rank) or count ≺ 1 or count ≻ rank {
+            throw "invalid matmul rank"
+        }
 
         let signed depth ← rank - 2
 
-        if depth ≻ 0 and count ≡ 1 then throw "unsupported batched vector"
+        if depth ≻ 0 and count ≡ 1 {
+            throw "unsupported batched vector"
+        }
 
         let signed contract ← when count ≡ 1 then 0 else count - 2
 
@@ -923,12 +969,16 @@ class Writer {
         let list<string> dims ← shape(ty)
         let list<string> target ← shape(kind)
 
-        if dims.length() ≼ target.length() and dims ≡ target[0 ‥ dims.length()] then return self.broadcast(y, ty, kind, dimensions(dims.length()))
+        if dims.length() ≼ target.length() and dims ≡ target[0 ‥ dims.length()] {
+            return self.broadcast(y, ty, kind, dimensions(dims.length()))
+        }
 
         let signed size_in ← volume(dims)
         let signed size_out ← volume(target)
 
-        if size_in ≡ 0 or size_out % size_in ≢ 0 then throw "invalid tile shape"
+        if size_in ≡ 0 or size_out % size_in ≢ 0 {
+            throw "invalid tile shape"
+        }
 
         let string flat_ty ← tensor_type(["§"(size_in)], element(ty))
         let string tiled_ty ← tensor_type(["§"(size_out / size_in), "§"(size_in)], element(ty))
@@ -973,7 +1023,9 @@ class Writer {
         let string batch ← "§"(volume(dims[0 ‥ last]))
         let signed width ↤ dims[last] ⊥ 0
 
-        if dim ≼ 0 or dim ≻ width or dim % 2 ≢ 0 then throw "invalid rotation width"
+        if dim ≼ 0 or dim ≻ width or dim % 2 ≢ 0 {
+            throw "invalid rotation width"
+        }
 
         let string elem ← element(ty)
         let string half ← "§"(dim / 2)
@@ -1076,7 +1128,9 @@ class Writer {
         let string labels_ty ← tensor_type([dims[0]], "i64")
         mut string labels ← ids
 
-        if ty ≢ labels_ty then labels ← self.put("stablehlo.convert § : (§) -> §"(ids, ty, labels_ty))
+        if ty ≢ labels_ty {
+            labels ← self.put("stablehlo.convert § : (§) -> §"(ids, ty, labels_ty))
+        }
 
         let string tiled ← self.broadcast(labels, labels_ty, index_ty, "0")
         let string positions ← self.iota(1, index_ty)
@@ -1084,7 +1138,9 @@ class Writer {
     }
 
     fn sparse_loss(string op, list<string> a, list<string> t, list<string> dims) → string ⇥ string {
-        if dims.length() ≢ 2 or a.length() ≺ 2 then throw "expected a matrix and class indices"
+        if dims.length() ≢ 2 or a.length() ≺ 2 {
+            throw "expected a matrix and class indices"
+        }
 
         let signed batch ↤ dims[0] ⊥ 0
 
@@ -1137,7 +1193,9 @@ class Writer {
 
         let list<string> dims ← shape(t[0])
 
-        if dims.length() ≢ 4 or t[1] ≢ t[2] then throw "invalid attention shape"
+        if dims.length() ≢ 4 or t[1] ≢ t[2] {
+            throw "invalid attention shape"
+        }
 
         let string steps ← dims[2]
         let list<string> scores ← [dims[0], dims[1], steps, steps]
@@ -1170,7 +1228,7 @@ class Writer {
                 let string hidden ← self.broadcast(neg_inf, scalar, ty, "")
                 logits ← self.choose(mask, logits, hidden, mask_ty, ty)
             }
-            case Full then pass
+            case Full {}
         }
 
         let string weights ← self.softmax(logits, ty)
@@ -1190,11 +1248,15 @@ class Writer {
 
     # A sequential inclusive scan carries index, accumulator, output and original input.
     fn prefix(signed combine, list<string> a, list<string> t, string kind) → string ⇥ string {
-        if a.length() ≢ 2 or t[0] ≢ kind then throw "invalid scan operands"
+        if a.length() ≢ 2 or t[0] ≢ kind {
+            throw "invalid scan operands"
+        }
 
         let list<string> dims ← shape(kind)
 
-        if dims.length() ≢ 1 or t[1] ≢ tensor_type([], element(kind)) then throw "expected vector scan"
+        if dims.length() ≢ 1 or t[1] ≢ tensor_type([], element(kind)) {
+            throw "expected vector scan"
+        }
 
         if ¬ self.symbols.has(combine) then throw "unknown scan combiner"
 
@@ -1224,7 +1286,9 @@ class Writer {
     }
 
     fn scatter(signed axis, ir.ScatterPolicy policy, list<string> a, list<string> t, string kind) → string ⇥ string {
-        if a.length() ≢ 3 or kind ≢ t[0] then throw "invalid scatter operands"
+        if a.length() ≢ 3 or kind ≢ t[0] {
+            throw "invalid scatter operands"
+        }
 
         let list<string> dims ← shape(kind)
         let signed pos ← axis_index(axis, dims.length())
@@ -1277,7 +1341,9 @@ class Writer {
         let list<string> dims ← shape(ty)
         let signed last ← dims.length() - 1
 
-        if last ≺ 0 or ¬ element(ty).contains("f") then throw "softmax requires floating-point tensor"
+        if last ≺ 0 or ¬ element(ty).contains("f") {
+            throw "softmax requires floating-point tensor"
+        }
 
         return self.normalized(x, ty, last, false)
     }
@@ -1372,7 +1438,9 @@ class Writer {
         let signed n ← self.serial
         mut string axes ← dimensions(dims.length())
 
-        if op ≡ "sum-axis" then axes ← "§"(axis_index(raw_axis, dims.length()))
+        if op ≡ "sum-axis" {
+            axes ← "§"(axis_index(raw_axis, dims.length()))
+        }
 
         mut string input_name ← x
 
@@ -1432,11 +1500,13 @@ fn volume(list<string> dims) → signed ⇥ string {
     mut signed count ← 1
 
     for from dims let dim {
-        let signed extent ↤ dim ⊥ (-1)
+        let signed extent ↤ dim ⊥ -1
 
         if extent ≡ 0 then return 0
 
-        if extent ≺ 0 or count ≻ 9223372036854775807 / extent then throw "invalid tensor volume"
+        if extent ≺ 0 or count ≻ 9223372036854775807 / extent {
+            throw "invalid tensor volume"
+        }
 
         count ← count * extent
     }
@@ -1447,7 +1517,9 @@ fn volume(list<string> dims) → signed ⇥ string {
 fn accumulator(string elem, string op) → string ⇥ string {
     if elem ≡ "i1" then throw "boolean reduction"
 
-    if op ≡ "mean" or elem.contains("f") then return "f64"
+    if op ≡ "mean" or elem.contains("f") {
+        return "f64"
+    }
 
     return when elem.starts_with("ui") then "ui64" else "i64"
 }
@@ -1461,7 +1533,9 @@ fn identity(string elem, string carrier, string op) → string ⇥ string {
         return "0.000000e+00"
     }
 
-    if op ≢ "max" and op ≢ "min" then return "0"
+    if op ≢ "max" and op ≢ "min" {
+        return "0"
+    }
 
     let list<string> types ← ["i8", "i16", "i32", "i64", "ui8", "ui16", "ui32", "ui64"]
     let list<string> low ← ["-128", "-32768", "-2147483648", "-9223372036854775808", "0", "0", "0", "0"]
