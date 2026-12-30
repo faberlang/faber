@@ -102,7 +102,7 @@ fn witness_ended_ranges_follow_the_run_time_store_check_targets() {
 fn supported_target_lists_match_target_capabilities_and_omit_stepper() {
     assert_eq!(
         supported_target_list(Target::lowers_ranged_int),
-        "`clif`, `rust`, `go`, `c`, and `faber`"
+        "`clif`, `rust`, `ts`, `go`, `c`, `faber`, and `metal`"
     );
     assert_eq!(
         supported_target_list(Target::lowers_ranged_float),
@@ -126,21 +126,18 @@ fn ranged_int_and_float_gates_admit_and_refuse_expected_targets() {
     for target in [
         Target::MirClif,
         Target::HirRust,
+        Target::HirTypeScript,
         Target::HirGo,
         Target::HirC,
         Target::HirFaber,
+        Target::MirMetal,
     ] {
         assert!(
             reject_ranged_int_type(&int_types, target).is_ok(),
             "{target:?} admits ranged integers"
         );
     }
-    for target in [
-        Target::HirTypeScript,
-        Target::HirPython,
-        Target::HirSwift,
-        Target::MirWasm,
-    ] {
+    for target in [Target::HirPython, Target::HirSwift, Target::MirWasm] {
         let error = reject_ranged_int_type(&int_types, target)
             .expect_err("target has no ranged integer lowering");
         assert_eq!(

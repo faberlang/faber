@@ -574,7 +574,7 @@ fn emit_metal_text_b32_shift_and_ranged_store_gate_in_both_routes() {
         "main {\n    let trapping<i32, 0 ‥ 10> checked ← 3\n    print checked",
     );
     for input in [None, Some("-"), Some("")] {
-        for (document, should_succeed) in [(source, true), (ranged.as_str(), false)] {
+        for document in [source, ranged.as_str()] {
             let mut args = vec!["emit", "--no-package", "-t", "metal"];
             if let Some(input) = input {
                 args.push(input);
@@ -597,29 +597,14 @@ fn emit_metal_text_b32_shift_and_ranged_store_gate_in_both_routes() {
             let output = child.wait_with_output().unwrap();
             let stdout = String::from_utf8_lossy(&output.stdout);
             let stderr = String::from_utf8_lossy(&output.stderr);
-            assert_eq!(
-                output.status.success(),
-                should_succeed,
-                "{input:?}: {stderr}"
+            assert!(output.status.success(), "{input:?}: {stderr}");
+            assert!(
+                stdout.contains("kernel void")
+                    && stdout.contains("uint")
+                    && stdout.contains(">>")
+                    && stdout.contains("16"),
+                "{stdout}"
             );
-            if should_succeed {
-                assert!(
-                    stdout.contains("kernel void")
-                        && stdout.contains("uint")
-                        && stdout.contains(">>")
-                        && stdout.contains("16"),
-                    "{stdout}"
-                );
-            } else {
-                let labels: Vec<_> = stderr
-                    .lines()
-                    .filter_map(|line| {
-                        let rest = line.strip_prefix("error[")?;
-                        rest.split_once(']').map(|(code, _)| code)
-                    })
-                    .collect();
-                assert!(labels.contains(&"E1765"), "{input:?}: {labels:?}");
-            }
         }
     }
     fs::write(&entry, ranged).expect("ranged source");
@@ -629,15 +614,14 @@ fn emit_metal_text_b32_shift_and_ranged_store_gate_in_both_routes() {
             args.push(flag);
         }
         let (stdout, stderr, ok) = run_faber_in(&dir, &args);
-        let labels: Vec<_> = stderr
-            .lines()
-            .filter_map(|line| {
-                let rest = line.strip_prefix("error[")?;
-                rest.split_once(']').map(|(code, _)| code)
-            })
-            .collect();
-        assert!(!ok, "{extra:?}: {stdout}\n{stderr}");
-        assert!(labels.contains(&"E1765"), "{extra:?}: {labels:?}");
+        assert!(ok, "{extra:?}: {stdout}\n{stderr}");
+        assert!(
+            stdout.contains("kernel void")
+                && stdout.contains("uint")
+                && stdout.contains(">>")
+                && stdout.contains("16"),
+            "{stdout}"
+        );
     }
 }
 

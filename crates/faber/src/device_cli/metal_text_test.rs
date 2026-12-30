@@ -286,3 +286,62 @@ main args args {
         "expected the CLI operand entry's MSL kernels, got:\n{code}"
     );
 }
+
+#[cfg(feature = "mir-metal")]
+#[test]
+fn emit_metal_text_package_admits_static_ranged_u8_kernels() {
+    let (entry, _dir) = metal_kernel_package(
+        "emit-metal-ranged-u8",
+        "+++ toml
+locale = \"en\"
+
++++ faber
+@ public
+kernel k_ranged<size N>(tensor<u32, [N]> a, mut tensor<u32, [N]> sat_out, mut tensor<u32, [N]> wrap_out) → void {
+    for from a at [i] thread lane let v {
+        let saturating<u8, 10 … 240> s ← (v ↦ i32 ⊥ 0) ↦ saturating<u8, 10 … 240>
+        let wrapping<u8, 10 … 240> w ← (v ↦ i32 ⊥ 0) ↦ wrapping<u8, 10 … 240>
+        sat_out[[i]] ← (s ↦ u8) ↦ u32
+        wrap_out[[i]] ← (w ↦ u8) ↦ u32
+    }
+}
+main {
+    let tu32[4] a ← tu32[4] {}
+    mut tu32[4] sat_out ← tu32[4] {}
+    mut tu32[4] wrap_out ← tu32[4] {}
+    do device { k_ranged<size 4>(a, mut sat_out, mut wrap_out) }
+}
+",
+    );
+    let (config, _) =
+        crate::package::config_with_locale(Target::MirMetal, &entry, None, None).expect("config");
+    match super::compile_package_metal_text(&config, &entry) {
+        Ok(code) => {
+            assert!(
+                code.contains("kernel void") && code.contains("10") && code.contains("240"),
+                "expected MSL kernel with ranged bounds 10 and 240, got:\n{code}"
+            );
+        }
+        Err(diagnostics) => {
+            // `faber` unit tests do not link an in-process Metal printer, so
+            // without a recorded replay reply emission must get all the way past
+            // the ranged-int gate and KIR lowering before stopping at the printer.
+            assert!(
+                !diagnostics.iter().any(|diagnostic| {
+                    diagnostic.args.iter().any(|arg| {
+                        arg.name == "issue"
+                            && arg.value == "ranged_policy_target_unsupported_not_yet"
+                    })
+                }),
+                "static ranged u8 kernel must not be refused by the ranged-int target gate: {diagnostics:?}"
+            );
+            assert!(
+                diagnostics.iter().any(|diagnostic| {
+                    diagnostic_has_id(diagnostic, DiagnosticId::DeviceUnsupported)
+                        && diagnostic.message.contains("without its KIR printer")
+                }),
+                "expected only the missing KIR printer refusal in unit tests without a Metal emitter: {diagnostics:?}"
+            );
+        }
+    }
+}

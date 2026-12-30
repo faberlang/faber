@@ -559,7 +559,7 @@ impl Target {
 
     /// Whether shared emission gates admit ranged integer store policies for this target.
     ///
-    /// True for Faber re-emission, Rust, TypeScript, Go, C, the interpreter, and Cranelift JIT:
+    /// True for Faber re-emission, Rust, TypeScript, Go, C, Metal, the interpreter, and Cranelift JIT:
     /// the first preserves the refinement, while execution paths apply it at stores. Other
     /// targets are refused by the shared type gate so a range cannot silently become a bare
     /// integer width. This flag does not inspect a type table or validate bounds, stores, or
@@ -583,9 +583,9 @@ impl Target {
     /// Whether the target applies a run-time store check to a witness-ended ranged integer.
     ///
     /// True for the Cranelift JIT, Rust, Go, Faber re-emission and the interpreter, which all
-    /// carry or apply the witness ends. The C target applies only static ranges, so the shared
-    /// gate refuses a witness-ended range there by name. This flag does not inspect a type table
-    /// or validate a store.
+    /// carry or apply the witness ends. C, TypeScript, and Metal apply only static ranges, so the
+    /// shared gate refuses a witness-ended range there by name. This flag does not inspect a type
+    /// table or validate a store.
     #[must_use]
     pub fn lowers_witness_ranged_int(self) -> bool {
         radix_target_fab::target::target_lowers_witness_ranged_int(self.to_faber())
