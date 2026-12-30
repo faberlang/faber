@@ -53,7 +53,7 @@ fn with_relays<T>(
     f(guard.get_or_insert_with(HashMap::new))
 }
 
-fn is_write_closed(id: i64) -> bool {
+pub(super) fn is_write_closed(id: i64) -> bool {
     with_half_closed(|set| set.contains(&id))
 }
 
@@ -134,12 +134,12 @@ pub(super) fn shutdown_write(args: &[Arg]) -> Result<Reply, LeafError> {
         return Ok(Reply::Unit);
     }
     let result = shutdown_write_handle(&mut handle);
+    if result.is_ok() {
+        mark_write_closed(id);
+    }
     put_handle(id, handle);
     result
-        .map(|()| {
-            mark_write_closed(id);
-            Reply::Unit
-        })
+        .map(|()| Reply::Unit)
         .map_err(|err| LeafError::from_io(ROUTE, "", &err))
 }
 
@@ -175,14 +175,14 @@ pub(super) fn relay(args: &[Arg]) -> Result<Reply, LeafError> {
     let id_b = expect_int(ROUTE, args, 1, "b")?;
     let (mut handle_a, mut handle_b) = take_stream_pair(ROUTE, id_a, id_b)?;
     let (result, a_write_closed, b_write_closed) = run_relay(&mut handle_a, &mut handle_b, ROUTE);
-    put_handle(id_a, handle_a);
-    put_handle(id_b, handle_b);
     if a_write_closed {
         mark_write_closed(id_a);
     }
     if b_write_closed {
         mark_write_closed(id_b);
     }
+    put_handle(id_a, handle_a);
+    put_handle(id_b, handle_b);
     result.map(|(a_to_b, b_to_a)| relay_stats_reply(a_to_b, b_to_a))
 }
 
