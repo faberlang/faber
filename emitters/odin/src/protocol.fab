@@ -10,37 +10,71 @@ locale = "en"
 # selects its hir section and passes the parsed artifact to the emitter.
 
 import from "norma:console"
+import from "norma:hir/envelope"
+import from "norma:sexp"
 
 @ public
+class HirIntake {
+    let bool ok
+    let sexp.Tree tree
+    let string shape
+    let string message
+}
+
 # Describe the plugin's negotiation contract. The host can query this before
 # emitting: version and target identify the protocol and plugin, while the
 # supported input tier and schema version tell it which HIR artifact to send.
 # Unsupported package, build, and run capabilities are explicitly false.
 # Function signatures use → to mark the return type; «…» delimits a string
 # literal, including this JSON response template.
+@ public
 fn capabilities_json() → string {
-    return «{
-  "protocol_version": 1,
-  "target": "odin",
-  "description": "Pure-Faber Odin emitter plugin consuming +++ sexp hir",
-  "output_extension": "odin",
-  "supports_package": false,
-  "supports_build": false,
-  "supports_run": false,
-  "input_tiers": ["hir"],
-  "schema_versions": {
-    "hir": 169
-  }
-}»
+    return «{↵  "protocol_version": 1,↵  "target": "odin",↵  "description": "Pure-Faber Odin emitter plugin consuming +++ sexp hir",↵  "output_extension": "odin",↵  "supports_package": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": ["hir"],↵  "schema_versions": {↵    "hir": §↵  }↵}»(envelope.schema_version())
 }
 
+# Validate and decode one extracted HIR section through the shared Norma
+# reader so schema version, shape hash, and payload structure all enforce the
+# same approved contract used to advertise capabilities.
 @ public
+fn decode_hir_section(string section) → HirIntake {
+    let sexp.Tree empty_tree ← sexp.Tree { nodes = [], kids = [], root = 0 }
+    let signed byte_limit ← section.length() * 4 + 1048576
+    let sexp.Limits wire ← sexp.Limits { bytes = byte_limit, nodes = 1048576, children = 2097152, atom_bytes = byte_limit, depth = 512 }
+    let envelope.Limits limits ← envelope.Limits { wire = wire, sections = 10 }
+
+    do {
+        let envelope.Envelope env ← envelope.decode_text_folded(section, envelope.OwnerId { value = 1 }, limits)
+        return HirIntake { ok = true, tree = env.tree, shape = "", message = "" }
+    }
+    catch err {
+        return classify_hir_error(err, empty_tree)
+    }
+}
+
+fn classify_hir_error(envelope.HirError err, sexp.Tree empty_tree) → HirIntake {
+    match err {
+        case UnsupportedSchema let reason then return HirIntake { ok = false, tree = empty_tree, shape = "hir", message = "§ (expected §)"(reason, envelope.schema_version()) }
+        case UnsupportedShape let reason then return HirIntake { ok = false, tree = empty_tree, shape = "hir", message = "§ (expected §)"(reason, envelope.shape_hash()) }
+        case UnsupportedConstruct let reason then return HirIntake { ok = false, tree = empty_tree, shape = "hir", message = reason }
+        case UnsupportedFeature let reason then return HirIntake { ok = false, tree = empty_tree, shape = "hir", message = reason }
+        case Malformed let reason, node {
+            let _ ? ← node
+            return HirIntake { ok = false, tree = empty_tree, shape = "artifact", message = reason }
+        }
+        case LimitExceeded let reason then return HirIntake { ok = false, tree = empty_tree, shape = "hir", message = reason }
+        case InvalidReference let reason then return HirIntake { ok = false, tree = empty_tree, shape = "artifact", message = reason }
+        case AliasCycle let reason then return HirIntake { ok = false, tree = empty_tree, shape = "artifact", message = reason }
+        case WrongOwner let reason then return HirIntake { ok = false, tree = empty_tree, shape = "artifact", message = reason }
+    }
+}
+
 # Read stdin one line at a time until the console returns none at end of input.
 # `for ∞` repeats indefinitely, ending here when the input is exhausted. The
 # loop appends a newline after every returned line, building the input document
 # for the section selector in main.fab. Declarations put the type before the name;
 # let is immutable and mut permits reassignment. The ← arrow assigns, ∪ none
 # marks an optional string, and ↤ unwraps its known-present value.
+@ public
 fn read_all_stdin() → string {
     mut list<string> lines ← []
 
@@ -56,7 +90,6 @@ fn read_all_stdin() → string {
     return lines.join("")
 }
 
-@ public
 # A refusal is main.fab's machine-readable report for rejected input or I/O.
 # Keep its JSON fields stable: kind, category, issue, target, shape, and message
 # let the host identify the failure and the affected construct. § marks string
@@ -64,14 +97,9 @@ fn read_all_stdin() → string {
 # warn_line sends the completed JSON line to stderr. A console write failure is
 # deliberately ignored here; ? discards the caught error through a throwaway
 # binder, so reporting does not replace the original refusal.
+@ public
 fn write_refusal(string kind, string category, string issue, string shape, string message) → void {
-    let string line ← «{"kind":§,"category":§,"issue":§,"target":"odin","shape":§,"message":§}»(
-        json_escape(kind),
-        json_escape(category),
-        json_escape(issue),
-        json_escape(shape),
-        json_escape(message)
-    )
+    let string line ← «{"kind":§,"category":§,"issue":§,"target":"odin","shape":§,"message":§}»(json_escape(kind), json_escape(category), json_escape(issue), json_escape(shape), json_escape(message))
 
     do {
         console.warn_line(line)
@@ -87,4 +115,38 @@ fn write_refusal(string kind, string category, string issue, string shape, strin
 fn json_escape(string s) → string {
     let string escaped ← s.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
     return «"§"»(escaped)
+}
+
++++ faber test
+import from "./protocol" let protocol
+import from "norma:hir/envelope" let envelope
+
+describe "odin emitter HIR protocol contract" {
+    test "capabilities advertise the active shared HIR schema version" {
+        let string caps ← protocol.capabilities_json()
+        assert caps.contains(«"target": "odin"»)
+        assert caps.contains(«"hir": §»(envelope.schema_version()))
+    }
+
+    test "rejects stale schema 169 HIR input" {
+        let string stale ← «(artifact (header 169 8636301201451487047))»
+        let protocol.HirIntake intake ← protocol.decode_hir_section(stale)
+        assert ¬intake.ok
+        assert intake.shape ≡ "hir"
+        assert intake.message.contains("unsupported HIR schema")
+    }
+
+    test "rejects schema 173 HIR input with bad shape hash" {
+        let string bad_shape ← «(artifact (header § 9999999999999999999))»(envelope.schema_version())
+        let protocol.HirIntake intake ← protocol.decode_hir_section(bad_shape)
+        assert ¬intake.ok
+        assert intake.shape ≡ "hir"
+        assert intake.message.contains("unsupported HIR shape")
+    }
+
+    test "rejects malformed non-artifact payload" {
+        let protocol.HirIntake intake ← protocol.decode_hir_section("(not-an-artifact)")
+        assert ¬intake.ok
+        assert intake.shape ≡ "artifact"
+    }
 }

@@ -1127,6 +1127,18 @@ class OdinEmitter {
         }
     }
 
+    fn fail_jump(string label, list<signed> kk) → void {
+        if kk.length() ≡ 1 {
+            let _ ? ← self.fail_not_yet(label)
+        }
+        elif kk.length() ≡ 2 {
+            let _ ? ← self.fail_not_yet("targeted §"(label))
+        }
+        else {
+            let _ ? ← self.fail_unsupported("malformed jump statement")
+        }
+    }
+
     fn emit_stmt(mut list<string> out, signed stmt_id) → void {
         if self.has_err() then return
 
@@ -1150,8 +1162,8 @@ class OdinEmitter {
             case "reduce-next" { let _ ? ← self.fail_not_yet("carried_reduce_target_unsupported") }
             case "reduce-stop" { let _ ? ← self.fail_not_yet("carried_reduce_target_unsupported") }
             case "unsupported-reduce-stop" { let _ ? ← self.fail_not_yet("carried_reduce_target_unsupported") }
-            case "break" { let _ ? ← self.fail_not_yet("loop break") }
-            case "continue" { let _ ? ← self.fail_not_yet("loop continue") }
+            case "break" { self.fail_jump("loop break", kk) }
+            case "continue" { self.fail_jump("loop continue", kk) }
             case "pass" {}
             case "inc-dec" { let _ ? ← self.fail_not_yet("increment or decrement") }
             case "guard" { let _ ? ← self.fail_not_yet("custodi guard section") }

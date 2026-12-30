@@ -10,6 +10,8 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = ROOT.parents[1]
+LIBRARY_HOME = REPO_ROOT / "native"
 EMITTER = ROOT / "src" / "main.fab"
 FIXTURES = ROOT / "tests" / "fixtures"
 FABER = os.environ.get("FABER", "faber")
@@ -29,7 +31,7 @@ def emit_hir(fab_path: Path) -> str:
 
 def run_emitter(args: list[str], stdin_text: str | None = None) -> tuple[int, str, str]:
     proc = subprocess.run(
-        [FABER, "run", str(EMITTER), "--", *args],
+        [FABER, "run", "--library-home", str(LIBRARY_HOME), str(EMITTER), "--", *args],
         input=stdin_text,
         capture_output=True,
         text=True,
@@ -61,7 +63,7 @@ def main() -> int:
     assert cap["protocol_version"] == 1
     assert cap["target"] == "odin"
     assert cap["input_tiers"] == ["hir"]
-    assert cap["schema_versions"] == {"hir": 169}
+    assert cap["schema_versions"] == {"hir": 173}
     print("PASS capabilities handshake")
 
     with tempfile.TemporaryDirectory() as tmp_str:
@@ -98,6 +100,53 @@ def main() -> int:
             assert rec["kind"] == "refusal", rec
             assert rec["shape"] == expected_rejects[fab.name], rec
             print(f"PASS reject fixture: {fab.name} -> {rec['shape']}")
+
+        # 3b. Schema-173 contract refusals (stale 169, bad shape, targeted jumps, space)
+        range_hir = emit_hir(FIXTURES / "run" / "range_bindings.fab")
+        stale_hir = range_hir.replace(
+            "(header 173 12096131061528053179)", "(header 169 8636301201451487047)", 1
+        )
+        assert stale_hir != range_hir, "expected active schema 173 header in emitted HIR"
+        rc, out, err = run_emitter(["emit"], stale_hir)
+        assert rc == 65 and out == "", f"stale 169 unexpectedly accepted: rc={rc} err={err}"
+        rec = json.loads([line for line in err.splitlines() if line.strip().startswith("{")][-1])
+        assert rec["category"] == "schema" and rec["shape"] == "hir", rec
+        print("PASS reject stale schema 169 header")
+
+        bad_shape_hir = range_hir.replace(
+            "(header 173 12096131061528053179)", "(header 173 9999999999999999999)", 1
+        )
+        rc, out, err = run_emitter(["emit"], bad_shape_hir)
+        assert rc == 65 and out == "", f"bad shape unexpectedly accepted: rc={rc} err={err}"
+        rec = json.loads([line for line in err.splitlines() if line.strip().startswith("{")][-1])
+        assert rec["category"] == "schema" and rec["shape"] == "hir", rec
+        print("PASS reject bad shape hash")
+
+        contract_rejects = {
+            "targeted_break": (
+                "main {\n    for exclusive 3 at [i] {\n        for exclusive 2 at [j] {\n"
+                "            break at [i]\n        }\n    }\n}\n",
+                "targeted loop break",
+            ),
+            "targeted_continue": (
+                "main {\n    for exclusive 3 at [i] {\n        for exclusive 2 at [j] {\n"
+                "            continue at [i]\n        }\n    }\n}\n",
+                "targeted loop continue",
+            ),
+            "space_decl": (
+                "space Grid {\n    axis size x ∈ [1, 2]\n}\nmain {}\n",
+                "space declaration",
+            ),
+        }
+        for name, (src, expected_shape) in contract_rejects.items():
+            fab = tmpdir / f"{name}.fab"
+            fab.write_text('+++ toml\nlocale = "en"\n\n+++ faber\n' + src)
+            hir = emit_hir(fab)
+            rc, out, err = run_emitter(["emit"], hir)
+            assert rc == 2 and out == "", f"{name} unexpected rc={rc} err={err}"
+            rec = json.loads([line for line in err.splitlines() if line.strip().startswith("{")][-1])
+            assert rec["kind"] == "refusal" and rec["shape"] == expected_shape, rec
+            print(f"PASS contract reject: {name} -> {rec['shape']}")
 
         # 4. Exact-int, reduction, and range-walk cases
         extra_runs = {
@@ -188,7 +237,17 @@ def main() -> int:
         # 6. Native CLIF build verification
         build_dir = tmpdir / "clif-bin"
         build_proc = subprocess.run(
-            [FABER, "build", "--target", "clif", str(EMITTER), "-o", str(build_dir)],
+            [
+                FABER,
+                "build",
+                "--library-home",
+                str(LIBRARY_HOME),
+                "--target",
+                "clif",
+                str(EMITTER),
+                "-o",
+                str(build_dir),
+            ],
             capture_output=True,
             text=True,
         )
