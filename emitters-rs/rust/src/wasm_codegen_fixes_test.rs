@@ -499,7 +499,13 @@ fn rewrite_nested_provider_namespaces_rewrites_modules_and_type_paths() {
         interface_methods: FxHashMap::default(),
         enum_variants: FxHashMap::default(),
     };
-    rewrite_nested_provider_namespaces_for_keys(&hir, &interner, &present, &mut info);
+    rewrite_nested_provider_namespaces_for_keys(
+        &hir,
+        &interner,
+        &present,
+        &Default::default(),
+        &mut info,
+    );
     assert_eq!(
         info.modules.get(&ns_def),
         Some(&vec!["json".to_owned(), "solve".to_owned()])

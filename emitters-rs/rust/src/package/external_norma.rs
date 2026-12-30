@@ -25,6 +25,7 @@ fn collect_mounts(
     output: Vec<String>,
     owner: &str,
     canonical: Vec<String>,
+    relocations: &NormaModuleRelocations,
     mounts: &mut Vec<Mount>,
 ) -> Result<(), CodegenError> {
     let owner = canonical_provider(owner);
@@ -56,8 +57,15 @@ fn collect_mounts(
         };
         let (nested_owner, path) = key.split_once(':').unwrap_or(("", key.as_str()));
         let nested_path: Vec<_> = path.split([':', '/']).map(str::to_owned).collect();
-        let nested_output = nested_provider_module_segments(key);
-        collect_mounts(nested, nested_output, nested_owner, nested_path, mounts)?;
+        let nested_output = nested_provider_module_segments(key, relocations);
+        collect_mounts(
+            nested,
+            nested_output,
+            nested_owner,
+            nested_path,
+            relocations,
+            mounts,
+        )?;
     }
     Ok(())
 }
@@ -65,7 +73,7 @@ fn collect_mounts(
 pub(super) fn plan(
     package: &EmitterPackage,
     units: &[LoadedUnit],
-    console_module: Option<&str>,
+    relocations: &NormaModuleRelocations,
 ) -> Result<Plan, CodegenError> {
     let mut mounts = Vec::new();
     for (module, unit) in package.modules.iter().zip(units) {
@@ -75,7 +83,7 @@ pub(super) fn plan(
                 // a different provider occupying the same output path.
                 if canonical_provider(&spec.provider) != "norma" {
                     mounts.push(Mount {
-                        output: provider_module_segments(spec, console_module),
+                        output: provider_module_segments(spec, relocations),
                         provider: spec.provider.clone(),
                         canonical: spec.module.clone(),
                     });
@@ -84,9 +92,10 @@ pub(super) fn plan(
             };
             collect_mounts(
                 carried,
-                provider_module_segments(spec, console_module),
+                provider_module_segments(spec, relocations),
                 &spec.provider,
                 spec.module.clone(),
+                relocations,
                 &mut mounts,
             )?;
         }

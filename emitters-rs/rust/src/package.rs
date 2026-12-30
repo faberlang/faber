@@ -357,9 +357,9 @@ fn emit_emitter_package_inner(
         &source_to_index,
         mode == PackageMode::Bootstrap,
     );
-    let console_module = compatibility_console_module(package, &units);
+    let relocations = norma_module_relocations(package, &units);
     let external_plan = if mode != PackageMode::Inline {
-        external_norma::plan(package, &units, console_module.as_deref())?
+        external_norma::plan(package, &units, &relocations)?
     } else {
         Default::default()
     };
@@ -367,16 +367,12 @@ fn emit_emitter_package_inner(
         package,
         &units,
         &source_to_index,
-        console_module.as_deref(),
+        &relocations,
         &external_plan,
     )?;
     let shared_collections = collection_plan.modules;
-    let provider_mounts = provider_type_paths::package_provider_mounts(
-        package,
-        &units,
-        console_module.as_deref(),
-        &external_plan,
-    );
+    let provider_mounts =
+        provider_type_paths::package_provider_mounts(package, &units, &relocations, &external_plan);
 
     let mut emitted_tensor_policy_providers = FxHashSet::default();
     let mut module_tree = ModuleNode::default();
@@ -429,7 +425,7 @@ fn emit_emitter_package_inner(
             &unit.provider_units,
             &mut unit.types,
             &bridge,
-            console_module.as_deref(),
+            &relocations,
             &mut imported_namespace_info,
         );
         crate::loaded_adapter::register_norma_sink_types_with_bridge(
@@ -478,7 +474,7 @@ fn emit_emitter_package_inner(
             &slots,
             &source_to_index,
             &siblings,
-            console_module.as_deref(),
+            &relocations,
             &mut unit.types,
             &mut imported_namespace_info.imported_nominals,
             &mut imported_namespace_info.struct_field_defaults,
@@ -589,7 +585,7 @@ fn emit_emitter_package_inner(
     emit_package_provider_modules(
         package,
         &slots,
-        console_module.as_deref(),
+        &relocations,
         field_name_policy,
         options,
         &mut emitted_tensor_policy_providers,
@@ -604,6 +600,8 @@ fn emit_emitter_package_inner(
     Ok(RustOutput { code })
 }
 
+pub(crate) type NormaModuleRelocations = BTreeMap<String, String>;
+
 fn is_norma_console(provider: &EmitterProvider) -> bool {
     provider.provider == "norma" && provider.module.len() == 1 && provider.module[0] == "console"
 }
@@ -614,41 +612,150 @@ pub(crate) fn canonical_provider(owner: &str) -> &str {
 
 pub(crate) fn provider_module_segments(
     provider: &EmitterProvider,
-    console_module: Option<&str>,
+    relocations: &NormaModuleRelocations,
 ) -> Vec<String> {
-    if let Some(name) = console_module.filter(|_| is_norma_console(provider)) {
-        return vec![name.to_owned()];
+    let mut segments = provider.module.clone();
+    if canonical_provider(&provider.provider) == "norma"
+        && let Some(first) = segments.first_mut()
+        && let Some(relocated) = relocations.get(first.as_str())
+    {
+        *first = relocated.clone();
     }
-    provider.module.clone()
+    segments
 }
 
-/// Keep `console` unless another local or library module owns `crate::console`.
-fn compatibility_console_module(package: &EmitterPackage, units: &[LoadedUnit]) -> Option<String> {
+fn paths_overlap(a: &[String], b: &[String]) -> bool {
+    a.starts_with(b) || b.starts_with(a)
+}
+
+fn collect_norma_provider_paths_recursive(
+    provider: &LoadedProvider,
+    visited: &mut FxHashSet<*const LoadedProvider>,
+    out: &mut BTreeSet<Vec<String>>,
+) {
+    if !visited.insert(std::ptr::from_ref(provider)) {
+        return;
+    }
+    let no_relocations = NormaModuleRelocations::new();
+    for (key, entry) in &provider.nested {
+        let LoadedProviderEntry::Unit(nested) = entry else {
+            continue;
+        };
+        let (owner, _) = key.split_once(':').unwrap_or(("", key.as_str()));
+        if canonical_provider(owner) == "norma" {
+            let segments = nested_provider_module_segments(key, &no_relocations);
+            if !segments.is_empty() {
+                out.insert(segments);
+            }
+        }
+        collect_norma_provider_paths_recursive(nested, visited, out);
+    }
+}
+
+fn collect_provider_roots_recursive(
+    provider: &LoadedProvider,
+    visited: &mut FxHashSet<*const LoadedProvider>,
+    out: &mut BTreeSet<String>,
+) {
+    if !visited.insert(std::ptr::from_ref(provider)) {
+        return;
+    }
+    let no_relocations = NormaModuleRelocations::new();
+    for (key, entry) in &provider.nested {
+        let LoadedProviderEntry::Unit(nested) = entry else {
+            continue;
+        };
+        let segments = nested_provider_module_segments(key, &no_relocations);
+        if let Some(root) = segments.first() {
+            out.insert(root.clone());
+        }
+        collect_provider_roots_recursive(nested, visited, out);
+    }
+}
+
+/// Relocate `norma:`/`faber:` provider root segments away from colliding local
+/// package modules (and keep relocating `norma:console` whenever any other
+/// module or provider occupies `console`).
+fn norma_module_relocations(
+    package: &EmitterPackage,
+    units: &[LoadedUnit],
+) -> NormaModuleRelocations {
     let providers = || package.modules.iter().flat_map(|m| m.providers.iter());
-    if !providers().any(|p| p.binding == CONSOLE_IMPORT) {
-        return None;
+    let local_modules: Vec<&[String]> = package
+        .modules
+        .iter()
+        .filter(|m| package.entry.as_deref() != Some(m.source.as_str()))
+        .filter(|m| !m.segments.is_empty())
+        .map(|m| m.segments.as_slice())
+        .collect();
+
+    let mut norma_paths = BTreeSet::new();
+    let mut visited_norma = FxHashSet::default();
+    let mut provider_roots = BTreeSet::new();
+    let mut visited_roots = FxHashSet::default();
+    for (module, unit) in package.modules.iter().zip(units) {
+        for provider in &module.providers {
+            if let Some(root) = provider.module.first() {
+                provider_roots.insert(root.clone());
+            }
+            if canonical_provider(&provider.provider) == "norma" && !provider.module.is_empty() {
+                norma_paths.insert(provider.module.clone());
+            }
+            if let Some(carried) = find_carried_provider(&unit.provider_units, provider) {
+                collect_norma_provider_paths_recursive(
+                    carried,
+                    &mut visited_norma,
+                    &mut norma_paths,
+                );
+                collect_provider_roots_recursive(carried, &mut visited_roots, &mut provider_roots);
+            }
+        }
     }
-    let console_occupied = package.modules.iter().any(|m| {
-        m.segments
-            .first()
-            .is_some_and(|segment| segment == "console")
-    }) || providers().any(|p| {
-        !is_norma_console(p) && p.module.first().is_some_and(|segment| segment == "console")
-    });
-    if !console_occupied {
-        return None;
-    }
-    let occupied = |name: &str| {
-        package.modules.iter().enumerate().any(|(idx, m)| {
-            m.segments.first().is_some_and(|segment| segment == name)
-                || units[idx].interner.lookup(name).is_some()
+
+    let mut colliding_roots = BTreeSet::new();
+    if providers().any(|p| p.binding == CONSOLE_IMPORT) {
+        let console_occupied = package.modules.iter().any(|m| {
+            m.segments
+                .first()
+                .is_some_and(|segment| segment == "console")
         }) || providers().any(|p| {
-            !is_norma_console(p) && p.module.first().is_some_and(|segment| segment == name)
-        })
+            !is_norma_console(p) && p.module.first().is_some_and(|segment| segment == "console")
+        });
+        if console_occupied {
+            colliding_roots.insert("console".to_owned());
+        }
+    }
+    for path in &norma_paths {
+        if let Some(root) = path.first()
+            && local_modules.iter().any(|local| paths_overlap(local, path))
+        {
+            colliding_roots.insert(root.clone());
+        }
+    }
+
+    let mut relocations = NormaModuleRelocations::new();
+    if colliding_roots.is_empty() {
+        return relocations;
+    }
+
+    let mut used_targets = BTreeSet::new();
+    let is_occupied = |name: &str, used_targets: &BTreeSet<String>| {
+        used_targets.contains(name)
+            || provider_roots.contains(name)
+            || package.modules.iter().enumerate().any(|(idx, m)| {
+                m.segments.first().is_some_and(|segment| segment == name)
+                    || units[idx].interner.lookup(name).is_some()
+            })
     };
-    (0usize..usize::MAX)
-        .map(|index| format!("__faber_compat_console_{index}"))
-        .find(|name| !occupied(name))
+    for root in colliding_roots {
+        let target = (0usize..usize::MAX)
+            .map(|index| format!("__faber_compat_{root}_{index}"))
+            .find(|name| !is_occupied(name, &used_targets))
+            .expect("unoccupied compatibility module name");
+        used_targets.insert(target.clone());
+        relocations.insert(root, target);
+    }
+    relocations
 }
 
 fn provider_lookup_keys(provider: &EmitterProvider) -> Vec<String> {
@@ -807,11 +914,11 @@ fn extend_provider_namespaces_for_unit(
     provider_units: &BTreeMap<String, LoadedProviderEntry>,
     entry_types: &mut radix_types::TypeTable,
     bridge: &ResolverSnapshotBridge<'_>,
-    console_module: Option<&str>,
+    relocations: &NormaModuleRelocations,
     info: &mut ImportedNamespaceInfo<'_>,
 ) {
     for provider_spec in &module.providers {
-        let module_segments = provider_module_segments(provider_spec, console_module);
+        let module_segments = provider_module_segments(provider_spec, relocations);
         let carried = find_carried_provider(provider_units, provider_spec);
         let direct = import_binding_symbol_and_def_id(hir, interner, &provider_spec.binding)
             .or_else(|| {
@@ -830,7 +937,9 @@ fn extend_provider_namespaces_for_unit(
                         binding_sym,
                         carried,
                         Some(&module_segments),
-                        &|nested_key, _, _| Some(nested_provider_module_segments(nested_key)),
+                        &|nested_key, _, _| {
+                            Some(nested_provider_module_segments(nested_key, relocations))
+                        },
                         entry_types,
                         &mut info.imported_nominals,
                         &mut info.struct_field_defaults,
@@ -901,7 +1010,7 @@ fn extend_provider_namespaces_for_unit(
                 binding_sym,
                 carried,
                 Some(&module_segments),
-                &|nested_key, _, _| Some(nested_provider_module_segments(nested_key)),
+                &|nested_key, _, _| Some(nested_provider_module_segments(nested_key, relocations)),
                 entry_types,
                 &mut info.imported_nominals,
                 &mut info.struct_field_defaults,
@@ -1032,7 +1141,7 @@ pub(crate) fn provider_generates_rust_module(provider: &LoadedProvider) -> bool 
 fn emit_package_provider_modules(
     package: &EmitterPackage,
     slots: &[Option<LoadedUnit>],
-    console_module: Option<&str>,
+    relocations: &NormaModuleRelocations,
     field_name_policy: RustFieldNamePolicy,
     options: &EmitOptions,
     emitted_tensor_policy_providers: &mut FxHashSet<String>,
@@ -1047,7 +1156,7 @@ fn emit_package_provider_modules(
             continue;
         };
         for provider_spec in &module.providers {
-            let segments = provider_module_segments(provider_spec, console_module);
+            let segments = provider_module_segments(provider_spec, relocations);
             if segments.is_empty() || !seen_segments.insert(segments.clone()) {
                 continue;
             }
@@ -1057,6 +1166,7 @@ fn emit_package_provider_modules(
             emit_carried_provider_recursive(
                 carried,
                 &segments,
+                relocations,
                 field_name_policy,
                 options,
                 &unit.display_tokens,
@@ -1075,6 +1185,7 @@ fn emit_package_provider_modules(
 fn emit_carried_provider_recursive(
     provider: &LoadedProvider,
     segments: &[String],
+    relocations: &NormaModuleRelocations,
     field_name_policy: RustFieldNamePolicy,
     options: &EmitOptions,
     display_tokens: &radix_runtime_contract::display_tokens::DisplayTokens,
@@ -1089,13 +1200,14 @@ fn emit_carried_provider_recursive(
         let LoadedProviderEntry::Unit(nested) = entry else {
             continue;
         };
-        let nested_segments = nested_provider_module_segments(nested_key);
+        let nested_segments = nested_provider_module_segments(nested_key, relocations);
         if nested_segments.is_empty() || !seen_segments.insert(nested_segments.clone()) {
             continue;
         }
         emit_carried_provider_recursive(
             nested,
             &nested_segments,
+            relocations,
             field_name_policy,
             options,
             display_tokens,
@@ -1132,6 +1244,7 @@ fn emit_carried_provider_recursive(
         hir,
         &provider.interner,
         &provider.nested,
+        relocations,
         &mut namespace_info,
     );
     let callback_identities = imported_tensor_edge_policy_callback_identities(
@@ -1208,14 +1321,23 @@ fn emit_carried_provider_recursive(
     Ok(())
 }
 
-pub(crate) fn nested_provider_module_segments(nested_key: &str) -> Vec<String> {
-    nested_key
-        .split_once(':')
-        .map_or(nested_key, |(_, rest)| rest)
+pub(crate) fn nested_provider_module_segments(
+    nested_key: &str,
+    relocations: &NormaModuleRelocations,
+) -> Vec<String> {
+    let (owner, rest) = nested_key.split_once(':').unwrap_or(("", nested_key));
+    let mut segments: Vec<String> = rest
         .split([':', '/'])
         .filter(|part| !part.is_empty())
         .map(|part| part.replace('-', "_"))
-        .collect()
+        .collect();
+    if canonical_provider(owner) == "norma"
+        && let Some(first) = segments.first_mut()
+        && let Some(relocated) = relocations.get(first.as_str())
+    {
+        *first = relocated.clone();
+    }
+    segments
 }
 
 /// Align nested provider import paths with the `pub mod` tree built by
@@ -1225,6 +1347,7 @@ fn rewrite_nested_provider_namespaces(
     hir: &radix_hir::HirModule,
     interner: &radix_lexer::Interner,
     nested: &BTreeMap<String, LoadedProviderEntry>,
+    relocations: &NormaModuleRelocations,
     info: &mut ImportedNamespaceInfo<'_>,
 ) {
     let present: BTreeSet<String> = nested
@@ -1233,13 +1356,14 @@ fn rewrite_nested_provider_namespaces(
             matches!(entry, LoadedProviderEntry::Unit(_)).then(|| key.clone())
         })
         .collect();
-    rewrite_nested_provider_namespaces_for_keys(hir, interner, &present, info);
+    rewrite_nested_provider_namespaces_for_keys(hir, interner, &present, relocations, info);
 }
 
 pub(crate) fn rewrite_nested_provider_namespaces_for_keys(
     hir: &radix_hir::HirModule,
     interner: &radix_lexer::Interner,
     present_keys: &BTreeSet<String>,
+    relocations: &NormaModuleRelocations,
     info: &mut ImportedNamespaceInfo<'_>,
 ) {
     let mut rewrites = Vec::new();
@@ -1254,7 +1378,7 @@ pub(crate) fn rewrite_nested_provider_namespaces_for_keys(
         if !present_keys.contains(import_path) {
             continue;
         }
-        let nested_segments = nested_provider_module_segments(import_path);
+        let nested_segments = nested_provider_module_segments(import_path, relocations);
         if nested_segments.is_empty() {
             continue;
         }
@@ -1586,7 +1710,7 @@ fn collect_carried_package_sibling_nominals(
     slots: &[Option<LoadedUnit>],
     source_to_index: &FxHashMap<&str, usize>,
     siblings: &[SiblingModuleExports<'_>],
-    console_module: Option<&str>,
+    relocations: &NormaModuleRelocations,
     entry_types: &mut radix_types::TypeTable,
     imported_nominals: &mut FxHashMap<DefId, crate::carried_nominals::ImportedNominalDeclaration>,
     struct_field_defaults: &mut FxHashMap<
@@ -1729,7 +1853,7 @@ fn collect_carried_package_sibling_nominals(
             else {
                 continue;
             };
-            let dep_segments = provider_module_segments(provider_spec, console_module);
+            let dep_segments = provider_module_segments(provider_spec, relocations);
             collect_external_exports_for_iface(
                 p_iface,
                 &target_unit.interner,

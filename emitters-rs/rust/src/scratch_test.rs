@@ -68,7 +68,7 @@ fn faber_prefix_survives_only_in_item_names() {
         "__faber_callable",
         "__faber_cell",
         "__faber_clone",
-        "__faber_compat_console_",
+        "__faber_compat_",
         "__faber_const_",
         "__faber_copy_class",
         "__faber_err",
