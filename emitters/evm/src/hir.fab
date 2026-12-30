@@ -1,0 +1,314 @@
++++ toml
+locale = "en"
+
++++ faber
+# HIR S-expression query helpers for faber-emit-evm.
+#
+# Provides typed accessors over canonical `+++ sexp hir` type tables,
+# interners, DefId bands, and `@ contract { target = "evm" }` metadata.
+
+import from "norma:sexp"
+
+import from "./mir"
+
+# DefId band bases matching radix-types / radix-hir-fhir.
+const signed DEF_BASE_BUILTIN = 0
+const signed DEF_BASE_USER = 4096
+const signed DEF_BASE_HIR_SYNTHETIC = 1000000
+const signed DEF_BASE_CLOSURE_LIFT = 1073741824
+const signed DEF_BASE_PACKAGE_MIR_SYNTHETIC = 2000000000
+const signed DEF_BASE_PROVIDER = 2147479552
+const signed DEF_BASE_COMPANION = 2147483648
+
+@ public
+const signed HIR_SCHEMA_VERSION = 169
+
+@ public
+fn extract_interner(sexp.Tree htree, signed artifact_id) → list<string> {
+    let signed inode ← mir.find_child_by_tag(htree, artifact_id, "interner")
+    mut list<string> table ← []
+
+    if inode ≺ 0 then return table
+
+    mut bool first ← true
+
+    for from sexp.kids_of(htree, inode) let kid {
+        if first {
+            first ← false
+            continue
+        }
+
+        table.append(mir.unquote_string(htree, kid))
+    }
+
+    return table
+}
+
+# Read the HIR artifact header `(header <schema> <fingerprint>)`.
+@ public
+fn hir_schema_version(sexp.Tree htree, signed artifact_id) → signed {
+    let signed header ← mir.find_child_by_tag(htree, artifact_id, "header")
+
+    if header ≺ 0 then return -1
+
+    let list<signed> ks ← sexp.kids_of(htree, header)
+
+    if ks.length() ≺ 2 then return -1
+
+    return mir.parse_int_atom(htree, ks[1])
+}
+
+@ public
+fn extract_type_nodes(sexp.Tree htree, signed artifact_id) → list<signed> {
+    let signed tt_node ← mir.find_child_by_tag(htree, artifact_id, "type-table")
+    let signed tnode ← when tt_node ≽ 0 then mir.find_child_by_tag(htree, tt_node, "types") else mir.find_child_by_tag(htree, artifact_id, "types")
+    mut list<signed> out ← []
+
+    if tnode ≺ 0 then return out
+
+    mut bool first ← true
+
+    for from sexp.kids_of(htree, tnode) let kid {
+        if first {
+            first ← false
+            continue
+        }
+
+        out.append(kid)
+    }
+
+    return out
+}
+
+fn def_band_base(string band) → signed {
+    if band ≡ "builtin" then return DEF_BASE_BUILTIN
+
+    if band ≡ "user" then return DEF_BASE_USER
+
+    if band ≡ "hir-synthetic" then return DEF_BASE_HIR_SYNTHETIC
+
+    if band ≡ "closure-lift" then return DEF_BASE_CLOSURE_LIFT
+
+    if band ≡ "package-mir-synthetic" then return DEF_BASE_PACKAGE_MIR_SYNTHETIC
+
+    if band ≡ "provider" then return DEF_BASE_PROVIDER
+
+    if band ≡ "companion" then return DEF_BASE_COMPANION
+
+    return -1
+}
+
+# Decode a canonical HIR `(def <band> <offset>)` node into its raw u32 DefId.
+@ public
+fn decode_def_id(sexp.Tree htree, signed node_id) → signed {
+    if node_id ≺ 0 or ¬ sexp.is_list(htree, node_id) {
+        return -1
+    }
+
+    let list<signed> ks ← sexp.kids_of(htree, node_id)
+
+    if ks.length() ≺ 3 or ¬ sexp.is_symbol(htree, ks[0]) or sexp.text(htree, ks[0]) ≢ "def" {
+        return -1
+    }
+
+    let signed base ← def_band_base(sexp.text(htree, ks[1]))
+    let signed offset ← mir.parse_int_atom(htree, ks[2])
+
+    if base ≺ 0 or offset ≺ 0 {
+        return -1
+    }
+
+    return base + offset
+}
+
+# Peel `(ref <mutability> <inner>)` and `(alias <def> <inner>)` wrappers from a
+# semantic TypeId, matching `TypeTable::peel_access_marker` + alias resolution.
+@ public
+fn peel_type(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → signed {
+    mut signed cur ← ty_id
+    mut signed depth ← 0
+
+    for ∞ {
+        if depth ≽ 32 or cur ≺ 0 or cur ≽ type_nodes.length() {
+            return -1
+        }
+
+        depth ← depth + 1
+        let signed nid ← type_nodes[cur]
+        let string tag ← mir.head_sym(htree, nid)
+
+        if tag ∈ ["alias", "ref"] {
+            let list<signed> ks ← sexp.kids_of(htree, nid)
+
+            if ks.length() ≽ 3 {
+                cur ← mir.parse_int_atom(htree, ks[2])
+            }
+            else {
+                return -1
+            }
+        }
+        else {
+            return cur
+        }
+    }
+}
+
+# Resolve `(alias <def> <inner>)` wrappers only (without peeling `ref`).
+@ public
+fn resolve_alias(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → signed {
+    mut signed cur ← ty_id
+    mut signed depth ← 0
+
+    for ∞ {
+        if depth ≽ 32 or cur ≺ 0 or cur ≽ type_nodes.length() {
+            return -1
+        }
+
+        depth ← depth + 1
+        let signed nid ← type_nodes[cur]
+
+        if mir.head_sym(htree, nid) ≡ "alias" {
+            let list<signed> ks ← sexp.kids_of(htree, nid)
+
+            if ks.length() ≽ 3 {
+                cur ← mir.parse_int_atom(htree, ks[2])
+            }
+            else {
+                return -1
+            }
+        }
+        else {
+            return cur
+        }
+    }
+}
+
+# Return the DefId if `ty_id` (after peeling access markers/aliases) is `(struct (def ...))`, else `-1`.
+@ public
+fn struct_def_id(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → signed {
+    let signed peeled ← peel_type(htree, type_nodes, ty_id)
+
+    if peeled ≺ 0 or peeled ≽ type_nodes.length() {
+        return -1
+    }
+
+    let signed nid ← type_nodes[peeled]
+
+    if mir.head_sym(htree, nid) ≢ "struct" then return -1
+
+    let list<signed> ks ← sexp.kids_of(htree, nid)
+
+    if ks.length() ≺ 2 then return -1
+
+    return decode_def_id(htree, ks[1])
+}
+
+# Return `true` if `ann_list_node` (`(annotations ...)`) contains an annotation
+# whose family matches `family_a` or `family_b`.
+@ public
+fn has_annotation(sexp.Tree htree, signed ann_list_node, string family_a, string family_b) → bool {
+    if ann_list_node ≺ 0 or ¬ sexp.is_list(htree, ann_list_node) {
+        return false
+    }
+
+    mut bool first ← true
+
+    for from sexp.kids_of(htree, ann_list_node) let anode {
+        if first {
+            first ← false
+            continue
+        }
+
+        if mir.head_sym(htree, anode) ≡ "annotation" {
+            let list<signed> aks ← sexp.kids_of(htree, anode)
+
+            if aks.length() ≽ 2 {
+                let string fam ← mir.unquote_string(htree, aks[1])
+
+                if fam ≡ family_a or fam ≡ family_b {
+                    return true
+                }
+            }
+        }
+    }
+
+    return false
+}
+
+fn field_matches_target(sexp.Tree htree, signed fnode, string expected) → bool {
+    let list<signed> fks ← sexp.kids_of(htree, fnode)
+
+    if fks.length() ≺ 3 then return false
+
+    let string fname ← mir.unquote_string(htree, fks[1])
+
+    if fname ∉ ["target", "scopus"] then return false
+
+    let string ptag ← mir.head_sym(htree, fks[2])
+
+    if ptag ∉ ["string", "symbol"] then return false
+
+    let list<signed> pks ← sexp.kids_of(htree, fks[2])
+
+    return pks.length() ≽ 2 and mir.unquote_string(htree, pks[1]) ≡ expected
+}
+
+fn annotation_target_is(sexp.Tree htree, signed anode, string expected) → bool {
+    let list<signed> aks ← sexp.kids_of(htree, anode)
+
+    if aks.length() ≺ 3 then return false
+
+    let signed fields_node ← aks[2]
+
+    if mir.head_sym(htree, fields_node) ≢ "fields" then return false
+
+    mut bool matched ← false
+    mut bool first ← true
+
+    for from sexp.kids_of(htree, fields_node) let fnode {
+        if first {
+            first ← false
+            continue
+        }
+
+        if mir.head_sym(htree, fnode) ≢ "field" then continue
+
+        if ¬ field_matches_target(htree, fnode, expected) then return false
+
+        matched ← true
+    }
+
+    return matched
+}
+
+# Return `true` if `ann_list_node` carries `@ contract { target = "evm" }`
+# (or Latin `@ pactum { scopus = "evm" }`).
+@ public
+fn has_evm_contract_annotation(sexp.Tree htree, signed ann_list_node) → bool {
+    if ann_list_node ≺ 0 or ¬ sexp.is_list(htree, ann_list_node) {
+        return false
+    }
+
+    mut bool first ← true
+
+    for from sexp.kids_of(htree, ann_list_node) let anode {
+        if first {
+            first ← false
+            continue
+        }
+
+        if mir.head_sym(htree, anode) ≢ "annotation" then continue
+
+        let list<signed> aks ← sexp.kids_of(htree, anode)
+
+        if aks.length() ≺ 3 then continue
+
+        let string fam ← mir.unquote_string(htree, aks[1])
+
+        if fam ∉ ["contract", "pactum"] then continue
+
+        if annotation_target_is(htree, anode, "evm") then return true
+    }
+
+    return false
+}

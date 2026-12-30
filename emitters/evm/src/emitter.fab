@@ -12,6 +12,8 @@ import from "./assemble"
 
 import from "./frame"
 
+import from "./hir"
+
 import from "./keccak"
 
 import from "./mir"
@@ -122,9 +124,9 @@ fn collect_contract_methods(sexp.Tree htree, list<signed> type_nodes, signed cla
 
         if mparts.length() ≺ 4 then continue
 
-        let signed mdef ← mir.decode_def_id(htree, mparts[1])
+        let signed mdef ← hir.decode_def_id(htree, mparts[1])
         let signed fnode ← mparts[2]
-        let bool is_pub ← mir.has_annotation(htree, mparts[3], "publica", "public")
+        let bool is_pub ← hir.has_annotation(htree, mparts[3], "publica", "public")
 
         if ¬is_pub {
             out_methods.append(ContractMethodMeta { def_id ← mdef, is_public ← false, selector ← 0 })
@@ -209,13 +211,13 @@ class EvmEmitter {
 
             if iks.length() ≺ 5 then continue
 
-            if ¬mir.has_evm_contract_annotation(self.htree, iks[3]) then continue
+            if ¬hir.has_evm_contract_annotation(self.htree, iks[3]) then continue
 
             if selected.present then return err_contract_meta(-1, "multiple_contracts", "contract")
 
             if mir.head_sym(self.htree, iks[4]) ≢ "struct" then return err_contract_meta(-1, "selected_class_missing", "contract")
 
-            let signed class_def ← mir.decode_def_id(self.htree, iks[2])
+            let signed class_def ← hir.decode_def_id(self.htree, iks[2])
             selected ← collect_contract_methods(self.htree, self.type_nodes, class_def, iks[4])
 
             if selected.err_issue.length() ≻ 0 then return selected
@@ -915,7 +917,7 @@ class EvmEmitter {
         let signed rsem ← mir.mir_type_semantic(self.mtree, rty)
         let signed rlay ← mir.mir_type_layout(self.mtree, rty)
 
-        if mir.struct_def_id(self.htree, self.type_nodes, rsem) ≢ class_def_id {
+        if hir.struct_def_id(self.htree, self.type_nodes, rsem) ≢ class_def_id {
             self.set_err("method_receiver_identity", "contract")
             return false
         }

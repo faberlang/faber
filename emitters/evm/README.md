@@ -15,7 +15,8 @@ Pure-Faber Shanghai EVM bytecode emitter plugin for the [Faber](https://github.c
 | `src/keccak.fab` | Pure-Faber Keccak-256 (Ethereum padding `0x01..0x80`) and 4-byte canonical ABI function selector computation |
 | `src/assemble.fab` | Shanghai EVM bytecode assembler (`PUSH1..PUSH32`, checked absolute jump labels, 24 KiB code-size guard, deployment framing) |
 | `src/numeric.fab` | Scalar integer/bool/void classification, `i128` signed bounds, trapping/saturating/wrapping observation codegen, and canonical ABI type names |
-| `src/mir.fab` | HIR type-table/interner/`DefId`/contract-metadata decoding and serde MIR S-expression query helpers |
+| `src/hir.fab` | HIR schema, interner, type-table, `DefId`, and `@ contract { target = "evm" }` metadata decoding |
+| `src/mir.fab` | Serde MIR and shared S-expression query helpers plus interner symbol resolution |
 | `src/wrapping.fab` | Conservative single-consumer wrapping ring-chain analysis (`Add`/`Sub`/`Mul` ending in a named plain wrapping cell) |
 | `src/frame.fab` | Reachable acyclic call-graph ordering (recursion guard) and disjoint static 32-byte memory frame allocator |
 | `src/operations.fab` | Scalar operand, constant, unary, binary, unmasked shift, and floor division/modulo lowering with EVM stack discipline |
