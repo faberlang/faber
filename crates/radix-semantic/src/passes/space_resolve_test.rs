@@ -62,15 +62,103 @@ fn expect_diagnostic<'a>(
 }
 
 #[test]
-fn function_space_is_refused_before_semantics_are_implemented() {
-    for source in [
-        "spatium A {}\nspatium B {}\nspatium F = A → B\n",
-        "spatium A {}\nspatium B {}\nfunctio f(punctum<A → B> x) {}\n",
-    ] {
-        let fixture = analyze_source_la(source);
-        expect_diagnostic(&fixture, DiagnosticId::SpaceMappingNotImplemented);
-        assert!(!fixture.result.success());
+fn function_space_retains_named_and_nested_operands() {
+    let fixture = analyze_ok_la(
+        "spatium A {}\nspatium B {}\nspatium F = A → B\nspatium G = A → F\nfunctio f(punctum<A → B> x) {}\n",
+    );
+    let (a, _) = find_space(&fixture, "A");
+    let (b, _) = find_space(&fixture, "B");
+    let (f, _) = find_space(&fixture, "F");
+    let (g, _) = find_space(&fixture, "G");
+    let types = &fixture.result.types;
+    let f_mapping = types.space_mapping(f).expect("mapping metadata");
+    assert_eq!(f_mapping.domain, SpaceRef::Named(a));
+    assert_eq!(f_mapping.codomain, SpaceRef::Named(b));
+    assert_eq!(types.space_mapping(g).unwrap().codomain, SpaceRef::Named(f));
+    assert!(types.space_domain(f).is_none());
+}
+
+#[test]
+fn function_space_counts_admitted_members() {
+    let mut fixture = analyze_ok_la(
+        "spatium A { axis magnitudo x ∈ [0, 1, 2] }\nspatium B { axis magnitudo y ∈ [0, 1] }\nspatium D = A { sine x ≡ 1 }\nspatium F = A → B\nspatium G = D → B\nspatium H = (A × B) → B\n",
+    );
+    let (f, _) = find_space(&fixture, "F");
+    let (g, _) = find_space(&fixture, "G");
+    let (h, _) = find_space(&fixture, "H");
+    let mut arena = radix_types::space_expr::SpaceExprArena::default();
+    for (id, expected) in [(f, 8_u128), (g, 4), (h, 64)] {
+        let count = radix_types::space_mapping::member_count(
+            &SpaceRef::Named(id),
+            &mut fixture.result.types,
+            &mut arena,
+        )
+        .unwrap()
+        .unwrap();
+        let radix_types::space_expr::SpaceMemberCount::Exact(count) = count else {
+            panic!("expected exact mapping member count");
+        };
+        assert_eq!(
+            arena.materialize(count, 128),
+            Some(radix_types::space_count::SpaceCount::from(expected))
+        );
     }
+}
+
+#[test]
+fn function_space_rejects_invalid_operands_and_cycles() {
+    let unknown = analyze_source_la("spatium A {}\nspatium F = A → Missing\n");
+    expect_diagnostic(&unknown, DiagnosticId::SpaceUnknown);
+    let cycle = analyze_source_la("spatium A {}\nspatium F = A → F\n");
+    expect_diagnostic(&cycle, DiagnosticId::SpaceDerivedCycle);
+    let operation = analyze_source_la("spatium A {}\nspatium F = A → A\nspatium G = F × A\n");
+    expect_diagnostic(&operation, DiagnosticId::SpaceMappingNotImplemented);
+    let inline_operation =
+        analyze_source_la("spatium A {}\nfunctio f(punctum<(A → A) × A> p) {}\n");
+    expect_diagnostic(&inline_operation, DiagnosticId::SpaceMappingNotImplemented);
+    let arity = analyze_source_la(
+        "spatium A<magnitudo N> { axis magnitudo x ∈ 0 ‥ N }\nspatium F<magnitudo N> = A<magnitudo N> → A<magnitudo N>\nspatium G = F<magnitudo 1, magnitudo 2>\n",
+    );
+    expect_diagnostic(&arity, DiagnosticId::GenericArgumentArityMismatch);
+    for body in [
+        "functio rel() → bivalens { redde F ⊆ F }",
+        "functio walk() → signatus { redde reducta via summa ex F sit p ∴ 1 }",
+    ] {
+        let fixture = analyze_source_la(&format!("spatium A {{}}\nspatium F = A → A\n{body}\n"));
+        expect_diagnostic(&fixture, DiagnosticId::SpaceMappingNotImplemented);
+    }
+}
+
+#[test]
+fn function_space_specialized_alias_preserves_arguments() {
+    let mut fixture = analyze_ok_la(
+        "spatium A<magnitudo N> { axis magnitudo x ∈ 0 ‥ N }\nspatium B { axis magnitudo y ∈ [0, 1] }\nspatium Maps<magnitudo N> = A<magnitudo N> → B\nspatium Four = Maps<magnitudo 4>\n",
+    );
+    let (four, _) = find_space(&fixture, "Four");
+    assert!(
+        fixture
+            .result
+            .types
+            .space_mapping(four)
+            .unwrap()
+            .alias
+            .is_some()
+    );
+    let mut arena = radix_types::space_expr::SpaceExprArena::default();
+    let count = radix_types::space_mapping::member_count(
+        &SpaceRef::Named(four),
+        &mut fixture.result.types,
+        &mut arena,
+    )
+    .unwrap()
+    .unwrap();
+    let radix_types::space_expr::SpaceMemberCount::Exact(count) = count else {
+        panic!("expected exact count")
+    };
+    assert_eq!(
+        arena.materialize(count, 128),
+        Some(radix_types::space_count::SpaceCount::from(16_u128))
+    );
 }
 
 fn find_space<'a>(fixture: &'a AnalyzedFixture, name: &str) -> (DefId, &'a HirSpaceDecl) {

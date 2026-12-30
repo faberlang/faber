@@ -236,7 +236,11 @@ fn collect_space_ref_deps(root: &SpaceRef, types_len: usize, out: &mut DirectTyp
                 }
             }
             SpaceRef::Refine { base, .. } => stack.push(base),
-            SpaceRef::Binary { left, right, .. } => {
+            SpaceRef::Mapping {
+                domain: left,
+                codomain: right,
+            }
+            | SpaceRef::Binary { left, right, .. } => {
                 stack.push(right);
                 stack.push(left);
             }

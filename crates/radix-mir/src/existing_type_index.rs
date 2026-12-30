@@ -372,6 +372,10 @@ fn structural_type_bucket(types: &TypeTable, ty: &Type) -> Option<u64> {
                         hash_space(types, base, hasher);
                         span.hash(hasher);
                     }
+                    radix_types::SpaceRef::Mapping { domain, codomain } => {
+                        hash_space(types, domain, hasher);
+                        hash_space(types, codomain, hasher);
+                    }
                     radix_types::SpaceRef::Binary { left, op, right } => {
                         hash_space(types, left, hasher);
                         op.hash(hasher);

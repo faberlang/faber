@@ -462,6 +462,16 @@ fn sample_space_fixture(
 fn mapping_space_roundtrips_wire_formats() {
     let provider = DefId(USER_DEF_ID_BASE + 900);
     let (mut artifact, ext, _, _, _) = sample_space_fixture(provider);
+    let mut types = TypeTable::from_snapshot(artifact.types.clone()).expect("restore types");
+    let mapping = SpaceRef::Mapping {
+        domain: Box::new(SpaceRef::Named(provider)),
+        codomain: Box::new(SpaceRef::Mapping {
+            domain: Box::new(SpaceRef::Named(provider)),
+            codomain: Box::new(SpaceRef::Named(provider)),
+        }),
+    };
+    let mapping_ty = types.point(mapping.clone());
+    artifact.types = types.snapshot();
     let HirItemKind::Space(sub) = &mut artifact.hir.items[1].kind else {
         panic!("space")
     };
@@ -488,6 +498,9 @@ fn mapping_space_roundtrips_wire_formats() {
     assert!(text.contains("mapping"));
     let decoded = decode_sexp_with_external_defs(&text, &ext).expect("decode");
     assert_eq!(decoded.hir, artifact.hir);
+    let restored = TypeTable::from_snapshot(decoded.types.clone()).expect("restore decoded types");
+    assert_eq!(restored.get(mapping_ty), &Type::Point(mapping));
+
     let canonical = encode_canonical_sexp(&artifact).expect("encode canonical");
     let decoded =
         decode_canonical_sexp_with_external_defs(&canonical, &ext).expect("decode canonical");

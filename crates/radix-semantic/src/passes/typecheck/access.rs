@@ -1493,6 +1493,16 @@ impl TypeChecker<'_> {
         } else {
             self.with_kernel_slice_receiver(slice_receiver, |tc| tc.check_expr(object))
         };
+        if matches!(self.types.get(obj_ty), Type::Space(id) if self.types.space_mapping(*id).is_some())
+        {
+            self.check_expr(index);
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SpaceMappingNotImplemented,
+                object.span,
+            );
+            return self.error_type;
+        }
         if self
             .tensor_policy
             .tensor_edge_policies

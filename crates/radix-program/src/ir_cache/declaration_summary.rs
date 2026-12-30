@@ -49,7 +49,7 @@ use serde::{Deserialize, Serialize};
 use super::{LogicalModuleId, Sha256Hex, StoreContractError};
 
 /// Schema version of the internal v1 declaration summary payload.
-pub const DECLARATION_SUMMARY_SCHEMA_VERSION: u32 = 3;
+pub const DECLARATION_SUMMARY_SCHEMA_VERSION: u32 = 4;
 
 const INTERNAL_PROVIDER_NAME: &str = "ir-cache";
 const SUMMARY_PKG_DOMAIN_V1: &[u8] = b"faber.ir-cache.declaration-summary.pkg.v1\0";
@@ -1810,6 +1810,13 @@ pub enum SummarySpaceRef {
         /// Refinement byte range.
         span: (u32, u32),
     },
+    /// Space of total functions from the domain to the codomain.
+    Mapping {
+        /// Input space.
+        domain: Box<SummarySpaceRef>,
+        /// Output space.
+        codomain: Box<SummarySpaceRef>,
+    },
     /// Binary domain algebra operation.
     Binary {
         /// Left operand.
@@ -2120,6 +2127,12 @@ impl BuildContext<'_> {
                 SummarySpaceRef::Refine {
                     base: Box::new(self.build_space_ref(label, base)),
                     span: *span,
+                }
+            }
+            radix_semantic::file_interface::InterfaceSpaceRef::Mapping { domain, codomain } => {
+                SummarySpaceRef::Mapping {
+                    domain: Box::new(self.build_space_ref(label, domain)),
+                    codomain: Box::new(self.build_space_ref(label, codomain)),
                 }
             }
             radix_semantic::file_interface::InterfaceSpaceRef::Binary { left, op, right } => {
@@ -4259,6 +4272,12 @@ fn rebuild_space_ref(space: &SummarySpaceRef) -> radix_semantic::file_interface:
             radix_semantic::file_interface::InterfaceSpaceRef::Refine {
                 base: Box::new(rebuild_space_ref(base)),
                 span: *span,
+            }
+        }
+        SummarySpaceRef::Mapping { domain, codomain } => {
+            radix_semantic::file_interface::InterfaceSpaceRef::Mapping {
+                domain: Box::new(rebuild_space_ref(domain)),
+                codomain: Box::new(rebuild_space_ref(codomain)),
             }
         }
         SummarySpaceRef::Binary { left, op, right } => {

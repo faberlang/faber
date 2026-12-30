@@ -537,6 +537,11 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
                     radix_types::SpaceRef::Refine { base, .. } => {
                         format_space_ref(base, types, interner, via, resolve_def, rec)
                     }
+                    radix_types::SpaceRef::Mapping { domain, codomain } => {
+                        let l = format_space_ref(domain, types, interner, via, resolve_def, rec);
+                        let r = format_space_ref(codomain, types, interner, via, resolve_def, rec);
+                        format!("({l}) → {r}")
+                    }
                     radix_types::SpaceRef::Binary { left, op, right } => {
                         let l = format_space_ref(left, types, interner, via, resolve_def, rec);
                         let r = format_space_ref(right, types, interner, via, resolve_def, rec);

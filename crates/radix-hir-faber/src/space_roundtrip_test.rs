@@ -218,6 +218,11 @@ fn space_ref_shape(
         SpaceRef::Refine { base, .. } => {
             format!("{}{{..}}", space_ref_shape(names, interner, base))
         }
+        SpaceRef::Mapping { domain, codomain } => format!(
+            "[{} → {}]",
+            space_ref_shape(names, interner, domain),
+            space_ref_shape(names, interner, codomain)
+        ),
         SpaceRef::Binary { left, op, right } => {
             let op_s = match op {
                 SpaceBinOp::Product => "×",

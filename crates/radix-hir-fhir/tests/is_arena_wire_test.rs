@@ -125,8 +125,8 @@ fn find_flags_mut(v: &mut Sexp) -> Option<&mut Vec<Sexp>> {
 }
 
 #[test]
-fn hir_function_is_arena_roundtrips_at_schema_174() {
-    assert_eq!(SCHEMA_VERSION, 174);
+fn hir_function_is_arena_roundtrips_at_schema_175() {
+    assert_eq!(SCHEMA_VERSION, 175);
     // The artifact-root reflection currently omits HirSpaceExprKind; its
     // Mapping variant is checked separately by the direct reflection test.
     assert_eq!(wire_shape_hash(), 12_096_131_061_528_053_179);
@@ -170,13 +170,13 @@ fn hir_function_is_arena_roundtrips_at_schema_174() {
     ));
 
     let mut old = sample_artifact(false);
-    old.schema_version = 173;
+    old.schema_version = 174;
     let old_bytes = encode_sexp(&old).expect("encode old schema");
     assert!(matches!(
         decode_sexp(&old_bytes),
         Err(HirArtifactError::UnsupportedSchemaVersion {
-            found: 173,
-            expected: 174,
+            found: 174,
+            expected: 175,
         })
     ));
 }

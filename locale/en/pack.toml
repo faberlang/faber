@@ -9152,8 +9152,8 @@ message = "invalid `{spatium}` specialization on axis `{axis}`: {reason}"
 help = "supply `{magnitudo}` arguments that keep every axis domain expression valid"
 
 [diagnostics.E2039]
-message = "finite function spaces are not yet supported"
-help = "use another space until function-space semantics are implemented"
+message = "this operation on a finite function space is not yet supported"
+help = "use an operation supported for finite function spaces"
 
 [diagnostics.E2008]
 message = "invalid result type `{ty}` for `{spatium}` method `{method}`"

@@ -49,6 +49,7 @@ impl TypeTable {
             scaled_contractions: FxHashMap::default(),
             tensor_permutations: FxHashMap::default(),
             space_domains: FxHashMap::default(),
+            space_mappings: FxHashMap::default(),
             space_refinements: FxHashMap::default(),
         };
 
@@ -734,6 +735,7 @@ impl TypeTable {
             scaled_contractions: FxHashMap::default(),
             tensor_permutations: FxHashMap::default(),
             space_domains: FxHashMap::default(),
+            space_mappings: FxHashMap::default(),
             space_refinements: FxHashMap::default(),
         })
     }
@@ -846,7 +848,8 @@ impl TypeTable {
                                     })
                             }
                             SpaceRef::Refine { base, .. } => space_visit(types, base, seen),
-                            SpaceRef::Binary { left, right, .. } => {
+                            SpaceRef::Mapping { domain: left, codomain: right }
+                            | SpaceRef::Binary { left, right, .. } => {
                                 space_visit(types, left, seen) || space_visit(types, right, seen)
                             }
                         }

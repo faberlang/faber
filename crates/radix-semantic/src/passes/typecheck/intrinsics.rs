@@ -1066,6 +1066,15 @@ pub(super) fn check_intrinsic_method_call(
     let receiver_resolved = checker.value_carrier_type(receiver_ty);
     let (_, payload_ty) = checker.types.peel_access_marker(receiver_resolved);
     let payload_ty = checker.value_carrier_type(payload_ty);
+    if matches!(checker.types.get(payload_ty), Type::Space(id) if checker.types.space_mapping(*id).is_some())
+    {
+        checker.error_id(
+            SemanticErrorKind::TypeMismatch,
+            radix_diagnostics::DiagnosticId::SpaceMappingNotImplemented,
+            span,
+        );
+        return Some(checker.error_type);
+    }
     let method_name = checker.interner.map_or_else(
         || "method".to_owned(),
         |interner| interner.resolve(*name).to_owned(),

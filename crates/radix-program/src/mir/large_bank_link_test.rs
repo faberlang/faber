@@ -476,7 +476,11 @@ fn refined_point_transplants_refuse_without_checked_keys() {
                 out.push(*span);
                 collect_refine_spans(base, out);
             }
-            radix_types::SpaceRef::Binary { left, right, .. } => {
+            radix_types::SpaceRef::Mapping {
+                domain: left,
+                codomain: right,
+            }
+            | radix_types::SpaceRef::Binary { left, right, .. } => {
                 collect_refine_spans(left, out);
                 collect_refine_spans(right, out);
             }

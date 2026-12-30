@@ -691,6 +691,19 @@ impl TypeTable {
                 },
             ) => a_span == b_span && self.space_refs_equal(a_base, b_base),
             (
+                SpaceRef::Mapping {
+                    domain: a_domain,
+                    codomain: a_codomain,
+                },
+                SpaceRef::Mapping {
+                    domain: b_domain,
+                    codomain: b_codomain,
+                },
+            ) => {
+                self.space_refs_equal(a_domain, b_domain)
+                    && self.space_refs_equal(a_codomain, b_codomain)
+            }
+            (
                 SpaceRef::Binary {
                     left: a_left,
                     op: a_op,

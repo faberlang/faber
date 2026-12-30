@@ -257,6 +257,8 @@ pub struct TypeTable {
     /// specialization read one shared domain model.
     /// Transient per-analysis fact; never serialized into [`TypeTableSnapshot`].
     pub(crate) space_domains: FxHashMap<DefId, crate::space::SpaceDomainSpec>,
+    /// Checked finite mapping declarations; not rectangular axis domains.
+    pub(crate) space_mappings: FxHashMap<DefId, crate::space::SpaceMappingSpec>,
     /// Normalized static membership predicates for [`SpaceRef::Refine`] spans `(start, end)`.
     /// Populated during typechecking so MIR lowering and `resolve_space_ref_domain*`
     /// preserve refinements across type aliases, return types, and specialization.

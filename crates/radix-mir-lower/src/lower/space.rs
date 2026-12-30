@@ -1244,7 +1244,7 @@ fn all_space_ref_refinements_recorded(types: &TypeTable, space: &SpaceRef) -> bo
         SpaceRef::Refine { base, span } => {
             types.space_refinement(*span).is_some() && all_space_ref_refinements_recorded(types, base)
         }
-        SpaceRef::Binary { left, right, .. } => {
+        SpaceRef::Mapping { domain: left, codomain: right } | SpaceRef::Binary { left, right, .. } => {
             all_space_ref_refinements_recorded(types, left) && all_space_ref_refinements_recorded(types, right)
         }
     }

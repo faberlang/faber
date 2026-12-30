@@ -320,6 +320,17 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         if self.is_device_lowering() {
+            if object.ty.is_some_and(
+                |ty| matches!(self.normalized_type(ty), Type::Space(id) if self.types.space_mapping(*id).is_some()),
+            ) {
+                self.errors.push(MirError {
+                    message: "finite function-space ordinal lookup is not supported on device".to_owned(),
+                    issue: "function_space_device_lookup_not_yet".to_owned(),
+                    span: expr.span,
+                    definition_span: None,
+                });
+                return None;
+            }
             self.errors
                 .push(MirError::not_yet(expr.span, "device space ordinal lookup"));
             return None;

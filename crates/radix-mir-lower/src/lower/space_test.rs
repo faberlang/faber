@@ -217,6 +217,14 @@ fn try_lower_source_to_mir(
     source: &str,
     options: crate::lower::MirLoweringOptions,
 ) -> Result<crate::lower::LoweredMirUnit<'static>, Vec<MirError>> {
+    try_lower_source_to_mir_with_mapping(source, options, None)
+}
+
+fn try_lower_source_to_mir_with_mapping(
+    source: &str,
+    options: crate::lower::MirLoweringOptions,
+    mapping_name: Option<&str>,
+) -> Result<crate::lower::LoweredMirUnit<'static>, Vec<MirError>> {
     use crate::lower::lower_analyzed_unit;
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("en locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
@@ -224,8 +232,21 @@ fn try_lower_source_to_mir(
     let program = parsed.program.as_ref().expect("parsed program");
     let mut config = PassConfig::for_target(Target::MirClif);
     config.locale_pack = Some(pack);
-    let analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
+    let mut analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
     assert!(analysis.success(), "semantic analysis failed: {:?}", analysis.diagnostics);
+
+    if let Some(name) = mapping_name {
+        let id = space_def_id(&analysis, &parsed.interner, name);
+        analysis.types.register_space_mapping(
+            id,
+            radix_types::space::SpaceMappingSpec {
+                type_param_names: vec![],
+                domain: radix_types::SpaceRef::Named(id),
+                codomain: radix_types::SpaceRef::Named(id),
+                alias: None,
+            },
+        );
+    }
 
     let analysis_box = Box::leak(Box::new(analysis));
     let interner_box = Box::leak(Box::new(parsed.interner));
@@ -2722,5 +2743,29 @@ fn observe() → record<values: tensor<f32, [2147483648, 1073741824]>, valid: te
         "space_map_value_allocation_limit",
         "host",
         &(isize::MAX / 4).to_string(),
+    );
+}
+
+#[test]
+fn function_space_device_lookup_is_refused_at_lowering_boundary() {
+    // Semantic analysis currently refuses mapping lookup with E2039. Preserve a checked
+    // ordinary lookup HIR and install mapping metadata to exercise the later device boundary.
+    let source = r#"
+space Values { axis u32 x ∈ [1, 2, 3] }
+@ kernel
+@ public
+fn lookup_value(i32 i) → u32 { return Values[i].x }
+"#;
+    let options = crate::lower::MirLoweringOptions {
+        kernel_lowering: crate::lower::KernelLowering::Device,
+        ..crate::lower::MirLoweringOptions::default()
+    };
+    let errors = try_lower_source_to_mir_with_mapping(source, options, Some("Values"))
+        .expect_err("mapping lookup must not become device code");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue == "function_space_device_lookup_not_yet" && error.message.contains("device")),
+        "{errors:?}"
     );
 }
