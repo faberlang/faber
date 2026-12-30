@@ -7,7 +7,7 @@ locale = "en"
 #
 # Public import: import from "./cuda_tiles" let cuda_tiles
 # Depends on: norma:kir/body, ./protocol, ./cuda_types, ./cuda_context,
-#             ./cuda_memory, ./cuda_expr
+#             ./cuda_memory, ./cuda_expr, ./cuda_math
 
 import from "norma:kir/body"
 import from "./protocol"
@@ -15,6 +15,20 @@ import from "./cuda_types"
 import from "./cuda_context"
 import from "./cuda_memory"
 import from "./cuda_expr"
+import from "./cuda_math"
+
+const string F32_ONE = "0f3F800000"
+
+class PreparedEpilogue {
+    let string kind
+    let cuda_memory.Addr bias_a
+    let bool has_bias_a
+    let cuda_memory.Addr bias_b
+    let bool has_bias_b
+    let list<string> gate_regs
+    let cuda_memory.Addr residual
+    let string scale
+}
 
 fn add_role(mut map<signed, list<string>> roles, signed frag, string role) → void {
     let list<string> ∪ none maybe_seen ← roles.get(frag)
@@ -25,9 +39,7 @@ fn add_role(mut map<signed, list<string>> roles, signed frag, string role) → v
     }
 
     for from seen let r {
-        if r ≡ role {
-            return
-        }
+        if r ≡ role then return
     }
 
     seen.append(role)
@@ -46,17 +58,13 @@ fn find_frag_role(body.Body decoded, signed frag) → string ⇥ protocol.EmitEr
         }
     }
 
-    if ¬ roles.has(frag) {
-        return "A"
-    }
+    if ¬ roles.has(frag) then return "A"
 
     let list<string> ∪ none maybe_list ← roles.get(frag)
     let list<string> no_roles ← empty
     let list<string> list_r ← when maybe_list ≡ null then no_roles else maybe_list
 
-    if list_r.length() ≡ 1 {
-        return list_r[0]
-    }
+    if list_r.length() ≡ 1 then return list_r[0]
 
     throw protocol.not_yet("a fragment used as more than one of left operand, right operand and accumulator")
 }
@@ -89,23 +97,15 @@ fn tile_offset(mut cuda_context.KernelPrinter kp, string row, string col, string
 fn tile_base(mut cuda_context.KernelPrinter kp, signed place_id, string elem) → cuda_memory.Addr ⇥ protocol.EmitError {
     let body.Node p ← kp.decoded.nodes[place_id]
 
-    if p.kind ≡ "Private" {
-        throw protocol.not_yet("a fragment in private memory")
-    }
+    if p.kind ≡ "Private" then throw protocol.not_yet("a fragment in private memory")
 
     let cuda_memory.Addr base ← cuda_expr.emit_place(mut kp, place_id)
 
-    if base.elem ≢ elem {
-        throw protocol.not_yet("a fragment access to a § element"(base.elem))
-    }
+    if base.elem ≢ elem then throw protocol.not_yet("a fragment access to a § element"(base.elem))
 
-    if base.space ≡ "const" {
-        throw protocol.not_yet("a fragment in constant memory")
-    }
+    if base.space ≡ "const" then throw protocol.not_yet("a fragment in constant memory")
 
-    if base.space ≡ "local" {
-        throw protocol.not_yet("a fragment in local memory")
-    }
+    if base.space ≡ "local" then throw protocol.not_yet("a fragment in local memory")
 
     return base
 }
@@ -127,28 +127,22 @@ fn tile_element(mut cuda_context.KernelPrinter kp, cuda_memory.Addr base, string
 fn eval_pitch(mut cuda_context.KernelPrinter kp, signed pitch_id) → string ⇥ protocol.EmitError {
     let cuda_types.RegValue v ← cuda_expr.emit_expr(mut kp, pitch_id)
 
-    if ¬ cuda_types.is_word(v.ty) {
-        throw protocol.internal("a fragment pitch that is not a 32-bit integer")
-    }
+    if ¬ cuda_types.is_word(v.ty) then throw protocol.internal("a fragment pitch that is not a 32-bit integer")
 
     return v.reg
 }
 
-@ public {}
+@ public
 fn emit_frag_fill(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ protocol.EmitError {
     let body.FragMeta fm ← kp.decoded.frags[n.meta]
     check_spec(fm)
     let string role ← find_frag_role(kp.decoded, fm.frag)
 
-    if role ≢ "C" {
-        throw protocol.internal("a filled fragment that is not an accumulator")
-    }
+    if role ≢ "C" then throw protocol.internal("a filled fragment that is not an accumulator")
 
     let cuda_types.RegValue v ← cuda_expr.emit_expr(mut kp, n.children[0])
 
-    if v.ty ≢ "f32" {
-        throw protocol.not_yet("a fragment fill that is not an f32")
-    }
+    if v.ty ≢ "f32" then throw protocol.not_yet("a fragment fill that is not an f32")
 
     mut list<string> regs ← empty
 
@@ -173,15 +167,13 @@ fn emit_frag_fill(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ p
     kp.frags.put(fm.frag, cuda_context.FragmentState { kind ← "Acc", regs ← regs })
 }
 
-@ public {}
+@ public
 fn emit_frag_load(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ protocol.EmitError {
     let body.FragMeta fm ← kp.decoded.frags[n.meta]
     check_spec(fm)
     let string role ← find_frag_role(kp.decoded, fm.frag)
 
-    if role ≡ "C" {
-        throw protocol.not_yet("a fragment load into an accumulator")
-    }
+    if role ≡ "C" then throw protocol.not_yet("a fragment load into an accumulator")
 
     if fm.elem ≡ "Bf16" or fm.elem ≡ "F16" {
         let string elem ← when fm.elem ≡ "Bf16" then "bf16" else "f16"
@@ -294,29 +286,156 @@ fn frag_load_narrow(mut cuda_context.KernelPrinter kp, signed frag, signed from_
     kp.frags.put(frag, cuda_context.FragmentState { kind ← "Operand", regs ← values })
 }
 
-@ public {}
-fn emit_frag_store(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ protocol.EmitError {
-    let body.FragMeta fm ← kp.decoded.frags[n.meta]
+fn empty_addr() → cuda_memory.Addr {
+    return cuda_memory.Addr { reg ← "", space ← "", elem ← "" }
+}
 
-    mut signed bias_place ← -1
+fn plain_epilogue() → PreparedEpilogue {
+    let cuda_memory.Addr z ← empty_addr()
+    return PreparedEpilogue { kind ← "Plain", bias_a ← z, has_bias_a ← false, bias_b ← z, has_bias_b ← false, gate_regs ← empty, residual ← z, scale ← "" }
+}
 
-    if fm.epilogue ≽ 0 {
-        let body.EpilogueMeta em ← kp.decoded.epilogues[fm.epilogue]
+fn acc_registers(cuda_context.KernelPrinter kp, signed frag, string msg) → list<string> ⇥ protocol.EmitError {
+    if ¬ kp.frags.has(frag) then throw protocol.internal(msg)
 
-        if em.kind ≡ "Bias" {
-            bias_place ← em.place
-        }
-        elif em.kind ≢ "" and em.kind ≢ "None" {
-            throw protocol.not_yet("a fragment store epilogue")
-        }
+    let cuda_context.FragmentState st ← kp.frags.get(frag) ⁇ cuda_context.FragmentState { kind ← "", regs ← empty }
+
+    if st.kind ≢ "Acc" then throw protocol.internal(msg)
+
+    return st.regs
+}
+
+fn opt_tile_base(mut cuda_context.KernelPrinter kp, signed place_id) → cuda_memory.Addr ⇥ protocol.EmitError {
+    if place_id ≺ 0 then return empty_addr()
+
+    return tile_base(mut kp, place_id, "f32")
+}
+
+fn load_bias_add(mut cuda_context.KernelPrinter kp, cuda_memory.Addr base, string col, string value, bool plain_add) → string {
+    let string bias_addr ← tile_element(mut kp, base, col)
+    let string bias ← kp.reg(cuda_types.REG_FLOAT)
+    kp.line("ld.§.f32 §, [§];"(base.space, bias, bias_addr))
+    let string out ← kp.reg(cuda_types.REG_FLOAT)
+    let string add_op ← when plain_add then "add.f32" else kp.contractible_op("add", "f32")
+    kp.line("§ §, §, §;"(add_op, out, value, bias))
+    return out
+}
+
+fn maybe_bias_add(mut cuda_context.KernelPrinter kp, bool has_bias, cuda_memory.Addr base, string col, string value) → string {
+    if ¬ has_bias then return value
+
+    return load_bias_add(mut kp, base, col, value, false)
+}
+
+fn div_f32_op(cuda_context.KernelPrinter kp) → string {
+    return when kp.fast() then "div.approx.ftz.f32" else "div.rn.f32"
+}
+
+fn emit_activation_f32(mut cuda_context.KernelPrinter kp, string x, string numerator) → string ⇥ protocol.EmitError {
+    let string neg ← kp.reg(cuda_types.REG_FLOAT)
+    kp.line("neg.f32 §, §;"(neg, x))
+    let cuda_types.RegValue exp_val ← cuda_math.emit_transcendental(mut kp, "Exp", [cuda_types.val(neg, "f32")])
+    let string denom ← kp.reg(cuda_types.REG_FLOAT)
+    kp.line("§ §, §, §;"(kp.contractible_op("add", "f32"), denom, exp_val.reg, F32_ONE))
+    let string out ← kp.reg(cuda_types.REG_FLOAT)
+    kp.line("§ §, §, §;"(div_f32_op(kp), out, numerator, denom))
+    return out
+}
+
+fn prepare_paired(mut cuda_context.KernelPrinter kp, body.EpilogueMeta em, signed acc_len) → PreparedEpilogue ⇥ protocol.EmitError {
+    let list<string> gate_regs ← acc_registers(kp, em.gate, "a paired fragment epilogue gate that is not an accumulator")
+
+    if gate_regs.length() ≢ acc_len then throw protocol.internal("a paired fragment epilogue whose gate does not match the accumulator")
+
+    let cuda_memory.Addr ba ← opt_tile_base(mut kp, em.bias_a)
+    let cuda_memory.Addr bb ← opt_tile_base(mut kp, em.bias_b)
+    return PreparedEpilogue { kind ← em.kind, bias_a ← ba, has_bias_a ← em.bias_a ≽ 0, bias_b ← bb, has_bias_b ← em.bias_b ≽ 0, gate_regs ← gate_regs, residual ← empty_addr(), scale ← "" }
+}
+
+fn prepare_residual(mut cuda_context.KernelPrinter kp, body.EpilogueMeta em) → PreparedEpilogue ⇥ protocol.EmitError {
+    let cuda_memory.Addr res_base ← tile_base(mut kp, em.residual, "f32")
+    let cuda_types.RegValue scale_val ← cuda_expr.emit_expr(mut kp, em.scale)
+
+    if scale_val.ty ≢ "f32" then throw protocol.not_yet("a residual scale that is not an f32")
+
+    let cuda_memory.Addr z ← empty_addr()
+    return PreparedEpilogue { kind ← "ScaledResidual", bias_a ← z, has_bias_a ← false, bias_b ← z, has_bias_b ← false, gate_regs ← empty, residual ← res_base, scale ← scale_val.reg }
+}
+
+fn prepare_bias(mut cuda_context.KernelPrinter kp, body.EpilogueMeta em) → PreparedEpilogue ⇥ protocol.EmitError {
+    let cuda_memory.Addr ba ← tile_base(mut kp, em.place, "f32")
+    let cuda_memory.Addr z ← empty_addr()
+    return PreparedEpilogue { kind ← em.kind, bias_a ← ba, has_bias_a ← true, bias_b ← z, has_bias_b ← false, gate_regs ← empty, residual ← z, scale ← "" }
+}
+
+fn prepare_epilogue(mut cuda_context.KernelPrinter kp, body.FragMeta fm, signed acc_len) → PreparedEpilogue ⇥ protocol.EmitError {
+    if fm.epilogue ≺ 0 then return plain_epilogue()
+
+    let body.EpilogueMeta em ← kp.decoded.epilogues[fm.epilogue]
+
+    if em.kind ∈ ["", "None"] then return plain_epilogue()
+
+    if em.kind ∈ ["Bias", "BiasSilu"] then return prepare_bias(mut kp, em)
+
+    if em.kind ≡ "Silu" {
+        let cuda_memory.Addr z ← empty_addr()
+        return PreparedEpilogue { kind ← "Silu", bias_a ← z, has_bias_a ← false, bias_b ← z, has_bias_b ← false, gate_regs ← empty, residual ← z, scale ← "" }
     }
 
-    if ¬ kp.frags.has(fm.frag) then throw protocol.internal("a store of a fragment that is not an accumulator")
+    if em.kind ≡ "ScaledResidual" then return prepare_residual(mut kp, em)
 
-    let cuda_context.FragmentState st ← kp.frags.get(fm.frag) ⁇ cuda_context.FragmentState { kind ← "", regs ← empty }
+    if em.kind ∈ ["PairedSwiGLU", "PairedGlu"] then return prepare_paired(mut kp, em, acc_len)
 
-    if st.kind ≢ "Acc" then throw protocol.internal("a store of a fragment that is not an accumulator")
+    throw protocol.not_yet("a fragment store epilogue")
+}
 
+fn apply_paired(mut cuda_context.KernelPrinter kp, PreparedEpilogue ep, string acc_reg, string gate_reg, string col) → string ⇥ protocol.EmitError {
+    let string v ← maybe_bias_add(mut kp, ep.has_bias_a, ep.bias_a, col, acc_reg)
+    let string g ← maybe_bias_add(mut kp, ep.has_bias_b, ep.bias_b, col, gate_reg)
+    let bool is_swiglu ← ep.kind ≡ "PairedSwiGLU"
+    let string lhs ← when is_swiglu then emit_activation_f32(mut kp, v, v) else v
+    let string rhs ← when is_swiglu then g else emit_activation_f32(mut kp, g, F32_ONE)
+    let string out ← kp.reg(cuda_types.REG_FLOAT)
+    kp.line("§ §, §, §;"(kp.contractible_op("mul", "f32"), out, lhs, rhs))
+    return out
+}
+
+fn apply_epilogue(mut cuda_context.KernelPrinter kp, PreparedEpilogue ep, string acc_reg, signed index, string col) → string ⇥ protocol.EmitError {
+    switch ep.kind {
+        case "Bias" then return load_bias_add(mut kp, ep.bias_a, col, acc_reg, true)
+        case "BiasSilu" {
+            let string biased ← load_bias_add(mut kp, ep.bias_a, col, acc_reg, false)
+            return emit_activation_f32(mut kp, biased, biased)
+        }
+        case "Silu" then return emit_activation_f32(mut kp, acc_reg, acc_reg)
+        case "PairedSwiGLU" then return apply_paired(mut kp, ep, acc_reg, ep.gate_regs[index], col)
+        case "PairedGlu" then return apply_paired(mut kp, ep, acc_reg, ep.gate_regs[index], col)
+        default then return acc_reg
+    }
+}
+
+fn emit_scaled_residual_elem(mut cuda_context.KernelPrinter kp, cuda_memory.Addr residual, string scale, string acc_reg, string row, string col, string pitch) → void {
+    let string off ← tile_offset(mut kp, row, col, pitch, false)
+    let string addr ← tile_element(mut kp, residual, off)
+    let string prev ← kp.reg(cuda_types.REG_FLOAT)
+    kp.line("ld.§.f32 §, [§];"(residual.space, prev, addr))
+    let string scaled ← kp.reg(cuda_types.REG_FLOAT)
+    kp.line("§ §, §, §;"(kp.contractible_op("mul", "f32"), scaled, scale, acc_reg))
+    let string out ← kp.reg(cuda_types.REG_FLOAT)
+    kp.line("§ §, §, §;"(kp.contractible_op("add", "f32"), out, prev, scaled))
+    kp.line("st.§.f32 [§], §;"(residual.space, addr, out))
+}
+
+fn is_scaled_residual(body.Body decoded, body.FragMeta fm) → bool {
+    if fm.epilogue ≺ 0 then return false
+
+    return decoded.epilogues[fm.epilogue].kind ≡ "ScaledResidual"
+}
+
+@ public
+fn emit_frag_store(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ protocol.EmitError {
+    let body.FragMeta fm ← kp.decoded.frags[n.meta]
+    let list<string> acc_regs ← acc_registers(kp, fm.frag, "a store of a fragment that is not an accumulator")
     let string pitch ← eval_pitch(mut kp, n.children[1])
     let string lane ← kp.special("%laneid").reg
     let string grp ← int_op(mut kp, "shr.u32", lane, "2")
@@ -326,27 +445,24 @@ fn emit_frag_store(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ 
     let string odd ← int_op(mut kp, "add.u32", even, "1")
     let list<string> rows ← [grp, grp, grp_p, grp_p]
     let list<string> cols ← [even, odd, even, odd]
-    let cuda_memory.Addr base ← tile_base(mut kp, n.children[0], "f32")
+    let bool residual_mode ← is_scaled_residual(kp.decoded, fm)
+    let cuda_memory.Addr base ← when residual_mode then empty_addr() else tile_base(mut kp, n.children[0], "f32")
+    let PreparedEpilogue ep ← prepare_epilogue(mut kp, fm, acc_regs.length())
 
-    for range 0 ‥ st.regs.length() let i {
-        let string off ← tile_offset(mut kp, rows[i], cols[i], pitch, false)
-        let string addr ← tile_element(mut kp, base, off)
-        mut string value ← st.regs[i]
-
-        if bias_place ≽ 0 {
-            let cuda_memory.Addr bias_base ← tile_base(mut kp, bias_place, "f32")
-            let string bias_addr ← tile_element(mut kp, bias_base, cols[i])
-            let string bias ← kp.reg(cuda_types.REG_FLOAT)
-            kp.line("ld.§.f32 §, [§];"(bias_base.space, bias, bias_addr))
-            value ← kp.reg(cuda_types.REG_FLOAT)
-            kp.line("add.f32 §, §, §;"(value, st.regs[i], bias))
+    for range 0 ‥ acc_regs.length() let i {
+        if residual_mode {
+            emit_scaled_residual_elem(mut kp, ep.residual, ep.scale, acc_regs[i], rows[i], cols[i], pitch)
+            continue
         }
 
+        let string value ← apply_epilogue(mut kp, ep, acc_regs[i], i, cols[i])
+        let string off ← tile_offset(mut kp, rows[i], cols[i], pitch, false)
+        let string addr ← tile_element(mut kp, base, off)
         kp.line("st.§.f32 [§], §;"(base.space, addr, value))
     }
 }
 
-@ public {}
+@ public
 fn emit_tile_mma(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ protocol.EmitError {
     let body.FragMeta fm ← kp.decoded.frags[n.meta]
     check_spec(fm)
@@ -358,9 +474,7 @@ fn emit_tile_mma(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ pr
         throw protocol.internal("a multiply of a fragment that is not loaded")
     }
 
-    if c_st.kind ≢ "Acc" {
-        throw protocol.internal("a multiply into a fragment that is not filled")
-    }
+    if c_st.kind ≢ "Acc" then throw protocol.internal("a multiply into a fragment that is not filled")
 
     let string c ← c_st.regs.join(", ")
     mut string opcode ← "mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32"
