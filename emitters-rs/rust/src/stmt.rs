@@ -2088,7 +2088,7 @@ fn generate_local(
             crate::module::ReboundAliasRefusal::ParamSource => (
                 "rust_rebound_alias_param_source_unsupported",
                 format!(
-                    "Rust target cannot re-point the rebound alias class rooted at a parameter while declaring `{local_name}`"
+                    "Rust target cannot re-point the rebound alias class rooted at a non-owned parameter while declaring `{local_name}`"
                 ),
                 None,
             ),
@@ -2625,8 +2625,8 @@ fn generate_local(
 /// A member of a rebound alias class (`rebound_alias_cells`) instead shares
 /// its source's carrier (`let mut l_b = Rc::clone(&l_a);`) and is `mut`,
 /// because a rebind re-wraps that carrier (see `write_shared_capture_store`).
-/// A class with a parameter member, a closure-referenced member, or two
-/// members named by one statement is refused by name instead.
+/// A class with a non-owned parameter member, a closure-referenced member, or
+/// two members named by one statement is refused by name instead.
 fn generate_shared_capture_local(
     codegen: &RustCodegen<'_>,
     local: &HirLocal,

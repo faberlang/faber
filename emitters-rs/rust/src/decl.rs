@@ -1857,6 +1857,7 @@ fn write_function_params(
         if (matches!(marker, Some(AccessMarker::Mut)) && optional_wrapper)
             || (matches!(marker, None | Some(AccessMarker::Own | AccessMarker::Copy))
                 && !function_borrow
+                && !codegen.is_rebound_alias_cell(param.def_id)
                 && mutated_params.contains(&param.def_id))
             // Bounded re-pointable `ref` parameters instead get an inferred
             // local carrier, so its lifetime need not equal the input lifetime.
@@ -5569,6 +5570,14 @@ fn function_prologue_locals(
     types: &TypeTable,
 ) -> Result<Vec<String>, CodegenError> {
     let mut locals = size_param_value_locals(codegen, func, types)?;
+    for param in &func.params {
+        if codegen.is_rebound_alias_cell(param.def_id) {
+            let name = codegen.resolve_def(param.def_id);
+            locals.push(format!(
+                "let mut {name} = std::rc::Rc::new(std::cell::RefCell::new({name}));"
+            ));
+        }
+    }
     if let Some(body) = &func.body
         && func
             .params

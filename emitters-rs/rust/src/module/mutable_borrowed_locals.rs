@@ -94,7 +94,7 @@ fn record_stmt_borrow_field(
 /// Why a rebound alias class cannot share one `Rc<RefCell<…>>` carrier.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ReboundAliasRefusal {
-    /// The class root is a parameter, which is never declared as a cell.
+    /// The class root is a parameter that is not declared owned.
     ParamSource,
     /// A class member is referenced inside a closure.
     Capture { member: Symbol },
@@ -167,6 +167,9 @@ pub(super) fn collect_mutable_borrowed_locals(
         /// Every parameter binding (their Rust storage shapes vary, so an
         /// optional alias is admitted only from a local or place).
         param_defs: FxHashSet<DefId>,
+        /// Non-closure parameters declared owned with no special binder shape;
+        /// eligible as rebound-alias cell roots when all other gates pass.
+        owned_param_defs: FxHashSet<DefId>,
         /// Source names of bindings and parameters, for refusal arguments.
         names: FxHashMap<DefId, Symbol>,
         /// Optional-container binds that are not same-shape option aliases:
@@ -548,6 +551,25 @@ pub(super) fn collect_mutable_borrowed_locals(
             if matches!(param.mode, HirParamMode::Ref | HirParamMode::Mut) {
                 self.borrowed_params.insert(param.def_id);
             }
+            // Mirror `decl.rs::write_function_params`: only declared-owned,
+            // non-optional, non-sponte, non-defaulted, non-closure parameters
+            // have an owned Rust parameter slot that the prologue can shadow.
+            if self.closure_depth == 0
+                && matches!(param.mode, HirParamMode::Owned | HirParamMode::From)
+                && !param.optional
+                && !param.sponte
+                && param.default.is_none()
+                && self.codegen.types.is_some_and(|types| {
+                    matches!(
+                        types.peel_access_marker(param.ty).0,
+                        None | Some(
+                            radix_types::AccessMarker::Own | radix_types::AccessMarker::Copy
+                        )
+                    )
+                })
+            {
+                self.owned_param_defs.insert(param.def_id);
+            }
             if let Some(default) = &param.default {
                 self.visit_expr(default);
             }
@@ -813,6 +835,7 @@ pub(super) fn collect_mutable_borrowed_locals(
         closure_uses: FxHashSet::default(),
         closure_depth: 0,
         param_defs: FxHashSet::default(),
+        owned_param_defs: FxHashSet::default(),
         names: FxHashMap::default(),
         optional_lift_binds: FxHashMap::default(),
         statement_index: 0,
@@ -834,8 +857,8 @@ pub(super) fn collect_mutable_borrowed_locals(
     // (`corpus/reference/concept/alias-rebind`); projected, optional-lift and
     // contract classes keep their own carriers. A rebound class that a shared
     // carrier cannot represent is refused instead of silently copying: a
-    // parameter root, a closure-referenced member, or a mutably borrowed
-    // member named alongside another class member in one statement.
+    // non-owned parameter root, a closure-referenced member, or a mutably
+    // borrowed member named alongside another class member in one statement.
     let (rebound_alias_cells, unsupported_rebound_aliases) = {
         let root_of = |start: DefId| {
             let mut current = start;
@@ -862,13 +885,16 @@ pub(super) fn collect_mutable_borrowed_locals(
                 {
                     continue 'class;
                 }
-                let non_param_members: Vec<DefId> = class
-                    .iter()
-                    .copied()
-                    .filter(|member| !collector.param_defs.contains(member))
-                    .collect();
-                if non_param_members.len() != class.len() {
-                    for member in non_param_members {
+                let has_ineligible_param = class.iter().any(|member| {
+                    collector.param_defs.contains(member)
+                        && !collector.owned_param_defs.contains(member)
+                });
+                if has_ineligible_param {
+                    for member in class
+                        .iter()
+                        .copied()
+                        .filter(|member| !collector.param_defs.contains(member))
+                    {
                         unsupported
                             .entry(member)
                             .or_insert(ReboundAliasRefusal::ParamSource);
