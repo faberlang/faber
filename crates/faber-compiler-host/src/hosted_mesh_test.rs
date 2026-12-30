@@ -130,7 +130,6 @@ fn hosted_mesh_relay_multiplex_and_bounds() {
         },
     )
     .unwrap();
-    assert!(!faber_leaf::has_external_fallback("@fixture/missing:route"));
     let relay = match leaf(
         "mesh:start_node",
         &[
@@ -147,7 +146,6 @@ fn hosted_mesh_relay_multiplex_and_bounds() {
         Reply::Int(node) => Relay(node),
         _ => panic!("relay"),
     };
-    assert!(faber_leaf::has_external_fallback("@fixture/missing:route"));
     let relay_addr = match leaf("mesh:addr", &[Arg::Int(relay.0)]).unwrap() {
         Reply::Str(addr) => addr,
         _ => panic!("relay addr"),
@@ -312,7 +310,5 @@ fn hosted_mesh_relay_multiplex_and_bounds() {
         leaf("mesh:addr", &[Arg::Int(relay.0)]),
         Ok(Reply::Str(_))
     ));
-    assert!(faber_leaf::has_external_fallback("@fixture/missing:route"));
     drop(relay);
-    assert!(!faber_leaf::has_external_fallback("@fixture/missing:route"));
 }

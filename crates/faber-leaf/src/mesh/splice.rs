@@ -161,6 +161,11 @@ impl NodeState {
                         .filter(|req| req.cid == in_cid)
                         .count();
                     for queued in events.iter() {
+                        if queued.value.get_str("kind") != Some("request")
+                            || queued.value.get_i64("hosted_connection").is_none()
+                        {
+                            continue;
+                        }
                         let id = queued.value.get_i64("in_id");
                         if id.is_some_and(|id| self.inbound_reqs.contains_key(&id)) {
                             continue;

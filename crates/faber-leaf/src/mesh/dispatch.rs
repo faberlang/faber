@@ -61,6 +61,13 @@ fn lookup_node(route: &'static str, handle_id: i64) -> Result<Arc<NodeHandle>, L
     })
 }
 
+#[cfg(test)]
+pub(super) fn queued_replies(handle_id: i64) -> usize {
+    lookup_node("mesh:test", handle_id)
+        .expect("test node")
+        .queued_replies()
+}
+
 fn active_fallback_node() -> Option<Arc<NodeHandle>> {
     let reg = NODES.get()?;
     let guard = match reg.lock() {
