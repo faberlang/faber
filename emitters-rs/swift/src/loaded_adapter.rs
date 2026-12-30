@@ -23,6 +23,87 @@ pub fn emit_loaded_unit(
     )
 }
 
+pub(crate) fn is_inline_runtime_provider(path: &str) -> bool {
+    matches!(
+        path,
+        "norma:console"
+            | "norma/console"
+            | "faber:console"
+            | "norma:time"
+            | "norma/time"
+            | "faber:time"
+    )
+}
+
+pub(crate) struct EmitInput<'a> {
+    pub(crate) hir: &'a radix_hir::HirModule,
+    pub(crate) resolver: &'a radix_hir_fhir::artifact::ResolverSnapshot,
+    pub(crate) types: &'a radix_types::TypeTable,
+    pub(crate) interner: &'a radix_lexer::Interner,
+    pub(crate) tensor_edge_policies: &'a radix_hir::TensorEdgePolicyTable,
+    pub(crate) shape_obligations: &'a radix_hir::shape_obligations::ShapeObligationTable,
+    pub(crate) discard_binding_exprs: &'a [radix_hir::HirId],
+    pub(crate) failable_facts: Option<&'a radix_hir::FailableFacts>,
+    pub(crate) cli_program: Option<&'a radix_codegen_shared::cli_ir::CliProgram>,
+    pub(crate) display_tokens: &'a radix_runtime_contract::display_tokens::DisplayTokens,
+}
+
+impl<'a> EmitInput<'a> {
+    fn from_unit(unit: &'a LoadedUnit) -> Self {
+        Self {
+            hir: &unit.artifact.hir,
+            resolver: &unit.artifact.resolver,
+            types: &unit.types,
+            interner: &unit.interner,
+            tensor_edge_policies: &unit.tensor_edge_policies,
+            shape_obligations: &unit.shape_obligations,
+            discard_binding_exprs: &unit.artifact.discard_binding_exprs,
+            failable_facts: Some(&unit.failable_facts),
+            cli_program: unit.cli_program.as_ref(),
+            display_tokens: &unit.display_tokens,
+        }
+    }
+
+    fn from_provider(
+        provider: &'a radix_hir_fhir::loaded::LoadedProvider,
+        display_tokens: &'a radix_runtime_contract::display_tokens::DisplayTokens,
+    ) -> Self {
+        Self {
+            hir: &provider.artifact.hir,
+            resolver: &provider.artifact.resolver,
+            types: &provider.types,
+            interner: &provider.interner,
+            tensor_edge_policies: &provider.tensor_edge_policies,
+            shape_obligations: &provider.shape_obligations,
+            discard_binding_exprs: &[],
+            failable_facts: None,
+            cli_program: None,
+            display_tokens,
+        }
+    }
+}
+
+pub(crate) fn emit_provider_configured(
+    provider: &radix_hir_fhir::loaded::LoadedProvider,
+    display_tokens: &radix_runtime_contract::display_tokens::DisplayTokens,
+    namespace: &str,
+    aliases: &std::collections::HashMap<String, String>,
+    seed: Option<(&crate::SwiftNeeds, crate::RuntimeHelpers)>,
+    library_mode: bool,
+    failable_namespace_methods: &[(String, String)],
+) -> Result<SwiftOutput, CodegenError> {
+    let input = EmitInput::from_provider(provider, display_tokens);
+    emit_input_configured(
+        &input,
+        Some(namespace),
+        aliases,
+        seed,
+        library_mode,
+        (Vec::new(), Vec::new()),
+        failable_namespace_methods,
+    )
+}
+
 pub fn emit_configured(
     unit: &LoadedUnit,
     namespace: Option<&str>,
@@ -35,26 +116,47 @@ pub fn emit_configured(
     ),
     failable_namespace_methods: &[(String, String)],
 ) -> Result<SwiftOutput, CodegenError> {
-    let hir = &unit.artifact.hir;
+    let input = EmitInput::from_unit(unit);
+    emit_input_configured(
+        &input,
+        namespace,
+        aliases,
+        seed,
+        library_mode,
+        imported_routes,
+        failable_namespace_methods,
+    )
+}
+
+fn emit_input_configured(
+    input: &EmitInput<'_>,
+    namespace: Option<&str>,
+    aliases: &std::collections::HashMap<String, String>,
+    seed: Option<(&crate::SwiftNeeds, crate::RuntimeHelpers)>,
+    library_mode: bool,
+    imported_routes: (
+        Vec<crate::sermo::ServedRouteInfo>,
+        Vec<crate::sermo::ExternalRouteInfo>,
+    ),
+    failable_namespace_methods: &[(String, String)],
+) -> Result<SwiftOutput, CodegenError> {
+    let hir = input.hir;
     for item in &hir.items {
         if let radix_hir::HirItemKind::Import(import) = &item.kind {
-            let path = unit.interner.resolve(import.path);
+            let path = input.interner.resolve(import.path);
             let carried_in_package = if import.selective {
                 aliases.contains_key(path)
             } else {
                 !import.items.is_empty()
                     && import.items.iter().all(|entry| {
                         let binding = entry.alias.unwrap_or(entry.name);
-                        aliases.contains_key(unit.interner.resolve(binding))
+                        aliases.contains_key(input.interner.resolve(binding))
                     })
             };
             if import.target.is_none()
                 && !carried_in_package
+                && !is_inline_runtime_provider(path)
                 && path.contains(':')
-                && !matches!(
-                    path,
-                    "norma:console" | "norma:time" | "faber:console" | "faber:time"
-                )
             {
                 return Err(CodegenError::not_yet(
                     format!("Swift carried provider `{path}` is not yet supported"),
@@ -67,20 +169,22 @@ pub fn emit_configured(
         }
     }
     radix_codegen_shared::reject_hir_errors(hir)?;
-    radix_codegen_shared::reject_rational_route(&unit.types, "swift", false)?;
+    radix_codegen_shared::reject_rational_route(input.types, "swift", false)?;
     radix_codegen_shared::reject_reduction_binder_conversion(hir, radix_target::Target::HirSwift)?;
-    let mut generator = SwiftCodegen::new(hir, &unit.types, &unit.interner);
-    generator.set_discard_bindings(unit.artifact.discard_binding_exprs.iter().copied());
-    generator.set_display_tokens(unit.display_tokens.clone());
-    generator.set_ordo_order_rows(&unit.tensor_edge_policies.ordo_order.comparisons);
-    generator.set_word_routes(&unit.tensor_edge_policies.word_routes);
-    generator.set_failable_facts(&unit.failable_facts);
+    let mut generator = SwiftCodegen::new(hir, input.types, input.interner);
+    generator.set_discard_bindings(input.discard_binding_exprs.iter().copied());
+    generator.set_display_tokens(input.display_tokens.clone());
+    generator.set_ordo_order_rows(&input.tensor_edge_policies.ordo_order.comparisons);
+    generator.set_word_routes(&input.tensor_edge_policies.word_routes);
+    if let Some(failable_facts) = input.failable_facts {
+        generator.set_failable_facts(failable_facts);
+    }
     generator.strip_recovered_route_only_failables(hir);
-    generator.set_shape_obligations(map_shapes(&unit.shape_obligations));
+    generator.set_shape_obligations(map_shapes(input.shape_obligations));
     generator.set_imported_routes(imported_routes.0, imported_routes.1);
     generator.set_failable_namespace_methods(failable_namespace_methods.iter().cloned());
-    install_console(&mut generator, unit);
-    install_clock(&mut generator, unit);
+    install_console(&mut generator, input);
+    install_clock(&mut generator, input);
     if let Some((needs, helpers)) = seed {
         generator.set_runtime_helper_seed(needs, helpers);
     }
@@ -97,11 +201,11 @@ pub fn emit_configured(
             generator.set_package_imports_elided(true);
         }
     }
-    install_aliases(&mut generator, unit, aliases);
-    let mut output = if let Some(cli) = &unit.cli_program {
-        generator.generate_cli(hir, &unit.types, &unit.interner, cli)?
+    install_aliases(&mut generator, input, aliases);
+    let mut output = if let Some(cli) = input.cli_program {
+        generator.generate_cli(hir, input.types, input.interner, cli)?
     } else {
-        generator.generate(hir, &unit.types, &unit.interner)?
+        generator.generate(hir, input.types, input.interner)?
     };
     if namespace.is_none() && output.needs.helpers.lane_launch {
         output.code = crate::with_host_worker_count(
@@ -162,7 +266,7 @@ fn map_shapes(
     }
 }
 
-fn install_console(generator: &mut SwiftCodegen<'_>, unit: &LoadedUnit) {
+fn install_console(generator: &mut SwiftCodegen<'_>, input: &EmitInput<'_>) {
     use crate::{ConsoleOperation, SelectiveBinding};
     use handroll::{FxHashMap, FxHashSet};
     use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
@@ -176,11 +280,11 @@ fn install_console(generator: &mut SwiftCodegen<'_>, unit: &LoadedUnit) {
             _ => None,
         }
     }
-    let resolver = &unit.artifact.resolver;
+    let resolver = input.resolver;
     let mut modules = FxHashSet::default();
     let mut selective = Vec::new();
     for (def, ns) in &resolver.module_bindings {
-        let name = unit.interner.resolve(*ns);
+        let name = input.interner.resolve(*ns);
         if name == "norma:console#deprecated-io"
             && resolver
                 .file_interfaces
@@ -195,11 +299,11 @@ fn install_console(generator: &mut SwiftCodegen<'_>, unit: &LoadedUnit) {
             modules.insert(*def);
         }
     }
-    for item in &unit.artifact.hir.items {
+    for item in &input.hir.items {
         let HirItemKind::Import(import) = &item.kind else {
             continue;
         };
-        let path = unit.interner.resolve(import.path);
+        let path = input.interner.resolve(import.path);
         if !matches!(path, "norma:console" | "norma/console" | "faber:console")
             || import.target.is_some()
         {
@@ -224,7 +328,7 @@ fn install_console(generator: &mut SwiftCodegen<'_>, unit: &LoadedUnit) {
                         .iter()
                         .find_map(|(c, v)| (*v == entry.name).then_some(*c))
                         .unwrap_or(entry.name);
-                    if let Some(operation) = op(unit.interner.resolve(canonical)) {
+                    if let Some(operation) = op(input.interner.resolve(canonical)) {
                         selective.push((entry.def_id, SelectiveBinding::Console(operation)));
                     }
                 }
@@ -255,7 +359,7 @@ fn install_console(generator: &mut SwiftCodegen<'_>, unit: &LoadedUnit) {
         }
     }
     struct Reads<'a> {
-        unit: &'a LoadedUnit,
+        input: &'a EmitInput<'a>,
         modules: &'a FxHashSet<radix_hir::DefId>,
         found: FxHashMap<(radix_hir::DefId, radix_lexer::Symbol), ConsoleOperation>,
     }
@@ -266,15 +370,13 @@ fn install_console(generator: &mut SwiftCodegen<'_>, unit: &LoadedUnit) {
                 && let HirExpressionKind::Path(module) = receiver.kind
                 && self.modules.contains(&module)
                 && let Some((_, ns)) = self
-                    .unit
-                    .artifact
+                    .input
                     .resolver
                     .module_bindings
                     .iter()
                     .find(|(d, _)| *d == module)
                 && let Some((_, iface)) = self
-                    .unit
-                    .artifact
+                    .input
                     .resolver
                     .file_interfaces
                     .iter()
@@ -285,7 +387,7 @@ fn install_console(generator: &mut SwiftCodegen<'_>, unit: &LoadedUnit) {
                     .iter()
                     .find_map(|(c, v)| (*v == *member).then_some(*c))
                     .unwrap_or(*member);
-                if let Some(operation) = op(self.unit.interner.resolve(canonical)) {
+                if let Some(operation) = op(self.input.interner.resolve(canonical)) {
                     self.found.insert((module, *member), operation);
                 }
             }
@@ -293,25 +395,25 @@ fn install_console(generator: &mut SwiftCodegen<'_>, unit: &LoadedUnit) {
         }
     }
     let mut reads = Reads {
-        unit,
+        input,
         modules: &modules,
         found: FxHashMap::default(),
     };
-    walk_program(&mut reads, &unit.artifact.hir);
+    walk_program(&mut reads, input.hir);
     generator.set_console_bindings(modules.iter().copied(), reads.found);
     generator.extend_selective_bindings(selective);
 }
 
 fn install_aliases(
     generator: &mut SwiftCodegen<'_>,
-    unit: &LoadedUnit,
+    input: &EmitInput<'_>,
     aliases: &std::collections::HashMap<String, String>,
 ) {
     use radix_hir::HirItemKind;
     use radix_hir_fhir::artifact::FileExportSnapshot;
     let mut routes = std::collections::HashMap::new();
     let mut selective = Vec::new();
-    for item in &unit.artifact.hir.items {
+    for item in &input.hir.items {
         let HirItemKind::Import(import) = &item.kind else {
             continue;
         };
@@ -319,11 +421,10 @@ fn install_aliases(
             continue;
         }
         if import.selective {
-            let Some(namespace) = aliases.get(unit.interner.resolve(import.path)) else {
+            let Some(namespace) = aliases.get(input.interner.resolve(import.path)) else {
                 continue;
             };
-            let Some((_, iface)) = unit
-                .artifact
+            let Some((_, iface)) = input
                 .resolver
                 .file_interfaces
                 .iter()
@@ -347,7 +448,7 @@ fn install_aliases(
                 } else {
                     crate::SelectiveBinding::NamespaceMember {
                         namespace: namespace.clone(),
-                        member: unit.interner.resolve(canonical).to_owned(),
+                        member: input.interner.resolve(canonical).to_owned(),
                     }
                 };
                 selective.push((entry.def_id, binding));
@@ -355,7 +456,7 @@ fn install_aliases(
         } else {
             for entry in &import.items {
                 let binding = entry.alias.unwrap_or(entry.name);
-                if let Some(namespace) = aliases.get(unit.interner.resolve(binding)) {
+                if let Some(namespace) = aliases.get(input.interner.resolve(binding)) {
                     routes.insert(entry.def_id, namespace.clone());
                 }
             }
@@ -363,8 +464,8 @@ fn install_aliases(
     }
     generator.set_alias_namespaces(&routes);
     generator.extend_selective_bindings(selective);
-    for (ns, iface) in &unit.artifact.resolver.file_interfaces {
-        let namespace = aliases.get(unit.interner.resolve(*ns));
+    for (ns, iface) in &input.resolver.file_interfaces {
+        let namespace = aliases.get(input.interner.resolve(*ns));
         for (name, export) in &iface.exports {
             let canonical = iface
                 .canonical_exports
@@ -406,7 +507,7 @@ fn install_aliases(
     }
 }
 
-fn install_clock(generator: &mut SwiftCodegen<'_>, unit: &LoadedUnit) {
+fn install_clock(generator: &mut SwiftCodegen<'_>, input: &EmitInput<'_>) {
     use crate::{ClockSleep, SelectiveBinding};
     use handroll::{FxHashMap, FxHashSet};
     use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
@@ -416,7 +517,7 @@ fn install_clock(generator: &mut SwiftCodegen<'_>, unit: &LoadedUnit) {
     use radix_types::{Primitive, Type};
 
     fn operation(
-        unit: &LoadedUnit,
+        input: &EmitInput<'_>,
         iface: &FileInterfaceSnapshot,
         member: Symbol,
     ) -> Option<ClockSleep> {
@@ -425,7 +526,7 @@ fn install_clock(generator: &mut SwiftCodegen<'_>, unit: &LoadedUnit) {
             .iter()
             .find_map(|(c, v)| (*v == member).then_some(*c))
             .unwrap_or(member);
-        let name = unit.interner.resolve(canonical);
+        let name = input.interner.resolve(canonical);
         let sleep = match name {
             "sleep" => ClockSleep::Sync,
             "sleep_async" => ClockSleep::Async,
@@ -436,14 +537,14 @@ fn install_clock(generator: &mut SwiftCodegen<'_>, unit: &LoadedUnit) {
         else {
             return None;
         };
-        let returns_void = match unit.types.get(sig.ret) {
+        let returns_void = match input.types.get(sig.ret) {
             Type::Primitive(Primitive::Void) => !sig.is_async,
             Type::Promise(inner) => {
-                sig.is_async && matches!(unit.types.get(*inner), Type::Primitive(Primitive::Void))
+                sig.is_async && matches!(input.types.get(*inner), Type::Primitive(Primitive::Void))
             }
             _ => false,
         };
-        (sig.type_params.is_empty() && !sig.is_generator && sig.err.is_none() && sig.is_async == (name == "sleep_async") && returns_void && matches!(sig.params.as_slice(), [p] if matches!(unit.types.get(p.ty), Type::Primitive(Primitive::Int)))).then_some(sleep)
+        (sig.type_params.is_empty() && !sig.is_generator && sig.err.is_none() && sig.is_async == (name == "sleep_async") && returns_void && matches!(sig.params.as_slice(), [p] if matches!(input.types.get(p.ty), Type::Primitive(Primitive::Int)))).then_some(sleep)
     }
     fn identity(iface: &FileInterfaceSnapshot) -> bool {
         iface.identity.as_ref().is_some_and(|id| {
@@ -454,21 +555,20 @@ fn install_clock(generator: &mut SwiftCodegen<'_>, unit: &LoadedUnit) {
     }
     let mut modules = FxHashMap::default();
     let mut selective = Vec::new();
-    for item in &unit.artifact.hir.items {
+    for item in &input.hir.items {
         let HirItemKind::Import(import) = &item.kind else {
             continue;
         };
         if import.target.is_some()
             || !matches!(
-                unit.interner.resolve(import.path),
+                input.interner.resolve(import.path),
                 "norma:time" | "norma/time" | "faber:time"
             )
         {
             continue;
         }
         if import.selective {
-            let Some((_, iface)) = unit
-                .artifact
+            let Some((_, iface)) = input
                 .resolver
                 .file_interfaces
                 .iter()
@@ -480,14 +580,13 @@ fn install_clock(generator: &mut SwiftCodegen<'_>, unit: &LoadedUnit) {
                 continue;
             }
             for entry in &import.items {
-                if let Some(op) = operation(unit, iface, entry.name) {
+                if let Some(op) = operation(input, iface, entry.name) {
                     selective.push((entry.def_id, SelectiveBinding::Clock(op)));
                 }
             }
         } else {
             for entry in &import.items {
-                let Some((_, ns)) = unit
-                    .artifact
+                let Some((_, ns)) = input
                     .resolver
                     .module_bindings
                     .iter()
@@ -495,12 +594,7 @@ fn install_clock(generator: &mut SwiftCodegen<'_>, unit: &LoadedUnit) {
                 else {
                     continue;
                 };
-                let Some((_, iface)) = unit
-                    .artifact
-                    .resolver
-                    .file_interfaces
-                    .iter()
-                    .find(|(s, _)| s == ns)
+                let Some((_, iface)) = input.resolver.file_interfaces.iter().find(|(s, _)| s == ns)
                 else {
                     continue;
                 };
@@ -511,7 +605,7 @@ fn install_clock(generator: &mut SwiftCodegen<'_>, unit: &LoadedUnit) {
         }
     }
     struct Reads<'a> {
-        unit: &'a LoadedUnit,
+        input: &'a EmitInput<'a>,
         modules: &'a FxHashMap<DefId, &'a FileInterfaceSnapshot>,
         sleeps: FxHashMap<(DefId, Symbol), ClockSleep>,
         other: FxHashSet<DefId>,
@@ -523,7 +617,7 @@ fn install_clock(generator: &mut SwiftCodegen<'_>, unit: &LoadedUnit) {
                 && let HirExpressionKind::Path(module) = receiver.kind
                 && let Some(iface) = self.modules.get(&module)
             {
-                if let Some(op) = operation(self.unit, iface, *member) {
+                if let Some(op) = operation(self.input, iface, *member) {
                     self.sleeps.insert((module, *member), op);
                 } else {
                     self.other.insert(module);
@@ -533,12 +627,12 @@ fn install_clock(generator: &mut SwiftCodegen<'_>, unit: &LoadedUnit) {
         }
     }
     let mut reads = Reads {
-        unit,
+        input,
         modules: &modules,
         sleeps: FxHashMap::default(),
         other: FxHashSet::default(),
     };
-    walk_program(&mut reads, &unit.artifact.hir);
+    walk_program(&mut reads, input.hir);
     let elided: Vec<_> = reads
         .sleeps
         .keys()
