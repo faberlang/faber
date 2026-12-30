@@ -90,6 +90,10 @@ mod pair_scalar;
 #[path = "lower/pair_scalar_test.rs"]
 mod pair_scalar_test;
 mod place;
+mod point_scalar;
+#[cfg(test)]
+#[path = "lower/point_scalar_test.rs"]
+mod point_scalar_test;
 mod policy_store;
 mod resume;
 mod runtime;
@@ -1353,6 +1357,9 @@ struct FunctionLower<'f, 'a> {
     /// Populated in `StructMeta::order` at `construct_stmt_idx` to preserve evaluation order
     /// and snapshot semantics; read directly by `read_projected`.
     scalar_pairs: FxHashMap<(Slot, radix_lexer::Symbol), (Value, Rep)>,
+    /// Predeclared per-axis Cranelift variables for scalar-replaced `Point` carriers.
+    /// Populated at construct time with snapshot semantics; read directly by `read_projected`.
+    point_scalars: FxHashMap<(Slot, radix_lexer::Symbol), (Variable, Rep)>,
     /// Snapshotted words for nonescaping fixed-arity tensor coordinates.
     tensor_coordinate_words: FxHashMap<MirTempId, Vec<Value>>,
     resume: Option<resume::ResumeState>,
@@ -1489,6 +1496,7 @@ fn lower_function_body(
             protocol,
             wide_stack_slots: FxHashMap::default(),
             scalar_pairs: FxHashMap::default(),
+            point_scalars: FxHashMap::default(),
             tensor_coordinate_words: FxHashMap::default(),
             resume: resume_setup,
         };
@@ -1560,6 +1568,12 @@ impl FunctionLower<'_, '_> {
             self.state.input.types,
             self.state.input.structs,
         );
+        let point_scalar_plan = if self.resume.is_some() {
+            point_scalar::PointScalarPlan::default()
+        } else {
+            point_scalar::PointScalarPlan::for_function(function, self.state.input.types)
+        };
+        self.declare_point_scalars(&point_scalar_plan);
         for (position, block) in function.blocks.iter().enumerate() {
             let created = self.block(block.id)?;
             // With a root frame the entry block only declares and binds, then jumps to the
@@ -1595,6 +1609,18 @@ impl FunctionLower<'_, '_> {
                         index += 1;
                         continue;
                     }
+                }
+                if let Some(point) = point_scalar_plan.construct_at(block.id, index) {
+                    self.lower_point_scalar_construct(point)?;
+                    index += 1;
+                    continue;
+                }
+                if point_scalar_plan.is_move_stmt(block.id, index) {
+                    if self.device.shape_error.is_pending() {
+                        self.trap_pending_shape_error()?;
+                    }
+                    index += 1;
+                    continue;
                 }
                 if !self.device.shape_error.is_pending()
                     && let Some(next_index) =
@@ -1712,6 +1738,53 @@ impl FunctionLower<'_, '_> {
         self.scalar_pairs
             .get(&(Self::base_slot(place), *field))
             .copied()
+    }
+
+    /// Predeclare one Cranelift variable per `(carrier, axis)` for every eligible `Point`.
+    fn declare_point_scalars(&mut self, plan: &point_scalar::PointScalarPlan) {
+        for point in plan.constructs() {
+            let carrier = match point.carrier {
+                pair_scalar::SlotId::Local(id) => Slot::Local(id),
+                pair_scalar::SlotId::Temp(id) => Slot::Temp(id),
+            };
+            for axis in &point.axes {
+                if let Some(cl) = axis.rep.cl_type() {
+                    let var = self.builder.declare_var(cl);
+                    self.point_scalars
+                        .insert((carrier, axis.name), (var, axis.rep));
+                }
+            }
+        }
+    }
+
+    /// Snapshot each axis operand of an eligible `Point` in declaration order into its
+    /// predeclared Cranelift variable, avoiding `LIST_NEW` and per-axis `LIST_PUSH` calls.
+    fn lower_point_scalar_construct(&mut self, point: &point_scalar::EligiblePoint) -> Lowered<()> {
+        if self.device.shape_error.is_pending() {
+            self.trap_pending_shape_error()?;
+        }
+        let carrier = match point.carrier {
+            pair_scalar::SlotId::Local(id) => Slot::Local(id),
+            pair_scalar::SlotId::Temp(id) => Slot::Temp(id),
+        };
+        for axis in &point.axes {
+            let (value, _rep) = self.element_operand(&axis.operand, axis.ty)?;
+            let &(var, _declared_rep) = self
+                .point_scalars
+                .get(&(carrier, axis.name))
+                .ok_or_else(|| Decline::new("missing scalar point axis variable"))?;
+            self.builder.def_var(var, value);
+        }
+        Ok(())
+    }
+
+    /// Forward a direct `[Field(axis)]` read on a scalar-replaced `Point` carrier.
+    pub(super) fn point_scalar_field_read(&mut self, place: &MirPlace) -> Option<(Value, Rep)> {
+        let [MirProjection::Field(field)] = place.projections.as_slice() else {
+            return None;
+        };
+        let &(var, rep) = self.point_scalars.get(&(Self::base_slot(place), *field))?;
+        Some((self.builder.use_var(var), rep))
     }
 
     /// Record before fitting storage; copy register aggregates, unbox proven union reads.
@@ -2673,6 +2746,9 @@ mod text_bytes_view_test;
 #[cfg(test)]
 #[path = "lower/pair_scalar_lowering_test.rs"]
 mod pair_scalar_lowering_test;
+#[cfg(test)]
+#[path = "lower/point_scalar_lowering_test.rs"]
+mod point_scalar_lowering_test;
 
 pub(crate) use jit::lower_library_for_target;
 
