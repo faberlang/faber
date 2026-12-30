@@ -771,3 +771,183 @@ fn borrowed_byte_window_with_range_value_collects_owned_result() {
         "{function}"
     );
 }
+
+fn hir_module(items: Vec<HirItem>) -> HirModule {
+    HirModule {
+        items,
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    }
+}
+
+#[test]
+fn text_bytes_view_emits_as_bytes_for_direct_and_narrowed_receivers() {
+    use crate::intrinsics::IntrinsicId;
+    use radix_types::{IndexExpr, Type};
+
+    let ids = Ids::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let b8 = types.bits(BitsWidth::B8);
+    let list_b8 = types.array(b8);
+    let ref_list_b8 = types.reference(SemanticMutability::Immutable, list_b8);
+    let string_ty = types.primitive(Primitive::String);
+    let ref_string_ty = types.reference(SemanticMutability::Immutable, string_ty);
+    let ascii_ty = types.primitive(Primitive::Ascii);
+    let opt_string_ty = types.option(string_ty);
+    let cap = types.intern_index(IndexExpr::Literal(16));
+    let bounded_string_ty = types.intern(Type::BoundedString { capacity: cap });
+    let bytes_method = interner.intern(IntrinsicId::TextBytes.canonical_key());
+    let src_name = interner.intern("src");
+    let mut mk_fn = |name, param_ty, mode, recv_ty| {
+        let p = ids.def();
+        let recv = Box::new(expr(&ids, HirExpressionKind::Path(p), recv_ty));
+        let kind = HirExpressionKind::MethodCall(recv, bytes_method, vec![], vec![], None);
+        let tail = Some(expr(&ids, kind, ref_list_b8));
+        func_item(
+            &ids,
+            ids.def(),
+            interner.intern(name),
+            vec![param(p, src_name, param_ty, mode)],
+            ref_list_b8,
+            block(vec![], tail),
+        )
+    };
+    let module = hir_module(vec![
+        mk_fn(
+            "direct_text",
+            ref_string_ty,
+            HirParamMode::Ref,
+            ref_string_ty,
+        ),
+        mk_fn("direct_ascii", ascii_ty, HirParamMode::Owned, ascii_ty),
+        mk_fn(
+            "direct_bounded_text",
+            bounded_string_ty,
+            HirParamMode::Owned,
+            bounded_string_ty,
+        ),
+        mk_fn(
+            "narrowed_opt_text",
+            opt_string_ty,
+            HirParamMode::Owned,
+            string_ty,
+        ),
+    ]);
+    let rust = emit_module(&module, &types, &interner);
+    assert!(
+        rust.contains("fn direct_text(p_src: &String) -> &[u8] {\n    (*p_src).as_bytes()"),
+        "{rust}"
+    );
+    assert!(
+        rust.contains("fn direct_ascii(p_src: faber::Ascii) -> &[u8] {\n    p_src.as_bytes()"),
+        "{rust}"
+    );
+    assert!(
+        rust.contains(
+            "fn direct_bounded_text(p_src: faber::TextusN<16>) -> &[u8] {\n    p_src.as_bytes()"
+        ),
+        "{rust}"
+    );
+    // Current narrowed Option unwrap emits `.clone().unwrap()` for non-mut bindings.
+    assert!(rust.contains("fn narrowed_opt_text(p_src: Option<String>) -> &[u8] {\n    p_src.clone().unwrap().as_bytes()"), "{rust}");
+    assert!(!rust.contains(".to_vec()"), "{rust}");
+}
+
+#[test]
+fn multi_borrow_byte_view_return_emits_faber_view_lifetime() {
+    use radix_types::ReturnedBorrowProvenance;
+
+    let ids = Ids::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let b8 = types.bits(BitsWidth::B8);
+    let list_b8 = types.array(b8);
+    let bytes_ty = types.primitive(Primitive::Bytes);
+    let ref_list_b8 = types.reference(SemanticMutability::Immutable, list_b8);
+    let ref_bytes = types.reference(SemanticMutability::Immutable, bytes_ty);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let (first_s, second_s, flag_s) = (
+        interner.intern("first"),
+        interner.intern("second"),
+        interner.intern("flag"),
+    );
+    let (pick_first_def, pf_first, pf_second) = (ids.def(), ids.def(), ids.def());
+    let pick_first = func_item(
+        &ids,
+        pick_first_def,
+        interner.intern("pick_first"),
+        vec![
+            param(pf_first, first_s, ref_list_b8, HirParamMode::Ref),
+            param(pf_second, second_s, ref_list_b8, HirParamMode::Ref),
+        ],
+        ref_list_b8,
+        block(
+            vec![],
+            Some(expr(&ids, HirExpressionKind::Path(pf_first), ref_list_b8)),
+        ),
+    );
+    let (pick_either_def, pe_first, pe_second, pe_flag) =
+        (ids.def(), ids.def(), ids.def(), ids.def());
+    let branch = HirExpressionKind::If {
+        cond: Box::new(expr(&ids, HirExpressionKind::Path(pe_flag), bool_ty)),
+        then_block: block(
+            vec![],
+            Some(expr(&ids, HirExpressionKind::Path(pe_first), ref_list_b8)),
+        ),
+        then_catch: None,
+        else_block: Some(block(
+            vec![],
+            Some(expr(&ids, HirExpressionKind::Path(pe_second), ref_bytes)),
+        )),
+    };
+    let pick_either = func_item(
+        &ids,
+        pick_either_def,
+        interner.intern("pick_either"),
+        vec![
+            param(pe_first, first_s, ref_list_b8, HirParamMode::Ref),
+            param(pe_second, second_s, ref_bytes, HirParamMode::Ref),
+            param(pe_flag, flag_s, bool_ty, HirParamMode::Owned),
+        ],
+        ref_list_b8,
+        block(vec![], Some(expr(&ids, branch, ref_list_b8))),
+    );
+    let module = hir_module(vec![pick_first, pick_either]);
+    let origins = [
+        (
+            pick_first_def,
+            ReturnedBorrowProvenance::Parameter(pf_first),
+        ),
+        (
+            pick_either_def,
+            ReturnedBorrowProvenance::Parameters(vec![pe_first, pe_second]),
+        ),
+    ]
+    .into_iter()
+    .collect();
+    let mut codegen = RustCodegen::new_with_types(&module, &interner, &types);
+    codegen.set_returned_borrow_origins(&origins);
+    let rust = codegen
+        .generate(&module, &types, &interner)
+        .expect("emit")
+        .code;
+    assert!(
+        rust.contains("fn pick_first<'__faber_view>(p_first: &'__faber_view [u8], p_second: &[u8]) -> &'__faber_view [u8]"),
+        "{rust}"
+    );
+    assert!(
+        rust.contains("fn pick_either<'__faber_view>(p_first: &'__faber_view [u8], p_second: &'__faber_view [u8], p_flag: bool) -> &'__faber_view [u8]"),
+        "{rust}"
+    );
+    let err = RustCodegen::new_with_types(&module, &interner, &types)
+        .generate(&module, &types, &interner)
+        .expect_err("unplanned multi-borrow byte-view return must fail closed");
+    assert!(
+        err.args.iter().any(|arg| arg.name == "issue"
+            && arg.value == "rust_planned_borrow_boundary_unsupported_not_yet"),
+        "{err:?}"
+    );
+}
