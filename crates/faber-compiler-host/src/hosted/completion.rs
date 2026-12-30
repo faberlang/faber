@@ -1,0 +1,286 @@
+//! Bounded in-process completion submissions over owned history capabilities.
+
+use crate::catalog::Catalog;
+use crate::history::{Content, ConversationView, HistoryRef, HistorySnapshot};
+use crate::{AgentHandle, HandleKind};
+use std::collections::{HashMap, VecDeque};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex, Weak};
+
+/// Upper bound for the credential-free model selector stored per call.
+pub const MAX_MODEL_BYTES: usize = 1024;
+
+/// Generation settings contain no transport or provider credentials.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GenerationSettings {
+    pub model: String,
+    pub max_tokens: Option<u64>,
+    pub tools_enabled: bool,
+}
+
+/// Provider-neutral tool call returned by a completion.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
+/// Provider-neutral completion result.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CompletionReply {
+    pub content: String,
+    pub reasoning: String,
+    pub finish_reason: String,
+    pub tool_calls: Vec<ToolCall>,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+}
+
+/// Opaque correlation identifies a call within its owning session.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Correlation {
+    session: AgentHandle,
+    call: AgentHandle,
+}
+
+/// Exactly one terminal result is delivered for each accepted call.
+#[derive(Debug, Eq, PartialEq)]
+pub enum Settlement {
+    Completed(Result<CompletionReply, String>),
+    Cancelled,
+}
+
+/// Receiver and cancellation capability for one accepted submission.
+pub struct CompletionTicket {
+    correlation: Correlation,
+    receiver: Receiver<Settlement>,
+}
+impl CompletionTicket {
+    #[must_use]
+    pub const fn correlation(&self) -> Correlation {
+        self.correlation
+    }
+    pub fn try_recv(&self) -> Result<Settlement, TryRecvError> {
+        self.receiver.try_recv()
+    }
+    pub fn recv(self) -> Result<Settlement, mpsc::RecvError> {
+        self.receiver.recv()
+    }
+}
+
+struct Request {
+    history: HistorySnapshot,
+    catalog: Arc<Catalog>,
+    settings: GenerationSettings,
+}
+struct Entry {
+    request: Arc<Request>,
+    admitted: bool,
+    reply: Sender<Settlement>,
+}
+type Notify = dyn Fn(Correlation) + Send + Sync;
+#[derive(Default)]
+struct State {
+    queue: VecDeque<Correlation>,
+    entries: HashMap<Correlation, Entry>,
+}
+
+/// Bounded submissions for a single session. The view is the capability to
+/// construct history; individual raw references cannot be attached to a call.
+pub struct CompletionSession {
+    id: AgentHandle,
+    capacity: usize,
+    view: ConversationView,
+    catalog: Arc<Catalog>,
+    state: Arc<Mutex<State>>,
+    notify: Arc<Notify>,
+}
+impl CompletionSession {
+    /// `notify` runs after a settlement is sent and all session locks are
+    /// released. It may run on a provider thread and must be nonblocking.
+    pub fn new(
+        view: ConversationView,
+        catalog: Arc<Catalog>,
+        capacity: usize,
+        notify: impl Fn(Correlation) + Send + Sync + 'static,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            id: AgentHandle::allocate(HandleKind::Agent)?,
+            capacity,
+            view,
+            catalog,
+            state: Arc::default(),
+            notify: Arc::new(notify),
+        })
+    }
+    /// Append to this session's owned view without accepting foreign references.
+    pub fn append(&mut self, content: Content) -> Result<HistoryRef, String> {
+        self.view.append(content)
+    }
+    /// Keep only a prefix already owned by this session.
+    pub fn retain_prefix(&mut self, len: usize) -> Result<(), String> {
+        self.view = self.view.fork_prefix(len)?;
+        Ok(())
+    }
+    /// Accept a call and retain its immutable snapshot until settlement.
+    pub fn submit(&self, settings: GenerationSettings) -> Result<CompletionTicket, String> {
+        if settings.model.len() > MAX_MODEL_BYTES {
+            return Err("completion model selector too long".into());
+        }
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.entries.len() >= self.capacity {
+            return Err("completion capacity exceeded".into());
+        }
+        let correlation = Correlation {
+            session: self.id,
+            call: AgentHandle::allocate(HandleKind::Event)?,
+        };
+        let (reply, receiver) = mpsc::channel();
+        state.entries.insert(
+            correlation,
+            Entry {
+                request: Arc::new(Request {
+                    history: self.view.snapshot(),
+                    catalog: Arc::clone(&self.catalog),
+                    settings,
+                }),
+                admitted: false,
+                reply,
+            },
+        );
+        state.queue.push_back(correlation);
+        Ok(CompletionTicket {
+            correlation,
+            receiver,
+        })
+    }
+    /// Admit the next live call in FIFO order.
+    pub fn admit_next(&self) -> Option<AdmittedCompletion> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let correlation = state.queue.pop_front()?;
+        let entry = state.entries.get_mut(&correlation)?;
+        entry.admitted = true;
+        Some(AdmittedCompletion {
+            correlation,
+            state: Arc::downgrade(&self.state),
+            notify: Arc::clone(&self.notify),
+        })
+    }
+    /// Cancel only a live call belonging to this session.
+    pub fn cancel(&self, ticket: &CompletionTicket) -> bool {
+        settle(
+            &self.state,
+            ticket.correlation,
+            Settlement::Cancelled,
+            false,
+            &self.notify,
+        )
+    }
+}
+impl Drop for CompletionSession {
+    fn drop(&mut self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.queue.clear();
+        let entries: Vec<_> = state.entries.drain().collect();
+        drop(state);
+        for (correlation, entry) in entries {
+            deliver(entry, Settlement::Cancelled);
+            notify(&self.notify, correlation);
+        }
+    }
+}
+
+/// A provider capability for one admitted call. Clones cannot settle twice.
+#[derive(Clone)]
+pub struct AdmittedCompletion {
+    correlation: Correlation,
+    state: Weak<Mutex<State>>,
+    notify: Arc<Notify>,
+}
+impl AdmittedCompletion {
+    #[must_use]
+    pub const fn correlation(&self) -> Correlation {
+        self.correlation
+    }
+    /// Resolve a live snapshot without holding the session lock. A concurrent
+    /// cancellation releases its hold; this callback retains its borrow.
+    pub fn with_request<T>(
+        &self,
+        f: impl FnOnce(&HistorySnapshot, &Catalog, &GenerationSettings) -> T,
+    ) -> Option<T> {
+        let state = self.state.upgrade()?;
+        let state = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entry = state.entries.get(&self.correlation)?;
+        if !entry.admitted {
+            return None;
+        }
+        let request = Arc::clone(&entry.request);
+        drop(state);
+        Some(f(&request.history, &request.catalog, &request.settings))
+    }
+    /// Return false when cancelled, already settled, or the session has gone.
+    pub fn finish(&self, reply: Result<CompletionReply, String>) -> bool {
+        self.state.upgrade().is_some_and(|state| {
+            settle(
+                &state,
+                self.correlation,
+                Settlement::Completed(reply),
+                true,
+                &self.notify,
+            )
+        })
+    }
+}
+
+fn settle(
+    state: &Mutex<State>,
+    correlation: Correlation,
+    settlement: Settlement,
+    admitted_only: bool,
+    notifier: &Arc<Notify>,
+) -> bool {
+    let mut state = state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !state
+        .entries
+        .get(&correlation)
+        .is_some_and(|entry| !admitted_only || entry.admitted)
+    {
+        return false;
+    }
+    let Some(entry) = state.entries.remove(&correlation) else {
+        return false;
+    };
+    state.queue.retain(|queued| *queued != correlation);
+    drop(state);
+    deliver(entry, settlement);
+    notify(notifier, correlation);
+    true
+}
+
+fn deliver(entry: Entry, settlement: Settlement) {
+    let Entry { request, reply, .. } = entry;
+    drop(request);
+    drop(reply.send(settlement));
+}
+
+fn notify(notifier: &Arc<Notify>, correlation: Correlation) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| notifier(correlation)));
+}
+
+#[cfg(test)]
+#[path = "completion_test.rs"]
+mod tests;
