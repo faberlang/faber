@@ -78,7 +78,9 @@ fn wait_ok(process.Subprocess child, string label) → void {
     do {
         let signed status ← process.wait(child)
 
-        if status ≢ 0 then panic "§ failed (exit §)"(label, status)
+        if status ≢ 0 {
+            panic "§ failed (exit §)"(label, status)
+        }
     }
     catch err {
         panic "failed waiting on §: §"(label, err)
@@ -174,7 +176,9 @@ fn extract_wat_func(string wat, string name) → string {
     let list<string> lines ← wat.split("\n")
     let signed func_idx ← find_wat_export_index(lines, name)
 
-    if func_idx ≺ 0 then panic "WAT missing export `§`"(name)
+    if func_idx ≺ 0 {
+        panic "WAT missing export `§`"(name)
+    }
 
     mut signed seen ← 0
     mut signed start ← -1
@@ -190,7 +194,9 @@ fn extract_wat_func(string wat, string name) → string {
         }
     }
 
-    if start ≺ 0 then panic "WAT missing func index § for `§`"(func_idx, name)
+    if start ≺ 0 {
+        panic "WAT missing func index § for `§`"(func_idx, name)
+    }
 
     mut list<string> out ← empty
 

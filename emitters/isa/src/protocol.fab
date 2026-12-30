@@ -15,7 +15,9 @@ Failures are reported as structured JSON on the diagnostic stream.
 import from "norma:console"
 
 @ public
-fn capabilities_json() → string ∴ «{↵  "protocol_version": 1,↵  "target": "isa",↵  "description": "Pure-Faber direct-ISA native emitter plugin over +++ sexp lir (AArch64 Mach-O & x86-64 ELF64)",↵  "output_extension": "o",↵  "supports_package": true,↵  "supports_rational": true,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": [↵    {↵      "tier": "lir",↵      "schema_version": 1,↵      "formats": [1],↵      "features": [↵        "atomics-v1",↵        "float-32-v1",↵        "float-64-v1",↵        "fma-v1",↵        "func-addr-v1",↵        "i128-arith-v1",↵        "int-64-v1",↵        "int-div-v1",↵        "mul-ovf-64-v1",↵        "multi-return-v1",↵        "saturating-arith-v1",↵        "simd-128-v1"↵      ]↵    }↵  ]↵}»
+fn capabilities_json() → string {
+    return «{↵  "protocol_version": 1,↵  "target": "isa",↵  "description": "Pure-Faber direct-ISA native emitter plugin over +++ sexp lir (AArch64 Mach-O & x86-64 ELF64)",↵  "output_extension": "o",↵  "supports_package": true,↵  "supports_rational": true,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": [↵    {↵      "tier": "lir",↵      "schema_version": 1,↵      "formats": [1],↵      "features": [↵        "atomics-v1",↵        "float-32-v1",↵        "float-64-v1",↵        "fma-v1",↵        "func-addr-v1",↵        "i128-arith-v1",↵        "int-64-v1",↵        "int-div-v1",↵        "mul-ovf-64-v1",↵        "multi-return-v1",↵        "saturating-arith-v1",↵        "simd-128-v1"↵      ]↵    }↵  ]↵}»
+}
 
 @ public
 fn read_all_stdin() → string {
@@ -37,7 +39,7 @@ fn read_all_stdin() → string {
 fn extract_lir_section(string document) → string ⇥ string {
     let string trimmed ← document.trim()
 
-    if trimmed.starts_with("(") ∴ trimmed
+    if trimmed.starts_with("(") then return trimmed
 
     let list<string> lines ← document.split("\n")
     mut bool in_lir ← false
@@ -62,7 +64,9 @@ fn extract_lir_section(string document) → string ⇥ string {
             continue
         }
 
-        if in_lir then out.append(line)
+        if in_lir {
+            out.append(line)
+        }
     }
 
     if ¬ found then throw "document contains no `+++ sexp lir` section"
