@@ -514,7 +514,7 @@ impl Validator<'_, '_> {
                     };
                     return Some(self.primitive(family));
                 }
-                self.require_numerus_index(index, span, "bounded buffer index is not int");
+                self.require_list_index(index, span, "bounded buffer index is not int");
                 match crate::ty::index_projection_result_ty(base_ty, self.context.types.as_table())
                 {
                     Ok(ty) => Some(ty),
