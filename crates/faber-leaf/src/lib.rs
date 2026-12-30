@@ -53,6 +53,8 @@ pub mod mesh;
 pub mod process;
 /// Non-blocking `kqueue`/`epoll` supervised child-process pool backing `faber:process/pool_*`.
 pub(crate) mod process_pool;
+/// Owner-local generational registration table with an intrusive deduplicated FIFO ready queue.
+pub(crate) mod ready_queue;
 /// Console byte/text I/O, terminal size/raw/key controls, and terminal/EOF probes for
 /// `consolum:*`, not the `print` statement.
 pub mod stdio;
