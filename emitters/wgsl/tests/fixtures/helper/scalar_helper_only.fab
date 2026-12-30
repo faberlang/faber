@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+fn scale_bias(f32 x, f32 gain, f32 bias) → f32 {
+    return x * gain + bias
+}
