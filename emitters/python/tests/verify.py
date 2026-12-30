@@ -99,8 +99,9 @@ main { console.out ⇇ "§\\n"(greeting()) }
     mutate(scalar_hir, "(header 173 12096131061528053179)", "(header 169 8636301201451487047)", expect="unsupported HIR schema")
     mutate(scalar_hir, "(header 173 12096131061528053179)", "(header 173 8636301201451487047)", expect="unsupported HIR shape")
     mutate(scalar_hir, "(header 173 12096131061528053179)", "(header 173 0)", expect="unsupported HIR shape")
-    for bad in ("(def user 995904)", "(def hir-synthetic 99)", "(def builtin 0)"):
+    for bad in ("(def user 995904)", "(def hir-synthetic 1073741824)", "(def builtin 0)"):
         mutate(scalar_hir, "(path (def hir-synthetic 0))", f"(path {bad})", expect="definition offset outside band")
+    mutate(scalar_hir, "(path (def hir-synthetic 0))", "(path (def hir-synthetic 99))", expect="unresolved definition")
     mutate(scalar_hir, "(primitive decimal)", "(primitive decimal)\n      (space (def user 0))", expect="unsupported space type")
     mutate(scalar_hir, "(primitive decimal)", "(primitive decimal)\n      (point (named (def user 0)))", expect="unsupported space type")
     space_item = '(item 99 (def user 99) (annotations) (space "Grid" (type-params) #nil (axes (axis (def user 100) "x" 1 (expression 0 (span 0 0) 1 (literal (int 1))) (annotations) 0 (span 0 0))) (axis-lookup (entry "x" (def user 100))) (constraints) (methods) (method-lookup)) (span 0 0))'
