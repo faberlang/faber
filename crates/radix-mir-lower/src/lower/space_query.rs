@@ -20,12 +20,14 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(span, "space member ordinal requires inf type"));
             return None;
         };
-        let Ok(layout) = radix_types::space::SpaceWideDenseLayout::from_spec(spec, self.types) else {
+        let Ok(layout) = radix_types::space::SpaceWideExtentLayout::from_spec(spec, self.types) else {
             self.errors
                 .push(MirError::not_yet(span, "space member ordinal requires a concrete layout"));
             return None;
         };
-        if layout.capacity > radix_types::space_count::SpaceCount::from(i64::MAX as u128) {
+        if layout.capacity > radix_types::space_count::SpaceCount::from(i64::MAX as u128)
+            || radix_types::space::SpaceWideExtentLayout::has_mapping_axis(spec, self.types)
+        {
             return self.lower_wide_space_point_query_operand(spec, &layout, value, point_ty, inf, span, false);
         }
         let Ok(descriptor) = SpaceLoweringDescriptor::from_spec(spec, self.types) else {
@@ -49,7 +51,7 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
         indices: bool,
     ) -> Option<MirOperand> {
-        let layout = match radix_types::space::SpaceWideDenseLayout::from_spec(spec, self.types) {
+        let layout = match radix_types::space::SpaceWideExtentLayout::from_spec(spec, self.types) {
             Ok(layout) => layout,
             Err(_) => {
                 self.errors.push(MirError::not_yet(
@@ -59,7 +61,9 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
-        if layout.capacity > radix_types::space_count::SpaceCount::from(i64::MAX as u128) {
+        if layout.capacity > radix_types::space_count::SpaceCount::from(i64::MAX as u128)
+            || radix_types::space::SpaceWideExtentLayout::has_mapping_axis(spec, self.types)
+        {
             return self.lower_wide_space_point_query(spec, &layout, point, expr, indices);
         }
         let descriptor = match SpaceLoweringDescriptor::from_spec(spec, self.types) {
@@ -78,7 +82,7 @@ impl FunctionBuilder<'_> {
     pub(super) fn lower_wide_space_point_query(
         &mut self,
         spec: &radix_types::SpaceDomainSpec,
-        layout: &radix_types::space::SpaceWideDenseLayout,
+        layout: &radix_types::space::SpaceWideExtentLayout,
         point: &HirExpression,
         expr: &HirExpression,
         indices: bool,
@@ -97,7 +101,7 @@ impl FunctionBuilder<'_> {
     fn lower_wide_space_point_query_operand(
         &mut self,
         spec: &radix_types::SpaceDomainSpec,
-        layout: &radix_types::space::SpaceWideDenseLayout,
+        layout: &radix_types::space::SpaceWideExtentLayout,
         value: MirOperand,
         point_ty: MirType,
         result_ty: MirType,
@@ -109,7 +113,15 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(span, "device space point query"));
             return None;
         }
+        let has_mapping_axis = radix_types::space::SpaceWideExtentLayout::has_mapping_axis(spec, self.types);
         let predicate_const = spec.predicate.constant_bool(Some(self.types));
+        if has_mapping_axis && predicate_const.is_none() {
+            self.errors.push(MirError::not_yet(
+                span,
+                "filtered space point query with mapping coordinate axis",
+            ));
+            return None;
+        }
         if !indices && predicate_const == Some(false) {
             let never = MirType::semantic(self.types.primitive(Primitive::Never));
             self.append_stmt(MirStatement {
@@ -131,11 +143,13 @@ impl FunctionBuilder<'_> {
                 .push(MirLocalDecl { id: local, name: None, ty: result_ty, mutable: false, span });
             return Some(MirOperand::Place(MirPlace::local(local)));
         }
-        let has_wide_extent = layout
-            .extents
-            .iter()
-            .any(|&extent| i64::try_from(extent).is_err());
-        let inf_pair = if !indices || has_wide_extent {
+        let has_wide_extent = layout.extents.iter().any(|extent| {
+            extent
+                .to_u128()
+                .and_then(|n| i64::try_from(n).ok())
+                .is_none()
+        });
+        let inf_pair = if !indices || has_wide_extent || has_mapping_axis {
             let Some(inf_id) = self
                 .types
                 .find_sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf)
@@ -151,13 +165,71 @@ impl FunctionBuilder<'_> {
         let place = self.assign_temp_place(MirValueKind::Operand(value), point_ty, span);
         self.emit_space_axis_uniqueness_checks(&spec.axes, span)?;
         let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
         let mut positions = Vec::with_capacity(layout.extents.len());
         for (axis, extent) in spec.axes.iter().zip(&layout.extents) {
             let mut coordinate = place.clone();
             coordinate.projections.push(MirProjection::Field(axis.name));
-            if i64::try_from(*extent).is_ok() {
+            if let SpaceAxisDomain::Space(source_ref) = &axis.domain
+                && radix_types::space_mapping::is_mapping_ref(source_ref, self.types)
+            {
+                let (inf_id, inf_ty) = inf_pair?;
+                let position = self.lower_mapping_ordinal_operand(
+                    MirOperand::Place(coordinate),
+                    MirType::semantic(axis.ty),
+                    span,
+                )?;
+                let position = self.assign_temp(MirValueKind::Operand(position), inf_ty, span);
+                let zero = self.assign_temp(
+                    MirValueKind::Operand(MirOperand::Constant(crate::lower::inf_literal_constant("0"))),
+                    inf_ty,
+                    span,
+                );
+                let limit = self.assign_temp(
+                    MirValueKind::Operand(MirOperand::Constant(crate::lower::inf_literal_constant(
+                        &extent.to_string(),
+                    ))),
+                    inf_ty,
+                    span,
+                );
+                let check_upper = self.fresh_block(span);
+                let in_range = self.fresh_block(span);
+                let trap = self.fresh_block(span);
+                let nonnegative = self.binary_temp(MirBinOp::GtEq, position.clone(), zero, bool_ty, span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: nonnegative, then_block: check_upper, else_block: trap },
+                    span,
+                );
+                self.switch_to(check_upper);
+                let below = self.binary_temp(MirBinOp::Lt, position.clone(), limit, bool_ty, span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: below, then_block: in_range, else_block: trap },
+                    span,
+                );
+                self.switch_to(trap);
+                self.emit_space_trap(self.context.diagnostics.point_membership_failed, span);
+                self.terminate_current(MirTerminatorKind::Unreachable, span);
+                self.switch_to(in_range);
+                if indices
+                    && extent
+                        .to_u128()
+                        .and_then(|n| i64::try_from(n).ok())
+                        .is_none()
+                {
+                    self.errors.push(MirError::not_yet(
+                        span,
+                        "mapping coordinate axis index exceeds host index range",
+                    ));
+                    return None;
+                }
+                positions.push((position, inf_id));
+            } else if let Some(extent_u64) = extent
+                .to_u128()
+                .and_then(|n| i64::try_from(n).ok())
+                .map(|n| n as u64)
+            {
                 let position =
-                    self.lower_space_axis_position_at_depth(axis, MirOperand::Place(coordinate), *extent, span, 0)?;
+                    self.lower_space_axis_position_at_depth(axis, MirOperand::Place(coordinate), extent_u64, span, 0)?;
                 positions.push((position, int_ty.semantic_id()));
             } else {
                 let (inf_id, inf_ty) = inf_pair?;
@@ -205,7 +277,14 @@ impl FunctionBuilder<'_> {
         let ordinal = if predicate_const == Some(true) {
             dense
         } else {
-            let count = self.lower_wide_space_count_before(spec, layout, dense, inf_id, span)?;
+            let Some(dense_layout) = layout.try_to_dense() else {
+                self.errors.push(MirError::not_yet(
+                    span,
+                    "filtered space point query requires concrete dense layout",
+                ));
+                return None;
+            };
+            let count = self.lower_wide_space_count_before(spec, &dense_layout, dense, inf_id, span)?;
             let count = self.assign_temp(MirValueKind::Operand(count), int_ty, span);
             self.convert_space_operand(count, int_ty.semantic_id(), inf_ty, span)?
         };

@@ -551,6 +551,22 @@ impl FunctionBuilder<'_> {
                     let count = spec.capacity(self.types).ok().flatten();
                     match count {
                         Some(count) => Some(self.lower_space_count_constant(&count, ty, expr.span)),
+                        None if radix_types::space::SpaceWideExtentLayout::has_mapping_axis(&spec, self.types) => {
+                            let mut scratch = self.types.clone();
+                            match radix_types::space_mapping::numeric_count(
+                                &radix_types::SpaceRef::Named(def_id),
+                                &mut scratch,
+                            ) {
+                                Ok(count) => Some(self.lower_space_count_constant(&count, ty, expr.span)),
+                                Err(_) => {
+                                    self.errors.push(MirError::not_yet(
+                                        expr.span,
+                                        "space capacity requires a concrete domain",
+                                    ));
+                                    None
+                                }
+                            }
+                        }
                         None => {
                             self.errors
                                 .push(MirError::not_yet(expr.span, "space capacity requires a concrete domain"));
@@ -597,6 +613,16 @@ impl FunctionBuilder<'_> {
                             Some(self.lower_space_count_constant(count, ty, expr.span))
                         }
                         None => {
+                            if radix_types::space::SpaceWideExtentLayout::has_mapping_axis(&spec, self.types) {
+                                let mut scratch = self.types.clone();
+                                if let Ok(count) = radix_types::space_mapping::numeric_count(
+                                    &radix_types::SpaceRef::Named(def_id),
+                                    &mut scratch,
+                                ) {
+                                    self.emit_space_axis_uniqueness_checks(&spec.axes, expr.span)?;
+                                    return Some(self.lower_space_count_constant(&count, ty, expr.span));
+                                }
+                            }
                             let descriptor = match super::space::SpaceLoweringDescriptor::from_spec(&spec, self.types) {
                                 Ok(descriptor) => descriptor,
                                 Err(_) => {

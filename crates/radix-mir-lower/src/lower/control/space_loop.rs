@@ -518,12 +518,14 @@ impl FunctionBuilder<'_> {
         span: Span,
         depth: usize,
     ) -> Option<MirOperand> {
-        let Ok(wide_layout) = radix_types::space::SpaceWideDenseLayout::from_spec(spec, self.types) else {
+        let Ok(wide_layout) = radix_types::space::SpaceWideExtentLayout::from_spec(spec, self.types) else {
             self.errors
                 .push(MirError::not_yet(span, "space lookup requires a concrete domain"));
             return None;
         };
-        if wide_layout.capacity > radix_types::space_count::SpaceCount::from(i64::MAX as u128) {
+        if wide_layout.capacity > radix_types::space_count::SpaceCount::from(i64::MAX as u128)
+            || radix_types::space::SpaceWideExtentLayout::has_mapping_axis(spec, self.types)
+        {
             return self.lower_wide_space_lookup(spec, &wide_layout, value, source_ty, point_ty, span, depth);
         }
         self.emit_space_axis_uniqueness_checks(&spec.axes, span)?;
@@ -725,7 +727,7 @@ impl FunctionBuilder<'_> {
         Some(self.construct_temp(MirAggregateKind::Point, MirAggregateFields::Ordered(fields), point_ty, span))
     }
 
-    fn emit_space_trap(&mut self, message: Symbol, span: Span) {
+    pub(in crate::lower) fn emit_space_trap(&mut self, message: Symbol, span: Span) {
         let never = MirType::semantic(self.types.primitive(Primitive::Never));
         self.append_stmt(MirStatement {
             kind: MirStatementKind::RuntimeCall {
@@ -958,13 +960,14 @@ impl FunctionBuilder<'_> {
     fn lower_wide_space_lookup(
         &mut self,
         spec: &radix_types::SpaceDomainSpec,
-        layout: &radix_types::space::SpaceWideDenseLayout,
+        layout: &radix_types::space::SpaceWideExtentLayout,
         source: MirOperand,
         source_ty: MirType,
         point_ty: MirType,
         span: Span,
         depth: usize,
     ) -> Option<MirOperand> {
+        let has_mapping_axis = radix_types::space::SpaceWideExtentLayout::has_mapping_axis(spec, self.types);
         let predicate_const = spec.predicate.constant_bool(Some(self.types));
         if predicate_const == Some(false) {
             self.emit_space_trap(self.context.diagnostics.point_membership_failed, span);
@@ -973,6 +976,11 @@ impl FunctionBuilder<'_> {
                 .locals
                 .push(MirLocalDecl { id: local, name: None, ty: point_ty, mutable: false, span });
             return Some(MirOperand::Place(MirPlace::local(local)));
+        }
+        if has_mapping_axis && predicate_const != Some(true) {
+            self.errors
+                .push(MirError::not_yet(span, "filtered space lookup with mapping coordinate axis"));
+            return None;
         }
         self.emit_space_axis_uniqueness_checks(&spec.axes, span)?;
         let inf_id = self
@@ -1070,9 +1078,14 @@ impl FunctionBuilder<'_> {
                 span,
             );
             self.switch_to(decode);
+            let Some(dense_layout) = layout.try_to_dense() else {
+                self.errors
+                    .push(MirError::not_yet(span, "filtered space lookup requires concrete dense layout"));
+                return None;
+            };
             let axis_places = self.lower_space_decode_bounded_axes(
                 &resolved,
-                layout,
+                &dense_layout,
                 MirOperand::Place(MirPlace::local(dense)),
                 int_ty,
                 inf_id,
@@ -1129,7 +1142,7 @@ impl FunctionBuilder<'_> {
             ));
         }
         let mut axis_places = Vec::with_capacity(layout.extents.len());
-        for (axis_index, ((axis, &extent), stride)) in spec
+        for (axis_index, ((axis, extent), stride)) in spec
             .axes
             .iter()
             .zip(&layout.extents)
@@ -1157,7 +1170,11 @@ impl FunctionBuilder<'_> {
                 );
                 position = self.binary_temp(MirBinOp::Mod, position, modulus, inf_ty, span);
             }
-            let value = if let Ok(extent_i64) = i64::try_from(extent) {
+            let value = if let SpaceAxisDomain::Space(source_ref) = &axis.domain
+                && radix_types::space_mapping::is_mapping_ref(source_ref, self.types)
+            {
+                self.lower_mapping_lookup_verified(source_ref, position, MirType::semantic(axis.ty), span)?
+            } else if let Some(extent_i64) = extent.to_u128().and_then(|n| i64::try_from(n).ok()) {
                 let position = self.convert_space_operand(position, inf_id, int_ty, span)?;
                 self.lower_space_axis_from(
                     axis,
@@ -1388,6 +1405,21 @@ impl FunctionBuilder<'_> {
             ("space_traversal_host_index_limit", "host", i64::MAX as u128)
         };
         self.check_space_spec_execution_capacity(&spec, iter.span, issue, "space traversal", target, limit)?;
+        if radix_types::space::SpaceWideExtentLayout::has_mapping_axis(&spec, self.types)
+            && let Ok(wide_layout) = radix_types::space::SpaceWideExtentLayout::from_spec(&spec, self.types)
+            && wide_layout.capacity > radix_types::space_count::SpaceCount::from(limit)
+        {
+            self.errors.push(MirError {
+                message: format!(
+                    "space traversal on {target} requires rectangular capacity {}; limit is {limit}",
+                    wide_layout.capacity
+                ),
+                issue: issue.to_owned(),
+                span: iter.span,
+                definition_span: None,
+            });
+            return None;
+        }
         let descriptor = match SpaceLoweringDescriptor::from_spec(&spec, self.types) {
             Ok(descriptor) => descriptor,
             Err(_) => {

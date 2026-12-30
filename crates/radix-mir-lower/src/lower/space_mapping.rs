@@ -330,6 +330,27 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Place(MirPlace::local(result)))
     }
 
+    pub(in crate::lower) fn lower_mapping_lookup_verified(
+        &mut self,
+        space: &radix_types::SpaceRef,
+        ordinal_inf: MirOperand,
+        point_ty: MirType,
+        span: Span,
+    ) -> Option<MirOperand> {
+        if self.is_device_lowering() {
+            self.errors
+                .push(MirError::not_yet(span, "device mapping point lookup"));
+            return None;
+        }
+        let (_, inputs, outputs) = self.mapping_info(space, span)?;
+        let inf = self.mapping_inf()?;
+        let ordinal = self.assign_temp(MirValueKind::Operand(ordinal_inf), inf, span);
+        if matches!(outputs, MappingOutputs::AtLeastSmallBound) && inputs != SpaceCount::ZERO {
+            self.mapping_check_small_ordinal(ordinal.clone(), span)?;
+        }
+        Some(self.mapping_construct(ordinal, point_ty, span))
+    }
+
     pub(super) fn lower_mapping_lookup(
         &mut self,
         space: &radix_types::SpaceRef,
@@ -366,25 +387,25 @@ impl FunctionBuilder<'_> {
         }
         let point_ty = self.expr_ty(point)?;
         let value = self.lower_expr_value(point)?;
-        let ordinal = self.mapping_ordinal_value(value, point_ty, expr)?;
+        let ordinal = self.lower_mapping_ordinal_operand(value, point_ty, expr.span)?;
         let inf = self.mapping_inf()?;
         let result_ty = self.expr_ty(expr)?;
         self.convert_space_operand(ordinal, inf.semantic_id(), result_ty, expr.span)
     }
 
-    /// Recover the canonical ordinal of an already evaluated mapping point.
-    /// This is shared by explicit inverse queries and mapping-valued keys.
-    fn mapping_ordinal_value(
+    /// Recover the canonical `inf` ordinal of an already evaluated mapping point.
+    /// Shared by explicit inverse queries, mapping-valued keys, and mixed-radix coordinates.
+    pub(in crate::lower) fn lower_mapping_ordinal_operand(
         &mut self,
         value: MirOperand,
         point_ty: MirType,
-        expr: &HirExpression,
+        span: Span,
     ) -> Option<MirOperand> {
         let Type::Point(space) = self.normalized_type(point_ty.semantic_id()).clone() else {
             return None;
         };
         let preflight = self.mapping_ordinal_preflight(&space);
-        let place = self.assign_temp_place(MirValueKind::Operand(value), point_ty, expr.span);
+        let place = self.assign_temp_place(MirValueKind::Operand(value), point_ty, span);
         let mut tag = place.clone();
         tag.projections
             .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(0))));
@@ -396,30 +417,30 @@ impl FunctionBuilder<'_> {
         let result = self.next_local_id();
         self.storage
             .locals
-            .push(MirLocalDecl { id: result, name: None, ty: inf, mutable: true, span: expr.span });
+            .push(MirLocalDecl { id: result, name: None, ty: inf, mutable: true, span });
         let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
-        let indexed = self.fresh_block(expr.span);
-        let closure = self.fresh_block(expr.span);
-        let done = self.fresh_block(expr.span);
+        let indexed = self.fresh_block(span);
+        let closure = self.fresh_block(span);
+        let done = self.fresh_block(span);
         let is_indexed = self.binary_temp(
             MirBinOp::Eq,
             MirOperand::Place(tag.clone()),
             MirOperand::Constant(MirConstant::Int(0)),
             boolean,
-            expr.span,
+            span,
         );
         self.terminate_current(
             MirTerminatorKind::Branch { condition: is_indexed, then_block: indexed, else_block: closure },
-            expr.span,
+            span,
         );
         self.switch_to(indexed);
-        self.assign(MirPlace::local(result), MirOperand::Place(payload.clone()), inf, expr.span);
-        self.terminate_current(MirTerminatorKind::Goto(done), expr.span);
+        self.assign(MirPlace::local(result), MirOperand::Place(payload.clone()), inf, span);
+        self.terminate_current(MirTerminatorKind::Goto(done), span);
         self.switch_to(closure);
         if let Some((info, inputs, outputs)) = preflight {
-            self.mapping_inverse_closure(&info, &inputs, &outputs, tag, payload, result, done, expr)?;
+            self.mapping_inverse_closure(&info, &inputs, &outputs, tag, payload, result, done, span)?;
         } else {
-            self.mapping_inverse_refusal(expr.span);
+            self.mapping_inverse_refusal(span);
         }
         self.switch_to(done);
         Some(MirOperand::Place(MirPlace::local(result)))
@@ -514,9 +535,8 @@ impl FunctionBuilder<'_> {
         payload: MirPlace,
         result: MirLocalId,
         done: MirBlockId,
-        expr: &HirExpression,
+        span: Span,
     ) -> Option<()> {
-        let span = expr.span;
         let inf = self.mapping_inf()?;
         let count = inputs.to_u128();
         let spec = self
@@ -590,7 +610,7 @@ impl FunctionBuilder<'_> {
             span,
         );
         self.switch_to(identity);
-        if let Some(value) = self.mapping_inverse_identity_digit(info, &key, index, expr) {
+        if let Some(value) = self.mapping_inverse_identity_digit(info, &key, index, span) {
             self.assign(MirPlace::local(digit), value, inf, span);
             self.terminate_current(MirTerminatorKind::Goto(step), span);
         } else {
@@ -667,7 +687,7 @@ impl FunctionBuilder<'_> {
                 span,
             );
             self.switch_to(identity);
-            if let Some(value) = self.mapping_inverse_identity_digit(info, &key, index, expr) {
+            if let Some(value) = self.mapping_inverse_identity_digit(info, &key, index, span) {
                 self.assign(MirPlace::local(digit), value, inf, span);
                 self.terminate_current(MirTerminatorKind::Goto(step), span);
             } else {
@@ -698,7 +718,7 @@ impl FunctionBuilder<'_> {
         info: &SpaceMappingOperands,
         key: &MirPlace,
         index: MirLocalId,
-        expr: &HirExpression,
+        span: Span,
     ) -> Option<MirOperand> {
         if self.types.space_refs_equal(&info.domain, &info.codomain) {
             return Some(MirOperand::Place(MirPlace::local(index)));
@@ -734,13 +754,8 @@ impl FunctionBuilder<'_> {
                 .push(MirProjection::Field(input.name));
             fields.push(MirAggregateItem::Operand(MirOperand::Place(coordinate)));
         }
-        let point = self.construct_temp(
-            MirAggregateKind::Point,
-            MirAggregateFields::Ordered(fields),
-            point_ty,
-            expr.span,
-        );
-        self.lower_space_member_ordinal_operand(&target, point, point_ty, expr.span)
+        let point = self.construct_temp(MirAggregateKind::Point, MirAggregateFields::Ordered(fields), point_ty, span);
+        self.lower_space_member_ordinal_operand(&target, point, point_ty, span)
     }
 
     pub(super) fn lower_mapping_application(
@@ -833,7 +848,7 @@ impl FunctionBuilder<'_> {
             }
         };
         let key_ordinal = if key_mapping {
-            self.mapping_ordinal_value(MirOperand::Place(key_place.clone()), key_ty, expr)?
+            self.lower_mapping_ordinal_operand(MirOperand::Place(key_place.clone()), key_ty, expr.span)?
         } else {
             let spec = match self.types.resolve_space_ref_domain_readonly(&info.domain) {
                 Ok(Some(spec)) => spec,

@@ -2173,3 +2173,204 @@ fn register_space_domain_reserves_nested_axis_refinement_spans() {
         "imported witness id must not collide with nested axis domain refinement span"
     );
 }
+
+#[test]
+fn wide_extent_layout_round_trips_small_ring_and_224_bit_mapping_products() {
+    use crate::USER_DEF_ID_BASE;
+    use crate::space::{
+        SpaceMappingSpec, SpaceWideExtentLayout, WideDensePosition, WideSpaceDecodeError,
+    };
+    use crate::space_count::SpaceCount;
+
+    // Small ring product: exhaust all 16 * 3 = 48 states.
+    let small =
+        SpaceWideExtentLayout::from_extents(vec![SpaceCount::from(16), SpaceCount::from(3)]);
+    assert_eq!(small.capacity, SpaceCount::from(48));
+    assert_eq!(small.strides, vec![SpaceCount::from(3), SpaceCount::ONE]);
+    for ord in 0..48_u128 {
+        let pos = WideDensePosition(SpaceCount::from(ord));
+        let digits = small.decode_indices(&pos).unwrap();
+        assert_eq!(digits[0], SpaceCount::from(ord / 3));
+        assert_eq!(digits[1], SpaceCount::from(ord % 3));
+        assert_eq!(small.encode_indices(&digits).unwrap(), pos);
+    }
+    assert_eq!(
+        small.decode_indices(&WideDensePosition(SpaceCount::from(48))),
+        Err(WideSpaceDecodeError::PositionOutOfRange {
+            position: WideDensePosition(SpaceCount::from(48)),
+            capacity: SpaceCount::from(48),
+        })
+    );
+    assert_eq!(
+        small.encode_indices(&[SpaceCount::from(16), SpaceCount::ZERO]),
+        Err(WideSpaceDecodeError::AxisIndexOutOfRange {
+            axis_order: 0,
+            index: SpaceCount::from(16),
+            extent: SpaceCount::from(16),
+        })
+    );
+    assert_eq!(
+        small.encode_indices(&[SpaceCount::ZERO, SpaceCount::from(3)]),
+        Err(WideSpaceDecodeError::AxisIndexOutOfRange {
+            axis_order: 1,
+            index: SpaceCount::from(3),
+            extent: SpaceCount::from(3),
+        })
+    );
+
+    // Wide 224-bit mapping digit × small second axis (4 * 2^224).
+    let two_224 = SpaceCount::from_magnus(handroll::Magnus::one().shl(224).unwrap()).unwrap();
+    let two_223 = SpaceCount::from_magnus(handroll::Magnus::one().shl(223).unwrap()).unwrap();
+    let two_128 = SpaceCount::from_magnus(handroll::Magnus::one().shl(128).unwrap()).unwrap();
+    let four = SpaceCount::from(4);
+    let wide = SpaceWideExtentLayout::from_extents(vec![two_224.clone(), four.clone()]);
+    let cap = &two_224 * &four;
+    assert_eq!(wide.capacity, cap);
+    assert_eq!(wide.strides, vec![four.clone(), SpaceCount::ONE]);
+
+    let samples = [
+        SpaceCount::ZERO,
+        SpaceCount::ONE,
+        SpaceCount::from(3),
+        &(&(&two_128 + &SpaceCount::ONE) * &four) + &SpaceCount::ONE,
+        &(&two_223 * &four) + &SpaceCount::from(2),
+        cap.checked_sub(&SpaceCount::ONE).unwrap(),
+    ];
+    for ord in samples {
+        let pos = WideDensePosition(ord.clone());
+        let digits = wide.decode_indices(&pos).unwrap();
+        assert_eq!(wide.encode_indices(&digits).unwrap(), pos);
+    }
+    assert!(matches!(
+        wide.decode_indices(&WideDensePosition(cap.clone())),
+        Err(WideSpaceDecodeError::PositionOutOfRange { .. })
+    ));
+    assert!(matches!(
+        wide.encode_indices(&[two_224.clone(), SpaceCount::ZERO]),
+        Err(WideSpaceDecodeError::AxisIndexOutOfRange { axis_order: 0, .. })
+    ));
+
+    // Reversed axis order [4, 2^224] preserves row-major strides [2^224, 1].
+    let rev = SpaceWideExtentLayout::from_extents(vec![four.clone(), two_224.clone()]);
+    assert_eq!(rev.strides, vec![two_224.clone(), SpaceCount::ONE]);
+    let rev_pos =
+        WideDensePosition(&(&SpaceCount::from(2) * &two_224) + &(&two_223 + &SpaceCount::ONE));
+    let rev_digits = rev.decode_indices(&rev_pos).unwrap();
+    assert_eq!(rev_digits[0], SpaceCount::from(2));
+    assert_eq!(rev_digits[1], &two_223 + &SpaceCount::ONE);
+    assert_eq!(rev.encode_indices(&rev_digits).unwrap(), rev_pos);
+
+    // Empty operand produces capacity 0 and rejects decoding.
+    let empty = SpaceWideExtentLayout::from_extents(vec![SpaceCount::ZERO, two_224.clone()]);
+    assert_eq!(empty.capacity, SpaceCount::ZERO);
+    assert_eq!(
+        empty.decode_indices(&WideDensePosition(SpaceCount::ZERO)),
+        Err(WideSpaceDecodeError::Decode(SpaceDecodeError::EmptyDomain))
+    );
+
+    // `from_spec` resolves a mapping-backed space axis directly via numeric_count.
+    let mut types = TypeTable::new();
+    let bit_def = DefId(USER_DEF_ID_BASE + 800);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let ext_2 = types.intern_index(IndexExpr::Literal(2));
+    types.register_space_domain(
+        bit_def,
+        SpaceDomainSpec {
+            space_def_id: bit_def,
+            type_param_names: Vec::new(),
+            axes: vec![SpaceAxisSpec {
+                def_id: DefId(USER_DEF_ID_BASE + 801),
+                origin: None,
+                name: Symbol(1),
+                order: 0,
+                ty: bool_ty,
+                domain: SpaceAxisDomain::Values(vec![
+                    SpaceAxisValue::Bool(false),
+                    SpaceAxisValue::Bool(true),
+                ]),
+                extent: ext_2,
+                requires_runtime_uniqueness_check: false,
+            }],
+            methods: Vec::new(),
+            predicate: SpacePredicateExpr::bool(true),
+        },
+    );
+    let dom_def = DefId(USER_DEF_ID_BASE + 802);
+    let u_ty = types.primitive(Primitive::Unsigned);
+    let ext_224 = types.intern_index(IndexExpr::Literal(224));
+    types.register_space_domain(
+        dom_def,
+        SpaceDomainSpec {
+            space_def_id: dom_def,
+            type_param_names: Vec::new(),
+            axes: vec![SpaceAxisSpec {
+                def_id: DefId(USER_DEF_ID_BASE + 803),
+                origin: None,
+                name: Symbol(2),
+                order: 0,
+                ty: u_ty,
+                domain: SpaceAxisDomain::IntRange {
+                    start: SpaceAxisValue::Int(0),
+                    end: SpaceAxisValue::Int(224),
+                    inclusive: false,
+                    step: 1,
+                },
+                extent: ext_224,
+                requires_runtime_uniqueness_check: false,
+            }],
+            methods: Vec::new(),
+            predicate: SpacePredicateExpr::bool(true),
+        },
+    );
+    let map_def = DefId(USER_DEF_ID_BASE + 804);
+    let map_ref = crate::SpaceRef::Named(map_def);
+    types.register_space_mapping(
+        map_def,
+        SpaceMappingSpec {
+            type_param_names: Vec::new(),
+            domain: crate::SpaceRef::Named(dom_def),
+            codomain: crate::SpaceRef::Named(bit_def),
+            alias: None,
+        },
+    );
+    let cfg_def = DefId(USER_DEF_ID_BASE + 805);
+    let map_pt = types.point(map_ref.clone());
+    let cfg_spec = SpaceDomainSpec {
+        space_def_id: cfg_def,
+        type_param_names: Vec::new(),
+        axes: vec![
+            SpaceAxisSpec {
+                def_id: DefId(USER_DEF_ID_BASE + 806),
+                origin: None,
+                name: Symbol(3),
+                order: 0,
+                ty: map_pt,
+                domain: SpaceAxisDomain::Space(map_ref),
+                extent: types.unspecified_shape(),
+                requires_runtime_uniqueness_check: false,
+            },
+            SpaceAxisSpec {
+                def_id: DefId(USER_DEF_ID_BASE + 807),
+                origin: None,
+                name: Symbol(4),
+                order: 1,
+                ty: u_ty,
+                domain: SpaceAxisDomain::IntRange {
+                    start: SpaceAxisValue::Int(0),
+                    end: SpaceAxisValue::Int(4),
+                    inclusive: false,
+                    step: 1,
+                },
+                extent: types.intern_index(IndexExpr::Literal(4)),
+                requires_runtime_uniqueness_check: false,
+            },
+        ],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    assert!(SpaceWideExtentLayout::has_mapping_axis(&cfg_spec, &types));
+    let resolved = SpaceWideExtentLayout::from_spec(&cfg_spec, &types).unwrap();
+    assert_eq!(resolved.extents, vec![two_224, four]);
+    assert_eq!(resolved.capacity, cap);
+    assert!(resolved.try_to_dense().is_none());
+}

@@ -27,6 +27,12 @@ pub enum WideSpaceDecodeError {
     },
     /// A constrained rectangle exceeds the enumeration budget.
     BudgetExceeded { bound: SpaceCount, limit: u128 },
+    /// Axis index is outside a wide axis extent.
+    AxisIndexOutOfRange {
+        axis_order: u32,
+        index: SpaceCount,
+        extent: SpaceCount,
+    },
 }
 
 impl From<SpaceDecodeError> for WideSpaceDecodeError {
@@ -154,6 +160,193 @@ impl SpaceWideDenseLayout {
                 });
             }
             pos = &pos + &(&SpaceCount::from(u128::from(index)) * stride);
+        }
+        Ok(WideDensePosition(pos))
+    }
+}
+
+/// Row-major layout with exact arbitrary-width axis extents and suffix products.
+///
+/// Extends [`SpaceWideDenseLayout`] to fixed products that include wide mapping
+/// digits (for example `Link → Bit` with extent `2^224`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SpaceWideExtentLayout {
+    /// Exact axis extents in declaration order.
+    pub extents: Vec<SpaceCount>,
+    /// Exact row-major suffix products.
+    pub strides: Vec<SpaceCount>,
+    /// Exact product of all extents.
+    pub capacity: SpaceCount,
+}
+
+impl SpaceWideExtentLayout {
+    /// Construct an exact mixed-radix layout without materializing any points.
+    #[must_use]
+    pub fn from_extents(extents: Vec<SpaceCount>) -> Self {
+        let mut strides = vec![SpaceCount::ZERO; extents.len()];
+        let mut running = SpaceCount::ONE;
+        for i in (0..extents.len()).rev() {
+            strides[i] = running.clone();
+            running = &running * &extents[i];
+        }
+        Self {
+            extents,
+            strides,
+            capacity: running,
+        }
+    }
+
+    /// Widen a `u64`-extent layout into an exact [`SpaceWideExtentLayout`].
+    #[must_use]
+    pub fn from_dense(dense: &SpaceWideDenseLayout) -> Self {
+        Self {
+            extents: dense
+                .extents
+                .iter()
+                .map(|&e| SpaceCount::from(u128::from(e)))
+                .collect(),
+            strides: dense.strides.clone(),
+            capacity: dense.capacity.clone(),
+        }
+    }
+
+    /// Narrow to [`SpaceWideDenseLayout`] when every axis extent fits in `u64`.
+    #[must_use]
+    pub fn try_to_dense(&self) -> Option<SpaceWideDenseLayout> {
+        let extents = self
+            .extents
+            .iter()
+            .map(|e| e.to_u128().and_then(|v| u64::try_from(v).ok()))
+            .collect::<Option<Vec<_>>>()?;
+        Some(SpaceWideDenseLayout {
+            extents,
+            strides: self.strides.clone(),
+            capacity: self.capacity.clone(),
+        })
+    }
+
+    /// Return `true` if any axis draws directly from a finite mapping space.
+    #[must_use]
+    pub fn has_mapping_axis(spec: &SpaceDomainSpec, types: &TypeTable) -> bool {
+        spec.axes.iter().any(|axis| {
+            matches!(
+                &axis.domain,
+                SpaceAxisDomain::Space(source_ref)
+                    if crate::space_mapping::is_mapping_ref(source_ref, types)
+            )
+        })
+    }
+
+    /// Construct an exact mixed-radix layout from a concrete space, resolving
+    /// finite mapping axes through [`crate::space_mapping::numeric_count`].
+    ///
+    /// # Errors
+    /// Returns an error for symbolic, deferred, over-budget, or invalid extents.
+    pub fn from_spec(spec: &SpaceDomainSpec, types: &TypeTable) -> Result<Self, SpaceDecodeError> {
+        let mut visited = FxHashSet::default();
+        let mut memo = FxHashMap::default();
+        Self::from_spec_with_budget_visited(
+            spec,
+            types,
+            EXACT_COUNT_BUDGET,
+            &mut visited,
+            &mut memo,
+        )
+    }
+
+    pub(super) fn from_spec_with_budget_visited(
+        spec: &SpaceDomainSpec,
+        types: &TypeTable,
+        budget: u128,
+        visited: &mut FxHashSet<SpaceRef>,
+        memo: &mut FxHashMap<SpaceRef, AxisExtentResult>,
+    ) -> Result<Self, SpaceDecodeError> {
+        let mut extents = Vec::with_capacity(spec.axes.len());
+        for axis in &spec.axes {
+            if let SpaceAxisDomain::Space(source_ref) = &axis.domain
+                && crate::space_mapping::is_mapping_ref(source_ref, types)
+            {
+                let mut scratch = types.clone();
+                let count = crate::space_mapping::numeric_count(source_ref, &mut scratch).map_err(
+                    |err| match err {
+                        crate::space_mapping::MappingNumericError::BudgetExceeded => {
+                            SpaceDecodeError::Overflow
+                        }
+                        crate::space_mapping::MappingNumericError::Unresolved
+                        | crate::space_mapping::MappingNumericError::DeferredPredicate => {
+                            SpaceDecodeError::SymbolicDomain
+                        }
+                    },
+                )?;
+                extents.push(count);
+                continue;
+            }
+            match axis_extent_with_budget(axis, types, budget, visited, memo) {
+                AxisExtentResult::Concrete(n) => extents.push(SpaceCount::from(u128::from(n))),
+                AxisExtentResult::Deferred(_) => return Err(SpaceDecodeError::SymbolicDomain),
+                AxisExtentResult::Arithmetic(err) => return Err(map_index_error(err)),
+            }
+        }
+        Ok(Self::from_extents(extents))
+    }
+
+    /// Decode a rectangular position into exact arbitrary-width axis digits.
+    ///
+    /// # Errors
+    /// Returns an error for an empty layout or an out-of-range position.
+    pub fn decode_indices(
+        &self,
+        pos: &WideDensePosition,
+    ) -> Result<Vec<SpaceCount>, WideSpaceDecodeError> {
+        if self.capacity == SpaceCount::ZERO {
+            return Err(SpaceDecodeError::EmptyDomain.into());
+        }
+        if pos.0 >= self.capacity {
+            return Err(WideSpaceDecodeError::PositionOutOfRange {
+                position: pos.clone(),
+                capacity: self.capacity.clone(),
+            });
+        }
+        let mut rem = pos.0.clone();
+        let mut indices = Vec::with_capacity(self.extents.len());
+        for stride in &self.strides {
+            let (q, r) = rem.div_rem(stride).ok_or(SpaceDecodeError::Overflow)?;
+            indices.push(q);
+            rem = r;
+        }
+        Ok(indices)
+    }
+
+    /// Encode exact arbitrary-width axis digits into a rectangular position.
+    ///
+    /// # Errors
+    /// Returns an error on rank mismatch or an out-of-range axis digit.
+    pub fn encode_indices(
+        &self,
+        indices: &[SpaceCount],
+    ) -> Result<WideDensePosition, WideSpaceDecodeError> {
+        if indices.len() != self.extents.len() {
+            return Err(SpaceDecodeError::RankMismatch {
+                expected: self.extents.len(),
+                actual: indices.len(),
+            }
+            .into());
+        }
+        let mut pos = SpaceCount::ZERO;
+        for (i, ((index, extent), stride)) in indices
+            .iter()
+            .zip(&self.extents)
+            .zip(&self.strides)
+            .enumerate()
+        {
+            if index >= extent {
+                return Err(WideSpaceDecodeError::AxisIndexOutOfRange {
+                    axis_order: u32::try_from(i).map_err(|_| SpaceDecodeError::Overflow)?,
+                    index: index.clone(),
+                    extent: extent.clone(),
+                });
+            }
+            pos = &pos + &(index * stride);
         }
         Ok(WideDensePosition(pos))
     }
