@@ -554,6 +554,12 @@ main {
 
 ## Performance Essentials
 
+Before designing a benchmark, optimizing a workload or reporting performance,
+read the [benchmark standard](../release/faber/BENCHMARKS.md)
+(`faber skill read faber BENCHMARKS.md`). Report useful throughput against
+the theoretical hardware ceiling and investigate results below yellow in
+the selected mode (production or research).
+
 Full benchmark tables, GPU/cluster scaling, and memory-layout proofs live in
 [`references/performance.md`](references/performance.md). Apply these
 high-leverage habits from turn one:

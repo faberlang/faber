@@ -58,6 +58,11 @@ main {
 
 ## Devices, tiers, regions, and performance
 
+Before benchmarking, optimizing or reporting kernel performance, read
+`faber skill read faber BENCHMARKS.md`. Grade useful work against the
+applicable hardware ceiling. Report kernel and end-to-end efficiency
+separately and investigate results below yellow in production or research.
+
 - **Device selection:** omitted `--device` defaults to **`cpu`** (`--threads N`,
   `--partitions N`). Explicit GPU devices are `--device metal`, `--device cuda`,
   and `--device amd` — explicit requests never silently fall back (`E_DEVICE_UNAVAILABLE`).
