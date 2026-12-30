@@ -80,7 +80,7 @@ The TOC starts immediately at byte offset `56` and ends at `toc_end = 56 + secti
 | ---: | ---: | --- | --- | --- |
 | `0` | `1` | `name_len` | `u8` | Byte length of section name (`1..=15`). Otherwise `invalid_header`. |
 | `1` | `15` | `name` | `[u8; 15]` | `name[0..name_len]` MUST match ASCII `^[a-z][a-z0-9._-]{0,14}$`. Trailing bytes `name[name_len..15]` MUST be `0x00`. Otherwise `invalid_header`. |
-| `16` | `4` | `tier_schema_version` | `u32` LE | IR tier schema version (e.g., `168` for HIR, `1` for LIR/MIR/KIR). |
+| `16` | `4` | `tier_schema_version` | `u32` LE | IR tier schema version (e.g., `172` for HIR, `2` for MIR, `1` for LIR/KIR). |
 | `20` | `4` | `encoding_flags` | `u32` LE | Bitfield. Bit `0` (`0x0000_0001`): `SECTION_FLAG_ITEM_INDEX`. Bits `1..=31` reserved and MUST be `0` (`unsupported_flags`). |
 | `24` | `8` | `byte_offset` | `u64` LE | Byte offset of section payload from start of file. Must satisfy `byte_offset >= toc_end`. |
 | `32` | `8` | `byte_len` | `u64` LE | Exact byte length of section payload. Checked `byte_offset + byte_len <= file_length`. |
@@ -91,7 +91,7 @@ The TOC starts immediately at byte offset `56` and ends at `toc_end = 56 + secti
 | Name | Meaning |
 | --- | --- |
 | `"air"` | Aggregate / array IR section |
-| `"hir"` | High-level IR section (current `SCHEMA_VERSION = 168`) |
+| `"hir"` | High-level IR section (current `SCHEMA_VERSION = 172`) |
 | `"kir"` | Kernel IR section |
 | `"lir"` | Low-level IR section (current `SCHEMA_VERSION = 1`) |
 | `"mir"` | Mid-level IR section |
