@@ -796,9 +796,11 @@ fn text_bytes_view_emits_as_bytes_for_direct_and_narrowed_receivers() {
     let string_ty = types.primitive(Primitive::String);
     let ref_string_ty = types.reference(SemanticMutability::Immutable, string_ty);
     let ascii_ty = types.primitive(Primitive::Ascii);
+    let ref_ascii_ty = types.reference(SemanticMutability::Immutable, ascii_ty);
     let opt_string_ty = types.option(string_ty);
     let cap = types.intern_index(IndexExpr::Literal(16));
     let bounded_string_ty = types.intern(Type::BoundedString { capacity: cap });
+    let ref_bounded_string_ty = types.reference(SemanticMutability::Immutable, bounded_string_ty);
     let bytes_method = interner.intern(IntrinsicId::TextBytes.canonical_key());
     let src_name = interner.intern("src");
     let mut mk_fn = |name, param_ty, mode, recv_ty| {
@@ -822,12 +824,17 @@ fn text_bytes_view_emits_as_bytes_for_direct_and_narrowed_receivers() {
             HirParamMode::Ref,
             ref_string_ty,
         ),
-        mk_fn("direct_ascii", ascii_ty, HirParamMode::Owned, ascii_ty),
+        mk_fn(
+            "direct_ascii",
+            ref_ascii_ty,
+            HirParamMode::Ref,
+            ref_ascii_ty,
+        ),
         mk_fn(
             "direct_bounded_text",
-            bounded_string_ty,
-            HirParamMode::Owned,
-            bounded_string_ty,
+            ref_bounded_string_ty,
+            HirParamMode::Ref,
+            ref_bounded_string_ty,
         ),
         mk_fn(
             "narrowed_opt_text",
@@ -842,12 +849,12 @@ fn text_bytes_view_emits_as_bytes_for_direct_and_narrowed_receivers() {
         "{rust}"
     );
     assert!(
-        rust.contains("fn direct_ascii(p_src: faber::Ascii) -> &[u8] {\n    p_src.as_bytes()"),
+        rust.contains("fn direct_ascii(p_src: &faber::Ascii) -> &[u8] {\n    (*p_src).as_bytes()"),
         "{rust}"
     );
     assert!(
         rust.contains(
-            "fn direct_bounded_text(p_src: faber::TextusN<16>) -> &[u8] {\n    p_src.as_bytes()"
+            "fn direct_bounded_text(p_src: &faber::TextusN<16>) -> &[u8] {\n    (*p_src).as_bytes()"
         ),
         "{rust}"
     );
@@ -859,6 +866,53 @@ fn text_bytes_view_emits_as_bytes_for_direct_and_narrowed_receivers() {
     );
     assert!(!rust.contains(".clone().unwrap().as_bytes()"), "{rust}");
     assert!(!rust.contains(".to_vec()"), "{rust}");
+
+    let direct_fns: String = ["direct_text", "direct_ascii", "direct_bounded_text"]
+        .into_iter()
+        .map(|name| {
+            let start = rust
+                .find(&format!("fn {name}("))
+                .unwrap_or_else(|| panic!("missing {name}:\n{rust}"));
+            let rest = &rust[start..];
+            let end = rest
+                .find('}')
+                .unwrap_or_else(|| panic!("unterminated {name}:\n{rest}"))
+                + 1;
+            &rest[..end]
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let probe = format!(
+        "{direct_fns}\n\nmod faber {{\n    pub struct Ascii(Vec<u8>);\n    impl Ascii {{\n        pub fn as_bytes(&self) -> &[u8] {{ &self.0 }}\n    }}\n    pub struct TextusN<const N: usize>([u8; N]);\n    impl<const N: usize> TextusN<N> {{\n        pub fn as_bytes(&self) -> &[u8] {{ &self.0 }}\n    }}\n}}\n"
+    );
+    let dir = std::env::temp_dir().join(format!(
+        "faber-direct-text-bytes-view-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("probe.rs");
+    std::fs::write(&input, &probe).unwrap();
+    let output = std::process::Command::new("rustc")
+        .args([
+            "--edition",
+            "2024",
+            "--crate-type",
+            "lib",
+            "--emit",
+            "metadata",
+            "-Awarnings",
+        ])
+        .arg(&input)
+        .arg("-o")
+        .arg(dir.join("probe.rmeta"))
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        output.status.success(),
+        "rustc failed:\n{}\n--- emitted ---\n{direct_fns}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]
