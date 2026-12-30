@@ -1,5 +1,6 @@
-Fix blank lines around device block in kernel corpus case
+Route one test case to an explicit Metal session
 
-Add the canonical empty lines before the device block and after its
-closing brace in the ascribed-bounds corpus case so the Faber source
-layout gate passes. No program meaning changes.
+Add a Metal case session opened only inside the per-case child, decline
+GPU sharing in the pre-fork plan, snapshot dispatch receipts after each
+launch, and prove dispatch over a fake Metal driver in device tests.
+Public test admission and scheduling are unchanged.

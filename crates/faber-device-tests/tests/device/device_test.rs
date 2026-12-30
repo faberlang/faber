@@ -291,3 +291,12 @@ mod training_backward_lowering_test;
 #[cfg(test)]
 #[path = "elementary_math_test.rs"]
 mod elementary_math_test;
+
+#[cfg(all(
+    test,
+    feature = "run",
+    feature = "device-runtime",
+    feature = "mir-clif"
+))]
+#[path = "device_metal_case_test.rs"]
+mod device_metal_case_test;
