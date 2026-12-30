@@ -763,6 +763,11 @@ pub fn generate_stmt(
                 } else if let Some(ty) = local
                     .ty
                     .filter(|ty| local_init_requires_explicit_go_type(*ty, codegen))
+                    && !matches!(
+                        &init.kind,
+                        HirExpressionKind::ConversionAssign { target, .. }
+                            if matches!(&target.kind, HirExpressionKind::Path(def) if *def == local.def_id)
+                    )
                 {
                     writer.write("var ");
                     writer.write(name);
@@ -1327,6 +1332,9 @@ fn local_init_requires_explicit_go_type(ty: TypeId, codegen: &GoCodegen<'_>) -> 
         // A raw-bits local keeps its exact unsigned carrier: `x := 243` would
         // bind a plain `int` and lose the width law.
         | Type::Bits(_)
+        // A signed local keeps its `int64` carrier: `x := 0` would bind a
+        // plain Go `int` and mismatch `int64` assignments or returns.
+        | Type::Primitive(Primitive::Signed)
         // A contract-typed local is the Go interface carrier: `x := concrete`
         // would bind the concrete pointer, so a `mut` call could not borrow it
         // as `*Iface` nor write a rebound value back through it.

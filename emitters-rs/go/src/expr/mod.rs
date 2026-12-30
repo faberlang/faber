@@ -2697,9 +2697,23 @@ pub(crate) fn generate_set_key_expr(
     generate_expr_for_go_type(codegen, key, key_ty, writer)
 }
 
+/// Whether `expr` is an integer literal (optionally negated), which Go would
+/// otherwise default to `int` in a short declaration.
+fn is_int_literal_initializer(expr: &HirExpression) -> bool {
+    match &expr.kind {
+        HirExpressionKind::Literal(HirLiteral::Int(_) | HirLiteral::IntText { .. }) => true,
+        HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, operand) => matches!(
+            operand.kind,
+            HirExpressionKind::Literal(HirLiteral::Int(_) | HirLiteral::IntText { .. })
+        ),
+        _ => false,
+    }
+}
+
 /// A short declaration has no separate Go type annotation. Spell the
-/// destination carrier for bare decimals and sized exact roots here, without
-/// introducing a conversion when the same store is used as an operand or assignment.
+/// destination carrier for bare decimals, signed integer literals, and sized
+/// exact roots here, without introducing a conversion when the same store is
+/// used as an operand or assignment.
 pub(super) fn generate_short_decl_initializer(
     codegen: &GoCodegen<'_>,
     expr: &HirExpression,
@@ -2710,6 +2724,16 @@ pub(super) fn generate_short_decl_initializer(
         normalize_receiver_type(codegen.types.get(ty), codegen.types),
         Type::Primitive(Primitive::Decimal)
     ) {
+        writer.write("int64(");
+        generate_expr_for_go_type(codegen, expr, ty, writer)?;
+        writer.write(")");
+        return Ok(());
+    }
+    if matches!(
+        normalize_receiver_type(codegen.types.get(ty), codegen.types),
+        Type::Primitive(Primitive::Signed)
+    ) && is_int_literal_initializer(expr)
+    {
         writer.write("int64(");
         generate_expr_for_go_type(codegen, expr, ty, writer)?;
         writer.write(")");
