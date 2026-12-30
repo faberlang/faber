@@ -3805,7 +3805,14 @@ impl SessionKernelDispatcher {
                     .ok_or_else(|| {
                         missing_fact(span, E_INVALID_ARGS, "invalid virtual point ordinal")
                     })?;
-                    let point = mapping.reconstruct(ordinal).map_err(|error| {
+                    let point = match &unit.plan {
+                        CollectionKernelPlan::GridReduce {
+                            virtual_extents: Some(extents),
+                            ..
+                        } => mapping.reconstruct_checked(extents, ordinal),
+                        _ => mapping.reconstruct(ordinal),
+                    }
+                    .map_err(|error| {
                         missing_fact(
                             span,
                             E_INVALID_ARGS,

@@ -2297,3 +2297,252 @@ kernel bad(mut tensor<u32, [256]> out) → void {
         "expected virtual space point binder refusal, got: {errs:?}"
     );
 }
+
+fn run_virtual_arg_reduction_on_cpu(
+    source: &str,
+    cells: usize,
+) -> (Vec<i64>, Vec<u32>, radix_types::TypeTable, radix_mir::MirProgram) {
+    let (mir_program, types, interner, metadata) = lower_device_case(source);
+    let validated =
+        radix_mir::ValidatedMir::new(mir_program.clone(), radix_mir::MirValidationContext::new(&types)).unwrap();
+    let (device, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &validated,
+        &interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .expect("virtual arg reduction device program");
+    assert_eq!(device.kernels.len(), 1);
+    assert!(matches!(
+        &device.kernels[0].plan,
+        radix_kir_lower::CollectionKernelPlan::GridReduce { source_resource: None, .. }
+    ));
+    let metal_target = radix_kir::Target::metal();
+    let metal_programs = radix_kir_lower::profile::lower_kernel(
+        &validated,
+        &metadata,
+        &device.kernels[0],
+        &emissions[0],
+        &metal_target,
+        radix_kir::Determinism::Deterministic,
+    )
+    .expect("virtual arg reduction Metal KIR");
+    use radix_kir::printer::Printer as _;
+    let printed = faber_emit_metal::kir::MetalPrinter
+        .print(&metal_programs[0], &metal_target)
+        .expect("Metal emission");
+    let metal = printed.artifact.text().expect("Metal text");
+    assert!(!metal.contains("virtual_points"), "{metal}");
+
+    let cpu_programs = radix_kir_lower::profile::lower_kernel(
+        &validated,
+        &metadata,
+        &device.kernels[0],
+        &emissions[0],
+        &radix_kir::Target::cranelift(),
+        radix_kir::Determinism::Deterministic,
+    )
+    .expect("virtual arg reduction CPU KIR");
+    let program = &cpu_programs[0];
+    use radix_kir::{ConstantValue, NamedExtents, Type, printer::BindingSource};
+    use radix_kir_clif::{PackedArgRepr, kir::compile_lane_stage};
+    use std::collections::BTreeMap;
+    let extents = NamedExtents::new();
+    let out_bytes = cells * 8;
+    let presence_bytes = cells * 4;
+    let mut buffers = BTreeMap::from([
+        ("b0".to_owned(), vec![0xaa_u8; out_bytes]),
+        ("virtual_result_presence".to_owned(), vec![0xff_u8; presence_bytes]),
+    ]);
+    let mut widths = BTreeMap::from([("b0".to_owned(), 8_u32), ("virtual_result_presence".to_owned(), 4_u32)]);
+    for scratch in &program.scratch {
+        let Type::Scalar(ty) = scratch.elem else {
+            panic!("scalar scratch")
+        };
+        let bytes = scratch.len.eval(&extents).expect("scratch extent") as usize * ty.size_bytes() as usize;
+        widths.insert(scratch.name.clone(), ty.size_bytes());
+        buffers.insert(scratch.name.clone(), vec![0; bytes.max(4)]);
+    }
+    for stage in 0..program.stages.len() {
+        let compiled = compile_lane_stage(program, &radix_kir::Target::cranelift(), stage).expect("CPU KIR stage");
+        let snapshots = buffers.clone();
+        let mut inline: Vec<Vec<u8>> = compiled
+            .stage
+            .bindings
+            .iter()
+            .map(|binding| match &binding.source {
+                BindingSource::Constants(block) => block
+                    .pack(|value| match value {
+                        ConstantValue::Window(_) => {
+                            Ok::<_, String>([0u32.to_le_bytes(), u32::MAX.to_le_bytes()].concat())
+                        }
+                        other => panic!("unexpected constant {other:?}"),
+                    })
+                    .expect("constants"),
+                BindingSource::FaultRecord => vec![0; 32],
+                _ => Vec::new(),
+            })
+            .collect();
+        let mut args = Vec::new();
+        for (i, binding) in compiled.stage.bindings.iter().enumerate() {
+            let name = match &binding.source {
+                BindingSource::Param(param) => Some(param.name()),
+                BindingSource::Scratch(name) => Some(name.as_str()),
+                _ => None,
+            };
+            if let Some(name) = name {
+                let read = snapshots
+                    .get(name)
+                    .unwrap_or_else(|| panic!("missing buffer {name}"));
+                let write = buffers.get_mut(name).expect("writable buffer");
+                args.push(PackedArgRepr {
+                    read: read.as_ptr(),
+                    scratch: write.as_mut_ptr(),
+                    len: write.len(),
+                    element: widths[name],
+                });
+            } else {
+                let bytes = &mut inline[i];
+                args.push(PackedArgRepr {
+                    read: bytes.as_mut_ptr(),
+                    scratch: std::ptr::null_mut(),
+                    len: bytes.len(),
+                    element: 4,
+                });
+            }
+        }
+        let (workgroup, grid) = compiled.stage.launch.eval(&extents).expect("launch");
+        let mut status = [0; 4];
+        // SAFETY: all argument buffers remain live and sized for the stage during the call.
+        unsafe { (compiled.entry())(0, workgroup[0] * grid[0], args.as_ptr(), args.len(), status.as_mut_ptr()) };
+        assert_eq!(status[0], radix_kir_clif::abi::STATUS_OK, "stage {stage}: {status:?}");
+        for (binding, bytes) in compiled.stage.bindings.iter().zip(&inline) {
+            if matches!(binding.source, BindingSource::FaultRecord) {
+                assert_eq!(u32::from_le_bytes(bytes[..4].try_into().unwrap()), 0, "stage {stage} fault");
+            }
+        }
+    }
+    let out = buffers["b0"]
+        .chunks_exact(8)
+        .map(|bytes| i64::from_le_bytes(bytes.try_into().unwrap()))
+        .collect();
+    let presence = buffers["virtual_result_presence"]
+        .chunks_exact(4)
+        .map(|bytes| u32::from_le_bytes(bytes.try_into().unwrap()))
+        .collect();
+    (out, presence, types, mir_program)
+}
+
+#[test]
+fn nested_tied_argmax_with_inner_hole_matches_host_compact_order_on_cpu_kir() {
+    let source = r#"+++ faber
+space Worker {
+    axis u32 id ∈ [0, 1, 2]
+    without id ≡ 1
+}
+
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+    without sender.id ≡ receiver.id
+}
+
+@ kernel
+@ public
+fn best_link() → point<Link> ∪ none {
+    return reduce via argmax from Link at [i, j] thread lane let p ∴ 7
+}
+"#;
+    let (out, presence, types, mir_program) = run_virtual_arg_reduction_on_cpu(source, 1);
+    assert_eq!(presence, vec![1], "filtered Link has admitted members");
+    assert_eq!(
+        out,
+        vec![1],
+        "first admitted link in compact row-major order ([0, 1]) must win tie"
+    );
+    let func = mir_program
+        .functions
+        .iter()
+        .find(|f| f.name.is_some())
+        .expect("best_link function");
+    let payload = types
+        .nullable_inner(func.return_ty.semantic_id())
+        .unwrap_or(func.return_ty.semantic_id());
+    let radix_types::Type::Point(link_ref) = types.get(payload) else {
+        panic!("expected point<Link> return type");
+    };
+    let link_spec = types
+        .resolve_space_ref_domain_readonly(link_ref)
+        .expect("resolve Link")
+        .expect("Link spec");
+    let codec = link_spec.coordinate_codec(&types).expect("Link host codec");
+    assert_eq!(codec.extents(), &[2, 2]);
+    let decoded = codec
+        .decode_position(radix_types::DensePosition(out[0] as u128))
+        .expect("host decode winning position");
+    assert!(decoded.is_member);
+    assert_eq!(decoded.axis_indices, vec![0, 1]);
+    let (radix_types::SpaceAxisValue::Point(sender), radix_types::SpaceAxisValue::Point(receiver)) =
+        (&decoded.coordinates[0], &decoded.coordinates[1])
+    else {
+        panic!("expected nested point coordinates");
+    };
+    assert_eq!(sender.coordinates, vec![radix_types::SpaceAxisValue::Int(0)]);
+    assert_eq!(receiver.coordinates, vec![radix_types::SpaceAxisValue::Int(2)]);
+}
+
+#[test]
+fn nested_empty_filtered_argmax_reports_absent_on_cpu_kir() {
+    let source = r#"+++ faber
+space Worker {
+    axis u32 id ∈ [0, 1, 2]
+    without id ≡ 1
+}
+
+space EmptyLink {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+    without sender.id ≡ receiver.id
+    with sender.id ≢ receiver.id and sender.id ≡ receiver.id
+}
+
+@ kernel
+@ public
+fn empty_best_link() → point<EmptyLink> ∪ none {
+    return reduce via argmax from EmptyLink at [i, j] thread lane let p ∴ 1
+}
+"#;
+    let (_out, presence, _types, _mir_program) = run_virtual_arg_reduction_on_cpu(source, 1);
+    assert_eq!(presence, vec![0], "empty filtered nested space must have no winner");
+}
+
+#[test]
+fn nested_grouped_argmax_with_inner_hole_empty_group_and_ties_on_cpu_kir() {
+    let source = r#"+++ faber
+space Worker {
+    axis u32 id ∈ [0, 1, 2]
+    without id ≡ 1
+}
+
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+    without sender.id ≡ 2
+}
+
+@ kernel
+@ public
+fn best_receiver_per_sender() → tensor<i64 ∪ none, [2]> {
+    return reduce via argmax from Link at [i, j] per i thread lane let p ∴ 5
+}
+"#;
+    let (out, presence, _types, _mir_program) = run_virtual_arg_reduction_on_cpu(source, 2);
+    // Group i=0 (sender.id=0): both j=0 (receiver.id=0) and j=1 (receiver.id=2) tie at 5 -> compact j=0 wins!
+    // Group i=1 (sender.id=2): excluded by outer constraint -> absent!
+    assert_eq!(presence, vec![1, 0]);
+    assert_eq!(out[0], 0);
+}

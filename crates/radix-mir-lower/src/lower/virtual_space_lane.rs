@@ -714,14 +714,82 @@ impl FunctionBuilder<'_> {
                         self.decode_unconstrained_inner_axes(&inner_descriptor, inner_pos, int_id, span, depth + 1)?;
                     return Some(VirtualAxisValue::Nested { domain: inner_descriptor.spec, fields });
                 }
-                // Filtered inner domain (Ruling 3): scan `0..inner.capacity()` counting admitted
-                // members until `remaining == 0`. Emits zero input-population buffers.
+                // Filtered inner domain (Ruling 3): map compact ordinal `inner_pos` directly to
+                // its original dense position inside `inner_descriptor` without emitting any
+                // input-population buffer. For bounded filtered domains (<= 256 admitted members
+                // within a 4,096-position scan budget), emit an acyclic decision tree so KIR
+                // term and predicate helpers (which require loop-free CFGs) admit and fuse
+                // filtered nested reductions directly.
                 if inner_descriptor.capacity() > radix_types::EXACT_COUNT_BUDGET {
                     self.errors.push(MirError::not_yet(
                         span,
                         "filtered nested virtual space axis exceeds exact count budget",
                     ));
                     return None;
+                }
+                const ACYCLIC_FILTERED_SCAN_BUDGET: u128 = 4_096;
+                const ACYCLIC_FILTERED_MEMBER_LIMIT: usize = 256;
+                if inner_descriptor.capacity() <= ACYCLIC_FILTERED_SCAN_BUDGET {
+                    let mut members = Vec::new();
+                    let mut compact_ok = true;
+                    for pos in 0..inner_descriptor.capacity() {
+                        match inner_descriptor.decode_dense_position(radix_types::DensePosition(pos)) {
+                            Ok(decoded) if decoded.is_member => {
+                                if members.len() >= ACYCLIC_FILTERED_MEMBER_LIMIT {
+                                    compact_ok = false;
+                                    break;
+                                }
+                                let Ok(pos_i64) = i64::try_from(pos) else {
+                                    compact_ok = false;
+                                    break;
+                                };
+                                members.push(pos_i64);
+                            }
+                            Ok(_) => {}
+                            Err(_) => {
+                                compact_ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if compact_ok {
+                        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+                        let dense = self.next_local_id();
+                        self.storage.locals.push(MirLocalDecl {
+                            id: dense,
+                            name: None,
+                            ty: int_ty,
+                            mutable: true,
+                            span,
+                        });
+                        if members.is_empty() {
+                            self.assign(
+                                MirPlace::local(dense),
+                                MirOperand::Constant(MirConstant::Int(0)),
+                                int_ty,
+                                span,
+                            );
+                        } else {
+                            self.emit_acyclic_compact_lookup(
+                                dense,
+                                &inner_pos,
+                                &members,
+                                0,
+                                members.len(),
+                                int_ty,
+                                bool_ty,
+                                span,
+                            );
+                        }
+                        let fields = self.decode_unconstrained_inner_axes(
+                            &inner_descriptor,
+                            MirOperand::Place(MirPlace::local(dense)),
+                            int_id,
+                            span,
+                            depth + 1,
+                        )?;
+                        return Some(VirtualAxisValue::Nested { domain: inner_descriptor.spec, fields });
+                    }
                 }
                 let cap_i64 = i64::try_from(inner_descriptor.capacity()).ok()?;
                 let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
@@ -887,6 +955,51 @@ impl FunctionBuilder<'_> {
             fields.push(field);
         }
         Some(fields)
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "recursive balanced branch builder")]
+    fn emit_acyclic_compact_lookup(
+        &mut self,
+        dense: MirLocalId,
+        compact_pos: &MirOperand,
+        members: &[i64],
+        lo: usize,
+        hi: usize,
+        int_ty: MirType,
+        bool_ty: MirType,
+        span: Span,
+    ) {
+        if hi - lo <= 1 {
+            self.assign(
+                MirPlace::local(dense),
+                MirOperand::Constant(MirConstant::Int(members[lo])),
+                int_ty,
+                span,
+            );
+            return;
+        }
+        let mid = lo + (hi - lo) / 2;
+        let cond = self.binary_temp(
+            MirBinOp::Lt,
+            compact_pos.clone(),
+            MirOperand::Constant(MirConstant::Int(mid as i64)),
+            bool_ty,
+            span,
+        );
+        let left_block = self.fresh_block(span);
+        let right_block = self.fresh_block(span);
+        let join_block = self.fresh_block(span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: cond, then_block: left_block, else_block: right_block },
+            span,
+        );
+        self.switch_to(left_block);
+        self.emit_acyclic_compact_lookup(dense, compact_pos, members, lo, mid, int_ty, bool_ty, span);
+        self.terminate_current(MirTerminatorKind::Goto(join_block), span);
+        self.switch_to(right_block);
+        self.emit_acyclic_compact_lookup(dense, compact_pos, members, mid, hi, int_ty, bool_ty, span);
+        self.terminate_current(MirTerminatorKind::Goto(join_block), span);
+        self.switch_to(join_block);
     }
 
     /// Emit a helper that computes space membership from row-major coordinates.
