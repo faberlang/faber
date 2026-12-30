@@ -264,6 +264,17 @@ pub(super) struct NodeHandle {
 }
 
 impl NodeHandle {
+    #[cfg(test)]
+    pub(super) fn queued_replies(&self) -> usize {
+        self.events
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|event| event.value.get_str("kind") == Some("reply"))
+            .count()
+    }
+
     pub(super) fn new(
         cmd_tx: mpsc::Sender<NodeCmd>,
         wake_tx: RawFd,

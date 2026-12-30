@@ -1,7 +1,7 @@
 //! Multi-node handle registry, default-node fallback selection, argument validation,
 //! and command dispatch for `faber:mesh/*`.
 
-use super::node::spawn_node_instance_with_options;
+use super::node::{InboundLimits, spawn_node_instance_with_options};
 use super::types::{NodeCmd, NodeHandle};
 use crate::channel::codec::{
     arg_to_value, encode_fallback_payload, transport_call_error, unpack_args, value_to_reply,
@@ -13,7 +13,7 @@ use crate::error::{LeafError, LeafErrorKind};
 use crate::value::{Arg, Reply};
 use faber_channel_wire::Value;
 use faber_channel_wire::routing::{MAX_LSA_ENDPOINTS, valid_mesh_endpoint};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
@@ -30,6 +30,7 @@ enum DefaultNodePolicy {
 struct NodeRegistry {
     next_id: i64,
     nodes: HashMap<i64, Arc<NodeHandle>>,
+    hosted_nodes: HashSet<i64>,
     default_policy: DefaultNodePolicy,
 }
 
@@ -38,6 +39,7 @@ impl Default for NodeRegistry {
         Self {
             next_id: 1,
             nodes: HashMap::new(),
+            hosted_nodes: HashSet::new(),
             default_policy: DefaultNodePolicy::AutoSingle,
         }
     }
@@ -59,6 +61,13 @@ fn lookup_node(route: &'static str, handle_id: i64) -> Result<Arc<NodeHandle>, L
     })
 }
 
+#[cfg(test)]
+pub(super) fn queued_replies(handle_id: i64) -> usize {
+    lookup_node("mesh:test", handle_id)
+        .expect("test node")
+        .queued_replies()
+}
+
 fn active_fallback_node() -> Option<Arc<NodeHandle>> {
     let reg = NODES.get()?;
     let guard = match reg.lock() {
@@ -67,10 +76,19 @@ fn active_fallback_node() -> Option<Arc<NodeHandle>> {
     };
     match guard.default_policy {
         DefaultNodePolicy::Pinned(id) => guard.nodes.get(&id).cloned(),
-        DefaultNodePolicy::AutoSingle if guard.nodes.len() == 1 => {
-            guard.nodes.values().next().cloned()
+        DefaultNodePolicy::AutoSingle => {
+            let mut eligible = guard
+                .nodes
+                .iter()
+                .filter(|(id, _)| !guard.hosted_nodes.contains(id));
+            let first = eligible.next().map(|(_, node)| Arc::clone(node));
+            if eligible.next().is_none() {
+                first
+            } else {
+                None
+            }
         }
-        DefaultNodePolicy::AutoSingle | DefaultNodePolicy::Cleared => None,
+        DefaultNodePolicy::Cleared => None,
     }
 }
 
@@ -130,8 +148,9 @@ fn stop_one_node(handle_id: i64) -> bool {
         Err(poisoned) => poisoned.into_inner(),
     };
     if let Some(handle) = guard.nodes.remove(&handle_id) {
+        guard.hosted_nodes.remove(&handle_id);
         if guard.default_policy == DefaultNodePolicy::Pinned(handle_id) {
-            guard.default_policy = if guard.nodes.is_empty() {
+            guard.default_policy = if guard.nodes.len() == guard.hosted_nodes.len() {
                 DefaultNodePolicy::AutoSingle
             } else {
                 DefaultNodePolicy::Cleared
@@ -155,6 +174,7 @@ pub(super) fn stop_all_nodes() {
             Err(poisoned) => poisoned.into_inner(),
         };
         guard.default_policy = DefaultNodePolicy::AutoSingle;
+        guard.hosted_nodes.clear();
         guard.nodes.drain().map(|(_, h)| h).collect()
     };
     for handle in handles {
@@ -275,6 +295,32 @@ fn serve_start_node(args: &[Arg]) -> Result<Reply, LeafError> {
             return Err(LeafError::invalid_argument(R, "accept_peers must be bool"));
         }
     };
+    let inbound_limits = match args.get(6) {
+        None | Some(Arg::Nil) => None,
+        Some(Arg::Map(entries)) => {
+            let read = |key: &str| -> Result<usize, LeafError> {
+                match entries.iter().find(|(name, _)| name == key).map(|(_, v)| v) {
+                    Some(Arg::Int(n)) if *n > 0 => usize::try_from(*n)
+                        .map_err(|_| LeafError::invalid_argument(R, "invalid inbound limit")),
+                    _ => Err(LeafError::invalid_argument(
+                        R,
+                        "missing or invalid inbound limit",
+                    )),
+                }
+            };
+            Some(InboundLimits {
+                per_connection: read("per_connection")?,
+                global: read("global")?,
+                payload_bytes: read("payload_bytes")?,
+            })
+        }
+        _ => {
+            return Err(LeafError::invalid_argument(
+                R,
+                "inbound limits must be a map",
+            ));
+        }
+    };
     let target = resolve_bind_endpoint(&raw_endpoint).map_err(|err| {
         if err.kind() == io::ErrorKind::InvalidInput {
             LeafError::invalid_argument(R, err.to_string())
@@ -316,17 +362,24 @@ fn serve_start_node(args: &[Arg]) -> Result<Reply, LeafError> {
         tls_client,
         headers,
         accept_peers,
+        inbound_limits,
     )
     .map_err(|err| LeafError::from_io(R, &raw_endpoint, &err))?;
     let mut guard = match registry().lock() {
         Ok(g) => g,
         Err(poisoned) => poisoned.into_inner(),
     };
-    if guard.nodes.is_empty() && guard.default_policy == DefaultNodePolicy::Cleared {
+    if inbound_limits.is_none()
+        && guard.nodes.len() == guard.hosted_nodes.len()
+        && guard.default_policy == DefaultNodePolicy::Cleared
+    {
         guard.default_policy = DefaultNodePolicy::AutoSingle;
     }
     let handle_id = guard.next_id;
     guard.next_id = guard.next_id.saturating_add(1);
+    if inbound_limits.is_some() {
+        guard.hosted_nodes.insert(handle_id);
+    }
     guard.nodes.insert(handle_id, handle);
     Ok(Reply::Int(handle_id))
 }
@@ -356,7 +409,7 @@ fn serve_set_default_node(args: &[Arg]) -> Result<Reply, LeafError> {
             Ok(Reply::Unit)
         }
         Some(Arg::Int(id)) if *id > 0 => {
-            if !guard.nodes.contains_key(id) {
+            if !guard.nodes.contains_key(id) || guard.hosted_nodes.contains(id) {
                 return Err(LeafError::unavailable(
                     R,
                     format!("unknown mesh node handle {id}"),

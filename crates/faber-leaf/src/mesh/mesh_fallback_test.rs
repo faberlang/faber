@@ -442,3 +442,178 @@ fn channel_default_peer_takes_precedence_over_active_mesh_node() {
     assert!(answered);
     assert_eq!(via_mesh.join().unwrap(), Reply::Str("from-mesh".into()));
 }
+
+#[test]
+fn hosted_fallback_isolation_and_inbound_with_reply_backlog() {
+    let _lock = TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    reset_execution_state();
+    let _reset = ResetGuard;
+    let dir = TempDir::new("hosted");
+    let s0 = dir.sock("host.sock");
+    let s1 = dir.sock("user.sock");
+    let limits = Arg::Map(vec![
+        ("per_connection".into(), Arg::Int(3)),
+        ("global".into(), Arg::Int(3)),
+        ("payload_bytes".into(), Arg::Int(4096)),
+    ]);
+    let Reply::Int(host) = serve(
+        "faber:mesh/start_node",
+        &[
+            Arg::Int(21),
+            Arg::Str(s0.clone()),
+            Arg::Strs(vec!["@fixture/host:call".into()]),
+            Arg::Nil,
+            Arg::Nil,
+            Arg::Bool(false),
+            limits,
+        ],
+    )
+    .unwrap()
+    .unwrap() else {
+        panic!("host node")
+    };
+    assert!(!has_external_fallback("@fixture/host:call"));
+    assert_eq!(
+        serve("faber:mesh/set_default_node", &[Arg::Int(host)])
+            .unwrap()
+            .unwrap_err()
+            .kind(),
+        LeafErrorKind::Unavailable
+    );
+    let user = start_node(22, &s1, &["@fixture/user:call"]);
+    assert!(has_external_fallback("@fixture/host:call"));
+    serve("faber:mesh/set_default_node", &[Arg::Int(user)])
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serve("faber:mesh/set_default_node", &[Arg::Int(host)])
+            .unwrap()
+            .unwrap_err()
+            .kind(),
+        LeafErrorKind::Unavailable
+    );
+    assert!(has_external_fallback("@fixture/host:call"));
+    link_pair(host, 21, &s0, user, 22, &s1);
+    wait_for_route(host, "@fixture/user:call");
+    wait_for_route(user, "@fixture/host:call");
+    for id in 1..=3 {
+        serve(
+            "faber:mesh/call_async",
+            &[
+                Arg::Int(host),
+                Arg::Int(id),
+                Arg::Str("@fixture/user:call".into()),
+                Arg::Str("outbound".into()),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+    }
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let mut answered = 0;
+    while answered < 3 {
+        assert!(Instant::now() < deadline, "outbound requests timed out");
+        let Reply::List(events) = serve(
+            "faber:mesh/next_events",
+            &[Arg::Int(user), Arg::Int(20), Arg::Int(16)],
+        )
+        .unwrap()
+        .unwrap() else {
+            panic!("events")
+        };
+        for event in events {
+            if field_str(&event, "kind") == Some("request") {
+                serve(
+                    "faber:mesh/reply",
+                    &[
+                        Arg::Int(user),
+                        Arg::Int(field_i64(&event, "in_id").unwrap()),
+                        Arg::Bool(true),
+                    ],
+                )
+                .unwrap()
+                .unwrap();
+                answered += 1;
+            }
+        }
+    }
+    while super::dispatch::queued_replies(host) < 3 {
+        assert!(Instant::now() < deadline, "reply backlog did not arrive");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    serve(
+        "faber:mesh/call_async",
+        &[
+            Arg::Int(user),
+            Arg::Int(44),
+            Arg::Str("@fixture/host:call".into()),
+            Arg::Str("inbound".into()),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    let inbound = loop {
+        assert!(
+            Instant::now() < deadline,
+            "inbound request refused behind reply backlog"
+        );
+        let Reply::List(events) = serve(
+            "faber:mesh/next_events",
+            &[Arg::Int(host), Arg::Int(20), Arg::Int(16), Arg::Bool(true)],
+        )
+        .unwrap()
+        .unwrap() else {
+            panic!("events")
+        };
+        if let Some(event) = events
+            .into_iter()
+            .find(|event| field_str(event, "kind") == Some("request"))
+        {
+            break event;
+        }
+    };
+    assert_eq!(
+        field(&inbound, "payload"),
+        Some(&Reply::Str("inbound".into()))
+    );
+    assert_eq!(super::dispatch::queued_replies(host), 3);
+    serve(
+        "faber:mesh/reply",
+        &[
+            Arg::Int(host),
+            Arg::Int(field_i64(&inbound, "in_id").unwrap()),
+            Arg::Bool(true),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    let response = loop {
+        assert!(Instant::now() < deadline, "inbound reply timed out");
+        let Reply::List(events) = serve(
+            "faber:mesh/next_events",
+            &[Arg::Int(user), Arg::Int(20), Arg::Int(16)],
+        )
+        .unwrap()
+        .unwrap() else {
+            panic!("events")
+        };
+        if let Some(event) = events
+            .into_iter()
+            .find(|event| field_i64(event, "req_id") == Some(44))
+        {
+            break event;
+        }
+    };
+    assert_eq!(field(&response, "ok"), Some(&Reply::Bool(true)));
+    assert_eq!(super::dispatch::queued_replies(host), 3);
+    serve("faber:mesh/stop_node", &[Arg::Int(host)])
+        .unwrap()
+        .unwrap();
+    assert!(has_external_fallback("@fixture/host:call"));
+    serve("faber:mesh/stop_node", &[Arg::Int(user)])
+        .unwrap()
+        .unwrap();
+    assert!(!has_external_fallback("@fixture/host:call"));
+}

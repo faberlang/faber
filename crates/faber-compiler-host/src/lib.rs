@@ -37,6 +37,8 @@ pub mod history;
 pub mod history_lookup;
 
 pub mod hosted;
+pub mod hosted_mesh;
+
 pub mod network;
 mod run_tool;
 pub mod subagent;
