@@ -4,8 +4,10 @@ locale = "en"
 
 +++ latex explain
 This opt-in smoke test requires a compiler with the ISA emitter bundled in
-process. It checks target discovery, object and assembly output, then builds
-and executes a program through the real CLI. The scratch directory is retained.
+process. It checks target discovery, single-file object and assembly output,
+package-directory assembly output, then builds and executes a program through
+the real CLI. The single-file scratch directory is retained; the temporary
+package directory is removed after checking.
 
 +++ faber
 import from "norma:console"
@@ -73,6 +75,45 @@ fn check_emission(string compiler, string source, string assembly) → void ⇥ 
     }
 }
 
+fn write_sample_package(string package_dir) → void ⇥ string {
+    do {
+        let string source_dir ← fs.join([package_dir, "src"])
+        fs.create_dir(source_dir)
+        fs.write_file(fs.join([package_dir, "faber.toml"]), «[package]↵name = "isa_asm_pkg"↵version = "0.1.0"↵↵[paths]↵source = "src"↵entry = "main.fab"↵↵[build]↵kind = "bin"»)
+        fs.write_file(fs.join([source_dir, "main.fab"]), «+++ toml↵locale = "en"↵↵+++ faber↵import from "faber:console"↵↵main {↵    console.out ⇇ "42\n"↵}»)
+    }
+    catch err {
+        throw "sample package write failed: §"(err)
+    }
+}
+
+fn check_package_emission(string compiler) → void ⇥ string {
+    mut string package_dir ← ""
+
+    do {
+        package_dir ← fs.create_temp_dir("", "faber-isa-bundled-pkg-")
+    }
+    catch err {
+        throw "package temp dir failed: §"(err)
+    }
+
+    do {
+        write_sample_package(package_dir)
+        let Result listing ← run([compiler, "emit", "--target", "isa", "--asm", package_dir])
+        let string listing_text ↤ listing.stdout ⊥ ""
+
+        if listing.status ≢ 0 or ¬ listing_text.contains(".text") {
+            throw "package assembly emit failed: §"(listing.stderr)
+        }
+    }
+    catch err {
+        fs.remove_tree(package_dir) ⊥ pass
+        throw "package emission failed: §"(err)
+    }
+
+    fs.remove_tree(package_dir) ⊥ pass
+}
+
 fn execute(string cli) → void ⇥ string {
     if ¬ fs.is_regular(cli) then throw "compiler not found: §"(cli)
 
@@ -90,6 +131,7 @@ fn execute(string cli) → void ⇥ string {
         let string assembly ← fs.join([scratch, "sample.s"])
         fs.write_file(source, «+++ toml↵locale = "en"↵↵+++ faber↵main { print 42 }↵»)
         check_emission(compiler, source, assembly)
+        check_package_emission(compiler)
         let Result build ← run([compiler, "build", "-t", "isa", "-o", scratch, source])
 
         if build.status ≢ 0 then throw "build failed: §"(build.stderr)
