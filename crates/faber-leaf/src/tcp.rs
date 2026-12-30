@@ -571,6 +571,7 @@ fn put_handle(id: i64, handle: Handle) {
 }
 
 /// Require binary data, write it completely, then flush; errors may follow partial transmission.
+/// Rejects writes to a half-closed TLS stream with `Closed` without disturbing the read side.
 /// Restoring the stream preserves TLS state as well as the underlying socket on failure.
 fn write_bytes(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "caelum:funde";
@@ -583,6 +584,10 @@ fn write_bytes(args: &[Arg]) -> Result<Reply, LeafError> {
         None => return Err(LeafError::invalid_argument(ROUTE, "missing data")),
     };
     let mut handle = take_stream(id, ROUTE)?;
+    if matches!(handle, Handle::TlsClient(_) | Handle::TlsServer(_)) && relay::is_write_closed(id) {
+        put_handle(id, handle);
+        return Err(LeafError::closed(ROUTE, "socket write closed"));
+    }
     let result = match &mut handle {
         #[cfg(unix)]
         Handle::UnixStream(stream) => stream.write_all(data).and_then(|()| stream.flush()),

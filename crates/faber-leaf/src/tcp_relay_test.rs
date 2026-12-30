@@ -200,16 +200,33 @@ fn tls_half_close_sends_close_notify_without_dropping_read_side() {
         panic!("expected port");
     };
 
+    let (writes_rejected_tx, writes_rejected_rx) = std::sync::mpsc::channel();
+    let (client_drained_tx, client_drained_rx) = std::sync::mpsc::channel();
+    let wait_limit = std::time::Duration::from_secs(5);
+
     let server = thread::spawn(move || {
         let Reply::Int(peer) = serve_ok("caelum:accipe", &[Arg::Int(listener)]) else {
             panic!("expected tls peer");
         };
         assert_eq!(read_to_eof(peer), b"tls-req");
+        writes_rejected_rx
+            .recv_timeout(wait_limit)
+            .expect("client must reject post-shutdown writes while peer stays open");
         serve_ok(
             "caelum:funde",
             &[Arg::Int(peer), Arg::Bytes(b"tls-res".to_vec())],
         );
         serve_ok("caelum:claude_scribe", &[Arg::Int(peer)]);
+        for route in ["caelum:funde", "caelum:fundet"] {
+            let err = serve(route, &[Arg::Int(peer), Arg::Bytes(b"late-srv".to_vec())])
+                .expect("write route")
+                .expect_err("server write after TLS shutdown_write must fail");
+            assert_eq!(err.kind(), LeafErrorKind::Closed);
+            assert_eq!(err.route(), "caelum:funde");
+        }
+        client_drained_rx
+            .recv_timeout(wait_limit)
+            .expect("client must drain response before server closes");
         serve_ok("caelum:claude", &[Arg::Int(peer)]);
         serve_ok("caelum:claude", &[Arg::Int(listener)]);
     });
@@ -233,7 +250,20 @@ fn tls_half_close_sends_close_notify_without_dropping_read_side() {
     serve_ok("caelum:claude_scribe", &[Arg::Int(client)]);
     // Repeat half-close is idempotent and must not disturb the read side.
     serve_ok("caelum:claude_scribe", &[Arg::Int(client)]);
+    for route in ["caelum:funde", "caelum:fundet"] {
+        let err = serve(route, &[Arg::Int(client), Arg::Bytes(b"late-cli".to_vec())])
+            .expect("write route")
+            .expect_err("client write after TLS shutdown_write must fail");
+        assert_eq!(err.kind(), LeafErrorKind::Closed);
+        assert_eq!(err.route(), "caelum:funde");
+    }
+    writes_rejected_tx
+        .send(())
+        .expect("notify peer that writes were rejected");
     assert_eq!(read_to_eof(client), b"tls-res");
+    client_drained_tx
+        .send(())
+        .expect("notify peer that response drained");
     serve_ok("caelum:claude", &[Arg::Int(client)]);
     server.join().expect("server");
     reset_handles();
