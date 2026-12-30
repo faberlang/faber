@@ -18,8 +18,8 @@
 use super::call_graph::{AnalysisContext, imported_int_const};
 use super::range::{
     AbstractRange, add, checked_floor_quotient, expr_contains_shape, extract_shape, maximum,
-    merge_loop_ranges, merge_ranges, minimum, multiply, mutated_bindings_in_loop, refine_interval,
-    reverse_comparison, subtract, symbolic_bounds, unary_range,
+    merge_loop_ranges, merge_ranges, minimum, multiply, mutated_bindings_in_loop, proven_fits,
+    refine_interval, reverse_comparison, subtract, symbolic_bounds, unary_range,
 };
 use super::report::{
     DeviceRegionRequirement, KernelExtentCondition, KernelNarrowingGuard, KernelNumericPolicy,
@@ -1297,6 +1297,29 @@ impl BodyFacts<'_> {
                 )
             }
             HirExpressionKind::Unary(op, operand) => unary_range(*op, self.peek_range(operand)),
+            // An ascription that provably fits its target preserves the
+            // source value (mirrors the `check_store` retention in the
+            // evaluating walk), so its exact interval survives a read-only
+            // lookup; anything else falls back to the ascribed type's range.
+            HirExpressionKind::Ascribe {
+                source,
+                target,
+                entries: None,
+            } => {
+                let source_range = self.peek_range(source);
+                if source_range.0.as_ref().is_some_and(|range| {
+                    AbstractRange::from_type(*target, self.env.types)
+                        .0
+                        .as_ref()
+                        .is_some_and(|slot| proven_fits(range, slot))
+                }) {
+                    source_range
+                } else {
+                    expr.ty.map_or_else(AbstractRange::unknown, |ty| {
+                        AbstractRange::from_type(ty, self.env.types)
+                    })
+                }
+            }
             HirExpressionKind::Binary(op, lhs, rhs) => {
                 super::range::binary_range(*op, self.peek_range(lhs), self.peek_range(rhs))
             }
