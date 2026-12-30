@@ -2261,7 +2261,15 @@ pub fn import_contract_ref_with_resolver(
     interner: &mut Interner,
     resolver: &Resolver,
 ) -> FileInterfaceResult<radix_types::ContractRef> {
-    let ty = import_interface_type_inner(snapshot, types, interner, Some(resolver))?;
+    let ty = import_interface_type_inner(
+        snapshot,
+        types,
+        interner,
+        ImportContext {
+            resolver: Some(resolver),
+            interface_identity: None,
+        },
+    )?;
     let contract_ref = match types.get(ty) {
         Type::Interface(contract) => Some(radix_types::ContractRef {
             contract: *contract,
@@ -2350,12 +2358,26 @@ fn snapshot_nominal_type(
 /// Returns `FileInterfaceError` for any nested nominal, invalid index arithmetic, or invalid
 /// eligibility contract in a nested callable type. Use `import_interface_type_with_resolver` for
 /// nominals.
+#[derive(Clone, Copy)]
+pub(super) struct ImportContext<'a> {
+    pub(super) resolver: Option<&'a Resolver>,
+    pub(super) interface_identity: Option<&'a InterfaceLibraryIdentity>,
+}
+
 pub fn import_interface_type(
     snapshot: &InterfaceTypeSnapshot,
     types: &mut TypeTable,
     interner: &mut Interner,
 ) -> FileInterfaceResult<TypeId> {
-    import_interface_type_inner(snapshot, types, interner, None)
+    import_interface_type_inner(
+        snapshot,
+        types,
+        interner,
+        ImportContext {
+            resolver: None,
+            interface_identity: None,
+        },
+    )
 }
 
 /// Rebuild a snapshot using the consumer's registered nominal identities and semantic arenas.
@@ -2381,7 +2403,35 @@ pub fn import_interface_type_with_resolver(
     interner: &mut Interner,
     resolver: &Resolver,
 ) -> FileInterfaceResult<TypeId> {
-    import_interface_type_inner(snapshot, types, interner, Some(resolver))
+    import_interface_type_with_identity(snapshot, types, interner, resolver, None)
+}
+
+/// Rebuild a snapshot using the consumer's registered nominal identities while attributing any
+/// imported space refinement witnesses to `interface_identity` when supplied.
+///
+/// # Errors
+///
+/// Same as [`import_interface_type_with_resolver`].
+///
+/// # Panics
+///
+/// Can panic if resolver-held type IDs do not belong to the supplied type table.
+pub fn import_interface_type_with_identity(
+    snapshot: &InterfaceTypeSnapshot,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    resolver: &Resolver,
+    interface_identity: Option<&InterfaceLibraryIdentity>,
+) -> FileInterfaceResult<TypeId> {
+    import_interface_type_inner(
+        snapshot,
+        types,
+        interner,
+        ImportContext {
+            resolver: Some(resolver),
+            interface_identity,
+        },
+    )
 }
 
 /// Recursively intern a snapshot using one consumer context, returning at the first failed child.
@@ -2393,44 +2443,44 @@ fn import_interface_type_inner(
     snapshot: &InterfaceTypeSnapshot,
     types: &mut TypeTable,
     interner: &mut Interner,
-    resolver: Option<&Resolver>,
+    ctx: ImportContext<'_>,
 ) -> FileInterfaceResult<TypeId> {
     match snapshot {
         InterfaceTypeSnapshot::Primitive(primitive) => Ok(types.primitive(*primitive)),
         InterfaceTypeSnapshot::TensorEdgePolicy(policy) => Ok(types.tensor_edge_policy(*policy)),
         InterfaceTypeSnapshot::Array(element) => {
-            let element = import_interface_type_inner(element, types, interner, resolver)?;
+            let element = import_interface_type_inner(element, types, interner, ctx)?;
             Ok(types.array(element))
         }
         InterfaceTypeSnapshot::BoundedArray(element, capacity) => {
-            let element = import_interface_type_inner(element, types, interner, resolver)?;
+            let element = import_interface_type_inner(element, types, interner, ctx)?;
             let capacity = import_interface_index(capacity, types, interner)?;
             Ok(types.bounded_array(element, capacity))
         }
         InterfaceTypeSnapshot::RangedArray { element, min, max } => {
-            let element = import_interface_type_inner(element, types, interner, resolver)?;
+            let element = import_interface_type_inner(element, types, interner, ctx)?;
             Ok(types.ranged_array(element, *min, *max))
         }
         InterfaceTypeSnapshot::Queue(element) => {
-            let element = import_interface_type_inner(element, types, interner, resolver)?;
+            let element = import_interface_type_inner(element, types, interner, ctx)?;
             Ok(types.queue(element))
         }
         InterfaceTypeSnapshot::BoundedQueue(element, capacity) => {
-            let element = import_interface_type_inner(element, types, interner, resolver)?;
+            let element = import_interface_type_inner(element, types, interner, ctx)?;
             let capacity = import_interface_index(capacity, types, interner)?;
             Ok(types.bounded_queue(element, capacity))
         }
         InterfaceTypeSnapshot::Stack(element) => {
-            let element = import_interface_type_inner(element, types, interner, resolver)?;
+            let element = import_interface_type_inner(element, types, interner, ctx)?;
             Ok(types.stack(element))
         }
         InterfaceTypeSnapshot::BoundedStack(element, capacity) => {
-            let element = import_interface_type_inner(element, types, interner, resolver)?;
+            let element = import_interface_type_inner(element, types, interner, ctx)?;
             let capacity = import_interface_index(capacity, types, interner)?;
             Ok(types.bounded_stack(element, capacity))
         }
         InterfaceTypeSnapshot::Heap(element, capacity, direction) => {
-            let element = import_interface_type_inner(element, types, interner, resolver)?;
+            let element = import_interface_type_inner(element, types, interner, ctx)?;
             let capacity = capacity
                 .as_ref()
                 .map(|index| import_interface_index(index, types, interner))
@@ -2438,13 +2488,13 @@ fn import_interface_type_inner(
             Ok(types.heap(element, capacity, *direction))
         }
         InterfaceTypeSnapshot::Map(key, value) => {
-            let key = import_interface_type_inner(key, types, interner, resolver)?;
-            let value = import_interface_type_inner(value, types, interner, resolver)?;
+            let key = import_interface_type_inner(key, types, interner, ctx)?;
+            let value = import_interface_type_inner(value, types, interner, ctx)?;
             Ok(types.map(key, value))
         }
         InterfaceTypeSnapshot::Ledger(key, value) => {
-            let key = import_interface_type_inner(key, types, interner, resolver)?;
-            let value = import_interface_type_inner(value, types, interner, resolver)?;
+            let key = import_interface_type_inner(key, types, interner, ctx)?;
+            let value = import_interface_type_inner(value, types, interner, ctx)?;
             Ok(types.ledger(key, value))
         }
         InterfaceTypeSnapshot::Record(fields) => {
@@ -2452,22 +2502,22 @@ fn import_interface_type_inner(
             for (name, field_ty) in fields {
                 remapped.push((
                     interner.intern(name),
-                    import_interface_type_inner(field_ty, types, interner, resolver)?,
+                    import_interface_type_inner(field_ty, types, interner, ctx)?,
                 ));
             }
             Ok(types.record(remapped))
         }
         InterfaceTypeSnapshot::Set(element) => {
-            let element = import_interface_type_inner(element, types, interner, resolver)?;
+            let element = import_interface_type_inner(element, types, interner, ctx)?;
             Ok(types.set(element))
         }
         InterfaceTypeSnapshot::Promissum(inner) => {
-            let inner = import_interface_type_inner(inner, types, interner, resolver)?;
+            let inner = import_interface_type_inner(inner, types, interner, ctx)?;
             Ok(types.promissum(inner))
         }
         InterfaceTypeSnapshot::PromissumFailable(success, alternate) => {
-            let success = import_interface_type_inner(success, types, interner, resolver)?;
-            let alternate = import_interface_type_inner(alternate, types, interner, resolver)?;
+            let success = import_interface_type_inner(success, types, interner, ctx)?;
+            let alternate = import_interface_type_inner(alternate, types, interner, ctx)?;
             Ok(
                 if types.inhabited_error_channel(Some(alternate)).is_none() {
                     types.promissum(success)
@@ -2477,44 +2527,44 @@ fn import_interface_type_inner(
             )
         }
         InterfaceTypeSnapshot::Cursor(inner) => {
-            let inner = import_interface_type_inner(inner, types, interner, resolver)?;
+            let inner = import_interface_type_inner(inner, types, interner, ctx)?;
             Ok(types.cursor(inner))
         }
         InterfaceTypeSnapshot::AsyncCursor(item, alternate) => {
-            let item = import_interface_type_inner(item, types, interner, resolver)?;
-            let alternate = import_interface_type_inner(alternate, types, interner, resolver)?;
+            let item = import_interface_type_inner(item, types, interner, ctx)?;
+            let alternate = import_interface_type_inner(alternate, types, interner, ctx)?;
             Ok(types.async_cursor(item, alternate))
         }
         InterfaceTypeSnapshot::Tensor(element, shape) => {
-            let element = import_interface_type_inner(element, types, interner, resolver)?;
+            let element = import_interface_type_inner(element, types, interner, ctx)?;
             let shape = import_interface_index(shape, types, interner)?;
             Ok(types.tensor_with_shape(element, shape))
         }
         InterfaceTypeSnapshot::Vector(element, width) => {
-            let element = import_interface_type_inner(element, types, interner, resolver)?;
+            let element = import_interface_type_inner(element, types, interner, ctx)?;
             let width = import_interface_index(width, types, interner)?;
             Ok(types.vector_with_width(element, width))
         }
         InterfaceTypeSnapshot::Matrix(element, shape) => {
-            let element = import_interface_type_inner(element, types, interner, resolver)?;
+            let element = import_interface_type_inner(element, types, interner, ctx)?;
             let shape = import_interface_index(shape, types, interner)?;
             Ok(types.matrix_with_shape(element, shape))
         }
         InterfaceTypeSnapshot::Sparsa(element, shape) => {
-            let element = import_interface_type_inner(element, types, interner, resolver)?;
+            let element = import_interface_type_inner(element, types, interner, ctx)?;
             let shape = import_interface_index(shape, types, interner)?;
             Ok(types.sparsa_with_shape(element, shape))
         }
         InterfaceTypeSnapshot::Atomic(element) => {
-            let element = import_interface_type_inner(element, types, interner, resolver)?;
+            let element = import_interface_type_inner(element, types, interner, ctx)?;
             Ok(types.atomic(element))
         }
         InterfaceTypeSnapshot::Complex(element) => {
-            let element = import_interface_type_inner(element, types, interner, resolver)?;
+            let element = import_interface_type_inner(element, types, interner, ctx)?;
             Ok(types.complex(element))
         }
         InterfaceTypeSnapshot::Intervallum(bound) => {
-            let bound = import_interface_type_inner(bound, types, interner, resolver)?;
+            let bound = import_interface_type_inner(bound, types, interner, ctx)?;
             Ok(types.intervallum(bound))
         }
         InterfaceTypeSnapshot::SizedNumeric(primitive, width) => {
@@ -2540,49 +2590,49 @@ fn import_interface_type_inner(
         }
         InterfaceTypeSnapshot::SizedInstans(precision) => Ok(types.sized_instans(*precision)),
         InterfaceTypeSnapshot::Option(inner) => {
-            let inner = import_interface_type_inner(inner, types, interner, resolver)?;
+            let inner = import_interface_type_inner(inner, types, interner, ctx)?;
             Ok(types.option(inner))
         }
         InterfaceTypeSnapshot::Ref(mutability, inner) => {
-            let inner = import_interface_type_inner(inner, types, interner, resolver)?;
+            let inner = import_interface_type_inner(inner, types, interner, ctx)?;
             Ok(types.reference(*mutability, inner))
         }
         InterfaceTypeSnapshot::Func(callable) => {
-            let sig = import_interface_callable_inner(callable, types, interner, resolver)?;
+            let sig = import_interface_callable_inner(callable, types, interner, ctx)?;
             Ok(types.intern(Type::Func(sig)))
         }
         InterfaceTypeSnapshot::Param(name) => Ok(types.intern(Type::Param(interner.intern(name)))),
         InterfaceTypeSnapshot::Applied(base, args) => {
-            let base = import_interface_type_inner(base, types, interner, resolver)?;
+            let base = import_interface_type_inner(base, types, interner, ctx)?;
             let args = args
                 .iter()
-                .map(|arg| import_applied_arg(arg, types, interner, resolver))
+                .map(|arg| import_applied_arg(arg, types, interner, ctx))
                 .collect::<FileInterfaceResult<Vec<_>>>()?;
             Ok(types.intern(Type::Applied(base, args)))
         }
         InterfaceTypeSnapshot::Union(members) => {
             let members = members
                 .iter()
-                .map(|member| import_interface_type_inner(member, types, interner, resolver))
+                .map(|member| import_interface_type_inner(member, types, interner, ctx))
                 .collect::<FileInterfaceResult<Vec<_>>>()?;
             Ok(types.intern(Type::Union(members)))
         }
         InterfaceTypeSnapshot::Intersection(members) => {
             let members = members
                 .iter()
-                .map(|member| import_interface_type_inner(member, types, interner, resolver))
+                .map(|member| import_interface_type_inner(member, types, interner, ctx))
                 .collect::<FileInterfaceResult<Vec<_>>>()?;
             Ok(types.intern(Type::Intersection(members)))
         }
         InterfaceTypeSnapshot::Tuple(elements) => {
             let elements = elements
                 .iter()
-                .map(|element| import_interface_type_inner(element, types, interner, resolver))
+                .map(|element| import_interface_type_inner(element, types, interner, ctx))
                 .collect::<FileInterfaceResult<Vec<_>>>()?;
             Ok(types.tuple(elements))
         }
         InterfaceTypeSnapshot::BuiltinNominal(builtin) => {
-            let Some(resolver) = resolver else {
+            let Some(resolver) = ctx.resolver else {
                 return Err(FileInterfaceError::NominalTypeUnsupported {
                     kind: builtin.kind(),
                 });
@@ -2601,10 +2651,10 @@ fn import_interface_type_inner(
             Ok(types.intern(ty))
         }
         InterfaceTypeSnapshot::Nominal(nominal) => {
-            import_nominal_type(nominal, types, interner, resolver)
+            import_nominal_type(nominal, types, interner, ctx.resolver)
         }
         InterfaceTypeSnapshot::Point(space) => {
-            let space = import_space_ref(space, types, interner, resolver)?;
+            let space = import_space_ref_inner(space, types, interner, ctx)?;
             Ok(types.point(space))
         }
     }
@@ -2614,11 +2664,12 @@ fn import_applied_arg(
     arg: &InterfaceAppliedArg,
     types: &mut TypeTable,
     interner: &mut Interner,
-    resolver: Option<&Resolver>,
+    ctx: ImportContext<'_>,
 ) -> FileInterfaceResult<radix_types::AppliedArg> {
     match arg {
-        InterfaceAppliedArg::Type(ty) => import_interface_type_inner(ty, types, interner, resolver)
-            .map(radix_types::AppliedArg::Type),
+        InterfaceAppliedArg::Type(ty) => {
+            import_interface_type_inner(ty, types, interner, ctx).map(radix_types::AppliedArg::Type)
+        }
         InterfaceAppliedArg::Size(index) => {
             import_interface_index(index, types, interner).map(radix_types::AppliedArg::Size)
         }
@@ -2636,6 +2687,30 @@ fn import_applied_arg(
     }
 }
 
+fn interface_space_ref_identity<'a>(
+    space: &'a InterfaceSpaceRef,
+) -> Option<&'a InterfaceLibraryIdentity> {
+    match space {
+        InterfaceSpaceRef::Named(nominal) => nominal.identity.as_ref(),
+        InterfaceSpaceRef::Specialize { base, .. } | InterfaceSpaceRef::Refine { base, .. } => {
+            interface_space_ref_identity(base)
+        }
+        InterfaceSpaceRef::Mapping { .. } | InterfaceSpaceRef::Binary { .. } => None,
+    }
+}
+
+fn imported_refinement_identity(
+    interface_identity: Option<&InterfaceLibraryIdentity>,
+) -> Option<(String, Option<String>, Vec<String>)> {
+    interface_identity.map(|identity| {
+        (
+            identity.provider.clone(),
+            identity.package.clone(),
+            identity.module_path.clone(),
+        )
+    })
+}
+
 /// Import a portable space reference into the consumer's arenas.
 ///
 /// # Errors
@@ -2646,9 +2721,41 @@ pub fn import_space_ref(
     interner: &mut Interner,
     resolver: Option<&Resolver>,
 ) -> FileInterfaceResult<radix_types::SpaceRef> {
+    import_space_ref_with_identity(space, types, interner, resolver, None)
+}
+
+/// Import a portable space reference into the consumer's arenas, attributing imported refinement
+/// witnesses to `interface_identity` when supplied.
+///
+/// # Errors
+/// Returns an error if a nominal, argument, or refinement cannot be resolved.
+pub fn import_space_ref_with_identity(
+    space: &InterfaceSpaceRef,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    resolver: Option<&Resolver>,
+    interface_identity: Option<&InterfaceLibraryIdentity>,
+) -> FileInterfaceResult<radix_types::SpaceRef> {
+    import_space_ref_inner(
+        space,
+        types,
+        interner,
+        ImportContext {
+            resolver,
+            interface_identity,
+        },
+    )
+}
+
+fn import_space_ref_inner(
+    space: &InterfaceSpaceRef,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    ctx: ImportContext<'_>,
+) -> FileInterfaceResult<radix_types::SpaceRef> {
     match space {
         InterfaceSpaceRef::Named(nominal) => {
-            let ty = import_nominal_type(nominal, types, interner, resolver)?;
+            let ty = import_nominal_type(nominal, types, interner, ctx.resolver)?;
             match types.get(ty) {
                 Type::Space(def_id) => Ok(radix_types::SpaceRef::Named(*def_id)),
                 _ => Err(FileInterfaceError::NominalTypeUnsupported {
@@ -2657,10 +2764,10 @@ pub fn import_space_ref(
             }
         }
         InterfaceSpaceRef::Specialize { base, args } => Ok(radix_types::SpaceRef::Specialize {
-            base: Box::new(import_space_ref(base, types, interner, resolver)?),
+            base: Box::new(import_space_ref_inner(base, types, interner, ctx)?),
             args: args
                 .iter()
-                .map(|arg| import_applied_arg(arg, types, interner, resolver))
+                .map(|arg| import_applied_arg(arg, types, interner, ctx))
                 .collect::<FileInterfaceResult<Vec<_>>>()?,
         }),
         InterfaceSpaceRef::Refine {
@@ -2671,11 +2778,16 @@ pub fn import_space_ref(
             if span.0 > span.1 {
                 return Err(FileInterfaceError::SpaceRefinementInvalid);
             }
-            let base = import_space_ref(base, types, interner, resolver)?;
+            let refinement_identity = ctx
+                .interface_identity
+                .or_else(|| interface_space_ref_identity(base));
+            let base = import_space_ref_inner(base, types, interner, ctx)?;
             let predicate = predicate
                 .as_ref()
                 .map(|predicate| {
-                    let resolver = resolver.ok_or(FileInterfaceError::SpaceRefinementInvalid)?;
+                    let resolver = ctx
+                        .resolver
+                        .ok_or(FileInterfaceError::SpaceRefinementInvalid)?;
                     import_space_predicate_expr(predicate, types, interner, resolver)
                 })
                 .transpose()?;
@@ -2685,25 +2797,40 @@ pub fn import_space_ref(
             {
                 return Err(FileInterfaceError::SpaceRefinementInvalid);
             }
-            let span = types
-                .reserve_imported_space_refinement()
-                .ok_or(FileInterfaceError::SpaceRefinementInvalid)?;
-            if let Some(predicate) = predicate {
-                types.register_space_refinement(span, predicate);
-            }
+            let span = if let Some(predicate) = predicate {
+                let key = radix_types::ImportedSpaceRefinementKey {
+                    interface_identity: imported_refinement_identity(refinement_identity),
+                    base: base.clone(),
+                    source_span: *span,
+                    predicate: predicate.clone(),
+                };
+                if let Some(existing) = types.imported_space_refinement(&key) {
+                    existing
+                } else {
+                    let reserved = types
+                        .reserve_imported_space_refinement()
+                        .ok_or(FileInterfaceError::SpaceRefinementInvalid)?;
+                    types.register_imported_space_refinement(key, reserved, predicate);
+                    reserved
+                }
+            } else {
+                types
+                    .reserve_imported_space_refinement()
+                    .ok_or(FileInterfaceError::SpaceRefinementInvalid)?
+            };
             Ok(radix_types::SpaceRef::Refine {
                 base: Box::new(base),
                 span,
             })
         }
         InterfaceSpaceRef::Mapping { domain, codomain } => Ok(radix_types::SpaceRef::Mapping {
-            domain: Box::new(import_space_ref(domain, types, interner, resolver)?),
-            codomain: Box::new(import_space_ref(codomain, types, interner, resolver)?),
+            domain: Box::new(import_space_ref_inner(domain, types, interner, ctx)?),
+            codomain: Box::new(import_space_ref_inner(codomain, types, interner, ctx)?),
         }),
         InterfaceSpaceRef::Binary { left, op, right } => Ok(radix_types::SpaceRef::Binary {
-            left: Box::new(import_space_ref(left, types, interner, resolver)?),
+            left: Box::new(import_space_ref_inner(left, types, interner, ctx)?),
             op: *op,
-            right: Box::new(import_space_ref(right, types, interner, resolver)?),
+            right: Box::new(import_space_ref_inner(right, types, interner, ctx)?),
         }),
     }
 }
@@ -2836,8 +2963,9 @@ fn import_nominal_type(
 mod callable;
 use callable::{import_interface_callable_inner, snapshot_interface_callable_inner};
 pub use callable::{
-    import_interface_callable_with_resolver, snapshot_interface_callable_with_identity,
-    snapshot_interface_callable_with_resolver, snapshot_interface_generic_params_with_identity,
+    import_interface_callable_with_identity, import_interface_callable_with_resolver,
+    snapshot_interface_callable_with_identity, snapshot_interface_callable_with_resolver,
+    snapshot_interface_generic_params_with_identity,
     snapshot_interface_type_param_constraint_with_identity,
 };
 

@@ -29,7 +29,35 @@ pub fn import_interface_callable_with_resolver(
     interner: &mut Interner,
     resolver: &Resolver,
 ) -> FileInterfaceResult<FuncSig> {
-    import_interface_callable_inner(callable, types, interner, Some(resolver))
+    import_interface_callable_with_identity(callable, types, interner, resolver, None)
+}
+
+/// Rebuild a callable snapshot while attributing imported space refinement witnesses to
+/// `interface_identity` when supplied.
+///
+/// # Errors
+///
+/// Same as [`import_interface_callable_with_resolver`].
+///
+/// # Panics
+///
+/// Can panic if resolver-held type IDs do not belong to the supplied type table.
+pub fn import_interface_callable_with_identity(
+    callable: &InterfaceCallable,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    resolver: &Resolver,
+    interface_identity: Option<&InterfaceLibraryIdentity>,
+) -> FileInterfaceResult<FuncSig> {
+    import_interface_callable_inner(
+        callable,
+        types,
+        interner,
+        super::ImportContext {
+            resolver: Some(resolver),
+            interface_identity,
+        },
+    )
 }
 
 // The decision is independent of arena allocation; applying it is the only effectful step.
@@ -139,16 +167,16 @@ pub(super) fn import_interface_callable_inner(
     callable: &InterfaceCallable,
     types: &mut TypeTable,
     interner: &mut Interner,
-    resolver: Option<&Resolver>,
+    ctx: super::ImportContext<'_>,
 ) -> FileInterfaceResult<FuncSig> {
     if !callable.eligibility_contract_valid() {
         return Err(FileInterfaceError::EligibilityContractInvalid);
     }
-    let ret = import_interface_type_inner(&callable.ret, types, interner, resolver)?;
+    let ret = import_interface_type_inner(&callable.ret, types, interner, ctx)?;
     let err = callable
         .err
         .as_ref()
-        .map(|err| import_interface_type_inner(err, types, interner, resolver))
+        .map(|err| import_interface_type_inner(err, types, interner, ctx))
         .transpose()?;
     let (ret, err) = import_callable_return_shape(callable, ret, err, types);
     Ok(FuncSig {
@@ -167,14 +195,14 @@ pub(super) fn import_interface_callable_inner(
                         &param.constraint,
                         types,
                         interner,
-                        resolver,
+                        ctx,
                     )?,
                     default: param
                         .default
                         .as_ref()
                         .map(|default| match default {
                             InterfaceGenericParamDefault::Typus(snapshot) => {
-                                import_interface_type_inner(snapshot, types, interner, resolver)
+                                import_interface_type_inner(snapshot, types, interner, ctx)
                                     .map(SemanticGenericParamDefault::Type)
                             }
                             InterfaceGenericParamDefault::Magnitudo(value) => {
@@ -204,7 +232,7 @@ pub(super) fn import_interface_callable_inner(
             .iter()
             .map(|param| {
                 Ok(ParamType {
-                    ty: import_interface_type_inner(&param.ty, types, interner, resolver)?,
+                    ty: import_interface_type_inner(&param.ty, types, interner, ctx)?,
                     mode: param.mode,
                     optional: param.optional,
                     sponte: param.sponte,
@@ -488,19 +516,21 @@ fn import_type_param_constraint(
     constraint: &InterfaceTypeParamConstraint,
     types: &mut TypeTable,
     interner: &mut Interner,
-    resolver: Option<&Resolver>,
+    ctx: super::ImportContext<'_>,
 ) -> FileInterfaceResult<TypeParamConstraint> {
     match constraint {
         InterfaceTypeParamConstraint::Any => Ok(TypeParamConstraint::Any),
         InterfaceTypeParamConstraint::OneOf(options) => options
             .iter()
-            .map(|option| import_interface_type_inner(option, types, interner, resolver))
+            .map(|option| import_interface_type_inner(option, types, interner, ctx))
             .collect::<FileInterfaceResult<Vec<_>>>()
             .map(TypeParamConstraint::OneOf),
         InterfaceTypeParamConstraint::Implements(bounds) => {
-            let resolver = resolver.ok_or(FileInterfaceError::NominalTypeUnsupported {
-                kind: InterfaceNominalKind::Interface,
-            })?;
+            let resolver = ctx
+                .resolver
+                .ok_or(FileInterfaceError::NominalTypeUnsupported {
+                    kind: InterfaceNominalKind::Interface,
+                })?;
             bounds
                 .iter()
                 .map(|bound| import_contract_ref_with_resolver(bound, types, interner, resolver))

@@ -1458,3 +1458,145 @@ fn refined_point_snapshot_import_preserves_unknown_predicate_and_unique_witnesse
     assert_ne!(*third_span, known_span);
     assert!(restored.space_refinement(unknown_span).is_none());
 }
+
+#[test]
+fn refined_point_snapshot_import_reuses_witness_for_matching_known_predicate() {
+    use crate::file_interface::{
+        InterfaceSpaceAxisValue, InterfaceSpacePredicateExpr, InterfaceSpaceRef,
+        import_interface_type_with_identity, import_interface_type_with_resolver,
+    };
+    use radix_types::{SpaceAxisValue, SpacePredicateExpr, SpaceRef};
+
+    let mut consumer_types = TypeTable::new();
+    let mut consumer_interner = Interner::new();
+    let mut consumer_resolver = Resolver::new();
+    let id_a = module_identity("geom_a");
+    let id_b = module_identity("geom_b");
+    let mut iface = FileInterface::new().with_identity(id_a.clone());
+    iface.insert(FileExport {
+        name: "Grid".into(),
+        kind: FileExportKind::Space(InterfaceSpaceExport {
+            name: "Grid".into(),
+            params: vec![],
+            axes: vec![],
+            methods: vec![],
+            is_derived: false,
+            domain: None,
+            mapping: None,
+        }),
+    });
+    assert!(
+        consumer_resolver
+            .set_file_interfaces_from_snapshots(
+                &BTreeMap::from([("geom".into(), iface)]),
+                &mut consumer_interner,
+                &mut consumer_types,
+            )
+            .expect("install")
+            .is_empty()
+    );
+
+    let producer_span = (12, 27);
+    let base = InterfaceSpaceRef::Named(InterfaceNominalType {
+        kind: InterfaceNominalKind::Space,
+        kind_guessed: false,
+        name: "Grid".into(),
+        identity: Some(id_a.clone()),
+    });
+    let known_snapshot = InterfaceTypeSnapshot::Point(Box::new(InterfaceSpaceRef::Refine {
+        base: Box::new(base.clone()),
+        span: producer_span,
+        predicate: Some(Box::new(InterfaceSpacePredicateExpr::Value(
+            InterfaceSpaceAxisValue::Bool(false),
+        ))),
+    }));
+    let unknown_snapshot = InterfaceTypeSnapshot::Point(Box::new(InterfaceSpaceRef::Refine {
+        base: Box::new(base),
+        span: producer_span,
+        predicate: None,
+    }));
+
+    let first_ty = import_interface_type_with_resolver(
+        &known_snapshot,
+        &mut consumer_types,
+        &mut consumer_interner,
+        &consumer_resolver,
+    )
+    .expect("first known import");
+    let second_ty = import_interface_type_with_resolver(
+        &known_snapshot,
+        &mut consumer_types,
+        &mut consumer_interner,
+        &consumer_resolver,
+    )
+    .expect("second known import");
+    let same_identity_ty = import_interface_type_with_identity(
+        &known_snapshot,
+        &mut consumer_types,
+        &mut consumer_interner,
+        &consumer_resolver,
+        Some(&id_a),
+    )
+    .expect("explicit matching identity import");
+    let other_identity_ty = import_interface_type_with_identity(
+        &known_snapshot,
+        &mut consumer_types,
+        &mut consumer_interner,
+        &consumer_resolver,
+        Some(&id_b),
+    )
+    .expect("distinct identity import");
+    let unknown_first_ty = import_interface_type_with_resolver(
+        &unknown_snapshot,
+        &mut consumer_types,
+        &mut consumer_interner,
+        &consumer_resolver,
+    )
+    .expect("first unknown import");
+    let unknown_second_ty = import_interface_type_with_resolver(
+        &unknown_snapshot,
+        &mut consumer_types,
+        &mut consumer_interner,
+        &consumer_resolver,
+    )
+    .expect("second unknown import");
+
+    let point_space = |ty| match consumer_types.get(ty) {
+        Type::Point(space) => space.clone(),
+        other => panic!("expected point type, got {other:?}"),
+    };
+    let first_ref = point_space(first_ty);
+    let second_ref = point_space(second_ty);
+    let same_identity_ref = point_space(same_identity_ty);
+    let other_identity_ref = point_space(other_identity_ty);
+    let unknown_first_ref = point_space(unknown_first_ty);
+    let unknown_second_ref = point_space(unknown_second_ty);
+
+    assert_eq!(first_ty, second_ty);
+    assert_eq!(first_ty, same_identity_ty);
+    assert!(consumer_types.space_refs_equal(&first_ref, &second_ref));
+    assert!(consumer_types.space_refs_equal(&first_ref, &same_identity_ref));
+    assert!(!consumer_types.space_refs_equal(&first_ref, &other_identity_ref));
+    assert!(!consumer_types.space_refs_equal(&first_ref, &unknown_first_ref));
+    assert!(!consumer_types.space_refs_equal(&unknown_first_ref, &unknown_second_ref));
+
+    let SpaceRef::Refine {
+        span: known_span, ..
+    } = first_ref
+    else {
+        panic!("expected refined space")
+    };
+    let SpaceRef::Refine {
+        span: unknown_span, ..
+    } = unknown_first_ref
+    else {
+        panic!("expected refined space")
+    };
+    assert_ne!(known_span, producer_span);
+    assert_ne!(unknown_span, producer_span);
+    assert_eq!(
+        consumer_types.space_refinement(known_span),
+        Some(&SpacePredicateExpr::Value(SpaceAxisValue::Bool(false)))
+    );
+    assert!(consumer_types.space_refinement(unknown_span).is_none());
+}

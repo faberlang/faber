@@ -782,11 +782,12 @@ impl Resolver {
                 FileExportKind::Const(snapshot, _) => (snapshot, Vec::new()),
                 _ => continue,
             };
-            let ty = match import_interface_type_with_resolver(
+            let ty = match crate::file_interface::import_interface_type_with_identity(
                 snapshot,
                 ctx.types,
                 ctx.interner,
                 self,
+                imported.identity.as_ref(),
             ) {
                 Ok(ty) => ty,
                 Err(err) => {
@@ -813,6 +814,7 @@ impl Resolver {
                     self.register_imported_generic_param_descriptors(
                         id,
                         &alias.params,
+                        imported.identity.as_ref(),
                         ctx.types,
                         ctx.interner,
                     );
@@ -934,8 +936,13 @@ impl Resolver {
         for axis in &space.axes {
             let axis_name = ctx.interner.intern(&axis.name);
             if let Some(axis_def_id) = self.space_axis_def_id(space_def_id, axis_name)
-                && let Ok(ty) =
-                    import_interface_type_with_resolver(&axis.ty, ctx.types, ctx.interner, self)
+                && let Ok(ty) = crate::file_interface::import_interface_type_with_identity(
+                    &axis.ty,
+                    ctx.types,
+                    ctx.interner,
+                    self,
+                    imported.identity.as_ref(),
+                )
                 && let Some(sym) = self.get_symbol_mut(axis_def_id)
                 && sym.ty.is_none()
             {
@@ -945,8 +952,13 @@ impl Resolver {
         for method in &space.methods {
             let method_name = ctx.interner.intern(&method.name);
             if let Some(method_def_id) = self.space_method_def_id(space_def_id, method_name)
-                && let Ok(ret) =
-                    import_interface_type_with_resolver(&method.ret, ctx.types, ctx.interner, self)
+                && let Ok(ret) = crate::file_interface::import_interface_type_with_identity(
+                    &method.ret,
+                    ctx.types,
+                    ctx.interner,
+                    self,
+                    imported.identity.as_ref(),
+                )
                 && let Some(sym) = self.get_symbol_mut(method_def_id)
                 && sym.ty.is_none()
             {
@@ -955,27 +967,30 @@ impl Resolver {
         }
         if let Some(mapping) = &space.mapping {
             let imported = (|| {
-                let domain = crate::file_interface::import_space_ref(
+                let domain = crate::file_interface::import_space_ref_with_identity(
                     &mapping.domain,
                     ctx.types,
                     ctx.interner,
                     Some(self),
+                    imported.identity.as_ref(),
                 )?;
-                let codomain = crate::file_interface::import_space_ref(
+                let codomain = crate::file_interface::import_space_ref_with_identity(
                     &mapping.codomain,
                     ctx.types,
                     ctx.interner,
                     Some(self),
+                    imported.identity.as_ref(),
                 )?;
                 let alias = mapping
                     .alias
                     .as_ref()
                     .map(|reference| {
-                        crate::file_interface::import_space_ref(
+                        crate::file_interface::import_space_ref_with_identity(
                             reference,
                             ctx.types,
                             ctx.interner,
                             Some(self),
+                            imported.identity.as_ref(),
                         )
                     })
                     .transpose()?;
@@ -1229,6 +1244,7 @@ impl Resolver {
             self.register_imported_generic_param_descriptors(
                 def_id,
                 &strukt.params,
+                imported.identity.as_ref(),
                 ctx.types,
                 ctx.interner,
             );
@@ -1250,10 +1266,17 @@ impl Resolver {
                 self.register_imported_generic_param_descriptors(
                     enum_def,
                     &nominal.params,
+                    imported.identity.as_ref(),
                     ctx.types,
                     ctx.interner,
                 );
-                self.import_enum_variants_partial(enum_def, nominal, ctx.types, ctx.interner);
+                self.import_enum_variants_partial(
+                    enum_def,
+                    nominal,
+                    imported.identity.as_ref(),
+                    ctx.types,
+                    ctx.interner,
+                );
             }
         }
     }
@@ -1314,6 +1337,7 @@ impl Resolver {
             self.register_imported_generic_param_descriptors(
                 def_id,
                 &nominal.params,
+                imported.identity.as_ref(),
                 ctx.types,
                 ctx.interner,
             );
@@ -1326,6 +1350,7 @@ impl Resolver {
         &mut self,
         def_id: DefId,
         params: &[InterfaceGenericParam],
+        identity: Option<&InterfaceLibraryIdentity>,
         types: &mut TypeTable,
         interner: &mut radix_lexer::Interner,
     ) {
@@ -1334,9 +1359,11 @@ impl Resolver {
             .map(|param| {
                 let default = param.default.as_ref().and_then(|default| match default {
                     crate::file_interface::InterfaceGenericParamDefault::Typus(snapshot) => {
-                        import_interface_type_with_resolver(snapshot, types, interner, self)
-                            .ok()
-                            .map(radix_types::SemanticGenericParamDefault::Type)
+                        crate::file_interface::import_interface_type_with_identity(
+                            snapshot, types, interner, self, identity,
+                        )
+                        .ok()
+                        .map(radix_types::SemanticGenericParamDefault::Type)
                     }
                     crate::file_interface::InterfaceGenericParamDefault::Magnitudo(value) => {
                         Some(radix_types::SemanticGenericParamDefault::Size(*value))
@@ -1414,6 +1441,7 @@ impl Resolver {
     ) {
         let requirements = self.import_tensor_edge_policy_requirements(
             &callable.tensor_edge_policy_requirements,
+            imported.identity.as_ref(),
             ctx.types,
             ctx.interner,
         );
@@ -1429,7 +1457,13 @@ impl Resolver {
             };
             &signature_only
         };
-        let sig = import_interface_callable_with_resolver(signature, ctx.types, ctx.interner, self);
+        let sig = crate::file_interface::import_interface_callable_with_identity(
+            signature,
+            ctx.types,
+            ctx.interner,
+            self,
+            imported.identity.as_ref(),
+        );
         let (sig, requirements) = match (sig, requirements) {
             (Ok(sig), Ok(requirements)) => (sig, requirements),
             (Err(err), _) | (_, Err(err)) => {
@@ -1513,6 +1547,7 @@ impl Resolver {
     fn import_tensor_edge_policy_requirements(
         &self,
         requirements: &[crate::file_interface::InterfaceTensorEdgePolicyRequirement],
+        identity: Option<&InterfaceLibraryIdentity>,
         types: &mut TypeTable,
         interner: &mut radix_lexer::Interner,
     ) -> Result<Vec<TensorEdgePolicyRequirement>, FileInterfaceError> {
@@ -1521,11 +1556,12 @@ impl Resolver {
             .map(|requirement| {
                 let policy_param = interner.intern(&requirement.policy_param);
                 let policy_type = types.intern(Type::Param(policy_param));
-                let element_type = import_interface_type_with_resolver(
+                let element_type = crate::file_interface::import_interface_type_with_identity(
                     &requirement.element_type,
                     types,
                     interner,
                     self,
+                    identity,
                 )?;
                 Ok(TensorEdgePolicyRequirement {
                     policy_type,
@@ -1620,18 +1656,21 @@ impl Resolver {
         types: &mut TypeTable,
     ) {
         let mut routes = Vec::new();
-        for export in interfaces
-            .values()
-            .flat_map(|interface| interface.routes.values())
-        {
+        for (identity, export) in interfaces.values().flat_map(|interface| {
+            interface
+                .routes
+                .values()
+                .map(move |export| (interface.identity.as_ref(), export))
+        }) {
             let import = |snapshot: Option<&crate::file_interface::InterfaceTypeSnapshot>,
                           fallback: radix_types::Primitive,
                           types: &mut TypeTable,
                           interner: &mut radix_lexer::Interner| {
                 match snapshot {
-                    Some(snapshot) => {
-                        import_interface_type_with_resolver(snapshot, types, interner, self).ok()
-                    }
+                    Some(snapshot) => crate::file_interface::import_interface_type_with_identity(
+                        snapshot, types, interner, self, identity,
+                    )
+                    .ok(),
                     None => Some(types.primitive(fallback)),
                 }
             };
@@ -1653,7 +1692,9 @@ impl Resolver {
             };
             let error = match export.error.as_ref() {
                 Some(snapshot) => {
-                    match import_interface_type_with_resolver(snapshot, types, interner, self) {
+                    match crate::file_interface::import_interface_type_with_identity(
+                        snapshot, types, interner, self, identity,
+                    ) {
                         Ok(ty) => Some(ty),
                         Err(_) => continue,
                     }
@@ -1864,6 +1905,7 @@ impl Resolver {
         &mut self,
         enum_def: DefId,
         nominal: &InterfaceNominalExport,
+        identity: Option<&InterfaceLibraryIdentity>,
         types: &mut TypeTable,
         interner: &mut radix_lexer::Interner,
     ) {
@@ -1885,15 +1927,17 @@ impl Resolver {
                     .iter()
                     .filter_map(|field| {
                         if let Ok((ty, init)) =
-                            import_interface_type_with_resolver(&field.ty, types, interner, self)
-                                .and_then(|ty| {
-                                    let init = field
-                                        .default
-                                        .as_ref()
-                                        .map(|default| default.import(types, interner, self))
-                                        .transpose()?;
-                                    Ok((ty, init))
-                                })
+                            crate::file_interface::import_interface_type_with_identity(
+                                &field.ty, types, interner, self, identity,
+                            )
+                            .and_then(|ty| {
+                                let init = field
+                                    .default
+                                    .as_ref()
+                                    .map(|default| default.import(types, interner, self))
+                                    .transpose()?;
+                                Ok((ty, init))
+                            })
                         {
                             Some(ImportedFileStructField {
                                 name: interner.intern(&field.name),
@@ -1925,13 +1969,15 @@ impl Resolver {
             .shared_fields
             .iter()
             .filter_map(|field| {
-                import_interface_type_with_resolver(&field.ty, types, interner, self)
-                    .ok()
-                    .map(|ty| CommuneField {
-                        name: interner.intern(&field.name),
-                        ty,
-                        span: Span::default(),
-                    })
+                crate::file_interface::import_interface_type_with_identity(
+                    &field.ty, types, interner, self, identity,
+                )
+                .ok()
+                .map(|ty| CommuneField {
+                    name: interner.intern(&field.name),
+                    ty,
+                    span: Span::default(),
+                })
             })
             .collect();
         self.declarations.commune_fields.insert(enum_def, commune);
@@ -1984,11 +2030,12 @@ impl Resolver {
             }
             let projected_surfaces =
                 projected_member_names(locale_pack, identity, Some(owner), kind, &method.name);
-            let sig = match import_interface_callable_with_resolver(
+            let sig = match crate::file_interface::import_interface_callable_with_identity(
                 &method.callable,
                 types,
                 interner,
                 self,
+                identity,
             ) {
                 Ok(sig) => sig,
                 Err(err) => {
@@ -2174,7 +2221,9 @@ impl Resolver {
                 kind,
                 &field.name,
             );
-            let ty = match import_interface_type_with_resolver(&field.ty, types, interner, self) {
+            let ty = match crate::file_interface::import_interface_type_with_identity(
+                &field.ty, types, interner, self, identity,
+            ) {
                 Ok(ty) => ty,
                 Err(err) => {
                     skipped.push(FileInterfaceSkippedExport::from_error(

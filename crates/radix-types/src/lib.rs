@@ -180,10 +180,10 @@ pub use schema_subset::{
 };
 /// Typed space axis domain specifications, defined in `space.rs`.
 pub use space::{
-    DecodedSpacePoint, DensePosition, EXACT_COUNT_BUDGET, MemberOrdinal, SpaceAxisDomain,
-    SpaceAxisSpec, SpaceAxisValue, SpaceCapacityError, SpaceCardinality,
-    SpaceCardinalityUnknownReason, SpaceCoordinateCodec, SpaceDecodeError, SpaceDenseLayout,
-    SpaceDomainMetrics, SpaceDomainSpec, SpaceMethodSpec, SpacePredicateBinOp,
+    DecodedSpacePoint, DensePosition, EXACT_COUNT_BUDGET, ImportedSpaceRefinementKey,
+    MemberOrdinal, SpaceAxisDomain, SpaceAxisSpec, SpaceAxisValue, SpaceCapacityError,
+    SpaceCardinality, SpaceCardinalityUnknownReason, SpaceCoordinateCodec, SpaceDecodeError,
+    SpaceDenseLayout, SpaceDomainMetrics, SpaceDomainSpec, SpaceMethodSpec, SpacePredicateBinOp,
     SpacePredicateEvalError, SpacePredicateExpr, SpacePredicateUnOp, SpaceSpecializeError,
 };
 /// Semantic type carriers, arena storage, and type-family catalogs, defined in `types.rs`.

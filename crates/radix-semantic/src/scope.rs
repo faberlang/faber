@@ -61,8 +61,7 @@ use crate::file_interface::{
     InterfaceBuiltinNominal, InterfaceConstValue, InterfaceDeviceContract,
     InterfaceEligibilityContract, InterfaceGenericParam, InterfaceLibraryIdentity,
     InterfaceMemberKind, InterfaceMethodExport, InterfaceNominalExport, InterfaceNominalKind,
-    InterfaceStructExport, InterfaceUnavailable, import_interface_callable_with_resolver,
-    import_interface_type_with_resolver,
+    InterfaceStructExport, InterfaceUnavailable,
 };
 use crate::locale::LocalePack;
 use crate::passes::visibility_annotation::VisibilityTier;

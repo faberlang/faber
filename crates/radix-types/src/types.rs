@@ -264,6 +264,10 @@ pub struct TypeTable {
     /// preserve refinements across type aliases, return types, and specialization.
     /// Transient per-analysis fact; never serialized into [`TypeTableSnapshot`].
     pub(crate) space_refinements: FxHashMap<(u32, u32), crate::space::SpacePredicateExpr>,
+    /// Consumer-local refinement witnesses keyed by `(interface identity, base, source span, predicate)`.
+    /// Transient per-analysis fact; never serialized into [`TypeTableSnapshot`].
+    pub(crate) imported_space_refinements:
+        FxHashMap<crate::space::ImportedSpaceRefinementKey, (u32, u32)>,
     /// Consumer-local refinement identities reserved even when their predicate is unknown.
     pub(crate) reserved_space_refinements: FxHashSet<(u32, u32)>,
     /// Next synthetic identity to consider, descending through the full u32 space.
