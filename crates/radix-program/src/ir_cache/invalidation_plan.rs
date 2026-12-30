@@ -2233,6 +2233,9 @@ fn compute_space_bodies_digest(
                     self.hasher.update(&[5]);
                     self.hash_str(&format!("{op:?}"));
                 }
+                HirSpaceExprKind::Mapping { .. } => {
+                    self.hasher.update(&[6]);
+                }
             }
             walk_space_expr(self, space);
         }

@@ -1557,6 +1557,13 @@ pub enum HirSpaceExprKind {
         /// Right operand.
         right: Box<HirSpaceExpr>,
     },
+    /// Finite total functions from the domain to the codomain.
+    Mapping {
+        /// Input space.
+        domain: Box<HirSpaceExpr>,
+        /// Output space.
+        codomain: Box<HirSpaceExpr>,
+    },
 }
 
 /// Top-level constant declaration.

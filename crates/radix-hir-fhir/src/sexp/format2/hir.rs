@@ -665,6 +665,19 @@ pub(super) fn encode_space_expr(
 
     let kind_path = child(path, "kind");
     let kind = match &expr.kind {
+        K::Mapping { domain, codomain } => {
+            let mapping_path = child(&kind_path, "space-mapping");
+            let mut record = RecordBuilder::new("space-mapping", &mapping_path)?;
+            record.field(
+                "domain",
+                encode_space_expr(domain, interner, &child(&mapping_path, "domain"))?,
+            );
+            record.field(
+                "codomain",
+                encode_space_expr(codomain, interner, &child(&mapping_path, "codomain"))?,
+            );
+            record.build()?
+        }
         K::Named { def_id, path: segs } => {
             let named_path = child(&kind_path, "space-named");
             let mut record = RecordBuilder::new("space-named", &named_path)?;

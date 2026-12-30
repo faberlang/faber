@@ -682,6 +682,34 @@ fn derived_expr<'a>(result: &'a ParseResult) -> &'a radix_syntax::SpaceExpr {
 }
 
 #[test]
+fn space_mapping_operands_spans_and_locale_parity() {
+    use radix_syntax::SpaceExprKind;
+    for (source, result) in [
+        (
+            "space Logic = pkg.Frame<size 8>→Pixel→Color\n",
+            parse_en("space Logic = pkg.Frame<size 8>→Pixel→Color\n"),
+        ),
+        (
+            "spatium Logic = pkg.Frame<magnitudo 8>→Pixel→Color\n",
+            parse_la("spatium Logic = pkg.Frame<magnitudo 8>→Pixel→Color\n"),
+        ),
+    ] {
+        let expr = derived_expr(&result);
+        let SpaceExprKind::Mapping { domain, codomain } = &expr.kind else {
+            panic!("mapping")
+        };
+        assert!(slice_span(source, domain.span).starts_with("pkg.Frame<"));
+        assert_eq!(slice_span(source, codomain.span), "Pixel→Color");
+        assert!(matches!(domain.kind, SpaceExprKind::Specialize { .. }));
+        assert!(matches!(codomain.kind, SpaceExprKind::Mapping { .. }));
+    }
+    let point = parse_en("fn f(point<A→B> p) → point<A→B> { return p }\n");
+    assert!(point.success(), "{:?}", point.errors);
+    let outside = parse_en("let signed x ← A → B\n");
+    assert!(!outside.success());
+}
+
+#[test]
 fn space_point_algebra_derived_specialization_and_refinement_en_la() {
     use radix_syntax::{GenericArgExpr, ShapeExpr, SpaceExprKind};
 
@@ -770,6 +798,13 @@ fn space_point_algebra_binary_precedence_and_associativity() {
             SpaceExprKind::Refine { base, .. } => {
                 format!("{}{{..}}", render(interner, base))
             }
+            SpaceExprKind::Mapping { domain, codomain } => {
+                format!(
+                    "({} → {})",
+                    render(interner, domain),
+                    render(interner, codomain)
+                )
+            }
             SpaceExprKind::Binary { left, op, right } => {
                 let sym = match op {
                     SpaceBinOp::Product => "×",
@@ -800,6 +835,13 @@ fn space_point_algebra_binary_precedence_and_associativity() {
         ("space S = A × B { with edge ≡ 2 }\n", "[A × B{..}]"),
         ("space S = (A × B) { with edge ≡ 2 }\n", "([A × B]){..}"),
         ("space S = (A ∪ B) × C\n", "[([A ∪ B]) × C]"),
+        ("space S = Frame→Pixel→Color\n", "(Frame → (Pixel → Color))"),
+        (
+            "space S = (Left × Right) → Bit\n",
+            "(([Left × Right]) → Bit)",
+        ),
+        ("space S = A ∪ B → C ∖ D\n", "([A ∪ B] → [C ∖ D])"),
+        ("space S = A → (B → C)\n", "(A → ((B → C)))"),
     ];
 
     for (source, expected) in cases {
@@ -1057,6 +1099,16 @@ fn space_point_algebra_malformed_recovery_preserves_next_decl() {
             true,
         ),
         (
+            "space Broken = A →\nspace Next {\n    axis size n ∈ [1]\n}\n",
+            DiagnosticId::SpaceExprExpected,
+            true,
+        ),
+        (
+            "space Broken = → B\nspace Next {\n    axis size n ∈ [1]\n}\n",
+            DiagnosticId::SpaceExprExpected,
+            true,
+        ),
+        (
             "space Broken = A ∖\nfn after() → signed { return 1 }\n",
             DiagnosticId::SpaceExprExpected,
             false,
@@ -1093,6 +1145,11 @@ fn space_point_algebra_malformed_recovery_preserves_next_decl() {
         ),
         (
             "let _ p ← point<A ∖> { edge ← 4 }\nspace Next {\n    axis size n ∈ [1]\n}\n",
+            DiagnosticId::SpaceExprExpected,
+            true,
+        ),
+        (
+            "let _ p ← point<A →> { edge ← 4 }\nspace Next {\n    axis size n ∈ [1]\n}\n",
             DiagnosticId::SpaceExprExpected,
             true,
         ),

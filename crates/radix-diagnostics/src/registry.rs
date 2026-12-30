@@ -2218,6 +2218,7 @@ define_diagnostic_registry! {
     (SpaceMapElementUnsupported, "E2036", Error),
     (SpaceRelationNotProvable, "E2037", Error),
     (RationalOperatorRefused, "E2038", Error),
+    (SpaceMappingNotImplemented, "E2039", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

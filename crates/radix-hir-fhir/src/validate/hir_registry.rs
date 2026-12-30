@@ -476,7 +476,11 @@ pub(crate) fn collect_hir_registry_for_hir<'a>(
                     collect_expr(&constraint.predicate, registry);
                 }
             }
-            radix_hir::HirSpaceExprKind::Binary { left, right, .. } => {
+            radix_hir::HirSpaceExprKind::Mapping {
+                domain: left,
+                codomain: right,
+            }
+            | radix_hir::HirSpaceExprKind::Binary { left, right, .. } => {
                 collect_space_expr_ids(left, registry);
                 collect_space_expr_ids(right, registry);
             }

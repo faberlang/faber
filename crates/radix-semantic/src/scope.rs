@@ -3253,7 +3253,11 @@ impl Resolver {
                 | radix_syntax::SpaceExprKind::Refine { base: inner, .. } => {
                     visit_expr(resolver, inner, seen_axes, out);
                 }
-                radix_syntax::SpaceExprKind::Binary { left, right, .. } => {
+                radix_syntax::SpaceExprKind::Mapping {
+                    domain: left,
+                    codomain: right,
+                }
+                | radix_syntax::SpaceExprKind::Binary { left, right, .. } => {
                     visit_expr(resolver, left, seen_axes, out);
                     visit_expr(resolver, right, seen_axes, out);
                 }

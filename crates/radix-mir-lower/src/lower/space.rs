@@ -1231,7 +1231,7 @@ fn collect_hir_space_refine_constraints<'a>(space: &'a HirSpaceExpr, out: &mut V
             collect_hir_space_refine_constraints(base, out);
             out.push(constraints);
         }
-        HirSpaceExprKind::Binary { .. } => {}
+        HirSpaceExprKind::Binary { .. } | HirSpaceExprKind::Mapping { .. } => {}
     }
 }
 

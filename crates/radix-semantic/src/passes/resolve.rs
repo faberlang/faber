@@ -244,7 +244,11 @@ fn collect_space_expr_deps(
         | radix_syntax::SpaceExprKind::Refine { base: inner, .. } => {
             collect_space_expr_deps(resolver, inner, deps);
         }
-        radix_syntax::SpaceExprKind::Binary { left, right, .. } => {
+        radix_syntax::SpaceExprKind::Mapping {
+            domain: left,
+            codomain: right,
+        }
+        | radix_syntax::SpaceExprKind::Binary { left, right, .. } => {
             collect_space_expr_deps(resolver, left, deps);
             collect_space_expr_deps(resolver, right, deps);
         }

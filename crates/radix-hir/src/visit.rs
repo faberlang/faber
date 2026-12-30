@@ -364,7 +364,11 @@ pub fn walk_space_expr<V: HirVisitor>(visitor: &mut V, space: &HirSpaceExpr) {
                 visitor.visit_space_constraint(constraint);
             }
         }
-        HirSpaceExprKind::Binary { left, right, .. } => {
+        HirSpaceExprKind::Mapping {
+            domain: left,
+            codomain: right,
+        }
+        | HirSpaceExprKind::Binary { left, right, .. } => {
             visitor.visit_space_expr(left);
             visitor.visit_space_expr(right);
         }
@@ -1429,7 +1433,11 @@ pub fn walk_space_expr_mut<V: HirVisitorMut>(visitor: &mut V, space: &mut HirSpa
                 visitor.visit_space_constraint_mut(constraint);
             }
         }
-        HirSpaceExprKind::Binary { left, right, .. } => {
+        HirSpaceExprKind::Mapping {
+            domain: left,
+            codomain: right,
+        }
+        | HirSpaceExprKind::Binary { left, right, .. } => {
             visitor.visit_space_expr_mut(left);
             visitor.visit_space_expr_mut(right);
         }

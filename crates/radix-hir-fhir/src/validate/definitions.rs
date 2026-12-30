@@ -423,7 +423,11 @@ pub(super) fn collect_space_expr_defs(
                 collect_expr_defs(&constraint.predicate, registry);
             }
         }
-        radix_hir::HirSpaceExprKind::Binary { left, right, .. } => {
+        radix_hir::HirSpaceExprKind::Mapping {
+            domain: left,
+            codomain: right,
+        }
+        | radix_hir::HirSpaceExprKind::Binary { left, right, .. } => {
             collect_space_expr_defs(left, registry);
             collect_space_expr_defs(right, registry);
         }

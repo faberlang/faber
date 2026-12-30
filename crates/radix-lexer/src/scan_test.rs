@@ -1164,6 +1164,28 @@ fn lexes_arrow_shift_operators() {
 }
 
 #[test]
+fn lexes_space_mapping_arrow_without_whitespace() {
+    for source in ["A→B ↦ C ⇒ D", "A → B ↦ C ⇒ D"] {
+        let result = lex(source);
+        assert!(result.errors.is_empty());
+        let kinds: Vec<_> = result.tokens.iter().map(|t| &t.kind).collect();
+        assert!(matches!(
+            kinds.as_slice(),
+            [
+                TokenKind::Ident(_),
+                TokenKind::Arrow,
+                TokenKind::Ident(_),
+                TokenKind::Conversio,
+                TokenKind::Ident(_),
+                TokenKind::BitwiseShr,
+                TokenKind::Ident(_),
+                TokenKind::Eof
+            ]
+        ));
+    }
+}
+
+#[test]
 fn lexes_bang_prefix_operators() {
     let result = lex("! ![ !(");
     assert!(result.errors.is_empty());

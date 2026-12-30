@@ -211,7 +211,11 @@ impl TypeChecker<'_> {
             HirSpaceExprKind::Paren(inner)
             | HirSpaceExprKind::Specialize { base: inner, .. }
             | HirSpaceExprKind::Refine { base: inner, .. } => self.space_expr_bases_ready(inner),
-            HirSpaceExprKind::Binary { left, right, .. } => {
+            HirSpaceExprKind::Mapping {
+                domain: left,
+                codomain: right,
+            }
+            | HirSpaceExprKind::Binary { left, right, .. } => {
                 self.space_expr_bases_ready(left) && self.space_expr_bases_ready(right)
             }
         }
@@ -358,6 +362,14 @@ impl TypeChecker<'_> {
     ) -> Option<SpaceDomainSpec> {
         let span = expr.span;
         match &mut expr.kind {
+            HirSpaceExprKind::Mapping { .. } => {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    DiagnosticId::SpaceMappingNotImplemented,
+                    span,
+                );
+                None
+            }
             HirSpaceExprKind::Named { def_id, .. } => {
                 def_id.and_then(|id| self.types.space_domain(id).cloned())
             }
@@ -552,7 +564,11 @@ impl TypeChecker<'_> {
                 | HirSpaceExprKind::Refine { base: inner, .. } => {
                     visit(tc, inner, seen, out);
                 }
-                HirSpaceExprKind::Binary { left, right, .. } => {
+                HirSpaceExprKind::Mapping {
+                    domain: left,
+                    codomain: right,
+                }
+                | HirSpaceExprKind::Binary { left, right, .. } => {
                     visit(tc, left, seen, out);
                     visit(tc, right, seen, out);
                 }
@@ -2877,7 +2893,11 @@ fn hir_space_expr_bases_ready(expr: &HirSpaceExpr, resolver: &Resolver, types: &
         | HirSpaceExprKind::Refine { base: inner, .. } => {
             hir_space_expr_bases_ready(inner, resolver, types)
         }
-        HirSpaceExprKind::Binary { left, right, .. } => {
+        HirSpaceExprKind::Mapping {
+            domain: left,
+            codomain: right,
+        }
+        | HirSpaceExprKind::Binary { left, right, .. } => {
             hir_space_expr_bases_ready(left, resolver, types)
                 && hir_space_expr_bases_ready(right, resolver, types)
         }
@@ -3100,6 +3120,7 @@ fn reconstruct_hir_space_expr(
     error_type: TypeId,
 ) -> Option<SpaceDomainSpec> {
     match &expr.kind {
+        HirSpaceExprKind::Mapping { .. } => None,
         HirSpaceExprKind::Named { def_id, .. } => {
             def_id.and_then(|id| types.space_domain(id).cloned())
         }

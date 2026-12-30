@@ -622,6 +622,7 @@ fn lower_space_expr_to_ref(
     types: &mut TypeTable,
 ) -> Result<Option<radix_types::SpaceRef>, TypeLowerError> {
     match &space.kind {
+        radix_syntax::SpaceExprKind::Mapping { .. } => Ok(None),
         radix_syntax::SpaceExprKind::Named(path) => Ok(resolver
             .resolve_space_path_def_id(path)
             .map(radix_types::SpaceRef::Named)),

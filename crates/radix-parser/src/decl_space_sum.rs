@@ -157,13 +157,30 @@ impl Parser {
     /// 2. Product (`×`)
     /// 3. Intersection (`∩`)
     /// 4. Union (`∪`) and Difference (`∖`), same precedence, left-associative
+    /// 5. Function space (`→`), right-associative
     pub(crate) fn parse_space_expr(&mut self) -> Result<SpaceExpr, ParseError> {
         let start = self.current_span();
         self.nested(
             ParseErrorKind::TypeInvalid,
             start,
-            Self::parse_space_union_expr,
+            Self::parse_space_mapping_expr,
         )
+    }
+
+    fn parse_space_mapping_expr(&mut self) -> Result<SpaceExpr, ParseError> {
+        let domain = self.parse_space_union_expr()?;
+        if !self.eat(&TokenKind::Arrow) {
+            return Ok(domain);
+        }
+        let codomain = self.parse_space_expr()?;
+        let span = domain.span.merge(codomain.span);
+        Ok(SpaceExpr {
+            kind: SpaceExprKind::Mapping {
+                domain: Box::new(domain),
+                codomain: Box::new(codomain),
+            },
+            span,
+        })
     }
 
     pub(super) fn parse_space_union_expr(&mut self) -> Result<SpaceExpr, ParseError> {

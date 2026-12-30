@@ -459,6 +459,57 @@ fn sample_space_fixture(
 }
 
 #[test]
+fn mapping_space_roundtrips_wire_formats() {
+    let provider = DefId(USER_DEF_ID_BASE + 900);
+    let (mut artifact, ext, _, _, _) = sample_space_fixture(provider);
+    let HirItemKind::Space(sub) = &mut artifact.hir.items[1].kind else {
+        panic!("space")
+    };
+    let derived = sub.derived.as_mut().unwrap();
+    let HirSpaceExprKind::Refine { base, .. } = &mut derived.kind else {
+        panic!("refine")
+    };
+    let HirSpaceExprKind::Specialize { base, .. } = &mut base.kind else {
+        panic!("specialize")
+    };
+    let HirSpaceExprKind::Paren(inner) = &mut base.kind else {
+        panic!("paren")
+    };
+    let HirSpaceExprKind::Binary { left, right, .. } = &inner.kind else {
+        panic!("binary")
+    };
+    inner.kind = HirSpaceExprKind::Mapping {
+        domain: left.clone(),
+        codomain: right.clone(),
+    };
+
+    validate_hir_artifact_with_external_defs(&artifact, &ext).expect("mapping validates");
+    let text = encode_sexp(&artifact).expect("encode");
+    assert!(text.contains("mapping"));
+    let decoded = decode_sexp_with_external_defs(&text, &ext).expect("decode");
+    assert_eq!(decoded.hir, artifact.hir);
+    let canonical = encode_canonical_sexp(&artifact).expect("encode canonical");
+    let decoded =
+        decode_canonical_sexp_with_external_defs(&canonical, &ext).expect("decode canonical");
+    assert_eq!(decoded.artifact.hir, artifact.hir);
+    let canonical = encode_canonical_bfab(&artifact).expect("encode BFAB");
+    let decoded = decode_canonical_bfab_with_external_defs(&canonical, &ext).expect("decode BFAB");
+    assert_eq!(decoded.artifact.hir, artifact.hir);
+    let bytes = postcard::to_allocvec(&artifact).expect("encode postcard");
+    let decoded: HirArtifact = postcard::from_bytes(&bytes).expect("decode postcard");
+    assert_eq!(decoded.hir, artifact.hir);
+
+    if let HirItemKind::Space(grid) = &mut artifact.hir.items[0].kind {
+        let int_ty = grid.axes[0].ty;
+        grid.axes[0].domain = lit_int(1, int_ty, 8, Span::new(10, 14));
+        grid.axes[1].domain = lit_int(4, int_ty, 16, Span::new(20, 25));
+    }
+    let text = encode_format2_sexp(&artifact).expect("format 2");
+    assert!(text.contains("space-mapping"));
+    parse_text(&text).expect("format 2 syntax");
+}
+
+#[test]
 fn multi_module_space_roundtrips_all_formats_preserving_identities_and_order() {
     let provider_space_def = DefId(USER_DEF_ID_BASE + 900);
     let (artifact, ext, local_grid_def, row_axis_def, area_method_def) =

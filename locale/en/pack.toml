@@ -9151,6 +9151,10 @@ help = "make each coordinate or range bound match the axis's declared type"
 message = "invalid `{spatium}` specialization on axis `{axis}`: {reason}"
 help = "supply `{magnitudo}` arguments that keep every axis domain expression valid"
 
+[diagnostics.E2039]
+message = "finite function spaces are not yet supported"
+help = "use another space until function-space semantics are implemented"
+
 [diagnostics.E2008]
 message = "invalid result type `{ty}` for `{spatium}` method `{method}`"
 help = "return a concrete value type such as `{magnitudo}`, an integer, float, boolean, or text type"

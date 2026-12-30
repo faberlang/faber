@@ -2124,3 +2124,4 @@ E2035	TargetedControlCrossesBoundary	Error	SEM010	targeted_control_crosses_bound
 E2036	SpaceMapElementUnsupported	Error			active
 E2037	SpaceRelationNotProvable	Error			active
 E2038	RationalOperatorRefused	Error			active
+E2039	SpaceMappingNotImplemented	Error			active
