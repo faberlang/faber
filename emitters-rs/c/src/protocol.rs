@@ -12,6 +12,9 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// Canonical `+++ sexp hir` wire schema version expected by `radix-hir-fhir`.
 pub const HIR_SCHEMA_VERSION: u32 = radix_hir_fhir::SCHEMA_VERSION;
 
+/// Test-emission capability contract version advertised in `capabilities.test_emission`.
+pub const TEST_EMISSION_VERSION: u32 = 1;
+
 /// Target name advertised to `faber` plugin discovery.
 pub const TARGET_NAME: &str = "c";
 
@@ -30,6 +33,13 @@ pub const BUILD_BINARY_EXTENSION: &str = "exe";
 #[cfg(not(windows))]
 pub const BUILD_BINARY_EXTENSION: &str = "";
 
+/// Explicit v1 test-emission capability advertising `--with-tests` as unsupported.
+#[derive(Debug, Serialize)]
+pub struct TestEmissionCapability {
+    pub version: u32,
+    pub supported: bool,
+}
+
 /// Versioned JSON capabilities descriptor printed by `faber-emit-c capabilities`.
 #[derive(Debug, Serialize)]
 #[allow(clippy::struct_excessive_bools)]
@@ -46,6 +56,7 @@ pub struct Capabilities {
     pub host_float_widen: bool,
     pub input_tiers: Vec<&'static str>,
     pub schema_versions: BTreeMap<&'static str, u32>,
+    pub test_emission: TestEmissionCapability,
 }
 
 /// Build the canonical capabilities payload for `faber-emit-c`.
@@ -65,6 +76,10 @@ pub fn capabilities() -> Capabilities {
         host_float_widen: true,
         input_tiers: vec!["hir"],
         schema_versions,
+        test_emission: TestEmissionCapability {
+            version: TEST_EMISSION_VERSION,
+            supported: false,
+        },
     }
 }
 
