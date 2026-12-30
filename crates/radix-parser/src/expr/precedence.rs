@@ -83,6 +83,23 @@ impl Parser {
         result
     }
 
+    /// Parse a finite `spatium` axis domain, reusing `implied_range` when a
+    /// locale range word unmistakably introduces an implied zero-start range.
+    pub(crate) fn parse_space_axis_domain(&mut self) -> Result<Expr, ParseError> {
+        if self.range_word_starts_implied_range() {
+            let start = self.current_span();
+            let previous = self.space_member_expr_at;
+            self.space_member_expr_at = Some(self.expression_contexts.saturating_add(1));
+            let result = self.nested(ParseErrorKind::Expected, start, |p| {
+                p.parse_implied_range(false)
+            });
+            self.space_member_expr_at = previous;
+            result
+        } else {
+            self.parse_space_member_expr()
+        }
+    }
+
     /// Run a sub-parser (such as an implied range or conversion tail) at the
     /// current expression depth while reserving `{` for the enclosing block body.
     pub(crate) fn with_block_brace_barred<T>(
@@ -1499,8 +1516,9 @@ impl Parser {
 
     /// Whether a range word in expression-primary position unmistakably starts an implied range.
     ///
-    /// GRAMMAR: `implied_range` is admitted only in an `itera_clause`; expression position must
-    /// refuse its range-word spelling rather than silently construct a range value.
+    /// GRAMMAR: `implied_range` is admitted only in an `itera_clause` and
+    /// `space_axis_domain`; expression position must refuse its range-word
+    /// spelling rather than silently construct a range value.
     /// EDGE: require whitespace and an operand-only token so calls, indexes and binary operators
     /// continue to parse as identifier expressions; keyword-owned statement words are not values.
     pub(super) fn range_word_starts_implied_range(&self) -> bool {

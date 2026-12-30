@@ -1572,7 +1572,7 @@ space_member       := annotation* (space_axis_decl | space_constraint | functio_
 @status planned
 space_axis_decl    := 'axis' ('magnitudo' | type_annotation) IDENTIFIER '∈' space_axis_domain
 @status planned
-space_axis_domain  := expression
+space_axis_domain  := implied_range | expression
 @status planned
 space_constraint   := ('cum' | 'sine') expression
 

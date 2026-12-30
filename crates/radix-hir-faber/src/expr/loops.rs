@@ -715,6 +715,22 @@ impl crate::FaberCodegen<'_> {
         }
     }
 
+    /// Emit a space axis domain, preserving authored zero-start range words.
+    pub(crate) fn write_space_axis_domain<S: KeywordSurface>(
+        &self,
+        domain: &HirExpression,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &S,
+        writer: &mut CodeWriter,
+    ) {
+        if let Some((kind, end, step)) = implied_range_parts(domain) {
+            let env = EmitEnv { names, surface };
+            self.write_implied_range_clause(kind, end, step, 9, &env, writer);
+        } else {
+            self.write_expr(domain, names, surface, writer);
+        }
+    }
+
     /// Emit an implied-start range clause (`ante`/`usque end [per step]`) at `bound_prec`.
     pub(super) fn write_implied_range_clause<S: KeywordSurface>(
         &self,

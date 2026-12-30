@@ -1,0 +1,124 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+space ImpliedEx4 {
+    axis unsigned x ∈ exclusive 4
+}
+
+space ExplicitEx4 {
+    axis unsigned x ∈ 0 ‥ 4
+}
+
+space ImpliedIn3 {
+    axis unsigned x ∈ inclusive 3
+}
+
+space ExplicitIn3 {
+    axis unsigned x ∈ 0 … 3
+}
+
+space ImpliedEx0 {
+    axis unsigned x ∈ exclusive 0
+}
+
+space ExplicitEx0 {
+    axis unsigned x ∈ 0 ‥ 0
+}
+
+space ImpliedIn0 {
+    axis unsigned x ∈ inclusive 0
+}
+
+space ExplicitIn0 {
+    axis unsigned x ∈ 0 … 0
+}
+
+space ImpliedExStep {
+    axis unsigned x ∈ exclusive 8 step 2
+}
+
+space ExplicitExStep {
+    axis unsigned x ∈ 0 ‥ 8 step 2
+}
+
+space ImpliedInStep {
+    axis unsigned x ∈ inclusive 8 step 2
+}
+
+space ExplicitInStep {
+    axis unsigned x ∈ 0 … 8 step 2
+}
+
+space Grid<size Width, size Height> {
+    axis unsigned x ∈ exclusive Width
+    axis unsigned y ∈ exclusive Height
+}
+
+space Grid3x2 = Grid<size 3, size 2>
+
+main {
+    assert ImpliedEx4.length() ≡ ExplicitEx4.length()
+    assert ImpliedEx4.length() ≡ 4
+
+    for exclusive 4 let i {
+        assert ImpliedEx4[i].x ≡ ExplicitEx4[i].x
+        assert ImpliedEx4[i].x ≡ i
+    }
+
+    assert ImpliedIn3.length() ≡ ExplicitIn3.length()
+    assert ImpliedIn3.length() ≡ 4
+
+    for inclusive 3 let i {
+        assert ImpliedIn3[i].x ≡ ExplicitIn3[i].x
+        assert ImpliedIn3[i].x ≡ i
+    }
+
+    assert ImpliedEx0.length() ≡ ExplicitEx0.length()
+    assert ImpliedEx0.length() ≡ 0
+    assert ImpliedIn0.length() ≡ ExplicitIn0.length()
+    assert ImpliedIn0.length() ≡ 1
+    assert ImpliedIn0[0].x ≡ 0
+
+    assert ImpliedExStep.length() ≡ ExplicitExStep.length()
+    assert ImpliedExStep.length() ≡ 4
+
+    for exclusive 4 let i {
+        assert ImpliedExStep[i].x ≡ ExplicitExStep[i].x
+        assert ImpliedExStep[i].x ≡ i * 2
+    }
+
+    assert ImpliedInStep.length() ≡ ExplicitInStep.length()
+    assert ImpliedInStep.length() ≡ 5
+
+    for exclusive 5 let i {
+        assert ImpliedInStep[i].x ≡ ExplicitInStep[i].x
+        assert ImpliedInStep[i].x ≡ i * 2
+    }
+
+    assert Grid3x2.length() ≡ 6
+    assert Grid3x2.shape() ≡ [3, 2]
+    assert Grid3x2[0].x ≡ 0 and Grid3x2[0].y ≡ 0
+    assert Grid3x2[5].x ≡ 2 and Grid3x2[5].y ≡ 1
+}
