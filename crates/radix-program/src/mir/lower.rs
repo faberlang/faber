@@ -4360,6 +4360,18 @@ pub(super) fn shift_runtime_call_ids(call: &mut MirRuntimeCall, offset: u32) {
             shift_function_id(transform, offset);
         }
     }
+    // Conversion-owned fallbacks live outside `args`; they must follow the merge offset like
+    // every other embedded function reference in the shifted unit.
+    if let MirIntrinsic::Convert(conversion) = &mut call.intrinsic {
+        if let Some(recovery) = &mut conversion.recovery {
+            shift_operand_ids(recovery, offset);
+        }
+        for defaults in &mut conversion.struct_defaults {
+            for field in &mut defaults.fields {
+                shift_operand_ids(&mut field.value, offset);
+            }
+        }
+    }
 }
 
 /// Shift closure-environment constructor IDs and references inside every field representation.
