@@ -38,10 +38,14 @@ main {
         process.exit_process(0)
     }
 
-    if args.length() ≺ 1 or args.length() ≻ 2 or ¬ ["emit", "build", "build-files"].contains(args[0]) then process.exit_process(64)
+    if args.length() ≺ 1 or args.length() ≻ 2 or ¬ ["emit", "build", "build-files"].contains(args[0]) {
+        process.exit_process(64)
+    }
 
     do {
-        if args[0] ≡ "build-files" and (args.length() ≢ 2 or ¬ fs.is_directory(args[1])) then throw "expected package"
+        if args[0] ≡ "build-files" and (args.length() ≢ 2 or ¬ fs.is_directory(args[1])) {
+            throw "expected package"
+        }
 
         mut string doc ← ""
 
