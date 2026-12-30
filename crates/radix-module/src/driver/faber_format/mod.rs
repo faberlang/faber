@@ -46,6 +46,8 @@ mod imported_device_test;
 #[cfg(test)]
 mod imported_union_test;
 #[cfg(test)]
+mod imported_width_test;
+#[cfg(test)]
 mod map_fields_test;
 #[cfg(test)]
 mod text_bytes_view_test;

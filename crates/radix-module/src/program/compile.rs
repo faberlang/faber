@@ -4427,33 +4427,18 @@ fn interface_type_from_type_expr(
                 if let Some(prim) = head.and_then(super::interface_snapshot::interface_primitive_from_head) {
                     return Some(InterfaceTypeSnapshot::Primitive(prim));
                 }
-                return match base {
-                    // Raw-bits markers `bN` are locale-neutral like `u8`, so
-                    // `lista<b8>` (the byte list) snapshots its element as
-                    // Bits, never a guessed genus.
-                    "b8" => Some(InterfaceTypeSnapshot::Bits(BitsWidth::B8)),
-                    "b16" => Some(InterfaceTypeSnapshot::Bits(BitsWidth::B16)),
-                    "b32" => Some(InterfaceTypeSnapshot::Bits(BitsWidth::B32)),
-                    "b64" => Some(InterfaceTypeSnapshot::Bits(BitsWidth::B64)),
-                    // Width sugar used in numeric modules.
-                    "i8" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, NumericWidth::I8)),
-                    "i16" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, NumericWidth::I16)),
-                    "i32" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, NumericWidth::I32)),
-                    "i64" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, NumericWidth::I64)),
-                    "u8" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, NumericWidth::U8)),
-                    "u16" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, NumericWidth::U16)),
-                    "u32" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, NumericWidth::U32)),
-                    "u64" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, NumericWidth::U64)),
-                    "f16" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Float, NumericWidth::F16)),
-                    // A guessed `bf16` nominal fails consumer import
-                    // (NominalTypeUnsupported { kind: Struct }) and drops the export.
-                    "bf16" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Float, NumericWidth::BF16)),
-                    "f32" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Float, NumericWidth::F32)),
-                    "f64" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Float, NumericWidth::F64)),
-                    // The unbounded integer is a bare width marker, never a nominal.
-                    "inf" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, NumericWidth::Inf)),
-                    name => Some(nominal_snapshot(name, nominal_kinds, ctx.module_identity.as_ref())),
-                };
+                // Bare raw-bits and numeric width markers (`b8`..`b512`, `i8`..`i512`,
+                // `u8`..`u512`, `d64`, `f16`, `bf16`, `f32`, `f64`, `inf`) are locale-neutral
+                // types, never nominals. Delegate to `numeric_width` so this AST snapshot
+                // table cannot drift behind semantic type lowering (e.g. dropping `i128`
+                // exports with `NominalTypeUnsupported { kind: Struct }`).
+                if let Some(bits) = BitsWidth::from_marker(base) {
+                    return Some(InterfaceTypeSnapshot::Bits(bits));
+                }
+                if let Some((prim, width)) = crate::semantic::numeric_width::standalone_width_type(base) {
+                    return Some(InterfaceTypeSnapshot::SizedNumeric(prim, width));
+                }
+                return Some(nominal_snapshot(base, nominal_kinds, ctx.module_identity.as_ref()));
             }
             if params.len() == 1
                 && head == Some(radix_types::BuiltinTypeHead::Collection(radix_types::CollectionKind::List))
