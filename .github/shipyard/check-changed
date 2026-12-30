@@ -116,6 +116,25 @@ for product in faber radix; do
     [ "$f" = "$c" ] && continue          # not a radix-/faber- crate
     if printf '%s\n' $declared | grep -qx "$f"; then feats="$feats,$product/$f"; fi
   done
+  # Touched crates/faber/*.rs files gated on off-default `lir` (such as `#![cfg(feature = "lir")]`
+  # integration tests) compile to empty modules under default features unless `faber/lir` is enabled.
+  if [ "$product" = "faber" ] && printf '%s\n' $declared | grep -qx lir; then
+    case ",$feats," in
+      *,faber/lir,*) ;;
+      *)
+        for f in $files; do
+          case "$f" in crates/faber/*.rs) ;; *) continue ;; esac
+          [ -f "$f" ] || continue
+          if grep -E '^[[:space:]]*#!?\[cfg\(' "$f" \
+            | sed -E 's/not\([[:space:]]*feature[[:space:]]*=[[:space:]]*"lir"[[:space:]]*\)//g' \
+            | grep -Eq 'feature[[:space:]]*=[[:space:]]*"lir"'; then
+            feats="$feats,faber/lir"
+            break
+          fi
+        done
+        ;;
+    esac
+  fi
 done
 feats=${feats#,}
 
