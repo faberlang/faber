@@ -113,6 +113,8 @@ mod row_plans {
         RowOperands {
             input: 0,
             output: 3,
+            residual_rhs: None,
+            residual_output: None,
             gamma: None,
             beta: None,
             mask: None,

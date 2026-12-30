@@ -597,9 +597,11 @@ fn zero_rows_and_zero_width_run_and_write_nothing() {
 fn typed(mut case: Case, elem: ScalarType, affine: ScalarType, out: ScalarType) -> Case {
     for param in &mut case.spec.params {
         match param {
-            RowParam::Input(_, ty) | RowParam::Mask(_, ty) => *ty = elem,
+            RowParam::Input(_, ty) | RowParam::ResidualRhs(_, ty) | RowParam::Mask(_, ty) => {
+                *ty = elem
+            }
             RowParam::Gamma(_, ty) | RowParam::Beta(_, ty) => *ty = affine,
-            RowParam::Output(_, ty) => *ty = out,
+            RowParam::Output(_, ty) | RowParam::ResidualOutput(_, ty) => *ty = out,
             RowParam::Epsilon(_, ty) => {
                 *ty = if elem == ScalarType::F64 {
                     elem
@@ -665,10 +667,12 @@ fn typed_memory(case: &Case, inputs: &Memory) -> (Memory, Memory) {
     for param in &case.spec.params {
         let (name, ty) = match param {
             RowParam::Input(name, ty)
+            | RowParam::ResidualRhs(name, ty)
             | RowParam::Mask(name, ty)
             | RowParam::Gamma(name, ty)
             | RowParam::Beta(name, ty)
-            | RowParam::Output(name, ty) => (name, *ty),
+            | RowParam::Output(name, ty)
+            | RowParam::ResidualOutput(name, ty) => (name, *ty),
             RowParam::Epsilon(name, ty) => {
                 if *ty == ScalarType::F64 {
                     device = device.with_scalar(name, Value::F64(f64::from(1e-5f32)));
@@ -827,4 +831,325 @@ fn a_non_float_row_operand_is_refused_by_name() {
     )
     .unwrap_err();
     assert!(error.to_string().contains("not a float"), "{error}");
+}
+
+/// Compile Faber source through frontend, device program construction, and pass to `f`.
+fn with_dense_add_norm<R>(
+    source: &str,
+    f: impl FnOnce(
+        &radix_kir_lower::device_program::DeviceProgram,
+        &[radix_kir_lower::KernelEmission],
+        &radix_mir::ValidatedMir,
+        &radix_mir::device::MirDeviceFunctionMetadataMap,
+    ) -> R,
+) -> R {
+    use radix_hir::LibraryRegistry;
+    use radix_kir_lower::device_program::{
+        DeviceProgramBuildOptions, DeviceProgramLifetime, build_device_program_with_emissions,
+    };
+    use radix_mir_lower::lower::{MirLoweringOptions, lower_analyzed_unit};
+    use radix_runtime_contract::display_tokens::DisplayTokens;
+    use radix_semantic::analyzed_application::{AnalysisStamp, AnalyzedModuleApplicationView};
+    use radix_semantic::capability::FunctionProvenanceTable;
+    use radix_semantic::locale::{LocalePack, workspace_locale_pack_path};
+    use radix_semantic::{FunctionFactTable, PassConfig, QualifiedIdentityTable, ResolvedUseIndex};
+    use radix_target::Target as CodegenTarget;
+
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("locale");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(
+        parsed.errors.is_empty(),
+        "parse errors: {:?}",
+        parsed.errors
+    );
+    let mut config = PassConfig::for_target(CodegenTarget::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(
+        parsed.program.as_ref().expect("parsed program"),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(
+        analysis.success(),
+        "semantic errors: {:?}",
+        analysis.diagnostics
+    );
+    let libraries = LibraryRegistry::default();
+    let function_facts = FunctionFactTable::default();
+    let resolved_uses = ResolvedUseIndex::default();
+    let qualified_identities = QualifiedIdentityTable::default();
+    let provenance = FunctionProvenanceTable::default();
+    let display_tokens = DisplayTokens::latin();
+    let view = AnalyzedModuleApplicationView {
+        stamp: AnalysisStamp::from_persisted(1),
+        hir: analysis.hir.as_ref().expect("analyzed HIR"),
+        types: &analysis.types,
+        shape_obligations: &analysis.shape_obligations,
+        kernel_requirements: &analysis.kernel_requirements,
+        kernel_eligibility: &analysis.kernel_eligibility,
+        tensor_edge_policies: &analysis.tensor_edge_policies,
+        resolver: &analysis.resolver,
+        annotation_contracts: &analysis.annotation_contracts,
+        libraries: &libraries,
+        function_facts: &function_facts,
+        resolved_uses: &resolved_uses,
+        qualified_identities: &qualified_identities,
+        package_import_identities: None,
+        provenance: &provenance,
+        radix_lanes: &analysis.radix_lanes,
+        gpu_builtins: &analysis.gpu_builtins,
+        cli_program: None,
+        display_tokens: &display_tokens,
+        interner: &parsed.interner,
+    };
+    let lowered = lower_analyzed_unit(view, MirLoweringOptions::default()).expect("MIR lowering");
+    let (device_program, _, emissions) = build_device_program_with_emissions(
+        &lowered.validated,
+        &lowered.interner,
+        &lowered.companions,
+        None,
+        DeviceProgramLifetime::SingleRun,
+        &lowered.device_function_metadata,
+        &DeviceProgramBuildOptions {
+            split_recipes: true,
+            ..Default::default()
+        },
+        None,
+    )
+    .expect("device program");
+    f(
+        &device_program,
+        &emissions,
+        &lowered.validated,
+        &lowered.device_function_metadata,
+    )
+}
+
+#[test]
+fn dense_add_norm_two_outputs_validate_and_match_oracle() {
+    use radix_kir::capability;
+    use radix_kir_lower::recipes::{buffer_name, row_operands};
+
+    let cases: &[(&str, usize, usize, bool, f32)] = &[
+        (
+            r#"
+@ public
+kernel dense_add_norm<size T, size D>(tensor<f32, [T, D]> left, tensor<f32, [T, D]> right, tensor<f32, [D]> weight, f32 epsilon) → tuple<tensor<f32, [T, D]>, tensor<f32, [T, D]>> {
+    let tensor<f32, [T, D]> residual ← left + right
+    let tensor<f32, [T, D]> normalized ← residual.rms_norm(axis 1, epsilon, weight)
+    return tuple<tensor<f32, [T, D]>, tensor<f32, [T, D]>> [residual, normalized]
+}
+main {
+    let tf32[8, 256] a ← tf32[8, 256] {}
+    let tf32[8, 256] b ← tf32[8, 256] {}
+    let tf32[256] w ← tf32[256] {}
+    let tuple<tensor<f32, [8, 256]>, tensor<f32, [8, 256]>> out ← dense_add_norm<size 8, size 256>(a, b, w, 0.00001)
+}
+"#,
+            8,
+            256,
+            false,
+            1e-5,
+        ),
+        (
+            r#"
+@ public
+kernel dense_add_norm_swapped<size T, size D>(tensor<f32, [T, D]> left, tensor<f32, [T, D]> right, tensor<f32, [D]> weight) → tuple<tensor<f32, [T, D]>, tensor<f32, [T, D]>> {
+    let tensor<f32, [T, D]> residual ← left + right
+    let tensor<f32, [T, D]> normalized ← residual.rms_norm(axis 1, 0.00001, weight)
+    return tuple<tensor<f32, [T, D]>, tensor<f32, [T, D]>> [normalized, residual]
+}
+main {
+    let tf32[3, 32] a ← tf32[3, 32] {}
+    let tf32[3, 32] b ← tf32[3, 32] {}
+    let tf32[32] w ← tf32[32] {}
+    let tuple<tensor<f32, [3, 32]>, tensor<f32, [3, 32]>> out ← dense_add_norm_swapped<size 3, size 32>(a, b, w)
+}
+"#,
+            3,
+            32,
+            true,
+            1e-5,
+        ),
+    ];
+
+    for &(source, rows, width, literal_eps, eps) in cases {
+        with_dense_add_norm(source, |device_program, emissions, validated, metadata| {
+            assert_eq!(device_program.kernels.len(), 1);
+            let unit = &device_program.kernels[0];
+            let emission = &emissions[0];
+            let operands = row_operands(emission, &unit.plan).expect("dense_add_norm operands");
+            let rhs_binding = operands.residual_rhs.expect("residual rhs binding");
+            let res_binding = operands.residual_output.expect("residual output binding");
+            let gamma_binding = operands.gamma.expect("gamma binding");
+            assert_ne!(res_binding, operands.output);
+
+            let left = data(11, rows * width, 2.0);
+            let right = data(29, rows * width, 2.0);
+            let gamma = data(47, width, 1.5);
+            let mut expected_residual = Vec::with_capacity(rows * width);
+            let mut expected_norm = Vec::with_capacity(rows * width);
+            for r in 0..rows {
+                let start = r * width;
+                let row_sum: Vec<f64> = (0..width)
+                    .map(|c| f64::from(left[start + c]) + f64::from(right[start + c]))
+                    .collect();
+                let mean_sq = row_sum.iter().map(|v| v * v).sum::<f64>() / width as f64;
+                let scale = 1.0 / (mean_sq + f64::from(eps)).sqrt();
+                for (c, &x) in row_sum.iter().enumerate() {
+                    expected_residual.push(x);
+                    expected_norm.push(x * scale * f64::from(gamma[c]));
+                }
+            }
+
+            for target in [Target::metal(), Target::nvptx_sm80(), Target::cranelift()] {
+                let programs = radix_kir_lower::profile::lower_kernel(
+                    validated,
+                    metadata,
+                    unit,
+                    emission,
+                    &target,
+                    Determinism::Bounded,
+                )
+                .unwrap_or_else(|e| panic!("{} refused: {e:?}", target.id));
+                assert!(!programs.is_empty());
+                for program in &programs {
+                    validate(program, &target)
+                        .unwrap_or_else(|e| panic!("{} validate failed: {e:?}", target.id));
+                    let report = capability::report(program, &target);
+                    assert!(
+                        report.is_supported(),
+                        "{} capability unsupported: {}",
+                        target.id,
+                        report.render()
+                    );
+
+                    // Run the KIR oracle and check both residual and normalized outputs.
+                    let mut memory = Memory::new()
+                        .with_buffer(&buffer_name(operands.input), Buffer::from_f32(&left))
+                        .with_buffer(&buffer_name(rhs_binding), Buffer::from_f32(&right))
+                        .with_buffer(&buffer_name(gamma_binding), Buffer::from_f32(&gamma))
+                        .with_buffer(
+                            &buffer_name(res_binding),
+                            Buffer::zeroed(ScalarType::F32, rows * width),
+                        )
+                        .with_buffer(
+                            &buffer_name(operands.output),
+                            Buffer::zeroed(ScalarType::F32, rows * width),
+                        );
+                    if !literal_eps
+                        && let Some(radix_kir_lower::recipes::RowEpsilon::Binding(eps_b)) =
+                            operands.epsilon
+                    {
+                        memory = memory.with_scalar(&buffer_name(eps_b), Value::F32(eps));
+                    }
+                    let exec = run(program, &mut memory).expect("oracle run");
+                    assert_eq!(exec.fault, None, "{} {}", target.id, program.name);
+                    let got_res = memory.buffer(&buffer_name(res_binding)).unwrap().f32s();
+                    let got_norm = memory.buffer(&buffer_name(operands.output)).unwrap().f32s();
+                    for (i, (&g, &w)) in got_res.iter().zip(&expected_residual).enumerate() {
+                        assert!(
+                            (f64::from(g) - w).abs() <= 1e-6 * w.abs().max(1.0),
+                            "{} {} residual[{i}]: got {g}, want {w}",
+                            target.id,
+                            program.name
+                        );
+                    }
+                    for (i, (&g, &w)) in got_norm.iter().zip(&expected_norm).enumerate() {
+                        assert!(
+                            (f64::from(g) - w).abs() <= 1e-5 * w.abs().max(1e-3),
+                            "{} {} norm[{i}]: got {g}, want {w}",
+                            target.id,
+                            program.name
+                        );
+                    }
+                }
+            }
+        });
+    }
+
+    // Negative refusal: TensorAdd followed by rms_norm on `left` (not `residual`) stays refused.
+    let unrelated_add = r#"
+@ public
+kernel unrelated_add_norm<size T, size D>(tensor<f32, [T, D]> left, tensor<f32, [T, D]> right, tensor<f32, [D]> weight, f32 epsilon) → tuple<tensor<f32, [T, D]>, tensor<f32, [T, D]>> {
+    let tensor<f32, [T, D]> sum_x ← left + right
+    let tensor<f32, [T, D]> normalized ← left.rms_norm(axis 1, epsilon, weight)
+    return tuple<tensor<f32, [T, D]>, tensor<f32, [T, D]>> [sum_x, normalized]
+}
+main {
+    let tf32[4, 32] a ← tf32[4, 32] {}
+    let tf32[4, 32] b ← tf32[4, 32] {}
+    let tf32[32] w ← tf32[32] {}
+    let tuple<tensor<f32, [4, 32]>, tensor<f32, [4, 32]>> out ← unrelated_add_norm<size 4, size 32>(a, b, w, 0.00001)
+}
+"#;
+    with_dense_add_norm(unrelated_add, |device_program, emissions, _, _| {
+        assert_eq!(device_program.kernels.len(), 1);
+        assert!(matches!(
+            row_operands(&emissions[0], &device_program.kernels[0].plan),
+            Err(radix_kir_lower::LowerError::NotYet {
+                recipe: "a row operation inside a larger kernel body"
+            })
+        ));
+    });
+
+    // Negative refusals directly on `row_operands`:
+    // (a) duplicate residual output binding without normalized output,
+    // (b) a third output resource,
+    // (c) mismatched residual rhs element count,
+    // (d) non-RMSNorm plan carrying an extra output.
+    let valid_ref = r#"
+@ public
+kernel dense_add_norm_ref<size T, size D>(tensor<f32, [T, D]> left, tensor<f32, [T, D]> right, tensor<f32, [D]> weight, f32 epsilon) → tuple<tensor<f32, [T, D]>, tensor<f32, [T, D]>> {
+    let tensor<f32, [T, D]> residual ← left + right
+    let tensor<f32, [T, D]> normalized ← residual.rms_norm(axis 1, epsilon, weight)
+    return tuple<tensor<f32, [T, D]>, tensor<f32, [T, D]>> [residual, normalized]
+}
+main {
+    let tf32[4, 32] a ← tf32[4, 32] {}
+    let tf32[4, 32] b ← tf32[4, 32] {}
+    let tf32[32] w ← tf32[32] {}
+    let tuple<tensor<f32, [4, 32]>, tensor<f32, [4, 32]>> out ← dense_add_norm_ref<size 4, size 32>(a, b, w, 0.00001)
+}
+"#;
+    with_dense_add_norm(valid_ref, |device_program, emissions, _, _| {
+        let plan = &device_program.kernels[0].plan;
+        let base = &emissions[0];
+        let refused = |emission: &radix_kir_lower::KernelEmission,
+                       plan: &radix_kir_lower::CollectionKernelPlan| {
+            assert!(
+                matches!(
+                    row_operands(emission, plan),
+                    Err(radix_kir_lower::LowerError::NotYet {
+                        recipe: "a row operation inside a larger kernel body"
+                    })
+                ),
+                "expected refusal, got {:?}",
+                row_operands(emission, plan)
+            );
+        };
+
+        let mut dup = base.clone();
+        dup.signature.extra_outputs[0].source_local = dup.signature.output.source_local;
+        refused(&dup, plan);
+
+        let mut three = base.clone();
+        let mut third = three.signature.extra_outputs[0].clone();
+        third.binding += 10;
+        three.signature.extra_outputs.push(third);
+        refused(&three, plan);
+
+        let mut bad_rhs = base.clone();
+        bad_rhs.signature.extra_inputs[0].element_count += 1;
+        refused(&bad_rhs, plan);
+
+        let layer_plan = radix_kir_lower::CollectionKernelPlan::LayerNormalization(
+            radix_kir_lower::kernel_plan::LayerNormalizationPlan {
+                dims: radix_kir_lower::kernel_plan::RowOpDims::Literal { rows: 4, width: 32 },
+                axis: 1,
+                epsilon: radix_kir_lower::kernel_plan::PlanEpsilon::Dynamic,
+            },
+        );
+        refused(base, &layer_plan);
+    });
 }

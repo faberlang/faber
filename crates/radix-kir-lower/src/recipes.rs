@@ -226,6 +226,10 @@ use radix_kir::{Determinism, ScalarType, Size};
 pub struct RowOperands {
     pub input: u32,
     pub output: u32,
+    /// The second input of a fused residual addition (`input + rhs`).
+    pub residual_rhs: Option<u32>,
+    /// The output binding receiving the fused residual sum (`input + rhs`).
+    pub residual_output: Option<u32>,
     pub gamma: Option<u32>,
     pub beta: Option<u32>,
     /// The additive mask of a batched softmax.
@@ -409,6 +413,22 @@ pub fn row_spec(
         }
     };
     let mut params = vec![RowParam::Input(input.clone(), elem(operands.input)?)];
+    match (operands.residual_rhs, operands.residual_output) {
+        (Some(rhs), Some(_)) => {
+            if !matches!(
+                plan,
+                CollectionKernelPlan::RmsNormalization(_)
+                    | CollectionKernelPlan::LayerNormalization(_)
+            ) {
+                return Err(shape("residual add is only supported for normalizations"));
+            }
+            params.push(RowParam::ResidualRhs(buffer_name(rhs), elem(rhs)?));
+        }
+        (None, None) => {}
+        _ => {
+            return Err(shape("residual add requires both rhs and residual output"));
+        }
+    }
     if let Some(mask) = operands.mask {
         params.push(RowParam::Mask(buffer_name(mask), elem(mask)?));
     }
@@ -427,6 +447,12 @@ pub fn row_spec(
         buffer_name(operands.output),
         elem(operands.output)?,
     ));
+    if let Some(res_out) = operands.residual_output {
+        params.push(RowParam::ResidualOutput(
+            buffer_name(res_out),
+            elem(res_out)?,
+        ));
+    }
     for axis in runtime {
         params.push(RowParam::Extent {
             buffer: input.clone(),
@@ -2147,20 +2173,26 @@ pub fn row_operands_with_prelaunch(
                 .as_ref()
                 .is_some_and(|b| b.mask.as_ref().is_some_and(|mask| mask.scale.is_some()))
     );
+    let residual_rms = matches!(plan, CollectionKernelPlan::RmsNormalization(_))
+        && emission.signature.extra_outputs.len() == 1;
+    if !emission.signature.extra_outputs.is_empty() && !residual_rms {
+        return Err(fused());
+    }
     let [block] = emission.function.blocks.as_slice() else {
         return Err(fused());
     };
     use crate::product_recipe::{Slot, slot_of_operand, slot_of_place};
     // The body, taken apart: constants bound to slots, the row call, the
-    // mask addition, and where the row result goes. A whole-function body binds
-    // each call to a temp and moves it on; a decomposition group writes the
-    // call straight into the local.
+    // mask addition (or residual add for add+RMSNorm), and where outputs go.
+    // A whole-function body binds each call to a temp and moves it on; a
+    // decomposition group writes the call straight into the local.
     let mut constants: std::collections::BTreeMap<Slot, &MirConstant> =
         std::collections::BTreeMap::new();
     let mut row: Option<(Slot, &[MirOperand])> = None;
     let mut add: Option<(Slot, &[MirOperand])> = None;
     let mut mul: Option<(Slot, &[MirOperand])> = None;
     let mut moves: Vec<(&MirPlace, &MirOperand)> = Vec::new();
+    let mut tuple_construct: Option<(&MirPlace, &[radix_mir::MirAggregateItem])> = None;
     let skipped = prelaunch_guard_prefix_len(block, prelaunch);
     for statement in &block.statements[..skipped] {
         if let MirStatementKind::Assign { place, value } = &statement.kind
@@ -2188,7 +2220,7 @@ pub fn row_operands_with_prelaunch(
                 };
                 let slot = if op == wanted {
                     &mut row
-                } else if masked && op == MirCollectionOp::TensorAdd {
+                } else if (masked || residual_rms) && op == MirCollectionOp::TensorAdd {
                     &mut add
                 } else if scaled && op == MirCollectionOp::TensorMul {
                     &mut mul
@@ -2206,85 +2238,216 @@ pub fn row_operands_with_prelaunch(
             // The returned tuple's assembly is the ABI's output boundary: the kernel's
             // outputs are its resources, and the host reads the tuple from them.
             MirStatementKind::Construct {
+                destination,
+                aggregate:
+                    radix_mir::MirAggregate {
+                        kind: radix_mir::MirAggregateKind::Tuple,
+                        fields: radix_mir::MirAggregateFields::Ordered(items),
+                        ..
+                    },
+            } => {
+                if residual_rms {
+                    if tuple_construct.is_some() {
+                        return Err(fused());
+                    }
+                    tuple_construct = Some((destination, items.as_slice()));
+                }
+            }
+            MirStatementKind::Construct {
                 aggregate:
                     radix_mir::MirAggregate {
                         kind: radix_mir::MirAggregateKind::Tuple,
                         ..
                     },
                 ..
-            } => {}
+            } if !residual_rms => {}
             _ => return Err(fused()),
         }
     }
     let (result, args) = row.ok_or(shape("the kernel body holds no row operation"))?;
     let call = RowCall::of(wanted, args).ok_or(shape("a row call with another arity"))?;
-    // The result reaches the output unchanged: moved into the output's
-    // source local, returned, or written straight into it.
-    let reads_result = |operand: &MirOperand| slot_of_operand(operand) == Some(result);
-    let output_local = emission.signature.output.source_local;
-    let returned = matches!(
-        &block.terminator.kind,
-        MirTerminatorKind::Return(Some(operand)) if reads_result(operand)
-    );
     if !matches!(&block.terminator.kind, MirTerminatorKind::Return(_)) {
         return Err(fused());
-    }
-    let mut stored = matches!(result, Slot::Local(local) if Some(local) == output_local);
-    for (place, operand) in &moves {
-        let into_output = matches!(
-            place,
-            MirPlace { base: MirPlaceBase::Local(local), projections }
-                if projections.is_empty() && Some(*local) == output_local
-        );
-        if !(into_output && reads_result(operand)) {
-            return Err(fused());
-        }
-        stored = true;
-    }
-    if !(stored || returned) {
-        return Err(LowerError::NotYet {
-            recipe: "a row operation whose result does not reach the kernel output unchanged",
-        });
     }
     let signature = &emission.signature;
     let resources: Vec<&MirKernelResource> = std::iter::once(&signature.input)
         .chain(&signature.extra_inputs)
         .collect();
-    let binding_of = |operand: &MirOperand| -> Result<u32, LowerError> {
+    let resource_of = |operand: &MirOperand| -> Result<&MirKernelResource, LowerError> {
         let local = operand_local(operand).ok_or_else(fused)?;
         resources
             .iter()
+            .copied()
             .find(|r| {
                 r.kind == MirKernelResourceKind::StorageBuffer && r.source_local == Some(local)
             })
-            .map(|r| r.binding)
             .ok_or_else(fused)
     };
-    // The tensor operand, and the additive mask of a batched softmax. The scaled idiom
-    // binds the mul's raw buffer operand: the mul's own result is not a resource.
-    let (input, mask) = match add {
-        Some((sum, add_args)) => {
-            if slot_of_operand(call.input) != Some(sum) {
+    let binding_of = |operand: &MirOperand| -> Result<u32, LowerError> {
+        resource_of(operand).map(|r| r.binding)
+    };
+    let reads_result = |operand: &MirOperand| slot_of_operand(operand) == Some(result);
+    let (input, output, residual_rhs, residual_output, mask) = if residual_rms {
+        let Some((sum, add_args)) = add else {
+            return Err(fused());
+        };
+        let [lhs, rhs] = add_args else {
+            return Err(shape("a residual add that is not one addition"));
+        };
+        let mut res_locals = Vec::new();
+        let mut norm_locals = Vec::new();
+        if let Slot::Local(local) = sum {
+            res_locals.push(local);
+        }
+        if let Slot::Local(local) = result {
+            norm_locals.push(local);
+        }
+        for (place, operand) in &moves {
+            let MirPlace {
+                base: MirPlaceBase::Local(local),
+                projections,
+            } = place
+            else {
+                return Err(fused());
+            };
+            if !projections.is_empty() {
                 return Err(fused());
             }
-            let [scores, mask] = add_args else {
-                return Err(shape("an additive mask that is not one addition"));
+            if slot_of_operand(operand) == Some(sum) {
+                res_locals.push(*local);
+            } else if reads_result(operand) {
+                norm_locals.push(*local);
+            } else {
+                return Err(fused());
+            }
+        }
+        let input_matches_sum = slot_of_operand(call.input).is_some_and(|slot| {
+            slot == sum || matches!(slot, Slot::Local(local) if res_locals.contains(&local))
+        });
+        if !input_matches_sum {
+            return Err(fused());
+        }
+        let out0 = &signature.output;
+        let out1 = &signature.extra_outputs[0];
+        let is_res = |r: &MirKernelResource| {
+            r.kind == MirKernelResourceKind::StorageBuffer
+                && r.source_local.is_some_and(|l| res_locals.contains(&l))
+        };
+        let is_norm = |r: &MirKernelResource| {
+            r.kind == MirKernelResourceKind::StorageBuffer
+                && r.source_local.is_some_and(|l| norm_locals.contains(&l))
+        };
+        let (res_out, norm_out) = if is_res(out0) && is_norm(out1) {
+            (out0, out1)
+        } else if is_norm(out0) && is_res(out1) {
+            (out1, out0)
+        } else {
+            return Err(fused());
+        };
+        if res_out.binding == norm_out.binding {
+            return Err(shape("residual and normalized outputs share a binding"));
+        }
+        let Some((tuple_dst, items)) = tuple_construct else {
+            return Err(fused());
+        };
+        let returns_tuple = matches!(
+            &block.terminator.kind,
+            MirTerminatorKind::Return(Some(operand))
+                if slot_of_operand(operand).is_some()
+                    && slot_of_operand(operand) == slot_of_place(tuple_dst)
+        );
+        let [item0, item1] = items else {
+            return Err(fused());
+        };
+        let matches_out = |item: &radix_mir::MirAggregateItem,
+                           out: &MirKernelResource,
+                           origin: Slot,
+                           locals: &[radix_mir::MirLocalId]| {
+            let radix_mir::MirAggregateItem::Operand(operand) = item else {
+                return false;
             };
-            let input_operand = if scaled {
-                let Some((product, mul_args)) = mul else {
-                    return Err(fused());
-                };
-                if slot_of_operand(scores) != Some(product) {
+            slot_of_operand(operand).is_some_and(|slot| {
+                slot == origin
+                    || matches!(slot, Slot::Local(l) if out.source_local == Some(l) && locals.contains(&l))
+            })
+        };
+        let tuple_matches = if out0.binding == res_out.binding {
+            matches_out(item0, out0, sum, &res_locals)
+                && matches_out(item1, out1, result, &norm_locals)
+        } else {
+            matches_out(item0, out0, result, &norm_locals)
+                && matches_out(item1, out1, sum, &res_locals)
+        };
+        if !returns_tuple || !tuple_matches {
+            return Err(fused());
+        }
+        let lhs_res = resource_of(lhs)?;
+        let rhs_res = resource_of(rhs)?;
+        if lhs_res.element_count != rhs_res.element_count
+            || res_out.element_count != lhs_res.element_count
+            || norm_out.element_count != lhs_res.element_count
+        {
+            return Err(fused());
+        }
+        (
+            lhs_res.binding,
+            norm_out.binding,
+            Some(rhs_res.binding),
+            Some(res_out.binding),
+            None,
+        )
+    } else {
+        // The result reaches the output unchanged: moved into the output's
+        // source local, returned, or written straight into it.
+        let output_local = emission.signature.output.source_local;
+        let returned = matches!(
+            &block.terminator.kind,
+            MirTerminatorKind::Return(Some(operand)) if reads_result(operand)
+        );
+        let mut stored = matches!(result, Slot::Local(local) if Some(local) == output_local);
+        for (place, operand) in &moves {
+            let into_output = matches!(
+                place,
+                MirPlace { base: MirPlaceBase::Local(local), projections }
+                    if projections.is_empty() && Some(*local) == output_local
+            );
+            if !(into_output && reads_result(operand)) {
+                return Err(fused());
+            }
+            stored = true;
+        }
+        if !(stored || returned) {
+            return Err(LowerError::NotYet {
+                recipe: "a row operation whose result does not reach the kernel output unchanged",
+            });
+        }
+        // The tensor operand, and the additive mask of a batched softmax. The scaled idiom
+        // binds the mul's raw buffer operand: the mul's own result is not a resource.
+        let (input, mask) = match add {
+            Some((sum, add_args)) => {
+                if slot_of_operand(call.input) != Some(sum) {
                     return Err(fused());
                 }
-                scaled_mul_buffer(mul_args, &constants).ok_or_else(fused)?
-            } else {
-                scores
-            };
-            (binding_of(input_operand)?, Some(binding_of(mask)?))
-        }
-        None if masked => return Err(fused()),
-        None => (binding_of(call.input)?, None),
+                let [scores, mask] = add_args else {
+                    return Err(shape("an additive mask that is not one addition"));
+                };
+                let input_operand = if scaled {
+                    let Some((product, mul_args)) = mul else {
+                        return Err(fused());
+                    };
+                    if slot_of_operand(scores) != Some(product) {
+                        return Err(fused());
+                    }
+                    scaled_mul_buffer(mul_args, &constants).ok_or_else(fused)?
+                } else {
+                    scores
+                };
+                (binding_of(input_operand)?, Some(binding_of(mask)?))
+            }
+            None if masked => return Err(fused()),
+            None => (binding_of(call.input)?, None),
+        };
+        (input, signature.output.binding, None, None, mask)
     };
     let epsilon = call
         .epsilon
@@ -2331,7 +2494,9 @@ pub fn row_operands_with_prelaunch(
     }
     Ok(RowOperands {
         input,
-        output: signature.output.binding,
+        output,
+        residual_rhs,
+        residual_output,
         gamma,
         beta,
         mask,

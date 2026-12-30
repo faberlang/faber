@@ -101,6 +101,8 @@ struct Env {
     input: BufferRef,
     input_ty: ScalarType,
     output: BufferRef,
+    residual_rhs: Option<(BufferRef, ScalarType)>,
+    residual_output: Option<BufferRef>,
     gamma: Option<(BufferRef, ScalarType)>,
     beta: Option<(BufferRef, ScalarType)>,
     mask: Option<(BufferRef, ScalarType)>,
@@ -128,10 +130,14 @@ impl Env {
         )
     }
 
-    /// `x[row, column]`, plus the additive mask of a masked softmax.
+    /// `x[row, column]`, plus an optional fused residual add or masked-softmax mask.
     fn value(&self, column: Expr) -> Expr {
         let at = self.flat(column);
         let x = computed(self.input.load(at.clone()), self.input_ty, self.compute);
+        let x = match &self.residual_rhs {
+            Some((rhs, ty)) => add(x, computed(rhs.load(at.clone()), *ty, self.compute)),
+            None => x,
+        };
         match (&self.kind, &self.mask) {
             (RowKind::Softmax { mask: Some(count) }, Some((mask, ty))) => add(
                 x,
@@ -274,6 +280,24 @@ impl Env {
             });
         }
     }
+
+    /// Every lane writes this slot's coalesced columns of the normalized output
+    /// and, when fused, the residual sum.
+    fn write_with_residual(&self, k: &mut KernelBuilder, y: &dyn Fn(Expr, Expr) -> Expr) {
+        let Some(res) = &self.residual_output else {
+            self.write(k, &|column| y(column.clone(), self.value(column)));
+            return;
+        };
+        let m = self.slots * self.simd;
+        let step = Size::lit(u64::from(m));
+        let offset = index(add(mul(lit_u32(self.simd), self.slot.clone()), thread_x()));
+        k.for_range(offset, self.width.clone(), step, |k, column| {
+            let x = self.value(column.clone());
+            k.store(res.at(self.flat(column.clone())), x.clone());
+            let value = y(column.clone(), x);
+            k.store(self.output.at(self.flat(column)), value);
+        });
+    }
 }
 
 /// Build the wide class of `spec` for `target` at `tier`.
@@ -302,6 +326,7 @@ pub fn build(spec: &RowStatSpec, target: &Target, tier: KernelTier) -> Result<Pr
     let mut compute = ScalarType::F32;
     for param in &spec.params {
         if let RowParam::Input(_, elem)
+        | RowParam::ResidualRhs(_, elem)
         | RowParam::Gamma(_, elem)
         | RowParam::Beta(_, elem)
         | RowParam::Mask(_, elem)
@@ -350,6 +375,7 @@ pub fn build(spec: &RowStatSpec, target: &Target, tier: KernelTier) -> Result<Pr
      -> Result<radix_kir::Kernel, LowerError> {
         let mut k = KernelBuilder::new(&format!("{name}.{stage}"));
         let (mut input, mut output, mut gamma, mut beta, mut mask) = (None, None, None, None, None);
+        let (mut residual_rhs, mut residual_output) = (None, None);
         let mut epsilon_scalar = None;
         for param in &spec.params {
             match param {
@@ -376,6 +402,24 @@ pub fn build(spec: &RowStatSpec, target: &Target, tier: KernelTier) -> Result<Pr
                     }
                     epsilon_scalar = Some((k.scalar(n, *elem), *elem));
                 }
+                RowParam::ResidualRhs(n, elem) => {
+                    if residual_rhs.is_some() {
+                        return Err(shape("duplicate residual rhs parameter"));
+                    }
+                    residual_rhs = Some((k.buffer(n, *elem, Access::Read), *elem));
+                }
+                RowParam::ResidualOutput(n, elem) => {
+                    if residual_output.is_some() {
+                        return Err(shape("duplicate residual output parameter"));
+                    }
+                    loaded(*elem)?;
+                    let access = if writes_output {
+                        Access::Write
+                    } else {
+                        Access::Read
+                    };
+                    residual_output = Some(k.buffer(n, *elem, access));
+                }
                 RowParam::Extent { buffer, axis } => {
                     k.extent(buffer, *axis);
                 }
@@ -383,6 +427,14 @@ pub fn build(spec: &RowStatSpec, target: &Target, tier: KernelTier) -> Result<Pr
         }
         let (input, input_elem) = input.ok_or(shape("no input parameter"))?;
         let (output, _, _) = output.ok_or(shape("no output parameter"))?;
+        if residual_rhs.is_some() != residual_output.is_some() {
+            return Err(shape("residual add requires both rhs and residual output"));
+        }
+        if residual_rhs.is_some()
+            && !matches!(spec.kind, RowKind::RmsNorm | RowKind::LayerNorm { .. })
+        {
+            return Err(shape("residual add is only supported for normalizations"));
+        }
         let widen = |operand: Option<(BufferRef, ScalarType)>| {
             operand
                 .map(|(buffer, elem)| loaded(elem).map(|ty| (buffer, ty)))
@@ -455,6 +507,8 @@ pub fn build(spec: &RowStatSpec, target: &Target, tier: KernelTier) -> Result<Pr
             input,
             input_ty: loaded(input_elem)?,
             output,
+            residual_rhs: widen(residual_rhs)?,
+            residual_output,
             gamma: widen(gamma)?,
             beta: widen(beta)?,
             mask: widen(mask)?,
@@ -477,9 +531,16 @@ pub fn build(spec: &RowStatSpec, target: &Target, tier: KernelTier) -> Result<Pr
         Ok(k.finish())
     };
     let width = spec.width.clone();
-    let mut stages: Vec<(String, radix_kir::Kernel, OwnedWrite)> = Vec::new();
+    let mut stages: Vec<(String, radix_kir::Kernel, Vec<OwnedWrite>)> = Vec::new();
     let mut add_stage = |stage: &str, kernel: radix_kir::Kernel, owned: OwnedWrite| {
-        stages.push((stage.to_owned(), kernel, owned));
+        stages.push((stage.to_owned(), kernel, vec![owned]));
+    };
+    let output_writes = || -> Result<Vec<OwnedWrite>, LowerError> {
+        let mut owned = vec![output_write(spec, &program_output(spec)?)];
+        if let Some(residual) = program_residual_output(spec) {
+            owned.push(output_write(spec, &residual));
+        }
+        Ok(owned)
     };
     match &spec.kind {
         RowKind::Softmax { .. } | RowKind::CausalSoftmax { .. } => {
@@ -547,24 +608,24 @@ pub fn build(spec: &RowStatSpec, target: &Target, tier: KernelTier) -> Result<Pr
                 })?,
                 owned_scratch("sumsq"),
             );
-            add_stage(
-                "write",
+            stages.push((
+                "write".to_owned(),
                 stage_kernel("write", true, &|k, env| {
                     let total = env.combine(k, FoldOp::Sum, psumsq);
                     let mean = k.bind(div(total, convert(env.width.clone(), env.compute)));
                     let eps = env.epsilon.clone().unwrap_or_else(|| env.lit(0.0));
                     let scale = k.bind(div(env.lit(1.0), math1(MathFn::Sqrt, add(mean, eps))));
-                    env.write(k, &|c| {
+                    env.write_with_residual(k, &|c, x| {
                         let g = env.gamma.as_ref().map_or_else(
                             || env.lit(1.0),
-                            |(buffer, ty)| computed(buffer.load(c.clone()), *ty, env.compute),
+                            |(buffer, ty)| computed(buffer.load(c), *ty, env.compute),
                         );
-                        mul(mul(env.value(c), scale.clone()), g)
+                        mul(mul(x, scale.clone()), g)
                     });
                     Ok(())
                 })?,
-                output_write(spec, &program_output(spec)?),
-            );
+                output_writes()?,
+            ));
         }
         RowKind::LayerNorm { .. } => {
             let (psum, pspread) = (&scratch[0], &scratch[1]);
@@ -591,8 +652,8 @@ pub fn build(spec: &RowStatSpec, target: &Target, tier: KernelTier) -> Result<Pr
                 })?,
                 owned_scratch("spread"),
             );
-            add_stage(
-                "write",
+            stages.push((
+                "write".to_owned(),
                 stage_kernel("write", true, &|k, env| {
                     let total = env.combine(k, FoldOp::Sum, psum);
                     let mean = k.bind(div(total, convert(env.width.clone(), env.compute)));
@@ -600,8 +661,8 @@ pub fn build(spec: &RowStatSpec, target: &Target, tier: KernelTier) -> Result<Pr
                     let var = k.bind(div(spread, convert(env.width.clone(), env.compute)));
                     let eps = env.epsilon.clone().unwrap_or_else(|| env.lit(0.0));
                     let scale = k.bind(div(env.lit(1.0), math1(MathFn::Sqrt, add(var, eps))));
-                    env.write(k, &|c| {
-                        let mut y = mul(sub(env.value(c.clone()), mean.clone()), scale.clone());
+                    env.write_with_residual(k, &|c, x| {
+                        let mut y = mul(sub(x, mean.clone()), scale.clone());
                         if let Some((g, ty)) = &env.gamma {
                             y = mul(y, computed(g.load(c.clone()), *ty, env.compute));
                         }
@@ -612,8 +673,8 @@ pub fn build(spec: &RowStatSpec, target: &Target, tier: KernelTier) -> Result<Pr
                     });
                     Ok(())
                 })?,
-                output_write(spec, &program_output(spec)?),
-            );
+                output_writes()?,
+            ));
         }
     }
     for (_, kernel, owned) in stages {
@@ -624,7 +685,7 @@ pub fn build(spec: &RowStatSpec, target: &Target, tier: KernelTier) -> Result<Pr
         program.span(StageSpan::SplitWorkgroups {
             range: ROW_WINDOW.to_owned(),
             workgroups_per_unit: slots,
-            owned: vec![owned],
+            owned,
             reads: Vec::new(),
         });
     }
@@ -643,6 +704,14 @@ fn program_output(spec: &RowStatSpec) -> Result<(String, ScalarType), LowerError
             reason: "no output parameter",
             class: crate::RefusalClass::Internal,
         })
+}
+
+/// The residual output parameter's name and element type, if fused.
+fn program_residual_output(spec: &RowStatSpec) -> Option<(String, ScalarType)> {
+    spec.params.iter().find_map(|param| match param {
+        RowParam::ResidualOutput(name, elem) => Some((name.clone(), *elem)),
+        _ => None,
+    })
 }
 
 /// What the writing stage owns: each row's output, `W` workgroups to a row.
