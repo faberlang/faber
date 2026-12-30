@@ -3624,7 +3624,6 @@ fn generate_mixed_u128_signed_comparison(
     u128_is_lhs: bool,
     wrap: bool,
 ) -> Result<(), CodegenError> {
-    let (u_expr, s_expr) = if u128_is_lhs { (lhs, rhs) } else { (rhs, lhs) };
     // Normalize `op` to compare `(u, s)` in that order.
     let cmp_op = if u128_is_lhs {
         op
@@ -3657,10 +3656,18 @@ fn generate_mixed_u128_signed_comparison(
     if wrap {
         emitter.writer.write("(");
     }
-    emitter.writer.write("{ let __u: u128 = ");
-    write_narrowed_binary_operand(emitter, u_expr)?;
-    emitter.writer.write("; let __s: i128 = ");
-    write_numeric_operand_cast_to_i128(emitter, s_expr, RANK_COMPARISON, false)?;
+    // Bind operands in source order so side effects and failures stay left-to-right.
+    if u128_is_lhs {
+        emitter.writer.write("{ let __u: u128 = ");
+        write_narrowed_binary_operand(emitter, lhs)?;
+        emitter.writer.write("; let __s: i128 = ");
+        write_numeric_operand_cast_to_i128(emitter, rhs, RANK_COMPARISON, true)?;
+    } else {
+        emitter.writer.write("{ let __s: i128 = ");
+        write_numeric_operand_cast_to_i128(emitter, lhs, RANK_COMPARISON, false)?;
+        emitter.writer.write("; let __u: u128 = ");
+        write_narrowed_binary_operand(emitter, rhs)?;
+    }
     emitter.writer.write(&format!(
         "; {neg_branch} {join} __u {symbol} (__s as u128) }}"
     ));
