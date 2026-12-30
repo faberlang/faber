@@ -1001,6 +1001,129 @@ fn selective_import_local_derived_space_navigates_to_provider_declarations() {
 }
 
 #[test]
+fn transitive_reexported_derived_space_navigates_to_provider_declarations() {
+    let dir = fresh_temp_dir("space-transitive-reexport");
+    let src = dir.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\n",
+    )
+    .unwrap();
+    let domain = src.join("domain.fab");
+    let domain_text = "@ public\nspace Patch<size Side> {\n    axis size edge ∈ [2, 4]\n    fn samples() → size ∴ edge * edge\n}\n";
+    fs::write(&domain, domain_text).unwrap();
+
+    let mid_selective = src.join("mid_selective.fab");
+    let mid_selective_text = "import from \"./domain\" let { Patch }\n\n@ public\nspace Small = Patch<size 16> { with edge ≼ 4 }\n\n@ public\nspace Bare = Patch<size 16>\n";
+    fs::write(&mid_selective, mid_selective_text).unwrap();
+
+    let mid_namespace = src.join("mid_namespace.fab");
+    let mid_namespace_text = "import from \"./domain\" let dom\n\n@ public\nspace Small = dom.Patch<size 16> { with edge ≼ 4 }\n";
+    fs::write(&mid_namespace, mid_namespace_text).unwrap();
+
+    let third = src.join("third.fab");
+    let third_text = "import from \"./mid_selective\" let { Small, Bare }\nimport from \"./mid_selective\" let sel_mod\nimport from \"./mid_namespace\" let { Small as NsSmall }\nimport from \"./mid_namespace\" let ns_mod\n\nfn read(point<Small> sel_d, point<sel_mod.Small> sel_n, point<Bare> bare_d, point<NsSmall> ns_d, point<ns_mod.Small> ns_n) → unsigned {\n    return sel_d.edge + sel_d.samples() + sel_n.edge + sel_n.samples() + bare_d.edge + bare_d.samples() + ns_d.edge + ns_d.samples() + ns_n.edge + ns_n.samples()\n}\n\nmain {}\n";
+    fs::write(&third, third_text).unwrap();
+
+    let domain_norm = normalize_workspace_path(&domain);
+    let third_norm = normalize_workspace_path(&third);
+    let cases = [
+        ("sel_d.", "sel_d"),
+        ("sel_n.", "sel_n"),
+        ("bare_d.", "bare_d"),
+        ("ns_d.", "ns_d"),
+        ("ns_n.", "ns_n"),
+    ];
+
+    let mut session = WorkspaceSession::new(Config::default(), None).with_roots([&dir]);
+    let (_, third_analysis) = session.analyze_file(&third).unwrap();
+    assert!(
+        !third_analysis
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == crate::diagnostics::DiagnosticSeverity::Error),
+        "{:?}",
+        third_analysis.diagnostics
+    );
+
+    for member in ["edge", "samples"] {
+        let decl = domain_text.find(&format!(" {member}")).unwrap() + 1;
+        for (prefix, label) in cases {
+            let offset = third_text.find(&format!("{prefix}{member}")).unwrap() + prefix.len();
+            let location = session
+                .definition(&third, offset)
+                .unwrap_or_else(|| panic!("missing definition for {label}.{member}"));
+            assert_eq!(location.path, domain_norm, "{label}.{member}");
+            assert_eq!(location.span.start, decl, "{label}.{member}");
+            assert_eq!(
+                &domain_text[location.span.start..location.span.end],
+                member,
+                "{label}.{member}"
+            );
+
+            let hover = session
+                .hover(&third, offset)
+                .unwrap_or_else(|| panic!("missing hover for {label}.{member}"));
+            assert!(
+                hover.markdown.contains(member),
+                "hover for {label}.{member} missing '{member}': {}",
+                hover.markdown
+            );
+
+            let refs_from_third = session.references(&third, offset, true);
+            assert!(
+                refs_from_third
+                    .iter()
+                    .any(|r| r.path == domain_norm && r.span.start == decl),
+                "third refs missing domain decl for {label}.{member}: {refs_from_third:?}"
+            );
+            assert!(
+                refs_from_third
+                    .iter()
+                    .any(|r| r.path == third_norm && r.span.start == offset),
+                "third refs missing own use site for {label}.{member}: {refs_from_third:?}"
+            );
+
+            let refs_from_third_excl = session.references(&third, offset, false);
+            assert!(
+                !refs_from_third_excl
+                    .iter()
+                    .any(|r| r.path == domain_norm && r.span.start == decl),
+                "references(false) for {label}.{member} should exclude domain decl: {refs_from_third_excl:?}"
+            );
+
+            let refs_from_domain = session.references(&domain, decl, true);
+            assert!(
+                refs_from_domain
+                    .iter()
+                    .any(|r| r.path == third_norm && r.span.start == offset),
+                "domain refs missing {label}.{member}: {refs_from_domain:?}"
+            );
+        }
+    }
+
+    // Verify cold reverse lookup finds re-exported spaces even when intermediate
+    // files are uncached and omit the member name (`Bare = Patch<size 16>`).
+    let mut cold_session = WorkspaceSession::new(Config::default(), None).with_roots([&dir]);
+    for member in ["edge", "samples"] {
+        let decl = domain_text.find(&format!(" {member}")).unwrap() + 1;
+        let cold_refs = cold_session.references(&domain, decl, true);
+        for (prefix, label) in cases {
+            let offset = third_text.find(&format!("{prefix}{member}")).unwrap() + prefix.len();
+            assert!(
+                cold_refs
+                    .iter()
+                    .any(|r| r.path == third_norm && r.span.start == offset),
+                "cold domain refs missing {label}.{member}: {cold_refs:?}"
+            );
+        }
+    }
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn local_derived_space_does_not_shadow_imported_space_navigation() {
     let dir = fresh_temp_dir("space-shadow-derived");
     let src = dir.join("src");

@@ -178,6 +178,7 @@ pub struct DocumentIndex {
     symbols: Vec<OutlineSymbol>,
     defs: BTreeMap<u32, DefRecord>,
     space_member_aliases: BTreeMap<String, DefId>,
+    external_space_member_aliases: BTreeMap<String, (PathBuf, String)>,
     param_defs: BTreeSet<u32>,
     occurrences: Vec<SpanOccurrence>,
     external_refs: Vec<ExternalRef>,
@@ -282,6 +283,7 @@ impl DocumentIndex {
             symbols,
             defs: BTreeMap::new(),
             space_member_aliases: BTreeMap::new(),
+            external_space_member_aliases: BTreeMap::new(),
             param_defs: BTreeSet::new(),
             occurrences: Vec::new(),
             external_refs: Vec::new(),
@@ -759,6 +761,32 @@ impl DocumentIndex {
         matches.into_iter().next()
     }
 
+    pub(crate) fn external_space_member_alias(
+        &self,
+        member_name: &str,
+    ) -> Option<&(PathBuf, String)> {
+        self.external_space_member_aliases.get(member_name.trim())
+    }
+
+    pub(crate) fn external_space_member_aliases_to(
+        &self,
+        target_path: &Path,
+        member_name: &str,
+    ) -> Vec<String> {
+        let target_norm = normalize_compare_path(target_path);
+        self.external_space_member_aliases
+            .iter()
+            .filter_map(|(alias, (path, target_member))| {
+                (normalize_compare_path(path) == target_norm && target_member == member_name)
+                    .then(|| alias.clone())
+            })
+            .collect()
+    }
+
+    pub(crate) fn resolves_external_member_locally(&self, member_name: &str) -> bool {
+        self.resolve_external_member_def(member_name).is_some()
+    }
+
     pub(crate) fn equivalent_reference_names_at_byte(&self, raw_byte: usize) -> Vec<String> {
         if let Some(id) =
             raw_byte_to_body(self.body_coords, raw_byte).and_then(|offset| self.def_at(offset))
@@ -1054,11 +1082,13 @@ fn build_from_hir(input: HirBuildInput<'_>) -> DocumentIndex {
         current_stmt_span: None,
     };
     indexer.index_module(input.hir);
+    let external_space_member_aliases = indexer.build_external_space_member_aliases();
     DocumentIndex {
         body_coords: input.body_coords,
         symbols: indexer.symbols,
         defs: indexer.defs,
         space_member_aliases: indexer.space_member_aliases,
+        external_space_member_aliases,
         param_defs: indexer.param_defs,
         occurrences: indexer.occurrences,
         external_refs: indexer.external_refs,
@@ -2437,6 +2467,50 @@ impl HirIndexer<'_> {
         }
     }
 
+    fn resolve_imported_space_member_target(
+        &self,
+        owner_space_def: DefId,
+        member_name: &str,
+    ) -> Option<(PathBuf, String)> {
+        for surface in self.semantic.resolver.imported_space_surfaces() {
+            if surface.space_def_id == owner_space_def {
+                let namespace = self.interner.resolve(surface.namespace);
+                if let Some(path) = self
+                    .resolved_imports
+                    .get(namespace)
+                    .cloned()
+                    .or_else(|| self.imported_namespaces_by_name.get(namespace).cloned())
+                {
+                    let owner = self.interner.resolve(surface.canonical_name);
+                    return Some((path, format!("{owner}.{member_name}")));
+                }
+            }
+        }
+        None
+    }
+
+    fn build_external_space_member_aliases(&self) -> BTreeMap<String, (PathBuf, String)> {
+        let mut aliases = BTreeMap::new();
+        for (qualified_alias, &member_def) in &self.space_member_aliases {
+            if self.defs.contains_key(&member_def.0) {
+                continue;
+            }
+            let Some(member_name) = qualified_alias.rsplit('.').next() else {
+                continue;
+            };
+            let Some(owner_space_def) = self.semantic.resolver.space_member_owner(member_def)
+            else {
+                continue;
+            };
+            if let Some(target) =
+                self.resolve_imported_space_member_target(owner_space_def, member_name)
+            {
+                aliases.insert(qualified_alias.clone(), target);
+            }
+        }
+        aliases
+    }
+
     fn register_self_program_member(&mut self, struct_def: DefId, name: &str, span: Span) {
         let mut member_owner = struct_def;
         if let Some(&member) = self
@@ -2451,20 +2525,11 @@ impl HirIndexer<'_> {
                 member_owner = imported_owner;
             }
         }
-        for surface in self.semantic.resolver.imported_space_surfaces() {
-            if surface.space_def_id == member_owner {
-                let namespace = self.interner.resolve(surface.namespace);
-                if let Some(path) = self
-                    .resolved_imports
-                    .get(namespace)
-                    .cloned()
-                    .or_else(|| self.imported_namespaces_by_name.get(namespace).cloned())
-                {
-                    let owner = self.interner.resolve(surface.canonical_name);
-                    self.register_external_ref(span, path, Some(format!("{owner}.{name}")));
-                    return;
-                }
-            }
+        if let Some((path, member_name)) =
+            self.resolve_imported_space_member_target(member_owner, name)
+        {
+            self.register_external_ref(span, path, Some(member_name));
+            return;
         }
         if let Some(local_name) =
             def_name_in_resolver(struct_def, &self.semantic.resolver, self.interner)

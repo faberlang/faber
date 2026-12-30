@@ -9,7 +9,7 @@ use crate::index::{HoverInfo, SymbolHit};
 use crate::source::TextSpan;
 use radix_module::driver::Config;
 use radix_module::locale::LocalePack;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -201,20 +201,11 @@ impl WorkspaceSession {
 
         // Prefer target-file hover when hovering an imported member (`math.add`,
         // selective import `add`, or `math.Point`) so doc comments and exact
-        // signatures from the defining module appear.
+        // signatures from the defining module appear, following re-exported
+        // derived-space aliases transitively.
         if let Some(ext_ref) = ext
             && let Some(member) = ext_ref.member_name.as_deref()
-            && let Ok((_, target_analysis)) = self.analyze_file(&ext_ref.target_path)
-            && let Some(hit) = target_analysis
-                .index
-                .top_level_definition_by_name(member)
-                .or_else(|| {
-                    target_analysis
-                        .index
-                        .definition_by_name(member)
-                        .into_iter()
-                        .next()
-                })
+            && let Some((_, hit)) = self.resolve_external_member(&ext_ref.target_path, member)
         {
             return Some(HoverInfo {
                 markdown: hit.hover_markdown,
@@ -234,20 +225,11 @@ impl WorkspaceSession {
         if let Some(ext_ref) = analysis.index.external_ref_at_byte(raw_byte).cloned() {
             let target_path = normalize_workspace_path(&ext_ref.target_path);
             if let Some(member) = ext_ref.member_name.as_deref()
-                && let Ok((_, target_analysis)) = self.analyze_file(&target_path)
-                && let Some(hit) = target_analysis
-                    .index
-                    .top_level_definition_by_name(member)
-                    .or_else(|| {
-                        target_analysis
-                            .index
-                            .definition_by_name(member)
-                            .into_iter()
-                            .next()
-                    })
+                && let Some((resolved_path, hit)) =
+                    self.resolve_external_member(&target_path, member)
             {
                 return Some(WorkspaceLocation {
-                    path: target_path,
+                    path: resolved_path,
                     span: hit.selection_span,
                 });
             }
@@ -289,7 +271,7 @@ impl WorkspaceSession {
         let local_spans = analysis
             .index
             .references_at_byte(raw_byte, include_declaration);
-        let symbol_hit = analysis.index.symbol_at_byte(raw_byte);
+        let target_names = analysis.index.equivalent_reference_names_at_byte(raw_byte);
         let mut locations: Vec<WorkspaceLocation> = local_spans
             .into_iter()
             .map(|span| WorkspaceLocation {
@@ -299,28 +281,15 @@ impl WorkspaceSession {
             .collect();
 
         // Top-level declarations and qualified members can be imported or referenced
-        // from other workspace files or from this file's `+++ faber test` section.
-        // Local bindings and parameters return an empty target list.
-        if let Some(hit) = symbol_hit {
-            let target_names = analysis.index.equivalent_reference_names_at_byte(raw_byte);
-            if !target_names.is_empty() {
-                let candidates = self.candidate_workspace_files(Some(&key));
-                for candidate in candidates {
-                    if !self.candidate_may_contain(&candidate, &hit.name) {
-                        continue;
-                    }
-                    if let Ok((_, other_analysis)) = self.analyze_file(&candidate) {
-                        for name in &target_names {
-                            for span in other_analysis.index.external_refs_to(&key, Some(name)) {
-                                locations.push(WorkspaceLocation {
-                                    path: candidate.clone(),
-                                    span,
-                                });
-                            }
-                        }
-                    }
-                }
-            }
+        // from other workspace files (directly or through re-exported derived spaces)
+        // or from this file's `+++ faber test` section. Local bindings and parameters
+        // return an empty target list.
+        if !target_names.is_empty() {
+            let seeds = target_names
+                .into_iter()
+                .map(|name| (key.clone(), name))
+                .collect();
+            self.collect_transitive_external_refs(seeds, &mut locations);
         }
 
         sort_and_dedup_locations(&mut locations);
@@ -362,6 +331,42 @@ impl WorkspaceSession {
         results
     }
 
+    fn resolve_external_member(
+        &mut self,
+        target_path: &Path,
+        member: &str,
+    ) -> Option<(PathBuf, SymbolHit)> {
+        let mut current_path = normalize_workspace_path(target_path);
+        let mut current_member = member.to_owned();
+        let mut visited = BTreeSet::new();
+        while visited.insert((current_path.clone(), current_member.clone())) {
+            let (_, target_analysis) = self.analyze_file(&current_path).ok()?;
+            if let Some(hit) = target_analysis
+                .index
+                .top_level_definition_by_name(&current_member)
+                .or_else(|| {
+                    target_analysis
+                        .index
+                        .definition_by_name(&current_member)
+                        .into_iter()
+                        .next()
+                })
+            {
+                return Some((current_path, hit));
+            }
+            if let Some((next_path, next_member)) = target_analysis
+                .index
+                .external_space_member_alias(&current_member)
+            {
+                current_path = normalize_workspace_path(next_path);
+                current_member = next_member.to_owned();
+                continue;
+            }
+            return None;
+        }
+        None
+    }
+
     fn references_for_target(
         &mut self,
         target_path: &Path,
@@ -369,43 +374,97 @@ impl WorkspaceSession {
         include_declaration: bool,
     ) -> Vec<WorkspaceLocation> {
         let mut locations = Vec::new();
-        let mut target_names = vec![member_name.to_owned()];
-        if let Ok((_, target_analysis)) = self.analyze_file(target_path) {
+        let mut seeds = BTreeSet::new();
+        let mut current_path = normalize_workspace_path(target_path);
+        let mut current_member = member_name.to_owned();
+        let mut visited = BTreeSet::new();
+        while visited.insert((current_path.clone(), current_member.clone())) {
+            seeds.insert((current_path.clone(), current_member.clone()));
+            let Ok((_, target_analysis)) = self.analyze_file(&current_path) else {
+                break;
+            };
+            let has_local_def = target_analysis
+                .index
+                .resolves_external_member_locally(&current_member);
             let (local_spans, resolved_names) = target_analysis
                 .index
-                .external_member_references(member_name, include_declaration);
-            target_names = resolved_names;
-            for span in local_spans {
-                locations.push(WorkspaceLocation {
-                    path: target_path.to_path_buf(),
-                    span,
-                });
+                .external_member_references(&current_member, include_declaration);
+            for name in resolved_names {
+                seeds.insert((current_path.clone(), name));
             }
-        }
-        let candidates = self.candidate_workspace_files(Some(target_path));
-        for candidate in candidates {
-            if !self.candidate_may_contain(
-                &candidate,
-                member_name.rsplit('.').next().unwrap_or(member_name),
-            ) {
+            if has_local_def {
+                for span in local_spans {
+                    locations.push(WorkspaceLocation {
+                        path: current_path.clone(),
+                        span,
+                    });
+                }
+                break;
+            }
+            if let Some((next_path, next_member)) = target_analysis
+                .index
+                .external_space_member_alias(&current_member)
+            {
+                current_path = normalize_workspace_path(next_path);
+                current_member = next_member.to_owned();
                 continue;
             }
-            if let Ok((_, other_analysis)) = self.analyze_file(&candidate) {
-                for name in &target_names {
+            break;
+        }
+        self.collect_transitive_external_refs(seeds.into_iter().collect(), &mut locations);
+        sort_and_dedup_locations(&mut locations);
+        locations
+    }
+
+    fn collect_transitive_external_refs(
+        &mut self,
+        seeds: Vec<(PathBuf, String)>,
+        locations: &mut Vec<WorkspaceLocation>,
+    ) {
+        let cached_root_candidates =
+            (!self.roots.is_empty()).then(|| self.candidate_workspace_files(None));
+        let mut visited_targets: BTreeSet<(PathBuf, String)> = seeds.iter().cloned().collect();
+        let mut queue: VecDeque<(PathBuf, String)> = seeds.into_iter().collect();
+        while let Some((cur_path, cur_name)) = queue.pop_front() {
+            let member_needle = cur_name.rsplit('.').next().unwrap_or(&cur_name);
+            let owner_needle = cur_name.split_once('.').map(|(owner, _)| owner);
+            let per_path_candidates;
+            let candidates = match cached_root_candidates.as_deref() {
+                Some(list) => list,
+                None => {
+                    per_path_candidates = self.candidate_workspace_files(Some(&cur_path));
+                    per_path_candidates.as_slice()
+                }
+            };
+            for candidate in candidates {
+                if !self.candidate_may_contain(candidate, member_needle)
+                    && !owner_needle
+                        .is_some_and(|owner| self.candidate_may_contain(candidate, owner))
+                {
+                    continue;
+                }
+                if let Ok((_, other_analysis)) = self.analyze_file(candidate) {
                     for span in other_analysis
                         .index
-                        .external_refs_to(target_path, Some(name))
+                        .external_refs_to(&cur_path, Some(&cur_name))
                     {
                         locations.push(WorkspaceLocation {
                             path: candidate.clone(),
                             span,
                         });
                     }
+                    for alias in other_analysis
+                        .index
+                        .external_space_member_aliases_to(&cur_path, &cur_name)
+                    {
+                        let next = (candidate.clone(), alias);
+                        if visited_targets.insert(next.clone()) {
+                            queue.push_back(next);
+                        }
+                    }
                 }
             }
         }
-        sort_and_dedup_locations(&mut locations);
-        locations
     }
 
     fn module_import_references(&mut self, target_path: &Path) -> Vec<WorkspaceLocation> {
