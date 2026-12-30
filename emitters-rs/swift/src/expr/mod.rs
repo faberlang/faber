@@ -1042,86 +1042,102 @@ fn generate_slot_expr_assign(
                     )],
                 ));
             }
+            let mut body_writer = CodeWriter::new();
             if let HirExpressionKind::Path(def_id) = &target.kind
                 && codegen.boxed_collection_locals.contains(def_id)
             {
                 codegen.uses_ref_box.set(true);
                 let name = codegen.resolve_def(*def_id);
                 let box_name = crate::stmt::shared_collection_box_name(&name);
-                writer.write("({ ");
-                writer.write(&box_name);
-                writer.write(" = FaberRef(");
+                body_writer.write(&box_name);
+                body_writer.write(" = FaberRef(");
                 control::generate_conversio_expr(
                     codegen,
                     source,
                     &radix_hir::HirConversionTarget::Type(target_ty),
                     params,
                     recovery.as_deref(),
-                    writer,
+                    &mut body_writer,
                 )?;
-                writer.write("); return ");
-                writer.write(&name);
-                writer.write(" })()");
-                return Ok(());
-            }
-            writer.write("({ ");
-            // Eval-once destination: the target was emitted twice — once for
-            // the assignment and once for the IIFE return — so an effectful
-            // destination index (`xs[idx()] ↤ "7"`) ran `idx()` twice. Bind
-            // any effectful receiver/index components to temps (the same
-            // `_fabrecv`/`_fabidx` convention as the nil-safe subscript in
-            // `collection.rs`) so they are evaluated exactly once; the
-            // assignment and the return both reference the bindings. Plain
-            // binding destinations (`x ↤ v`) have no effectful components
-            // and are emitted directly.
-            let mut bound_receiver = false;
-            let mut bound_index = false;
-            match &target.kind {
-                HirExpressionKind::Index(object, index) => {
-                    // A slice index is a range literal, not an effectful call,
-                    // and a slice is not an assignable place — leave it
-                    // unbound to preserve the existing slice emission.
-                    if !matches!(index.kind, HirExpressionKind::Range { .. }) && is_effectful(index)
-                    {
-                        writer.write("let ");
-                        writer.write(collection::NIL_SAFE_INDEX_TEMP);
-                        writer.write(" = ");
-                        exact::generate_index_operand(codegen, object, index, writer)?;
-                        writer.write("; ");
-                        bound_index = true;
+                body_writer.write("); return ");
+                body_writer.write(&name);
+            } else {
+                // Eval-once destination: the target was emitted twice — once for
+                // the assignment and once for the IIFE return — so an effectful
+                // destination index (`xs[idx()] ↤ "7"`) ran `idx()` twice. Bind
+                // any effectful receiver/index components to temps (the same
+                // `_fabrecv`/`_fabidx` convention as the nil-safe subscript in
+                // `collection.rs`) so they are evaluated exactly once; the
+                // assignment and the return both reference the bindings. Plain
+                // binding destinations (`x ↤ v`) have no effectful components
+                // and are emitted directly.
+                let mut bound_receiver = false;
+                let mut bound_index = false;
+                match &target.kind {
+                    HirExpressionKind::Index(object, index) => {
+                        // A slice index is a range literal, not an effectful call,
+                        // and a slice is not an assignable place — leave it
+                        // unbound to preserve the existing slice emission.
+                        if !matches!(index.kind, HirExpressionKind::Range { .. })
+                            && is_effectful(index)
+                        {
+                            body_writer.write("let ");
+                            body_writer.write(collection::NIL_SAFE_INDEX_TEMP);
+                            body_writer.write(" = ");
+                            exact::generate_index_operand(
+                                codegen,
+                                object,
+                                index,
+                                &mut body_writer,
+                            )?;
+                            body_writer.write("; ");
+                            bound_index = true;
+                        }
+                        if is_effectful(object) {
+                            body_writer.write("let ");
+                            body_writer.write(collection::NIL_SAFE_RECEIVER_TEMP);
+                            body_writer.write(" = ");
+                            generate_expr(codegen, object, &mut body_writer)?;
+                            body_writer.write("; ");
+                            bound_receiver = true;
+                        }
                     }
-                    if is_effectful(object) {
-                        writer.write("let ");
-                        writer.write(collection::NIL_SAFE_RECEIVER_TEMP);
-                        writer.write(" = ");
-                        generate_expr(codegen, object, writer)?;
-                        writer.write("; ");
+                    HirExpressionKind::Field(object, _) if is_effectful(object) => {
+                        body_writer.write("let ");
+                        body_writer.write(collection::NIL_SAFE_RECEIVER_TEMP);
+                        body_writer.write(" = ");
+                        generate_expr(codegen, object, &mut body_writer)?;
+                        body_writer.write("; ");
                         bound_receiver = true;
                     }
+                    _ => {}
                 }
-                HirExpressionKind::Field(object, _) if is_effectful(object) => {
-                    writer.write("let ");
-                    writer.write(collection::NIL_SAFE_RECEIVER_TEMP);
-                    writer.write(" = ");
-                    generate_expr(codegen, object, writer)?;
-                    writer.write("; ");
-                    bound_receiver = true;
-                }
-                _ => {}
+                write_conversio_assign_target(
+                    codegen,
+                    target,
+                    bound_receiver,
+                    bound_index,
+                    &mut body_writer,
+                )?;
+                body_writer.write(" = ");
+                control::generate_conversio_expr(
+                    codegen,
+                    source,
+                    &radix_hir::HirConversionTarget::Type(target_ty),
+                    params,
+                    recovery.as_deref(),
+                    &mut body_writer,
+                )?;
+                body_writer.write("; return ");
+                write_conversio_assign_target(
+                    codegen,
+                    target,
+                    bound_receiver,
+                    bound_index,
+                    &mut body_writer,
+                )?;
             }
-            write_conversio_assign_target(codegen, target, bound_receiver, bound_index, writer)?;
-            writer.write(" = ");
-            control::generate_conversio_expr(
-                codegen,
-                source,
-                &radix_hir::HirConversionTarget::Type(target_ty),
-                params,
-                recovery.as_deref(),
-                writer,
-            )?;
-            writer.write("; return ");
-            write_conversio_assign_target(codegen, target, bound_receiver, bound_index, writer)?;
-            writer.write(" })()");
+            option::write_effectful_iife(&body_writer.finish(), writer);
         }
         _ => return Err(unsupported_expr(expr)),
     }
