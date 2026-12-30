@@ -1505,7 +1505,7 @@ fn generate_expr_with_emitter_inner(
     }
 
     match &expr.kind {
-        HirExpressionKind::PointConstruct { .. } => {
+        HirExpressionKind::PointConstruct { .. } | HirExpressionKind::SpaceSpecialize { .. } => {
             return Err(radix_codegen_shared::space_loop_unsupported(
                 radix_target::Target::HirRust,
             ));

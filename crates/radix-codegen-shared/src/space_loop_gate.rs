@@ -98,7 +98,11 @@ pub fn reject_space_loop(
     struct PointConstructor(bool);
     impl HirVisitor for PointConstructor {
         fn visit_expr(&mut self, expr: &HirExpression) {
-            if matches!(expr.kind, HirExpressionKind::PointConstruct { .. }) {
+            if matches!(
+                expr.kind,
+                HirExpressionKind::PointConstruct { .. }
+                    | HirExpressionKind::SpaceSpecialize { .. }
+            ) {
                 self.0 = true;
             }
             walk_expr(self, expr);

@@ -126,6 +126,7 @@ pub(super) fn binary_name(op: HirBinOp) -> &'static str {
 pub(crate) fn construct_name(kind: &HirExpressionKind) -> &'static str {
     match kind {
         HirExpressionKind::PointConstruct { .. } => "space point",
+        HirExpressionKind::SpaceSpecialize { .. } => "space specialization",
         HirExpressionKind::Path(_) => "path",
         HirExpressionKind::Literal(_) => "literal",
         HirExpressionKind::Empty => "empty collection (vacua)",

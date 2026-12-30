@@ -322,7 +322,7 @@ pub fn generate_expr(
     writer: &mut CodeWriter,
 ) -> Result<(), CodegenError> {
     match &expr.kind {
-        HirExpressionKind::PointConstruct { .. } => {
+        HirExpressionKind::PointConstruct { .. } | HirExpressionKind::SpaceSpecialize { .. } => {
             return Err(radix_codegen_shared::space_loop_unsupported(
                 radix_target::Target::HirTypeScript,
             ));
