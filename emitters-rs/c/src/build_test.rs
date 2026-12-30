@@ -130,7 +130,7 @@ fn prune_runtime_cache_removes_only_old_digest_slots() {
     let other = root.path().join("other");
     for path in [&active, &old, &recent, &stage, &other] {
         fs::create_dir(path).unwrap();
-        fs::File::open(path)
+        open_dir_for_touch(path)
             .unwrap()
             .set_times(
                 fs::FileTimes::new()
@@ -138,7 +138,7 @@ fn prune_runtime_cache_removes_only_old_digest_slots() {
             )
             .unwrap();
     }
-    fs::File::open(&recent)
+    open_dir_for_touch(&recent)
         .unwrap()
         .set_times(fs::FileTimes::new().set_modified(SystemTime::now()))
         .unwrap();
@@ -147,6 +147,15 @@ fn prune_runtime_cache_removes_only_old_digest_slots() {
     for path in [&active, &recent, &stage, &other] {
         assert!(path.exists());
     }
+    assert!(
+        fs::metadata(&active)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .elapsed()
+            .unwrap_or(Duration::ZERO)
+            < Duration::from_secs(30 * 24 * 60 * 60)
+    );
 }
 
 #[test]
