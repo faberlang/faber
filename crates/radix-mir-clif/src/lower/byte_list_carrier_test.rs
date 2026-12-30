@@ -2090,6 +2090,7 @@ fn byte_list_carrier_scalar_payload_sinks_decline() {
         protocol: ProtocolState::default(),
         wide_stack_slots: Default::default(),
         scalar_pairs: Default::default(),
+        point_scalars: Default::default(),
         tensor_coordinate_words: Default::default(),
         resume: None,
     };
