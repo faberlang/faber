@@ -4,13 +4,9 @@ locale = "en"
 
 +++ faber
 # =============================================================================
-# faber-emit-evm — pure-Faber external emit plugin targeting Shanghai EVM
-# bytecode.
-#
-# `faber` resolves `--target evm` to `faber-emit-evm`, negotiates the hybrid
-# `["hir", "mir"]` input tiers via `capabilities`, and streams a document
-# containing `+++ sexp hir` (type table, interner, `@ contract` metadata) and
-# `+++ sexp mir` (serialized MIR program) to `emit [path|-]`.
+# faber-emit-evm — pure-Faber emitter library & CLI targeting Shanghai EVM
+# bytecode. The library path (`capabilities_json` / `emit_document`) is pure:
+# no `norma:process` / `norma:console` calls; `main` is a thin CLI wrapper.
 # =============================================================================
 
 import from "norma:console"
@@ -33,6 +29,140 @@ import from "./mir"
 
 import from "./protocol"
 
+@ public
+class DocumentResult {
+    let bool ok
+    let signed status
+    let list<b8> output
+    let string refusal_json
+}
+
+class SectionResult {
+    let bool ok
+    let string section
+    let DocumentResult result
+}
+
+class TreeResult {
+    let bool ok
+    let sexp.Tree tree
+    let DocumentResult result
+}
+
+@ public
+fn capabilities_json() → string {
+    return protocol.capabilities_json()
+}
+
+fn refusal_result(signed status, string category, string issue, string shape, string message) → DocumentResult {
+    return DocumentResult { ok ← false, status ← status, output ← [], refusal_json ← protocol.format_refusal("refusal", category, issue, shape, message) }
+}
+
+fn ok_result(list<b8> output) → DocumentResult {
+    return DocumentResult { ok ← true, status ← 0, output ← output, refusal_json ← "" }
+}
+
+fn dummy_result() → DocumentResult {
+    return ok_result([])
+}
+
+fn select_section_result(string document, string tier, string shape) → SectionResult {
+    do {
+        return SectionResult { ok ← true, section ← emitter.select_section(document, tier), result ← dummy_result() }
+    }
+    catch err {
+        return SectionResult { ok ← false, section ← "", result ← refusal_result(65, "section", "evm_section_error", shape, err) }
+    }
+}
+
+fn parse_tree_result(string section, string shape) → TreeResult {
+    mut sexp.Tree tree ← sexp.Tree { nodes ← [], kids ← [], root ← 0 }
+
+    do {
+        tree ← sexp.parse(section)
+    }
+    catch err {
+        return TreeResult { ok ← false, tree ← tree, result ← refusal_result(65, "sexp", "evm_sexp_error", shape, sexp.describe(err)) }
+    }
+
+    return TreeResult { ok ← true, tree ← tree, result ← dummy_result() }
+}
+
+@ public
+fn emit_document(string document) → DocumentResult {
+    let SectionResult hir_section ← select_section_result(document, "hir", "hir-section")
+
+    if ¬ hir_section.ok then return hir_section.result
+
+    let SectionResult mir_section ← select_section_result(document, "mir", "mir-section")
+
+    if ¬ mir_section.ok then return mir_section.result
+
+    let TreeResult parsed_hir ← parse_tree_result(hir_section.section, "hir-sexp")
+
+    if ¬ parsed_hir.ok then return parsed_hir.result
+
+    let sexp.Tree htree ← parsed_hir.tree
+    let list<signed> hroot_kids ← sexp.kids_of(htree, htree.root)
+
+    if hroot_kids.length() ≡ 0 or mir.head_sym(htree, htree.root) ≢ "artifact" {
+        return refusal_result(65, "schema", "evm_schema_error", "hir", "expected top-level (artifact ...) form")
+    }
+
+    let signed hir_schema ← hir.hir_schema_version(htree, htree.root)
+
+    if hir_schema ≢ hir.HIR_SCHEMA_VERSION then return refusal_result(65, "schema", "evm_hir_schema_unsupported", "hir", "expected HIR schema §, got §"(hir.HIR_SCHEMA_VERSION, hir_schema))
+
+    let list<signed> type_nodes ← hir.extract_type_nodes(htree, htree.root)
+    let list<string> interner ← hir.extract_interner(htree, htree.root)
+    let TreeResult parsed_mir ← parse_tree_result(mir_section.section, "mir-sexp")
+
+    if ¬ parsed_mir.ok then return parsed_mir.result
+
+    let sexp.Tree mtree ← parsed_mir.tree
+
+    if mir.head_sym(mtree, mtree.root) ≢ "mir" then return refusal_result(65, "schema", "evm_schema_error", "mir", "expected top-level (mir ...) form")
+
+    let signed prog_wrap ← mir.find_child_by_tag(mtree, mtree.root, "program")
+
+    if prog_wrap ≺ 0 then return refusal_result(65, "schema", "evm_schema_error", "mir", "missing (program ...) section in MIR document")
+
+    let list<signed> prog_kids ← sexp.kids_of(mtree, prog_wrap)
+
+    if prog_kids.length() ≺ 2 then return refusal_result(65, "schema", "evm_schema_error", "mir", "malformed (program ...) section in MIR document")
+
+    let signed program_node ← prog_kids[1]
+    let evm_emitter.EvmEmitter emitter_inst ← evm_emitter.new_emitter(htree, type_nodes, interner, mtree)
+    let list<signed> init_bytes ← emitter_inst.emit_program(htree.root, program_node)
+
+    if emitter_inst.has_err() {
+        let string cat ← when emitter_inst.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"
+        return refusal_result(2, cat, emitter_inst.err_issue, emitter_inst.err_shape, emitter_inst.err_msg)
+    }
+
+    return ok_result(assemble.to_b8_list(init_bytes))
+}
+
+fn load_document(list<string> args) → string {
+    if args.length() ≽ 2 and args[1] ≢ "-" {
+        let string path ← args[1]
+        mut string document ← ""
+
+        do {
+            document ← fs.read_file<string>(path)
+        }
+        catch err {
+            let _ ? ← err
+            protocol.write_refusal("refusal", "io", "evm_io_error", "io", "failed to read §"(path))
+            process.exit_process(66)
+        }
+
+        return document
+    }
+
+    return protocol.read_all_stdin()
+}
+
 main {
     let list<string> args ← process.argv()
 
@@ -43,9 +173,9 @@ main {
 
     let string cmd ← args[0]
 
-    if cmd ≡ "capabilities" or cmd ≡ "--capabilities" {
+    if cmd ∈ ["capabilities", "--capabilities"] {
         do {
-            console.write_line(protocol.capabilities_json())
+            console.write_line(capabilities_json())
         }
         catch err {
             let _ ? ← err
@@ -60,115 +190,39 @@ main {
         process.exit_process(64)
     }
 
-    mut string document ← ""
+    let DocumentResult result ← emit_document(load_document(args))
 
-    if args.length() ≽ 2 and args[1] ≢ "-" {
-        let string path ← args[1]
-
+    if ¬ result.ok {
         do {
-            document ← fs.read_file<string>(path)
+            console.warn_line(result.refusal_json)
         }
         catch err {
             let _ ? ← err
-            protocol.write_refusal("refusal", "io", "evm_io_error", "io", "failed to read §"(path))
-            process.exit_process(66)
         }
-    }
-    else {
-        document ← protocol.read_all_stdin()
-    }
 
-    mut string hir_section ← ""
-
-    do {
-        hir_section ← emitter.select_section(document, "hir")
-    }
-    catch err {
-        protocol.write_refusal("refusal", "section", "evm_section_error", "hir-section", err)
-        process.exit_process(65)
-    }
-
-    mut string mir_section ← ""
-
-    do {
-        mir_section ← emitter.select_section(document, "mir")
-    }
-    catch err {
-        protocol.write_refusal("refusal", "section", "evm_section_error", "mir-section", err)
-        process.exit_process(65)
-    }
-
-    mut sexp.Tree htree ← sexp.Tree { nodes ← [], kids ← [], root ← 0 }
-
-    do {
-        htree ← sexp.parse(hir_section)
-    }
-    catch err {
-        protocol.write_refusal("refusal", "sexp", "evm_sexp_error", "hir-sexp", sexp.describe(err))
-        process.exit_process(65)
-    }
-
-    let list<signed> hroot_kids ← sexp.kids_of(htree, htree.root)
-
-    if hroot_kids.length() ≡ 0 or mir.head_sym(htree, htree.root) ≢ "artifact" {
-        protocol.write_refusal("refusal", "schema", "evm_schema_error", "hir", "expected top-level (artifact ...) form")
-        process.exit_process(65)
-    }
-
-    let signed hir_schema ← hir.hir_schema_version(htree, htree.root)
-
-    if hir_schema ≢ hir.HIR_SCHEMA_VERSION {
-        protocol.write_refusal("refusal", "schema", "evm_hir_schema_unsupported", "hir", "expected HIR schema §, got §"(hir.HIR_SCHEMA_VERSION, hir_schema))
-        process.exit_process(65)
-    }
-
-    let list<signed> type_nodes ← hir.extract_type_nodes(htree, htree.root)
-    let list<string> interner ← hir.extract_interner(htree, htree.root)
-
-    mut sexp.Tree mtree ← sexp.Tree { nodes ← [], kids ← [], root ← 0 }
-
-    do {
-        mtree ← sexp.parse(mir_section)
-    }
-    catch err {
-        protocol.write_refusal("refusal", "sexp", "evm_sexp_error", "mir-sexp", sexp.describe(err))
-        process.exit_process(65)
-    }
-
-    if mir.head_sym(mtree, mtree.root) ≢ "mir" {
-        protocol.write_refusal("refusal", "schema", "evm_schema_error", "mir", "expected top-level (mir ...) form")
-        process.exit_process(65)
-    }
-
-    let signed prog_wrap ← mir.find_child_by_tag(mtree, mtree.root, "program")
-
-    if prog_wrap ≺ 0 {
-        protocol.write_refusal("refusal", "schema", "evm_schema_error", "mir", "missing (program ...) section in MIR document")
-        process.exit_process(65)
-    }
-
-    let list<signed> prog_kids ← sexp.kids_of(mtree, prog_wrap)
-
-    if prog_kids.length() ≺ 2 {
-        protocol.write_refusal("refusal", "schema", "evm_schema_error", "mir", "malformed (program ...) section in MIR document")
-        process.exit_process(65)
-    }
-
-    let signed program_node ← prog_kids[1]
-    let evm_emitter.EvmEmitter emitter_inst ← evm_emitter.new_emitter(htree, type_nodes, interner, mtree)
-    let list<signed> init_bytes ← emitter_inst.emit_program(htree.root, program_node)
-
-    if emitter_inst.has_err() {
-        let string cat ← when emitter_inst.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"
-        protocol.write_refusal("refusal", cat, emitter_inst.err_issue, emitter_inst.err_shape, emitter_inst.err_msg)
-        process.exit_process(2)
+        process.exit_process(result.status)
     }
 
     do {
-        console.write_bytes(assemble.to_b8_list(init_bytes))
+        console.write_bytes(result.output)
     }
     catch err {
         let _ ? ← err
         process.exit_process(1)
     }
+}
+
++++ faber test
+test "capabilities_json names the evm target" {
+    assert capabilities_json().contains(«"target": "evm"»)
+}
+
+test "emit_document without sections refuses structurally" {
+    let DocumentResult result ← emit_document("not a hir mir document")
+
+    assert ¬ result.ok
+    assert result.status ≡ 65
+    assert result.output.length() ≡ 0
+    assert result.refusal_json.contains(«"kind":"refusal"»)
+    assert result.refusal_json.contains(«"target":"evm"»)
 }

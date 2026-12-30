@@ -104,6 +104,7 @@ members = [
     "emitters-gen/isa",
     "emitters-gen/wasm",
     "emitters-gen/wgsl",
+    "emitters-gen/evm",
 ]
 exclude = []
 resolver = "2"

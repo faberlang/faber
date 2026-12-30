@@ -25,7 +25,8 @@ pub fn register() {
                 && faber_gen_pascal::is_available()
                 && faber_gen_isa::is_available()
                 && faber_gen_wasm::is_available()
-                && faber_gen_wgsl::is_available(),
+                && faber_gen_wgsl::is_available()
+                && faber_gen_evm::is_available(),
             "faber-full requires all generated emitters. Run scripta/generate-fab-emitters with faber-thin"
         );
     }
@@ -56,4 +57,5 @@ fn install() {
     faber_emitter_api::register(&faber_gen_pascal::PLUGIN);
     faber_emitter_api::register(&faber_gen_wasm::PLUGIN);
     faber_emitter_api::register(&faber_gen_wgsl::PLUGIN);
+    faber_emitter_api::register(&faber_gen_evm::PLUGIN);
 }

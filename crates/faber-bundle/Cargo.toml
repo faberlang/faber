@@ -36,6 +36,7 @@ faber-gen-haskell = { path = "../../emitters-gen/haskell", optional = true }
 faber-gen-isa = { path = "../../emitters-gen/isa", optional = true }
 faber-gen-wasm = { path = "../../emitters-gen/wasm", optional = true }
 faber-gen-wgsl = { path = "../../emitters-gen/wgsl", optional = true }
+faber-gen-evm = { path = "../../emitters-gen/evm", optional = true }
 faber-gen-agent = { path = "../../emitters-gen/agent", optional = true }
 
 [features]
@@ -59,6 +60,7 @@ emit-pascal = ["dep:faber-gen-pascal"]
 emit-haskell = ["dep:faber-gen-haskell"]
 emit-wasm = ["dep:faber-gen-wasm"]
 emit-wgsl = ["dep:faber-gen-wgsl"]
+emit-evm = ["dep:faber-gen-evm"]
 all-rs-emitters = [
     "emit-amd",
     "emit-c",
@@ -77,6 +79,7 @@ all-fab-emitters = [
     "emit-isa",
     "emit-wasm",
     "emit-wgsl",
+    "emit-evm",
 ]
 # `faber agent`: generated native/agent library + the CLI feature that
 # installs faber-compiler-host and enters it. Part of all-emitters so

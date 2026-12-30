@@ -423,7 +423,7 @@ def smoke_archive(
     if not ok:
         return False, CODEGEN_CLASS, label, stderr_detail(res)
 
-    label = "in-process emitters: faber targets lists all 15 in-process emitters"
+    label = "in-process emitters: faber targets lists all 16 in-process emitters"
     res = run([str(bare), "targets"], env, work)
     ok = res.returncode == 0 and all(
         t in res.stdout
@@ -443,6 +443,7 @@ def smoke_archive(
             "pascal",
             "wasm",
             "wgsl",
+            "evm",
         )
     )
     print(f"  [{'PASS' if ok else 'FAIL'}] {label}")
