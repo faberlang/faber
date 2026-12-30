@@ -1830,7 +1830,7 @@ impl FunctionBuilder<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn lower_bias_signed_to_wide_unsigned(
+    pub(super) fn lower_bias_signed_to_wide_unsigned(
         &mut self,
         value: MirLocalId,
         index_ty: MirType,
@@ -2046,8 +2046,8 @@ impl FunctionBuilder<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn lower_range_step(
         &mut self,
-        _start: MirLocalId,
-        _end: MirLocalId,
+        start: MirLocalId,
+        end: MirLocalId,
         step_local: MirLocalId,
         step: Option<&HirExpression>,
         facts: RangeFacts,
@@ -2060,7 +2060,8 @@ impl FunctionBuilder<'_> {
             Some(step) => {
                 // A wide authored step must be checked before checked narrowing:
                 // otherwise a negative value outside the counter carrier traps as
-                // a conversion error instead of RangeStep.
+                // a conversion error instead of RangeStep, and an ascending positive
+                // stride beyond loop distance traps before the first visit.
                 if let Some(source) = step
                     .ty
                     .filter(|&ty| self.wide_range_bound_narrows(ty, index_ty))
@@ -2081,18 +2082,9 @@ impl FunctionBuilder<'_> {
                     let convert = self.fresh_block(span);
                     self.lower_range_stride(wide_step, facts, convert, bivalens, span);
                     self.switch_to(convert);
-                    let value = self.convert_operand_to(
-                        MirOperand::Place(MirPlace::local(wide_step)),
-                        source_ty,
-                        index_ty.semantic_id(),
-                        step.span,
+                    return self.lower_wide_range_step_narrow(
+                        start, end, wide_step, step_local, source_ty, index_ty, facts, exit, bivalens, step.span, span,
                     );
-                    if !self.current_is_open() {
-                        return None;
-                    }
-                    self.assign(MirPlace::local(step_local), value, index_ty, step.span);
-                    self.terminate_current(MirTerminatorKind::Goto(exit), span);
-                    return Some(());
                 }
                 self.lower_range_bound(step, MirPlace::local(step_local), index_ty)?;
                 if !self.current_is_open() {
