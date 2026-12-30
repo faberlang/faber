@@ -95,12 +95,53 @@ fn normalize_rust_c_ty(tok: &str) -> &'static str {
     }
 }
 
+fn collect_braced_body<'a>(lines: &mut std::str::Lines<'a>, path: &Path, kind: &str) -> String {
+    let mut depth = 1_usize;
+    let mut body = String::new();
+    for line in lines.by_ref() {
+        depth += line.chars().filter(|&c| c == '{').count();
+        depth -= line.chars().filter(|&c| c == '}').count();
+        if depth == 0 {
+            break;
+        }
+        body.push_str(line);
+        body.push('\n');
+    }
+    assert_eq!(depth, 0, "unterminated {kind} in {}", path.display());
+    body
+}
+
+fn insert_import_signature(
+    result: &mut BTreeMap<String, (Vec<&'static str>, Option<&'static str>)>,
+    abi_map: &BTreeMap<String, String>,
+    sym_const: &str,
+    params_raw: &str,
+    rets_raw: &str,
+) {
+    let sym_const = sym_const.strip_prefix("radix_abi::").unwrap_or(sym_const);
+    let sym_name = abi_map
+        .get(sym_const)
+        .unwrap_or_else(|| panic!("unknown symbol const {sym_const}"));
+    let mut params = vec!["ptr"]; // leading canonical `arena: *const Arena`
+    for p in params_raw.split(',').filter(|s| !s.is_empty()) {
+        params.push(normalize_lir_ty(p));
+    }
+    let rets_raw = rets_raw.trim_end_matches(',');
+    let ret = if rets_raw.is_empty() {
+        None
+    } else {
+        Some(normalize_lir_ty(rets_raw))
+    };
+    result.insert(sym_name.clone(), (params, ret));
+}
+
 fn parse_import_table_signatures(
     repo_root: &Path,
 ) -> BTreeMap<String, (Vec<&'static str>, Option<&'static str>)> {
     let abi_map = load_abi_symbol_map(repo_root);
     let mut files = vec![repo_root.join("crates/radix-lir-lower/src")];
-    let mut bodies = Vec::new();
+    let mut impl_bodies = Vec::new();
+    let mut tensor_macro_bodies = Vec::new();
     while let Some(path) = files.pop() {
         if path.is_dir() {
             files.extend(
@@ -113,35 +154,26 @@ fn parse_import_table_signatures(
             let mut lines = src.lines();
             while let Some(line) = lines.next() {
                 let trimmed = line.trim();
-                if !trimmed.starts_with("impl ImportTable {")
-                    && !trimmed.starts_with("impl crate::layout::ImportTable {")
+                if trimmed.starts_with("macro_rules! tensor_imports {") {
+                    // Concrete rows are collected from `tensor_imports! { ... }` invocations below.
+                    let _ = collect_braced_body(&mut lines, &path, "tensor_imports! definition");
+                } else if trimmed.starts_with("impl ImportTable {")
+                    || trimmed.starts_with("impl crate::layout::ImportTable {")
                 {
-                    continue;
+                    impl_bodies.push(collect_braced_body(&mut lines, &path, "ImportTable impl"));
+                } else if trimmed.starts_with("tensor_imports! {") {
+                    tensor_macro_bodies.push(collect_braced_body(
+                        &mut lines,
+                        &path,
+                        "tensor_imports! invocation",
+                    ));
                 }
-                let mut depth = 1_usize;
-                let mut body = String::new();
-                for line in lines.by_ref() {
-                    depth += line.chars().filter(|&c| c == '{').count();
-                    depth -= line.chars().filter(|&c| c == '}').count();
-                    if depth == 0 {
-                        break;
-                    }
-                    body.push_str(line);
-                    body.push('\n');
-                }
-                assert_eq!(
-                    depth,
-                    0,
-                    "unterminated ImportTable impl in {}",
-                    path.display()
-                );
-                bodies.push(body);
             }
         }
     }
 
     let mut result = BTreeMap::new();
-    for body in &bodies {
+    for body in &impl_bodies {
         let mut cursor = 0;
         while let Some(pos) = body[cursor..].find("self.intern(") {
             let abs = cursor + pos + "self.intern(".len();
@@ -151,10 +183,6 @@ fn parse_import_table_signatures(
             let call = &body[abs..abs + close];
             cursor = abs + close + 1;
 
-            // Macro definitions use metavariables rather than concrete signatures.
-            if call.trim_start().starts_with('$') {
-                continue;
-            }
             let compact: String = call.chars().filter(|c| !c.is_whitespace()).collect();
             let Some((sym_const, after_sym)) = compact.split_once(",vec![") else {
                 continue;
@@ -163,23 +191,37 @@ fn parse_import_table_signatures(
                 panic!("unexpected self.intern format: {call}");
             };
             let rets_raw = after_params.trim_end_matches("],").trim_end_matches(']');
-
-            let sym_const = sym_const.strip_prefix("radix_abi::").unwrap_or(sym_const);
-            let sym_name = abi_map
-                .get(sym_const)
-                .unwrap_or_else(|| panic!("unknown symbol const {sym_const}"));
-            let mut params = vec!["ptr"]; // leading canonical `arena: *const Arena`
-            if !params_raw.is_empty() {
-                for p in params_raw.split(',').filter(|s| !s.is_empty()) {
-                    params.push(normalize_lir_ty(p));
-                }
+            insert_import_signature(&mut result, &abi_map, sym_const, params_raw, rets_raw);
+        }
+    }
+    for body in &tensor_macro_bodies {
+        let stripped: String = body
+            .lines()
+            .map(|line| line.split_once("//").map_or(line, |(code, _)| code))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for entry in stripped.split(';') {
+            let compact: String = entry.chars().filter(|c| !c.is_whitespace()).collect();
+            if compact.is_empty() {
+                continue;
             }
-            let ret = if rets_raw.is_empty() {
-                None
-            } else {
-                Some(normalize_lir_ty(rets_raw))
+            let (_, rhs) = compact
+                .split_once("=>")
+                .unwrap_or_else(|| panic!("unexpected tensor_imports! row: {entry}"));
+            let inner = rhs
+                .strip_prefix('(')
+                .and_then(|s| s.strip_suffix(')'))
+                .unwrap_or_else(|| panic!("unexpected tensor_imports! tuple: {entry}"));
+            let Some((sym_const, after_sym)) = inner.split_once(",[") else {
+                panic!("unexpected tensor_imports! params: {entry}");
             };
-            result.insert(sym_name.clone(), (params, ret));
+            let Some((params_raw, after_params)) = after_sym.split_once("],[") else {
+                panic!("unexpected tensor_imports! returns: {entry}");
+            };
+            let rets_raw = after_params
+                .strip_suffix(']')
+                .unwrap_or_else(|| panic!("unexpected tensor_imports! closing bracket: {entry}"));
+            insert_import_signature(&mut result, &abi_map, sym_const, params_raw, rets_raw);
         }
     }
     result
@@ -262,6 +304,7 @@ fn rt_v1_signatures_match_radix_lir_lower_import_table() {
         .expect("runtime/")
         .parent()
         .expect("repo root");
+    let abi_map = load_abi_symbol_map(repo_root);
     let imports = parse_import_table_signatures(repo_root);
     let exports = parse_rt_v1_signatures(repo_root);
     let table: BTreeMap<&str, *const u8> = crate::runtime_symbols().into_iter().collect();
@@ -275,8 +318,13 @@ fn rt_v1_signatures_match_radix_lir_lower_import_table() {
         "SYMBOL_SERMO_SEND",
         "SYMBOL_SERMO_RECEIVE",
         "SYMBOL_CHAR_CODE",
+        "SYMBOL_TENSOR_EMPTY",
+        "SYMBOL_TENSOR_LENGTH",
+        "SYMBOL_TENSOR_SET",
+        "SYMBOL_SPARSE_NONZERO_COUNT",
+        "SYMBOL_VALOR_TENSOR",
     ] {
-        let name = &load_abi_symbol_map(repo_root)[symbol];
+        let name = &abi_map[symbol];
         assert!(imports.contains_key(name), "missing import {symbol}");
     }
     for (name, expected_sig) in &imports {
