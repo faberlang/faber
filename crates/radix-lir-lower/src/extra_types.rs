@@ -1199,9 +1199,10 @@ impl FnLowerer<'_> {
         Ok(None)
     }
 
-    /// Attach a `KEY_DESC_*` descriptor for `Inf`, `Struct`, `Tuple`, `Option`, or `BoxedStruct`
-    /// keys (including tuples nested inside structs/options/boxed structs). `Tuple` shares the
-    /// runtime's `KEY_DESC_STRUCT = 2` wire format (`count, [offset, sub_desc]*`).
+    /// Attach a `KEY_DESC_*` descriptor for `Inf`, `Struct`, `Tuple`, `Option`, `Enum`, `Union`,
+    /// or `BoxedStruct` keys (including nested aggregates). `Tuple` shares the runtime's
+    /// `KEY_DESC_STRUCT = 2` wire format (`count, [offset, sub_desc]*`), and `Enum`/`Union` use
+    /// `KEY_DESC_TAGGED = 6`.
     pub(crate) fn maybe_attach_key_desc_ext(
         &mut self,
         handle: ValId,
@@ -1233,6 +1234,8 @@ impl FnLowerer<'_> {
                     AggregateLayoutKind::Struct { .. }
                         | AggregateLayoutKind::Tuple(_)
                         | AggregateLayoutKind::Option { .. }
+                        | AggregateLayoutKind::Enum { .. }
+                        | AggregateLayoutKind::Union { .. }
                 ) =>
             {
                 encode_key_desc_node_ext(self, key_repr, &mut buf, 0)
@@ -1250,8 +1253,8 @@ impl FnLowerer<'_> {
         self.call_rt_import_val(&mut cursor.insts, imp, &[handle, desc_ptr], Ty::Ptr)
     }
 
-    /// Prepare a `Map`/`Ledger`/`Set` key word, attaching `KEY_DESC_*` (including `Tuple` keys)
-    /// and arena-boxing `Inf`/`Tuple`/`Struct`/`Option` keys when required.
+    /// Prepare a `Map`/`Ledger`/`Set` key word, attaching `KEY_DESC_*` (including `Tuple`, `Enum`,
+    /// and `Union` keys) and arena-boxing physical aggregate keys when required.
     pub(crate) fn prepare_container_key_ext(
         &mut self,
         handle: ValId,
@@ -1284,6 +1287,8 @@ impl FnLowerer<'_> {
                     AggregateLayoutKind::Option { .. }
                         | AggregateLayoutKind::Struct { .. }
                         | AggregateLayoutKind::Tuple(_)
+                        | AggregateLayoutKind::Enum { .. }
+                        | AggregateLayoutKind::Union { .. }
                 ) =>
             {
                 self.encode_array_elem_value(key, key_repr, cursor, completed)?
@@ -1312,7 +1317,7 @@ impl FnLowerer<'_> {
     }
 
     /// Encode a map literal key word, widening bounded integers to `HandleKind::Inf` and
-    /// arena-boxing physical `Struct`/`Tuple`/`Option` keys when required.
+    /// arena-boxing physical `Struct`/`Tuple`/`Option`/`Enum`/`Union` keys when required.
     pub(crate) fn encode_map_construct_key(
         &mut self,
         k_val: LoweredValue,
@@ -1330,6 +1335,8 @@ impl FnLowerer<'_> {
                     AggregateLayoutKind::Option { .. }
                         | AggregateLayoutKind::Struct { .. }
                         | AggregateLayoutKind::Tuple(_)
+                        | AggregateLayoutKind::Enum { .. }
+                        | AggregateLayoutKind::Union { .. }
                 ) =>
             {
                 self.encode_array_elem_value(k_val, key_repr, cursor, completed)
@@ -1734,6 +1741,58 @@ fn encode_key_desc_node_ext(
                 out.extend_from_slice(&0u32.to_le_bytes()); // tag_offset
                 out.extend_from_slice(&payload_offset.to_le_bytes());
                 encode_key_desc_node_ext(lowerer, payload, out, depth + 1)
+            }
+            AggregateLayoutKind::Enum { variants, .. } => {
+                out.extend_from_slice(&6u32.to_le_bytes()); // KEY_DESC_TAGGED
+                out.extend_from_slice(&0u32.to_le_bytes()); // tag_offset
+                let Ok(member_count) = u32::try_from(variants.len()) else {
+                    return false;
+                };
+                out.extend_from_slice(&member_count.to_le_bytes());
+                for v in variants {
+                    let Ok(tag) = u32::try_from(v.tag) else {
+                        return false;
+                    };
+                    out.extend_from_slice(&tag.to_le_bytes());
+                    let Ok(field_count) = u32::try_from(v.fields.len()) else {
+                        return false;
+                    };
+                    out.extend_from_slice(&field_count.to_le_bytes());
+                    for f in &v.fields {
+                        out.extend_from_slice(&f.offset.to_le_bytes());
+                        if !encode_key_desc_node_ext(lowerer, &f.repr, out, depth + 1) {
+                            return false;
+                        }
+                    }
+                }
+                true
+            }
+            AggregateLayoutKind::Union {
+                payload_offset,
+                members,
+            } => {
+                out.extend_from_slice(&6u32.to_le_bytes()); // KEY_DESC_TAGGED
+                out.extend_from_slice(&0u32.to_le_bytes()); // tag_offset
+                let Ok(member_count) = u32::try_from(members.len()) else {
+                    return false;
+                };
+                out.extend_from_slice(&member_count.to_le_bytes());
+                for m in members {
+                    let Ok(tag) = u32::try_from(m.tag) else {
+                        return false;
+                    };
+                    out.extend_from_slice(&tag.to_le_bytes());
+                    if matches!(m.repr, ValueRepr::Nil) {
+                        out.extend_from_slice(&0u32.to_le_bytes());
+                    } else {
+                        out.extend_from_slice(&1u32.to_le_bytes());
+                        out.extend_from_slice(&payload_offset.to_le_bytes());
+                        if !encode_key_desc_node_ext(lowerer, &m.repr, out, depth + 1) {
+                            return false;
+                        }
+                    }
+                }
+                true
             }
             _ => false,
         },
