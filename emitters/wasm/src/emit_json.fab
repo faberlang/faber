@@ -186,7 +186,8 @@ fn type_desc(
         switch hir.atom_text(htree, hir.kid_at(htree, nid, 1)) {
             case "none", "void", "never" { return "none" }
             case "bool" { return "bool" }
-            case "int", "signed", "unsigned" { return "i64" }
+            case "int", "signed" { return "i64" }
+            case "unsigned" { return "u64" }
             case "float" { return "f64" }
             case "decimal" { return "d64" }
             case "string", "char", "ascii" { return "str" }

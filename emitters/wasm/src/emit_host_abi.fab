@@ -735,7 +735,11 @@ fn is_unsigned_64_bits_type(
     let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "sized-numeric" or hir.kid_count(htree, nid) ≺ 3 then return false
+    if nid ≺ 0 then return false
+
+    if et.is_unsigned_primitive_node(htree, nid) then return true
+
+    if hir.head_sym(htree, nid) ≢ "sized-numeric" or hir.kid_count(htree, nid) ≺ 3 then return false
 
     let signed wnode ← hir.kid_at(htree, nid, 2)
 

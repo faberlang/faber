@@ -48,7 +48,7 @@ fn is_fuzzy_eq_op(string op) → bool {
 
 @ public
 fn is_exact_eq_op(string op) → bool {
-    return op ≡ "approx-eq" or op ≡ "approx-not-eq" or op ≡ "strict-eq" or op ≡ "strict-not-eq"
+    return is_eq_tier_op(op)
 }
 
 @ public

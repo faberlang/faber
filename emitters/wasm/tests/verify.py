@@ -225,6 +225,7 @@ def test_fixtures_parity():
             "tuples_and_extra_types",
             "copy_containers",
             "defaults_spread_copyfrom",
+            "unsigned_primitive_wide",
         ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`

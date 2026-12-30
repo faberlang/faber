@@ -2112,7 +2112,7 @@ fn emit_conversion_cast_op_ex(
     }
 
     if sk ≡ "int" and tk ≡ "int" {
-        if dst_word_w ≻ 0 and dst_head ≡ "sized-numeric" and (src_word_w ≡ 0 or src_word_w ≻ dst_word_w) {
+        if dst_word_w ≻ 0 and (dst_head ≡ "sized-numeric" or dst_head ≡ "primitive") and (src_word_w ≡ 0 or src_word_w ≻ dst_word_w) {
             if is_store and store_suffix.length() ≻ 0 {
                 let signed v_loc ← st.alloc_local(-1, binary.VAL_I64)
                 st.local_set(v_loc)

@@ -1,0 +1,155 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
+
+type BigU = unsigned
+
+@ json
+class BigBox {
+    let unsigned v
+}
+
+@ public
+fn unsigned_big_mod(unsigned a) → unsigned {
+    return (a + 1) % 18446744073709551615
+}
+
+@ public
+fn unsigned_big_div(unsigned a, unsigned b) → unsigned {
+    return a / b
+}
+
+@ public
+fn unsigned_big_rem(unsigned a, unsigned b) → unsigned {
+    return a % b
+}
+
+@ public
+fn unsigned_big_cmp(unsigned a, unsigned b) → string {
+    let bool lt ← a ≺ b
+    let bool le ← a ≼ b
+    let bool gt ← a ≻ b
+    let bool ge ← a ≽ b
+    let bool eq ← a ≡ b
+    let bool ne ← a ≢ b
+    return "§ § § § § §"(lt, le, gt, ge, eq, ne)
+}
+
+@ public
+fn unsigned_big_shr(unsigned a, unsigned k) → unsigned {
+    return a ⇒ k
+}
+
+@ public
+fn unsigned_neg_cast(signed x) → unsigned {
+    return x ↦ unsigned ⊥ 999
+}
+
+@ public
+fn unsigned_eq_signed(unsigned u, signed s) → string {
+    let bool eq ← u ≡ s
+    let bool ne ← u ≢ s
+    let bool feq ← u ≅ s
+    let bool fne ← u ≇ s
+    return "§ § § §"(eq, ne, feq, fne)
+}
+
+@ public
+fn unsigned_cmp_signed(unsigned u, signed s) → string {
+    return "§ § § § § § § §"(u ≺ s, u ≼ s, u ≻ s, u ≽ s, s ≺ u, s ≼ u, s ≻ u, s ≽ u)
+}
+
+@ public
+fn alias_big_mod(BigU a) → BigU {
+    return (a + 1) % 18446744073709551615
+}
+
+@ public
+fn unsigned_to_u128_text(unsigned x) → string {
+    let u128 w ↤ x
+    let u128 y ← w + 1
+    return "§ §"(w, y)
+}
+
+@ public
+fn unsigned_to_inf_text(unsigned x) → string {
+    let inf big ↤ x
+    return "§"(big)
+}
+
+@ public
+fn unsigned_sum_list(list<unsigned> xs) → unsigned {
+    mut unsigned total ← 0
+
+    for from xs let x {
+        total ← total + x
+    }
+
+    return total
+}
+
+@ public
+fn narrow_and_signed_ok() → string {
+    let u8 a ← 250
+    let u16 b ← 65530
+    let u32 c ← 4294967290
+    let signed s ← -10
+    let signed r ← s % 3
+    return "§ § § § §"(a, b, c, s, r)
+}
+
+main {
+    let unsigned a ← 18446744073709551612
+    let unsigned m ← 18446744073709551615
+    let unsigned big ← 9223372036854775808
+    let unsigned small ← 1
+    let BigBox box ← BigBox { v ← m }
+    let json j ↤ box
+    let BigBox back ↤ j ⊥ BigBox { v ← 0 }
+    console.out ⇇ "mod: §\n"(unsigned_big_mod(a))
+    console.out ⇇ "alias_mod: §\n"(alias_big_mod(a))
+    console.out ⇇ "div: §\n"(unsigned_big_div(m, 2))
+    console.out ⇇ "rem: §\n"(unsigned_big_rem(m, 10))
+    console.out ⇇ "cmp_bs: §\n"(unsigned_big_cmp(big, small))
+    console.out ⇇ "cmp_sb: §\n"(unsigned_big_cmp(small, big))
+    console.out ⇇ "shr: §\n"(unsigned_big_shr(big, 1))
+    console.out ⇇ "cast_neg: §\n"(unsigned_neg_cast(-1))
+    console.out ⇇ "cast_pos: §\n"(unsigned_neg_cast(42))
+    console.out ⇇ "eq_s_neg: §\n"(unsigned_eq_signed(m, -1))
+    console.out ⇇ "eq_s_pos: §\n"(unsigned_eq_signed(42, 42))
+    console.out ⇇ "cmp_s_neg: §\n"(unsigned_cmp_signed(m, -1))
+    console.out ⇇ "cmp_s_pos: §\n"(unsigned_cmp_signed(42, 42))
+    console.out ⇇ "u128: §\n"(unsigned_to_u128_text(m))
+    console.out ⇇ "inf: §\n"(unsigned_to_inf_text(m))
+    console.out ⇇ "f64: §\n"(big ↦ f64)
+    console.out ⇇ "tdiv: §\n"(big ÷ 2)
+    console.out ⇇ "sum: §\n"(unsigned_sum_list([big, 1, 2]))
+    console.out ⇇ "json: §\n"(back.v)
+    console.out ⇇ "display_m: §\n"(m)
+    console.out ⇇ "others: §\n"(narrow_and_signed_ok())
+}
+
++++ text stdout
+mod: 18446744073709551613
+alias_mod: 18446744073709551613
+div: 9223372036854775807
+rem: 5
+cmp_bs: false false true true false true
+cmp_sb: true true false false false true
+shr: 4611686018427387904
+cast_neg: 999
+cast_pos: 42
+eq_s_neg: false true false true
+eq_s_pos: true false true false
+cmp_s_neg: false false true true true true false false
+cmp_s_pos: false true false true false true false true
+u128: 18446744073709551615 18446744073709551616
+inf: 18446744073709551615
+f64: 9223372036854775808.0
+tdiv: 4611686018427387904.0
+sum: 9223372036854775811
+json: 18446744073709551615
+display_m: 18446744073709551615
+others: 250 65530 4294967290 -10 2
