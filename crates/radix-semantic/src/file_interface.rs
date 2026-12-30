@@ -577,6 +577,21 @@ pub struct InterfaceSpaceExport {
     pub is_derived: bool,
     /// Checked domain facts (finite axes, extents, method axis dependencies, predicate), when available.
     pub domain: Option<InterfaceSpaceDomain>,
+    /// Portable semantic mapping identity, when this declaration denotes a function space.
+    pub mapping: Option<InterfaceSpaceMapping>,
+}
+
+/// Portable mapping operands and alias identity.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InterfaceSpaceMapping {
+    /// Declaration parameter names in order.
+    pub type_param_names: Vec<String>,
+    /// Input space.
+    pub domain: InterfaceSpaceRef,
+    /// Output space.
+    pub codomain: InterfaceSpaceRef,
+    /// Authoritative aliased reference, if any.
+    pub alias: Option<InterfaceSpaceRef>,
 }
 
 /// Folded compile-time value of an exported constant: the scalar or text the
@@ -934,6 +949,8 @@ pub enum InterfaceSpaceRef {
         base: Box<InterfaceSpaceRef>,
         /// Refinement block byte range `(start, end)`.
         span: (u32, u32),
+        /// Checked normalized predicate, when available in the producer.
+        predicate: Option<Box<InterfaceSpacePredicateExpr>>,
     },
     /// Space of total functions from the domain to the codomain.
     Mapping {
@@ -1604,6 +1621,8 @@ pub enum FileInterfaceError {
     /// An export builder cannot express a tensor edge-policy requirement; type conversion here
     /// does not itself construct this variant.
     TensorEdgePolicyRequirementUnsupported,
+    /// An inline refinement is malformed or cannot be represented safely.
+    SpaceRefinementInvalid,
     /// An attached callable eligibility proof fails its exact signature/body-channel requirements.
     /// This does not mean the body was analyzed and rejected; import only checks contract shape.
     EligibilityContractInvalid,
@@ -2079,7 +2098,11 @@ fn snapshot_applied_arg(
     }
 }
 
-fn snapshot_space_ref(
+/// Snapshot a space reference with portable nominal identities.
+///
+/// # Errors
+/// Returns an error when any referenced type or nominal cannot be snapshotted.
+pub fn snapshot_space_ref(
     space: &radix_types::SpaceRef,
     types: &TypeTable,
     interner: &Interner,
@@ -2118,6 +2141,20 @@ fn snapshot_space_ref(
                 module_identity,
             )?),
             span: *span,
+            predicate: types
+                .space_refinement(*span)
+                .map(|predicate| {
+                    let resolver = resolver.ok_or(FileInterfaceError::SpaceRefinementInvalid)?;
+                    snapshot_space_predicate_expr(
+                        predicate,
+                        types,
+                        interner,
+                        resolver,
+                        module_identity,
+                    )
+                    .map(Box::new)
+                })
+                .transpose()?,
         }),
         radix_types::SpaceRef::Mapping { domain, codomain } => Ok(InterfaceSpaceRef::Mapping {
             domain: Box::new(snapshot_space_ref(
@@ -2599,7 +2636,11 @@ fn import_applied_arg(
     }
 }
 
-fn import_space_ref(
+/// Import a portable space reference into the consumer's arenas.
+///
+/// # Errors
+/// Returns an error if a nominal or argument cannot be resolved.
+pub fn import_space_ref(
     space: &InterfaceSpaceRef,
     types: &mut TypeTable,
     interner: &mut Interner,
@@ -2622,10 +2663,41 @@ fn import_space_ref(
                 .map(|arg| import_applied_arg(arg, types, interner, resolver))
                 .collect::<FileInterfaceResult<Vec<_>>>()?,
         }),
-        InterfaceSpaceRef::Refine { base, span } => Ok(radix_types::SpaceRef::Refine {
-            base: Box::new(import_space_ref(base, types, interner, resolver)?),
-            span: *span,
-        }),
+        InterfaceSpaceRef::Refine {
+            base,
+            span,
+            predicate,
+        } => {
+            if span.0 > span.1 {
+                return Err(FileInterfaceError::SpaceRefinementInvalid);
+            }
+            let base = import_space_ref(base, types, interner, resolver)?;
+            let Some(predicate) = predicate else {
+                return Err(FileInterfaceError::SpaceRefinementInvalid);
+            };
+            let resolver = resolver.ok_or(FileInterfaceError::SpaceRefinementInvalid)?;
+            let predicate = import_space_predicate_expr(predicate, types, interner, resolver)?;
+            if let Ok(Some(domain)) = types.resolve_space_ref_domain_readonly(&base)
+                && !space_predicate_axes_in_range(&predicate, domain.axes.len())
+            {
+                return Err(FileInterfaceError::SpaceRefinementInvalid);
+            }
+            let span = (0..65536_u32)
+                .find_map(|offset| {
+                    let id = u32::MAX - offset;
+                    let candidate = (id, id);
+                    types
+                        .space_refinement(candidate)
+                        .is_none()
+                        .then_some(candidate)
+                })
+                .ok_or(FileInterfaceError::SpaceRefinementInvalid)?;
+            types.register_space_refinement(span, predicate);
+            Ok(radix_types::SpaceRef::Refine {
+                base: Box::new(base),
+                span,
+            })
+        }
         InterfaceSpaceRef::Mapping { domain, codomain } => Ok(radix_types::SpaceRef::Mapping {
             domain: Box::new(import_space_ref(domain, types, interner, resolver)?),
             codomain: Box::new(import_space_ref(codomain, types, interner, resolver)?),
@@ -2635,6 +2707,32 @@ fn import_space_ref(
             op: *op,
             right: Box::new(import_space_ref(right, types, interner, resolver)?),
         }),
+    }
+}
+
+fn space_predicate_axes_in_range(expr: &SpacePredicateExpr, rank: usize) -> bool {
+    match expr {
+        SpacePredicateExpr::Value(_) => true,
+        SpacePredicateExpr::Axis(index) => (*index as usize) < rank,
+        SpacePredicateExpr::Unary { operand, .. } => space_predicate_axes_in_range(operand, rank),
+        SpacePredicateExpr::Binary { lhs, rhs, .. } => {
+            space_predicate_axes_in_range(lhs, rank) && space_predicate_axes_in_range(rhs, rank)
+        }
+        SpacePredicateExpr::InRange {
+            value, start, end, ..
+        } => {
+            space_predicate_axes_in_range(value, rank)
+                && space_predicate_axes_in_range(start, rank)
+                && space_predicate_axes_in_range(end, rank)
+        }
+        SpacePredicateExpr::InList {
+            value, elements, ..
+        } => {
+            space_predicate_axes_in_range(value, rank)
+                && elements
+                    .iter()
+                    .all(|element| space_predicate_axes_in_range(element, rank))
+        }
     }
 }
 

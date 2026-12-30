@@ -1566,6 +1566,35 @@ fn snapshot_space(
             .map_err(|err| interface_error(file_label, &name, &err, Some(span)))
         })
         .transpose()?;
+    let mapping = analysis
+        .types
+        .space_mapping(item_def_id)
+        .map(|spec| {
+            let identity = export_identity.map(identity_for);
+            let snapshot = |reference| {
+                radix_module::file_interface::snapshot_space_ref(
+                    reference,
+                    &analysis.types,
+                    &analysis.interner,
+                    Some(&analysis.resolver),
+                    identity.as_ref(),
+                )
+            };
+            Ok::<_, radix_module::file_interface::FileInterfaceError>(
+                radix_module::file_interface::InterfaceSpaceMapping {
+                    type_param_names: spec
+                        .type_param_names
+                        .iter()
+                        .map(|name| analysis.interner.resolve(*name).to_owned())
+                        .collect(),
+                    domain: snapshot(&spec.domain)?,
+                    codomain: snapshot(&spec.codomain)?,
+                    alias: spec.alias.as_ref().map(snapshot).transpose()?,
+                },
+            )
+        })
+        .transpose()
+        .map_err(|err| interface_error(file_label, &name, &err, Some(span)))?;
     Ok(InterfaceSpaceExport {
         name,
         params: interface_generic_params(def_id, &space.type_params, analysis, export_identity),
@@ -1573,6 +1602,7 @@ fn snapshot_space(
         methods,
         is_derived: space.derived.is_some(),
         domain,
+        mapping,
     })
 }
 

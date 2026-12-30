@@ -981,6 +981,51 @@ pub fn reconstruct_unit_space_domains_with_providers(
         None
     }
 
+    fn mapping_from_provider(
+        provider: &ProviderUnit,
+        canonical_name: &str,
+        module_identity: Option<&InterfaceLibraryIdentity>,
+    ) -> Option<crate::file_interface::InterfaceSpaceMapping> {
+        let id = provider
+            .hir
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                HirItemKind::Space(space) if provider.interner.resolve(space.name) == canonical_name => {
+                    Some(item.def_id)
+                }
+                _ => None,
+            })
+            .or_else(|| {
+                provider
+                    .resolver
+                    .imported_space_surfaces()
+                    .iter()
+                    .find(|surface| provider.interner.resolve(surface.canonical_name) == canonical_name)
+                    .map(|surface| surface.space_def_id)
+            })?;
+        let mapping = provider.types.space_mapping(id)?;
+        let snapshot = |reference| {
+            crate::file_interface::snapshot_space_ref(
+                reference,
+                &provider.types,
+                &provider.interner,
+                Some(&provider.resolver),
+                module_identity,
+            )
+        };
+        Some(crate::file_interface::InterfaceSpaceMapping {
+            type_param_names: mapping
+                .type_param_names
+                .iter()
+                .map(|name| provider.interner.resolve(*name).to_owned())
+                .collect(),
+            domain: snapshot(&mapping.domain).ok()?,
+            codomain: snapshot(&mapping.codomain).ok()?,
+            alias: mapping.alias.as_ref().map(snapshot).transpose().ok()?,
+        })
+    }
+
     fn provider_matches_exports(provider: &ProviderUnit, surface_names: &[String]) -> bool {
         if surface_names.is_empty() {
             return true;
@@ -1047,7 +1092,7 @@ pub fn reconstruct_unit_space_domains_with_providers(
     collect_providers_flat(provider_units, &mut flat_providers);
 
     for surface in resolver.imported_space_surfaces() {
-        if types.space_domain(surface.space_def_id).is_some() {
+        if types.space_domain(surface.space_def_id).is_some() || types.space_mapping(surface.space_def_id).is_some() {
             continue;
         }
         let ns_name = interner.resolve(surface.namespace).to_owned();
@@ -1058,6 +1103,7 @@ pub fn reconstruct_unit_space_domains_with_providers(
             .map(|sym| interner.resolve(*sym).to_owned())
             .collect();
 
+        let mut mapping = None;
         let mut domain = None;
         if let Some(iface) = spec_by_ns
             .get(&ns_name)
@@ -1072,9 +1118,17 @@ pub fn reconstruct_unit_space_domains_with_providers(
             })
         {
             domain = domain_from_file_interface(iface, &canonical_name);
+            mapping = iface
+                .exports
+                .values()
+                .find_map(|export| match &export.kind {
+                    FileExportKind::Space(space) if space.name == canonical_name => space.mapping.clone(),
+                    _ => None,
+                });
         }
 
         if domain.is_none()
+            && mapping.is_none()
             && let Some(CarriedProviderUnit::Unit(arc)) = spec_by_ns
                 .get(&ns_name)
                 .and_then(|spec| provider_units.units.get(spec))
@@ -1082,20 +1136,49 @@ pub fn reconstruct_unit_space_domains_with_providers(
         {
             let guard = arc.lock().expect("provider unit mutex poisoned");
             domain = snapshot_from_provider(&guard, &canonical_name, surface.identity.as_ref());
+            mapping = mapping_from_provider(&guard, &canonical_name, surface.identity.as_ref());
         }
 
-        if domain.is_none() {
+        if domain.is_none() && mapping.is_none() {
             for arc in &flat_providers {
                 let guard = arc.lock().expect("provider unit mutex poisoned");
-                if provider_matches_exports(&guard, &export_surface_names)
-                    && let Some(found) = snapshot_from_provider(&guard, &canonical_name, surface.identity.as_ref())
-                {
-                    domain = Some(found);
-                    break;
+                if provider_matches_exports(&guard, &export_surface_names) {
+                    domain = snapshot_from_provider(&guard, &canonical_name, surface.identity.as_ref());
+                    mapping = mapping_from_provider(&guard, &canonical_name, surface.identity.as_ref());
+                    if domain.is_some() || mapping.is_some() {
+                        break;
+                    }
                 }
             }
         }
 
+        if let Some(mapping) = mapping {
+            let imported = (|| {
+                let domain = crate::file_interface::import_space_ref(&mapping.domain, types, interner, Some(resolver))?;
+                let codomain =
+                    crate::file_interface::import_space_ref(&mapping.codomain, types, interner, Some(resolver))?;
+                let alias = mapping
+                    .alias
+                    .as_ref()
+                    .map(|reference| {
+                        crate::file_interface::import_space_ref(reference, types, interner, Some(resolver))
+                    })
+                    .transpose()?;
+                Ok::<_, crate::file_interface::FileInterfaceError>(radix_types::space::SpaceMappingSpec {
+                    type_param_names: mapping
+                        .type_param_names
+                        .iter()
+                        .map(|name| interner.intern(name))
+                        .collect(),
+                    domain,
+                    codomain,
+                    alias,
+                })
+            })();
+            if let Ok(mapping) = imported {
+                types.register_space_mapping(surface.space_def_id, mapping);
+            }
+        }
         if let Some(domain) = domain {
             resolver.install_space_domain_snapshot(surface.space_def_id, &domain, types, interner);
         }

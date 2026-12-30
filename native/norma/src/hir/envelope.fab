@@ -5160,6 +5160,9 @@ describe "schema 173 identity gate and payload validation" {
         assert decode_identity_status(fixture.replace(live_header, "(header 171 8886903966102475540)")) ≡ "unsupported-schema"
         assert decode_identity_status(fixture.replace(live_header, "(header 172 8886903966102475540)")) ≡ "unsupported-schema"
         assert decode_identity_status(fixture.replace(live_header, "(header 174 12096131061528053179)")) ≡ "unsupported-schema"
+        assert decode_identity_status(fixture.replace(live_header, "(header 175 12096131061528053179)")) ≡ "unsupported-schema"
+        let string mapping_175 ← fixture.replace(live_header, "(header 175 12096131061528053179)").replace("(primitive decimal)", "(primitive decimal) (point (mapping (named (def user 0)) (named (def user 2))))")
+        assert decode_identity_status(mapping_175) ≡ "unsupported-schema"
         assert decode_identity_status(fixture.replace(live_header, "(header 173 8636301201451487047)")) ≡ "unsupported-shape"
         assert decode_identity_status(fixture.replace(live_header, "(header 173 12096131061528053178)")) ≡ "unsupported-shape"
         assert decode_identity_status(fixture.replace(live_header, "(header 173 12096131061528053180)")) ≡ "unsupported-shape"
@@ -5171,6 +5174,8 @@ describe "schema 173 identity gate and payload validation" {
         let string fixture ← hir_fixture()
         let string valid_types ← «(primitive decimal) (space (def user 0)) (point (named (def user 0))) (point (refine (named (def user 0)) 102 118)) (point (specialize (binary (named (def user 0)) intersection (named (def user 2))) (args (type 0) (size 0))))»
         assert result(fixture.replace("(primitive decimal)", valid_types)) ≡ "ok"
+        assert result(fixture.replace("(primitive decimal)", "(primitive decimal) (point (mapping (named (def user 0)) (named (def user 2))))")) ≡ "invalid space ref"
+        assert result(fixture.replace("(primitive decimal)", "(primitive decimal) (point (mapping (named (def user 0))))")) ≡ "invalid space ref"
         assert result(fixture.replace("(primitive decimal)", "(primitive decimal) (space)")) ≡ "wrong arity"
         assert result(fixture.replace("(primitive decimal)", "(primitive decimal) (point (refine (named (def user 0)) 20 10))")) ≡ "invalid space refine span"
         assert result(fixture.replace("(primitive decimal)", "(primitive decimal) (point (binary (named (def user 0)) xor (named (def user 2))))")) ≡ "invalid space binary operator"
@@ -5209,6 +5214,8 @@ describe "schema 173 identity gate and payload validation" {
         let string fixture ← hir_fixture()
         let string valid_authored ← «(authored-types (authored (site (def hir-synthetic 0) (parameter 0)) (form 1 (semantic 0) (args (space (space-expr 15 (refine (space-expr 11 (named (def user 0) (path "Grid")) (span 97 101)) (constraints (constraint with (annotations) (expression 12 (span 109 116) ~nil (path (def user 1))) (span 104 116)))) (span 97 118)))) ~nil)))».replace("~", "#")
         assert result(fixture.replace("(authored-types)", valid_authored)) ≡ "ok"
+        let string mapping_authored ← «(authored-types (authored (site (def hir-synthetic 0) (parameter 0)) (form 1 (semantic 0) (args (space (space-expr 15 (mapping (space-expr 11 (named (def user 0) (path "Grid")) (span 97 101)) (space-expr 12 (named (def user 0) (path "Grid")) (span 102 106))) (span 97 106)))) ~nil)))».replace("~", "#")
+        assert result(fixture.replace("(authored-types)", mapping_authored)) ≡ "invalid space expr kind"
         assert result(fixture.replace("(authored-types)", "(authored-types (authored (site (def hir-synthetic 0) (parameter 0)) (form 1 infer (args) ~nil)))".replace("~", "#"))) ≡ "ok"
         assert result(fixture.replace("(authored-types)", "(authored-types (authored (site (def hir-synthetic 0) (parameter 0)) (form 1)))")) ≡ "wrong arity"
         assert result(fixture.replace("(authored-types)", "(authored-types (authored (site (def hir-synthetic 0) (parameter 0)) (form 1 (semantic 0) (args (bogus 0)) ~nil)))".replace("~", "#"))) ≡ "invalid type form arg"

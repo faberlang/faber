@@ -134,6 +134,76 @@ fn project_top_level_member(
     })
 }
 
+/// Reject mapping cycles within one portable file interface before installing metadata.
+fn portable_mapping_has_cycle(iface: &FileInterface, name: &str) -> bool {
+    use crate::file_interface::InterfaceSpaceRef;
+    fn visit_ref(
+        iface: &FileInterface,
+        value: &InterfaceSpaceRef,
+        active: &mut FxHashSet<String>,
+        depth: usize,
+        budget: &mut usize,
+    ) -> bool {
+        if depth >= 128 || *budget == 0 {
+            return true;
+        }
+        *budget -= 1;
+        match value {
+            InterfaceSpaceRef::Named(nominal) => {
+                if nominal.identity.is_some() && nominal.identity != iface.identity {
+                    return false;
+                }
+                visit(iface, &nominal.name, active, depth + 1, budget)
+            }
+            InterfaceSpaceRef::Specialize { base, .. } | InterfaceSpaceRef::Refine { base, .. } => {
+                visit_ref(iface, base, active, depth + 1, budget)
+            }
+            InterfaceSpaceRef::Mapping { domain, codomain } => {
+                visit_ref(iface, domain, active, depth + 1, budget)
+                    || visit_ref(iface, codomain, active, depth + 1, budget)
+            }
+            InterfaceSpaceRef::Binary { left, right, .. } => {
+                visit_ref(iface, left, active, depth + 1, budget)
+                    || visit_ref(iface, right, active, depth + 1, budget)
+            }
+        }
+    }
+    fn visit(
+        iface: &FileInterface,
+        name: &str,
+        active: &mut FxHashSet<String>,
+        depth: usize,
+        budget: &mut usize,
+    ) -> bool {
+        if depth >= 128 || *budget == 0 {
+            return true;
+        }
+        *budget -= 1;
+        let Some(mapping) = iface
+            .exports
+            .values()
+            .find_map(|export| match &export.kind {
+                FileExportKind::Space(space) if space.name == name => space.mapping.as_ref(),
+                _ => None,
+            })
+        else {
+            return false;
+        };
+        if !active.insert(name.to_owned()) {
+            return true;
+        }
+        let cycle = if let Some(alias) = &mapping.alias {
+            visit_ref(iface, alias, active, depth + 1, budget)
+        } else {
+            visit_ref(iface, &mapping.domain, active, depth + 1, budget)
+                || visit_ref(iface, &mapping.codomain, active, depth + 1, budget)
+        };
+        active.remove(name);
+        cycle
+    }
+    visit(iface, name, &mut FxHashSet::default(), 0, &mut 4096)
+}
+
 impl Resolver {
     /// Install package-supplied file-namespace exports (name → tier) using this
     /// compilation's interner.
@@ -831,7 +901,9 @@ impl Resolver {
                     skipped,
                 ),
                 FileExportKind::Space(space) => {
-                    self.install_space_export_members(ctx, imported, space, &projected);
+                    self.install_space_export_members(
+                        ctx, imported, space, member, &projected, skipped,
+                    );
                 }
                 _ => {}
             }
@@ -843,7 +915,9 @@ impl Resolver {
         ctx: &mut InterfaceInstallContext<'_>,
         imported: &ImportedFileInterface,
         space: &crate::file_interface::InterfaceSpaceExport,
+        member: &str,
         projected: &ProjectedTopLevelMember,
+        skipped: &mut Vec<FileInterfaceSkippedExport>,
     ) {
         let Some(space_def_id) = projected.projected_members.iter().find_map(|member| {
             let member_sym = ctx.interner.intern(member);
@@ -877,6 +951,85 @@ impl Resolver {
                 && sym.ty.is_none()
             {
                 sym.ty = Some(ret);
+            }
+        }
+        if let Some(mapping) = &space.mapping {
+            let imported = (|| {
+                let domain = crate::file_interface::import_space_ref(
+                    &mapping.domain,
+                    ctx.types,
+                    ctx.interner,
+                    Some(self),
+                )?;
+                let codomain = crate::file_interface::import_space_ref(
+                    &mapping.codomain,
+                    ctx.types,
+                    ctx.interner,
+                    Some(self),
+                )?;
+                let alias = mapping
+                    .alias
+                    .as_ref()
+                    .map(|reference| {
+                        crate::file_interface::import_space_ref(
+                            reference,
+                            ctx.types,
+                            ctx.interner,
+                            Some(self),
+                        )
+                    })
+                    .transpose()?;
+                Ok::<_, crate::file_interface::FileInterfaceError>(
+                    radix_types::space::SpaceMappingSpec {
+                        type_param_names: mapping
+                            .type_param_names
+                            .iter()
+                            .map(|name| ctx.interner.intern(name))
+                            .collect(),
+                        domain,
+                        codomain,
+                        alias,
+                    },
+                )
+            })();
+            match imported {
+                Ok(mapping)
+                    if space.is_derived
+                        && space.domain.is_none()
+                        && space.axes.is_empty()
+                        && space.methods.is_empty()
+                        && !portable_mapping_has_cycle(ctx.interface, &space.name)
+                        && mapping.type_param_names.len() == space.params.len()
+                        && mapping.type_param_names.iter().zip(&space.params).all(
+                            |(actual, expected)| ctx.interner.resolve(*actual) == expected.name,
+                        ) =>
+                {
+                    ctx.types.register_space_mapping(space_def_id, mapping)
+                }
+                Ok(_) => {
+                    skipped.push(FileInterfaceSkippedExport::new(
+                        ctx.namespace_name,
+                        projected.export_identity.as_ref(),
+                        None,
+                        projected.member_kind,
+                        member,
+                        projected.projected_members.clone(),
+                        "invalid mapping space shape",
+                    ));
+                    return;
+                }
+                Err(err) => {
+                    skipped.push(FileInterfaceSkippedExport::from_error(
+                        ctx.namespace_name,
+                        projected.export_identity.as_ref(),
+                        None,
+                        projected.member_kind,
+                        member,
+                        projected.projected_members.clone(),
+                        &err,
+                    ));
+                    return;
+                }
             }
         }
         if let Some(domain) = &space.domain {

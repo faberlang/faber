@@ -60,7 +60,7 @@ use super::{
 };
 
 /// Schema version of the semantic interface digest framing contract.
-pub const SEMANTIC_DIGEST_SCHEMA_VERSION: u32 = 3;
+pub const SEMANTIC_DIGEST_SCHEMA_VERSION: u32 = 4;
 
 const SEMANTIC_DIGEST_DOMAIN_V1: &[u8] = b"faber.ir-cache.semantic-digest.v1\0";
 
@@ -1244,7 +1244,15 @@ fn write_space<S: SemanticFrameSink>(
         write_type(s, &method.ret)
     })?;
     write_bool(sink, space.is_derived)?;
-    write_opt(sink, space.domain.as_ref(), write_space_domain)
+    write_opt(sink, space.domain.as_ref(), write_space_domain)?;
+    write_opt(sink, space.mapping.as_ref(), |sink, mapping| {
+        write_slice(sink, &mapping.type_param_names, |sink, name| {
+            write_str(sink, name)
+        })?;
+        write_space_ref(sink, &mapping.domain)?;
+        write_space_ref(sink, &mapping.codomain)?;
+        write_opt(sink, mapping.alias.as_ref(), write_space_ref)
+    })
 }
 
 fn write_space_domain<S: SemanticFrameSink>(
@@ -2304,11 +2312,16 @@ fn write_space_ref<S: SemanticFrameSink>(
             write_space_ref(sink, base)?;
             write_slice(sink, args, write_applied_arg)
         }
-        super::declaration_summary::SummarySpaceRef::Refine { base, span } => {
+        super::declaration_summary::SummarySpaceRef::Refine {
+            base,
+            span,
+            predicate,
+        } => {
             write_u8(sink, 2)?;
             write_space_ref(sink, base)?;
             write_u32(sink, span.0)?;
-            write_u32(sink, span.1)
+            write_u32(sink, span.1)?;
+            write_opt(sink, predicate.as_deref(), write_space_predicate_expr)
         }
         super::declaration_summary::SummarySpaceRef::Mapping { domain, codomain } => {
             write_u8(sink, 4)?;

@@ -49,7 +49,7 @@ use serde::{Deserialize, Serialize};
 use super::{LogicalModuleId, Sha256Hex, StoreContractError};
 
 /// Schema version of the internal v1 declaration summary payload.
-pub const DECLARATION_SUMMARY_SCHEMA_VERSION: u32 = 4;
+pub const DECLARATION_SUMMARY_SCHEMA_VERSION: u32 = 5;
 
 const INTERNAL_PROVIDER_NAME: &str = "ir-cache";
 const SUMMARY_PKG_DOMAIN_V1: &[u8] = b"faber.ir-cache.declaration-summary.pkg.v1\0";
@@ -924,6 +924,23 @@ pub struct SummarySpaceExport {
     /// Checked domain facts (finite axes, extents, method axis dependencies, predicate).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub domain: Option<SummarySpaceDomain>,
+    /// Portable function-space identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping: Option<SummarySpaceMapping>,
+}
+
+/// Portable function-space operands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummarySpaceMapping {
+    /// Declaration parameter names in order.
+    pub type_param_names: Vec<String>,
+    /// Input space.
+    pub domain: SummarySpaceRef,
+    /// Output space.
+    pub codomain: SummarySpaceRef,
+    /// Authoritative aliased reference, if any.
+    pub alias: Option<SummarySpaceRef>,
 }
 
 /// Checked finite domain specification for a summarized `spatium`.
@@ -1809,6 +1826,8 @@ pub enum SummarySpaceRef {
         base: Box<SummarySpaceRef>,
         /// Refinement byte range.
         span: (u32, u32),
+        /// Checked normalized predicate, if available.
+        predicate: Option<Box<SummarySpacePredicateExpr>>,
     },
     /// Space of total functions from the domain to the codomain.
     Mapping {
@@ -2123,12 +2142,17 @@ impl BuildContext<'_> {
                         .collect(),
                 }
             }
-            radix_semantic::file_interface::InterfaceSpaceRef::Refine { base, span } => {
-                SummarySpaceRef::Refine {
-                    base: Box::new(self.build_space_ref(label, base)),
-                    span: *span,
-                }
-            }
+            radix_semantic::file_interface::InterfaceSpaceRef::Refine {
+                base,
+                span,
+                predicate,
+            } => SummarySpaceRef::Refine {
+                base: Box::new(self.build_space_ref(label, base)),
+                span: *span,
+                predicate: predicate
+                    .as_ref()
+                    .map(|predicate| Box::new(self.build_space_predicate_expr(label, predicate))),
+            },
             radix_semantic::file_interface::InterfaceSpaceRef::Mapping { domain, codomain } => {
                 SummarySpaceRef::Mapping {
                     domain: Box::new(self.build_space_ref(label, domain)),
@@ -2841,6 +2865,15 @@ impl DeclarationSummary {
                             })
                             .collect(),
                         is_derived: space.is_derived,
+                        mapping: space.mapping.as_ref().map(|mapping| SummarySpaceMapping {
+                            type_param_names: mapping.type_param_names.clone(),
+                            domain: ctx.build_space_ref(export_name, &mapping.domain),
+                            codomain: ctx.build_space_ref(export_name, &mapping.codomain),
+                            alias: mapping
+                                .alias
+                                .as_ref()
+                                .map(|alias| ctx.build_space_ref(export_name, alias)),
+                        }),
                         domain: space
                             .domain
                             .as_ref()
@@ -3364,6 +3397,14 @@ impl DeclarationSummary {
                             .collect(),
                         is_derived: space.is_derived,
                         domain: space.domain.as_ref().map(rebuild_space_domain),
+                        mapping: space.mapping.as_ref().map(|mapping| {
+                            radix_semantic::file_interface::InterfaceSpaceMapping {
+                                type_param_names: mapping.type_param_names.clone(),
+                                domain: rebuild_space_ref(&mapping.domain),
+                                codomain: rebuild_space_ref(&mapping.codomain),
+                                alias: mapping.alias.as_ref().map(rebuild_space_ref),
+                            }
+                        }),
                     })
                 }
                 SummaryExportKind::Const { ty, value } => FileExportKind::Const(
@@ -4268,12 +4309,17 @@ fn rebuild_space_ref(space: &SummarySpaceRef) -> radix_semantic::file_interface:
                     .collect(),
             }
         }
-        SummarySpaceRef::Refine { base, span } => {
-            radix_semantic::file_interface::InterfaceSpaceRef::Refine {
-                base: Box::new(rebuild_space_ref(base)),
-                span: *span,
-            }
-        }
+        SummarySpaceRef::Refine {
+            base,
+            span,
+            predicate,
+        } => radix_semantic::file_interface::InterfaceSpaceRef::Refine {
+            base: Box::new(rebuild_space_ref(base)),
+            span: *span,
+            predicate: predicate
+                .as_ref()
+                .map(|predicate| Box::new(rebuild_space_predicate_expr(predicate))),
+        },
         SummarySpaceRef::Mapping { domain, codomain } => {
             radix_semantic::file_interface::InterfaceSpaceRef::Mapping {
                 domain: Box::new(rebuild_space_ref(domain)),
