@@ -6,6 +6,7 @@ use faber_leaf::machine_capability::{
 };
 use radix_device_core::device_identity::PhysicalDeviceId;
 use radix_device_core::discovery::{DeviceDiscoverySnapshot, DeviceHealth};
+use radix_device_core::partition::DeviceBinding;
 use radix_device_core::registry::OpenedDevice;
 
 /// Discovery result for a backend. Missing runtimes and failed probes carry their reason.
@@ -28,12 +29,18 @@ pub struct CapabilitySample {
     pub active: Option<Vec<PhysicalDeviceId>>,
 }
 
-/// Capture the bound identities from an admission, without assuming discovered devices are active.
-/// An unbound partition leaves selection unknown.
+/// Capture the local bound identities from an admission, without assuming discovered devices are
+/// active. Worker endpoints leave selection unknown because their coordinator identity only owns
+/// local control handles, not remote execution.
 pub fn admitted_identities(opened: &OpenedDevice) -> Option<Vec<PhysicalDeviceId>> {
     opened
         .partitions()
-        .map(|p| p.bound_device().cloned())
+        .map(|p| match p.binding() {
+            DeviceBinding::Physical(device) | DeviceBinding::CpuWorkers { device, .. } => {
+                Some(device.clone())
+            }
+            DeviceBinding::WorkerEndpoint(_) => None,
+        })
         .collect()
 }
 
