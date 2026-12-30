@@ -1,0 +1,39 @@
+name: Stuck PR Sweep
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      max_prs:
+        description: Maximum stuck PRs to evaluate in this run
+        required: false
+        default: "5"
+      min_age_hours:
+        description: Minimum PR age (hours) before it counts as stuck
+        required: false
+        default: "2"
+      dry_run:
+        description: List stuck candidates without calling the LLM or mutating GitHub
+        required: false
+        default: "false"
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+jobs:
+  stuck-pr-sweep:
+    name: Stuck PR sweep
+    timeout-minutes: 45
+    steps:
+      - name: Run stuck PR sweep
+        env:
+          MAX_PRS: ${{ inputs.max_prs }}
+          STUCK_SWEEP_MIN_AGE_HOURS: ${{ inputs.min_age_hours }}
+          STUCK_SWEEP_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          export PATH="$HOME/.faber/bin:$HOME/.local/bin:$PATH"
+          if ! command -v fsh >/dev/null 2>&1; then
+            echo "fsh not found on runner PATH" >&2
+            exit 127
+          fi
+          fsh .github/airmada/stuck-pr-sweep.fab
