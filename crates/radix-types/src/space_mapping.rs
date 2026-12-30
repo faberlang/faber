@@ -8,8 +8,8 @@ use handroll::{FxHashMap, FxHashSet};
 use radix_lexer::Symbol;
 
 use crate::space::{
-    SpaceCapacityError, SpaceCardinality, SpaceDomainSpec, SpacePredicateExpr, SpaceSetError,
-    SpaceSpecializeError, substitute_index_expr,
+    SpaceAxisDomain, SpaceCapacityError, SpaceCardinality, SpaceDomainSpec, SpacePredicateExpr,
+    SpaceSetError, SpaceSpecializeError, substitute_index_expr,
 };
 use crate::space_count::SpaceCount;
 use crate::space_expr::{SpaceExprArena, SpaceExprId, SpaceExprLimit, SpaceMemberCount};
@@ -228,6 +228,7 @@ pub fn member_count(
         arena,
         &mut FxHashSet::default(),
         &FxHashMap::default(),
+        &mut FxHashMap::default(),
         0,
     )
 }
@@ -238,15 +239,33 @@ fn count_ref(
     arena: &mut SpaceExprArena,
     active: &mut FxHashSet<DefId>,
     overlay: &FxHashMap<(u32, u32), SpacePredicateExpr>,
+    memo: &mut FxHashMap<SpaceRef, Option<SpaceMemberCount>>,
     depth: usize,
 ) -> Result<Option<SpaceMemberCount>, MappingCountError> {
     if depth >= 128 {
         return Err(MappingCountError::Recursion);
     }
-    match space {
-        SpaceRef::Mapping { domain, codomain } => {
-            count_mapping(domain, codomain, types, arena, active, overlay, depth + 1)
-        }
+    if let SpaceRef::Named(id) = space
+        && active.contains(id)
+    {
+        return Err(MappingCountError::Recursion);
+    }
+    if overlay.is_empty()
+        && let Some(cached) = memo.get(space)
+    {
+        return Ok(*cached);
+    }
+    let result = match space {
+        SpaceRef::Mapping { domain, codomain } => count_mapping(
+            domain,
+            codomain,
+            types,
+            arena,
+            active,
+            overlay,
+            memo,
+            depth + 1,
+        ),
         SpaceRef::Named(id) if types.space_mapping(*id).is_some() => {
             let Some(spec) = types.space_mapping(*id).cloned() else {
                 return Ok(None);
@@ -255,7 +274,7 @@ fn count_ref(
                 return Err(MappingCountError::Recursion);
             }
             let result = if let Some(alias) = &spec.alias {
-                count_ref(alias, types, arena, active, overlay, depth + 1)
+                count_ref(alias, types, arena, active, overlay, memo, depth + 1)
             } else {
                 count_mapping(
                     &spec.domain,
@@ -264,6 +283,7 @@ fn count_ref(
                     arena,
                     active,
                     overlay,
+                    memo,
                     depth + 1,
                 )
             };
@@ -296,6 +316,7 @@ fn count_ref(
                     }
                     let result = (|| {
                         let mut local_overlay = overlay.clone();
+                        let mut local_memo = FxHashMap::default();
                         let mut visited = FxHashSet::default();
                         if let Some(alias) = &spec.alias {
                             let alias = substitute_ref(
@@ -312,6 +333,7 @@ fn count_ref(
                                 arena,
                                 active,
                                 &local_overlay,
+                                &mut local_memo,
                                 depth + 1,
                             );
                         }
@@ -338,6 +360,7 @@ fn count_ref(
                             arena,
                             active,
                             &local_overlay,
+                            &mut local_memo,
                             depth + 1,
                         )
                     })();
@@ -345,19 +368,34 @@ fn count_ref(
                     return result;
                 }
             }
-            count_rectangular(space, types, arena, overlay)
+            count_rectangular(space, types, arena, active, overlay, memo, depth)
         }
         SpaceRef::Refine { span, .. }
             if !overlay.contains_key(span) && types.space_refinement(*span).is_none() =>
         {
             Ok(None)
         }
-        SpaceRef::Named(_) | SpaceRef::Refine { .. } | SpaceRef::Binary { .. } => {
-            count_rectangular(space, types, arena, overlay)
+        SpaceRef::Named(id) => {
+            if !active.insert(*id) {
+                return Err(MappingCountError::Recursion);
+            }
+            let result = count_rectangular(space, types, arena, active, overlay, memo, depth);
+            active.remove(id);
+            result
         }
+        SpaceRef::Refine { .. } | SpaceRef::Binary { .. } => {
+            count_rectangular(space, types, arena, active, overlay, memo, depth)
+        }
+    };
+    if overlay.is_empty()
+        && let Ok(value) = result
+    {
+        memo.insert(space.clone(), value);
     }
+    result
 }
 
+#[allow(clippy::too_many_arguments)]
 fn count_mapping(
     domain: &SpaceRef,
     codomain: &SpaceRef,
@@ -365,12 +403,13 @@ fn count_mapping(
     arena: &mut SpaceExprArena,
     active: &mut FxHashSet<DefId>,
     overlay: &FxHashMap<(u32, u32), SpacePredicateExpr>,
+    memo: &mut FxHashMap<SpaceRef, Option<SpaceMemberCount>>,
     depth: usize,
 ) -> Result<Option<SpaceMemberCount>, MappingCountError> {
-    let Some(domain) = count_ref(domain, types, arena, active, overlay, depth)? else {
+    let Some(domain) = count_ref(domain, types, arena, active, overlay, memo, depth)? else {
         return Ok(None);
     };
-    let Some(codomain) = count_ref(codomain, types, arena, active, overlay, depth)? else {
+    let Some(codomain) = count_ref(codomain, types, arena, active, overlay, memo, depth)? else {
         return Ok(None);
     };
     Ok(Some(arena.mapping_count(domain, codomain)?))
@@ -380,12 +419,15 @@ fn count_rectangular(
     space: &SpaceRef,
     types: &mut TypeTable,
     arena: &mut SpaceExprArena,
+    active: &mut FxHashSet<DefId>,
     overlay: &FxHashMap<(u32, u32), SpacePredicateExpr>,
+    memo: &mut FxHashMap<SpaceRef, Option<SpaceMemberCount>>,
+    depth: usize,
 ) -> Result<Option<SpaceMemberCount>, MappingCountError> {
-    let Some(domain) = resolve_domain(space, types, overlay, 0)? else {
+    let Some(domain) = resolve_domain(space, types, overlay, depth)? else {
         return Ok(None);
     };
-    count_domain(&domain, types, arena)
+    count_domain_inner(&domain, types, arena, active, overlay, memo, depth)
 }
 
 fn resolve_domain(
@@ -447,18 +489,42 @@ fn resolve_domain(
     }
 }
 
-/// Count one resolved rectangular domain, preserving an unknown predicate.
+/// Count one resolved rectangular domain, preserving an unknown predicate
+/// and retaining exact symbolic extents for nested point or mapping axes.
 pub fn count_domain(
     domain: &SpaceDomainSpec,
-    types: &TypeTable,
+    types: &mut TypeTable,
     arena: &mut SpaceExprArena,
 ) -> Result<Option<SpaceMemberCount>, MappingCountError> {
+    count_domain_inner(
+        domain,
+        types,
+        arena,
+        &mut FxHashSet::default(),
+        &FxHashMap::default(),
+        &mut FxHashMap::default(),
+        0,
+    )
+}
+
+fn count_domain_inner(
+    domain: &SpaceDomainSpec,
+    types: &mut TypeTable,
+    arena: &mut SpaceExprArena,
+    active: &mut FxHashSet<DefId>,
+    overlay: &FxHashMap<(u32, u32), SpacePredicateExpr>,
+    memo: &mut FxHashMap<SpaceRef, Option<SpaceMemberCount>>,
+    depth: usize,
+) -> Result<Option<SpaceMemberCount>, MappingCountError> {
+    if depth >= 128 {
+        return Err(MappingCountError::Recursion);
+    }
     match domain
         .cardinality(types)
         .map_err(MappingCountError::Capacity)?
     {
         SpaceCardinality::Exact(value) => {
-            return Ok(Some(SpaceMemberCount::Exact(arena.constant(value.into())?)));
+            return Ok(Some(SpaceMemberCount::Exact(arena.constant(value)?)));
         }
         SpaceCardinality::Unknown { .. } => {}
     }
@@ -466,11 +532,28 @@ pub fn count_domain(
         return Ok(Some(SpaceMemberCount::UnknownPredicate));
     }
     let mut product = arena.constant(SpaceCount::ONE)?;
+    let mut unknown_predicate = false;
     for axis in &domain.axes {
-        let Some(extent) = index_count(axis.extent, types, arena, 0)? else {
-            return Ok(None);
+        let count = match &axis.domain {
+            SpaceAxisDomain::Space(source_ref) => {
+                count_ref(source_ref, types, arena, active, overlay, memo, depth + 1)?
+            }
+            SpaceAxisDomain::Values(_) | SpaceAxisDomain::IntRange { .. } => {
+                index_count(axis.extent, types, arena, 0)?.map(SpaceMemberCount::Exact)
+            }
         };
-        product = arena.product(product, extent)?;
+        match count {
+            Some(SpaceMemberCount::Exact(extent)) => {
+                product = arena.product(product, extent)?;
+            }
+            Some(SpaceMemberCount::UnknownPredicate) => {
+                unknown_predicate = true;
+            }
+            None => return Ok(None),
+        }
+    }
+    if unknown_predicate {
+        return Ok(Some(SpaceMemberCount::UnknownPredicate));
     }
     Ok(Some(SpaceMemberCount::Exact(product)))
 }
