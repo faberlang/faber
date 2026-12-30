@@ -30,6 +30,7 @@ faber-emit-python = { path = "../../emitters-rs/python", optional = true }
 faber-emit-rust = { path = "../../emitters-rs/rust", optional = true }
 faber-emit-swift = { path = "../../emitters-rs/swift", optional = true }
 faber-emit-ts = { path = "../../emitters-rs/ts", optional = true }
+faber-gen-basic = { path = "../../emitters-gen/basic", optional = true }
 faber-gen-fortran = { path = "../../emitters-gen/fortran", optional = true }
 faber-gen-pascal = { path = "../../emitters-gen/pascal", optional = true }
 faber-gen-haskell = { path = "../../emitters-gen/haskell", optional = true }
@@ -54,6 +55,7 @@ emit-python = ["dep:faber-emit-python"]
 emit-rust = ["dep:faber-emit-rust", "dep:handroll"]
 emit-swift = ["dep:faber-emit-swift"]
 emit-ts = ["dep:faber-emit-ts"]
+emit-basic = ["dep:faber-gen-basic"]
 emit-fortran = ["dep:faber-gen-fortran"]
 emit-pascal = ["dep:faber-gen-pascal"]
 emit-haskell = ["dep:faber-gen-haskell"]
@@ -71,6 +73,7 @@ all-rs-emitters = [
     "emit-ts",
 ]
 all-fab-emitters = [
+    "emit-basic",
     "emit-fortran",
     "emit-haskell",
     "emit-pascal",

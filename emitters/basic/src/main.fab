@@ -4,7 +4,7 @@ locale = "en"
 
 +++ faber
 # =============================================================================
-# faber-emit-basic — pure-Faber external emit plugin targeting Commodore 64
+# faber-emit-basic — pure-Faber emitter library & CLI targeting Commodore 64
 # BASIC V2.
 #
 # `faber` resolves `--target basic` to `faber-emit-basic`, negotiates the
@@ -35,51 +35,25 @@ import from "./hir"
 
 import from "./protocol"
 
-main {
-    let list<string> args ← process.argv()
+@ public
+class DocumentResult {
+    let bool ok
+    let signed status
+    let string output
+    let string refusal_json
+}
 
-    if args.length() ≺ 1 {
-        console.warn_line("usage: faber-emit-basic <capabilities | emit [path|-]>")
-        process.exit_process(64)
-    }
+@ public
+fn capabilities_json() → string {
+    return protocol.capabilities_json()
+}
 
-    let string cmd ← args[0]
+fn refuse(signed status, string category, string issue, string shape, string message) → DocumentResult {
+    return DocumentResult { ok ← false, status ← status, output ← "", refusal_json ← protocol.format_refusal("refusal", category, issue, shape, message) }
+}
 
-    if cmd ≡ "capabilities" or cmd ≡ "--capabilities" {
-        do {
-            console.write_line(protocol.capabilities_json())
-        }
-        catch err {
-            let _ ? ← err
-            process.exit_process(1)
-        }
-
-        process.exit_process(0)
-    }
-
-    if cmd ≢ "emit" {
-        console.warn_line("usage: faber-emit-basic <capabilities | emit [path|-]>")
-        process.exit_process(64)
-    }
-
-    mut string document ← ""
-
-    if args.length() ≽ 2 and args[1] ≢ "-" {
-        let string path ← args[1]
-
-        do {
-            document ← fs.read_file<string>(path)
-        }
-        catch err {
-            let _ ? ← err
-            protocol.write_refusal("refusal", "io", "basic_io_error", "io", "failed to read §"(path))
-            process.exit_process(66)
-        }
-    }
-    else {
-        document ← protocol.read_all_stdin()
-    }
-
+@ public
+fn emit_document(string document) → DocumentResult {
     # Select both canonical sections from the bundled compiler document.
     mut string hir_section ← ""
 
@@ -87,8 +61,7 @@ main {
         hir_section ← emitter.select_section(document, "hir")
     }
     catch err {
-        protocol.write_refusal("refusal", "section", "basic_section_error", "hir-section", err)
-        process.exit_process(65)
+        return refuse(65, "section", "basic_section_error", "hir-section", err)
     }
 
     mut string mir_section ← ""
@@ -97,8 +70,7 @@ main {
         mir_section ← emitter.select_section(document, "mir")
     }
     catch err {
-        protocol.write_refusal("refusal", "section", "basic_section_error", "mir-section", err)
-        process.exit_process(65)
+        return refuse(65, "section", "basic_section_error", "mir-section", err)
     }
 
     # Validate and parse HIR artifact through the shared norma:hir/envelope gate.
@@ -107,31 +79,21 @@ main {
     do {
         let envelope.Envelope env ← protocol.decode_hir(hir_section)
 
-        if envelope.is_canonical(env) {
-            protocol.write_refusal("refusal", "schema", "basic_schema_error", "hir-format", "canonical HIR format is not yet supported on target basic")
-            process.exit_process(65)
-        }
+        if envelope.is_canonical(env) then return refuse(65, "schema", "basic_schema_error", "hir-format", "canonical HIR format is not yet supported on target basic")
 
         htree ← env.tree
     }
     catch err {
-        protocol.write_refusal("refusal", "schema", "basic_schema_error", protocol.hir_error_shape(err), protocol.format_hir_error(err))
-        process.exit_process(65)
+        return refuse(65, "schema", "basic_schema_error", protocol.hir_error_shape(err), protocol.format_hir_error(err))
     }
 
     let signed tt_id ← hir.find_child_by_tag(htree, htree.root, "type-table")
 
-    if tt_id ≺ 0 {
-        protocol.write_refusal("refusal", "schema", "basic_schema_error", "artifact", "missing type-table section in HIR artifact")
-        process.exit_process(65)
-    }
+    if tt_id ≺ 0 then return refuse(65, "schema", "basic_schema_error", "artifact", "missing type-table section in HIR artifact")
 
     let signed types_list_id ← hir.find_child_by_tag(htree, tt_id, "types")
 
-    if types_list_id ≺ 0 {
-        protocol.write_refusal("refusal", "schema", "basic_schema_error", "type-table", "missing (types ...) list in type-table")
-        process.exit_process(65)
-    }
+    if types_list_id ≺ 0 then return refuse(65, "schema", "basic_schema_error", "type-table", "missing (types ...) list in type-table")
 
     let signed indices_list_id ← hir.find_child_by_tag(htree, tt_id, "indices")
     let list<signed> type_nodes ← hir.extract_list_tail(htree, types_list_id)
@@ -146,8 +108,7 @@ main {
         program ← mir.decode_program(mir_section)
     }
     catch err {
-        protocol.write_refusal("refusal", "schema", "basic_schema_error", "mir", mir.format_codec_error(err))
-        process.exit_process(65)
+        return refuse(65, "schema", "basic_schema_error", "mir", mir.format_codec_error(err))
     }
 
     let hir.TypeTable type_table ← hir.TypeTable { htree = htree, type_nodes = type_nodes, index_nodes = index_nodes }
@@ -156,15 +117,93 @@ main {
 
     if emitter_inst.has_err() {
         let string issue ← when emitter_inst.err_category ≡ "not_yet" then "mir_basic_unsupported_not_yet" else "mir_basic_unsupported"
-        protocol.write_refusal("refusal", emitter_inst.err_category, issue, emitter_inst.err_shape, emitter_inst.err_msg)
-        process.exit_process(2)
+        return refuse(2, emitter_inst.err_category, issue, emitter_inst.err_shape, emitter_inst.err_msg)
+    }
+
+    return DocumentResult { ok ← true, status ← 0, output ← code, refusal_json ← "" }
+}
+
+fn load_input(list<string> args) → string {
+    if args.length() ≽ 2 and args[1] ≢ "-" {
+        let string path ← args[1]
+        mut string document ← ""
+
+        do {
+            document ← fs.read_file<string>(path)
+        }
+        catch err {
+            let _ ? ← err
+            protocol.write_refusal("refusal", "io", "basic_io_error", "io", "failed to read §"(path))
+            process.exit_process(66)
+        }
+
+        return document
+    }
+
+    return protocol.read_all_stdin()
+}
+
+main {
+    let list<string> args ← process.argv()
+
+    if args.length() ≺ 1 {
+        console.warn_line("usage: faber-emit-basic <capabilities | emit [path|-]>")
+        process.exit_process(64)
+    }
+
+    let string cmd ← args[0]
+
+    if cmd ∈ ["capabilities", "--capabilities"] {
+        do {
+            console.write_line(capabilities_json())
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(1)
+        }
+
+        process.exit_process(0)
+    }
+
+    if cmd ≢ "emit" {
+        console.warn_line("usage: faber-emit-basic <capabilities | emit [path|-]>")
+        process.exit_process(64)
+    }
+
+    let DocumentResult result ← emit_document(load_input(args))
+
+    if ¬ result.ok {
+        do {
+            console.warn_line(result.refusal_json)
+        }
+        catch err {
+            let _ ? ← err
+        }
+
+        process.exit_process(result.status)
     }
 
     do {
-        console.write_partial(code)
+        console.write_partial(result.output)
     }
     catch err {
         let _ ? ← err
         process.exit_process(1)
+    }
+}
+
++++ faber test
+describe "basic emitter library" {
+    test "capabilities_json names the basic target" {
+        assert capabilities_json().contains(«"target": "basic"»)
+    }
+
+    test "emit_document returns a structured refusal for an empty document" {
+        let DocumentResult result ← emit_document("")
+        assert ¬ result.ok
+        assert result.status ≡ 65
+        assert result.output ≡ ""
+        assert result.refusal_json.contains(«"kind":"refusal"»)
+        assert result.refusal_json.contains(«"target":"basic"»)
     }
 }

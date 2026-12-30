@@ -41,7 +41,7 @@ compare() {
 }
 compare targets 0 targets --json
 emitters=$(sed -n 's/.*"in_process_emitters":\[\([^]]*\)\].*/\1/p' "$out/targets.stock.out")
-for target in amd c cuda fortran go haskell isa metal pascal python rust swift ts wasm wgsl; do
+for target in amd basic c cuda fortran go haskell isa metal pascal python rust swift ts wasm wgsl; do
     if ! printf '%s\n' "$emitters" | grep -F "\"$target\"" >/dev/null; then
         echo "missing in-process emitter: $target" >&2
         exit 1

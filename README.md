@@ -776,7 +776,7 @@ without S-expression serialization):
 | **Native CPU (LIR)** | `llvm`, `isa`, `aarch64`, `x86_64` | `emitters/llvm` (opt-in LLVM 18+ `.ll`/`.bc`/ThinLTO/`.o`/`.s`), `emitters/isa` (zero-LLVM native objects via `norma:isa` + `norma:object`; Stage-2 `emitters-gen/isa`), and direct `aarch64` / `x86_64` emitters |
 | **WebAssembly** | `wasm`, `wasm32` | `emitters/wasm` (HIR → `.wasm` 1.0 + unified JS/browser host `instantiateFaber`; Stage-2 `emitters-gen/wasm`) and `emitters/wasm32` (greenfield LIR + `norma:isa` Wasm 1.0 emitter) |
 | **GPU & ML IR** | `metal`, `cuda`, `wgsl`, `stablehlo` | `emitters/metal` (MSL from KIR), `emitters/cuda` (PTX from KIR), `emitters/wgsl` (WebGPU shaders from HIR; Stage-2 `emitters-gen/wgsl`), `emitters/stablehlo` (AIR → StableHLO) |
-| **Host & specialist** | `fortran`, `haskell`, `python`, `odin`, `blood`, `basic`, `evm`, `cobol`, `pascal`, `sexp` | Standalone pure-Faber plugins (`fortran` and `haskell` also Stage-2 bundled in `emitters-gen/`; see [emitters/README.md](emitters/README.md) for per-target status) |
+| **Host & specialist** | `fortran`, `haskell`, `python`, `odin`, `blood`, `basic`, `evm`, `cobol`, `pascal`, `sexp` | Standalone pure-Faber plugins (`fortran`, `haskell`, and `basic` also Stage-2 bundled in `emitters-gen/`; see [emitters/README.md](emitters/README.md) for per-target status) |
 
 Inspect live capabilities or sync optional external plugins:
 

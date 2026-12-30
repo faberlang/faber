@@ -74,7 +74,10 @@ for f in $files; do
   esac
   d=$(dirname "$f")
   while [ "$d" != "." ] && [ "$d" != "/" ]; do
-    if [ -f "$d/Cargo.toml" ] && grep -q '^\[package\]' "$d/Cargo.toml"; then
+    # Skip standalone-workspace manifests (e.g. independent test fixtures):
+    # they are not members of this workspace, so `-p` selection cannot name
+    # them; keep walking up to the owning workspace crate.
+    if [ -f "$d/Cargo.toml" ] && grep -q '^\[package\]' "$d/Cargo.toml" && ! grep -q '^\[workspace\]' "$d/Cargo.toml"; then
       n=$(sed -n 's/^name *= *"\(.*\)".*/\1/p' "$d/Cargo.toml" | head -1)
       [ -n "$n" ] && crates="$crates $n" && crate_dirs="$crate_dirs $n:$d"
       break
