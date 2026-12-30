@@ -441,3 +441,139 @@ fn hoisted_open_outside_loop_is_not_one_shot_while_in_loop_open_is() {
     );
     assert!(one_shot_sermo_handles(&escaped).is_empty());
 }
+
+#[test]
+fn recovery_block_loop_is_not_one_shot() {
+    let mut types = TypeTable::new();
+    let h = handle_ty(&mut types);
+    let b = bytes_ty(&mut types);
+    let mut interner = Interner::new();
+    let route = interner.intern("solum:partem");
+
+    let conv_with_recovery_block = |source: MirOperand,
+                                    source_ty: MirType,
+                                    target_ty: MirType,
+                                    destination: MirPlace,
+                                    recovery_block: MirBlockId| {
+        let mut stmt = conv_stmt(source, source_ty, target_ty, destination, None);
+        if let MirStatementKind::RuntimeCall { call, .. } = &mut stmt.kind
+            && let MirIntrinsic::Convert(conversion) = &mut call.intrinsic
+        {
+            conversion.recovery_block = Some(recovery_block);
+        }
+        stmt
+    };
+
+    // Cycle formed solely through the convert statement's own recovery_block edge: NOT one-shot.
+    let direct_recovery_loop = mk_fn(
+        vec![local(0, h), local(1, b)],
+        vec![],
+        vec![
+            mk_block(
+                0,
+                vec![rt_stmt(
+                    MirIntrinsic::ChannelOpen,
+                    vec![MirOperand::Constant(MirConstant::String(route))],
+                    Some(MirPlace::local(MirLocalId(0))),
+                    h,
+                )],
+                MirTerminatorKind::Goto(MirBlockId(1)),
+            ),
+            mk_block(
+                1,
+                vec![conv_with_recovery_block(
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    h,
+                    b,
+                    MirPlace::local(MirLocalId(1)),
+                    MirBlockId(2),
+                )],
+                MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(1))))),
+            ),
+            mk_block(2, vec![], MirTerminatorKind::Goto(MirBlockId(1))),
+        ],
+        b,
+        None,
+    );
+    assert!(one_shot_sermo_handles(&direct_recovery_loop).is_empty());
+
+    // Cycle formed through a downstream block's recovery_block edge: NOT one-shot.
+    let indirect_recovery_loop = mk_fn(
+        vec![local(0, h), local(1, b)],
+        vec![],
+        vec![
+            mk_block(
+                0,
+                vec![rt_stmt(
+                    MirIntrinsic::ChannelOpen,
+                    vec![MirOperand::Constant(MirConstant::String(route))],
+                    Some(MirPlace::local(MirLocalId(0))),
+                    h,
+                )],
+                MirTerminatorKind::Goto(MirBlockId(1)),
+            ),
+            mk_block(
+                1,
+                vec![conv_stmt(
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    h,
+                    b,
+                    MirPlace::local(MirLocalId(1)),
+                    None,
+                )],
+                MirTerminatorKind::Goto(MirBlockId(2)),
+            ),
+            mk_block(
+                2,
+                vec![conv_with_recovery_block(
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    b,
+                    b,
+                    MirPlace::local(MirLocalId(1)),
+                    MirBlockId(1),
+                )],
+                MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(1))))),
+            ),
+        ],
+        b,
+        None,
+    );
+    assert!(one_shot_sermo_handles(&indirect_recovery_loop).is_empty());
+
+    // Acyclic recovery_block exiting without revisiting the convert block: IS one-shot.
+    let acyclic_recovery = mk_fn(
+        vec![local(0, h), local(1, b)],
+        vec![],
+        vec![
+            mk_block(
+                0,
+                vec![rt_stmt(
+                    MirIntrinsic::ChannelOpen,
+                    vec![MirOperand::Constant(MirConstant::String(route))],
+                    Some(MirPlace::local(MirLocalId(0))),
+                    h,
+                )],
+                MirTerminatorKind::Goto(MirBlockId(1)),
+            ),
+            mk_block(
+                1,
+                vec![conv_with_recovery_block(
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    h,
+                    b,
+                    MirPlace::local(MirLocalId(1)),
+                    MirBlockId(2),
+                )],
+                MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(1))))),
+            ),
+            mk_block(
+                2,
+                vec![],
+                MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(1))))),
+            ),
+        ],
+        b,
+        None,
+    );
+    assert!(one_shot_sermo_handles(&acyclic_recovery).contains(&Slot::Local(MirLocalId(0))));
+}
