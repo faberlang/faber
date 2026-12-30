@@ -107,12 +107,18 @@ impl std::fmt::Debug for ToolCtx {
 pub struct ToolInvocation {
     pub(crate) control: Option<TaskControl>,
     pub(crate) processes: cli_tool::ProcessTracking,
+    pub(crate) provider_call_id: Option<String>,
 }
 impl ToolInvocation {
     /// Cooperative control for this invocation, when managed by a host.
     #[must_use]
     pub fn control(&self) -> Option<&TaskControl> {
         self.control.as_ref()
+    }
+    /// Provider tool-call ID for a hosted batch, distinct from transport IDs.
+    #[must_use]
+    pub fn provider_call_id(&self) -> Option<&str> {
+        self.provider_call_id.as_deref()
     }
 }
 
@@ -701,7 +707,11 @@ impl CliDispatch {
             read_only: self.inner.read_only,
             tasks: self.inner.tasks.clone(),
         };
-        let invocation = ToolInvocation { control, processes };
+        let invocation = ToolInvocation {
+            control,
+            processes,
+            provider_call_id: None,
+        };
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             plugin.call_controlled(&ctx, arguments, &invocation)
         }));
