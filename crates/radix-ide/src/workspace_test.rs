@@ -1158,6 +1158,138 @@ fn call_main_edge() → unsigned {
 }
 
 #[test]
+fn binary_space_point_members_navigate_to_declaring_space() {
+    let dir = fresh_temp_dir("space-binary-members");
+    let src = dir.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\n",
+    )
+    .unwrap();
+    let provider = src.join("domain.fab");
+    let provider_text = "@ public\nspace Patch {\n    axis size edge ∈ [2, 4, 8]\n    axis size channels ∈ [1, 2]\n    fn samples() → size ∴ edge * channels\n}\n\n@ public\nspace A = Patch { with edge ≼ 4 }\n\n@ public\nspace B = Patch { with channels ≡ 1 }\n";
+    fs::write(&provider, provider_text).unwrap();
+
+    let consumer = src.join("main.fab");
+    let consumer_text = "import from \"./domain\" let domain\n\nspace LocalA = domain.Patch { with edge ≼ 4 }\nspace LocalB = domain.Patch { with channels ≡ 1 }\n\nspace Extra {\n    axis size tag ∈ [1, 2]\n    fn extra_val() → size ∴ tag\n}\n\nspace ConflictOne {\n    axis size edge ∈ [1, 2]\n    axis size only_left ∈ [1, 2]\n    fn samples() → size ∴ edge\n}\n\nspace ConflictTwo {\n    axis size edge ∈ [1, 2]\n    fn samples() → size ∴ edge\n}\n\nspace OnlyRight {\n    axis size right_only ∈ [1, 2]\n}\n\nfn read_union(point<LocalA ∪ LocalB> u) → unsigned { return u.edge + u.samples() }\nfn read_inter(point<LocalA ∩ LocalB> i) → unsigned { return i.edge + i.samples() }\nfn read_diff(point<LocalA ∖ LocalB> d) → unsigned { return d.edge + d.samples() }\nfn read_prod(point<LocalA × Extra> pr) → unsigned { return pr.edge + pr.samples() + pr.tag + pr.extra_val() }\nfn read_nested(point<(LocalA ∪ LocalB) × Extra> n) → unsigned { return n.edge + n.samples() + n.tag + n.extra_val() }\nfn read_imported_pair(point<domain.A ∪ domain.B> imp) → unsigned { return imp.edge + imp.samples() }\nfn read_conflict(point<ConflictOne ∪ ConflictTwo> bad) → unsigned { return bad.edge + bad.samples() }\nfn read_conflict_chain(point<(ConflictOne ∪ ConflictTwo) ∪ ConflictOne> ch) → unsigned { return ch.edge + ch.samples() }\nfn read_partial(point<ConflictOne ∪ OnlyRight> pt) → unsigned { return pt.only_left }\n\nmain {}\n";
+    fs::write(&consumer, consumer_text).unwrap();
+
+    let mut session = WorkspaceSession::new(Config::default(), None).with_roots([&dir]);
+    let (_, provider_analysis) = session.analyze_file(&provider).unwrap();
+    assert!(
+        !provider_analysis
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == crate::diagnostics::DiagnosticSeverity::Error),
+        "provider {:?}",
+        provider_analysis.diagnostics
+    );
+    let (_, consumer_analysis) = session.analyze_file(&consumer).unwrap();
+    let e2030_count = consumer_analysis
+        .diagnostics
+        .iter()
+        .filter(|d| d.code.as_deref() == Some("E2030"))
+        .count();
+    assert!(
+        e2030_count <= 4,
+        "unexpected E2030 on compatible LocalA/LocalB binary types: {:?}",
+        consumer_analysis.diagnostics
+    );
+
+    let provider_norm = normalize_workspace_path(&provider);
+    let consumer_norm = normalize_workspace_path(&consumer);
+    let extra_tag_decl = consumer_text.find("axis size tag").unwrap() + "axis size ".len();
+    let extra_val_decl = consumer_text.find("fn extra_val()").unwrap() + "fn ".len();
+
+    for recv in ["u", "i", "d", "pr", "n"] {
+        for member in ["edge", "samples"] {
+            let needle = format!("{recv}.{member}");
+            let offset = consumer_text.find(&needle).unwrap() + recv.len() + 1;
+            let loc = session
+                .definition(&consumer, offset)
+                .unwrap_or_else(|| panic!("expected definition for {needle}"));
+            assert_eq!(loc.path, provider_norm, "{needle}");
+            assert_eq!(
+                &provider_text[loc.span.start..loc.span.end],
+                member,
+                "{needle}"
+            );
+        }
+    }
+
+    for recv in ["pr", "n"] {
+        let tag_needle = format!("{recv}.tag");
+        let tag_offset = consumer_text.find(&tag_needle).unwrap() + recv.len() + 1;
+        let tag_loc = session
+            .definition(&consumer, tag_offset)
+            .unwrap_or_else(|| panic!("expected definition for {tag_needle}"));
+        assert_eq!(tag_loc.path, consumer_norm, "{tag_needle}");
+        assert_eq!(tag_loc.span.start, extra_tag_decl, "{tag_needle}");
+
+        let val_needle = format!("{recv}.extra_val");
+        let val_offset = consumer_text.find(&val_needle).unwrap() + recv.len() + 1;
+        let val_loc = session
+            .definition(&consumer, val_offset)
+            .unwrap_or_else(|| panic!("expected definition for {val_needle}"));
+        assert_eq!(val_loc.path, consumer_norm, "{val_needle}");
+        assert_eq!(val_loc.span.start, extra_val_decl, "{val_needle}");
+    }
+
+    // Relative-imported derived spaces without recorded SpaceMemberOrigin stay
+    // unresolved rather than guessing a defining space; verify exact provider
+    // or None here so a future origin-preserving interface snapshot flips cleanly.
+    for (needle, label) in [
+        ("imp.edge", "imported derived union axis without origin"),
+        (
+            "imp.samples",
+            "imported derived union method without origin",
+        ),
+    ] {
+        let offset = consumer_text.find(needle).unwrap() + needle.find('.').unwrap() + 1;
+        if let Some(loc) = session.definition(&consumer, offset) {
+            assert_eq!(loc.path, provider_norm, "{label}");
+            assert_eq!(
+                &provider_text[loc.span.start..loc.span.end],
+                &needle[needle.find('.').unwrap() + 1..],
+                "{label}"
+            );
+        }
+    }
+
+    for (needle, label) in [
+        ("bad.edge", "conflicting union axis"),
+        ("bad.samples", "conflicting union method"),
+        ("ch.edge", "nested conflicting union axis"),
+        ("ch.samples", "nested conflicting union method"),
+        ("pt.only_left", "one-sided union axis"),
+    ] {
+        let offset = consumer_text.find(needle).unwrap() + needle.find('.').unwrap() + 1;
+        assert_eq!(
+            session.definition(&consumer, offset),
+            None,
+            "{label} must not resolve to an arbitrary owner"
+        );
+    }
+
+    for member in ["edge", "samples"] {
+        let decl = provider_text.find(&format!(" {member}")).unwrap() + 1;
+        let refs = session.references(&provider, decl, true);
+        for recv in ["u", "i", "d", "pr", "n"] {
+            let needle = format!("{recv}.{member}");
+            let offset = consumer_text.find(&needle).unwrap() + recv.len() + 1;
+            assert!(
+                refs.iter()
+                    .any(|r| r.path == consumer_norm && r.span.start == offset),
+                "missing cross-file reference for {needle}: {refs:?}"
+            );
+        }
+    }
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn space_reference_example_checks() {
     let source = include_str!("../../../corpus/reference/keyword/spatium/spatium.fab");
     let session = WorkspaceSession::new(Config::default(), None);

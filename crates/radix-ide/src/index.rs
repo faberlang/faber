@@ -37,8 +37,8 @@ use radix_module::semantic::{
 };
 use radix_module::services::CheckedDocumentInspection;
 use radix_module::syntax::{
-    BindingPattern, CallablePosture, ClassMemberKind, FieldModifier, KernelTier, Program, Stmt,
-    StmtKind,
+    BindingPattern, CallablePosture, ClassMemberKind, FieldModifier, KernelTier, Program,
+    SpaceBinOp, Stmt, StmtKind,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -1070,11 +1070,71 @@ fn build_from_hir(input: HirBuildInput<'_>) -> DocumentIndex {
 
 type MemberDefMap = BTreeMap<(u32, String), DefId>;
 
-fn named_space_def(space: &SpaceRef) -> Option<DefId> {
-    match space {
-        SpaceRef::Named(def) => Some(*def),
-        SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => named_space_def(base),
-        SpaceRef::Binary { .. } => None,
+type SpaceOriginKey<'a> = Option<(&'a str, Option<&'a str>, &'a [String], &'a str, &'a str)>;
+
+struct SpaceMemberOwner<'a> {
+    space_def: DefId,
+    member_def: DefId,
+    origin: SpaceOriginKey<'a>,
+}
+
+enum SpaceMemberLookup<'a> {
+    Missing,
+    Unique(SpaceMemberOwner<'a>),
+    Ambiguous,
+}
+
+fn same_space_member_identity(left: &SpaceMemberOwner<'_>, right: &SpaceMemberOwner<'_>) -> bool {
+    left.member_def == right.member_def
+        || matches!((left.origin, right.origin), (Some(a), Some(b)) if a == b)
+}
+
+fn named_space_def<'a>(
+    space: &SpaceRef,
+    member_owner: &impl Fn(DefId) -> Option<SpaceMemberOwner<'a>>,
+) -> Option<DefId> {
+    fn resolve<'a>(
+        space: &SpaceRef,
+        member_owner: &impl Fn(DefId) -> Option<SpaceMemberOwner<'a>>,
+    ) -> SpaceMemberLookup<'a> {
+        match space {
+            SpaceRef::Named(def) => {
+                member_owner(*def).map_or(SpaceMemberLookup::Missing, SpaceMemberLookup::Unique)
+            }
+            SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => {
+                resolve(base, member_owner)
+            }
+            SpaceRef::Binary { left, op, right } => {
+                let left = resolve(left, member_owner);
+                let right = resolve(right, member_owner);
+                match (op, left, right) {
+                    (
+                        SpaceBinOp::Product,
+                        SpaceMemberLookup::Unique(owner),
+                        SpaceMemberLookup::Missing,
+                    )
+                    | (
+                        SpaceBinOp::Product,
+                        SpaceMemberLookup::Missing,
+                        SpaceMemberLookup::Unique(owner),
+                    ) => SpaceMemberLookup::Unique(owner),
+                    (
+                        SpaceBinOp::Union | SpaceBinOp::Intersection | SpaceBinOp::Difference,
+                        SpaceMemberLookup::Unique(a),
+                        SpaceMemberLookup::Unique(b),
+                    ) if same_space_member_identity(&a, &b) => SpaceMemberLookup::Unique(a),
+                    (_, SpaceMemberLookup::Missing, SpaceMemberLookup::Missing) => {
+                        SpaceMemberLookup::Missing
+                    }
+                    _ => SpaceMemberLookup::Ambiguous,
+                }
+            }
+        }
+    }
+
+    match resolve(space, member_owner) {
+        SpaceMemberLookup::Unique(owner) => Some(owner.space_def),
+        SpaceMemberLookup::Missing | SpaceMemberLookup::Ambiguous => None,
     }
 }
 
@@ -2295,12 +2355,82 @@ impl HirIndexer<'_> {
         }
     }
 
-    fn resolve_receiver_struct_def(&self, expr: &HirExpression) -> Option<DefId> {
+    fn lookup_space_member_owner<'a>(
+        &'a self,
+        space_def: DefId,
+        member_name: &str,
+        is_method: bool,
+    ) -> Option<SpaceMemberOwner<'a>> {
+        let member_map = if is_method {
+            &self.struct_methods
+        } else {
+            &self.struct_fields
+        };
+        if let Some(domain) = self.semantic.types.space_domain(space_def) {
+            let found = if is_method {
+                domain
+                    .methods
+                    .iter()
+                    .find(|method| self.interner.resolve(method.name) == member_name)
+                    .map(|method| (method.def_id, method.origin.as_ref()))
+            } else {
+                domain
+                    .axes
+                    .iter()
+                    .find(|axis| self.interner.resolve(axis.name) == member_name)
+                    .map(|axis| (axis.def_id, axis.origin.as_ref()))
+            };
+            if let Some((member_def, origin)) = found {
+                return Some(SpaceMemberOwner {
+                    space_def,
+                    member_def,
+                    origin: origin.map(|origin| {
+                        (
+                            origin.provider.as_str(),
+                            origin.package.as_deref(),
+                            origin.module_path.as_slice(),
+                            origin.space.as_str(),
+                            origin.member.as_str(),
+                        )
+                    }),
+                });
+            }
+            return member_map
+                .get(&(space_def.0, member_name.to_owned()))
+                .map(|&member_def| SpaceMemberOwner {
+                    space_def,
+                    member_def,
+                    origin: None,
+                });
+        }
+        member_map
+            .get(&(space_def.0, member_name.to_owned()))
+            .or_else(|| {
+                self.space_member_aliases_by_def
+                    .get(&(space_def.0, member_name.to_owned()))
+            })
+            .map(|&member_def| SpaceMemberOwner {
+                space_def,
+                member_def,
+                origin: None,
+            })
+    }
+
+    fn resolve_receiver_struct_def(
+        &self,
+        expr: &HirExpression,
+        member_name: &str,
+        is_method: bool,
+    ) -> Option<DefId> {
         let mut ty = expr.ty?;
         loop {
             match self.semantic.types.get(ty) {
                 Type::Struct(def_id) => return Some(*def_id),
-                Type::Point(space) => return named_space_def(space),
+                Type::Point(space) => {
+                    return named_space_def(space, &|space_def| {
+                        self.lookup_space_member_owner(space_def, member_name, is_method)
+                    });
+                }
                 Type::Alias(_, inner) | Type::Applied(inner, _) => ty = *inner,
                 _ => return None,
             }
@@ -2789,7 +2919,8 @@ impl HirVisitor for HirIndexer<'_> {
                     {
                         self.register_external_ref(member_span, target_path, Some(field_name));
                     }
-                } else if let Some(struct_def) = self.resolve_receiver_struct_def(recv)
+                } else if let Some(struct_def) =
+                    self.resolve_receiver_struct_def(recv, &field_name, false)
                     && let Some(member_span) =
                         self.tokens.first_ident_in(member_search, &field_name)
                 {
@@ -2817,7 +2948,8 @@ impl HirVisitor for HirIndexer<'_> {
                     {
                         self.register_external_ref(member_span, target_path, Some(method_name));
                     }
-                } else if let Some(struct_def) = self.resolve_receiver_struct_def(recv)
+                } else if let Some(struct_def) =
+                    self.resolve_receiver_struct_def(recv, &method_name, true)
                     && let Some(member_span) =
                         self.tokens.first_ident_in(member_search, &method_name)
                 {
