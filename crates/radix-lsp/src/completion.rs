@@ -13,9 +13,10 @@ use radix_module::driver::{Config, default_code_pack, peel_raw_source, split_fro
 use radix_module::lexer::{
     KeywordOwner, KeywordPack, KeywordScope, OPERATOR_GLYPHS, keyword_specs,
 };
-use radix_module::locale::LocalePack;
+use radix_module::locale::{LocalePack, latin_locale_pack};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::sync::OnceLock;
 
 /// Return a well-formed empty LSP completion list.
 #[must_use]
@@ -59,33 +60,18 @@ pub fn completions_for_document(
     }
 
     let mut keywords = BTreeSet::new();
-    match resolve_active_pack(declared_locale.as_deref(), compiler_config) {
-        ActiveLocale::Latin => {
-            for spec in keyword_specs() {
-                if include_keyword_in_program_completion(spec.scope, spec.is_retired_declaration())
-                    && keywords.insert(spec.text)
-                {
-                    items.push(CompletionItem {
-                        label: spec.text.to_owned(),
-                        kind: Some(CompletionItemKind::Keyword),
-                    });
-                }
+    if let Some(pack) = resolve_active_pack(declared_locale.as_deref(), compiler_config) {
+        for spec in keyword_specs() {
+            if include_keyword_in_program_completion(spec.scope, spec.is_retired_declaration())
+                && let Some(spelling) = KeywordPack::keyword_spelling(pack.as_ref(), spec.text)
+                && keywords.insert(spelling)
+            {
+                items.push(CompletionItem {
+                    label: spelling.to_owned(),
+                    kind: Some(CompletionItemKind::Keyword),
+                });
             }
         }
-        ActiveLocale::Pack(pack) => {
-            for spec in keyword_specs() {
-                if include_keyword_in_program_completion(spec.scope, spec.is_retired_declaration())
-                    && let Some(spelling) = KeywordPack::keyword_spelling(pack.as_ref(), spec.text)
-                    && keywords.insert(spelling)
-                {
-                    items.push(CompletionItem {
-                        label: spelling.to_owned(),
-                        kind: Some(CompletionItemKind::Keyword),
-                    });
-                }
-            }
-        }
-        ActiveLocale::Unavailable => {}
     }
 
     CompletionList {
@@ -94,10 +80,9 @@ pub fn completions_for_document(
     }
 }
 
-enum ActiveLocale<'a> {
-    Latin,
-    Pack(Cow<'a, LocalePack>),
-    Unavailable,
+fn cached_latin_pack() -> &'static LocalePack {
+    static LATIN_PACK: OnceLock<LocalePack> = OnceLock::new();
+    LATIN_PACK.get_or_init(latin_locale_pack)
 }
 
 fn include_keyword_in_program_completion(scope: KeywordScope, is_retired_decl: bool) -> bool {
@@ -116,34 +101,30 @@ fn include_keyword_in_program_completion(scope: KeywordScope, is_retired_decl: b
 fn resolve_active_pack<'a>(
     declared_locale: Option<&str>,
     compiler_config: &'a Config,
-) -> ActiveLocale<'a> {
+) -> Option<Cow<'a, LocalePack>> {
     match declared_locale {
-        Some("la") => ActiveLocale::Latin,
         Some(locale) => {
             if let Some(pack) = compiler_config.locale_pack.as_ref()
                 && pack.metadata.id == locale
             {
-                return ActiveLocale::Pack(Cow::Borrowed(pack));
+                return Some(Cow::Borrowed(pack));
             }
             if let Some(loader) = compiler_config.locale_pack_loader.as_ref()
                 && let Ok(pack) = loader.load(locale)
             {
-                return ActiveLocale::Pack(Cow::Owned(pack));
+                return Some(Cow::Owned(pack));
             }
-            if locale == "en"
-                && let Ok(pack) = default_code_pack(compiler_config)
-            {
-                return ActiveLocale::Pack(Cow::Owned(pack));
+            match locale {
+                "la" => Some(Cow::Borrowed(cached_latin_pack())),
+                "en" => default_code_pack(compiler_config).ok().map(Cow::Owned),
+                _ => None,
             }
-            ActiveLocale::Unavailable
         }
         None => {
             if let Some(pack) = compiler_config.locale_pack.as_ref() {
-                ActiveLocale::Pack(Cow::Borrowed(pack))
-            } else if let Ok(pack) = default_code_pack(compiler_config) {
-                ActiveLocale::Pack(Cow::Owned(pack))
+                Some(Cow::Borrowed(pack))
             } else {
-                ActiveLocale::Unavailable
+                default_code_pack(compiler_config).ok().map(Cow::Owned)
             }
         }
     }
