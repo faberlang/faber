@@ -7,7 +7,7 @@ fn fixture(root: &Path) -> (PathBuf, PathBuf) {
     fs::create_dir_all(norma.join("src")).unwrap();
     fs::write(
         runtime.join("Cargo.toml"),
-        "[package]\nname = \"faber\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[features]\nleaf = []\n",
+        "[package]\nname = \"faber\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[features]\nleaf = []\nregex = []\n",
     )
     .unwrap();
     fs::write(runtime.join("src/lib.rs"), "pub fn value() -> i32 { 42 }\n").unwrap();
@@ -49,7 +49,7 @@ fn norma_cache_reuses_rlib_and_links_shared_runtime() {
         false,
         "fn main() { assert_eq!(faber_gen_norma::value(), faber::value()); }",
     );
-    assert!(plan.needs_norma && plan.needs_faber && plan.needs_leaf);
+    assert!(plan.needs_norma && plan.needs_faber && plan.needs_leaf && plan.needs_regex);
     let (first, lease) = ensure_cached_deps(Some(&runtime), Some(&norma), &plan, &target).unwrap();
     let code = "fn main() { assert_eq!(faber_gen_norma::value(), faber::value()); }";
     assert!(
@@ -65,6 +65,67 @@ fn norma_cache_reuses_rlib_and_links_shared_runtime() {
     drop(lease);
     fs::remove_file(second.norma_rlib.as_ref().unwrap()).unwrap();
     assert!(!second.is_valid(&plan));
+}
+
+#[test]
+fn norma_without_user_regex_compiles_via_staged_regex_feature() {
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, norma) = fixture(root.path());
+    // Mirror the real runtime: the regex API exists only under `feature = "regex"`.
+    fs::write(
+        runtime.join("src/lib.rs"),
+        "pub fn value() -> i32 { 42 }\n\
+         #[cfg(feature = \"regex\")]\n\
+         pub mod regex {\n\
+         pub fn literal_or_trap(pattern: &'static str) -> &'static str { pattern }\n\
+         }\n\
+         #[cfg(feature = \"regex\")]\n\
+         pub struct Regex;\n",
+    )
+    .unwrap();
+    // Mirror generated Norma, which uses `faber::Regex` / `faber::regex::literal_or_trap`
+    // for its regex literals even when the user program itself uses no regex.
+    fs::write(
+        norma.join("src/lib.rs"),
+        "pub fn value() -> i32 { faber::value() }\n\
+         pub fn pattern() -> &'static str { faber::regex::literal_or_trap(\"^a+$\") }\n\
+         pub fn has_regex_type() -> bool { let _re = faber::Regex; true }\n",
+    )
+    .unwrap();
+    let code = "fn main() { assert_eq!(faber_gen_norma::value(), faber::value()); \
+        assert_eq!(faber_gen_norma::pattern(), \"^a+$\"); \
+        assert!(faber_gen_norma::has_regex_type()); }";
+    let plan = finalize_plan(
+        "test_program",
+        "0.1.0",
+        BuildKind::Binary,
+        false,
+        false,
+        false,
+        code,
+    );
+    assert!(plan.needs_norma && plan.needs_leaf);
+    assert!(
+        plan.needs_regex,
+        "Norma must force the regex feature when the user code uses none"
+    );
+    let staging = tempfile::tempdir().unwrap();
+    let staged = stage_norma_crate(&norma, staging.path(), Some(&runtime)).unwrap();
+    let manifest = fs::read_to_string(staged.join("Cargo.toml")).unwrap();
+    assert!(
+        manifest.contains("features = [\"leaf\", \"regex\"]"),
+        "{manifest}"
+    );
+    let root_toml = render_cargo_toml(&plan, Some(&runtime), Some(&staged));
+    assert!(root_toml.contains("\"regex\""), "{root_toml}");
+    let target = root.path().join("cache-regex");
+    let (deps, _lease) = ensure_cached_deps(Some(&runtime), Some(&norma), &plan, &target).unwrap();
+    assert!(deps.norma_rlib.is_some());
+    assert!(
+        !compile_with_cached_rustc(code, &plan, &deps)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
