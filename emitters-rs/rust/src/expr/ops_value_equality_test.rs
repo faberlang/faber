@@ -473,3 +473,156 @@ fn negation_wraps_instant_and_dynamic_nil_comparisons() {
         }
     }
 }
+
+#[test]
+fn wide_128_comparisons_never_truncate_to_64_bits() {
+    let mut types = TypeTable::new();
+    let i128_ty = types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128));
+    let u128_ty = types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(128));
+    let i64_ty = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+    let u64_ty = types.sized_numeric(Primitive::Int, NumericWidth::U64);
+    let i96_ty = types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(96));
+    let u96_ty = types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(96));
+    let mod_u64 = types.intern(Type::ModularWord(NumericWidth::U64));
+    let mod_u128 = types.intern(Type::ModularWord(NumericWidth::UnsignedBits(128)));
+    let hir = HirModule {
+        items: Vec::new(),
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let interner = Interner::new();
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+
+    let mk_expr = |id, ty, kind| HirExpression {
+        id: HirId(id),
+        kind,
+        ty: Some(ty),
+        span: Span::new(0, 0),
+    };
+    let var = |id, ty| mk_expr(id, ty, HirExpressionKind::Path(radix_hir::DefId(id)));
+    let lit = |id, ty, v| mk_expr(id, ty, HirExpressionKind::Literal(HirLiteral::Int(v)));
+
+    let emit_cmp = |op, lhs: &HirExpression, rhs: &HirExpression| {
+        let mut writer = CodeWriter::new();
+        let mut emitter = ExprEmitter::new(
+            &codegen,
+            &types,
+            &mut writer,
+            ExprEmitPolicy::new(false, false, false),
+        );
+        match op {
+            HirBinOp::Lt | HirBinOp::LtEq | HirBinOp::Gt | HirBinOp::GtEq => {
+                generate_ordering_comparison_with_emitter(&mut emitter, op, lhs, rhs, false)
+            }
+            _ => generate_numeric_value_equality_with_emitter(&mut emitter, op, lhs, rhs, false),
+        }
+        .unwrap();
+        writer.finish()
+    };
+
+    // Regression for #3802: `p_a < 0`, `l_abs_b != 0`, and `p_a == 0` on `i128`
+    // must compare at i128 width (never truncating via `as i64`, which turns
+    // `1_i128 << 64` and `-(1_i128 << 64)` into 0).
+    for (op, sym) in [
+        (HirBinOp::Lt, "<"),
+        (HirBinOp::LtEq, "<="),
+        (HirBinOp::Gt, ">"),
+        (HirBinOp::GtEq, ">="),
+        (HirBinOp::Eq, "=="),
+        (HirBinOp::NotEq, "!="),
+        (HirBinOp::StrictEq, "=="),
+        (HirBinOp::StrictNotEq, "!="),
+    ] {
+        let code = emit_cmp(op, &var(1, i128_ty), &lit(2, i64_ty, 0));
+        assert!(
+            !code.contains("as i64") && !code.contains("as u64"),
+            "{op:?} truncated i128: {code}"
+        );
+        assert!(
+            code.contains(&format!(" {sym} (0_i128)")),
+            "{op:?} expected i128 literal comparison, got: {code}"
+        );
+
+        let same_i128 = emit_cmp(op, &var(1, i128_ty), &var(2, i128_ty));
+        assert!(
+            !same_i128.contains("as i64") && !same_i128.contains("as u64"),
+            "{op:?} truncated i128 vs i128: {same_i128}"
+        );
+        assert!(
+            same_i128.contains(&format!(" {sym} ")),
+            "{op:?} expected direct i128 comparison, got: {same_i128}"
+        );
+
+        let widened_rhs = emit_cmp(op, &var(1, i128_ty), &var(2, i64_ty));
+        assert!(
+            !widened_rhs.contains("as i64") && widened_rhs.contains("as i128)"),
+            "{op:?} expected rhs widened to i128, got: {widened_rhs}"
+        );
+
+        let widened_lhs = emit_cmp(op, &var(1, i64_ty), &var(2, i128_ty));
+        assert!(
+            !widened_lhs.contains("as i64") && widened_lhs.contains("as i128)"),
+            "{op:?} expected lhs widened to i128, got: {widened_lhs}"
+        );
+
+        let u128_zero = emit_cmp(op, &var(1, u128_ty), &lit(2, u64_ty, 0));
+        assert!(
+            !u128_zero.contains("as i64") && !u128_zero.contains("as u64"),
+            "{op:?} truncated u128: {u128_zero}"
+        );
+        assert!(
+            u128_zero.contains(&format!(" {sym} (0_u128)")),
+            "{op:?} expected u128 literal comparison, got: {u128_zero}"
+        );
+
+        let u128_u64 = emit_cmp(op, &var(1, u128_ty), &var(2, u64_ty));
+        assert!(
+            !u128_u64.contains("as i64")
+                && !u128_u64.contains("as u64")
+                && u128_u64.contains("as u128)"),
+            "{op:?} expected u64 widened to u128, got: {u128_u64}"
+        );
+    }
+
+    // Sub-128 wide integer widths (`i96`, `u96`) must also join at 128 bits.
+    let i96_zero = emit_cmp(HirBinOp::Lt, &var(1, i96_ty), &lit(2, i64_ty, 0));
+    assert!(
+        !i96_zero.contains("as i64") && i96_zero.contains("(0_i128)"),
+        "i96 < 0 truncated: {i96_zero}"
+    );
+    let u96_zero = emit_cmp(HirBinOp::Gt, &var(1, u96_ty), &lit(2, u64_ty, 0));
+    assert!(
+        !u96_zero.contains("as i64")
+            && !u96_zero.contains("as u64")
+            && u96_zero.contains("(0_u128)"),
+        "u96 > 0 truncated: {u96_zero}"
+    );
+
+    // Ordering between modular words of width `u64` and `u128` must widen to `u128`.
+    let mod_ord = emit_cmp(HirBinOp::Lt, &var(1, mod_u64), &var(2, mod_u128));
+    assert!(
+        !mod_ord.contains("as u64") && !mod_ord.contains("as i64") && mod_ord.contains("as u128)"),
+        "modulus<u64> < modulus<u128> truncated: {mod_ord}"
+    );
+
+    // Mixed `u128` vs signed must guard sign instead of casting `u128` to `i128`.
+    for (op, expected_fragment) in [
+        (HirBinOp::Eq, "__s >= 0 && __u == (__s as u128)"),
+        (HirBinOp::NotEq, "__s < 0 || __u != (__s as u128)"),
+        (HirBinOp::Lt, "__s >= 0 && __u < (__s as u128)"),
+        (HirBinOp::Gt, "__s < 0 || __u > (__s as u128)"),
+    ] {
+        let u_lhs = emit_cmp(op, &var(1, u128_ty), &var(2, i64_ty));
+        assert!(
+            u_lhs.contains(expected_fragment) && !u_lhs.contains("as i64"),
+            "{op:?} mixed u128/i64: {u_lhs}"
+        );
+    }
+    let s_lhs_lt = emit_cmp(HirBinOp::Lt, &var(1, i128_ty), &var(2, u128_ty));
+    assert!(
+        s_lhs_lt.contains("__s < 0 || __u > (__s as u128)"),
+        "i128 < u128 expected flipped guard, got: {s_lhs_lt}"
+    );
+}
