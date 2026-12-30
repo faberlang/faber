@@ -79,12 +79,16 @@ test "bad again" {
         let options = TestRunOptions {
             filters: filters.into_iter().map(str::to_owned).collect(),
             exact: true,
-            cpu_session: true,
             jobs: 1,
             ..Default::default()
         };
+        let device = DeviceSessionOptions {
+            cpu_session: true,
+            ..Default::default()
+        };
         let (report, _, _) =
-            run_package_with_options(&config, dir.path(), &options, None, false, false).unwrap();
+            run_package_with_options(&config, dir.path(), &options, device, None, false, false)
+                .unwrap();
         assert_eq!(
             (report.passed(), report.blocked(), report.failed()),
             (passed, blocked, 0),
@@ -166,12 +170,16 @@ test "unrelated" { assert 1 ≡ 1 ∷ i32 }
         let options = TestRunOptions {
             filters: filters.into_iter().map(str::to_owned).collect(),
             exact: true,
-            cpu_session: true,
             jobs: 1,
             ..Default::default()
         };
+        let device = DeviceSessionOptions {
+            cpu_session: true,
+            ..Default::default()
+        };
         let (report, _, _) =
-            run_package_with_options(&config, dir.path(), &options, None, false, false).unwrap();
+            run_package_with_options(&config, dir.path(), &options, device, None, false, false)
+                .unwrap();
         assert_eq!(
             (report.passed(), report.blocked(), report.failed()),
             (passed, blocked, 0),

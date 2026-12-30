@@ -35,6 +35,7 @@ use crate::exit_status;
 use crate::input_shape::locale_without_package_error;
 use crate::package;
 use crate::package::{ForkAttemptSpec, JitCaseExecutor, run_attempts_parallel};
+use crate::test_selection::{TestRunOptions, case_matches_options, focused_cases};
 use proba::{
     Attempt, AttemptVerdict, CaseOutcome, CaseResult, CaseRunOptions, PlannedCase, ProbaReport,
     TestCase, TestSelection, finish_attempt, format_summary, has_solum_cases, inventory_cases,
@@ -47,37 +48,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::time::Instant;
 
-/// Normalized selection and execution policy shared by file and package routes.
-///
-/// Empty positive filter groups admit all cases; nonempty groups combine with AND, with OR inside
-/// each group. Focus selection is applied separately before these predicates. The CLI supplies
-/// validated timeouts and device settings; a plain `Default` is mainly useful to focused tests.
-#[derive(Debug, Clone, Default)]
-pub struct TestRunOptions {
-    /// Positional and repeated positive queries combined with OR; empty imposes no query limit.
-    filters: Vec<String>,
-    /// Negative queries; any match excludes a case after the positive filters.
-    skips: Vec<String>,
-    /// Exact suite paths combined with OR; empty permits every suite.
-    suites: Vec<String>,
-    /// Exact source tags combined with OR; empty requires no tag.
-    tags: Vec<String>,
-    /// Optional exact source title restriction, independent of suite and query matching.
-    name: Option<String>,
-    /// Require whole title/display-path matches for unscoped queries instead of substrings.
-    exact: bool,
-    /// Inventory and report selection without MIR lowering or execution.
-    list: bool,
-    /// Force package-wide discovery (`--package`) even when `input` is a single source file.
-    package_wide: bool,
-    /// Stop execution after a failed or blocked case; unit failures produce a whole blocked report.
-    fail_fast: bool,
-    /// CLI `--test-timeout` wall-clock default (seconds) for cases without a
-    /// per-test `temporis` modifier. `None` supplies no wall deadline. The deadline is per
-    /// repetition, not per whole command, and an overrun case's process is killed.
-    default_timeout_secs: Option<u64>,
-    /// Maximum concurrent forked child processes per test unit (`>= 1`).
-    jobs: usize,
+/// CPU device-session policy kept on the device adapter rather than shared `TestRunOptions`.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct DeviceSessionOptions {
     /// Dispatch kernels through a CPU device session; enabled by `--device cpu`. Without it a case
     /// that reaches a kernel is refused by name.
     cpu_session: bool,
@@ -86,10 +59,6 @@ pub struct TestRunOptions {
     cpu_workers: Option<std::num::NonZeroU32>,
     /// CPU device logical partition count: CLI `--partitions`; `None` defaults to 1.
     cpu_partitions: Option<std::num::NonZeroU32>,
-    /// Expanded diagnostics by default, or the compact renderer requested by the CLI.
-    diagnostic_mode: radix::services::DiagnosticMode,
-    /// Optional diagnostic-language pack; `None` uses the renderer's default, not source locale.
-    diagnostics_locale_pack: Option<radix::module::locale::LocalePack>,
 }
 
 /// Wall observations kept outside proba's execution report for both reporting formats and stats.
@@ -241,6 +210,11 @@ pub fn cmd_test(args: &TestArgs) {
     };
     let cpu_session = selection == DeviceSelection::Cpu;
 
+    let device = DeviceSessionOptions {
+        cpu_session,
+        cpu_workers,
+        cpu_partitions,
+    };
     let mut filters = args.filter_flag.clone();
     if let Some(filter) = args.filter.clone() {
         filters.push(filter);
@@ -258,9 +232,6 @@ pub fn cmd_test(args: &TestArgs) {
         fail_fast: args.fail_fast,
         default_timeout_secs: args.test_timeout,
         jobs,
-        cpu_session,
-        cpu_workers,
-        cpu_partitions,
         diagnostic_mode: if args.diagnostics.no_diagnostics {
             radix::services::DiagnosticMode::Normal
         } else {
@@ -359,6 +330,7 @@ pub fn cmd_test(args: &TestArgs) {
                 &config,
                 &input_path,
                 &options,
+                device,
                 args.include_ignored,
                 args.focused,
             );
@@ -368,6 +340,7 @@ pub fn cmd_test(args: &TestArgs) {
             &config,
             &input_path,
             &options,
+            device,
             proba_filter.as_ref(),
             args.include_ignored,
             args.focused,
@@ -524,6 +497,7 @@ fn run_single_file_with_options(
     config: &Config,
     path: &Path,
     options: &TestRunOptions,
+    device: DeviceSessionOptions,
     include_ignored: bool,
     focused: bool,
 ) -> (ProbaReport, RunMetadata) {
@@ -531,7 +505,8 @@ fn run_single_file_with_options(
         eprintln!("error: could not read {}: {err}", path.display());
         exit_status::exit_no_input();
     }
-    match run_no_package_file_with_options(config, path, options, include_ignored, focused) {
+    match run_no_package_file_with_options(config, path, options, device, include_ignored, focused)
+    {
         Ok(result) => result,
         Err(failure) => {
             eprintln!("{failure}");
@@ -546,6 +521,7 @@ pub(super) fn run_no_package_file_with_options(
     config: &Config,
     input: &Path,
     options: &TestRunOptions,
+    device: DeviceSessionOptions,
     include_ignored: bool,
     focused: bool,
 ) -> Result<(ProbaReport, RunMetadata), PackageAnalysisFailure> {
@@ -580,6 +556,7 @@ pub(super) fn run_no_package_file_with_options(
         package,
         radix::program::analyze::TestDiscoveryScope::SingleFile,
         options,
+        device,
         None,
         include_ignored,
         focused,
@@ -646,6 +623,7 @@ fn run_source_with_options(
     name: &str,
     source: &str,
     options: &TestRunOptions,
+    device: DeviceSessionOptions,
     include_ignored: bool,
     focused: bool,
 ) -> Result<(ProbaReport, RunMetadata), SourceRunError> {
@@ -771,14 +749,14 @@ fn run_source_with_options(
         ]));
     };
     let validated = &lowered.validated;
-    let session = if options.cpu_session {
+    let session = if device.cpu_session {
         CaseDeviceSession::Cpu {
             input: Path::new(name),
             lowered: &lowered,
-            workers: options.cpu_workers,
+            workers: device.cpu_workers,
             deterministic_kernels: session.config.deterministic_kernels,
             providers_none: session.config.providers_none,
-            partitions: options.cpu_partitions.unwrap_or(std::num::NonZeroU32::MIN),
+            partitions: device.cpu_partitions.unwrap_or(std::num::NonZeroU32::MIN),
         }
     } else {
         CaseDeviceSession::Absent
@@ -1058,22 +1036,6 @@ fn record_case_results(
     stop
 }
 
-/// Recognize the resolved focus modifier without consulting names or diagnostic locale.
-fn is_solum_case(case: &TestCase) -> bool {
-    case.modifiers
-        .iter()
-        .any(|modifier| matches!(modifier, proba::ProbaModifierView::Only))
-}
-
-/// Retain only source-focused cases in inventory order; a requested focus with no marks is empty.
-fn focused_cases(cases: &[TestCase]) -> Vec<TestCase> {
-    cases
-        .iter()
-        .filter(|case| is_solum_case(case))
-        .cloned()
-        .collect()
-}
-
 /// Analyze the package once, establish package-wide focus, then list or run its test units.
 ///
 /// Source filters restrict loaded proba files; ordinary product sources remain available for
@@ -1165,10 +1127,11 @@ fn collect_listed_inventory_report(
     (report, false, RunMetadata::default())
 }
 
-pub(super) fn run_package_with_options(
+pub(crate) fn run_package_with_options(
     config: &Config,
     input: &Path,
     options: &TestRunOptions,
+    device: DeviceSessionOptions,
     proba_filter: Option<&TestSourceFilter>,
     include_ignored: bool,
     focused: bool,
@@ -1194,6 +1157,7 @@ pub(super) fn run_package_with_options(
         package,
         scope,
         options,
+        device,
         proba_filter,
         include_ignored,
         focused,
@@ -1207,6 +1171,7 @@ fn run_analyzed_package_with_options(
     package: radix::program::analyze::AnalyzedProgram,
     scope: radix::program::analyze::TestDiscoveryScope,
     options: &TestRunOptions,
+    device: DeviceSessionOptions,
     proba_filter: Option<&TestSourceFilter>,
     include_ignored: bool,
     focused: bool,
@@ -1265,6 +1230,7 @@ fn run_analyzed_package_with_options(
             &package,
             &unit_path,
             options,
+            device,
             include_ignored,
             focused,
             &mut metadata,
@@ -1331,12 +1297,14 @@ enum UnitFailure {
 /// case reaches kernels, so session setup is included in the case's wall time and its deadline.
 /// Link/lower failures are returned for the caller to turn into blocked results; runtime outcomes
 /// remain in the returned report.
+#[allow(clippy::too_many_arguments)]
 fn run_package_test_unit_with_options(
     config: &Config,
     input: &Path,
     analyzed: &radix::program::analyze::AnalyzedProgram,
     unit_path: &Path,
     options: &TestRunOptions,
+    device: DeviceSessionOptions,
     include_ignored: bool,
     focused: bool,
     metadata: &mut RunMetadata,
@@ -1423,7 +1391,7 @@ fn run_package_test_unit_with_options(
         )
     };
 
-    if options.cpu_session {
+    if device.cpu_session {
         return crate::device_cli::cpu_proba::with_linked_test_package_lowered_mir(
             package,
             &scope,
@@ -1435,10 +1403,10 @@ fn run_package_test_unit_with_options(
                     CaseDeviceSession::Cpu {
                         input,
                         lowered,
-                        workers: options.cpu_workers,
+                        workers: device.cpu_workers,
                         deterministic_kernels: config.deterministic_kernels,
                         providers_none: config.providers_none,
-                        partitions: options.cpu_partitions.unwrap_or(std::num::NonZeroU32::MIN),
+                        partitions: device.cpu_partitions.unwrap_or(std::num::NonZeroU32::MIN),
                     },
                 )
             },
@@ -1502,83 +1470,6 @@ fn blocked_unit_report_with_options(
         });
     }
     report
-}
-
-/// Apply exact name/suite/tag constraints, then positive query OR and negative query exclusion.
-///
-/// Nonempty groups must all match; empty groups impose no restriction. Focus, source skips,
-/// timeouts, and file-loading patterns are deliberately outside this predicate.
-fn case_matches_options(unit_path: &Path, case: &TestCase, options: &TestRunOptions) -> bool {
-    if let Some(name) = options.name.as_deref()
-        && case.name != name
-    {
-        return false;
-    }
-    if !options.suites.is_empty() && !options.suites.iter().any(|suite| suite == &case.suite_path) {
-        return false;
-    }
-    if !options.tags.is_empty()
-        && !options.tags.iter().any(|tag| {
-            case.modifiers.iter().any(
-                |modifier| matches!(modifier, proba::ProbaModifierView::Tag(value) if value == tag),
-            )
-        })
-    {
-        return false;
-    }
-
-    let filters_match = options.filters.is_empty()
-        || options
-            .filters
-            .iter()
-            .any(|filter| case_query_matches(filter, unit_path, case, options.exact));
-    if !filters_match {
-        return false;
-    }
-    !options
-        .skips
-        .iter()
-        .any(|skip| case_query_matches(skip, unit_path, case, options.exact))
-}
-
-/// Match a query against title or `suite/name`, optionally restricted by a file prefix.
-///
-/// A `file::case` query requires nonempty components and an exact case title or display path,
-/// regardless of `exact`. Unscoped queries use equality with `exact`, substring matching without
-/// it. File matching accepts a normalized full path or path-component suffix, not a glob.
-fn case_query_matches(query: &str, unit_path: &Path, case: &TestCase, exact: bool) -> bool {
-    if let Some((file, case_query)) = query.split_once("::") {
-        if file.is_empty() || case_query.is_empty() {
-            return false;
-        }
-        return path_query_matches(file, unit_path)
-            && (case_display_path(case) == case_query || case.name == case_query);
-    }
-    let display = case_display_path(case);
-    if exact {
-        display == query || case.name == query
-    } else {
-        display.contains(query) || case.name.contains(query)
-    }
-}
-
-/// Source case label used by queries: bare title for a root case, otherwise `suite/name`.
-fn case_display_path(case: &TestCase) -> String {
-    if case.suite_path.is_empty() {
-        case.name.clone()
-    } else {
-        format!("{}/{}", case.suite_path, case.name)
-    }
-}
-
-/// Match `/`-normalized full paths or a suffix beginning at a path-component boundary.
-///
-/// This is lexical matching with lossy UTF-8, not canonicalization: `..`, symlinks, and letter
-/// case are not resolved. An input basename can therefore match more than one package unit.
-fn path_query_matches(query: &str, path: &Path) -> bool {
-    let query = query.replace('\\', "/");
-    let path = path.to_string_lossy().replace('\\', "/");
-    path == query || path.ends_with(&format!("/{query}"))
 }
 
 /// Display key shared by duration lookup, report paths, and statistics construction.
@@ -1883,7 +1774,7 @@ fn replay_output(result: &CaseResult) {
 ///
 /// The exit status follows diagnostic classification, not a hard-coded source-error status.
 #[derive(Debug)]
-pub(super) struct PackageAnalysisFailure {
+pub(crate) struct PackageAnalysisFailure {
     /// Diagnostics (if any) followed by the package-analysis summary, ready for stderr.
     rendered: String,
     /// Shared compile-failure status derived from the original diagnostic list.

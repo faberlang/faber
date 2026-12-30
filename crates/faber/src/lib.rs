@@ -105,6 +105,9 @@ pub mod run_stats;
 pub mod source_probe;
 /// Shared target spelling catalog and feature-derived rows used by `faber targets`.
 pub mod target_catalog;
+/// Shared selection predicates and common run options for `faber test`.
+#[cfg(feature = "run")]
+pub(crate) mod test_selection;
 
 /// Stable code for product/package diagnostics constructed by [`package_diagnostic_error`].
 ///
@@ -269,3 +272,5 @@ mod package_not_yet_test;
 mod reference_parse_test;
 #[cfg(test)]
 mod reference_test;
+#[cfg(all(test, feature = "run"))]
+mod test_selection_test;

@@ -115,9 +115,16 @@ fn single_file_fab_scopes_to_closure_and_ignores_broken_or_failing_siblings() {
         jobs: 1,
         ..TestRunOptions::default()
     };
-    let (report, unmatched, _) =
-        run_package_with_options(&config, &a_path, &options, None, false, false)
-            .expect("single-file run must ignore broken unimported siblings");
+    let (report, unmatched, _) = run_package_with_options(
+        &config,
+        &a_path,
+        &options,
+        DeviceSessionOptions::default(),
+        None,
+        false,
+        false,
+    )
+    .expect("single-file run must ignore broken unimported siblings");
 
     assert!(!unmatched);
     assert_eq!(report.passed(), 2, "{report:?}");
@@ -179,6 +186,7 @@ targets = ["fhir"]
             jobs: 1,
             ..TestRunOptions::default()
         },
+        DeviceSessionOptions::default(),
         None,
         false,
         false,
@@ -196,6 +204,7 @@ targets = ["fhir"]
             jobs: 1,
             ..TestRunOptions::default()
         },
+        DeviceSessionOptions::default(),
         None,
         false,
         false,
@@ -300,9 +309,16 @@ test "other ok" { assert 1 ≡ 1 }
             ..TestRunOptions::default()
         },
     ] {
-        let (list_report_out, _, _) =
-            run_package_with_options(&config, dir.path(), &options, None, false, false)
-                .expect("parse-only list");
+        let (list_report_out, _, _) = run_package_with_options(
+            &config,
+            dir.path(),
+            &options,
+            DeviceSessionOptions::default(),
+            None,
+            false,
+            false,
+        )
+        .expect("parse-only list");
         let list_keys: Vec<_> = list_report_out.results.iter().map(result_key).collect();
 
         let mut expected_keys = Vec::new();
@@ -354,6 +370,7 @@ test "standalone" { assert true }
             list: true,
             ..TestRunOptions::default()
         },
+        DeviceSessionOptions::default(),
         None,
         false,
         false,
@@ -407,6 +424,7 @@ fn list_mode_fails_closed_on_syntax_errors_and_bypasses_semantics_in_no_package_
             list: true,
             ..TestRunOptions::default()
         },
+        DeviceSessionOptions::default(),
         None,
         false,
         false,
@@ -425,6 +443,7 @@ fn list_mode_fails_closed_on_syntax_errors_and_bypasses_semantics_in_no_package_
             list: true,
             ..TestRunOptions::default()
         },
+        DeviceSessionOptions::default(),
         false,
         false,
     )
@@ -440,6 +459,7 @@ fn list_mode_fails_closed_on_syntax_errors_and_bypasses_semantics_in_no_package_
             list: true,
             ..TestRunOptions::default()
         },
+        DeviceSessionOptions::default(),
         false,
         false,
     );
@@ -483,6 +503,7 @@ test "doubled" {
             jobs: 1,
             ..TestRunOptions::default()
         },
+        DeviceSessionOptions::default(),
         false,
         false,
     )
@@ -501,6 +522,7 @@ test "doubled" {
             jobs: 1,
             ..TestRunOptions::default()
         },
+        DeviceSessionOptions::default(),
         false,
         false,
     )
@@ -521,6 +543,7 @@ test "doubled" {
             jobs: 1,
             ..TestRunOptions::default()
         },
+        DeviceSessionOptions::default(),
         false,
         false,
     )
