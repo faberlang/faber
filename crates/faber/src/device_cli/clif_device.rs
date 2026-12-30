@@ -18,7 +18,9 @@ use crate::package::host_bridge::{
     has_no_entry, has_reachable_kernels, host_tensor_bridge_symbols,
     install_host_tensors_with_record_specs,
 };
-use crate::package::{FailureRendering, run_device_image};
+use crate::package::{
+    FailureRendering, run_device_image, run_device_image_with_capability_provider,
+};
 use faber_device_runtime::device::SessionKernelDispatcher;
 use faber_device_runtime::receipt::{DeviceGpuTiming, DeviceRunReceipt};
 use radix::module::Diagnostic;
@@ -727,6 +729,7 @@ fn run_bound_clif_jit_on_device(
             .map_err(|diagnostics| {
                 BoundFailure::Failed(clif_jit_refusal_diagnostics(input, validated, diagnostics))
             })?;
+    let capability_provider = dispatcher.capability_provider.clone();
     let image_kernel_count = dispatcher.image_kernel_count;
     let mut build_phases = JitBuildPhases {
         host_compile_ns: 0,
@@ -850,7 +853,11 @@ fn run_bound_clif_jit_on_device(
     route.release_staged_cleanup();
     // `run_image` never returns; `Ok` gives the closure its `Infallible` shape.
     #[allow(unreachable_code)]
-    Ok(run_device_image(&image, args))
+    Ok(run_device_image_with_capability_provider(
+        &image,
+        args,
+        capability_provider,
+    ))
 }
 
 fn clif_jit_refusal_diagnostics(
@@ -1283,7 +1290,7 @@ impl UnitJitPlan {
             };
             // SAFETY: `cpu.bundle` stays alive for the life of this forked child process.
             unsafe {
-                crate::package::run_precompiled_or_refuse(entry, || {
+                crate::package::run_precompiled_with_capability_provider_or_refuse(entry, || {
                     let admitted = open_case_cpu_session(
                         input,
                         *workers,
@@ -1291,6 +1298,7 @@ impl UnitJitPlan {
                         *deterministic_kernels,
                         *providers_none,
                     )?;
+                    let capability_provider = admitted.capability_provider.clone();
                     let dispatcher = cpu
                         .image
                         .build_dispatcher(admitted, validated)
@@ -1310,7 +1318,7 @@ impl UnitJitPlan {
                         specs,
                         JitBuildPhases::default(),
                     );
-                    Ok(())
+                    Ok(capability_provider)
                 });
             }
         }
@@ -1398,7 +1406,9 @@ pub fn run_test_case(
     function: MirFunctionId,
     session: &CaseDeviceSession<'_, '_>,
 ) -> Infallible {
-    crate::package::run_image_or_refuse(|| emit_test_case(validated, interner, function, session))
+    crate::package::run_image_with_capability_provider_or_refuse(|| {
+        emit_test_case(validated, interner, function, session)
+    })
 }
 
 /// Choose the route for one case's reachable body and emit its image; see [`run_test_case`].
@@ -1407,7 +1417,13 @@ fn emit_test_case(
     interner: &radix::module::lexer::Interner,
     function: MirFunctionId,
     session: &CaseDeviceSession<'_, '_>,
-) -> Result<radix_mir_clif::JitProgram, String> {
+) -> Result<
+    (
+        radix_mir_clif::JitProgram,
+        Option<faber_leaf::machine_capability::CapabilityProvider>,
+    ),
+    String,
+> {
     let program = validated.program();
     let reachable = radix_mir_clif::capability::device_reachable_from_entries(program, &[function]);
     let has_kernels = program.functions.iter().any(|candidate| {
@@ -1425,6 +1441,7 @@ fn emit_test_case(
     let refusal = |error: radix_mir_clif::ClifError| error.message;
     if !has_kernels && !tensors {
         return radix_mir_clif::emit_jit_function(validated, interner, &symbols, None, function)
+            .map(|program| (program, None))
             .map_err(refusal);
     }
     let rendering = FailureRendering {
@@ -1472,6 +1489,7 @@ fn emit_test_case(
             Some(&radix_mir_clif::capability::DeviceRoute::default()),
             function,
         )
+        .map(|program| (program, None))
         .map_err(refusal);
     };
     symbols.extend(bridge_symbols());
@@ -1535,7 +1553,9 @@ fn emit_test_case(
             ..JitBuildPhases::default()
         },
     );
+    let capability_provider = dispatcher.capability_provider.clone();
     radix_mir_clif::emit_jit_function(validated, interner, &symbols, Some(&device_route), function)
+        .map(|program| (program, capability_provider))
         .map_err(refusal)
 }
 

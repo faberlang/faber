@@ -190,3 +190,188 @@ fn full_binding_keeps_reference_capabilities_and_with_run_arena_installs_it() {
     assert!(observed);
     assert!(active().is_none());
 }
+
+#[test]
+fn capability_provider_scoped_per_run_and_cleared_on_unwind() {
+    use faber_leaf::machine_capability::{
+        CapabilityBackend, CapabilityDevice, CapabilityProvider, CapabilityReport,
+        install_capability_provider,
+    };
+    use std::sync::Arc;
+
+    fn make_provider(model: &str) -> CapabilityProvider {
+        let model = model.to_owned();
+        Arc::new(move || CapabilityReport {
+            cpu: CapabilityBackend::Unavailable("not sampled".into()),
+            metal: CapabilityBackend::Devices(vec![CapabilityDevice {
+                ordinal: 0,
+                device_model: Some(model.clone()),
+                unified_memory: true,
+                api_total_bytes: 2048,
+                available_bytes: Some(1024),
+                degraded: None,
+                active: Some(true),
+                compute_major: 0,
+                compute_minor: 0,
+                sm_count: 0,
+                max_threads_per_workgroup: 64,
+                workgroup_shared_memory_min_bytes: 0,
+                workgroup_shared_memory_max_bytes: 0,
+                collective_width: 32,
+                dtype_surface: vec!["f32".into()],
+                probe: "test".into(),
+                tool_versions: "test".into(),
+            }]),
+            cuda: CapabilityBackend::Unavailable("not sampled".into()),
+            amd: CapabilityBackend::Unavailable("not sampled".into()),
+        })
+    }
+
+    fn current_metal_model() -> (Option<String>, Option<String>) {
+        let Reply::Map(fields) = faber_leaf::serve("faber:machine/capability", &[])
+            .expect("route exists")
+            .expect("serve succeeds")
+        else {
+            panic!("expected capability map");
+        };
+        let (_, backends) = fields
+            .iter()
+            .find(|(k, _)| k == "backends")
+            .expect("backends field");
+        let Reply::List(rows) = backends else {
+            panic!("expected backends list");
+        };
+        let Reply::Map(metal) = &rows[1] else {
+            panic!("expected metal row");
+        };
+        let (_, devices) = metal
+            .iter()
+            .find(|(k, _)| k == "devices")
+            .expect("devices field");
+        let (_, unavailable) = metal
+            .iter()
+            .find(|(k, _)| k == "unavailable")
+            .expect("unavailable field");
+        let model = match devices {
+            Reply::List(items) if !items.is_empty() => {
+                let Reply::Map(device) = &items[0] else {
+                    panic!("expected device map");
+                };
+                match &device
+                    .iter()
+                    .find(|(k, _)| k == "device_model")
+                    .expect("device_model")
+                    .1
+                {
+                    Reply::Str(s) => Some(s.clone()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let reason = match unavailable {
+            Reply::Str(s) => Some(s.clone()),
+            _ => None,
+        };
+        (model, reason)
+    }
+
+    thread_local! {
+        static OBSERVED_MODEL: RefCell<Option<(Option<String>, Option<String>)>> =
+            const { RefCell::new(None) };
+    }
+
+    unsafe extern "C" fn record_capability(_arena: *const std::ffi::c_void) -> i32 {
+        OBSERVED_MODEL.with(|slot| *slot.borrow_mut() = Some(current_metal_model()));
+        0
+    }
+
+    // Two successive selections must never leak stale capability facts.
+    let status1 = unsafe {
+        crate::run_program_with_capability_provider(
+            vec![],
+            None,
+            Some(make_provider("selection-one")),
+            record_capability,
+        )
+    };
+    assert_eq!(status1, 0);
+    assert_eq!(
+        OBSERVED_MODEL.with(|slot| slot.borrow_mut().take()),
+        Some((Some("selection-one".into()), None))
+    );
+    assert_eq!(
+        current_metal_model(),
+        (None, Some("no capability provider installed".into()))
+    );
+
+    let status2 = unsafe {
+        crate::run_program_with_capability_provider(
+            vec![],
+            None,
+            Some(make_provider("selection-two")),
+            record_capability,
+        )
+    };
+    assert_eq!(status2, 0);
+    assert_eq!(
+        OBSERVED_MODEL.with(|slot| slot.borrow_mut().take()),
+        Some((Some("selection-two".into()), None))
+    );
+    assert_eq!(
+        current_metal_model(),
+        (None, Some("no capability provider installed".into()))
+    );
+
+    // Failed/unadmitted run (None) wipes any pre-existing stale provider on startup.
+    install_capability_provider(make_provider("stale-before-unadmitted"));
+    let status3 = unsafe {
+        crate::run_program_with_capability_provider(vec![], None, None, record_capability)
+    };
+    assert_eq!(status3, 0);
+    assert_eq!(
+        OBSERVED_MODEL.with(|slot| slot.borrow_mut().take()),
+        Some((None, Some("no capability provider installed".into())))
+    );
+    assert_eq!(
+        current_metal_model(),
+        (None, Some("no capability provider installed".into()))
+    );
+
+    // Panic/unwind inside body clears the installed provider unconditionally.
+    let panicked = std::panic::catch_unwind(|| unsafe {
+        crate::with_run_arena_with_capability_provider(
+            vec![],
+            None,
+            Some(make_provider("panic-selection")),
+            |_arena| -> i32 {
+                OBSERVED_MODEL.with(|slot| *slot.borrow_mut() = Some(current_metal_model()));
+                panic!("simulated body panic");
+            },
+        )
+    });
+    assert!(panicked.is_err());
+    assert_eq!(
+        OBSERVED_MODEL.with(|slot| slot.borrow_mut().take()),
+        Some((Some("panic-selection".into()), None))
+    );
+    assert_eq!(
+        current_metal_model(),
+        (None, Some("no capability provider installed".into()))
+    );
+
+    // Minimal restricted startup continues to run cleanly without any provider.
+    let restricted_status = unsafe {
+        crate::run_program_restricted(
+            crate::RestrictedRunHooks::minimal(),
+            vec![],
+            None,
+            record_capability,
+        )
+    };
+    assert_eq!(restricted_status, 0);
+    assert_eq!(
+        OBSERVED_MODEL.with(|slot| slot.borrow_mut().take()),
+        Some((None, Some("no capability provider installed".into())))
+    );
+}

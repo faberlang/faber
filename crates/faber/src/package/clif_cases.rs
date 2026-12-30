@@ -91,9 +91,23 @@ impl CaseExecutor for JitCaseExecutor<'_> {
 pub fn run_image_or_refuse(
     emit: impl FnOnce() -> Result<radix_mir_clif::JitProgram, String>,
 ) -> std::convert::Infallible {
+    run_image_with_capability_provider_or_refuse(|| emit().map(|program| (program, None)))
+}
+
+/// Like [`run_image_or_refuse`], installing the returned optional session capability provider
+/// after startup reset and clearing it on exit or unwind.
+pub fn run_image_with_capability_provider_or_refuse(
+    emit: impl FnOnce() -> Result<
+        (
+            radix_mir_clif::JitProgram,
+            Option<faber_leaf::machine_capability::CapabilityProvider>,
+        ),
+        String,
+    >,
+) -> std::convert::Infallible {
     let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(emit));
-    let program = match built {
-        Ok(Ok(program)) => program,
+    let (program, capability_provider) = match built {
+        Ok(Ok(pair)) => pair,
         Ok(Err(reason)) => refuse(&reason),
         Err(payload) => refuse(&format!(
             "the compiler panicked: {}",
@@ -101,11 +115,17 @@ pub fn run_image_or_refuse(
         )),
     };
     // SAFETY: `incipit` is the `faber_clif_incipit` this image was emitted with, an `(arena) ->
-    // i32` C-ABI function that stays callable while `program` lives, and `run_program` installs
-    // the root arena and runtime state it needs. The child owns its process, so the runtime's
+    // i32` C-ABI function that stays callable while `program` lives, and
+    // `run_program_with_capability_provider` installs the root arena, resets runtime state, and
+    // scopes the provider after startup reset. The child owns its process, so the runtime's
     // process-wide state is not shared with anything else.
     let status = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
-        faber_rt_clif::run_program(Vec::new(), program.incipit())
+        faber_rt_clif::run_program_with_capability_provider(
+            Vec::new(),
+            None,
+            capability_provider,
+            program.incipit(),
+        )
     }))
     .unwrap_or(INTERNAL_STATUS);
     exit_child(status)
@@ -123,19 +143,38 @@ pub unsafe fn run_precompiled_or_refuse(
     entry: unsafe extern "C" fn(*const std::ffi::c_void) -> i32,
     setup: impl FnOnce() -> Result<(), String>,
 ) -> std::convert::Infallible {
+    unsafe { run_precompiled_with_capability_provider_or_refuse(entry, || setup().map(|()| None)) }
+}
+
+/// Like [`run_precompiled_or_refuse`], installing the returned optional session capability
+/// provider after startup reset and clearing it on exit or unwind.
+///
+/// # Safety
+///
+/// Same safety contract as [`run_precompiled_or_refuse`].
+pub unsafe fn run_precompiled_with_capability_provider_or_refuse(
+    entry: unsafe extern "C" fn(*const std::ffi::c_void) -> i32,
+    setup: impl FnOnce() -> Result<Option<faber_leaf::machine_capability::CapabilityProvider>, String>,
+) -> std::convert::Infallible {
     let prepared = std::panic::catch_unwind(std::panic::AssertUnwindSafe(setup));
-    match prepared {
-        Ok(Ok(())) => {}
+    let capability_provider = match prepared {
+        Ok(Ok(provider)) => provider,
         Ok(Err(reason)) => refuse(&reason),
         Err(payload) => refuse(&format!(
             "the runtime panicked: {}",
             panic_text(payload.as_ref())
         )),
-    }
+    };
     // SAFETY: caller guarantees `entry` is a finalized C-ABI `(arena) -> i32` entry whose backing
-    // `JitBundle` remains live in this child process, and `run_program` installs the root arena.
+    // `JitBundle` remains live in this child process, and `run_program_with_capability_provider`
+    // installs the root arena, resets runtime state, and scopes the provider after startup reset.
     let status = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
-        faber_rt_clif::run_program(Vec::new(), entry)
+        faber_rt_clif::run_program_with_capability_provider(
+            Vec::new(),
+            None,
+            capability_provider,
+            entry,
+        )
     }))
     .unwrap_or(INTERNAL_STATUS);
     exit_child(status)

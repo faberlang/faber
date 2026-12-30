@@ -37,6 +37,33 @@ pub fn admitted_identities(opened: &OpenedDevice) -> Option<Vec<PhysicalDeviceId
         .collect()
 }
 
+/// Build a capability sample from an admitted device without opening or probing hardware.
+///
+/// Only the admitted device's backend class carries its discovery snapshot; the other backend
+/// classes are reported unavailable because no cross-backend probe was performed. Selection comes
+/// strictly from [`admitted_identities`].
+pub fn from_opened(opened: &OpenedDevice) -> CapabilitySample {
+    use radix_device_core::backend::{DeviceBackend, DeviceClass};
+    let class = opened.device.class();
+    let sample_for = |target: DeviceClass| {
+        if target == class {
+            BackendSample::Discovered(opened.snapshot.clone())
+        } else {
+            BackendSample::Unavailable(format!(
+                "{} not sampled by admitted session",
+                target.spelling()
+            ))
+        }
+    };
+    CapabilitySample {
+        cpu: sample_for(DeviceClass::Cpu),
+        metal: sample_for(DeviceClass::Backend(DeviceBackend::Metal)),
+        cuda: sample_for(DeviceClass::Backend(DeviceBackend::Cuda)),
+        amd: sample_for(DeviceClass::Backend(DeviceBackend::Amd)),
+        active: admitted_identities(opened),
+    }
+}
+
 fn backend(sample: BackendSample, active: Option<&[PhysicalDeviceId]>) -> CapabilityBackend {
     match sample {
         BackendSample::Unavailable(reason) => CapabilityBackend::Unavailable(reason),

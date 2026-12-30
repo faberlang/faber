@@ -161,7 +161,8 @@ pub use clif_build::{
 /// Forked per-case JIT execution of `faber test`, owned by `clif_cases`.
 pub use clif_cases::{
     ForkAttemptSpec, JitCaseExecutor, run_attempts_parallel, run_image_or_refuse,
-    run_precompiled_or_refuse,
+    run_image_with_capability_provider_or_refuse, run_precompiled_or_refuse,
+    run_precompiled_with_capability_provider_or_refuse,
 };
 #[cfg(all(feature = "mir-clif", feature = "run"))]
 #[doc(hidden)]
@@ -178,7 +179,8 @@ pub use clif_jit::{
 #[cfg(all(feature = "mir-clif", feature = "run"))]
 #[doc(hidden)]
 pub use clif_jit::{
-    PendingScriptPathGuard, PreExecCleanup, run_device_image, run_image, run_image_with_script_path,
+    PendingScriptPathGuard, PreExecCleanup, run_device_image,
+    run_device_image_with_capability_provider, run_image, run_image_with_script_path,
 };
 #[cfg(feature = "mir-clif")]
 #[doc(hidden)]

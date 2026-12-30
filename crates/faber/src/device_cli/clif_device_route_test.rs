@@ -639,3 +639,112 @@ fn test_partitions_propagate_to_admitted_cpu_session() {
     assert_eq!(two.partition_count, 2);
     assert!(two.deterministic_kernels);
 }
+
+#[test]
+fn admitted_session_capability_provider_isolates_runs_and_failed_admission() {
+    use faber_device_runtime::radix_device_core::registry::DeviceRegistry;
+    use faber_leaf::Reply;
+
+    fn cpu_device_count_and_reason() -> (usize, Option<String>) {
+        let Reply::Map(fields) = faber_leaf::serve("faber:machine/capability", &[])
+            .expect("route exists")
+            .expect("serve succeeds")
+        else {
+            panic!("expected capability map");
+        };
+        let (_, backends) = fields
+            .iter()
+            .find(|(k, _)| k == "backends")
+            .expect("backends field");
+        let Reply::List(rows) = backends else {
+            panic!("expected backends list");
+        };
+        let Reply::Map(cpu) = &rows[0] else {
+            panic!("expected cpu row");
+        };
+        let (_, devices) = cpu
+            .iter()
+            .find(|(k, _)| k == "devices")
+            .expect("devices field");
+        let (_, unavailable) = cpu
+            .iter()
+            .find(|(k, _)| k == "unavailable")
+            .expect("unavailable field");
+        let count = match devices {
+            Reply::List(items) => items.len(),
+            _ => 0,
+        };
+        let reason = match unavailable {
+            Reply::Str(s) => Some(s.clone()),
+            _ => None,
+        };
+        (count, reason)
+    }
+
+    thread_local! {
+        static OBSERVED: std::cell::RefCell<Option<(usize, Option<String>)>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    unsafe extern "C" fn capture_capability(_arena: *const std::ffi::c_void) -> i32 {
+        OBSERVED.with(|slot| *slot.borrow_mut() = Some(cpu_device_count_and_reason()));
+        0
+    }
+
+    let path = Path::new("capability-case.fab");
+    let first = super::open_case_cpu_session(
+        path,
+        std::num::NonZeroU32::new(1),
+        std::num::NonZeroU32::MIN,
+        false,
+        false,
+    )
+    .expect("first CPU admission succeeds");
+    assert!(first.capability_provider.is_some());
+
+    // First admitted run sees the CPU device and clears on exit.
+    let status = unsafe {
+        crate::faber_rt_clif::run_program_with_capability_provider(
+            vec![],
+            None,
+            first.capability_provider,
+            capture_capability,
+        )
+    };
+    assert_eq!(status, 0);
+    assert_eq!(
+        OBSERVED.with(|slot| slot.borrow_mut().take()),
+        Some((1, None))
+    );
+    assert_eq!(
+        cpu_device_count_and_reason(),
+        (0, Some("no capability provider installed".into()))
+    );
+
+    // Failed admission produces no provider and must not leave any stale facts behind.
+    let mut empty = DeviceRegistry::new();
+    let failed = open_selected_device_session_from_registry(
+        path,
+        DeviceSelection::Metal,
+        CpuDeviceShape::default(),
+        &mut empty,
+    );
+    assert!(failed.is_err());
+    let status = unsafe {
+        crate::faber_rt_clif::run_program_with_capability_provider(
+            vec![],
+            None,
+            None,
+            capture_capability,
+        )
+    };
+    assert_eq!(status, 0);
+    assert_eq!(
+        OBSERVED.with(|slot| slot.borrow_mut().take()),
+        Some((0, Some("no capability provider installed".into())))
+    );
+    assert_eq!(
+        cpu_device_count_and_reason(),
+        (0, Some("no capability provider installed".into()))
+    );
+}

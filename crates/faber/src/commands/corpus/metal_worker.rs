@@ -147,7 +147,12 @@ mod platform {
                 bridge::device_test_hooks::install_resident_probe(&s, &path, specs);
                 // SAFETY: the JIT image and matching bridge remain live until the call returns.
                 let code = objc::rc::autoreleasepool(|| unsafe {
-                    faber_rt_clif::run_program(vec![], program.incipit())
+                    faber_rt_clif::run_program_with_capability_provider(
+                        vec![],
+                        None,
+                        s.capability_provider.clone(),
+                        program.incipit(),
+                    )
                 });
                 bridge::teardown_device_bridge();
                 let elapsed = u64::try_from(now.elapsed().as_micros()).unwrap_or(u64::MAX);

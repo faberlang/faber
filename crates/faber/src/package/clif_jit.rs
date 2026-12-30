@@ -1089,22 +1089,37 @@ pub fn run_image_with_script_path(
     program_args: &[String],
     script_path: Option<&Path>,
 ) -> ! {
-    run_image_with_entry_policy(image, program_args, script_path, true)
+    run_image_with_entry_policy(image, program_args, script_path, true, None)
 }
 
 /// Hand a plain host JIT image to the runtime, enforcing an explicit entry function
 /// and taking any staged script path for `norma:process.script_path()`.
 pub(super) fn run_host_image(image: &radix::module::ClifJitOutput, program_args: &[String]) -> ! {
     let script_path = PENDING_SCRIPT_PATH.with(|slot| slot.borrow_mut().take());
-    run_image_with_entry_policy(image, program_args, script_path.as_deref(), true)
+    run_image_with_entry_policy(image, program_args, script_path.as_deref(), true, None)
 }
 
 /// Hand a device-route image to the runtime; explicit device programs may intentionally be
 /// library-shaped (for example, a kernel declaration with no host `incipit`). Default-device
 /// callers perform their own runner-compatible entry check before this handoff.
 pub fn run_device_image(image: &radix::module::ClifJitOutput, program_args: &[String]) -> ! {
+    run_device_image_with_capability_provider(image, program_args, None)
+}
+
+/// Hand a device-route image to the runtime with an optional session-scoped capability provider.
+pub fn run_device_image_with_capability_provider(
+    image: &radix::module::ClifJitOutput,
+    program_args: &[String],
+    capability_provider: Option<faber_leaf::machine_capability::CapabilityProvider>,
+) -> ! {
     let script_path = PENDING_SCRIPT_PATH.with(|slot| slot.borrow_mut().take());
-    run_image_with_entry_policy(image, program_args, script_path.as_deref(), false)
+    run_image_with_entry_policy(
+        image,
+        program_args,
+        script_path.as_deref(),
+        false,
+        capability_provider,
+    )
 }
 
 fn run_image_with_entry_policy(
@@ -1112,6 +1127,7 @@ fn run_image_with_entry_policy(
     program_args: &[String],
     script_path: Option<&Path>,
     require_entry: bool,
+    capability_provider: Option<faber_leaf::machine_capability::CapabilityProvider>,
 ) -> ! {
     // MIR's runner refuses a library-shaped unit before invoking the always-present host shim;
     // that shim alone would otherwise return zero and incorrectly make an entry-less program pass.
@@ -1121,15 +1137,16 @@ fn run_image_with_entry_policy(
     }
     let script_path_arg = script_path.map(|path| path.to_string_lossy().into_owned());
     // SAFETY: `incipit` is this program's own `faber_clif_incipit`, a
-    // C-ABI `(arena pointer) -> i32` function. `run_program_with_script_path` supplies a live
-    // root arena and initializes process-wide runtime state. The borrowed image
-    // keeps the entry callable for the whole call, and its registered runtime
-    // symbols point into the runtime linked into this process. Both stay alive
-    // whether execution returns a status or terminates the process directly.
+    // C-ABI `(arena pointer) -> i32` function. `run_program_with_capability_provider` supplies a
+    // live root arena, initializes process-wide runtime state, and scopes the optional capability
+    // provider after startup reset. The borrowed image keeps the entry callable for the whole call,
+    // and its registered runtime symbols point into the runtime linked into this process. Both
+    // stay alive whether execution returns a status or terminates the process directly.
     let status = unsafe {
-        faber_rt_clif::run_program_with_script_path(
+        faber_rt_clif::run_program_with_capability_provider(
             program_args.to_vec(),
             script_path_arg,
+            capability_provider,
             image.program.incipit(),
         )
     };

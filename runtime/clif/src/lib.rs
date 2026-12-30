@@ -393,6 +393,54 @@ pub unsafe fn run_program_with_script_path(
     unsafe { with_run_arena_with_script_path(arguments, script_path, |arena| incipit(arena)) }
 }
 
+/// Run `body` under the run setup and teardown [`with_run_arena_with_script_path`] gives, also
+/// scoping an optional capability provider after startup `reset_all` and clearing/restoring it on
+/// both normal return and unwind before teardown `reset_all` runs.
+///
+/// # Safety
+///
+/// Same safety contract as [`with_run_arena`].
+pub unsafe fn with_run_arena_with_capability_provider<R>(
+    arguments: Vec<String>,
+    script_path: Option<String>,
+    capability_provider: Option<faber_leaf::machine_capability::CapabilityProvider>,
+    body: impl FnOnce(*const std::ffi::c_void) -> R,
+) -> R {
+    unsafe {
+        with_run_arena_with_script_path(arguments, script_path, |arena| {
+            let _capability_guard =
+                faber_leaf::machine_capability::scope_capability_provider(capability_provider);
+            body(arena)
+        })
+    }
+}
+
+/// Run a program with an optional script path and session-scoped capability provider.
+///
+/// The provider is installed after startup `reset_all` (so startup reset does not clear it) via
+/// an RAII guard that restores/clears it on both normal return and unwind before teardown
+/// `reset_all` runs. Restricted AOT hosts call `run_program_restricted` directly and do not link
+/// `machine_capability`.
+///
+/// # Safety
+///
+/// `incipit` must satisfy the same contract as [`run_program`].
+pub unsafe fn run_program_with_capability_provider(
+    arguments: Vec<String>,
+    script_path: Option<String>,
+    capability_provider: Option<faber_leaf::machine_capability::CapabilityProvider>,
+    incipit: Incipit,
+) -> i32 {
+    unsafe {
+        with_run_arena_with_capability_provider(
+            arguments,
+            script_path,
+            capability_provider,
+            |arena| incipit(arena),
+        )
+    }
+}
+
 /// Run `body` under the run setup and teardown `run_program` gives a program: record the
 /// arguments, reset conversation, producer and leaf execution state, install
 /// a fresh root arena for `body`,

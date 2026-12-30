@@ -878,3 +878,86 @@ fn capability_provider_and_reset() {
     crate::reset_execution_state();
     assert_eq!(get(), missing);
 }
+
+#[test]
+fn capability_provider_guard_restores_on_return_and_unwind() {
+    use crate::machine_capability::{
+        CapabilityBackend as B, CapabilityDevice, CapabilityReport, scope_capability_provider,
+    };
+    let _guard = crate::test_support::handle_table_guard();
+    crate::reset_execution_state();
+
+    let report_for = |model: &str| {
+        let model = model.to_owned();
+        std::sync::Arc::new(move || CapabilityReport {
+            cpu: B::Unavailable("not sampled".into()),
+            metal: B::Devices(vec![CapabilityDevice {
+                ordinal: 0,
+                device_model: Some(model.clone()),
+                unified_memory: true,
+                api_total_bytes: 1024,
+                available_bytes: None,
+                degraded: None,
+                active: Some(true),
+                compute_major: 0,
+                compute_minor: 0,
+                sm_count: 0,
+                max_threads_per_workgroup: 64,
+                workgroup_shared_memory_min_bytes: 0,
+                workgroup_shared_memory_max_bytes: 0,
+                collective_width: 32,
+                dtype_surface: vec!["f32".into()],
+                probe: "test".into(),
+                tool_versions: "test".into(),
+            }]),
+            cuda: B::Unavailable("not sampled".into()),
+            amd: B::Unavailable("not sampled".into()),
+        })
+    };
+    let metal_model = || {
+        let Reply::Map(fields) = crate::serve("faber:machine/capability", &[])
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("expected capability map");
+        };
+        let Reply::List(backends) = field(&fields, "backends") else {
+            panic!("expected backends list");
+        };
+        let Reply::Map(metal) = &backends[1] else {
+            panic!("expected metal row");
+        };
+        let Reply::List(devices) = field(metal, "devices") else {
+            panic!("expected devices list");
+        };
+        devices.first().map(|entry| {
+            let Reply::Map(device) = entry else {
+                panic!("expected device map");
+            };
+            field(device, "device_model").clone()
+        })
+    };
+
+    assert_eq!(metal_model(), None);
+
+    {
+        let _outer = scope_capability_provider(Some(report_for("outer")));
+        assert_eq!(metal_model(), Some(Reply::Str("outer".into())));
+
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _inner = scope_capability_provider(Some(report_for("inner")));
+            assert_eq!(metal_model(), Some(Reply::Str("inner".into())));
+            panic!("boom");
+        }));
+        assert!(unwound.is_err());
+        assert_eq!(metal_model(), Some(Reply::Str("outer".into())));
+
+        {
+            let _cleared = scope_capability_provider(None);
+            assert_eq!(metal_model(), None);
+        }
+        assert_eq!(metal_model(), Some(Reply::Str("outer".into())));
+    }
+
+    assert_eq!(metal_model(), None);
+}

@@ -497,6 +497,7 @@ pub struct SessionDispatcher {
     pub(crate) metal_pipeline_compile_ns: u64,
     pub(crate) kir_prepare: Option<KirSessionPrepareReceipt>,
     pub(crate) module_compile_ns: u64,
+    pub capability_provider: Option<faber_leaf::machine_capability::CapabilityProvider>,
 }
 
 /// Build/install an image and transfer the admitted session into its kernel dispatcher.
@@ -569,6 +570,7 @@ pub fn session_dispatcher_for_entries(
         stream_chunk_bytes,
         min_budget_bytes,
         partition_count,
+        capability_provider,
         ..
     } = admitted;
     let stream_enabled = stream_chunk_bytes.is_some();
@@ -1145,6 +1147,7 @@ on the CPU device",
         metal_pipeline_compile_ns,
         kir_prepare,
         module_compile_ns,
+        capability_provider,
     })
 }
 

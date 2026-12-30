@@ -53,6 +53,29 @@ pub fn install_capability_provider(provider: CapabilityProvider) {
     *PROVIDER.lock().unwrap_or_else(|e| e.into_inner()) = Some(provider);
 }
 
+/// RAII guard restoring the previous capability provider when dropped.
+pub struct CapabilityProviderGuard {
+    previous: Option<CapabilityProvider>,
+}
+
+impl Drop for CapabilityProviderGuard {
+    fn drop(&mut self) {
+        *PROVIDER.lock().unwrap_or_else(|e| e.into_inner()) = self.previous.take();
+    }
+}
+
+/// Install or clear the process-wide capability provider for the lifetime of the returned guard.
+///
+/// The previous provider (if any) is restored unconditionally when the guard drops,
+/// including during stack unwinding.
+pub fn scope_capability_provider(provider: Option<CapabilityProvider>) -> CapabilityProviderGuard {
+    let mut slot = PROVIDER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let previous = std::mem::replace(&mut *slot, provider);
+    CapabilityProviderGuard { previous }
+}
+
 pub(crate) fn reset() {
     *PROVIDER.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
