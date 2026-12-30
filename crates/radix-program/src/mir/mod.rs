@@ -923,6 +923,10 @@ mod generic_size_forwarding_tests;
 #[path = "conversion_policy_link_test.rs"]
 mod conversion_policy_link_tests;
 
+#[cfg(all(test, feature = "mir-clif", feature = "private-tests"))]
+#[path = "structured_point_conformance_test.rs"]
+mod structured_point_conformance_tests;
+
 #[cfg(test)]
 #[path = "ordering_import_link_test.rs"]
 mod ordering_import_link_tests;

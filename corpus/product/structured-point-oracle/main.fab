@@ -1,0 +1,114 @@
++++ toml
+[case]
+category = "package"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "./domain"
+import from "faber:console"
+
+fn scalar_key_oracle() → unsigned {
+    mut unsigned total ← 0
+
+    for exclusive 4 let t {
+        for exclusive 8 let s {
+            for exclusive 8 let r {
+                if s ≢ r {
+                    total ← total + (t * 100 + s) + (t * 100 + r)
+                }
+            }
+        }
+    }
+
+    return total
+}
+
+fn verify_links() → unsigned {
+    assert domain.Worker.length() ≡ 32
+    assert domain.AllPairs.length() ≡ 1024
+    assert domain.Link.capacity() ≡ 1024
+    assert domain.Link.length() ≡ 224
+
+    mut unsigned count ← 0
+    mut unsigned key_sum ← 0
+
+    for from domain.Link let link {
+        assert domain.Link[link.ordinal()].sender.key() ≡ link.sender.key()
+        assert domain.Link.ordinal(link) ≡ link.ordinal()
+        assert domain.Link.indices(link) ≡ link.indices()
+        assert domain.Worker.indices(link.sender) ≡ link.sender.indices()
+        key_sum ← key_sum + link.sender.key() + link.receiver.key()
+        count ← count + 1
+    }
+
+    assert count ≡ 224
+    assert key_sum ≡ scalar_key_oracle()
+    return key_sum
+}
+
+fn verify_guarded_seniors() → unsigned {
+    mut unsigned seniors ← 0
+
+    for from domain.Worker let w {
+        if w ∈ domain.Senior {
+            let point<domain.Senior> s ← w
+            assert s.key() ≡ w.key()
+            assert s.team ≽ 2
+            seniors ← seniors + 1
+        }
+    }
+
+    assert seniors ≡ 16
+    return seniors
+}
+
+fn verify_filtered_inner() → unsigned {
+    assert domain.FilteredWorker.shape() ≡ [3]
+    assert domain.FilteredWorker.length() ≡ 2
+    assert domain.FilteredLink.shape() ≡ [2, 2]
+    assert domain.FilteredLink.length() ≡ 4
+
+    let point<domain.FilteredLink> fl3 ← domain.FilteredLink[3]
+    assert fl3.indices() ≡ [1, 1]
+    assert domain.FilteredWorker.indices(fl3.sender) ≡ [2]
+    assert domain.FilteredWorker.ordinal(fl3.sender) ≡ 1
+    assert fl3.sender.indices() ≡ [2]
+    assert fl3.sender.ordinal() ≡ 1
+    return fl3.sender.ordinal()
+}
+
+main {
+    let unsigned key_sum ← verify_links()
+    let unsigned seniors ← verify_guarded_seniors()
+    let unsigned inner_ord ← verify_filtered_inner()
+    console.out ⇇ "§ § § § §\n"(
+        domain.Worker.length(),
+        domain.Link.capacity(),
+        domain.Link.length(),
+        key_sum,
+        seniors + inner_ord
+    )
+}
+
++++ text stdout
+32 1024 224 68768 17

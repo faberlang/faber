@@ -1,6 +1,52 @@
 # Space conformance evidence
 
-> **Current evidence vs. target specification:** This page records **measured** conformance on implemented ordinary spaces and finite function spaces (`#3064`, `#4278`). The operator-approved target specification for named point axes, compact inner membership, destination membership traps, and axis-type/domain separation (`#4404`, Rulings 2–5) lives in [`docs/design/structured-point-axes.md`](../design/structured-point-axes.md) and is **not yet implemented**.
+> **Current evidence vs. target specification:** This page records **measured** conformance on implemented ordinary spaces (`#3064`), finite function spaces (`#4278`), and **repeated-domain structured point axes** (`#4395` / `#4411`: Rulings 1–7 on the CLIF host). The design contract for Rulings 2–5 lives in [`docs/design/structured-point-axes.md`](../design/structured-point-axes.md); source emitters (`c`, `go`, `python`, `rust`, `swift`, `ts`) and device lanes/kernels remain explicitly refused as documented below.
+
+## Structured point axes and repeated domains (#4395, #4411)
+
+The following paired locale examples, cross-module oracle package, and flat
+Cartesian product collision fixture verify the implemented Track 1 (`#4395`)
+surface (`#4403`, `#4405`–`#4410`, `#4478`–`#4480`) in-process on `main`:
+
+- **Formatter idempotency (`Preserve` and `Common`):**
+  `CARGO_BUILD_JOBS=2 cargo test --locked -p radix-module --features hir-faber --lib structured_point_conformance_fixtures_format_idempotently`
+  (covers `en`, `la`, `structured-point-oracle/domain.fab`, and `structured-point-oracle/main.fab`).
+- **CLIF-JIT execution, portable HIR reload, host-MIR cache check, `E1765` source refusals, and `E1997` collision check:**
+  `CARGO_BUILD_JOBS=2 cargo test --locked -p radix-program --features mir-clif,private-tests --lib structured_point_conformance_corpus_cases_run_on_clif_and_refuse_source_targets`
+
+| Case | Locale / Shape | Observed result | Scope |
+| --- | --- | --- | --- |
+| [`corpus/reference/concept/structured-point-axes/structured-point-axes.fab`](../../corpus/reference/concept/structured-point-axes/structured-point-axes.fab) | `en` (`exclusive 4` / `exclusive 8`) | CLIF-JIT exit 0, stdout `32 1024 224 68768 16 2 1` | 32 workers, 1,024 positions (`AllPairs`), 224 directed links (`Link`), `link.sender.key()`, `ordinal()`/`indices()` round trips (domain and point receivers), filtered inner holes (`[0, 1, 2]` excluding `1`, `[10, 20, 30]` excluding `20`), guarded point store (`if w ∈ Senior`), zero owner allocation, zero network access. |
+| [`corpus/behavior/structured-point-axes-la/main.fab`](../../corpus/behavior/structured-point-axes-la/main.fab) | `la` (`ante 4` / `ante 8`) | CLIF-JIT exit 0, stdout `32 1024 224 68768 16 2 1` | Paired Latin spelling (`spatium`, `punctum`, `longitudo()`, `capacitas()`, `ordinalis()`, `indices()`, `cum`/`sine`, `si w ∈ Senior`). |
+| [`corpus/product/structured-point-oracle/`](../../corpus/product/structured-point-oracle/main.fab) (`faber.toml`, `domain.fab`, `main.fab`) | `en` cross-module package | CLIF-JIT exit 0, stdout `32 1024 224 68768 17` | Imports `Worker`, `Senior`, `AllPairs`, `Link`, `FilteredWorker`, `FilteredLink` across `./domain`; compares total link count and key sum against a scalar triple-loop oracle; verifies portable HIR reload preserves exact cardinalities (`32`, `16`, `1024`, `224`, `2`, `4`). |
+| [`corpus/reference/reject/space-flat-product-collision/space-flat-product-collision.fab`](../../corpus/reference/reject/space-flat-product-collision/space-flat-product-collision.fab) | `en` negative fixture | Check rejected with `E1997` (`SpaceDuplicateAxis`) | Confirms flat Cartesian product `Worker × Worker` keeps its duplicate-axis refusal alongside named point axes. |
+
+### Host-only vs. target-limited operations (#4411)
+
+| Target / Route | Observed status | Exact diagnostic / boundary |
+| --- | --- | --- |
+| `clif-jit` (host) | **Executed live** | Pass on `en`, `la`, and cross-module `structured-point-oracle`; `Worker × Worker` rejected with `E1997`. |
+| Formatter (`Preserve`, `Common`) | **Verified idempotent** | Both passes produce byte-identical output for `en`, `la`, `domain.fab`, and `main.fab`. |
+| Portable HIR reload (`#4410`) | **Verified** | `encode_sexp` → `load_hir_sexp` preserves `Worker` (`32`), `Senior` (`16`), `AllPairs` (`1024`), `Link` (`224`), `FilteredWorker` (`2`), and `FilteredLink` (`4`). |
+| Local host-MIR v2 cache | **Bypassed for imported space methods** | `structured-point-oracle/main.fab` calls `link.sender.key()` from `./domain`; `crates/radix-program/src/mir/lower_package.rs:2088-2101` intentionally bypasses `HostMirCache` when `imported_space_methods` is non-empty, producing byte-identical lowered MIR on repeat. |
+| Source emitters (`c`, `go`, `python`, `rust`, `swift`, `ts`) | **Deliberately refused** | All six carry `[case.targets.*] diagnostics = ["E1765"]`; `radix_codegen_shared::reject_space_loop` emits `space_loop_target_unsupported_not_yet` (and `function_space_target_unsupported_not_yet` for finite function spaces). |
+| Device lanes / kernels (`metal`, `cuda`, `amd`, `wgsl`, CPU KIR) | **Deliberately refused** | Nested point axes in device lanes decline with `MirError::not_yet` (`"space traversal axis domain"`, mapped to `E1741` on device targets); unresolved runtime-checked point stores in device kernels decline with `MirError::not_yet` (`"device runtime checked point destination membership"`). Covered by `radix-mir-lower` (`nested_point_device_lane_declines_cleanly`, `unresolved_point_membership_refuses_device_lowering`). |
+
+### Noted follow-ups surfaced by #4411
+
+1. **Flow-narrowed `p.ordinal()` inside `if w ∈ Senior`:** Under `#4478`
+   (`crates/radix-semantic/src/passes/typecheck/control.rs:1652-1680`),
+   `if w ∈ Senior` narrows `FactKey::Binding(w)` to `point<Senior>`. Inside the
+   guarded branch, `w.ordinal()` therefore evaluates `Senior.ordinal(w)` (`0`)
+   rather than `Worker`'s declared-domain ordinal (`16`). Explicit
+   `Worker.ordinal(w)` and `back.ordinal()` (on `let point<Worker> back ← s`)
+   both return `16`; capturing `let unsigned worker_ord ← w.ordinal()` before
+   the guard preserves the outer ordinal as well. Track whether point-receiver
+   intrinsics should read declared vs. flow-narrowed domains as a follow-up.
+2. **Host-MIR v2 cache eligibility for imported space methods:** Extending
+   `HostMirCache` (`crates/radix-program/src/mir/lower_package.rs:2088-2101`) to
+   key `imported_space_methods` digests would enable warm host-MIR cache hits on
+   cross-module packages like `structured-point-oracle`.
 
 ## Finite functions and wide counts (#4278)
 
