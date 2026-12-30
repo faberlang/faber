@@ -145,4 +145,232 @@ mod tests {
             assert_eq!(*complete, index == 0);
         }
     }
+
+    fn read_chunked_request(reader: &mut BufReader<TcpStream>) -> (Vec<u8>, bool) {
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line == "\r\n" {
+                break;
+            }
+        }
+        let mut body = Vec::new();
+        let complete = loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap() == 0 {
+                break false;
+            }
+            let n = usize::from_str_radix(line.trim(), 16).unwrap();
+            if n == 0 {
+                break true;
+            }
+            let mut chunk = vec![0; n];
+            reader.read_exact(&mut chunk).unwrap();
+            body.extend(chunk);
+            let mut crlf = [0; 2];
+            reader.read_exact(&mut crlf).unwrap();
+        };
+        (body, complete)
+    }
+
+    #[test]
+    fn upload_open_rejects_body_and_framing_headers() {
+        let url = "http://127.0.0.1:1/".to_owned();
+        for body in [Arg::Str("hello".into()), Arg::Bytes(vec![1, 2, 3])] {
+            let err = serve(
+                "http:upload_open",
+                &[
+                    Arg::Str("POST".into()),
+                    Arg::Str(url.clone()),
+                    Arg::Nil,
+                    body,
+                ],
+            )
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(err.kind(), crate::LeafErrorKind::InvalidArgument);
+            assert_eq!(err.route(), "http:upload_open");
+        }
+        for (name, value) in [
+            ("Content-Length", "0"),
+            ("content-length", "5"),
+            ("CoNtEnT-lEnGtH", "1"),
+            ("Transfer-Encoding", "chunked"),
+            ("transfer-encoding", "gzip"),
+            ("TRANSFER-ENCODING", "chunked"),
+        ] {
+            let headers = Arg::Map(vec![(name.into(), Arg::Str(value.into()))]);
+            let err = serve(
+                "http:upload_open",
+                &[Arg::Str("POST".into()), Arg::Str(url.clone()), headers],
+            )
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(
+                err.kind(),
+                crate::LeafErrorKind::InvalidArgument,
+                "expected InvalidArgument for header {name}"
+            );
+            assert_eq!(err.route(), "http:upload_open");
+        }
+    }
+
+    #[test]
+    fn upload_rejects_wrong_kind_and_closed_ids() {
+        let _guard = crate::test_support::handle_table_guard();
+        let Reply::Int(agent_id) = serve("http:agent", &[]).unwrap().unwrap() else {
+            panic!("expected agent id")
+        };
+        for (route, args) in [
+            (
+                "http:upload_chunk",
+                vec![Arg::Int(agent_id), Arg::Bytes(b"x".to_vec())],
+            ),
+            ("http:upload_finish", vec![Arg::Int(agent_id)]),
+        ] {
+            let err = serve(route, &args).unwrap().unwrap_err();
+            assert_eq!(err.kind(), crate::LeafErrorKind::InvalidArgument);
+            assert_eq!(err.route(), route);
+        }
+        assert!(with_handles(|map| map.contains_key(&agent_id)));
+        serve("http:stop", &[Arg::Int(agent_id)]).unwrap().unwrap();
+
+        let unknown_id = i64::MAX;
+        for (route, args) in [
+            (
+                "http:upload_chunk",
+                vec![Arg::Int(unknown_id), Arg::Bytes(b"x".to_vec())],
+            ),
+            ("http:upload_finish", vec![Arg::Int(unknown_id)]),
+        ] {
+            let err = serve(route, &args).unwrap().unwrap_err();
+            assert_eq!(err.kind(), crate::LeafErrorKind::Closed);
+            assert_eq!(err.route(), route);
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            for _ in 0..2 {
+                let (socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(socket);
+                let _ = read_chunked_request(&mut reader);
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/");
+
+        let Reply::Int(finished_id) = serve(
+            "http:upload_open",
+            &[Arg::Str("POST".into()), Arg::Str(url.clone())],
+        )
+        .unwrap()
+        .unwrap() else {
+            panic!("expected upload id")
+        };
+        let Reply::Int(pending_id) = serve("http:upload_finish", &[Arg::Int(finished_id)])
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("expected pending id")
+        };
+        serve("http:stop", &[Arg::Int(pending_id)])
+            .unwrap()
+            .unwrap();
+        for (route, args) in [
+            (
+                "http:upload_chunk",
+                vec![Arg::Int(finished_id), Arg::Bytes(b"x".to_vec())],
+            ),
+            ("http:upload_finish", vec![Arg::Int(finished_id)]),
+        ] {
+            let err = serve(route, &args).unwrap().unwrap_err();
+            assert_eq!(err.kind(), crate::LeafErrorKind::Closed);
+            assert_eq!(err.route(), route);
+        }
+
+        let Reply::Int(aborted_id) = serve(
+            "http:upload_open",
+            &[Arg::Str("POST".into()), Arg::Str(url)],
+        )
+        .unwrap()
+        .unwrap() else {
+            panic!("expected upload id")
+        };
+        serve("http:stop", &[Arg::Int(aborted_id)])
+            .unwrap()
+            .unwrap();
+        for (route, args) in [
+            (
+                "http:upload_chunk",
+                vec![Arg::Int(aborted_id), Arg::Bytes(b"x".to_vec())],
+            ),
+            ("http:upload_finish", vec![Arg::Int(aborted_id)]),
+        ] {
+            let err = serve(route, &args).unwrap().unwrap_err();
+            assert_eq!(err.kind(), crate::LeafErrorKind::Closed);
+            assert_eq!(err.route(), route);
+        }
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn upload_chunk_rejects_oversized_without_closing() {
+        let _guard = crate::test_support::handle_table_guard();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(socket);
+            read_chunked_request(&mut reader)
+        });
+        let Reply::Int(id) = serve(
+            "http:upload_open",
+            &[
+                Arg::Str("POST".into()),
+                Arg::Str(format!("http://127.0.0.1:{port}/")),
+            ],
+        )
+        .unwrap()
+        .unwrap() else {
+            panic!("expected upload id")
+        };
+        serve(
+            "http:upload_chunk",
+            &[Arg::Int(id), Arg::Bytes(b"before".to_vec())],
+        )
+        .unwrap()
+        .unwrap();
+        let err = serve(
+            "http:upload_chunk",
+            &[Arg::Int(id), Arg::Bytes(vec![b'x'; DEFAULT_MAX_BODY + 1])],
+        )
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(err.kind(), crate::LeafErrorKind::InvalidArgument);
+        assert_eq!(err.route(), "http:upload_chunk");
+        serve(
+            "http:upload_chunk",
+            &[Arg::Int(id), Arg::Bytes(b"-after".to_vec())],
+        )
+        .unwrap()
+        .unwrap();
+        let Reply::Int(pending_id) = serve("http:upload_finish", &[Arg::Int(id)])
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("expected pending id")
+        };
+        serve("http:stop", &[Arg::Int(pending_id)])
+            .unwrap()
+            .unwrap();
+        let (body, complete) = server.join().unwrap();
+        assert_eq!(body, b"before-after");
+        assert!(complete);
+    }
 }
