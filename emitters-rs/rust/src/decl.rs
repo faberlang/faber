@@ -260,13 +260,17 @@ enum DebugImpl {
     ConstructionLiteral,
 }
 
-fn rust_clone_supported(ty: TypeId, types: &TypeTable, seen: &mut FxHashSet<TypeId>) -> bool {
+pub(crate) fn rust_clone_supported(
+    ty: TypeId,
+    types: &TypeTable,
+    seen: &mut FxHashSet<TypeId>,
+) -> bool {
     if !seen.insert(ty) {
         return true;
     }
     let child = |ty, seen: &mut FxHashSet<TypeId>| rust_clone_supported(ty, types, seen);
     match types.get(ty) {
-        Type::Interface(_) | Type::Atomic(_) => false,
+        Type::Interface(_) | Type::Atomic(_) | Type::Space(_) | Type::Point(_) => false,
         Type::Array(inner)
         | Type::BoundedArray { element: inner, .. }
         | Type::RangedArray { element: inner, .. }
@@ -331,6 +335,7 @@ fn opaque_debug_label(
         Type::Record(fields) => fields
             .values()
             .find_map(|field| opaque_debug_label(*field, types, seen)),
+        Type::Space(_) | Type::Point(_) => None,
         _ => None,
     }
 }
@@ -2738,6 +2743,7 @@ fn bounded_zero_reenters_owner(
                         }
                     })
             }
+            Type::Space(_) | Type::Point(_) => false,
             _ => false,
         }
     }
@@ -2751,12 +2757,17 @@ fn bounded_zero_reenters_owner(
     visits_nominal(element, nominal_owner, types, 0)
 }
 
-fn zero_expression_for_type(
+pub(crate) fn zero_expression_for_type(
     codegen: &RustCodegen<'_>,
     ty: TypeId,
     types: &TypeTable,
 ) -> Result<Option<String>, CodegenError> {
     match types.get(ty) {
+        Type::Space(_) | Type::Point(_) => {
+            return Err(radix_codegen_shared::space_loop_unsupported(
+                radix_target::Target::HirRust,
+            ));
+        }
         Type::Tensor(element, shape) => {
             let Some(dimensions) = tensor_zero_dimensions(*shape, codegen, types) else {
                 return Ok(None);
@@ -2913,7 +2924,11 @@ fn tensor_shape_params_in_scope(
     }
 }
 
-fn zero_type_supported(codegen: &RustCodegen<'_>, ty: TypeId, types: &TypeTable) -> bool {
+pub(crate) fn zero_type_supported(
+    codegen: &RustCodegen<'_>,
+    ty: TypeId,
+    types: &TypeTable,
+) -> bool {
     zero_type_supported_in_scope(codegen, ty, types, None)
 }
 
@@ -2979,6 +2994,8 @@ fn zero_type_supported_in_scope(
             | Type::Promise(_)
             | Type::PromiseFailable(_, _)
             | Type::Atomic(_)
+            | Type::Space(_)
+            | Type::Point(_)
             | Type::Primitive(Primitive::Never | Primitive::Unknown)
             | Type::Error
             | Type::Infer(_)
@@ -3163,6 +3180,7 @@ fn collect_faber_zero_collection_bounds(
                 }
             }
         }
+        Type::Space(_) | Type::Point(_) => {}
         _ => {}
     }
 }

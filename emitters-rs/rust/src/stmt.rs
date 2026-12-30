@@ -2740,7 +2740,35 @@ fn uninitialized_local_zero_expr(ty: TypeId, types: &TypeTable) -> String {
 /// Types containing an unconstrained generic `Type::Param` fall back to
 /// `Default::default()` because plain generic functions emit a `Default` bound
 /// rather than `faber::FaberZero`.
-fn type_needs_faber_zero(ty: TypeId, types: &TypeTable) -> bool {
+pub(crate) fn type_needs_faber_zero(ty: TypeId, types: &TypeTable) -> bool {
+    fn space_ref_contains_type_param(
+        space: &radix_types::SpaceRef,
+        types: &TypeTable,
+        seen: &mut FxHashSet<TypeId>,
+    ) -> bool {
+        match space {
+            radix_types::SpaceRef::Named(_) => false,
+            radix_types::SpaceRef::Specialize { base, args } => {
+                space_ref_contains_type_param(base, types, seen)
+                    || args.iter().any(|arg| match arg {
+                        radix_types::AppliedArg::Type(child) => {
+                            contains_type_param(*child, types, seen)
+                        }
+                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => {
+                            false
+                        }
+                    })
+            }
+            radix_types::SpaceRef::Refine { base, .. } => {
+                space_ref_contains_type_param(base, types, seen)
+            }
+            radix_types::SpaceRef::Binary { left, right, .. } => {
+                space_ref_contains_type_param(left, types, seen)
+                    || space_ref_contains_type_param(right, types, seen)
+            }
+        }
+    }
+
     fn contains_type_param(ty: TypeId, types: &TypeTable, seen: &mut FxHashSet<TypeId>) -> bool {
         if !seen.insert(ty) {
             return false;
@@ -2784,6 +2812,10 @@ fn type_needs_faber_zero(ty: TypeId, types: &TypeTable) -> bool {
                         }
                     })
             }
+            // Spaces and points are refused before Rust emission; inspect
+            // specialized space arguments so nested type parameters are still seen.
+            Type::Space(_) => false,
+            Type::Point(space) => space_ref_contains_type_param(space, types, seen),
             _ => false,
         }
     }
@@ -2819,6 +2851,8 @@ fn type_needs_faber_zero(ty: TypeId, types: &TypeTable) -> bool {
                 let mut branch_seen = seen.clone();
                 visit(*member, types, &mut branch_seen)
             }),
+            // Spaces and points are refused before Rust emission and do not implement FaberZero.
+            Type::Space(_) | Type::Point(_) => false,
             _ => false,
         }
     }
