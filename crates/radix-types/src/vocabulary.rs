@@ -969,6 +969,19 @@ pub enum MirCollectionOp {
     ///
     /// Appended after `TextSliceBytes` so existing FMIR postcard discriminants never move.
     TextByteLen,
+    /// Kernel-only checked zero-copy rank-1 contiguous tensor slice load into a register vector:
+    /// operands `[base, offset, extent]` where `base` is rank-1 `tensor<T, [M]>`, `offset` is an
+    /// integer, and `extent` is a compile-time constant in `{2, 3, 4}`. Returns `vector<T, [extent]>`.
+    ///
+    /// Appended after `TextByteLen` so existing FMIR postcard discriminants never move.
+    TensorSliceVectorLoad,
+    /// Kernel-only checked zero-copy register vector store into a rank-1 contiguous tensor slice:
+    /// operands `[base, offset, extent, value]` where `base` is rank-1 `tensor<T, [M]>`, `offset`
+    /// is an integer, `extent` is a compile-time constant in `{2, 3, 4}`, and `value` is
+    /// `vector<T, [extent]>`. Returns `vacuum`.
+    ///
+    /// Appended after `TensorSliceVectorLoad` so existing FMIR postcard discriminants never move.
+    TensorSliceVectorStore,
 }
 
 /// Identity of a binary math function lifted over equal-shape tensors.

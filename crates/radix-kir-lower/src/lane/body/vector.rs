@@ -756,6 +756,374 @@ impl Body<'_> {
         }
         self.store_vector(destination, lanes, shape)
     }
+
+    // ---- kernel rank-1 slice ↔ register vector bridge --------------------------
+
+    fn slice_vector_buffer_and_extent(
+        &self,
+        base: &MirOperand,
+        extent: &MirOperand,
+    ) -> Result<(Buffer, u8), LowerError> {
+        let place = match base {
+            MirOperand::Place(place) => place,
+            MirOperand::Temp(temp) => {
+                return Err(not_yet(format!("a vector slice of temporary {temp:?}")));
+            }
+            _ => return Err(not_yet("a vector slice of a non-buffer value")),
+        };
+        let Some((buffer, rest)) = self.bindings().buffer_for_place(place) else {
+            return Err(not_yet(
+                "a vector slice of a tensor that is not a kernel buffer",
+            ));
+        };
+        if !rest.is_empty() {
+            return Err(not_yet("a vector slice of a projected kernel buffer"));
+        }
+        if buffer.record.is_some() || buffer.packed.is_some() || buffer.lanes.is_some() {
+            return Err(not_yet(
+                "a vector slice of a packed, record or vector tensor",
+            ));
+        }
+        let width = match extent {
+            MirOperand::Constant(radix_mir::MirConstant::Int(v @ 2..=4)) => {
+                u8::try_from(*v).unwrap_or(0)
+            }
+            MirOperand::Constant(radix_mir::MirConstant::UInt(v @ 2..=4)) => {
+                u8::try_from(*v).unwrap_or(0)
+            }
+            _ => {
+                return Err(internal(
+                    "a tensor slice vector extent outside constant {2, 3, 4}",
+                ));
+            }
+        };
+        Ok((buffer.clone(), width))
+    }
+
+    /// Check that `[offset, offset + extent)` lies inside `[0, count)` without
+    /// risking signed or unsigned overflow.
+    fn check_slice_bounds(&mut self, offset: Val, count: Expr, extent: u8) -> Val {
+        let offset = self.bind(offset);
+        if offset.carrier != Carrier::UInt {
+            self.fault_with(
+                Expr::compare(CompareOp::Lt, offset.expr.clone(), int_const(0)),
+                FAULT_FATAL_BOUNDS,
+                Some(offset.expr.clone()),
+            );
+        }
+        let (limit, extent_expr) = if offset.carrier == Carrier::UInt {
+            (
+                convert(count, ScalarType::U64),
+                uint_const(u64::from(extent)),
+            )
+        } else {
+            (count, int_const(i64::from(extent)))
+        };
+        let limit = self.bind(Val {
+            expr: limit,
+            carrier: if offset.carrier == Carrier::UInt {
+                Carrier::UInt
+            } else {
+                Carrier::Int
+            },
+        });
+        self.fault_with(
+            Expr::compare(CompareOp::Lt, limit.expr.clone(), extent_expr.clone()),
+            FAULT_FATAL_BOUNDS,
+            Some(offset.expr.clone()),
+        );
+        let max_start = Expr::arith(ArithOp::WrapSub, limit.expr, extent_expr);
+        self.fault_with(
+            Expr::compare(CompareOp::Gt, offset.expr.clone(), max_start),
+            FAULT_FATAL_BOUNDS,
+            Some(offset.expr.clone()),
+        );
+        offset
+    }
+
+    /// Return `AlignFact::Bytes(16)` iff both the buffer base and `index * elem_bytes`
+    /// are provably divisible by 16; otherwise `AlignFact::Element`.
+    fn slice_vector_align(&self, buffer: &Buffer, index: &Expr) -> AlignFact {
+        let base_align = self
+            .bindings()
+            .buffers
+            .aligns
+            .get(&buffer.name)
+            .copied()
+            .unwrap_or(AlignFact::Element);
+        let AlignFact::Bytes(bytes) = base_align else {
+            return AlignFact::Element;
+        };
+        if bytes < 16 || !bytes.is_multiple_of(16) {
+            return AlignFact::Element;
+        }
+        let elem_bytes = u128::from(buffer.cell.scalar.size_bytes());
+        if elem_bytes >= 16 && elem_bytes.is_multiple_of(16) {
+            return AlignFact::Bytes(16);
+        }
+        if elem_bytes == 0 || !16_u128.is_multiple_of(elem_bytes) {
+            return AlignFact::Element;
+        }
+        let factor = (16 / elem_bytes) as i128;
+        if self.emit.index_residue(index, factor) == Some(0) {
+            AlignFact::Bytes(16)
+        } else {
+            AlignFact::Element
+        }
+    }
+
+    fn slice_index_plus(&self, base_index: &Expr, delta: i64, wrapping: bool) -> Expr {
+        let op = if wrapping {
+            ArithOp::WrapAdd
+        } else {
+            ArithOp::Add
+        };
+        Expr::arith(op, base_index.clone(), int_const(delta))
+    }
+
+    fn extract_wide_load(
+        &mut self,
+        buffer: &Buffer,
+        index: Expr,
+        width: AccessWidth,
+        lanes: u8,
+    ) -> Vec<Val> {
+        let align = self.slice_vector_align(buffer, &index);
+        let load = Expr::Load {
+            from: Place::Buffer {
+                param: buffer.name.clone(),
+                index: Box::new(index),
+            },
+            width,
+            align,
+        };
+        let loaded = self.fresh();
+        self.push(Stmt::Let {
+            var: loaded,
+            value: load,
+        });
+        (0..lanes)
+            .map(|lane| {
+                let value = exact(
+                    Expr::Extract {
+                        vector: Box::new(Expr::Var(loaded)),
+                        lane,
+                    },
+                    buffer.cell.carrier,
+                    buffer.cell.scalar,
+                );
+                Val {
+                    expr: value,
+                    carrier: buffer.cell.carrier,
+                }
+            })
+            .collect()
+    }
+
+    fn load_slice_scalar(&mut self, buffer: &Buffer, index: Expr) -> Val {
+        let align = self.slice_vector_align(buffer, &index);
+        let value = exact(
+            Expr::Load {
+                from: Place::Buffer {
+                    param: buffer.name.clone(),
+                    index: Box::new(index),
+                },
+                width: AccessWidth::W1,
+                align,
+            },
+            buffer.cell.carrier,
+            buffer.cell.scalar,
+        );
+        Val {
+            expr: value,
+            carrier: buffer.cell.carrier,
+        }
+    }
+
+    /// Lower `TensorSliceVectorLoad(base, offset, extent)` directly into
+    /// width- and alignment-carrying KIR loads (`W2`, `W2+W1`, or `W4`).
+    pub(super) fn tensor_slice_vector_load(
+        &mut self,
+        destination: &MirPlace,
+        args: &[MirOperand],
+    ) -> Result<(), LowerError> {
+        let [base, offset_op, extent_op] = args else {
+            return Err(internal(
+                "a tensor slice vector load with other than three arguments",
+            ));
+        };
+        let (buffer, extent) = self.slice_vector_buffer_and_extent(base, extent_op)?;
+        let Some((
+            VectorPlace::Slot {
+                vars,
+                shape,
+                narrows,
+            },
+            rest,
+        )) = self.vector_place(destination)?
+        else {
+            return Err(internal(
+                "a tensor slice vector load destination that is not a vector slot",
+            ));
+        };
+        if !rest.is_empty() || vars.len() != usize::from(extent) {
+            return Err(internal(
+                "a tensor slice vector load destination shape mismatch",
+            ));
+        }
+        let offset = self.operand(offset_op, Some(Carrier::Int))?;
+        if !offset.carrier.is_int() {
+            return Err(internal(
+                "a tensor slice vector load offset that is not an integer",
+            ));
+        }
+        let checked_bounds = self.bindings().policy.bounds.emits_checks();
+        let offset = if checked_bounds {
+            let count = self
+                .bindings()
+                .policy
+                .bounds
+                .count_of(&buffer.name)
+                .cloned()
+                .ok_or_else(|| {
+                    not_yet("an unproven slice offset into a buffer of unknown length")
+                })?;
+            self.check_slice_bounds(offset, count, extent)
+        } else {
+            self.bind(offset)
+        };
+        let base_index = self.slab_index(&buffer.name, offset);
+        let lanes = match extent {
+            2 => self.extract_wide_load(&buffer, base_index, AccessWidth::W2, 2),
+            3 => {
+                let tail_index = self.slice_index_plus(&base_index, 2, checked_bounds);
+                let mut lanes = self.extract_wide_load(&buffer, base_index, AccessWidth::W2, 2);
+                lanes.push(self.load_slice_scalar(&buffer, tail_index));
+                lanes
+            }
+            4 => self.extract_wide_load(&buffer, base_index, AccessWidth::W4, 4),
+            _ => unreachable!("extent checked to be in {{2, 3, 4}}"),
+        };
+        for ((var, carrier), lane) in vars.into_iter().zip(lanes) {
+            let lane = if narrows {
+                self.fit_or_fault(lane, shape.element, super::RangeCheck::Required)
+            } else {
+                lane
+            };
+            let stored = self.slot_lane_value(lane, carrier, shape, narrows)?;
+            self.push(Stmt::Assign { var, value: stored });
+        }
+        Ok(())
+    }
+
+    /// Lower `TensorSliceVectorStore(base, offset, extent, value)` directly into
+    /// width- and alignment-carrying KIR stores (`W2`, `W2+W1`, or `W4`).
+    pub(super) fn tensor_slice_vector_store(
+        &mut self,
+        args: &[MirOperand],
+    ) -> Result<(), LowerError> {
+        let [base, offset_op, extent_op, value_op] = args else {
+            return Err(internal(
+                "a tensor slice vector store with other than four arguments",
+            ));
+        };
+        let (buffer, extent) = self.slice_vector_buffer_and_extent(base, extent_op)?;
+        let lanes = self.vector_operand_width(value_op, extent)?;
+        let mut stored_lanes = Vec::with_capacity(usize::from(extent));
+        for lane in lanes {
+            stored_lanes.push(self.cell_store_value(&buffer.cell, lane)?);
+        }
+        let offset = self.operand(offset_op, Some(Carrier::Int))?;
+        if !offset.carrier.is_int() {
+            return Err(internal(
+                "a tensor slice vector store offset that is not an integer",
+            ));
+        }
+        let checked_bounds = self.bindings().policy.bounds.emits_checks();
+        let offset = if checked_bounds {
+            let count = self
+                .bindings()
+                .policy
+                .bounds
+                .count_of(&buffer.name)
+                .cloned()
+                .ok_or_else(|| {
+                    not_yet("an unproven slice offset into a buffer of unknown length")
+                })?;
+            self.check_slice_bounds(offset, count, extent)
+        } else {
+            self.bind(offset)
+        };
+        let base_index = self.slab_index(&buffer.name, offset);
+        let policy = buffer.cell.policy;
+        if self.bindings().launch.mode.is_cooperative() && policy == StorePolicy::Trapping {
+            return Err(not_yet(
+                "a trapping tensor slice vector store in a cooperative launch",
+            ));
+        }
+        match extent {
+            2 => {
+                let align = self.slice_vector_align(&buffer, &base_index);
+                self.push(Stmt::Store {
+                    target: Place::Buffer {
+                        param: buffer.name,
+                        index: Box::new(base_index),
+                    },
+                    value: Expr::Pack {
+                        lanes: stored_lanes,
+                    },
+                    width: AccessWidth::W2,
+                    policy,
+                    align,
+                });
+            }
+            3 => {
+                let tail_index = self.slice_index_plus(&base_index, 2, checked_bounds);
+                let tail_value = stored_lanes.pop().expect("3 stored lanes");
+                let head_align = self.slice_vector_align(&buffer, &base_index);
+                self.push(Stmt::Store {
+                    target: Place::Buffer {
+                        param: buffer.name.clone(),
+                        index: Box::new(base_index),
+                    },
+                    value: Expr::Pack {
+                        lanes: stored_lanes,
+                    },
+                    width: AccessWidth::W2,
+                    policy,
+                    align: head_align,
+                });
+                let tail_align = self.slice_vector_align(&buffer, &tail_index);
+                self.push(Stmt::Store {
+                    target: Place::Buffer {
+                        param: buffer.name,
+                        index: Box::new(tail_index),
+                    },
+                    value: tail_value,
+                    width: AccessWidth::W1,
+                    policy,
+                    align: tail_align,
+                });
+            }
+            4 => {
+                let align = self.slice_vector_align(&buffer, &base_index);
+                self.push(Stmt::Store {
+                    target: Place::Buffer {
+                        param: buffer.name,
+                        index: Box::new(base_index),
+                    },
+                    value: Expr::Pack {
+                        lanes: stored_lanes,
+                    },
+                    width: AccessWidth::W4,
+                    policy,
+                    align,
+                });
+            }
+            _ => unreachable!("extent checked to be in {{2, 3, 4}}"),
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

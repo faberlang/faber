@@ -379,6 +379,18 @@ impl TypeChecker<'_> {
         }
         let mut conversion_target = HirConversionTarget::Type(target_ty);
         let mut route = None;
+        let admit_slice = self.body.posture.is_nucleum_entry()
+            && recovery.is_none()
+            && params.is_empty()
+            && matches!(
+                self.types
+                    .get(self.types.peel_access_marker(target_resolved).1),
+                Type::Vector(_, _)
+            );
+        let saved_admit = self.expr_handoff.admit_kernel_vector_slice_expr;
+        if admit_slice {
+            self.expr_handoff.admit_kernel_vector_slice_expr = Some(source.id);
+        }
         let result_ty = self.check_conversion_with_id(
             expr_id,
             source,
@@ -389,6 +401,7 @@ impl TypeChecker<'_> {
             true,
             span,
         );
+        self.expr_handoff.admit_kernel_vector_slice_expr = saved_admit;
         // `↤` carries no conversion row to its backends yet: an `ordo` row
         // fails closed here instead of reaching emission unrouted. Write
         // `target ← source ↦ T` instead.

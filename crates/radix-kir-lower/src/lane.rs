@@ -772,6 +772,7 @@ pub(in crate::lane) fn lower_shaped_with_advisories(
     } else {
         1 << buffer_alignment.trailing_zeros().min(4)
     };
+    let mut aligned_buffers = Vec::new();
     for buffer in bindings.buffers.map.values_mut() {
         if let Some(record) = &mut buffer.record {
             record.base_align = base_align;
@@ -792,9 +793,14 @@ pub(in crate::lane) fn lower_shaped_with_advisories(
         {
             let elem_bytes = scalar.size_bytes();
             if base_align > elem_bytes && base_align.is_multiple_of(elem_bytes) {
-                *align = radix_kir::AlignFact::Bytes(base_align);
+                let fact = radix_kir::AlignFact::Bytes(base_align);
+                *align = fact;
+                aligned_buffers.push((buffer.name.clone(), fact));
             }
         }
+    }
+    for (name, fact) in aligned_buffers {
+        bindings.buffers.aligns.insert(name, fact);
     }
     // A packed element wider than 32 bits assembles in 64-bit words, so it is
     // admitted only on a target whose kernel values carry 64-bit integers

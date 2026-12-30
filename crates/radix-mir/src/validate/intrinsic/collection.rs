@@ -166,6 +166,7 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         | MirCollectionOp::TensorFma
         | MirCollectionOp::TopK
         | MirCollectionOp::TensorIndexedGather
+        | MirCollectionOp::TensorSliceVectorLoad
         | MirCollectionOp::Find => CollectionArity::Exact(3),
         MirCollectionOp::TensorIndexedScatter => CollectionArity::Exact(5),
         MirCollectionOp::TensorRmsNorm
@@ -173,6 +174,8 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         | MirCollectionOp::TensorRopeHalf => CollectionArity::Exact(4),
         // [base, leading index, leading extent, source]: a contiguous window copy-into.
         MirCollectionOp::TensorSliceView => CollectionArity::Exact(4),
+        // [base, offset, extent, value]: kernel rank-1 slice vector store.
+        MirCollectionOp::TensorSliceVectorStore => CollectionArity::Exact(4),
         // [receiver, k, axis, descending]: per-slice top-k returning [values, indices].
         MirCollectionOp::TensorTopk => CollectionArity::Exact(4),
         // [receiver, starts, ends, steps, keeps, inclusives]: one entry per axis.
@@ -488,6 +491,12 @@ impl Validator<'_, '_> {
             MirCollectionOp::TensorExpand => self.validate_tensor_expand(scope, call, span),
             MirCollectionOp::TensorCopyInto => self.validate_tensor_copy_into(scope, call, span),
             MirCollectionOp::TensorSliceView => self.validate_tensor_slice_view(scope, call, span),
+            MirCollectionOp::TensorSliceVectorLoad => {
+                self.validate_tensor_slice_vector_load(scope, call, span);
+            }
+            MirCollectionOp::TensorSliceVectorStore => {
+                self.validate_tensor_slice_vector_store(scope, call, span);
+            }
             MirCollectionOp::TensorTopk => {
                 self.validate_tensor_topk(scope, first_arg_ty, call, span);
             }

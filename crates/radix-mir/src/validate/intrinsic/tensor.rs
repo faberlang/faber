@@ -300,6 +300,179 @@ impl Validator<'_, '_> {
         }
     }
 
+    /// Check the contract of `TensorSliceVectorLoad(base, offset, extent) -> vector<T, [N]>`.
+    pub(super) fn validate_tensor_slice_vector_load(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        self.require_arg_count(
+            call.args.len(),
+            3,
+            span,
+            "tensor slice vector load runtime call",
+        );
+        let [base, offset, extent] = call.args.as_slice() else {
+            return;
+        };
+        let base_ty = self.validate_operand(scope, base, span);
+        let offset_ty = self.validate_operand(scope, offset, span);
+        let _extent_ty = self.validate_operand(scope, extent, span);
+        if let Some(ty) = offset_ty
+            && !self.is_numeric_integral_type(ty)
+        {
+            self.error(span, "tensor slice vector load offset is not an integer");
+        }
+        let width = self.validate_tensor_slice_vector_width(extent, span, "load");
+        let Some(base_ty) = base_ty else {
+            return;
+        };
+        let Some(base_element) = self.validate_rank1_tensor_base(base_ty, span, "load") else {
+            return;
+        };
+        self.validate_tensor_slice_vector_match(
+            call.return_ty,
+            base_element,
+            width,
+            span,
+            "load result",
+        );
+    }
+
+    /// Check the contract of `TensorSliceVectorStore(base, offset, extent, value) -> void`.
+    pub(super) fn validate_tensor_slice_vector_store(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        self.require_arg_count(
+            call.args.len(),
+            4,
+            span,
+            "tensor slice vector store runtime call",
+        );
+        self.require_exact(
+            call.return_ty,
+            self.primitive(Primitive::Void),
+            span,
+            "tensor slice vector store result is not void",
+        );
+        let [base, offset, extent, value] = call.args.as_slice() else {
+            return;
+        };
+        let base_ty = self.validate_operand(scope, base, span);
+        let offset_ty = self.validate_operand(scope, offset, span);
+        let _extent_ty = self.validate_operand(scope, extent, span);
+        let value_ty = self.validate_operand(scope, value, span);
+        if let Some(ty) = offset_ty
+            && !self.is_numeric_integral_type(ty)
+        {
+            self.error(span, "tensor slice vector store offset is not an integer");
+        }
+        let width = self.validate_tensor_slice_vector_width(extent, span, "store");
+        let (Some(base_ty), Some(value_ty)) = (base_ty, value_ty) else {
+            return;
+        };
+        let Some(base_element) = self.validate_rank1_tensor_base(base_ty, span, "store") else {
+            return;
+        };
+        self.validate_tensor_slice_vector_match(value_ty, base_element, width, span, "store value");
+    }
+
+    fn validate_tensor_slice_vector_width(
+        &mut self,
+        extent: &MirOperand,
+        span: Span,
+        role: &str,
+    ) -> Option<u32> {
+        let width = match extent {
+            MirOperand::Constant(MirConstant::Int(v @ 2..=4)) => u32::try_from(*v).ok(),
+            MirOperand::Constant(MirConstant::UInt(v @ 2..=4)) => u32::try_from(*v).ok(),
+            _ => None,
+        };
+        if width.is_none() {
+            self.error(
+                span,
+                format!("tensor slice vector {role} extent must be a constant 2, 3, or 4"),
+            );
+        }
+        width
+    }
+
+    fn validate_rank1_tensor_base(
+        &mut self,
+        base_ty: MirType,
+        span: Span,
+        role: &str,
+    ) -> Option<radix_types::TypeId> {
+        let Type::Tensor(elem, shape) = self.type_kind(base_ty) else {
+            self.error(
+                span,
+                format!("tensor slice vector {role} base is not tensor"),
+            );
+            return None;
+        };
+        let elem = *elem;
+        let shape = *shape;
+        let rank_one = match self.context.types.get_index(shape) {
+            IndexExpr::Tuple(dims) => dims.len() == 1,
+            IndexExpr::Literal(_)
+            | IndexExpr::Param(_)
+            | IndexExpr::Runtime(_)
+            | IndexExpr::LengthRange { .. }
+            | IndexExpr::Affine { .. }
+            | IndexExpr::Divide { .. }
+            | IndexExpr::Add { .. }
+            | IndexExpr::Subtract { .. }
+            | IndexExpr::Scale { .. } => true,
+            IndexExpr::Infer(_) | IndexExpr::Unspecified => false,
+        };
+        if !rank_one {
+            self.error(
+                span,
+                format!("tensor slice vector {role} base must be a rank-1 tensor"),
+            );
+            return None;
+        }
+        Some(elem)
+    }
+
+    fn validate_tensor_slice_vector_match(
+        &mut self,
+        vec_ty: MirType,
+        base_element: radix_types::TypeId,
+        width: Option<u32>,
+        span: Span,
+        role: &str,
+    ) {
+        let Type::Vector(vec_elem, vec_width) = self.type_kind(vec_ty) else {
+            self.error(span, format!("tensor slice vector {role} is not a vector"));
+            return;
+        };
+        let vec_elem = *vec_elem;
+        let vec_width = *vec_width;
+        if !self.context.types.equals(base_element, vec_elem) {
+            self.error(
+                span,
+                format!("tensor slice vector {role} element types differ"),
+            );
+        }
+        let actual_width = match self.context.types.get_index(vec_width) {
+            IndexExpr::Literal(n) => u32::try_from(*n).ok(),
+            _ => None,
+        };
+        if let Some(expected) = width
+            && actual_width != Some(expected)
+        {
+            self.error(
+                span,
+                format!("tensor slice vector {role} width does not match extent"),
+            );
+        }
+    }
+
     pub(super) fn validate_tensor_shift(
         &mut self,
         scope: &FunctionScope<'_, '_>,

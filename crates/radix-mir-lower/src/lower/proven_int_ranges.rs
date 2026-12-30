@@ -232,6 +232,7 @@ fn collection_arg_posture(op: MirCollectionOp) -> CollectionArgPosture {
         | MirCollectionOp::TensorFill
         | MirCollectionOp::TensorCopyInto
         | MirCollectionOp::TensorSliceView
+        | MirCollectionOp::TensorSliceVectorStore
         | MirCollectionOp::SparseSet
         | MirCollectionOp::ByteView
         | MirCollectionOp::ByteViewChecked => CollectionArgPosture::ReceiverMutOrBorrow,
@@ -274,6 +275,7 @@ fn collection_arg_posture(op: MirCollectionOp) -> CollectionArgPosture {
         | MirCollectionOp::SliceFrom
         | MirCollectionOp::TextSliceBytes
         | MirCollectionOp::TextByteLen
+        | MirCollectionOp::TensorSliceVectorLoad
         | MirCollectionOp::Take
         | MirCollectionOp::TakeLast
         | MirCollectionOp::DropFirst
