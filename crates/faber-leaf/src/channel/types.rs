@@ -325,6 +325,22 @@ impl EventInbox {
         let limit = max_batch.max(1);
         let mut out = Vec::new();
         let mut credits = Vec::new();
+        // Without a managed listener every event is eligible. Leave the
+        // untouched suffix in place while holding the shared inbox lock.
+        if self.managed_listeners.is_empty() {
+            let count = limit.min(self.items.len());
+            out.reserve(count);
+            for ev in self.items.drain(..count) {
+                out.push(ev.value);
+                if let Some(credit) = ev.credit_stream_id {
+                    credits.push(credit);
+                }
+            }
+            if self.items.is_empty() && self.items.capacity() > 4096 {
+                self.items.shrink_to(1024);
+            }
+            return (out, credits);
+        }
         let mut remaining = VecDeque::with_capacity(self.items.len());
         while let Some(ev) = self.items.pop_front() {
             if out.len() < limit && !self.is_managed_listener_open(&ev) {
