@@ -1068,9 +1068,19 @@ class Writer {
         let string steps ← dims[2]
         let list<string> scores ← [dims[0], dims[1], steps, steps]
         let string elem ← element(t[0])
+        let string scalar ← tensor_type([], elem)
         let string ty ← tensor_type(scores, elem)
         let string dots ← self.batch_dot(a[0], a[1], t[0], t[1], ty, 2)
-        let string scale ← self.broadcast(a[3], t[3], ty, "")
+
+        if shape(t[3]).length() ≢ 0 then throw "expected scalar attention scale"
+
+        mut string scale_val ← a[3]
+
+        if t[3] ≢ scalar {
+            scale_val ← self.put("stablehlo.convert § : (§) -> §"(scale_val, t[3], scalar))
+        }
+
+        let string scale ← self.broadcast(scale_val, scalar, ty, "")
         mut string logits ← self.binary("multiply", dots, scale, ty)
 
         match policy {
@@ -1082,7 +1092,6 @@ class Writer {
                 let string col ← self.iota(1, square)
                 let string lower ← self.compare("gt-eq", row, col, square, condition)
                 let string mask ← self.broadcast(lower, condition, mask_ty, "2, 3")
-                let string scalar ← tensor_type([], elem)
                 let string neg_inf ← self.constant(negative_infinity(elem), scalar)
                 let string hidden ← self.broadcast(neg_inf, scalar, ty, "")
                 logits ← self.choose(mask, logits, hidden, mask_ty, ty)
