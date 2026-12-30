@@ -8954,3 +8954,7 @@ help = "redde typum qui repositorium tensoris et valorem initialem sustentatum h
 [diagnostics.E2037]
 message = "relatio spatii `{op}` statice probari non potest"
 help = "utere spatiis minoribus quorum relatio exacte probari potest"
+
+[diagnostics.E2038]
+message = "hic operator in valoribus rationalibus non definitur"
+help = "valores rationales `+`, `-`, `*`, `/` (`÷`), `-` unarium, comparationes, et extrema (`⊓`, `⊔`) admittunt"

@@ -319,6 +319,7 @@ mod member_privacy;
 mod numeric_twin;
 mod pages;
 mod projection_inference;
+mod rational;
 #[cfg(test)]
 #[path = "scalar_extrema_join_test.rs"]
 mod scalar_extrema_join_test;
@@ -2387,6 +2388,10 @@ mod bottom_operand_test;
 #[cfg(test)]
 #[path = "rational_text_test.rs"]
 mod rational_text_test;
+
+#[cfg(test)]
+#[path = "rational_test.rs"]
+mod rational_test;
 
 #[cfg(test)]
 #[path = "imported_float_store_test.rs"]

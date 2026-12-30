@@ -298,6 +298,13 @@ impl TypeChecker<'_> {
             // `∼` flips every bit in `bN`/`B`, `wN`/`W`, or `pN`/`P` and keeps the carrier.
             return self.numeric_expected_type(operand_resolved);
         }
+        if self.is_rational_type(operand_resolved) {
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::RationalOperatorRefused,
+                operand.span,
+            );
+            return self.error_type;
+        }
         if self.integer_shape(operand_resolved).is_none() {
             self.invalid_operand_types(
                 radix_diagnostics::DiagnosticId::SemanticIntegerOperandRequired011,
@@ -410,6 +417,7 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         self.pages_binary(op, lhs_ty, rhs_ty, span)
             .or_else(|| self.complex_binary(op, lhs_ty, rhs_ty, span))
+            .or_else(|| self.rational_binary(op, lhs_ty, rhs_ty, span))
             .or_else(|| self.bits_binary(op, lhs_ty, rhs_ty, span))
     }
 
@@ -662,6 +670,9 @@ impl TypeChecker<'_> {
         let (lhs_ty, rhs_ty) = self.check_integer_operands(op, lhs, rhs, expected);
         if let Some(bottom) = self.eager_bottom(lhs_ty, rhs_ty) {
             return bottom;
+        }
+        if let Some(result) = self.rational_binary(op, lhs_ty, rhs_ty, lhs.span) {
+            return result;
         }
         if self.reject_negative_shift_count(op, rhs) {
             return self.error_type;

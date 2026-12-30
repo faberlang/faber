@@ -1312,6 +1312,16 @@ impl TypeChecker<'_> {
         } else {
             method_name
         };
+        if let Some(result) = self.check_rational_method_call(
+            receiver_ty,
+            name,
+            &method_name,
+            explicit_type_args,
+            args,
+            receiver.span,
+        ) {
+            return result;
+        }
         if self
             .tensor_policy
             .tensor_edge_policies

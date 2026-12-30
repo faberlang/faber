@@ -349,6 +349,9 @@ impl TypeChecker<'_> {
         if let Some(result) = self.complex_binary(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
         }
+        if let Some(result) = self.rational_binary(op, lhs_ty, rhs_ty, lhs.span) {
+            return result;
+        }
         if let Some(result) = self.check_tensor_lift_compare(op, lhs, rhs, lhs_ty, rhs_ty) {
             return result;
         }

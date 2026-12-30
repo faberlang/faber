@@ -9270,3 +9270,7 @@ help = "return a type with supported tensor storage and an initialized default"
 [diagnostics.E2037]
 message = "space relation `{op}` cannot be proven statically"
 help = "use smaller spaces whose relation can be proven exactly"
+
+[diagnostics.E2038]
+message = "this operator is not defined on rational values"
+help = "rational values support `+`, `-`, `*`, `/` (`÷`), unary `-`, comparisons, and extrema (`⊓`, `⊔`)"
