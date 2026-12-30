@@ -226,6 +226,14 @@ impl FunctionBuilder<'_> {
         let Type::Space(space) = self.normalized_type(iter.ty?).clone() else {
             return None;
         };
+        self.check_space_execution_capacity(
+            space,
+            iter.span,
+            "space_lane_device_grid_limit",
+            "space lane traversal",
+            "device grid",
+            u128::from(u32::MAX),
+        )?;
         let descriptor = match SpaceLoweringDescriptor::from_space_def(space, self.types) {
             Some(Ok(value)) => value,
             _ => {

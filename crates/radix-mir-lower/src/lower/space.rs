@@ -297,6 +297,36 @@ use radix_types::{
 };
 
 impl FunctionBuilder<'_> {
+    /// Check the dense bounding box before constructing a narrow layout or emitting work.
+    /// Symbolic and invalid domains are left to the operation's existing concrete-domain error.
+    pub(super) fn check_space_execution_capacity(
+        &mut self,
+        space: DefId,
+        span: Span,
+        issue: &str,
+        operation: &str,
+        target: &str,
+        limit: u128,
+    ) -> Option<()> {
+        let Some(capacity) = self
+            .types
+            .space_domain(space)
+            .and_then(|domain| domain.capacity(self.types).ok().flatten())
+        else {
+            return Some(());
+        };
+        if capacity > radix_types::space_count::SpaceCount::from(limit) {
+            self.errors.push(MirError {
+                message: format!("{operation} on {target} requires rectangular capacity {capacity}; limit is {limit}"),
+                issue: issue.to_owned(),
+                span,
+                definition_span: None,
+            });
+            return None;
+        }
+        Some(())
+    }
+
     pub(super) fn lower_space_relation(
         &mut self,
         left: &HirExpression,
