@@ -41,6 +41,7 @@ fn effective_device_selection(
 struct FakeRuntime {
     backend: DeviceBackend,
     snapshot: DeviceDiscoverySnapshot,
+    discover_error: Option<HostError>,
 }
 
 impl FakeRuntime {
@@ -48,6 +49,19 @@ impl FakeRuntime {
         Box::new(Self {
             backend: DeviceBackend::Metal,
             snapshot,
+            discover_error: None,
+        })
+    }
+
+    fn metal_failing_discover(error: HostError) -> Box<Self> {
+        Box::new(Self {
+            backend: DeviceBackend::Metal,
+            snapshot: DeviceDiscoverySnapshot::new(
+                0,
+                std::collections::BTreeMap::new(),
+                P2pProbeState::NotAttempted,
+            ),
+            discover_error: Some(error),
         })
     }
 }
@@ -62,6 +76,9 @@ impl DeviceRuntime for FakeRuntime {
     }
 
     fn discover(&mut self) -> HostResult<DeviceDiscoverySnapshot> {
+        if let Some(error) = &self.discover_error {
+            return Err(error.clone());
+        }
         Ok(self.snapshot.clone())
     }
 
@@ -775,5 +792,181 @@ fn admit_opened_retains_capability_provider_from_opened_session() {
     assert_eq!(
         report.amd,
         CapabilityBackend::Unavailable("amd not sampled by admitted session".into())
+    );
+}
+
+#[test]
+fn admitted_identities_excludes_worker_endpoint_partitions() {
+    use crate::capability_provider;
+    use faber_leaf::machine_capability::CapabilityBackend;
+    use radix_device_core::cluster_plan::{WorkerId, WorkerIdentity, WorkerIncarnation};
+    use radix_device_core::partition::WorkerEndpointBinding;
+
+    let coordinator = PhysicalDeviceId::cpu("coordinator");
+    let capabilities = DeviceCapabilities {
+        compute_capability: ComputeCapability { major: 1, minor: 0 },
+        sm_count: 1,
+        dtype_surface: DtypeSurface::empty(),
+        max_threads_per_workgroup: 1,
+        workgroup_shared_memory_min_bytes: 1,
+        workgroup_shared_memory_max_bytes: 1,
+        collective_width: 1,
+        unified_memory: true,
+    };
+    let entry = DeviceDiscoveryEntry {
+        ordinal: DeviceOrdinal::new(0),
+        identity: coordinator.clone(),
+        device_model: Some("coordinator-cpu".to_owned()),
+        capabilities,
+        memory: DeviceMemory {
+            tool_report_total_mib: None,
+            api_total_bytes: 4096,
+            available_bytes: Some(2048),
+        },
+        health: DeviceHealth::Healthy,
+        health_generation: DeviceHealthGeneration::initial(),
+        probe_provenance: ProbeProvenance {
+            probe: "seam test fake".to_owned(),
+            tool_versions: "fake".to_owned(),
+        },
+    };
+    let snapshot = DeviceDiscoverySnapshot::new(
+        0,
+        [(entry.ordinal, entry)].into_iter().collect(),
+        P2pProbeState::NotAttempted,
+    );
+    let worker_partition = |index: u64, local_partition: u32| {
+        VirtualDevice::worker_endpoint(
+            VirtualDevicePartitionId::new(index),
+            DeviceClass::Cpu,
+            WorkerEndpointBinding {
+                coordinator: coordinator.clone(),
+                worker: WorkerIdentity::new(WorkerId::new(1), WorkerIncarnation::new([2; 16])),
+                local_partition,
+                cpu_workers: std::num::NonZeroU32::new(2),
+            },
+            capabilities,
+            MemoryBudget::new(1024),
+            SafePhysicalLimit::new(1024),
+        )
+        .expect("worker endpoint partition admits")
+    };
+    let local_partition = |index: u64| {
+        VirtualDevice::implicit_local(
+            VirtualDevicePartitionId::new(index),
+            DeviceClass::Cpu,
+            DeviceBinding::CpuWorkers {
+                device: coordinator.clone(),
+                workers: std::num::NonZeroU32::new(2).expect("two workers"),
+            },
+            capabilities,
+            MemoryBudget::new(1024),
+            SafePhysicalLimit::new(1024),
+        )
+        .expect("local cpu partition admits")
+    };
+
+    let endpoint_opened = OpenedDevice {
+        snapshot: snapshot.clone(),
+        device: worker_partition(0, 0),
+        spanned: vec![],
+        runtime: FakeRuntime::metal(snapshot.clone()),
+    };
+    assert_eq!(
+        capability_provider::admitted_identities(&endpoint_opened),
+        None
+    );
+    let CapabilityBackend::Devices(cpu) = capability_provider::from_opened(&endpoint_opened)
+        .into_report()
+        .cpu
+    else {
+        panic!("expected coordinator cpu discovery row");
+    };
+    assert_eq!(cpu.len(), 1);
+    assert_eq!(cpu[0].active, None);
+
+    let mixed_opened = OpenedDevice {
+        snapshot: snapshot.clone(),
+        device: local_partition(0),
+        spanned: vec![worker_partition(1, 1)],
+        runtime: FakeRuntime::metal(snapshot.clone()),
+    };
+    assert_eq!(
+        capability_provider::admitted_identities(&mixed_opened),
+        None
+    );
+    let CapabilityBackend::Devices(cpu) = capability_provider::from_opened(&mixed_opened)
+        .into_report()
+        .cpu
+    else {
+        panic!("expected coordinator cpu discovery row");
+    };
+    assert_eq!(cpu.len(), 1);
+    assert_eq!(cpu[0].active, None);
+
+    let local_opened = OpenedDevice {
+        snapshot: snapshot.clone(),
+        device: local_partition(0),
+        spanned: vec![],
+        runtime: FakeRuntime::metal(snapshot),
+    };
+    assert_eq!(
+        capability_provider::admitted_identities(&local_opened),
+        Some(vec![coordinator])
+    );
+    let CapabilityBackend::Devices(cpu) = capability_provider::from_opened(&local_opened)
+        .into_report()
+        .cpu
+    else {
+        panic!("expected coordinator cpu discovery row");
+    };
+    assert_eq!(cpu.len(), 1);
+    assert_eq!(cpu[0].active, Some(true));
+}
+
+#[test]
+fn capability_provider_discover_handles_success_and_probe_failure() {
+    use crate::capability_provider;
+    use faber_leaf::machine_capability::CapabilityBackend;
+
+    let mut registry = registry_with_fake_metal(metal_snapshot_with_health(
+        Some("fake-metal"),
+        DeviceHealth::Healthy,
+        4096,
+        true,
+        Some(2048),
+    ));
+    let report = capability_provider::discover(&mut registry, None).into_report();
+    let CapabilityBackend::Devices(metal) = report.metal else {
+        panic!("expected discovered metal device row");
+    };
+    assert_eq!(metal.len(), 1);
+    assert_eq!(metal[0].device_model.as_deref(), Some("fake-metal"));
+    assert_eq!(metal[0].active, None);
+    assert_eq!(metal[0].api_total_bytes, 4096);
+    assert_eq!(metal[0].available_bytes, Some(2048));
+    assert!(metal[0].unified_memory);
+    assert_eq!(
+        report.cpu,
+        CapabilityBackend::Unavailable("cpu runtime not registered".into())
+    );
+    assert_eq!(
+        report.cuda,
+        CapabilityBackend::Unavailable("cuda runtime not registered".into())
+    );
+    assert_eq!(
+        report.amd,
+        CapabilityBackend::Unavailable("amd runtime not registered".into())
+    );
+
+    let probe_error = HostError::internal("synthetic metal probe failure");
+    let expected = probe_error.to_string();
+    let mut failing_registry = DeviceRegistry::new();
+    failing_registry.register(FakeRuntime::metal_failing_discover(probe_error));
+    let failing_report =
+        capability_provider::discover(&mut failing_registry, Some(vec![])).into_report();
+    assert_eq!(
+        failing_report.metal,
+        CapabilityBackend::Unavailable(expected)
     );
 }
