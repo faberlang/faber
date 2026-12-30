@@ -10,129 +10,22 @@ fixtures are emitted under both optimization modes.
 +++ faber
 @ public
 fn spilled_int_entry() → string {
-    return «(lir (schema 1) (name "legacy_spilled_int")
-      (imports (import imp0 "legacy_int_caller" (sig (cc c) (params ptr) (rets)))
-               (import imp1 "legacy_int_callee" (sig (cc c) (params ptr) (rets))))
-      (entries (entry main "main" fn0))
-      (functions (fn fn0 "main" (sig (cc fast) (params ptr) (rets i64))
-        (slots (slot s0 local (size 16) (align 8)) (slot s1 local (size 16) (align 8)))
-        (block bb0 (params (v0 ptr))
-          (inst (res (v1 ptr)) (stack.addr s0))
-          (inst (res (v2 ptr)) (stack.addr s1))
-          (inst (res) (call.import imp0 v1))
-          (inst (res) (call.import imp1 v2))
-          (inst (res (v3 i64)) (load i64 v1 0 natural))
-          (inst (res (v4 i32)) (load i32 v1 8 natural))
-          (inst (res (v5 i64)) (load i64 v2 0 natural))
-          (inst (res (v6 i32)) (load i32 v2 8 natural))
-          (inst (res (v7 i64)) (const (i64 +871486322396313726)))
-          (inst (res (v8 i32)) (const (i32 +23130)))
-          (inst (res (v9 i8)) (cmp eq v3 v7))
-          (inst (res (v10 i8)) (cmp eq v4 v8))
-          (inst (res (v11 i8)) (cmp eq v5 v7))
-          (inst (res (v12 i8)) (cmp eq v6 v8))
-          (inst (res (v13 i8)) (bit and v9 v10))
-          (inst (res (v14 i8)) (bit and v11 v12))
-          (inst (res (v15 i8)) (bit and v13 v14))
-          (br v15 (bb1) (bb2)))
-        (block bb1 (inst (res (v16 i64)) (const (i64 +0))) (ret v16))
-        (block bb2 (inst (res (v17 i64)) (const (i64 +1))) (ret v17)))))»
+    return «(lir (schema 1) (name "legacy_spilled_int")↵      (imports (import imp0 "legacy_int_caller" (sig (cc c) (params ptr) (rets)))↵               (import imp1 "legacy_int_callee" (sig (cc c) (params ptr) (rets))))↵      (entries (entry main "main" fn0))↵      (functions (fn fn0 "main" (sig (cc fast) (params ptr) (rets i64))↵        (slots (slot s0 local (size 16) (align 8)) (slot s1 local (size 16) (align 8)))↵        (block bb0 (params (v0 ptr))↵          (inst (res (v1 ptr)) (stack.addr s0))↵          (inst (res (v2 ptr)) (stack.addr s1))↵          (inst (res) (call.import imp0 v1))↵          (inst (res) (call.import imp1 v2))↵          (inst (res (v3 i64)) (load i64 v1 0 natural))↵          (inst (res (v4 i32)) (load i32 v1 8 natural))↵          (inst (res (v5 i64)) (load i64 v2 0 natural))↵          (inst (res (v6 i32)) (load i32 v2 8 natural))↵          (inst (res (v7 i64)) (const (i64 +871486322396313726)))↵          (inst (res (v8 i32)) (const (i32 +23130)))↵          (inst (res (v9 i8)) (cmp eq v3 v7))↵          (inst (res (v10 i8)) (cmp eq v4 v8))↵          (inst (res (v11 i8)) (cmp eq v5 v7))↵          (inst (res (v12 i8)) (cmp eq v6 v8))↵          (inst (res (v13 i8)) (bit and v9 v10))↵          (inst (res (v14 i8)) (bit and v11 v12))↵          (inst (res (v15 i8)) (bit and v13 v14))↵          (br v15 (bb1) (bb2)))↵        (block bb1 (inst (res (v16 i64)) (const (i64 +0))) (ret v16))↵        (block bb2 (inst (res (v17 i64)) (const (i64 +1))) (ret v17)))))»
 }
 
 @ public
 fn large_frames_entry() → string {
-    return «(lir (schema 1) (name "legacy_large_frames")
-      (imports (import imp0 "frame_8k" (sig (cc c) (params i64) (rets i64)))
-               (import imp1 "frame_128k" (sig (cc c) (params i64) (rets i64)))
-               (import imp2 "frame_1m" (sig (cc c) (params i64) (rets i64))))
-      (entries (entry main "main" fn0))
-      (functions (fn fn0 "main" (sig (cc fast) (params ptr) (rets i64))
-        (block bb0 (params (v0 ptr))
-          (inst (res (v1 i64)) (const (i64 +42)))
-          (inst (res (v2 i64)) (call.import imp0 v1))
-          (inst (res (v3 i64)) (call.import imp1 v1))
-          (inst (res (v4 i64)) (call.import imp2 v1))
-          (inst (res (v5 i64)) (const (i64 +1307229476226891450)))
-          (inst (res (v6 i8)) (cmp eq v2 v5))
-          (inst (res (v7 i8)) (cmp eq v3 v5))
-          (inst (res (v8 i8)) (cmp eq v4 v5))
-          (inst (res (v9 i8)) (bit and v6 v7))
-          (inst (res (v10 i8)) (bit and v9 v8))
-          (br v10 (bb1) (bb2)))
-        (block bb1 (inst (res (v11 i64)) (const (i64 +0))) (ret v11))
-        (block bb2 (inst (res (v12 i64)) (const (i64 +1))) (ret v12)))))»
+    return «(lir (schema 1) (name "legacy_large_frames")↵      (imports (import imp0 "frame_8k" (sig (cc c) (params i64) (rets i64)))↵               (import imp1 "frame_128k" (sig (cc c) (params i64) (rets i64)))↵               (import imp2 "frame_1m" (sig (cc c) (params i64) (rets i64))))↵      (entries (entry main "main" fn0))↵      (functions (fn fn0 "main" (sig (cc fast) (params ptr) (rets i64))↵        (block bb0 (params (v0 ptr))↵          (inst (res (v1 i64)) (const (i64 +42)))↵          (inst (res (v2 i64)) (call.import imp0 v1))↵          (inst (res (v3 i64)) (call.import imp1 v1))↵          (inst (res (v4 i64)) (call.import imp2 v1))↵          (inst (res (v5 i64)) (const (i64 +1307229476226891450)))↵          (inst (res (v6 i8)) (cmp eq v2 v5))↵          (inst (res (v7 i8)) (cmp eq v3 v5))↵          (inst (res (v8 i8)) (cmp eq v4 v5))↵          (inst (res (v9 i8)) (bit and v6 v7))↵          (inst (res (v10 i8)) (bit and v9 v8))↵          (br v10 (bb1) (bb2)))↵        (block bb1 (inst (res (v11 i64)) (const (i64 +0))) (ret v11))↵        (block bb2 (inst (res (v12 i64)) (const (i64 +1))) (ret v12)))))»
 }
 
 @ public
 fn mixed_entry() → string {
-    return «(lir (schema 1) (name "legacy_mixed")
-      (imports (import imp0 "legacy_mixed_caller" (sig (cc c) (params ptr) (rets)))
-               (import imp1 "legacy_mixed_callee" (sig (cc c) (params ptr ptr ptr) (rets))))
-      (entries (entry main "main" fn0))
-      (functions (fn fn0 "main" (sig (cc fast) (params ptr) (rets i64))
-        (slots (slot s0 local (size 16) (align 8)) (slot s1 local (size 16) (align 8))
-               (slot s2 local (size 16) (align 8)) (slot s3 local (size 4) (align 4)))
-        (block bb0 (params (v0 ptr))
-          (inst (res (v1 ptr)) (stack.addr s0))
-          (inst (res (v2 ptr)) (stack.addr s1))
-          (inst (res (v3 ptr)) (stack.addr s2))
-          (inst (res (v4 ptr)) (stack.addr s3))
-          (inst (res (v5 i64)) (const (i64 +3735928559)))
-          (inst (res (v6 i32)) (const (i32 +99)))
-          (inst (res) (store v3 0 v5 natural))
-          (inst (res) (store v3 8 v5 natural))
-          (inst (res) (store v4 0 v6 natural))
-          (inst (res) (call.import imp0 v1))
-          (inst (res) (call.import imp1 v2 v3 v4))
-          (inst (res (v7 i64)) (load i64 v1 0 natural))
-          (inst (res (v8 i32)) (load i32 v1 8 natural))
-          (inst (res (v9 i64)) (load i64 v2 0 natural))
-          (inst (res (v10 i32)) (load i32 v2 8 natural))
-          (inst (res (v11 i64)) (load i64 v3 0 natural))
-          (inst (res (v12 i64)) (load i64 v3 8 natural))
-          (inst (res (v13 i32)) (load i32 v4 0 natural))
-          (inst (res (v14 i64)) (const (i64 +159951886518113676)))
-          (inst (res (v15 i64)) (const (i64 -9143396093595718970)))
-          (inst (res (v16 i64)) (const (i64 +4622170961309859840)))
-          (inst (res (v17 i32)) (const (i32 +7)))
-          (inst (res (v18 i32)) (const (i32 +0)))
-          (inst (res (v19 i8)) (cmp eq v7 v14))
-          (inst (res (v20 i8)) (cmp eq v8 v17))
-          (inst (res (v21 i8)) (cmp eq v9 v15))
-          (inst (res (v22 i8)) (cmp eq v10 v17))
-          (inst (res (v23 i8)) (cmp eq v11 v15))
-          (inst (res (v24 i8)) (cmp eq v12 v16))
-          (inst (res (v25 i8)) (cmp eq v13 v18))
-          (inst (res (v26 i8)) (bit and v19 v20))
-          (inst (res (v27 i8)) (bit and v21 v22))
-          (inst (res (v28 i8)) (bit and v23 v24))
-          (inst (res (v29 i8)) (bit and v26 v27))
-          (inst (res (v30 i8)) (bit and v28 v25))
-          (inst (res (v31 i8)) (bit and v29 v30))
-          (br v31 (bb1) (bb2)))
-        (block bb1 (inst (res (v32 i64)) (const (i64 +0))) (ret v32))
-        (block bb2 (inst (res (v33 i64)) (const (i64 +1))) (ret v33)))))»
+    return «(lir (schema 1) (name "legacy_mixed")↵      (imports (import imp0 "legacy_mixed_caller" (sig (cc c) (params ptr) (rets)))↵               (import imp1 "legacy_mixed_callee" (sig (cc c) (params ptr ptr ptr) (rets))))↵      (entries (entry main "main" fn0))↵      (functions (fn fn0 "main" (sig (cc fast) (params ptr) (rets i64))↵        (slots (slot s0 local (size 16) (align 8)) (slot s1 local (size 16) (align 8))↵               (slot s2 local (size 16) (align 8)) (slot s3 local (size 4) (align 4)))↵        (block bb0 (params (v0 ptr))↵          (inst (res (v1 ptr)) (stack.addr s0))↵          (inst (res (v2 ptr)) (stack.addr s1))↵          (inst (res (v3 ptr)) (stack.addr s2))↵          (inst (res (v4 ptr)) (stack.addr s3))↵          (inst (res (v5 i64)) (const (i64 +3735928559)))↵          (inst (res (v6 i32)) (const (i32 +99)))↵          (inst (res) (store v3 0 v5 natural))↵          (inst (res) (store v3 8 v5 natural))↵          (inst (res) (store v4 0 v6 natural))↵          (inst (res) (call.import imp0 v1))↵          (inst (res) (call.import imp1 v2 v3 v4))↵          (inst (res (v7 i64)) (load i64 v1 0 natural))↵          (inst (res (v8 i32)) (load i32 v1 8 natural))↵          (inst (res (v9 i64)) (load i64 v2 0 natural))↵          (inst (res (v10 i32)) (load i32 v2 8 natural))↵          (inst (res (v11 i64)) (load i64 v3 0 natural))↵          (inst (res (v12 i64)) (load i64 v3 8 natural))↵          (inst (res (v13 i32)) (load i32 v4 0 natural))↵          (inst (res (v14 i64)) (const (i64 +159951886518113676)))↵          (inst (res (v15 i64)) (const (i64 -9143396093595718970)))↵          (inst (res (v16 i64)) (const (i64 +4622170961309859840)))↵          (inst (res (v17 i32)) (const (i32 +7)))↵          (inst (res (v18 i32)) (const (i32 +0)))↵          (inst (res (v19 i8)) (cmp eq v7 v14))↵          (inst (res (v20 i8)) (cmp eq v8 v17))↵          (inst (res (v21 i8)) (cmp eq v9 v15))↵          (inst (res (v22 i8)) (cmp eq v10 v17))↵          (inst (res (v23 i8)) (cmp eq v11 v15))↵          (inst (res (v24 i8)) (cmp eq v12 v16))↵          (inst (res (v25 i8)) (cmp eq v13 v18))↵          (inst (res (v26 i8)) (bit and v19 v20))↵          (inst (res (v27 i8)) (bit and v21 v22))↵          (inst (res (v28 i8)) (bit and v23 v24))↵          (inst (res (v29 i8)) (bit and v26 v27))↵          (inst (res (v30 i8)) (bit and v28 v25))↵          (inst (res (v31 i8)) (bit and v29 v30))↵          (br v31 (bb1) (bb2)))↵        (block bb1 (inst (res (v32 i64)) (const (i64 +0))) (ret v32))↵        (block bb2 (inst (res (v33 i64)) (const (i64 +1))) (ret v33)))))»
 }
 
 @ public
 fn c_interop_entry() → string {
-    return «(lir (schema 1) (name "legacy_c_interop")
-      (imports (import imp0 "call_c_import" (sig (cc c) (params) (rets i64)))
-               (import imp1 "legacy_mixed_sum_ptr" (sig (cc c) (params) (rets ptr)))
-               (import imp2 "call_c_indirect" (sig (cc c) (params ptr) (rets i64))))
-      (entries (entry main "main" fn0))
-      (functions (fn fn0 "main" (sig (cc fast) (params ptr) (rets i64))
-        (block bb0 (params (v0 ptr))
-          (inst (res (v1 i64)) (call.import imp0))
-          (inst (res (v2 ptr)) (call.import imp1))
-          (inst (res (v3 i64)) (call.import imp2 v2))
-          (inst (res (v4 i64)) (const (i64 +2200371331212028263)))
-          (inst (res (v5 i8)) (cmp eq v1 v4))
-          (inst (res (v6 i8)) (cmp eq v3 v4))
-          (inst (res (v7 i8)) (bit and v5 v6))
-          (br v7 (bb1) (bb2)))
-        (block bb1 (inst (res (v8 i64)) (const (i64 +0))) (ret v8))
-        (block bb2 (inst (res (v9 i64)) (const (i64 +1))) (ret v9)))))»
+    return «(lir (schema 1) (name "legacy_c_interop")↵      (imports (import imp0 "call_c_import" (sig (cc c) (params) (rets i64)))↵               (import imp1 "legacy_mixed_sum_ptr" (sig (cc c) (params) (rets ptr)))↵               (import imp2 "call_c_indirect" (sig (cc c) (params ptr) (rets i64))))↵      (entries (entry main "main" fn0))↵      (functions (fn fn0 "main" (sig (cc fast) (params ptr) (rets i64))↵        (block bb0 (params (v0 ptr))↵          (inst (res (v1 i64)) (call.import imp0))↵          (inst (res (v2 ptr)) (call.import imp1))↵          (inst (res (v3 i64)) (call.import imp2 v2))↵          (inst (res (v4 i64)) (const (i64 +2200371331212028263)))↵          (inst (res (v5 i8)) (cmp eq v1 v4))↵          (inst (res (v6 i8)) (cmp eq v3 v4))↵          (inst (res (v7 i8)) (bit and v5 v6))↵          (br v7 (bb1) (bb2)))↵        (block bb1 (inst (res (v8 i64)) (const (i64 +0))) (ret v8))↵        (block bb2 (inst (res (v9 i64)) (const (i64 +1))) (ret v9)))))»
 }
 
 +++ faber test

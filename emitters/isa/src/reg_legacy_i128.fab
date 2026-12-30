@@ -18,12 +18,7 @@ fn division_vectors() → list<LegacyPair> {
     let inf min ← -170141183460469231731687303715884105728
     let inf max ← 170141183460469231731687303715884105727
     let inf base ← 18446744073709551616
-    return [LegacyPair { left ← -7, right ← 3 }, LegacyPair { left ← 7, right ← -3 },
-        LegacyPair { left ← -7, right ← -3 }, LegacyPair { left ← -6, right ← 3 },
-        LegacyPair { left ← 0, right ← -5 }, LegacyPair { left ← min, right ← -1 },
-        LegacyPair { left ← min, right ← 2 }, LegacyPair { left ← max, right ← 1000000000000000000 },
-        LegacyPair { left ← -1, right ← 3 }, LegacyPair { left ← -1, right ← 10 },
-        LegacyPair { left ← min, right ← base }]
+    return [LegacyPair { left ← -7, right ← 3 }, LegacyPair { left ← 7, right ← -3 }, LegacyPair { left ← -7, right ← -3 }, LegacyPair { left ← -6, right ← 3 }, LegacyPair { left ← 0, right ← -5 }, LegacyPair { left ← min, right ← -1 }, LegacyPair { left ← min, right ← 2 }, LegacyPair { left ← max, right ← 1000000000000000000 }, LegacyPair { left ← -1, right ← 3 }, LegacyPair { left ← -1, right ← 10 }, LegacyPair { left ← min, right ← base }]
 }
 
 @ public
@@ -32,16 +27,7 @@ fn overflow_vectors() → list<LegacyPair> {
     let inf max ← 170141183460469231731687303715884105727
     let inf base ← 18446744073709551616
     let inf low ← 18446744073709551615
-    return [LegacyPair { left ← max, right ← 1 }, LegacyPair { left ← min, right ← -1 },
-        LegacyPair { left ← base, right ← -1 }, LegacyPair { left ← min, right ← 1 },
-        LegacyPair { left ← max, right ← -1 }, LegacyPair { left ← 0, right ← base },
-        LegacyPair { left ← -1, right ← 1 }, LegacyPair { left ← low, right ← 1 },
-        LegacyPair { left ← 0, right ← 1 }, LegacyPair { left ← base, right ← 1 },
-        LegacyPair { left ← min, right ← 0 }, LegacyPair { left ← -9223372036854775808, right ← base },
-        LegacyPair { left ← -9223372036854775808, right ← -base }, LegacyPair { left ← -1, right ← -1 },
-        LegacyPair { left ← max, right ← 2 }, LegacyPair { left ← -2, right ← -3 },
-        LegacyPair { left ← 9223372036854775807, right ← -base }, LegacyPair { left ← base, right ← base },
-        LegacyPair { left ← low, right ← base }, LegacyPair { left ← -1, right ← 2 }]
+    return [LegacyPair { left ← max, right ← 1 }, LegacyPair { left ← min, right ← -1 }, LegacyPair { left ← base, right ← -1 }, LegacyPair { left ← min, right ← 1 }, LegacyPair { left ← max, right ← -1 }, LegacyPair { left ← 0, right ← base }, LegacyPair { left ← -1, right ← 1 }, LegacyPair { left ← low, right ← 1 }, LegacyPair { left ← 0, right ← 1 }, LegacyPair { left ← base, right ← 1 }, LegacyPair { left ← min, right ← 0 }, LegacyPair { left ← -9223372036854775808, right ← base }, LegacyPair { left ← -9223372036854775808, right ← -base }, LegacyPair { left ← -1, right ← -1 }, LegacyPair { left ← max, right ← 2 }, LegacyPair { left ← -2, right ← -3 }, LegacyPair { left ← 9223372036854775807, right ← -base }, LegacyPair { left ← base, right ← base }, LegacyPair { left ← low, right ← base }, LegacyPair { left ← -1, right ← 2 }]
 }
 
 +++ faber test

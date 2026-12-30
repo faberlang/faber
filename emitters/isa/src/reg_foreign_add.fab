@@ -8,7 +8,9 @@ and the pthread status for both optimization levels.
 
 +++ faber
 @ public
-fn pthread_regression_suite() → string ∴ "pthread"
+fn pthread_regression_suite() → string {
+    return "pthread"
+}
 
 +++ faber test
 import from "./reg_native" let native

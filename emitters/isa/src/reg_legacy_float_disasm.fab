@@ -34,14 +34,18 @@ fn check() → void ⇥ string {
         let list<signed> bytes ← object.emit_payload(input, "x86_64-unknown-linux-gnu", optimized, lir.default_display_tokens())
         let string path ← "§/float.o"(dir)
 
-        do { fs.write_bytes(path, macho.to_b8_list(bytes)) }
-        catch err { throw "cannot write float object" }
+        do {
+            fs.write_bytes(path, macho.to_b8_list(bytes))
+        }
+        catch err {
+            throw "cannot write float object"
+        }
 
         let value result ← process.capture(["llvm-objdump", "-dr", path]) ⊥ null
 
         if value.get(result, "status") ↦ signed ⊥ -1 ≢ 0 then throw "float objdump failed"
 
-        let string text ← value.get(result, "stdout") ↦ string ⊥ ""
+        let string text ↤ (value.get(result, "stdout")) ⊥ ""
 
         for from needles let needle {
             if ¬ text.contains(needle) then throw "float disassembly missing §"(needle)
