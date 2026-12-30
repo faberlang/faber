@@ -3209,13 +3209,80 @@ fn emit_binary_check_d64_or_inf(string op, string lk, string rk) → bool {
 }
 
 @ public
+fn check_jump_payload(
+    sexp.Tree htree,
+    mut es.EmitErr err,
+    signed payload,
+    bool is_break
+) → bool {
+    let signed pn ← hir.kid_count(htree, payload)
+    let string kw ← when is_break then "break" else "continue"
+
+    if pn ≡ 1 then return true
+
+    if pn ≡ 2 {
+        let signed target ← hir.kid_at(htree, payload, 1)
+
+        if hir.head_sym(htree, target) ≡ "target" and hir.kid_count(htree, target) ≡ 3 {
+            let string shape ← when is_break then "break-targeted" else "continue-targeted"
+            err.set_err("wasm_unsupported_stmt_not_yet", shape, "targeted § is not supported by faber-emit-wasm"(kw))
+            return false
+        }
+
+        err.set_err("wasm_malformed_stmt", kw, "malformed targeted § payload in HIR"(kw))
+        return false
+    }
+
+    err.set_err("wasm_malformed_stmt", kw, "invalid § statement arity in HIR"(kw))
+    return false
+}
+
+fn validate_map_fields_marker(
+    sexp.Tree htree,
+    mut es.EmitErr err,
+    signed marker
+) → bool {
+    if hir.head_sym(htree, marker) ≡ "space-map" and hir.kid_count(htree, marker) ≡ 1 {
+        err.set_err("wasm_unsupported_space_map_not_yet", "space-map", "space-map expressions are not supported by faber-emit-wasm")
+        return false
+    }
+
+    if ¬ hir.is_nil(htree, marker) {
+        err.set_err("wasm_malformed_for", "map-fields", "malformed space-map marker in map-fields HIR")
+        return false
+    }
+
+    return true
+}
+
+@ public
 fn emit_map_fields_validate(
     sexp.Tree htree,
     mut es.EmitErr err,
     signed node
 ) → bool {
-    if hir.kid_count(htree, node) ≺ 8 {
+    let signed kn ← hir.kid_count(htree, node)
+
+    if kn ≺ 8 or kn ≻ 11 {
         err.set_err("wasm_malformed_for", "map-fields", "malformed map-fields node in HIR")
+        return false
+    }
+
+    if kn ≺ 10 then return true
+
+    let signed coords ← hir.kid_at(htree, node, 9)
+
+    if hir.head_sym(htree, coords) ≢ "map-coordinates" {
+        err.set_err("wasm_malformed_for", "map-fields", "malformed map-coordinates node in map-fields HIR")
+        return false
+    }
+
+    if kn ≡ 11 and ¬ validate_map_fields_marker(htree, mut err, hir.kid_at(htree, node, 10)) {
+        return false
+    }
+
+    if hir.kid_count(htree, coords) ≻ 1 {
+        err.set_err("wasm_unsupported_expr_not_yet", "map-coordinates", "map-fields coordinate bindings (map-coordinates) are not supported by faber-emit-wasm")
         return false
     }
 

@@ -258,6 +258,22 @@ class WasmEmitter {
         return false
     }
 
+    fn refuse_unsupported_type(signed ty_id, string fallback) → bool {
+        let string k ← self.type_kind(ty_id)
+
+        if k ≢ "unsupported" then return false
+
+        let string named ← et.unsupported_type_name(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, ty_id)
+
+        if named.length() ≻ 0 {
+            self.set_err("wasm_unsupported_type_not_yet", named, "§ types are not supported by faber-emit-wasm"(named))
+            return true
+        }
+
+        self.set_err("wasm_unsupported_type_not_yet", fallback, "unsupported type kind for faber-emit-wasm: §"(fallback))
+        return true
+    }
+
     fn emit_call_fn_decl(mut es.FnState st, es.FnDecl fd) → void {
         eha.emit_call_fn_decl(self.units, self.cur_unit, mut st, mut self.mod, fd)
     }
@@ -774,12 +790,12 @@ class WasmEmitter {
         }
 
         if kind ≡ "break" {
-            self.emit_break(mut st)
+            self.emit_break(mut st, payload)
             return
         }
 
         if kind ≡ "continue" {
-            self.emit_continue(mut st)
+            self.emit_continue(mut st, payload)
             return
         }
 
@@ -838,7 +854,7 @@ class WasmEmitter {
         let signed ty_id ← hir.parse_int_atom(self.trees[self.tree_idx], hir.kid_at(self.trees[self.tree_idx], local_node, 3))
         let signed init_node ← hir.kid_at(self.trees[self.tree_idx], local_node, 4)
 
-        if self.refuse_unsupported_kind(self.type_kind(ty_id), "local ty §"(ty_id)) then return
+        if self.refuse_unsupported_type(ty_id, "local ty §"(ty_id)) then return
 
         let signed wty ← self.wasm_val_type(ty_id)
 
@@ -934,8 +950,8 @@ class WasmEmitter {
             case "for" then self.emit_for(mut st, body)
             case "for-lockstep" then self.emit_for_lockstep(mut st, body)
             case "for-fields" then self.emit_for_fields(mut st, body)
-            case "break" then self.emit_break(mut st)
-            case "continue" then self.emit_continue(mut st)
+            case "break" then self.emit_break(mut st, body)
+            case "continue" then self.emit_continue(mut st, body)
             case "assign" then self.emit_assign(mut st, body, false)
             case "sink-into" then self.emit_sink_into(mut st, body)
             case "copy-into" then self.emit_sink_into(mut st, body)
@@ -1278,14 +1294,26 @@ class WasmEmitter {
         el.emit_range_step_trap(mut st, mut self.mod, step_loc, descending, asc_loc)
     }
 
-    fn emit_break(mut es.FnState st) → void {
+    fn emit_break(mut es.FnState st, signed payload) → void {
         mut es.EmitErr err ← es.new_emit_err()
+
+        if ¬ ectrl.check_jump_payload(self.trees[self.tree_idx], mut err, payload, true) {
+            self.sync_err(err)
+            return
+        }
+
         el.emit_break_or_continue(mut st, self.mod, mut err, true)
         self.sync_err(err)
     }
 
-    fn emit_continue(mut es.FnState st) → void {
+    fn emit_continue(mut es.FnState st, signed payload) → void {
         mut es.EmitErr err ← es.new_emit_err()
+
+        if ¬ ectrl.check_jump_payload(self.trees[self.tree_idx], mut err, payload, false) {
+            self.sync_err(err)
+            return
+        }
+
         el.emit_break_or_continue(mut st, self.mod, mut err, false)
         self.sync_err(err)
     }
@@ -1879,7 +1907,7 @@ class WasmEmitter {
 
         let signed ty_id ← hir.parse_int_atom(self.trees[self.tree_idx], hir.kid_at(self.trees[self.tree_idx], expr_node, 3))
 
-        if self.refuse_unsupported_kind(self.type_kind(ty_id), "expr ty §"(ty_id)) then return
+        if self.refuse_unsupported_type(ty_id, "expr ty §"(ty_id)) then return
 
         let signed body ← hir.kid_at(self.trees[self.tree_idx], expr_node, 4)
         let string kind ← hir.head_sym(self.trees[self.tree_idx], body)
@@ -2000,6 +2028,7 @@ class WasmEmitter {
                 }
             }
             case "struct-literal" then self.emit_struct_literal_node(mut st, body, ty_id)
+            case "point-construct" then self.set_err("wasm_unsupported_point_not_yet", "point-construct", "point-construct expressions are not supported by faber-emit-wasm")
             case "carried-reduction" then self.set_err("wasm_unsupported_reduction_not_yet", "carried-reduction", "undesugared carried-reduction node is not yet supported by faber-emit-wasm")
             case "scan" then self.set_err("wasm_unsupported_scan_not_yet", "scan", "tensor scan expressions are not yet supported by faber-emit-wasm")
             case "read-all" then st.call(self.mod.imp_console_read_all)

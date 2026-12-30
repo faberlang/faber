@@ -27,6 +27,8 @@ import from "./emit"
 
 import from "./fragment_cache" let fc
 
+import from "./hir_parse"
+
 import from "./package" let pkg
 
 import from "./protocol"
@@ -61,13 +63,19 @@ fn emit_loaded_package(mut emit.WasmEmitter em, pkg.LoadedPackage loaded, fc.Fra
     return EmitResult { ok ← true, status ← 0, output ← binary.to_b8_list(wasm_bytes), refusal_json ← "" }
 }
 
+fn load_single_document(string document, mut list<sexp.Tree> trees) → pkg.LoadedPackage ⇥ string {
+    trees.append(hir_parse.parse_single_hir_document(document))
+    let pkg.PackageUnit unit ← pkg.PackageUnit { source ← "", is_entry ← true, local_edges ← [], module_digest ← "" }
+    return pkg.LoadedPackage { units ← [unit], entry_idx ← 0 }
+}
+
 @ public
 fn emit_document_with_cache(string document, string cache_dir, string stage_dir, signed max_stage_bytes, string stats_file, string temp_suffix) → EmitResult {
     let fc.FragmentCacheConfig frag_cfg ← fc.FragmentCacheConfig { cache_dir ← cache_dir, stage_dir ← stage_dir, max_stage_bytes ← max_stage_bytes, stats_file ← stats_file, temp_suffix ← temp_suffix }
 
     do {
         mut emit.WasmEmitter em ← emit.new_package_emitter()
-        let pkg.LoadedPackage loaded ← pkg.load_single_document(document, mut em.trees)
+        let pkg.LoadedPackage loaded ← load_single_document(document, mut em.trees)
         return emit_loaded_package(mut em, loaded, frag_cfg)
     }
     catch err {
@@ -165,7 +173,7 @@ fn load_input(list<string> args, mut list<sexp.Tree> trees) → pkg.LoadedPackag
         }
 
         do {
-            return pkg.load_single_document(document, mut trees)
+            return load_single_document(document, mut trees)
         }
         catch err {
             protocol.write_refusal("refusal", "unsupported", "wasm_schema_error", "hir", err)
@@ -176,7 +184,7 @@ fn load_input(list<string> args, mut list<sexp.Tree> trees) → pkg.LoadedPackag
     let string document ← protocol.read_all_stdin()
 
     do {
-        return pkg.load_single_document(document, mut trees)
+        return load_single_document(document, mut trees)
     }
     catch err {
         protocol.write_refusal("refusal", "unsupported", "wasm_schema_error", "hir", err)

@@ -10,6 +10,8 @@ locale = "en"
 # HIR keywords statically without allocation, and reusing a single `list<b8>`
 # token buffer keeps peak RSS on medium multi-file packages well under 1 GB.
 
+import from "norma:hir/envelope"
+
 import from "norma:sexp"
 
 class SectionSpan {
@@ -573,9 +575,154 @@ fn parse_sexp_range(ref list<b8> bs, signed start, signed end) → sexp.Tree ⇥
     return sexp.Tree { nodes ← p.nodes, kids ← p.kids, root ← root }
 }
 
+fn is_bare_symbol(sexp.Tree htree, signed id) → bool {
+    if id ≺ 0 or id ≽ htree.nodes.length() then return false
+
+    let sexp.SexpNode current ← htree.nodes[id]
+
+    match current {
+        case Symbol let ? then return true
+        case _ then return false
+    }
+}
+
+fn is_decimal_digits(string raw) → bool {
+    if raw.length() ≡ 0 then return false
+
+    let ref list<b8> bs ← raw.bytes()
+
+    for from bs let b {
+        let signed c ← (b ↦ u8) ↦ signed
+
+        if c ≺ 48 or c ≻ 57 then return false
+    }
+
+    return true
+}
+
+fn parse_u32_decimal(string raw, string label) → signed ⇥ string {
+    if ¬ is_decimal_digits(raw) {
+        throw "invalid §"(label)
+    }
+
+    mut signed value ← 0
+
+    do {
+        value ↤ raw
+    }
+    catch err {
+        let _ ? ← err
+        throw "§ overflow"(label)
+    }
+
+    if value ≻ 4294967295 {
+        throw "§ overflow"(label)
+    }
+
+    return value
+}
+
+fn validate_hir_shape(sexp.Tree htree, signed shape_node) → void ⇥ string {
+    if ¬ is_bare_symbol(htree, shape_node) {
+        throw "invalid HIR shape hash"
+    }
+
+    let string shape_raw ← sexp.text(htree, shape_node)
+
+    if ¬ is_decimal_digits(shape_raw) {
+        throw "invalid HIR shape hash"
+    }
+
+    let string expected_shape ← envelope.shape_hash()
+    mut u64 shape_value ← 0
+    mut u64 expected_value ← 0
+
+    do {
+        shape_value ↤ shape_raw
+        expected_value ↤ expected_shape
+    }
+    catch err {
+        let _ ? ← err
+        throw "invalid HIR shape hash"
+    }
+
+    if shape_value ≢ expected_value {
+        throw "unsupported HIR shape hash: § (expected §)"(shape_raw, expected_shape)
+    }
+}
+
+@ public
+fn validate_hir_header(sexp.Tree htree) → sexp.Tree ⇥ string {
+    let signed root_n ← sexp.kid_count(htree, htree.root)
+
+    if root_n ≡ 0 or ¬ is_bare_symbol(htree, sexp.kid_at(htree, htree.root, 0)) or sexp.text(htree, sexp.kid_at(htree, htree.root, 0)) ≢ "artifact" {
+        throw "expected top-level (artifact ...) form"
+    }
+
+    if root_n ≺ 2 {
+        throw "missing HIR artifact header"
+    }
+
+    let signed header ← sexp.kid_at(htree, htree.root, 1)
+
+    if sexp.kid_count(htree, header) ≢ 3 or ¬ is_bare_symbol(htree, sexp.kid_at(htree, header, 0)) or sexp.text(htree, sexp.kid_at(htree, header, 0)) ≢ "header" {
+        throw "missing or invalid HIR artifact header"
+    }
+
+    let signed schema_node ← sexp.kid_at(htree, header, 1)
+
+    if ¬ is_bare_symbol(htree, schema_node) {
+        throw "invalid HIR schema version"
+    }
+
+    let signed schema ← parse_u32_decimal(sexp.text(htree, schema_node), "HIR schema version")
+    let signed expected_schema ← envelope.schema_version()
+
+    if schema ≢ expected_schema {
+        throw "unsupported HIR schema version: § (expected §)"(schema, expected_schema)
+    }
+
+    validate_hir_shape(htree, sexp.kid_at(htree, header, 2))
+    return htree
+}
+
 @ public
 fn parse_hir_tree(string document) → sexp.Tree ⇥ string {
     let ref list<b8> bs ← document.bytes()
     let SectionSpan span ← scan_hir_section(bs)
     return parse_sexp_range(bs, span.start, span.end)
+}
+
+@ public
+fn parse_single_hir_document(string document) → sexp.Tree ⇥ string {
+    return validate_hir_header(parse_hir_tree(document))
+}
+
++++ faber test
+import from "norma:hir/envelope"
+
+fn check_single_doc(string doc) → string {
+    do {
+        let _ ? ← parse_single_hir_document(doc)
+        return "ok"
+    }
+    catch err {
+        return err
+    }
+}
+
+test "parse_single_hir_document admits shared schema 173 identity and rejects incompatible headers" {
+    let signed ver ← envelope.schema_version()
+    let string shape ← envelope.shape_hash()
+    assert check_single_doc("+++ sexp hir\n(artifact (header § §))"(ver, shape)) ≡ "ok"
+    assert check_single_doc("+++ sexp hir\n(artifact (header § 00§))"(ver, shape)) ≡ "ok"
+    assert check_single_doc("+++ sexp hir\n(artifact (header 169 8636301201451487047))").contains("unsupported HIR schema version: 169")
+    assert check_single_doc("+++ sexp hir\n(artifact (header 171 §))"(shape)).contains("unsupported HIR schema version: 171")
+    assert check_single_doc("+++ sexp hir\n(artifact (header 174 §))"(shape)).contains("unsupported HIR schema version: 174")
+    assert check_single_doc("+++ sexp hir\n(artifact (header § 8636301201451487047))"(ver)).contains("unsupported HIR shape hash")
+    assert check_single_doc("+++ sexp hir\n(artifact (header § 12096131061528053178))"(ver)).contains("unsupported HIR shape hash")
+    assert check_single_doc("+++ sexp hir\n(artifact (header § 99999999999999999999))"(ver)) ≡ "invalid HIR shape hash"
+    assert check_single_doc("+++ sexp hir\n(artifact (header §))"(ver)) ≡ "missing or invalid HIR artifact header"
+    assert check_single_doc(«+++ sexp hir
+(artifact (header "173" 12096131061528053179))») ≡ "invalid HIR schema version"
 }
