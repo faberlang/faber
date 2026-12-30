@@ -2006,3 +2006,250 @@ fn value_runtime_array_repr_from_block_type() {
         );
     }
 }
+
+#[test]
+fn runtime_array_union_member_selection_by_info() {
+    use crate::aggregate::PhysicalOrigin;
+    use crate::layout::{AggregateLayoutKind, PhysicalLayout, RuntimeArrayInfo};
+    use crate::lifecycle::LifecycleState;
+    use crate::structural_eq_helper::AuxFuncs;
+    use radix_lir::{Inst, Op};
+    use std::collections::{HashMap, HashSet};
+
+    let mut types = TypeTable::new();
+    let i64_t = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I64));
+    let str_t = types.intern(Type::Primitive(Primitive::String));
+    let bool_t = types.intern(Type::Primitive(Primitive::Bool));
+    let map_int_t = types.intern(Type::Map(i64_t, i64_t));
+    let map_str_t = types.intern(Type::Map(str_t, str_t));
+
+    let list_i64_t = types.intern(Type::Array(i64_t));
+    let list_str_t = types.intern(Type::Array(str_t));
+    let list_bool_t = types.intern(Type::Array(bool_t));
+    let list_map_int_t = types.intern(Type::Array(map_int_t));
+    let list_map_str_t = types.intern(Type::Array(map_str_t));
+
+    let union_int_str_t = types.intern(Type::Union(vec![list_i64_t, list_str_t]));
+    let union_ambig_t = types.intern(Type::Union(vec![list_map_int_t, list_map_str_t]));
+
+    let mir_ctx = MirValidationContext::new(&types);
+    let channel_handles = HashSet::new();
+
+    let classify_arr = |ty: TypeId| match crate::layout::classify_repr_with_channels(
+        &mir_ctx,
+        MirType::semantic(ty),
+        "union_array_test",
+        &channel_handles,
+    )
+    .unwrap()
+    {
+        ValueRepr::RuntimeArray(info) => info,
+        other => panic!("expected RuntimeArray repr, got {other:?}"),
+    };
+    let classify_layout = |ty: TypeId| match crate::layout::classify_repr_with_channels(
+        &mir_ctx,
+        MirType::semantic(ty),
+        "union_array_test",
+        &channel_handles,
+    )
+    .unwrap()
+    {
+        ValueRepr::Physical(layout) => layout,
+        other => panic!("expected Physical layout, got {other:?}"),
+    };
+
+    let int_info = classify_arr(list_i64_t);
+    let str_info = classify_arr(list_str_t);
+    let bool_info = classify_arr(list_bool_t);
+    let map_int_info = classify_arr(list_map_int_t);
+    let map_str_info = classify_arr(list_map_str_t);
+    assert_ne!(int_info, str_info);
+    assert_eq!(map_int_info, map_str_info);
+
+    let int_str_layout = classify_layout(union_int_str_t);
+    // `TypeTable::intern` sorts `Type::Union` members by `TypeId`, so construct the
+    // reversed member order explicitly to verify tag selection is not order-sensitive.
+    let str_int_layout = {
+        let mut layout = int_str_layout.clone();
+        if let AggregateLayoutKind::Union { members, .. } = &mut layout.kind {
+            members.reverse();
+            for (idx, m) in members.iter_mut().enumerate() {
+                m.tag = i32::try_from(idx).unwrap();
+            }
+            assert_eq!(members[0].repr, ValueRepr::RuntimeArray(str_info.clone()));
+            assert_eq!(members[1].repr, ValueRepr::RuntimeArray(int_info.clone()));
+        } else {
+            panic!("expected Union layout");
+        }
+        layout
+    };
+    let ambig_layout = classify_layout(union_ambig_t);
+
+    let fn_map = HashMap::new();
+    let def_index = HashMap::new();
+    let closure_envs = HashMap::new();
+    let handler_targets = HashMap::new();
+    let handler_routes = HashSet::new();
+
+    let write_and_inspect = |layout: &PhysicalLayout,
+                             info: &RuntimeArrayInfo,
+                             handle: ValId|
+     -> Result<(i32, ValId), LowerError> {
+        let mut aux = AuxFuncs::new(0);
+        let mut data = DataTable::new();
+        let mut imports = ImportTable::new(true);
+        let mut lowerer = FnLowerer {
+            name: "union_array_test".into(),
+            mir_ctx: &mir_ctx,
+            types: &types,
+            fn_map: &fn_map,
+            def_index: &def_index,
+            closure_envs: &closure_envs,
+            aux: &mut aux,
+            lifecycle: LifecycleState::default(),
+            lifecycle_has_error: false,
+            lifecycle_err_reg_ty: None,
+            ret_repr: ValueRepr::Void,
+            err_repr: None,
+            err_ty: None,
+            err_out: false,
+            is_generator: false,
+            thread_arena: true,
+            inline_host_rt: false,
+            channel_handles: &channel_handles,
+            handler_targets: &handler_targets,
+            handler_routes: &handler_routes,
+            channel_handlers: HashMap::new(),
+            cur_channel_site: None,
+            interner: None,
+            data: &mut data,
+            imports: &mut imports,
+            arena_val: Some(ValId(0)),
+            ret_out_ptr: None,
+            err_ptr: None,
+            mut_ref_out_slots: vec![],
+            next_val: 100,
+            next_block: 1,
+            slots: vec![],
+            local_storage: HashMap::new(),
+            temp_storage: HashMap::new(),
+            local_tys: HashMap::new(),
+            temp_tys: HashMap::new(),
+            wrapping_temps: HashMap::new(),
+            proven_int_ranges: None,
+            record_field_orders: HashMap::new(),
+            val_reprs: HashMap::new(),
+            block_val_tys: HashMap::new(),
+            block_map: HashMap::new(),
+            extra_blocks: vec![],
+            known_variants: HashMap::new(),
+        };
+        let dst_addr = ValId(1);
+        let mut cursor = BlockCursor {
+            cur_bb_id: BlockId(0),
+            cur_bb_params: vec![],
+            insts: vec![],
+            block_vals: HashMap::new(),
+        };
+        let mut completed = vec![];
+        lowerer.write_union_into_addr(
+            dst_addr,
+            PhysicalOrigin::Unknown,
+            layout,
+            LoweredValue::RuntimeArray {
+                handle,
+                info: info.clone(),
+            },
+            &mut cursor,
+            &mut completed,
+        )?;
+        assert!(completed.is_empty());
+
+        let AggregateLayoutKind::Union { payload_offset, .. } = &layout.kind else {
+            panic!("expected Union layout");
+        };
+        let payload_offset = i32::try_from(*payload_offset).unwrap();
+        let mut consts: HashMap<ValId, Constant> = HashMap::new();
+        let mut tag_written = None;
+        let mut payload_written = None;
+        for Inst { results, op } in &cursor.insts {
+            match op {
+                Op::Const(c) => {
+                    consts.insert(results[0].0, c.clone());
+                }
+                Op::Store {
+                    addr, offset, val, ..
+                } if *addr == dst_addr && *offset == 0 => {
+                    if let Some(Constant::I32(tag)) = consts.get(val) {
+                        tag_written = Some(*tag);
+                    }
+                }
+                Op::Store {
+                    addr, offset, val, ..
+                } if *addr == dst_addr && *offset == payload_offset => {
+                    payload_written = Some(*val);
+                }
+                _ => {}
+            }
+        }
+        Ok((
+            tag_written.expect("expected i32 tag store at offset 0"),
+            payload_written.expect("expected payload handle store at payload_offset"),
+        ))
+    };
+
+    // Verify Order 1 matches the classified member order (`list<i64>` tag 0, `list<string>` tag 1).
+    let AggregateLayoutKind::Union { members, .. } = &int_str_layout.kind else {
+        panic!("expected Union layout");
+    };
+    assert_eq!(members[0].repr, ValueRepr::RuntimeArray(int_info.clone()));
+    assert_eq!(members[1].repr, ValueRepr::RuntimeArray(str_info.clone()));
+
+    // Order 1: list<i64> ∪ list<string>
+    assert_eq!(
+        write_and_inspect(&int_str_layout, &int_info, ValId(10)).unwrap(),
+        (0, ValId(10))
+    );
+    assert_eq!(
+        write_and_inspect(&int_str_layout, &str_info, ValId(11)).unwrap(),
+        (1, ValId(11))
+    );
+
+    // Order 2: list<string> ∪ list<i64>
+    assert_eq!(
+        write_and_inspect(&str_int_layout, &int_info, ValId(12)).unwrap(),
+        (1, ValId(12))
+    );
+    assert_eq!(
+        write_and_inspect(&str_int_layout, &str_info, ValId(13)).unwrap(),
+        (0, ValId(13))
+    );
+
+    // Negative control: unmatched element representation refuses explicitly.
+    let mismatch = write_and_inspect(&int_str_layout, &bool_info, ValId(14))
+        .expect_err("list<bool> must not match list<i64> ∪ list<string>");
+    assert!(
+        matches!(
+            mismatch,
+            LowerError::Unsupported {
+                feature: "union-member-mismatch",
+                ..
+            }
+        ),
+        "unexpected mismatch error: {mismatch:?}"
+    );
+
+    // Negative control: distinct list types sharing the same RuntimeArrayInfo remain ambiguous.
+    let ambig = write_and_inspect(&ambig_layout, &map_int_info, ValId(15))
+        .expect_err("list<map<i64, i64>> ∪ list<map<string, string>> shares RuntimeArrayInfo");
+    assert!(
+        matches!(
+            ambig,
+            LowerError::Unsupported {
+                feature: "ambiguous-union-member",
+                ..
+            }
+        ),
+        "unexpected ambiguity error: {ambig:?}"
+    );
+}
