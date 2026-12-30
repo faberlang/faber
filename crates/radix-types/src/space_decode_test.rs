@@ -854,3 +854,209 @@ fn nested_space_axis_domain_declines_decode_and_encode_explicitly() {
         Err(SpaceDecodeError::UnsupportedNestedDomain)
     );
 }
+
+#[test]
+fn projection_predicate_offsets_outer_axis_only_and_declines_eval() {
+    use crate::space::{SpacePredicateBinOp, SpacePredicateProjectionStep};
+
+    let mut types = TypeTable::new();
+    let u_ty = types.primitive(Primitive::Unsigned);
+    let worker_def = DefId(400);
+    let worker_pt = types.point(crate::SpaceRef::Named(worker_def));
+    let tag_def = DefId(401);
+    let link_def = DefId(402);
+
+    let team_sym = Symbol(10);
+    let slot_sym = Symbol(11);
+    let key_sym = Symbol(12);
+    let tag_sym = Symbol(13);
+    let sender_sym = Symbol(14);
+    let receiver_sym = Symbol(15);
+
+    let sender_team = SpacePredicateExpr::Projection {
+        axis: 0,
+        steps: vec![SpacePredicateProjectionStep::Axis {
+            order: 0,
+            name: team_sym,
+        }],
+        ty: u_ty,
+    };
+    let receiver_team = SpacePredicateExpr::Projection {
+        axis: 1,
+        steps: vec![SpacePredicateProjectionStep::Axis {
+            order: 0,
+            name: team_sym,
+        }],
+        ty: u_ty,
+    };
+    let sender_slot = SpacePredicateExpr::Projection {
+        axis: 0,
+        steps: vec![SpacePredicateProjectionStep::Axis {
+            order: 1,
+            name: slot_sym,
+        }],
+        ty: u_ty,
+    };
+    let receiver_slot = SpacePredicateExpr::Projection {
+        axis: 1,
+        steps: vec![SpacePredicateProjectionStep::Axis {
+            order: 1,
+            name: slot_sym,
+        }],
+        ty: u_ty,
+    };
+    let sender_key = SpacePredicateExpr::Projection {
+        axis: 0,
+        steps: vec![SpacePredicateProjectionStep::Method {
+            order: 0,
+            name: key_sym,
+        }],
+        ty: u_ty,
+    };
+
+    assert!(sender_team.mentions_axis());
+    assert!(!sender_team.has_unbound_size_param(Some(&types)));
+    assert_eq!(sender_team.constant_bool(Some(&types)), None);
+    // Projection is conservatively treated as potentially trapping so constant folding never
+    // silently drops an un-evaluable nested constraint behind `&& false`.
+    assert_eq!(
+        SpacePredicateExpr::and(sender_team.clone(), SpacePredicateExpr::bool(false))
+            .constant_bool(Some(&types)),
+        None
+    );
+    assert_eq!(sender_team.eval_partial(&[None, None], Some(&types)), None);
+    assert_eq!(sender_key.eval_partial(&[None, None], Some(&types)), None);
+
+    let same_team = SpacePredicateExpr::Binary {
+        op: SpacePredicateBinOp::Eq,
+        lhs: Box::new(sender_team),
+        rhs: Box::new(receiver_team),
+    };
+    let distinct_slot = SpacePredicateExpr::not(SpacePredicateExpr::Binary {
+        op: SpacePredicateBinOp::Eq,
+        lhs: Box::new(sender_slot),
+        rhs: Box::new(receiver_slot),
+    });
+
+    let tag_spec = SpaceDomainSpec {
+        space_def_id: tag_def,
+        type_param_names: Vec::new(),
+        axes: vec![SpaceAxisSpec {
+            def_id: DefId(500),
+            origin: None,
+            name: tag_sym,
+            order: 0,
+            ty: u_ty,
+            domain: SpaceAxisDomain::IntRange {
+                start: SpaceAxisValue::Int(0),
+                end: SpaceAxisValue::Int(2),
+                inclusive: false,
+                step: 1,
+            },
+            extent: types.intern_index(IndexExpr::Literal(2)),
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    let link_spec = SpaceDomainSpec {
+        space_def_id: link_def,
+        type_param_names: Vec::new(),
+        axes: vec![
+            SpaceAxisSpec {
+                def_id: DefId(501),
+                origin: None,
+                name: sender_sym,
+                order: 0,
+                ty: worker_pt,
+                domain: SpaceAxisDomain::Space(crate::SpaceRef::Named(worker_def)),
+                extent: types.intern_index(IndexExpr::Literal(32)),
+                requires_runtime_uniqueness_check: false,
+            },
+            SpaceAxisSpec {
+                def_id: DefId(502),
+                origin: None,
+                name: receiver_sym,
+                order: 1,
+                ty: worker_pt,
+                domain: SpaceAxisDomain::Space(crate::SpaceRef::Named(worker_def)),
+                extent: types.intern_index(IndexExpr::Literal(32)),
+                requires_runtime_uniqueness_check: false,
+            },
+        ],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::and(same_team, distinct_slot),
+    };
+
+    assert_eq!(
+        link_spec.eval_predicate(&[SpaceAxisValue::Int(0), SpaceAxisValue::Int(1)]),
+        Err(SpacePredicateEvalError::UnsupportedDomain)
+    );
+
+    let tagged = tag_spec.product(&link_spec).expect("Tag × Link product");
+    assert_eq!(tagged.rank(), 3);
+    assert_eq!(
+        tagged.predicate,
+        SpacePredicateExpr::and(
+            SpacePredicateExpr::Binary {
+                op: SpacePredicateBinOp::Eq,
+                lhs: Box::new(SpacePredicateExpr::Projection {
+                    axis: 1,
+                    steps: vec![SpacePredicateProjectionStep::Axis {
+                        order: 0,
+                        name: team_sym,
+                    }],
+                    ty: u_ty,
+                }),
+                rhs: Box::new(SpacePredicateExpr::Projection {
+                    axis: 2,
+                    steps: vec![SpacePredicateProjectionStep::Axis {
+                        order: 0,
+                        name: team_sym,
+                    }],
+                    ty: u_ty,
+                }),
+            },
+            SpacePredicateExpr::not(SpacePredicateExpr::Binary {
+                op: SpacePredicateBinOp::Eq,
+                lhs: Box::new(SpacePredicateExpr::Projection {
+                    axis: 1,
+                    steps: vec![SpacePredicateProjectionStep::Axis {
+                        order: 1,
+                        name: slot_sym,
+                    }],
+                    ty: u_ty,
+                }),
+                rhs: Box::new(SpacePredicateExpr::Projection {
+                    axis: 2,
+                    steps: vec![SpacePredicateProjectionStep::Axis {
+                        order: 1,
+                        name: slot_sym,
+                    }],
+                    ty: u_ty,
+                }),
+            }),
+        )
+    );
+
+    types.register_space_domain(link_def, link_spec);
+    types.remap_space_metadata_symbols(|sym| Symbol(sym.0 + 100));
+    let remapped = types.space_domain(link_def).expect("remapped Link");
+    let SpacePredicateExpr::Binary { lhs, .. } = &remapped.predicate else {
+        panic!("expected conjunction");
+    };
+    let SpacePredicateExpr::Binary { lhs: s_team, .. } = lhs.as_ref() else {
+        panic!("expected equality");
+    };
+    assert_eq!(
+        s_team.as_ref(),
+        &SpacePredicateExpr::Projection {
+            axis: 0,
+            steps: vec![SpacePredicateProjectionStep::Axis {
+                order: 0,
+                name: Symbol(110),
+            }],
+            ty: u_ty,
+        }
+    );
+}

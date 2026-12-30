@@ -47,7 +47,8 @@ use radix_parser::parse;
 use radix_syntax::TypeFormLevel;
 use radix_syntax::{BlockStmt, CommentLine, ElseClause, IfBody, IfStmt, Stmt, StmtKind, Visitor, walk_stmt};
 use radix_types::{
-    AppliedArg, BitsWidth, GenericPolicyArg, Primitive, SpaceAxisValue, SpacePredicateExpr, SpaceRef, Type, TypeId,
+    AppliedArg, BitsWidth, GenericPolicyArg, Primitive, SpaceAxisValue, SpacePredicateExpr,
+    SpacePredicateProjectionStep, SpaceRef, Type, TypeId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1880,6 +1881,22 @@ fn space_predicate_shape(analysis: &AnalyzedModule, predicate: &SpacePredicateEx
     match predicate {
         SpacePredicateExpr::Value(value) => space_axis_value_shape(analysis, value),
         SpacePredicateExpr::Axis(order) => format!("axis:{order}"),
+        SpacePredicateExpr::Projection { axis, steps, ty } => {
+            let steps = steps
+                .iter()
+                .map(|step| match step {
+                    SpacePredicateProjectionStep::Axis { order, name } => {
+                        format!("axis:{order}:{}", analysis.interner.resolve(*name))
+                    }
+                    SpacePredicateProjectionStep::Method { order, name } => {
+                        format!("method:{order}:{}", analysis.interner.resolve(*name))
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            let ty_shape = canonical_type_shape(analysis, *ty, &mut BTreeSet::new());
+            format!("projection<{axis};[{steps}];{ty_shape}>")
+        }
         SpacePredicateExpr::Unary { op, operand } => {
             format!("unary<{op:?};{}>", space_predicate_shape(analysis, operand))
         }

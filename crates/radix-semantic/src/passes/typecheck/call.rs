@@ -1284,7 +1284,12 @@ impl TypeChecker<'_> {
             .peel_access_marker(self.resolve_inferred_type(receiver_ty))
             .1;
         if let Type::Point(space_ref) = self.types.get(receiver_payload).clone()
-            && let Some(domain) = self.types.space_ref_base_domain(&space_ref)
+            && let Some(domain) = self
+                .types
+                .resolve_space_ref_domain(&space_ref)
+                .ok()
+                .flatten()
+                .or_else(|| self.types.space_ref_base_domain(&space_ref).cloned())
             && let Some(method) = domain.method(*name)
         {
             let return_ty = method.return_ty;

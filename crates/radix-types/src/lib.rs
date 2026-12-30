@@ -184,7 +184,8 @@ pub use space::{
     MemberOrdinal, SpaceAxisDomain, SpaceAxisSpec, SpaceAxisValue, SpaceCapacityError,
     SpaceCardinality, SpaceCardinalityUnknownReason, SpaceCoordinateCodec, SpaceDecodeError,
     SpaceDenseLayout, SpaceDomainMetrics, SpaceDomainSpec, SpaceMethodSpec, SpacePredicateBinOp,
-    SpacePredicateEvalError, SpacePredicateExpr, SpacePredicateUnOp, SpaceSpecializeError,
+    SpacePredicateEvalError, SpacePredicateExpr, SpacePredicateProjectionStep, SpacePredicateUnOp,
+    SpaceSpecializeError,
 };
 /// Semantic type carriers, arena storage, and type-family catalogs, defined in `types.rs`.
 pub use types::{

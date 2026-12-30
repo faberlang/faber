@@ -32,7 +32,8 @@ use radix_hir::{
 };
 use radix_lexer::Symbol;
 use radix_types::{
-    AppliedArg, GenericPolicyArg, Primitive, SpaceAxisValue, SpacePredicateExpr, SpaceRef, Type, TypeId, TypeTable,
+    AppliedArg, GenericPolicyArg, Primitive, SpaceAxisValue, SpacePredicateExpr, SpacePredicateProjectionStep,
+    SpaceRef, Type, TypeId, TypeTable,
 };
 use std::fmt::Write as _;
 
@@ -279,6 +280,21 @@ fn space_predicate_debug(predicate: &SpacePredicateExpr) -> String {
     match predicate {
         SpacePredicateExpr::Value(value) => format!("Value({})", space_axis_value_debug(value)),
         SpacePredicateExpr::Axis(order) => format!("Axis({order})"),
+        SpacePredicateExpr::Projection { axis, steps, ty } => {
+            let steps = steps
+                .iter()
+                .map(|step| match step {
+                    SpacePredicateProjectionStep::Axis { order, name } => {
+                        format!("Axis {{ order: {order}, name: Symbol({}) }}", name.0)
+                    }
+                    SpacePredicateProjectionStep::Method { order, name } => {
+                        format!("Method {{ order: {order}, name: Symbol({}) }}", name.0)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("Projection {{ axis: {axis}, steps: [{steps}], ty: TypeId({}) }}", ty.0)
+        }
         SpacePredicateExpr::Unary { op, operand } => {
             format!("Unary {{ op: {op:?}, operand: {} }}", space_predicate_debug(operand))
         }

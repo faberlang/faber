@@ -617,3 +617,364 @@ space S {
         "[edge]",
     );
 }
+
+#[test]
+fn nested_point_projections_and_inner_method_typecheck_and_normalize() {
+    use radix_types::{
+        Primitive, SpaceCardinality, SpaceCardinalityUnknownReason, SpacePredicateBinOp,
+        SpacePredicateProjectionStep, SpacePredicateUnOp,
+    };
+
+    let fixture = analyze_ok_en(
+        r#"
+space Worker {
+    axis unsigned team ∈ 0 ‥ 4
+    axis unsigned slot ∈ 0 ‥ 8
+    fn key() → unsigned ∴ team * 8 + slot
+}
+
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+    with sender.team ≡ receiver.team
+    without sender.slot ≡ receiver.slot
+    with sender.key() ≺ 32
+}
+
+space Tag {
+    axis unsigned tag ∈ 0 ‥ 2
+}
+
+space LinkAlias = Link
+space RefinedLink = Link {
+    with sender.slot ≺ 4
+}
+space RefinedAlias = LinkAlias {
+    without sender.key() ≡ 0
+}
+space TaggedLink = Tag × Link
+space RefinedTagged = (Tag × Link) {
+    with sender.team ≡ receiver.team
+    without sender.slot ≡ receiver.slot
+}
+space TaggedInlineRefine = Tag × (Link {
+    with sender.key() ≻ 0
+})
+
+fn project_all(point<Link> link, point<Tag × Link> tagged) → unsigned {
+    let unsigned t1 ← link.sender.team
+    let unsigned s1 ← link.receiver.slot
+    let unsigned k1 ← link.sender.key()
+    let unsigned t2 ← tagged.sender.team
+    let unsigned s2 ← tagged.receiver.slot
+    let unsigned k2 ← tagged.sender.key()
+    return t1 + s1 + k1 + t2 + s2 + k2
+}
+"#,
+    );
+
+    let interner = &fixture.interner;
+    let types = &fixture.result.types;
+    let u_ty = types.primitive(Primitive::Unsigned);
+    let team = interner.lookup("team").expect("team");
+    let slot = interner.lookup("slot").expect("slot");
+    let key = interner.lookup("key").expect("key");
+
+    let proj_axis = |axis, order, name| SpacePredicateExpr::Projection {
+        axis,
+        steps: vec![SpacePredicateProjectionStep::Axis { order, name }],
+        ty: u_ty,
+    };
+    let proj_method = |axis, order, name| SpacePredicateExpr::Projection {
+        axis,
+        steps: vec![SpacePredicateProjectionStep::Method { order, name }],
+        ty: u_ty,
+    };
+    let link_pred_at = |offset: u32| {
+        let same_team = SpacePredicateExpr::Binary {
+            op: SpacePredicateBinOp::Eq,
+            lhs: Box::new(proj_axis(offset, 0, team)),
+            rhs: Box::new(proj_axis(offset + 1, 0, team)),
+        };
+        let distinct_slot = SpacePredicateExpr::Unary {
+            op: SpacePredicateUnOp::Not,
+            operand: Box::new(SpacePredicateExpr::Binary {
+                op: SpacePredicateBinOp::Eq,
+                lhs: Box::new(proj_axis(offset, 1, slot)),
+                rhs: Box::new(proj_axis(offset + 1, 1, slot)),
+            }),
+        };
+        let key_bound = SpacePredicateExpr::Binary {
+            op: SpacePredicateBinOp::Lt,
+            lhs: Box::new(proj_method(offset, 0, key)),
+            rhs: Box::new(SpacePredicateExpr::Value(SpaceAxisValue::Int(32))),
+        };
+        SpacePredicateExpr::and(SpacePredicateExpr::and(same_team, distinct_slot), key_bound)
+    };
+
+    let link = space_spec(&fixture, "Link");
+    assert_eq!(link.predicate, link_pred_at(0));
+    let link_metrics = link.metrics(types).expect("Link metrics");
+    assert!(matches!(
+        link_metrics.cardinality,
+        SpaceCardinality::Unknown {
+            reason: SpaceCardinalityUnknownReason::PredicateError(
+                SpacePredicateEvalError::UnsupportedDomain
+            )
+        }
+    ));
+
+    // Alias preserves distinct endpoints (0 vs 1).
+    let link_alias = space_spec(&fixture, "LinkAlias");
+    assert_eq!(link_alias.predicate, link_pred_at(0));
+
+    // Inline refinement on Link preserves original distinct endpoints and adds the new clause.
+    let refined_link = space_spec(&fixture, "RefinedLink");
+    assert_eq!(
+        refined_link.predicate,
+        SpacePredicateExpr::and(
+            link_pred_at(0),
+            SpacePredicateExpr::Binary {
+                op: SpacePredicateBinOp::Lt,
+                lhs: Box::new(proj_axis(0, 1, slot)),
+                rhs: Box::new(SpacePredicateExpr::Value(SpaceAxisValue::Int(4))),
+            },
+        )
+    );
+
+    // Inline refinement on alias preserves distinct endpoints and adds method constraint.
+    let refined_alias = space_spec(&fixture, "RefinedAlias");
+    assert_eq!(
+        refined_alias.predicate,
+        SpacePredicateExpr::and(
+            link_pred_at(0),
+            SpacePredicateExpr::not(SpacePredicateExpr::Binary {
+                op: SpacePredicateBinOp::Eq,
+                lhs: Box::new(proj_method(0, 0, key)),
+                rhs: Box::new(SpacePredicateExpr::Value(SpaceAxisValue::Int(0))),
+            }),
+        )
+    );
+
+    // Outer Cartesian product shifts outer axis indices (0→1, 1→2) while keeping inner orders 0/1.
+    let tagged = space_spec(&fixture, "TaggedLink");
+    assert_eq!(tagged.rank(), 3);
+    assert_eq!(tagged.predicate, link_pred_at(1));
+
+    // Refinement directly over an outer product keeps shifted endpoints (1 vs 2).
+    let refined_tagged = space_spec(&fixture, "RefinedTagged");
+    assert_eq!(
+        refined_tagged.predicate,
+        SpacePredicateExpr::and(
+            link_pred_at(1),
+            SpacePredicateExpr::and(
+                SpacePredicateExpr::Binary {
+                    op: SpacePredicateBinOp::Eq,
+                    lhs: Box::new(proj_axis(1, 0, team)),
+                    rhs: Box::new(proj_axis(2, 0, team)),
+                },
+                SpacePredicateExpr::not(SpacePredicateExpr::Binary {
+                    op: SpacePredicateBinOp::Eq,
+                    lhs: Box::new(proj_axis(1, 1, slot)),
+                    rhs: Box::new(proj_axis(2, 1, slot)),
+                }),
+            ),
+        )
+    );
+
+    // Outer product with an inline-refined right operand shifts both base and inline predicates.
+    let tagged_inline = space_spec(&fixture, "TaggedInlineRefine");
+    assert_eq!(
+        tagged_inline.predicate,
+        SpacePredicateExpr::and(
+            link_pred_at(1),
+            SpacePredicateExpr::Binary {
+                op: SpacePredicateBinOp::Gt,
+                lhs: Box::new(proj_method(1, 0, key)),
+                rhs: Box::new(SpacePredicateExpr::Value(SpaceAxisValue::Int(0))),
+            },
+        )
+    );
+}
+
+#[test]
+fn nested_point_projections_reject_unknown_members_bare_fallback_and_bad_comparisons() {
+    let assert_unknown_axis = |diag: &crate::SemanticError, axis: &str, spatium: &str| {
+        assert!(
+            diag.args
+                .iter()
+                .any(|arg| arg.name == "axis" && arg.value == axis)
+                && diag
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "spatium" && arg.value == spatium),
+            "unexpected args: {:?}",
+            diag.args
+        );
+    };
+
+    // Unknown inner member in predicate.
+    let unknown_pred = r#"
+space Worker {
+    axis unsigned team ∈ 0 ‥ 4
+}
+space Link {
+    axis point<Worker> sender ∈ Worker
+    with sender.missing ≡ 0
+}
+"#;
+    let res_unknown = analyze_source_en(unknown_pred);
+    let unknown_diag = expect_error_diag_at_snippet(
+        &res_unknown,
+        unknown_pred,
+        DiagnosticId::SpacePointUnknownAxis,
+        "sender",
+    );
+    assert_unknown_axis(unknown_diag, "missing", "Worker");
+
+    // Qualified field must never fall back to an unrelated outer bare axis with the same name.
+    let bare_fallback_pred = r#"
+space Worker {
+    axis unsigned team ∈ 0 ‥ 4
+}
+space Outer {
+    axis unsigned bogus ∈ 0 ‥ 4
+    axis point<Worker> sender ∈ Worker
+    with sender.bogus ≡ 0
+}
+"#;
+    let res_fallback_pred = analyze_source_en(bare_fallback_pred);
+    let fallback_diag = expect_error_diag_at_snippet(
+        &res_fallback_pred,
+        bare_fallback_pred,
+        DiagnosticId::SpacePointUnknownAxis,
+        "sender",
+    );
+    assert_unknown_axis(fallback_diag, "bogus", "Worker");
+
+    // Same non-fallback rule in ordinary expressions.
+    let bare_fallback_expr = r#"
+space Worker {
+    axis unsigned team ∈ 0 ‥ 4
+}
+space Outer {
+    axis unsigned bogus ∈ 0 ‥ 4
+    axis point<Worker> sender ∈ Worker
+}
+fn read_bad(point<Outer> p) → unsigned ∴ p.sender.bogus
+"#;
+    let res_fallback_expr = analyze_source_en(bare_fallback_expr);
+    let fallback_expr_diag = expect_error_diag_at_snippet(
+        &res_fallback_expr,
+        bare_fallback_expr,
+        DiagnosticId::SpacePointUnknownAxis,
+        "p.sender",
+    );
+    assert_unknown_axis(fallback_expr_diag, "bogus", "Worker");
+
+    // Incompatible comparison between projected coordinate and string literal.
+    let bad_cmp_lit = r#"
+space Worker {
+    axis unsigned team ∈ 0 ‥ 4
+}
+space Link {
+    axis point<Worker> sender ∈ Worker
+    with sender.team ≡ "nope"
+}
+"#;
+    let res_bad_cmp_lit = analyze_source_en(bad_cmp_lit);
+    assert!(
+        !res_bad_cmp_lit.success(),
+        "expected incompatible comparison error"
+    );
+    let cmp_diag = res_bad_cmp_lit
+        .result
+        .diagnostics
+        .iter()
+        .find(|d| d.is_error())
+        .expect("error diagnostic for incompatible comparison");
+    assert_eq!(
+        &bad_cmp_lit[cmp_diag.span.start as usize..cmp_diag.span.end as usize],
+        "sender.team",
+    );
+
+    // Incompatible comparison between scalar inner coordinate and whole point coordinate.
+    let bad_cmp_point = r#"
+space Worker {
+    axis unsigned team ∈ 0 ‥ 4
+}
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+    with sender.team ≡ receiver
+}
+"#;
+    let res_bad_cmp_point = analyze_source_en(bad_cmp_point);
+    assert!(
+        !res_bad_cmp_point.success(),
+        "expected incompatible scalar-vs-point comparison error"
+    );
+    let pt_diag = res_bad_cmp_point
+        .result
+        .diagnostics
+        .iter()
+        .find(|d| d.is_error())
+        .expect("error diagnostic for scalar-vs-point comparison");
+    assert_eq!(
+        &bad_cmp_point[pt_diag.span.start as usize..pt_diag.span.end as usize],
+        "sender.team",
+    );
+
+    // Method call with arguments inside space predicate stays forbidden.
+    let method_with_arg = r#"
+space Worker {
+    axis unsigned team ∈ 0 ‥ 4
+    fn key() → unsigned ∴ team
+}
+space Link {
+    axis point<Worker> sender ∈ Worker
+    with sender.key(1) ≡ 0
+}
+"#;
+    let res_method_arg = analyze_source_en(method_with_arg);
+    assert!(
+        !res_method_arg.success(),
+        "expected method call with argument to be rejected"
+    );
+    assert!(
+        res_method_arg
+            .result
+            .diagnostics
+            .iter()
+            .any(|d| d.is_error()
+                && d.diagnostic_id == Some(DiagnosticId::SpacePredicateCallForbidden)),
+        "expected SpacePredicateCallForbidden, got: {:?}",
+        res_method_arg.result.diagnostics
+    );
+
+    // Bare inner method name without call parens is rejected cleanly.
+    let bare_method = r#"
+space Worker {
+    axis unsigned team ∈ 0 ‥ 4
+    fn key() → unsigned ∴ team
+}
+space Link {
+    axis point<Worker> sender ∈ Worker
+    with sender.key ≡ 0
+}
+"#;
+    let res_bare_method = analyze_source_en(bare_method);
+    assert!(
+        !res_bare_method.success(),
+        "expected bare inner method name to be rejected"
+    );
+    assert!(
+        res_bare_method
+            .result
+            .diagnostics
+            .iter()
+            .any(|d| d.is_error()),
+        "expected error diagnostic, got: {:?}",
+        res_bare_method.result.diagnostics
+    );
+}
