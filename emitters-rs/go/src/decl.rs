@@ -1498,8 +1498,7 @@ fn write_stdio_write_shim(name: &str, shim: StdioWriteShim, writer: &mut CodeWri
 }
 
 fn is_compiler_consumed_import(path: &str) -> bool {
-    path.starts_with("norma:")
-        || path.starts_with("faber:")
+    radix_codegen_shared::library_module::strip_stdlib_module_prefix(path).is_some()
         || path.starts_with("norma/")
         || path.starts_with("./")
         || path.starts_with("../")

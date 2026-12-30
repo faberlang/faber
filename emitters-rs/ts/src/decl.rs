@@ -28,7 +28,9 @@ use crate::stmt::generate_function_block;
 use crate::types::{register_class_param_copies, type_to_ts};
 use handroll::{FxHashMap, FxHashSet};
 use radix_codegen_shared::kernel_admission::reject_kernel_role_function;
-use radix_codegen_shared::library_module::library_specifier_to_relative;
+use radix_codegen_shared::library_module::{
+    is_stdlib_module, library_specifier_to_relative, strip_stdlib_module_prefix,
+};
 use radix_codegen_shared::names::{BindingKind, prefixed_binding_name};
 use radix_codegen_shared::runtime_api::{DUP_DUPLICATE, VARIANT_VALUE};
 use radix_codegen_shared::{CodeWriter, CodegenError};
@@ -846,7 +848,7 @@ pub fn generate_import(
     // bind the standalone console operations to the runtime instead.
     if !codegen.provider_imports_carried() && !import.selective && import.items.len() == 1 {
         let binding = codegen.resolve_ident(import.items[0].alias.unwrap_or(import.items[0].name));
-        if matches!(path, "norma:fault" | "faber:fault") {
+        if is_stdlib_module(path, "fault") {
             // IoFault is a type-only runtime export; unsupported fault values still
             // fail type checking rather than becoming fabricated constructors.
             writer.writeln(&format!(
@@ -854,7 +856,7 @@ pub fn generate_import(
             ));
             return Ok(());
         }
-        if matches!(path, "norma:console" | "faber:console") {
+        if is_stdlib_module(path, "console") {
             let runtime = format!("__faber_console_{}", import.items[0].def_id.0);
             writer.writeln(&format!(
                 "import {{ console as {runtime} }} from \"@faber/runtime\";"
@@ -903,7 +905,7 @@ pub fn generate_import(
             return Ok(());
         }
     }
-    if matches!(path, "norma:text" | "faber:text")
+    if is_stdlib_module(path, "text")
         && !import.selective
         && import.items.len() == 1
         && !codegen.import_binding_is_used(import.items[0].def_id)
@@ -918,10 +920,7 @@ pub fn generate_import(
     // A built Node project emits the provider module each namespace binding
     // calls into, so those imports are kept there.
     if !codegen.provider_imports_carried()
-        && matches!(
-            path,
-            "norma:time" | "faber:time" | "norma:json" | "faber:json"
-        )
+        && matches!(strip_stdlib_module_prefix(path), Some("time" | "json"))
     {
         return Ok(());
     }
@@ -1014,12 +1013,7 @@ fn generate_norma_console_selective_import(
     import: &HirImport,
     writer: &mut CodeWriter,
 ) -> bool {
-    if !import.selective
-        || !matches!(
-            codegen.resolve_symbol(import.path),
-            "norma:console" | "faber:console"
-        )
-    {
+    if !import.selective || !is_stdlib_module(codegen.resolve_symbol(import.path), "console") {
         return false;
     }
     let Some(first) = import.items.first() else {
@@ -1086,10 +1080,7 @@ fn module_specifier(path: &str) -> String {
             format!("{path}.js")
         };
     }
-    if let Some(module) = path
-        .strip_prefix("norma:")
-        .or_else(|| path.strip_prefix("faber:"))
-    {
+    if let Some(module) = strip_stdlib_module_prefix(path) {
         return format!("./norma-{}.js", module.replace('/', "-"));
     }
     path.to_owned()

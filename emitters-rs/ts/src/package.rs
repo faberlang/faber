@@ -5,6 +5,7 @@ use crate::TsCodegen;
 use crate::package_merge::merge_package_modules;
 use crate::protocol::Refusal;
 use radix_codegen_shared::Codegen;
+use radix_codegen_shared::library_module::strip_stdlib_module_prefix;
 use radix_hir::HirItemKind;
 use radix_hir_fhir::artifact::{FileExportSnapshot, GpuBuiltinWire};
 use radix_hir_fhir::emitter_package::{EmitterPackage, load_units};
@@ -476,15 +477,8 @@ fn first_provider_failure(providers: &BTreeMap<String, LoadedProviderEntry>) -> 
 
 pub(crate) fn is_inline_runtime_provider(name: &str) -> bool {
     matches!(
-        name,
-        "norma:console"
-            | "faber:console"
-            | "norma:fault"
-            | "faber:fault"
-            | "norma:time"
-            | "faber:time"
-            | "norma:json"
-            | "faber:json"
+        strip_stdlib_module_prefix(name),
+        Some("console" | "fault" | "time" | "json")
     )
 }
 

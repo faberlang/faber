@@ -33,6 +33,7 @@ use crate::stmt;
 use handroll::{FxHashMap, FxHashSet};
 use radix_codegen_shared::cli_ir;
 use radix_codegen_shared::hygiene::TempScope;
+use radix_codegen_shared::library_module::is_stdlib_module;
 use radix_codegen_shared::names::{
     BindingKind, MissingDefError, NameCatalog, collect_names, prefixed_binding_name,
 };
@@ -899,12 +900,10 @@ impl<'a> TsCodegen<'a> {
         let HirExpressionKind::Path(module) = namespace.kind else {
             return false;
         };
-        self.import_paths.get(&module).is_some_and(|path| {
-            matches!(
-                self.resolve_symbol(*path),
-                "norma:console" | "faber:console"
-            )
-        }) && matches!(self.resolve_symbol(*member), "out" | "err")
+        self.import_paths
+            .get(&module)
+            .is_some_and(|path| is_stdlib_module(self.resolve_symbol(*path), "console"))
+            && matches!(self.resolve_symbol(*member), "out" | "err")
     }
 
     /// Intrinsic routing reads the source binding, never its hygienic target spelling.

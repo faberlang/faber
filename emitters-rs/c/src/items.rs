@@ -29,6 +29,7 @@ use crate::{Emitter, Local};
 use handroll::FxHashSet;
 use radix_codegen_shared::CodegenError;
 use radix_codegen_shared::ident::sanitize_ident;
+use radix_codegen_shared::library_module::is_stdlib_module;
 use radix_codegen_shared::names::prefixed_binding_name;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
@@ -911,8 +912,9 @@ impl Emitter<'_> {
                     }
                 }
                 HirItemKind::Import(import) => {
-                    if import.target.is_none() && !import.selective
-                        && matches!(self.names.resolve_symbol(import.path), "norma:console" | "faber:console")
+                    if import.target.is_none()
+                        && !import.selective
+                        && is_stdlib_module(self.names.resolve_symbol(import.path), "console")
                     {
                         self.console_bindings.extend(import.items.iter().map(|item| item.def_id));
                     } else if let Some(rejection) = self.import_rejection(import) {
