@@ -2840,3 +2840,220 @@ fn applied_struct_recursive_self_ref_and_refusals() {
         );
     }
 }
+
+#[test]
+fn aliased_point_construct_lowers_and_projects() {
+    use radix_types::{
+        SpaceAxisDomain, SpaceAxisSpec, SpaceAxisValue, SpaceDomainSpec, SpacePredicateExpr,
+        SpaceRef,
+    };
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sym_x = interner.intern("x");
+    let sym_y = interner.intern("y");
+    let i64_t = int_ty(&mut types, NumericWidth::I64);
+    let space_def = DefId(9100);
+    let domain_x = SpaceAxisDomain::IntRange {
+        start: SpaceAxisValue::Int(0),
+        end: SpaceAxisValue::Int(100),
+        inclusive: true,
+        step: 1,
+    };
+    let domain_y = SpaceAxisDomain::IntRange {
+        start: SpaceAxisValue::Int(0),
+        end: SpaceAxisValue::Int(100),
+        inclusive: true,
+        step: 1,
+    };
+    let extent_x = domain_x.compute_extent(&mut types).expect("x extent");
+    let extent_y = domain_y.compute_extent(&mut types).expect("y extent");
+    let spec = SpaceDomainSpec {
+        space_def_id: space_def,
+        type_param_names: Vec::new(),
+        axes: vec![
+            SpaceAxisSpec {
+                def_id: DefId(9101),
+                origin: None,
+                name: sym_x,
+                order: 0,
+                ty: i64_t.semantic_id(),
+                domain: domain_x,
+                extent: extent_x,
+                requires_runtime_uniqueness_check: false,
+            },
+            SpaceAxisSpec {
+                def_id: DefId(9102),
+                origin: None,
+                name: sym_y,
+                order: 1,
+                ty: i64_t.semantic_id(),
+                domain: domain_y,
+                extent: extent_y,
+                requires_runtime_uniqueness_check: false,
+            },
+        ],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    types.register_space_domain(space_def, spec);
+
+    let point_ty = types.point(SpaceRef::Named(space_def));
+    let inner_alias = types.intern(Type::Alias(DefId(9103), point_ty));
+    let outer_alias = MirType::semantic(types.intern(Type::Alias(DefId(9104), inner_alias)));
+
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![
+                MirParam {
+                    local: MirLocalId(0),
+                    name: None,
+                    ty: i64_t,
+                    mode: MirParamMode::Owned,
+                    span: span(),
+                },
+                MirParam {
+                    local: MirLocalId(1),
+                    name: None,
+                    ty: i64_t,
+                    mode: MirParamMode::Owned,
+                    span: span(),
+                },
+            ],
+            locals: vec![
+                local(0, i64_t),
+                local(1, i64_t),
+                local(2, outer_alias),
+                local(3, i64_t),
+            ],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    construct(
+                        place(2),
+                        MirAggregate {
+                            kind: MirAggregateKind::Point,
+                            ty: outer_alias,
+                            fields: MirAggregateFields::Ordered(vec![
+                                MirAggregateItem::Operand(MirOperand::Place(place(0))),
+                                MirAggregateItem::Operand(MirOperand::Place(place(1))),
+                            ]),
+                        },
+                    ),
+                    assign(
+                        place(3),
+                        MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::Sub,
+                                lhs: MirOperand::Place(projected(
+                                    2,
+                                    vec![MirProjection::Field(sym_x)],
+                                )),
+                                rhs: MirOperand::Place(projected(
+                                    2,
+                                    vec![MirProjection::Field(sym_y)],
+                                )),
+                            },
+                            ty: i64_t,
+                            span: span(),
+                        },
+                    ),
+                ],
+                terminator: ret(3),
+                span: span(),
+            }],
+            return_ty: i64_t,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span: span(),
+        }],
+    };
+
+    // `radix-mir`'s validator rejects unpeeled `Type::Alias` wrapping `Type::Point` in
+    // `validate_point_aggregate` and `project_field`, while `radix-mir-lower` can emit the
+    // original aliased `point_ty` after normalizing it. Call `lower_function` directly to
+    // verify `lower_construct` (and field projection) peel chained aliases end-to-end.
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let i64_info = scalar(Ty::I64, ScalarPolicy::TrappingSigned, 64);
+    let i64_repr = ValueRepr::Scalar(i64_info);
+    let sig_info = FnSigInfo {
+        lir_id: FuncId(0),
+        sig: Sig {
+            params: vec![Ty::I64, Ty::I64],
+            rets: vec![Ty::I64],
+            cc: CallConv::FaberFast,
+        },
+        param_reprs: vec![i64_repr.clone(), i64_repr.clone()],
+        param_by_ref: vec![false, false],
+        param_tys: vec![i64_t.semantic_id(), i64_t.semantic_id()],
+        ret_repr: i64_repr,
+        ret_out: false,
+        err_repr: None,
+        err_out: false,
+        has_closure_env: false,
+        env_local: None,
+        is_generator: false,
+    };
+    let fn_map = HashMap::from([(MirFunctionId(0), sig_info.clone())]);
+    let def_index = HashMap::new();
+    let closure_envs = HashMap::new();
+    let channel_handles = HashSet::new();
+    let handler_targets = HashMap::new();
+    let handler_routes = HashSet::new();
+    let mut aux = structural_eq_helper::AuxFuncs::new(1);
+    let mut data = DataTable::new();
+    let mut imports = ImportTable::new(false);
+    let lowered_fn = lower_function(
+        &program.functions[0],
+        "aliased_point_construct".into(),
+        &sig_info,
+        &fn_map,
+        &def_index,
+        &closure_envs,
+        &mut aux,
+        false,
+        None,
+        &channel_handles,
+        &handler_targets,
+        &handler_routes,
+        &ctx,
+        &types,
+        Some(&interner),
+        &mut data,
+        &mut imports,
+        LowerConfig {
+            thread_arena: false,
+            inline_host_rt: false,
+        },
+    )
+    .expect("aliased point construct lowers");
+    let lir = Program {
+        name: "aliased_point_test".into(),
+        data: data.into_vec(),
+        imports: imports.into_vec(),
+        functions: vec![lowered_fn],
+        entries: vec![radix_lir::Entry {
+            name: "aliased_point_construct".into(),
+            func: FuncId(0),
+            kind: radix_lir::EntryKind::Export,
+        }],
+    };
+    let checked = validate(&lir).expect("valid lir");
+    let out = run(
+        &checked,
+        FuncId(0),
+        &[Scalar::I64(42), Scalar::I64(10)],
+        &mut NoopHost,
+    )
+    .expect("oracle run");
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I64(32)]));
+}

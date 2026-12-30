@@ -1674,8 +1674,10 @@ impl FnLowerer<'_> {
                 MirAggregateFields::Ordered(items),
                 ValueRepr::Physical(layout),
             ) => {
-                let radix_types::Type::Point(space) = self.types.get(aggregate.ty.semantic_id())
-                else {
+                let Some(ty_id) = peel_aliases(self.mir_ctx, aggregate.ty.semantic_id()) else {
+                    return Err(refuse("recursive-type-alias", &self.name));
+                };
+                let radix_types::Type::Point(space) = self.types.get(ty_id) else {
                     return Err(refuse("point-type", &self.name));
                 };
                 let domain = self
