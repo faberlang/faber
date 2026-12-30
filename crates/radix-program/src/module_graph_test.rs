@@ -213,40 +213,104 @@ fn library_edges_retain_first_record_and_distinguish_keys() {
 
 #[test]
 fn source_closure_inventory_is_order_independent_and_deduplicated() {
-    use std::path::PathBuf;
-
+    let main_path = PathBuf::from("/pkg/main.fab");
+    let direct_path = PathBuf::from("/pkg/direct.fab");
+    let transitive_path = PathBuf::from("/pkg/transitive.fab");
+    let math_path = PathBuf::from("/libs/norma/math.fab");
     let roots = [
-        PathBuf::from("/pkg/main.fab"),
-        PathBuf::from("/pkg/direct.fab"),
-        PathBuf::from("/pkg/transitive.fab"),
+        main_path.clone(),
+        direct_path.clone(),
+        transitive_path.clone(),
     ];
+    let path_to_id = BTreeMap::from([
+        (main_path.clone(), module_id("main")),
+        (direct_path.clone(), module_id("direct")),
+        (transitive_path.clone(), module_id("transitive")),
+    ]);
     let edges = [
-        SourceClosureEdge::local(roots[0].clone(), "direct".to_owned(), roots[1].clone()),
-        SourceClosureEdge::local(roots[1].clone(), "transitive".to_owned(), roots[2].clone()),
-        SourceClosureEdge::library(
-            roots[0].clone(),
-            "math".to_owned(),
-            PathBuf::from("/libs/norma/math.fab"),
+        SourceClosureEdge::local(main_path.clone(), "direct".to_owned(), direct_path.clone()),
+        SourceClosureEdge::local(
+            direct_path.clone(),
+            "transitive".to_owned(),
+            transitive_path.clone(),
         ),
+        SourceClosureEdge::library(main_path.clone(), "math".to_owned(), math_path.clone()),
     ];
+    let math_binding = LibraryImportBinding {
+        binding: "math".to_owned(),
+        selective: false,
+        visibility: Visibility::Public,
+        import_span: Span::new(10, 11),
+        module: ResolvedLibraryModule::new(
+            "norma",
+            vec!["math".to_owned()],
+            math_path.display().to_string(),
+        ),
+    };
 
-    let mut forward = ModuleGraph::default();
-    for root in &roots {
-        forward.record_source_root(root.clone());
-    }
-    for edge in &edges {
-        forward.record_source_edge(edge.clone());
-        // Repeated edges deduplicate.
-        forward.record_source_edge(edge.clone());
-    }
+    let build = |order: &[usize]| {
+        let mut builder = ModuleGraphBuilder::new(&path_to_id);
+        let registered: BTreeMap<PathBuf, SourceRoot> = if order[0] == 0 {
+            roots
+                .iter()
+                .map(|root| (root.clone(), builder.record_root(root).expect("mapped")))
+                .collect()
+        } else {
+            roots
+                .iter()
+                .rev()
+                .map(|root| (root.clone(), builder.record_root(root).expect("mapped")))
+                .collect()
+        };
+        for &idx in order {
+            match idx {
+                0 => {
+                    builder.insert_local(
+                        &registered[&main_path],
+                        "direct".to_owned(),
+                        direct_path.clone(),
+                    );
+                    // Repeated edges deduplicate in both graph and inventory.
+                    builder.insert_local(
+                        &registered[&main_path],
+                        "direct".to_owned(),
+                        direct_path.clone(),
+                    );
+                }
+                1 => {
+                    builder.insert_local(
+                        &registered[&direct_path],
+                        "transitive".to_owned(),
+                        transitive_path.clone(),
+                    );
+                    builder.insert_local(
+                        &registered[&direct_path],
+                        "transitive".to_owned(),
+                        transitive_path.clone(),
+                    );
+                }
+                2 => {
+                    builder.insert_library(
+                        &registered[&main_path],
+                        "math".to_owned(),
+                        math_path.clone(),
+                        Some(math_binding.clone()),
+                    );
+                    builder.insert_library(
+                        &registered[&main_path],
+                        "math".to_owned(),
+                        math_path.clone(),
+                        Some(math_binding.clone()),
+                    );
+                }
+                _ => unreachable!(),
+            }
+        }
+        builder.finish()
+    };
 
-    let mut reversed = ModuleGraph::default();
-    for root in roots.iter().rev() {
-        reversed.record_source_root(root.clone());
-    }
-    for edge in edges.iter().rev() {
-        reversed.record_source_edge(edge.clone());
-    }
+    let forward = build(&[0, 1, 2]);
+    let reversed = build(&[2, 1, 0]);
 
     assert_eq!(
         forward.source_closure(),
@@ -262,61 +326,68 @@ fn source_closure_inventory_is_order_independent_and_deduplicated() {
         sorted,
         "edges iterate in sorted order"
     );
-    assert_eq!(inventory.roots().len(), 3);
+    let expected_roots = BTreeSet::from(roots);
+    assert_eq!(inventory.roots(), &expected_roots);
+    let mut expected_inputs = expected_roots.clone();
+    expected_inputs.insert(math_path.clone());
+    assert_eq!(inventory.inputs(), expected_inputs);
+    assert_eq!(inventory.local_inputs(), expected_roots);
     // Library targets are inputs but not local inputs.
-    assert!(
-        inventory
-            .inputs()
-            .contains(&PathBuf::from("/libs/norma/math.fab"))
+    assert!(inventory.inputs().contains(&math_path));
+    assert!(!inventory.local_inputs().contains(&math_path));
+
+    // Bound graph edges remain deduplicated and match the inserted edges.
+    assert_eq!(
+        forward.local_edges(&module_id("main")),
+        &[("direct".to_owned(), module_id("direct"))]
     );
-    assert!(
-        !inventory
-            .local_inputs()
-            .contains(&PathBuf::from("/libs/norma/math.fab"))
+    assert_eq!(
+        forward.local_edges(&module_id("direct")),
+        &[("transitive".to_owned(), module_id("transitive"))]
     );
-    assert_eq!(inventory.local_inputs().len(), 3);
+    assert_eq!(
+        forward
+            .library
+            .get(&module_id("main"))
+            .expect("main library edges")
+            .edges
+            .len(),
+        1
+    );
 }
 
 #[test]
 fn source_closure_distinguishes_binding_alias_and_template_alias() {
-    use std::path::PathBuf;
-
     let importer = PathBuf::from("/pkg/main.fab");
     let target = PathBuf::from("/pkg/sample.fab");
     let templated = PathBuf::from("/pkg/templates/util.fab");
+    let path_to_id = BTreeMap::from([
+        (importer.clone(), module_id("main")),
+        (target.clone(), module_id("sample")),
+        (templated.clone(), module_id("util")),
+    ]);
 
-    let mut graph = ModuleGraph::default();
-    graph.record_source_root(importer.clone());
+    let mut builder = ModuleGraphBuilder::new(&path_to_id);
+    let root = builder.record_root(&importer).expect("mapped importer");
     // Same target under two different local bindings stays distinct.
-    graph.record_source_edge(SourceClosureEdge::local(
-        importer.clone(),
-        "sample".to_owned(),
-        target.clone(),
-    ));
-    graph.record_source_edge(SourceClosureEdge::local(
-        importer.clone(),
-        "sys".to_owned(),
-        target.clone(),
-    ));
+    builder.insert_local(&root, "sample".to_owned(), target.clone());
+    builder.insert_local(&root, "sys".to_owned(), target.clone());
     // Same binding/target through different template aliases stays distinct,
     // and a template edge never collapses into a plain local edge.
-    graph.record_source_edge(SourceClosureEdge::template(
-        importer.clone(),
+    builder.insert_template(
+        &root,
         "util".to_owned(),
         "shared".to_owned(),
         templated.clone(),
-    ));
-    graph.record_source_edge(SourceClosureEdge::template(
-        importer.clone(),
+    );
+    builder.insert_template(
+        &root,
         "util".to_owned(),
         "other".to_owned(),
         templated.clone(),
-    ));
-    graph.record_source_edge(SourceClosureEdge::local(
-        importer.clone(),
-        "util".to_owned(),
-        templated.clone(),
-    ));
+    );
+    builder.insert_local(&root, "util".to_owned(), templated.clone());
+    let graph = builder.finish();
 
     let edges = graph.source_closure().edges();
     assert_eq!(edges.len(), 5);
@@ -332,6 +403,166 @@ fn source_closure_distinguishes_binding_alias_and_template_alias() {
             .filter(|edge| edge.kind == SourceClosureEdgeKind::Local)
             .all(|edge| edge.template_alias.is_none())
     );
+    // Ordered edge index preserves first occurrence and deduplicates identical
+    // `(binding, ModuleId)` pairs across template/local insertions.
+    assert_eq!(
+        graph.local_edges(&module_id("main")),
+        &[
+            ("sample".to_owned(), module_id("sample")),
+            ("sys".to_owned(), module_id("sample")),
+            ("util".to_owned(), module_id("util")),
+        ]
+    );
+}
+
+#[test]
+fn module_graph_builder_handles_unmapped_paths_and_library_none() {
+    let importer = PathBuf::from("/pkg/main.fab");
+    let unmapped_importer = PathBuf::from("/pkg/unmapped.fab");
+    let unmapped_local = PathBuf::from("/pkg/external_local.fab");
+    let unmapped_template = PathBuf::from("/pkg/templates/unmapped.fab");
+    let unmapped_lib = PathBuf::from("/libs/norma/unmapped.fab");
+    let expanded_lib = PathBuf::from("/libs/norma/expanded.fab");
+    let path_to_id = BTreeMap::from([(importer.clone(), module_id("main"))]);
+
+    let mut builder = ModuleGraphBuilder::new(&path_to_id);
+    assert!(builder.record_root(&unmapped_importer).is_none());
+    let root = builder.record_root(&importer).expect("mapped importer");
+
+    builder.insert_local(&root, "ext".to_owned(), unmapped_local.clone());
+    builder.insert_template(
+        &root,
+        "tmpl".to_owned(),
+        "shared".to_owned(),
+        unmapped_template.clone(),
+    );
+    builder.insert_library(&root, "unmapped".to_owned(), unmapped_lib.clone(), None);
+    builder.insert_expanded_library(
+        &root,
+        lib_binding(
+            "expanded",
+            "norma",
+            "expanded",
+            false,
+            Visibility::Public,
+            42,
+        )
+        .with_interface_path(expanded_lib.clone()),
+    );
+    let graph = builder.finish();
+
+    assert_eq!(graph.local_edges(&module_id("main")), &[]);
+    let lib_edges = &graph
+        .library
+        .get(&module_id("main"))
+        .expect("expanded library edge")
+        .edges;
+    assert_eq!(lib_edges.len(), 1);
+    assert_eq!(lib_edges[0].binding, "expanded");
+
+    let inventory = graph.source_closure();
+    assert_eq!(inventory.roots(), &BTreeSet::from([importer.clone()]));
+    assert!(!inventory.roots().contains(&unmapped_importer));
+    assert_eq!(
+        inventory.local_inputs(),
+        BTreeSet::from([importer.clone(), unmapped_local, unmapped_template])
+    );
+    assert_eq!(
+        inventory.inputs(),
+        BTreeSet::from([
+            importer,
+            PathBuf::from("/pkg/external_local.fab"),
+            PathBuf::from("/pkg/templates/unmapped.fab"),
+            unmapped_lib,
+            expanded_lib,
+        ])
+    );
+}
+
+#[test]
+fn module_graph_builder_dedups_duplicates_keeping_first_library_record() {
+    let importer = PathBuf::from("/pkg/main.fab");
+    let lib_path = PathBuf::from("norma/math.fab");
+    let path_to_id = BTreeMap::from([(importer.clone(), module_id("main"))]);
+
+    let mut builder = ModuleGraphBuilder::new(&path_to_id);
+    let root = builder.record_root(&importer).expect("mapped importer");
+    builder.insert_library(
+        &root,
+        "math".to_owned(),
+        lib_path.clone(),
+        Some(lib_binding(
+            "math",
+            "norma",
+            "math",
+            false,
+            Visibility::Public,
+            7,
+        )),
+    );
+    builder.insert_library(
+        &root,
+        "math".to_owned(),
+        lib_path.clone(),
+        Some(lib_binding(
+            "math",
+            "norma",
+            "math",
+            true,
+            Visibility::Private,
+            99,
+        )),
+    );
+    let graph = builder.finish();
+
+    let lib_edges = &graph
+        .library
+        .get(&module_id("main"))
+        .expect("library edges")
+        .edges;
+    assert_eq!(lib_edges.len(), 1);
+    assert!(!lib_edges[0].selective);
+    assert_eq!(lib_edges[0].visibility, Visibility::Public);
+    assert_eq!(lib_edges[0].import_span, Span::new(7, 8));
+    assert_eq!(graph.source_closure().edges().len(), 1);
+}
+
+#[test]
+fn raw_module_graph_setters_leave_source_closure_empty() {
+    let mut graph = ModuleGraph::default();
+    assert!(graph.source_closure().is_empty());
+    // Raw reconstruction setters preserve edge indexing without fabricating
+    // source paths; follow-up #4212 handles explicit incompleteness reporting.
+    graph.insert_local(module_id("a"), "b".to_owned(), module_id("b"));
+    graph.insert_library(
+        module_id("a"),
+        lib_binding("math", "norma", "math", false, Visibility::Public, 1),
+    );
+    assert_eq!(
+        graph.local_edges(&module_id("a")),
+        &[("b".to_owned(), module_id("b"))]
+    );
+    assert_eq!(
+        graph
+            .library
+            .get(&module_id("a"))
+            .expect("library edge")
+            .edges
+            .len(),
+        1
+    );
+    assert!(graph.source_closure().is_empty());
+}
+
+trait LibraryImportBindingExt {
+    fn with_interface_path(self, path: PathBuf) -> Self;
+}
+
+impl LibraryImportBindingExt for LibraryImportBinding {
+    fn with_interface_path(mut self, path: PathBuf) -> Self {
+        self.module.interface_path = path;
+        self
+    }
 }
 
 #[test]

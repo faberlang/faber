@@ -44,6 +44,7 @@ pub use analyze_carried::link_snapshot_entry;
 pub mod analyze_carried_package;
 #[path = "module_graph.rs"]
 mod module_graph;
+use module_graph::ModuleGraphBuilder;
 pub use module_graph::{
     ModuleGraph, SourceClosureEdge, SourceClosureEdgeKind, SourceClosureInventory,
 };
@@ -2299,10 +2300,11 @@ fn node_is_test_root(node: &AnalyzedProgramNode) -> bool {
 /// the loader owns their diagnostics. Expanded library imports supplement the
 /// direct declarations, with duplicate binding/module pairs suppressed.
 ///
-/// The same pass records the deterministic [`SourceClosureInventory`]:
-/// every loaded file path becomes a root (covering implicit inputs such as
-/// test-section companions), and each resolved local, template (alias
-/// retained), or library import becomes an edge keyed by importer path,
+/// The same pass records the deterministic [`SourceClosureInventory`] through
+/// [`ModuleGraphBuilder`], binding root and edge recording to edge insertion:
+/// every loaded file path with a `ModuleId` becomes a root (covering implicit
+/// inputs such as test-section companions), and each resolved local, template
+/// (alias retained), or library import becomes an edge keyed by importer path,
 /// binding, and target path. Repeated edges deduplicate in the inventory's
 /// sorted sets, so its order never depends on file discovery order.
 /// `Unsupported`/`Error` resolutions record nothing, preserving the
@@ -2313,12 +2315,11 @@ fn build_module_graph(
     path_to_id: &BTreeMap<PathBuf, ModuleId>,
     library_resolver: &LibraryResolver,
 ) -> ModuleGraph {
-    let mut graph = ModuleGraph::default();
+    let mut builder = ModuleGraphBuilder::new(path_to_id);
     for file in files {
-        let Some(from) = path_to_id.get(&file.path).cloned() else {
+        let Some(root) = builder.record_root(&file.path) else {
             continue;
         };
-        graph.record_source_root(file.path.clone());
         for stmt in &file.program.statements {
             let StmtKind::Import(decl) = &stmt.kind else {
                 continue;
@@ -2330,53 +2331,27 @@ fn build_module_graph(
             let import_path = file.interner.resolve(decl.path);
             match resolve_import(spec, library_resolver, &file.path, import_path) {
                 ImportResolution::Local(target) => {
-                    if let Some(to) = path_to_id.get(&target).cloned() {
-                        graph.insert_local(from.clone(), binding.clone(), to);
-                    }
-                    graph.record_source_edge(SourceClosureEdge::local(
-                        file.path.clone(),
-                        binding,
-                        target,
-                    ));
+                    builder.insert_local(&root, binding, target);
                 }
                 ImportResolution::Template {
                     alias,
                     path: target,
                 } => {
-                    if let Some(to) = path_to_id.get(&target).cloned() {
-                        graph.insert_local(from.clone(), binding.clone(), to);
-                    }
-                    graph.record_source_edge(SourceClosureEdge::template(
-                        file.path.clone(),
-                        binding,
-                        alias,
-                        target,
-                    ));
+                    builder.insert_template(&root, binding, alias, target);
                 }
                 ImportResolution::Library(module) => {
                     let target = module.interface_path.clone();
-                    if let Some(library) = library_import_binding(&file.interner, decl, module) {
-                        graph.insert_library(from.clone(), library);
-                    }
-                    graph.record_source_edge(SourceClosureEdge::library(
-                        file.path.clone(),
-                        binding,
-                        target,
-                    ));
+                    let library = library_import_binding(&file.interner, decl, module);
+                    builder.insert_library(&root, binding, target, library);
                 }
                 ImportResolution::Unsupported | ImportResolution::Error(_) => {}
             }
         }
         for import in &file.expanded_library_imports {
-            graph.record_source_edge(SourceClosureEdge::library(
-                file.path.clone(),
-                import.binding.clone(),
-                import.module.interface_path.clone(),
-            ));
-            graph.insert_library(from.clone(), import.clone());
+            builder.insert_expanded_library(&root, import.clone());
         }
     }
-    graph
+    builder.finish()
 }
 
 /// Record one file's package/module identity and local binding-to-module map.

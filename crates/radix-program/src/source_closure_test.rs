@@ -174,3 +174,59 @@ fn missing_import_still_errors() {
         "expected an error diagnostic for the missing import, got {diagnostics:?}"
     );
 }
+
+#[test]
+fn implicit_test_section_source_closure_is_deterministic() {
+    let dir = test_temp_dir("source-closure-implicit-test");
+    let root = dir.path();
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        root.join("faber.toml"),
+        "[package]\nname = \"implicit\"\nversion = \"0.1.0\"\n\n\
+         [library]\nprovider = \"implicit\"\n\n\
+         [locale]\nlocale = \"en\"\n\n\
+         [build]\nkind = \"lib\"\ntargets = [\"clif\"]\n\n\
+         [paths]\nsource = \"src\"\n",
+    )
+    .unwrap();
+    let unit = src.join("calc.fab");
+    let companion = crate::test_sections::test_section_unit_path(&unit);
+    fs::write(
+        &unit,
+        "@ public\nfn bump(signed n) → signed { return n + 1 }\n\n\
+         +++ faber test\n\
+         describe \"calc\" {\n\
+           test \"bumps\" {\n\
+             assert bump(1) ≡ 2\n\
+           }\n\
+         }\n",
+    )
+    .unwrap();
+
+    let config = Config::default().with_dev_locale_root();
+    let seams = test_analysis_seams();
+    let (program, _) =
+        analyze_package_for_tests_retaining_library_cache(&config, root, None, &seams)
+            .expect("test-mode package analyzes");
+
+    let expected_roots = BTreeSet::from([unit.clone(), companion.clone()]);
+    let inventory = program.imports.source_closure();
+    assert_eq!(inventory.roots(), &expected_roots);
+    assert_eq!(&node_paths(&program), &expected_roots);
+    assert_eq!(inventory.local_inputs(), expected_roots);
+    assert_eq!(inventory.inputs(), expected_roots);
+    assert_eq!(
+        edge_set(&program),
+        BTreeSet::from([SourceClosureEdge::local(
+            companion,
+            "./calc".to_owned(),
+            unit,
+        )])
+    );
+    assert_sorted_and_stable(&program);
+
+    let (again, _) = analyze_package_for_tests_retaining_library_cache(&config, root, None, &seams)
+        .expect("re-analysis succeeds");
+    assert_eq!(again.imports.source_closure(), inventory);
+}

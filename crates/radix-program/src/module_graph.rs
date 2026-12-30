@@ -1,7 +1,7 @@
 //! Indexed local and library import edge storage for analyzed package graphs.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Routing kind of one resolved source-closure edge.
 ///
@@ -63,13 +63,26 @@ impl SourceClosureEdge {
 
 /// Deterministic inventory of the resolved source closure of a package.
 ///
-/// Roots are the loaded local file paths handed to graph construction,
+/// Roots are the loaded local file paths handed to [`ModuleGraphBuilder`],
 /// covering entry files, implicit roots (such as test-section companions),
 /// and every transitively loaded local/template provider. Edges are the
 /// resolved local, template, and library imports, deduplicated by their
 /// full tuple. Both collections are `BTreeSet`s, so iteration order is
-/// stable regardless of discovery or insertion order. This inventory is
-/// observational: it never feeds cache selection.
+/// stable regardless of discovery or insertion order.
+///
+/// # Empty vs. unavailable source information
+///
+/// An empty inventory produced by [`ModuleGraphBuilder`] reflects a package
+/// graph with zero recorded roots and zero resolved edges. By contrast, a
+/// [`ModuleGraph`] built only through the raw [`ModuleGraph::insert_local`]
+/// and [`ModuleGraph::insert_library`] setters (such as
+/// `ModuleGraph::default()` or carried-package reconstruction prior to
+/// `#4212`) also returns an empty `SourceClosureInventory` because
+/// availability is not yet tracked separately from emptiness. Callers must
+/// not treat an empty inventory from a raw-reconstructed graph as proof that
+/// the package has no source inputs.
+///
+/// This inventory is observational: it never feeds cache selection.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct SourceClosureInventory {
     roots: BTreeSet<PathBuf>,
@@ -81,11 +94,11 @@ impl SourceClosureInventory {
         self.roots.is_empty() && self.edges.is_empty()
     }
 
-    pub(crate) fn record_root(&mut self, path: PathBuf) {
+    fn record_root(&mut self, path: PathBuf) {
         self.roots.insert(path);
     }
 
-    pub(crate) fn record_edge(&mut self, edge: SourceClosureEdge) {
+    fn record_edge(&mut self, edge: SourceClosureEdge) {
         self.edges.insert(edge);
     }
 
@@ -143,14 +156,22 @@ struct LibraryEdges {
 /// node order. The default graph is empty. Insertion preserves the first
 /// occurrence of each binding/target pair; it does not check node membership,
 /// reject competing targets for one binding, or detect cycles.
+///
+/// Path-aware construction goes through [`ModuleGraphBuilder`], which binds
+/// edge insertion to [`SourceClosureInventory`] recording in one step. The raw
+/// [`Self::insert_local`] and [`Self::insert_library`] setters remain for
+/// reconstruction paths until `#4212`; graphs populated only through those
+/// setters carry no source-closure provenance and must not be mistaken for a
+/// known-empty source closure.
 #[derive(Clone, Default)]
 pub struct ModuleGraph {
     /// Local source edges: importer → insertion-ordered `(binding, imported module)` with O(1) dedup.
     local: BTreeMap<ModuleId, LocalEdges>,
     /// Library edges: importer → insertion-ordered expanded library bindings with O(1) dedup.
     library: BTreeMap<ModuleId, LibraryEdges>,
-    /// Deterministic resolved-source inventory recorded during graph
-    /// construction; empty for a graph built only through the edge setters.
+    /// Deterministic resolved-source inventory recorded by [`ModuleGraphBuilder`];
+    /// empty both for a known-empty graph and when source information is
+    /// unavailable (raw `insert_*` construction).
     source_closure: SourceClosureInventory,
 }
 
@@ -160,6 +181,12 @@ impl ModuleGraph {
     /// An identical binding/target pair is ignored; other edges append in call
     /// order. Both IDs should use the enclosing program's identity namespace.
     /// Neither endpoint has to be present in a node map for insertion to succeed.
+    ///
+    /// This raw setter does not record source-closure provenance (preserved for
+    /// reconstruction paths until `#4212`). A graph built only via raw setters
+    /// reports an empty [`Self::source_closure`] because source information is
+    /// unavailable, not because the package has zero inputs. Path-aware graph
+    /// construction should use [`ModuleGraphBuilder`].
     pub fn insert_local(&mut self, from: ModuleId, binding: String, to: ModuleId) {
         let entry = self.local.entry(from).or_default();
         if entry.seen.insert((binding.clone(), to.clone())) {
@@ -174,6 +201,12 @@ impl ModuleGraph {
     /// Resolution and expansion must be performed by the caller. `from` should
     /// use the enclosing program's identity namespace, but is not checked against
     /// its nodes. Insertion neither reads nor analyzes the library interface.
+    ///
+    /// This raw setter does not record source-closure provenance (preserved for
+    /// reconstruction paths until `#4212`). A graph built only via raw setters
+    /// reports an empty [`Self::source_closure`] because source information is
+    /// unavailable, not because the package has zero inputs. Path-aware graph
+    /// construction should use [`ModuleGraphBuilder`].
     pub fn insert_library(&mut self, from: ModuleId, binding: LibraryImportBinding) {
         let entry = self.library.entry(from).or_default();
         if entry
@@ -186,18 +219,12 @@ impl ModuleGraph {
 
     /// Borrow the deterministic resolved source-closure inventory.
     ///
-    /// Populated by package graph construction from loaded file paths and
-    /// resolver results; direct `insert_*` calls do not extend it.
+    /// Populated by [`ModuleGraphBuilder`] during package graph construction
+    /// from loaded file paths and resolver results. Direct `insert_*` calls do
+    /// not extend it, so an empty inventory from a raw-reconstructed graph
+    /// means source information is unavailable rather than a known empty set.
     pub fn source_closure(&self) -> &SourceClosureInventory {
         &self.source_closure
-    }
-
-    pub(crate) fn record_source_root(&mut self, path: PathBuf) {
-        self.source_closure.record_root(path);
-    }
-
-    pub(crate) fn record_source_edge(&mut self, edge: SourceClosureEdge) {
-        self.source_closure.record_edge(edge);
     }
 
     /// Borrow the `(binding, target)` edges from `from` in insertion order.
@@ -250,6 +277,127 @@ impl ModuleGraph {
             }
         }
         seen
+    }
+}
+
+/// Registered source-root handle returned by [`ModuleGraphBuilder::record_root`].
+///
+/// Private fields bind the resolved [`ModuleId`] to its recorded source path
+/// so edge insertions cannot pair an ID with a different importer's path.
+#[derive(Clone, Debug)]
+pub(crate) struct SourceRoot {
+    id: ModuleId,
+    path: PathBuf,
+}
+
+/// Internal path-aware builder that binds [`ModuleGraph`] edge insertion to
+/// [`SourceClosureInventory`] recording.
+///
+/// Preserves the insertion-ordered, O(1)-deduplicated edge index on
+/// [`ModuleGraph`] and the deterministic sorted-set inventory semantics from
+/// `#4087`/`#1874`.
+///
+/// Callers register each loaded file path via [`Self::record_root`]; files
+/// absent from `path_to_id` are skipped without recording a root or edges.
+/// Resolved local and template edges always record their source-closure edge
+/// and insert into `ModuleGraph::local` when the target path is present in
+/// `path_to_id`. Direct library edges always record their source-closure edge
+/// and insert into `ModuleGraph::library` when a [`LibraryImportBinding`] is
+/// supplied. Expanded library imports record both together.
+pub(crate) struct ModuleGraphBuilder<'a> {
+    graph: ModuleGraph,
+    path_to_id: &'a BTreeMap<PathBuf, ModuleId>,
+}
+
+impl<'a> ModuleGraphBuilder<'a> {
+    pub(crate) fn new(path_to_id: &'a BTreeMap<PathBuf, ModuleId>) -> Self {
+        Self {
+            graph: ModuleGraph::default(),
+            path_to_id,
+        }
+    }
+
+    /// Record `path` as a source root if it has a [`ModuleId`] in `path_to_id`.
+    pub(crate) fn record_root(&mut self, path: &Path) -> Option<SourceRoot> {
+        let id = self.path_to_id.get(path)?.clone();
+        self.graph.source_closure.record_root(path.to_path_buf());
+        Some(SourceRoot {
+            id,
+            path: path.to_path_buf(),
+        })
+    }
+
+    /// Record a resolved local edge and insert its graph edge when mapped.
+    pub(crate) fn insert_local(&mut self, root: &SourceRoot, binding: String, target: PathBuf) {
+        if let Some(to) = self.path_to_id.get(&target).cloned() {
+            self.graph
+                .insert_local(root.id.clone(), binding.clone(), to);
+        }
+        self.graph
+            .source_closure
+            .record_edge(SourceClosureEdge::local(root.path.clone(), binding, target));
+    }
+
+    /// Record a resolved template edge (retaining `alias`) and insert its graph
+    /// edge when mapped.
+    pub(crate) fn insert_template(
+        &mut self,
+        root: &SourceRoot,
+        binding: String,
+        alias: String,
+        target: PathBuf,
+    ) {
+        if let Some(to) = self.path_to_id.get(&target).cloned() {
+            self.graph
+                .insert_local(root.id.clone(), binding.clone(), to);
+        }
+        self.graph
+            .source_closure
+            .record_edge(SourceClosureEdge::template(
+                root.path.clone(),
+                binding,
+                alias,
+                target,
+            ));
+    }
+
+    /// Record a resolved library edge and insert `library` into the graph when
+    /// present.
+    pub(crate) fn insert_library(
+        &mut self,
+        root: &SourceRoot,
+        binding: String,
+        target: PathBuf,
+        library: Option<LibraryImportBinding>,
+    ) {
+        if let Some(library) = library {
+            debug_assert_eq!(library.binding, binding);
+            debug_assert_eq!(library.module.interface_path, target);
+            self.graph.insert_library(root.id.clone(), library);
+        }
+        self.graph
+            .source_closure
+            .record_edge(SourceClosureEdge::library(
+                root.path.clone(),
+                binding,
+                target,
+            ));
+    }
+
+    /// Record and insert an expanded library import binding together.
+    pub(crate) fn insert_expanded_library(
+        &mut self,
+        root: &SourceRoot,
+        import: LibraryImportBinding,
+    ) {
+        let binding = import.binding.clone();
+        let target = import.module.interface_path.clone();
+        self.insert_library(root, binding, target, Some(import));
+    }
+
+    /// Consume the builder and return the populated [`ModuleGraph`].
+    pub(crate) fn finish(self) -> ModuleGraph {
+        self.graph
     }
 }
 
