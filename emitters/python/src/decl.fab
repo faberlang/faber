@@ -5,6 +5,7 @@ locale = "en"
 # Module and declaration lowering for `faber-emit-python`.
 
 import from "norma:sexp"
+import from "norma:hir/envelope"
 import from "norma:ir/document"
 import from "norma:crypto"
 import from "norma:encoding"
@@ -16,7 +17,21 @@ import from "./cli_emit"
 import from "./support"
 import from "./command"
 
-fn section(string doc) → sexp.Tree ⇥ string {
+fn describe_hir_error(envelope.HirError err) → string {
+    match err {
+        case Malformed let reason, ? then return reason
+        case UnsupportedSchema let reason then return reason
+        case UnsupportedShape let reason then return reason
+        case LimitExceeded let reason then return reason
+        case InvalidReference let reason then return reason
+        case AliasCycle let reason then return reason
+        case WrongOwner let reason then return reason
+        case UnsupportedConstruct let reason then return reason
+        case UnsupportedFeature let reason then return reason
+    }
+}
+
+fn section(string doc) → envelope.Envelope ⇥ string {
     if ¬ doc.contains("+++ sexp hir") then throw "missing HIR section"
 
     let list<b8> bytes ↤ doc
@@ -27,13 +42,14 @@ fn section(string doc) → sexp.Tree ⇥ string {
         throw "HIR digest mismatch"
     }
 
-    let string payload ↤ body
+    let sexp.Limits wire ← sexp.Limits { bytes = 67108864, nodes = 16777216, children = 16777216, atom_bytes = 67108864, depth = sexp.max_depth() }
+    let envelope.Limits limits ← envelope.Limits { wire = wire, sections = 256 }
 
     do {
-        return sexp.parse(payload)
+        return envelope.decode(bytes, envelope.OwnerId { value = 1 }, limits)
     }
     catch err {
-        throw sexp.describe(err)
+        throw describe_hir_error(err)
     }
 }
 
@@ -1914,19 +1930,13 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
 
 @ public
 fn translate_with_demand(string unit_text, string prefix, map<string, string> imports, mut map<string, string> exports, string libraries, bool shared_runtime, bool require_entry, mut state.RuntimeDemand demand) → string ⇥ string {
-    let _ tree ← section(unit_text)
+    let _ env ← section(unit_text)
+    let _ tree ← env.tree
     let _ root ← tree.root
 
-    if hir.head_sym(tree, root) ≢ "artifact" then throw "expected HIR artifact"
-
-    let _ header ← hir.find_child_by_tag(tree, root, "header")
-    let _ hks ← hir.kids_or_empty(tree, header)
-
-    if hks.length() ≢ 3 or hir.atom_text(tree, hks[1]) ≢ "169" {
-        throw "unsupported HIR schema"
+    if envelope.is_canonical(env) or hir.head_sym(tree, root) ≢ "artifact" {
+        throw "expected HIR artifact"
     }
-
-    if hir.atom_text(tree, hks[2]) ≢ "8636301201451487047" then throw "unsupported HIR shape"
 
     let _ module ← hir.find_child_by_tag(tree, root, "module")
     let _ mks ← hir.kids_or_empty(tree, module)
@@ -1984,6 +1994,10 @@ fn translate_with_demand(string unit_text, string prefix, map<string, string> im
     }
 
     mut state.Emitter em ← state.Emitter { words ← "(§)"(words.join(", ")), text_def ← -1, tree ← tree, types ← hir.extract_type_nodes(tree, root), names ← {}, prefix ← prefix, exports ← local_exports, namespaces ← {}, variants ← {}, cells ← {}, methods ← {}, classes ← {}, entry_plan ← "", async_context ← false, return_type ← "", loop_depth ← 0, console_def ← -1, needs_walk ← false, needs_itertools ← false }
+
+    for from em.types let tn {
+        if ["space", "point"].contains(em.tag(tn)) then throw "unsupported space type"
+    }
     let _ resolver ← hir.find_child_by_tag(tree, root, "resolver")
     let _ bindings_node ← hir.find_child_by_tag(tree, resolver, "module-bindings")
     let _ resolved ← em.kids(bindings_node)
