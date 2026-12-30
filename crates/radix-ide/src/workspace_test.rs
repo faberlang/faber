@@ -1672,3 +1672,217 @@ fn space_reference_example_checks() {
         analysis.diagnostics
     );
 }
+
+#[test]
+fn ascription_namespace_fallback_covers_qualified_ambiguous_local_and_no_match() {
+    let dir = fresh_temp_dir("ascribe_ns_fallback");
+    let src_dir = dir.join("src");
+    fs::create_dir_all(&src_dir).expect("create src dir");
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\n",
+    )
+    .expect("write faber.toml");
+
+    let alpha_path = src_dir.join("alpha.fab");
+    let alpha_src = "\
+@ public
+fn num() → signed {
+    return 7
+}
+";
+    fs::write(&alpha_path, alpha_src).expect("write alpha.fab");
+
+    let beta_path = src_dir.join("beta.fab");
+    let beta_src = "\
+@ public
+class BoxB {
+    let signed value
+}
+";
+    fs::write(&beta_path, beta_src).expect("write beta.fab");
+
+    let gamma_path = src_dir.join("gamma.fab");
+    let gamma_src = "\
+@ public
+fn unused() → signed {
+    return 1
+}
+";
+    fs::write(&gamma_path, gamma_src).expect("write gamma.fab");
+
+    let consumer_path = src_dir.join("consumer.fab");
+    let consumer_src = "\
+import from \"./alpha\" let alpha
+import from \"./beta\" let beta
+import from \"./gamma\" let gamma
+
+class LocalBox {
+    let signed value
+}
+
+@ public
+fn use_qualified() → beta.BoxB {
+    let _ q ← { value ← 1 } ∷ beta.BoxB
+    return q
+}
+
+@ public
+fn use_ambiguous() → beta.BoxB {
+    let _ amb ← { value ← alpha.num() } ∷ beta.BoxB
+    return amb
+}
+
+@ public
+fn use_local() → LocalBox {
+    let _ loc ← { value ← 2 } ∷ LocalBox
+    return loc
+}
+";
+    fs::write(&consumer_path, consumer_src).expect("write consumer.fab");
+
+    // Separate file where `BoxB` is aliased selectively and `gamma` is imported as a namespace
+    // that does not appear in the ascription prefix, exercising the `find_map -> None` path.
+    let no_match_path = src_dir.join("no_match.fab");
+    let no_match_src = "\
+import from \"./beta\" let { BoxB as AliasBox }
+import from \"./gamma\" let gamma
+
+@ public
+fn wrap(signed BoxB) → AliasBox {
+    let _ ? ← gamma.unused()
+    return { value ← BoxB } ∷ AliasBox
+}
+";
+    fs::write(&no_match_path, no_match_src).expect("write no_match.fab");
+
+    let canonical_alpha = normalize_workspace_path(&alpha_path);
+    let canonical_beta = normalize_workspace_path(&beta_path);
+    let canonical_gamma = normalize_workspace_path(&gamma_path);
+    let canonical_consumer = normalize_workspace_path(&consumer_path);
+
+    let mut session = WorkspaceSession::new(Config::default(), None).with_roots([&dir]);
+    let (_, consumer_analysis) = session
+        .analyze_file(&consumer_path)
+        .expect("analyze consumer.fab");
+    assert!(
+        !consumer_analysis
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == crate::diagnostics::DiagnosticSeverity::Error),
+        "expected no errors in consumer.fab, got {:?}",
+        consumer_analysis.diagnostics
+    );
+
+    // 1. Qualified ascription records both namespace (`beta`) and type (`BoxB`) external refs.
+    let q_expr = consumer_src
+        .find("{ value ← 1 } ∷ beta.BoxB")
+        .expect("find qualified ascription");
+    let q_ns_start = q_expr + "{ value ← 1 } ∷ ".len();
+    let q_type_start = q_ns_start + "beta.".len();
+    let beta_ns_refs = consumer_analysis
+        .index
+        .external_refs_to(&canonical_beta, None);
+    let beta_box_refs = consumer_analysis
+        .index
+        .external_refs_to(&canonical_beta, Some("BoxB"));
+    assert!(
+        beta_ns_refs.iter().any(|s| s.start == q_ns_start),
+        "expected beta namespace ref at {q_ns_start}, got {beta_ns_refs:?}"
+    );
+    assert!(
+        beta_box_refs.iter().any(|s| s.start == q_type_start),
+        "expected BoxB external ref at {q_type_start}, got {beta_box_refs:?}"
+    );
+
+    // 2. Ambiguous prefix: both `alpha` and `beta` appear before `BoxB` in `expr.span`.
+    // Preserves BTreeMap iteration order (`alpha` precedes `beta`).
+    let amb_expr = consumer_src
+        .find("{ value ← alpha.num() } ∷ beta.BoxB")
+        .expect("find ambiguous ascription");
+    let amb_alpha_start = amb_expr + "{ value ← ".len();
+    let amb_type_start = amb_expr + "{ value ← alpha.num() } ∷ beta.".len();
+    let alpha_ns_refs = consumer_analysis
+        .index
+        .external_refs_to(&canonical_alpha, None);
+    let alpha_box_refs = consumer_analysis
+        .index
+        .external_refs_to(&canonical_alpha, Some("BoxB"));
+    assert!(
+        alpha_ns_refs.iter().any(|s| s.start == amb_alpha_start),
+        "expected alpha namespace ref at {amb_alpha_start}, got {alpha_ns_refs:?}"
+    );
+    assert!(
+        alpha_box_refs.iter().any(|s| s.start == amb_type_start),
+        "expected BTreeMap-order fallback to record BoxB ref under alpha at {amb_type_start}, got {alpha_box_refs:?}"
+    );
+
+    // 3. Local resolution records no external refs for `LocalBox` and resolves locally.
+    assert!(
+        consumer_analysis
+            .index
+            .external_refs_to(&canonical_alpha, Some("LocalBox"))
+            .is_empty()
+    );
+    assert!(
+        consumer_analysis
+            .index
+            .external_refs_to(&canonical_beta, Some("LocalBox"))
+            .is_empty()
+    );
+    assert!(
+        consumer_analysis
+            .index
+            .external_refs_to(&canonical_gamma, None)
+            .iter()
+            .all(|s| s.start < consumer_src.find("class LocalBox").unwrap()),
+        "unrelated gamma namespace must not be attributed to any ascription"
+    );
+
+    let local_decl = consumer_src
+        .find("class LocalBox")
+        .expect("find class LocalBox")
+        + "class ".len();
+    let local_type_start = consumer_src
+        .find("{ value ← 2 } ∷ LocalBox")
+        .expect("find local ascription")
+        + "{ value ← 2 } ∷ ".len();
+    let local_def = session
+        .definition(&consumer_path, local_type_start)
+        .expect("local definition for LocalBox");
+    assert_eq!(local_def.path, canonical_consumer);
+    assert_eq!(local_def.span.start, local_decl);
+
+    // 4. No-match fallback records zero `gamma` external refs for the aliased `BoxB` ascription.
+    let (_, no_match_analysis) = session
+        .analyze_file(&no_match_path)
+        .expect("analyze no_match.fab");
+    assert!(
+        !no_match_analysis
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == crate::diagnostics::DiagnosticSeverity::Error),
+        "expected no errors in no_match.fab, got {:?}",
+        no_match_analysis.diagnostics
+    );
+    let nm_box_start = no_match_src
+        .find("value ← BoxB")
+        .expect("find BoxB in no_match")
+        + "value ← ".len();
+    let nm_gamma_box_refs = no_match_analysis
+        .index
+        .external_refs_to(&canonical_gamma, Some("BoxB"));
+    assert!(
+        nm_gamma_box_refs.is_empty(),
+        "expected no gamma ref for BoxB when gamma is absent from prefix, got {nm_gamma_box_refs:?}"
+    );
+    let nm_gamma_ns_refs = no_match_analysis
+        .index
+        .external_refs_to(&canonical_gamma, None);
+    assert!(
+        nm_gamma_ns_refs.iter().all(|s| s.end <= nm_box_start),
+        "expected no gamma namespace ref attributed to the no-match ascription at {nm_box_start}, got {nm_gamma_ns_refs:?}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
