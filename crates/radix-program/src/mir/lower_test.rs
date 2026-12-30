@@ -1369,6 +1369,49 @@ fn host_lane_launch_shifts_body_and_function_capture() {
 }
 
 #[test]
+fn conversion_shifts_recovery_and_struct_default_operands() {
+    use radix_mir::{
+        MirConstant, MirConversion, MirConversionFlavor, MirNamedOperand, MirStructFieldDefaults,
+    };
+    let mut call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Convert(MirConversion {
+            store: None,
+            flavor: MirConversionFlavor::Runtime,
+            source_ty: MirType::semantic(TypeId(0)),
+            target_ty: MirType::semantic(TypeId(0)),
+            params: Vec::new(),
+            recovery: Some(MirOperand::Constant(MirConstant::Function(MirFunctionId(
+                3,
+            )))),
+            recovery_block: None,
+            struct_defaults: vec![MirStructFieldDefaults {
+                def_id: DefId(702),
+                fields: vec![MirNamedOperand {
+                    name: Symbol(0),
+                    value: MirOperand::Constant(MirConstant::Function(MirFunctionId(5))),
+                }],
+            }],
+        }),
+        args: Vec::new(),
+        return_ty: MirType::semantic(TypeId(0)),
+    };
+    shift_runtime_call_ids(&mut call, 10);
+    let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
+        panic!("missing conversion")
+    };
+    assert_eq!(
+        conversion.recovery,
+        Some(MirOperand::Constant(MirConstant::Function(MirFunctionId(
+            13
+        ))))
+    );
+    assert_eq!(
+        conversion.struct_defaults[0].fields[0].value,
+        MirOperand::Constant(MirConstant::Function(MirFunctionId(15)))
+    );
+}
+
+#[test]
 fn collect_remapped_validation_rewrites_method_signature_identity_and_types() {
     let types = TypeTable::new();
     let receiver = types.primitive(Primitive::Int);

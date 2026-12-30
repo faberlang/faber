@@ -567,6 +567,18 @@ fn remap_statement_function_ids(
                     remap_function_id(transform, remap);
                 }
             }
+            // Conversion-owned fallbacks live outside `args` and are scanned as observable
+            // dependencies, so they must compact with every other handled reference.
+            if let MirIntrinsic::Convert(conversion) = &mut call.intrinsic {
+                if let Some(recovery) = &mut conversion.recovery {
+                    remap_operand_function_ids(recovery, remap);
+                }
+                for defaults in &mut conversion.struct_defaults {
+                    for field in &mut defaults.fields {
+                        remap_operand_function_ids(&mut field.value, remap);
+                    }
+                }
+            }
         }
         MirStatementKind::Construct { aggregate, .. } => {
             remap_aggregate_function_ids(aggregate, remap);

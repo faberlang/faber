@@ -654,17 +654,17 @@ fn package_prune_keeps_conversion_default_and_recovery_dependencies() {
                     source_ty: MirType::semantic(TypeId(0)),
                     target_ty: MirType::semantic(TypeId(0)),
                     params: Vec::new(),
-                    // Failure-only recovery handler: function 2.
+                    // Failure-only recovery handler: function 3.
                     recovery: Some(MirOperand::Constant(MirConstant::Function(MirFunctionId(
-                        2,
+                        3,
                     )))),
                     recovery_block: None,
-                    // Implicit struct default: function 1, which no source syntax names.
+                    // Implicit struct default: function 2, which no source syntax names.
                     struct_defaults: vec![MirStructFieldDefaults {
                         def_id: DefId(602),
                         fields: vec![MirNamedOperand {
                             name: Symbol(0),
-                            value: MirOperand::Constant(MirConstant::Function(MirFunctionId(1))),
+                            value: MirOperand::Constant(MirConstant::Function(MirFunctionId(2))),
                         }],
                     }],
                 }),
@@ -675,8 +675,9 @@ fn package_prune_keeps_conversion_default_and_recovery_dependencies() {
         span,
     };
 
-    // Exported fn 0 (DefId 600) reaches only its conversion default (1) and recovery (2);
-    // helper 3 is unrelated and must still be dropped.
+    // Exported fn 0 (DefId 600) reaches only its conversion default (2) and recovery (3);
+    // helper 1 is unrelated and dropped. Dropping a lower ID forces `reindex_function_ids` to
+    // compact the kept IDs (0, 2, 3 -> 0, 1, 2) instead of hitting its contiguous early return.
     let program = MirProgram {
         functions: vec![
             reachability_function(0, 600, vec![conversion]),
@@ -695,7 +696,31 @@ fn package_prune_keeps_conversion_default_and_recovery_dependencies() {
         .iter()
         .filter_map(|function| function.source.map(|source| source.0))
         .collect();
-    assert_eq!(pkg_sources, BTreeSet::from([600, 601, 602]));
+    assert_eq!(pkg_sources, BTreeSet::from([600, 602, 603]));
+    let kept_ids: Vec<u32> = libraries[0]
+        .program
+        .functions
+        .iter()
+        .map(|function| function.id.0)
+        .collect();
+    assert_eq!(kept_ids, vec![0, 1, 2]);
+    let kept_conversion = &libraries[0].program.functions[0].blocks[0].statements[0];
+    let MirStatementKind::RuntimeCall { call, .. } = &kept_conversion.kind else {
+        panic!("missing kept conversion statement");
+    };
+    let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
+        panic!("missing kept conversion intrinsic");
+    };
+    assert_eq!(
+        conversion.recovery,
+        Some(MirOperand::Constant(MirConstant::Function(MirFunctionId(
+            2
+        ))))
+    );
+    assert_eq!(
+        conversion.struct_defaults[0].fields[0].value,
+        MirOperand::Constant(MirConstant::Function(MirFunctionId(1)))
+    );
 
     let shared = program_reachability(
         &program,
@@ -717,11 +742,11 @@ fn package_prune_keeps_conversion_default_and_recovery_dependencies() {
     assert!(shared.dependencies().iter().any(|dependency| {
         dependency.class == DependencyClass::Effect
             && dependency.site == DependencySite::ImplicitDefault
-            && dependency.target == DependencyTarget::Function(MirFunctionId(1))
+            && dependency.target == DependencyTarget::Function(MirFunctionId(2))
     }));
     assert!(shared.dependencies().iter().any(|dependency| {
         dependency.class == DependencyClass::Effect
             && dependency.site == DependencySite::Failure
-            && dependency.target == DependencyTarget::Function(MirFunctionId(2))
+            && dependency.target == DependencyTarget::Function(MirFunctionId(3))
     }));
 }
