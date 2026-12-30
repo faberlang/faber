@@ -7323,8 +7323,8 @@ message = "applicatio analysata incompleta est"
 help = "solve errores analysis fasciculi priores ante emissionem artefactuum"
 
 [diagnostics.E1754]
-message = "exportatio publica `{export}` signaturam habet quae trans limites modulorum repraesentari non potest{?member| (membrum `|`)}{?parameter| (parametrum `|`)}{?type| (typus `|`)}"
-help = "substitue typos non repraesentabiles typis concretis exportatis"
+message = "exportatio publica `{export}` signaturam habet quae trans limites modulorum repraesentari non potest{?member| (membrum `|`)}{?parameter| (parametrum `|`)}{?type| (typus `|`)}{?field_default| (valor praedefinitus campi non sustinetur)|}"
+help = "substitue typos non repraesentabiles typis concretis exportatis{?field_default|; pro valore praedefinito campi, utere litterali, expressione constanti sustenta, aut constanti signato eiusdem moduli|}"
 
 [diagnostics.E1755]
 message = "directorium domus bibliothecae resolvi non potuit{?cache_dir|; bibliotheca inclusa in `|` extrahi non potuit}{?error| (|)}"

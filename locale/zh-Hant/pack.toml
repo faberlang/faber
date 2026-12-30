@@ -7269,8 +7269,8 @@ message = "已分析的應用程式不完整"
 help = "請在輸出產物前先解決先前的套件分析錯誤"
 
 [diagnostics.E1754]
-message = "公開匯出 `{export}` 的簽章無法跨模組邊界表示{?member|（成員 `|`）}{?parameter|（參數 `|`）}{?type|（型別 `|`）}"
-help = "請將無法表示的參數或回傳型別替換為具體的匯出型別"
+message = "公開匯出 `{export}` 的簽章無法跨模組邊界表示{?member|（成員 `|`）}{?parameter|（參數 `|`）}{?type|（型別 `|`）}{?field_default|（不支援的欄位預設值）|}"
+help = "請將無法表示的參數或回傳型別替換為具體的匯出型別{?field_default|；對於欄位預設值，請使用字面值、受支援的常數運算式或同一模組中的有號整數常數|}"
 
 [diagnostics.E1755]
 message = "無法解析函式庫主目錄{?cache_dir|；無法將內嵌函式庫解壓縮至 `|`}{?error| (|)}"

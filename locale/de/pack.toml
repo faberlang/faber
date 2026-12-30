@@ -7469,8 +7469,8 @@ message = "analysierte Anwendung ist unvollständig"
 help = "behebe vorherige Paketanalyse-Fehler vor der Ausgabe von Artefakten"
 
 [diagnostics.E1754]
-message = "der öffentliche Export `{export}` hat eine Signatur, die über Modulgrenzen hinweg nicht darstellbar ist{?member| (Member `|`)}{?parameter| (Parameter `|`)}{?type| (Typ `|`)}"
-help = "ersetze nicht darstellbare Parameter- oder Rückgabetypen durch konkrete exportierte Typen"
+message = "der öffentliche Export `{export}` hat eine Signatur, die über Modulgrenzen hinweg nicht darstellbar ist{?member| (Member `|`)}{?parameter| (Parameter `|`)}{?type| (Typ `|`)}{?field_default| (nicht unterstützter Feldstandardwert)|}"
+help = "ersetze nicht darstellbare Parameter- oder Rückgabetypen durch konkrete exportierte Typen{?field_default|; verwende für einen Feldstandardwert ein Literal, einen unterstützten konstanten Ausdruck oder eine vorzeichenbehaftete Ganzzahlkonstante desselben Moduls|}"
 
 [diagnostics.E1755]
 message = "Basisverzeichnis der Bibliothek konnte nicht aufgelöst werden{?cache_dir|; eingebettete Bibliothek konnte nicht nach `|` entpackt werden}{?error| (|)}"

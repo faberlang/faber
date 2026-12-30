@@ -7469,8 +7469,8 @@ message = "l'application analysée est incomplète"
 help = "résolvez les erreurs d'analyse de paquet précédentes avant d'émettre des artefacts"
 
 [diagnostics.E1754]
-message = "l'exportation publique `{export}` a une signature non représentable entre les modules{?member| (membre `|`)}{?parameter| (paramètre `|`)}{?type| (type `|`)}"
-help = "remplacez les types de paramètres ou de retour non représentables par des types exportés concrets"
+message = "l'exportation publique `{export}` a une signature non représentable entre les modules{?member| (membre `|`)}{?parameter| (paramètre `|`)}{?type| (type `|`)}{?field_default| (valeur par défaut de champ non prise en charge)|}"
+help = "remplacez les types de paramètres ou de retour non représentables par des types exportés concrets{?field_default| ; pour une valeur par défaut de champ, utilisez un littéral, une expression constante prise en charge ou une constante entière signée du même module|}"
 
 [diagnostics.E1755]
 message = "impossible de résoudre le répertoire racine des bibliothèques{?cache_dir|; échec de l'extraction de la bibliothèque intégrée dans `|`}{?error| (|)}"

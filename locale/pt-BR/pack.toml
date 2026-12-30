@@ -7469,8 +7469,8 @@ message = "a aplicação analisada está incompleta"
 help = "resolva os erros anteriores de análise do pacote antes de emitir artefatos"
 
 [diagnostics.E1754]
-message = "a exportação pública `{export}` tem uma assinatura que não é representável entre limites de módulo{?member| (membro `|`)}{?parameter| (parâmetro `|`)}{?type| (tipo `|`)}"
-help = "substitua os tipos de parâmetro ou retorno não representáveis por tipos exportados concretos"
+message = "a exportação pública `{export}` tem uma assinatura que não é representável entre limites de módulo{?member| (membro `|`)}{?parameter| (parâmetro `|`)}{?type| (tipo `|`)}{?field_default| (valor padrão de campo não suportado)|}"
+help = "substitua os tipos de parâmetro ou retorno não representáveis por tipos exportados concretos{?field_default|; para um valor padrão de campo, use um literal, uma expressão constante suportada ou uma constante inteira com sinal do mesmo módulo|}"
 
 [diagnostics.E1755]
 message = "não foi possível resolver o diretório inicial das bibliotecas{?cache_dir|; falha ao extrair a biblioteca integrada em `|`}{?error| (|)}"
