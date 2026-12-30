@@ -54,7 +54,7 @@ fn runtime_spec(rotate_half: bool) -> RopeSpec {
 }
 
 fn builds_and_validates(spec: &RopeSpec) {
-    for target in [Target::cranelift(), Target::metal()] {
+    for target in [Target::cranelift(), Target::metal(), Target::nvptx_sm80()] {
         let programs = build(spec, &target, KernelTier::Default)
             .unwrap_or_else(|error| panic!("{}: {error}", spec.name));
         assert_eq!(
@@ -380,5 +380,169 @@ fn owned_stripes_cover_the_output() {
         // whole stripe, and the last is the only one clipped.
         assert!(units * bytes_per_unit >= 29 * width * 4);
         assert!((units - 1) * bytes_per_unit < 29 * width * 4);
+    }
+}
+
+#[test]
+fn profile_lowers_shaped_rope_kernels_for_nvptx_and_metal() {
+    use radix_kir_oracle::{Buffer, Memory, run};
+    use radix_module::codegen::Target as CodegenTarget;
+    use radix_module::driver::{Config, Session};
+    use radix_module::mir::{MirLoweringOptions, lower_analyzed_unit};
+    use radix_module::program::analyze_prepared_program_name;
+
+    let source = r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel rope_q(tf32[8, 256] x, tf32[8, 32, 3] table) → tf32[8, 256] {
+    return x.rope<size 64>(0, table)
+}
+
+@ public
+kernel rope_k(tf32[8, 128] x, tf32[8, 32, 3] table) → tf32[8, 128] {
+    return x.rope<size 64>(0, table)
+}
+
+@ public
+kernel rope_q_half(tf32[8, 256] x, tf32[8, 32, 3] table) → tf32[8, 256] {
+    return x.rope<size 64, via half>(0, table)
+}
+
+@ public
+kernel rope_k_half(tf32[8, 128] x, tf32[8, 32, 3] table) → tf32[8, 128] {
+    return x.rope<size 64, via half>(0, table)
+}
+"#;
+    let unit = analyze_prepared_program_name(
+        &Session::new(Config::default().with_target(CodegenTarget::HirTypeScript)),
+        "shaped-rope-profile.fab",
+        source,
+    )
+    .unwrap_or_else(|errors| panic!("analysis: {errors:?}"));
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("lowering");
+    let (device, _, emissions) = crate::device_program::build_device_program_with_emissions(
+        &lowered.validated,
+        &lowered.interner,
+        &lowered.companions,
+        None,
+        crate::device_program::DeviceProgramLifetime::SingleRun,
+        &lowered.device_function_metadata,
+        &crate::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .expect("device program");
+    assert_eq!(device.kernels.len(), 4, "expected all four rope kernels");
+
+    for target in [Target::nvptx_sm80(), Target::metal(), Target::cranelift()] {
+        for (kernel, emission) in device.kernels.iter().zip(&emissions) {
+            assert!(
+                matches!(kernel.plan, CollectionKernelPlan::Rope(_)),
+                "expected rope plan for {}, got {:?}",
+                kernel.entry,
+                kernel.plan
+            );
+            let programs = crate::profile::lower_kernel(
+                &lowered.validated,
+                &lowered.device_function_metadata,
+                kernel,
+                emission,
+                &target,
+                Determinism::Bounded,
+            )
+            .unwrap_or_else(|error| {
+                panic!("profile lower {} on {target:?}: {error}", kernel.entry)
+            });
+            assert_eq!(programs.len(), 1, "one KIR program per rope kernel");
+            radix_kir::validate(&programs[0], &target)
+                .unwrap_or_else(|errors| panic!("{} on {target:?}: {errors:?}", kernel.entry));
+        }
+        if target != Target::cranelift() {
+            crate::profile::emit_document(
+                &lowered.validated,
+                &lowered.device_function_metadata,
+                &device.kernels,
+                &emissions,
+                &target,
+                Determinism::Bounded,
+            )
+            .unwrap_or_else(|refusal| {
+                panic!(
+                    "emit_document on {target:?} refused {}: {}",
+                    refusal.kernel, refusal.reason
+                )
+            });
+        }
+    }
+
+    let rows = 8_usize;
+    let dim = 64_usize;
+    let half = dim / 2;
+    let table: Vec<f32> = (0..rows * half)
+        .flat_map(|i| {
+            let angle = (i as f32) * 0.1;
+            [angle, angle.cos(), angle.sin()]
+        })
+        .collect();
+    for (kernel, emission) in device.kernels.iter().zip(&emissions) {
+        let CollectionKernelPlan::Rope(plan) = &kernel.plan else {
+            panic!("expected rope plan");
+        };
+        let width = plan.width.literal().expect("literal width") as usize;
+        let operands =
+            crate::recipes::rope_operands(emission, &kernel.plan).expect("rope operands");
+        let input_name = crate::recipes::buffer_name(operands.input);
+        let table_name = crate::recipes::buffer_name(operands.table);
+        let output_name = crate::recipes::buffer_name(operands.output);
+        let x: Vec<f32> = (0..rows * width)
+            .map(|i| (i as f32 - 32.0) * 0.25)
+            .collect();
+        let mut expected = x.clone();
+        for r in 0..rows {
+            for k in 0..half {
+                let (a, b) = if plan.rotate_half {
+                    (k, k + half)
+                } else {
+                    (2 * k, 2 * k + 1)
+                };
+                let base = (r * half + k) * 3;
+                let cos = table[base + 1];
+                let sin = table[base + 2];
+                expected[r * width + a] = x[r * width + a] * cos - x[r * width + b] * sin;
+                expected[r * width + b] = x[r * width + a] * sin + x[r * width + b] * cos;
+            }
+        }
+        let program = crate::profile::lower_kernel(
+            &lowered.validated,
+            &lowered.device_function_metadata,
+            kernel,
+            emission,
+            &Target::cranelift(),
+            Determinism::Bounded,
+        )
+        .unwrap()
+        .remove(0);
+        let mut memory = Memory::new()
+            .with_buffer(&input_name, Buffer::from_f32(&x))
+            .with_buffer(&table_name, Buffer::from_f32(&table))
+            .with_buffer(&output_name, Buffer::zeroed(ScalarType::F32, x.len()));
+        let execution = run(&program, &mut memory).expect("oracle run");
+        assert!(
+            execution.fault.is_none(),
+            "{}: {:?}",
+            kernel.entry,
+            execution.fault
+        );
+        let got = memory.buffer(&output_name).unwrap();
+        let expected_buf = Buffer::from_f32(&expected);
+        assert_eq!(
+            got.bytes(),
+            expected_buf.bytes(),
+            "oracle mismatch for {} (width={width}, rotate_half={})",
+            kernel.entry,
+            plan.rotate_half
+        );
     }
 }
