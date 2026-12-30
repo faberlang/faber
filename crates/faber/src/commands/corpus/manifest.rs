@@ -15,9 +15,10 @@ mod manifest_test;
 use super::fixture::Fixture;
 use super::selection;
 use super::{
-    CASE_TIMEOUT_SECS, Case, CaseSpec, FileOracle, GroupExpectation, Outcome, SuiteError,
-    case_fingerprint, collect_suite_specs, read_suite_manifest, resolve_case, resolve_program_args,
-    runs_program_in_memory, single_case_spec, validate_suite_target_name,
+    CASE_TIMEOUT_SECS, Case, CaseSpec, FileOracle, GroupExpectation, Outcome, PACKAGE_MANIFEST,
+    SuiteError, SuiteTarget, case_fingerprint, collect_suite_specs, read_suite_manifest,
+    resolve_case, resolve_program_args, runs_program_in_memory, single_case_spec, standard_targets,
+    validate_suite_target_name,
 };
 use faber_cli::exit_status;
 use serde::{Deserialize, Serialize};
@@ -324,6 +325,12 @@ pub(super) struct ManifestCase {
     pub(super) has_tests: bool,
     pub(super) test_only: bool,
     pub(super) needs_device_only: bool,
+    /// Source frontmatter `[build].target` binding, when declared.
+    #[serde(default)]
+    pub(super) bound_target: Option<String>,
+    /// Package-local `[paths].library_home` resolved from `faber.toml`, when declared.
+    #[serde(default)]
+    pub(super) package_library_home: Option<PathBuf>,
     /// Target-neutral behavioral diagnostic, kept separate from official target contracts.
     pub(super) behavior: BehaviorDiagnostic,
     /// Independently resolved official target contracts keyed by target name.
@@ -344,6 +351,8 @@ pub(super) struct CaseManifestSet {
     pub(super) targets: Vec<String>,
     /// Ordered fixtures with independent per-target contracts.
     pub(super) cases: Vec<ManifestCase>,
+    /// True when the suite declares `embedded_only = true` in `corpus.toml`.
+    pub(super) embedded_only: bool,
     /// Suite `[domains]` partition when loaded from a suite manifest.
     pub(super) domains: Option<selection::DomainTable>,
 }
@@ -386,6 +395,104 @@ fn validate_target_list(targets: &[&str]) -> Result<Vec<String>, SuiteError> {
     Ok(out)
 }
 
+/// Known in-tree, pure-Faber, device, and IR target names accepted by corpus manifests even
+/// when no suite recipe or harness default exists yet.
+const KNOWN_MANIFEST_TARGETS: &[&str] = &[
+    "aarch64",
+    "air",
+    "amd",
+    "basic",
+    "blood",
+    "cobol",
+    "cuda",
+    "evm",
+    "faber",
+    "fhir",
+    "fortran",
+    "haskell",
+    "hir",
+    "kir",
+    "lir",
+    "llvm",
+    "metal",
+    "odin",
+    "pascal",
+    "stablehlo",
+    "tpu",
+    "wasm32",
+    "wgsl",
+    "x86_64",
+    "xla",
+];
+
+/// Return whether `target` is a known built-in, standard, opt-in, registered emitter, or
+/// in-tree/IR target name.
+pub(super) fn is_known_target_name(target: &str) -> bool {
+    matches!(target, "interpreter" | "clif-jit")
+        || standard_targets::has_default(target)
+        || standard_targets::has_opt_in(target)
+        || KNOWN_MANIFEST_TARGETS.contains(&target)
+        || faber_cli::emitter_protocol::faber_emitter_api::registered_targets().contains(&target)
+}
+
+/// Return whether `target` is valid for a corpus suite manifest.
+pub(super) fn is_valid_suite_target(
+    suite_targets: &BTreeMap<String, SuiteTarget>,
+    target: &str,
+) -> bool {
+    suite_targets.contains_key(target) || is_known_target_name(target)
+}
+
+/// Normalize a corpus `[build].target` or execution target spelling for binding comparisons.
+///
+/// Maps `clif`/`clif-jit`/`cranelift` to `"clif"`, source-language import aliases via
+/// `Target::from_import_word`, and external plugin aliases via `canonical_external_target` when
+/// the resulting target is known. Unknown spellings return `None` so callers leave them unbound.
+pub(super) fn canonical_binding_target(target: &str) -> Option<&str> {
+    if matches!(target, "clif" | "clif-jit" | "cranelift") {
+        return Some("clif");
+    }
+    if let Some(known) = radix::module::Target::from_import_word(target) {
+        return Some(known.as_str());
+    }
+    let canonical = faber_cli::emitter_protocol::canonical_external_target(target);
+    is_known_target_name(canonical).then_some(canonical)
+}
+
+/// Return whether `target` may inherit `[targets.interpreter]` `engine = "cpu"` sweeps.
+///
+/// Includes host Cranelift (`clif`) and the source targets whose corpus fixtures declare explicit
+/// `threads = [...]` sweeps without repeating `engine = "cpu"` (`c`, `go`, `python`, `swift`,
+/// `ts`). Pure codegen, IR, and device targets (`isa`, `llvm`, `odin`, `wasm`, `wasm32`, `wgsl`,
+/// `haskell`, `fortran`, etc.) do not inherit CPU thread sweeps.
+pub(super) fn inherits_cpu_engine_from_interpreter(target: &str) -> bool {
+    matches!(target, "clif" | "c" | "go" | "python" | "swift" | "ts")
+}
+
+/// Resolve `[paths].library_home` from a package directory's `faber.toml`, if declared.
+///
+/// Returns `None` for single-file cases, packages without `[paths].library_home`, or unreadable
+/// manifests (which package analysis reports later).
+#[cfg_attr(not(test), allow(dead_code))]
+fn resolve_package_library_home(input: &Path) -> Option<PathBuf> {
+    if !input.is_dir() {
+        return None;
+    }
+    let manifest_path = input.join(PACKAGE_MANIFEST);
+    if !manifest_path.is_file() {
+        return None;
+    }
+    let manifest = radix::program::manifest::read_manifest(&manifest_path).ok()?;
+    let rel = manifest.paths.library_home?;
+    let raw = PathBuf::from(rel);
+    let joined = if raw.is_absolute() {
+        raw
+    } else {
+        input.join(raw)
+    };
+    Some(joined.canonicalize().unwrap_or(joined))
+}
+
 /// Return whether `target` inherits invocation settings from the `interpreter` pin.
 #[cfg_attr(not(test), allow(dead_code))]
 fn inherits_from_interpreter(spec: &CaseSpec, target: &str) -> bool {
@@ -396,10 +503,7 @@ fn inherits_from_interpreter(spec: &CaseSpec, target: &str) -> bool {
     if target == "clif-jit" && target_pin.is_none() {
         return true;
     }
-    if matches!(
-        target,
-        "interpreter" | "clif-jit" | "rust" | "canonical" | "roundtrip" | "mir"
-    ) {
+    if !inherits_cpu_engine_from_interpreter(target) {
         return false;
     }
     if interpreter_pin.engine.as_deref() != Some("cpu") {
@@ -427,6 +531,7 @@ pub(super) fn resolve_case_entry(
 ) -> Result<ManifestCase, String> {
     let behavior = BehaviorDiagnostic::from_spec(spec);
     let fingerprint = case_fingerprint(&spec.input);
+    let package_library_home = resolve_package_library_home(&spec.input);
     let mut resolved_targets = BTreeMap::new();
     for &target in targets {
         let from_target_override = spec.targets.contains_key(target);
@@ -448,6 +553,8 @@ pub(super) fn resolve_case_entry(
         has_tests: spec.sections.has_tests,
         test_only: spec.sections.test_only,
         needs_device_only: spec.needs_device_only,
+        bound_target: spec.bound_target.clone(),
+        package_library_home,
         behavior,
         targets: resolved_targets,
     })
@@ -490,6 +597,7 @@ pub(super) fn load_suite_manifest(
                 SuiteError::with_status(exit_status::USAGE, message)
             }
         })?;
+    let embedded_only = discovered.embedded_only;
     let suite_group = discovered.group.as_deref();
     let mut cases = Vec::with_capacity(selected_indices.len());
     for (index, spec_index) in selected_indices.into_iter().enumerate() {
@@ -505,6 +613,7 @@ pub(super) fn load_suite_manifest(
     Ok(CaseManifestSet {
         targets: target_list,
         cases,
+        embedded_only,
         domains: discovered.domains,
     })
 }
@@ -526,6 +635,7 @@ pub(super) fn load_single_manifest(
     Ok(CaseManifestSet {
         targets: target_list,
         cases: vec![entry],
+        embedded_only: false,
         domains: None,
     })
 }

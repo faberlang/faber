@@ -508,13 +508,15 @@ fn manifest_matches_ordinary_runner_across_all_fixture_kinds() {
     assert_eq!(c_inh.engine.as_deref(), Some("cpu"));
     assert_eq!(c_inh.threads, Some(vec![1, 4]));
     let isa_inh = inherit.target("isa").expect("isa");
-    assert!(isa_inh.inherited_from_interpreter);
-    assert_eq!(isa_inh.engine.as_deref(), Some("cpu"));
-    assert_eq!(isa_inh.threads, Some(vec![1, 4]));
+    assert!(!isa_inh.inherited_from_interpreter);
+    assert_eq!(isa_inh.engine, None);
+    assert_eq!(isa_inh.threads, None);
 
     // Build target binding, needs-device applicability, and roundtrip group noop.
     let bound = manifest.case("10-bound-python.fab").expect("bound");
     assert_eq!(bound.behavior.status, BehaviorStatus::TargetBound);
+    assert_eq!(bound.bound_target.as_deref(), Some("python"));
+    assert_eq!(bound.package_library_home, None);
     assert_eq!(
         bound.target("python").expect("python").outcome,
         ResolvedOutcome::Pass
@@ -731,4 +733,167 @@ fn manifest_selection_and_single_input_and_target_validation() {
         .is_err()
     );
     assert!(load_suite_manifest(temp.path(), &["no-such-target"], &Selectors::default()).is_err());
+}
+
+#[test]
+fn manifest_loads_all_suites_with_extended_targets_and_metadata() {
+    let repo_corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+    let targets = [
+        "clif-jit",
+        "clif",
+        "c",
+        "go",
+        "python",
+        "swift",
+        "ts",
+        "rust",
+        "isa",
+        "llvm",
+        "odin",
+        "wgsl",
+        "metal",
+        "cuda",
+        "amd",
+        "wasm",
+        "wasm32",
+        "fortran",
+        "haskell",
+        "pascal",
+        "cobol",
+        "blood",
+        "basic",
+        "evm",
+        "aarch64",
+        "x86_64",
+        "stablehlo",
+        "air",
+        "lir",
+        "kir",
+        "fhir",
+        "hir",
+        "faber",
+        "tpu",
+        "xla",
+    ];
+    for suite_name in ["reference", "product"] {
+        let root = repo_corpus.join(suite_name);
+        let manifest = load_suite_manifest(&root, &targets, &Selectors::default())
+            .unwrap_or_else(|err| panic!("{suite_name} extended manifest: {err}"));
+        assert!(!manifest.is_empty(), "{suite_name} must discover cases");
+        assert!(!manifest.embedded_only, "{suite_name}");
+    }
+
+    // Exercise embedded_only suite metadata and extended target validation against real
+    // corpus/norma/corpus.toml without tripping on unrelated pre-existing malformed case headers.
+    let norma_suite = super::super::read_suite_manifest(&repo_corpus.join("norma"))
+        .unwrap_or_else(|err| panic!("norma suite manifest: {err}"));
+    assert!(norma_suite.embedded_only);
+    for target in targets {
+        super::super::validate_suite_target_name(&norma_suite.targets, target)
+            .unwrap_or_else(|err| panic!("norma target {target}: {err}"));
+    }
+
+    let temp_norma = tempfile::tempdir().expect("temp norma suite");
+    write_file(
+        &temp_norma.path().join("corpus.toml"),
+        "version = 1\ncases_dir = \".\"\nembedded_only = true\n",
+    );
+    write_file(&temp_norma.path().join("ok.fab"), "+++ faber\nmain { }\n");
+    let norma_manifest = load_suite_manifest(temp_norma.path(), &targets, &Selectors::default())
+        .unwrap_or_else(|err| panic!("temp norma manifest: {err}"));
+    assert!(norma_manifest.embedded_only);
+    assert_eq!(norma_manifest.len(), 1);
+
+    let product = load_suite_manifest(
+        &repo_corpus.join("product"),
+        &["clif-jit", "odin", "llvm"],
+        &Selectors::default(),
+    )
+    .unwrap_or_else(|err| panic!("product manifest: {err}"));
+    let cross_ad = product
+        .case("cross-package-ad")
+        .expect("cross-package-ad case");
+    let expected_libhome = repo_corpus
+        .join("product/cross-package-ad/libhome")
+        .canonicalize()
+        .expect("canonical libhome");
+    assert_eq!(
+        cross_ad.package_library_home.as_deref(),
+        Some(expected_libhome.as_path())
+    );
+
+    // Verify real corpus/behavior grid-sum fixture with extended targets (loading the full
+    // behavior tree currently stops on an unrelated pre-existing header bug in
+    // ad-routes/materialized-triple-nested-list-reply/main.fab).
+    let grid_sum_path = repo_corpus
+        .join("behavior/kernel-launch/an-integer-grid-sum-is-exact-at-every-worker-count/main.fab");
+    let grid_sum_manifest = load_single_manifest(
+        &grid_sum_path,
+        &["clif-jit", "clif", "python", "odin", "isa", "llvm", "wgsl"],
+    )
+    .unwrap_or_else(|err| panic!("grid-sum manifest: {err}"));
+    let grid_sum = &grid_sum_manifest.cases[0];
+    assert_eq!(
+        grid_sum.target("python").expect("python").engine.as_deref(),
+        Some("cpu")
+    );
+    assert_eq!(
+        grid_sum.target("clif").expect("clif").engine.as_deref(),
+        Some("cpu")
+    );
+    for target in ["odin", "isa", "llvm", "wgsl"] {
+        let contract = grid_sum.target(target).expect("target contract");
+        assert!(
+            !contract.inherited_from_interpreter,
+            "{target} must not inherit interpreter CPU sweep"
+        );
+        assert_eq!(contract.engine, None, "{target} engine");
+        assert_eq!(contract.threads, None, "{target} threads");
+    }
+
+    let reference = load_suite_manifest(
+        &repo_corpus.join("reference"),
+        &["odin", "llvm", "no-such-target"],
+        &Selectors::default(),
+    );
+    assert!(
+        reference.is_err(),
+        "unknown typo target must remain rejected"
+    );
+}
+
+#[test]
+fn non_source_build_targets_do_not_inherit_cpu_sweep_and_bind_cleanly() {
+    let temp = tempfile::tempdir().expect("temp suite");
+    build_mixed_suite(temp.path());
+    write_file(
+        &temp.path().join("cases/12-bound-odin.fab"),
+        "+++ toml\ncategory = \"general\"\n[build]\ntarget = \"odin\"\n\n+++ faber\nmain { }\n",
+    );
+    let targets = ["odin", "isa", "llvm", "wgsl", "wasm32", "fortran"];
+    let manifest = load_suite_manifest(temp.path(), &targets, &Selectors::default())
+        .unwrap_or_else(|err| panic!("manifest: {err}"));
+    let inherit = manifest
+        .case("09-inherit-interpreter")
+        .expect("inherit-interpreter");
+    for target in targets {
+        let contract = inherit.target(target).expect("contract");
+        assert!(
+            !contract.inherited_from_interpreter,
+            "{target} must not inherit interpreter CPU sweep"
+        );
+        assert_eq!(contract.engine, None, "{target}");
+        assert_eq!(contract.threads, None, "{target}");
+    }
+    let bound = manifest.case("12-bound-odin.fab").expect("bound odin");
+    assert_eq!(bound.behavior.status, BehaviorStatus::TargetBound);
+    assert_eq!(bound.bound_target.as_deref(), Some("odin"));
+    assert_eq!(
+        bound.target("odin").expect("odin").outcome,
+        ResolvedOutcome::Pass
+    );
+    assert_eq!(
+        bound.target("llvm").expect("llvm").outcome,
+        ResolvedOutcome::NotApplicable
+    );
 }

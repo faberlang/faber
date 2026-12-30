@@ -127,3 +127,29 @@ fn unknown_build_target_does_not_make_a_case_not_applicable() {
         .unwrap_or_else(|error| panic!("load unknown-target case: {error}"));
     assert!(matches!(case.target.outcome, Outcome::Pass));
 }
+
+#[test]
+fn non_six_source_build_target_binding_scopes_accurately() {
+    let case = bound_case("odin");
+    assert!(matches!(case.target.outcome, Outcome::NotApplicable));
+    assert_eq!(
+        case.target.reason.as_deref(),
+        Some("case declares build target `odin`, not `clif-jit`")
+    );
+
+    let directory = tempfile::tempdir().expect("temp directory");
+    let input = directory.path().join("bound-odin.fab");
+    fs::write(
+        &input,
+        "+++ toml\n[build]\ntarget = \"odin\"\n\n+++ faber\nmain { }\n",
+    )
+    .expect("write case source");
+    let odin = single_case(&input, "odin").unwrap_or_else(|error| panic!("load odin: {error}"));
+    assert!(matches!(odin.target.outcome, Outcome::Pass));
+    let llvm = single_case(&input, "llvm").unwrap_or_else(|error| panic!("load llvm: {error}"));
+    assert!(matches!(llvm.target.outcome, Outcome::NotApplicable));
+    assert_eq!(
+        corpus_binding_target("wgsl-text"),
+        corpus_binding_target("wgsl")
+    );
+}
