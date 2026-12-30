@@ -1,4 +1,5 @@
 //! Bounded HTTP admission for typed completion snapshots.
+use super::children::{BackendHandle, ChildTeardown};
 use super::completion::{
     AdmittedCompletion, CompletionReply, Correlation, GenerationSettings, ToolCall,
 };
@@ -21,6 +22,7 @@ pub struct HttpCompletionConfig {
 }
 struct Flight {
     request: Option<AdmittedCompletion>,
+    teardown: Option<(ChildTeardown, Correlation)>,
     bytes: usize,
 }
 /// Owns a leaf HTTP pool. Call `pump` from the host reactor, never from the
@@ -86,7 +88,9 @@ impl HttpCompletionAdapter {
             .position(|r| r.correlation() == correlation)
         {
             if let Some(request) = self.pending.remove(pos) {
-                return request.cancel();
+                let cancelled = request.cancel();
+                request.confirm_backend_complete();
+                return cancelled;
             }
         }
         for (&id, flight) in &mut self.active {
@@ -127,6 +131,7 @@ impl HttpCompletionAdapter {
         self.closed = true;
         for request in self.pending.drain(..) {
             request.cancel();
+            request.confirm_backend_complete();
         }
         for (&id, flight) in &mut self.active {
             if let Some(request) = flight.request.take() {
@@ -199,23 +204,30 @@ impl HttpCompletionAdapter {
             let Some(body) = request.with_request(|history, catalog, settings| {
                 render(history, catalog, settings, self.config.max_request_bytes)
             }) else {
+                request.confirm_backend_complete();
                 continue;
             };
             let body = match body {
                 Ok(body) if body.len() <= self.config.max_request_bytes => body,
                 Ok(_) => {
                     request.finish(Err("HTTP request body exceeds limit".into()));
+                    request.confirm_backend_complete();
                     continue;
                 }
                 Err(e) => {
                     request.finish(Err(e));
+                    request.confirm_backend_complete();
                     continue;
                 }
             };
             if request.with_request(|_, _, _| ()).is_none() {
+                request.confirm_backend_complete();
                 continue;
             }
             let bytes = body.len();
+            let teardown = request
+                .backend_teardown()
+                .map(|teardown| (teardown, request.correlation()));
             let headers = self
                 .config
                 .headers
@@ -241,15 +253,18 @@ impl HttpCompletionAdapter {
                         id,
                         Flight {
                             request: Some(request),
+                            teardown,
                             bytes,
                         },
                     );
                 }
                 Ok(_) => {
                     request.finish(Err("HTTP start returned invalid handle".into()));
+                    request.confirm_backend_complete();
                 }
                 Err(error) => {
                     request.finish(Err(error));
+                    request.confirm_backend_complete();
                 }
             }
         }
@@ -277,40 +292,46 @@ impl HttpCompletionAdapter {
         let Some(flight) = self.active.remove(id) else {
             return;
         };
-        let Some(request) = flight.request else {
-            return;
-        };
-        let result = if kind == "error" {
-            let error = match get("error_kind") {
-                Some(Reply::Str(s)) => s.as_str(),
-                _ => "transport",
-            };
-            let message = match get("message") {
-                Some(Reply::Str(s)) => s.as_str(),
-                _ => "unknown error",
-            };
-            Err(format!("gateway transport {error}: {message}"))
-        } else {
-            match (get("status"), get("body")) {
-                (Some(Reply::Int(status)), Some(Reply::Bytes(body)))
-                    if !(200..300).contains(status) =>
-                {
-                    Err(format!(
-                        "gateway HTTP {status}: {}",
-                        String::from_utf8_lossy(body)
-                    ))
+        let Flight {
+            request, teardown, ..
+        } = flight;
+        if let Some(request) = request {
+            let result = if kind == "error" {
+                let error = match get("error_kind") {
+                    Some(Reply::Str(s)) => s.as_str(),
+                    _ => "transport",
+                };
+                let message = match get("message") {
+                    Some(Reply::Str(s)) => s.as_str(),
+                    _ => "unknown error",
+                };
+                Err(format!("gateway transport {error}: {message}"))
+            } else {
+                match (get("status"), get("body")) {
+                    (Some(Reply::Int(status)), Some(Reply::Bytes(body)))
+                        if !(200..300).contains(status) =>
+                    {
+                        Err(format!(
+                            "gateway HTTP {status}: {}",
+                            String::from_utf8_lossy(body)
+                        ))
+                    }
+                    (Some(Reply::Int(_)), Some(Reply::Bytes(body))) => parse_reply(body),
+                    _ => Err("invalid HTTP response event".into()),
                 }
-                (Some(Reply::Int(_)), Some(Reply::Bytes(body))) => parse_reply(body),
-                _ => Err("invalid HTTP response event".into()),
-            }
-        };
-        request.finish(result);
+            };
+            request.finish(result);
+        }
+        if let Some((teardown, correlation)) = teardown {
+            teardown.complete(BackendHandle::Completion(correlation));
+        }
     }
 }
 impl Drop for HttpCompletionAdapter {
     fn drop(&mut self) {
         for request in self.pending.drain(..) {
             request.cancel();
+            request.confirm_backend_complete();
         }
         for (_, flight) in self.active.drain() {
             if let Some(request) = flight.request {

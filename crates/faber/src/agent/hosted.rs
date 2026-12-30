@@ -4,7 +4,7 @@ use faber_compiler_host::history::{
     ConversationView, HistoryBudget, HistoryRef, HistorySession, HistorySnapshot,
 };
 use faber_compiler_host::history_lookup::{HistoryGrants, register_history_lookup};
-use faber_compiler_host::hosted::children::HostedChildren;
+use faber_compiler_host::hosted::children::{ChildTeardown, HostedChildren};
 use faber_compiler_host::hosted::completion::AdmittedCompletion;
 use faber_compiler_host::hosted::driver::{HostedDriver, SessionPoll};
 use faber_compiler_host::hosted::http_completion::{HttpCompletionAdapter, HttpCompletionConfig};
@@ -206,6 +206,7 @@ fn host(
     root_view: Option<Arc<Mutex<ConversationView>>>,
     pool: HostedPluginPool,
     submit: Arc<Submit>,
+    teardown: Option<ChildTeardown>,
 ) -> Result<Arc<dyn faber_compiler_host::hosted::HostDispatch>, String> {
     let view = if let Some(view) = root_view {
         view
@@ -221,14 +222,16 @@ fn host(
         view
     };
     let catalog = dispatch.tool_catalog(false);
-    let plugins = Arc::new(HostedPlugins::new(
-        dispatch,
-        faber_compiler_host::hosted::leaf_dispatch(),
-        pool,
-    ));
-    Ok(Arc::new(ReferenceHost::new_shared(
-        plugins, view, catalog, submit,
-    )?))
+    let mut plugins =
+        HostedPlugins::new(dispatch, faber_compiler_host::hosted::leaf_dispatch(), pool);
+    if let Some(teardown) = &teardown {
+        plugins = plugins.with_teardown(teardown.clone());
+    }
+    let mut reference = ReferenceHost::new_shared(Arc::new(plugins), view, catalog, submit)?;
+    if let Some(teardown) = teardown {
+        reference = reference.with_teardown(teardown);
+    }
+    Ok(Arc::new(reference))
 }
 fn make_session(
     dispatch: CliDispatch,
@@ -237,8 +240,9 @@ fn make_session(
     root_view: Option<Arc<Mutex<ConversationView>>>,
     pool: HostedPluginPool,
     submit: Arc<Submit>,
+    teardown: Option<ChildTeardown>,
 ) -> Result<HostedSession, String> {
-    let host = host(dispatch, allowed, root_view, pool, submit)?;
+    let host = host(dispatch, allowed, root_view, pool, submit, teardown)?;
     Ok(HostedSession::new(host, async move {
         Ok(faber_gen_agent::run_hosted_from_argv(argv).await)
     }))
@@ -289,11 +293,15 @@ fn run(
         Some(root_view),
         pool.clone(),
         Arc::clone(&submit),
+        None,
     )?;
     let root_id = driver
         .admit(root)
         .map_err(|_| "hosted driver admission failed".to_owned())?;
     let output = loop {
+        for task_id in children.drain_confirmed() {
+            children.confirm_teardown(task_id);
+        }
         while children.admit_next(&mut driver, |start| {
             make_session(
                 start.dispatch,
@@ -302,11 +310,13 @@ fn run(
                 None,
                 pool.clone(),
                 Arc::clone(&submit),
+                Some(start.teardown),
             )
         }) {}
         while let Ok(request) = requests_rx.try_recv() {
             if let Err(request) = http.enqueue(request) {
                 request.finish(Err("hosted HTTP queue capacity exceeded".into()));
+                request.confirm_backend_complete();
             }
         }
         if let Err(error) = http.pump(0) {
@@ -349,10 +359,12 @@ fn run(
         let _ = wake_rx.recv_timeout(Duration::from_millis(5));
     };
     admission_open.store(false, Ordering::Release);
-    let unconfirmed_children = children.close(&mut driver);
+    let mut unconfirmed_children: HashSet<faber_compiler_host::AgentHandle> =
+        children.close(&mut driver).into_iter().collect();
     pool.close();
     while let Ok(request) = requests_rx.try_recv() {
         request.cancel();
+        request.confirm_backend_complete();
     }
     drop(requests_rx);
     http.close();
@@ -362,6 +374,11 @@ fn run(
     let mut shutdown_errors = Vec::new();
     let mut reactor_failed = false;
     while http.in_flight() > 0 || pool.outstanding() > 0 || !tasks_confirmed {
+        for task_id in children.drain_confirmed() {
+            if children.confirm_teardown(task_id) {
+                unconfirmed_children.remove(&task_id);
+            }
+        }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             break;
@@ -375,6 +392,11 @@ fn run(
         }
         tasks_confirmed = dispatch.tasks().shutdown(Duration::ZERO);
     }
+    for task_id in children.drain_confirmed() {
+        if children.confirm_teardown(task_id) {
+            unconfirmed_children.remove(&task_id);
+        }
+    }
     shutdown_errors.extend(http.take_cleanup_errors());
     let unconfirmed_plugins = pool.outstanding();
     let unconfirmed_http = http.in_flight();
@@ -384,7 +406,7 @@ fn run(
     drop(http);
     Ok(HostedOutput {
         session: output,
-        unconfirmed_children,
+        unconfirmed_children: unconfirmed_children.into_iter().collect(),
         unconfirmed_plugins,
         unconfirmed_http,
         tasks_confirmed,
