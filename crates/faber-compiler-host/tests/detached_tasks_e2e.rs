@@ -266,7 +266,7 @@ fn parallel_tools_poll_tasks_and_partitioned_subagents_work_end_to_end() {
                                         "type": "function",
                                         "function": {
                                             "name": "spawn_agent",
-                                            "arguments": "{\"prompt\":\"CHILD_A read note\",\"tools\":[\"read_file\"],\"notify\":true}"
+                                            "arguments": "{\"task_instructions\":\"CHILD_A read note\",\"allowed_tools\":[\"read_file\"],\"notify_on_completion\":true}"
                                         }
                                     },
                                     {
@@ -274,7 +274,7 @@ fn parallel_tools_poll_tasks_and_partitioned_subagents_work_end_to_end() {
                                         "type": "function",
                                         "function": {
                                             "name": "spawn_agent",
-                                            "arguments": "{\"prompt\":\"CHILD_B check\",\"tools\":[\"faber_check_source\"],\"notify\":true}"
+                                            "arguments": "{\"task_instructions\":\"CHILD_B check\",\"allowed_tools\":[\"faber_check_source\"],\"notify_on_completion\":true}"
                                         }
                                     }
                                 ]

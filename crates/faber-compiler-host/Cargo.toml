@@ -17,10 +17,10 @@ faber = { package = "faber-rt-rust", path = "../../emitters-rs/rust/runtime/rust
 faber-leaf = { path = "../faber-leaf" }
 radix-mcp = { path = "../radix-mcp" }
 serde_json = "1"
-tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]
+tempfile = "3"
 faber-gen-agent = { path = "../../emitters-gen/agent" }

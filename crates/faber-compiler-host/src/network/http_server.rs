@@ -264,27 +264,22 @@ impl AgentTool for HttpServerStartTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "http_server_start".to_owned(),
-            description: "Start a detached local HTTP/1.1 server on host:port (port 0 picks an ephemeral port). Supports static routes, echo mode, manual response mode (answer via http_server_respond), max_requests auto-stop, and optional inbox notify on incoming requests."
-                .to_owned(),
+            description: "Start a detached HTTP server. Use http_server_respond for unmatched manual requests.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "host": { "type": "string", "description": "Bind address (default: 127.0.0.1)" },
-                    "port": { "type": "integer", "description": "Bind port 0..=65535 (default: 0 for ephemeral port)" },
-                    "routes": {
-                        "type": "object",
-                        "description": "Optional map of path or 'METHOD /path' (or '*') to either a response body string or { status?, headers?, body? }"
-                    },
-                    "default_status": { "type": "integer", "description": "Default HTTP status for unmatched requests in auto mode (default: 200)" },
-                    "default_headers": { "type": "object", "additionalProperties": { "type": "string" } },
-                    "default_body": { "type": "string", "description": "Default response body in auto mode (default: empty)" },
-                    "echo": { "type": "boolean", "description": "If true, unmatched requests in auto mode return 200 JSON echoing method, path, headers, and body" },
-                    "manual": { "type": "boolean", "description": "If true, unmatched requests park until answered by http_server_respond (default: false)" },
-                    "response_timeout_ms": { "type": "integer", "description": "Timeout waiting for http_server_respond in manual mode (default: 30000)" },
-                    "notify": { "type": "boolean", "description": "Push inbox notifications on incoming requests (default: true when manual=true, false otherwise)" },
-                    "max_requests": { "type": "integer", "description": "Optional request limit after which the server stops automatically" }
-                },
-                "required": []
+                    "bind_address": { "type": "string", "default": "127.0.0.1" },
+                    "bind_port": { "type": "integer", "minimum": 0, "maximum": 65535, "default": 0 },
+                    "routes": { "type": "object", "description": "Map path, METHOD /path or * to text or {status, headers, body}." },
+                    "default_response_status": { "type": "integer", "minimum": 100, "maximum": 599, "default": 200 },
+                    "default_response_headers": { "type": "object", "additionalProperties": { "type": "string" } },
+                    "default_response_body": { "type": "string" },
+                    "echo_unmatched_requests": { "type": "boolean", "default": false },
+                    "manual_response": { "type": "boolean", "default": false },
+                    "response_timeout_ms": { "type": "integer", "minimum": 100, "maximum": 120000, "default": DEFAULT_MANUAL_TIMEOUT_MS },
+                    "notify_on_request": { "type": "boolean", "description": "Defaults to manual_response." },
+                    "stop_after_requests": { "type": "integer", "minimum": 1, "maximum": 100000 }
+                }
             }),
             annotations: network_annotations("Start Local HTTP Server"),
         }
@@ -295,14 +290,14 @@ impl AgentTool for HttpServerStartTool {
     }
 
     fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
-        let host = optional_str(arguments, "host")?
+        let host = optional_str(arguments, "bind_address")?
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("127.0.0.1");
-        let port = u16::try_from(optional_u64(arguments, "port", 0, 0, 65_535)?).unwrap_or(0);
-        let manual = optional_bool(arguments, "manual", false)?;
-        let echo = optional_bool(arguments, "echo", false)?;
-        let notify = optional_bool(arguments, "notify", manual)?;
+        let port = u16::try_from(optional_u64(arguments, "bind_port", 0, 0, 65_535)?).unwrap_or(0);
+        let manual = optional_bool(arguments, "manual_response", false)?;
+        let echo = optional_bool(arguments, "echo_unmatched_requests", false)?;
+        let notify = optional_bool(arguments, "notify_on_request", manual)?;
         let response_timeout_ms = optional_u64(
             arguments,
             "response_timeout_ms",
@@ -310,14 +305,26 @@ impl AgentTool for HttpServerStartTool {
             100,
             120_000,
         )?;
-        let max_requests = match arguments.get("max_requests") {
+        let max_requests = match arguments.get("stop_after_requests") {
             None | Some(Value::Null) => None,
-            Some(_) => Some(optional_u64(arguments, "max_requests", 1, 1, 100_000)?),
+            Some(_) => Some(optional_u64(
+                arguments,
+                "stop_after_requests",
+                1,
+                1,
+                100_000,
+            )?),
         };
-        let default_status =
-            u16::try_from(optional_u64(arguments, "default_status", 200, 100, 599)?).unwrap_or(200);
-        let default_headers = parse_headers_object(arguments.get("default_headers"))?;
-        let default_body = optional_str(arguments, "default_body")?
+        let default_status = u16::try_from(optional_u64(
+            arguments,
+            "default_response_status",
+            200,
+            100,
+            599,
+        )?)
+        .unwrap_or(200);
+        let default_headers = parse_headers_object(arguments.get("default_response_headers"))?;
+        let default_body = optional_str(arguments, "default_response_body")?
             .unwrap_or_default()
             .to_owned();
         let routes = parse_routes(arguments.get("routes"))?;
@@ -404,17 +411,15 @@ impl AgentTool for HttpServerRequestsTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "http_server_requests".to_owned(),
-            description: "Inspect incoming requests recorded by a local HTTP server (or omit server_id to list all local HTTP servers)."
-                .to_owned(),
+            description: "Inspect recorded requests or omit server_id to list servers.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "server_id": { "type": "string", "description": "Optional HTTP server id (omit to list all servers)" },
-                    "since_seq": { "type": "integer", "description": "Only return requests with seq > since_seq" },
-                    "pending_only": { "type": "boolean", "description": "Only return manual requests awaiting http_server_respond" },
-                    "limit": { "type": "integer", "description": "Maximum requests to return (default: 50, max: 256)" }
-                },
-                "required": []
+                    "server_id": { "type": "string" },
+                    "since_seq": { "type": "integer", "minimum": 0, "default": 0 },
+                    "pending_only": { "type": "boolean", "default": false },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 256, "default": 50 }
+                }
             }),
             annotations: network_annotations("Inspect HTTP Server Requests"),
         }
@@ -465,16 +470,14 @@ impl AgentTool for HttpServerRespondTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "http_server_respond".to_owned(),
-            description:
-                "Send the HTTP response for a pending request on a manual-mode local HTTP server."
-                    .to_owned(),
+            description: "Answer a pending manual HTTP request.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "request_id": { "type": "string", "description": "Pending request_id reported by http_server_requests or inbox notification" },
-                    "status": { "type": "integer", "description": "HTTP status code 100..=599 (default: 200)" },
+                    "request_id": { "type": "string" },
+                    "status": { "type": "integer", "minimum": 100, "maximum": 599, "default": 200 },
                     "headers": { "type": "object", "additionalProperties": { "type": "string" } },
-                    "body": { "type": "string", "description": "Response body (default: empty)" }
+                    "body": { "type": "string" }
                 },
                 "required": ["request_id"]
             }),
@@ -520,13 +523,11 @@ impl AgentTool for HttpServerStopTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "http_server_stop".to_owned(),
-            description:
-                "Stop a running local HTTP server and immediately release its listening port."
-                    .to_owned(),
+            description: "Stop an HTTP server and release its port.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "server_id": { "type": "string", "description": "HTTP server id returned by http_server_start" }
+                    "server_id": { "type": "string" }
                 },
                 "required": ["server_id"]
             }),

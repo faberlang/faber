@@ -201,49 +201,47 @@ delegate non-compiler routes to `LeafDispatch` (precedent:
   via `inbox_drain`, and parks on `inbox_wait` when active `notify`
   tasks remain.
 
-## Private drafts and device execution
+## Tool arguments and device execution
 
-Each prepared agent starts with an empty UTF-8 key-value store. A child
-agent gets a separate store even when it inherits the same tool plugins.
-Keys are opaque names of up to 256 UTF-8 bytes. A session can keep up to
-256 keys and 4 MiB of values. An oversized replacement leaves the original
-value intact. `memory_get` returns the text, `memory_list` lists keys and
-byte counts, and `memory_delete` removes one key. Existing transcript and
-event logging settings still apply to tool arguments and results.
+The host advertises a JSON schema for each registered tool. Choose field
+names that identify the effect and units. Put fixed choices, ranges and
+unconditional defaults in the schema. Reserve field descriptions for
+interactions such as a default that depends on another field.
 
-For example, send these calls in **separate batches** so the save finishes
-before the run starts.
+Submit dependent calls in separate batches. For example, write a workspace
+file, wait for success, then run it by path.
 
 ```json
-{"name":"memory_put","arguments":{"key":"probe","value":"main {}"}}
-{"name":"faber_run","arguments":{"key":"probe","device":"cpu"}}
+{"name":"write_file","arguments":{"path":"probe.fab","content":"main {}"}}
 ```
-
-To run an existing file or package, supply a workspace `path` instead of
-`key`. For example, from the repository root with a Metal-capable CLI,
 
 ```json
-{"name":"faber_run","arguments":{"path":"corpus/device/c2-device-smoke","device":"metal"}}
+{"name":"faber_run","arguments":{"path":"probe.fab","device":"cpu","cpu_threads":2}}
 ```
 
-The CLI invokes its own `faber run` command. Omit `device` to keep CLI
-and manifest defaults or select `cpu`, `metal`, `cuda` or `amd` explicitly.
-`threads` and `partitions` pass through to the runner. The string array
-`args` follows the program argument separator. Inspect `success`, `exit_code`,
-`timed_out`, `stdout` and `stderr` in the JSON result. The CLI emits device
-receipts and diagnostics on stderr. The requested device is recorded
-separately because a host-only program may never dispatch a kernel.
+`path` is required and selects a workspace file or package directory. A file
+keeps its sibling imports and normal IR caching. Use `edit_file` for revisions.
+Omit `device` to keep the CLI or package default. `cpu_threads` and
+`device_partitions` select the runner's worker and partition counts.
+`program_args` passes string arguments after the CLI separator. Inspect
+`success`, `exit_code`, `timed_out`, `stdout` and `stderr`. Device receipts
+appear on stderr only when kernels run.
 
-Saving a draft uses RAM. Running a key snapshots the current value in a
-private temporary directory as `main.fab` with IR caching disabled. The
-parent removes the snapshot when the invocation returns. Use a disk path
-for package discovery or relative imports. Programs run with the host's
-permissions and the primary workspace root as the working directory.
-Execution and memory mutations are unavailable in `--read-only` sessions.
-Embedding hosts opt into execution with `PreparedAgent::register_run_tool`
-and supply a trusted CLI executable. The default invocation deadline is
-120 seconds. Capture retains up to 2 MiB per stream before the agent's
-ordinary tool output limit applies.
+Programs run with host permissions in the primary workspace root.
+Execution is unavailable in read-only sessions. Embedding hosts opt in
+with `PreparedAgent::register_run_tool` and supply the trusted CLI. The
+default deadline is 120 seconds. Capture retains up to 2 MiB per stream
+before the agent's ordinary output limit applies.
+
+For example, restrict a child to two tools and poll its task ID.
+
+```json
+{"name":"spawn_agent","arguments":{"task_instructions":"Check probe.fab","allowed_tools":["read_file","faber_check_file"],"notify_on_completion":false,"max_agent_turns":4}}
+```
+
+An HTTP server or mesh node can set `notify_on_request`. A TCP listener
+can set `notify_on_connection`. Ordinary tools still use the batch controls
+`detached` and `notify` for asynchronous execution.
 
 ## Hosted session spike
 

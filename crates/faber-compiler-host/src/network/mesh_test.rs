@@ -48,7 +48,7 @@ fn mesh_two_nodes_auto_reply_and_echo_rpc() {
         "mesh_node_start",
         json!({
             "routes": ["@test/math:add", "@test/echo:ping"],
-            "auto_replies": {
+            "auto_replies_by_route": {
                 "@test/math:add": { "sum": 42 }
             },
             "echo": true
@@ -67,7 +67,7 @@ fn mesh_two_nodes_auto_reply_and_echo_rpc() {
         json!({
             "handle": client_handle,
             "peer_id": server_node_id,
-            "endpoint": server_addr,
+            "peer_endpoint": server_addr,
             "wait_for_route": "@test/math:add"
         }),
     );
@@ -132,7 +132,7 @@ fn mesh_manual_inbound_request_notify_and_reply() {
         "mesh_node_start",
         json!({
             "routes": ["@test/manual:ask"],
-            "notify": true
+            "notify_on_request": true
         }),
     );
     let server_handle = server["handle"].as_i64().unwrap();
@@ -148,7 +148,7 @@ fn mesh_manual_inbound_request_notify_and_reply() {
         json!({
             "handle": client_handle,
             "peer_id": server_node_id,
-            "endpoint": server_addr,
+            "peer_endpoint": server_addr,
             "wait_for_route": "@test/manual:ask"
         }),
     );
@@ -200,7 +200,7 @@ fn mesh_manual_inbound_request_notify_and_reply() {
         "mesh_reply",
         json!({
             "handle": server_handle,
-            "in_id": in_id,
+            "inbound_request_id": in_id,
             "payload": { "answer": "all green" }
         }),
     );
@@ -247,7 +247,7 @@ fn mesh_manual_inbound_request_notify_and_reply() {
         "mesh_reply",
         json!({
             "handle": server_handle,
-            "in_id": err_in_id,
+            "inbound_request_id": err_in_id,
             "error": "access denied"
         }),
     );

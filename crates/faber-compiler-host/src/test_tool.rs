@@ -135,14 +135,14 @@ fn parse_query(roots: &WorkspaceRoots, args: &Value) -> Result<TestQuery, String
     Ok(TestQuery {
         targets,
         multi,
-        filter: optional_nonempty_str(args, "filter")?,
+        filter: optional_nonempty_str(args, "name_filter")?,
         suite: optional_nonempty_str(args, "suite")?,
-        name: optional_nonempty_str(args, "name")?,
+        name: optional_nonempty_str(args, "test_name")?,
         tag: optional_nonempty_str(args, "tag")?,
         fail_fast: optional_bool(args, "fail_fast")?,
-        list: optional_bool(args, "list")?,
-        jobs: optional_pos_u64(args, "jobs")?,
-        timeout_secs: optional_pos_u64(args, "timeout_secs")?,
+        list: optional_bool(args, "list_only")?,
+        jobs: optional_pos_u64(args, "jobs_per_target")?,
+        timeout_secs: optional_pos_u64(args, "test_timeout_secs")?,
     })
 }
 
@@ -264,54 +264,21 @@ impl AgentTool for FaberTestTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "faber_test".to_owned(),
-            description: "Run Faber `+++ faber test` or `.proba` test cases for a single file, package directory, or multiple files in parallel via `faber test --json`."
-                .to_owned(),
+            description: "Run tests in a file or package, or across parallel paths. Omit both to test the current directory.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "path": {
-                        "type": "string",
-                        "description": "Workspace-confined .fab/.proba file or package directory (mutually exclusive with 'paths'; defaults to '.')"
-                    },
-                    "paths": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "Multiple workspace-confined files or directories to test concurrently in parallel (mutually exclusive with 'path')"
-                    },
-                    "filter": {
-                        "type": "string",
-                        "description": "Substring filter on suite/name or test title"
-                    },
-                    "suite": {
-                        "type": "string",
-                        "description": "Exact slash-joined suite path to select"
-                    },
-                    "name": {
-                        "type": "string",
-                        "description": "Exact test case name to select"
-                    },
-                    "tag": {
-                        "type": "string",
-                        "description": "Exact test tag modifier to select"
-                    },
-                    "fail_fast": {
-                        "type": "boolean",
-                        "description": "Stop after the first failed or blocked test case"
-                    },
-                    "list": {
-                        "type": "boolean",
-                        "description": "List matching test cases without executing them"
-                    },
-                    "jobs": {
-                        "type": "integer",
-                        "description": "Maximum concurrent forked test cases per target (>= 1)"
-                    },
-                    "timeout_secs": {
-                        "type": "integer",
-                        "description": "Per-test wall-clock timeout in seconds (>= 1)"
-                    }
-                },
-                "required": []
+                    "path": { "type": "string" },
+                    "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+                    "name_filter": { "type": "string" },
+                    "suite": { "type": "string" },
+                    "test_name": { "type": "string" },
+                    "tag": { "type": "string" },
+                    "fail_fast": { "type": "boolean" },
+                    "list_only": { "type": "boolean" },
+                    "jobs_per_target": { "type": "integer", "minimum": 1 },
+                    "test_timeout_secs": { "type": "integer", "minimum": 1 }
+                }
             }),
             annotations: ToolAnnotations {
                 title: Some("Run Faber Tests".to_owned()),

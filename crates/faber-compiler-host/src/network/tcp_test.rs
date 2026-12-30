@@ -30,7 +30,7 @@ fn tcp_echo_listener_roundtrip_and_notify() {
     let started = call_json(
         &dispatch,
         "tcp_listen",
-        json!({ "echo": true, "notify": true }),
+        json!({ "echo": true, "notify_on_connection": true }),
     );
     let listener_id = started["listener_id"].as_str().unwrap().to_owned();
     let addr = started["addr"].as_str().unwrap().to_owned();
@@ -39,7 +39,7 @@ fn tcp_echo_listener_roundtrip_and_notify() {
         &dispatch,
         "tcp_request",
         json!({
-            "addr": addr,
+            "address": addr,
             "data": "ping over tcp",
             "shutdown_write": true
         }),
@@ -82,12 +82,12 @@ fn tcp_banner_first_and_hex_roundtrip() {
         "tcp_listen",
         json!({
             "reply": "220 READY\r\n",
-            "read_first": false,
-            "max_connections": 1
+            "read_before_reply": false,
+            "stop_after_connections": 1
         }),
     );
     let banner_addr = banner_srv["addr"].as_str().unwrap().to_owned();
-    let banner = call_json(&dispatch, "tcp_request", json!({ "addr": banner_addr }));
+    let banner = call_json(&dispatch, "tcp_request", json!({ "address": banner_addr }));
     assert_eq!(banner["data"], "220 READY\r\n");
     assert_eq!(banner["eof"], true);
 
@@ -97,7 +97,7 @@ fn tcp_banner_first_and_hex_roundtrip() {
         &dispatch,
         "tcp_request",
         json!({
-            "addr": hex_addr,
+            "address": hex_addr,
             "data": "de ad be ef",
             "encoding": "hex",
             "shutdown_write": true
