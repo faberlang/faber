@@ -708,16 +708,19 @@ impl CliDispatch {
 
             let dispatch = self.clone();
             let tool_name = name.clone();
-            let task = self
-                .tasks()
-                .spawn_tracked(name, detach_now && notify, move |control| {
+            let task = self.tasks().spawn_tracked(
+                name,
+                detach_now && notify,
+                !detach_now,
+                move |control| {
                     if control.is_cancelled() {
                         return TaskOutcome::Cancelled;
                     }
                     // Once a synchronous tool starts, its actual result wins a race
                     // with a cancellation request. Only its backend can confirm a stop.
                     TaskOutcome::Completed(dispatch.call_tool(&tool_name, &args))
-                });
+                },
+            );
             pending.push(match task {
                 Ok((task_id, _)) if detach_now => PendingEntry::Immediate {
                     call_id,

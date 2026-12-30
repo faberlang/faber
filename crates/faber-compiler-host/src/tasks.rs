@@ -25,8 +25,14 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Instant;
 
-pub(crate) type DoneSignal = Arc<(Mutex<Option<TaskStatus>>, Condvar)>;
+pub(crate) type DoneSignal = Arc<(Mutex<Option<TaskStatus>>, Condvar, Mutex<Option<String>>)>;
 type TrackedTask = (AgentHandle, DoneSignal);
+const MAX_TASKS: usize = 256;
+const MAX_RETAINED_OUTPUT_BYTES: usize = 1024 * 1024;
+const MAX_STREAM_EVENTS: usize = 256;
+const MAX_STREAM_BYTES: usize = 1024 * 1024;
+const MAX_TOOL_NAME_BYTES: usize = 256;
+
 type CancelHooks = Vec<Box<dyn FnOnce() + Send>>;
 
 fn parse_task(text: &str) -> Result<AgentHandle, String> {
@@ -260,6 +266,10 @@ struct TaskRecord {
     terminal_event: Option<AgentHandle>,
     status: TaskStatus,
     output: Option<String>,
+    output_bytes: usize,
+    awaiting_waiter: bool,
+    unread_quiet: bool,
+    terminal_pending: bool,
     started: Instant,
     control: TaskControl,
 }
@@ -273,7 +283,7 @@ impl TaskRecord {
         self.control.request_cancel()
     }
 
-    fn snapshot(&self) -> Value {
+    fn snapshot(&self, include_output: bool) -> Value {
         let elapsed_ms = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let mut obj = json!({
             "task_id": self.id.to_string(),
@@ -282,8 +292,12 @@ impl TaskRecord {
             "status": self.status.as_str(),
             "notify": self.terminal_event.is_some(),
             "elapsed_ms": elapsed_ms,
+            "output_bytes": self.output_bytes,
+            "output_available": self.output.is_some(),
+            "output_status": if !self.status.is_terminal() { "pending" } else if self.output.is_some() { "available" } else { "limited" },
         });
-        if let Some(output) = &self.output
+        if include_output
+            && let Some(output) = &self.output
             && let Value::Object(fields) = &mut obj
         {
             fields.insert("output".to_owned(), Value::String(output.clone()));
@@ -388,18 +402,34 @@ impl TaskSupervisor {
         &self,
         tool: impl Into<String>,
         notify: bool,
+        awaiting_waiter: bool,
         work: F,
     ) -> Result<TrackedTask, String>
     where
         F: FnOnce(TaskControl) -> TaskOutcome + Send + 'static,
     {
-        self.spawn_tracked_with_id(tool, notify, move |_id, control| work(control))
+        self.spawn_tracked_inner(tool, notify, awaiting_waiter, move |_id, control| {
+            work(control)
+        })
     }
 
     pub(crate) fn spawn_tracked_with_id<F>(
         &self,
         tool: impl Into<String>,
         notify: bool,
+        work: F,
+    ) -> Result<TrackedTask, String>
+    where
+        F: FnOnce(AgentHandle, TaskControl) -> TaskOutcome + Send + 'static,
+    {
+        self.spawn_tracked_inner(tool, notify, false, work)
+    }
+
+    fn spawn_tracked_inner<F>(
+        &self,
+        tool: impl Into<String>,
+        notify: bool,
+        awaiting_waiter: bool,
         work: F,
     ) -> Result<TrackedTask, String>
     where
@@ -413,13 +443,27 @@ impl TaskSupervisor {
             .then(|| AgentHandle::allocate(HandleKind::Event))
             .transpose()?;
         let tool_name = tool.into();
+        if tool_name.len() > MAX_TOOL_NAME_BYTES {
+            return Err("task tool name exceeds limit".to_owned());
+        }
         let control = TaskControl::new();
-        let done_signal = Arc::new((Mutex::new(None), Condvar::new()));
+        let done_signal = Arc::new((Mutex::new(None), Condvar::new(), Mutex::new(None)));
 
         {
             let mut state = lock_unpoisoned(&self.state.0);
             if state.closing {
                 return Err("agent session is shutting down".to_owned());
+            }
+            // Keep one slot for a submitted status call, so quiet results can
+            // still be consumed when all ordinary task slots are protected.
+            let limit = if tool_name == "task_status" {
+                MAX_TASKS
+            } else {
+                MAX_TASKS - 1
+            };
+            retire_tasks(&mut state, limit - 1);
+            if state.tasks.len() >= limit {
+                return Err("task capacity reached; consume pending results first".to_owned());
             }
             state.tasks.insert(
                 task_id,
@@ -430,6 +474,10 @@ impl TaskSupervisor {
                     terminal_event,
                     status: TaskStatus::Running,
                     output: None,
+                    output_bytes: 0,
+                    awaiting_waiter,
+                    unread_quiet: !notify && !awaiting_waiter,
+                    terminal_pending: false,
                     started: Instant::now(),
                     control: control.clone(),
                 },
@@ -457,7 +505,10 @@ impl TaskSupervisor {
                 }
                 Err(_) => (TaskStatus::Failed, "error: task panicked".to_owned()),
             };
-            supervisor.finish_task(task_id, status, text, unconfirmed);
+            supervisor.finish_task(task_id, status, &text, unconfirmed);
+            if awaiting_waiter {
+                *lock_unpoisoned(&done_for_thread.2) = Some(text);
+            }
             let mut finished = lock_unpoisoned(&done_for_thread.0);
             *finished = Some(status);
             done_for_thread.1.notify_all();
@@ -483,25 +534,36 @@ impl TaskSupervisor {
         if record.terminal_event.is_none() || record.status != TaskStatus::Running {
             return Ok(());
         }
+        let text = text.into();
+        let stream_count = state
+            .inbox
+            .iter()
+            .filter(|note| !note.status.is_terminal())
+            .count();
+        let stream_bytes: usize = state
+            .inbox
+            .iter()
+            .filter(|note| !note.status.is_terminal())
+            .map(|note| note.text.len())
+            .sum();
+        if stream_count >= MAX_STREAM_EVENTS
+            || text.len() > MAX_STREAM_BYTES.saturating_sub(stream_bytes)
+        {
+            return Err("task streaming inbox capacity reached".to_owned());
+        }
         let note = TaskNotification {
             event_id: AgentHandle::allocate(HandleKind::Event)?,
             task_id,
             tool: record.tool.clone(),
             status: TaskStatus::Running,
-            text: text.into(),
+            text,
         };
         state.inbox.push_back(note);
         self.state.1.notify_all();
         Ok(())
     }
 
-    fn finish_task(
-        &self,
-        task_id: AgentHandle,
-        status: TaskStatus,
-        text: String,
-        unconfirmed: bool,
-    ) {
+    fn finish_task(&self, task_id: AgentHandle, status: TaskStatus, text: &str, unconfirmed: bool) {
         let mut state = lock_unpoisoned(&self.state.0);
         state.unconfirmed |= unconfirmed;
         let Some(record) = state.tasks.get_mut(&task_id) else {
@@ -511,18 +573,21 @@ impl TaskSupervisor {
             return;
         }
         record.status = status;
-        record.output = Some(text.clone());
+        record.output_bytes = text.len();
+        record.output = (text.len() <= MAX_RETAINED_OUTPUT_BYTES).then(|| text.to_owned());
         record.control.clear_cancel_hooks();
         if let Some(event_id) = record.terminal_event {
+            record.terminal_pending = true;
             let note = TaskNotification {
                 event_id,
                 task_id,
                 tool: record.tool.clone(),
                 status,
-                text,
+                text: String::new(),
             };
             state.inbox.push_back(note);
         }
+        trim_outputs(&mut state);
         self.state.1.notify_all();
     }
 
@@ -539,24 +604,33 @@ impl TaskSupervisor {
 
         let mut state = lock_unpoisoned(&self.state.0);
         state.inbox.retain(|note| note.task_id != task_id);
-        state
-            .tasks
-            .get(&task_id)
-            .and_then(|record| record.output.clone())
-            .unwrap_or_default()
+        if let Some(record) = state.tasks.get_mut(&task_id) {
+            record.awaiting_waiter = false;
+            record.terminal_pending = false;
+        }
+        lock_unpoisoned(&done_signal.2).take().unwrap_or_default()
     }
 
     /// Snapshot one task or all tasks as JSON.
     #[must_use]
     pub fn status_json(&self, task_id: Option<&str>) -> Result<Value, String> {
-        let state = lock_unpoisoned(&self.state.0);
+        let mut state = lock_unpoisoned(&self.state.0);
         if let Some(id) = task_id {
-            let Some(record) = state.tasks.get(&parse_task(id)?) else {
+            let Some(record) = state.tasks.get_mut(&parse_task(id)?) else {
                 return Err(format!("unknown task '{id}'"));
             };
-            return Ok(record.snapshot());
+            let snapshot = record.snapshot(true);
+            if record.status.is_terminal() {
+                record.unread_quiet = false;
+            }
+            trim_outputs(&mut state);
+            return Ok(snapshot);
         }
-        let tasks: Vec<Value> = state.tasks.values().map(TaskRecord::snapshot).collect();
+        let tasks: Vec<Value> = state
+            .tasks
+            .values()
+            .map(|record| record.snapshot(false))
+            .collect();
         Ok(json!({ "agent_id": self.agent_id()?.to_string(), "tasks": tasks }))
     }
 
@@ -578,7 +652,7 @@ impl TaskSupervisor {
         }
         record.status = TaskStatus::Paused;
         record.control.pause();
-        Ok(record.snapshot())
+        Ok(record.snapshot(true))
     }
 
     /// Resume a paused task, optionally injecting a steering message.
@@ -599,7 +673,7 @@ impl TaskSupervisor {
         }
         record.status = TaskStatus::Running;
         record.control.resume(message);
-        Ok(record.snapshot())
+        Ok(record.snapshot(true))
     }
 
     /// Request cancellation. Only the worker's terminal outcome settles the task.
@@ -611,7 +685,7 @@ impl TaskSupervisor {
                 .get_mut(&parse_task(task_id)?)
                 .ok_or_else(|| format!("unknown task '{task_id}'"))?;
             let hooks = record.request_cancel();
-            (record.snapshot(), hooks)
+            (record.snapshot(true), hooks)
         };
         run_hooks(hooks);
         Ok(snapshot)
@@ -667,7 +741,7 @@ impl TaskSupervisor {
     #[must_use]
     pub fn drain_inbox(&self) -> InboxBatch {
         let mut state = lock_unpoisoned(&self.state.0);
-        let messages: Vec<String> = state.inbox.drain(..).map(|note| note.render()).collect();
+        let messages = drain_messages(&mut state);
         let pending_notify = count_active_notify(&state);
         InboxBatch {
             done: pending_notify == 0 && messages.is_empty(),
@@ -683,8 +757,7 @@ impl TaskSupervisor {
         let mut state = lock_unpoisoned(&self.state.0);
         loop {
             if !state.inbox.is_empty() {
-                let messages: Vec<String> =
-                    state.inbox.drain(..).map(|note| note.render()).collect();
+                let messages = drain_messages(&mut state);
                 let pending_notify = count_active_notify(&state);
                 return InboxBatch {
                     done: false,
@@ -722,6 +795,67 @@ impl TaskSupervisor {
             }
         }
     }
+}
+
+// Pending identities cannot be retired, even when their payload was limited.
+fn protected(record: &TaskRecord) -> bool {
+    !record.status.is_terminal()
+        || record.awaiting_waiter
+        || record.unread_quiet
+        || record.terminal_pending
+}
+
+fn retire_tasks(state: &mut SupervisorState, target: usize) {
+    while state.tasks.len() > target {
+        let candidate = state
+            .tasks
+            .iter()
+            .find_map(|(id, record)| (!protected(record)).then_some(*id));
+        let Some(id) = candidate else { break };
+        state.tasks.remove(&id);
+    }
+}
+
+fn trim_outputs(state: &mut SupervisorState) {
+    let mut bytes: usize = state
+        .tasks
+        .values()
+        .filter_map(|record| record.output.as_ref())
+        .map(String::len)
+        .sum();
+    while bytes > MAX_RETAINED_OUTPUT_BYTES {
+        let candidate = state
+            .tasks
+            .iter()
+            .find_map(|(id, record)| record.output.is_some().then_some(*id));
+        let Some(id) = candidate else { break };
+        if let Some(output) = state
+            .tasks
+            .get_mut(&id)
+            .and_then(|record| record.output.take())
+        {
+            bytes -= output.len();
+        }
+    }
+}
+
+fn drain_messages(state: &mut SupervisorState) -> Vec<String> {
+    let mut messages = Vec::with_capacity(state.inbox.len());
+    while let Some(mut note) = state.inbox.pop_front() {
+        if note.status.is_terminal()
+            && let Some(record) = state.tasks.get_mut(&note.task_id)
+        {
+            record.terminal_pending = false;
+            note.text = record.output.clone().unwrap_or_else(|| {
+                format!(
+                    "[output unavailable: {} original bytes; retained output capacity exceeded]",
+                    record.output_bytes
+                )
+            });
+        }
+        messages.push(note.render());
+    }
+    messages
 }
 
 fn count_active_notify(state: &SupervisorState) -> usize {
@@ -789,7 +923,8 @@ impl AgentTool for TaskStatusTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "task_status".to_owned(),
-            description: "Inspect one task or omit task_id to list all tasks.".to_owned(),
+            description: "List task summaries or supply task_id to retrieve an available result."
+                .to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
