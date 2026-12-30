@@ -1,4 +1,4 @@
-+++
++++ toml
 locale = "en"
 summary = "Materializing a channel reply as list<list<list<f64>>> collects the single list<list<f64>> reply without losing a nesting level, so iterating replies[0] yields rows instead of float cells."
 
