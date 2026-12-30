@@ -570,8 +570,16 @@ fn host_library_home_child() {
     }
     assert!(set_host_library_home(flag.clone()).is_err());
 
+    // `set_host_library_home` resolves relative paths against `current_dir()`, and `getcwd`
+    // resolves symlinked temp-root prefixes (macOS `/var` -> `/private/var`), whereas
+    // `tempfile`'s path preserves the original spelling.
+    let expected_host = std::fs::canonicalize(&host).expect("canonical host path");
+
     // The host is visible even before command setup, including to package resolvers.
-    assert_eq!(configured_or_managed_library_home(), Some(host.clone()));
+    assert_eq!(
+        configured_or_managed_library_home(),
+        Some(expected_host.clone())
+    );
     let resolver = default_library_resolver();
     assert_eq!(
         resolver
@@ -587,16 +595,31 @@ fn host_library_home_child() {
         radix::program::configured_library_home_setting(),
         Some(first.join("libs-a"))
     );
-    configure_library_home(None, Some(&plain));
-    assert_eq!(
-        radix::program::configured_library_home_setting(),
-        Some(host.clone())
-    );
+    // An already-configured home is preserved while embedded Norma fallback is installed.
+    radix::program::set_norma_fallback_library_home(None);
     configure_embedded_library_home_if_unset();
     assert_eq!(
         radix::program::configured_library_home_setting(),
-        Some(host.clone())
+        Some(first.join("libs-a"))
     );
+    assert_eq!(
+        radix::program::norma_fallback_library_home_setting(),
+        embedded_library_home()
+    );
+    configure_library_home(None, Some(&plain));
+    assert_eq!(
+        radix::program::configured_library_home_setting(),
+        Some(expected_host.clone())
+    );
+    // Clear both settings so the host-install branch runs directly.
+    radix::program::set_configured_library_home(None);
+    radix::program::set_norma_fallback_library_home(None);
+    configure_embedded_library_home_if_unset();
+    assert_eq!(
+        radix::program::configured_library_home_setting(),
+        Some(expected_host.clone())
+    );
+    assert!(!radix::program::configured_library_home_is_managed());
     assert_eq!(
         radix::program::norma_fallback_library_home_setting(),
         embedded_library_home()
@@ -605,8 +628,8 @@ fn host_library_home_child() {
     for (dir, expected) in [
         (&first, first.join("libs-a")),
         (&second, second.join("libs-b")),
-        (&nested, host.clone()),
-        (&plain, host.clone()),
+        (&nested, expected_host.clone()),
+        (&plain, expected_host.clone()),
     ] {
         reconfigure_library_home_for_input(&dir.join("main.fab"), true);
         assert_eq!(
@@ -617,7 +640,7 @@ fn host_library_home_child() {
     reconfigure_library_home_for_input(&plain.join("main.fab"), false);
     assert_eq!(
         radix::program::configured_library_home_setting(),
-        Some(host.clone())
+        Some(expected_host)
     );
     reconfigure_library_home_for_input_with_override(Some(&flag), &first.join("main.fab"), true);
     assert_eq!(
