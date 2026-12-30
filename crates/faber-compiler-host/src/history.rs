@@ -192,7 +192,7 @@ impl HistorySession {
     pub fn view(&self) -> ConversationView {
         ConversationView {
             store: Arc::clone(&self.store),
-            entries: Vec::new(),
+            entries: Arc::new(Vec::new()),
         }
     }
 
@@ -238,7 +238,7 @@ impl Drop for OwnedEntry {
 /// Ordered capability to read and extend the entries admitted to this view.
 pub struct ConversationView {
     store: Arc<std::sync::Mutex<HistoryStore>>,
-    entries: Vec<Arc<OwnedEntry>>,
+    entries: Arc<Vec<Arc<OwnedEntry>>>,
 }
 
 impl ConversationView {
@@ -251,7 +251,7 @@ impl ConversationView {
         let reference = store.append(content)?;
         let payload = Arc::clone(&store.references[&reference]);
         drop(store);
-        self.entries.push(Arc::new(OwnedEntry {
+        Arc::make_mut(&mut self.entries).push(Arc::new(OwnedEntry {
             store: Arc::clone(&self.store),
             reference,
             content: payload,
@@ -267,7 +267,11 @@ impl ConversationView {
             .ok_or("history prefix exceeds view")?;
         Ok(Self {
             store: Arc::clone(&self.store),
-            entries: prefix.to_vec(),
+            entries: if len == self.entries.len() {
+                Arc::clone(&self.entries)
+            } else {
+                Arc::new(prefix.to_vec())
+            },
         })
     }
 
@@ -275,7 +279,7 @@ impl ConversationView {
     #[must_use]
     pub fn snapshot(&self) -> HistorySnapshot {
         HistorySnapshot {
-            entries: self.entries.clone(),
+            entries: Arc::clone(&self.entries),
         }
     }
 
@@ -297,7 +301,7 @@ impl ConversationView {
 
 /// Immutable request-owned ordering. It remains valid after its view closes.
 pub struct HistorySnapshot {
-    entries: Vec<Arc<OwnedEntry>>,
+    entries: Arc<Vec<Arc<OwnedEntry>>>,
 }
 
 impl HistorySnapshot {

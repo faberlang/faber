@@ -141,6 +141,9 @@ fn history_views_branch_snapshot_and_reclaim() -> Result<(), String> {
         let mut parent = session.view();
         let a = parent.append(message(b"a"))?;
         let b = parent.append(message(b"b"))?;
+        let full = parent.fork_prefix(2)?;
+        assert!(Arc::ptr_eq(&parent.entries, &full.entries));
+        drop(full);
         let mut left = parent.fork_prefix(1)?;
         let mut right = parent.fork_prefix(1)?;
         assert!(parent.fork_prefix(3).is_err());
@@ -151,6 +154,7 @@ fn history_views_branch_snapshot_and_reclaim() -> Result<(), String> {
         assert_eq!(right.iter().map(|(r, _)| r).collect::<Vec<_>>(), [a, d]);
         assert!(right.append(message(b"overflow")).is_err());
         let snapshot = left.snapshot();
+        assert!(Arc::ptr_eq(&left.entries, &snapshot.entries));
         drop(parent);
         assert_eq!(
             session.stats(),
@@ -161,6 +165,7 @@ fn history_views_branch_snapshot_and_reclaim() -> Result<(), String> {
             }
         );
         let e = left.append(message(b"e"))?;
+        assert!(!Arc::ptr_eq(&left.entries, &snapshot.entries));
         assert_eq!(left.iter().map(|(r, _)| r).collect::<Vec<_>>(), [a, c, e]);
         assert_eq!(snapshot.iter().map(|(r, _)| r).collect::<Vec<_>>(), [a, c]);
         drop(left);
