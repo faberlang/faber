@@ -83,6 +83,17 @@ pub struct SpaceMappingOperands {
     pub refinements: FxHashMap<(u32, u32), SpacePredicateExpr>,
 }
 
+/// Whether `space` directly denotes an admitted or declared finite mapping space.
+#[must_use]
+pub fn is_mapping_ref(space: &SpaceRef, types: &TypeTable) -> bool {
+    match space {
+        SpaceRef::Mapping { .. } => true,
+        SpaceRef::Named(id) => types.space_mapping(*id).is_some(),
+        SpaceRef::Specialize { base, .. } => is_mapping_ref(base, types),
+        SpaceRef::Refine { .. } | SpaceRef::Binary { .. } => false,
+    }
+}
+
 /// Resolve a mapping without expanding its input points.
 ///
 /// `None` means the reference is not a known mapping. Any specialized predicate

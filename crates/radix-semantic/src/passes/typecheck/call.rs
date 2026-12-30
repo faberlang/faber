@@ -1290,29 +1290,42 @@ impl TypeChecker<'_> {
                 .ok()
                 .flatten()
                 .or_else(|| self.types.space_ref_base_domain(&space_ref).cloned())
-            && let Some(method) = domain.method(*name)
         {
-            let return_ty = method.return_ty;
-            if self.reject_explicit_type_args_on_dynamic_callee(
-                explicit_type_args,
-                args,
-                receiver.span,
-                radix_diagnostics::DiagnosticId::MethodCallTypeArgs,
-            ) {
-                return self.error_type;
-            }
-            if !args.is_empty() {
-                self.typecheck_call_arg_exprs(args);
-                let label = self.method_display_name(*name);
-                self.wrong_arity_with_arg(
-                    radix_diagnostics::DiagnosticId::MethodAcceptsNoArguments,
+            if let Some(method) = domain.method(*name) {
+                let return_ty = method.return_ty;
+                if self.reject_explicit_type_args_on_dynamic_callee(
+                    explicit_type_args,
+                    args,
                     receiver.span,
-                    "method",
-                    &label,
-                );
-                return self.error_type;
+                    radix_diagnostics::DiagnosticId::MethodCallTypeArgs,
+                ) {
+                    return self.error_type;
+                }
+                if !args.is_empty() {
+                    self.typecheck_call_arg_exprs(args);
+                    let label = self.method_display_name(*name);
+                    self.wrong_arity_with_arg(
+                        radix_diagnostics::DiagnosticId::MethodAcceptsNoArguments,
+                        receiver.span,
+                        "method",
+                        &label,
+                    );
+                    return self.error_type;
+                }
+                return return_ty;
             }
-            return return_ty;
+            if let Some(axis) = domain.axis(*name) {
+                let axis_ty = axis.ty;
+                if let Some(result) = self.check_mapping_point_call(
+                    axis_ty,
+                    explicit_type_args,
+                    args,
+                    receiver.span,
+                    expected,
+                ) {
+                    return result;
+                }
+            }
         }
         if let Some(def_id) = self
             .struct_def_from_type(receiver_ty)
