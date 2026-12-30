@@ -93,9 +93,7 @@ fn list_report_does_not_execute_and_json_contains_duration() {
     ));
 
     let mut metadata = RunMetadata::default();
-    metadata
-        .durations_ms
-        .insert(result_key(&report.results[0]), 17);
+    metadata.record_duration(&report.results[0], 17);
     let json = json_report_value(&report, &metadata, true);
     assert_eq!(json["cases"][0]["status"], "listed");
     assert_eq!(json["cases"][0]["duration_ms"], 17);

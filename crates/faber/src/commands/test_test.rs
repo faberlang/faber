@@ -502,17 +502,22 @@ fn cmd_test_applies_empty_run_law_and_does_not_widen_unmatched_include() {
 
 #[test]
 fn cmd_test_json_report_emits_blocked_census() {
-    let source = include_str!("test.rs");
-    let production = source
+    let command_source = include_str!("test.rs");
+    let command_production = command_source
         .split("#[cfg(test)]")
         .next()
         .expect("production source");
     assert!(
-        production.contains("json_census_value"),
+        command_production.contains("print_report"),
+        "cmd_test must delegate reporting to the shared test_report renderer"
+    );
+    let report_source = include_str!("../test_report.rs");
+    assert!(
+        report_source.contains("json_census_value"),
         "JSON report must include a blocked census worklist"
     );
     assert!(
-        production.contains("blocking_gap"),
+        report_source.contains("blocking_gap"),
         "JSON blocked cases must name the blocking MIR gap"
     );
 }
