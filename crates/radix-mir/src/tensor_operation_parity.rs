@@ -87,7 +87,7 @@ impl TensorParityTarget {
             Self::MirStepper => "mir-stepper",
             Self::LlvmText => "llvm-text",
             Self::WasmText => "wasm-text",
-            Self::MetalText => "metal-text",
+            Self::MetalText => "metal",
             Self::WgslText => "wgsl-text",
             Self::SexpDump => "sexp-dump",
         }
