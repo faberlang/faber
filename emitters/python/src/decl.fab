@@ -1608,7 +1608,8 @@ fn definition(mut state.Emitter em, string name, signed fn_def, list<signed> fnp
 
             if wparam.length() ≺ 8 then continue
 
-            let _ wty_node ← em.type_node(wparam[3])
+            let _ wty_atom ← stmt.unwrap_ref_type(em, wparam[3])
+            let _ wty_node ← em.type_node(wty_atom)
 
             if em.tag(wty_node) ≢ "witness-ranged-int" then continue
 
@@ -1617,7 +1618,7 @@ fn definition(mut state.Emitter em, string name, signed fn_def, list<signed> fnp
             let _ wp_ctx ← " (argument `§`)"(em.atom(wparam[2]))
 
             do {
-                let _ checked ← em.word(wparam[3], wp_read, wp_ctx)
+                let _ checked ← em.word(wty_atom, wp_read, wp_ctx)
                 witness_lines.append("    § = §"(wp_read, checked))
             }
             catch err {
