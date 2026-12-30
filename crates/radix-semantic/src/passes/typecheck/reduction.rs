@@ -1490,11 +1490,11 @@ pub(super) fn check_reduction_expr(
         && !grouped
         && !has_filter
         && space_domain.as_ref().is_some_and(|domain| {
-            domain
-                .cardinality(checker.types)
-                .ok()
-                .and_then(|count| count.exact())
-                .is_none_or(|count| count == 0)
+            domain.cardinality(checker.types).ok().is_none_or(|count| {
+                count
+                    .exact()
+                    .is_none_or(|value| *value == radix_types::space_count::SpaceCount::ZERO)
+            })
         });
     if let Some(identity) = identity {
         if !extremum {

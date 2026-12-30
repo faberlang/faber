@@ -11,6 +11,7 @@ use crate::index::{
     divide_index_exact, evaluate_index_dimension, index_terms_linear_equal, scale_index,
     subtract_index_terms,
 };
+use crate::space_count::SpaceCount;
 use crate::{AppliedArg, DefId, Primitive, SpaceRef, Type, TypeId, TypeTable};
 use handroll::{FxHashMap, FxHashSet};
 use radix_lexer::{Interner, Symbol as LexSymbol};
@@ -1008,8 +1009,6 @@ pub const EXACT_COUNT_BUDGET: u128 = 65_536;
 /// Failure while computing the shape or rectangular bounding capacity of a [`SpaceDomainSpec`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpaceCapacityError {
-    /// Multiplying concrete axis extents overflowed `u128`.
-    Overflow,
     /// Evaluating an axis extent failed with an index arithmetic error.
     Arithmetic(IndexArithmeticError),
 }
@@ -1024,7 +1023,7 @@ pub enum SpaceCardinalityUnknownReason {
     /// Constrained space's rectangular capacity `bound` exceeds the counting iteration `limit`.
     BudgetExceeded {
         /// Concrete rectangular product (`capacity`) of the bounding box.
-        bound: u128,
+        bound: SpaceCount,
         /// Configured iteration budget limit.
         limit: u128,
     },
@@ -1039,7 +1038,7 @@ pub enum SpaceCardinalityUnknownReason {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpaceCardinality {
     /// Exact number of domain coordinates satisfying the space predicate.
-    Exact(u128),
+    Exact(SpaceCount),
     /// Exact count was not determined; carries the explicit reason without approximation.
     Unknown {
         /// Why the exact count is unknown or deferred.
@@ -1048,11 +1047,11 @@ pub enum SpaceCardinality {
 }
 
 impl SpaceCardinality {
-    /// Return the exact valid-member count if known.
+    /// Return the exact valid-member count if known, without narrowing.
     #[must_use]
-    pub const fn exact(&self) -> Option<u128> {
+    pub const fn exact(&self) -> Option<&SpaceCount> {
         match self {
-            Self::Exact(count) => Some(*count),
+            Self::Exact(count) => Some(count),
             Self::Unknown { .. } => None,
         }
     }
@@ -1090,7 +1089,7 @@ pub struct SpaceDomainMetrics {
     /// Concrete per-axis extent when statically known (`None` for symbolic axes).
     pub shape: Vec<Option<u64>>,
     /// Rectangular product of all axis extents when every axis is concrete (`None` when symbolic).
-    pub capacity: Option<u128>,
+    pub capacity: Option<SpaceCount>,
     /// Exact valid-member count when known, or explicit `Unknown { reason }` when deferred.
     pub cardinality: SpaceCardinality,
 }
@@ -1642,12 +1641,11 @@ impl SpaceDomainSpec {
     /// Rectangular bounding capacity (product of axis extents) when every axis extent is concrete,
     /// or `Ok(None)` when any axis extent remains symbolic.
     ///
-    /// Computed in `O(rank)` time using checked `u128` multiplication without point enumeration.
+    /// Computed in `O(rank)` multiplications without point enumeration.
     ///
     /// # Errors
-    /// Returns [`SpaceCapacityError::Overflow`] if multiplying concrete axis extents overflows
-    /// `u128`, or [`SpaceCapacityError::Arithmetic`] if evaluating an axis extent fails.
-    pub fn capacity(&self, types: &TypeTable) -> Result<Option<u128>, SpaceCapacityError> {
+    /// Returns [`SpaceCapacityError::Arithmetic`] if evaluating an axis extent fails.
+    pub fn capacity(&self, types: &TypeTable) -> Result<Option<SpaceCount>, SpaceCapacityError> {
         let shape = self.shape(types)?;
         compute_capacity_from_shape(&shape)
     }
@@ -1657,7 +1655,7 @@ impl SpaceDomainSpec {
     /// Never substitutes rectangular `capacity` for an unknown constrained count.
     ///
     /// # Errors
-    /// Returns [`SpaceCapacityError`] if computing axis extents or rectangular capacity fails/overflows.
+    /// Returns [`SpaceCapacityError`] if computing axis extents fails.
     pub fn cardinality(&self, types: &TypeTable) -> Result<SpaceCardinality, SpaceCapacityError> {
         self.cardinality_with_budget(types, EXACT_COUNT_BUDGET)
     }
@@ -1666,7 +1664,7 @@ impl SpaceDomainSpec {
     /// iteration `budget` for constrained non-trivial predicates.
     ///
     /// # Errors
-    /// Returns [`SpaceCapacityError`] if computing axis extents or rectangular capacity fails/overflows.
+    /// Returns [`SpaceCapacityError`] if computing axis extents fails.
     pub fn cardinality_with_budget(
         &self,
         types: &TypeTable,
@@ -1679,7 +1677,7 @@ impl SpaceDomainSpec {
     /// cardinality from this domain using [`EXACT_COUNT_BUDGET`].
     ///
     /// # Errors
-    /// Returns [`SpaceCapacityError`] if computing axis extents or rectangular capacity fails/overflows.
+    /// Returns [`SpaceCapacityError`] if computing axis extents fails.
     pub fn metrics(&self, types: &TypeTable) -> Result<SpaceDomainMetrics, SpaceCapacityError> {
         self.metrics_with_budget(types, EXACT_COUNT_BUDGET)
     }
@@ -1688,7 +1686,7 @@ impl SpaceDomainSpec {
     /// cardinality from this domain with an explicit iteration `budget` for constrained spaces.
     ///
     /// # Errors
-    /// Returns [`SpaceCapacityError`] if computing axis extents or rectangular capacity fails/overflows.
+    /// Returns [`SpaceCapacityError`] if computing axis extents fails.
     pub fn metrics_with_budget(
         &self,
         types: &TypeTable,
@@ -1698,7 +1696,8 @@ impl SpaceDomainSpec {
         let extents = self.extents();
         let shape = self.shape(types)?;
         let capacity = compute_capacity_from_shape(&shape)?;
-        let cardinality = self.compute_cardinality_from_parts(&shape, capacity, types, budget);
+        let cardinality =
+            self.compute_cardinality_from_parts(&shape, capacity.as_ref(), types, budget);
         Ok(SpaceDomainMetrics {
             rank,
             extents,
@@ -1711,15 +1710,15 @@ impl SpaceDomainSpec {
     fn compute_cardinality_from_parts(
         &self,
         shape: &[Option<u64>],
-        capacity: Option<u128>,
+        capacity: Option<&SpaceCount>,
         types: &TypeTable,
         budget: u128,
     ) -> SpaceCardinality {
         match self.predicate.constant_bool(Some(types)) {
-            Some(false) => return SpaceCardinality::Exact(0),
+            Some(false) => return SpaceCardinality::Exact(SpaceCount::ZERO),
             Some(true) => {
                 return match capacity {
-                    Some(cap) => SpaceCardinality::Exact(cap),
+                    Some(cap) => SpaceCardinality::Exact(cap.clone()),
                     None => SpaceCardinality::Unknown {
                         reason: SpaceCardinalityUnknownReason::Symbolic,
                     },
@@ -1740,17 +1739,17 @@ impl SpaceDomainSpec {
             };
         }
 
-        if cap > budget {
+        if cap > &SpaceCount::from(budget) {
             return SpaceCardinality::Unknown {
                 reason: SpaceCardinalityUnknownReason::BudgetExceeded {
-                    bound: cap,
+                    bound: cap.clone(),
                     limit: budget,
                 },
             };
         }
 
-        if cap == 0 {
-            return SpaceCardinality::Exact(0);
+        if cap == &SpaceCount::ZERO {
+            return SpaceCardinality::Exact(SpaceCount::ZERO);
         }
 
         let concrete_extents: Vec<u64> = shape
@@ -1846,7 +1845,7 @@ impl SpaceDomainSpec {
             }
         }
 
-        SpaceCardinality::Exact(valid_count)
+        SpaceCardinality::Exact(SpaceCount::from(valid_count))
     }
 
     /// Resolve all concrete `SizeExpr` nodes in axes and predicate into `SpaceAxisValue::Int`,
@@ -2197,8 +2196,7 @@ pub enum SpaceDecodeError {
 impl From<SpaceCapacityError> for SpaceDecodeError {
     fn from(err: SpaceCapacityError) -> Self {
         match err {
-            SpaceCapacityError::Overflow
-            | SpaceCapacityError::Arithmetic(IndexArithmeticError::Overflow) => Self::Overflow,
+            SpaceCapacityError::Arithmetic(IndexArithmeticError::Overflow) => Self::Overflow,
             SpaceCapacityError::Arithmetic(err) => Self::Arithmetic(err),
         }
     }
@@ -3512,7 +3510,9 @@ fn axis_concrete_extent(
     }
 }
 
-fn compute_capacity_from_shape(shape: &[Option<u64>]) -> Result<Option<u128>, SpaceCapacityError> {
+fn compute_capacity_from_shape(
+    shape: &[Option<u64>],
+) -> Result<Option<SpaceCount>, SpaceCapacityError> {
     let mut all_concrete = true;
     let mut has_zero = false;
     for extent in shape {
@@ -3526,13 +3526,11 @@ fn compute_capacity_from_shape(shape: &[Option<u64>]) -> Result<Option<u128>, Sp
         return Ok(None);
     }
     if has_zero {
-        return Ok(Some(0));
+        return Ok(Some(SpaceCount::ZERO));
     }
-    let mut product = 1_u128;
+    let mut product = SpaceCount::ONE;
     for extent in shape.iter().flatten() {
-        product = product
-            .checked_mul(u128::from(*extent))
-            .ok_or(SpaceCapacityError::Overflow)?;
+        product = &product * &SpaceCount::from(u128::from(*extent));
     }
     Ok(Some(product))
 }
@@ -4372,7 +4370,7 @@ impl TypeTable {
             return Some(true);
         }
         match difference.metrics(self).ok()?.cardinality {
-            SpaceCardinality::Exact(count) => Some(count == 0),
+            SpaceCardinality::Exact(count) => Some(count == SpaceCount::ZERO),
             SpaceCardinality::Unknown { .. } => None,
         }
     }

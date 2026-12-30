@@ -309,8 +309,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Compute and validate domain metrics (extents, checked capacity, cardinality) for `spec`,
-    /// emitting a structured diagnostic if checked capacity multiplication overflows.
+    /// Compute and validate domain metrics, reporting invalid axis arithmetic.
     pub(crate) fn validate_space_domain_metrics(
         &mut self,
         spec: &SpaceDomainSpec,
@@ -318,14 +317,6 @@ impl TypeChecker<'_> {
     ) -> bool {
         match spec.metrics(self.types) {
             Ok(_) => true,
-            Err(SpaceCapacityError::Overflow) => {
-                self.error_id(
-                    SemanticErrorKind::TypeMismatch,
-                    DiagnosticId::SpaceCapacityOverflow,
-                    span,
-                );
-                false
-            }
             Err(SpaceCapacityError::Arithmetic(arith)) => {
                 let reason = index_arithmetic_reason(arith);
                 self.errors.push(

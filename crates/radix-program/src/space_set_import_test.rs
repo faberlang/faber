@@ -66,7 +66,7 @@ main {}
             .metrics(&unit.types)
             .unwrap()
             .cardinality,
-        SpaceCardinality::Exact(2)
+        SpaceCardinality::Exact(2.into())
     );
     fs::write(
         &entry,
