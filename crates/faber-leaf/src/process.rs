@@ -30,6 +30,9 @@
 mod tests;
 
 use crate::error::LeafError;
+use crate::readiness::{
+    RearmStatus, RegisterStatus, SubscriptionLease, SubscriptionMode, WakeTarget,
+};
 use crate::value::{Arg, Reply};
 use std::collections::HashMap;
 use std::process::{Child, Command, Stdio};
@@ -126,6 +129,55 @@ pub fn install_script_path(path: Option<String>) {
 pub fn reset_script_path() {
     THREAD_SCRIPT_PATH.with(|slot| *slot.borrow_mut() = ScriptPathSlot::Uninstalled);
     *lock_script_path() = ScriptPathSlot::Uninstalled;
+}
+
+/// Subscribe to readiness notifications for the supervised process pool event queue.
+///
+/// Registers `target` against the process-wide supervised child pool without moving child
+/// lifecycle, replay ring buffers, lag accounting, or event payloads out of the pool. On Unix,
+/// this lazily initializes the pool reactor if it has not been started yet and evaluates current
+/// queue readiness under the event-queue lock before returning.
+///
+/// Drain queued events via `processus:pool_next_events` (or `faber:process/pool_next_events`)
+/// after receiving a wake notification or immediate readiness result. Calling
+/// `processus:pool_shutdown` emits [`crate::readiness::WakeReason::Closed`] to all live
+/// subscribers and rotates the pool to a fresh subscription epoch.
+///
+/// # Errors
+///
+/// Returns [`LeafError`] with `Unavailable` on non-Unix hosts or if the pool reactor cannot be
+/// started.
+pub fn subscribe_pool_readiness(
+    mode: SubscriptionMode,
+    target: WakeTarget,
+) -> Result<RegisterStatus, LeafError> {
+    crate::process_pool::subscribe_readiness(mode, target)
+}
+
+/// Re-arm a persistent supervised process pool readiness subscription after draining events.
+///
+/// Rechecks event-queue readiness under the event-queue lock so events arriving concurrently with
+/// draining return [`RearmStatus::Ready`] instead of being lost.
+///
+/// # Errors
+///
+/// Returns [`LeafError`] with `Unavailable` on non-Unix hosts or if the pool reactor failed to
+/// initialize.
+pub fn rearm_pool_readiness(lease: SubscriptionLease) -> Result<RearmStatus, LeafError> {
+    crate::process_pool::rearm_readiness(lease)
+}
+
+/// Cancel a live supervised process pool readiness subscription without affecting running children.
+///
+/// Returns `Ok(true)` if `lease` was live and retired, or `Ok(false)` if it was stale, already
+/// cancelled, retired by a prior shutdown epoch, or belonged to another hub.
+///
+/// # Errors
+///
+/// Returns [`LeafError`] with `Unavailable` on non-Unix hosts or if the pool reactor failed to
+/// initialize.
+pub fn cancel_pool_readiness(lease: SubscriptionLease) -> Result<bool, LeafError> {
+    crate::process_pool::cancel_readiness(lease)
 }
 
 /// Recover poisoned argv state rather than making subsequent program launches panic.
