@@ -851,8 +851,13 @@ fn text_bytes_view_emits_as_bytes_for_direct_and_narrowed_receivers() {
         ),
         "{rust}"
     );
-    // Current narrowed Option unwrap emits `.clone().unwrap()` for non-mut bindings.
-    assert!(rust.contains("fn narrowed_opt_text(p_src: Option<String>) -> &[u8] {\n    p_src.clone().unwrap().as_bytes()"), "{rust}");
+    assert!(
+        rust.contains(
+            "fn narrowed_opt_text(p_src: Option<String>) -> &[u8] {\n    p_src.as_ref().unwrap().as_bytes()"
+        ),
+        "{rust}"
+    );
+    assert!(!rust.contains(".clone().unwrap().as_bytes()"), "{rust}");
     assert!(!rust.contains(".to_vec()"), "{rust}");
 }
 
@@ -949,5 +954,209 @@ fn multi_borrow_byte_view_return_emits_faber_view_lifetime() {
         err.args.iter().any(|arg| arg.name == "issue"
             && arg.value == "rust_planned_borrow_boundary_unsupported_not_yet"),
         "{err:?}"
+    );
+}
+
+#[test]
+fn narrowed_option_text_bytes_view_borrows_without_clone_and_compiles() {
+    use crate::intrinsics::IntrinsicId;
+
+    let ids = Ids::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let b8 = types.bits(BitsWidth::B8);
+    let list_b8 = types.array(b8);
+    let ref_list_b8 = types.reference(SemanticMutability::Immutable, list_b8);
+    let int_ty = types.primitive(Primitive::Int);
+    let string_ty = types.primitive(Primitive::String);
+    let opt_string_ty = types.option(string_ty);
+    let ref_opt_string_ty = types.reference(SemanticMutability::Immutable, opt_string_ty);
+    let mut_opt_string_ty = types.reference(SemanticMutability::Mutable, opt_string_ty);
+    let ref_string_ty = types.reference(SemanticMutability::Immutable, string_ty);
+    let mut_string_ty = types.reference(SemanticMutability::Mutable, string_ty);
+    let opt_list_b8 = types.option(list_b8);
+    let ref_opt_list_b8_ty = types.reference(SemanticMutability::Immutable, opt_list_b8);
+    let cap4 = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let bounded_b8 = types.intern(radix_types::Type::BoundedBytes { capacity: cap4 });
+    let ref_bounded_b8 = types.reference(SemanticMutability::Immutable, bounded_b8);
+    let bytes_method = interner.intern(IntrinsicId::TextBytes.canonical_key());
+    let view_method = interner.intern("sectio");
+    let src_name = interner.intern("src");
+    let first_name = interner.intern("first");
+    let second_name = interner.intern("second");
+    let zero = || {
+        expr(
+            &ids,
+            HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0)),
+            int_ty,
+        )
+    };
+
+    let mut mk_ret_fn = |name, param_ty, optional, mode| {
+        let p = ids.def();
+        let recv = Box::new(expr(&ids, HirExpressionKind::Path(p), string_ty));
+        let kind = HirExpressionKind::MethodCall(recv, bytes_method, vec![], vec![], None);
+        let mut p_spec = param(p, src_name, param_ty, mode);
+        p_spec.optional = optional;
+        func_item(
+            &ids,
+            ids.def(),
+            interner.intern(name),
+            vec![p_spec],
+            ref_list_b8,
+            block(vec![], Some(expr(&ids, kind, ref_list_b8))),
+        )
+    };
+
+    let ret_fns = vec![
+        mk_ret_fn(
+            "narrowed_ref_opt_text",
+            ref_opt_string_ty,
+            false,
+            HirParamMode::Ref,
+        ),
+        mk_ret_fn(
+            "narrowed_mut_opt_text",
+            mut_opt_string_ty,
+            false,
+            HirParamMode::Mut,
+        ),
+        mk_ret_fn(
+            "narrowed_opt_ref_text",
+            ref_string_ty,
+            true,
+            HirParamMode::Ref,
+        ),
+    ];
+
+    let p_mut = ids.def();
+    let mut p_mut_spec = param(p_mut, src_name, mut_string_ty, HirParamMode::Mut);
+    p_mut_spec.optional = true;
+    let mk_view_stmt = |name_sym| {
+        let recv = Box::new(expr(&ids, HirExpressionKind::Path(p_mut), string_ty));
+        let call = expr(
+            &ids,
+            HirExpressionKind::MethodCall(recv, bytes_method, vec![], vec![], None),
+            ref_list_b8,
+        );
+        HirStatement {
+            id: ids.hir(),
+            kind: HirStatementKind::Local(HirLocal {
+                def_id: ids.def(),
+                name: name_sym,
+                ty: Some(ref_list_b8),
+                mutable: false,
+                init: Some(call),
+                is_await: false,
+                runtime_provided: false,
+                await_store: None,
+                size: HirLocalSize::None,
+            }),
+            span: span(),
+        }
+    };
+    let opt_mut_local = func_item(
+        &ids,
+        ids.def(),
+        interner.intern("narrowed_opt_mut_text_local"),
+        vec![p_mut_spec],
+        int_ty,
+        block(
+            vec![mk_view_stmt(first_name), mk_view_stmt(second_name)],
+            Some(zero()),
+        ),
+    );
+
+    let p_bytes = ids.def();
+    let bytes_recv = Box::new(expr(&ids, HirExpressionKind::Path(p_bytes), list_b8));
+    let byte_view_call = expr(
+        &ids,
+        HirExpressionKind::MethodCall(
+            bytes_recv,
+            view_method,
+            vec![],
+            vec![call_arg(zero())],
+            None,
+        ),
+        ref_bounded_b8,
+    );
+    let byte_view_fn = func_item(
+        &ids,
+        ids.def(),
+        interner.intern("narrowed_ref_opt_byte_slice_view"),
+        vec![param(
+            p_bytes,
+            src_name,
+            ref_opt_list_b8_ty,
+            HirParamMode::Ref,
+        )],
+        ref_bounded_b8,
+        block(vec![], Some(byte_view_call)),
+    );
+
+    let mut items = ret_fns;
+    items.push(opt_mut_local);
+    items.push(byte_view_fn);
+    let module = hir_module(items);
+    let rust = emit_module(&module, &types, &interner);
+    assert!(
+        rust.contains(
+            "fn narrowed_ref_opt_text(p_src: &Option<String>) -> &[u8] {\n    p_src.as_ref().unwrap().as_bytes()"
+        ),
+        "{rust}"
+    );
+    assert!(
+        rust.contains(
+            "fn narrowed_mut_opt_text(p_src: &mut Option<String>) -> &[u8] {\n    p_src.as_ref().unwrap().as_bytes()"
+        ),
+        "{rust}"
+    );
+    assert!(
+        rust.contains(
+            "fn narrowed_opt_ref_text(p_src: Option<&String>) -> &[u8] {\n    p_src.unwrap().as_bytes()"
+        ),
+        "{rust}"
+    );
+    assert!(
+        rust.contains("let l_first: &[u8] = p_src.as_deref().unwrap().as_bytes();"),
+        "{rust}"
+    );
+    assert!(
+        rust.contains("let l_second: &[u8] = p_src.as_deref().unwrap().as_bytes();"),
+        "{rust}"
+    );
+    assert!(rust.contains("= p_src.as_ref().unwrap();"), "{rust}");
+    assert!(!rust.contains(".clone().unwrap()"), "{rust}");
+
+    let probe = format!(
+        "{rust}\nmod faber {{ pub mod trap {{ pub fn fail(_msg: String) -> ! {{ panic!() }} }} }}\n"
+    );
+    let dir = std::env::temp_dir().join(format!(
+        "faber-narrowed-text-bytes-view-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("probe.rs");
+    std::fs::write(&input, &probe).unwrap();
+    let output = std::process::Command::new("rustc")
+        .args([
+            "--edition",
+            "2024",
+            "--crate-type",
+            "lib",
+            "--emit",
+            "metadata",
+            "-Awarnings",
+        ])
+        .arg(&input)
+        .arg("-o")
+        .arg(dir.join("probe.rmeta"))
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        output.status.success(),
+        "rustc failed:\n{}\n--- emitted ---\n{rust}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }

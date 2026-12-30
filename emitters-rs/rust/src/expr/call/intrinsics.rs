@@ -1950,8 +1950,21 @@ fn generate_checked_byte_view(
     let start = emitter.codegen.temp_name('s', receiver.id.0);
     emitter.writer.write("{ let ");
     emitter.writer.write(&source);
-    emitter.writer.write(" = &");
-    emitter.generate_narrowed_use(receiver)?;
+    emitter.writer.write(" = ");
+    let is_override = emitter
+        .expr_overrides
+        .iter()
+        .any(|(id, _)| *id == receiver.id);
+    if is_override
+        || !super::super::expr_requires_narrowed_option_unwrap(
+            emitter.codegen,
+            emitter.types,
+            receiver,
+        )
+    {
+        emitter.writer.write("&");
+    }
+    emitter.generate_narrowed_use_borrowed(receiver)?;
     emitter.writer.write("; let ");
     emitter.writer.write(&length);
     emitter.writer.write(" = ");
@@ -2899,7 +2912,7 @@ fn generate_text_method(
         return generate_checked_list_slice(emitter, receiver, args, Some(bounded));
     }
     if matches!(entry.mir_kind, IntrinsicMirKind::TextBytesView) {
-        emitter.generate_narrowed_use(receiver)?;
+        emitter.generate_narrowed_use_borrowed(receiver)?;
         emitter.writer.write(".as_bytes()");
         return Ok(true);
     }
