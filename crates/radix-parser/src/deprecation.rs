@@ -9,10 +9,48 @@
 //! - `edition >= purged`: [`SyntaxLifecycleOutcome::Purged`] — tombstone has passed its purge
 //!   horizon and must be removed from the parser.
 
+use std::collections::HashMap;
+
 use radix_diagnostics::{DeprecationSpec, DiagnosticFix, DiagnosticId, Edition, FixApplicability};
 use radix_lexer::{CanonicalGlyphToken, Span, lookup_retired_glyph_spec};
 
 use crate::{Checkpoint, ParseError, ParseErrorKind, Parser};
+
+fn has_diagnostic(
+    entries: &[ParseError],
+    index: &mut HashMap<(u32, u32, DiagnosticId), usize>,
+    indexed_len: &mut usize,
+    span: Span,
+    id: DiagnosticId,
+) -> bool {
+    for (entry_index, error) in entries.iter().enumerate().skip(*indexed_len) {
+        if let Some(id) = error.diagnostic_id {
+            index
+                .entry((error.span.start, error.span.end, id))
+                .or_insert(entry_index);
+        }
+    }
+    *indexed_len = entries.len();
+    index.contains_key(&(span.start, span.end, id))
+}
+
+fn truncate_diagnostics(
+    entries: &mut Vec<ParseError>,
+    index: &mut HashMap<(u32, u32, DiagnosticId), usize>,
+    indexed_len: &mut usize,
+    len: usize,
+) {
+    for (entry_index, error) in entries.iter().enumerate().take(*indexed_len).skip(len) {
+        if let Some(id) = error.diagnostic_id {
+            let key = (error.span.start, error.span.end, id);
+            if index.get(&key) == Some(&entry_index) {
+                index.remove(&key);
+            }
+        }
+    }
+    *indexed_len = (*indexed_len).min(len);
+    entries.truncate(len);
+}
 
 /// Edition-gated lifecycle outcome for a parser-level syntax deprecation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,7 +113,7 @@ impl Parser {
             ));
         }
         self.deprecated_radix_annotations.truncate(checkpoint.4);
-        self.syntax_deprecations.truncate(checkpoint.5);
+        self.truncate_syntax_deprecations(checkpoint.5);
         self.shaped_operator_spans.truncate(checkpoint.6);
         self.conditionals.retain(|&(id, _)| id < checkpoint.1);
         // pos may have moved backward; re-sync the non-trivia cursor.
@@ -87,36 +125,50 @@ impl Parser {
         std::mem::take(&mut self.deprecated_spellings)
     }
 
+    pub(crate) fn take_syntax_deprecations(&mut self) -> Vec<ParseError> {
+        self.syntax_deprecation_index.clear();
+        self.syntax_deprecation_indexed_len = 0;
+        std::mem::take(&mut self.syntax_deprecations)
+    }
+
     /// Index newly appended errors, including diagnostics recorded by other parser paths.
     pub(crate) fn has_error(&mut self, span: Span, id: DiagnosticId) -> bool {
-        for (index, error) in self.errors.iter().enumerate().skip(self.error_indexed_len) {
-            if let Some(id) = error.diagnostic_id {
-                self.error_index
-                    .entry((error.span.start, error.span.end, id))
-                    .or_insert(index);
-            }
-        }
-        self.error_indexed_len = self.errors.len();
-        self.error_index.contains_key(&(span.start, span.end, id))
+        has_diagnostic(
+            &self.errors,
+            &mut self.error_index,
+            &mut self.error_indexed_len,
+            span,
+            id,
+        )
     }
 
     pub(crate) fn truncate_errors(&mut self, len: usize) {
-        for (index, error) in self
-            .errors
-            .iter()
-            .enumerate()
-            .take(self.error_indexed_len)
-            .skip(len)
-        {
-            if let Some(id) = error.diagnostic_id {
-                let key = (error.span.start, error.span.end, id);
-                if self.error_index.get(&key) == Some(&index) {
-                    self.error_index.remove(&key);
-                }
-            }
-        }
-        self.error_indexed_len = self.error_indexed_len.min(len);
-        self.errors.truncate(len);
+        truncate_diagnostics(
+            &mut self.errors,
+            &mut self.error_index,
+            &mut self.error_indexed_len,
+            len,
+        );
+    }
+
+    /// Index newly appended syntax deprecations, including direct pushes from other parser paths.
+    pub(crate) fn has_syntax_deprecation(&mut self, span: Span, id: DiagnosticId) -> bool {
+        has_diagnostic(
+            &self.syntax_deprecations,
+            &mut self.syntax_deprecation_index,
+            &mut self.syntax_deprecation_indexed_len,
+            span,
+            id,
+        )
+    }
+
+    pub(crate) fn truncate_syntax_deprecations(&mut self, len: usize) {
+        truncate_diagnostics(
+            &mut self.syntax_deprecations,
+            &mut self.syntax_deprecation_index,
+            &mut self.syntax_deprecation_indexed_len,
+            len,
+        );
     }
 
     pub(crate) fn record_words_pages_retired(
@@ -180,11 +232,7 @@ impl Parser {
 
         match outcome {
             SyntaxLifecycleOutcome::SoftDeprecated => {
-                if !self
-                    .syntax_deprecations
-                    .iter()
-                    .any(|existing| existing.span == span && existing.diagnostic_id == Some(id))
-                {
+                if !self.has_syntax_deprecation(span, id) {
                     self.syntax_deprecations.push(make_error());
                 }
             }

@@ -211,6 +211,8 @@ pub struct Parser {
     deprecated_radix_annotations: Vec<Span>,
     /// Non-fatal syntax advisories recorded during committed parsing.
     syntax_deprecations: Vec<ParseError>,
+    syntax_deprecation_index: HashMap<(u32, u32, radix_diagnostics::DiagnosticId), usize>,
+    syntax_deprecation_indexed_len: usize,
     /// Committed authored `↠` and `↞` token spans.
     shaped_operator_spans: Vec<Span>,
     /// Whether the reader pack explicitly admits canonical Latin type spellings.
@@ -582,6 +584,8 @@ impl Parser {
             deprecated_spelling_index: HashSet::new(),
             deprecated_radix_annotations: Vec::new(),
             syntax_deprecations: Vec::new(),
+            syntax_deprecation_index: HashMap::new(),
+            syntax_deprecation_indexed_len: 0,
             shaped_operator_spans: Vec::new(),
             has_latin_fallback,
             reader_math_prefix_keys: radix_lexer::MATH_PREFIX_KEYS
@@ -914,7 +918,7 @@ impl Parser {
             interner: std::mem::take(&mut self.interner),
             deprecated_spellings: self.take_deprecated_spellings(),
             deprecated_radix_annotations: std::mem::take(&mut self.deprecated_radix_annotations),
-            syntax_deprecations: std::mem::take(&mut self.syntax_deprecations),
+            syntax_deprecations: self.take_syntax_deprecations(),
         }
     }
 
