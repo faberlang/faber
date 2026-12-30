@@ -359,7 +359,7 @@ impl AgentTool for HttpServerStartTool {
         let tasks = ctx.tasks.clone();
         let (task_id, done_signal) = ctx
             .tasks
-            .spawn_tracked_with_id("http_server_start", notify, move |tid, control| {
+            .spawn_passive_tracked_with_id("http_server_start", notify, move |tid, control| {
                 run_http_server_loop(listener, &manager, &entry_for_loop, &tasks, tid, &control)
             })
             .map_err(|err| {

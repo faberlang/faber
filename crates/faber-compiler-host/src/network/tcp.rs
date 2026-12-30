@@ -334,7 +334,7 @@ impl AgentTool for TcpListenTool {
         let tasks = ctx.tasks.clone();
         let (task_id, done_signal) = ctx
             .tasks
-            .spawn_tracked_with_id("tcp_listen", notify, move |tid, control| {
+            .spawn_passive_tracked_with_id("tcp_listen", notify, move |tid, control| {
                 run_tcp_listener_loop(listener, &manager, &entry_for_loop, &tasks, tid, &control)
             })
             .map_err(|err| {

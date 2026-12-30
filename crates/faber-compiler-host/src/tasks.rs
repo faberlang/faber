@@ -18,6 +18,8 @@
 //! the backend there, then wait for its acknowledgement on the worker.
 
 use crate::{AgentHandle, AgentTool, CliDispatch, HandleKind, ToolCtx};
+use faber::Valor;
+use faber::frame::{Cancellation, ResponseSender};
 use radix_mcp::protocol::{ToolAnnotations, ToolDefinition};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -125,6 +127,7 @@ struct ControlState {
     observed: bool,
     injected: VecDeque<String>,
     on_cancel: CancelHooks,
+    inbox_wakers: Vec<std::sync::Weak<dyn Fn() + Send + Sync>>,
 }
 
 /// Outcome returned when a controlled task polls its control handle.
@@ -145,15 +148,24 @@ impl TaskControl {
 
     /// Request cooperative pause (effective at the task's next checkpoint).
     pub fn pause(&self) {
+        run_wakers(self.request_pause());
+    }
+
+    fn request_pause(&self) -> Vec<Arc<dyn Fn() + Send + Sync>> {
         let mut state = lock_unpoisoned(&self.inner.0);
         if !state.cancelled {
             state.paused = true;
             self.inner.1.notify_all();
         }
+        control_wakers(&mut state)
     }
 
     /// Resume a paused task, optionally queuing a steering message.
     pub fn resume(&self, message: Option<String>) {
+        run_wakers(self.request_resume(message));
+    }
+
+    fn request_resume(&self, message: Option<String>) -> Vec<Arc<dyn Fn() + Send + Sync>> {
         let mut state = lock_unpoisoned(&self.inner.0);
         state.paused = false;
         if let Some(text) = message
@@ -162,6 +174,7 @@ impl TaskControl {
             state.injected.push_back(text);
         }
         self.inner.1.notify_all();
+        control_wakers(&mut state)
     }
 
     /// Register a one-shot cleanup hook invoked when this task is cancelled
@@ -192,7 +205,14 @@ impl TaskControl {
         state.cancelled = true;
         state.paused = false;
         self.inner.1.notify_all();
-        std::mem::take(&mut state.on_cancel)
+        let hooks = std::mem::take(&mut state.on_cancel);
+        let wakers = control_wakers(&mut state);
+        let mut all: CancelHooks = wakers
+            .into_iter()
+            .map(|wake| Box::new(move || wake()) as Box<dyn FnOnce() + Send>)
+            .collect();
+        all.extend(hooks);
+        all
     }
 
     /// Whether cancellation has been requested.
@@ -228,6 +248,22 @@ impl TaskControl {
             messages,
         }
     }
+}
+
+fn run_wakers(wakers: Vec<Arc<dyn Fn() + Send + Sync>>) {
+    for wake in wakers {
+        wake();
+    }
+}
+
+fn control_wakers(state: &mut ControlState) -> Vec<Arc<dyn Fn() + Send + Sync>> {
+    let wakers: Vec<_> = state
+        .inbox_wakers
+        .iter()
+        .filter_map(std::sync::Weak::upgrade)
+        .collect();
+    state.inbox_wakers.retain(|w| w.strong_count() != 0);
+    wakers
 }
 
 /// One notification delivered to the owning agent's inbox.
@@ -270,6 +306,7 @@ struct TaskRecord {
     awaiting_waiter: bool,
     unread_quiet: bool,
     terminal_pending: bool,
+    passive: bool,
     started: Instant,
     control: TaskControl,
 }
@@ -311,6 +348,20 @@ struct SupervisorState {
     unconfirmed: bool,
     tasks: BTreeMap<AgentHandle, TaskRecord>,
     inbox: VecDeque<TaskNotification>,
+    waiter: Option<InboxWaiter>,
+    delivering: bool,
+    inflight_stream_count: usize,
+    inflight_stream_bytes: usize,
+}
+
+struct InboxWaiter {
+    sender: ResponseSender,
+    cancellation: Cancellation,
+    control: Option<TaskControl>,
+    _wake: Arc<dyn Fn() + Send + Sync>,
+    _abandon: Arc<dyn Fn() + Send + Sync>,
+    token: Arc<()>,
+    drain: bool,
 }
 
 /// Per-agent supervisor owning detached tasks and their completion inbox.
@@ -349,6 +400,10 @@ impl TaskSupervisor {
                     unconfirmed: false,
                     tasks: BTreeMap::new(),
                     inbox: VecDeque::new(),
+                    waiter: None,
+                    delivering: false,
+                    inflight_stream_count: 0,
+                    inflight_stream_bytes: 0,
                 }),
                 Condvar::new(),
             )),
@@ -425,11 +480,38 @@ impl TaskSupervisor {
         self.spawn_tracked_inner(tool, notify, false, work)
     }
 
+    /// Start a listener which can emit events but does not hold final synthesis open.
+    pub(crate) fn spawn_passive_tracked_with_id<F>(
+        &self,
+        tool: impl Into<String>,
+        notify: bool,
+        work: F,
+    ) -> Result<TrackedTask, String>
+    where
+        F: FnOnce(AgentHandle, TaskControl) -> TaskOutcome + Send + 'static,
+    {
+        self.spawn_tracked_inner_classified(tool, notify, false, true, work)
+    }
+
     fn spawn_tracked_inner<F>(
         &self,
         tool: impl Into<String>,
         notify: bool,
         awaiting_waiter: bool,
+        work: F,
+    ) -> Result<TrackedTask, String>
+    where
+        F: FnOnce(AgentHandle, TaskControl) -> TaskOutcome + Send + 'static,
+    {
+        self.spawn_tracked_inner_classified(tool, notify, awaiting_waiter, false, work)
+    }
+
+    fn spawn_tracked_inner_classified<F>(
+        &self,
+        tool: impl Into<String>,
+        notify: bool,
+        awaiting_waiter: bool,
+        passive: bool,
         work: F,
     ) -> Result<TrackedTask, String>
     where
@@ -478,6 +560,7 @@ impl TaskSupervisor {
                     awaiting_waiter,
                     unread_quiet: !notify && !awaiting_waiter,
                     terminal_pending: false,
+                    passive,
                     started: Instant::now(),
                     control: control.clone(),
                 },
@@ -546,8 +629,9 @@ impl TaskSupervisor {
             .filter(|note| !note.status.is_terminal())
             .map(|note| note.text.len())
             .sum();
-        if stream_count >= MAX_STREAM_EVENTS
-            || text.len() > MAX_STREAM_BYTES.saturating_sub(stream_bytes)
+        if stream_count + state.inflight_stream_count >= MAX_STREAM_EVENTS
+            || text.len()
+                > MAX_STREAM_BYTES.saturating_sub(stream_bytes + state.inflight_stream_bytes)
         {
             return Err("task streaming inbox capacity reached".to_owned());
         }
@@ -560,6 +644,8 @@ impl TaskSupervisor {
         };
         state.inbox.push_back(note);
         self.state.1.notify_all();
+        drop(state);
+        self.wake_hosted_inbox();
         Ok(())
     }
 
@@ -589,6 +675,8 @@ impl TaskSupervisor {
         }
         trim_outputs(&mut state);
         self.state.1.notify_all();
+        drop(state);
+        self.wake_hosted_inbox();
     }
 
     /// Wait until `task_id` reaches a terminal state and return its output text.
@@ -651,8 +739,11 @@ impl TaskSupervisor {
             ));
         }
         record.status = TaskStatus::Paused;
-        record.control.pause();
-        Ok(record.snapshot(true))
+        let wakers = record.control.request_pause();
+        let snapshot = record.snapshot(true);
+        drop(state);
+        run_wakers(wakers);
+        Ok(snapshot)
     }
 
     /// Resume a paused task, optionally injecting a steering message.
@@ -672,8 +763,11 @@ impl TaskSupervisor {
             ));
         }
         record.status = TaskStatus::Running;
-        record.control.resume(message);
-        Ok(record.snapshot(true))
+        let wakers = record.control.request_resume(message);
+        let snapshot = record.snapshot(true);
+        drop(state);
+        run_wakers(wakers);
+        Ok(snapshot)
     }
 
     /// Request cancellation. Only the worker's terminal outcome settles the task.
@@ -712,6 +806,7 @@ impl TaskSupervisor {
                 .flat_map(TaskRecord::request_cancel)
                 .collect()
         };
+        self.wake_hosted_inbox();
         run_hooks(hooks);
         self.wait_for_idle(timeout) && !lock_unpoisoned(&self.state.0).unconfirmed
     }
@@ -740,9 +835,21 @@ impl TaskSupervisor {
     /// Non-blocking drain of all queued inbox notifications.
     #[must_use]
     pub fn drain_inbox(&self) -> InboxBatch {
+        self.drain_inbox_mode(false)
+    }
+
+    pub(crate) fn drain_hosted_inbox(&self) -> InboxBatch {
+        self.drain_inbox_mode(true)
+    }
+
+    fn drain_inbox_mode(&self, hosted: bool) -> InboxBatch {
         let mut state = lock_unpoisoned(&self.state.0);
         let messages = drain_messages(&mut state);
-        let pending_notify = count_active_notify(&state);
+        let pending_notify = if hosted {
+            count_hosted_notify(&state)
+        } else {
+            count_active_notify(&state)
+        };
         InboxBatch {
             done: pending_notify == 0 && messages.is_empty(),
             pending_notify,
@@ -793,6 +900,184 @@ impl TaskSupervisor {
             } else {
                 state = wait_unpoisoned(&self.state.1, state);
             }
+        }
+    }
+
+    /// Retain a hosted response until the supervisor or parent control changes.
+    pub(crate) fn register_hosted_inbox(
+        &self,
+        sender: ResponseSender,
+        cancellation: Cancellation,
+        control: Option<TaskControl>,
+        drain: bool,
+    ) -> Result<(), String> {
+        let weak = Arc::downgrade(&self.state);
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            if let Some(state) = weak.upgrade() {
+                deliver_hosted_inbox(&state);
+            }
+        });
+        let token = Arc::new(());
+        let lease_token = Arc::downgrade(&token);
+        let weak = Arc::downgrade(&self.state);
+        let abandon: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            if let Some(state) = weak.upgrade() {
+                let mut state = lock_unpoisoned(&state.0);
+                let matching = state
+                    .waiter
+                    .as_ref()
+                    .is_some_and(|w| lease_token.ptr_eq(&Arc::downgrade(&w.token)));
+                let waiter = if matching { state.waiter.take() } else { None };
+                drop(state);
+                drop(waiter);
+            }
+        });
+        let weak_abandon = Arc::downgrade(&abandon);
+        let mut state = lock_unpoisoned(&self.state.0);
+        if state.waiter.is_some() {
+            return Err("inbox wait already registered".to_owned());
+        }
+        sender
+            .set_resource_lease("hosted-inbox", 0, move || {
+                if let Some(abandon) = weak_abandon.upgrade() {
+                    abandon();
+                }
+                Ok(())
+            })
+            .map_err(|e| e.to_string())?;
+        if let Some(control) = &control {
+            let mut ctl = lock_unpoisoned(&control.inner.0);
+            ctl.inbox_wakers.retain(|w| w.strong_count() != 0);
+            ctl.inbox_wakers.push(Arc::downgrade(&wake));
+        }
+        let cancellation_subscription = cancellation.clone();
+        state.waiter = Some(InboxWaiter {
+            sender,
+            cancellation,
+            control,
+            _wake: wake,
+            _abandon: abandon.clone(),
+            token,
+            drain,
+        });
+        drop(state);
+        cancellation_subscription.on_receive_abandoned(&abandon);
+        self.wake_hosted_inbox();
+        Ok(())
+    }
+
+    fn wake_hosted_inbox(&self) {
+        deliver_hosted_inbox(&self.state);
+    }
+}
+
+fn deliver_hosted_inbox(shared: &Arc<(Mutex<SupervisorState>, Condvar)>) {
+    loop {
+        let mut state = lock_unpoisoned(&shared.0);
+        if state.delivering {
+            return;
+        }
+        let Some(waiter) = state.waiter.as_ref() else {
+            return;
+        };
+        if waiter.cancellation.is_cancelled() {
+            let waiter = state.waiter.take();
+            drop(state);
+            drop(waiter);
+            return;
+        }
+        let mut cancelled = false;
+        let mut control_messages = Vec::new();
+        if let Some(control) = &waiter.control {
+            let mut ctl = lock_unpoisoned(&control.inner.0);
+            if ctl.paused && !ctl.cancelled && !state.closing {
+                return;
+            }
+            cancelled = ctl.cancelled;
+            ctl.observed |= cancelled;
+            control_messages.extend(ctl.injected.drain(..));
+        }
+        let pending = count_hosted_notify(&state);
+        if !waiter.drain
+            && !cancelled
+            && !state.closing
+            && control_messages.is_empty()
+            && state.inbox.is_empty()
+            && pending != 0
+        {
+            return;
+        }
+        let notes = std::mem::take(&mut state.inbox);
+        let stream_count = notes
+            .iter()
+            .filter(|note| !note.status.is_terminal())
+            .count();
+        let stream_bytes: usize = notes
+            .iter()
+            .filter(|note| !note.status.is_terminal())
+            .map(|note| note.text.len())
+            .sum();
+        state.inflight_stream_count += stream_count;
+        state.inflight_stream_bytes += stream_bytes;
+        let mut messages = control_messages.clone();
+        for note in &notes {
+            let mut note = note.clone();
+            if note.status.is_terminal()
+                && let Some(record) = state.tasks.get(&note.task_id)
+            {
+                note.text = record.output.clone().unwrap_or_else(|| {
+                format!(
+                    "[output unavailable: {} original bytes; retained output capacity exceeded]",
+                    record.output_bytes
+                )
+            });
+            }
+            messages.push(note.render());
+        }
+        let done = cancelled || state.closing || (pending == 0 && messages.is_empty());
+        let waiter = state.waiter.take().expect("waiter checked above");
+        state.delivering = true;
+        drop(state);
+        let text = if waiter.drain {
+            json!({"cancelled": cancelled, "pending_notify": pending, "messages": messages})
+                .to_string()
+        } else {
+            json!({"done": done, "cancelled": cancelled, "pending_notify": pending, "messages": messages}).to_string()
+        };
+        let delivered = waiter.sender.item(Valor::Textus(text)).is_ok();
+        if delivered {
+            drop(waiter.sender.done());
+        }
+        let mut state = lock_unpoisoned(&shared.0);
+        state.inflight_stream_count -= stream_count;
+        state.inflight_stream_bytes -= stream_bytes;
+        if delivered {
+            for note in &notes {
+                if note.status.is_terminal()
+                    && let Some(record) = state.tasks.get_mut(&note.task_id)
+                {
+                    record.terminal_pending = false;
+                }
+            }
+        } else {
+            for note in notes.into_iter().rev() {
+                state.inbox.push_front(note);
+            }
+            if let Some(control) = &waiter.control {
+                let mut ctl = lock_unpoisoned(&control.inner.0);
+                for message in control_messages.into_iter().rev() {
+                    ctl.injected.push_front(message);
+                }
+            }
+        }
+        drop(state);
+        drop(waiter);
+        let mut state = lock_unpoisoned(&shared.0);
+        state.delivering = false;
+        let retry = state.waiter.is_some();
+        drop(state);
+        if !retry {
+            return;
         }
     }
 }
@@ -863,6 +1148,16 @@ fn count_active_notify(state: &SupervisorState) -> usize {
         .tasks
         .values()
         .filter(|record| record.terminal_event.is_some() && !record.status.is_terminal())
+        .count()
+}
+
+fn count_hosted_notify(state: &SupervisorState) -> usize {
+    state
+        .tasks
+        .values()
+        .filter(|record| {
+            record.terminal_event.is_some() && !record.passive && !record.status.is_terminal()
+        })
         .count()
 }
 

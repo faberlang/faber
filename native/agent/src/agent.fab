@@ -339,7 +339,7 @@ fn run(config.Config cfg) async → signed ⇥ string {
     let signed total_budget ← cfg.max_steps + MAX_LENGTH_RETRIES
 
     for exclusive total_budget let step {
-        let tools.InboxEvent drained ← tools.drain_inbox()
+        let tools.InboxEvent drained ↢ tools.drain_for_agent(cfg.hosted)
 
         if drained.cancelled then return 0
 

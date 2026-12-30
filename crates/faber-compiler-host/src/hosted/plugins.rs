@@ -221,7 +221,7 @@ impl HostedPlugins {
                 "batch call limit exceeded",
             ));
         }
-        let group = attach_control(&sender)?;
+        let group = attach_control(&sender, &cancellation)?;
         let batch = Arc::new(Mutex::new(Batch {
             sender: Some(sender),
             cancellation: cancellation.clone(),
@@ -302,13 +302,19 @@ struct Batch {
     remaining: usize,
     results: Vec<Value>,
 }
-fn attach_control(sender: &ResponseSender) -> Result<TaskControl, DispatchError> {
+fn attach_control(
+    sender: &ResponseSender,
+    cancellation: &Cancellation,
+) -> Result<TaskControl, DispatchError> {
     let control = TaskControl::new();
     let cancel = control.clone();
+    let abandon: Arc<dyn Fn() + Send + Sync> = Arc::new(move || cancel.cancel());
+    let cleanup = Arc::clone(&abandon);
     sender.set_resource_lease("hosted-tool-control", 0, move || {
-        cancel.cancel();
+        cleanup();
         Ok(())
     })?;
+    cancellation.on_receive_abandoned(&abandon);
     Ok(control)
 }
 impl Batch {
@@ -339,6 +345,9 @@ impl HostDispatch for HostedPlugins {
                 drop(sender.item(Valor::Textus(self.dispatch.tools_list().to_string())));
                 drop(sender.done());
                 Ok(())
+            }
+            INBOX_DRAIN_ROUTE | INBOX_WAIT_ROUTE if self.dispatch.inner.hosted_inbox => {
+                self.dispatch.start(request, sender, cancellation)
             }
             INBOX_DRAIN_ROUTE => {
                 drop(sender.item(Valor::Textus(self.dispatch.answer_inbox_drain())));
@@ -383,7 +392,7 @@ impl HostDispatch for HostedPlugins {
                 if !arguments.is_object() {
                     return Err(DispatchError::new("InvalidArgument", route));
                 }
-                let group = attach_control(&sender)?;
+                let group = attach_control(&sender, &cancellation)?;
                 let reply_cancellation = cancellation.clone();
                 self.enqueue(
                     cancellation,

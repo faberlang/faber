@@ -303,7 +303,7 @@ impl AgentTool for MeshNodeStartTool {
         let tasks = ctx.tasks.clone();
         let (task_id, done_signal) = ctx
             .tasks
-            .spawn_tracked_with_id("mesh_node_start", notify, move |tid, control| {
+            .spawn_passive_tracked_with_id("mesh_node_start", notify, move |tid, control| {
                 run_mesh_pump(&manager, &entry_for_pump, &tasks, tid, &control)
             })
             .map_err(|err| {
