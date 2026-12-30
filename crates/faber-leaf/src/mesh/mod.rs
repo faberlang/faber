@@ -43,6 +43,9 @@ mod fallback_tests;
 #[path = "mesh_healing_test.rs"]
 mod healing_tests;
 #[cfg(test)]
+#[path = "mesh_readiness_test.rs"]
+mod readiness_tests;
+#[cfg(test)]
 #[path = "mesh_ready_queue_test.rs"]
 mod ready_queue_tests;
 #[cfg(test)]
@@ -55,7 +58,24 @@ mod tests;
 #[path = "mesh_transport_test.rs"]
 mod transport_tests;
 
+#[cfg(unix)]
+pub use types::MeshReadinessFilter;
+
+/// Predicate selecting which queued Mesh node events satisfy a readiness subscription.
+#[cfg(not(unix))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MeshReadinessFilter {
+    /// Ready when at least one server-side event (`request`, `inbound_send`,
+    /// `inbound_done`, `inbound_cancel`, or `shutdown`) is queued.
+    ServerOnly,
+    /// Ready when any queued node event (server-side or client-side) is available.
+    General,
+}
+
 use crate::error::LeafError;
+use crate::readiness::{
+    RearmStatus, RegisterStatus, SubscriptionLease, SubscriptionMode, WakeTarget,
+};
 use crate::value::{Arg, Reply};
 
 /// Route names owned by the mesh routing leaf under `mesh:*`.
@@ -142,6 +162,74 @@ pub(crate) fn call_external_route(
     _opener: &[Arg],
 ) -> Option<Result<Reply, LeafError>> {
     None
+}
+
+/// Register a filtered readiness subscription on the event queue of Mesh node `node_id`.
+///
+/// Readiness checks never consume events or grant stream credit (`WindowUpdate`).
+/// Notifications are delivered strictly after releasing the node event-queue lock.
+#[cfg(unix)]
+#[must_use]
+pub fn subscribe_readiness(
+    node_id: i64,
+    filter: MeshReadinessFilter,
+    mode: SubscriptionMode,
+    target: WakeTarget,
+) -> RegisterStatus {
+    dispatch::subscribe_readiness(node_id, filter, mode, target)
+}
+
+/// Non-Unix stub returning [`RegisterStatus::Closed`].
+#[cfg(not(unix))]
+#[must_use]
+pub fn subscribe_readiness(
+    _node_id: i64,
+    _filter: MeshReadinessFilter,
+    _mode: SubscriptionMode,
+    _target: WakeTarget,
+) -> RegisterStatus {
+    RegisterStatus::Closed
+}
+
+/// Re-arm a persistent Mesh readiness subscription when no matching events are queued.
+///
+/// Returns [`RearmStatus::Ready`] without re-arming if matching events remain queued so callers
+/// drain again without losing a wakeup.
+#[cfg(unix)]
+#[must_use]
+pub fn rearm_readiness(
+    node_id: i64,
+    lease: SubscriptionLease,
+    filter: MeshReadinessFilter,
+) -> RearmStatus {
+    dispatch::rearm_readiness(node_id, lease, filter)
+}
+
+/// Non-Unix stub returning [`RearmStatus::Rejected`].
+#[cfg(not(unix))]
+#[must_use]
+pub fn rearm_readiness(
+    _node_id: i64,
+    _lease: SubscriptionLease,
+    _filter: MeshReadinessFilter,
+) -> RearmStatus {
+    RearmStatus::Rejected
+}
+
+/// Cancel a Mesh readiness subscription on node `node_id`.
+///
+/// Returns `false` if `node_id` is unknown or `lease` is stale or already cancelled.
+#[cfg(unix)]
+#[must_use]
+pub fn cancel_readiness(node_id: i64, lease: SubscriptionLease) -> bool {
+    dispatch::cancel_readiness(node_id, lease)
+}
+
+/// Non-Unix stub returning `false`.
+#[cfg(not(unix))]
+#[must_use]
+pub fn cancel_readiness(_node_id: i64, _lease: SubscriptionLease) -> bool {
+    false
 }
 
 /// Stop all active local mesh nodes between execution runs.

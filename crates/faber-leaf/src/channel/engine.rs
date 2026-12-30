@@ -8,6 +8,7 @@ use super::types::{
     ReadPeer, RetryConnect, ServerClient, TOKEN_WAKE, split_token,
 };
 use crate::reactor_wake::{CommandReceiver, DrainOutcome};
+use crate::readiness::WakeBatch;
 #[cfg(test)]
 use crate::ready_queue::QueueStats;
 use crate::ready_queue::ReadyQueue;
@@ -40,9 +41,10 @@ pub(super) struct ChannelEngine {
     pub(super) next_listener_id: u64,
     pub(super) next_scid: u64,
     pub(super) next_in_id: i64,
-    // Reusable scratch buffer and explicit ready-read continuation queue
+    // Reusable scratch buffer, wake batch, and explicit ready-read continuation queue
     pub(super) read_scratch: Vec<u8>,
     pub(super) read_queue: ReadyQueue<ReadPeer>,
+    pub(super) wake_batch: WakeBatch,
 }
 
 impl ChannelEngine {
@@ -72,6 +74,7 @@ impl ChannelEngine {
             next_in_id: 1,
             read_scratch: vec![0u8; READ_CHUNK_BYTES],
             read_queue: ReadyQueue::new(),
+            wake_batch: WakeBatch::new(),
         })
     }
 
@@ -119,14 +122,16 @@ impl ChannelEngine {
         self.read_queue.ready_len()
     }
 
-    pub(super) fn push_event(&self, value: Value, credit: Option<(i64, u32)>) {
+    pub(super) fn push_event(&mut self, value: Value, credit: Option<(i64, u32)>) {
         let (lock, cvar) = &*self.events;
         let mut guard = match lock.lock() {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
         };
-        guard.push(value, credit);
+        guard.push_with_wakes(value, credit, &mut self.wake_batch);
         cvar.notify_all();
+        drop(guard);
+        self.wake_batch.flush();
     }
 
     fn handle_cmd(&mut self, cmd: ChannelCmd) {
@@ -249,8 +254,10 @@ impl ChannelEngine {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
         };
-        guard.clear();
+        guard.clear_with_wakes(&mut self.wake_batch);
         cvar.notify_all();
+        drop(guard);
+        self.wake_batch.flush();
     }
 
     fn dispatch_event(&mut self, ev: &Event) {

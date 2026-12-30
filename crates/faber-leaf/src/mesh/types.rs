@@ -4,6 +4,10 @@ pub(super) use super::wire::{MeshConn, WirePacket};
 use crate::channel::tls::TlsClientBundle;
 use crate::channel::transport::{ResolvedEndpoint, TransportStream};
 use crate::reactor_wake::{CommandSender, WakeWrite};
+use crate::readiness::{
+    ReadinessHub, RearmStatus, RegisterStatus, SubscriptionLease, SubscriptionMode, WakeBatch,
+    WakeTarget,
+};
 use crate::ready_queue::ReadyToken;
 use faber_channel_wire::protocol::{DECODER_SHRINK_THRESHOLD, DEFAULT_TTL, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -261,9 +265,85 @@ pub(super) enum NodeCmd {
     },
 }
 
+/// Predicate selecting which queued Mesh node events satisfy a readiness subscription.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MeshReadinessFilter {
+    /// Ready when at least one server-side event (`request`, `inbound_send`,
+    /// `inbound_done`, `inbound_cancel`, or `shutdown`) is queued.
+    ServerOnly,
+    /// Ready when any queued node event (server-side or client-side) is available.
+    General,
+}
+
+/// Condvar- and readiness-hub-backed event queue shared between a mesh node thread and callers.
+#[derive(Default)]
+pub(super) struct NodeEventQueue {
+    items: VecDeque<QueuedNodeEvent>,
+    server_readiness: ReadinessHub<()>,
+    general_readiness: ReadinessHub<()>,
+}
+
+impl NodeEventQueue {
+    pub(super) fn iter_items(&self) -> impl Iterator<Item = &QueuedNodeEvent> {
+        self.items.iter()
+    }
+
+    pub(super) fn retain_items(&mut self, f: impl FnMut(&QueuedNodeEvent) -> bool) {
+        self.items.retain(f);
+    }
+
+    pub(super) fn is_ready(&self, filter: MeshReadinessFilter) -> bool {
+        match filter {
+            MeshReadinessFilter::ServerOnly => {
+                self.items.iter().any(|ev| is_server_event(&ev.value))
+            }
+            MeshReadinessFilter::General => !self.items.is_empty(),
+        }
+    }
+
+    pub(super) fn subscribe_readiness(
+        &mut self,
+        filter: MeshReadinessFilter,
+        mode: SubscriptionMode,
+        target: WakeTarget,
+    ) -> RegisterStatus {
+        let ready = self.is_ready(filter);
+        match filter {
+            MeshReadinessFilter::ServerOnly => {
+                self.server_readiness
+                    .register_and_recheck((), mode, target, ready)
+            }
+            MeshReadinessFilter::General => {
+                self.general_readiness
+                    .register_and_recheck((), mode, target, ready)
+            }
+        }
+    }
+
+    pub(super) fn rearm_readiness(
+        &mut self,
+        lease: SubscriptionLease,
+        filter: MeshReadinessFilter,
+    ) -> RearmStatus {
+        let ready = self.is_ready(filter);
+        match filter {
+            MeshReadinessFilter::ServerOnly => self.server_readiness.rearm(lease, ready),
+            MeshReadinessFilter::General => self.general_readiness.rearm(lease, ready),
+        }
+    }
+
+    pub(super) fn cancel_readiness(&mut self, lease: SubscriptionLease) -> bool {
+        if self.server_readiness.is_live(lease) {
+            self.server_readiness.cancel(lease)
+        } else {
+            self.general_readiness.cancel(lease)
+        }
+    }
+}
+
 pub(super) struct NodeHandle {
     cmd_sender: CommandSender<NodeCmd>,
-    events: Arc<(Mutex<VecDeque<QueuedNodeEvent>>, Condvar)>,
+    events: Arc<(Mutex<NodeEventQueue>, Condvar)>,
     bound_addr: String,
     has_tls_client: bool,
 }
@@ -275,6 +355,7 @@ impl NodeHandle {
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .items
             .iter()
             .filter(|event| event.value.get_str("kind") == Some("reply"))
             .count()
@@ -282,7 +363,7 @@ impl NodeHandle {
 
     pub(super) fn new(
         cmd_sender: CommandSender<NodeCmd>,
-        events: Arc<(Mutex<VecDeque<QueuedNodeEvent>>, Condvar)>,
+        events: Arc<(Mutex<NodeEventQueue>, Condvar)>,
         bound_addr: String,
         has_tls_client: bool,
     ) -> Self {
@@ -292,6 +373,42 @@ impl NodeHandle {
             bound_addr,
             has_tls_client,
         }
+    }
+
+    pub(super) fn subscribe_readiness(
+        &self,
+        filter: MeshReadinessFilter,
+        mode: SubscriptionMode,
+        target: WakeTarget,
+    ) -> RegisterStatus {
+        let (lock, _) = &*self.events;
+        let mut guard = match lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.subscribe_readiness(filter, mode, target)
+    }
+
+    pub(super) fn rearm_readiness(
+        &self,
+        lease: SubscriptionLease,
+        filter: MeshReadinessFilter,
+    ) -> RearmStatus {
+        let (lock, _) = &*self.events;
+        let mut guard = match lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.rearm_readiness(lease, filter)
+    }
+
+    pub(super) fn cancel_readiness(&self, lease: SubscriptionLease) -> bool {
+        let (lock, _) = &*self.events;
+        let mut guard = match lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.cancel_readiness(lease)
     }
 
     pub(super) fn bound_addr(&self) -> &str {
@@ -317,21 +434,19 @@ impl NodeHandle {
         max_batch: usize,
         server_only: bool,
     ) -> Vec<Value> {
-        let is_ready = |q: &VecDeque<QueuedNodeEvent>| {
-            if server_only {
-                q.iter().any(|ev| is_server_event(&ev.value))
-            } else {
-                !q.is_empty()
-            }
+        let filter = if server_only {
+            MeshReadinessFilter::ServerOnly
+        } else {
+            MeshReadinessFilter::General
         };
         let (lock, cv) = &*self.events;
         let mut guard = match lock.lock() {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
         };
-        if !is_ready(&guard) && timeout_ms != 0 {
+        if !guard.is_ready(filter) && timeout_ms != 0 {
             if timeout_ms < 0 {
-                while !is_ready(&guard) {
+                while !guard.is_ready(filter) {
                     guard = match cv.wait(guard) {
                         Ok(g) => g,
                         Err(poisoned) => poisoned.into_inner(),
@@ -339,7 +454,7 @@ impl NodeHandle {
                 }
             } else if let Ok(ms) = u64::try_from(timeout_ms) {
                 let deadline = Instant::now() + Duration::from_millis(ms);
-                while !is_ready(&guard) {
+                while !guard.is_ready(filter) {
                     let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
                         break;
                     };
@@ -361,8 +476,8 @@ impl NodeHandle {
         let mut credits = Vec::new();
         let out = if server_only {
             let mut matched = Vec::new();
-            let mut remaining = VecDeque::with_capacity(guard.len());
-            while let Some(ev) = guard.pop_front() {
+            let mut remaining = VecDeque::with_capacity(guard.items.len());
+            while let Some(ev) = guard.items.pop_front() {
                 if matched.len() < limit && is_server_event(&ev.value) {
                     if let Some(c) = ev.credit {
                         credits.push(c);
@@ -372,13 +487,13 @@ impl NodeHandle {
                     remaining.push_back(ev);
                 }
             }
-            *guard = remaining;
+            guard.items = remaining;
             matched
         } else {
-            let n = guard.len().min(limit);
+            let n = guard.items.len().min(limit);
             let mut batch = Vec::with_capacity(n);
             for _ in 0..n {
-                if let Some(ev) = guard.pop_front() {
+                if let Some(ev) = guard.items.pop_front() {
                     if let Some(c) = ev.credit {
                         credits.push(c);
                     }
@@ -387,8 +502,8 @@ impl NodeHandle {
             }
             batch
         };
-        if guard.is_empty() && guard.capacity() > 4096 {
-            guard.shrink_to(1024);
+        if guard.items.is_empty() && guard.items.capacity() > 4096 {
+            guard.items.shrink_to(1024);
         }
         drop(guard);
         if !credits.is_empty() {
@@ -419,23 +534,49 @@ fn is_server_event(ev: &Value) -> bool {
     )
 }
 
-pub(super) fn push_node_event(
-    events: &Arc<(Mutex<VecDeque<QueuedNodeEvent>>, Condvar)>,
-    ev: Value,
-) {
+pub(super) fn push_node_event(events: &Arc<(Mutex<NodeEventQueue>, Condvar)>, ev: Value) {
     push_node_event_with_credit(events, ev, None);
 }
 
 pub(super) fn push_node_event_with_credit(
-    events: &Arc<(Mutex<VecDeque<QueuedNodeEvent>>, Condvar)>,
+    events: &Arc<(Mutex<NodeEventQueue>, Condvar)>,
     ev: Value,
     credit: Option<(i64, u32)>,
 ) {
+    let is_server = is_server_event(&ev);
+    let mut batch = WakeBatch::new();
     let (lock, cv) = &**events;
     let mut guard = match lock.lock() {
         Ok(g) => g,
         Err(poisoned) => poisoned.into_inner(),
     };
-    guard.push_back(QueuedNodeEvent { value: ev, credit });
+    guard.items.push_back(QueuedNodeEvent { value: ev, credit });
+    if is_server {
+        guard.server_readiness.collect_key(&(), &mut batch);
+    }
+    guard.general_readiness.collect_key(&(), &mut batch);
     cv.notify_all();
+    drop(guard);
+    batch.flush();
+}
+
+pub(super) fn push_shutdown_and_close_events(
+    events: &Arc<(Mutex<NodeEventQueue>, Condvar)>,
+    ev: Value,
+) {
+    let mut batch = WakeBatch::new();
+    let (lock, cv) = &**events;
+    let mut guard = match lock.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    guard.items.push_back(QueuedNodeEvent {
+        value: ev,
+        credit: None,
+    });
+    guard.server_readiness.close(&mut batch);
+    guard.general_readiness.close(&mut batch);
+    cv.notify_all();
+    drop(guard);
+    batch.flush();
 }

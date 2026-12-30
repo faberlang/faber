@@ -36,6 +36,9 @@ pub(crate) mod ws;
 #[path = "channel_backpressure_test.rs"]
 mod backpressure_tests;
 #[cfg(test)]
+#[path = "readiness_test.rs"]
+mod readiness_tests;
+#[cfg(test)]
 #[path = "ready_read_test.rs"]
 mod ready_read_tests;
 #[cfg(test)]
@@ -55,8 +58,23 @@ pub(crate) mod transport_tests;
 mod ws_tests;
 
 pub use stream::{ChannelStream, StreamEvent, open_external_stream, stream_error};
+#[cfg(unix)]
+pub use types::ChannelReadinessFilter;
+
+/// Predicate selecting which queued channel events satisfy a readiness subscription.
+#[cfg(not(unix))]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ChannelReadinessFilter {
+    /// Ready when at least one `"inbound_open"` event for the named listener is queued.
+    Listener(String),
+    /// Ready when at least one event not owned by a managed listener is queued.
+    Unmanaged,
+}
 
 use crate::error::LeafError;
+use crate::readiness::{
+    RearmStatus, RegisterStatus, SubscriptionLease, SubscriptionMode, WakeTarget,
+};
 use crate::value::{Arg, Reply};
 
 /// Route names owned by the channel transport leaf under `channel:*`.
@@ -93,9 +111,12 @@ pub fn is_route(route: &str) -> bool {
 #[cfg(unix)]
 mod unix_client {
     use super::engine::run_channel_thread;
-    use super::types::{ChannelCmd, EventInbox};
+    use super::types::{ChannelCmd, ChannelReadinessFilter, EventInbox};
     use crate::error::LeafError;
     use crate::reactor_wake::{CommandSender, wake_channel};
+    use crate::readiness::{
+        RearmStatus, RegisterStatus, SubscriptionLease, SubscriptionMode, WakeTarget,
+    };
     use faber_channel_wire::Value;
     use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
     use std::time::{Duration, Instant};
@@ -136,6 +157,46 @@ mod unix_client {
             } else {
                 Err("channel reactor stopped".to_owned())
             }
+        }
+
+        pub(super) fn subscribe_readiness(
+            &self,
+            filter: &ChannelReadinessFilter,
+            mode: SubscriptionMode,
+            target: WakeTarget,
+        ) -> RegisterStatus {
+            let (lock, _) = &*self.events;
+            let mut guard = match lock.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            guard.subscribe_readiness(filter, mode, target)
+        }
+
+        pub(super) fn rearm_readiness(
+            &self,
+            lease: SubscriptionLease,
+            filter: &ChannelReadinessFilter,
+        ) -> RearmStatus {
+            let (lock, _) = &*self.events;
+            let mut guard = match lock.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            guard.rearm_readiness(lease, filter)
+        }
+
+        pub(super) fn cancel_readiness(
+            &self,
+            lease: SubscriptionLease,
+            filter: &ChannelReadinessFilter,
+        ) -> bool {
+            let (lock, _) = &*self.events;
+            let mut guard = match lock.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            guard.cancel_readiness(lease, filter)
         }
 
         pub(super) fn next_events_filtered(
@@ -222,6 +283,37 @@ mod unix_client {
         guard.clone()
     }
 
+    pub(super) fn subscribe_readiness(
+        filter: &ChannelReadinessFilter,
+        mode: SubscriptionMode,
+        target: WakeTarget,
+    ) -> RegisterStatus {
+        let Ok(ch) = client("channel:readiness") else {
+            return RegisterStatus::Closed;
+        };
+        ch.subscribe_readiness(filter, mode, target)
+    }
+
+    pub(super) fn rearm_readiness(
+        lease: SubscriptionLease,
+        filter: &ChannelReadinessFilter,
+    ) -> RearmStatus {
+        let Some(Ok(ch)) = CLIENT.get() else {
+            return RearmStatus::Rejected;
+        };
+        ch.rearm_readiness(lease, filter)
+    }
+
+    pub(super) fn cancel_readiness(
+        lease: SubscriptionLease,
+        filter: &ChannelReadinessFilter,
+    ) -> bool {
+        let Some(Ok(ch)) = CLIENT.get() else {
+            return false;
+        };
+        ch.cancel_readiness(lease, filter)
+    }
+
     /// Close all active channel peers, listeners, and queued events between execution runs.
     pub(super) fn reset_handles() {
         if let Some(Ok(ch)) = CLIENT.get() {
@@ -279,6 +371,64 @@ pub fn call_default_peer(route: &str, args: &[Arg]) -> Option<Result<Reply, Leaf
 #[cfg(not(unix))]
 pub fn call_default_peer(_route: &str, _args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     None
+}
+
+/// Register a filtered readiness subscription on the shared channel event inbox.
+///
+/// Readiness checks never consume events or grant stream credit (`WindowUpdate`).
+/// Notifications are delivered strictly after releasing the inbox lock.
+#[cfg(unix)]
+#[must_use]
+pub fn subscribe_readiness(
+    filter: &ChannelReadinessFilter,
+    mode: SubscriptionMode,
+    target: WakeTarget,
+) -> RegisterStatus {
+    unix_client::subscribe_readiness(filter, mode, target)
+}
+
+/// Non-Unix stub returning [`RegisterStatus::Closed`].
+#[cfg(not(unix))]
+#[must_use]
+pub fn subscribe_readiness(
+    _filter: &ChannelReadinessFilter,
+    _mode: SubscriptionMode,
+    _target: WakeTarget,
+) -> RegisterStatus {
+    RegisterStatus::Closed
+}
+
+/// Re-arm a persistent channel readiness subscription when no matching events are queued.
+///
+/// Returns [`RearmStatus::Ready`] without re-arming if matching events remain queued so callers
+/// drain again without losing a wakeup.
+#[cfg(unix)]
+#[must_use]
+pub fn rearm_readiness(lease: SubscriptionLease, filter: &ChannelReadinessFilter) -> RearmStatus {
+    unix_client::rearm_readiness(lease, filter)
+}
+
+/// Non-Unix stub returning [`RearmStatus::Rejected`].
+#[cfg(not(unix))]
+#[must_use]
+pub fn rearm_readiness(_lease: SubscriptionLease, _filter: &ChannelReadinessFilter) -> RearmStatus {
+    RearmStatus::Rejected
+}
+
+/// Cancel a channel readiness subscription.
+///
+/// Returns `false` if `lease` is stale, already cancelled, or does not match `filter`.
+#[cfg(unix)]
+#[must_use]
+pub fn cancel_readiness(lease: SubscriptionLease, filter: &ChannelReadinessFilter) -> bool {
+    unix_client::cancel_readiness(lease, filter)
+}
+
+/// Non-Unix stub returning `false`.
+#[cfg(not(unix))]
+#[must_use]
+pub fn cancel_readiness(_lease: SubscriptionLease, _filter: &ChannelReadinessFilter) -> bool {
+    false
 }
 
 /// Reset active channel listeners, connections, and default peer between executions.

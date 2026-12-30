@@ -160,7 +160,7 @@ impl NodeState {
                         .values()
                         .filter(|req| req.cid == in_cid)
                         .count();
-                    for queued in events.iter() {
+                    for queued in events.iter_items() {
                         if queued.value.get_str("kind") != Some("request")
                             || queued.value.get_i64("hosted_connection").is_none()
                         {

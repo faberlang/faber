@@ -48,14 +48,16 @@ impl ChannelEngine {
         }
     }
 
-    fn set_managed_listener(&self, name: String, managed: bool) {
+    fn set_managed_listener(&mut self, name: String, managed: bool) {
         let (lock, cvar) = &*self.events;
         let mut guard = match lock.lock() {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
         };
-        guard.set_managed_listener(name, managed);
+        guard.set_managed_listener_with_wakes(name, managed, &mut self.wake_batch);
         cvar.notify_all();
+        drop(guard);
+        self.wake_batch.flush();
     }
 
     pub(super) fn cmd_listen(&mut self, spec: ListenSpec, tx: &mpsc::Sender<io::Result<bool>>) {

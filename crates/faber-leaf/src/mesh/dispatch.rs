@@ -2,7 +2,7 @@
 //! and command dispatch for `faber:mesh/*`.
 
 use super::node::{InboundLimits, spawn_node_instance_with_options};
-use super::types::{NodeCmd, NodeHandle};
+use super::types::{MeshReadinessFilter, NodeCmd, NodeHandle};
 use crate::channel::codec::{
     arg_to_value, encode_fallback_payload, transport_call_error, unpack_args, value_to_reply,
 };
@@ -10,6 +10,9 @@ use crate::channel::tls::{build_client_bundle, build_server_bundle, parse_tls_op
 use crate::channel::transport::{resolve_bind_endpoint, resolve_endpoint};
 use crate::channel::ws::parse_ws_headers;
 use crate::error::{LeafError, LeafErrorKind};
+use crate::readiness::{
+    RearmStatus, RegisterStatus, SubscriptionLease, SubscriptionMode, WakeTarget,
+};
 use crate::value::{Arg, Reply};
 use faber_channel_wire::Value;
 use faber_channel_wire::routing::{MAX_LSA_ENDPOINTS, valid_mesh_endpoint};
@@ -49,6 +52,36 @@ static NODES: OnceLock<Mutex<NodeRegistry>> = OnceLock::new();
 
 fn registry() -> &'static Mutex<NodeRegistry> {
     NODES.get_or_init(|| Mutex::new(NodeRegistry::default()))
+}
+
+pub(super) fn subscribe_readiness(
+    handle_id: i64,
+    filter: MeshReadinessFilter,
+    mode: SubscriptionMode,
+    target: WakeTarget,
+) -> RegisterStatus {
+    let Ok(node) = lookup_node("mesh:readiness", handle_id) else {
+        return RegisterStatus::Closed;
+    };
+    node.subscribe_readiness(filter, mode, target)
+}
+
+pub(super) fn rearm_readiness(
+    handle_id: i64,
+    lease: SubscriptionLease,
+    filter: MeshReadinessFilter,
+) -> RearmStatus {
+    let Ok(node) = lookup_node("mesh:readiness", handle_id) else {
+        return RearmStatus::Rejected;
+    };
+    node.rearm_readiness(lease, filter)
+}
+
+pub(super) fn cancel_readiness(handle_id: i64, lease: SubscriptionLease) -> bool {
+    let Ok(node) = lookup_node("mesh:readiness", handle_id) else {
+        return false;
+    };
+    node.cancel_readiness(lease)
 }
 
 fn lookup_node(route: &'static str, handle_id: i64) -> Result<Arc<NodeHandle>, LeafError> {
