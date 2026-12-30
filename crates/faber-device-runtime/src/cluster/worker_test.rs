@@ -3688,3 +3688,6 @@ fn worker_exits_promptly_when_primary_coordinator_closes_channel_with_clean_eof(
     let result = worker_thread.join().expect("worker thread exits cleanly");
     assert_eq!(result, Ok(()));
 }
+
+#[path = "worker_metal_submit_test.rs"]
+mod metal_submit_tests;
