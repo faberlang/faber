@@ -9,7 +9,34 @@ use radix_diagnostics::DiagnosticArg;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
 use radix_hir::{HirExpression, HirExpressionKind, HirModule};
 use radix_target::Target;
-use radix_types::{Type, TypeTable};
+use radix_types::{SpaceRef, Type, TypeId, TypeTable};
+
+fn mapping_space(types: &TypeTable, space: &SpaceRef) -> bool {
+    match space {
+        SpaceRef::Named(id) => types.space_mapping(*id).is_some(),
+        SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => {
+            mapping_space(types, base)
+        }
+        SpaceRef::Mapping { .. } => true,
+        SpaceRef::Binary { .. } => false,
+    }
+}
+
+fn mapping_value(types: &TypeTable, ty: TypeId) -> bool {
+    let mut pending = vec![ty];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) || id.0 as usize >= types.type_count() {
+            continue;
+        }
+        match types.get(id) {
+            Type::Space(id) if types.space_mapping(*id).is_some() => return true,
+            Type::Point(space) if mapping_space(types, space) => return true,
+            ty => crate::symbolic_int_gate::push_child_types(ty, &mut pending),
+        }
+    }
+    false
+}
 
 /// Reject reachable space and point types on source emitters that do not implement them.
 ///
@@ -30,6 +57,34 @@ pub fn reject_space_loop(
             | Target::HirTypeScript
     ) {
         return Ok(());
+    }
+    struct MappingUse<'a> {
+        types: &'a TypeTable,
+        found: bool,
+    }
+    impl HirVisitor for MappingUse<'_> {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if expr.ty.is_some_and(|ty| mapping_value(self.types, ty)) {
+                self.found = true;
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut mapping = MappingUse {
+        types,
+        found: false,
+    };
+    walk_program(&mut mapping, hir);
+    if mapping.found {
+        return Err(CodegenError::not_yet(
+            format!(
+                "finite function-space values and queries are not supported on the {target} target"
+            ),
+            vec![
+                DiagnosticArg::new("issue", "function_space_target_unsupported"),
+                DiagnosticArg::new("target", target.as_str()),
+            ],
+        ));
     }
     struct PointConstructor(bool);
     impl HirVisitor for PointConstructor {

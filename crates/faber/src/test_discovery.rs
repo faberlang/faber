@@ -176,6 +176,7 @@ where
 ///
 /// Exclusively for in-memory sources (`run_source_with_options`); real files always go through
 /// [`run_no_package_file_with_options`].
+#[cfg(test)]
 #[must_use]
 pub(crate) fn merge_in_memory_test_section(source: &str) -> Option<String> {
     let split = radix::module::driver::split_frontmatter(source).ok()?;

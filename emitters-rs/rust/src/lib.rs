@@ -214,6 +214,9 @@ pub const STALE_NORMA: bool = option_env!("FABER_STALE_NORMA").is_some();
 mod generic_valor_closure_test;
 
 #[cfg(test)]
+mod function_space_admission_test;
+
+#[cfg(test)]
 mod loop_owned_arg_test;
 
 #[cfg(test)]
