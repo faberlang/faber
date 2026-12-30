@@ -48,3 +48,7 @@ mod text_find_execution_test;
 #[cfg(test)]
 #[path = "non_native_conversion_regression_test.rs"]
 mod non_native_conversion_regression_test;
+
+#[cfg(test)]
+#[path = "non_native_clif_parity_test.rs"]
+mod non_native_clif_parity_test;

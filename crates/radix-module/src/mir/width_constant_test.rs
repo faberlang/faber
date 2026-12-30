@@ -62,7 +62,7 @@ fn width_constant_clif_execution() {
 }
 
 #[test]
-fn width_constant_narrow_clif_refusal() {
+fn width_constant_narrow_clif_execution() {
     let source = r#"+++
 locale = "en"
 +++
@@ -83,18 +83,18 @@ main {
             .with_clif_engine(crate::ClifEngine::Jit(crate::installed_clif_runtime().unwrap().clone())),
     );
     let result = compile(&session, "width-narrow.fab", source, ModuleCompileRequest::default());
-    assert!(!result.success());
-    assert!(
-        result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code.as_deref() == Some("E1765")
-                && diagnostic
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "non_native_int_width_target_unsupported_not_yet")
-        }),
-        "{:?}",
-        result.diagnostics
-    );
+    assert!(result.success(), "{:?}", result.diagnostics);
+    let Some(crate::Output::ClifJit(image)) = result.output else {
+        panic!("no JIT image")
+    };
+    let mut status = None;
+    // SAFETY: the arena lives for the duration of the compiled entry call.
+    unsafe {
+        (crate::installed_clif_host_ops().unwrap().run_with_arena)(Vec::new(), &mut |arena| {
+            status = Some((image.program.incipit())(arena.cast_mut()));
+        });
+    }
+    assert_eq!(status, Some(0));
 }
 
 #[test]

@@ -34,10 +34,10 @@ fn admits_non_native_int_on_faber_fhir_rust_and_mir_execution_and_rejects_other_
     // Phase 2 wave 2: the interpreter and the FMIR package images carry
     // the widths end to end.
     assert!(reject_non_native_int_type(&types, Target::MirStepper).is_ok());
+    assert!(reject_non_native_int_type(&types, Target::MirClif).is_ok());
     assert!(reject_non_native_int_type(&types, Target::MirMetal).is_ok());
 
     for target in [
-        Target::MirClif,
         Target::HirTypeScript,
         Target::HirGo,
         Target::HirSwift,
@@ -76,32 +76,21 @@ fn native_int_widths_pass_every_target() {
 }
 
 #[test]
-fn clif_gate_rejects_packed_width_boundaries_with_type_and_target() {
-    for (width, marker) in [
-        (NumericWidth::UnsignedBits(1), "unsigned[1]"),
-        (NumericWidth::UnsignedBits(63), "unsigned[63]"),
-        (NumericWidth::SignedBits(2), "signed[2]"),
-        (NumericWidth::SignedBits(63), "signed[63]"),
+fn clif_gate_admits_packed_width_boundaries() {
+    for width in [
+        NumericWidth::UnsignedBits(1),
+        NumericWidth::UnsignedBits(63),
+        NumericWidth::SignedBits(2),
+        NumericWidth::SignedBits(63),
     ] {
         let mut types = TypeTable::new();
         let _ = types.sized_numeric(Primitive::Int, width);
         assert!(reject_non_native_int_type(&types, Target::MirMetal).is_ok());
         assert!(reject_non_native_int_type(&types, Target::MirStepper).is_ok());
-        let err = reject_non_native_int_type(&types, Target::MirClif)
-            .expect_err("CLIF must still reject authored packed widths");
-        for (name, value) in [
-            ("issue", "non_native_int_width_target_unsupported_not_yet"),
-            ("type", marker),
-            ("target", "clif"),
-        ] {
-            assert!(
-                err.args
-                    .iter()
-                    .any(|arg| arg.name == name && arg.value == value),
-                "missing {name}={value} for {marker}: {:?}",
-                err.args
-            );
-        }
+        assert!(
+            reject_non_native_int_type(&types, Target::MirClif).is_ok(),
+            "CLIF must admit authored packed width {width:?}"
+        );
     }
 }
 
