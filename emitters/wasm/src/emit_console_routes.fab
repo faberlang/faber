@@ -28,10 +28,8 @@ import from "./units" let ug
 @ public
 fn is_async_console_method(string mname) → bool {
     switch mname {
-        case "read_bytes_async", "read_line_async", "write_bytes_async", "write_line_async", "write_partial_async", "warn_line_async", "debug_line_async" {
-            return true
-        }
-        default { return false }
+        case "read_bytes_async", "read_line_async", "write_bytes_async", "write_line_async", "write_partial_async", "warn_line_async", "debug_line_async" then return true
+        default then return false
     }
 }
 
@@ -43,10 +41,8 @@ fn is_legacy_console_line_method(string mname) → bool {
 @ public
 fn is_supported_sync_console_method(string mname) → bool {
     switch mname {
-        case "write_line", "print", "warn_line", "debug_line", "read_line", "read_bytes", "write_bytes", "write_partial", "stdin_is_tty", "stdout_is_tty", "stderr_is_tty", "tty_size", "tty_raw", "tty_key" {
-            return true
-        }
-        default { return false }
+        case "write_line", "print", "warn_line", "debug_line", "read_line", "read_bytes", "write_bytes", "write_partial", "stdin_is_tty", "stdout_is_tty", "stderr_is_tty", "tty_size", "tty_raw", "tty_key" then return true
+        default then return false
     }
 }
 
@@ -113,7 +109,7 @@ fn emit_sync_console_call_tail(mut es.FnState st, mb.WasmModule mod, string mnam
             st.call(mod.imp_console_tty_key)
             return true
         }
-        default { return false }
+        default then return false
     }
 }
 
@@ -123,9 +119,7 @@ fn is_legacy_route_result_kind(string tk, string elem_kind) → bool {
         return true
     }
 
-    if tk ≡ "array" {
-        return elem_kind ≡ "int" or elem_kind ≡ "float" or elem_kind ≡ "string"
-    }
+    if tk ≡ "array" then return elem_kind ≡ "int" or elem_kind ≡ "float" or elem_kind ≡ "string"
 
     return false
 }
@@ -136,16 +130,16 @@ fn is_legacy_route_opener_kind(string ok, string elem_kind) → bool {
         return true
     }
 
-    if ok ≡ "array" {
-        return elem_kind ≡ "int" or elem_kind ≡ "float" or elem_kind ≡ "string"
-    }
+    if ok ≡ "array" then return elem_kind ≡ "int" or elem_kind ≡ "float" or elem_kind ≡ "string"
 
     return false
 }
 
 @ public
 fn is_legacy_route_opener_expr(sexp.Tree htree, signed opener_node, string ok, string elem_kind) → bool {
-    if opener_node ≺ 0 or hir.is_nil(htree, opener_node) then return true
+    if opener_node ≺ 0 or hir.is_nil(htree, opener_node) {
+        return true
+    }
 
     if ok ≡ "unsupported" or ok ≡ "value" {
         let list<signed> oks ← hir.kids_or_empty(htree, opener_node)
@@ -160,13 +154,10 @@ fn is_legacy_route_opener_expr(sexp.Tree htree, signed opener_node, string ok, s
 }
 
 @ public
-fn type_kind_in_unit(
-    list<sexp.Tree> trees,
-    list<ug.UnitInfo> units,
-    signed uid,
-    signed ty_id
-) → string {
-    if uid ≺ 0 or uid ≽ units.length() then return "void"
+fn type_kind_in_unit(list<sexp.Tree> trees, list<ug.UnitInfo> units, signed uid, signed ty_id) → string {
+    if uid ≺ 0 or uid ≽ units.length() {
+        return "void"
+    }
 
     let list<signed> tns ← units[uid].type_nodes
     mut list<signed> rts ← copy units[uid].resolved_types
@@ -175,12 +166,7 @@ fn type_kind_in_unit(
 }
 
 @ public
-fn option_elem_ty_id(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → signed {
+fn option_elem_ty_id(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → signed {
     let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
@@ -197,50 +183,39 @@ fn option_elem_ty_id(
         for range 1 ‥ kn let i {
             let signed mty ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, i))
 
-            if ¬et.is_none_type(htree, type_nodes, mty) then return mty
+            if ¬ et.is_none_type(htree, type_nodes, mty) then return mty
         }
     }
 
     return -1
 }
 
-fn map_type_param_id(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id,
-    signed kid_idx
-) → signed {
+fn map_type_param_id(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id, signed kid_idx) → signed {
     let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or (hir.head_sym(htree, nid) ≢ "map" and hir.head_sym(htree, nid) ≢ "ledger") or hir.kid_count(htree, nid) ≼ kid_idx then return -1
+    if nid ≺ 0 or (hir.head_sym(htree, nid) ≢ "map" and hir.head_sym(htree, nid) ≢ "ledger") or hir.kid_count(htree, nid) ≼ kid_idx {
+        return -1
+    }
 
     return hir.parse_int_atom(htree, hir.kid_at(htree, nid, kid_idx))
 }
 
-fn set_elem_ty_id(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → signed {
+fn set_elem_ty_id(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → signed {
     let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "set" or hir.kid_count(htree, nid) ≺ 2 then return -1
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "set" or hir.kid_count(htree, nid) ≺ 2 {
+        return -1
+    }
 
     return hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
 }
 
-fn find_struct_idx_for_type(
-    mb.WasmModule mod,
-    list<sexp.Tree> trees,
-    mut list<ug.UnitInfo> units,
-    signed uid,
-    signed ty_id
-) → signed {
-    if uid ≺ 0 or uid ≽ units.length() then return -1
+fn find_struct_idx_for_type(mb.WasmModule mod, list<sexp.Tree> trees, mut list<ug.UnitInfo> units, signed uid, signed ty_id) → signed {
+    if uid ≺ 0 or uid ≽ units.length() {
+        return -1
+    }
 
     let signed sdef ← et.struct_def_of_type(trees[units[uid].tree_idx], units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
 
@@ -250,34 +225,31 @@ fn find_struct_idx_for_type(
 }
 
 @ public
-fn build_route_type_desc(
-    mb.WasmModule mod,
-    list<sexp.Tree> trees,
-    mut list<ug.UnitInfo> units,
-    signed uid,
-    signed ty_id,
-    signed depth
-) → string {
-    if ty_id ≺ 0 then return "{\"k\":\"void\"}"
+fn build_route_type_desc(mb.WasmModule mod, list<sexp.Tree> trees, mut list<ug.UnitInfo> units, signed uid, signed ty_id, signed depth) → string {
+    if ty_id ≺ 0 then return «{"k":"void"}»
 
-    if uid ≺ 0 or uid ≽ units.length() then return "{\"k\":\"void\"}"
+    if uid ≺ 0 or uid ≽ units.length() {
+        return «{"k":"void"}»
+    }
 
-    if depth ≻ 12 then return "{\"k\":\"any\"}"
+    if depth ≻ 12 then return «{"k":"any"}»
 
     let sexp.Tree htree ← trees[units[uid].tree_idx]
     let string tk ← type_kind_in_unit(trees, units, uid, ty_id)
 
-    if tk ≡ "void" then return "{\"k\":\"void\"}"
+    if tk ≡ "void" then return «{"k":"void"}»
 
-    if tk ≡ "none" then return "{\"k\":\"none\"}"
+    if tk ≡ "none" then return «{"k":"none"}»
 
-    if tk ≡ "float" then return "{\"k\":\"float\"}"
+    if tk ≡ "float" then return «{"k":"float"}»
 
-    if tk ≡ "bool" then return "{\"k\":\"bool\"}"
+    if tk ≡ "bool" then return «{"k":"bool"}»
 
-    if tk ≡ "string" or tk ≡ "cursor-string" then return "{\"k\":\"str\"}"
+    if tk ≡ "string" or tk ≡ "cursor-string" {
+        return «{"k":"str"}»
+    }
 
-    if tk ≡ "inf" then return "{\"k\":\"inf\"}"
+    if tk ≡ "inf" then return «{"k":"inf"}»
 
     if tk ≡ "wide" {
         let signed ww ← et.wide_width(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
@@ -287,17 +259,13 @@ fn build_route_type_desc(
     if tk ≡ "int" {
         let signed bw ← et.word_width(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
 
-        if bw ≻ 0 {
-            return «{"k":"word","w":§}»(bw)
-        }
+        if bw ≻ 0 then return «{"k":"word","w":§}»(bw)
 
-        return "{\"k\":\"int\"}"
+        return «{"k":"int"}»
     }
 
     if tk ≡ "array" {
-        if et.is_bounded_bytes(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id) {
-            return "{\"k\":\"list\",\"hc\":1,\"ek\":{\"k\":\"word\",\"w\":8}}"
-        }
+        if et.is_bounded_bytes(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id) then return «{"k":"list","hc":1,"ek":{"k":"word","w":8}}»
 
         let signed ety ← et.array_elem_type(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
         let string ek ← type_kind_in_unit(trees, units, uid, ety)
@@ -332,7 +300,9 @@ fn build_route_type_desc(
     if tk ≡ "struct" {
         let signed sidx ← find_struct_idx_for_type(mod, trees, mut units, uid, ty_id)
 
-        if sidx ≺ 0 or sidx ≽ mod.structs.length() then return "{\"k\":\"any\"}"
+        if sidx ≺ 0 or sidx ≽ mod.structs.length() {
+            return «{"k":"any"}»
+        }
 
         let mb.StructMeta sm ← mod.structs[sidx]
         mut list<string> fparts ← []
@@ -343,24 +313,17 @@ fn build_route_type_desc(
             let string fkind ← type_kind_in_unit(trees, units, sm.unit_id, fty)
             fk ← fk + es.struct_field_eq_char(fkind)
             let string fdesc ← build_route_type_desc(mod, trees, mut units, sm.unit_id, fty, depth + 1)
-            fparts.append(«[§,§]»(protocol.json_escape(sm.field_names[i]), fdesc))
+            fparts.append("[§,§]"(protocol.json_escape(sm.field_names[i]), fdesc))
         }
 
         return «{"k":"struct","g":§,"fk":§,"f":[§]}»(sm.genus_id, protocol.json_escape(fk), fparts.join(","))
     }
 
-    return "{\"k\":\"any\"}"
+    return «{"k":"any"}»
 }
 
 @ public
-fn emit_typed_route_call_tail(
-    list<ug.UnitInfo> units,
-    signed cur_unit,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    string tk,
-    signed res_wty
-) → void {
+fn emit_typed_route_call_tail(list<ug.UnitInfo> units, signed cur_unit, mut es.FnState st, mut mb.WasmModule mod, string tk, signed res_wty) → void {
     st.call(mod.imp_route_call_typed)
 
     if tk ≡ "void" {

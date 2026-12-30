@@ -303,63 +303,8 @@ fn new_emit_err() → EmitErr {
 }
 
 @ public
-fn new_fn_state(
-    list<signed> boxed_defs,
-    signed param_count,
-    signed ret_wasm_type,
-    signed ret_ty_id,
-    signed ret_opt_code,
-    bool is_failable,
-    pe.PairAnalysis pair_analysis
-) → FnState {
-    return FnState {
-        code ← [],
-        extra_locals ← [],
-        local_defs ← [],
-        local_indices ← [],
-        local_types ← [],
-        local_ty_ids ← [],
-        boxed_defs ← boxed_defs,
-        param_count ← param_count,
-        ret_wasm_type ← ret_wasm_type,
-        ret_ty_id ← ret_ty_id,
-        ret_opt_code ← ret_opt_code,
-        is_failable ← is_failable,
-        ctrl_depth ← 0,
-        break_depths ← [],
-        cont_depths ← [],
-        catch_depths ← [],
-        sort_ret_depth ← -1,
-        sort_ret_loc ← -1,
-        sort_ret_ty_id ← -1,
-        sort_ret_opt_code ← 0,
-        map_ret_depths ← [],
-        map_ret_ty_ids ← [],
-        map_ret_opt_codes ← [],
-        pair_analysis ← pair_analysis,
-        elided_pair_defs ← [],
-        elided_pair_loc0 ← [],
-        elided_pair_loc1 ← [],
-        elided_pair_field0 ← [],
-        elided_pair_field1 ← [],
-        carry_acc_locs ← [],
-        carry_ty_ids ← [],
-        carry_stop_depths ← [],
-        carry_cont_depths ← [],
-        carry_rem_levels ← [],
-        carry_saved_idx ← [],
-        carry_saved_rem ← [],
-        carry_saved_cont ← [],
-        reduce_ret_locs ← [],
-        reduce_ret_depths ← [],
-        reduce_ret_ty_ids ← [],
-        reduce_ret_opt_codes ← [],
-        track_str_relocs ← false,
-        uses_indirect_call ← false,
-        str_reloc_pos ← [],
-        str_reloc_len ← [],
-        str_reloc_text ← []
-    }
+fn new_fn_state(list<signed> boxed_defs, signed param_count, signed ret_wasm_type, signed ret_ty_id, signed ret_opt_code, bool is_failable, pe.PairAnalysis pair_analysis) → FnState {
+    return FnState { code ← [], extra_locals ← [], local_defs ← [], local_indices ← [], local_types ← [], local_ty_ids ← [], boxed_defs ← boxed_defs, param_count ← param_count, ret_wasm_type ← ret_wasm_type, ret_ty_id ← ret_ty_id, ret_opt_code ← ret_opt_code, is_failable ← is_failable, ctrl_depth ← 0, break_depths ← [], cont_depths ← [], catch_depths ← [], sort_ret_depth ← -1, sort_ret_loc ← -1, sort_ret_ty_id ← -1, sort_ret_opt_code ← 0, map_ret_depths ← [], map_ret_ty_ids ← [], map_ret_opt_codes ← [], pair_analysis ← pair_analysis, elided_pair_defs ← [], elided_pair_loc0 ← [], elided_pair_loc1 ← [], elided_pair_field0 ← [], elided_pair_field1 ← [], carry_acc_locs ← [], carry_ty_ids ← [], carry_stop_depths ← [], carry_cont_depths ← [], carry_rem_levels ← [], carry_saved_idx ← [], carry_saved_rem ← [], carry_saved_cont ← [], reduce_ret_locs ← [], reduce_ret_depths ← [], reduce_ret_ty_ids ← [], reduce_ret_opt_codes ← [], track_str_relocs ← false, uses_indirect_call ← false, str_reloc_pos ← [], str_reloc_len ← [], str_reloc_text ← [] }
 }
 
 @ public
@@ -379,25 +324,25 @@ fn find_string_idx(list<string> items, string target) → signed {
 @ public
 fn primitive_kind(string p) → string {
     switch p {
-        case "int" { return "int" }
-        case "signed" { return "int" }
-        case "unsigned" { return "int" }
-        case "float" { return "float" }
-        case "decimal" { return "unsupported" }
-        case "bool" { return "bool" }
-        case "string" { return "string" }
-        case "char" { return "string" }
-        case "ascii" { return "string" }
-        case "void" { return "void" }
-        case "none" { return "void" }
-        case "never" { return "void" }
-        case "inf" { return "inf" }
-        case "regex" { return "regex" }
-        case "match" { return "match" }
-        case "json" { return "json" }
-        case "value" { return "value" }
-        case "instant" { return "instant" }
-        default { return "unsupported" }
+        case "int" then return "int"
+        case "signed" then return "int"
+        case "unsigned" then return "int"
+        case "float" then return "float"
+        case "decimal" then return "unsupported"
+        case "bool" then return "bool"
+        case "string" then return "string"
+        case "char" then return "string"
+        case "ascii" then return "string"
+        case "void" then return "void"
+        case "none" then return "void"
+        case "never" then return "void"
+        case "inf" then return "inf"
+        case "regex" then return "regex"
+        case "match" then return "match"
+        case "json" then return "json"
+        case "value" then return "value"
+        case "instant" then return "instant"
+        default then return "unsupported"
     }
 }
 
@@ -415,7 +360,9 @@ fn is_i32_handle_kind(string k) → bool {
 fn host_kind_code(string k) → signed {
     if k ≡ "float" then return 2
 
-    if k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" then return 4
+    if k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" {
+        return 4
+    }
 
     if k ≡ "wide" then return 5
 
@@ -432,7 +379,9 @@ fn struct_field_eq_char(string k) → string {
 
     if k ≡ "float" then return "f"
 
-    if k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" then return "s"
+    if k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" {
+        return "s"
+    }
 
     if k ≡ "wide" then return "w"
 
@@ -443,7 +392,9 @@ fn struct_field_eq_char(string k) → string {
 fn wty_for_kind(string k) → signed {
     if k ≡ "float" then return binary.VAL_F64
 
-    if k ≡ "d64" or is_i32_handle_kind(k) then return binary.VAL_I32
+    if k ≡ "d64" or is_i32_handle_kind(k) {
+        return binary.VAL_I32
+    }
 
     return binary.VAL_I64
 }
@@ -456,23 +407,21 @@ fn is_skipped_scan_tag(string tag) → bool {
 @ public
 fn is_set_binary_method(string mname) → bool {
     switch mname {
-        case "is_subset", "subset", "subseteq", "is_superset", "superset", "supseteq", "unio", "union", "intersectio", "intersection", "differentia", "difference", "symmetrica", "difference_symmetric" {
-            return true
-        }
-        default { return false }
+        case "is_subset", "subset", "subseteq", "is_superset", "superset", "supseteq", "unio", "union", "intersectio", "intersection", "differentia", "difference", "symmetrica", "difference_symmetric" then return true
+        default then return false
     }
 }
 
 @ public
 fn float_unary_hw_opcode(string name) → signed {
     switch name {
-        case "abs" { return binary.OP_F64_ABS }
-        case "sqrt" { return binary.OP_F64_SQRT }
-        case "floor", "__faber_glyph_round:floor" { return binary.OP_F64_FLOOR }
-        case "ceiling", "ceil", "__faber_glyph_round:ceiling" { return binary.OP_F64_CEIL }
-        case "truncate", "trunc", "__faber_glyph_round:truncate" { return binary.OP_F64_TRUNC }
-        case "round", "__faber_glyph_round:round" { return binary.OP_F64_NEAREST }
-        default { return -1 }
+        case "abs" then return binary.OP_F64_ABS
+        case "sqrt" then return binary.OP_F64_SQRT
+        case "floor", "__faber_glyph_round:floor" then return binary.OP_F64_FLOOR
+        case "ceiling", "ceil", "__faber_glyph_round:ceiling" then return binary.OP_F64_CEIL
+        case "truncate", "trunc", "__faber_glyph_round:truncate" then return binary.OP_F64_TRUNC
+        case "round", "__faber_glyph_round:round" then return binary.OP_F64_NEAREST
+        default then return -1
     }
 }
 
@@ -484,37 +433,37 @@ fn is_float_rounding_op(signed op) → bool {
 @ public
 fn float_math_u1_opcode(string name) → signed {
     switch name {
-        case "sin" { return 0 }
-        case "cos" { return 1 }
-        case "tan" { return 2 }
-        case "asin" { return 3 }
-        case "acos" { return 4 }
-        case "atan" { return 5 }
-        case "exp" { return 6 }
-        case "exp2" { return 7 }
-        case "ln" { return 8 }
-        case "log2" { return 9 }
-        case "log10" { return 10 }
-        case "cbrt" { return 11 }
-        case "sinh" { return 12 }
-        case "cosh" { return 13 }
-        case "tanh" { return 14 }
-        case "asinh" { return 15 }
-        case "acosh" { return 16 }
-        case "atanh" { return 17 }
-        case "expm1" { return 18 }
-        case "log1p" { return 19 }
-        default { return -1 }
+        case "sin" then return 0
+        case "cos" then return 1
+        case "tan" then return 2
+        case "asin" then return 3
+        case "acos" then return 4
+        case "atan" then return 5
+        case "exp" then return 6
+        case "exp2" then return 7
+        case "ln" then return 8
+        case "log2" then return 9
+        case "log10" then return 10
+        case "cbrt" then return 11
+        case "sinh" then return 12
+        case "cosh" then return 13
+        case "tanh" then return 14
+        case "asinh" then return 15
+        case "acosh" then return 16
+        case "atanh" then return 17
+        case "expm1" then return 18
+        case "log1p" then return 19
+        default then return -1
     }
 }
 
 @ public
 fn float_math_b2_opcode(string name) → signed {
     switch name {
-        case "atan2" { return 0 }
-        case "pow", "power" { return 1 }
-        case "hypot" { return 2 }
-        default { return -1 }
+        case "atan2" then return 0
+        case "pow", "power" then return 1
+        case "hypot" then return 2
+        default then return -1
     }
 }
 
@@ -554,7 +503,9 @@ fn emit_text_const(mut FnState st, mut mb.WasmModule mod, string s) → void {
 
 @ public
 fn mask_word(mut FnState st, signed width) → void {
-    if width ≡ 0 or width ≡ 64 then return
+    if width ≡ 0 or width ≡ 64 {
+        return
+    }
 
     st.i64_const((1 ⇐ width) - 1)
     st.op(binary.OP_I64_AND)
@@ -591,7 +542,9 @@ fn emit_err_unwind(mut FnState st) → void {
 
 @ public
 fn emit_post_failable_check(mut FnState st, mb.WasmModule mod, signed res_wty) → void {
-    if st.catch_depths.length() ≡ 0 and ¬st.is_failable then return
+    if st.catch_depths.length() ≡ 0 and ¬ st.is_failable {
+        return
+    }
 
     let signed tmp_loc ← when res_wty ≢ 0 then st.alloc_local(-1, res_wty) else -1
 
