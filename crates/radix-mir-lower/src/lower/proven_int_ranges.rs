@@ -45,6 +45,9 @@ pub(in crate::lower) struct ShapeLoweringFacts {
     pub(in crate::lower) exact_host_exprs: FxHashMap<radix_hir::HirId, ExactRange>,
     /// In-memory exact host immutable-local intervals retained by semantic typechecking.
     pub(in crate::lower) exact_host_locals: FxHashMap<DefId, ExactRange>,
+    /// Unresolved compatible point-store membership obligations (Ruling 4).
+    pub(in crate::lower) point_membership_checks:
+        FxHashMap<radix_hir::HirId, radix_hir::shape_obligations::PointStoreObligation>,
 }
 
 impl ShapeLoweringFacts {
@@ -61,6 +64,7 @@ impl ShapeLoweringFacts {
             function_size_bindings: obligations.function_size_bindings.clone(),
             exact_host_exprs: obligations.exact_host_exprs.clone(),
             exact_host_locals: obligations.exact_host_locals.clone(),
+            point_membership_checks: obligations.point_membership_checks.clone(),
         }
     }
 }

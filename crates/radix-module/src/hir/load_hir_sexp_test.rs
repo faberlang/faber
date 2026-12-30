@@ -64,6 +64,7 @@ fn load_hir_sexp_round_trips_an_analyzed_module() {
     let mut expected_shapes = original.shape_obligations.clone();
     expected_shapes.exact_host_exprs.clear();
     expected_shapes.exact_host_locals.clear();
+    expected_shapes.point_membership_checks.clear();
     assert_eq!(
         loaded.shape_obligations, expected_shapes,
         "loaded shape-obligation table must match the serialized fields of the analyzed module"

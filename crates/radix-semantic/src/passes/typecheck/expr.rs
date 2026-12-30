@@ -1654,6 +1654,23 @@ impl TypeChecker<'_> {
         {
             resolved = synthesized_resolved;
         }
+        // Keep the source point's declared type on the node when a compatible
+        // Ruling 4 store records a runtime membership obligation or proves an
+        // individual value against a narrower destination.
+        if ty != self.error_type
+            && resolved != synthesized_resolved
+            && matches!(
+                self.types
+                    .get(self.peel_nominal_aliases(synthesized_resolved)),
+                Type::Point(_)
+            )
+            && self
+                .shape_obligations
+                .point_membership_checks
+                .contains_key(&expr.id)
+        {
+            resolved = synthesized_resolved;
+        }
         // A binding that received an unresolved tensor edge-policy view keeps
         // that context; a path expression reading it is marked in turn, so
         // access and intrinsic checks see the shift through names.

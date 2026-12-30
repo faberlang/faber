@@ -595,6 +595,22 @@ impl SpaceRelation {
     }
 }
 
+/// Four-way Ruling 4 classification for storing an individual point value into
+/// a destination `point<Dest>` slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointStoreCompatibility {
+    /// Membership is statically proven; no runtime check is required.
+    ProvenFit,
+    /// Compatible origins, but the value (or every source member) violates the
+    /// destination membership invariant. Reject at compile time, even with `←`.
+    ProvenViolation,
+    /// Compatible origins, membership neither proven nor disproven statically.
+    /// Record a checked destination-membership obligation for host lowering (`#4479`).
+    UnresolvedCompatible,
+    /// Unrelated/incompatible space origins. Preserve the existing type-mismatch error.
+    Incompatible,
+}
+
 /// Unary operator in a normalized static `spatium` membership predicate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SpacePredicateUnOp {
@@ -5650,6 +5666,124 @@ impl TypeTable {
         match difference.metrics(self).ok()?.cardinality {
             SpaceCardinality::Exact(count) => Some(count == SpaceCount::ZERO),
             SpaceCardinality::Unknown { .. } => None,
+        }
+    }
+
+    /// Return whether `source` and `destination` refer to compatible space origins
+    /// (same axis structure, origins, types, domains, and method bindings).
+    #[must_use]
+    pub fn space_refs_compatible(&self, source: &SpaceRef, destination: &SpaceRef) -> bool {
+        if self.space_refs_equal(source, destination) {
+            return true;
+        }
+        if !self.space_ref_refinements_known(source)
+            || !self.space_ref_refinements_known(destination)
+        {
+            return false;
+        }
+        let (Ok(Some(source)), Ok(Some(destination))) = (
+            self.resolve_space_ref_domain_readonly(source),
+            self.resolve_space_ref_domain_readonly(destination),
+        ) else {
+            return false;
+        };
+        source
+            .set_operation(&destination, radix_syntax::SpaceBinOp::Intersection, self)
+            .is_ok()
+    }
+
+    /// Return whether the intersection of compatible `source` and `destination`
+    /// spaces is provably empty (`Some(true)`), provably nonempty (`Some(false)`),
+    /// or unknown/incompatible (`None`).
+    #[must_use]
+    pub fn space_ref_intersection_empty(
+        &self,
+        source: &SpaceRef,
+        destination: &SpaceRef,
+    ) -> Option<bool> {
+        if !self.space_ref_refinements_known(source)
+            || !self.space_ref_refinements_known(destination)
+        {
+            return None;
+        }
+        let source = self.resolve_space_ref_domain_readonly(source).ok()??;
+        let destination = self.resolve_space_ref_domain_readonly(destination).ok()??;
+        let intersection = source
+            .set_operation(&destination, radix_syntax::SpaceBinOp::Intersection, self)
+            .ok()?;
+        if matches!(
+            intersection.predicate,
+            SpacePredicateExpr::Value(SpaceAxisValue::Bool(false))
+        ) {
+            return Some(true);
+        }
+        match intersection.metrics(self).ok()?.cardinality {
+            SpaceCardinality::Exact(count) => Some(count == SpaceCount::ZERO),
+            SpaceCardinality::Unknown { .. } => None,
+        }
+    }
+
+    /// Classify an individual point store from `source` into `destination` under
+    /// Ruling 4 without altering the type-only [`Self::space_ref_subset`] relation.
+    ///
+    /// A failed global containment proof (`None` from `space_ref_subset`) never
+    /// proves an individual value invalid: compatible origins with unknown
+    /// membership return [`PointStoreCompatibility::UnresolvedCompatible`].
+    #[must_use]
+    pub fn classify_point_store(
+        &self,
+        source: &SpaceRef,
+        destination: &SpaceRef,
+    ) -> PointStoreCompatibility {
+        let subset = self.space_ref_subset(source, destination);
+        if subset == Some(true) {
+            return PointStoreCompatibility::ProvenFit;
+        }
+        if !self.space_refs_compatible(source, destination) {
+            return PointStoreCompatibility::Incompatible;
+        }
+        if subset == Some(false)
+            && self.space_ref_intersection_empty(source, destination) == Some(true)
+        {
+            return PointStoreCompatibility::ProvenViolation;
+        }
+        PointStoreCompatibility::UnresolvedCompatible
+    }
+
+    /// Statically test whether a point from a compatible origin with known
+    /// coordinate subset `coords` belongs to `destination`.
+    ///
+    /// Returns `Some(true)` when membership is proven, `Some(false)` when a
+    /// coordinate violates an axis domain or the membership predicate evaluates
+    /// to `false`, and `None` when membership remains unresolved.
+    #[must_use]
+    pub fn check_space_point_membership_static(
+        &self,
+        destination: &SpaceRef,
+        coords: &[Option<SpaceAxisValue>],
+    ) -> Option<bool> {
+        if !self.space_ref_refinements_known(destination) {
+            return None;
+        }
+        let dest = self.resolve_space_ref_domain_readonly(destination).ok()??;
+        if coords.len() != dest.axes.len() {
+            return None;
+        }
+        let mut all_known_in_domain = true;
+        for (axis, coord) in dest.axes.iter().zip(coords) {
+            let Some(val) = coord else {
+                continue;
+            };
+            match axis.domain.contains_value_static(val, Some(self)) {
+                Ok(Some(false)) => return Some(false),
+                Ok(Some(true)) => {}
+                Ok(None) | Err(_) => all_known_in_domain = false,
+            }
+        }
+        match dest.predicate.eval_partial(coords, Some(self)) {
+            Some(false) => Some(false),
+            Some(true) if all_known_in_domain => Some(true),
+            Some(true) | None => None,
         }
     }
 

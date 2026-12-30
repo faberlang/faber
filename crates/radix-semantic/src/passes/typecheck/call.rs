@@ -634,7 +634,9 @@ impl TypeChecker<'_> {
             let (arg_lifted, invalidate_mut_ref) =
                 self.with_shape_argument(crate::ordinal_u32(argument), |tc| {
                     // Positional and colon-labeled call arguments are policy stores.
-                    let site = argument_site(arg.name).optional_slot(param.sponte);
+                    let site = argument_site(arg.name)
+                        .optional_slot(param.sponte)
+                        .allow_checked_point_store(!tc.store_state.disallow_checked_point_store);
                     let errors_before = tc.errors.len();
                     if markers {
                         tc.check_call_marker(arg, param);
@@ -739,11 +741,18 @@ impl TypeChecker<'_> {
                                         radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
                                     )
                         });
-                    // A named text-slot refusal was already emitted while checking the argument in its
-                    // expected-type context; do not add the generic argument mismatch as a cascade.
+                    // A named text-slot or store-value refusal was already emitted while checking
+                    // the argument in its expected-type context; do not add the generic argument
+                    // mismatch as a cascade.
+                    let store_value_refused = tc.resolve_inferred_type(arg_ty) == tc.error_type
+                        && tc.errors[errors_before..].iter().any(|error| {
+                            error.is_error()
+                                && super::stmt::is_store_value_refusal(error.diagnostic_id)
+                        });
                     if !bounded_ascii_text_refusal
                         && !capture_contract_refusal
                         && !variant_call_refused
+                        && !store_value_refused
                     {
                         tc.unify_carrier_assign(
                             arg_ty,

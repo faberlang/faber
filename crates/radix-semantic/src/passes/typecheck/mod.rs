@@ -1159,6 +1159,8 @@ impl<'a> TypeChecker<'a> {
                 persistent_field_facts: FxHashMap::default(),
                 range_flow: flow_range::RangeFlow::default(),
                 space_point_binders: FxHashSet::default(),
+                point_coords: FxHashMap::default(),
+                point_expr_coords: FxHashMap::default(),
                 assert_stack: CheckerAssertStack::default(),
             },
             index_infer,

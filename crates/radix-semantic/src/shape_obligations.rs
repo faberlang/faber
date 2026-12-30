@@ -1,5 +1,6 @@
 //! Runtime shape facts are shared with lean HIR consumers.
 
 pub use radix_hir::shape_obligations::{
-    RuntimeSizeBinding, ShapeObligationTable, ShapeRelation, ShapeRelationBoundary,
+    PointStoreObligation, RuntimeSizeBinding, ShapeObligationTable, ShapeRelation,
+    ShapeRelationBoundary,
 };

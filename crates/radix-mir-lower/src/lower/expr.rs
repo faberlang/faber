@@ -784,6 +784,13 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
     }
 
     fn lower_expr_value(&mut self, expr: &HirExpression) -> Option<MirOperand> {
+        if let Some(obligation) = self.context.shapes.point_membership_checks.get(&expr.id) {
+            self.errors.push(MirError::not_yet(
+                obligation.span,
+                "runtime checked point destination membership",
+            ));
+            return None;
+        }
         let operand = self.dispatch_expr_value(expr);
         self.record_proven_expr_temp(expr, &operand);
         operand

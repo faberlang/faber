@@ -904,7 +904,7 @@ impl TypeChecker<'_> {
                 space,
                 target,
                 fields,
-            } => self.check_point_construct(space, *target, fields, expr.span),
+            } => self.check_point_construct(expr.id, space, *target, fields, expr.span),
             HirExpressionKind::SpaceSpecialize { space } => {
                 self.check_space_specialize_expr(space, expr.span)
             }

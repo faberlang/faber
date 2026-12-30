@@ -2664,6 +2664,12 @@ fn check_registered_intrinsic(
             is_static: false,
         };
         checker.check_instantiated_call(&sig, &[], args, span, None)
+    } else if entry.receiver == IntrinsicReceiver::Space {
+        let prev = checker.store_state.disallow_checked_point_store;
+        checker.store_state.disallow_checked_point_store = true;
+        let ty = checker.check_known_method_args(args, params, ret, span);
+        checker.store_state.disallow_checked_point_store = prev;
+        ty
     } else {
         checker.check_known_method_args(args, params, ret, span)
     };
@@ -4768,7 +4774,8 @@ fn check_tensor_method_args(
                 let weights_ty = tc.check_expr(&mut arg.expr);
                 check_integer_cross_entropy_weights(tc, receiver_ty, weights_ty, arg.span);
             } else {
-                let site = argument_site(arg.name);
+                let site = argument_site(arg.name)
+                    .allow_checked_point_store(entry.receiver != IntrinsicReceiver::Space);
                 let arg_ty = tc.check_store_expr(&mut arg.expr, param.ty, site);
                 tc.unify_assign_issue(
                     arg_ty,

@@ -1472,6 +1472,9 @@ pub(crate) struct StoreCheckState {
     pub(super) flow_symbolic_expr_ranges: FxHashMap<HirId, super::flow_range::IntRange>,
     /// For an inferred local (`_`): span of the inferring expression quoted in an implicit-store trap.
     pub(crate) inferred_slot_sources: FxHashMap<DefId, Span>,
+    /// Temporarily disables Ruling 4 checked point-store obligations while checking
+    /// domain-intrinsic query arguments (`S.ordinal`, `S.indices`).
+    pub(super) disallow_checked_point_store: bool,
 }
 
 impl StoreCheckState {
@@ -1982,6 +1985,12 @@ pub(crate) struct FlowRefinementTables {
 
     /// Immutable point binders whose values come directly from a space iteration.
     pub(super) space_point_binders: FxHashSet<DefId>,
+
+    /// Statically known partial coordinates for immutable point bindings (`let`/`const`).
+    pub(super) point_coords: FxHashMap<DefId, Vec<Option<radix_types::SpaceAxisValue>>>,
+
+    /// Statically known partial coordinates for `PointConstruct` expressions.
+    pub(super) point_expr_coords: FxHashMap<HirId, Vec<Option<radix_types::SpaceAxisValue>>>,
 
     /// Synchronized stack of per-block assertion-refinement undo frames.
     pub(super) assert_stack: CheckerAssertStack,

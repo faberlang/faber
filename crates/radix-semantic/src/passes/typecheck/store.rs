@@ -87,6 +87,9 @@ pub(super) struct StoreSite {
     pub(super) mutable_hole: bool,
     /// Optional site-specific mismatch diagnostic replacing the generic expression mismatch.
     pub(super) mismatch_issue: Option<radix_diagnostics::DiagnosticId>,
+    /// Whether compatible point stores may use Ruling 4 classification and runtime
+    /// membership obligations. Disabled for domain-intrinsic queries (`S.ordinal`, `S.indices`).
+    pub(super) allow_checked_point_store: bool,
 }
 
 impl StoreSite {
@@ -102,6 +105,7 @@ impl StoreSite {
             hole_decl: false,
             mutable_hole: false,
             mismatch_issue: None,
+            allow_checked_point_store: true,
         }
     }
 
@@ -147,6 +151,12 @@ impl StoreSite {
     /// Override the fallback mismatch diagnostic emitted if the stored value is incompatible.
     pub(super) fn with_mismatch_issue(mut self, issue: radix_diagnostics::DiagnosticId) -> Self {
         self.mismatch_issue = Some(issue);
+        self
+    }
+
+    /// Control whether compatible point stores may use Ruling 4 classification.
+    pub(super) fn allow_checked_point_store(mut self, allow: bool) -> Self {
+        self.allow_checked_point_store = allow;
         self
     }
 }
@@ -686,6 +696,9 @@ impl TypeChecker<'_> {
             if let Some(landed) = self.import_store_door(expr, ty, slot_ty, site) {
                 return landed;
             }
+            if let Some(landed) = self.check_point_store(expr, ty, slot_ty, site) {
+                return landed;
+            }
             return ty;
         }
         self.check_expr(expr)
@@ -720,12 +733,148 @@ impl TypeChecker<'_> {
             self.wrap_implicit_store(expr, ty, target, site)
         } else if let Some(landed) = self.import_store_door(expr, ty, slot_ty, site) {
             landed
+        } else if let Some(landed) = self.check_point_store(expr, ty, slot_ty, site) {
+            landed
         } else if let Some(landed) = self.coerce_callable_discipline(expr, ty, slot_ty) {
             landed
         } else if let Some(issue) = site.mismatch_issue {
             self.unify_assign_issue(ty, slot_ty, expr.span, issue)
         } else {
             self.unify_expected(ty, slot_ty, expr.span)
+        }
+    }
+
+    /// Recover statically known (possibly partial) axis coordinates for a point
+    /// expression: a `PointConstruct`, a constant-ordinal `Space[i]` lookup, or an
+    /// immutable binding initialized from one.
+    pub(super) fn known_point_coords(
+        &self,
+        expr: &HirExpression,
+    ) -> Option<Vec<Option<radix_types::SpaceAxisValue>>> {
+        let mut current = expr;
+        loop {
+            match &current.kind {
+                HirExpressionKind::Ascribe { source, .. }
+                | HirExpressionKind::Conversion {
+                    implicit: Some(_),
+                    source,
+                    ..
+                } => current = source,
+                HirExpressionKind::Widen { operand, .. } => current = operand,
+                HirExpressionKind::Block(block) if block.statements.is_empty() => {
+                    current = block.expr.as_deref()?;
+                }
+                _ => break,
+            }
+        }
+        match &current.kind {
+            HirExpressionKind::PointConstruct { .. } => {
+                self.flow.point_expr_coords.get(&current.id).cloned()
+            }
+            HirExpressionKind::Path(def_id) => self.flow.point_coords.get(def_id).cloned(),
+            HirExpressionKind::Index(object, index) => {
+                let obj_ty = self.resolve_inferred_type(object.ty?);
+                let Type::Space(space_def) = self.types.get(obj_ty) else {
+                    return None;
+                };
+                if self.types.space_mapping(*space_def).is_some() {
+                    return None;
+                }
+                let ord = super::integer_range::const_int_value(index)?;
+                let ord = u128::try_from(ord).ok()?;
+                let domain = self.types.space_domain(*space_def)?;
+                let dense = domain
+                    .member_ordinal_to_dense_position(radix_types::MemberOrdinal(ord), self.types)
+                    .ok()?;
+                let decoded = domain.decode_dense_position(dense, self.types).ok()?;
+                Some(decoded.coordinates.into_iter().map(Some).collect())
+            }
+            _ => None,
+        }
+    }
+
+    /// Apply Ruling 4 individual point-store classification at a value-store site.
+    ///
+    /// Returns `None` for non-point stores, disabled sites (e.g. domain intrinsics),
+    /// already-proven subsets (handled by ordinary assignability with zero obligation),
+    /// and incompatible origins (handled by the existing mismatch error).
+    fn check_point_store(
+        &mut self,
+        expr: &HirExpression,
+        ty: TypeId,
+        slot_ty: TypeId,
+        site: StoreSite,
+    ) -> Option<TypeId> {
+        if !site.allow_checked_point_store || self.store_state.disallow_checked_point_store {
+            return None;
+        }
+        let src_resolved = self.peel_nominal_aliases(self.resolve_inferred_type(ty));
+        let dst_resolved = self.peel_nominal_aliases(self.resolve_inferred_type(slot_ty));
+        let (_, src_payload) = self.types.peel_access_marker(src_resolved);
+        let (_, dst_payload) = self.types.peel_access_marker(dst_resolved);
+        let src_payload = self.peel_nominal_aliases(self.resolve_inferred_type(src_payload));
+        let dst_payload = self.peel_nominal_aliases(self.resolve_inferred_type(dst_payload));
+        let dst_inner = self
+            .types
+            .nullable_inner(dst_payload)
+            .map(|inner| self.peel_nominal_aliases(self.resolve_inferred_type(inner)))
+            .unwrap_or(dst_payload);
+        let (Type::Point(src_space), Type::Point(dst_space)) = (
+            self.types.get(src_payload).clone(),
+            self.types.get(dst_inner).clone(),
+        ) else {
+            return None;
+        };
+        if self.types.space_ref_subset(&src_space, &dst_space) == Some(true) {
+            return None;
+        }
+        if !self.types.space_refs_compatible(&src_space, &dst_space) {
+            return None;
+        }
+        let dst_label = || match self.types.resolve_space_ref_domain_readonly(&dst_space) {
+            Ok(Some(domain)) => self.space_def_display_name(domain.space_def_id),
+            _ => self.format_type_for_diagnostic(slot_ty),
+        };
+        if let Some(coords) = self.known_point_coords(expr) {
+            match self
+                .types
+                .check_space_point_membership_static(&dst_space, &coords)
+            {
+                Some(true) => return Some(slot_ty),
+                Some(false) => {
+                    self.error_id_with_args(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::SpacePointExcludedByPredicate,
+                        expr.span,
+                        &[("spatium", dst_label())],
+                    );
+                    return Some(self.error_type);
+                }
+                None => {}
+            }
+        }
+        match self.types.classify_point_store(&src_space, &dst_space) {
+            radix_types::PointStoreCompatibility::ProvenFit => Some(slot_ty),
+            radix_types::PointStoreCompatibility::ProvenViolation => {
+                self.error_id_with_args(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::SpacePointExcludedByPredicate,
+                    expr.span,
+                    &[("spatium", dst_label())],
+                );
+                Some(self.error_type)
+            }
+            radix_types::PointStoreCompatibility::UnresolvedCompatible => {
+                self.shape_obligations.point_membership_checks.insert(
+                    expr.id,
+                    radix_hir::shape_obligations::PointStoreObligation {
+                        destination: dst_space,
+                        span: expr.span,
+                    },
+                );
+                Some(slot_ty)
+            }
+            radix_types::PointStoreCompatibility::Incompatible => None,
         }
     }
 

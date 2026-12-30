@@ -1649,6 +1649,35 @@ impl TypeChecker<'_> {
         let HirExpressionKind::Binary(op, lhs, rhs) = &cond.kind else {
             return (None, None);
         };
+        if matches!(op, HirBinOp::Between | HirBinOp::NotBetween)
+            && let HirExpressionKind::Path(def_id) = lhs.kind
+            && let Some(rhs_ty) = rhs.ty
+            && let rhs_payload = self
+                .types
+                .peel_access_marker(self.peel_nominal_aliases(self.resolve_inferred_type(rhs_ty)))
+                .1
+            && let Type::Space(target_space) = self.types.get(rhs_payload).clone()
+            && let Some(info) = self.lookup_binding(def_id)
+        {
+            let (marker, payload) = self.types.peel_access_marker(info.ty);
+            let payload = self.resolve_inferred_type(payload);
+            if let Type::Point(source_ref) = self.types.get(payload).clone() {
+                let target_ref = radix_types::SpaceRef::Named(target_space);
+                if self.types.space_ref_subset(&target_ref, &source_ref) == Some(true) {
+                    let inner = self.types.point(target_ref);
+                    let refined = match marker {
+                        Some(marker) => self.types.access_marker(marker, inner),
+                        None => inner,
+                    };
+                    let fact = (FactKey::Binding(def_id), FactValue::ty(refined));
+                    return if *op == HirBinOp::Between {
+                        (Some(fact), None)
+                    } else {
+                        (None, Some(fact))
+                    };
+                }
+            }
+        }
         // `x ≡ nulla` / `x ≢ nulla` (either operand order) is the null probe
         // spelled as value equality; it narrows exactly like `x est nihil` /
         // `x non est nihil`.
