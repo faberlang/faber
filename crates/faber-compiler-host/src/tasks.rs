@@ -843,6 +843,16 @@ impl TaskSupervisor {
         self.wait_for_idle(timeout) && !lock_unpoisoned(&self.state.0).unconfirmed
     }
 
+    pub(crate) fn is_shutdown_confirmed(&self) -> bool {
+        let state = lock_unpoisoned(&self.state.0);
+        state.closing
+            && !state.unconfirmed
+            && state
+                .tasks
+                .values()
+                .all(|record| record.status.is_terminal())
+    }
+
     /// Wait for terminal outcomes, including quiet tasks. A timeout does not
     /// change a pending request into a confirmed cancellation.
     #[must_use]
