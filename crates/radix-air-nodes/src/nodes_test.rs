@@ -868,9 +868,13 @@ fn copy_binding(value: u32, src: u32) -> AirBinding {
 #[test]
 fn finalize_layernorm_no_affine_keeps_call_site_axis_and_epsilon() {
     let bindings = vec![int_binding(1, 0), float_binding(2, 1e-5)];
-    let (op, affine_args) =
-        finalize_layernorm_contract(&bindings, layernorm_seed(), &[AirValueId(1), AirValueId(2)])
-            .expect("literal axis/epsilon finalize");
+    let (op, affine_args) = finalize_layernorm_contract(
+        &bindings,
+        layernorm_seed(),
+        &[AirValueId(1), AirValueId(2)],
+        None,
+    )
+    .expect("literal axis/epsilon finalize");
     let AirTensorOp::LayerNorm {
         axis,
         epsilon_bits,
@@ -898,6 +902,7 @@ fn finalize_layernorm_gamma_only_sets_gamma_flag_and_keeps_gamma_arg() {
         &bindings,
         layernorm_seed(),
         &[AirValueId(1), AirValueId(2), AirValueId(3)],
+        None,
     )
     .expect("literal axis/epsilon finalize");
     let AirTensorOp::LayerNorm {
@@ -932,6 +937,7 @@ fn finalize_layernorm_both_affine_carries_canonical_two_args() {
         &bindings,
         layernorm_seed(),
         &[AirValueId(1), AirValueId(2), AirValueId(3), AirValueId(4)],
+        None,
     )
     .expect("literal axis/epsilon finalize");
     let AirTensorOp::LayerNorm {
@@ -961,6 +967,7 @@ fn finalize_layernorm_beta_only_shape_is_false_true() {
         &bindings,
         layernorm_seed(),
         &[AirValueId(1), AirValueId(2), AirValueId(3), AirValueId(4)],
+        None,
     )
     .expect("literal axis/epsilon finalize");
     let AirTensorOp::LayerNorm {
@@ -983,8 +990,8 @@ fn finalize_layernorm_beta_only_shape_is_false_true() {
 #[test]
 fn finalize_layernorm_without_args_keeps_seed_contract() {
     let bindings = vec![];
-    let (op, affine_args) =
-        finalize_layernorm_contract(&bindings, layernorm_seed(), &[]).expect("empty args finalize");
+    let (op, affine_args) = finalize_layernorm_contract(&bindings, layernorm_seed(), &[], None)
+        .expect("empty args finalize");
     assert_eq!(op, layernorm_seed());
     assert!(affine_args.is_empty());
 }
@@ -992,18 +999,26 @@ fn finalize_layernorm_without_args_keeps_seed_contract() {
 #[test]
 fn finalize_layernorm_rejects_non_literal_axis() {
     let bindings = vec![copy_binding(1, 0), float_binding(2, 1e-5)];
-    let err =
-        finalize_layernorm_contract(&bindings, layernorm_seed(), &[AirValueId(1), AirValueId(2)])
-            .expect_err("non-literal axis must fail closed");
+    let err = finalize_layernorm_contract(
+        &bindings,
+        layernorm_seed(),
+        &[AirValueId(1), AirValueId(2)],
+        None,
+    )
+    .expect_err("non-literal axis must fail closed");
     assert!(err.contains("axis"), "expected axis failure, got: {err}");
 }
 
 #[test]
 fn finalize_layernorm_rejects_non_literal_epsilon() {
     let bindings = vec![int_binding(1, 0), copy_binding(2, 0)];
-    let err =
-        finalize_layernorm_contract(&bindings, layernorm_seed(), &[AirValueId(1), AirValueId(2)])
-            .expect_err("non-literal epsilon must fail closed");
+    let err = finalize_layernorm_contract(
+        &bindings,
+        layernorm_seed(),
+        &[AirValueId(1), AirValueId(2)],
+        None,
+    )
+    .expect_err("non-literal epsilon must fail closed");
     assert!(
         err.contains("epsilon"),
         "expected epsilon failure, got: {err}"
@@ -1030,6 +1045,7 @@ fn finalize_rms_norm_resolves_axis_epsilon_and_keeps_gamma() {
         &bindings,
         rms_norm_seed(),
         &[AirValueId(1), AirValueId(2), AirValueId(3)],
+        None,
     )
     .expect("literal axis/epsilon/gamma finalize");
     let AirTensorOp::RmsNorm { axis, epsilon_bits } = op else {
@@ -1051,6 +1067,7 @@ fn finalize_rms_norm_rejects_non_literal_axis() {
         &bindings,
         rms_norm_seed(),
         &[AirValueId(1), AirValueId(2), AirValueId(3)],
+        None,
     )
     .expect_err("non-literal axis must fail closed");
     assert!(err.contains("axis"), "expected axis failure, got: {err}");
@@ -1063,6 +1080,7 @@ fn finalize_rms_norm_accepts_dynamic_epsilon_and_rejects_unbound_epsilon() {
         &bindings,
         rms_norm_seed(),
         &[AirValueId(1), AirValueId(2), AirValueId(3)],
+        None,
     )
     .expect("caller-supplied epsilon remains an explicit scalar resource");
     let AirTensorOp::RmsNorm { axis, epsilon_bits } = op else {
@@ -1080,9 +1098,52 @@ fn finalize_rms_norm_accepts_dynamic_epsilon_and_rejects_unbound_epsilon() {
         &bindings,
         rms_norm_seed(),
         &[AirValueId(1), AirValueId(4), AirValueId(3)],
+        None,
     )
     .expect_err("an unbound epsilon must fail closed");
     assert_eq!(err, "epsilon operand is not bound");
+}
+
+#[test]
+fn finalize_norm_contracts_apply_resolved_epsilon_override() {
+    let bindings = vec![int_binding(1, 1), copy_binding(2, 0), copy_binding(3, 0)];
+    let resolved = 1e-4_f64;
+
+    let (op, args) = finalize_layernorm_contract(
+        &bindings,
+        layernorm_seed(),
+        &[AirValueId(1), AirValueId(2), AirValueId(3)],
+        Some(resolved),
+    )
+    .expect("override resolves exact layernorm epsilon without copying bindings");
+    let AirTensorOp::LayerNorm {
+        axis,
+        epsilon_bits,
+        has_gamma,
+        has_beta,
+    } = op
+    else {
+        panic!("expected LayerNorm, got {op:?}");
+    };
+    assert_eq!(axis, 1);
+    assert_eq!(epsilon_bits, resolved.to_bits());
+    assert!(has_gamma);
+    assert!(!has_beta);
+    assert_eq!(args, vec![AirValueId(3)]);
+
+    let (op, args) = finalize_rms_norm_contract(
+        &bindings,
+        rms_norm_seed(),
+        &[AirValueId(1), AirValueId(2), AirValueId(3)],
+        Some(resolved),
+    )
+    .expect("override resolves exact rms_norm epsilon without copying bindings");
+    let AirTensorOp::RmsNorm { axis, epsilon_bits } = op else {
+        panic!("expected RmsNorm, got {op:?}");
+    };
+    assert_eq!(axis, 1);
+    assert_eq!(epsilon_bits, Some(resolved.to_bits()));
+    assert_eq!(args, vec![AirValueId(3)]);
 }
 
 #[test]

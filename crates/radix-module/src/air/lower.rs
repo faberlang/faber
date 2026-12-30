@@ -1304,9 +1304,8 @@ impl<'a> AirFunctionLowerer<'a> {
         // the argument list is visible. Canonical AIR args are [x, gamma?, beta?];
         // axis/epsilon/None placeholders are not carried.
         let op = if matches!(op, AirTensorOp::LayerNorm { .. }) {
-            let resolved_bindings =
-                with_resolved_norm_epsilon(bindings, lowered_args.get(2), self.interner, self.types);
-            match finalize_layernorm_contract(&resolved_bindings, op, &lowered_args[1..]) {
+            let resolved_eps = resolved_norm_epsilon(bindings, lowered_args.get(2), self.interner, self.types);
+            match finalize_layernorm_contract(bindings, op, &lowered_args[1..], resolved_eps) {
                 Ok((finalized_op, affine_args)) => {
                     lowered_args.truncate(1);
                     lowered_args.extend(affine_args);
@@ -1324,9 +1323,8 @@ impl<'a> AirFunctionLowerer<'a> {
             // gamma-width contract is a static proof against the typed
             // receiver and gamma shapes. Any unresolvable or wrong pair
             // fails closed — there is no silent seed default.
-            let resolved_bindings =
-                with_resolved_norm_epsilon(bindings, lowered_args.get(2), self.interner, self.types);
-            match finalize_rms_norm_contract(&resolved_bindings, op, &lowered_args[1..]) {
+            let resolved_eps = resolved_norm_epsilon(bindings, lowered_args.get(2), self.interner, self.types);
+            match finalize_rms_norm_contract(bindings, op, &lowered_args[1..], resolved_eps) {
                 Ok((finalized_op, affine_args)) => {
                     if let AirTensorOp::RmsNorm { axis, .. } = finalized_op {
                         if let (Some(receiver_ty), Some(gamma_ty)) =
@@ -2909,24 +2907,19 @@ fn lower_un_op(op: HirUnOp) -> AirUnOp {
     }
 }
 
-fn with_resolved_norm_epsilon<'a>(
-    bindings: &'a [AirBinding],
+fn resolved_norm_epsilon(
+    bindings: &[AirBinding],
     eps_id: Option<&AirValueId>,
     interner: &Interner,
     types: &TypeTable,
-) -> std::borrow::Cow<'a, [AirBinding]> {
-    let Some(&eps_id) = eps_id else {
-        return std::borrow::Cow::Borrowed(bindings);
-    };
-    let Some(index) = bindings.iter().rposition(|b| b.value == eps_id) else {
-        return std::borrow::Cow::Borrowed(bindings);
-    };
-    let Some(value) = resolve_exact_float_for_epsilon(bindings, &bindings[index], interner, types) else {
-        return std::borrow::Cow::Borrowed(bindings);
-    };
-    let mut resolved = bindings.to_vec();
-    resolved[index].expr = AirExpr::Literal(AirLiteral::Float(value));
-    std::borrow::Cow::Owned(resolved)
+) -> Option<f64> {
+    let &eps_id = eps_id?;
+    let last = bindings.iter().rposition(|b| b.value == eps_id)?;
+    // Preserve forward-find precedence when an AirValueId is duplicated.
+    if bindings.iter().position(|b| b.value == eps_id) != Some(last) {
+        return None;
+    }
+    resolve_exact_float_for_epsilon(bindings, &bindings[last], interner, types)
 }
 
 fn resolve_exact_float_for_epsilon(
