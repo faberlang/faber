@@ -1432,6 +1432,381 @@ fn resident_transpose_left_operand_keeps_its_recipe() {
     )));
 }
 
+#[test]
+fn inline_left_transpose_matmul_materializes_and_wires_signatures() {
+    let mut types = TypeTable::new();
+    let x = rank2_tensor_ty(&mut types, [4, 8]);
+    let xt = rank2_tensor_ty(&mut types, [8, 4]);
+    let dr = rank2_tensor_ty(&mut types, [4, 6]);
+    let dw = rank2_tensor_ty(&mut types, [8, 6]);
+    let w = rank2_tensor_ty(&mut types, [6, 4]);
+    let unit = MirType::semantic(types.unit());
+    let validation = MirValidationContext::new(&types);
+
+    let make_inline_transpose = || {
+        let mut transpose = collection_statement(MirCollectionOp::TensorTranspose, &[0], 0, xt);
+        if let MirStatementKind::RuntimeCall { destination, .. } = &mut transpose.kind {
+            *destination = Some(MirPlace::temp(MirTempId(0)));
+        }
+        transpose
+    };
+    let make_inline_matmul = |dst: MirTempId, right: MirOperand| MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(dst)),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorMatMul),
+                args: vec![MirOperand::Temp(MirTempId(0)), right],
+                return_ty: dw,
+            },
+        },
+        span: test_span(),
+    };
+
+    // 1. Value-returning inline left transpose: `return x⊺ ⋅ dr` (nonsquare).
+    let mut ret_fn = device_function(
+        &[(0, x), (1, dr)],
+        vec![
+            make_inline_transpose(),
+            make_inline_matmul(
+                MirTempId(1),
+                MirOperand::Place(MirPlace::local(MirLocalId(1))),
+            ),
+        ],
+        None,
+        dw,
+    );
+    ret_fn.blocks[0].terminator.kind =
+        MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(1))));
+    ret_fn.temps.extend([
+        MirTemp {
+            id: MirTempId(0),
+            ty: xt,
+            span: test_span(),
+        },
+        MirTemp {
+            id: MirTempId(1),
+            ty: dw,
+            span: test_span(),
+        },
+    ]);
+    let ret_decomp = decompose_kernel_function_with_options(
+        &ret_fn,
+        &validation,
+        DEFAULT_STORAGE_BUFFER_LIMIT,
+        true,
+    )
+    .expect("inline left-transposed return decomposes");
+    assert_eq!(ret_decomp.subchains.len(), 2);
+    assert!(matches!(
+        ret_decomp.subchains[0].plan,
+        CollectionKernelPlan::Transpose(_)
+    ));
+    assert!(matches!(
+        &ret_decomp.subchains[1].plan,
+        CollectionKernelPlan::TiledMatMul(plan) if !plan.right_transposed
+    ));
+    let [fresh_ret] = ret_decomp.subchains[0].outputs.as_slice() else {
+        panic!(
+            "transpose subchain must expose one fresh local output: {:?}",
+            ret_decomp.subchains[0]
+        );
+    };
+    assert_ne!(*fresh_ret, MirLocalId(0));
+    assert_ne!(*fresh_ret, MirLocalId(1));
+    assert_eq!(ret_decomp.subchains[1].consumes, vec![0]);
+    let ret_source = ret_decomp.source_function(&ret_fn);
+    let ret_syn0 = ret_decomp.subchain_function(ret_source, 0, &types);
+    let ret_syn1 = ret_decomp.subchain_function(ret_source, 1, &types);
+    let ret_c0 = radix_mir::abi::collection_op_contract(&ret_syn0, &validation)
+        .unwrap()
+        .expect("transpose contract");
+    let ret_c1 = radix_mir::abi::collection_op_contract(&ret_syn1, &validation)
+        .unwrap()
+        .expect("matmul contract");
+    let ret_sig0 = crate::device_program_plans::subchain_signature_for_emission_with_source(
+        &ret_syn0,
+        &ret_c0,
+        &validation,
+        &ret_decomp.subchains[0].outputs,
+        Some(ret_source),
+    )
+    .expect("transpose signature");
+    let ret_sig1 = crate::device_program_plans::subchain_signature_for_emission_with_source(
+        &ret_syn1,
+        &ret_c1,
+        &validation,
+        &ret_decomp.subchains[1].outputs,
+        Some(ret_source),
+    )
+    .expect("matmul signature");
+    assert_eq!(ret_sig0.input.source_local, Some(MirLocalId(0)));
+    assert_eq!(ret_sig0.output.source_local, Some(*fresh_ret));
+    assert_eq!(ret_sig1.input.source_local, Some(*fresh_ret));
+    assert_eq!(ret_sig1.extra_inputs[0].source_local, Some(MirLocalId(1)));
+    assert_eq!(ret_sig1.output.element_count, 48);
+
+    // 2. Explicit MutRef output parameter: `dw ⇇ x⊺ ⋅ dr` (exact #2210 shape).
+    let mut out_fn = device_function(
+        &[(0, x), (1, dr), (2, dw)],
+        vec![
+            make_inline_transpose(),
+            make_inline_matmul(
+                MirTempId(1),
+                MirOperand::Place(MirPlace::local(MirLocalId(1))),
+            ),
+            assign_from_temp(2, MirTempId(1), dw),
+        ],
+        None,
+        unit,
+    );
+    out_fn.params[2].mode = MirParamMode::MutRef;
+    out_fn.temps.extend([
+        MirTemp {
+            id: MirTempId(0),
+            ty: xt,
+            span: test_span(),
+        },
+        MirTemp {
+            id: MirTempId(1),
+            ty: dw,
+            span: test_span(),
+        },
+    ]);
+    let out_decomp = decompose_kernel_function_with_options(
+        &out_fn,
+        &validation,
+        DEFAULT_STORAGE_BUFFER_LIMIT,
+        true,
+    )
+    .expect("inline left-transposed MutRef output decomposes");
+    assert_eq!(out_decomp.subchains.len(), 2);
+    assert!(matches!(
+        out_decomp.subchains[0].plan,
+        CollectionKernelPlan::Transpose(_)
+    ));
+    assert!(matches!(
+        &out_decomp.subchains[1].plan,
+        CollectionKernelPlan::TiledMatMul(plan) if !plan.right_transposed
+    ));
+    let [fresh_out] = out_decomp.subchains[0].outputs.as_slice() else {
+        panic!(
+            "transpose subchain must expose one fresh local output: {:?}",
+            out_decomp.subchains[0]
+        );
+    };
+    assert_ne!(*fresh_out, MirLocalId(0));
+    assert_ne!(*fresh_out, MirLocalId(1));
+    assert_ne!(*fresh_out, MirLocalId(2));
+    assert_eq!(out_decomp.subchains[1].consumes, vec![0]);
+    assert_eq!(out_decomp.subchains[1].output_param, None);
+    assert_eq!(out_decomp.subchains[1].produced, Some(MirLocalId(2)));
+    let out_source = out_decomp.source_function(&out_fn);
+    let out_syn0 = out_decomp.subchain_function(out_source, 0, &types);
+    let out_syn1 = out_decomp.subchain_function(out_source, 1, &types);
+    let out_c0 = radix_mir::abi::collection_op_contract(&out_syn0, &validation)
+        .unwrap()
+        .expect("transpose contract");
+    let out_c1 = radix_mir::abi::collection_op_contract(&out_syn1, &validation)
+        .unwrap()
+        .expect("matmul contract");
+    let out_sig0 = crate::device_program_plans::subchain_signature_for_emission_with_source(
+        &out_syn0,
+        &out_c0,
+        &validation,
+        &out_decomp.subchains[0].outputs,
+        Some(out_source),
+    )
+    .expect("transpose signature");
+    let out_sig1 = crate::device_program_plans::recipe_subchain_signature(
+        &out_syn1,
+        &out_c1,
+        &validation,
+        &out_decomp.subchains[1].outputs,
+        Some(out_source),
+        None,
+    )
+    .expect("recipe matmul signature");
+    assert_eq!(out_sig0.input.source_local, Some(MirLocalId(0)));
+    assert_eq!(out_sig0.output.source_local, Some(*fresh_out));
+    assert_eq!(out_sig1.input.source_local, Some(*fresh_out));
+    assert_eq!(out_sig1.extra_inputs[0].source_local, Some(MirLocalId(1)));
+    assert_eq!(out_sig1.output.source_local, Some(MirLocalId(2)));
+    assert_eq!(out_sig1.output.element_count, 48);
+
+    // 3. Inline left transpose + resident right transpose: left materializes, right folds.
+    let mut right_transpose = collection_statement(MirCollectionOp::TensorTranspose, &[1], 0, dr);
+    if let MirStatementKind::RuntimeCall { destination, .. } = &mut right_transpose.kind {
+        *destination = Some(MirPlace::temp(MirTempId(1)));
+    }
+    let mut both_fn = device_function(
+        &[(0, x), (1, w), (2, dw)],
+        vec![
+            make_inline_transpose(),
+            right_transpose,
+            make_inline_matmul(MirTempId(2), MirOperand::Temp(MirTempId(1))),
+            assign_from_temp(2, MirTempId(2), dw),
+        ],
+        None,
+        unit,
+    );
+    both_fn.params[2].mode = MirParamMode::MutRef;
+    both_fn.temps.extend([
+        MirTemp {
+            id: MirTempId(0),
+            ty: xt,
+            span: test_span(),
+        },
+        MirTemp {
+            id: MirTempId(1),
+            ty: dr,
+            span: test_span(),
+        },
+        MirTemp {
+            id: MirTempId(2),
+            ty: dw,
+            span: test_span(),
+        },
+    ]);
+    let both_decomp = decompose_kernel_function_with_options(
+        &both_fn,
+        &validation,
+        DEFAULT_STORAGE_BUFFER_LIMIT,
+        true,
+    )
+    .expect("inline left + resident right transpose decomposes");
+    assert_eq!(both_decomp.subchains.len(), 2);
+    assert!(matches!(
+        both_decomp.subchains[0].plan,
+        CollectionKernelPlan::Transpose(_)
+    ));
+    assert!(matches!(
+        &both_decomp.subchains[1].plan,
+        CollectionKernelPlan::TiledMatMul(plan) if plan.right_transposed
+    ));
+    assert_eq!(both_decomp.subchains[1].consumes, vec![0]);
+}
+
+#[test]
+fn inline_non_transpose_temp_matmul_is_not_promoted() {
+    let mut types = TypeTable::new();
+    let a = rank2_tensor_ty(&mut types, [8, 4]);
+    let x = rank2_tensor_ty(&mut types, [4, 8]);
+    let dr = rank2_tensor_ty(&mut types, [4, 6]);
+    let dw = rank2_tensor_ty(&mut types, [8, 6]);
+    let validation = MirValidationContext::new(&types);
+
+    // 1. Non-transpose temp (TensorMul) feeding TensorMatMul left operand stays unpromoted.
+    let mut mul = collection_statement(MirCollectionOp::TensorMul, &[0, 0], 0, a);
+    if let MirStatementKind::RuntimeCall { destination, .. } = &mut mul.kind {
+        *destination = Some(MirPlace::temp(MirTempId(0)));
+    }
+    let mut mul_fn = device_function(
+        &[(0, a), (1, dr)],
+        vec![
+            mul,
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(MirTempId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorMatMul),
+                        args: vec![
+                            MirOperand::Temp(MirTempId(0)),
+                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                        ],
+                        return_ty: dw,
+                    },
+                },
+                span: test_span(),
+            },
+        ],
+        None,
+        dw,
+    );
+    mul_fn.blocks[0].terminator.kind =
+        MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(1))));
+    mul_fn.temps.extend([
+        MirTemp {
+            id: MirTempId(0),
+            ty: a,
+            span: test_span(),
+        },
+        MirTemp {
+            id: MirTempId(1),
+            ty: dw,
+            span: test_span(),
+        },
+    ]);
+    assert!(
+        super::promote_inline_left_transpose_temps(&mul_fn, &validation, true, false).is_none(),
+        "non-transpose temp must not be promoted"
+    );
+
+    // 2. Inline left transpose temp also read by a non-matmul op stays unpromoted.
+    let mut transpose = collection_statement(MirCollectionOp::TensorTranspose, &[0], 0, a);
+    if let MirStatementKind::RuntimeCall { destination, .. } = &mut transpose.kind {
+        *destination = Some(MirPlace::temp(MirTempId(0)));
+    }
+    let mut shared_fn = device_function(
+        &[(0, x), (1, dr)],
+        vec![
+            transpose,
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(MirTempId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorMatMul),
+                        args: vec![
+                            MirOperand::Temp(MirTempId(0)),
+                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                        ],
+                        return_ty: dw,
+                    },
+                },
+                span: test_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(MirTempId(2))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorMul),
+                        args: vec![
+                            MirOperand::Temp(MirTempId(0)),
+                            MirOperand::Temp(MirTempId(0)),
+                        ],
+                        return_ty: a,
+                    },
+                },
+                span: test_span(),
+            },
+        ],
+        None,
+        dw,
+    );
+    shared_fn.blocks[0].terminator.kind =
+        MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(1))));
+    shared_fn.temps.extend([
+        MirTemp {
+            id: MirTempId(0),
+            ty: a,
+            span: test_span(),
+        },
+        MirTemp {
+            id: MirTempId(1),
+            ty: dw,
+            span: test_span(),
+        },
+        MirTemp {
+            id: MirTempId(2),
+            ty: a,
+            span: test_span(),
+        },
+    ]);
+    assert!(
+        super::promote_inline_left_transpose_temps(&shared_fn, &validation, true, false).is_none(),
+        "transpose temp with non-matmul read must not be promoted"
+    );
+}
+
 /// Companion-shaped computed source with a view used by a product and exposed separately.
 fn companion_transpose_function(types: &mut TypeTable, shared: bool) -> MirFunction {
     let x = rank2_tensor_ty(types, [8, 16]);
