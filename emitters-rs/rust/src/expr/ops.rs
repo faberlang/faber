@@ -527,6 +527,11 @@ fn generate_ordering_comparison_with_emitter(
     // the sign boundary exactly).
     let lossless_integer_join =
         numeric_value_equality_needs_lossless_integer_join(lhs, rhs, emitter.types);
+    if lossless_integer_join
+        && let Some(u128_is_lhs) = mixed_u128_signed_comparison(lhs, rhs, emitter.types)
+    {
+        return generate_mixed_u128_signed_comparison(emitter, op, lhs, rhs, u128_is_lhs, wrap);
+    }
     let parent_rank = RANK_COMPARISON;
     if wrap {
         emitter.writer.write("(");
@@ -3383,6 +3388,11 @@ fn generate_numeric_value_equality_with_emitter(
     }
     let lossless_integer_join =
         numeric_value_equality_needs_lossless_integer_join(lhs, rhs, emitter.types);
+    if lossless_integer_join
+        && let Some(u128_is_lhs) = mixed_u128_signed_comparison(lhs, rhs, emitter.types)
+    {
+        return generate_mixed_u128_signed_comparison(emitter, op, lhs, rhs, u128_is_lhs, wrap);
+    }
     let join_width = numeric_value_equality_join_width_for_equality(lhs, rhs, emitter.types);
     let parent_rank = RANK_COMPARISON;
     if wrap {
@@ -3534,22 +3544,130 @@ fn numeric_value_equality_join_width(
     if expr_is_float_family(lhs, types) || expr_is_float_family(rhs, types) {
         NumericWidth::F64
     } else if expr_is_modular_word(lhs, types) && expr_is_modular_word(rhs, types) {
-        lhs.ty
-            .and_then(|ty| effective_width(types, ty))
-            .unwrap_or(NumericWidth::U32)
+        let lhs_width = lhs.ty.and_then(|ty| effective_width(types, ty));
+        let rhs_width = rhs.ty.and_then(|ty| effective_width(types, ty));
+        match (lhs_width, rhs_width) {
+            (Some(lw), Some(rw))
+                if rw.int_bit_width().is_some_and(|bits| bits > 64)
+                    && numeric_width_bits(rw) > numeric_width_bits(lw) =>
+            {
+                rw
+            }
+            (Some(lw), _) => lw,
+            (_, Some(rw)) => rw,
+            (None, None) => NumericWidth::U32,
+        }
     } else if [lhs, rhs].iter().all(|expr| {
         expr.ty
             .and_then(|ty| effective_width(types, ty))
-            .is_some_and(|width| {
-                width.is_unsigned_int() && width.int_bit_width().is_some_and(|bits| bits <= 64)
-            })
+            .is_some_and(NumericWidth::is_unsigned_int)
     }) {
-        // Every value in these unsigned domains fits u64. An i64 join would
-        // reinterpret the high bit and reverse ordering across 2^63.
-        NumericWidth::U64
+        let max_bits = [lhs, rhs]
+            .iter()
+            .filter_map(|expr| {
+                expr.ty
+                    .and_then(|ty| effective_width(types, ty))
+                    .and_then(NumericWidth::int_bit_width)
+            })
+            .max()
+            .unwrap_or(64);
+        if max_bits > 64 {
+            // Every value in these unsigned domains fits u128. Falling back to
+            // u64 or i64 would truncate the upper bits before comparing.
+            NumericWidth::UnsignedBits(128)
+        } else {
+            // Every value in these unsigned domains fits u64. An i64 join would
+            // reinterpret the high bit and reverse ordering across 2^63.
+            NumericWidth::U64
+        }
+    } else if [lhs, rhs].iter().any(|expr| {
+        expr.ty
+            .and_then(|ty| effective_width(types, ty))
+            .is_some_and(|width| width.int_bit_width().is_some_and(|bits| bits > 64))
+    }) {
+        // Signed 65..=128-bit values fit i128; falling back to i64 truncates
+        // the upper bits before comparing.
+        NumericWidth::SignedBits(128)
     } else {
         NumericWidth::I64
     }
+}
+
+/// When a signed integer is compared against an unsigned 128-bit integer,
+/// neither `i128` nor `u128` holds both full domains. Returns `Some(true)` if
+/// the `u128` operand is on the left, `Some(false)` if it is on the right.
+fn mixed_u128_signed_comparison(
+    lhs: &HirExpression,
+    rhs: &HirExpression,
+    types: &TypeTable,
+) -> Option<bool> {
+    use crate::float_cell::effective_width;
+    let lhs_width = lhs.ty.and_then(|ty| effective_width(types, ty))?;
+    let rhs_width = rhs.ty.and_then(|ty| effective_width(types, ty))?;
+    let is_u128 = |width: radix_types::numeric_width::NumericWidth| {
+        width.is_unsigned_int() && width.int_bit_width() == Some(128)
+    };
+    if is_u128(lhs_width) && rhs_width.is_signed_int() {
+        Some(true)
+    } else if lhs_width.is_signed_int() && is_u128(rhs_width) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn generate_mixed_u128_signed_comparison(
+    emitter: &mut ExprEmitter<'_, '_>,
+    op: HirBinOp,
+    lhs: &HirExpression,
+    rhs: &HirExpression,
+    u128_is_lhs: bool,
+    wrap: bool,
+) -> Result<(), CodegenError> {
+    let (u_expr, s_expr) = if u128_is_lhs { (lhs, rhs) } else { (rhs, lhs) };
+    // Normalize `op` to compare `(u, s)` in that order.
+    let cmp_op = if u128_is_lhs {
+        op
+    } else {
+        match op {
+            HirBinOp::Lt => HirBinOp::Gt,
+            HirBinOp::LtEq => HirBinOp::GtEq,
+            HirBinOp::Gt => HirBinOp::Lt,
+            HirBinOp::GtEq => HirBinOp::LtEq,
+            other => other,
+        }
+    };
+    let symbol = binop_to_rust(cmp_op)?;
+    let (neg_branch, join) = match cmp_op {
+        HirBinOp::Eq | HirBinOp::StrictEq | HirBinOp::ApproxEq | HirBinOp::Lt | HirBinOp::LtEq => {
+            ("__s >= 0", "&&")
+        }
+        HirBinOp::NotEq
+        | HirBinOp::StrictNotEq
+        | HirBinOp::ApproxNotEq
+        | HirBinOp::Gt
+        | HirBinOp::GtEq => ("__s < 0", "||"),
+        _ => {
+            return Err(CodegenError {
+                message: "mixed u128/signed comparison called with unsupported operator".to_owned(),
+                args: Vec::new(),
+            });
+        }
+    };
+    if wrap {
+        emitter.writer.write("(");
+    }
+    emitter.writer.write("{ let __u: u128 = ");
+    write_narrowed_binary_operand(emitter, u_expr)?;
+    emitter.writer.write("; let __s: i128 = ");
+    write_numeric_operand_cast_to_i128(emitter, s_expr, RANK_COMPARISON, false)?;
+    emitter.writer.write(&format!(
+        "; {neg_branch} {join} __u {symbol} (__s as u128) }}"
+    ));
+    if wrap {
+        emitter.writer.write(")");
+    }
+    Ok(())
 }
 
 /// Equality-only join width for modular words.
