@@ -17,7 +17,7 @@ fn full_bundle_registers_every_emitter_in_process() -> Result<(), Box<dyn std::e
     let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     let emitters: Vec<String> = serde_json::from_value(report["in_process_emitters"].clone())?;
     for target in [
-        "amd", "basic", "c", "cuda", "fortran", "go", "haskell", "isa", "metal", "pascal",
+        "amd", "basic", "c", "cuda", "fortran", "go", "haskell", "isa", "metal", "odin", "pascal",
         "python", "rust", "swift", "ts", "wasm", "wgsl",
     ] {
         assert!(
@@ -29,7 +29,7 @@ fn full_bundle_registers_every_emitter_in_process() -> Result<(), Box<dyn std::e
 }
 
 #[cfg(any(feature = "default", feature = "all-emitters"))]
-const GENERATED_HIR_TARGETS: [&str; 5] = ["wasm", "wgsl", "pascal", "fortran", "haskell"];
+const GENERATED_HIR_TARGETS: [&str; 6] = ["wasm", "wgsl", "pascal", "fortran", "haskell", "odin"];
 
 #[cfg(any(feature = "default", feature = "all-emitters"))]
 fn repo_root() -> std::path::PathBuf {
@@ -139,6 +139,10 @@ fn generated_hir_providers_are_available_in_process_and_emit()
             "haskell",
             "emitters/haskell/tests/fixtures/run/arithmetic.fab",
         ),
+        (
+            "odin",
+            "emitters/odin/tests/fixtures/run/range_bindings.fab",
+        ),
     ];
     for (target, rel_fixture) in cases {
         let fixture = root.join(rel_fixture);
@@ -194,6 +198,13 @@ fn generated_hir_providers_are_available_in_process_and_emit()
                 assert!(
                     text.contains("module Main") && text.contains("main ::"),
                     "unexpected haskell output:\n{text}"
+                );
+            }
+            "odin" => {
+                let text = std::str::from_utf8(&output.stdout)?;
+                assert!(
+                    text.contains("package main") && text.contains("main :: proc()"),
+                    "unexpected odin output:\n{text}"
                 );
             }
             _ => unreachable!(),

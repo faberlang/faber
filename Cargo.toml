@@ -103,6 +103,7 @@ members = [
     "emitters-gen/haskell",
     "emitters-gen/pascal",
     "emitters-gen/isa",
+    "emitters-gen/odin",
     "emitters-gen/wasm",
     "emitters-gen/wgsl",
 ]

@@ -737,6 +737,7 @@ dependencies = [
  "faber-gen-fortran",
  "faber-gen-haskell",
  "faber-gen-isa",
+ "faber-gen-odin",
  "faber-gen-pascal",
  "faber-gen-wasm",
  "faber-gen-wgsl",
@@ -1090,6 +1091,15 @@ version = "1.42.0"
 dependencies = [
  "faber-rt-rust",
  "handroll",
+]
+
+[[package]]
+name = "faber-gen-odin"
+version = "1.42.0"
+dependencies = [
+ "faber-emitter-api",
+ "faber-gen-norma",
+ "faber-rt-rust",
 ]
 
 [[package]]

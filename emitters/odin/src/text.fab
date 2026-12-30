@@ -64,14 +64,15 @@ fn format_odin_char(string[1] ch) → string {
     if ch ≡ "\t" then return "\\t"
 
     let string s ← ch ↦ string
+    let signed cp ← utf8_scalar_codepoint(s)
 
-    if ch.ascii() {
-        if ¬ch.control() then return s
+    if cp ≺ 128 {
+        if cp ≽ 32 and cp ≢ 127 then return s
 
         return "\\x§"(encoding.hex(text.encode(s)))
     }
 
-    return format_unicode_escape(utf8_scalar_codepoint(s))
+    return format_unicode_escape(cp)
 }
 
 # A parsed brace escape already gives a code point: ASCII is decoded back to a

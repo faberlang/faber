@@ -79,10 +79,10 @@ class Axis {
 # Comparisons use glyphs: ≽ is >=, ≼ is <=, ≻ is >, ≺ is <, ≡ is ==, and
 # ≢ is !=. `fn ... → bool` declares a success return type, and `return`
 # produces the value. This predicate accepts only exact integers inside the
-# asymmetric cap defined with the CAP_* constants below.
+# asymmetric cap defined with the cap_min()/cap_max() bounds below.
 @ public
 fn in_exact_cap(i128 v) → bool {
-    return v ≽ CAP_MIN and v ≼ CAP_MAX
+    return v ≽ cap_min() and v ≼ cap_max()
 }
 
 # The plain i64 window is narrower than the exact cap. Values inside it are
@@ -90,7 +90,7 @@ fn in_exact_cap(i128 v) → bool {
 # representation.
 @ public
 fn fits_i64(i128 v) → bool {
-    return v ≽ I64_MIN_VAL and v ≼ I64_MAX_VAL
+    return v ≽ i64_min_val() and v ≼ i64_max_val()
 }
 
 # Map a HIR type code to the Odin type name used in generated declarations.
@@ -239,7 +239,7 @@ fn checked_mul_cap(i128 a, i128 b) → i128 ⇥ string {
     let i128 abs_a ← a ≺ 0 ✓ -a ✗ a
     let i128 abs_b ← b ≺ 0 ✓ -b ✗ b
 
-    if abs_b ≢ 0 and abs_a ≻ CAP_MAX / abs_b {
+    if abs_b ≢ 0 and abs_a ≻ cap_max() / abs_b {
         throw "integer constant beyond the 64-bit representation cap"
     }
 
@@ -360,20 +360,37 @@ const signed REPR_I64 = 0
 @ public
 const signed REPR_EXACT = 1
 
-# Exact-integer bounds. The cap is asymmetric because the generated
-# representation is a sign plus a u64 magnitude: positives reach
-# CAP_MAX = 2^64 - 1, while negatives stop at CAP_MIN = -2^63 (the i64
-# minimum), so every accepted negative still narrows to i64. I64_MIN_VAL and
-# I64_MAX_VAL are the narrower bounds of a plain i64; fits_i64 uses them to
-# choose between a plain literal and the exact representation.
+# Exact-integer bounds, as functions rather than constants so the Stage-2
+# Rust emitter keeps every literal in an i128 carrier. The cap is asymmetric
+# because the generated representation is a sign plus a u64 magnitude:
+# positives reach cap_max() = 2^64 - 1, while negatives stop at cap_min()
+# = -2^63 (the i64 minimum), so every accepted negative still narrows to
+# i64. i64_min_val()/i64_max_val() are the narrower bounds of a plain i64;
+# fits_i64 uses them to choose between a plain literal and the exact
+# representation.
 @ public
-const i128 CAP_MIN = -9223372036854775808
+fn i64_max_val() → i128 {
+    let i128 max ← 9223372036854775807
+    return max
+}
+
 @ public
-const i128 CAP_MAX = 18446744073709551615
+fn i64_min_val() → i128 {
+    let i128 max ← 9223372036854775807
+    return -max - 1
+}
+
 @ public
-const i128 I64_MIN_VAL = -9223372036854775808
+fn cap_min() → i128 {
+    let i128 max ← 9223372036854775807
+    return -max - 1
+}
+
 @ public
-const i128 I64_MAX_VAL = 9223372036854775807
+fn cap_max() → i128 {
+    let i128 max ← 9223372036854775807
+    return max + max + 1
+}
 
 # =============================================================================
 # Exact integer helpers (generated Odin, emitted only when needed)
