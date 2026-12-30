@@ -280,20 +280,23 @@ fn has_wrapping_leaf(codegen: &SwiftCodegen<'_>, expr: &HirExpression) -> bool {
     }
 }
 
-/// Decide whether a plain exact integer expression needs uncapped `Int128`
-/// widening helpers (`faberX*Wide`), or must fail closed with `E1765` because
-/// a nested intermediate exceeds signed `Int128`.
-fn classify_wide_exact(
-    codegen: &SwiftCodegen<'_>,
-    expr: &HirExpression,
-) -> Result<bool, CodegenError> {
-    if let Some(width) =
-        radix_codegen_shared::exact_int_envelope::child_exceeds_i128(expr, codegen.types)
-    {
-        return Err(radix_codegen_shared::exact_int_envelope::wide_int_not_yet(
-            radix_codegen_shared::unsupported::Target::HirSwift,
-            width,
-        ));
+/// Carrier width required to evaluate an exact integer expression tree without
+/// spuriously trapping a valid intermediate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExactWidth {
+    /// Every intermediate fits in the legacy `[-2^63, 2^64 - 1]` cap.
+    Cap64,
+    /// Exceeds the 64-bit cap (or reads a wrapping word), but fits signed `Int128`.
+    Wide128,
+    /// At least one intermediate exceeds `Int128` or envelope analysis is unbounded;
+    /// evaluate through `FaberRuntime.Magnus`.
+    Magnus,
+}
+
+/// Classify the exact-integer carrier width needed for `expr`.
+fn classify_exact_width(codegen: &SwiftCodegen<'_>, expr: &HirExpression) -> ExactWidth {
+    if radix_codegen_shared::exact_int_envelope::child_exceeds_i128(expr, codegen.types).is_some() {
+        return ExactWidth::Magnus;
     }
     match radix_codegen_shared::exact_int_envelope::analyze_exact_int_envelope(expr, codegen.types)
     {
@@ -301,42 +304,66 @@ fn classify_wide_exact(
             if !env.fits_i128() {
                 // This node's own envelope (e.g. a wrapping `a * b` under a
                 // word-route division, which never reaches the child check
-                // above) exceeds the `Int128` carrier: fail closed.
-                return Err(radix_codegen_shared::exact_int_envelope::wide_int_not_yet(
-                    radix_codegen_shared::unsupported::Target::HirSwift,
-                    env.required_width(),
-                ));
+                // above) exceeds `Int128`: promote to `Magnus`.
+                ExactWidth::Magnus
+            } else if env.exceeds_exact_64_cap() || has_wrapping_leaf(codegen, expr) {
+                // A wrapping leaf keeps the exact wide value (past the 64-bit
+                // cap, inside `Int128`) until a narrowing store; the capped
+                // helpers would trap the sum itself.
+                ExactWidth::Wide128
+            } else {
+                ExactWidth::Cap64
             }
-            // A wrapping leaf keeps the exact wide value (past the 64-bit
-            // cap, inside `Int128`) until a narrowing store; the capped
-            // helpers would trap the sum itself. The fail-closed checks
-            // above still run first, so intermediates past `Int128` refuse.
-            Ok(env.exceeds_exact_64_cap() || has_wrapping_leaf(codegen, expr))
         }
-        radix_codegen_shared::exact_int_envelope::EnvelopeAnalysis::Unbounded => {
-            Err(radix_codegen_shared::exact_int_envelope::wide_int_not_yet(
-                radix_codegen_shared::unsupported::Target::HirSwift,
-                NumericWidth::SignedBits(256),
-            ))
-        }
-        radix_codegen_shared::exact_int_envelope::EnvelopeAnalysis::NonInteger => Ok(false),
+        radix_codegen_shared::exact_int_envelope::EnvelopeAnalysis::Unbounded => ExactWidth::Magnus,
+        radix_codegen_shared::exact_int_envelope::EnvelopeAnalysis::NonInteger => ExactWidth::Cap64,
     }
 }
 
-fn reject_operand_exceeding_i128(
-    codegen: &SwiftCodegen<'_>,
-    operand: &HirExpression,
-) -> Result<(), CodegenError> {
-    if let Some(width) =
-        radix_codegen_shared::exact_int_envelope::analyze_exact_int_envelope(operand, codegen.types)
-            .exceeds_i128_width()
-    {
-        return Err(radix_codegen_shared::exact_int_envelope::wide_int_not_yet(
-            radix_codegen_shared::unsupported::Target::HirSwift,
-            width,
-        ));
+/// Whether `expr` is an exact integer operation whose evaluation requires the
+/// arbitrary-precision `Magnus` carrier.
+pub(super) fn is_magnus_exact_operand(codegen: &SwiftCodegen<'_>, expr: &HirExpression) -> bool {
+    let exact_form = match &expr.kind {
+        HirExpressionKind::Binary(op, lhs, rhs) => {
+            is_exact_binary(codegen, expr, *op, lhs, rhs) && codegen.word_route(expr.id).is_none()
+        }
+        HirExpressionKind::Unary(op, operand) => is_exact_unary(codegen, expr, *op, operand),
+        HirExpressionKind::MethodCall(receiver, ..) => {
+            exact_method_fn(codegen, expr) == Some("faberXAbs")
+                && classify_exact_width(codegen, receiver) == ExactWidth::Magnus
+        }
+        HirExpressionKind::If {
+            then_block,
+            then_catch: None,
+            else_block: Some(else_block),
+            ..
+        } => {
+            is_int_operand(codegen, expr)
+                && int_tail(codegen, then_block).is_some()
+                && int_tail(codegen, else_block).is_some()
+        }
+        _ => false,
+    };
+    exact_form && classify_exact_width(codegen, expr) == ExactWidth::Magnus
+}
+
+/// Whether emitting `expr` through the exact integer path uses the `faberM*` /
+/// `Magnus` runtime helper block.
+pub(crate) fn expr_uses_magnus_exact(codegen: &SwiftCodegen<'_>, expr: &HirExpression) -> bool {
+    if is_magnus_exact_operand(codegen, expr) {
+        return true;
     }
-    Ok(())
+    match &expr.kind {
+        HirExpressionKind::Binary(op, lhs, rhs)
+            if compare_plan(codegen, *op, lhs, rhs).is_some()
+                || (*op == HirBinOp::TrueDiv
+                    && is_int_operand(codegen, lhs)
+                    && is_int_operand(codegen, rhs)) =>
+        {
+            is_magnus_exact_operand(codegen, lhs) || is_magnus_exact_operand(codegen, rhs)
+        }
+        _ => false,
+    }
 }
 
 fn is_native_int_operand(codegen: &SwiftCodegen<'_>, expr: &HirExpression) -> bool {
@@ -623,9 +650,15 @@ pub(super) fn generate_index_operand(
         .ty
         .is_some_and(|ty| matches!(codegen.ty(ty), Type::Map(_, _)));
     if !map_object && is_exact_node(codegen, index) {
-        writer.write("Int(");
-        generate_exact_operand(codegen, index, writer)?;
-        writer.write(")");
+        if is_magnus_exact_operand(codegen, index) {
+            writer.write("faberInfNarrow(");
+            generate_magnus_exact_operand(codegen, index, writer)?;
+            writer.write(", Int.self, \"i64\")");
+        } else {
+            writer.write("Int(");
+            generate_exact_operand(codegen, index, writer)?;
+            writer.write(")");
+        }
         return Ok(());
     }
     generate_expr(codegen, index, writer)
@@ -645,12 +678,193 @@ fn int_tail<'a>(
         .filter(|tail| is_int_operand(codegen, tail))
 }
 
+fn write_int128_as_magnus(
+    codegen: &SwiftCodegen<'_>,
+    expr: &HirExpression,
+    writer: &mut CodeWriter,
+) -> Result<(), CodegenError> {
+    writer.write("({ (value: Int128) in Magnus(signedHigh: Int64(truncatingIfNeeded: value >> 64), low: UInt64(truncatingIfNeeded: value)) })(");
+    generate_exact_operand(codegen, expr, writer)?;
+    writer.write(")");
+    Ok(())
+}
+
+/// The exact value of an integer expression as a `FaberRuntime.Magnus` Swift expression.
+pub(super) fn generate_magnus_exact_operand(
+    codegen: &SwiftCodegen<'_>,
+    expr: &HirExpression,
+    writer: &mut CodeWriter,
+) -> Result<(), CodegenError> {
+    match &expr.kind {
+        HirExpressionKind::Binary(op @ (HirBinOp::Div | HirBinOp::Mod), lhs, rhs)
+            if codegen.word_route(expr.id).is_some() =>
+        {
+            let Some((word_ty, signed)) = super::ops::modular_word_division_shape(
+                codegen.word_route(expr.id).ok_or_else(|| CodegenError {
+                    message: "word-operand division route is missing".to_owned(),
+                    args: Vec::new(),
+                })?,
+            ) else {
+                return Err(CodegenError {
+                    message: "modular-word division operand has no Swift word type".to_owned(),
+                    args: Vec::new(),
+                });
+            };
+            writer.write(if signed {
+                "Magnus(Int64("
+            } else {
+                "Magnus(UInt64("
+            });
+            super::ops::generate_modular_word_division(
+                codegen, *op, word_ty, signed, lhs, rhs, writer,
+            )?;
+            writer.write("))");
+        }
+        HirExpressionKind::Binary(op, lhs, rhs)
+            if is_exact_binary(codegen, expr, *op, lhs, rhs) =>
+        {
+            match op {
+                HirBinOp::Add | HirBinOp::Sub => {
+                    writer.write("(");
+                    generate_magnus_exact_operand(codegen, lhs, writer)?;
+                    writer.write(if *op == HirBinOp::Add { " + " } else { " - " });
+                    generate_magnus_exact_operand(codegen, rhs, writer)?;
+                    writer.write(")");
+                }
+                HirBinOp::Mul | HirBinOp::Div | HirBinOp::Mod | HirBinOp::Shl | HirBinOp::Shr => {
+                    writer.write(match op {
+                        HirBinOp::Mul => "faberMMul(",
+                        HirBinOp::Div => "faberMDiv(",
+                        HirBinOp::Mod => "faberMRem(",
+                        HirBinOp::Shl => "faberMShl(",
+                        _ => "faberMShr(",
+                    });
+                    generate_magnus_exact_operand(codegen, lhs, writer)?;
+                    writer.write(", ");
+                    generate_magnus_exact_operand(codegen, rhs, writer)?;
+                    writer.write(")");
+                }
+                HirBinOp::BitAnd | HirBinOp::BitOr | HirBinOp::BitXor => {
+                    writer.write("(");
+                    generate_magnus_exact_operand(codegen, lhs, writer)?;
+                    writer.write(match op {
+                        HirBinOp::BitAnd => ".bitwiseAnd(",
+                        HirBinOp::BitOr => ".bitwiseOr(",
+                        _ => ".bitwiseXor(",
+                    });
+                    generate_magnus_exact_operand(codegen, rhs, writer)?;
+                    writer.write("))");
+                }
+                _ => write_int128_as_magnus(codegen, expr, writer)?,
+            }
+        }
+        HirExpressionKind::MethodCall(receiver, ..)
+            if exact_method_fn(codegen, expr) == Some("faberXAbs") =>
+        {
+            writer.write("(");
+            generate_magnus_exact_operand(codegen, receiver, writer)?;
+            writer.write(").absoluteValue()");
+        }
+        HirExpressionKind::MethodCall(..) if is_list_sum(codegen, expr) => {
+            write_int128_as_magnus(codegen, expr, writer)?;
+        }
+        HirExpressionKind::Unary(op, operand) if is_exact_unary(codegen, expr, *op, operand) => {
+            match op {
+                HirUnOp::Neg => {
+                    writer.write("(-(");
+                    generate_magnus_exact_operand(codegen, operand, writer)?;
+                    writer.write("))");
+                }
+                _ => {
+                    writer.write("(");
+                    generate_magnus_exact_operand(codegen, operand, writer)?;
+                    writer.write(").bitwiseNot()");
+                }
+            }
+        }
+        HirExpressionKind::Unary(HirUnOp::Neg, operand)
+            if matches!(operand.kind, HirExpressionKind::Literal(HirLiteral::Int(_)))
+                && is_int_operand(codegen, expr) =>
+        {
+            if let HirExpressionKind::Literal(HirLiteral::Int(value)) = &operand.kind {
+                if i64::try_from(*value).is_ok() {
+                    writer.write(&format!("(-Magnus(Int64({value})))"));
+                } else {
+                    writer.write(&format!("(-Magnus(UInt64({value})))"));
+                }
+            }
+        }
+        HirExpressionKind::Reduction { .. } if is_exact_reduction(codegen, expr) => {
+            write_int128_as_magnus(codegen, expr, writer)?;
+        }
+        HirExpressionKind::Literal(HirLiteral::Int(value)) => {
+            if i64::try_from(*value).is_ok() {
+                writer.write(&format!("Magnus(Int64({value}))"));
+            } else {
+                writer.write(&format!("Magnus(UInt64({value}))"));
+            }
+        }
+        HirExpressionKind::If {
+            cond,
+            then_block,
+            then_catch: None,
+            else_block: Some(else_block),
+        } if is_int_operand(codegen, expr)
+            && int_tail(codegen, then_block).is_some()
+            && int_tail(codegen, else_block).is_some() =>
+        {
+            writer.write("{ () -> Magnus in if ");
+            super::generate_expr(codegen, cond, writer)?;
+            for (index, block) in [then_block, else_block].into_iter().enumerate() {
+                writer.write(if index == 0 {
+                    " { return "
+                } else {
+                    " } else { return "
+                });
+                if let Some(tail) = int_tail(codegen, block) {
+                    generate_magnus_exact_operand(codegen, tail, writer)?;
+                }
+            }
+            writer.write(" } }()");
+        }
+        _ => match int_shape(codegen, expr) {
+            Some(shape) if shape.width == NumericWidth::SignedBits(128) => {
+                writer.write("({ (value: Int128) in Magnus(signedHigh: Int64(truncatingIfNeeded: value >> 64), low: UInt64(truncatingIfNeeded: value)) })(");
+                generate_narrowed_use_expr(codegen, expr, writer)?;
+                writer.write(")");
+            }
+            Some(shape) if shape.width == NumericWidth::UnsignedBits(128) => {
+                writer.write("({ (value: UInt128) in Magnus(unsignedHigh: UInt64(truncatingIfNeeded: value >> 64), low: UInt64(truncatingIfNeeded: value)) })(");
+                generate_narrowed_use_expr(codegen, expr, writer)?;
+                writer.write(")");
+            }
+            Some(shape) if shape.bounds().is_some_and(|(lo, _)| lo >= 0) => {
+                writer.write("Magnus(UInt64(");
+                generate_narrowed_use_expr(codegen, expr, writer)?;
+                writer.write("))");
+            }
+            _ => {
+                writer.write("Magnus(Int64(");
+                generate_narrowed_use_expr(codegen, expr, writer)?;
+                writer.write("))");
+            }
+        },
+    }
+    Ok(())
+}
+
 /// The exact value of an integer expression as an `Int128` Swift expression.
 pub(super) fn generate_exact_operand(
     codegen: &SwiftCodegen<'_>,
     expr: &HirExpression,
     writer: &mut CodeWriter,
 ) -> Result<(), CodegenError> {
+    if is_magnus_exact_operand(codegen, expr) {
+        writer.write("faberInfNarrow(");
+        generate_magnus_exact_operand(codegen, expr, writer)?;
+        writer.write(", Int128.self, \"i128\")");
+        return Ok(());
+    }
     match &expr.kind {
         HirExpressionKind::Binary(op @ (HirBinOp::Div | HirBinOp::Mod), lhs, rhs)
             if codegen.word_route(expr.id).is_some() =>
@@ -678,7 +892,7 @@ pub(super) fn generate_exact_operand(
         HirExpressionKind::Binary(op, lhs, rhs)
             if is_exact_binary(codegen, expr, *op, lhs, rhs) =>
         {
-            let wide = classify_wide_exact(codegen, expr)?;
+            let wide = classify_exact_width(codegen, expr) == ExactWidth::Wide128;
             if !wide && let Some(native) = native_int_fn(codegen, *op, lhs, rhs) {
                 writer.write(native);
                 writer.write("(");
@@ -720,7 +934,9 @@ pub(super) fn generate_exact_operand(
             if exact_method_fn(codegen, expr).is_some() =>
         {
             let method = exact_method_fn(codegen, expr).unwrap_or("faberXAbs");
-            let name = if method == "faberXAbs" && classify_wide_exact(codegen, receiver)? {
+            let name = if method == "faberXAbs"
+                && classify_exact_width(codegen, receiver) == ExactWidth::Wide128
+            {
                 "faberXAbsWide"
             } else {
                 method
@@ -740,7 +956,7 @@ pub(super) fn generate_exact_operand(
             writer.write(")");
         }
         HirExpressionKind::Unary(op, operand) if is_exact_unary(codegen, expr, *op, operand) => {
-            let wide = classify_wide_exact(codegen, expr)?;
+            let wide = classify_exact_width(codegen, expr) == ExactWidth::Wide128;
             let name = match (*op, wide) {
                 (HirUnOp::Neg, true) => "faberXNegWide(",
                 (HirUnOp::Neg, false) => "faberXNeg(",
@@ -834,6 +1050,26 @@ fn write_range_checked(
     Ok(())
 }
 
+/// Leave the `Magnus` carrier through a trapping range check for `shape`.
+fn write_magnus_range_checked(
+    shape: IntShape,
+    position: &str,
+    extra: &str,
+    writer: &mut CodeWriter,
+    magnus: impl FnOnce(&mut CodeWriter) -> Result<(), CodegenError>,
+) -> Result<(), CodegenError> {
+    let swift_ty = shape.swift_type()?;
+    writer.write("faberInfStore(");
+    magnus(writer)?;
+    writer.write(&format!(
+        ", {swift_ty}.self, {:?}, {:?}, {:?})",
+        shape.width.rust_type(),
+        position,
+        extra
+    ));
+    Ok(())
+}
+
 /// An exact integer operation used as an ordinary value: its result leaves the
 /// carrier through the expression's own type.
 pub(super) fn generate_exact_root(
@@ -848,14 +1084,18 @@ pub(super) fn generate_exact_root(
     if shape.width.integer_range().is_none() {
         // Widened static intermediate types (e.g. `SignedBits(256)` for
         // `cp * 16 + hex_val(h)`) still lower through `Int128` whenever
-        // exact envelope analysis proves every intermediate fits `i128`;
-        // expressions that truly exceed `i128` fail closed in `classify_wide_exact`.
-        classify_wide_exact(codegen, expr)?;
+        // exact envelope analysis proves every intermediate fits `i128`,
+        // and evaluate through `Magnus` otherwise.
         shape = IntShape {
             bare: false,
             width: NumericWidth::SignedBits(128),
             policy: Policy::Trapping,
         };
+    }
+    if is_magnus_exact_operand(codegen, expr) {
+        return write_magnus_range_checked(shape, "expression result", "", writer, |writer| {
+            generate_magnus_exact_operand(codegen, expr, writer)
+        });
     }
     write_range_checked(shape, "expression result", "", writer, |writer| {
         generate_exact_operand(codegen, expr, writer)
@@ -991,17 +1231,28 @@ pub(super) fn try_generate_exact_root_conversio(
     if !is_exact_node(codegen, source) {
         return Ok(false);
     }
+    let use_magnus = is_magnus_exact_operand(codegen, source);
     match normalize(codegen.ty(target), codegen.types) {
         Type::Primitive(Primitive::String) => {
             writer.write("String(describing: ");
-            generate_exact_operand(codegen, source, writer)?;
+            if use_magnus {
+                generate_magnus_exact_operand(codegen, source, writer)?;
+            } else {
+                generate_exact_operand(codegen, source, writer)?;
+            }
             writer.write(")");
         }
         Type::Primitive(Primitive::Float)
         | Type::SizedNumeric(Primitive::Float, NumericWidth::F32 | NumericWidth::F64) => {
             writer.write(&crate::types::type_to_swift(codegen, target)?);
             writer.write("(");
-            generate_exact_operand(codegen, source, writer)?;
+            if use_magnus {
+                writer.write("(");
+                generate_magnus_exact_operand(codegen, source, writer)?;
+                writer.write(").toDouble()");
+            } else {
+                generate_exact_operand(codegen, source, writer)?;
+            }
             writer.write(")");
         }
         ty => {
@@ -1010,7 +1261,22 @@ pub(super) fn try_generate_exact_root_conversio(
                 return Ok(false);
             };
             let swift_ty = shape.swift_type()?;
-            if let Some(rec) = recovery {
+            if use_magnus {
+                if let Some(rec) = recovery {
+                    writer.write("(faberInfNarrowed(");
+                    generate_magnus_exact_operand(codegen, source, writer)?;
+                    writer.write(&format!(", {swift_ty}.self) ?? "));
+                    generate_expr(codegen, rec, writer)?;
+                    writer.write(")");
+                } else {
+                    writer.write("faberInfNarrow(");
+                    generate_magnus_exact_operand(codegen, source, writer)?;
+                    writer.write(&format!(
+                        ", {swift_ty}.self, {:?})",
+                        shape.width.rust_type()
+                    ));
+                }
+            } else if let Some(rec) = recovery {
                 writer.write(&format!("({swift_ty}(exactly: "));
                 generate_exact_operand(codegen, source, writer)?;
                 writer.write(") ?? ");
@@ -1067,6 +1333,18 @@ pub(super) fn generate_word_conversio(
         message: "word conversio target is not an integer word".to_owned(),
         args: Vec::new(),
     })?;
+    if !matches!(decimal, WordConversioSource::Decimal) && is_magnus_exact_operand(codegen, source)
+    {
+        let helper = if matches!(shape.policy, Policy::Wrapping) {
+            "faberMWrap"
+        } else {
+            "faberMClamp"
+        };
+        writer.write(&format!("{helper}("));
+        generate_magnus_exact_operand(codegen, source, writer)?;
+        writer.write(&format!(", {}.self)", shape.swift_type()?));
+        return Ok(());
+    }
     let init = policy_init(shape.policy);
     writer.write(&format!("{}({init}: ", shape.swift_type()?));
     if let WordConversioSource::Decimal = decimal {
@@ -1415,6 +1693,27 @@ pub(super) fn generate_implicit_store(
             policy: Policy::Trapping,
         };
     }
+    if is_magnus_exact_operand(codegen, source) {
+        return match shape.policy {
+            Policy::Trapping => {
+                let (position, extra) = store_text(codegen, site, shape.width.rust_type());
+                write_magnus_range_checked(shape, &position, &extra, writer, |writer| {
+                    generate_magnus_exact_operand(codegen, source, writer)
+                })
+            }
+            Policy::Wrapping | Policy::Saturating => {
+                let helper = if matches!(shape.policy, Policy::Wrapping) {
+                    "faberMWrap"
+                } else {
+                    "faberMClamp"
+                };
+                writer.write(&format!("{helper}("));
+                generate_magnus_exact_operand(codegen, source, writer)?;
+                writer.write(&format!(", {}.self)", shape.swift_type()?));
+                Ok(())
+            }
+        };
+    }
     let exact = |writer: &mut CodeWriter| generate_exact_operand(codegen, source, writer);
     match shape.policy {
         Policy::Trapping => {
@@ -1660,30 +1959,44 @@ pub(super) fn try_generate_exact_compare(
     };
     match plan {
         ComparePlan::IntApprox => {
-            reject_operand_exceeding_i128(codegen, lhs)?;
-            reject_operand_exceeding_i128(codegen, rhs)?;
+            let use_magnus =
+                is_magnus_exact_operand(codegen, lhs) || is_magnus_exact_operand(codegen, rhs);
             if op == HirBinOp::FuzzyNotEq {
                 writer.write("!");
             }
-            writer.write("faberXApprox(");
-            generate_exact_operand(codegen, lhs, writer)?;
-            writer.write(", ");
-            generate_exact_operand(codegen, rhs, writer)?;
-            writer.write(")");
+            if use_magnus {
+                writer.write("faberMApprox(");
+                generate_magnus_exact_operand(codegen, lhs, writer)?;
+                writer.write(", ");
+                generate_magnus_exact_operand(codegen, rhs, writer)?;
+                writer.write(")");
+            } else {
+                writer.write("faberXApprox(");
+                generate_exact_operand(codegen, lhs, writer)?;
+                writer.write(", ");
+                generate_exact_operand(codegen, rhs, writer)?;
+                writer.write(")");
+            }
         }
         ComparePlan::IntInt => {
-            reject_operand_exceeding_i128(codegen, lhs)?;
-            reject_operand_exceeding_i128(codegen, rhs)?;
+            let use_magnus =
+                is_magnus_exact_operand(codegen, lhs) || is_magnus_exact_operand(codegen, rhs);
             writer.write("(");
-            generate_exact_operand(codegen, lhs, writer)?;
-            writer.write(&format!(" {} ", comparison_glyph(op)));
-            generate_exact_operand(codegen, rhs, writer)?;
+            if use_magnus {
+                generate_magnus_exact_operand(codegen, lhs, writer)?;
+                writer.write(&format!(" {} ", comparison_glyph(op)));
+                generate_magnus_exact_operand(codegen, rhs, writer)?;
+            } else {
+                generate_exact_operand(codegen, lhs, writer)?;
+                writer.write(&format!(" {} ", comparison_glyph(op)));
+                generate_exact_operand(codegen, rhs, writer)?;
+            }
             writer.write(")");
         }
         ComparePlan::IntFloat | ComparePlan::FloatInt => {
             let int_left = matches!(plan, ComparePlan::IntFloat);
             let (int, float) = if int_left { (lhs, rhs) } else { (rhs, lhs) };
-            reject_operand_exceeding_i128(codegen, int)?;
+            let use_magnus = is_magnus_exact_operand(codegen, int);
             // `f op x` is `x op' f` with the ordering mirrored.
             let effective = if int_left {
                 op
@@ -1696,20 +2009,35 @@ pub(super) fn try_generate_exact_compare(
                     other => other,
                 }
             };
-            let (negate, name) = match effective {
-                HirBinOp::Lt => (false, "faberXLtF"),
-                HirBinOp::Gt => (false, "faberXGtF"),
-                HirBinOp::LtEq => (false, "faberXLeF"),
-                HirBinOp::GtEq => (false, "faberXGeF"),
-                HirBinOp::ApproxNotEq => (true, "faberXEqF"),
-                _ => (false, "faberXEqF"),
+            let (negate, name) = if use_magnus {
+                match effective {
+                    HirBinOp::Lt => (false, "faberMLtF"),
+                    HirBinOp::Gt => (false, "faberMGtF"),
+                    HirBinOp::LtEq => (false, "faberMLeF"),
+                    HirBinOp::GtEq => (false, "faberMGeF"),
+                    HirBinOp::ApproxNotEq => (true, "faberMEqF"),
+                    _ => (false, "faberMEqF"),
+                }
+            } else {
+                match effective {
+                    HirBinOp::Lt => (false, "faberXLtF"),
+                    HirBinOp::Gt => (false, "faberXGtF"),
+                    HirBinOp::LtEq => (false, "faberXLeF"),
+                    HirBinOp::GtEq => (false, "faberXGeF"),
+                    HirBinOp::ApproxNotEq => (true, "faberXEqF"),
+                    _ => (false, "faberXEqF"),
+                }
             };
             if negate {
                 writer.write("!");
             }
             writer.write(name);
             writer.write("(");
-            generate_exact_operand(codegen, int, writer)?;
+            if use_magnus {
+                generate_magnus_exact_operand(codegen, int, writer)?;
+            } else {
+                generate_exact_operand(codegen, int, writer)?;
+            }
             writer.write(", Double(");
             generate_expr(codegen, float, writer)?;
             writer.write("))");
@@ -1732,8 +2060,24 @@ pub(super) fn try_generate_true_division(
     if !(is_int_operand(codegen, lhs) && is_int_operand(codegen, rhs)) {
         return Ok(false);
     }
-    reject_operand_exceeding_i128(codegen, lhs)?;
-    reject_operand_exceeding_i128(codegen, rhs)?;
+    if is_magnus_exact_operand(codegen, lhs) || is_magnus_exact_operand(codegen, rhs) {
+        let is_f32 = matches!(
+            expr.ty.map(|ty| normalize(codegen.ty(ty), codegen.types)),
+            Some(Type::SizedNumeric(Primitive::Float, NumericWidth::F32))
+        );
+        if is_f32 {
+            writer.write("Float(");
+        }
+        writer.write("faberMTrueDiv(");
+        generate_magnus_exact_operand(codegen, lhs, writer)?;
+        writer.write(", ");
+        generate_magnus_exact_operand(codegen, rhs, writer)?;
+        writer.write(")");
+        if is_f32 {
+            writer.write(")");
+        }
+        return Ok(true);
+    }
     let float_ty = match expr.ty.map(|ty| normalize(codegen.ty(ty), codegen.types)) {
         Some(Type::SizedNumeric(Primitive::Float, NumericWidth::F32)) => "Float",
         _ => "Double",
@@ -1745,3 +2089,7 @@ pub(super) fn try_generate_true_division(
     writer.write(&format!(", {float_ty}.self)"));
     Ok(true)
 }
+
+#[cfg(test)]
+#[path = "exact_wide_test.rs"]
+mod tests;

@@ -293,6 +293,9 @@ pub(crate) fn write_inf_destination(
 ) -> Result<(), CodegenError> {
     // A range entry is not a bounded integer store. Preserve an exact
     // intermediate before transferring its signed 128-bit words to Magnus.
+    if super::exact::is_magnus_exact_operand(codegen, expr) {
+        return super::exact::generate_magnus_exact_operand(codegen, expr, writer);
+    }
     if super::exact::is_exact_node(codegen, expr) {
         writer.write("({ (value: Int128) in Magnus(signedHigh: Int64(truncatingIfNeeded: value >> 64), low: UInt64(truncatingIfNeeded: value)) })(");
         super::exact::generate_exact_operand(codegen, expr, writer)?;

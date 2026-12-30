@@ -254,6 +254,13 @@ impl HirVisitor for SwiftNeedsWalker<'_> {
             .is_some_and(|store| crate::expr::expr_uses_exact_helper(self.codegen, &store))
         {
             self.needs.helpers.exact_int = true;
+            if local
+                .await_store_init(self.codegen.types)
+                .is_some_and(|store| crate::expr::expr_uses_magnus_exact(self.codegen, &store))
+            {
+                self.codegen.uses_magnus.set(true);
+                self.needs.helpers.magnus = true;
+            }
         }
         radix_hir::visit::walk_local(self, local);
     }
@@ -286,6 +293,10 @@ impl HirVisitor for SwiftNeedsWalker<'_> {
             || crate::expr::is_exact_axis_sum(self.codegen, expr)
         {
             self.needs.helpers.exact_int = true;
+            if crate::expr::expr_uses_magnus_exact(self.codegen, expr) {
+                self.codegen.uses_magnus.set(true);
+                self.needs.helpers.magnus = true;
+            }
         }
         // A float `potentia` emits Foundation's `pow`.
         if let HirExpressionKind::MethodCall(receiver, method, _, args, _) = &expr.kind
