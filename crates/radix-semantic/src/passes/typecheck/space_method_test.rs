@@ -45,6 +45,109 @@ fn analyze_source_en(source: &str) -> AnalyzedFixture {
     analyze_source_with_config(source, config)
 }
 
+#[test]
+fn mapping_closure_totality_admission() {
+    let fixture = analyze_source_en(
+        r#"
+space Bit { axis bool value ∈ [false, true] }
+space Logic = Bit → Bit
+space Alias = Logic
+main {
+    let point<Logic> flip ← fn (point<Bit> x) ∴ when x.value then Bit[0] else Bit[1]
+    let point<Alias> block ← fn (point<Bit> x) { return when x.value then Bit[0] else Bit[1] }
+    let point<Logic> identity ← fn (point<Bit> x) ∴ x
+    let point<Logic> constant ← fn (point<Bit> x) ∴ Bit[0]
+    let point<Logic> disciplined ← fn (point<Bit> x) pure static ∴ x
+    let list<point<Logic>> fs ← [fn (point<Bit> x) ∴ x]
+    let tuple<point<Logic>, signed> pair ← [fn (point<Bit> x) ∴ x, 1]
+}
+"#,
+    );
+    assert!(
+        fixture.success(),
+        "diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+}
+
+#[test]
+fn mapping_closure_rejects_unproved_bodies() {
+    for expression in [
+        "fn (point<Other> x) ∴ Bit[0]",
+        "fn (point<Bit> x) ∴ Other[0]",
+        "fn (point<Bit> x) ∴ Bit[2]",
+        "fn (point<Bit> x) ∴ external(x)",
+        "fn (point<Bit> x) ∴ captured",
+        "fn (point<Bit> x) ∴ Bit[x.value]",
+        "fn (point<Bit> x) capture ∴ x",
+        "fn (point<Bit> x) pure ∴ external(x)",
+        "fn (point<Bit> x) async ∴ x",
+        "fn (point<Bit> x) generator ∴ x",
+    ] {
+        let source = format!(
+            r#"
+space Bit {{ axis bool value ∈ [false, true] }}
+space Other {{ axis bool value ∈ [false, true] }}
+space Logic = Bit → Bit
+fn external(point<Bit> x) → point<Bit> ∴ x
+main {{
+    mut point<Bit> captured ← Bit[0]
+    let point<Logic> f ← {expression}
+}}
+"#
+        );
+        let fixture = analyze_source_en(&source);
+        assert!(!fixture.success(), "accepted {expression}");
+    }
+}
+
+#[test]
+fn mapping_closure_rejects_unsafe_values_in_aggregate_and_conversion_slots() {
+    for (declaration, needs_proof_diagnostic) in [
+        (
+            "let list<point<Logic>> fs ← [fn (point<Bit> x) ∴ external(x)]",
+            true,
+        ),
+        (
+            "let tuple<point<Logic>, signed> pair ← [fn (point<Bit> x) ∴ external(x), 1]",
+            true,
+        ),
+        (
+            "let point<Logic> f ← (fn (point<Bit> x) ∴ external(x)) ↦ point<Logic>",
+            false,
+        ),
+    ] {
+        let source = format!(
+            r#"
+space Bit {{ axis bool value ∈ [false, true] }}
+space Logic = Bit → Bit
+fn external(point<Bit> x) → point<Bit> ∴ x
+main {{ {declaration} }}
+"#
+        );
+        let fixture = analyze_source_en(&source);
+        assert!(!fixture.success(), "accepted {declaration}");
+        if needs_proof_diagnostic {
+            expect_error_diag(&fixture, DiagnosticId::SpaceMappingClosureUnproven);
+        }
+    }
+}
+
+#[test]
+fn mapping_closure_rejects_unproven_refined_codomain() {
+    let fixture = analyze_source_en(
+        r#"
+space Bit { axis bool value ∈ [false, true] }
+space TrueBit = Bit { without value ≡ false }
+space Logic = Bit → TrueBit
+main {
+    let point<Logic> bad ← fn (point<Bit> x) ∴ Bit[0]
+}
+"#,
+    );
+    assert!(!fixture.success());
+}
+
 fn find_space<'a>(fixture: &'a AnalyzedFixture, name: &str) -> (DefId, &'a HirSpaceDecl) {
     let hir = fixture.result.hir.as_ref().expect("expected HIR");
     hir.items
