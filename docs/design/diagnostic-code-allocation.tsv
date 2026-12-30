@@ -2125,3 +2125,4 @@ E2036	SpaceMapElementUnsupported	Error			active
 E2037	SpaceRelationNotProvable	Error			active
 E2038	RationalOperatorRefused	Error			active
 E2039	SpaceMappingNotImplemented	Error			active
+E2040	SpaceMappingClosureUnproven	Error			active

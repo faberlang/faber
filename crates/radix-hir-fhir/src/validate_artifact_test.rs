@@ -53,6 +53,328 @@ fn valid_artifact_passes_with_and_without_nested_providers() {
 }
 
 #[test]
+fn point_typed_closure_is_refused_in_root_and_provider() {
+    use radix_types::{AppliedArg, Primitive, SpaceRef, Type};
+
+    let mut root = text_stub_artifact();
+    let def = root.hir.items[0].def_id;
+    let mut types = TypeTable::new();
+    let named = types.point(SpaceRef::Named(def));
+    let point = types.point(SpaceRef::Mapping {
+        domain: Box::new(SpaceRef::Named(def)),
+        codomain: Box::new(SpaceRef::Named(def)),
+    });
+    let alias = types.intern(Type::Alias(def, point));
+    let int = types.primitive(Primitive::Int);
+    let applied = types.intern(Type::Applied(alias, vec![AppliedArg::Type(int)]));
+    let parameter = types.intern(Type::Param(radix_lexer::Symbol(0)));
+    let generic_alias = types.intern(Type::Alias(def, parameter));
+    let unresolved = types.intern(Type::Applied(generic_alias, vec![AppliedArg::Type(point)]));
+    root.types = types.snapshot();
+    for closure_ty in [named, point, alias, applied, unresolved] {
+        let closure = HirExpression {
+            id: HirId(1),
+            kind: HirExpressionKind::Closure(
+                Vec::new(),
+                None,
+                None,
+                Box::new(HirExpression {
+                    id: HirId(2),
+                    kind: HirExpressionKind::Empty,
+                    ty: None,
+                    span: Span::default(),
+                }),
+            ),
+            ty: Some(closure_ty),
+            span: Span::default(),
+        };
+        if let HirItemKind::Function(func) = &mut root.hir.items[0].kind {
+            func.body = Some(HirBlock::simple(
+                Vec::new(),
+                Some(Box::new(closure.clone())),
+                Span::default(),
+            ));
+        }
+        assert!(matches!(
+            assert_matching_err(&root),
+            HirArtifactError::MalformedSnapshot {
+                kind: "closure admission",
+                ..
+            }
+        ));
+
+        let mut outer = text_stub_artifact();
+        let mut provider = provider_unit(types.snapshot());
+        if let ProviderCarriageEntryWire::Unit(unit) = &mut provider {
+            unit.hir.entry = Some(HirBlock::simple(
+                Vec::new(),
+                Some(Box::new(closure)),
+                Span::default(),
+            ));
+        }
+        outer.provider_units.insert("provider".to_owned(), provider);
+        assert!(matches!(
+            assert_matching_err(&outer),
+            HirArtifactError::MalformedSnapshot {
+                kind: "closure admission",
+                ..
+            }
+        ));
+    }
+}
+
+#[test]
+fn forged_closure_types_are_refused_in_point_slots() {
+    use radix_types::{Primitive, SpaceRef};
+    for forged in [false, true] {
+        for returns in [false, true] {
+            let mut root = text_stub_artifact();
+            let def = root.hir.items[0].def_id;
+            let mut types = TypeTable::new();
+            let point = types.point(SpaceRef::Named(def));
+            let ordinary = types.primitive(Primitive::Int);
+            root.types = types.snapshot();
+            let closure = HirExpression {
+                id: HirId(1),
+                kind: HirExpressionKind::Closure(
+                    Vec::new(),
+                    None,
+                    None,
+                    Box::new(HirExpression {
+                        id: HirId(2),
+                        kind: HirExpressionKind::Empty,
+                        ty: None,
+                        span: Span::default(),
+                    }),
+                ),
+                ty: forged.then_some(ordinary),
+                span: Span::default(),
+            };
+            if let HirItemKind::Function(func) = &mut root.hir.items[0].kind {
+                if returns {
+                    func.ret_ty = Some(point);
+                    func.body = Some(HirBlock::simple(
+                        Vec::new(),
+                        Some(Box::new(closure)),
+                        Span::default(),
+                    ));
+                } else {
+                    func.body = Some(HirBlock::simple(
+                        vec![radix_hir::HirStatement {
+                            id: HirId(3),
+                            kind: radix_hir::HirStatementKind::Local(radix_hir::HirLocal {
+                                def_id: DefId(USER_DEF_ID_BASE + 1),
+                                name: radix_lexer::Symbol(0),
+                                ty: Some(point),
+                                init: Some(closure),
+                                mutable: false,
+                                is_await: false,
+                                runtime_provided: false,
+                                await_store: None,
+                                size: radix_hir::HirLocalSize::None,
+                            }),
+                            span: Span::default(),
+                        }],
+                        None,
+                        Span::default(),
+                    ));
+                }
+            }
+            assert!(matches!(
+                assert_matching_err(&root),
+                HirArtifactError::MalformedSnapshot {
+                    kind: "closure admission",
+                    ..
+                }
+            ));
+            let mut provider = provider_unit(types.snapshot());
+            if let ProviderCarriageEntryWire::Unit(unit) = &mut provider {
+                unit.hir = root.hir.clone();
+            }
+            let mut outer = text_stub_artifact();
+            outer.provider_units.insert("provider".to_owned(), provider);
+            assert!(matches!(
+                assert_matching_err(&outer),
+                HirArtifactError::MalformedSnapshot {
+                    kind: "closure admission",
+                    ..
+                }
+            ));
+        }
+    }
+}
+
+#[test]
+fn point_call_arguments_and_tuple_fields_reject_forged_closures_but_unrelated_closures_pass() {
+    use radix_types::{FuncSig, ParamType, Primitive, SemanticParamMode, SpaceRef, Type};
+    for point_argument in [false, true] {
+        for tuple in [false, true] {
+            let mut root = text_stub_artifact();
+            let def = root.hir.items[0].def_id;
+            let mut types = TypeTable::new();
+            let point = types.point(SpaceRef::Named(def));
+            let alias = types.intern(Type::Alias(def, point));
+            let int = types.primitive(Primitive::Int);
+            let expected = if point_argument { alias } else { int };
+            let signature = types.function(FuncSig {
+                type_params: vec![],
+                params: vec![ParamType {
+                    ty: expected,
+                    mode: SemanticParamMode::Owned,
+                    optional: false,
+                    sponte: false,
+                }],
+                ret: point,
+                err: None,
+                is_async: false,
+                is_generator: false,
+                is_capturing: false,
+                is_pure: false,
+                is_readonly: false,
+                is_static: false,
+            });
+            let tuple_ty = types.intern(Type::Tuple(vec![expected]));
+            root.types = types.snapshot();
+            let closure = HirExpression {
+                id: HirId(2),
+                kind: HirExpressionKind::Closure(
+                    vec![],
+                    None,
+                    None,
+                    Box::new(HirExpression {
+                        id: HirId(3),
+                        kind: HirExpressionKind::Empty,
+                        ty: None,
+                        span: Span::default(),
+                    }),
+                ),
+                ty: None,
+                span: Span::default(),
+            };
+            let expr = if tuple {
+                HirExpression {
+                    id: HirId(1),
+                    kind: HirExpressionKind::Tuple(vec![closure], None),
+                    ty: Some(tuple_ty),
+                    span: Span::default(),
+                }
+            } else {
+                HirExpression {
+                    id: HirId(1),
+                    kind: HirExpressionKind::Call(
+                        Box::new(HirExpression {
+                            id: HirId(4),
+                            kind: HirExpressionKind::Path(def),
+                            ty: Some(signature),
+                            span: Span::default(),
+                        }),
+                        vec![],
+                        vec![radix_hir::HirCallArg {
+                            name: None,
+                            spread: false,
+                            marker: None,
+                            expr: closure,
+                            span: Span::default(),
+                        }],
+                        None,
+                    ),
+                    ty: Some(point),
+                    span: Span::default(),
+                }
+            };
+            if let HirItemKind::Function(func) = &mut root.hir.items[0].kind {
+                func.ret_ty = if tuple { None } else { Some(point) };
+                func.body = Some(HirBlock::simple(
+                    vec![],
+                    Some(Box::new(expr)),
+                    Span::default(),
+                ));
+            }
+            if point_argument {
+                assert!(matches!(
+                    assert_matching_err(&root),
+                    HirArtifactError::MalformedSnapshot {
+                        kind: "closure admission",
+                        ..
+                    }
+                ));
+            } else {
+                validate_hir_artifact(&root).expect("unrelated closure is not a point value");
+            }
+        }
+    }
+}
+
+#[test]
+fn struct_point_field_rejects_forged_closure() {
+    use radix_types::{SpaceRef, Type};
+    let mut root = text_stub_artifact();
+    let space = root.hir.items[0].def_id;
+    let structure = DefId(USER_DEF_ID_BASE + 1);
+    let mut types = TypeTable::new();
+    let point = types.point(SpaceRef::Named(space));
+    let alias = types.intern(Type::Alias(space, point));
+    root.types = types.snapshot();
+    root.hir.items.push(radix_hir::HirItem {
+        id: HirId(10),
+        def_id: structure,
+        annotations: vec![],
+        span: Span::default(),
+        kind: HirItemKind::Struct(radix_hir::HirStruct {
+            name: radix_lexer::Symbol(0),
+            type_params: vec![],
+            methods: vec![],
+            implements: vec![],
+            fields: vec![radix_hir::HirField {
+                def_id: DefId(USER_DEF_ID_BASE + 2),
+                name: radix_lexer::Symbol(0),
+                ty: alias,
+                modifier: None,
+                sponte: false,
+                annotations: vec![],
+                init: None,
+                span: Span::default(),
+            }],
+        }),
+    });
+    let closure = HirExpression {
+        id: HirId(2),
+        kind: HirExpressionKind::Closure(
+            vec![],
+            None,
+            None,
+            Box::new(HirExpression {
+                id: HirId(3),
+                kind: HirExpressionKind::Empty,
+                ty: None,
+                span: Span::default(),
+            }),
+        ),
+        ty: None,
+        span: Span::default(),
+    };
+    if let HirItemKind::Function(func) = &mut root.hir.items[0].kind {
+        func.body = Some(HirBlock::simple(
+            vec![],
+            Some(Box::new(HirExpression {
+                id: HirId(1),
+                kind: HirExpressionKind::Struct(structure, vec![(radix_lexer::Symbol(0), closure)]),
+                ty: None,
+                span: Span::default(),
+            })),
+            Span::default(),
+        ));
+    }
+    assert!(matches!(
+        assert_matching_err(&root),
+        HirArtifactError::MalformedSnapshot {
+            kind: "closure admission",
+            ..
+        }
+    ));
+}
+
+#[test]
 fn rejects_schema_and_wire_shape_mismatch_identically() {
     let mut bad_schema = text_stub_artifact();
     bad_schema.schema_version = SCHEMA_VERSION + 1;

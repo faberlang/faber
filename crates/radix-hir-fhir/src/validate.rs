@@ -574,6 +574,8 @@ fn validate_interner(rows: &[String]) -> Result<(), HirArtifactError> {
 /// The caller must keep `types` and `type_count` coherent and supply the matching
 /// symbol/extent lengths; bounds checks do not establish arena provenance.
 struct IntegrityChecks<'a> {
+    /// Declarations in this unit, for contextual aggregate field types.
+    hir: &'a radix_hir::HirModule,
     /// Matching type slots, used when a check must inspect a signature's scalar carrier.
     types: &'a [radix_types::Type],
     /// Accepted local/imported identities, plus carried definitions in the root context.
@@ -1270,6 +1272,7 @@ fn validate_referential_integrity_inner(
 
     let variant_registry = collect_variant_registry(&artifact.hir, &artifact.resolver);
     let checks = IntegrityChecks {
+        hir: &artifact.hir,
         types: artifact.types.types(),
         def_registry: &def_registry,
         variant_registry: &variant_registry,

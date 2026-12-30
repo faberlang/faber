@@ -73,6 +73,9 @@ impl FunctionBuilder<'_> {
         body: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        if self.reject_point_closure(expr) {
+            return None;
+        }
         let return_ty = ret_ty
             .map(|ty| MirType::semantic(*ty))
             .or_else(|| self.infer_closure_return_ty(body, expr))?;
@@ -330,6 +333,9 @@ impl FunctionBuilder<'_> {
         expected_return: MirType,
         expected_params: usize,
     ) -> Option<MirCallee> {
+        if matches!(closure.kind, HirExpressionKind::Closure(..)) && self.reject_point_closure(closure) {
+            return None;
+        }
         let HirExpressionKind::Closure(params, ret_ty, err_ty, body) = &closure.kind else {
             let Some(mut callback_ty) = closure.ty else {
                 self.errors
@@ -417,6 +423,36 @@ impl FunctionBuilder<'_> {
             environment,
             environment_id,
         }))
+    }
+
+    /// Mapping points need their own representation; ordinary closure lowering is not one.
+    fn reject_point_closure(&mut self, expr: &HirExpression) -> bool {
+        let Some(mut ty) = expr.ty else { return false };
+        let mut applied = false;
+        for _ in 0..self.types.type_count() {
+            match self.types.get(ty) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
+                Type::Applied(base, _) => {
+                    applied = true;
+                    ty = *base;
+                }
+                Type::Point(_) => {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "closure-backed mapping points"));
+                    return true;
+                }
+                // Substitution is unavailable here, so this may resolve to a mapping point.
+                Type::Param(_) if applied => {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "unresolved applied closure type"));
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+        self.errors
+            .push(MirError::unsupported(expr.span, "cyclic closure type"));
+        true
     }
 
     /// Build a nested function and transfer its successful body and auxiliary data.
