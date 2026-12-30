@@ -296,6 +296,20 @@ impl FunctionBuilder<'_> {
         {
             return Some(MirOperand::Place(MirPlace::local(*local)));
         }
+        if !self.device.lane_point_nested_fields.is_empty() {
+            let mut path = vec![name];
+            let mut cursor = object;
+            while let HirExpressionKind::Field(inner, field) = &cursor.kind {
+                path.push(*field);
+                cursor = inner;
+            }
+            if let HirExpressionKind::Path(binding) = cursor.kind {
+                path.reverse();
+                if let Some(local) = self.device.lane_point_nested_fields.get(&(binding, path)) {
+                    return Some(MirOperand::Place(MirPlace::local(*local)));
+                }
+            }
+        }
         if let Some(lanes) = self.vector_coordinate_lanes(object.ty, name) {
             let place = self.lower_projectable_place(object)?;
             let ty = self.expr_ty(expr)?;

@@ -696,6 +696,9 @@ pub(in crate::lower) struct DeviceBodyState {
     pub(in crate::lower) slice_views: FxHashMap<DefId, place::DeviceSliceView>,
     /// Scalarized coordinates of point binders in a virtual space lane.
     pub(in crate::lower) lane_point_fields: FxHashMap<(DefId, Symbol), MirLocalId>,
+    /// Scalarized nested coordinates of point binders in a virtual space lane,
+    /// keyed by `(binding, path)` (e.g. `(p, [sender, team])`).
+    pub(in crate::lower) lane_point_nested_fields: FxHashMap<(DefId, Vec<Symbol>), MirLocalId>,
     /// The pre-scanned top-level `thread lane` region of a device kernel body. Owns
     /// `returned_grid_reduction` so a grid-reduction flag cannot exist without a lane region.
     pub(in crate::lower) lane: Option<lane_form::LaneRegion>,
@@ -713,6 +716,7 @@ impl DeviceBodyState {
             air_coordinates: false,
             slice_views: FxHashMap::default(),
             lane_point_fields: FxHashMap::default(),
+            lane_point_nested_fields: FxHashMap::default(),
             lane: None,
             lane_positive_size_params: FxHashSet::default(),
         }
