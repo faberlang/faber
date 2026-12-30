@@ -2701,3 +2701,96 @@ fn convert_he_round_trips_between_en_he_and_la() {
             .expect("converted output must reparse under target pack");
     }
 }
+
+#[test]
+fn convert_reverse_range_round_trips_across_translated_locales() {
+    use super::super::format::{converted_source_for_write, format_session};
+    use radix::module::driver::faber_format::test_gate::assert_canonical_reparses_with;
+    use radix::module::driver::{reemit_faber, split_frontmatter};
+
+    let path = Path::new("roundtrip_reverse_range.fab");
+    let source = concat!(
+        "+++\nlocale = \"en\"\n+++\n",
+        "fn sum_reverse() → signed {\n",
+        "    mut signed total ← 0\n",
+        "    for reverse 0 ‥ 5 let x {\n",
+        "        total ← total + x\n",
+        "    }\n",
+        "    return total\n",
+        "}\n\n",
+        "main {\n",
+        "    assert sum_reverse() ≡ 10\n",
+        "}\n",
+    );
+
+    let en_pack = faber_cli::package::embedded_conversion_locale_pack("en").expect("en pack");
+    let en_session = format_session(path, None, source).expect("en source session");
+    let translated_ids = radix::module::locale::installed_locale_registry().translated_ids();
+    assert!(
+        !translated_ids.is_empty(),
+        "expected at least one installed translated locale pack"
+    );
+
+    for target in translated_ids {
+        let pack =
+            faber_cli::package::embedded_conversion_locale_pack(target).expect("target pack");
+        assert!(
+            !pack.keyword_fallbacks().contains(&"retro"),
+            "locale pack `{target}` is missing a `retro` keyword row"
+        );
+        let retro_surface = pack.contextual_keyword_surface("retro");
+
+        let to_target = reemit_faber(&en_session, &pack, "roundtrip_reverse_range.fab", source);
+        assert!(
+            to_target.success(),
+            "en -> {target} reverse-range conversion failed: {:?}",
+            to_target.diagnostics
+        );
+        let target_code = to_target.output.expect("converted target output").code;
+        let target_doc = converted_source_for_write(path, source, &target_code, target)
+            .expect("target write pipeline");
+        let target_body = split_frontmatter(&target_doc)
+            .expect("split target frontmatter")
+            .body;
+        let expected_range = format!("{retro_surface} 0 ‥ 5");
+        assert!(
+            target_body.contains(&expected_range),
+            "expected {target} conversion to contain `{expected_range}`:\n{target_doc}"
+        );
+        assert_canonical_reparses_with(
+            target_body,
+            &format!("{target} reverse-range conversion"),
+            Some(&pack),
+        )
+        .unwrap_or_else(|err| panic!("{target} reverse-range output failed to reparse: {err}"));
+
+        let target_session = format_session(path, None, &target_doc).expect("target session");
+        let back_to_en = reemit_faber(
+            &target_session,
+            &en_pack,
+            "roundtrip_reverse_range.fab",
+            &target_doc,
+        );
+        assert!(
+            back_to_en.success(),
+            "{target} -> en reverse-range conversion failed: {:?}",
+            back_to_en.diagnostics
+        );
+        let en_code = back_to_en.output.expect("round-tripped en output").code;
+        let en_doc =
+            converted_source_for_write(path, &target_doc, &en_code, "en").expect("en write");
+        let en_body = split_frontmatter(&en_doc)
+            .expect("split en frontmatter")
+            .body;
+        assert!(
+            en_body.contains("for reverse 0 ‥ 5 let x"),
+            "expected {target} -> en round-trip to preserve `for reverse 0 ‥ 5 let x`:\n{en_doc}"
+        );
+        assert_canonical_reparses_with(
+            en_body,
+            &format!("{target} -> en reverse-range round-trip"),
+            Some(&en_pack),
+        )
+        .unwrap_or_else(|err| panic!("{target} -> en output failed to reparse: {err}"));
+    }
+}
