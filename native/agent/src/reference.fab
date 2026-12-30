@@ -1,0 +1,51 @@
++++ toml
+locale = "en"
+
++++ faber
+# Reference-history operations used only by explicitly opted-in hosts.
+import from "norma:json"
+import from "norma:value"
+import from "./compiler"
+
+@ public
+class Stats {
+    let signed chars
+    let bool tools
+}
+
+@ public
+fn flush(mut list<value> messages) → void ⇥ string {
+    for from messages let message {
+        let json doc ↤ message
+        let string ? ← compiler.reference_append(json.stringify(doc))
+    }
+    messages ← empty
+}
+
+@ public
+fn stats() → Stats ⇥ string {
+    let json doc ← json.parse(compiler.reference_stats())
+    let value root ↤ doc
+    let signed chars ↤ (value.get(root, "chars")) ⊥ 0
+    let bool tools ↤ (value.get(root, "tools")) ⊥ false
+    return Stats { chars ← chars, tools ← tools }
+}
+
+@ public
+fn read() → list<value> ⇥ string {
+    let json doc ← json.parse(compiler.reference_read())
+    let value root ↤ doc
+    let list<value> messages ↤ (value.get(root, "messages")) ⊥ empty
+    return messages
+}
+
+@ public
+fn replace(signed lo, signed hi, value summary) → void ⇥ string {
+    mut map<string, value> req ← empty
+    req["lo"] ↤ lo
+    req["hi"] ↤ hi
+    req["summary"] ← summary
+    let value tree ↤ req
+    let json doc ↤ tree
+    let string ? ← compiler.reference_replace(json.stringify(doc))
+}

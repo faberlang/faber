@@ -16,6 +16,13 @@ pub enum Role {
 /// bytes so that the store never needs to reinterpret or normalize them.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum Content {
+    /// One complete provider message, retained without normalization.
+    RawMessage {
+        role: Role,
+        body: Vec<u8>,
+        call_ids: Vec<String>,
+        result_id: Option<String>,
+    },
     Message {
         role: Role,
         origin: String,
@@ -35,8 +42,67 @@ pub enum Content {
 }
 
 impl Content {
+    /// Validate one provider message and derive exchange metadata from its wire.
+    pub fn raw_message(body: Vec<u8>) -> Result<Self, String> {
+        let value: serde_json::Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
+        let role = match value.get("role").and_then(serde_json::Value::as_str) {
+            Some("system") => Role::System,
+            Some("user") => Role::User,
+            Some("assistant") => Role::Assistant,
+            Some("tool") => Role::Tool,
+            _ => return Err("unsupported history role".into()),
+        };
+        let mut call_ids = Vec::new();
+        if let Some(calls) = value.get("tool_calls").filter(|v| !v.is_null()) {
+            if role != Role::Assistant {
+                return Err("tool calls require assistant role".into());
+            }
+            for call in calls.as_array().ok_or("invalid tool calls")? {
+                let id = call
+                    .get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|id| !id.is_empty())
+                    .ok_or("invalid tool call ID")?;
+                call_ids.push(id.to_owned());
+            }
+        }
+        let result_id = if role == Role::Tool {
+            Some(
+                value
+                    .get("tool_call_id")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|id| !id.is_empty())
+                    .ok_or("invalid tool result ID")?
+                    .to_owned(),
+            )
+        } else {
+            if value.get("tool_call_id").is_some() {
+                return Err("tool result ID requires tool role".into());
+            }
+            None
+        };
+        Ok(Self::RawMessage {
+            role,
+            body,
+            call_ids,
+            result_id,
+        })
+    }
+
     fn byte_len(&self) -> Option<usize> {
         let parts: &[usize] = match self {
+            Self::RawMessage {
+                body,
+                call_ids,
+                result_id,
+                ..
+            } => {
+                return call_ids.iter().try_fold(
+                    body.len()
+                        .checked_add(result_id.as_ref().map_or(0, String::len))?,
+                    |sum, id| sum.checked_add(id.len()),
+                );
+            }
             Self::Message { origin, body, .. } => &[origin.len(), body.len()],
             Self::AssistantCall {
                 origin,
@@ -107,6 +173,11 @@ impl HistoryStore {
 
     /// Admit one reference. Quotas and process-wide exhaustion fail before mutation.
     pub fn append(&mut self, content: Content) -> Result<HistoryRef, String> {
+        if let Content::RawMessage { body, .. } = &content
+            && Self::validate_raw(&content, body).is_err()
+        {
+            return Err("invalid raw history metadata".to_owned());
+        }
         if self.references.len() >= self.budget.max_references {
             return Err("history reference budget exceeded".to_owned());
         }
@@ -133,6 +204,13 @@ impl HistoryStore {
         self.references.insert(reference, payload);
         self.bytes = bytes;
         Ok(reference)
+    }
+
+    fn validate_raw(content: &Content, body: &[u8]) -> Result<(), String> {
+        if &Content::raw_message(body.to_vec())? != content {
+            return Err("invalid raw history metadata".into());
+        }
+        Ok(())
     }
 
     /// Read only references currently owned by this store.
@@ -247,7 +325,48 @@ fn validate_exchanges(
     let mut calls: HashMap<&str, (std::collections::VecDeque<bool>, bool)> = HashMap::new();
     for (index, entry) in entries.iter().enumerate() {
         let selected = range.contains(&index);
-        match entry.content.as_ref() {
+        let content = entry.content.as_ref();
+        if let Content::RawMessage {
+            role,
+            call_ids,
+            result_id,
+            ..
+        } = content
+        {
+            if selected && *role == Role::System {
+                return Err("cannot replace system instruction".to_owned());
+            }
+            for call_id in call_ids {
+                if selected && call_id.is_empty() {
+                    return Err("invalid history call ID".to_owned());
+                }
+                let (pending, ambiguous) = calls.entry(call_id).or_default();
+                if !pending.is_empty() {
+                    if selected || pending.iter().any(|selected| *selected) {
+                        return Err("ambiguous history exchange".to_owned());
+                    }
+                    *ambiguous = true;
+                }
+                pending.push_back(selected);
+            }
+            if let Some(call_id) = result_id {
+                let (pending, ambiguous) = calls.entry(call_id).or_default();
+                let call_selected = pending.pop_front();
+                if selected && (call_id.is_empty() || *ambiguous) {
+                    return Err("ambiguous history result".to_owned());
+                }
+                if call_selected.is_some_and(|inside| inside != selected)
+                    || (selected && call_selected.is_none())
+                {
+                    return Err("missing or split history exchange".to_owned());
+                }
+                if pending.is_empty() {
+                    *ambiguous = false;
+                }
+            }
+            continue;
+        }
+        match content {
             Content::Message {
                 role: Role::System, ..
             } if selected => return Err("cannot replace system instruction".to_owned()),
@@ -280,6 +399,7 @@ fn validate_exchanges(
                 }
             }
             Content::Message { .. } => {}
+            Content::RawMessage { .. } => unreachable!(),
         }
     }
     if calls
@@ -298,6 +418,14 @@ pub struct ConversationView {
 }
 
 impl ConversationView {
+    /// Create an empty view sharing this session's accounting scope.
+    #[must_use]
+    pub fn empty_view(&self) -> Self {
+        Self {
+            store: Arc::clone(&self.store),
+            entries: Arc::new(Vec::new()),
+        }
+    }
     /// Append a new entry, subject to the session budget.
     pub fn append(&mut self, content: Content) -> Result<HistoryRef, String> {
         let mut store = self
@@ -333,6 +461,9 @@ impl ConversationView {
         if !matches!(
             &summary,
             Content::Message {
+                role: Role::User,
+                ..
+            } | Content::RawMessage {
                 role: Role::User,
                 ..
             }

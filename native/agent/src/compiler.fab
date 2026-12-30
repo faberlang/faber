@@ -71,3 +71,33 @@ fn drain_for_inbox(bool hosted) async → string ⇥ string {
 fn complete(string body) async → string ⇥ string {
     return call 'faber:agent/complete' (body) ↦ string
 }
+
+@ public
+fn reference_append(string wire) → string ⇥ string {
+    return call 'faber:agent/history_append' (wire) ↦ string
+}
+
+@ public
+fn reference_stats() → string ⇥ string {
+    return call 'faber:agent/history_stats' ("") ↦ string
+}
+
+@ public
+fn reference_read() → string ⇥ string {
+    return call 'faber:agent/history_read' ("") ↦ string
+}
+
+@ public
+fn reference_replace(string wire) → string ⇥ string {
+    return call 'faber:agent/history_replace' (wire) ↦ string
+}
+
+@ public
+fn reference_complete(string wire) async → string ⇥ string {
+    return call 'faber:agent/reference_complete' (wire) ↦ string
+}
+
+@ public
+fn reference_aux_complete(string wire) async → string ⇥ string {
+    return call 'faber:agent/reference_aux_complete' (wire) ↦ string
+}

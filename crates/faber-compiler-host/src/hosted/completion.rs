@@ -4,7 +4,7 @@ use crate::catalog::Catalog;
 use crate::history::{Content, ConversationView, HistoryRef, HistorySnapshot};
 use crate::{AgentHandle, HandleKind};
 use std::collections::{HashMap, VecDeque};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, Weak};
 
 /// Upper bound for the credential-free model selector stored per call.
@@ -84,9 +84,28 @@ struct Request {
 struct Entry {
     request: Arc<Request>,
     admitted: bool,
-    reply: Sender<Settlement>,
+    reply: Box<dyn FnOnce(Settlement) + Send>,
 }
 type Notify = dyn Fn(Correlation) + Send + Sync;
+/// A non-owning cancellation capability for a submitted call.
+pub struct CompletionCancellation {
+    correlation: Correlation,
+    state: Weak<Mutex<State>>,
+    notify: Arc<Notify>,
+}
+impl CompletionCancellation {
+    pub fn cancel(&self) -> bool {
+        self.state.upgrade().is_some_and(|state| {
+            settle(
+                &state,
+                self.correlation,
+                Settlement::Cancelled,
+                false,
+                &self.notify,
+            )
+        })
+    }
+}
 #[derive(Default)]
 struct State {
     queue: VecDeque<Correlation>,
@@ -98,7 +117,7 @@ struct State {
 pub struct CompletionSession {
     id: AgentHandle,
     capacity: usize,
-    view: ConversationView,
+    view: Arc<Mutex<ConversationView>>,
     catalog: Arc<Catalog>,
     state: Arc<Mutex<State>>,
     notify: Arc<Notify>,
@@ -108,6 +127,16 @@ impl CompletionSession {
     /// released. It may run on a provider thread and must be nonblocking.
     pub fn new(
         view: ConversationView,
+        catalog: Arc<Catalog>,
+        capacity: usize,
+        notify: impl Fn(Correlation) + Send + Sync + 'static,
+    ) -> Result<Self, String> {
+        Self::new_shared(Arc::new(Mutex::new(view)), catalog, capacity, notify)
+    }
+    /// Share a view with session-scoped read-only tools. Mutations must be
+    /// coordinated by the owner of the session.
+    pub fn new_shared(
+        view: Arc<Mutex<ConversationView>>,
         catalog: Arc<Catalog>,
         capacity: usize,
         notify: impl Fn(Correlation) + Send + Sync + 'static,
@@ -123,15 +152,75 @@ impl CompletionSession {
     }
     /// Append to this session's owned view without accepting foreign references.
     pub fn append(&mut self, content: Content) -> Result<HistoryRef, String> {
-        self.view.append(content)
+        self.view
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .append(content)
+    }
+    pub fn snapshot(&self) -> HistorySnapshot {
+        self.view
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .snapshot()
+    }
+    pub(crate) fn empty_view(&self) -> ConversationView {
+        self.view
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .empty_view()
+    }
+    pub fn fork_prefix(&self, len: usize) -> Result<ConversationView, String> {
+        self.view
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .fork_prefix(len)
+    }
+    pub fn replace_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        summary: Content,
+    ) -> Result<HistoryRef, String> {
+        self.view
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace_range(range, summary)
     }
     /// Keep only a prefix already owned by this session.
     pub fn retain_prefix(&mut self, len: usize) -> Result<(), String> {
-        self.view = self.view.fork_prefix(len)?;
+        let mut view = self
+            .view
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *view = view.fork_prefix(len)?;
         Ok(())
     }
     /// Accept a call and retain its immutable snapshot until settlement.
     pub fn submit(&self, settings: GenerationSettings) -> Result<CompletionTicket, String> {
+        let (reply, receiver) = mpsc::channel();
+        let correlation = self.submit_callback(settings, move |settlement| {
+            drop(reply.send(settlement));
+        })?;
+        Ok(CompletionTicket {
+            correlation,
+            receiver,
+        })
+    }
+
+    /// Submit with a nonblocking one-shot settlement callback.
+    pub fn submit_callback(
+        &self,
+        settings: GenerationSettings,
+        reply: impl FnOnce(Settlement) + Send + 'static,
+    ) -> Result<Correlation, String> {
+        self.submit_snapshot_callback(self.snapshot(), settings, reply)
+    }
+
+    pub(crate) fn submit_snapshot_callback(
+        &self,
+        history: HistorySnapshot,
+        settings: GenerationSettings,
+        reply: impl FnOnce(Settlement) + Send + 'static,
+    ) -> Result<Correlation, String> {
         if settings.model.len() > MAX_MODEL_BYTES {
             return Err("completion model selector too long".into());
         }
@@ -146,24 +235,20 @@ impl CompletionSession {
             session: self.id,
             call: AgentHandle::allocate(HandleKind::Event)?,
         };
-        let (reply, receiver) = mpsc::channel();
         state.entries.insert(
             correlation,
             Entry {
                 request: Arc::new(Request {
-                    history: self.view.snapshot(),
+                    history,
                     catalog: Arc::clone(&self.catalog),
                     settings,
                 }),
                 admitted: false,
-                reply,
+                reply: Box::new(reply),
             },
         );
         state.queue.push_back(correlation);
-        Ok(CompletionTicket {
-            correlation,
-            receiver,
-        })
+        Ok(correlation)
     }
     /// Admit the next live call in FIFO order.
     pub fn admit_next(&self) -> Option<AdmittedCompletion> {
@@ -179,6 +264,13 @@ impl CompletionSession {
             state: Arc::downgrade(&self.state),
             notify: Arc::clone(&self.notify),
         })
+    }
+    pub fn cancellation(&self, correlation: Correlation) -> CompletionCancellation {
+        CompletionCancellation {
+            correlation,
+            state: Arc::downgrade(&self.state),
+            notify: Arc::clone(&self.notify),
+        }
     }
     /// Cancel only a live call belonging to this session.
     pub fn cancel(&self, ticket: &CompletionTicket) -> bool {
@@ -293,7 +385,9 @@ fn settle(
 fn deliver(entry: Entry, settlement: Settlement) {
     let Entry { request, reply, .. } = entry;
     drop(request);
-    drop(reply.send(settlement));
+    drop(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+        || reply(settlement),
+    )));
 }
 
 fn notify(notifier: &Arc<Notify>, correlation: Correlation) {
