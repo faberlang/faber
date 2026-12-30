@@ -8,6 +8,8 @@ use radix_kir_lower::device_program::{DeviceProgramBuildOptions, DeviceProgramLi
 use radix_kir_lower::grid_recipe::{GridOperands, grid_operands, lower_grid_kernel};
 #[path = "common/cpu_scan_extrema.rs"]
 mod cpu_scan_extrema;
+#[path = "common/main_without_prints.rs"]
+mod main_without_prints;
 use radix_mir_lower::lower::{MirLoweringOptions, lower_analyzed_unit};
 use radix_runtime_contract::display_tokens::DisplayTokens;
 use radix_semantic::analyzed_application::{AnalysisStamp, AnalyzedModuleApplicationView};
@@ -18,19 +20,14 @@ use radix_target::Target as CodegenTarget;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// The `+++ faber` section of a corpus case.
+/// The `+++ faber` section of a corpus case, stripped of Norma console prints
+/// for the single-module lowering harness.
 fn case_source(case: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus")
         .join(case);
     let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{case}: {error}"));
-    let start = text
-        .find("+++ faber\n")
-        .unwrap_or_else(|| panic!("{case}: no faber section"))
-        + "+++ faber\n".len();
-    let body = &text[start..];
-    let end = body.find("\n+++ ").map_or(body.len(), |end| end + 1);
-    body[..end].to_owned()
+    main_without_prints::body(&text)
 }
 
 /// Parse and analyze the case's `+++ faber` section with its locale pack.
@@ -167,9 +164,9 @@ fn grouped_extremum_source_reaches_cpu_kir_with_its_empty_fallback() {
         let (operands, _) =
             grid_operands_of(case, &case_source(case), name).expect("source grid operands");
         assert_eq!(operands.group_empty, Some(fallback));
-        assert_eq!((operands.source, operands.output), (0, 1));
+        assert_eq!((operands.source, operands.output), (Some(0), 1));
         let elems = BTreeMap::from([
-            (operands.source, ScalarType::F32),
+            (operands.source.expect("source binding"), ScalarType::F32),
             (operands.output, ScalarType::F32),
         ]);
         let programs = lower_grid_kernel(
@@ -207,7 +204,7 @@ fn grouped_integer_extremum_lowers_and_runs_on_cpu_kir() {
             grid_operands_of(case, &source, name).expect("integer source grid operands");
         assert_eq!(operands.group_empty, Some(fallback));
         let elems = BTreeMap::from([
-            (operands.source, ScalarType::I32),
+            (operands.source.expect("source binding"), ScalarType::I32),
             (operands.output, ScalarType::I32),
         ]);
         let programs = lower_grid_kernel(
@@ -235,7 +232,7 @@ fn grouped_integer_extremum_lowers_and_runs_on_cpu_kir() {
     // constant is never the fold identity its GPU form requires.
     let (operands, _) = grid_operands_of(case, &source, "largest").unwrap();
     let elems = BTreeMap::from([
-        (operands.source, ScalarType::I32),
+        (operands.source.expect("source binding"), ScalarType::I32),
         (operands.output, ScalarType::I32),
     ]);
     let error = lower_grid_kernel(
@@ -313,9 +310,9 @@ fn grouped_reductions_copy_to_mutable_output_through_cpu_kir() {
     ] {
         let (operands, _) =
             grid_operands_of(case, &case_source(case), name).expect("copy-into operands");
-        assert_eq!((operands.source, operands.output), (0, 1));
+        assert_eq!((operands.source, operands.output), (Some(0), 1));
         let elems = BTreeMap::from([
-            (operands.source, ScalarType::F32),
+            (operands.source.expect("source binding"), ScalarType::F32),
             (operands.output, ScalarType::F32),
         ]);
         let programs = lower_grid_kernel(
@@ -370,7 +367,7 @@ fn grouped_exact_sum_accepts_a_proven_quotient_key() {
     let (operands, _) = grid_operands_of(case, &case_source(case), "halves")
         .expect("quotient key fits the two buckets");
     let elems = BTreeMap::from([
-        (operands.source, ScalarType::F32),
+        (operands.source.expect("source binding"), ScalarType::F32),
         (operands.output, ScalarType::F32),
     ]);
     let programs = lower_grid_kernel(
@@ -404,7 +401,7 @@ fn returned_quotient_sum_uses_direct_exact_output() {
     let (operands, _) = grid_operands_of(case, &source, "halves").unwrap();
     assert!(!operands.cpu_only_group_copy && operands.cpu_only_group_key);
     let elems = BTreeMap::from([
-        (operands.source, ScalarType::F32),
+        (operands.source.expect("source binding"), ScalarType::F32),
         (operands.output, ScalarType::F32),
     ]);
     let programs = lower_grid_kernel(
@@ -449,7 +446,7 @@ fn returned_identity_sum_keeps_the_staged_high_cardinality_path() {
     assert!(!operands.declared_body);
     assert!(!operands.cpu_only_group_copy && !operands.cpu_only_group_key);
     let elems = BTreeMap::from([
-        (operands.source, ScalarType::F32),
+        (operands.source.expect("source binding"), ScalarType::F32),
         (operands.output, ScalarType::F32),
     ]);
     let programs = lower_grid_kernel(
@@ -494,7 +491,7 @@ fn newly_admitted_exact_copy_sum_limits_bucket_rescans() {
         let (operands, _) = grid_operands_of(case, &source, "halves").unwrap();
         assert!(operands.cpu_only_group_copy && operands.cpu_only_group_key);
         let elems = BTreeMap::from([
-            (operands.source, ScalarType::F32),
+            (operands.source.expect("source binding"), ScalarType::F32),
             (operands.output, ScalarType::F32),
         ]);
         let result = lower_grid_kernel(
@@ -561,7 +558,7 @@ fn exact_rescan_limit_applies_to_copy_and_quotient_independently() {
             (copy, quotient)
         );
         let elems = BTreeMap::from([
-            (operands.source, ScalarType::F32),
+            (operands.source.expect("source binding"), ScalarType::F32),
             (operands.output, ScalarType::F32),
         ]);
         assert!(matches!(
@@ -618,7 +615,7 @@ fn cpu_only_grouped_forms_keep_their_gpu_refusals() {
     ] {
         let (operands, _) = grid_operands_of(case, &case_source(case), name).unwrap();
         let elems = BTreeMap::from([
-            (operands.source, ScalarType::F32),
+            (operands.source.expect("source binding"), ScalarType::F32),
             (operands.output, ScalarType::F32),
         ]);
         for target in [
@@ -653,7 +650,7 @@ fn returned_quotient_extremum_stays_refused_on_gpu() {
     assert!(operands.cpu_only_group_key);
     assert!(!operands.cpu_only_group_copy);
     let elems = BTreeMap::from([
-        (operands.source, ScalarType::F32),
+        (operands.source.expect("source binding"), ScalarType::F32),
         (operands.output, ScalarType::F32),
     ]);
     let cpu = lower_grid_kernel(
@@ -831,13 +828,13 @@ fn grouped_captured_keys_lower_and_run_on_cpu_kir() {
                 name: "b1".to_owned(),
                 elem: ScalarType::I32,
                 axes: vec![0],
-                static_count: None,
-                static_extents: None,
+                static_count: Some(LANES as u64),
+                static_extents: Some(vec![LANES as u64]),
             }],
             "{entry}: the key captures the read-only key tensor"
         );
         let elems = BTreeMap::from([
-            (operands.source, elem),
+            (operands.source.expect("source binding"), elem),
             (operands.output, elem),
             (1, ScalarType::I32),
         ]);
@@ -892,7 +889,7 @@ fn grouped_captured_keys_lower_and_run_on_cpu_kir() {
     let (operands, _) = grid_operands_of(case, &source, "total").expect("sum operands");
     assert_eq!(operands.group_captures.len(), 1);
     let elems = BTreeMap::from([
-        (operands.source, ScalarType::F32),
+        (operands.source.expect("source binding"), ScalarType::F32),
         (operands.output, ScalarType::F32),
         (1, ScalarType::I32),
     ]);
@@ -945,7 +942,7 @@ fn captured_key_outside_its_bucket_faults() {
         "behavior/device-programs/grouped-extremum-and-sum-reductions-over-many-lanes/main.fab";
     let (operands, _) = grid_operands_of(case, &case_source(case), "top").expect("operands");
     let elems = BTreeMap::from([
-        (operands.source, ScalarType::F32),
+        (operands.source.expect("source binding"), ScalarType::F32),
         (operands.output, ScalarType::F32),
         (1, ScalarType::I32),
     ]);

@@ -515,6 +515,27 @@ if printf '%s\n' "$files" | grep -Eq '^(native/norma/src/crypto\.fab|scripta/cry
   python3 scripta/crypto-boundary-test.py || exit 1
 fi
 if [ -n "$crates" ]; then
+  target_dir="${CARGO_TARGET_DIR:-$root/target}"
+  # Stage-0 generated native sources (radix-target-fab): bootstrap once if absent in a fresh slot.
+  if [ -z "${FABER_GENERATED_NATIVE_DIR:-}" ] && [ ! -s "$target_dir/generated-native/radix-target.rs" ] && [ -x scripta/generate-native ]; then
+    echo "check-changed: bootstrapping Stage-0 native sources (radix-target)"
+    ./scripta/generate-native radix-target || { echo "check-changed: Stage-0 native generation failed"; exit 1; }
+  fi
+  # Stage-1 faber-thin: crates that invoke emitters-gen/stage1_build.rs (faber-gen-*,
+  # faber-bundle, faber-lir-bridge, faber-compiler-host) fail closed when no faber-thin binary
+  # or pre-generated cache is present in the worker slot's target dir.
+  needs_thin=0
+  for c in $crates; do
+    case "$c" in
+      faber-gen-*|faber-bundle|faber-lir-bridge|faber-compiler-host) needs_thin=1; break ;;
+    esac
+  done
+  if [ "$needs_thin" = 1 ] && [ -z "${FABER_THIN_BIN:-}" ] && [ -z "${FABER_GENERATED_EMITTERS_DIR:-}" ] \
+     && [ ! -f "$target_dir/release/faber-thin" ] && [ ! -f "$target_dir/debug/faber-thin" ]; then
+    echo "check-changed: bootstrapping Stage-1 faber-thin"
+    cargo build --locked -p faber-bundle --bin faber-thin --no-default-features --features emit-rust,prebuilt-clif-runtime --quiet \
+      || { echo "check-changed: faber-thin bootstrap failed"; exit 1; }
+  fi
   echo "check-changed: cargo check --locked$pkgs $fargs --all-targets"
   cargo check --locked $pkgs $fargs --all-targets --quiet || { echo "check-changed: cargo check failed"; exit 1; }
   # Note: cargo check --all-targets already type-checks libs, bins, and tests without linking
