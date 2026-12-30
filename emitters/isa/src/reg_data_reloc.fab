@@ -19,12 +19,7 @@ fn macho_bytes() → list<b8> {
     let list<signed> arm_words ← [0xd28009a0, 0xd65f03c0]
     let list<signed> ro_bytes ← [0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11]
     let list<signed> rw_bytes ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    let list<macho.DefinedSym> syms ← [
-        macho.DefinedSym { name ← "_ret77", section ← macho.SectionKind.Text, offset ← 0, global ← true },
-        macho.DefinedSym { name ← "Lfaber_ro_val", section ← macho.SectionKind.Const, offset ← 0, global ← false },
-        macho.DefinedSym { name ← "_ptr_table", section ← macho.SectionKind.Data, offset ← 0, global ← true },
-        macho.DefinedSym { name ← "_bss_slot", section ← macho.SectionKind.Bss, offset ← 0, global ← true }
-    ]
+    let list<macho.DefinedSym> syms ← [macho.DefinedSym { name ← "_ret77", section ← macho.SectionKind.Text, offset ← 0, global ← true }, macho.DefinedSym { name ← "Lfaber_ro_val", section ← macho.SectionKind.Const, offset ← 0, global ← false }, macho.DefinedSym { name ← "_ptr_table", section ← macho.SectionKind.Data, offset ← 0, global ← true }, macho.DefinedSym { name ← "_bss_slot", section ← macho.SectionKind.Bss, offset ← 0, global ← true }]
     let list<macho.DataReloc> relocs ← [macho.DataReloc { offset ← 0, symbol ← "Lfaber_ro_val" }, macho.DataReloc { offset ← 8, symbol ← "_ret77" }]
     let macho.MachOInput input ← macho.MachOInput { text_words ← arm_words, const_data ← ro_bytes, const_align ← 16, rw_data ← rw_bytes, rw_data_align ← 16, bss_size ← 16, bss_align ← 16, defined ← syms, text_relocs ← [], data_relocs ← relocs }
     return macho.to_b8_list(macho.emit_arm64_object(input))
@@ -35,12 +30,7 @@ fn elf_bytes() → list<b8> {
     let list<signed> code ← [0xb8, 0x4d, 0x00, 0x00, 0x00, 0xc3]
     let list<signed> ro_bytes ← [0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11]
     let list<signed> rw_bytes ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    let list<elf.DefinedSym> syms ← [
-        elf.DefinedSym { name ← "ret77", section ← elf.SectionKind.Text, offset ← 0, size ← 6, global ← true },
-        elf.DefinedSym { name ← ".Lfaber_ro_val", section ← elf.SectionKind.Rodata, offset ← 0, size ← 8, global ← false },
-        elf.DefinedSym { name ← "ptr_table", section ← elf.SectionKind.Data, offset ← 0, size ← 16, global ← true },
-        elf.DefinedSym { name ← "bss_slot", section ← elf.SectionKind.Bss, offset ← 0, size ← 16, global ← true }
-    ]
+    let list<elf.DefinedSym> syms ← [elf.DefinedSym { name ← "ret77", section ← elf.SectionKind.Text, offset ← 0, size ← 6, global ← true }, elf.DefinedSym { name ← ".Lfaber_ro_val", section ← elf.SectionKind.Rodata, offset ← 0, size ← 8, global ← false }, elf.DefinedSym { name ← "ptr_table", section ← elf.SectionKind.Data, offset ← 0, size ← 16, global ← true }, elf.DefinedSym { name ← "bss_slot", section ← elf.SectionKind.Bss, offset ← 0, size ← 16, global ← true }]
     let list<elf.TextReloc> relocs ← [elf.TextReloc { offset ← 0, symbol ← ".Lfaber_ro_val", kind ← elf.X86_64RelocKind.Abs64, addend ← 0 }, elf.TextReloc { offset ← 8, symbol ← "ret77", kind ← elf.X86_64RelocKind.Abs64, addend ← 0 }]
     let elf.ElfInput input ← elf.ElfInput { text_bytes ← code, rodata ← ro_bytes, rodata_align ← 16, rw_data ← rw_bytes, rw_data_align ← 16, bss_size ← 16, bss_align ← 16, defined ← syms, text_relocs ← [], data_relocs ← relocs }
     return macho.to_b8_list(elf.emit_x86_64_object(input))
@@ -69,7 +59,9 @@ fn accessor_bytes(bool apple) → list<b8> {
 main {
     let list<string> args ← process.argv()
 
-    if args.length() ≢ 2 and args.length() ≢ 4 then panic "usage: fsh reg_data_reloc.fab MACHO ELF [MACHO_ACCESSOR ELF_ACCESSOR]"
+    if args.length() ≢ 2 and args.length() ≢ 4 {
+        panic "usage: fsh reg_data_reloc.fab MACHO ELF [MACHO_ACCESSOR ELF_ACCESSOR]"
+    }
 
     do {
         fs.write_bytes(args[0], macho_bytes())
@@ -80,7 +72,9 @@ main {
             fs.write_bytes(args[3], accessor_bytes(false))
         }
     }
-    catch err { panic "cannot write relocation objects" }
+    catch err {
+        panic "cannot write relocation objects"
+    }
 }
 
 +++ faber test

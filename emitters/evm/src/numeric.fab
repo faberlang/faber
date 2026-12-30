@@ -54,31 +54,17 @@ class Scalar {
 }
 
 fn err_scalar(string issue, string shape) → Scalar {
-    return Scalar {
-        kind ← SCALAR_ERR,
-        lo ← 0,
-        hi ← 0,
-        policy ← POLICY_TRAPPING,
-        err_issue ← issue,
-        err_shape ← shape
-    }
+    return Scalar { kind ← SCALAR_ERR, lo ← 0, hi ← 0, policy ← POLICY_TRAPPING, err_issue ← issue, err_shape ← shape }
 }
 
 fn int_scalar(i128 lo, i128 hi, signed policy) → Scalar {
-    return Scalar {
-        kind ← SCALAR_INT,
-        lo ← lo,
-        hi ← hi,
-        policy ← policy,
-        err_issue ← "",
-        err_shape ← ""
-    }
+    return Scalar { kind ← SCALAR_INT, lo ← lo, hi ← hi, policy ← policy, err_issue ← "", err_shape ← "" }
 }
 
 fn pow2_i128(signed count) → i128 {
     mut i128 val ← 1
 
-    for range 0 ‥ count let ? {
+    for range 0 ‥ count {
         val ← val * 2
     }
 
@@ -92,7 +78,7 @@ fn i128_min_val() → i128 {
 
 fn i128_max_val() → i128 {
     let i128 half ← pow2_i128(126)
-    return (half - 1) + half
+    return half - 1 + half
 }
 
 fn named_width_bounds(string w, signed policy) → Scalar {
@@ -166,7 +152,9 @@ fn parse_policy(string name) → signed {
 fn primitive_scalar(string p) → Scalar {
     if p ≡ "bool" then return Scalar { kind ← SCALAR_BOOL, lo ← 0, hi ← 1, policy ← POLICY_TRAPPING, err_issue ← "", err_shape ← "" }
 
-    if p ≡ "void" or p ≡ "never" then return Scalar { kind ← SCALAR_VOID, lo ← 0, hi ← 0, policy ← POLICY_TRAPPING, err_issue ← "", err_shape ← "" }
+    if p ≡ "void" or p ≡ "never" {
+        return Scalar { kind ← SCALAR_VOID, lo ← 0, hi ← 0, policy ← POLICY_TRAPPING, err_issue ← "", err_shape ← "" }
+    }
 
     if p ≡ "int" then return int_scalar(MIN_BOUND, I64_MAX_BOUND, POLICY_TRAPPING)
 
@@ -180,7 +168,9 @@ fn ranged_int_scalar(sexp.Tree htree, list<signed> ks) → Scalar {
     let i128 lo ← mir.parse_i128_atom(htree, ks[3])
     let i128 hi ← mir.parse_i128_atom(htree, ks[4])
 
-    if lo ≽ MIN_BOUND and hi ≼ MAX_BOUND then return int_scalar(lo, hi, pol)
+    if lo ≽ MIN_BOUND and hi ≼ MAX_BOUND {
+        return int_scalar(lo, hi, pol)
+    }
 
     return err_scalar("unsupported_type_not_yet", "ranged-int")
 }
@@ -189,13 +179,21 @@ fn scalar_from_node(sexp.Tree htree, signed nid) → Scalar {
     let string tag ← mir.head_sym(htree, nid)
     let list<signed> ks ← sexp.kids_of(htree, nid)
 
-    if tag ≡ "primitive" and ks.length() ≽ 2 then return primitive_scalar(sexp.text(htree, ks[1]))
+    if tag ≡ "primitive" and ks.length() ≽ 2 {
+        return primitive_scalar(sexp.text(htree, ks[1]))
+    }
 
-    if tag ≡ "sized-numeric" and ks.length() ≽ 3 and sexp.text(htree, ks[1]) ≡ "int" then return width_bounds(htree, ks[2], POLICY_TRAPPING)
+    if tag ≡ "sized-numeric" and ks.length() ≽ 3 and sexp.text(htree, ks[1]) ≡ "int" {
+        return width_bounds(htree, ks[2], POLICY_TRAPPING)
+    }
 
-    if tag ≡ "modular-word" and ks.length() ≽ 2 then return width_bounds(htree, ks[1], POLICY_WRAPPING)
+    if tag ≡ "modular-word" and ks.length() ≽ 2 {
+        return width_bounds(htree, ks[1], POLICY_WRAPPING)
+    }
 
-    if tag ≡ "saturating-word" and ks.length() ≽ 2 then return width_bounds(htree, ks[1], POLICY_SATURATING)
+    if tag ≡ "saturating-word" and ks.length() ≽ 2 {
+        return width_bounds(htree, ks[1], POLICY_SATURATING)
+    }
 
     if tag ≡ "ranged-int" then return ranged_int_scalar(htree, ks)
 
@@ -206,7 +204,9 @@ fn scalar_from_node(sexp.Tree htree, signed nid) → Scalar {
 fn scalar(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → Scalar {
     let signed peeled ← hir.peel_type(htree, type_nodes, ty_id)
 
-    if peeled ≺ 0 or peeled ≽ type_nodes.length() then return err_scalar("unsupported_type_not_yet", "unknown type")
+    if peeled ≺ 0 or peeled ≽ type_nodes.length() {
+        return err_scalar("unsupported_type_not_yet", "unknown type")
+    }
 
     return scalar_from_node(htree, type_nodes[peeled])
 }
@@ -222,7 +222,9 @@ fn is_wide_staged_width(sexp.Tree htree, signed wnode) → bool {
 fn staged(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → Scalar {
     let signed peeled ← hir.peel_type(htree, type_nodes, ty_id)
 
-    if peeled ≺ 0 or peeled ≽ type_nodes.length() then return err_scalar("unsupported_type_not_yet", "unknown type")
+    if peeled ≺ 0 or peeled ≽ type_nodes.length() {
+        return err_scalar("unsupported_type_not_yet", "unknown type")
+    }
 
     let signed nid ← type_nodes[peeled]
     let list<signed> ks ← sexp.kids_of(htree, nid)
@@ -242,7 +244,9 @@ fn is_named_int_width(string w) → bool {
 fn modular_word_key(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → string {
     let signed resolved ← hir.resolve_alias(htree, type_nodes, ty_id)
 
-    if resolved ≺ 0 or resolved ≽ type_nodes.length() then return ""
+    if resolved ≺ 0 or resolved ≽ type_nodes.length() {
+        return ""
+    }
 
     let signed nid ← type_nodes[resolved]
 
@@ -275,14 +279,18 @@ fn modular_word_key(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → 
 fn fits_signed_bits(i128 val, signed bits) → bool {
     if bits ≡ 128 then return true
 
-    if bits ≺ 2 or bits ≻ 127 or bits ≡ 64 then return false
+    if bits ≺ 2 or bits ≻ 127 or bits ≡ 64 {
+        return false
+    }
 
     let i128 half ← pow2_i128(bits - 1)
     return val ≽ -half and val ≼ half - 1
 }
 
 fn fits_unsigned_bits(i128 val, signed bits) → bool {
-    if bits ≺ 1 or bits ≻ 127 or bits ≡ 64 then return false
+    if bits ≺ 1 or bits ≻ 127 or bits ≡ 64 {
+        return false
+    }
 
     let i128 lim ← pow2_i128(bits) - 1
     return val ≽ 0 and val ≼ lim
@@ -335,11 +343,17 @@ fn abi_width_name(string w) → string {
 }
 
 fn abi_width_node(sexp.Tree htree, string tag, list<signed> ks) → signed {
-    if tag ≡ "sized-numeric" and ks.length() ≽ 3 and sexp.text(htree, ks[1]) ≡ "int" then return ks[2]
+    if tag ≡ "sized-numeric" and ks.length() ≽ 3 and sexp.text(htree, ks[1]) ≡ "int" {
+        return ks[2]
+    }
 
-    if (tag ≡ "modular-word" or tag ≡ "saturating-word") and ks.length() ≽ 2 then return ks[1]
+    if (tag ≡ "modular-word" or tag ≡ "saturating-word") and ks.length() ≽ 2 {
+        return ks[1]
+    }
 
-    if tag ≡ "ranged-int" and ks.length() ≽ 3 then return ks[2]
+    if tag ≡ "ranged-int" and ks.length() ≽ 3 {
+        return ks[2]
+    }
 
     return -1
 }
@@ -360,7 +374,9 @@ fn abi_type_name(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → str
 
         if p ≡ "bool" then return "bool"
 
-        if p ≡ "void" or p ≡ "never" then return "void"
+        if p ≡ "void" or p ≡ "never" {
+            return "void"
+        }
 
         if p ≡ "int" then return "int64"
 
@@ -369,7 +385,9 @@ fn abi_type_name(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → str
 
     let signed wnode ← abi_width_node(htree, tag, ks)
 
-    if wnode ≽ 0 and sexp.is_symbol(htree, wnode) then return abi_width_name(sexp.text(htree, wnode))
+    if wnode ≽ 0 and sexp.is_symbol(htree, wnode) {
+        return abi_width_name(sexp.text(htree, wnode))
+    }
 
     return ""
 }

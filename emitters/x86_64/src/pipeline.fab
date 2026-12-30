@@ -354,7 +354,9 @@ fn disambiguate_candidate(string base, signed func_id, signed prev_cnt, set<stri
 fn apply_func_symbol_prefix(string raw_base, string fname, bool is_reserved, bool is_primary_export, bool has_main, bool is_import_collision) → string {
     if is_reserved then return "faber_user_" + raw_base
 
-    if ¬ fname.is_empty() and ¬ is_primary_export and (has_main or is_import_collision) then return "faber_fn_" + raw_base
+    if ¬ fname.is_empty() and ¬ is_primary_export and (has_main or is_import_collision) {
+        return "faber_fn_" + raw_base
+    }
 
     return raw_base
 }
@@ -405,7 +407,9 @@ fn collect_export_pairs(ir.Module mod, mut set<string> used_syms) → set<string
     mut set<string> export_pairs ← empty
 
     for from mod.entries let e {
-        if e.kind ⊭ none and e.kind ≡ ir.EntryKind.Main then continue
+        if e.kind ⊭ none and e.kind ≡ ir.EntryKind.Main {
+            continue
+        }
 
         let string ename ← sanitize_symbol(e.name)
 
@@ -456,9 +460,7 @@ fn check_legalize_ready(legalize.LegalizedFunc lf) → void ⇥ PipelineError {
     if ¬ lf.refusals.is_empty() then throw pipe_err("legalize", legalize.format_legalize_error(lf.refusals[0]))
 
     for from lf.requirements let req {
-        if ¬ req.symbol.starts_with("__faber_isa_") {
-            throw pipe_err("legalize", "unresolved runtime requirement `§{sym}`: §{reason}"(sym: req.symbol, reason: req.reason))
-        }
+        if ¬ req.symbol.starts_with("__faber_isa_") then throw pipe_err("legalize", "unresolved runtime requirement `§{sym}`: §{reason}"(sym: req.symbol, reason: req.reason))
     }
 }
 
@@ -883,7 +885,9 @@ fn is_scalar_int_inst_typed(ir.Inst inst, map<signed, ir.ScalarTy> val_tys) → 
     for from ir.inst_used_vals(inst) let u {
         let ir.ScalarTy ∪ none uty ← val_tys.get(u)
 
-        if uty ⊭ none and (uty ≡ ir.ScalarTy.I128 or is_fp_or_vec(uty)) then return false
+        if uty ⊭ none and (uty ≡ ir.ScalarTy.I128 or is_fp_or_vec(uty)) {
+            return false
+        }
     }
 
     return true
@@ -1020,7 +1024,9 @@ fn try_emit_fused_block_branch(mut encode.CodeBuf fn_buf, select_int.SelectCtx i
 fn try_emit_int_pair(mut encode.CodeBuf fn_buf, select_int.SelectCtx ictx, list<ir.Inst> insts, signed i, signed inst_count, map<signed, ir.ScalarTy> val_tys) → bool ⇥ PipelineError {
     if i + 1 ≽ inst_count then return false
 
-    if ¬ is_scalar_int_inst_typed(insts[i], val_tys) or ¬ is_scalar_int_inst_typed(insts[i + 1], val_tys) then return false
+    if ¬ is_scalar_int_inst_typed(insts[i], val_tys) or ¬ is_scalar_int_inst_typed(insts[i + 1], val_tys) {
+        return false
+    }
 
     do {
         return select_int.try_select_int_inst_pair(mut fn_buf, ictx, insts[i], insts[i + 1])
@@ -1156,7 +1162,9 @@ fn append_export_alias_syms(ir.Module mod, ModuleSymbols syms, map<signed, signe
     if syms.has_main then return
 
     for from mod.entries let ex {
-        if ex.kind ⊭ none and ex.kind ≡ ir.EntryKind.Main then continue
+        if ex.kind ⊭ none and ex.kind ≡ ir.EntryKind.Main {
+            continue
+        }
 
         let string ename ← sanitize_symbol(ex.name)
 

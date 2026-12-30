@@ -273,7 +273,9 @@ class CodeBuf {
             }
         }
 
-        if ¬ emitted then self.movz(rd, 0, 0)
+        if ¬ emitted {
+            self.movz(rd, 0, 0)
+        }
     }
 
     fn add_imm(signed rd, signed rn, signed imm12) → void {
@@ -286,7 +288,9 @@ class CodeBuf {
 
     fn add_offset(signed rd, signed rn, signed offset, signed scratch) → void {
         if offset ≡ 0 {
-            if rd ≢ rn then self.mov_x64(rd, rn)
+            if rd ≢ rn {
+                self.mov_x64(rd, rn)
+            }
 
             return
         }
@@ -344,9 +348,15 @@ class CodeBuf {
         let signed imm12 ← (off / width) ∧ 0xFFF
         mut signed base ← 0xf9400000
 
-        if width ≡ 1 then base ← 0x39400000
-        elif width ≡ 2 then base ← 0x79400000
-        elif width ≡ 4 then base ← 0xb9400000
+        if width ≡ 1 {
+            base ← 0x39400000
+        }
+        elif width ≡ 2 {
+            base ← 0x79400000
+        }
+        elif width ≡ 4 {
+            base ← 0xb9400000
+        }
 
         self.emit(base ∨ (imm12 ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
     }
@@ -355,9 +365,15 @@ class CodeBuf {
         let signed imm12 ← (off / width) ∧ 0xFFF
         mut signed base ← 0xf9000000
 
-        if width ≡ 1 then base ← 0x39000000
-        elif width ≡ 2 then base ← 0x79000000
-        elif width ≡ 4 then base ← 0xb9000000
+        if width ≡ 1 {
+            base ← 0x39000000
+        }
+        elif width ≡ 2 {
+            base ← 0x79000000
+        }
+        elif width ≡ 4 {
+            base ← 0xb9000000
+        }
 
         self.emit(base ∨ (imm12 ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
     }
@@ -709,7 +725,9 @@ fn pick_edge_scratch(list<copies.ParallelCopy> transfers) → copies.Location �
     mut list<copies.ParallelCopy> active ← empty
 
     for from transfers let t {
-        if ¬ copies.loc_eq(t.src, t.dst) then active.append(t)
+        if ¬ copies.loc_eq(t.src, t.dst) {
+            active.append(t)
+        }
     }
 
     if active.length() ≺ 2 then return null
@@ -1159,7 +1177,9 @@ fn load_val(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, frame.F
 
     match a.location {
         case reg_plan.ValueLocation.Reg let reg {
-            if reg.id ≢ dst then cb.mov_x64(dst, reg.id)
+            if reg.id ≢ dst {
+                cb.mov_x64(dst, reg.id)
+            }
         }
         case reg_plan.ValueLocation.Spill let ?, ?, ? {
             let signed width ← ir.scalar_ty_bytes(a.ty)
@@ -1216,7 +1236,9 @@ fn store_val(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, frame.
 
     match a.location {
         case reg_plan.ValueLocation.Reg let reg {
-            if reg.id ≢ src then cb.mov_x64(reg.id, src)
+            if reg.id ≢ src {
+                cb.mov_x64(reg.id, src)
+            }
         }
         case reg_plan.ValueLocation.Spill let ?, ?, ? {
             let signed width ← ir.scalar_ty_bytes(a.ty)
@@ -1413,9 +1435,7 @@ fn emit_mem_op(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, fram
             cb.adrp_add_symbol(base_byte_off, ADDR_SCRATCH0, sym)
             base_reg ← ADDR_SCRATCH0
         }
-        case storage.AddressSpace.LinearMemory {
-            base_reg ← val_in_reg(mut cb, assigns, fp, acc.base_ref, ADDR_SCRATCH0)
-        }
+        case storage.AddressSpace.LinearMemory then base_reg ← val_in_reg(mut cb, assigns, fp, acc.base_ref, ADDR_SCRATCH0)
         case storage.AddressSpace.OpaqueHandle then throw "aarch64-isa-abi [opaque-handle]: cannot dereference opaque handle"
     }
 
@@ -1614,7 +1634,9 @@ fn emit_convert_op(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, 
 
             mask_narrow(mut cb, dst_ty, dst)
 
-            if dst_ty ≡ ir.ScalarTy.I32 then cb.mov_w32(dst, dst)
+            if dst_ty ≡ ir.ScalarTy.I32 {
+                cb.mov_w32(dst, dst)
+            }
         }
         case ir.ConvertOp.ZExt {
             match sa.ty {
@@ -1680,7 +1702,9 @@ fn emit_scalar_inst(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns,
             let signed r_src ← val_in_reg(mut cb, assigns, fp, src, SCRATCH0)
             let signed dst ← dest_reg_or(assigns, inst.result, SCRATCH0)
 
-            if dst ≢ r_src then cb.mov_x64(dst, r_src)
+            if dst ≢ r_src {
+                cb.mov_x64(dst, r_src)
+            }
 
             store_if_spilled(mut cb, assigns, fp, inst.result, dst)
         }
