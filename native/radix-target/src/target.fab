@@ -1,5 +1,38 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Source of Truth and Stage-0 Boundary}
+\texttt{native/radix-target/src/target.fab} is the Faber-authored source for
+the Stage-0 \texttt{radix-target-fab} crate
+(\texttt{crates/radix-target-fab/}), generated out-of-tree by
+\texttt{scripta/generate-native radix-target} and wrapped by
+\texttt{crates/radix-target/src/lib.rs}. Preserve all public enum, variant,
+and function names expected by that Rust bridge.
+
+\subsection*{Delegation Split}
+\begin{itemize}
+  \item \textbf{Delegated to Faber:} \texttt{crates/radix-target/src/lib.rs}
+        forwards spelling and import-word parsing, nearest-word suggestions,
+        source-language and device-target checks, kernel/range/resource/CLI/list-window/unbounded-loop
+        predicates, package MIR routing, and \texttt{supports\_leaf} to the
+        generated functions here.
+  \item \textbf{Maintained in Rust:} \texttt{as\_str},
+        \texttt{availability\_spellings}, \texttt{import\_words},
+        \texttt{int\_width\_admission}, \texttt{external\_emitter\_plugin},
+        \texttt{required\_feature}, \texttt{is\_available},
+        \texttt{supported\_leaves}, and several \texttt{const fn} predicates
+        stay in \texttt{crates/radix-target/src/lib.rs} (Cargo feature checks
+        and \texttt{const} APIs); keep the tables here synchronized with Rust
+        when targets or policies change.
+\end{itemize}
+
++++ faber
+# Faber-authored target identity and admission-policy core for Stage-0 `radix-target-fab`.
+# Wrapped by `crates/radix-target/src/lib.rs`; keep mirrored Rust tables in sync.
 import from "./leaf" let leaf_mod
 
+# Core target and policy enums.
 @ public
 enum Target {
     MirStepper,
@@ -40,6 +73,7 @@ enum OutputMode {
     Library
 }
 
+# Canonical listings, spellings, and import-word lookup.
 @ public
 fn target_all() → list<Target> {
     return [
@@ -164,6 +198,7 @@ fn target_import_words() → list<string> {
     return words
 }
 
+# Levenshtein distance for nearest-import-word diagnostics.
 fn abs_diff(signed a, signed b) → signed {
     if a ≽ b {
         return a - b
@@ -258,6 +293,7 @@ fn target_nearest_import_word(string word) → string ∪ none {
     return best_candidate
 }
 
+# Static capability and lowering-policy predicates.
 @ public
 fn target_supports_cross_module_numeric_specialize(Target target) → bool {
     match target {
@@ -458,6 +494,7 @@ fn target_lowers_ranged_list(Target target) → bool {
     return is_faber_execution_target(target) or target ≡ Target.MirClif or target ≡ Target.HirGo
 }
 
+# External emitter plugins, Cargo marker features, and leaf-admission tables.
 @ public
 fn target_external_emitter_plugin(Target target) → string ∪ none {
     match target {
