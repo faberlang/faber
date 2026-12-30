@@ -223,6 +223,7 @@ pub(super) struct Body<'a> {
     loop_stack: Vec<LoopFrame>,
     vector_result: Option<(super::types::VectorShape, Vec<VarId>)>,
     record_result: Option<(MirType, Vec<record::InlineRecordLeaf>)>,
+    subgroup_row: Option<(VarId, VarId)>,
 }
 
 /// The kernel body for `kernel.function`, with its variable declarations first,
@@ -270,6 +271,7 @@ pub(super) fn lower_body(
         scratch: body.scratch,
         facts: body.facts,
         proven: proven.into_output(),
+        subgroup_live: body.subgroup_row.map(|(_, live)| live),
     })
 }
 
@@ -318,6 +320,7 @@ impl<'a> Body<'a> {
             loop_stack: Vec::new(),
             vector_result: None,
             record_result: None,
+            subgroup_row: None,
             emit: KirEmitter::new(0, ProvenIndexCapture::enabled_from(u32::MAX)),
             scalars: ScalarSlots::default(),
             records: RecordSlots::default(),
@@ -359,6 +362,7 @@ impl<'a> Body<'a> {
             loop_stack: Vec::new(),
             vector_result: None,
             record_result: None,
+            subgroup_row: None,
             emit: KirEmitter::new(cursor.first_var, cursor.proven),
             scalars: ScalarSlots {
                 lane_vars: presets,
@@ -510,20 +514,55 @@ impl<'a> Body<'a> {
         // Widened before the product: a launch of more than 2^32 lanes must
         // not wrap in 32 bits.
         let wide = |value| convert(value, ScalarType::U64);
-        let position = if self.bindings().launch.mode.is_cooperative() {
-            Val {
-                expr: wide(expr::group_x()),
-                carrier: Carrier::UInt,
-            }
-        } else {
-            Val {
-                expr: expr::add(
-                    expr::mul(wide(expr::group_x()), wide(expr::group_size_x())),
-                    wide(expr::thread_x()),
-                ),
-                carrier: Carrier::UInt,
-            }
-        };
+        let position =
+            if let Some((_, subgroup_width, rows_per_group)) =
+                self.bindings().launch.mode.subgroup_schedule()
+            {
+                let cpu = self.mode.is_cpu_lane();
+                let outer_count =
+                    self.bindings().launch.outer_count.clone().ok_or_else(|| {
+                        internal("a subgroup group launch without an outer count")
+                    })?;
+                let outer_total = nested_reduce::size_to_u64_expr(&outer_count, cpu)?;
+                let raw_row_expr = nested_reduce::stage_add(
+                    nested_reduce::stage_mul(
+                        wide(expr::group_x()),
+                        expr::lit_u64(u64::from(rows_per_group)),
+                        cpu,
+                    ),
+                    wide(expr::div(expr::thread_x(), expr::lit_u32(subgroup_width))),
+                    cpu,
+                );
+                let raw_row = self.bind(Val {
+                    expr: raw_row_expr,
+                    carrier: Carrier::UInt,
+                });
+                let live = self.bind(Val {
+                    expr: expr::lt(raw_row.expr.clone(), outer_total),
+                    carrier: Carrier::Bool,
+                });
+                let row = self.bind(Val {
+                    expr: expr::select(live.expr.clone(), raw_row.expr, expr::lit_u64(0)),
+                    carrier: Carrier::UInt,
+                });
+                if let (Expr::Var(row_var), Expr::Var(live_var)) = (&row.expr, &live.expr) {
+                    self.subgroup_row = Some((*row_var, *live_var));
+                }
+                row
+            } else if self.bindings().launch.mode.is_cooperative() {
+                Val {
+                    expr: wide(expr::group_x()),
+                    carrier: Carrier::UInt,
+                }
+            } else {
+                Val {
+                    expr: expr::add(
+                        expr::mul(wide(expr::group_x()), wide(expr::group_size_x())),
+                        wide(expr::thread_x()),
+                    ),
+                    carrier: Carrier::UInt,
+                }
+            };
         let windowed = self
             .bindings()
             .launch

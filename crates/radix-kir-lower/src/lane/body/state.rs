@@ -132,27 +132,61 @@ pub(in crate::lane) enum LaunchMode {
     /// per outer lane, so `GroupId.x` is the lane and buffer stores belong to
     /// thread 0.
     Cooperative { width: u32 },
+    /// Subgroup-scheduled cooperative launch for pure-reduce strict-prefix
+    /// `thread group` bodies: `rows_per_group` outer coordinates share one
+    /// workgroup of `width` threads (one subgroup of `subgroup_width` lanes per
+    /// row). Inactive subgroups clamp their row to `0` so all lanes reach the
+    /// fold uniformly, and buffer stores guard on
+    /// `live && (thread_x() % subgroup_width == 0)`.
+    SubgroupCooperative {
+        width: u32,
+        subgroup_width: u32,
+        rows_per_group: u32,
+    },
 }
 
 impl LaunchMode {
     pub(super) fn is_cooperative(&self) -> bool {
-        matches!(self, Self::Cooperative { .. })
+        matches!(
+            self,
+            Self::Cooperative { .. } | Self::SubgroupCooperative { .. }
+        )
+    }
+
+    pub(super) fn subgroup_schedule(&self) -> Option<(u32, u32, u32)> {
+        match *self {
+            Self::SubgroupCooperative {
+                width,
+                subgroup_width,
+                rows_per_group,
+            } => Some((width, subgroup_width, rows_per_group)),
+            Self::Standard | Self::Windowed { .. } | Self::Cooperative { .. } => None,
+        }
     }
 
     pub(super) fn window_name(&self) -> Option<&str> {
         match self {
             Self::Windowed { window } => Some(window.as_str()),
-            Self::Standard | Self::Cooperative { .. } => None,
+            Self::Standard | Self::Cooperative { .. } | Self::SubgroupCooperative { .. } => None,
         }
     }
 
     /// Mode inherited by a helper inlined inside this body: the callee has no
     /// lane prologue of its own, so any spanned window is dropped, while a
-    /// cooperative workgroup width is inherited so stores stay on thread 0.
+    /// cooperative workgroup width is inherited so stores stay guarded.
     pub(super) fn for_inline_call(&self) -> Self {
         match self {
             Self::Standard | Self::Windowed { .. } => Self::Standard,
             Self::Cooperative { width } => Self::Cooperative { width: *width },
+            Self::SubgroupCooperative {
+                width,
+                subgroup_width,
+                rows_per_group,
+            } => Self::SubgroupCooperative {
+                width: *width,
+                subgroup_width: *subgroup_width,
+                rows_per_group: *rows_per_group,
+            },
         }
     }
 }
@@ -902,6 +936,9 @@ pub(in crate::lane) struct LoweredBody {
     pub scratch: Vec<radix_kir::Scratch>,
     pub facts: LoweringFacts,
     pub proven: ProvenIndexOutput,
+    /// For `LaunchMode::SubgroupCooperative`, the `bool` `VarId` indicating
+    /// whether the calling subgroup's outer coordinate is in range.
+    pub subgroup_live: Option<VarId>,
 }
 
 /// Inline-call state carried from a lowered helper term back into its caller.

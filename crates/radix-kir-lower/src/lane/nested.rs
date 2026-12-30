@@ -138,6 +138,372 @@ pub(super) fn group_suffix(kernel: &LaneKernel<'_>, group_axes: u8) -> Option<(u
     (group_axes < kernel.rank).then_some((group_axes, kernel.rank))
 }
 
+/// Rows folded per workgroup when scheduling a pure-reduce strict-prefix
+/// `thread group` body onto `FoldScope::Subgroup`, or `None` when `target`
+/// does not qualify (Cranelift, missing `Feature::SubgroupFold`, scalar
+/// subgroup width, or incompatible `gemv::rows_per_group` geometry).
+pub(super) fn subgroup_rows_per_group(target: &radix_kir::Target) -> Option<u32> {
+    if target.kind == radix_kir::TargetKind::Cranelift
+        || !target.supports(radix_kir::Feature::SubgroupFold)
+        || target.subgroup_width <= 1
+    {
+        return None;
+    }
+    crate::gemv::rows_per_group(target)
+}
+
+/// Whether a strict-prefix `thread group` body (`group_axes < kernel.rank`) is
+/// eligible for automatic 4-rows/workgroup `FoldScope::Subgroup` scheduling:
+///
+/// 1. The body has a structured form with no loops (no workgroup-strided
+///    `for ... thread lane` pass requiring a barrier or shared memory).
+/// 2. Every cooperative operation is an unordered, ungrouped `Nested`
+///    `ThreadReduce` fold in top-level (non-branch) control, and there is at
+///    least one such fold.
+/// 3. There are no direct `Call` statements (which could hide loops, barriers,
+///    or non-outer stores).
+/// 4. Every storage-buffer write targets the outer coordinate
+///    (`GlobalInvocationX`) with a single index projection (no cross-subgroup
+///    write hazard).
+pub(super) fn subgroup_eligible_group(kernel: &LaneKernel<'_>, group_axes: u8) -> bool {
+    if group_axes == 0 || group_axes >= kernel.rank {
+        return false;
+    }
+    let function = kernel.function;
+    let Ok(region) = radix_mir::structurize::structurize(function) else {
+        return false;
+    };
+    let mut outer_locals: HashSet<MirLocalId> = kernel
+        .signature
+        .builtin_inputs
+        .iter()
+        .filter(|input| input.builtin == radix_mir::MirKernelBuiltin::GlobalInvocationX)
+        .map(|input| input.local)
+        .collect();
+    if outer_locals.is_empty() {
+        return false;
+    }
+    let mut writable_buffers = HashSet::new();
+    let mut all_buffers = HashSet::new();
+    for resource in kernel
+        .signature
+        .resources_by_binding()
+        .filter(|r| r.kind == radix_mir::MirKernelResourceKind::StorageBuffer)
+    {
+        let Some(local) = resource.source_local else {
+            return false;
+        };
+        all_buffers.insert(local);
+        if resource.access != radix_mir::MirKernelResourceAccess::Read {
+            if resource.source_field().is_some() {
+                return false;
+            }
+            writable_buffers.insert(local);
+        }
+    }
+    let mut outer_temps: HashSet<radix_mir::MirTempId> = HashSet::new();
+    let mut fold_count = 0usize;
+    let mut ok = true;
+    let types = kernel.context.types.as_table();
+
+    fn is_tensor_ty(types: &radix_types::TypeTable, ty: radix_mir::MirType) -> bool {
+        matches!(
+            types.get(super::types::resolve(types, ty)),
+            radix_types::Type::Tensor(..)
+        )
+    }
+
+    fn is_outer_operand(
+        op: &MirOperand,
+        outer_locals: &HashSet<MirLocalId>,
+        outer_temps: &HashSet<radix_mir::MirTempId>,
+    ) -> bool {
+        match op {
+            MirOperand::Place(place) if place.projections.is_empty() => match place.base {
+                MirPlaceBase::Local(local) => outer_locals.contains(&local),
+                MirPlaceBase::Temp(temp) => outer_temps.contains(&temp),
+            },
+            _ => false,
+        }
+    }
+
+    fn check_store_target(
+        place: &radix_mir::MirPlace,
+        function: &MirFunction,
+        types: &radix_types::TypeTable,
+        writable_buffers: &HashSet<MirLocalId>,
+        all_buffers: &HashSet<MirLocalId>,
+        outer_locals: &HashSet<MirLocalId>,
+        outer_temps: &HashSet<radix_mir::MirTempId>,
+    ) -> bool {
+        if place.projections.is_empty() {
+            return match place.base {
+                MirPlaceBase::Local(local) => {
+                    !writable_buffers.contains(&local) && !all_buffers.contains(&local)
+                }
+                MirPlaceBase::Temp(_) => true,
+            };
+        }
+        match place.base {
+            MirPlaceBase::Local(local) if writable_buffers.contains(&local) => {
+                if place.projections.len() != 1 {
+                    return false;
+                }
+                matches!(
+                    &place.projections[0],
+                    radix_mir::MirProjection::Index(op)
+                        | radix_mir::MirProjection::ProvenIndex(op)
+                        if is_outer_operand(op, outer_locals, outer_temps)
+                )
+            }
+            MirPlaceBase::Local(local) => {
+                if all_buffers.contains(&local) {
+                    return false;
+                }
+                let local_ty = function.locals.iter().find(|l| l.id == local).map(|l| l.ty);
+                !local_ty.is_some_and(|ty| is_tensor_ty(types, ty))
+            }
+            MirPlaceBase::Temp(temp) => {
+                let temp_ty = function.temps.iter().find(|t| t.id == temp).map(|t| t.ty);
+                temp_ty.is_some_and(|ty| !is_tensor_ty(types, ty))
+            }
+        }
+    }
+
+    fn touches_writable(op: &MirOperand, writable_buffers: &HashSet<MirLocalId>) -> bool {
+        matches!(
+            op,
+            MirOperand::Place(place)
+                if matches!(place.base, MirPlaceBase::Local(local) if writable_buffers.contains(&local))
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn visit(
+        region: &radix_mir::structurize::Region,
+        in_branch: bool,
+        function: &MirFunction,
+        types: &radix_types::TypeTable,
+        writable_buffers: &HashSet<MirLocalId>,
+        all_buffers: &HashSet<MirLocalId>,
+        outer_locals: &mut HashSet<MirLocalId>,
+        outer_temps: &mut HashSet<radix_mir::MirTempId>,
+        fold_count: &mut usize,
+        ok: &mut bool,
+    ) {
+        use radix_mir::structurize::Region;
+        if !*ok {
+            return;
+        }
+        match region {
+            Region::Seq(items) => {
+                for item in items {
+                    visit(
+                        item,
+                        in_branch,
+                        function,
+                        types,
+                        writable_buffers,
+                        all_buffers,
+                        outer_locals,
+                        outer_temps,
+                        fold_count,
+                        ok,
+                    );
+                }
+            }
+            Region::If {
+                then_region,
+                else_region,
+                ..
+            } => {
+                let mut then_locals = outer_locals.clone();
+                let mut then_temps = outer_temps.clone();
+                let before_folds = *fold_count;
+                visit(
+                    then_region,
+                    true,
+                    function,
+                    types,
+                    writable_buffers,
+                    all_buffers,
+                    &mut then_locals,
+                    &mut then_temps,
+                    fold_count,
+                    ok,
+                );
+                let mut else_locals = outer_locals.clone();
+                let mut else_temps = outer_temps.clone();
+                visit(
+                    else_region,
+                    true,
+                    function,
+                    types,
+                    writable_buffers,
+                    all_buffers,
+                    &mut else_locals,
+                    &mut else_temps,
+                    fold_count,
+                    ok,
+                );
+                if *fold_count != before_folds {
+                    *ok = false;
+                    return;
+                }
+                outer_locals.retain(|l| then_locals.contains(l) && else_locals.contains(l));
+                outer_temps.retain(|t| then_temps.contains(t) && else_temps.contains(t));
+            }
+            Region::Loop { .. } => {
+                *ok = false;
+            }
+            Region::Block(id) => {
+                let Some(block) = function.block_by_id(*id) else {
+                    *ok = false;
+                    return;
+                };
+                for statement in &block.statements {
+                    match &statement.kind {
+                        MirStatementKind::Call { .. } => {
+                            *ok = false;
+                            return;
+                        }
+                        MirStatementKind::RuntimeCall { destination, call } => {
+                            let is_fold = match &call.intrinsic {
+                                MirIntrinsic::ThreadReduce(reduction) => {
+                                    if in_branch
+                                        || reduction.form != MirFilumForm::Nested
+                                        || reduction.ordered
+                                        || reduction.group.is_some()
+                                    {
+                                        *ok = false;
+                                        return;
+                                    }
+                                    *fold_count += 1;
+                                    true
+                                }
+                                MirIntrinsic::Scan(_) => {
+                                    *ok = false;
+                                    return;
+                                }
+                                _ => false,
+                            };
+                            if !is_fold
+                                && call
+                                    .args
+                                    .iter()
+                                    .any(|arg| touches_writable(arg, writable_buffers))
+                            {
+                                *ok = false;
+                                return;
+                            }
+                            if let Some(dest) = destination {
+                                if !check_store_target(
+                                    dest,
+                                    function,
+                                    types,
+                                    writable_buffers,
+                                    all_buffers,
+                                    outer_locals,
+                                    outer_temps,
+                                ) {
+                                    *ok = false;
+                                    return;
+                                }
+                                if dest.projections.is_empty() {
+                                    match dest.base {
+                                        MirPlaceBase::Local(local) => {
+                                            outer_locals.remove(&local);
+                                        }
+                                        MirPlaceBase::Temp(temp) => {
+                                            outer_temps.remove(&temp);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        MirStatementKind::Assign { place, value } => {
+                            if !check_store_target(
+                                place,
+                                function,
+                                types,
+                                writable_buffers,
+                                all_buffers,
+                                outer_locals,
+                                outer_temps,
+                            ) {
+                                *ok = false;
+                                return;
+                            }
+                            if place.projections.is_empty() {
+                                let copies_outer = matches!(
+                                    &value.kind,
+                                    radix_mir::MirValueKind::Operand(op)
+                                        if is_outer_operand(op, outer_locals, outer_temps)
+                                );
+                                match place.base {
+                                    MirPlaceBase::Local(local) => {
+                                        if copies_outer {
+                                            outer_locals.insert(local);
+                                        } else {
+                                            outer_locals.remove(&local);
+                                        }
+                                    }
+                                    MirPlaceBase::Temp(temp) => {
+                                        if copies_outer {
+                                            outer_temps.insert(temp);
+                                        } else {
+                                            outer_temps.remove(&temp);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        MirStatementKind::Construct { destination, .. } => {
+                            if !check_store_target(
+                                destination,
+                                function,
+                                types,
+                                writable_buffers,
+                                all_buffers,
+                                outer_locals,
+                                outer_temps,
+                            ) {
+                                *ok = false;
+                                return;
+                            }
+                            if destination.projections.is_empty() {
+                                match destination.base {
+                                    MirPlaceBase::Local(local) => {
+                                        outer_locals.remove(&local);
+                                    }
+                                    MirPlaceBase::Temp(temp) => {
+                                        outer_temps.remove(&temp);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    visit(
+        &region,
+        false,
+        function,
+        types,
+        &writable_buffers,
+        &all_buffers,
+        &mut outer_locals,
+        &mut outer_temps,
+        &mut fold_count,
+        &mut ok,
+    );
+    ok && fold_count > 0
+}
+
 /// Admit one ungrouped, unordered nested fold in a strict-prefix group body: its
 /// domain is the suffix `[G,R)` of the group's own source, one `GRID_REDUCE_WORKGROUP`
 /// wide serial fold per row. Every other lane reduction stays refused by name.
@@ -514,7 +880,19 @@ pub(super) fn nested_call_over<'a>(
 /// WHY: all workgroup threads evaluate a lane kernel at the same outer
 /// coordinate and receive the same cooperative result, so one writer avoids
 /// racing stores while preserving distinct outer-coordinate outputs.
+#[cfg(test)]
 pub(super) fn guard_nested(body: Block, group: bool) -> Result<Block, LowerError> {
+    guard_nested_with_subgroup(body, group, None)
+}
+
+/// As [`guard_nested`], guarding non-strided buffer stores to
+/// `live && (thread_x() % subgroup_width == 0)` when `subgroup_guard` is set
+/// for a subgroup-scheduled pure-reduce `thread group` kernel.
+pub(super) fn guard_nested_with_subgroup(
+    body: Block,
+    group: bool,
+    subgroup_guard: Option<(u32, radix_kir::VarId)>,
+) -> Result<Block, LowerError> {
     let mut reads = HashSet::new();
     let mut writes = HashSet::new();
     scan_alias(&body, &mut reads, &mut writes);
@@ -525,7 +903,7 @@ pub(super) fn guard_nested(body: Block, group: bool) -> Result<Block, LowerError
             "a nested reduction in a lane body that reads a tensor it writes"
         }));
     }
-    guard_store_block(body)
+    guard_store_block_in(body, false, subgroup_guard)
 }
 
 fn scan_alias(block: &Block, reads: &mut HashSet<String>, writes: &mut HashSet<String>) {
@@ -582,13 +960,13 @@ fn scan_alias(block: &Block, reads: &mut HashSet<String>, writes: &mut HashSet<S
     }
 }
 
-fn guard_store_block(block: Block) -> Result<Block, LowerError> {
-    guard_store_block_in(block, false)
-}
-
 /// `strided` is whether the block is the body of a pass the workgroup splits by
 /// its stride: each cell is one thread's, so its stores need no guard.
-fn guard_store_block_in(block: Block, strided: bool) -> Result<Block, LowerError> {
+fn guard_store_block_in(
+    block: Block,
+    strided: bool,
+    subgroup_guard: Option<(u32, radix_kir::VarId)>,
+) -> Result<Block, LowerError> {
     let mut guarded = Vec::with_capacity(block.len());
     for statement in block {
         match statement {
@@ -598,8 +976,8 @@ fn guard_store_block_in(block: Block, strided: bool) -> Result<Block, LowerError
                 else_block,
             } => guarded.push(Stmt::If {
                 cond,
-                then_block: guard_store_block_in(then_block, strided)?,
-                else_block: guard_store_block_in(else_block, strided)?,
+                then_block: guard_store_block_in(then_block, strided, subgroup_guard)?,
+                else_block: guard_store_block_in(else_block, strided, subgroup_guard)?,
             }),
             Stmt::For {
                 var,
@@ -616,11 +994,11 @@ fn guard_store_block_in(block: Block, strided: bool) -> Result<Block, LowerError
                     to,
                     step,
                     law,
-                    body: guard_store_block_in(body, pass_is_strided)?,
+                    body: guard_store_block_in(body, pass_is_strided, subgroup_guard)?,
                 });
             }
             Stmt::Loop { body } => guarded.push(Stmt::Loop {
-                body: guard_store_block_in(body, strided)?,
+                body: guard_store_block_in(body, strided, subgroup_guard)?,
             }),
             // A trapping store is split at its emission site so its range check
             // stays unguarded; one reaching here bypassed that helper.
@@ -640,11 +1018,24 @@ fn guard_store_block_in(block: Block, strided: bool) -> Result<Block, LowerError
             store @ Stmt::Store {
                 target: Place::Buffer { .. },
                 ..
-            } => guarded.push(Stmt::If {
-                cond: Expr::compare(CompareOp::Eq, expr::thread_x(), expr::lit_u32(0)),
-                then_block: vec![store],
-                else_block: Vec::new(),
-            }),
+            } => {
+                let cond = match subgroup_guard {
+                    Some((subgroup_width, live_var)) => {
+                        let lane0 = Expr::compare(
+                            CompareOp::Eq,
+                            expr::rem(expr::thread_x(), expr::lit_u32(subgroup_width)),
+                            expr::lit_u32(0),
+                        );
+                        expr::and(Expr::Var(live_var), lane0)
+                    }
+                    None => Expr::compare(CompareOp::Eq, expr::thread_x(), expr::lit_u32(0)),
+                };
+                guarded.push(Stmt::If {
+                    cond,
+                    then_block: vec![store],
+                    else_block: Vec::new(),
+                });
+            }
             other => guarded.push(other),
         }
     }
@@ -833,3 +1224,7 @@ mod half_capture_test;
 #[cfg(test)]
 #[path = "nested_group_symbolic_test.rs"]
 mod group_symbolic_test;
+
+#[cfg(test)]
+#[path = "nested_group_subgroup_test.rs"]
+mod group_subgroup_test;
