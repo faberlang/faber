@@ -351,7 +351,7 @@ pub fn used_import_defs_from_set(defs: &handroll::FxHashSet<DefId>) -> handroll:
     defs.clone()
 }
 
-fn record_rust_type_needs(ty: &Type, types: &TypeTable, needs: &mut RustNeeds) {
+pub(crate) fn record_rust_type_needs(ty: &Type, types: &TypeTable, needs: &mut RustNeeds) {
     match ty {
         Type::SizedNumeric(_, width) if width.is_decimal() => {
             needs.needs_decimal_helper = true;
@@ -444,6 +444,8 @@ fn record_rust_type_needs(ty: &Type, types: &TypeTable, needs: &mut RustNeeds) {
                 record_rust_type_needs(types.get(*member), types, needs);
             }
         }
+        // Spaces and points are refused before Rust emission and carry no runtime needs.
+        Type::Space(_) | Type::Point(_) => {}
         _ => {}
     }
 }
