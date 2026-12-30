@@ -1373,3 +1373,99 @@ fn headers_from_arg_enforces_string_values() {
     .expect("list-of-maps headers");
     assert_eq!(rows, vec![("X-Good".to_owned(), "yes".to_owned())]);
 }
+
+#[test]
+fn fetch_and_fetch_with_progress_report_truncated_length_body() {
+    let url_for_truncated = || {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let server = serve_raw_response(
+            listener,
+            "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n".to_owned(),
+            vec![b'x'; 10],
+        );
+        (format!("http://127.0.0.1:{port}/truncated"), server)
+    };
+
+    let (fetch_url, fetch_server) = url_for_truncated();
+    let err = super::fetch(&fetch_url, &[], 1 << 20).expect_err("truncated fetch");
+    fetch_server.join().expect("fetch server");
+    assert_eq!(err.route(), super::TRUNCATED_BODY_ROUTE);
+    assert_eq!(err.kind(), crate::LeafErrorKind::Io);
+    assert_eq!(err.path(), "");
+    assert_eq!(err.facts(), ("Io", ""));
+    let text = err.to_string();
+    assert!(
+        text.contains("connection closed after 10 of 1000 bytes"),
+        "{text}"
+    );
+    assert!(!text.contains("failed to fill whole buffer"), "{text}");
+
+    let (progress_url, progress_server) = url_for_truncated();
+    let mut events = Vec::new();
+    let err = super::fetch_with_progress(&progress_url, &[], 1 << 20, &mut |received, total| {
+        events.push((received, total))
+    })
+    .expect_err("truncated fetch_with_progress");
+    progress_server.join().expect("progress server");
+    assert_eq!(err.route(), super::TRUNCATED_BODY_ROUTE);
+    assert_eq!(err.kind(), crate::LeafErrorKind::Io);
+    assert_eq!(err.path(), "");
+    assert_eq!(err.facts(), ("Io", ""));
+    let text = err.to_string();
+    assert!(
+        text.contains("connection closed after 10 of 1000 bytes"),
+        "{text}"
+    );
+    assert!(!text.contains("failed to fill whole buffer"), "{text}");
+    assert_eq!(events.last().copied(), Some((10, Some(1000))));
+}
+
+#[test]
+fn truncated_body_error_is_distinct_from_refused_port_and_head_eof() {
+    let body_listener = TcpListener::bind("127.0.0.1:0").expect("bind body");
+    let body_port = body_listener.local_addr().expect("addr").port();
+    let body_server = serve_raw_response(
+        body_listener,
+        "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n".to_owned(),
+        vec![b'x'; 10],
+    );
+    let truncated = super::fetch(&format!("http://127.0.0.1:{body_port}/asset"), &[], 1 << 20)
+        .expect_err("truncated body");
+    body_server.join().expect("body server");
+
+    let refused_port = {
+        let probe = TcpListener::bind("127.0.0.1:0").expect("bind probe");
+        probe.local_addr().expect("addr").port()
+    };
+    let refused = super::fetch(
+        &format!("http://127.0.0.1:{refused_port}/asset"),
+        &[],
+        1 << 20,
+    )
+    .expect_err("refused port");
+
+    let head_listener = TcpListener::bind("127.0.0.1:0").expect("bind head");
+    let head_port = head_listener.local_addr().expect("addr").port();
+    let head_server = thread::spawn(move || {
+        let (mut socket, _) = head_listener.accept().expect("accept");
+        let mut request = [0_u8; 1024];
+        let _ = socket.read(&mut request);
+    });
+    let head_eof = super::fetch(&format!("http://127.0.0.1:{head_port}/asset"), &[], 1 << 20)
+        .expect_err("head eof");
+    head_server.join().expect("head server");
+
+    assert_eq!(truncated.route(), super::TRUNCATED_BODY_ROUTE);
+    assert_eq!(truncated.kind(), crate::LeafErrorKind::Io);
+    assert_eq!(truncated.path(), "");
+
+    assert_ne!(refused.route(), super::TRUNCATED_BODY_ROUTE);
+    assert_eq!(refused.route(), "http:request");
+    assert_eq!(refused.kind(), crate::LeafErrorKind::ConnectionRefused);
+
+    assert_ne!(head_eof.route(), super::TRUNCATED_BODY_ROUTE);
+    assert_eq!(head_eof.route(), "http:request");
+    assert_eq!(head_eof.kind(), crate::LeafErrorKind::Closed);
+    assert_eq!(head_eof.to_string(), "http:request: peer closed");
+}

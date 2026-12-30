@@ -1919,3 +1919,45 @@ fn toolchain_remove_prunes_other_receipts_after_store_gc() {
         ["1.0.0", "3.0.0"]
     );
 }
+
+#[test]
+fn format_fetch_error_distinguishes_truncated_body_from_pre_head_failure() {
+    let url = "http://example.test/asset.tar.gz";
+    let truncated = faber_leaf::LeafError::from_io(
+        faber_leaf::http::TRUNCATED_BODY_ROUTE,
+        "",
+        &std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "connection closed after 10 of 1000 bytes",
+        ),
+    );
+    let refused = faber_leaf::LeafError::from_io(
+        "http:request",
+        "127.0.0.1:8766",
+        &std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "connection refused"),
+    );
+    let head_eof = faber_leaf::LeafError::closed("http:request", "peer closed");
+
+    let truncated_msg = format_fetch_error(url, &truncated);
+    assert!(
+        truncated_msg.starts_with(&format!("download interrupted from {url}: ")),
+        "{truncated_msg}"
+    );
+    assert!(
+        !truncated_msg.starts_with("cannot reach"),
+        "{truncated_msg}"
+    );
+    assert!(
+        truncated_msg.contains("connection closed after 10 of 1000 bytes"),
+        "{truncated_msg}"
+    );
+
+    assert_eq!(
+        format_fetch_error(url, &refused),
+        format!("cannot reach {url}: {refused}")
+    );
+    assert_eq!(
+        format_fetch_error(url, &head_eof),
+        format!("cannot reach {url}: {head_eof}")
+    );
+}

@@ -1641,7 +1641,7 @@ fn check_http_response(url: &str, response: faber_leaf::http::Fetched) -> Result
 fn http_get(url: &str) -> Result<Vec<u8>, String> {
     let headers = github_request_headers();
     let response = faber_leaf::http::fetch(url, &headers, MAX_DOWNLOAD_BYTES)
-        .map_err(|err| format!("cannot reach {url}: {err}"))?;
+        .map_err(|err| release_registry::format_fetch_error(url, &err))?;
     check_http_response(url, response)
 }
 
@@ -1656,7 +1656,7 @@ fn http_get_with_progress(url: &str) -> Result<Vec<u8>, String> {
         MAX_DOWNLOAD_BYTES,
         &mut |received, total| progress.update(received, total),
     )
-    .map_err(|err| format!("cannot reach {url}: {err}"))?;
+    .map_err(|err| release_registry::format_fetch_error(url, &err))?;
     let body = check_http_response(url, response)?;
     progress.finish(u64::try_from(body.len()).unwrap_or(u64::MAX));
     Ok(body)
