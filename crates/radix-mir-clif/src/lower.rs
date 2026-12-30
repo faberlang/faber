@@ -2395,7 +2395,7 @@ impl FunctionLower<'_, '_> {
                         child = self.detach_arena_child()?;
                     } else {
                         let value = if self.abi.return_rounding() == ReturnRounding::F32 {
-                            self.round_f32(value)
+                            self.round_f32_keeping_nan(value)
                         } else {
                             value
                         };

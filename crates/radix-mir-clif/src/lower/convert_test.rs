@@ -775,6 +775,7 @@ fn raw_bits_pair_only_with_same_width_scalars() {
     let u64_ = f.sized(Primitive::Int, NumericWidth::U64);
     let f32_ = f.sized(Primitive::Float, NumericWidth::F32);
     let f16_ = f.sized(Primitive::Float, NumericWidth::F16);
+    let bf16_ = f.sized(Primitive::Float, NumericWidth::BF16);
     let b32 = f.bits(BitsWidth::B32);
     let b16 = f.bits(BitsWidth::B16);
     let b64 = f.bits(BitsWidth::B64);
@@ -790,6 +791,10 @@ fn raw_bits_pair_only_with_same_width_scalars() {
     assert!(!f.supported(i32_, b16));
     assert!(f.supported(f16_, b16));
     assert!(f.supported(b16, f16_));
+    assert!(f.supported(bf16_, b16));
+    assert!(f.supported(b16, bf16_));
+    assert!(!f.supported(bf16_, b32));
+    assert!(!f.supported(b32, bf16_));
     assert!(f.supported(u64_, b64));
     assert!(f.supported(b64, u64_));
     // A wrapping word of the pattern's width holds only in-range values, so the store
@@ -4342,6 +4347,248 @@ fn conversion_status_cases_preserve_range_and_site_labels() {
         assert_eq!(
             ConversionTrap::from_status(status),
             ConversionTrap::failed("textus", "numerus")
+        );
+    }
+}
+
+#[test]
+fn bf16_bitcast_round_trips_patterns_and_values() {
+    extern "C" fn param_float_to_bits_stub(
+        _arena: *const std::ffi::c_void,
+        value: f64,
+        packed_fmt: i32,
+    ) -> i64 {
+        let raw = packed_fmt.cast_unsigned();
+        let signed = ((raw >> 16) & 1) != 0;
+        let exp = ((raw >> 8) & 0xFF) as u8;
+        let mant = (raw & 0xFF) as u8;
+        radix_types::FloatFormat::new(signed, exp, mant)
+            .map_or(value.to_bits(), |fmt| fmt.encode_f64(value))
+            .cast_signed()
+    }
+    extern "C" fn param_float_from_bits_stub(
+        _arena: *const std::ffi::c_void,
+        pattern: i64,
+        packed_fmt: i32,
+    ) -> f64 {
+        let raw = packed_fmt.cast_unsigned();
+        let signed = ((raw >> 16) & 1) != 0;
+        let exp = ((raw >> 8) & 0xFF) as u8;
+        let mant = (raw & 0xFF) as u8;
+        radix_types::FloatFormat::new(signed, exp, mant).map_or_else(
+            || f64::from_bits(pattern.cast_unsigned()),
+            |fmt| fmt.decode_to_f64(pattern.cast_unsigned()),
+        )
+    }
+    unsafe extern "C" fn boundary(_: *const std::ffi::c_void) {}
+    unsafe extern "C" fn set_tokens(
+        _: *const std::ffi::c_void,
+        _: *const u8,
+        _: u64,
+        _: *const u8,
+        _: u64,
+        _: *const u8,
+        _: u64,
+        _: *const u8,
+        _: u64,
+    ) {
+    }
+    unsafe extern "C" fn trap(_: *const std::ffi::c_void, _: *const u8, _: u64) -> ! {
+        panic!("unexpected trap");
+    }
+
+    let runtime = [
+        (abi::SET_DISPLAY_TOKENS.name, set_tokens as *const u8),
+        (abi::CALL_ENTER.name, boundary as *const u8),
+        (abi::CALL_LEAVE.name, boundary as *const u8),
+        (abi::TRAP.name, trap as *const u8),
+        (
+            abi::PARAM_FLOAT_TO_BITS.name,
+            param_float_to_bits_stub as *const u8,
+        ),
+        (
+            abi::PARAM_FLOAT_FROM_BITS.name,
+            param_float_from_bits_stub as *const u8,
+        ),
+    ];
+
+    let mut types = TypeTable::new();
+    let u16_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U16));
+    let b16_ty = MirType::semantic(types.bits(BitsWidth::B16));
+    let bf16_ty = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::BF16));
+    let interner = Interner::new();
+    let structs = StructMeta::default();
+    let tokens = ["true", "false", "none", "tuple"].map(str::to_owned);
+
+    let convert = |dest, source_ty, target_ty, arg| MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(dest))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty,
+                    target_ty,
+                    params: Vec::new(),
+                    recovery: None,
+                    recovery_block: None,
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![arg],
+                return_ty: target_ty,
+            },
+        },
+        span: Span::default(),
+    };
+    let local = |id, ty| MirLocal {
+        id: MirLocalId(id),
+        name: None,
+        ty,
+        mutable: true,
+        span: Span::default(),
+    };
+    let local_op = |id| MirOperand::Place(MirPlace::local(MirLocalId(id)));
+
+    let cases: &[(u16, u64)] = &[
+        (0x0000, 0.0_f64.to_bits()),
+        (0x8000, (-0.0_f64).to_bits()),
+        (0x0001, f64::from(f32::from_bits(0x0001_0000)).to_bits()),
+        (0x3F80, 1.0_f64.to_bits()),
+        (0x3FC0, 1.5_f64.to_bits()),
+        (0x4000, 2.0_f64.to_bits()),
+        (0x7F80, f64::INFINITY.to_bits()),
+        (0xFF80, f64::NEG_INFINITY.to_bits()),
+        (0x7FC0, (0x7FF_u64 << 52) | (0x40_u64 << 45)),
+        (0x7F81, (0x7FF_u64 << 52) | (0x01_u64 << 45)),
+        (0xFF81, (1_u64 << 63) | (0x7FF_u64 << 52) | (0x01_u64 << 45)),
+    ];
+
+    for &(pattern, expected_f64_bits) in cases {
+        // (u16 ↦ b16) ↦ bf16
+        let to_bf16 = MirProgram {
+            functions: vec![MirFunction {
+                id: MirFunctionId(0),
+                source: None,
+                name: None,
+                params: Vec::new(),
+                locals: vec![local(0, b16_ty), local(1, bf16_ty)],
+                temps: Vec::new(),
+                blocks: vec![MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![
+                        convert(
+                            0,
+                            u16_ty,
+                            b16_ty,
+                            MirOperand::Constant(MirConstant::Int(i64::from(pattern))),
+                        ),
+                        convert(1, b16_ty, bf16_ty, local_op(0)),
+                    ],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(local_op(1))),
+                        span: Span::default(),
+                    },
+                    span: Span::default(),
+                }],
+                return_ty: bf16_ty,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                is_arena: false,
+                shader_stage: None,
+                span: Span::default(),
+            }],
+        };
+        let input = ProgramInput {
+            structs: &structs,
+            program: &to_bf16,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: tokens.clone(),
+            cli_help: None,
+            device: None,
+        };
+        let jit = lower_program_jit_value(&input, &runtime)
+            .expect("(u16 -> b16) -> bf16 lowers on CLIF JIT");
+        let mut out = [0_i64; 2];
+        // SAFETY: fixture does not touch the null arena and returns a boxed float value.
+        assert_eq!(
+            unsafe { (jit.value_entry())(std::ptr::null(), out.as_mut_ptr()) },
+            0
+        );
+        assert_eq!(out[0], abi::TAG_FLOAT32, "pattern {pattern:#06x}");
+        assert_eq!(
+            out[1].cast_unsigned(),
+            expected_f64_bits,
+            "(u16 -> b16) -> bf16 for pattern {pattern:#06x}"
+        );
+
+        // (bf16 ↦ b16) ↦ u16
+        let to_u16 = MirProgram {
+            functions: vec![MirFunction {
+                id: MirFunctionId(0),
+                source: None,
+                name: None,
+                params: Vec::new(),
+                locals: vec![
+                    local(0, b16_ty),
+                    local(1, bf16_ty),
+                    local(2, b16_ty),
+                    local(3, u16_ty),
+                ],
+                temps: Vec::new(),
+                blocks: vec![MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![
+                        convert(
+                            0,
+                            u16_ty,
+                            b16_ty,
+                            MirOperand::Constant(MirConstant::Int(i64::from(pattern))),
+                        ),
+                        convert(1, b16_ty, bf16_ty, local_op(0)),
+                        convert(2, bf16_ty, b16_ty, local_op(1)),
+                        convert(3, b16_ty, u16_ty, local_op(2)),
+                    ],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(local_op(3))),
+                        span: Span::default(),
+                    },
+                    span: Span::default(),
+                }],
+                return_ty: u16_ty,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                is_arena: false,
+                shader_stage: None,
+                span: Span::default(),
+            }],
+        };
+        let input = ProgramInput {
+            structs: &structs,
+            program: &to_u16,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: tokens.clone(),
+            cli_help: None,
+            device: None,
+        };
+        let jit = lower_program_jit_value(&input, &runtime)
+            .expect("(bf16 -> b16) -> u16 lowers on CLIF JIT");
+        let mut out = [0_i64; 2];
+        // SAFETY: fixture does not touch the null arena and returns a boxed integer value.
+        assert_eq!(
+            unsafe { (jit.value_entry())(std::ptr::null(), out.as_mut_ptr()) },
+            0
+        );
+        assert_eq!(out[0], abi::TAG_INT, "pattern {pattern:#06x}");
+        assert_eq!(
+            out[1],
+            i64::from(pattern),
+            "bf16 -> b16 -> u16 round-trip for pattern {pattern:#06x}"
         );
     }
 }

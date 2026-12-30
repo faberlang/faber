@@ -447,7 +447,7 @@ pub(crate) fn numeric_conversion(
                 (float, width),
                 (NumericWidth::F32, BitsWidth::B32)
                     | (NumericWidth::F64, BitsWidth::B64)
-                    | (NumericWidth::F16, BitsWidth::B16)
+                    | (NumericWidth::F16 | NumericWidth::BF16, BitsWidth::B16)
             ) || matches!(
                 float,
                 NumericWidth::FloatBits(format) if u32::from(format.total_bits()) == width.bits()
@@ -4450,25 +4450,17 @@ impl FunctionLower<'_, '_> {
             }
             (Num::Float(NumericWidth::F16), Num::Bits(_)) => self.convert_float_bits_half(value)?,
             (Num::Bits(_), Num::Float(NumericWidth::F16)) => self.convert_bits_float_half(value)?,
+            (Num::Float(NumericWidth::BF16), Num::Bits(_)) => {
+                self.convert_param_float_bits(value, radix_types::FloatFormat::BF16)?
+            }
+            (Num::Bits(_), Num::Float(NumericWidth::BF16)) => {
+                self.convert_bits_param_float(value, radix_types::FloatFormat::BF16)?
+            }
             (Num::Float(NumericWidth::FloatBits(format)), Num::Bits(_)) => {
-                let fmt = self
-                    .builder
-                    .ins()
-                    .iconst(types::I32, Self::pack_float_format(format));
-                let bits = self
-                    .call_runtime(&abi::PARAM_FLOAT_TO_BITS, &[value, fmt])?
-                    .ok_or_else(|| Decline::new("param float to bits result"))?;
-                (bits, None)
+                self.convert_param_float_bits(value, format)?
             }
             (Num::Bits(_), Num::Float(NumericWidth::FloatBits(format))) => {
-                let fmt = self
-                    .builder
-                    .ins()
-                    .iconst(types::I32, Self::pack_float_format(format));
-                let float = self
-                    .call_runtime(&abi::PARAM_FLOAT_FROM_BITS, &[value, fmt])?
-                    .ok_or_else(|| Decline::new("param float from bits result"))?;
-                (float, None)
+                self.convert_bits_param_float(value, format)?
             }
             (Num::Float(_), Num::Bits(width)) => self.convert_float_bits(value, width),
             (Num::Bits(width), Num::Float(_)) => self.convert_bits_float(value, width),
@@ -5177,6 +5169,38 @@ impl FunctionLower<'_, '_> {
                 .ok_or_else(|| Decline::new("f16 value result"))?;
             (float, None)
         })
+    }
+
+    /// Encode a parameterized float or `bf16` carrier into its bit pattern via the runtime.
+    fn convert_param_float_bits(
+        &mut self,
+        value: Value,
+        format: radix_types::FloatFormat,
+    ) -> Lowered<(Value, Option<(Value, Failure)>)> {
+        let fmt = self
+            .builder
+            .ins()
+            .iconst(types::I32, Self::pack_float_format(format));
+        let bits = self
+            .call_runtime(&abi::PARAM_FLOAT_TO_BITS, &[value, fmt])?
+            .ok_or_else(|| Decline::new("param float to bits result"))?;
+        Ok((bits, None))
+    }
+
+    /// Decode a parameterized float or `bf16` bit pattern into its `f64` carrier via the runtime.
+    fn convert_bits_param_float(
+        &mut self,
+        value: Value,
+        format: radix_types::FloatFormat,
+    ) -> Lowered<(Value, Option<(Value, Failure)>)> {
+        let fmt = self
+            .builder
+            .ins()
+            .iconst(types::I32, Self::pack_float_format(format));
+        let float = self
+            .call_runtime(&abi::PARAM_FLOAT_FROM_BITS, &[value, fmt])?
+            .ok_or_else(|| Decline::new("param float from bits result"))?;
+        Ok((float, None))
     }
 
     /// Reinterpret IEEE bits after narrowing `F32`; the plan pairs `F32/B32` or `F64/B64`.
