@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+
++++ faber
+space Grid {
+    axis unsigned x ∈ [1, 2]
+}
+
+main {}

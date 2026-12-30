@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    mut signed total ← 0
+
+    for exclusive 4 at [i] {
+        for exclusive 4 at [j] {
+            if j ≡ 2 then break at [i]
+
+            total ← total + 1
+        }
+    }
+}

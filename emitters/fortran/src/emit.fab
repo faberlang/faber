@@ -132,7 +132,7 @@ fn def_key(signed def_id) → string {
 
 fn fortran_primitive_type(mut Emitter em, string p) → string {
     switch p {
-        case "int" { return "integer(int64)" }
+        case "int", "signed" { return "integer(int64)" }
         case "float" { return "real(real64)" }
         case "bool" { return "logical" }
         case "string", "text" { return "character(len=256)" }
@@ -995,6 +995,15 @@ fn emit_local_wrapped(mut Emitter em, list<signed> kks, string indent) → list<
     return []
 }
 
+fn emit_jump_stmt(mut Emitter em, list<signed> kks, string fkw, string kind, string indent) → list<string> {
+    if kks.length() ≻ 1 {
+        em.fail(protocol.ISSUE_NOT_YET, "targeted §"(kind), "unsupported on target fortran: targeted `§ at [...]`"(kind))
+        return []
+    }
+
+    return ["§§"(indent, fkw)]
+}
+
 fn emit_stmt_kind(mut Emitter em, string ktag, list<signed> kks, string indent, bool in_fn, string fn_ret_var) → list<string> {
     switch ktag {
         case "local" { return emit_local_stmt(mut em, kks, indent) }
@@ -1004,8 +1013,8 @@ fn emit_stmt_kind(mut Emitter em, string ktag, list<signed> kks, string indent, 
         case "if" { return emit_if_stmt(mut em, kks, indent, in_fn, fn_ret_var) }
         case "while" { return emit_while_stmt(mut em, kks, indent, in_fn, fn_ret_var) }
         case "for-range" { return emit_for_range_stmt(mut em, kks, indent, in_fn, fn_ret_var) }
-        case "break" { return ["§exit"(indent)] }
-        case "continue" { return ["§cycle"(indent)] }
+        case "break" { return emit_jump_stmt(mut em, kks, "exit", "break", indent) }
+        case "continue" { return emit_jump_stmt(mut em, kks, "cycle", "continue", indent) }
         case "print", "write" { return emit_print_stmt(mut em, kks, indent) }
         default {
             em.fail(protocol.ISSUE_NOT_YET, "statement §"(ktag), "unsupported on target fortran: statement `§`"(ktag))
@@ -1252,16 +1261,10 @@ fn validate_hir_schema(sexp.Tree tree) → EmitOutput {
         return emit_err("fortran_schema_error", "hir-header", "missing HIR header")
     }
 
-    let list<signed> hks ← hir.kids_or_empty(tree, header)
+    let string err_msg ← protocol.validate_hir_header(tree, header)
 
-    if hks.length() ≺ 2 {
-        return emit_err("fortran_schema_error", "hir-header", "malformed HIR header")
-    }
-
-    let signed found ← hir.parse_int_atom(tree, hks[1])
-
-    if found ≢ protocol.HIR_SCHEMA {
-        return emit_err("fortran_schema_error", "hir-header", "unsupported HIR schema §; expected §"(found, protocol.HIR_SCHEMA))
+    if err_msg.length() ≻ 0 {
+        return emit_err("fortran_schema_error", "hir-header", err_msg)
     }
 
     return EmitOutput { ok ← true, code ← "", err_issue ← "", err_shape ← "", err_msg ← "" }
@@ -1324,13 +1327,13 @@ fn run_emitter(mut Emitter em, signed items_node, signed entry_node, bool has_en
 
 @ public
 fn emit_hir_tree(sexp.Tree tree) → EmitOutput {
-    let EmitOutput schema ← validate_hir_schema(tree)
-
-    if ¬schema.ok then return schema
-
     let signed mod_node ← validate_module_node(tree)
 
     if mod_node ≡ -1 then return emit_err("fortran_schema_error", "artifact", "expected top-level (artifact ...) form")
+
+    let EmitOutput schema ← validate_hir_schema(tree)
+
+    if ¬schema.ok then return schema
 
     if mod_node ≺ 0 then return emit_err("fortran_schema_error", "hir", "missing or malformed (hir ...) section in artifact")
 

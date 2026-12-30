@@ -13,8 +13,15 @@ ROOT = Path(__file__).resolve().parent.parent
 EMITTER = ROOT / "src" / "main.fab"
 FIXTURES = ROOT / "tests" / "fixtures"
 FABER = os.environ.get("FABER", "faber")
+FABER_LIBRARY_HOME = os.environ.get("FABER_LIBRARY_HOME")
 EMITTER_BIN = os.environ.get("FABER_EMIT_FORTRAN_BIN")
 HAS_GFORTRAN = shutil.which("gfortran") is not None
+
+
+def faber_cmd(subcmd: list[str]) -> list[str]:
+    if FABER_LIBRARY_HOME:
+        return [FABER, subcmd[0], "--library-home", FABER_LIBRARY_HOME, *subcmd[1:]]
+    return [FABER, *subcmd]
 
 
 def emit_hir(fab_path: Path) -> str:
@@ -28,7 +35,7 @@ def run_emitter(args: list[str], stdin_text: str | None = None) -> tuple[int, st
     if EMITTER_BIN:
         cmd = [EMITTER_BIN, *args]
     else:
-        cmd = [FABER, "run", str(EMITTER), "--", *args]
+        cmd = faber_cmd(["run", str(EMITTER), "--", *args])
     proc = subprocess.run(cmd, input=stdin_text, capture_output=True, text=True)
     return proc.returncode, proc.stdout, proc.stderr
 
@@ -90,6 +97,25 @@ def main() -> int:
             rec = json.loads(json_lines[-1])
             assert rec["kind"] == "refusal" and rec["target"] == "fortran", rec
             print(f"PASS reject fixture: {fab.name} -> {rec['shape']}")
+
+        # 4. Incompatible schema / shape refusals (stale 169 kept intentionally)
+        sample_hir = emit_hir(FIXTURES / "run" / "arithmetic.fab")
+        hir_schema = cap["schema_versions"]["hir"]
+        import re
+        hdr = re.search(r"\(header (\d+) (\d+)\)", sample_hir)
+        assert hdr and int(hdr.group(1)) == hir_schema, f"capability schema {hir_schema} != host header {hdr and hdr.group(0)}"
+        for label, bad_header in [
+            ("stale_schema_169", "(header 169 8636301201451487047)"),
+            ("bad_shape", f"(header {hir_schema} 999)"),
+        ]:
+            mutated = sample_hir.replace(hdr.group(0), bad_header, 1)
+            rc, out, err = run_emitter(["emit"], mutated)
+            assert rc == 2 and out == "", f"{label} expected rc=2, got rc={rc} out={out!r} err={err!r}"
+            json_lines = [line for line in err.splitlines() if line.strip().startswith("{")]
+            assert json_lines, f"missing JSON refusal for {label}: {err!r}"
+            rec = json.loads(json_lines[-1])
+            assert rec["kind"] == "refusal" and rec["issue"] == "fortran_schema_error" and rec["target"] == "fortran", rec
+            print(f"PASS reject header: {label} -> {rec['message']}")
 
     print(f"ALL PASS (gfortran={'yes' if HAS_GFORTRAN else 'skipped - not installed'})")
     return 0
