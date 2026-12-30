@@ -17,7 +17,12 @@
 //!   enum variant.
 //! - The subject and every candidate must share the exact same resolved,
 //!   concrete, membership-compatible type, and bare literals must keep that
-//!   same type when written inside an unannotated list literal `[…]`.
+//!   same type when written inside an unannotated list literal `[…]`. A
+//!   chain whose candidates are all one-scalar `string` literals (or
+//!   one-byte `ascii` literals) against an unbounded subject is therefore
+//!   silent: the list would infer `string[1]`/`ascii[1]` and fail `∈`/`∉`
+//!   membership (`E0962`). One widening candidate (a multi-scalar literal or
+//!   an unbounded `string`/`ascii` constant) keeps the chain eligible.
 //! - Targets without collection membership lowering (such as C and Wasm
 //!   pending #216) and kernel/device bodies stay silent.
 //!
@@ -629,6 +634,7 @@ impl PreferMembershipVisitor<'_> {
                 Primitive::String
                 | Primitive::Ascii
                 | Primitive::Int
+                | Primitive::Signed
                 | Primitive::Float
                 | Primitive::Bool,
             )
@@ -694,6 +700,45 @@ impl PreferMembershipVisitor<'_> {
         }
     }
 
+    /// Return whether every candidate is a one-scalar `string` literal (or
+    /// one-byte `ascii` literal) against an unbounded `string`/`ascii`
+    /// subject. Such literals type as `string[1]`/`ascii[1]` inside an
+    /// unannotated list literal, so the joined list element type would
+    /// mismatch the subject (`E0962`) and the suggestion must stay silent.
+    /// Any widening candidate — a multi-scalar (or empty) literal, a
+    /// constant, or a variant — makes this return `false` because the list
+    /// element then joins to the unbounded subject type.
+    fn chain_would_narrow_list_element(&self, terms: &[ComparisonTerm<'_>]) -> bool {
+        let Some(first) = terms.first() else {
+            return false;
+        };
+        match self.types.get(first.resolved_ty) {
+            Type::Primitive(Primitive::String) => terms.iter().all(|term| {
+                matches!(
+                    &term.candidate_expr.kind,
+                    HirExpressionKind::Literal(HirLiteral::String(sym))
+                        if radix_lexer::string_literal::decode_textus_literal(
+                            self.interner.resolve(*sym),
+                        )
+                        .chars()
+                        .count()
+                        == 1
+                )
+            }),
+            Type::Primitive(Primitive::Ascii) => terms.iter().all(|term| {
+                matches!(
+                    &term.candidate_expr.kind,
+                    HirExpressionKind::Literal(HirLiteral::Ascii(sym))
+                        if radix_lexer::ascii_literal::decode_ascii_literal(
+                            self.interner.resolve(*sym),
+                        )
+                        .is_ok_and(|decoded| decoded.len() == 1)
+                )
+            }),
+            _ => false,
+        }
+    }
+
     fn emit_chain_warning(
         &mut self,
         kind: ChainKind,
@@ -701,7 +746,7 @@ impl PreferMembershipVisitor<'_> {
         terms: &[ComparisonTerm<'_>],
         wrap_fix_in_parens: bool,
     ) {
-        if span.start >= span.end {
+        if span.start >= span.end || self.chain_would_narrow_list_element(terms) {
             return;
         }
         let Some(first) = terms.first() else {
