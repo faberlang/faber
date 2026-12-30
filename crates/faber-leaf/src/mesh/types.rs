@@ -3,10 +3,10 @@
 pub(super) use super::wire::{MeshConn, WirePacket};
 use crate::channel::tls::TlsClientBundle;
 use crate::channel::transport::{ResolvedEndpoint, TransportStream};
+use crate::reactor_wake::{CommandSender, WakeWrite};
+use crate::ready_queue::ReadyToken;
 use faber_channel_wire::protocol::{DECODER_SHRINK_THRESHOLD, DEFAULT_TTL, Value};
-use faber_channel_wire::sys::trigger_wake;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::os::unix::io::RawFd;
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -42,6 +42,7 @@ pub(super) struct NodeConn {
     pub raw: MeshConn,
     pub role: NodeConnRole,
     pub lsa_endpoints: bool,
+    pub buffered_read_token: Option<ReadyToken>,
     next_conv_id: u32,
     pub active_outbound: HashSet<u32>,
     pub active_outbound_streams: HashSet<u32>,
@@ -55,6 +56,7 @@ impl NodeConn {
             raw: MeshConn::new(id, stream),
             role,
             lsa_endpoints: false,
+            buffered_read_token: None,
             next_conv_id: 1,
             active_outbound: HashSet::new(),
             active_outbound_streams: HashSet::new(),
@@ -260,8 +262,7 @@ pub(super) enum NodeCmd {
 }
 
 pub(super) struct NodeHandle {
-    cmd_tx: Mutex<mpsc::Sender<NodeCmd>>,
-    wake_tx: RawFd,
+    cmd_sender: CommandSender<NodeCmd>,
     events: Arc<(Mutex<VecDeque<QueuedNodeEvent>>, Condvar)>,
     bound_addr: String,
     has_tls_client: bool,
@@ -280,15 +281,13 @@ impl NodeHandle {
     }
 
     pub(super) fn new(
-        cmd_tx: mpsc::Sender<NodeCmd>,
-        wake_tx: RawFd,
+        cmd_sender: CommandSender<NodeCmd>,
         events: Arc<(Mutex<VecDeque<QueuedNodeEvent>>, Condvar)>,
         bound_addr: String,
         has_tls_client: bool,
     ) -> Self {
         Self {
-            cmd_tx: Mutex::new(cmd_tx),
-            wake_tx,
+            cmd_sender,
             events,
             bound_addr,
             has_tls_client,
@@ -304,16 +303,7 @@ impl NodeHandle {
     }
 
     pub(super) fn send_cmd(&self, cmd: NodeCmd) -> bool {
-        let guard = match self.cmd_tx.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        let ok = guard.send(cmd).is_ok();
-        drop(guard);
-        if ok {
-            trigger_wake(self.wake_tx);
-        }
-        ok
+        self.cmd_sender.send(cmd).is_accepted()
     }
 
     #[allow(dead_code)]
@@ -409,9 +399,16 @@ impl NodeHandle {
 
     pub(super) fn stop(&self) {
         let (tx, rx) = mpsc::channel();
-        if self.send_cmd(NodeCmd::Stop { tx }) {
+        if self.cmd_sender.begin_shutdown(Some(NodeCmd::Stop { tx })) != WakeWrite::Closed {
             rx.recv_timeout(Duration::from_secs(5)).ok();
         }
+        self.cmd_sender.close_write_fd();
+    }
+}
+
+impl Drop for NodeHandle {
+    fn drop(&mut self) {
+        self.cmd_sender.close_write_fd();
     }
 }
 
