@@ -1197,3 +1197,77 @@ fn itera_binder_conversion_outside_the_entry_frame_still_requires_a_handler() {
         unit.diagnostics
     );
 }
+
+#[test]
+fn map_body_laws_reject_bare_continue_outside_loop() {
+    let resolver = Resolver::new();
+    let mut types = TypeTable::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let direct_continue = HirBlock::simple(
+        vec![
+            HirStatement {
+                id: HirId(1),
+                kind: HirStatementKind::Continue(None),
+                span: span(),
+            },
+            HirStatement {
+                id: HirId(2),
+                kind: HirStatementKind::Return(Some(path(3, BINDER))),
+                span: span(),
+            },
+        ],
+        None,
+        span(),
+    );
+    check_map_body_laws(&mut checker, &[], (BINDER, NAME), &direct_continue);
+    assert!(
+        checker.errors.iter().any(|error| {
+            error.kind == SemanticErrorKind::ContinueOutsideLoop
+                && error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ContinueOutsideLoop)
+        }),
+        "bare continue directly in a map body must fail: {:?}",
+        checker.errors
+    );
+
+    let mut types = TypeTable::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let inner_loop = expr(
+        10,
+        HirExpressionKind::ForRange {
+            ranges: vec![expr(11, HirExpressionKind::Literal(HirLiteral::Int(3)))],
+            bindings: vec![(OTHER, NAME)],
+            body: HirBlock::simple(
+                vec![HirStatement {
+                    id: HirId(12),
+                    kind: HirStatementKind::Continue(None),
+                    span: span(),
+                }],
+                None,
+                span(),
+            ),
+            mutable: false,
+        },
+    );
+    let looped_body = HirBlock::simple(
+        vec![
+            HirStatement {
+                id: HirId(13),
+                kind: HirStatementKind::Expr(inner_loop),
+                span: span(),
+            },
+            HirStatement {
+                id: HirId(14),
+                kind: HirStatementKind::Return(Some(path(15, BINDER))),
+                span: span(),
+            },
+        ],
+        None,
+        span(),
+    );
+    check_map_body_laws(&mut checker, &[], (BINDER, NAME), &looped_body);
+    assert!(
+        !has_error(&checker),
+        "continue inside an inner loop within a map body must remain valid: {:?}",
+        checker.errors
+    );
+}
