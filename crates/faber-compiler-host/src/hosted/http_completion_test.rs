@@ -156,6 +156,11 @@ fn http_completion_single_slot_order_and_cancel() {
             },
         );
     }
+    let raw_wire = br#"{ "role" : "assistant", "content":"raw", "vendor":{"x":1} }"#;
+    add(
+        &mut session,
+        Content::raw_message(raw_wire.to_vec()).unwrap(),
+    );
     let first = session.submit(settings()).unwrap();
     let mut peer =
         CompletionSession::new(history.view(), host.tool_catalog(false), 1, |_| {}).unwrap();
@@ -186,9 +191,13 @@ fn http_completion_single_slot_order_and_cancel() {
         panic!("no body")
     };
     let payload: Value = serde_json::from_slice(body).unwrap();
+    assert!(
+        body.windows(raw_wire.len())
+            .any(|window| window == raw_wire)
+    );
     assert_eq!(
         payload,
-        json!({"model":"fixture","max_tokens":42,"messages":[{"role":"user","content":"question"},{"role":"assistant","content":"looking","tool_calls":[{"id":"a","type":"function","function":{"name":"read","arguments":"{}"}},{"id":"b","type":"function","function":{"name":"find","arguments":"{}"}}]},{"role":"tool","tool_call_id":"b","content":"second"},{"role":"tool","tool_call_id":"a","content":"first"}]})
+        json!({"model":"fixture","max_tokens":42,"messages":[{"role":"user","content":"question"},{"role":"assistant","content":"looking","tool_calls":[{"id":"a","type":"function","function":{"name":"read","arguments":"{}"}},{"id":"b","type":"function","function":{"name":"find","arguments":"{}"}}]},{"role":"tool","tool_call_id":"b","content":"second"},{"role":"tool","tool_call_id":"a","content":"first"},{"role":"assistant","content":"raw","vendor":{"x":1}}]})
     );
     let Reply::Str(id) = field(&event, "id") else {
         panic!("no id")

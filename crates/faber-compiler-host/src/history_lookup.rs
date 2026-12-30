@@ -192,9 +192,15 @@ impl HistoryLookup {
         match content {
             Content::Message {
                 role: Role::System, ..
+            }
+            | Content::RawMessage {
+                role: Role::System, ..
             } => false,
             Content::ToolResult { .. }
             | Content::Message {
+                role: Role::Tool, ..
+            }
+            | Content::RawMessage {
                 role: Role::Tool, ..
             } => grants.allowed.contains(&reference),
             _ => true,
@@ -246,12 +252,27 @@ fn page_limit(args: &Value) -> Result<usize, String> {
 }
 fn body(content: &Content) -> &[u8] {
     match content {
-        Content::Message { body, .. } | Content::ToolResult { body, .. } => body,
+        Content::Message { body, .. }
+        | Content::ToolResult { body, .. }
+        | Content::RawMessage { body, .. } => body,
         Content::AssistantCall { arguments, .. } => arguments,
     }
 }
 fn encode(content: &Content) -> Result<String, String> {
     let size = match content {
+        Content::RawMessage {
+            body,
+            call_ids,
+            result_id,
+            ..
+        } => body
+            .len()
+            .checked_add(result_id.as_ref().map_or(0, String::len))
+            .and_then(|size| {
+                call_ids
+                    .iter()
+                    .try_fold(size, |sum, id| sum.checked_add(id.len()))
+            }),
         Content::Message { origin, body, .. } => origin.len().checked_add(body.len()),
         Content::AssistantCall {
             origin,
@@ -276,6 +297,7 @@ fn encode(content: &Content) -> Result<String, String> {
     .ok_or("history entry byte limit exceeded")?;
     let _ = size;
     let value = match content {
+        Content::RawMessage { role, body, .. } => json!({"kind":"message", "role":format!("{role:?}").to_lowercase(), "body":body}),
         Content::Message { role, origin, body } => json!({"kind":"message", "role":format!("{role:?}").to_lowercase(), "origin":origin,"body":body}),
         Content::AssistantCall { origin, call_id, name, arguments } => json!({"kind":"call","origin":origin,"call_id":call_id,"name":name,"arguments":arguments}),
         Content::ToolResult { origin, call_id, body } => json!({"kind":"result","origin":origin,"call_id":call_id,"body":body}),

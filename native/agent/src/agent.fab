@@ -8,6 +8,7 @@ import from "norma:value"
 import from "./compaction"
 import from "./config"
 import from "./gateway"
+import from "./reference"
 import from "./tools"
 
 @ public
@@ -305,9 +306,56 @@ fn finish_past_budget_tools(config.Config cfg, signed step, gateway.TurnResult t
 }
 
 fn load_tool_defs(config.Config cfg) → list<value> ⇥ string {
-    if ¬ cfg.enable_tools then return empty
+    if ¬ cfg.enable_tools or cfg.reference_hosted {
+        return empty
+    }
 
     return tools.definitions(cfg.read_only)
+}
+
+fn available_tools(config.Config cfg, list<value> defs, mut list<value> messages) → bool ⇥ string {
+    if ¬ cfg.reference_hosted then return defs.length() ≻ 0
+
+    let void ? ← reference.flush(mut messages)
+    let reference.Stats stats ← reference.stats()
+    return cfg.enable_tools and stats.tools
+}
+
+fn compact_history(config.Config cfg, mut list<value> messages) async → void ⇥ string {
+    if ¬ cfg.reference_hosted {
+        let void ? ← await compaction.maybe_compact(cfg, mut messages)
+        return
+    }
+
+    let void ? ← reference.flush(mut messages)
+    let reference.Stats stats ← reference.stats()
+
+    if cfg.context_budget_chars ≼ 0 or stats.chars ≼ cfg.context_budget_chars {
+        return
+    }
+
+    messages ← reference.read()
+    let void ? ← await compaction.maybe_compact(cfg, mut messages)
+    messages ← empty
+}
+
+fn request_turn(config.Config cfg, list<value> messages, list<value> defs, bool has_tools, bool past_budget) async → gateway.TurnResult ⇥ string {
+    let bool disabled ← past_budget and cfg.final_synthesis
+
+    if cfg.reference_hosted {
+        let gateway.TurnResult result ↢ gateway.complete_reference(cfg, has_tools and ¬ disabled)
+        return result
+    }
+
+    let list<value> selected ← when disabled then empty else defs
+    let gateway.TurnResult result ↢ gateway.complete(cfg, messages, selected)
+    return result
+}
+
+fn finish_reference(config.Config cfg, mut list<value> messages) → void ⇥ string {
+    if cfg.reference_hosted {
+        reference.flush(mut messages)
+    }
 }
 
 fn maybe_prompt_synthesis(config.Config cfg, signed step, bool synthesize, mut list<value> messages) → void {
@@ -332,6 +380,10 @@ fn handle_no_tool_turn(config.Config cfg, signed step, gateway.TurnResult turn, 
 
 @ public
 fn run(config.Config cfg) async → signed ⇥ string {
+    if cfg.reference_hosted and ¬ cfg.hosted {
+        throw "reference history requires hosted mode"
+    }
+
     mut list<value> messages ← init_messages(cfg)
     let list<value> tool_defs ← load_tool_defs(cfg)
     mut UsageTotals usage ← UsageTotals {}
@@ -344,15 +396,13 @@ fn run(config.Config cfg) async → signed ⇥ string {
         if drained.cancelled then return 0
 
         append_inbox(drained.messages, mut messages)
+        let bool has_tools ← available_tools(cfg, tool_defs, mut messages)
         let bool past_tool_budget ← step ≽ cfg.max_steps - 1
-        let bool synthesize ← step ≡ cfg.max_steps - 1 and cfg.final_synthesis and tool_defs.length() ≻ 0
-        let list<value> step_tools ← when past_tool_budget and cfg.final_synthesis then empty else tool_defs
-
+        let bool synthesize ← step ≡ cfg.max_steps - 1 and cfg.final_synthesis and has_tools
         maybe_prompt_synthesis(cfg, step, synthesize, mut messages)
         log_step_request(cfg, step, synthesize)
-        let void ? ← await compaction.maybe_compact(cfg, mut messages)
-
-        let gateway.TurnResult turn ← await gateway.complete(cfg, messages, step_tools)
+        let void ? ← await compact_history(cfg, mut messages)
+        let gateway.TurnResult turn ↢ request_turn(cfg, messages, tool_defs, has_tools, past_tool_budget)
         log_turn_usage(cfg, step + 1, mut usage, turn)
 
         if drained.pending_notify ≡ 0 and should_retry_length_truncation(turn, step + 1 ≺ total_budget, length_retries) {
@@ -368,12 +418,16 @@ fn run(config.Config cfg) async → signed ⇥ string {
 
             if outcome ≺ 0 then continue
 
+            finish_reference(cfg, mut messages)
             return outcome
         }
 
         if ¬ cfg.enable_tools then throw "gateway returned tool calls while tools are disabled"
 
-        if past_tool_budget then return finish_past_budget_tools(cfg, step, turn)
+        if past_tool_budget {
+            finish_reference(cfg, mut messages)
+            return finish_past_budget_tools(cfg, step, turn)
+        }
 
         let void ? ← await run_tool_calls(cfg, step, turn.tool_calls, mut messages)
     }

@@ -299,20 +299,29 @@ fn role(role: &Role) -> &'static str {
         Role::Tool => "tool",
     }
 }
-/// Typed entries are projected here; provider-specific raw message fields are
-/// not represented by the current history type.
+/// Typed entries are projected; validated raw messages retain their exact wire.
 fn render(
     history: &HistorySnapshot,
     catalog: &Catalog,
     settings: &GenerationSettings,
     limit: usize,
 ) -> Result<Vec<u8>, String> {
-    let mut messages: Vec<Value> = Vec::new();
+    enum Message<'a> {
+        Typed(Value),
+        Raw(&'a [u8]),
+    }
+    let mut messages: Vec<Message<'_>> = Vec::new();
     let mut call_group = false;
     for (_, entry) in history.iter() {
         match entry {
+            Content::RawMessage { body, .. } => {
+                messages.push(Message::Raw(body));
+                call_group = false;
+            }
             Content::Message { role: r, body, .. } => {
-                messages.push(json!({"role":role(r), "content":utf8(body)?}));
+                messages.push(Message::Typed(
+                    json!({"role":role(r), "content":utf8(body)?}),
+                ));
                 call_group = false;
             }
             Content::AssistantCall {
@@ -324,11 +333,11 @@ fn render(
                 let header = !call_group
                     && messages
                         .last()
-                        .is_some_and(|m| m["role"] == "assistant" && m.get("tool_calls").is_none());
+                        .is_some_and(|m| matches!(m, Message::Typed(value) if value["role"] == "assistant" && value.get("tool_calls").is_none()));
                 if !call_group && !header {
-                    messages.push(json!({"role":"assistant", "content":null}));
+                    messages.push(Message::Typed(json!({"role":"assistant", "content":null})));
                 }
-                let Some(message) = messages.last_mut().and_then(Value::as_object_mut) else {
+                let Some(Message::Typed(Value::Object(message))) = messages.last_mut() else {
                     return Err("invalid assistant call group".into());
                 };
                 let calls = message.entry("tool_calls").or_insert_with(|| json!([]));
@@ -339,12 +348,14 @@ fn render(
                 call_group = true;
             }
             Content::ToolResult { call_id, body, .. } => {
-                messages.push(json!({"role":"tool", "tool_call_id":call_id,"content":utf8(body)?}));
+                messages.push(Message::Typed(
+                    json!({"role":"tool", "tool_call_id":call_id,"content":utf8(body)?}),
+                ));
                 call_group = false;
             }
         }
     }
-    let mut payload = json!({"model":settings.model, "messages":messages});
+    let mut payload = json!({"model":settings.model});
     if let Some(tokens) = settings.max_tokens.filter(|n| *n > 0) {
         payload["max_tokens"] = json!(tokens);
     }
@@ -360,8 +371,27 @@ fn render(
         bytes: Vec::new(),
         limit,
     };
+    use std::io::Write;
     serde_json::to_writer(&mut out, &payload)
         .map_err(|_| "HTTP request body exceeds limit".to_owned())?;
+    out.bytes.pop(); // Replace the object terminator with the messages member.
+    out.write_all(b",\"messages\":[")
+        .map_err(|_| "HTTP request body exceeds limit")?;
+    for (index, message) in messages.into_iter().enumerate() {
+        if index != 0 {
+            out.write_all(b",")
+                .map_err(|_| "HTTP request body exceeds limit")?;
+        }
+        match message {
+            Message::Typed(value) => serde_json::to_writer(&mut out, &value)
+                .map_err(|_| "HTTP request body exceeds limit".to_owned())?,
+            Message::Raw(body) => out
+                .write_all(body)
+                .map_err(|_| "HTTP request body exceeds limit")?,
+        }
+    }
+    out.write_all(b"]}")
+        .map_err(|_| "HTTP request body exceeds limit")?;
     Ok(out.bytes)
 }
 

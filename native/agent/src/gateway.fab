@@ -226,6 +226,11 @@ fn complete(config.Config cfg, list<value> messages, list<value> tool_defs) asyn
     let string url ← chat_completions_url(cfg.gateway)
     let string body ← build_request_body(cfg, messages, tool_defs)
 
+    if cfg.reference_hosted {
+        let string wire ↢ compiler.reference_aux_complete(body)
+        return parse_turn(wire)
+    }
+
     if cfg.hosted {
         let string wire ↢ compiler.complete(body)
         return parse_turn(wire)
@@ -275,4 +280,20 @@ fn complete(config.Config cfg, list<value> messages, list<value> tool_defs) asyn
 
         throw "gateway HTTP §: §"(resp.status, resp.body)
     }
+}
+
+@ public
+fn complete_reference(config.Config cfg, bool tools_enabled) async → TurnResult ⇥ string {
+    mut map<string, value> request ← empty
+    request["model"] ↤ cfg.model
+    request["tools_enabled"] ↤ tools_enabled
+
+    if cfg.max_tokens ≻ 0 {
+        request["max_tokens"] ↤ cfg.max_tokens
+    }
+
+    let value tree ↤ request
+    let json doc ↤ tree
+    let string wire ↢ compiler.reference_complete(json.stringify(doc))
+    return parse_turn(wire)
 }

@@ -28,6 +28,9 @@ class Config {
 
     # Set only by an embedding host that supplies the completion route.
     mut bool hosted = false
+
+    # Opt in only when the host provides the reference-history routes.
+    mut bool reference_hosted = false
     mut bool read_only = false
     mut bool final_synthesis = true
     mut bool verbose = false
