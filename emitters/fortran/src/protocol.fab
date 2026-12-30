@@ -5,15 +5,14 @@ locale = "en"
 # External emitter plugin protocol helpers for `faber-emit-fortran`.
 
 import from "norma:console"
+import from "norma:hir/envelope"
+import from "norma:sexp"
 
 @ public
 const string TARGET = "fortran"
 
 @ public
 const string OUTPUT_EXT = "f90"
-
-@ public
-const signed HIR_SCHEMA = 169
 
 @ public
 const string ISSUE_UNSUPPORTED = "fortran_target_unsupported"
@@ -25,31 +24,39 @@ const string ISSUE_NOT_YET = "fortran_target_unsupported_not_yet"
 const string ISSUE_WIDE_INT = "wide_int_width_target_unsupported_not_yet"
 
 @ public
+fn hir_schema() → signed {
+    return envelope.schema_version()
+}
+
+@ public
+fn hir_shape_hash() → string {
+    return envelope.shape_hash()
+}
+
+@ public
 fn capabilities_json() → string {
-    return «{
-  "protocol_version": 1,
-  "target": "fortran",
-  "description": "Pure-Faber Modern Fortran (.f90) source emitter plugin consuming +++ sexp hir",
-  "output_extension": "f90",
-  "supports_package": false,
-  "supports_build": false,
-  "supports_run": false,
-  "input_tiers": ["hir"],
-  "schema_versions": {
-    "hir": 169
-  }
-}»
+    return «{↵  "protocol_version": 1,↵  "target": "fortran",↵  "description": "Pure-Faber Modern Fortran (.f90) source emitter plugin consuming +++ sexp hir",↵  "output_extension": "f90",↵  "supports_package": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": ["hir"],↵  "schema_versions": {↵    "hir": §↵  }↵}»(hir_schema())
+}
+
+@ public
+fn validate_hir_header(sexp.Tree tree, signed header_node) → string {
+    do {
+        envelope.verify_header_version(tree, header_node)
+        return ""
+    }
+    catch err {
+        match err {
+            case UnsupportedSchema let reason then return "§; expected §"(reason, hir_schema())
+            case UnsupportedShape let reason then return "§; expected §"(reason, hir_shape_hash())
+            case Malformed let reason, ? then return reason
+            case _ then return "invalid HIR header"
+        }
+    }
 }
 
 @ public
 fn format_refusal(string kind, string category, string issue, string shape, string message) → string {
-    return «{"kind":§,"category":§,"issue":§,"target":"fortran","shape":§,"message":§}»(
-        json_escape(kind),
-        json_escape(category),
-        json_escape(issue),
-        json_escape(shape),
-        json_escape(message)
-    )
+    return «{"kind":§,"category":§,"issue":§,"target":"fortran","shape":§,"message":§}»(json_escape(kind), json_escape(category), json_escape(issue), json_escape(shape), json_escape(message))
 }
 
 @ public
@@ -67,4 +74,49 @@ fn write_refusal(string kind, string category, string issue, string shape, strin
 fn json_escape(string s) → string {
     let string escaped ← s.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
     return «"§"»(escaped)
+}
+
++++ faber test
+import from "./protocol" let protocol
+import from "norma:hir/envelope" let envelope
+import from "norma:sexp" let sexp
+
+fn parse_header_tree(string raw) → sexp.Tree {
+    let sexp.Tree tree ← sexp.parse(raw) ⊥ sexp.Tree { nodes ← [], kids ← [], root ← 0 }
+    return tree
+}
+
+test "capabilities derive HIR schema from norma:hir/envelope" {
+    assert protocol.hir_schema() ≡ envelope.schema_version()
+    assert protocol.hir_shape_hash() ≡ envelope.shape_hash()
+    let string caps ← protocol.capabilities_json()
+    assert caps.contains(«"hir": §»(envelope.schema_version()))
+    assert caps.contains(«"target": "fortran"»)
+}
+
+test "validate_hir_header accepts active envelope identity" {
+    let string doc ← "(header § §)"(envelope.schema_version(), envelope.shape_hash())
+    let sexp.Tree tree ← parse_header_tree(doc)
+    assert protocol.validate_hir_header(tree, tree.root) ≡ ""
+}
+
+test "validate_hir_header rejects stale schema 169" {
+    let sexp.Tree tree ← parse_header_tree("(header 169 8636301201451487047)")
+    let string msg ← protocol.validate_hir_header(tree, tree.root)
+    assert msg.contains("unsupported HIR schema")
+    assert msg.contains("§"(envelope.schema_version()))
+}
+
+test "validate_hir_header rejects mismatched shape hash" {
+    let string doc ← "(header § 999)"(envelope.schema_version())
+    let sexp.Tree tree ← parse_header_tree(doc)
+    let string msg ← protocol.validate_hir_header(tree, tree.root)
+    assert msg.contains("unsupported HIR shape")
+    assert msg.contains(envelope.shape_hash())
+}
+
+test "validate_hir_header rejects malformed header arity" {
+    let string doc ← "(header §)"(envelope.schema_version())
+    let sexp.Tree tree ← parse_header_tree(doc)
+    assert protocol.validate_hir_header(tree, tree.root).length() ≻ 0
 }
