@@ -275,3 +275,149 @@ fn serializers_and_response_parser_round_trip() {
             .contains("Connection: keep-alive\r\n")
     );
 }
+
+#[test]
+fn response_transfer_coding_and_framing_controls() {
+    let parse = |raw: &[u8], is_head: bool, cfg: HttpParserConfig| {
+        let mut parser = HttpHeadParser::new(cfg);
+        parser.parse_response(raw, is_head)
+    };
+
+    // Supported single `chunked` coding (exact and case-insensitive with OWS).
+    for raw in [
+        &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"[..],
+        &b"HTTP/1.1 200 OK\r\nTransfer-Encoding:  CHUNKED \t\r\n\r\n"[..],
+    ] {
+        let (head, _) = parse(raw, false, default_cfg()).unwrap().unwrap();
+        assert_eq!(head.body_mode, BodyMode::Chunked, "for {raw:?}");
+        assert!(head.keep_alive, "for {raw:?}");
+    }
+
+    // Rejected transfer-coding sequences and framing conflicts.
+    let bad_cases: &[&[u8]] = &[
+        // Malformed codings
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: \r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding:  \t \r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: ,\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: , chunked\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, \r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked;ext=1\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chu nked\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: \xff\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: \r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: \r\nTransfer-Encoding: chunked\r\n\r\n",
+        // Unsupported codings (single or before final chunked)
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: deflate\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: identity\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n",
+        // Repeated codings
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, chunked\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, gzip\r\n\r\n",
+        // Non-final chunked
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, gzip\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: identity\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: gzip\r\n\r\n",
+        // Transfer coding with Content-Length
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 0\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\nContent-Length: 5\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nTransfer-Encoding: gzip\r\n\r\n",
+        // Transfer coding in HTTP/1.0
+        b"HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+        b"HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n",
+        // Conflicting duplicate Content-Length
+        b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\n",
+    ];
+    for raw in bad_cases {
+        let res = parse(raw, false, default_cfg());
+        assert!(
+            matches!(res, Err(ParseError::InvalidFraming(_))),
+            "expected InvalidFraming for {raw:?}, got {res:?}"
+        );
+    }
+    assert!(matches!(
+        parse(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\x0b\r\n\r\n",
+            false,
+            default_cfg()
+        ),
+        Err(ParseError::MalformedHead(_))
+    ));
+
+    // Fixed-length controls (including duplicate identical lengths and body bound).
+    let (fixed, _) = parse(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n",
+        false,
+        default_cfg(),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(fixed.body_mode, BodyMode::ContentLength(5));
+    assert!(fixed.keep_alive);
+
+    let (dup_same, _) = parse(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\n",
+        false,
+        default_cfg(),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(dup_same.body_mode, BodyMode::ContentLength(5));
+
+    let (zero_len, _) = parse(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+        false,
+        default_cfg(),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(zero_len.body_mode, BodyMode::None);
+    assert!(zero_len.keep_alive);
+
+    let tiny = HttpParserConfig {
+        max_header_bytes: 128,
+        max_body_bytes: 4,
+    };
+    assert_eq!(
+        parse(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", false, tiny),
+        Err(ParseError::BodyTooLarge)
+    );
+
+    // EOF controls.
+    for raw in [
+        &b"HTTP/1.1 200 OK\r\n\r\n"[..],
+        &b"HTTP/1.0 200 OK\r\nConnection: keep-alive\r\n\r\n"[..],
+    ] {
+        let (eof_head, _) = parse(raw, false, default_cfg()).unwrap().unwrap();
+        assert_eq!(eof_head.body_mode, BodyMode::UntilEof, "for {raw:?}");
+        assert!(!eof_head.keep_alive, "for {raw:?}");
+    }
+
+    // Bodyless controls.
+    for (raw, is_head) in [
+        (&b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n"[..], true),
+        (
+            &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, gzip\r\n\r\n"[..],
+            true,
+        ),
+        (
+            &b"HTTP/1.1 100 Continue\r\nTransfer-Encoding: gzip\r\n\r\n"[..],
+            false,
+        ),
+        (
+            &b"HTTP/1.1 204 No Content\r\nContent-Length: 42\r\n\r\n"[..],
+            false,
+        ),
+        (
+            &b"HTTP/1.1 304 Not Modified\r\nTransfer-Encoding: chunked, gzip\r\n\r\n"[..],
+            false,
+        ),
+    ] {
+        let (bodyless, _) = parse(raw, is_head, default_cfg()).unwrap().unwrap();
+        assert_eq!(bodyless.body_mode, BodyMode::None, "for {raw:?}");
+    }
+}
