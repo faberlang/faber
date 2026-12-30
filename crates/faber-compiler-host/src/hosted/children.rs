@@ -1,5 +1,6 @@
 //! Bounded cross-thread child admission; futures are built and polled only by
 //! the driver owner. The queue carries specifications, never futures.
+use super::completion::Correlation;
 use super::driver::{HostedDriver, SessionHandle, SessionPoll};
 use super::{HostedSession, SessionOutput};
 use crate::subagent::{SubagentConfig, build_child_argv, register_hosted_subagent_tool};
@@ -8,7 +9,7 @@ use crate::tasks::{
 };
 use crate::{AgentHandle, CliDispatch};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 pub(crate) struct ChildSpec {
@@ -25,11 +26,207 @@ pub(crate) struct ChildSpec {
     pub done: DoneSignal,
     pub queue: HostedChildQueue,
 }
+/// Existing lifecycle handle for one in-flight backend operation owned by a child.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum BackendHandle {
+    /// An admitted completion call tracked by its session-scoped [`Correlation`].
+    Completion(Correlation),
+    /// A hosted plugin invocation identified by its pool-local id.
+    Plugin(u64),
+    /// A child task tracked by its supervisor [`AgentHandle`].
+    Task(AgentHandle),
+}
+
+struct TeardownRecord {
+    attached: bool,
+    awaiting: bool,
+    confirmed: bool,
+    tainted: bool,
+    tasks_confirmed: bool,
+    in_flight: HashSet<BackendHandle>,
+    child_tasks: TaskSupervisor,
+}
+impl TeardownRecord {
+    fn is_ready_to_confirm(&self) -> bool {
+        self.attached
+            && self.awaiting
+            && !self.confirmed
+            && !self.tainted
+            && self.tasks_confirmed
+            && self.in_flight.is_empty()
+    }
+
+    fn needs_task_check(&self) -> bool {
+        self.attached
+            && self.awaiting
+            && !self.confirmed
+            && !self.tainted
+            && !self.tasks_confirmed
+            && self.in_flight.is_empty()
+    }
+}
+
+fn confirm_if_tasks_ready(
+    shared: &Shared,
+    task_id: AgentHandle,
+    check_tasks: TaskSupervisor,
+) -> bool {
+    if !check_tasks.is_shutdown_confirmed() {
+        return false;
+    }
+    let mut state = shared
+        .state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(record) = state.teardown.get_mut(&task_id) else {
+        return false;
+    };
+    record.tasks_confirmed = true;
+    if record.is_ready_to_confirm() {
+        record.confirmed = true;
+        state.confirmed.push_back(task_id);
+        true
+    } else {
+        false
+    }
+}
+
+/// Cloneable per-child teardown capability keyed by the reserved task ID.
+/// Tracks actual in-flight backend work separately from future cancellation.
+#[derive(Clone)]
+pub struct ChildTeardown {
+    task_id: AgentHandle,
+    shared: Weak<Shared>,
+}
+impl ChildTeardown {
+    /// Reserved task identity owning this teardown record.
+    #[must_use]
+    pub const fn task_id(&self) -> AgentHandle {
+        self.task_id
+    }
+
+    /// Opt this child into teardown tracking even if zero backends are started.
+    /// Returns `false` if the child record is already closed or confirmed.
+    pub fn attach(&self) -> bool {
+        let Some(shared) = self.shared.upgrade() else {
+            return false;
+        };
+        let (should_notify, check_tasks) = {
+            let mut state = shared
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(record) = state.teardown.get_mut(&self.task_id) else {
+                return false;
+            };
+            if record.confirmed {
+                return false;
+            }
+            record.attached = true;
+            if record.is_ready_to_confirm() {
+                record.confirmed = true;
+                state.confirmed.push_back(self.task_id);
+                (true, None)
+            } else if record.needs_task_check() {
+                (false, Some(record.child_tasks.clone()))
+            } else {
+                (false, None)
+            }
+        };
+        let notify = should_notify
+            || check_tasks
+                .is_some_and(|tasks| confirm_if_tasks_ready(&shared, self.task_id, tasks));
+        if notify {
+            (shared.notify)();
+        }
+        true
+    }
+
+    /// Record an in-flight backend handle for this child. Implicitly attaches
+    /// teardown tracking. Returns `false` if duplicate, stale, or confirmed.
+    pub fn track(&self, handle: BackendHandle) -> bool {
+        let Some(shared) = self.shared.upgrade() else {
+            return false;
+        };
+        let mut state = shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(record) = state.teardown.get_mut(&self.task_id) else {
+            return false;
+        };
+        if record.confirmed {
+            return false;
+        }
+        record.attached = true;
+        record.in_flight.insert(handle)
+    }
+
+    /// Mark one tracked backend handle cleanly finished. Returns `false` for
+    /// stale, unknown, or duplicate completions.
+    pub fn complete(&self, handle: BackendHandle) -> bool {
+        let Some(shared) = self.shared.upgrade() else {
+            return false;
+        };
+        let (should_notify, check_tasks) = {
+            let mut state = shared
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(record) = state.teardown.get_mut(&self.task_id) else {
+                return false;
+            };
+            if record.confirmed || !record.in_flight.remove(&handle) {
+                return false;
+            }
+            if record.is_ready_to_confirm() {
+                record.confirmed = true;
+                state.confirmed.push_back(self.task_id);
+                (true, None)
+            } else if record.needs_task_check() {
+                (false, Some(record.child_tasks.clone()))
+            } else {
+                (false, None)
+            }
+        };
+        let notify = should_notify
+            || check_tasks
+                .is_some_and(|tasks| confirm_if_tasks_ready(&shared, self.task_id, tasks));
+        if notify {
+            (shared.notify)();
+        }
+        true
+    }
+
+    /// Record that a tracked backend ended without confirmed cleanup. Blocks
+    /// automatic confirmation until the owner explicitly calls `confirm_teardown`.
+    /// Returns `false` for stale, unknown, or duplicate reports.
+    pub fn fail_unconfirmed(&self, handle: BackendHandle) -> bool {
+        let Some(shared) = self.shared.upgrade() else {
+            return false;
+        };
+        let mut state = shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(record) = state.teardown.get_mut(&self.task_id) else {
+            return false;
+        };
+        if record.confirmed || !record.in_flight.remove(&handle) {
+            return false;
+        }
+        record.tainted = true;
+        true
+    }
+}
+
 struct State {
     queue: VecDeque<ChildSpec>,
     cancellations: VecDeque<SessionHandle>,
     live: HashSet<SessionHandle>,
     unconfirmed: HashSet<AgentHandle>,
+    teardown: HashMap<AgentHandle, TeardownRecord>,
+    confirmed: VecDeque<AgentHandle>,
     outstanding: usize,
     closed: bool,
 }
@@ -56,6 +253,8 @@ pub struct HostedChildStart {
     pub argv: Vec<String>,
     /// Parent-approved child tool names; `None` permits the filtered defaults.
     pub allowed_tools: Option<Vec<String>>,
+    /// Owner-observable teardown handle keyed by this child's reserved task ID.
+    pub teardown: ChildTeardown,
 }
 struct Running {
     spec: ChildSpec,
@@ -79,16 +278,17 @@ impl HostedChildren {
             std::mem::take(&mut state.queue)
         };
         for spec in queued {
+            spec.control.cancel();
             self.finish_spec(spec, TaskOutcome::Cancelled, false);
         }
         for (handle, running) in std::mem::take(&mut self.active) {
             running.spec.control.cancel();
             driver.cancel(handle);
-            let _ = running.dispatch.tasks().shutdown(Duration::ZERO);
-            self.finish_spec(
+            let tasks_confirmed = running.dispatch.tasks().shutdown(Duration::ZERO);
+            self.finish_unconfirmed(
                 running.spec,
                 TaskOutcome::ShutdownUnconfirmed("hosted child shutdown unconfirmed".into()),
-                true,
+                tasks_confirmed,
             );
         }
         self.shared
@@ -111,6 +311,8 @@ impl HostedChildren {
                 cancellations: VecDeque::new(),
                 live: HashSet::new(),
                 unconfirmed: HashSet::new(),
+                teardown: HashMap::new(),
+                confirmed: VecDeque::new(),
                 outstanding: 0,
                 closed: false,
             }),
@@ -175,15 +377,37 @@ impl HostedChildren {
             spec.max_steps,
             spec.prompt.clone(),
         );
+        let teardown = ChildTeardown {
+            task_id: spec.task_id,
+            shared: Arc::downgrade(&self.shared),
+        };
+        self.shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .teardown
+            .insert(
+                spec.task_id,
+                TeardownRecord {
+                    attached: false,
+                    awaiting: false,
+                    confirmed: false,
+                    tainted: false,
+                    tasks_confirmed: false,
+                    in_flight: HashSet::new(),
+                    child_tasks: spec.child_tasks.clone(),
+                },
+            );
         let session = factory(HostedChildStart {
             dispatch: child.clone(),
             argv,
             allowed_tools: spec.allowed_tools.clone(),
+            teardown,
         });
         let session = match session {
             Ok(session) => session,
             Err(error) => {
-                self.finish_spec(spec, TaskOutcome::Failed(error), false);
+                self.finish_after_start_error(spec, &child, TaskOutcome::Failed(error));
                 return true;
             }
         };
@@ -219,10 +443,10 @@ impl HostedChildren {
                     },
                 );
             }
-            Err(_) => self.finish_spec(
+            Err(_) => self.finish_after_start_error(
                 spec,
+                &child,
                 TaskOutcome::Failed("hosted driver capacity reached".into()),
-                false,
             ),
         }
         true
@@ -241,9 +465,32 @@ impl HostedChildren {
             state.live.remove(&handle);
             state.cancellations.retain(|queued| *queued != handle);
             drop(state);
-            let outcome = child_outcome(&running, output);
-            let unconfirmed = matches!(outcome, TaskOutcome::ShutdownUnconfirmed(_));
-            self.finish_spec(running.spec, outcome, unconfirmed);
+            let mut outcome = child_outcome(&running, output);
+            let tasks_confirmed = !matches!(outcome, TaskOutcome::ShutdownUnconfirmed(_));
+            let has_unresolved = {
+                let mut state = self
+                    .shared
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let unresolved = state
+                    .teardown
+                    .get(&running.spec.task_id)
+                    .is_some_and(|record| !record.in_flight.is_empty() || record.tainted);
+                if !unresolved && tasks_confirmed {
+                    state.teardown.remove(&running.spec.task_id);
+                }
+                unresolved
+            };
+            if has_unresolved && tasks_confirmed {
+                outcome =
+                    TaskOutcome::ShutdownUnconfirmed("child backend teardown unconfirmed".into());
+            }
+            if has_unresolved || !tasks_confirmed {
+                self.finish_unconfirmed(running.spec, outcome, tasks_confirmed);
+            } else {
+                self.finish_spec(running.spec, outcome, false);
+            }
         }
         Some((handle, result))
     }
@@ -270,19 +517,94 @@ impl HostedChildren {
             .remove(&handle);
         if let Some(running) = self.active.remove(&handle) {
             let removed = driver.cancel(handle);
-            let _ = running.dispatch.tasks().shutdown(Duration::ZERO);
+            let tasks_confirmed = running.dispatch.tasks().shutdown(Duration::ZERO);
             let reason = if removed {
                 "child future dropped; backend shutdown unconfirmed"
             } else {
                 "child future ownership lost; backend shutdown unconfirmed"
             };
-            self.finish_spec(
+            self.finish_unconfirmed(
                 running.spec,
                 TaskOutcome::ShutdownUnconfirmed(reason.into()),
-                true,
+                tasks_confirmed,
             );
         }
         true
+    }
+    fn finish_after_start_error(&self, spec: ChildSpec, child: &CliDispatch, outcome: TaskOutcome) {
+        let attached = {
+            let mut state = self
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let attached = state
+                .teardown
+                .get(&spec.task_id)
+                .is_some_and(|record| record.attached);
+            if !attached {
+                state.teardown.remove(&spec.task_id);
+            }
+            attached
+        };
+        if !attached {
+            self.finish_spec(spec, outcome, false);
+            return;
+        }
+        let tasks_confirmed = child.tasks().shutdown(Duration::ZERO);
+        let unresolved = {
+            let mut state = self
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let unresolved = state
+                .teardown
+                .get(&spec.task_id)
+                .is_some_and(|record| !record.in_flight.is_empty() || record.tainted);
+            if !unresolved && tasks_confirmed {
+                state.teardown.remove(&spec.task_id);
+            }
+            unresolved
+        };
+        if unresolved || !tasks_confirmed {
+            self.finish_unconfirmed(
+                spec,
+                TaskOutcome::ShutdownUnconfirmed("child backend teardown unconfirmed".into()),
+                tasks_confirmed,
+            );
+        } else {
+            self.finish_spec(spec, outcome, false);
+        }
+    }
+    fn finish_unconfirmed(&self, spec: ChildSpec, outcome: TaskOutcome, tasks_confirmed: bool) {
+        let task_id = spec.task_id;
+        spec.owner
+            .complete_reserved(task_id, &spec.control, &spec.done, false, outcome);
+        let should_notify = {
+            let mut state = self
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.unconfirmed.insert(task_id);
+            if let Some(record) = state.teardown.get_mut(&task_id) {
+                record.awaiting = true;
+                record.tasks_confirmed = tasks_confirmed;
+                if record.is_ready_to_confirm() {
+                    record.confirmed = true;
+                    state.confirmed.push_back(task_id);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        };
+        if should_notify {
+            (self.shared.notify)();
+        }
     }
     fn finish_spec(&self, spec: ChildSpec, outcome: TaskOutcome, unconfirmed: bool) {
         spec.owner
@@ -295,8 +617,46 @@ impl HostedChildren {
         if unconfirmed {
             state.unconfirmed.insert(spec.task_id);
         } else {
+            state.teardown.remove(&spec.task_id);
             state.outstanding -= 1;
         }
+    }
+    /// Nonblocking drain of task IDs whose tracked backend teardown has
+    /// completed cleanly. Capacity remains reserved until the owner passes
+    /// each returned ID to [`Self::confirm_teardown`].
+    pub fn drain_confirmed(&mut self) -> Vec<AgentHandle> {
+        let pending_tasks: Vec<(AgentHandle, TaskSupervisor)> = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .teardown
+            .iter()
+            .filter_map(|(&task_id, record)| {
+                record
+                    .needs_task_check()
+                    .then(|| (task_id, record.child_tasks.clone()))
+            })
+            .collect();
+        let ready_tasks: Vec<AgentHandle> = pending_tasks
+            .into_iter()
+            .filter_map(|(task_id, tasks)| tasks.is_shutdown_confirmed().then_some(task_id))
+            .collect();
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for task_id in ready_tasks {
+            if let Some(record) = state.teardown.get_mut(&task_id) {
+                record.tasks_confirmed = true;
+                if record.is_ready_to_confirm() {
+                    record.confirmed = true;
+                    state.confirmed.push_back(task_id);
+                }
+            }
+        }
+        state.confirmed.drain(..).collect()
     }
     /// Release a retained slot after the embedding host has independently
     /// confirmed all backend teardown for this task. Repeated or unknown
@@ -310,6 +670,8 @@ impl HostedChildren {
         if !state.unconfirmed.remove(&task) {
             return false;
         }
+        state.teardown.remove(&task);
+        state.confirmed.retain(|id| *id != task);
         state.outstanding -= 1;
         true
     }
