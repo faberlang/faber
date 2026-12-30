@@ -800,6 +800,10 @@ class PairAnalyzer {
         }
 
         if kind ≡ "break" or kind ≡ "continue" {
+            if pn ≽ 2 {
+                self.mark_unknown(when kind ≡ "break" then "break-targeted" else "continue-targeted")
+            }
+
             return
         }
 

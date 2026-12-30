@@ -547,6 +547,20 @@ fn type_kind(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved
 }
 
 @ public
+fn unsupported_type_name(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → string {
+    let signed peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 then return ""
+
+    let string head ← hir.head_sym(htree, nid)
+
+    if head ≡ "space" or head ≡ "point" then return head
+
+    return ""
+}
+
+@ public
 fn wasm_val_type_of_kind(string k) → signed {
     if k ≡ "int" or k ≡ "wide" {
         return binary.VAL_I64
