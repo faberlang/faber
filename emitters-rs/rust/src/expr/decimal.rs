@@ -127,6 +127,7 @@ fn write_dec_block(
         radix_codegen_shared::breakable::BreakableLoopStyle::Rust,
         label.as_deref(),
         |writer| {
+            let entered_breakable = breakable && codegen.enter_breakable_scope();
             let mut inner = ExprEmitter::new(codegen, types, writer, policy);
             for stmt in &block.statements {
                 block_result = crate::stmt::generate_stmt_with_policy_and_hygiene(
@@ -138,10 +139,12 @@ fn write_dec_block(
                     &hygiene,
                 );
                 if block_result.is_err() {
-                    return;
+                    break;
                 }
             }
-            if let Some(tail) = block.expr.as_deref() {
+            if block_result.is_ok()
+                && let Some(tail) = block.expr.as_deref()
+            {
                 if breakable {
                     inner.writer.write("break ");
                 }
@@ -150,6 +153,7 @@ fn write_dec_block(
                     inner.writer.newline();
                 }
             }
+            codegen.leave_breakable_scope(entered_breakable);
         },
     );
     block_result

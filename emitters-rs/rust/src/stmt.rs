@@ -1534,9 +1534,21 @@ fn generate_stmt_hygienic(
                 writer.writeln(";");
             }
         }
-        HirStatementKind::ReturnThread(_) => {
+        HirStatementKind::ReturnThread(None) => {
+            let Some(label) = codegen.active_thread_return_label() else {
+                return Err(CodegenError::not_yet(
+                    "return thread lowering requires an active sequential thread lane".to_owned(),
+                    vec![DiagnosticArg::new(
+                        "issue",
+                        "return_thread_lowering_pending",
+                    )],
+                ));
+            };
+            writer.writeln(&format!("break '{label};"));
+        }
+        HirStatementKind::ReturnThread(Some(_)) => {
             return Err(CodegenError::not_yet(
-                "return thread lowering is pending".to_owned(),
+                "return thread cannot carry a value".to_owned(),
                 vec![DiagnosticArg::new(
                     "issue",
                     "return_thread_lowering_pending",
@@ -1587,11 +1599,16 @@ fn generate_stmt_hygienic(
         HirStatementKind::Break(None) => {
             // Inside a handled loop body the bare `break` would hit the
             // handled result block's label (E0695); the policy carries the
-            // enclosing loop's label instead.
+            // enclosing loop's label instead. Inside a labeled sequential
+            // thread-lane block at direct depth, record the break flag and
+            // exit the lane block so the loop break happens outside it.
             if let Some(label) = policy.loop_break_label {
                 writer.write("break '");
                 writer.write(label);
                 writer.writeln(";");
+            } else if let Some((exit_label, break_flag)) = codegen.direct_thread_return_break() {
+                writer.writeln(&format!("{break_flag} = true;"));
+                writer.writeln(&format!("break '{exit_label};"));
             } else {
                 writer.writeln("break;");
             }
@@ -1685,10 +1702,18 @@ fn generate_perge_routed_fac(
 }
 
 /// `perge`: a plain `continue`, or — when it exits a routed `fac` wrapper —
-/// set that route's flag and break the labeled wrapper.
+/// set that route's flag and break the labeled wrapper. Inside a sequential
+/// `thread` lane body at direct depth, an unrouted `perge` breaks the lane's
+/// exit label instead so it never crosses the labeled block (E0695).
 fn write_perge(codegen: &RustCodegen<'_>, writer: &mut CodeWriter, route: Option<u32>) {
     match route {
-        None => writer.writeln("continue;"),
+        None => {
+            if let Some(label) = codegen.direct_thread_return_label() {
+                writer.writeln(&format!("break '{label};"));
+            } else {
+                writer.writeln("continue;");
+            }
+        }
         Some(route) => {
             let name = codegen.temp_name('k', route);
             writer.writeln(&format!("{name} = true;"));

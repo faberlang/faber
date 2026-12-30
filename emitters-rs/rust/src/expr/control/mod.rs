@@ -379,7 +379,9 @@ fn generate_closure_expr_inner(
     emitter.writer.write("| ");
 
     let saved_carried = emitter.codegen.replace_carried_step(None);
+    let saved_thread_return = emitter.codegen.replace_thread_return(None);
     let result = write_closure_body_with_err_boundary(emitter, ret_ty, err_ty, body);
+    emitter.codegen.replace_thread_return(saved_thread_return);
     emitter.codegen.replace_carried_step(saved_carried);
     result
 }

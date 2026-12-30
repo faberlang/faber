@@ -96,7 +96,10 @@ use analysis::{
 mod carried;
 #[path = "module/indexed_list_alias.rs"]
 mod indexed_list_alias;
+#[path = "module/thread_return.rs"]
+mod thread_return;
 pub(crate) use carried::CarriedStep;
+pub(crate) use thread_return::ThreadReturnFrame;
 #[path = "module/mutable_borrowed_locals.rs"]
 mod mutable_borrowed_locals;
 pub(crate) use mutable_borrowed_locals::root_place_field;
@@ -577,6 +580,12 @@ pub struct RustCodegen<'a> {
 
     /// Monotonic counter for unique carried-reduction labels.
     carried_counter: Cell<u32>,
+
+    /// Active sequential `thread` lane return target (`redde filum` / `return thread`).
+    thread_return: RefCell<Option<ThreadReturnFrame>>,
+
+    /// Monotonic counter for unique thread-lane exit labels.
+    thread_return_counter: Cell<u32>,
 
     /// Compiler temporaries (`t0`, `s0`, `k0`, …) of the function being
     /// emitted: numbered per function and clash-free against its user names.

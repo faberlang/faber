@@ -125,14 +125,14 @@ fn write_handled_catch_block_inner(
                 generate_expr_with_policy(emitter.codegen, expr, emitter.types, writer, policy);
             if result.is_ok() && exits_loop && !divergent {
                 writer.writeln(";");
-                writer.write("break");
+                write_loop_exit_break(writer, emitter.policy.loop_break_label);
             }
         } else if !divergent {
             if exits_loop {
-                // Whole-loop handler: it runs once, then the loop is over. The
-                // catch arm sits outside the handled result block, so a bare
-                // `break` targets the loop itself.
-                writer.write("break");
+                // Whole-loop handler: it runs once, then the loop is over. When
+                // the body sits inside a labeled lane block or handled loop,
+                // target the enclosing loop label so `break` never hits E0695.
+                write_loop_exit_break(writer, emitter.policy.loop_break_label);
             } else if emitter.policy.enclosing_fn_failable
                 && !emitter.policy.inside_entrypoint
                 && !success_returns
@@ -150,6 +150,18 @@ fn write_handled_catch_block_inner(
     result?;
     emitter.writer.write("}");
     Ok(())
+}
+
+fn write_loop_exit_break(
+    writer: &mut radix_codegen_shared::CodeWriter,
+    loop_break_label: Option<&str>,
+) {
+    if let Some(label) = loop_break_label {
+        writer.write("break '");
+        writer.write(label);
+    } else {
+        writer.write("break");
+    }
 }
 
 /// The pattern already binds `Err(err)`; no `let` rebind is needed when the

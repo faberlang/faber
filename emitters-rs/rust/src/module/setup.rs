@@ -137,6 +137,8 @@ impl<'a> RustCodegen<'a> {
             perge_routes: radix_codegen_shared::breakable::PergeRoutes::default(),
             carried_step: RefCell::new(None),
             carried_counter: Cell::new(0),
+            thread_return: RefCell::new(None),
+            thread_return_counter: Cell::new(0),
             binding_types: RefCell::new(FxHashMap::default()),
             binding_types_by_name: RefCell::new(FxHashMap::default()),
             scalar_char_binders: OnceCell::new(),

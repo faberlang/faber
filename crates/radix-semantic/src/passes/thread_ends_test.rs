@@ -231,6 +231,7 @@ fn thread_return_targets_preserve_placement_diagnostics() {
     for target in [
         Target::HirFaber,
         Target::HirGo,
+        Target::HirRust,
         Target::MirClif,
         Target::HirFhir,
     ] {

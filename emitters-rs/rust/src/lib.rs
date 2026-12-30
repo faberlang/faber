@@ -24,6 +24,9 @@ mod not_yet_issue_test;
 #[path = "projected_alias_conflict_test.rs"]
 mod projected_alias_conflict_test;
 #[cfg(test)]
+#[path = "return_thread_emit_test.rs"]
+mod return_thread_emit_test;
+#[cfg(test)]
 #[path = "space_admission_test.rs"]
 mod space_admission_test;
 #[cfg(test)]

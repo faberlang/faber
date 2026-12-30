@@ -42,6 +42,7 @@ pub(super) fn generate_block_with_emitter_as_type(
         radix_codegen_shared::breakable::BreakableLoopStyle::Rust,
         label.as_deref(),
         |writer| {
+            let entered_breakable = breakable && codegen.enter_breakable_scope();
             let carried = codegen.enter_carried_body(block.span);
             if let Some(next_label) = &carried.next_label {
                 writer.writeln(&format!("'{next_label}: {{"));
@@ -81,6 +82,7 @@ pub(super) fn generate_block_with_emitter_as_type(
                 writer.writeln("}");
             }
             codegen.leave_carried_body(carried);
+            codegen.leave_breakable_scope(entered_breakable);
         },
     );
     block_result
