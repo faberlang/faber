@@ -1608,6 +1608,7 @@ impl super::FaberCodegen<'_> {
                     self.write_expr_prec(recovery, 11, names, surface, writer);
                 }
             } else if !self.format_style.is_preserve()
+                && !self.is_lane_protected(init.id)
                 && declared_is_concrete
                 && !compile_time
                 && !local.is_await

@@ -23,12 +23,15 @@ use crate::state::{
 };
 use crate::surface::KeywordSurface;
 use crate::trivia::write_leading_trivia;
-use handroll::FxHashMap;
+use handroll::{FxHashMap, FxHashSet};
 use radix_codegen_shared::{CodeWriter, CodegenError, FormatStyle};
 use radix_diagnostics::DiagnosticArg;
 use radix_diagnostics::MigrationId;
+use radix_hir::visit::HirVisitor;
 use radix_hir::{DefId, HirDeprecationTable, HirExpressionKind};
-use radix_hir::{HirItem, HirItemKind, HirModule, HirPresentation, HirTypeSite};
+use radix_hir::{
+    HirExpression, HirId, HirItem, HirItemKind, HirModule, HirPresentation, HirTypeSite,
+};
 use radix_lexer::{Interner, Symbol, TokenKind};
 use radix_types::{TypeId, TypeTable};
 use std::cell::RefCell;
@@ -260,6 +263,9 @@ impl FaberCodegen<'_> {
         let names = self.collect_names(hir, presentation);
         self.runtime_value_names.clone_from(&names);
         self.render_state.borrow_mut().clear_parameter_names();
+        self.render_state
+            .borrow_mut()
+            .set_lane_protected_exprs(lane_protected_exprs_in_program(hir));
         self.module_defs = self.build_module_def_index(hir, &names, surface);
 
         let prev_group = self.write_module_items(presentation, hir, &names, surface, &mut writer);
@@ -676,6 +682,12 @@ impl FaberCodegen<'_> {
         }
     }
 
+    /// Whether `expr_id` sits inside a threaded (lane) body, where an explicit
+    /// `← e ↦ T` conversion must not collapse to `↤` (see [`RenderState`]).
+    pub(super) fn is_lane_protected(&self, expr_id: HirId) -> bool {
+        self.render_state.borrow().is_lane_protected(expr_id)
+    }
+
     /// Record the first deferred rendering error and return an internal `<error>` placeholder.
     ///
     /// Later errors do not replace the first. The placeholder keeps infallible text helpers
@@ -971,6 +983,136 @@ fn find_unsupported_legacy_expr_in_program(
 struct UnsupportedLegacyExprFinder {
     /// `None` until a legacy expression is found; subsequent expression visits stop recursing.
     found: Option<(&'static str, &'static str, radix_lexer::Span)>,
+}
+
+/// Collect ids of expressions inside threaded (lane) bodies.
+///
+/// Lane-independence proof admits an explicit `place ← value ↦ T` store in a
+/// lane body but declines the conversion-assign spelling `place ↤ value`
+/// (unproved conversion effect, apart from narrow exemptions). The emitter's
+/// non-preserve collapse of the former into the latter would therefore emit
+/// lane bodies that fail re-validation, so [`FaberCodegen::generate`] marks
+/// every expression id under a threaded `for`, lockstep walk, reduction, or
+/// scan body and the collapse sites skip those ids. Marking is conservative:
+/// a body under an ordered directive is protected too, which only keeps the
+/// explicit spelling.
+fn lane_protected_exprs_in_program(hir: &HirModule) -> FxHashSet<HirId> {
+    let mut collector = LaneProtectedExprCollector::default();
+    radix_hir::visit::HirVisitor::visit_program(&mut collector, hir);
+    collector.protected
+}
+
+/// Threaded-body tracker for [`lane_protected_exprs_in_program`].
+#[derive(Default)]
+struct LaneProtectedExprCollector {
+    /// Nesting depth of threaded bodies around the cursor.
+    depth: usize,
+    /// Every expression id visited at positive depth.
+    protected: FxHashSet<HirId>,
+}
+
+impl LaneProtectedExprCollector {
+    /// Visit `body` (and reduction `prelude` statements) at one deeper lane depth.
+    fn visit_lane_body(&mut self, prelude: &[radix_hir::HirStatement], body: &radix_hir::HirBlock) {
+        self.depth += 1;
+        for stmt in prelude {
+            self.visit_stmt(stmt);
+        }
+        self.visit_block(body);
+        self.depth -= 1;
+    }
+}
+
+impl radix_hir::visit::HirVisitor for LaneProtectedExprCollector {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if self.depth > 0 {
+            self.protected.insert(expr.id);
+        }
+        match &expr.kind {
+            HirExpressionKind::For {
+                filum: Some(_),
+                iter,
+                guard,
+                filter,
+                body,
+                ..
+            } => {
+                self.visit_expr(iter);
+                if let Some(guard) = guard {
+                    self.visit_expr(&guard.cond);
+                }
+                if let Some(filter) = filter {
+                    self.visit_expr(filter);
+                }
+                self.visit_lane_body(&[], body);
+            }
+            HirExpressionKind::ForLockstep {
+                thread: Some(_),
+                sources,
+                guard,
+                filter,
+                body,
+                ..
+            } => {
+                for source in sources {
+                    self.visit_expr(source);
+                }
+                if let Some(guard) = guard {
+                    self.visit_expr(&guard.cond);
+                }
+                if let Some(filter) = filter {
+                    self.visit_expr(filter);
+                }
+                self.visit_lane_body(&[], body);
+            }
+            HirExpressionKind::Reduction {
+                filum: Some(_),
+                source,
+                lockstep,
+                group,
+                filter,
+                body,
+                identity,
+                prelude,
+                ..
+            } => {
+                self.visit_expr(source);
+                for extra in lockstep {
+                    self.visit_expr(&extra.source);
+                }
+                if let Some(group) = group {
+                    self.visit_expr(group);
+                }
+                if let Some(filter) = filter {
+                    self.visit_expr(filter);
+                }
+                self.depth += 1;
+                for stmt in prelude {
+                    self.visit_stmt(stmt);
+                }
+                if let Some(body) = body {
+                    self.visit_block(body);
+                }
+                self.depth -= 1;
+                if let Some(identity) = identity {
+                    self.visit_expr(identity);
+                }
+            }
+            HirExpressionKind::Scan {
+                source,
+                group,
+                body,
+                ..
+            } => {
+                self.visit_expr(source);
+                if let Some(group) = group {
+                    self.visit_expr(group);
+                }
+                self.visit_lane_body(&[], body);
+            }
+            _ => radix_hir::visit::walk_expr(self, expr),
+        }
+    }
 }
 
 impl radix_hir::visit::HirVisitor for UnsupportedLegacyExprFinder {

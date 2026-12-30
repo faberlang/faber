@@ -166,7 +166,7 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        if (!self.format_style.is_preserve()
+        if ((!self.format_style.is_preserve() && !self.is_lane_protected(value.id))
             || self
                 .presentation
                 .expr_surface

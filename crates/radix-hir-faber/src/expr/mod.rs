@@ -383,6 +383,7 @@ impl super::FaberCodegen<'_> {
             }
             HirExpressionKind::Assign(lhs, rhs) => {
                 if !self.format_style.is_preserve()
+                    && !self.is_lane_protected(expr.id)
                     && let HirExpressionKind::Conversion {
                         implicit: None,
                         source,
