@@ -4585,39 +4585,33 @@ pub(super) fn generate_assign_expr_with_emitter(
         return Ok(());
     }
 
-    // Release any RHS borrow of shared state before the store's borrow_mut().
+    // Release any RHS borrow of shared state before the store's borrow_mut(),
+    // and evaluate any non-literal list selectors before opening that guard.
     if let HirExpressionKind::Field(object, field) = &target.kind
         && (super::access::field_is_shared(emitter, object, *field)
             || field_root_is_shared_refcell(emitter, object))
         && super::access::boxed_field_of_object(emitter, object, *field).is_none()
     {
         let stored = emitter.codegen.scratch(Scratch::SharedStore);
-        emitter.writer.write(&format!("{{ let {stored} = "));
+        emitter.writer.write("{ ");
+        let temps = super::list_place::emit_list_selector_temps(emitter, target)?;
+        emitter.writer.write(&format!("let {stored} = "));
         write_assignment_value(emitter, target_ty, value)?;
         emitter.writer.write("; ");
-        write_assignment_place(emitter, target)?;
+        write_assignment_place_with_temps(emitter, target, &temps)?;
         emitter.writer.write(&format!(" = {stored}; }}"));
         return Ok(());
     }
 
-    // Evaluate a list selector before borrowing its receiver mutably.  In
-    // particular, a selector may itself read from the receiver's RefCell.
-    if let HirExpressionKind::Index(object, index) = &target.kind
-        && matches!(
-            peeled_index_object_type(emitter, object),
-            Some(Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. })
-        )
-        && !matches!(index.kind, HirExpressionKind::Literal(_))
-    {
-        let temp = emitter.codegen.temp_name('i', index.id.0);
-        emitter.writer.write(&format!("{{ let {temp} = "));
-        if !super::access::try_write_wide_list_index(emitter, index)? {
-            write_index_value(emitter, index)?;
-        }
-        emitter.writer.write("; ");
-        write_assignment_place_with_temps(emitter, target, &[(index.id, temp)])?;
+    // Evaluate every non-literal list selector along a nested place projection
+    // before borrowing any receiver mutably. In particular, an inner selector
+    // may itself read from the same RefCell as the outer or inner receiver.
+    if super::list_place::has_nonliteral_list_selector(emitter, target) {
+        emitter.writer.write("{ ");
+        let temps = super::list_place::emit_list_selector_temps(emitter, target)?;
+        write_assignment_place_with_temps(emitter, target, &temps)?;
         emitter.writer.write(" = ");
-        write_assignment_value(emitter, target_ty, value)?;
+        write_assign_rhs(emitter, target, target_ty, value)?;
         emitter.writer.write("; }");
         return Ok(());
     }
@@ -4626,6 +4620,15 @@ pub(super) fn generate_assign_expr_with_emitter(
     // a place — E0070). Field *loads* still clone via generate_field_expr.
     write_assignment_place(emitter, target)?;
     emitter.writer.write(" = ");
+    write_assign_rhs(emitter, target, target_ty, value)
+}
+
+fn write_assign_rhs(
+    emitter: &mut ExprEmitter<'_, '_>,
+    target: &HirExpression,
+    target_ty: Option<TypeId>,
+    value: &HirExpression,
+) -> Result<(), CodegenError> {
     // D12.2: a nullable recursive field stores `Option<Box<T>>` and has no
     // unboxed place, so the value is boxed on the way in. Direct recursive
     // fields assign through their `(*o.f)` place and need nothing here.
@@ -5015,13 +5018,7 @@ fn write_assignment_place_with_temps(
             let shared = super::access::field_is_shared(emitter, object, *field);
             if shared {
                 emitter.writer.write("(*");
-                if let Some((_, temp)) = temps.iter().find(|(id, _)| *id == object.id) {
-                    emitter.writer.write(temp);
-                } else {
-                    // The cell grants mutation; the receiver itself need not
-                    // be an exclusive place, even through another class field.
-                    emitter.generate_narrowed_use(object)?;
-                }
+                super::list_place::write_shared_receiver_with_temps(emitter, object, temps)?;
                 emitter.writer.write(".");
                 emitter
                     .writer
@@ -5136,7 +5133,7 @@ fn write_assignment_place_with_temps(
     }
 }
 
-fn write_list_place_index(
+pub(super) fn write_list_place_index(
     emitter: &mut ExprEmitter<'_, '_>,
     index: &HirExpression,
     temps: &[(radix_hir::HirId, String)],
@@ -5152,7 +5149,7 @@ fn write_list_place_index(
     Ok(())
 }
 
-fn write_pre_eval_index(
+pub(super) fn write_pre_eval_index(
     emitter: &mut ExprEmitter<'_, '_>,
     index: &HirExpression,
     temps: &[(radix_hir::HirId, String)],
@@ -5169,7 +5166,7 @@ fn write_pre_eval_index(
 /// binding keeps its `.unwrap()` suffix (`generate_narrowed_use`); every
 /// other selector uses the value-read path, so a cell-backed scalar index
 /// derefs its borrow (`(*x.borrow()) as usize`, not `(x.borrow()) as usize`).
-fn write_index_value(
+pub(super) fn write_index_value(
     emitter: &mut ExprEmitter<'_, '_>,
     index: &HirExpression,
 ) -> Result<(), CodegenError> {
@@ -5348,7 +5345,10 @@ pub(super) fn write_shared_alias_place(
     }
 }
 
-fn peeled_index_object_type(emitter: &ExprEmitter<'_, '_>, expr: &HirExpression) -> Option<Type> {
+pub(super) fn peeled_index_object_type(
+    emitter: &ExprEmitter<'_, '_>,
+    expr: &HirExpression,
+) -> Option<Type> {
     let mut ty = type_from_id(emitter.types.peel_access_marker(expr.ty?).1, emitter.types);
     loop {
         match ty {
