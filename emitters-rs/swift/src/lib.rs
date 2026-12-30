@@ -382,6 +382,8 @@ pub struct SwiftCodegen<'a> {
     carried_step: RefCell<Option<CarriedStep>>,
     /// Monotonic counter for unique carried-reduction labels.
     carried_counter: Cell<u32>,
+    /// Scoped stack of hoisted product-entry capture frames keyed by source `HirId`.
+    product_frames: RefCell<Vec<crate::expr::product::ProductFrame>>,
     async_functions: FxHashSet<DefId>,
     async_value_params: FxHashMap<DefId, Vec<bool>>,
     async_arg_overrides: RefCell<FxHashMap<HirId, String>>,
@@ -766,6 +768,7 @@ impl<'a> SwiftCodegen<'a> {
             perge_routes: radix_codegen_shared::breakable::PergeRoutes::default(),
             carried_step: RefCell::new(None),
             carried_counter: Cell::new(0),
+            product_frames: RefCell::new(Vec::new()),
             async_functions: hir.items.iter().filter_map(|item| {
                 matches!(&item.kind, HirItemKind::Function(func) if func.is_async && !func.is_generator)
                     .then_some(item.def_id)
@@ -977,6 +980,27 @@ impl<'a> SwiftCodegen<'a> {
             context.in_body = false;
             context.next_label = None;
         }
+    }
+
+    pub(crate) fn product_entry(
+        &self,
+        source_id: HirId,
+    ) -> Option<crate::expr::product::HeldEntry> {
+        let frames = self.product_frames.borrow();
+        for frame in frames.iter().rev() {
+            if let Some(entry) = frame.get(source_id) {
+                return Some(entry.clone());
+            }
+        }
+        None
+    }
+
+    pub(crate) fn push_product_frame(&self, frame: crate::expr::product::ProductFrame) {
+        self.product_frames.borrow_mut().push(frame);
+    }
+
+    pub(crate) fn pop_product_frame(&self) {
+        self.product_frames.borrow_mut().pop();
     }
 
     pub(crate) fn prepare_record_type_names(&self) {

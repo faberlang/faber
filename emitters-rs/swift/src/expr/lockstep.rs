@@ -46,7 +46,7 @@ use super::generate_expr;
 mod inf;
 
 /// One classified lockstep source.
-enum Source<'a> {
+pub(super) enum Source<'a> {
     /// A written range: bounds, an optional written stride, an endpoint, and
     /// the written direction.
     Written {
@@ -72,15 +72,15 @@ enum Source<'a> {
 /// The domain a source's held bounds and computed length live in. `Int` covers
 /// every signed carrier and every unsigned carrier narrower than `UInt64`;
 /// `UInt` keeps `UInt64` walks full-width.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Wide {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wide {
     Int,
     UInt,
 }
 
 impl Wide {
     /// The Swift type held bounds are coerced into.
-    fn held(self) -> &'static str {
+    pub(super) fn held(self) -> &'static str {
         match self {
             Self::Int => "Int",
             Self::UInt => "UInt",
@@ -91,7 +91,7 @@ impl Wide {
 /// Resolve the arithmetic domain and binder Swift type of a range source.
 /// `None` carries no type fact (a directly built expression), so the bounds
 /// are held in the `Int` domain.
-fn wide_of(
+pub(super) fn wide_of(
     codegen: &SwiftCodegen<'_>,
     ty: Option<TypeId>,
 ) -> Result<(Wide, Option<String>), CodegenError> {
@@ -117,7 +117,7 @@ fn wide_of(
 /// Whether a range's far bound is visited, and where that fact lives: a
 /// written range knows it at emit time, a stored range reads its tuple's tag
 /// at run time.
-enum Endpoint {
+pub(super) enum Endpoint {
     /// The far bound is (`true`) or is not (`false`) a member.
     Written(bool),
     /// The stored range tuple whose `.2` tag decides at run time.
@@ -125,25 +125,25 @@ enum Endpoint {
 }
 
 /// One source's held facts, referring to temporaries emitted before the walk.
-struct Held {
+pub(super) struct Held {
     /// Held start bound in the source's domain.
-    from: String,
+    pub(super) from: String,
     /// Held far bound in the source's domain.
-    to: String,
+    pub(super) to: String,
     /// Held stride, or `1` when none was written.
-    step: String,
+    pub(super) step: String,
     /// True when the positive stride exceeds the offset domain.
-    oversized_step: Option<String>,
+    pub(super) oversized_step: Option<String>,
     /// Whether the far bound is visited, and where that fact lives.
-    endpoint: Endpoint,
-    wide: Wide,
+    pub(super) endpoint: Endpoint,
+    pub(super) wide: Wide,
     /// The binder's Swift element type when the source carried a type fact.
-    binder_swift: Option<String>,
+    pub(super) binder_swift: Option<String>,
     /// Reverse heads count offsets from the last included member.
-    descending: bool,
+    pub(super) descending: bool,
     /// The stored tuple's implied tag when the fact lives at run time;
     /// `None` when the walk already knows its direction at emit time.
-    implied_expr: Option<String>,
+    pub(super) implied_expr: Option<String>,
 }
 
 impl Held {
@@ -333,8 +333,21 @@ impl Held {
     }
 }
 
+/// Whether `source` carries a tensor type after peeling aliases and references.
+pub(super) fn is_tensor_source(codegen: &SwiftCodegen<'_>, source: &HirExpression) -> bool {
+    source.ty.is_some_and(|mut ty| {
+        loop {
+            match codegen.ty(ty) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
+                Type::Tensor(..) => break true,
+                _ => break false,
+            }
+        }
+    })
+}
+
 /// Preflight every source before writing code or enabling trap helpers.
-fn classify_sources<'a>(
+pub(super) fn classify_sources<'a>(
     codegen: &SwiftCodegen<'_>,
     sources: &'a [HirExpression],
     seed: u32,
@@ -376,15 +389,7 @@ fn classify_sources<'a>(
                 wide,
                 binder_swift,
             });
-        } else if source.ty.is_some_and(|mut ty| {
-            loop {
-                match codegen.ty(ty) {
-                    Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
-                    Type::Tensor(..) => break true,
-                    _ => break false,
-                }
-            }
-        }) {
+        } else if is_tensor_source(codegen, source) {
             return Err(CodegenError::not_yet(
                 "Swift lockstep walk cannot walk tensor sources".to_owned(),
                 vec![DiagnosticArg::new("issue", "swift_lockstep_tensor_source")],
@@ -399,18 +404,152 @@ fn classify_sources<'a>(
     Ok(classified)
 }
 
+/// Emit a written range's bounds and optional validated step once in order.
+/// Returns the step temporary name (if written) and whether it used an exact operand.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_written_range_capture(
+    codegen: &SwiftCodegen<'_>,
+    start: &HirExpression,
+    end: &HirExpression,
+    step: Option<&HirExpression>,
+    target: Option<&str>,
+    from_name: &str,
+    to_name: &str,
+    by_name: &str,
+    writer: &mut CodeWriter,
+) -> Result<(Option<String>, bool), CodegenError> {
+    writer.write("let ");
+    writer.write(from_name);
+    writer.write(" = ");
+    write_range_bound(codegen, start, target, writer)?;
+    writer.newline();
+    writer.write("let ");
+    writer.write(to_name);
+    writer.write(" = ");
+    write_range_bound(codegen, end, target, writer)?;
+    writer.newline();
+    match step {
+        Some(step_expr) => {
+            codegen.uses_trap_helpers.set(true);
+            writer.write("let ");
+            writer.write(by_name);
+            // Swift defaults integer literals to Int even when the
+            // Faber step needs the full unsigned carrier.
+            if matches!(step_expr.kind, HirExpressionKind::Literal(HirLiteral::Int(n)) if n > i64::MAX as u64)
+            {
+                writer.write(": UInt64");
+            }
+            writer.write(" = ");
+            // Validate in the step's own carrier before any unsigned
+            // conversion, which would trap on a negative stride.
+            // An exact step node keeps its full carrier value: the
+            // root emission would store it through its own
+            // (narrower) slot type and trap a legal cap-typed
+            // intermediate before the guard (ruling 17b).
+            let is_exact = super::exact::is_exact_node(codegen, step_expr);
+            if is_exact {
+                super::exact::generate_exact_operand(codegen, step_expr, writer)?;
+            } else {
+                write_range_bound(codegen, step_expr, None, writer)?;
+            }
+            writer.newline();
+            // A written step is validated at entry, before any
+            // length is read, so it traps even for an empty
+            // range.
+            writer.write("if ");
+            writer.write(by_name);
+            writer.writeln(" <= 0 { faberFail(\"range step must be positive\", 70) }");
+            Ok((Some(by_name.to_owned()), is_exact))
+        }
+        None => Ok((None, false)),
+    }
+}
+
+/// Emit a stored range tuple and validate its stride immediately at entry.
+pub(super) fn emit_stored_range_capture(
+    codegen: &SwiftCodegen<'_>,
+    source: &HirExpression,
+    temp: &str,
+    writer: &mut CodeWriter,
+) -> Result<(), CodegenError> {
+    codegen.uses_trap_helpers.set(true);
+    writer.write("let ");
+    writer.write(temp);
+    writer.write(" = ");
+    generate_expr(codegen, source, writer)?;
+    writer.newline();
+    writer.write("if ");
+    writer.write(temp);
+    writer.write(".3");
+    writer.writeln(" <= 0 { faberFail(\"range step must be positive\", 70) }");
+    Ok(())
+}
+
+/// Construct a held lockstep range descriptor from an already-captured stored tuple.
+fn stored_range_to_held(temp: &str, wide: Wide, binder_swift: Option<String>) -> Held {
+    // The tuple's components arrive in the element's own
+    // carrier; read them into the held domain. A stored
+    // stride is validated at entry like a written one, and
+    // the endpoint tag stays a runtime fact.
+    let (from, to, step) = match (wide, binder_swift.as_deref()) {
+        (Wide::Int, None) | (Wide::Int, Some("Int")) => (
+            format!("{temp}.0"),
+            format!("{temp}.1"),
+            format!("UInt({temp}.3)"),
+        ),
+        (Wide::Int, Some(_)) => (
+            format!("Int({temp}.0)"),
+            format!("Int({temp}.1)"),
+            format!("UInt({temp}.3)"),
+        ),
+        (Wide::UInt, _) => (
+            format!("UInt({temp}.0)"),
+            format!("UInt({temp}.1)"),
+            format!("UInt({temp}.3)"),
+        ),
+    };
+    Held {
+        from,
+        to,
+        step,
+        oversized_step: None,
+        endpoint: Endpoint::Stored(temp.to_owned()),
+        wide,
+        binder_swift,
+        descending: false,
+        implied_expr: Some(format!("{temp}.4")),
+    }
+}
+
+/// Emit a collection source capture once into `temp`.
+pub(super) fn emit_list_capture(
+    codegen: &SwiftCodegen<'_>,
+    source: &HirExpression,
+    temp: &str,
+    writer: &mut CodeWriter,
+) -> Result<(), CodegenError> {
+    writer.write("let ");
+    writer.write(temp);
+    writer.write(" = ");
+    generate_expr(codegen, source, writer)?;
+    writer.newline();
+    Ok(())
+}
+
 /// A captured range or list available to length and walk emission.
 enum Walk {
     Range(Held),
     List(String),
 }
 
-/// Capture each source in order and validate its stride at entry.
+/// Capture each source in order and validate its stride at entry, reusing any
+/// entry already held by an enclosing product capture frame when enabled.
 fn capture_entries(
     codegen: &SwiftCodegen<'_>,
     sources: &[HirExpression],
     classified: &[Source<'_>],
     seed: u32,
+    use_product_frame: bool,
     writer: &mut CodeWriter,
 ) -> Result<Vec<Walk>, CodegenError> {
     // Entries are held once, in source order; list companions keep their
@@ -418,6 +557,9 @@ fn capture_entries(
     // A held entry is either a range's held facts or a captured list.
     let mut held: Vec<Walk> = Vec::with_capacity(sources.len());
     for (index, source) in sources.iter().enumerate() {
+        let existing = use_product_frame
+            .then(|| codegen.product_entry(source.id))
+            .flatten();
         match &classified[index] {
             Source::Written {
                 start,
@@ -428,60 +570,33 @@ fn capture_entries(
                 wide,
                 binder_swift,
             } => {
-                let target = Some(wide.held());
+                if let Some(super::product::HeldEntry::Range(held_range)) = existing {
+                    held.push(Walk::Range(held_range.to_lockstep_held()));
+                    continue;
+                }
                 let from = format!("_fablockstep{seed}_from{index}");
-                writer.write("let ");
-                writer.write(&from);
-                writer.write(" = ");
-                write_range_bound(codegen, start, target, writer)?;
-                writer.newline();
                 let to = format!("_fablockstep{seed}_to{index}");
-                writer.write("let ");
-                writer.write(&to);
-                writer.write(" = ");
-                write_range_bound(codegen, end, target, writer)?;
-                writer.newline();
-                let mut oversized_step = None;
-                let stride = match step {
-                    Some(step_expr) => {
-                        let by = format!("_fablockstep{seed}_by{index}");
-                        writer.write("let ");
-                        writer.write(&by);
-                        // Swift defaults integer literals to Int even when the
-                        // Faber step needs the full unsigned carrier.
-                        if matches!(step_expr.kind, HirExpressionKind::Literal(HirLiteral::Int(n)) if n > i64::MAX as u64)
-                        {
-                            writer.write(": UInt64");
-                        }
-                        writer.write(" = ");
-                        // Validate in the step's own carrier before any unsigned
-                        // conversion, which would trap on a negative stride.
-                        // An exact step node keeps its full carrier value: the
-                        // root emission would store it through its own
-                        // (narrower) slot type and trap a legal cap-typed
-                        // intermediate before the guard (ruling 17b).
-                        if super::exact::is_exact_node(codegen, step_expr) {
-                            super::exact::generate_exact_operand(codegen, step_expr, writer)?;
-                        } else {
-                            write_range_bound(codegen, step_expr, None, writer)?;
-                        }
-                        writer.newline();
-                        // A written step is validated at entry, before any
-                        // length is read, so it traps even for an empty
-                        // range.
-                        writer.write("if ");
-                        writer.write(&by);
-                        writer.writeln(" <= 0 { faberFail(\"range step must be positive\", 70) }");
-                        // A stride wider than UInt still admits the first member,
-                        // but cannot advance within any representable distance.
-                        if super::exact::is_exact_node(codegen, step_expr) {
-                            oversized_step = Some(format!("UInt(exactly: {by}) == nil"));
-                            format!("(UInt(exactly: {by}) ?? UInt.max)")
-                        } else {
-                            format!("UInt({by})")
-                        }
-                    }
-                    None => "1".to_owned(),
+                let by = format!("_fablockstep{seed}_by{index}");
+                let (step_temp, is_exact_step) = emit_written_range_capture(
+                    codegen,
+                    start,
+                    end,
+                    *step,
+                    Some(wide.held()),
+                    &from,
+                    &to,
+                    &by,
+                    writer,
+                )?;
+                let (stride, oversized_step) = match step_temp {
+                    // A stride wider than UInt still admits the first member,
+                    // but cannot advance within any representable distance.
+                    Some(by) if is_exact_step => (
+                        format!("(UInt(exactly: {by}) ?? UInt.max)"),
+                        Some(format!("UInt(exactly: {by}) == nil")),
+                    ),
+                    Some(by) => (format!("UInt({by})"), None),
+                    None => ("1".to_owned(), None),
                 };
                 held.push(Walk::Range(Held {
                     from,
@@ -500,54 +615,28 @@ fn capture_entries(
                 wide,
                 binder_swift,
             } => {
-                writer.write("let ");
-                writer.write(temp);
-                writer.write(" = ");
-                generate_expr(codegen, source, writer)?;
-                writer.newline();
-                // The tuple's components arrive in the element's own
-                // carrier; read them into the held domain. A stored
-                // stride is validated at entry like a written one, and
-                // the endpoint tag stays a runtime fact.
-                let (from, to, step) = match (wide, binder_swift.as_deref()) {
-                    (Wide::Int, None) | (Wide::Int, Some("Int")) => (
-                        format!("{temp}.0"),
-                        format!("{temp}.1"),
-                        format!("UInt({temp}.3)"),
-                    ),
-                    (Wide::Int, Some(_)) => (
-                        format!("Int({temp}.0)"),
-                        format!("Int({temp}.1)"),
-                        format!("UInt({temp}.3)"),
-                    ),
-                    (Wide::UInt, _) => (
-                        format!("UInt({temp}.0)"),
-                        format!("UInt({temp}.1)"),
-                        format!("UInt({temp}.3)"),
-                    ),
-                };
-                writer.write("if ");
-                writer.write(temp);
-                writer.write(".3");
-                writer.writeln(" <= 0 { faberFail(\"range step must be positive\", 70) }");
-                held.push(Walk::Range(Held {
-                    from,
-                    to,
-                    step,
-                    oversized_step: None,
-                    endpoint: Endpoint::Stored(temp.clone()),
-                    wide: *wide,
-                    binder_swift: binder_swift.clone(),
-                    descending: false,
-                    implied_expr: Some(format!("{temp}.4")),
-                }));
+                if let Some(super::product::HeldEntry::StoredRange {
+                    temp,
+                    wide,
+                    binder_swift,
+                }) = existing
+                {
+                    held.push(Walk::Range(stored_range_to_held(&temp, wide, binder_swift)));
+                    continue;
+                }
+                emit_stored_range_capture(codegen, source, temp, writer)?;
+                held.push(Walk::Range(stored_range_to_held(
+                    temp,
+                    *wide,
+                    binder_swift.clone(),
+                )));
             }
             Source::List { temp } => {
-                writer.write("let ");
-                writer.write(temp);
-                writer.write(" = ");
-                generate_expr(codegen, source, writer)?;
-                writer.newline();
+                if let Some(super::product::HeldEntry::Collection { temp }) = existing {
+                    held.push(Walk::List(temp));
+                    continue;
+                }
+                emit_list_capture(codegen, source, temp, writer)?;
                 held.push(Walk::List(temp.clone()));
             }
         }
@@ -934,7 +1023,7 @@ pub(super) fn generate_reduction_ranges(
         ));
     }
     codegen.uses_trap_helpers.set(true);
-    let held = capture_entries(codegen, sources, &classified, seed, writer)?;
+    let held = capture_entries(codegen, sources, &classified, seed, false, writer)?;
     let ranges: Vec<&Held> = held
         .iter()
         .filter_map(|entry| match entry {
@@ -1050,7 +1139,14 @@ pub(super) fn generate_range_lockstep_body(
     let mut result = Ok(());
     writer.indented(|writer| {
         result = (|| {
-            let held = capture_entries(codegen, sources, &classified, seed, writer)?;
+            let held = capture_entries(
+                codegen,
+                sources,
+                &classified,
+                seed,
+                carried.is_none(),
+                writer,
+            )?;
             if all_ranges {
                 let ranges: Vec<&Held> = held
                     .iter()

@@ -442,17 +442,10 @@ pub(super) fn generate_lockstep_walk(
         );
     }
 
-    if sources.iter().any(|source| {
-        source.ty.is_some_and(|mut ty| {
-            loop {
-                match codegen.ty(ty) {
-                    Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
-                    Type::Tensor(..) => break true,
-                    _ => break false,
-                }
-            }
-        })
-    }) {
+    if sources
+        .iter()
+        .any(|source| super::lockstep::is_tensor_source(codegen, source))
+    {
         return Err(CodegenError::not_yet(
             "Swift lockstep walk cannot walk tensor sources".to_owned(),
             vec![DiagnosticArg::new("issue", "swift_lockstep_tensor_source")],
@@ -460,9 +453,7 @@ pub(super) fn generate_lockstep_walk(
     }
 
     let seed = bindings[0].0.0;
-    let lists: Vec<String> = (0..sources.len())
-        .map(|index| format!("_fablockstep{seed}_{index}"))
-        .collect();
+    let mut lists: Vec<String> = Vec::with_capacity(sources.len());
     let index = coordinates.first().map_or_else(
         || format!("_fablockstep{seed}_index"),
         |(def, _)| codegen.resolve_def(*def).into_owned(),
@@ -475,15 +466,23 @@ pub(super) fn generate_lockstep_walk(
     writer.writeln("do {");
     let mut result = Ok(());
     writer.indented(|writer| {
-        for (name, source) in lists.iter().zip(sources) {
+        for (position, source) in sources.iter().enumerate() {
+            if let Some(super::product::HeldEntry::Collection { temp }) =
+                codegen.product_entry(source.id)
+            {
+                lists.push(temp);
+                continue;
+            }
+            let name = format!("_fablockstep{seed}_{position}");
             writer.write("let ");
-            writer.write(name);
+            writer.write(&name);
             writer.write(" = ");
             result = generate_expr(codegen, source, writer);
             if result.is_err() {
                 return;
             }
             writer.newline();
+            lists.push(name);
         }
         for name in &lists[1..] {
             writer.write("if ");
@@ -726,19 +725,23 @@ pub(super) fn generate_for_expr(
         writer.write(for_keyword(mutable));
         writer.write(&binding);
         writer.write(" in ");
-        let target_swift = iter
-            .ty
-            .and_then(|ty| intervallum_element_swift(codegen, ty));
-        write_typed_swift_range(
-            codegen,
-            start,
-            end,
-            step.as_deref(),
-            *kind,
-            *descending,
-            target_swift.as_deref(),
-            writer,
-        )?;
+        if let Some(super::product::HeldEntry::Range(held)) = codegen.product_entry(iter.id) {
+            write_held_swift_range(&held, writer);
+        } else {
+            let target_swift = iter
+                .ty
+                .and_then(|ty| intervallum_element_swift(codegen, ty));
+            write_typed_swift_range(
+                codegen,
+                start,
+                end,
+                step.as_deref(),
+                *kind,
+                *descending,
+                target_swift.as_deref(),
+                writer,
+            )?;
+        }
     } else if let Some(interval_ty) = iter.ty.filter(|ty| is_intervallum_type(codegen, *ty)) {
         let binding =
             prefixed_binding_name(BindingKind::Local, codegen.resolve_symbol(binding_name));
@@ -866,7 +869,7 @@ fn write_failable_generator_walk(
 /// Whether a range walk crosses the unbounded integer: any bound, the step,
 /// or the binder itself is `inf`. A wholly bounded range keeps its `for … in`
 /// shape, so a bounded binder stays bounded.
-fn inf_range(
+pub(super) fn inf_range(
     codegen: &SwiftCodegen<'_>,
     start: &HirExpression,
     end: &HirExpression,
@@ -1033,7 +1036,7 @@ fn write_map_size_check(
 /// True when `iter` is a map held in a local or parameter and `block` holds a
 /// bracket store `m[k] ← v` into that same local or parameter. The same
 /// sameness rule as the MIR lowering and the loop-shape check.
-fn map_loop_stores_into_same_map(
+pub(super) fn map_loop_stores_into_same_map(
     codegen: &SwiftCodegen<'_>,
     iter: &HirExpression,
     block: &HirBlock,
@@ -1279,6 +1282,44 @@ pub(super) fn write_swift_range(
     write_typed_swift_range(codegen, start, end, step, kind, descending, None, writer)
 }
 
+fn range_cursor_params(
+    descending: bool,
+    kind: HirRangeKind,
+) -> (&'static str, &'static str, &'static str) {
+    match (descending, kind) {
+        (false, HirRangeKind::Exclusive) => {
+            ("Int128(faberFrom)", ">= Int128(faberTo)", "faberStep")
+        }
+        (false, HirRangeKind::Inclusive) => ("Int128(faberFrom)", "> Int128(faberTo)", "faberStep"),
+        (true, HirRangeKind::Exclusive) => {
+            ("Int128(faberTo) - 1", "< Int128(faberFrom)", "-faberStep")
+        }
+        (true, HirRangeKind::Inclusive) => ("Int128(faberTo)", "< Int128(faberFrom)", "-faberStep"),
+    }
+}
+
+/// Emit the sequence traversal for an already-captured range without
+/// re-evaluating its operands or repeating its entry step validation.
+fn write_held_swift_range(held: &super::product::HeldRange, writer: &mut CodeWriter) {
+    let target = held.target_swift.as_deref().unwrap_or("Int");
+    let (first, stop, advance) = range_cursor_params(held.descending, held.kind);
+    writer.write(&format!(
+        "({{ faberFrom, faberTo, faberStep in return sequence(state: (cursor: {first}, done: false), next: {{ (state: inout (cursor: Int128, done: Bool)) -> {target}? in if state.done || state.cursor {stop} {{ return nil }}; let value = {target}(state.cursor); let (next, overflow) = state.cursor.addingReportingOverflow({advance}); state.cursor = next; state.done = overflow; return value }}) }}("
+    ));
+    writer.write(&held.from);
+    writer.write(", ");
+    writer.write(&held.to);
+    writer.write(", ");
+    if let Some(step) = &held.step {
+        writer.write("Int128(");
+        writer.write(step);
+        writer.write(")");
+    } else {
+        writer.write("Int128(1)");
+    }
+    writer.write("))");
+}
+
 /// Emit a Swift range expression from HIR `Intervallum` components, coercing
 /// bounds and step to `target_swift` when their Swift types differ.
 #[allow(clippy::too_many_arguments)]
@@ -1317,16 +1358,7 @@ pub(super) fn write_typed_swift_range(
     // UInt64.zero. Detect overflow before advancing past the last member.
     codegen.uses_trap_helpers.set(true);
     writer.write("({ faberFrom, faberTo, faberStep in if faberStep <= 0 { faberFail(\"range step must be positive\", 70) }; ");
-    let (first, stop, advance) = match (descending, kind) {
-        (false, HirRangeKind::Exclusive) => {
-            ("Int128(faberFrom)", ">= Int128(faberTo)", "faberStep")
-        }
-        (false, HirRangeKind::Inclusive) => ("Int128(faberFrom)", "> Int128(faberTo)", "faberStep"),
-        (true, HirRangeKind::Exclusive) => {
-            ("Int128(faberTo) - 1", "< Int128(faberFrom)", "-faberStep")
-        }
-        (true, HirRangeKind::Inclusive) => ("Int128(faberTo)", "< Int128(faberFrom)", "-faberStep"),
-    };
+    let (first, stop, advance) = range_cursor_params(descending, kind);
     writer.write(&format!("return sequence(state: (cursor: {first}, done: false), next: {{ (state: inout (cursor: Int128, done: Bool)) -> {target}? in if state.done || state.cursor {stop} {{ return nil }}; let value = {target}(state.cursor); let (next, overflow) = state.cursor.addingReportingOverflow({advance}); state.cursor = next; state.done = overflow; return value }}) }}("));
     write_range_bound(codegen, start, target_swift, writer)?;
     writer.write(", ");

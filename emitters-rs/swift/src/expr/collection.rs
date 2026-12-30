@@ -4459,6 +4459,20 @@ pub(super) fn generate_collection_iter_expr(
     iter: &HirExpression,
     writer: &mut CodeWriter,
 ) -> Result<(), CodegenError> {
+    let held_temp = codegen
+        .product_entry(iter.id)
+        .and_then(|entry| match entry {
+            super::product::HeldEntry::Collection { temp } => Some(temp),
+            _ => None,
+        });
+    let write_source = |writer: &mut CodeWriter| -> Result<(), CodegenError> {
+        if let Some(temp) = held_temp.as_deref() {
+            writer.write(temp);
+            Ok(())
+        } else {
+            super::generate_expr_paren_if_closure(codegen, iter, writer)
+        }
+    };
     let binding = prefixed_binding_name(BindingKind::Local, codegen.resolve_symbol(binding_name));
     writer.write(super::control::for_keyword(mutable));
 
@@ -4484,12 +4498,12 @@ pub(super) fn generate_collection_iter_expr(
             writer.write(", ");
             writer.write(&binding);
             writer.write(") in ");
-            super::generate_expr_paren_if_closure(codegen, iter, writer)?;
+            write_source(writer)?;
             writer.write(".enumerated()");
         } else {
             writer.write(&binding);
             writer.write(" in ");
-            super::generate_expr_paren_if_closure(codegen, iter, writer)?;
+            write_source(writer)?;
         }
         return Ok(());
     }
@@ -4507,25 +4521,25 @@ pub(super) fn generate_collection_iter_expr(
                     Type::Map(_, _) => {
                         writer.write(&binding);
                         writer.write(" in ");
-                        super::generate_expr_paren_if_closure(codegen, iter, writer)?;
+                        write_source(writer)?;
                         writer.write(".keys");
                     }
                     Type::Array(_) | Type::BoundedArray { .. } => {
                         writer.write(&binding);
                         writer.write(" in ");
-                        super::generate_expr_paren_if_closure(codegen, iter, writer)?;
+                        write_source(writer)?;
                         writer.write(".indices");
                     }
                     _ => {
                         writer.write(&binding);
                         writer.write(" in ");
-                        super::generate_expr_paren_if_closure(codegen, iter, writer)?;
+                        write_source(writer)?;
                     }
                 }
             } else {
                 writer.write(&binding);
                 writer.write(" in ");
-                super::generate_expr_paren_if_closure(codegen, iter, writer)?;
+                write_source(writer)?;
             }
         }
         HirForMode::From => {
@@ -4563,7 +4577,7 @@ pub(super) fn generate_collection_iter_expr(
                     // per step, with no non-ASCII trap.
                     writer.write(&binding);
                     writer.write(" in (");
-                    super::generate_expr_paren_if_closure(codegen, iter, writer)?;
+                    write_source(writer)?;
                     writer.write(")");
                     writer.write(adapter);
                 } else if let Type::Map(_, _) = iter_type {
@@ -4583,7 +4597,7 @@ pub(super) fn generate_collection_iter_expr(
                     writer.write(", ");
                     writer.write(&binding);
                     writer.write(") in ");
-                    super::generate_expr_paren_if_closure(codegen, iter, writer)?;
+                    write_source(writer)?;
                 } else if matches!(
                     iter_type,
                     Type::Array(_)
@@ -4605,7 +4619,7 @@ pub(super) fn generate_collection_iter_expr(
                         writer.write(", ");
                         writer.write(&binding);
                         writer.write(") in ");
-                        super::generate_expr_paren_if_closure(codegen, iter, writer)?;
+                        write_source(writer)?;
                         if is_stack {
                             writer.write(".reversed()");
                         }
@@ -4613,7 +4627,7 @@ pub(super) fn generate_collection_iter_expr(
                     } else {
                         writer.write(&binding);
                         writer.write(" in ");
-                        super::generate_expr_paren_if_closure(codegen, iter, writer)?;
+                        write_source(writer)?;
                         if is_stack {
                             writer.write(".reversed()");
                         }
@@ -4621,19 +4635,19 @@ pub(super) fn generate_collection_iter_expr(
                 } else {
                     writer.write(&binding);
                     writer.write(" in ");
-                    super::generate_expr_paren_if_closure(codegen, iter, writer)?;
+                    write_source(writer)?;
                 }
             } else {
                 writer.write(&binding);
                 writer.write(" in ");
-                super::generate_expr_paren_if_closure(codegen, iter, writer)?;
+                write_source(writer)?;
             }
         }
         HirForMode::Range => {
             // `ab` is stepped iteration — already handled by range lowering
             writer.write(&binding);
             writer.write(" in ");
-            super::generate_expr_paren_if_closure(codegen, iter, writer)?;
+            write_source(writer)?;
         }
     }
 
