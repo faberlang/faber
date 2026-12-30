@@ -36,7 +36,43 @@ fn is_relative_specifier(path: &str) -> bool {
     path.starts_with("./") || path.starts_with("../")
 }
 
+fn strip_fab_suffix_from_last(segments: &mut [String]) {
+    if let Some(last) = segments.last_mut()
+        && let Some(stem) = last.strip_suffix(".fab")
+    {
+        *last = stem.to_owned();
+    }
+}
+
+fn split_single_colon_provider(specifier: &str) -> Option<(&str, &str)> {
+    let (provider, module) = specifier.split_once(':')?;
+    if provider.is_empty() || module.is_empty() || module.contains(':') {
+        return None;
+    }
+    let canonical_provider = if provider == "faber" {
+        "norma"
+    } else {
+        provider
+    };
+    Some((canonical_provider, module))
+}
+
+/// Derive the canonical deduplication/namespace key for a carried provider import,
+/// stripping any trailing `.fab` suffix on the leaf segment.
+///
+/// Mirrors `import_target_identity` for provider-form and bare package-form
+/// imports while normalizing `./` and `../` relative paths against the parent's
+/// canonical directory so equivalent spellings share one emitted Swift enum.
 fn canonical_provider_key(parent: Option<&str>, specifier: &str) -> String {
+    if let Some((provider, module)) = split_single_colon_provider(specifier) {
+        let mut segments: Vec<String> = module
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+        strip_fab_suffix_from_last(&mut segments);
+        return format!("{provider}:{}", segments.join("/"));
+    }
     if is_relative_specifier(specifier)
         && let Some(parent_key) = parent
         && let Some((provider, rest)) = parent_key.split_once(':')
@@ -48,27 +84,64 @@ fn canonical_provider_key(parent: Option<&str>, specifier: &str) -> String {
             .collect();
         // Drop the parent module leaf to resolve relative to its directory.
         segments.pop();
-        let parts: Vec<&str> = specifier.split('/').filter(|s| !s.is_empty()).collect();
-        for (idx, part) in parts.iter().enumerate() {
-            match *part {
+        for part in specifier.split('/').filter(|s| !s.is_empty()) {
+            match part {
                 "." => {}
                 ".." => {
                     segments.pop();
                 }
-                seg => {
-                    let is_last = idx + 1 == parts.len();
-                    let cleaned = if is_last {
-                        seg.strip_suffix(".fab").unwrap_or(seg)
-                    } else {
-                        seg
-                    };
-                    segments.push(cleaned.to_owned());
-                }
+                seg => segments.push(seg.to_owned()),
             }
         }
+        strip_fab_suffix_from_last(&mut segments);
         return format!("{provider}:{}", segments.join("/"));
     }
+    if !specifier.starts_with('§')
+        && let Some(parent_key) = parent
+        && let Some((provider, _)) = parent_key.split_once(':')
+    {
+        let mut segments: Vec<String> = specifier
+            .split('/')
+            .filter(|s| !s.is_empty() && *s != ".")
+            .map(str::to_owned)
+            .collect();
+        if !segments.is_empty() {
+            strip_fab_suffix_from_last(&mut segments);
+            return format!("{provider}:{}", segments.join("/"));
+        }
+    }
     specifier.to_owned()
+}
+
+/// Derive the analyzer's `InterfaceLibraryIdentityWire` path key for a carried
+/// provider import, matching `import_target_identity`:
+/// - `provider:module` replaces both provider and module path (`faber` -> `norma`).
+/// - `./rel` extends the parent identity's module path.
+/// - bare package-form paths replace the module path under the parent's provider.
+fn identity_provider_key(parent_identity: Option<&str>, specifier: &str) -> Option<String> {
+    if let Some((provider, module)) = split_single_colon_provider(specifier) {
+        let segments: Vec<&str> = module.split('/').collect();
+        return Some(format!("{provider}:{}", segments.join("/")));
+    }
+    if let Some(relative) = specifier.strip_prefix("./") {
+        let parent = parent_identity?;
+        let (provider, rest) = parent.split_once(':')?;
+        let mut segments: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+        segments.extend(relative.split('/').filter(|s| !s.is_empty() && *s != "."));
+        return Some(format!("{provider}:{}", segments.join("/")));
+    }
+    if !specifier.starts_with('§') {
+        let parent = parent_identity?;
+        let (provider, _) = parent.split_once(':')?;
+        let segments: Vec<&str> = specifier
+            .split('/')
+            .filter(|s| !s.is_empty() && *s != ".")
+            .collect();
+        if !segments.is_empty() {
+            return Some(format!("{provider}:{}", segments.join("/")));
+        }
+    }
+    None
 }
 
 fn find_provider_entry<'a>(
@@ -182,23 +255,57 @@ impl<'a> CarriedProviderPlan<'a> {
         }
     }
 
-    fn record_identity_alias(&mut self, parent_key: Option<&str>, path: &str, ns: &str) {
-        if !is_relative_specifier(path) {
-            return;
-        }
-        let Some(pk) = parent_key else {
-            return;
-        };
-        let trimmed = path.trim_start_matches("./");
-        let raw_key = format!("{pk}/{trimmed}");
+    fn record_identity_alias(&mut self, identity_key: &str, ns: &str) {
         self.namespace_by_identity
-            .entry(raw_key)
+            .entry(identity_key.to_owned())
             .or_insert_with(|| ns.to_owned());
-        if let Some(stem) = trimmed.strip_suffix(".fab") {
-            let stem_key = format!("{pk}/{stem}");
+        if let Some(stem) = identity_key.strip_suffix(".fab") {
             self.namespace_by_identity
-                .entry(stem_key)
+                .entry(stem.to_owned())
                 .or_insert_with(|| ns.to_owned());
+        }
+    }
+
+    fn record_nested_identities(
+        &mut self,
+        hir: &radix_hir::HirModule,
+        providers: &'a BTreeMap<String, LoadedProviderEntry>,
+        interner: &radix_lexer::Interner,
+        parent_canonical: &str,
+        parent_identity: &str,
+        seen: &mut HashSet<String>,
+    ) {
+        for item in &hir.items {
+            let radix_hir::HirItemKind::Import(import) = &item.kind else {
+                continue;
+            };
+            if import.target.is_some() {
+                continue;
+            }
+            let path = interner.resolve(import.path);
+            if is_inline_runtime_provider(path) {
+                continue;
+            }
+            let Some(LoadedProviderEntry::Unit(provider)) = find_provider_entry(providers, path)
+            else {
+                continue;
+            };
+            let canonical = canonical_provider_key(Some(parent_canonical), path);
+            let identity = identity_provider_key(Some(parent_identity), path)
+                .unwrap_or_else(|| canonical.clone());
+            if let Some(ns) = self.namespace_by_canonical.get(&canonical).cloned() {
+                self.record_identity_alias(&identity, &ns);
+            }
+            if seen.insert(identity.clone()) {
+                self.record_nested_identities(
+                    &provider.artifact.hir,
+                    &provider.nested,
+                    &provider.interner,
+                    &canonical,
+                    &identity,
+                    seen,
+                );
+            }
         }
     }
 
@@ -208,7 +315,8 @@ impl<'a> CarriedProviderPlan<'a> {
         providers: &'a BTreeMap<String, LoadedProviderEntry>,
         interner: &radix_lexer::Interner,
         display_tokens: &'a DisplayTokens,
-        parent_key: Option<&str>,
+        parent_canonical: Option<&str>,
+        parent_identity: Option<&str>,
         local_aliases: &HashMap<String, String>,
     ) -> Result<(), EmitError> {
         let empty = HashMap::new();
@@ -237,9 +345,20 @@ impl<'a> CarriedProviderPlan<'a> {
                     .into());
                 }
             };
-            let canonical = canonical_provider_key(parent_key, path);
+            let canonical = canonical_provider_key(parent_canonical, path);
+            let identity =
+                identity_provider_key(parent_identity, path).unwrap_or_else(|| canonical.clone());
             if let Some(existing_ns) = self.namespace_by_canonical.get(&canonical).cloned() {
-                self.record_identity_alias(parent_key, path, &existing_ns);
+                self.record_identity_alias(&identity, &existing_ns);
+                let mut seen = HashSet::from([identity.clone()]);
+                self.record_nested_identities(
+                    &provider.artifact.hir,
+                    &provider.nested,
+                    &provider.interner,
+                    &canonical,
+                    &identity,
+                    &mut seen,
+                );
                 continue;
             }
             if !self.visiting.insert(canonical.clone()) {
@@ -251,6 +370,7 @@ impl<'a> CarriedProviderPlan<'a> {
                 &provider.interner,
                 display_tokens,
                 Some(&canonical),
+                Some(&identity),
                 &empty,
             )?;
             let ns = allocate_provider_namespace(&canonical, self.used, self.entry_decl_names);
@@ -264,7 +384,7 @@ impl<'a> CarriedProviderPlan<'a> {
             );
             self.namespace_by_canonical
                 .insert(canonical.clone(), ns.clone());
-            self.record_identity_alias(parent_key, path, &ns);
+            self.record_identity_alias(&identity, &ns);
             self.order.push(PlannedProvider {
                 provider,
                 display_tokens,
@@ -280,10 +400,22 @@ impl<'a> CarriedProviderPlan<'a> {
         &self,
         identity: &radix_hir_fhir::artifact::InterfaceLibraryIdentityWire,
     ) -> Option<&str> {
-        let key = format!("{}:{}", identity.provider, identity.module_path.join("/"));
-        self.namespace_by_canonical
+        let provider = if identity.provider == "faber" {
+            "norma"
+        } else {
+            identity.provider.as_str()
+        };
+        let key = format!("{provider}:{}", identity.module_path.join("/"));
+        self.namespace_by_identity
             .get(&key)
-            .or_else(|| self.namespace_by_identity.get(&key))
+            .or_else(|| self.namespace_by_canonical.get(&key))
+            .or_else(|| {
+                key.strip_suffix(".fab").and_then(|stem| {
+                    self.namespace_by_identity
+                        .get(stem)
+                        .or_else(|| self.namespace_by_canonical.get(stem))
+                })
+            })
             .map(String::as_str)
     }
 
@@ -293,7 +425,7 @@ impl<'a> CarriedProviderPlan<'a> {
         resolver: &radix_hir_fhir::artifact::ResolverSnapshot,
         providers: &BTreeMap<String, LoadedProviderEntry>,
         interner: &radix_lexer::Interner,
-        parent_key: Option<&str>,
+        parent_canonical: Option<&str>,
         base_aliases: &HashMap<String, String>,
     ) -> HashMap<String, String> {
         let mut aliases = base_aliases.clone();
@@ -313,7 +445,7 @@ impl<'a> CarriedProviderPlan<'a> {
             if find_provider_entry(providers, path).is_none() {
                 continue;
             }
-            let canonical = canonical_provider_key(parent_key, path);
+            let canonical = canonical_provider_key(parent_canonical, path);
             let Some(ns) = self.namespace_by_canonical.get(&canonical) else {
                 continue;
             };
@@ -329,8 +461,8 @@ impl<'a> CarriedProviderPlan<'a> {
             }
         }
         // Transitive carried types (e.g. a provider re-exposing a type from
-        // its own relative import) are absent from `hir.items` imports but
-        // carry their source `identity` in `resolver.file_interfaces`.
+        // its own relative or bare import) are absent from `hir.items` imports
+        // but carry their source `identity` in `resolver.file_interfaces`.
         for (ns_sym, iface) in &resolver.file_interfaces {
             let name = interner.resolve(*ns_sym);
             if aliases.contains_key(name) {
@@ -463,6 +595,7 @@ pub fn emit_swift_package_units_with_options(
             &unit.provider_units,
             &unit.interner,
             &unit.display_tokens,
+            None,
             None,
             &local_aliases[i],
         )?;
