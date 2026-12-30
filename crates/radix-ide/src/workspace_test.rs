@@ -657,6 +657,41 @@ fn imported_space_point_members_navigate_to_declarations() {
                 .any(|r| r.path == normalize_workspace_path(&consumer))
         );
     }
+    let local_space_start = qualified_text.find("space Local {").unwrap();
+    for member in ["edge", "samples"] {
+        let local_decl = local_space_start
+            + qualified_text[local_space_start..]
+                .find(&format!(" {member}"))
+                .unwrap()
+            + 1;
+        let offset = qualified_text.find(&format!("x.{member}")).unwrap() + 2;
+        let location = session.definition(&qualified, offset).expect(member);
+        assert_eq!(location.path, normalize_workspace_path(&qualified));
+        assert_eq!(location.span.start, local_decl);
+        assert_eq!(
+            &qualified_text[location.span.start..location.span.end],
+            member
+        );
+        assert!(
+            session
+                .hover(&qualified, offset)
+                .unwrap()
+                .markdown
+                .contains(member)
+        );
+        let refs = session.references(&qualified, offset, true);
+        assert!(
+            refs.iter()
+                .any(|r| r.path == normalize_workspace_path(&qualified)
+                    && r.span.start == local_decl),
+            "local_derived refs missing Local.{member} decl: {refs:?}"
+        );
+        assert!(
+            refs.iter()
+                .all(|r| r.path == normalize_workspace_path(&qualified)),
+            "local_derived refs leaked cross-file for {member}: {refs:?}"
+        );
+    }
     let other_call = qualified_text.rfind("p.samples()").unwrap() + 2;
     let local_edge = provider_text.find("let unsigned edge").unwrap() + "let unsigned ".len();
     let local_refs = session.references(&provider, local_edge, true);
@@ -687,6 +722,217 @@ fn imported_space_point_members_navigate_to_declarations() {
             .iter()
             .any(|d| d.severity == crate::diagnostics::DiagnosticSeverity::Error)
     );
+}
+
+#[test]
+fn local_derived_space_point_members_navigate_to_declarations() {
+    let dir = fresh_temp_dir("local-derived-space-members");
+    let src = dir.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\n",
+    )
+    .unwrap();
+    let file = src.join("main.fab");
+    let text = "\
+space Patch<size Side> {
+    axis size edge ∈ [2, 4]
+    fn samples() → size ∴ edge * edge
+}
+
+space Patches = Patch<size 16>
+space Small = Patch<size 16> { with edge ≼ 4 }
+space Sub = Patches { with edge ≼ 4 }
+space Family<size N> = Patch<size N>
+space Chained = Family<size 16>
+space RefinedFamily<size N> = Patch<size N> { with edge ≼ 4 }
+space RefinedLeaf = RefinedFamily<size 16> { with edge ≽ 2 }
+
+space Plain {
+    axis size edge ∈ [1, 2]
+    fn samples() → size ∴ edge
+}
+
+space PlainAlias = Plain
+space PlainSmall = Plain { with edge ≼ 2 }
+
+space Left {
+    axis size lx ∈ [1, 2]
+    fn left_val() → size ∴ lx
+}
+space Right {
+    axis size rx ∈ [1, 2]
+    fn right_val() → size ∴ rx
+}
+space Both = Left × Right
+
+space Forward = LateBase<size 8>
+space LateBase<size Side> {
+    axis size edge ∈ [1, 2]
+    fn samples() → size ∴ edge
+}
+
+fn inspect_patch(point<Patches> bare_p, point<Small> small_p, point<Sub> sub_p, point<Chained> chained_p, point<RefinedLeaf> leaf_p) → unsigned {
+    return bare_p.edge + bare_p.samples() + small_p.edge + small_p.samples() + sub_p.edge + sub_p.samples() + chained_p.edge + chained_p.samples() + leaf_p.edge + leaf_p.samples()
+}
+
+fn inspect_plain(point<PlainAlias> alias_p, point<PlainSmall> refined_p) → unsigned {
+    return alias_p.edge + alias_p.samples() + refined_p.edge + refined_p.samples()
+}
+
+fn inspect_both(point<Both> both_p) → unsigned {
+    return both_p.lx + both_p.left_val() + both_p.rx + both_p.right_val()
+}
+
+fn inspect_forward(point<Forward> fwd_p) → unsigned {
+    return fwd_p.edge + fwd_p.samples()
+}
+
+main {}
+";
+    fs::write(&file, text).unwrap();
+
+    let mut session = WorkspaceSession::new(Config::default(), None).with_roots([&dir]);
+    let (_, analysis) = session.analyze_file(&file).unwrap();
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == crate::diagnostics::DiagnosticSeverity::Error),
+        "{:?}",
+        analysis.diagnostics
+    );
+
+    let normalized = normalize_workspace_path(&file);
+    let groups: &[(&str, &[&str])] = &[
+        (
+            "space Patch<size Side>",
+            &["bare_p.", "small_p.", "sub_p.", "chained_p.", "leaf_p."],
+        ),
+        ("space Plain {", &["alias_p.", "refined_p."]),
+        ("space LateBase<size Side>", &["fwd_p."]),
+    ];
+
+    for (base_header, receivers) in groups {
+        let base_start = text.find(base_header).expect(base_header);
+        let base_slice = &text[base_start..];
+        for member in ["edge", "samples"] {
+            let member_decl =
+                base_start + base_slice.find(&format!(" {member}")).expect("member decl") + 1;
+            let member_offsets: Vec<usize> = receivers
+                .iter()
+                .map(|prefix| text.find(&format!("{prefix}{member}")).unwrap() + prefix.len())
+                .collect();
+
+            let refs_from_decl = session.references(&file, member_decl, true);
+            for (prefix, &offset) in receivers.iter().zip(&member_offsets) {
+                let def = session
+                    .definition(&file, offset)
+                    .unwrap_or_else(|| panic!("missing definition for {prefix}{member}"));
+                assert_eq!(def.path, normalized, "{prefix}{member}");
+                assert_eq!(
+                    def.span.start, member_decl,
+                    "wrong definition span for {prefix}{member}"
+                );
+                assert_eq!(&text[def.span.start..def.span.end], member);
+
+                let hover = session
+                    .hover(&file, offset)
+                    .unwrap_or_else(|| panic!("missing hover for {prefix}{member}"));
+                assert!(
+                    hover.markdown.contains(member),
+                    "hover for {prefix}{member} missing name: {}",
+                    hover.markdown
+                );
+
+                let refs_incl = session.references(&file, offset, true);
+                assert!(
+                    refs_incl
+                        .iter()
+                        .any(|r| r.path == normalized && r.span.start == member_decl),
+                    "references(true) for {prefix}{member} missing decl: {refs_incl:?}"
+                );
+                for &other_offset in &member_offsets {
+                    assert!(
+                        refs_incl
+                            .iter()
+                            .any(|r| r.path == normalized && r.span.start == other_offset),
+                        "references(true) for {prefix}{member} missing sibling ref at {other_offset}: {refs_incl:?}"
+                    );
+                }
+
+                let refs_excl = session.references(&file, offset, false);
+                assert!(
+                    !refs_excl
+                        .iter()
+                        .any(|r| r.path == normalized && r.span.start == member_decl),
+                    "references(false) for {prefix}{member} should exclude decl: {refs_excl:?}"
+                );
+
+                assert!(
+                    refs_from_decl
+                        .iter()
+                        .any(|r| r.path == normalized && r.span.start == offset),
+                    "decl references for {base_header} {member} missing {prefix}{member}: {refs_from_decl:?}"
+                );
+            }
+
+            // References must not leak to colliding member names declared in other spaces.
+            let expected_count = member_offsets.len() + 1;
+            let other_decls: Vec<usize> = groups
+                .iter()
+                .filter(|(h, _)| h != base_header)
+                .map(|(h, _)| {
+                    let s = text.find(h).unwrap();
+                    s + text[s..].find(&format!(" {member}")).unwrap() + 1
+                })
+                .collect();
+            for other_decl in other_decls {
+                assert!(
+                    !refs_from_decl
+                        .iter()
+                        .any(|r| r.path == normalized && r.span.start == other_decl),
+                    "decl references for {base_header} {member} leaked into another space decl: {refs_from_decl:?}"
+                );
+            }
+            assert!(
+                refs_from_decl.len() >= expected_count,
+                "expected at least {expected_count} refs for {base_header} {member}, got {refs_from_decl:?}"
+            );
+        }
+    }
+
+    for (base_header, member) in [
+        ("space Left {", "lx"),
+        ("space Left {", "left_val"),
+        ("space Right {", "rx"),
+        ("space Right {", "right_val"),
+    ] {
+        let base_start = text.find(base_header).expect(base_header);
+        let decl = base_start + text[base_start..].find(&format!(" {member}")).unwrap() + 1;
+        let offset = text.find(&format!("both_p.{member}")).unwrap() + "both_p.".len();
+        let def = session
+            .definition(&file, offset)
+            .unwrap_or_else(|| panic!("missing definition for both_p.{member}"));
+        assert_eq!(def.path, normalized);
+        assert_eq!(def.span.start, decl);
+        assert!(
+            session
+                .hover(&file, offset)
+                .unwrap_or_else(|| panic!("missing hover for both_p.{member}"))
+                .markdown
+                .contains(member)
+        );
+        assert!(
+            session
+                .references(&file, decl, true)
+                .iter()
+                .any(|r| r.path == normalized && r.span.start == offset)
+        );
+    }
+
+    let _ = fs::remove_dir_all(dir);
 }
 
 #[test]
