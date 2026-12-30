@@ -22,7 +22,6 @@ use std::ptr;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use radix_mir_values::dense::DenseKind;
 use radix_mir_values::value::TensorValue;
 
 /// A host tensor shared with the runner's own value cells.
@@ -241,23 +240,17 @@ impl TensorRegistry {
 /// Estimate a tensor's shared backing address and memory footprint in bytes.
 ///
 /// Accounts for both materialized host storage (`backing_bytes`) and deferred-zero storage
-/// (`FreshZeros` and `FreshRecordZeros`), which holds zero host bytes yet can back a large device
-/// buffer. Returns `(None, 0)` when the cell is already mutably borrowed.
+/// (`FreshZeros`, `FreshRecordZeros`, and `FreshVectorZeros`), which holds zero host bytes yet
+/// can back a large device buffer. Returns `(None, 0)` when the cell is already mutably borrowed.
 fn tensor_backing_and_footprint(tensor: &Tensor) -> (Option<usize>, u64) {
     let Ok(value) = tensor.try_borrow() else {
         return (None, 0);
     };
     let data = &value.data;
-    let bytes = if data.is_deferred_zeros() {
-        let elem_bytes = data
-            .kind()
-            .map(DenseKind::width)
-            .or_else(|| data.record_size())
-            .unwrap_or(0);
-        u64::try_from(data.len().saturating_mul(elem_bytes)).unwrap_or(u64::MAX)
-    } else {
-        u64::try_from(data.backing_bytes()).unwrap_or(u64::MAX)
-    };
+    let raw_bytes = data
+        .deferred_logical_bytes()
+        .unwrap_or_else(|| data.backing_bytes());
+    let bytes = u64::try_from(raw_bytes).unwrap_or(u64::MAX);
     let backing = (bytes > 0).then_some(Arc::as_ptr(data) as usize);
     (backing, bytes)
 }
