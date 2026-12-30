@@ -230,3 +230,103 @@ fn handles_are_global_but_lookup_and_control_are_session_local() {
     }
     assert!(other.push_event(job, "foreign").is_err());
 }
+
+#[test]
+fn tasks_retention_bounds_preserve_delivery_and_summaries() {
+    use super::{MAX_RETAINED_OUTPUT_BYTES, MAX_TASKS};
+    crate::lib_test::assert_task_status_submissions_keep_listings_as_summaries();
+    let tasks = TaskSupervisor::new();
+    let large = "x".repeat(MAX_RETAINED_OUTPUT_BYTES + 1);
+    let expected = large.len();
+    let id = tasks
+        .spawn_detached("large", true, move |_| Ok(large))
+        .unwrap();
+    assert!(tasks.wait_for_idle(Duration::from_secs(2)));
+    let before = tasks.status_json(Some(&id.to_string())).unwrap();
+    assert_eq!(before["output_bytes"], expected);
+    assert_eq!(before["output_available"], false);
+    assert_eq!(before["output_status"], "limited");
+    let listing = tasks.status_json(None).unwrap();
+    assert!(listing["tasks"][0].get("output").is_none());
+    let note = tasks.drain_inbox().messages.remove(0);
+    assert!(note.contains("completed"));
+    assert!(note.contains(&expected.to_string()));
+    assert!(note.contains("output unavailable"));
+    let after = tasks.status_json(Some(&id.to_string())).unwrap();
+    assert_eq!(after["output_available"], false);
+    assert!(after.get("output").is_none());
+
+    // Concurrent completions share the same budget, including unread payloads.
+    let (release, ready) = channel::<()>();
+    let ready = Arc::new(std::sync::Mutex::new(ready));
+    let mut concurrent = Vec::new();
+    for notify in [true, false] {
+        let ready = Arc::clone(&ready);
+        concurrent.push(
+            tasks
+                .spawn_detached("failure", notify, move |_| {
+                    ready
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(2))
+                        .unwrap();
+                    TaskOutcome::Failed("f".repeat(MAX_RETAINED_OUTPUT_BYTES * 3 / 4))
+                })
+                .unwrap(),
+        );
+    }
+    release.send(()).unwrap();
+    release.send(()).unwrap();
+    assert!(tasks.wait_for_idle(Duration::from_secs(2)));
+    {
+        let state = super::lock_unpoisoned(&tasks.state.0);
+        let bytes: usize = state
+            .tasks
+            .values()
+            .filter_map(|record| record.output.as_ref())
+            .map(String::len)
+            .sum();
+        assert!(bytes <= MAX_RETAINED_OUTPUT_BYTES);
+        assert_eq!(bytes, MAX_RETAINED_OUTPUT_BYTES * 3 / 4 + "error: ".len());
+    }
+    for id in concurrent {
+        let result = tasks.status_json(Some(&id.to_string())).unwrap();
+        assert_eq!(result["status"], "failed");
+        assert_eq!(
+            result["output_bytes"],
+            MAX_RETAINED_OUTPUT_BYTES * 3 / 4 + "error: ".len()
+        );
+    }
+    assert!(tasks.drain_inbox().messages[0].contains("failed"));
+    let (sync_id, done) = tasks
+        .spawn_tracked("sync", false, true, |_| {
+            TaskOutcome::Completed("s".repeat(MAX_RETAINED_OUTPUT_BYTES + 1))
+        })
+        .unwrap();
+    assert_eq!(
+        tasks.wait_task(sync_id, &done).len(),
+        MAX_RETAINED_OUTPUT_BYTES + 1
+    );
+
+    for _ in 0..(MAX_TASKS - 1) {
+        tasks
+            .spawn_detached("quiet", false, |_| TaskOutcome::Failed("failure".into()))
+            .unwrap();
+        assert!(tasks.wait_for_idle(Duration::from_secs(2)));
+        let listing = tasks.status_json(None).unwrap();
+        let latest = listing["tasks"].as_array().unwrap().last().unwrap()["task_id"]
+            .as_str()
+            .unwrap();
+        assert_eq!(tasks.status_json(Some(latest)).unwrap()["status"], "failed");
+    }
+    assert!(tasks.status_json(Some(&id.to_string())).is_err());
+    let snapshot = tasks.status_json(None).unwrap();
+    assert_eq!(snapshot["tasks"].as_array().unwrap().len(), MAX_TASKS - 1);
+    assert!(
+        snapshot["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|task| task.get("output").is_none())
+    );
+}

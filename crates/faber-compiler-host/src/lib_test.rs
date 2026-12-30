@@ -321,3 +321,31 @@ fn tools_list_carries_route_fields() {
         })
     }));
 }
+
+pub(crate) fn assert_task_status_submissions_keep_listings_as_summaries() {
+    for _ in 0..2 {
+        let dispatch = dispatch();
+        crate::register_task_tools(&dispatch);
+        for _ in 0..20 {
+            let calls = json!({"calls": [
+                {"id": "one", "name": "task_status", "arguments": {}},
+                {"id": "two", "name": "task_status", "arguments": {}}
+            ]});
+            let response: Value =
+                serde_json::from_str(&dispatch.answer_tasks_submit(&calls.to_string()).unwrap())
+                    .unwrap();
+            for result in response["results"].as_array().unwrap() {
+                let listing: Value =
+                    serde_json::from_str(result["output"].as_str().unwrap()).unwrap();
+                for task in listing["tasks"].as_array().unwrap() {
+                    assert!(task.get("output").is_none());
+                }
+            }
+        }
+        let listing = dispatch.tasks().status_json(None).unwrap();
+        assert_eq!(listing["tasks"].as_array().unwrap().len(), 40);
+        let first = listing["tasks"][0]["task_id"].as_str().unwrap();
+        let result = dispatch.tasks().status_json(Some(first)).unwrap();
+        assert!(result["output"].as_str().unwrap().len() < 32_000);
+    }
+}
