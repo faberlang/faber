@@ -1264,7 +1264,7 @@ fn prepare_clif_jit_inner(
     package::register_clif_runtime();
     let mut symbols = package::clif_runtime_symbols();
     #[cfg(all(feature = "run", feature = "device-runtime"))]
-    let jit_result = if has_kernels {
+    let (jit_result, capability_provider) = if has_kernels {
         use crate::device_cli::{clif_device as dev, mir_session as session};
         let cpu = match dev::open_case_cpu_session(
             entry_path,
@@ -1293,6 +1293,7 @@ fn prepare_clif_jit_inner(
                 };
             }
         };
+        let capability_provider = sess.capability_provider.clone();
         let route = {
             let d = sess.dispatcher.borrow();
             radix_mir_clif::capability::DeviceRoute {
@@ -1309,7 +1310,10 @@ fn prepare_clif_jit_inner(
             &route.dispatch_targets,
         );
         dev::device_test_hooks::install_resident_probe(&sess, entry_path, specs);
-        radix_mir_clif::emit_jit_with_device(validated, interner, &symbols, &route)
+        (
+            radix_mir_clif::emit_jit_with_device(validated, interner, &symbols, &route),
+            capability_provider,
+        )
     } else if has_tensors {
         symbols.extend(package::host_bridge::host_tensor_bridge_symbols());
         package::host_bridge::install_host_tensors_with_record_specs(
@@ -1322,19 +1326,28 @@ fn prepare_clif_jit_inner(
                 pack: None,
             },
         );
-        radix_mir_clif::emit_jit_with_device(
-            validated,
-            interner,
-            &symbols,
-            &radix_mir_clif::capability::DeviceRoute::default(),
+        (
+            radix_mir_clif::emit_jit_with_device(
+                validated,
+                interner,
+                &symbols,
+                &radix_mir_clif::capability::DeviceRoute::default(),
+            ),
+            None,
         )
     } else {
-        radix_mir_clif::emit_jit(validated, interner, &symbols)
+        (
+            radix_mir_clif::emit_jit(validated, interner, &symbols),
+            None,
+        )
     };
     #[cfg(not(all(feature = "run", feature = "device-runtime")))]
-    let jit_result = {
+    let (jit_result, capability_provider) = {
         let _ = (entry_path, device);
-        radix_mir_clif::emit_jit(validated, interner, &symbols)
+        (
+            radix_mir_clif::emit_jit(validated, interner, &symbols),
+            None,
+        )
     };
 
     let program = match jit_result {
@@ -1352,7 +1365,7 @@ fn prepare_clif_jit_inner(
 
     #[cfg(unix)]
     if let Some((args, status)) = child_args {
-        return run_clif_jit_child(args, program.incipit(), status);
+        return run_clif_jit_child(args, program.incipit(), capability_provider, status);
     }
 
     #[cfg(unix)]
@@ -1374,12 +1387,14 @@ fn prepare_clif_jit_inner(
                 work_dir,
                 contract.run_timeout,
                 limits,
-                |args, status| run_clif_jit_child(args, program.incipit(), status),
+                |args, status| {
+                    run_clif_jit_child(args, program.incipit(), capability_provider, status)
+                },
             );
         }
     }
 
-    let _ = (contract, work_dir, limits, program);
+    let _ = (contract, work_dir, limits, program, capability_provider);
     TargetPrep::Refused {
         phase: "run",
         class: RefusalClass::Never,
@@ -1392,6 +1407,7 @@ fn prepare_clif_jit_inner(
 fn run_clif_jit_child(
     args: Vec<String>,
     incipit: faber_rt_clif::Incipit,
+    capability_provider: Option<faber_leaf::machine_capability::CapabilityProvider>,
     status: &mut Option<fs::File>,
 ) -> TargetPrep {
     let Some(mut pipe) = status.take() else {
@@ -1408,9 +1424,16 @@ fn run_clif_jit_child(
     }
     // User code must never inherit a writable handle to its preparation status.
     drop(pipe);
-    // SAFETY: `incipit` belongs to the JIT program, which remains alive during execution.
+    // SAFETY: `incipit` belongs to the JIT program, which remains alive during execution;
+    // `run_program_with_capability_provider` installs the optional provider after startup reset
+    // and restores or clears it on both normal return and unwind.
     let status = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
-        faber_rt_clif::run_program(args, incipit)
+        faber_rt_clif::run_program_with_capability_provider(
+            args,
+            None,
+            capability_provider,
+            incipit,
+        )
     }))
     .unwrap_or(70);
     TargetPrep::Completed {
