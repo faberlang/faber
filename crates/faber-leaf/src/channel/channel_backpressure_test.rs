@@ -427,3 +427,57 @@ fn sustained_peer_stream_is_bounded_and_does_not_starve_other_peers() {
 
     crate::channel::reset_handles();
 }
+
+#[cfg(unix)]
+#[test]
+fn inbox_prefix_drain_preserves_tail_and_grants_credit_once() {
+    use super::types::EventInbox;
+    use faber_channel_wire::Value;
+    let mut q = EventInbox::default();
+    for id in 0..8193 {
+        q.push(Value::Int(id), (id % 2 == 0).then_some((id, 8)));
+    }
+    assert_eq!(q.pop_batch(0), (vec![Value::Int(0)], vec![(0, 8)]));
+    for first in (1..8193).step_by(16) {
+        let (events, credits) = q.pop_batch(16);
+        assert_eq!(
+            events,
+            (first..first + 16).map(Value::Int).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            credits,
+            (first + 1..first + 16)
+                .step_by(2)
+                .map(|id| (id, 8))
+                .collect::<Vec<_>>()
+        );
+    }
+    assert_eq!(q.pop_batch(16), (vec![], vec![]));
+}
+
+#[cfg(unix)]
+#[test]
+fn inbox_managed_opens_stay_queued_until_released() {
+    use super::types::EventInbox;
+    use faber_channel_wire::Value;
+    let mut q = EventInbox::default();
+    let open = Value::Map(vec![
+        ("kind".into(), Value::Str("inbound_open".into())),
+        ("listener".into(), Value::Str("svc".into())),
+    ]);
+    q.push(open.clone(), Some((11, 2)));
+    q.push(Value::Int(1), None);
+    q.push(open.clone(), Some((12, 3)));
+    q.push(Value::Int(2), Some((13, 4)));
+    q.set_managed_listener("svc".into(), true);
+    assert_eq!(q.pop_batch(1), (vec![Value::Int(1)], vec![]));
+    assert_eq!(
+        q.pop_listener_batch("svc", 1),
+        (vec![open.clone()], vec![(11, 2)])
+    );
+    q.set_managed_listener("svc".into(), false);
+    assert_eq!(
+        q.pop_batch(usize::MAX),
+        (vec![open, Value::Int(2)], vec![(12, 3), (13, 4)])
+    );
+}
