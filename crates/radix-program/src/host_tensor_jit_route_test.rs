@@ -77,8 +77,7 @@ fn host_tensor_jit_route_admits_host_tensors_and_refuses_kernels() {
     let host_path = dir.join("main.fab");
     std::fs::write(&host_path, HOST_TENSOR_SOURCE).unwrap();
 
-    let untimed =
-        super::compile_package_clif(&config, &host_path, &seams);
+    let untimed = super::compile_package_clif(&config, &host_path, &seams);
     assert!(
         matches!(untimed.output, Some(radix_module::Output::ClifJit(_))),
         "untimed package Jit must admit host tensors: {:?}",
@@ -95,13 +94,9 @@ fn host_tensor_jit_route_admits_host_tensors_and_refuses_kernels() {
         timed.diagnostics
     );
 
-    let single_file =
-        super::compile_file_clif(&config, &host_path, &seams, Some(&[]));
+    let single_file = super::compile_file_clif(&config, &host_path, &seams, Some(&[]));
     assert!(
-        matches!(
-            single_file.output,
-            Some(radix_module::Output::ClifJit(_))
-        ),
+        matches!(single_file.output, Some(radix_module::Output::ClifJit(_))),
         "single-file Jit must admit host tensors: {:?}",
         single_file.diagnostics
     );
@@ -111,16 +106,14 @@ fn host_tensor_jit_route_admits_host_tensors_and_refuses_kernels() {
     let kernel_path = dir.join("kernel.fab");
     std::fs::write(&kernel_path, KERNEL_SOURCE).unwrap();
 
-    let untimed_kernel =
-        super::compile_package_clif(&config, &kernel_path, &seams);
+    let untimed_kernel = super::compile_package_clif(&config, &kernel_path, &seams);
     assert!(
         untimed_kernel.output.is_none(),
         "untimed package Jit must not emit a kernel dispatch"
     );
     assert_kernel_refused(&untimed_kernel.diagnostics, "untimed");
 
-    let timed_kernel =
-        super::compile_package_clif_with_timing(&config, &kernel_path, &seams, &[]);
+    let timed_kernel = super::compile_package_clif_with_timing(&config, &kernel_path, &seams, &[]);
     let timed_kernel_diagnostics = match timed_kernel {
         Ok(_) => panic!("timed package Jit must not emit a kernel dispatch"),
         Err(diagnostics) => diagnostics,
