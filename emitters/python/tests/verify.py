@@ -1133,6 +1133,48 @@ main {
         b"error: 6 does not fit in `trapping<i32, witness range>` (declaration of `bad`) (integer overflow)\n",
     )
 
+    assert execute("witness_ranged_mut_param", r'''
+fn bump<size A>(mut trapping<i32, 0 ‥ A> row, tensor<f32, [A]> table) → i32 {
+    let i32 before ← row
+    row ← 0
+    return before
+}
+fn use_ok<size N>(tensor<f32, [N]> table) → i32 {
+    mut trapping<i32, 0 ‥ N> ok ← 3
+    let i32 r ← bump(mut ok, table)
+    ok ← 1
+    return r
+}
+fn use_bad<size N>(tensor<f32, [N]> table) → i32 {
+    mut i32 bad ← 6
+    let i32 r ← bump(mut bad, table)
+    bad ← 1
+    return r
+}
+main {
+    let tensor<f32, [4]> table ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    console.out ⇇ "§\n"(use_ok(table))
+    console.out ⇇ "§\n"(use_bad(table))
+}
+''', status=70) == (
+        b"3\n",
+        b"error: 6 does not fit in `trapping<i32, witness range>` (argument `row`) (integer overflow)\n",
+    )
+
+    assert execute("witness_ranged_mut_saturating", r'''
+fn clamp_arg<size A>(mut saturating<i32, 0 ‥ A> row, tensor<f32, [A]> table) → i32 {
+    let i32 before ← row
+    row ← 2
+    return before
+}
+main {
+    let tensor<f32, [4]> table ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    mut i32 x ← 6
+    let i32 r ← clamp_arg(mut x, table)
+    console.out ⇇ "r=§ x=§\n"(r, x)
+}
+''') == (b"r=3 x=6\n", b"")
+
     assert execute("cli_exit_fixed", r'''
 @ cli { name = "tool" }
 main args args exit 7 {

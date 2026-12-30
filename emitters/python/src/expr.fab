@@ -1383,10 +1383,51 @@ fn window(mut state.Emitter em, signed receiver, signed node) → string ⇥ str
     return "_window(§, §, §, §, §)"(emit_expr(mut em, receiver), emit_expr(mut em, bounds[1]), emit_expr(mut em, bounds[2]), step, inclusive)
 }
 
+fn witness_mut_arg(state.Emitter em, signed conv_node, signed dst_type_atom) → string ⇥ string {
+    if em.tag(em.type_node(dst_type_atom)) ≢ "witness-ranged-int" then return ""
+
+    let _ ck ← em.kids(conv_node)
+
+    if ck.length() ≺ 7 or em.tag(ck[6]) ≢ "store" {
+        return ""
+    }
+
+    let _ store ← em.kids(ck[6])
+
+    if store.length() ≺ 2 or em.atom(store[1]) ≢ "argument" {
+        return ""
+    }
+
+    let _ inner ← em.kids(ck[1])
+
+    if inner.length() ≢ 5 or em.tag(inner[4]) ≢ "path" {
+        return ""
+    }
+
+    let _ path ← em.kids(inner[4])
+
+    if path.length() ≢ 2 then return ""
+
+    let _ name ← em.name(path[1])
+
+    if ¬ em.cells.has(name) then return ""
+
+    if ¬ ["int", "ranged-int", "witness-ranged-int"].contains(expr_values.expr_operand_type(em, ck[1])) then return ""
+
+    # Witness-ranged `mut` arguments are copy-in converted into a fresh callee cell.
+    return "[§[0]]"(name)
+}
+
 fn reference(mut state.Emitter em, signed node) → string ⇥ string {
     let _ expr ← em.kids(node)
 
     if expr.length() ≢ 5 then throw "unsupported mutable argument place"
+
+    if em.tag(expr[4]) ≡ "conversion" {
+        let _ cell ← witness_mut_arg(em, expr[4], expr[3])
+
+        if cell ≢ "" then return cell
+    }
 
     if em.tag(expr[4]) ≡ "field" {
         let _ fparts ← em.kids(expr[4])

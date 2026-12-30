@@ -256,6 +256,7 @@ fn catch_bind_lines(mut state.Emitter em, signed handler_node, string indent) �
     return lines
 }
 
+@ public
 fn unwrap_ref_type(state.Emitter em, signed type_atom) → signed {
     let _ ty ← em.type_node(type_atom)
     let _ parts ← em.kids(ty)
