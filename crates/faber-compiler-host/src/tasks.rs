@@ -22,7 +22,7 @@ use faber::Valor;
 use faber::frame::{Cancellation, ResponseSender};
 use radix_mcp::protocol::{ToolAnnotations, ToolDefinition};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Instant;
@@ -345,7 +345,7 @@ impl TaskRecord {
 
 struct SupervisorState {
     closing: bool,
-    unconfirmed: bool,
+    unconfirmed_tasks: BTreeSet<AgentHandle>,
     tasks: BTreeMap<AgentHandle, TaskRecord>,
     inbox: VecDeque<TaskNotification>,
     waiter: Option<InboxWaiter>,
@@ -397,7 +397,7 @@ impl TaskSupervisor {
             state: Arc::new((
                 Mutex::new(SupervisorState {
                     closing: false,
-                    unconfirmed: false,
+                    unconfirmed_tasks: BTreeSet::new(),
                     tasks: BTreeMap::new(),
                     inbox: VecDeque::new(),
                     waiter: None,
@@ -683,7 +683,9 @@ impl TaskSupervisor {
 
     fn finish_task(&self, task_id: AgentHandle, status: TaskStatus, text: &str, unconfirmed: bool) {
         let mut state = lock_unpoisoned(&self.state.0);
-        state.unconfirmed |= unconfirmed;
+        if unconfirmed {
+            state.unconfirmed_tasks.insert(task_id);
+        }
         let Some(record) = state.tasks.get_mut(&task_id) else {
             return;
         };
@@ -840,13 +842,23 @@ impl TaskSupervisor {
         };
         self.wake_hosted_inbox();
         run_hooks(hooks);
-        self.wait_for_idle(timeout) && !lock_unpoisoned(&self.state.0).unconfirmed
+        self.wait_for_idle(timeout) && lock_unpoisoned(&self.state.0).unconfirmed_tasks.is_empty()
+    }
+
+    pub(crate) fn confirm_unconfirmed(&self, task_id: AgentHandle) -> bool {
+        let removed = lock_unpoisoned(&self.state.0)
+            .unconfirmed_tasks
+            .remove(&task_id);
+        if removed {
+            self.state.1.notify_all();
+        }
+        removed
     }
 
     pub(crate) fn is_shutdown_confirmed(&self) -> bool {
         let state = lock_unpoisoned(&self.state.0);
         state.closing
-            && !state.unconfirmed
+            && state.unconfirmed_tasks.is_empty()
             && state
                 .tasks
                 .values()

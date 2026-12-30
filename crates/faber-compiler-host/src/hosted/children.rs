@@ -38,6 +38,7 @@ pub enum BackendHandle {
 }
 
 struct TeardownRecord {
+    owner: TaskSupervisor,
     attached: bool,
     awaiting: bool,
     confirmed: bool,
@@ -389,6 +390,7 @@ impl HostedChildren {
             .insert(
                 spec.task_id,
                 TeardownRecord {
+                    owner: spec.owner.clone(),
                     attached: false,
                     awaiting: false,
                     confirmed: false,
@@ -662,17 +664,23 @@ impl HostedChildren {
     /// confirmed all backend teardown for this task. Repeated or unknown
     /// confirmations have no effect.
     pub fn confirm_teardown(&mut self, task: AgentHandle) -> bool {
-        let mut state = self
-            .shared
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !state.unconfirmed.remove(&task) {
-            return false;
+        let owner = {
+            let mut state = self
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !state.unconfirmed.remove(&task) {
+                return false;
+            }
+            let owner = state.teardown.remove(&task).map(|record| record.owner);
+            state.confirmed.retain(|id| *id != task);
+            state.outstanding -= 1;
+            owner
+        };
+        if let Some(owner) = owner {
+            owner.confirm_unconfirmed(task);
         }
-        state.teardown.remove(&task);
-        state.confirmed.retain(|id| *id != task);
-        state.outstanding -= 1;
         true
     }
 }

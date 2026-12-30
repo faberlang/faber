@@ -425,3 +425,203 @@ fn pending_async_does_not_occupy_the_blocking_worker() {
     assert!(faber::frame::try_sermo_materialize_textus(&mut abandoned).is_err());
     assert_eq!(host.pool.admitted.load(Ordering::Acquire), 0);
 }
+
+struct GateAsyncTool {
+    pending: Arc<Mutex<Vec<(String, Completion)>>>,
+    started: mpsc::Sender<String>,
+}
+impl AgentTool for GateAsyncTool {
+    fn definition(&self) -> ToolDefinition {
+        let mut def = Echo.definition();
+        def.name = "gate_async".into();
+        def
+    }
+    fn call(&self, _: &ToolCtx, _: &Value) -> Result<String, String> {
+        Err("wrong path".into())
+    }
+    fn supports_hosted_async(&self) -> bool {
+        true
+    }
+    fn start_hosted_async(&self, _: ToolCtx, args: Value, complete: Completion) {
+        let label = args["label"].as_str().unwrap_or_default().to_owned();
+        self.pending.lock().unwrap().push((label.clone(), complete));
+        let _ = self.started.send(label);
+    }
+}
+
+struct UnconfirmedAsyncTool;
+impl AgentTool for UnconfirmedAsyncTool {
+    fn definition(&self) -> ToolDefinition {
+        let mut def = Echo.definition();
+        def.name = "unconfirmed_async".into();
+        def
+    }
+    fn call(&self, _: &ToolCtx, _: &Value) -> Result<String, String> {
+        Err("wrong path".into())
+    }
+    fn supports_hosted_async(&self) -> bool {
+        true
+    }
+    fn start_hosted_async_controlled(
+        &self,
+        _: ToolCtx,
+        _: Value,
+        _: ToolInvocation,
+        complete: OutcomeCompletion,
+    ) {
+        complete(TaskOutcome::ShutdownUnconfirmed("stuck cleanup".into()));
+    }
+}
+
+#[test]
+fn hosted_plugins_teardown_tracks_lifecycle_and_isolates_sessions() {
+    use crate::hosted::HostedSession;
+    use crate::hosted::children::HostedChildren;
+    use crate::hosted::driver::HostedDriver;
+    use crate::subagent::{SubagentConfig, register_hosted_subagent_tool};
+
+    let pool = HostedPluginPool::new(2, 8, 8, 4096);
+    let pending = Arc::new(Mutex::new(Vec::<(String, Completion)>::new()));
+    let (started_tx, started_rx) = mpsc::channel();
+
+    let make_session = |label: &'static str| {
+        let (wake_tx, wake_rx) = mpsc::channel();
+        let (queue, mut children) = HostedChildren::new(1, move || {
+            let _ = wake_tx.send(());
+        });
+        let mut driver = HostedDriver::new(1, || {});
+        let parent = CliDispatch::new(Server::new(ServerConfig::default())).with_hosted_inbox();
+        parent.register_tool(Arc::new(GateAsyncTool {
+            pending: Arc::clone(&pending),
+            started: started_tx.clone(),
+        }));
+        parent.register_tool(Arc::new(UnconfirmedAsyncTool));
+        register_hosted_subagent_tool(&parent, SubagentConfig::new(Arc::new(|_| 0)), queue);
+        let receipt: Value = serde_json::from_str(
+            &parent.call_tool("spawn_agent", &json!({"task_instructions": label})),
+        )
+        .unwrap();
+        let id = receipt["task_id"].as_str().unwrap().to_owned();
+        let task: crate::AgentHandle = id.parse().unwrap();
+        wake_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let captured = Arc::new(Mutex::new(None));
+        let slot = Arc::clone(&captured);
+        assert!(children.admit_next(&mut driver, |start| {
+            *slot.lock().unwrap() = Some((start.dispatch, start.teardown));
+            Ok(HostedSession::new(
+                Arc::new(faber::leaf::LeafDispatch),
+                std::future::pending(),
+            ))
+        }));
+        let (child_dispatch, teardown) = captured.lock().unwrap().take().unwrap();
+        let host = Arc::new(
+            HostedPlugins::new(
+                child_dispatch,
+                Arc::new(faber::leaf::LeafDispatch),
+                pool.clone(),
+            )
+            .with_teardown(teardown),
+        );
+        (parent, children, driver, id, task, host)
+    };
+
+    let (parent_a, mut children_a, mut driver_a, id_a, task_a, host_a) = make_session("child-a");
+    let (parent_b, mut children_b, mut driver_b, id_b, task_b, host_b) = make_session("child-b");
+
+    let h_a = host_a.clone();
+    let t_a = std::thread::spawn(move || {
+        request(
+            h_a,
+            TASKS_SUBMIT_ROUTE,
+            json!({"calls":[{"id":"a","name":"gate_async","arguments":{"label":"a"}}]}),
+        )
+    });
+    let h_b = host_b.clone();
+    let t_b = std::thread::spawn(move || {
+        request(
+            h_b,
+            TASKS_SUBMIT_ROUTE,
+            json!({"calls":[{"id":"b","name":"gate_async","arguments":{"label":"b"}}]}),
+        )
+    });
+    let mut started = vec![
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+    ];
+    started.sort();
+    assert_eq!(started, vec!["a", "b"]);
+
+    parent_a.tasks().cancel_task(&id_a).unwrap();
+    parent_b.tasks().cancel_task(&id_b).unwrap();
+    assert!(children_a.cancel_next(&mut driver_a));
+    assert!(children_b.cancel_next(&mut driver_b));
+    assert!(children_a.drain_confirmed().is_empty());
+    assert!(children_b.drain_confirmed().is_empty());
+
+    // Complete only session A's plugin; session B must remain unconfirmed.
+    let done_a = {
+        let mut guard = pending.lock().unwrap();
+        let pos = guard.iter().position(|(l, _)| l == "a").unwrap();
+        guard.remove(pos).1
+    };
+    done_a(Ok("done-a".into()));
+    t_a.join().unwrap();
+    assert_eq!(children_a.drain_confirmed(), vec![task_a]);
+    assert!(children_a.drain_confirmed().is_empty());
+    assert!(children_b.drain_confirmed().is_empty());
+    assert!(children_a.confirm_teardown(task_a));
+    assert!(!children_a.confirm_teardown(task_a));
+    assert!(!children_b.confirm_teardown(task_a));
+    assert!(
+        parent_b
+            .call_tool("spawn_agent", &json!({"task_instructions":"blocked-b"}))
+            .contains("capacity")
+    );
+
+    // Complete session B's plugin; now session B confirms.
+    let done_b = pending.lock().unwrap().remove(0).1;
+    done_b(Ok("done-b".into()));
+    t_b.join().unwrap();
+    assert_eq!(children_b.drain_confirmed(), vec![task_b]);
+    assert!(children_b.confirm_teardown(task_b));
+
+    // ShutdownUnconfirmed taints the child record and holds capacity.
+    let receipt_u: Value = serde_json::from_str(
+        &parent_a.call_tool("spawn_agent", &json!({"task_instructions":"child-u"})),
+    )
+    .unwrap();
+    let id_u = receipt_u["task_id"].as_str().unwrap().to_owned();
+    let captured_u = Arc::new(Mutex::new(None));
+    let slot_u = Arc::clone(&captured_u);
+    assert!(children_a.admit_next(&mut driver_a, |start| {
+        *slot_u.lock().unwrap() = Some((start.dispatch, start.teardown));
+        Ok(HostedSession::new(
+            Arc::new(faber::leaf::LeafDispatch),
+            std::future::pending(),
+        ))
+    }));
+    let (dispatch_u, teardown_u) = captured_u.lock().unwrap().take().unwrap();
+    let host_u = Arc::new(
+        HostedPlugins::new(
+            dispatch_u,
+            Arc::new(faber::leaf::LeafDispatch),
+            pool.clone(),
+        )
+        .with_teardown(teardown_u),
+    );
+    let res = request(
+        host_u,
+        TASKS_SUBMIT_ROUTE,
+        json!({"calls":[{"id":"u","name":"unconfirmed_async"}]}),
+    );
+    assert_eq!(res["results"][0]["status"], "shutdown_unconfirmed");
+    assert_eq!(pool.outstanding(), 1);
+    parent_a.tasks().cancel_task(&id_u).unwrap();
+    assert!(children_a.cancel_next(&mut driver_a));
+    assert!(children_a.drain_confirmed().is_empty());
+    assert!(
+        parent_a
+            .call_tool("spawn_agent", &json!({"task_instructions":"blocked-u"}))
+            .contains("capacity")
+    );
+}

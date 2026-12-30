@@ -1,5 +1,6 @@
 //! Bounded registry dispatch for hosted sessions. Share one instance across
 //! sessions so its worker and admission limits apply to the whole host.
+use super::children::{BackendHandle, ChildTeardown};
 use crate::{
     CliDispatch, INBOX_DRAIN_ROUTE, INBOX_WAIT_ROUTE, ROUTE_PREFIX, TASKS_SUBMIT_ROUTE,
     TOOLS_CALL_ROUTE, TOOLS_LIST_ROUTE, TaskControl, TaskOutcome, ToolCtx, ToolInvocation,
@@ -8,7 +9,7 @@ use crate::{
 use faber::Valor;
 use faber::frame::{Cancellation, DispatchError, HostDispatch, ResponseSender, SermoRequest};
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -22,6 +23,7 @@ type Completion = Box<dyn FnOnce(Result<String, String>) + Send>;
 pub struct HostedPluginPool {
     queue: mpsc::SyncSender<Job>,
     admitted: Arc<AtomicUsize>,
+    next_id: Arc<AtomicU64>,
     capacity: usize,
     max_batch_calls: usize,
     max_batch_bytes: usize,
@@ -55,6 +57,7 @@ impl HostedPluginPool {
         Self {
             queue,
             admitted: Arc::new(AtomicUsize::new(0)),
+            next_id: Arc::new(AtomicU64::new(1)),
             capacity,
             max_batch_calls,
             max_batch_bytes,
@@ -86,6 +89,7 @@ pub struct HostedPlugins {
     dispatch: CliDispatch,
     delegate: Arc<dyn HostDispatch>,
     pool: HostedPluginPool,
+    teardown: Option<ChildTeardown>,
 }
 impl HostedPlugins {
     pub fn new(
@@ -97,7 +101,14 @@ impl HostedPlugins {
             dispatch,
             delegate,
             pool,
+            teardown: None,
         }
+    }
+    /// Attach child teardown tracking for plugin invocations started by this host.
+    pub fn with_teardown(mut self, teardown: ChildTeardown) -> Self {
+        teardown.attach();
+        self.teardown = Some(teardown);
+        self
     }
     fn enqueue(
         &self,
@@ -128,15 +139,28 @@ impl HostedPlugins {
             complete(TaskOutcome::Failed("hosted tool pool is closed".into()));
             return;
         }
+        let tracker = self.teardown.as_ref().and_then(|teardown| {
+            let id = self.pool.next_id.fetch_add(1, Ordering::Relaxed);
+            let handle = BackendHandle::Plugin(id);
+            teardown.track(handle).then(|| (teardown.clone(), handle))
+        });
         let control = TaskControl::new();
         let cancel_control = control.clone();
         group.on_cancel(move || cancel_control.cancel());
         let mut permit = Permit(self.pool.admitted.clone(), false);
         let finish: OutcomeCompletion = Box::new(move |result| {
-            if matches!(result, TaskOutcome::ShutdownUnconfirmed(_)) {
+            let unconfirmed = matches!(result, TaskOutcome::ShutdownUnconfirmed(_));
+            if unconfirmed {
                 permit.1 = true;
             }
             drop(permit);
+            if let Some((teardown, handle)) = tracker {
+                if unconfirmed {
+                    teardown.fail_unconfirmed(handle);
+                } else {
+                    teardown.complete(handle);
+                }
+            }
             complete(result);
         });
         let finish = Arc::new(Mutex::new(Some(finish)));
