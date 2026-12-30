@@ -39,8 +39,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(test)]
 use radix::program::ir_cache::{BLOB_EXTENSION, BLOBS_DIR_NAME};
 use radix::program::ir_cache::{
-    BlobReadOutcome, BlobStore, PackageRouteKind, PayloadDigest, PayloadEncoding, Sha256Hex,
-    V2HeadRoute, V2Store, encode_v2_envelope,
+    BlobMissReason, BlobReadOutcome, BlobStore, BlobVerifyOutcome, ENVELOPE_MAGIC,
+    PackageRouteKind, PayloadDigest, PayloadEncoding, Sha256Hex, V2HeadRoute, V2Store,
+    encode_v2_envelope,
 };
 use serde::{Deserialize, Serialize};
 
@@ -448,6 +449,16 @@ pub(super) fn compute_emitter_sha256(exe_path: &Path) -> Result<Sha256Hex, Strin
         .map_err(|err| err.to_string())
 }
 
+/// Outcome of validating one emitted-output index entry for `faber cache doctor`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OutputIndexAuditStatus {
+    /// Index, record, and every referenced blob are valid v2 `FBRB` entries.
+    ValidV2,
+    /// Index, record, and every referenced blob are intact, with at least one using the
+    /// pre-`FBRB` raw blob format (benign staleness: misses and recomputes on build).
+    LegacyRaw,
+}
+
 /// Validate one output index pointer, its referenced record blob, and every referenced output
 /// artifact blob for `faber cache doctor` without mutating disk.
 pub(super) fn validate_output_index_entry(
@@ -455,7 +466,7 @@ pub(super) fn validate_output_index_entry(
     canonical_outputs_root: &Path,
     index_path: &Path,
     expected_key_hex: &str,
-) -> Result<(), String> {
+) -> Result<OutputIndexAuditStatus, String> {
     let expected_key = Sha256Hex::parse("emitted_output.index.filename", expected_key_hex)
         .map_err(|err| err.to_string())?;
     let expected_index_path = canonical_outputs_root
@@ -471,15 +482,15 @@ pub(super) fn validate_output_index_entry(
     pointer.validate(&expected_key)?;
 
     let blob_store = BlobStore::new_v2(outputs_root);
-    let record_bytes = match blob_store
-        .read_verified(&pointer.record_blob_digest)
-        .map_err(|err| err.to_string())?
-    {
-        BlobReadOutcome::Hit(bytes) => bytes,
-        BlobReadOutcome::Miss(reason) => {
-            return Err(format!("emitted output record blob unavailable: {reason}"));
-        }
-    };
+    let raw_store = BlobStore::new(outputs_root);
+    let mut legacy_raw_seen = false;
+    let record_bytes = read_output_blob_for_doctor(
+        &blob_store,
+        &raw_store,
+        &pointer.record_blob_digest,
+        "emitted output record blob",
+        &mut legacy_raw_seen,
+    )?;
     let record: EmittedOutputRecord = serde_json::from_slice(&record_bytes)
         .map_err(|err| format!("invalid emitted output record JSON: {err}"))?;
     if record.key.digest != expected_key {
@@ -488,46 +499,126 @@ pub(super) fn validate_output_index_entry(
     record.verify_integrity(&record.key)?;
 
     for file_record in &record.files {
-        match blob_store
-            .read_verified(&file_record.digest)
-            .map_err(|err| err.to_string())?
-        {
-            BlobReadOutcome::Hit(_) => {}
-            BlobReadOutcome::Miss(reason) => {
-                return Err(format!(
-                    "emitted output blob for `{}` unavailable: {reason}",
-                    file_record.rel_path
-                ));
-            }
-        }
+        check_output_blob_for_doctor(
+            &blob_store,
+            &raw_store,
+            &file_record.digest,
+            &format!("emitted output blob for `{}`", file_record.rel_path),
+            &mut legacy_raw_seen,
+        )?;
     }
     if let Some(bundle_digest) = &record.bundle_stdout {
-        match blob_store
-            .read_verified(bundle_digest)
-            .map_err(|err| err.to_string())?
-        {
-            BlobReadOutcome::Hit(_) => {}
-            BlobReadOutcome::Miss(reason) => {
-                return Err(format!(
-                    "emitted output bundle_stdout blob unavailable: {reason}"
-                ));
-            }
-        }
+        check_output_blob_for_doctor(
+            &blob_store,
+            &raw_store,
+            bundle_digest,
+            "emitted output bundle_stdout blob",
+            &mut legacy_raw_seen,
+        )?;
     }
     if let Some(replay_digest) = &record.diagnostic_replay_stderr {
-        match blob_store
-            .read_verified(replay_digest)
-            .map_err(|err| err.to_string())?
-        {
-            BlobReadOutcome::Hit(_) => {}
-            BlobReadOutcome::Miss(reason) => {
-                return Err(format!(
-                    "emitted output diagnostic_replay_stderr blob unavailable: {reason}"
-                ));
+        check_output_blob_for_doctor(
+            &blob_store,
+            &raw_store,
+            replay_digest,
+            "emitted output diagnostic_replay_stderr blob",
+            &mut legacy_raw_seen,
+        )?;
+    }
+    Ok(if legacy_raw_seen {
+        OutputIndexAuditStatus::LegacyRaw
+    } else {
+        OutputIndexAuditStatus::ValidV2
+    })
+}
+
+fn read_output_blob_for_doctor(
+    v2_store: &BlobStore,
+    raw_store: &BlobStore,
+    digest: &PayloadDigest,
+    label: &str,
+    legacy_raw_seen: &mut bool,
+) -> Result<Vec<u8>, String> {
+    match v2_store
+        .read_verified(digest)
+        .map_err(|err| err.to_string())?
+    {
+        BlobReadOutcome::Hit(bytes) => Ok(bytes),
+        BlobReadOutcome::Miss(reason) => {
+            if matches!(reason, BlobMissReason::InvalidEnvelope { .. })
+                && !blob_starts_with_envelope_magic(v2_store, digest)?
+                && let BlobReadOutcome::Hit(bytes) = raw_store
+                    .read_verified(digest)
+                    .map_err(|err| err.to_string())?
+            {
+                *legacy_raw_seen = true;
+                return Ok(bytes);
             }
+            Err(format!("{label} unavailable: {reason}"))
         }
     }
-    Ok(())
+}
+
+fn check_output_blob_for_doctor(
+    v2_store: &BlobStore,
+    raw_store: &BlobStore,
+    digest: &PayloadDigest,
+    label: &str,
+    legacy_raw_seen: &mut bool,
+) -> Result<(), String> {
+    match v2_store
+        .read_verified(digest)
+        .map_err(|err| err.to_string())?
+    {
+        BlobReadOutcome::Hit(_) => Ok(()),
+        BlobReadOutcome::Miss(reason) => {
+            if matches!(reason, BlobMissReason::InvalidEnvelope { .. })
+                && !blob_starts_with_envelope_magic(v2_store, digest)?
+                && matches!(
+                    raw_store
+                        .verify_blob(digest)
+                        .map_err(|err| err.to_string())?,
+                    BlobVerifyOutcome::Valid
+                )
+            {
+                *legacy_raw_seen = true;
+                return Ok(());
+            }
+            Err(format!("{label} unavailable: {reason}"))
+        }
+    }
+}
+
+fn blob_starts_with_envelope_magic(
+    store: &BlobStore,
+    digest: &PayloadDigest,
+) -> Result<bool, String> {
+    let path = store
+        .blob_path(&digest.sha256)
+        .map_err(|err| err.to_string())?;
+    let meta = match fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        // Fail closed so callers keep the original v2 miss reason when the entry disappears.
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(true),
+        Err(err) => return Err(format!("cannot stat blob `{}`: {err}", path.display())),
+    };
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Ok(true);
+    }
+    let mut file =
+        File::open(&path).map_err(|err| format!("cannot open blob `{}`: {err}", path.display()))?;
+    let mut prefix = [0u8; ENVELOPE_MAGIC.len()];
+    let mut filled = 0usize;
+    while filled < prefix.len() {
+        let read = file
+            .read(&mut prefix[filled..])
+            .map_err(|err| format!("cannot read blob `{}`: {err}", path.display()))?;
+        if read == 0 {
+            return Ok(false);
+        }
+        filled += read;
+    }
+    Ok(prefix == ENVELOPE_MAGIC)
 }
 
 /// Look up and fully verify a cached [`EmittedOutputRecord`] and every referenced blob.

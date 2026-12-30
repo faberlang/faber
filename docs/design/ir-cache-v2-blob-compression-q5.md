@@ -86,3 +86,11 @@ Implemented in `crates/radix-program/src/ir_cache/blob_envelope.rs` (publicly re
 - **Logical integrity:** `BlobStore::verify_blob` hashes the decoded stream directly into `handroll::Sha256` without buffering the whole uncompressed payload; `BlobStore::read_verified` returns `BlobReadOutcome::Hit` only after header, bounds, framing, decoded length, and SHA-256 all pass.
 - **Doctor inspection helper:** `inspect_v2_envelope_file(&Path)` validates header fields and file-length consistency without decompressing, ready for `faber cache doctor` (`#733`).
 - **Budget accounting:** `v2/outputs/blobs/` pre-encodes envelopes via `encode_v2_envelope` and reserves exact on-disk stored bytes in `V2Store::reserve_budget`, publishing via `BlobStore::publish_prepared_v2` without double compression. `store_v2_budget.rs` decodes `record_blob_digest` envelopes when tracing output-index references during GC.
+
+### Upgrade Invalidation (Legacy Raw `v2/outputs/blobs`)
+
+Switching `target/faber/ir/v2/outputs/blobs/` from uncompressed `BlobStore::new` storage to `FBRB` envelopes (`BlobStore::new_v2`) intentionally omits a mixed-format read fallback:
+
+- **Miss and recompute:** pre-existing raw `v2/outputs/blobs` entries and their `outputs/index` records fail closed on read (`InvalidEnvelope`) and self-heal on recompute. Garbage collection (`store_v2_budget::collect_output_index_references`) stays envelope-decode-only so untraced legacy digests remain GC-evictable.
+- **Benign staleness in `faber cache doctor`:** intact non-`FBRB` files under `v2/outputs/blobs/` whose SHA-256 matches their digest filename, along with `v2/outputs/index/` entries referencing only intact raw/v2 blobs, are reported as aggregated `info` findings with a `faber cache clean` hint rather than `error`s. Truncated `FBRB` envelopes, digest-mismatched or garbage non-`FBRB` files, and non-output `v2/blobs/` entries remain `error`s.
+- **Cleanup:** run `faber cache clean` to remove stale pre-upgrade raw output caches.

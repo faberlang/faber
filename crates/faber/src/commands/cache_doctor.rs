@@ -6,17 +6,17 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::path::Path;
 
 use radix::program::ir_cache::{
-    BLOB_EXTENSION, BLOBS_DIR_NAME, BUDGET_STATE_FILE_NAME, BlobEnvelopeLimits,
-    GENERATION_EXTENSION, GENERATIONS_DIR_NAME, GenerationId, GenerationManifest, HEAD_EXTENSION,
-    HEADS_DIR_NAME, HeadPointerV2, LLVM_FRAG_STAGE_DIR_PREFIX, LLVM_FRAGMENTS_DIR_NAME,
-    LLVM_THINLTO_CACHE_DIR_NAME, STORE_V2_RELATIVE_ROOT, STORE_V2_SCHEMA_VERSION, TMP_DIR_NAME,
-    V2BudgetState, V2HeadRoute, V2LockContentionStatus, V2Store, WASM_FRAG_STAGE_DIR_PREFIX,
-    WASM_FRAGMENTS_DIR_NAME, inspect_legacy_v1_store, inspect_v2_envelope_file,
-    stream_decode_v2_reader,
+    BLOB_EXTENSION, BLOBS_DIR_NAME, BUDGET_STATE_FILE_NAME, BlobEnvelopeError, BlobEnvelopeLimits,
+    ENVELOPE_MAGIC, GENERATION_EXTENSION, GENERATIONS_DIR_NAME, GenerationId, GenerationManifest,
+    HEAD_EXTENSION, HEADS_DIR_NAME, HeadPointerV2, LLVM_FRAG_STAGE_DIR_PREFIX,
+    LLVM_FRAGMENTS_DIR_NAME, LLVM_THINLTO_CACHE_DIR_NAME, STORE_V2_RELATIVE_ROOT,
+    STORE_V2_SCHEMA_VERSION, TMP_DIR_NAME, V2BudgetState, V2HeadRoute, V2LockContentionStatus,
+    V2Store, WASM_FRAG_STAGE_DIR_PREFIX, WASM_FRAGMENTS_DIR_NAME, inspect_legacy_v1_store,
+    inspect_v2_envelope_file, stream_decode_v2_reader,
 };
 use serde::Serialize;
 
@@ -26,6 +26,7 @@ use super::cache::{
 
 const DOCTOR_JSON_SCHEMA_VERSION: u32 = 1;
 const SHARD_PREFIX_LEN: usize = 2;
+const LEGACY_RAW_HASH_BUF_LEN: usize = 16 * 1024;
 const WASM_FRAGMENT_EXTENSION: &str = "fwlf";
 const WASM_FRAGMENT_TMP_MARKER: &str = ".fwlf.tmp-";
 const LLVM_FRAGMENT_EXTENSION: &str = "bc";
@@ -245,7 +246,7 @@ pub(super) fn audit_cache(package_root: &Path) -> CacheDoctorReport {
 
     let known_generations = check_generations(&v2_root, &canonical_root, &mut report);
     check_heads(&v2_root, &canonical_root, &known_generations, &mut report);
-    let blob_count = check_blob_tree(&v2_root, &canonical_root, "blobs", &mut report);
+    let (blob_count, _) = check_blob_tree(&v2_root, &canonical_root, "blobs", false, &mut report);
     report.checked_blobs = blob_count;
 
     check_outputs(&v2_root, &canonical_root, &mut report);
@@ -755,19 +756,21 @@ fn check_blob_tree(
     store_dir: &Path,
     canonical_root: &Path,
     area: &'static str,
+    allow_legacy_raw: bool,
     report: &mut CacheDoctorReport,
-) -> usize {
+) -> (usize, usize) {
     let blobs_dir = store_dir.join(BLOBS_DIR_NAME);
     let Ok(expected_store) = fs::canonicalize(store_dir) else {
-        return 0;
+        return (0, 0);
     };
     let expected_blobs = expected_store.join(BLOBS_DIR_NAME);
     if !check_contained_dir_readable(&blobs_dir, canonical_root, &expected_blobs, area, report) {
-        return 0;
+        return (0, 0);
     }
     let mut checked = 0usize;
+    let mut legacy_raw = 0usize;
     let Ok(shards) = fs::read_dir(&blobs_dir) else {
-        return 0;
+        return (0, 0);
     };
     for shard_res in shards {
         let Ok(shard_entry) = shard_res else {
@@ -838,28 +841,40 @@ fn check_blob_tree(
                 continue;
             }
             checked = checked.saturating_add(1);
-            verify_v2_blob_file(&path, stem, area, report);
+            if verify_v2_blob_file(&path, stem, area, allow_legacy_raw, report) {
+                legacy_raw = legacy_raw.saturating_add(1);
+            }
         }
     }
-    checked
+    (checked, legacy_raw)
 }
 
 fn verify_v2_blob_file(
     path: &Path,
     expected_sha256: &str,
     area: &'static str,
+    allow_legacy_raw: bool,
     report: &mut CacheDoctorReport,
-) {
+) -> bool {
     let header = match inspect_v2_envelope_file(path) {
         Ok(header) => header,
         Err(err) => {
+            if allow_legacy_raw
+                && matches!(
+                    err,
+                    BlobEnvelopeError::BadMagic { .. } | BlobEnvelopeError::TruncatedHeader { .. }
+                )
+                && is_intact_legacy_raw_blob(path, expected_sha256)
+            {
+                return true;
+            }
             report.push(
                 DoctorSeverity::Error,
                 area,
                 Some(path),
                 format!("invalid v2 blob envelope: {err}"),
             );
-            return;
+            return false;
         }
     };
     let mut file = match File::open(path) {
@@ -871,7 +886,7 @@ fn verify_v2_blob_file(
                 Some(path),
                 format!("cannot open blob for verification: {err}"),
             );
-            return;
+            return false;
         }
     };
     let on_disk_len = match file.metadata() {
@@ -883,7 +898,7 @@ fn verify_v2_blob_file(
                 Some(path),
                 format!("cannot stat blob for verification: {err}"),
             );
-            return;
+            return false;
         }
     };
     let mut hasher = handroll::Sha256::new();
@@ -904,7 +919,7 @@ fn verify_v2_blob_file(
             Some(path),
             format!("v2 blob envelope decode failed: {err}"),
         );
-        return;
+        return false;
     }
     if decoded_len != header.uncompressed_len {
         report.push(
@@ -916,7 +931,7 @@ fn verify_v2_blob_file(
                 header.uncompressed_len
             ),
         );
-        return;
+        return false;
     }
     let actual_sha = hasher.finalize_hex();
     if actual_sha != expected_sha256 {
@@ -927,6 +942,41 @@ fn verify_v2_blob_file(
             format!("SHA-256 mismatch: expected `{expected_sha256}`, got `{actual_sha}`"),
         );
     }
+    false
+}
+
+fn is_intact_legacy_raw_blob(path: &Path, expected_sha256: &str) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return false;
+    }
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let mut prefix = [0u8; ENVELOPE_MAGIC.len()];
+    let mut prefix_len = 0usize;
+    let mut hasher = handroll::Sha256::new();
+    let mut buf = [0u8; LEGACY_RAW_HASH_BUF_LEN];
+    loop {
+        let Ok(read) = file.read(&mut buf) else {
+            return false;
+        };
+        if read == 0 {
+            break;
+        }
+        if prefix_len < prefix.len() {
+            let take = (prefix.len() - prefix_len).min(read);
+            prefix[prefix_len..prefix_len + take].copy_from_slice(&buf[..take]);
+            prefix_len += take;
+        }
+        hasher.update(&buf[..read]);
+    }
+    if prefix_len == ENVELOPE_MAGIC.len() && prefix == ENVELOPE_MAGIC {
+        return false;
+    }
+    hasher.finalize_hex() == expected_sha256
 }
 
 fn check_outputs(v2_root: &Path, canonical_root: &Path, report: &mut CacheDoctorReport) {
@@ -942,9 +992,26 @@ fn check_outputs(v2_root: &Path, canonical_root: &Path, report: &mut CacheDoctor
         return;
     }
 
-    report.checked_output_blobs =
-        check_blob_tree(&outputs_dir, canonical_root, "outputs_blobs", report);
+    let (output_blob_count, legacy_raw_blobs) =
+        check_blob_tree(&outputs_dir, canonical_root, "outputs_blobs", true, report);
+    report.checked_output_blobs = output_blob_count;
+    if legacy_raw_blobs > 0 {
+        let (noun, verb, pronoun) = if legacy_raw_blobs == 1 {
+            ("blob", "predates", "it")
+        } else {
+            ("blobs", "predate", "them")
+        };
+        report.push(
+            DoctorSeverity::Info,
+            "outputs_blobs",
+            Some(&outputs_dir.join(BLOBS_DIR_NAME)),
+            format!(
+                "{legacy_raw_blobs} intact legacy raw output {noun} {verb} the v2 FBRB envelope format and will miss/recompute; run `faber cache clean` to remove {pronoun}"
+            ),
+        );
+    }
 
+    let mut legacy_raw_indexes = 0usize;
     let index_dir = outputs_dir.join(OUTPUT_INDEX_DIR_NAME);
     let expected_index = expected_outputs.join(OUTPUT_INDEX_DIR_NAME);
     if check_contained_dir_readable(
@@ -989,8 +1056,30 @@ fn check_outputs(v2_root: &Path, canonical_root: &Path, report: &mut CacheDoctor
                 continue;
             }
             report.checked_output_indexes = report.checked_output_indexes.saturating_add(1);
-            validate_one_output_index(&outputs_dir, &expected_outputs, &path, stem, report);
+            validate_one_output_index(
+                &outputs_dir,
+                &expected_outputs,
+                &path,
+                stem,
+                &mut legacy_raw_indexes,
+                report,
+            );
         }
+    }
+    if legacy_raw_indexes > 0 {
+        let (noun, verb, pronoun) = if legacy_raw_indexes == 1 {
+            ("entry", "references", "it")
+        } else {
+            ("entries", "reference", "them")
+        };
+        report.push(
+            DoctorSeverity::Info,
+            "outputs_index",
+            Some(&index_dir),
+            format!(
+                "{legacy_raw_indexes} legacy output index {noun} {verb} pre-v2 raw output blobs and will miss/recompute; run `faber cache clean` to remove {pronoun}"
+            ),
+        );
     }
 
     check_tmp_dir(
@@ -1009,20 +1098,27 @@ fn validate_one_output_index(
     expected_outputs: &Path,
     index_path: &Path,
     stem: &str,
+    legacy_raw_indexes: &mut usize,
     report: &mut CacheDoctorReport,
 ) {
-    if let Err(err) = super::ir_cache_output::validate_output_index_entry(
+    match super::ir_cache_output::validate_output_index_entry(
         outputs_dir,
         expected_outputs,
         index_path,
         stem,
     ) {
-        report.push(
-            DoctorSeverity::Error,
-            "outputs_index",
-            Some(index_path),
-            err,
-        );
+        Ok(super::ir_cache_output::OutputIndexAuditStatus::ValidV2) => {}
+        Ok(super::ir_cache_output::OutputIndexAuditStatus::LegacyRaw) => {
+            *legacy_raw_indexes = legacy_raw_indexes.saturating_add(1);
+        }
+        Err(err) => {
+            report.push(
+                DoctorSeverity::Error,
+                "outputs_index",
+                Some(index_path),
+                err,
+            );
+        }
     }
 }
 
@@ -1032,6 +1128,7 @@ fn validate_one_output_index(
     _expected_outputs: &Path,
     index_path: &Path,
     _stem: &str,
+    _legacy_raw_indexes: &mut usize,
     report: &mut CacheDoctorReport,
 ) {
     report.push(
