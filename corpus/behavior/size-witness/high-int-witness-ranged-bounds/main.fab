@@ -48,11 +48,11 @@ fn check_witness(signed n) → void {
 main {
     # 2^53 + 1: above f64 exact-integer precision (would round to 2^53 via f64).
     check_witness(9007199254740993)
-    # 2^63 - 513: largest int whose f64 round-trip stayed below 2^63.
+    # 2^63 - 513: largest signed whose f64 round-trip stayed below 2^63.
     check_witness(9223372036854775295)
-    # 2^63 - 512: first int that rounded to 2^63 in f64 and crashed with ERR017.
+    # 2^63 - 512: first signed that rounded to 2^63 in f64 and crashed with ERR017.
     check_witness(9223372036854775296)
-    # 2^63 - 1 (i64.MAX): top int value.
+    # 2^63 - 1 (i64.MAX): top signed value.
     check_witness(9223372036854775807)
 }
 

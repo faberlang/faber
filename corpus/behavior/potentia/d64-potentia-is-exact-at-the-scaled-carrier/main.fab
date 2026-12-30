@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-# A d64 receiver runs potentia's exponent at plain numerus, so the
+# A d64 receiver runs potentia's exponent at plain integer, so the
 # by-squaring loop halves an integer exponent and lands on the exact 2.25.
 incipit {
     sit d64 a ← 1.5

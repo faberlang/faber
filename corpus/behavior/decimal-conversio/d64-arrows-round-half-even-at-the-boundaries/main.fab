@@ -8,8 +8,8 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-# d64 conversions in every direction: half-even to int and to sized integer
-# policies (saturating clamps, wrapping wraps), exact from int, half-even from
+# d64 conversions in every direction: half-even to signed and to sized integer
+# policies (saturating clamps, wrapping wraps), exact from signed, half-even from
 # float, and the decimal digits for string.
 main {
     let d64 a ← 1.5

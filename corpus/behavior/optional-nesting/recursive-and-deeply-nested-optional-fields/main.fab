@@ -9,7 +9,7 @@ import from "norma:console"
 
 # Optional fields of a recursive class (a linked list ending in `none`) and a
 # five-deep chain of classes each holding an optional of the next, with the
-# innermost an optional int, read through every level. The list sums to 6; the
+# innermost an optional signed, read through every level. The list sums to 6; the
 # full chain reaches the leaf (5 + 10); a bare top reports 1 and a chain whose
 # leaf is none reports 5.
 class Node {

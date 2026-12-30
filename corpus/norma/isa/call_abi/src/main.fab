@@ -364,7 +364,7 @@ fn check_sysv_reference_layout() → void {
     assert is_gpr_loc(p.ret_locs[0], "rax")
     assert is_gpr_loc(p.ret_locs[1], "rdx")
 
-    # Hidden out-ptr on SysV uses rdi and CONSUMES the first int arg slot!
+    # Hidden out-ptr on SysV uses rdi and CONSUMES the first integer arg slot!
     let list<call_abi.AbiArgTy> mixed23 ← [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I8, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F32, call_abi.AbiArgTy.I16, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.I8, call_abi.AbiArgTy.I32, call_abi.AbiArgTy.I64]
     let call_abi.CallSignatureLayout out_p ← must_layout(mixed23, [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], types.CallConv.PlatformC, sysv, ir.origin(0, 0, 1, 0))
     assert out_p.hidden_out_ptr ⊭ none

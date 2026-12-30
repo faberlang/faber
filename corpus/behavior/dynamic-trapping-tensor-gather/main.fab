@@ -69,7 +69,7 @@ main args args {
 
     for exclusive 4 let t {
         # Bind the i32 element read before widening into the host counter cell;
-        # MIR lowering does not yet lower a direct `let int e ← idx[[t]]`.
+        # MIR lowering does not yet lower a direct `let signed e ← idx[[t]]`.
         let i32 row ← idx[[t]]
         let signed e ← row
 

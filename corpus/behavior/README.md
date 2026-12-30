@@ -107,7 +107,7 @@ classes of judgment cleanup:
 | `figendum-*` | `figendum/` |
 | `perge`/`rumpe`/numeric-loop | `loops/` |
 | `runner-runs-<type>-conversio-fixture`, octeti-unify | `conversio-runtime/` |
-| numerus reports/traps/shifts, zero-divisor true-division, potentia exponent | `numerus-faults/` |
+| integer reports/traps/shifts, zero-divisor true-division, potentia exponent | `numerus-faults/` |
 | tensor fixtures, tensor bracket/shape/ponde/narrowing, sparsa | `tensor/` |
 | register/vector/matrix lane traps, lifts and glyph products | `register-lane/` |
 | optional-slot stores | `optional/` |

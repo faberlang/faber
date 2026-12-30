@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-# A ⊥ recovery literal shapes to the target width (a runtime numerus
+# A ⊥ recovery literal shapes to the target width (a runtime signatus
 # source, and a literal source that already fits).
 incipit {
     sit signatus n ← 300

@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-# A `copia<inf>` adds both `inf` and bounded `numerus` members (the bounded
+# A `copia<inf>` adds both `inf` and bounded `signatus` members (the bounded
 # value widens on insertion) and answers membership by value.
 
 incipit {

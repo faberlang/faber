@@ -6,7 +6,7 @@ locale = "la"
 check_only = true
 
 +++ faber
-# The alias body `T` binds at declaration, and `X<numerus>` substitutes to `numerus`.
+# The alias body `T` binds at declaration, and `X<signatus>` substitutes to `signatus`.
 typus X<T> = T
 
 functio f(signatus x) → X<signatus> {

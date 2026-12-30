@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-# A rank-2 tensor whose extent is a run-time int walks the loop with bounds
+# A rank-2 tensor whose extent is a run-time signed walks the loop with bounds
 # read from the carrier at run time.
 fn rt(signed v) → signed {
     return v

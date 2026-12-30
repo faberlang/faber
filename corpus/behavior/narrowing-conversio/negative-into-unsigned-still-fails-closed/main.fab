@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-# A negative numerus into an unsigned width fails closed too.
+# A negative signatus into an unsigned width fails closed too.
 incipit {
     sit signatus n ← -1
     sit u8 b ← n ↦ u8

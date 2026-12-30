@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # tensor ↦ list is the flat data; a map literal boxes into a value and back;
-# null boxes nihil, which matches none and takes a recovery from int.
+# null boxes nihil, which matches none and takes a recovery from signed.
 main {
     let value arr ← [1, 2, 3, 4]
     let list<signed> xs ← arr ↦ list<signed>

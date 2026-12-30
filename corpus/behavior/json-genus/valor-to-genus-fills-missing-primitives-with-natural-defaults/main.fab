@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 # Extracting a `valor` object into an `@ json genus` keeps the natural
-# defaults for primitive fields the wire object omits: numerus 0, bivalens
+# defaults for primitive fields the wire object omits: signatus 0, bivalens
 # falsum.
 @ json
 genus Payload {

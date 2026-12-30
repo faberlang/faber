@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-# A bounded `numerus` variable widens into an `inf` map key at both the
+# A bounded `signatus` variable widens into an `inf` map key at both the
 # store and the read.
 
 incipit {
