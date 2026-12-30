@@ -990,6 +990,21 @@ fn projection_predicate_offsets_outer_axis_only_and_declines_eval() {
 
     assert_eq!(
         link_spec.eval_predicate(&[SpaceAxisValue::Int(0), SpaceAxisValue::Int(1)]),
+        Err(SpacePredicateEvalError::TypeMismatch)
+    );
+    let mut method_link = link_spec.clone();
+    method_link.predicate = sender_key;
+    assert_eq!(
+        method_link.eval_predicate(&[
+            SpaceAxisValue::Point(crate::SpacePointValue {
+                space: crate::SpaceRef::Named(worker_def),
+                coordinates: vec![SpaceAxisValue::Int(0), SpaceAxisValue::Int(1)],
+            }),
+            SpaceAxisValue::Point(crate::SpacePointValue {
+                space: crate::SpaceRef::Named(worker_def),
+                coordinates: vec![SpaceAxisValue::Int(0), SpaceAxisValue::Int(2)],
+            }),
+        ]),
         Err(SpacePredicateEvalError::UnsupportedDomain)
     );
 
@@ -1058,5 +1073,931 @@ fn projection_predicate_offsets_outer_axis_only_and_declines_eval() {
             }],
             ty: u_ty,
         }
+    );
+}
+
+#[test]
+fn nested_link_224_oracle_round_trips_both_codecs() {
+    use crate::SpaceRef;
+    use crate::space::{
+        SpaceCardinality, SpaceCardinalityUnknownReason, SpacePointValue,
+        SpacePredicateProjectionStep, SpaceWideCoordinateCodec, WideDensePosition,
+        WideMemberOrdinal, WideSpaceDecodeError,
+    };
+    use crate::space_count::SpaceCount;
+
+    let mut types = TypeTable::new();
+    let u_ty = types.primitive(Primitive::Unsigned);
+    let worker_def = DefId(900);
+    let worker_ref = SpaceRef::Named(worker_def);
+    let worker_pt = types.point(worker_ref.clone());
+    let link_def = DefId(901);
+
+    let team_sym = Symbol(20);
+    let slot_sym = Symbol(21);
+    let sender_sym = Symbol(22);
+    let receiver_sym = Symbol(23);
+
+    let worker_spec = SpaceDomainSpec {
+        space_def_id: worker_def,
+        type_param_names: Vec::new(),
+        axes: vec![
+            SpaceAxisSpec {
+                def_id: DefId(910),
+                origin: None,
+                name: team_sym,
+                order: 0,
+                ty: u_ty,
+                domain: SpaceAxisDomain::IntRange {
+                    start: SpaceAxisValue::Int(0),
+                    end: SpaceAxisValue::Int(4),
+                    inclusive: false,
+                    step: 1,
+                },
+                extent: types.intern_index(IndexExpr::Literal(4)),
+                requires_runtime_uniqueness_check: false,
+            },
+            SpaceAxisSpec {
+                def_id: DefId(911),
+                origin: None,
+                name: slot_sym,
+                order: 1,
+                ty: u_ty,
+                domain: SpaceAxisDomain::IntRange {
+                    start: SpaceAxisValue::Int(0),
+                    end: SpaceAxisValue::Int(8),
+                    inclusive: false,
+                    step: 1,
+                },
+                extent: types.intern_index(IndexExpr::Literal(8)),
+                requires_runtime_uniqueness_check: false,
+            },
+        ],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    types.register_space_domain(worker_def, worker_spec.clone());
+
+    let proj = |axis, order, name| SpacePredicateExpr::Projection {
+        axis,
+        steps: vec![SpacePredicateProjectionStep::Axis { order, name }],
+        ty: u_ty,
+    };
+    let same_team = SpacePredicateExpr::Binary {
+        op: SpacePredicateBinOp::Eq,
+        lhs: Box::new(proj(0, 0, team_sym)),
+        rhs: Box::new(proj(1, 0, team_sym)),
+    };
+    let distinct_slot = SpacePredicateExpr::not(SpacePredicateExpr::Binary {
+        op: SpacePredicateBinOp::Eq,
+        lhs: Box::new(proj(0, 1, slot_sym)),
+        rhs: Box::new(proj(1, 1, slot_sym)),
+    });
+    let extent_32 = types.intern_index(IndexExpr::Literal(32));
+    let link_spec = SpaceDomainSpec {
+        space_def_id: link_def,
+        type_param_names: Vec::new(),
+        axes: vec![
+            SpaceAxisSpec {
+                def_id: DefId(912),
+                origin: None,
+                name: sender_sym,
+                order: 0,
+                ty: worker_pt,
+                domain: SpaceAxisDomain::Space(worker_ref.clone()),
+                extent: extent_32,
+                requires_runtime_uniqueness_check: false,
+            },
+            SpaceAxisSpec {
+                def_id: DefId(913),
+                origin: None,
+                name: receiver_sym,
+                order: 1,
+                ty: worker_pt,
+                domain: SpaceAxisDomain::Space(worker_ref.clone()),
+                extent: extent_32,
+                requires_runtime_uniqueness_check: false,
+            },
+        ],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::and(same_team, distinct_slot),
+    };
+
+    let metrics = link_spec.metrics(&types).expect("Link metrics");
+    assert_eq!(metrics.rank, 2);
+    assert_eq!(metrics.shape, vec![Some(32), Some(32)]);
+    assert_eq!(metrics.capacity, Some(SpaceCount::from(1024_u128)));
+    assert_eq!(
+        metrics.cardinality,
+        SpaceCardinality::Exact(SpaceCount::from(224_u128))
+    );
+
+    // Budget boundary around 1024.
+    assert_eq!(
+        link_spec
+            .metrics_with_budget(&types, 1023)
+            .expect("budget 1023")
+            .cardinality,
+        SpaceCardinality::Unknown {
+            reason: SpaceCardinalityUnknownReason::BudgetExceeded {
+                bound: SpaceCount::from(1024_u128),
+                limit: 1023,
+            }
+        }
+    );
+    assert_eq!(
+        link_spec
+            .metrics_with_budget(&types, 1024)
+            .expect("budget 1024")
+            .cardinality,
+        SpaceCardinality::Exact(SpaceCount::from(224_u128))
+    );
+
+    // Build independent row-major oracle of all 224 links.
+    let mut oracle = Vec::new();
+    for team in 0_i128..4 {
+        for s_slot in 0_i128..8 {
+            for r_slot in 0_i128..8 {
+                if s_slot == r_slot {
+                    continue;
+                }
+                let s_idx = (team * 8 + s_slot) as u64;
+                let r_idx = (team * 8 + r_slot) as u64;
+                let dense = u128::from(s_idx) * 32 + u128::from(r_idx);
+                oracle.push((dense, [s_idx, r_idx], team, s_slot, r_slot));
+            }
+        }
+    }
+    assert_eq!(oracle.len(), 224);
+
+    let narrow = SpaceCoordinateCodec::new(&link_spec, &types).expect("narrow Link codec");
+    let wide = SpaceWideCoordinateCodec::new(&link_spec, &types).expect("wide Link codec");
+
+    for (ord, &(exp_dense, exp_indices, team, s_slot, r_slot)) in oracle.iter().enumerate() {
+        let ord_u128 = ord as u128;
+        let exp_coords = vec![
+            SpaceAxisValue::Point(SpacePointValue {
+                space: worker_ref.clone(),
+                coordinates: vec![SpaceAxisValue::Int(team), SpaceAxisValue::Int(s_slot)],
+            }),
+            SpaceAxisValue::Point(SpacePointValue {
+                space: worker_ref.clone(),
+                coordinates: vec![SpaceAxisValue::Int(team), SpaceAxisValue::Int(r_slot)],
+            }),
+        ];
+
+        let dense = narrow
+            .member_ordinal_to_dense_position(MemberOrdinal(ord_u128))
+            .expect("narrow ordinal->dense");
+        assert_eq!(dense, DensePosition(exp_dense));
+        let pt = narrow.decode_position(dense).expect("narrow decode");
+        assert!(pt.is_member);
+        assert_eq!(pt.axis_indices, exp_indices);
+        assert_eq!(pt.coordinates, exp_coords);
+        assert_eq!(narrow.encode_coordinates(&pt.coordinates).unwrap(), dense);
+        assert_eq!(
+            narrow.dense_position_to_member_ordinal(dense).unwrap(),
+            Some(MemberOrdinal(ord_u128))
+        );
+
+        let w_ord = WideMemberOrdinal(SpaceCount::from(ord_u128));
+        let w_dense = wide
+            .member_ordinal_to_dense_position(&w_ord, 1024)
+            .expect("wide ordinal->dense");
+        assert_eq!(w_dense, WideDensePosition(SpaceCount::from(exp_dense)));
+        let w_pt = wide.decode_position(&w_dense).expect("wide decode");
+        assert!(w_pt.is_member);
+        assert_eq!(w_pt.axis_indices, exp_indices);
+        assert_eq!(w_pt.coordinates, exp_coords);
+        assert_eq!(wide.encode_coordinates(&w_pt.coordinates).unwrap(), w_dense);
+        assert_eq!(
+            wide.dense_position_to_member_ordinal(&w_dense, 1024)
+                .unwrap(),
+            Some(w_ord)
+        );
+    }
+
+    // Spec table anchors: Link[0], Link[56], and last legal ordinal Link[223].
+    let link0 = narrow.decode_position(DensePosition(1)).unwrap();
+    assert_eq!(link0.axis_indices, vec![0, 1]);
+    let link56 = narrow
+        .decode_position(
+            narrow
+                .member_ordinal_to_dense_position(MemberOrdinal(56))
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(link56.axis_indices, vec![8, 9]);
+    assert_eq!(link56.dense_position, DensePosition(265));
+    let link223 = narrow
+        .decode_position(
+            narrow
+                .member_ordinal_to_dense_position(MemberOrdinal(223))
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(link223.axis_indices, vec![31, 30]);
+    assert_eq!(link223.dense_position, DensePosition(1022));
+
+    // Excluded outer positions and out-of-range ordinals/positions.
+    for excluded in [0_u128, 8, 33, 231, 1023] {
+        assert!(
+            !narrow
+                .decode_position(DensePosition(excluded))
+                .unwrap()
+                .is_member
+        );
+        assert_eq!(
+            narrow
+                .dense_position_to_member_ordinal(DensePosition(excluded))
+                .unwrap(),
+            None
+        );
+    }
+    assert_eq!(
+        narrow.member_ordinal_to_dense_position(MemberOrdinal(224)),
+        Err(SpaceDecodeError::MemberOrdinalOutOfRange {
+            ordinal: MemberOrdinal(224),
+            cardinality: 224,
+        })
+    );
+    assert_eq!(
+        wide.member_ordinal_to_dense_position(&WideMemberOrdinal(SpaceCount::from(224_u128)), 1024),
+        Err(WideSpaceDecodeError::OrdinalOutOfRange {
+            ordinal: WideMemberOrdinal(SpaceCount::from(224_u128)),
+            cardinality: SpaceCount::from(224_u128),
+        })
+    );
+    assert_eq!(
+        narrow.decode_position(DensePosition(1024)),
+        Err(SpaceDecodeError::DensePositionOutOfRange {
+            position: DensePosition(1024),
+            capacity: 1024,
+        })
+    );
+    assert_eq!(
+        worker_spec.encode_coordinates(&[SpaceAxisValue::Int(3), SpaceAxisValue::Int(7)], &types),
+        Ok(DensePosition(31))
+    );
+}
+
+#[test]
+fn nested_filtered_inner_domain_compacts_outer_and_handles_empty() {
+    use crate::SpaceRef;
+    use crate::space::{SpaceCardinality, SpacePointValue, SpacePredicateProjectionStep};
+    use crate::space_count::SpaceCount;
+
+    let mut types = TypeTable::new();
+    let u_ty = types.primitive(Primitive::Unsigned);
+    let id_sym = Symbol(30);
+
+    // Case A: Worker IDs [0, 1, 2] with middle ID 1 excluded.
+    let worker_def = DefId(920);
+    let worker_ref = SpaceRef::Named(worker_def);
+    let worker_pt = types.point(worker_ref.clone());
+    let worker_spec = SpaceDomainSpec {
+        space_def_id: worker_def,
+        type_param_names: Vec::new(),
+        axes: vec![SpaceAxisSpec {
+            def_id: DefId(921),
+            origin: None,
+            name: id_sym,
+            order: 0,
+            ty: u_ty,
+            domain: SpaceAxisDomain::Values(vec![
+                SpaceAxisValue::Int(0),
+                SpaceAxisValue::Int(1),
+                SpaceAxisValue::Int(2),
+            ]),
+            extent: types.intern_index(IndexExpr::Literal(3)),
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::not(SpacePredicateExpr::Binary {
+            op: SpacePredicateBinOp::Eq,
+            lhs: Box::new(SpacePredicateExpr::Axis(0)),
+            rhs: Box::new(SpacePredicateExpr::Value(SpaceAxisValue::Int(1))),
+        }),
+    };
+    types.register_space_domain(worker_def, worker_spec.clone());
+
+    let ext_2 = types.intern_index(IndexExpr::Literal(2));
+    let worker_codec = SpaceCoordinateCodec::new(&worker_spec, &types).unwrap();
+    let link_def = DefId(922);
+    let link_spec = SpaceDomainSpec {
+        space_def_id: link_def,
+        type_param_names: Vec::new(),
+        axes: vec![
+            SpaceAxisSpec {
+                def_id: DefId(923),
+                origin: None,
+                name: Symbol(31),
+                order: 0,
+                ty: worker_pt,
+                domain: SpaceAxisDomain::Space(worker_ref.clone()),
+                extent: ext_2,
+                requires_runtime_uniqueness_check: false,
+            },
+            SpaceAxisSpec {
+                def_id: DefId(924),
+                origin: None,
+                name: Symbol(32),
+                order: 1,
+                ty: worker_pt,
+                domain: SpaceAxisDomain::Space(worker_ref.clone()),
+                extent: ext_2,
+                requires_runtime_uniqueness_check: false,
+            },
+        ],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    let metrics = link_spec.metrics(&types).unwrap();
+    assert_eq!(metrics.shape, vec![Some(2), Some(2)]);
+    assert_eq!(metrics.capacity, Some(SpaceCount::from(4_u128)));
+    assert_eq!(
+        metrics.cardinality,
+        SpaceCardinality::Exact(SpaceCount::from(4_u128))
+    );
+
+    let link_codec = SpaceCoordinateCodec::new(&link_spec, &types).unwrap();
+    let p3 = link_codec.decode_position(DensePosition(3)).unwrap();
+    assert_eq!(p3.axis_indices, vec![1, 1]);
+    for coord in &p3.coordinates {
+        let SpaceAxisValue::Point(pt) = coord else {
+            panic!("expected point coordinate");
+        };
+        assert_eq!(pt.space, worker_ref);
+        assert_eq!(pt.coordinates, vec![SpaceAxisValue::Int(2)]);
+        // Original Worker position is 2; compact Worker ordinal is 1.
+        let inner_dense = worker_codec.encode_coordinates(&pt.coordinates).unwrap();
+        assert_eq!(inner_dense, DensePosition(2));
+        assert_eq!(worker_codec.decode_indices(inner_dense).unwrap(), vec![2]);
+        assert_eq!(
+            worker_codec
+                .dense_position_to_member_ordinal(inner_dense)
+                .unwrap(),
+            Some(MemberOrdinal(1))
+        );
+    }
+    assert_eq!(
+        link_codec.encode_coordinates(&p3.coordinates),
+        Ok(DensePosition(3))
+    );
+
+    // Excluded inner point (id = 1) must be rejected when encoding into Link.
+    let excluded_worker = SpaceAxisValue::Point(SpacePointValue {
+        space: worker_ref.clone(),
+        coordinates: vec![SpaceAxisValue::Int(1)],
+    });
+    assert!(matches!(
+        link_codec.encode_coordinates(&[excluded_worker.clone(), excluded_worker]),
+        Err(SpaceDecodeError::CoordinateNotInDomain { axis_order: 0, .. })
+    ));
+
+    // Outer constraint on top of compact inner axes: without sender.id == receiver.id.
+    let mut link_filtered = link_spec.clone();
+    link_filtered.predicate = SpacePredicateExpr::not(SpacePredicateExpr::Binary {
+        op: SpacePredicateBinOp::Eq,
+        lhs: Box::new(SpacePredicateExpr::Projection {
+            axis: 0,
+            steps: vec![SpacePredicateProjectionStep::Axis {
+                order: 0,
+                name: id_sym,
+            }],
+            ty: u_ty,
+        }),
+        rhs: Box::new(SpacePredicateExpr::Projection {
+            axis: 1,
+            steps: vec![SpacePredicateProjectionStep::Axis {
+                order: 0,
+                name: id_sym,
+            }],
+            ty: u_ty,
+        }),
+    });
+    let lf_metrics = link_filtered.metrics(&types).unwrap();
+    assert_eq!(lf_metrics.shape, vec![Some(2), Some(2)]);
+    assert_eq!(lf_metrics.capacity, Some(SpaceCount::from(4_u128)));
+    assert_eq!(
+        lf_metrics.cardinality,
+        SpaceCardinality::Exact(SpaceCount::from(2_u128))
+    );
+    let lf_codec = SpaceCoordinateCodec::new(&link_filtered, &types).unwrap();
+    assert_eq!(
+        lf_codec
+            .dense_position_to_member_ordinal(DensePosition(0))
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        lf_codec
+            .dense_position_to_member_ordinal(DensePosition(3))
+            .unwrap(),
+        None
+    );
+    let lf0 = lf_codec
+        .decode_position(
+            lf_codec
+                .member_ordinal_to_dense_position(MemberOrdinal(0))
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(lf0.axis_indices, vec![0, 1]);
+    let lf1 = lf_codec
+        .decode_position(
+            lf_codec
+                .member_ordinal_to_dense_position(MemberOrdinal(1))
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(lf1.axis_indices, vec![1, 0]);
+
+    // Case B: [10, 20, 30] with middle 20 excluded.
+    let inner_b_def = DefId(925);
+    let inner_b_ref = SpaceRef::Named(inner_b_def);
+    let inner_b_spec = SpaceDomainSpec {
+        space_def_id: inner_b_def,
+        type_param_names: Vec::new(),
+        axes: vec![SpaceAxisSpec {
+            def_id: DefId(926),
+            origin: None,
+            name: id_sym,
+            order: 0,
+            ty: u_ty,
+            domain: SpaceAxisDomain::Values(vec![
+                SpaceAxisValue::Int(10),
+                SpaceAxisValue::Int(20),
+                SpaceAxisValue::Int(30),
+            ]),
+            extent: types.intern_index(IndexExpr::Literal(3)),
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::not(SpacePredicateExpr::Binary {
+            op: SpacePredicateBinOp::Eq,
+            lhs: Box::new(SpacePredicateExpr::Axis(0)),
+            rhs: Box::new(SpacePredicateExpr::Value(SpaceAxisValue::Int(20))),
+        }),
+    };
+    types.register_space_domain(inner_b_def, inner_b_spec.clone());
+    let inner_b_pt = types.point(inner_b_ref.clone());
+    let unspec = types.unspecified_shape();
+    let outer_b = SpaceDomainSpec {
+        space_def_id: DefId(927),
+        type_param_names: Vec::new(),
+        axes: vec![SpaceAxisSpec {
+            def_id: DefId(928),
+            origin: None,
+            name: Symbol(33),
+            order: 0,
+            ty: inner_b_pt,
+            domain: SpaceAxisDomain::Space(inner_b_ref.clone()),
+            extent: unspec,
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    let inner_b_codec = SpaceCoordinateCodec::new(&inner_b_spec, &types).unwrap();
+    assert_eq!(outer_b.shape(&types).unwrap(), vec![Some(2)]);
+    let outer_b_codec = SpaceCoordinateCodec::new(&outer_b, &types).unwrap();
+    let outer_b_1 = outer_b_codec.decode_position(DensePosition(1)).unwrap();
+    let SpaceAxisValue::Point(member_30) = &outer_b_1.coordinates[0] else {
+        panic!("expected point");
+    };
+    assert_eq!(member_30.coordinates, vec![SpaceAxisValue::Int(30)]);
+    let inner_dense_30 = inner_b_codec
+        .encode_coordinates(&member_30.coordinates)
+        .unwrap();
+    assert_eq!(inner_dense_30, DensePosition(2));
+    assert_eq!(
+        inner_b_codec
+            .dense_position_to_member_ordinal(inner_dense_30)
+            .unwrap(),
+        Some(MemberOrdinal(1))
+    );
+    assert_eq!(
+        outer_b_codec.encode_coordinates(&outer_b_1.coordinates),
+        Ok(DensePosition(1))
+    );
+
+    // Case C: Empty inner domain collapses outer extent, capacity, and length to 0.
+    let empty_def = DefId(929);
+    let empty_ref = SpaceRef::Named(empty_def);
+    let empty_spec = SpaceDomainSpec {
+        space_def_id: empty_def,
+        type_param_names: Vec::new(),
+        axes: vec![make_int_range_axis(&mut types, 0, 0, 4, false, 1)],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::bool(false),
+    };
+    types.register_space_domain(empty_def, empty_spec);
+    let over_empty = SpaceDomainSpec {
+        space_def_id: DefId(930),
+        type_param_names: Vec::new(),
+        axes: vec![
+            SpaceAxisSpec {
+                def_id: DefId(931),
+                origin: None,
+                name: Symbol(34),
+                order: 0,
+                ty: types.point(empty_ref.clone()),
+                domain: SpaceAxisDomain::Space(empty_ref),
+                extent: types.unspecified_shape(),
+                requires_runtime_uniqueness_check: false,
+            },
+            make_int_values_axis(&mut types, 1, vec![0, 1]),
+        ],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    let em = over_empty.metrics(&types).unwrap();
+    assert_eq!(em.shape, vec![Some(0), Some(2)]);
+    assert_eq!(em.capacity, Some(SpaceCount::ZERO));
+    assert_eq!(em.cardinality, SpaceCardinality::Exact(SpaceCount::ZERO));
+    assert_eq!(
+        over_empty.decode_dense_position(DensePosition(0), &types),
+        Err(SpaceDecodeError::EmptyDomain)
+    );
+    assert_eq!(
+        over_empty.member_ordinal_to_dense_position(MemberOrdinal(0), &types),
+        Err(SpaceDecodeError::EmptyDomain)
+    );
+    assert_eq!(
+        over_empty.axes[0].decode_index(0, &types),
+        Err(SpaceDecodeError::AxisIndexOutOfRange {
+            axis_order: 0,
+            index: 0,
+            extent: 0,
+        })
+    );
+}
+
+#[test]
+fn nested_wider_coordinate_type_round_trips_source_ordinal_ruling_5() {
+    use crate::SpaceRef;
+    use crate::space::{SpaceCardinality, SpacePointValue, SpacePredicateProjectionStep};
+    use crate::space_count::SpaceCount;
+
+    let mut types = TypeTable::new();
+    let u_ty = types.primitive(Primitive::Unsigned);
+    let id_sym = Symbol(40);
+
+    let worker_def = DefId(940);
+    let worker_ref = SpaceRef::Named(worker_def);
+    let worker_pt = types.point(worker_ref.clone());
+    let worker_spec = SpaceDomainSpec {
+        space_def_id: worker_def,
+        type_param_names: Vec::new(),
+        axes: vec![SpaceAxisSpec {
+            def_id: DefId(941),
+            origin: None,
+            name: id_sym,
+            order: 0,
+            ty: u_ty,
+            domain: SpaceAxisDomain::IntRange {
+                start: SpaceAxisValue::Int(0),
+                end: SpaceAxisValue::Int(8),
+                inclusive: false,
+                step: 1,
+            },
+            extent: types.intern_index(IndexExpr::Literal(8)),
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    types.register_space_domain(worker_def, worker_spec.clone());
+
+    let senior_def = DefId(942);
+    let senior_ref = SpaceRef::Named(senior_def);
+    let mut senior_spec = worker_spec.clone();
+    senior_spec.space_def_id = senior_def;
+    senior_spec.predicate = SpacePredicateExpr::Binary {
+        op: SpacePredicateBinOp::GtEq,
+        lhs: Box::new(SpacePredicateExpr::Axis(0)),
+        rhs: Box::new(SpacePredicateExpr::Value(SpaceAxisValue::Int(4))),
+    };
+    types.register_space_domain(senior_def, senior_spec);
+
+    let other_def = DefId(943);
+    let other_ref = SpaceRef::Named(other_def);
+    let other_spec = SpaceDomainSpec {
+        space_def_id: other_def,
+        type_param_names: Vec::new(),
+        axes: vec![SpaceAxisSpec {
+            def_id: DefId(944),
+            origin: None,
+            name: id_sym,
+            order: 0,
+            ty: u_ty,
+            domain: SpaceAxisDomain::IntRange {
+                start: SpaceAxisValue::Int(0),
+                end: SpaceAxisValue::Int(8),
+                inclusive: false,
+                step: 1,
+            },
+            extent: types.intern_index(IndexExpr::Literal(8)),
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    types.register_space_domain(other_def, other_spec);
+
+    // Ruling 5: declared coordinate type point<Worker> over narrower axis domain Senior.
+    let supervisor_spec = SpaceDomainSpec {
+        space_def_id: DefId(945),
+        type_param_names: Vec::new(),
+        axes: vec![SpaceAxisSpec {
+            def_id: DefId(946),
+            origin: None,
+            name: Symbol(41),
+            order: 0,
+            ty: worker_pt,
+            domain: SpaceAxisDomain::Space(senior_ref.clone()),
+            extent: types.intern_index(IndexExpr::Literal(4)),
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    let m = supervisor_spec.metrics(&types).unwrap();
+    assert_eq!(m.rank, 1);
+    assert_eq!(m.shape, vec![Some(4)]);
+    assert_eq!(m.capacity, Some(SpaceCount::from(4_u128)));
+    assert_eq!(
+        m.cardinality,
+        SpaceCardinality::Exact(SpaceCount::from(4_u128))
+    );
+
+    let sup_codec = SpaceCoordinateCodec::new(&supervisor_spec, &types).unwrap();
+    let worker_codec = SpaceCoordinateCodec::new(&worker_spec, &types).unwrap();
+    for ord in 0..4_u128 {
+        let pt = sup_codec.decode_position(DensePosition(ord)).unwrap();
+        let SpaceAxisValue::Point(val) = &pt.coordinates[0] else {
+            panic!("expected point");
+        };
+        // Projects declared type (Worker) while carrying Senior's coordinate value (4..8).
+        assert_eq!(val.space, worker_ref);
+        assert_eq!(val.coordinates, vec![SpaceAxisValue::Int(4 + ord as i128)]);
+        // Encodes back to the source (Senior) ordinal 0..4, never Worker ordinal 4..8.
+        assert_eq!(
+            sup_codec.encode_coordinates(&pt.coordinates),
+            Ok(DensePosition(ord))
+        );
+        // In Worker itself, the same coordinate has ordinal 4..8.
+        assert_eq!(
+            worker_codec.encode_coordinates(&val.coordinates),
+            Ok(DensePosition(4 + ord))
+        );
+    }
+
+    // Source-typed Senior point also encodes to Senior ordinal 1 (id = 5).
+    let senior_5 = SpaceAxisValue::Point(SpacePointValue {
+        space: senior_ref,
+        coordinates: vec![SpaceAxisValue::Int(5)],
+    });
+    assert_eq!(
+        sup_codec.encode_coordinates(&[senior_5]),
+        Ok(DensePosition(1))
+    );
+
+    // Excluded Worker[2], out-of-range id=99, and unrelated Other[5] all fail.
+    for bad in [
+        SpacePointValue {
+            space: worker_ref.clone(),
+            coordinates: vec![SpaceAxisValue::Int(2)],
+        },
+        SpacePointValue {
+            space: worker_ref,
+            coordinates: vec![SpaceAxisValue::Int(99)],
+        },
+        SpacePointValue {
+            space: other_ref,
+            coordinates: vec![SpaceAxisValue::Int(5)],
+        },
+    ] {
+        assert!(matches!(
+            sup_codec.encode_coordinates(&[SpaceAxisValue::Point(bad)]),
+            Err(SpaceDecodeError::CoordinateNotInDomain { axis_order: 0, .. })
+        ));
+    }
+
+    // Outer projection predicate filters on declared Worker axis id >= 6 -> ids 6, 7.
+    let mut filtered_sup = supervisor_spec;
+    filtered_sup.predicate = SpacePredicateExpr::Binary {
+        op: SpacePredicateBinOp::GtEq,
+        lhs: Box::new(SpacePredicateExpr::Projection {
+            axis: 0,
+            steps: vec![SpacePredicateProjectionStep::Axis {
+                order: 0,
+                name: id_sym,
+            }],
+            ty: u_ty,
+        }),
+        rhs: Box::new(SpacePredicateExpr::Value(SpaceAxisValue::Int(6))),
+    };
+    assert_eq!(
+        filtered_sup.metrics(&types).unwrap().cardinality,
+        SpaceCardinality::Exact(SpaceCount::from(2_u128))
+    );
+    assert_eq!(
+        filtered_sup.member_ordinal_to_dense_position(MemberOrdinal(0), &types),
+        Ok(DensePosition(2))
+    );
+    assert_eq!(
+        filtered_sup.member_ordinal_to_dense_position(MemberOrdinal(1), &types),
+        Ok(DensePosition(3))
+    );
+}
+
+#[test]
+fn nested_bounded_budget_defers_count_and_guards_cycles() {
+    use crate::SpaceRef;
+    use crate::space::{
+        SpaceCardinality, SpaceCardinalityUnknownReason, SpacePredicateProjectionStep,
+    };
+    use crate::space_count::SpaceCount;
+
+    let mut types = TypeTable::new();
+    let u_ty = types.primitive(Primitive::Unsigned);
+    let id_sym = Symbol(50);
+
+    // 1. Huge outer cross-product (1000 x 1000 = 1_000_000 > EXACT_COUNT_BUDGET) stays deferred
+    //    without allocating the cross product, while O(rank) single-point decode succeeds.
+    let big_def = DefId(950);
+    let big_ref = SpaceRef::Named(big_def);
+    let big_pt = types.point(big_ref.clone());
+    let big_spec = SpaceDomainSpec {
+        space_def_id: big_def,
+        type_param_names: Vec::new(),
+        axes: vec![SpaceAxisSpec {
+            def_id: DefId(951),
+            origin: None,
+            name: id_sym,
+            order: 0,
+            ty: u_ty,
+            domain: SpaceAxisDomain::IntRange {
+                start: SpaceAxisValue::Int(0),
+                end: SpaceAxisValue::Int(1000),
+                inclusive: false,
+                step: 1,
+            },
+            extent: types.intern_index(IndexExpr::Literal(1000)),
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    types.register_space_domain(big_def, big_spec);
+    let proj = |axis| SpacePredicateExpr::Projection {
+        axis,
+        steps: vec![SpacePredicateProjectionStep::Axis {
+            order: 0,
+            name: id_sym,
+        }],
+        ty: u_ty,
+    };
+    let ext_1000 = types.intern_index(IndexExpr::Literal(1000));
+    let big_pairs = SpaceDomainSpec {
+        space_def_id: DefId(952),
+        type_param_names: Vec::new(),
+        axes: vec![
+            SpaceAxisSpec {
+                def_id: DefId(953),
+                origin: None,
+                name: Symbol(51),
+                order: 0,
+                ty: big_pt,
+                domain: SpaceAxisDomain::Space(big_ref.clone()),
+                extent: ext_1000,
+                requires_runtime_uniqueness_check: false,
+            },
+            SpaceAxisSpec {
+                def_id: DefId(954),
+                origin: None,
+                name: Symbol(52),
+                order: 1,
+                ty: big_pt,
+                domain: SpaceAxisDomain::Space(big_ref),
+                extent: ext_1000,
+                requires_runtime_uniqueness_check: false,
+            },
+        ],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::Binary {
+            op: SpacePredicateBinOp::NotEq,
+            lhs: Box::new(proj(0)),
+            rhs: Box::new(proj(1)),
+        },
+    };
+    let m = big_pairs.metrics(&types).unwrap();
+    assert_eq!(m.capacity, Some(SpaceCount::from(1_000_000_u128)));
+    assert_eq!(
+        m.cardinality,
+        SpaceCardinality::Unknown {
+            reason: SpaceCardinalityUnknownReason::BudgetExceeded {
+                bound: SpaceCount::from(1_000_000_u128),
+                limit: EXACT_COUNT_BUDGET,
+            }
+        }
+    );
+    assert_eq!(
+        big_pairs.member_ordinal_to_dense_position(MemberOrdinal(0), &types),
+        Err(SpaceDecodeError::BudgetExceeded {
+            bound: 1_000_000,
+            limit: EXACT_COUNT_BUDGET,
+        })
+    );
+    let pt = big_pairs
+        .decode_dense_position(DensePosition(1005), &types)
+        .unwrap();
+    assert_eq!(pt.axis_indices, vec![1, 5]);
+    assert!(pt.is_member);
+
+    // 2. Inner filtered domain over budget propagates BudgetExceeded instead of Symbolic.
+    let fbig_def = DefId(955);
+    let fbig_ref = SpaceRef::Named(fbig_def);
+    let fbig_spec = SpaceDomainSpec {
+        space_def_id: fbig_def,
+        type_param_names: Vec::new(),
+        axes: vec![SpaceAxisSpec {
+            def_id: DefId(956),
+            origin: None,
+            name: id_sym,
+            order: 0,
+            ty: u_ty,
+            domain: SpaceAxisDomain::IntRange {
+                start: SpaceAxisValue::Int(0),
+                end: SpaceAxisValue::Int(1000),
+                inclusive: false,
+                step: 1,
+            },
+            extent: ext_1000,
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::not(SpacePredicateExpr::Binary {
+            op: SpacePredicateBinOp::Eq,
+            lhs: Box::new(SpacePredicateExpr::Axis(0)),
+            rhs: Box::new(SpacePredicateExpr::Value(SpaceAxisValue::Int(500))),
+        }),
+    };
+    types.register_space_domain(fbig_def, fbig_spec);
+    let over_fbig = SpaceDomainSpec {
+        space_def_id: DefId(957),
+        type_param_names: Vec::new(),
+        axes: vec![SpaceAxisSpec {
+            def_id: DefId(958),
+            origin: None,
+            name: Symbol(53),
+            order: 0,
+            ty: types.point(fbig_ref.clone()),
+            domain: SpaceAxisDomain::Space(fbig_ref),
+            extent: types.unspecified_shape(),
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    assert_eq!(
+        over_fbig
+            .metrics_with_budget(&types, 999)
+            .unwrap()
+            .cardinality,
+        SpaceCardinality::Unknown {
+            reason: SpaceCardinalityUnknownReason::BudgetExceeded {
+                bound: SpaceCount::from(1000_u128),
+                limit: 999,
+            }
+        }
+    );
+
+    // 3. Synthetically constructed cyclic domain declines without stack overflow.
+    let cyc_def = DefId(959);
+    let cyc_ref = SpaceRef::Named(cyc_def);
+    let cyc_spec = SpaceDomainSpec {
+        space_def_id: cyc_def,
+        type_param_names: Vec::new(),
+        axes: vec![SpaceAxisSpec {
+            def_id: DefId(960),
+            origin: None,
+            name: Symbol(54),
+            order: 0,
+            ty: types.point(cyc_ref.clone()),
+            domain: SpaceAxisDomain::Space(cyc_ref),
+            extent: types.unspecified_shape(),
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    types.register_space_domain(cyc_def, cyc_spec.clone());
+    assert!(cyc_spec.metrics(&types).unwrap().cardinality.is_unknown());
+    assert_eq!(
+        cyc_spec.axes[0].domain.resolve_concrete(&types),
+        Err(SpaceDecodeError::UnsupportedNestedDomain)
     );
 }

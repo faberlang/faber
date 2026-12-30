@@ -978,3 +978,53 @@ space Link {
         res_bare_method.result.diagnostics
     );
 }
+
+#[test]
+fn link_224_metrics_and_codec_end_to_end() {
+    use radix_types::space_count::SpaceCount;
+    use radix_types::{DensePosition, MemberOrdinal, SpaceCardinality, SpaceCoordinateCodec};
+
+    let fixture = analyze_ok_en(
+        r#"
+space Worker {
+    axis unsigned team ∈ 0 ‥ 4
+    axis unsigned slot ∈ 0 ‥ 8
+}
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+    with sender.team ≡ receiver.team
+    without sender.slot ≡ receiver.slot
+}
+"#,
+    );
+    let types = &fixture.result.types;
+    let link = space_spec(&fixture, "Link");
+    let metrics = link.metrics(types).expect("Link metrics");
+    assert_eq!(metrics.rank, 2);
+    assert_eq!(metrics.shape, vec![Some(32), Some(32)]);
+    assert_eq!(metrics.capacity, Some(SpaceCount::from(1024_u128)));
+    assert_eq!(
+        metrics.cardinality,
+        SpaceCardinality::Exact(SpaceCount::from(224_u128))
+    );
+
+    let codec = SpaceCoordinateCodec::new(&link, types).expect("Link codec");
+    for ord in 0_u128..224 {
+        let dense = codec
+            .member_ordinal_to_dense_position(MemberOrdinal(ord))
+            .expect("ordinal->dense");
+        let pt = codec.decode_position(dense).expect("decode");
+        assert!(pt.is_member);
+        assert_eq!(codec.encode_coordinates(&pt.coordinates), Ok(dense));
+        assert_eq!(
+            codec.dense_position_to_member_ordinal(dense),
+            Ok(Some(MemberOrdinal(ord)))
+        );
+    }
+    let last_dense = codec
+        .member_ordinal_to_dense_position(MemberOrdinal(223))
+        .expect("Link[223]");
+    assert_eq!(last_dense, DensePosition(1022));
+    assert_eq!(codec.decode_indices(last_dense), Ok(vec![31, 30]));
+}

@@ -449,6 +449,13 @@ pub enum InterfaceSpaceAxisValue {
     EnumVariant(InterfaceSpaceEnumVariant),
     /// Explicit `nil` literal.
     Nil,
+    /// Structured point coordinate belonging to a nested space domain.
+    Point {
+        /// Space domain identity.
+        space: InterfaceSpaceRef,
+        /// Inner coordinate values in declaration order.
+        coordinates: Vec<InterfaceSpaceAxisValue>,
+    },
 }
 
 /// Portable finite domain representation of one `spatium` axis.
@@ -3395,6 +3402,23 @@ fn snapshot_space_axis_value(
             ))
         }
         SpaceAxisValue::Nil => Ok(InterfaceSpaceAxisValue::Nil),
+        SpaceAxisValue::Point(point) => {
+            let space = snapshot_space_ref(
+                &point.space,
+                types,
+                interner,
+                Some(resolver),
+                module_identity,
+            )?;
+            let coordinates = point
+                .coordinates
+                .iter()
+                .map(|coord| {
+                    snapshot_space_axis_value(coord, types, interner, resolver, module_identity)
+                })
+                .collect::<FileInterfaceResult<Vec<_>>>()?;
+            Ok(InterfaceSpaceAxisValue::Point { space, coordinates })
+        }
     }
 }
 
@@ -3673,6 +3697,17 @@ fn import_space_axis_value(
             Ok(SpaceAxisValue::EnumVariant(variant_def))
         }
         InterfaceSpaceAxisValue::Nil => Ok(SpaceAxisValue::Nil),
+        InterfaceSpaceAxisValue::Point { space, coordinates } => {
+            let space = import_space_ref(space, types, interner, Some(resolver))?;
+            let coordinates = coordinates
+                .iter()
+                .map(|coord| import_space_axis_value(coord, types, interner, resolver))
+                .collect::<FileInterfaceResult<Vec<_>>>()?;
+            Ok(SpaceAxisValue::Point(radix_types::SpacePointValue {
+                space,
+                coordinates,
+            }))
+        }
     }
 }
 
