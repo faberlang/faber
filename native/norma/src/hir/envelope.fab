@@ -79,7 +79,7 @@ class Envelope {
     let OwnerId owner
     let bool spans_folded = false
     let string wire_family = "legacy"
-    let signed format_version = 174
+    let signed format_version = 175
     let list<string> requires = []
 }
 
@@ -90,10 +90,10 @@ class HeaderInfo {
 }
 
 # Active HIR wire identity. Kept as exported accessors beside header admission
-# so callers can inspect either legacy schema 174 or canonical format 1.
+# so callers can inspect either legacy schema 175 or canonical format 1.
 @ public
 fn schema_version() → signed {
-    return 174
+    return 175
 }
 
 @ public
@@ -1248,6 +1248,11 @@ fn space_ref_shape(sexp.Tree tree, signed id, signed depth) → void ⇥ wire.Wi
         space_ref_shape(tree, wire.child(tree, id, 1), depth + 1)
         space_bin_op(tree, wire.child(tree, id, 2))
         space_ref_shape(tree, wire.child(tree, id, 3), depth + 1)
+    }
+    elif stag ≡ "mapping" {
+        wire.expect_arity(tree, id, 3)
+        space_ref_shape(tree, wire.child(tree, id, 1), depth + 1)
+        space_ref_shape(tree, wire.child(tree, id, 2), depth + 1)
     }
     else {
         throw variant Invalid { reason = "invalid space ref", node = id }
@@ -4962,7 +4967,7 @@ import from "./envelope" let envelope
 import from "faber:sexp" let sexp
 
 fn hir_fixture() → string {
-    return "(\n  artifact\n  (header 174 12096131061528053179)\n  (source \"abc123\" \"test.faber\")\n  (interner \"Salve, Munde!\")\n  (\n    type-table\n    (next-index-var 0)\n    (unspecified-shape " + "#nil)\n    (authored-bits 0)\n    (authored-page-width " + "#f)\n    (indices)\n    (\n      types\n      (primitive string)\n      (primitive int)\n      (primitive float)\n      (primitive bool)\n      (primitive none)\n      (primitive void)\n      (primitive never)\n      (primitive unknown)\n      (primitive bytes)\n      (primitive regex)\n      (primitive match)\n      (primitive json)\n      (primitive value)\n      (primitive ascii)\n      (primitive instant)\n      (primitive signed)\n      (primitive unsigned)\n      (primitive decimal)\n    )\n  )\n  (resolved-generic-calls)\n  (\n    tensor-edge-policies\n    (calls)\n    (shifted-expressions)\n    (shifted-view-expressions)\n    (shifted-bindings)\n    (shifted-view-bindings)\n    (checked-call-contexts)\n    (function-requirements)\n    (provider-impls)\n    (ordering-comparisons)\n    (word-routes)\n  )\n  (\n    shape-obligations\n    (calls)\n    (call-size-bindings)\n    (functions)\n    (stores)\n    (function-size-bindings)\n    (proven-indexes)\n  )\n  (provenance)\n  (kernel-requirements)\n  (discard-exprs)\n  (\n    module\n    (items)\n    (\n      block\n      (\n        statements\n        (\n          statement\n          0\n          (span 0 0)\n          (\n            expr\n            (\n              expression\n              2\n              (span 0 0)\n              5\n              (\n                output\n                print\n                (\n                  arguments\n                  (\n                    expression\n                    1\n                    (span 0 0)\n                    0\n                    (literal (string \"Salve, Munde!\"))\n                  )\n                )\n              )\n            )\n          )\n        )\n      )\n      " + "#nil\n      (span 0 0)\n      (discipline " + "#false " + "#false " + "#false)\n      " + "#nil\n      " + "#nil\n    )\n    (annotations)\n    " + "#nil\n    " + "#false\n  )\n  (\n    presentation\n    (\n      trivia\n      (owners)\n      (attachments)\n      (block-ends)\n      (program-end 0 (span 0 0))\n      implicit\n      " + "#nil\n    )\n    (exprs (marks) (payloads))\n    (\n      loops\n      (conv-binders)\n      (axis-sugar)\n      (scan-conversions)\n      (range-coords)\n    )\n    (bindings (discards) (destructures) (modifiers))\n    (decls (dmarks) (ordered-enums) (variant-paths))\n    (authored-types)\n    (reduction-preludes)\n    (test-hooks)\n  )\n  " + "#nil\n  (\n    resolver\n    (namespace-exports)\n    (file-interfaces)\n    (symbols)\n    (imported-nominal-types)\n    (ambiguous-nominal-types)\n    (conversions)\n    (module-bindings)\n    (shader-roles)\n  )\n  (libraries (bindings) (items) (exports) (reexports))\n  (function-facts (entries) " + "#nil)\n  (resolved-uses)\n  (lanes)\n  (gpu-builtins)\n  (providers)\n  (\n    contract-roles\n    (ordering " + "#nil)\n    (ordering-bindings)\n    (closing " + "#nil)\n    (sinking " + "#nil)\n    (sinking-bindings)\n  )\n  (kernel-eligibility)\n  (display-tokens \"true\" \"false\" \"none\" \"tuple\")\n  " + "#nil\n  (deprecations (module " + "#nil) (policies) (definitions) (members))\n  (stamp 42)\n  (portable-policy \"\")\n  (callable-discipline)\n  (conversion-policy-verdicts)\n  (local-constant-facts)\n)\n"
+    return "(\n  artifact\n  (header 175 12096131061528053179)\n  (source \"abc123\" \"test.faber\")\n  (interner \"Salve, Munde!\")\n  (\n    type-table\n    (next-index-var 0)\n    (unspecified-shape " + "#nil)\n    (authored-bits 0)\n    (authored-page-width " + "#f)\n    (indices)\n    (\n      types\n      (primitive string)\n      (primitive int)\n      (primitive float)\n      (primitive bool)\n      (primitive none)\n      (primitive void)\n      (primitive never)\n      (primitive unknown)\n      (primitive bytes)\n      (primitive regex)\n      (primitive match)\n      (primitive json)\n      (primitive value)\n      (primitive ascii)\n      (primitive instant)\n      (primitive signed)\n      (primitive unsigned)\n      (primitive decimal)\n    )\n  )\n  (resolved-generic-calls)\n  (\n    tensor-edge-policies\n    (calls)\n    (shifted-expressions)\n    (shifted-view-expressions)\n    (shifted-bindings)\n    (shifted-view-bindings)\n    (checked-call-contexts)\n    (function-requirements)\n    (provider-impls)\n    (ordering-comparisons)\n    (word-routes)\n  )\n  (\n    shape-obligations\n    (calls)\n    (call-size-bindings)\n    (functions)\n    (stores)\n    (function-size-bindings)\n    (proven-indexes)\n  )\n  (provenance)\n  (kernel-requirements)\n  (discard-exprs)\n  (\n    module\n    (items)\n    (\n      block\n      (\n        statements\n        (\n          statement\n          0\n          (span 0 0)\n          (\n            expr\n            (\n              expression\n              2\n              (span 0 0)\n              5\n              (\n                output\n                print\n                (\n                  arguments\n                  (\n                    expression\n                    1\n                    (span 0 0)\n                    0\n                    (literal (string \"Salve, Munde!\"))\n                  )\n                )\n              )\n            )\n          )\n        )\n      )\n      " + "#nil\n      (span 0 0)\n      (discipline " + "#false " + "#false " + "#false)\n      " + "#nil\n      " + "#nil\n    )\n    (annotations)\n    " + "#nil\n    " + "#false\n  )\n  (\n    presentation\n    (\n      trivia\n      (owners)\n      (attachments)\n      (block-ends)\n      (program-end 0 (span 0 0))\n      implicit\n      " + "#nil\n    )\n    (exprs (marks) (payloads))\n    (\n      loops\n      (conv-binders)\n      (axis-sugar)\n      (scan-conversions)\n      (range-coords)\n    )\n    (bindings (discards) (destructures) (modifiers))\n    (decls (dmarks) (ordered-enums) (variant-paths))\n    (authored-types)\n    (reduction-preludes)\n    (test-hooks)\n  )\n  " + "#nil\n  (\n    resolver\n    (namespace-exports)\n    (file-interfaces)\n    (symbols)\n    (imported-nominal-types)\n    (ambiguous-nominal-types)\n    (conversions)\n    (module-bindings)\n    (shader-roles)\n  )\n  (libraries (bindings) (items) (exports) (reexports))\n  (function-facts (entries) " + "#nil)\n  (resolved-uses)\n  (lanes)\n  (gpu-builtins)\n  (providers)\n  (\n    contract-roles\n    (ordering " + "#nil)\n    (ordering-bindings)\n    (closing " + "#nil)\n    (sinking " + "#nil)\n    (sinking-bindings)\n  )\n  (kernel-eligibility)\n  (display-tokens \"true\" \"false\" \"none\" \"tuple\")\n  " + "#nil\n  (deprecations (module " + "#nil) (policies) (definitions) (members))\n  (stamp 42)\n  (portable-policy \"\")\n  (callable-discipline)\n  (conversion-policy-verdicts)\n  (local-constant-facts)\n)\n"
 }
 
 
@@ -5153,33 +5158,36 @@ fn decode_identity_status(string source) → string {
     }
 }
 
-describe "schema 174 identity gate and payload validation" {
-    test "advertises and admits schema 174 and rejects stale, future, mismatched, and unsupported headers" {
-        assert envelope.schema_version() ≡ 174
+describe "schema 175 identity gate and payload validation" {
+    test "advertises and admits schema 175 and rejects stale, future, mismatched, and unsupported headers" {
+        assert envelope.schema_version() ≡ 175
         assert envelope.shape_hash() ≡ "12096131061528053179"
         let string fixture ← hir_fixture()
-        let string live_header ← "(header 174 12096131061528053179)"
-        assert decode_identity_status(fixture) ≡ "ok:legacy:174"
-        assert decode_identity_status(fixture.replace(live_header, "(header 174 0012096131061528053179)")) ≡ "ok:legacy:174"
+        let string live_header ← "(header 175 12096131061528053179)"
+        assert decode_identity_status(fixture) ≡ "ok:legacy:175"
+        assert decode_identity_status(fixture.replace(live_header, "(header 175 0012096131061528053179)")) ≡ "ok:legacy:175"
         assert decode_identity_status(fixture.replace(live_header, "(header 169 8636301201451487047)")) ≡ "unsupported-schema"
         assert decode_identity_status(fixture.replace(live_header, "(header 171 8886903966102475540)")) ≡ "unsupported-schema"
         assert decode_identity_status(fixture.replace(live_header, "(header 172 8886903966102475540)")) ≡ "unsupported-schema"
         assert decode_identity_status(fixture.replace(live_header, "(header 173 12096131061528053179)")) ≡ "unsupported-schema"
-        assert decode_identity_status(fixture.replace(live_header, "(header 175 12096131061528053179)")) ≡ "unsupported-schema"
-        assert decode_identity_status(fixture.replace(live_header, "(header 174 8636301201451487047)")) ≡ "unsupported-shape"
-        assert decode_identity_status(fixture.replace(live_header, "(header 174 12096131061528053178)")) ≡ "unsupported-shape"
-        assert decode_identity_status(fixture.replace(live_header, "(header 174 12096131061528053180)")) ≡ "unsupported-shape"
-        assert decode_identity_status(fixture.replace(live_header, "(header 174 99999999999999999999)")) ≡ "malformed:invalid HIR shape"
+        assert decode_identity_status(fixture.replace(live_header, "(header 174 12096131061528053179)")) ≡ "unsupported-schema"
+        assert decode_identity_status(fixture.replace(live_header, "(header 176 12096131061528053179)")) ≡ "unsupported-schema"
+        assert decode_identity_status(fixture.replace(live_header, "(header 175 8636301201451487047)")) ≡ "unsupported-shape"
+        assert decode_identity_status(fixture.replace(live_header, "(header 175 12096131061528053178)")) ≡ "unsupported-shape"
+        assert decode_identity_status(fixture.replace(live_header, "(header 175 12096131061528053180)")) ≡ "unsupported-shape"
+        assert decode_identity_status(fixture.replace(live_header, "(header 175 99999999999999999999)")) ≡ "malformed:invalid HIR shape"
         assert decode_identity_status("(hir (format 1) (requires (future-v99)))") ≡ "unsupported-feature:unsupported HIR feature(s): future-v99"
     }
 
     test "validates space and point type nodes and space refs" {
         let string fixture ← hir_fixture()
-        let string valid_types ← «(primitive decimal) (space (def user 0)) (point (named (def user 0))) (point (refine (named (def user 0)) 102 118)) (point (specialize (binary (named (def user 0)) intersection (named (def user 2))) (args (type 0) (size 0))))»
+        let string valid_types ← «(primitive decimal) (space (def user 0)) (point (named (def user 0))) (point (refine (named (def user 0)) 102 118)) (point (specialize (binary (named (def user 0)) intersection (named (def user 2))) (args (type 0) (size 0)))) (point (mapping (named (def user 0)) (named (def user 2))))»
         assert result(fixture.replace("(primitive decimal)", valid_types)) ≡ "ok"
         assert result(fixture.replace("(primitive decimal)", "(primitive decimal) (space)")) ≡ "wrong arity"
         assert result(fixture.replace("(primitive decimal)", "(primitive decimal) (point (refine (named (def user 0)) 20 10))")) ≡ "invalid space refine span"
         assert result(fixture.replace("(primitive decimal)", "(primitive decimal) (point (binary (named (def user 0)) xor (named (def user 2))))")) ≡ "invalid space binary operator"
+        assert result(fixture.replace("(primitive decimal)", "(primitive decimal) (point (mapping (named (def user 0))))")) ≡ "wrong arity"
+        assert result(fixture.replace("(primitive decimal)", "(primitive decimal) (point (mapping (named (def user 0)) (bogus (def user 2))))")) ≡ "invalid space ref"
         assert result(fixture.replace("(primitive decimal)", "(primitive decimal) (point (bogus (def user 0)))")) ≡ "invalid space ref"
     }
 

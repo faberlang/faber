@@ -464,8 +464,8 @@ def check_hir_header_refusals(plugin_bin: Path, tmpdir: Path) -> list[str]:
         raise AssertionError(f"hir emit failed for header refusal fixture:\n{hir.stderr}")
 
     cases = [
-        ("stale_169", "(header 174 12096131061528053179)", "(header 169 8636301201451487047)", "unsupported HIR schema"),
-        ("bad_shape", "(header 174 12096131061528053179)", "(header 174 8636301201451487047)", "unsupported HIR shape"),
+        ("stale_169", "(header 175 12096131061528053179)", "(header 169 8636301201451487047)", "unsupported HIR schema"),
+        ("bad_shape", "(header 175 12096131061528053179)", "(header 175 8636301201451487047)", "unsupported HIR shape"),
     ]
     for name, old, new, msg_sub in cases:
         assert old in hir.stdout, f"expected {old!r} in host HIR output"
@@ -535,7 +535,7 @@ def main() -> int:
         assert caps["target"] == "pascal"
         assert caps["output_extension"] == "pas"
         assert caps["input_tiers"] == ["hir"]
-        assert caps["schema_versions"] == {"hir": 174}
+        assert caps["schema_versions"] == {"hir": 175}
         env = dict(os.environ)
         env["PATH"] = f"{out_dir}{os.pathsep}{env.get('PATH', '')}"
         tgt = subprocess.run([FABER, "targets"], capture_output=True, text=True, env=env)

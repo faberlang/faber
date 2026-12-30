@@ -53,7 +53,7 @@ def main() -> int:
     assert meta["target"] == "haskell"
     assert meta["output_extension"] == "hs"
     assert meta["input_tiers"] == ["hir"]
-    assert meta["schema_versions"]["hir"] == 174
+    assert meta["schema_versions"]["hir"] == 175
     print("PASS capabilities handshake")
 
     sample_hir = None
@@ -99,7 +99,7 @@ def main() -> int:
     assert_refusal(rc, err, expected_issue="haskell_schema_error", expected_shape="hir-header")
     print("PASS reject stale schema 169")
 
-    bad_shape = HEADER_RE.sub("(header 174 999)", sample_hir, count=1)
+    bad_shape = HEADER_RE.sub("(header 175 999)", sample_hir, count=1)
     assert bad_shape != sample_hir
     rc, _, err = emit_haskell(bad_shape)
     assert_refusal(rc, err, expected_issue="haskell_schema_error", expected_shape="hir-header")

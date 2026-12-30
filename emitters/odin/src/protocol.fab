@@ -136,7 +136,7 @@ describe "odin emitter HIR protocol contract" {
         assert intake.message.contains("unsupported HIR schema")
     }
 
-    test "rejects schema 174 HIR input with bad shape hash" {
+    test "rejects schema 175 HIR input with bad shape hash" {
         let string bad_shape ← «(artifact (header § 9999999999999999999))»(envelope.schema_version())
         let protocol.HirIntake intake ← protocol.decode_hir_section(bad_shape)
         assert ¬intake.ok
