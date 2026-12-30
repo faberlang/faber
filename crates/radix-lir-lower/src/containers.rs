@@ -118,7 +118,7 @@ impl FnLowerer<'_> {
                     LoweredValue::RuntimeArray {
                         handle: out,
                         info: crate::layout::RuntimeArrayInfo::from_elem(ValueRepr::Handle(
-                            HandleKind::Text,
+                            HandleKind::Match,
                         )),
                     },
                     cursor,
