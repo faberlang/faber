@@ -440,6 +440,10 @@ class CodeBuf {
     }
 
     fn align_to(signed align_bytes) → void {
+        if align_bytes ≼ 4 or align_bytes % 4 ≢ 0 {
+            return
+        }
+
         let signed align_words ← align_bytes / 4
 
         for ∞ while self.words.length() % align_words ≢ 0 {
@@ -1483,5 +1487,22 @@ describe "aarch64 label fixups, imm12, and relocations" {
         let encode.Imm12 ∪ none c ← encode.try_encode_imm12(-16)
         assert c ≢ null and c.imm ≡ 16 and ¬ c.shift12 and c.neg
         assert encode.try_encode_imm12(4097) ≡ null
+    }
+
+    test "align_to ignores sub-word and non-word-multiple alignments and pads to 16 bytes" {
+        mut encode.CodeBuf e ← encode.new_code_buf()
+        e.ret()
+        e.align_to(-4)
+        e.align_to(0)
+        e.align_to(2)
+        e.align_to(4)
+        e.align_to(6)
+        let list<signed> expected_before ← [0xd65f03c0]
+        assert e.words ≡ expected_before
+        e.align_to(16)
+        let list<signed> expected_after ← [0xd65f03c0, 0xd503201f, 0xd503201f, 0xd503201f]
+        assert e.words ≡ expected_after
+        e.align_to(16)
+        assert e.words.length() ≡ 4
     }
 }
