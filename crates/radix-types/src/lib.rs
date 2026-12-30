@@ -78,6 +78,8 @@ pub mod shaped_conversion;
 pub mod space;
 /// Exact concrete counts for space metrics and ordinal arithmetic.
 pub mod space_count;
+/// Bounded symbolic expressions for space cardinalities.
+pub mod space_expr;
 /// Strongly connected components of declaration graphs keyed by definition identity.
 pub mod type_graph;
 mod types;
