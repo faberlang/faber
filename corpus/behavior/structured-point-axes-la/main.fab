@@ -1,0 +1,196 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "faber:console"
+
+spatium Opifex {
+    axis insignatus turma ∈ ante 4
+    axis insignatus locus ∈ ante 8
+
+    functio clavis() → insignatus ∴ turma * 100 + locus
+}
+
+spatium Senior = Opifex {
+    cum turma ≽ 2
+}
+
+spatium Paria {
+    axis punctum<Opifex> mittor ∈ Opifex
+    axis punctum<Opifex> receptor ∈ Opifex
+}
+
+spatium Nexus {
+    axis punctum<Opifex> mittor ∈ Opifex
+    axis punctum<Opifex> receptor ∈ Opifex
+    cum mittor.turma ≡ receptor.turma
+    sine mittor.locus ≡ receptor.locus
+}
+
+spatium OpifexFiltratus {
+    axis insignatus nota ∈ [0, 1, 2]
+    sine nota ≡ 1
+}
+
+spatium NexusFiltratus {
+    axis punctum<OpifexFiltratus> mittor ∈ OpifexFiltratus
+    axis punctum<OpifexFiltratus> receptor ∈ OpifexFiltratus
+}
+
+spatium FasciaOpifex {
+    axis insignatus nota ∈ [10, 20, 30]
+    sine nota ≡ 20
+}
+
+spatium FasciaNexus {
+    axis punctum<FasciaOpifex> mittor ∈ FasciaOpifex
+    axis punctum<FasciaOpifex> receptor ∈ FasciaOpifex
+}
+
+functio proba_nexus() → insignatus {
+    adfirma Opifex.rank() ≡ 2
+    adfirma Opifex.shape() ≡ [4, 8]
+    adfirma Opifex.capacitas() ≡ 32
+    adfirma Opifex.longitudo() ≡ 32
+    adfirma Paria.rank() ≡ 2
+    adfirma Paria.shape() ≡ [32, 32]
+    adfirma Paria.capacitas() ≡ 1024
+    adfirma Paria.longitudo() ≡ 1024
+    adfirma Nexus.rank() ≡ 2
+    adfirma Nexus.shape() ≡ [32, 32]
+    adfirma Nexus.capacitas() ≡ 1024
+    adfirma Nexus.longitudo() ≡ 224
+
+    sit punctum<Nexus> primus ← Nexus[0]
+    adfirma Nexus.indices(primus) ≡ [0, 1]
+    adfirma primus.indices() ≡ [0, 1]
+    adfirma Nexus.ordinalis(primus) ≡ 0
+    adfirma primus.ordinalis() ≡ 0
+    adfirma primus.mittor.clavis() ≡ 0
+    adfirma primus.receptor.clavis() ≡ 1
+
+    sit punctum<Nexus> turma1 ← Nexus[56]
+    adfirma turma1.indices() ≡ [8, 9]
+    adfirma Opifex.indices(turma1.mittor) ≡ [1, 0]
+    adfirma turma1.mittor.indices() ≡ [1, 0]
+    adfirma Opifex.ordinalis(turma1.mittor) ≡ 8
+    adfirma turma1.mittor.ordinalis() ≡ 8
+    adfirma turma1.mittor.clavis() ≡ 100
+    adfirma turma1.receptor.clavis() ≡ 101
+
+    sit punctum<Nexus> ultimus ← Nexus[223]
+    adfirma ultimus.indices() ≡ [31, 30]
+    adfirma Nexus.ordinalis(ultimus) ≡ 223
+    adfirma ultimus.ordinalis() ≡ 223
+    adfirma ultimus.mittor.clavis() ≡ 307
+    adfirma ultimus.receptor.clavis() ≡ 306
+
+    varia insignatus numerus ← 0
+    varia insignatus summa ← 0
+
+    itera ex Nexus sit nexus {
+        adfirma nexus.mittor.turma ≡ nexus.receptor.turma
+        adfirma nexus.mittor.locus ≢ nexus.receptor.locus
+        adfirma Nexus[nexus.ordinalis()].mittor.clavis() ≡ nexus.mittor.clavis()
+        adfirma Nexus.ordinalis(nexus) ≡ nexus.ordinalis()
+        adfirma Nexus.indices(nexus) ≡ nexus.indices()
+        summa ← summa + nexus.mittor.clavis() + nexus.receptor.clavis()
+        numerus ← numerus + 1
+    }
+
+    adfirma numerus ≡ 224
+    redde summa
+}
+
+functio proba_seniores() → insignatus {
+    varia insignatus seniores ← 0
+
+    itera ex Opifex sit w {
+        sit insignatus ordo_opificis ← w.ordinalis()
+
+        si w ∈ Senior {
+            sit punctum<Senior> s ← w
+            sit punctum<Opifex> retro ← s
+            adfirma s.turma ≽ 2
+            adfirma retro.clavis() ≡ w.clavis()
+            adfirma retro.ordinalis() ≡ ordo_opificis
+            adfirma Opifex.ordinalis(w) ≡ ordo_opificis
+            adfirma s.ordinalis() ≡ Senior.ordinalis(s)
+            adfirma s.ordinalis() ≡ seniores
+            adfirma retro.indices() ≡ w.indices()
+            adfirma s.indices() ≡ w.indices()
+            seniores ← seniores + 1
+        }
+    }
+
+    adfirma Senior.longitudo() ≡ 16
+    adfirma seniores ≡ 16
+    redde seniores
+}
+
+functio proba_filtratos() → insignatus {
+    adfirma OpifexFiltratus.shape() ≡ [3]
+    adfirma OpifexFiltratus.capacitas() ≡ 3
+    adfirma OpifexFiltratus.longitudo() ≡ 2
+    adfirma NexusFiltratus.shape() ≡ [2, 2]
+    adfirma NexusFiltratus.capacitas() ≡ 4
+    adfirma NexusFiltratus.longitudo() ≡ 4
+
+    sit punctum<NexusFiltratus> nf3 ← NexusFiltratus[3]
+    adfirma nf3.indices() ≡ [1, 1]
+    adfirma nf3.ordinalis() ≡ 3
+    adfirma nf3.mittor.nota ≡ 2
+    adfirma OpifexFiltratus.indices(nf3.mittor) ≡ [2]
+    adfirma nf3.mittor.indices() ≡ [2]
+    adfirma OpifexFiltratus.ordinalis(nf3.mittor) ≡ 1
+    adfirma nf3.mittor.ordinalis() ≡ 1
+
+    sit punctum<FasciaNexus> fn1 ← FasciaNexus[1]
+    adfirma fn1.indices() ≡ [0, 1]
+    adfirma fn1.mittor.nota ≡ 10
+    adfirma fn1.receptor.nota ≡ 30
+    adfirma fn1.receptor.indices() ≡ [2]
+    adfirma fn1.receptor.ordinalis() ≡ 1
+    redde nf3.mittor.ordinalis()
+}
+
+incipit {
+    sit insignatus summa ← proba_nexus()
+    sit insignatus seniores ← proba_seniores()
+    sit insignatus ordo_internus ← proba_filtratos()
+    sit punctum<NexusFiltratus> nf3 ← NexusFiltratus[3]
+    sit insignatus situs_internus ← nf3.mittor.indices()[0]
+    console.out ⇇ "§ § § § § § §\n"(
+        Opifex.longitudo(),
+        Nexus.capacitas(),
+        Nexus.longitudo(),
+        summa,
+        seniores,
+        situs_internus,
+        ordo_internus
+    )
+}
+
++++ text stdout
+32 1024 224 68768 16 2 1

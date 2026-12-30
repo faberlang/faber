@@ -56,4 +56,6 @@ mod space_refine_fingerprint_test;
 #[cfg(test)]
 mod standalone_kernel_format_test;
 #[cfg(test)]
+mod structured_point_axes_test;
+#[cfg(test)]
 mod text_bytes_view_test;

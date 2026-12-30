@@ -1,0 +1,22 @@
++++ toml
+term = "space-flat-product-collision"
+kind = "reject"
+category = "type"
+grammar = ["spatium_decl", "space_expr"]
+canonical = false
+summary = "Flat Cartesian product refuses duplicate axis names; use named point axes for repeated domains."
+no_expected = "rejects"
+diagnostic = "E1997"
+diagnostics = ["E1997"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+space Worker {
+    axis unsigned team ∈ exclusive 4
+    axis unsigned slot ∈ exclusive 8
+}
+
+space Duplicate = Worker × Worker

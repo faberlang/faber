@@ -1,0 +1,201 @@
++++ toml
+term = "structured-point-axes"
+kind = "concept"
+category = "type"
+grammar = ["spatium_decl", "space_expr", "punctum_type"]
+summary = "Repeated-domain named point axes, compact inner membership, guarded stores, and ordinal round trips."
+locale = "en"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+space Worker {
+    axis unsigned team ∈ exclusive 4
+    axis unsigned slot ∈ exclusive 8
+
+    fn key() → unsigned ∴ team * 100 + slot
+}
+
+space Senior = Worker {
+    with team ≽ 2
+}
+
+space AllPairs {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+}
+
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+    with sender.team ≡ receiver.team
+    without sender.slot ≡ receiver.slot
+}
+
+space FilteredWorker {
+    axis unsigned id ∈ [0, 1, 2]
+    without id ≡ 1
+}
+
+space FilteredLink {
+    axis point<FilteredWorker> sender ∈ FilteredWorker
+    axis point<FilteredWorker> receiver ∈ FilteredWorker
+}
+
+space BandWorker {
+    axis unsigned id ∈ [10, 20, 30]
+    without id ≡ 20
+}
+
+space BandLink {
+    axis point<BandWorker> sender ∈ BandWorker
+    axis point<BandWorker> receiver ∈ BandWorker
+}
+
+fn check_links() → unsigned {
+    assert Worker.rank() ≡ 2
+    assert Worker.shape() ≡ [4, 8]
+    assert Worker.capacity() ≡ 32
+    assert Worker.length() ≡ 32
+    assert AllPairs.rank() ≡ 2
+    assert AllPairs.shape() ≡ [32, 32]
+    assert AllPairs.capacity() ≡ 1024
+    assert AllPairs.length() ≡ 1024
+    assert Link.rank() ≡ 2
+    assert Link.shape() ≡ [32, 32]
+    assert Link.capacity() ≡ 1024
+    assert Link.length() ≡ 224
+
+    let point<Link> first ← Link[0]
+    assert Link.indices(first) ≡ [0, 1]
+    assert first.indices() ≡ [0, 1]
+    assert Link.ordinal(first) ≡ 0
+    assert first.ordinal() ≡ 0
+    assert first.sender.key() ≡ 0
+    assert first.receiver.key() ≡ 1
+
+    let point<Link> team1 ← Link[56]
+    assert team1.indices() ≡ [8, 9]
+    assert Worker.indices(team1.sender) ≡ [1, 0]
+    assert team1.sender.indices() ≡ [1, 0]
+    assert Worker.ordinal(team1.sender) ≡ 8
+    assert team1.sender.ordinal() ≡ 8
+    assert team1.sender.key() ≡ 100
+    assert team1.receiver.key() ≡ 101
+
+    let point<Link> last ← Link[223]
+    assert last.indices() ≡ [31, 30]
+    assert Link.ordinal(last) ≡ 223
+    assert last.ordinal() ≡ 223
+    assert last.sender.key() ≡ 307
+    assert last.receiver.key() ≡ 306
+
+    mut unsigned count ← 0
+    mut unsigned key_sum ← 0
+
+    for from Link let link {
+        assert link.sender.team ≡ link.receiver.team
+        assert link.sender.slot ≢ link.receiver.slot
+        assert Link[link.ordinal()].sender.key() ≡ link.sender.key()
+        assert Link.ordinal(link) ≡ link.ordinal()
+        assert Link.indices(link) ≡ link.indices()
+        key_sum ← key_sum + link.sender.key() + link.receiver.key()
+        count ← count + 1
+    }
+
+    assert count ≡ 224
+    return key_sum
+}
+
+fn check_guarded_store() → unsigned {
+    mut unsigned seniors ← 0
+
+    for from Worker let w {
+        let unsigned worker_ord ← w.ordinal()
+
+        if w ∈ Senior {
+            let point<Senior> s ← w
+            let point<Worker> back ← s
+            assert s.team ≽ 2
+            assert back.key() ≡ w.key()
+            assert back.ordinal() ≡ worker_ord
+            assert Worker.ordinal(w) ≡ worker_ord
+            assert s.ordinal() ≡ Senior.ordinal(s)
+            assert s.ordinal() ≡ seniors
+            assert back.indices() ≡ w.indices()
+            assert s.indices() ≡ w.indices()
+            seniors ← seniors + 1
+        }
+    }
+
+    assert Senior.length() ≡ 16
+    assert seniors ≡ 16
+    return seniors
+}
+
+fn check_filtered_inner() → unsigned {
+    assert FilteredWorker.shape() ≡ [3]
+    assert FilteredWorker.capacity() ≡ 3
+    assert FilteredWorker.length() ≡ 2
+    assert FilteredLink.shape() ≡ [2, 2]
+    assert FilteredLink.capacity() ≡ 4
+    assert FilteredLink.length() ≡ 4
+
+    let point<FilteredLink> fl3 ← FilteredLink[3]
+    assert fl3.indices() ≡ [1, 1]
+    assert fl3.ordinal() ≡ 3
+    assert fl3.sender.id ≡ 2
+    assert FilteredWorker.indices(fl3.sender) ≡ [2]
+    assert fl3.sender.indices() ≡ [2]
+    assert FilteredWorker.ordinal(fl3.sender) ≡ 1
+    assert fl3.sender.ordinal() ≡ 1
+
+    let point<BandLink> bl1 ← BandLink[1]
+    assert bl1.indices() ≡ [0, 1]
+    assert bl1.sender.id ≡ 10
+    assert bl1.receiver.id ≡ 30
+    assert bl1.receiver.indices() ≡ [2]
+    assert bl1.receiver.ordinal() ≡ 1
+    return fl3.sender.ordinal()
+}
+
+main {
+    let unsigned key_sum ← check_links()
+    let unsigned seniors ← check_guarded_store()
+    let unsigned inner_ord ← check_filtered_inner()
+    let point<FilteredLink> fl3 ← FilteredLink[3]
+    let unsigned inner_pos ← fl3.sender.indices()[0]
+    console.out ⇇ "§ § § § § § §\n"(
+        Worker.length(),
+        Link.capacity(),
+        Link.length(),
+        key_sum,
+        seniors,
+        inner_pos,
+        inner_ord
+    )
+}
+
++++ text stdout
+32 1024 224 68768 16 2 1
