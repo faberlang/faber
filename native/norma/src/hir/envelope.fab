@@ -1170,6 +1170,21 @@ fn validate_type_func(sexp.Tree tree, signed item) → void ⇥ wire.WireError {
     }
 }
 
+fn generic_policy_arg_shape(sexp.Tree tree, signed pol) → void ⇥ wire.WireError {
+    let string ptag ← wire.symbol(tree, wire.child(tree, pol, 0))
+    wire.expect_arity(tree, pol, 2)
+
+    if ptag ≡ "policy" or ptag ≡ "param" {
+        wire.string_atom(tree, wire.child(tree, pol, 1))
+    }
+    elif ptag ≡ "infer" {
+        wire.integer(tree, wire.child(tree, pol, 1), false)
+    }
+    else {
+        throw variant Invalid { reason = "invalid applied policy arg", node = pol }
+    }
+}
+
 fn validate_applied_arg(sexp.Tree tree, signed item, signed j) → void ⇥ wire.WireError {
     let signed arg ← wire.child(tree, item, j)
     let string atag ← wire.symbol(tree, wire.child(tree, arg, 0))
@@ -1179,22 +1194,63 @@ fn validate_applied_arg(sexp.Tree tree, signed item, signed j) → void ⇥ wire
         wire.integer(tree, wire.child(tree, arg, 1), false)
     }
     elif atag ≡ "policy" {
-        let signed pol ← wire.child(tree, arg, 1)
-        let string ptag ← wire.symbol(tree, wire.child(tree, pol, 0))
-        wire.expect_arity(tree, pol, 2)
-
-        if ptag ≡ "policy" or ptag ≡ "param" {
-            wire.string_atom(tree, wire.child(tree, pol, 1))
-        }
-        elif ptag ≡ "infer" {
-            wire.integer(tree, wire.child(tree, pol, 1), false)
-        }
-        else {
-            throw variant Invalid { reason = "invalid applied policy arg", node = pol }
-        }
+        generic_policy_arg_shape(tree, wire.child(tree, arg, 1))
     }
     else {
         throw variant Invalid { reason = "invalid applied arg", node = arg }
+    }
+}
+
+fn space_bin_op(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
+    let string op ← wire.symbol(tree, id)
+
+    if op ∉ ["product", "intersection", "union", "difference"] then throw variant Invalid { reason = "invalid space binary operator", node = id }
+}
+
+fn space_constraint_polarity(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
+    let string pol ← wire.symbol(tree, id)
+
+    if pol ∉ ["with", "without"] then throw variant Invalid { reason = "invalid space constraint polarity", node = id }
+}
+
+fn space_args_shape(sexp.Tree tree, signed args_node) → void ⇥ wire.WireError {
+    wire.expect_tag(tree, args_node, "args")
+
+    for range 1 ‥ wire.arity(tree, args_node) let j {
+        validate_applied_arg(tree, args_node, j)
+    }
+}
+
+fn space_ref_shape(sexp.Tree tree, signed id, signed depth) → void ⇥ wire.WireError {
+    if depth ≻ 64 then throw variant Invalid { reason = "space ref depth exceeded", node = id }
+
+    let string stag ← wire.symbol(tree, wire.child(tree, id, 0))
+
+    if stag ≡ "named" {
+        wire.expect_arity(tree, id, 2)
+        def_shape(tree, wire.child(tree, id, 1))
+    }
+    elif stag ≡ "specialize" {
+        wire.expect_arity(tree, id, 3)
+        space_ref_shape(tree, wire.child(tree, id, 1), depth + 1)
+        space_args_shape(tree, wire.child(tree, id, 2))
+    }
+    elif stag ≡ "refine" {
+        wire.expect_arity(tree, id, 4)
+        space_ref_shape(tree, wire.child(tree, id, 1), depth + 1)
+        let signed start ← parse_small_uint(tree, wire.child(tree, id, 2), 4294967295)
+        let signed end ← parse_small_uint(tree, wire.child(tree, id, 3), 4294967295)
+
+        if start ≻ end then throw variant Invalid { reason = "invalid space refine span", node = id }
+    }
+    elif stag ≡ "binary" {
+        wire.expect_arity(tree, id, 4)
+        space_ref_shape(tree, wire.child(tree, id, 1), depth + 1)
+        space_bin_op(tree, wire.child(tree, id, 2))
+        space_ref_shape(tree, wire.child(tree, id, 3), depth + 1)
+    }
+    else {
+        throw variant Invalid { reason = "invalid space ref", node = id }
     }
 }
 
@@ -1587,6 +1643,22 @@ fn validate_type_group_2(sexp.Tree tree, signed item, string tag) → bool ⇥ w
     return false
 }
 
+fn validate_type_arm_space(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if tag ≡ "space" {
+        wire.expect_arity(tree, item, 2)
+        def_shape(tree, wire.child(tree, item, 1))
+        return true
+    }
+
+    if tag ≡ "point" {
+        wire.expect_arity(tree, item, 2)
+        space_ref_shape(tree, wire.child(tree, item, 1), 0)
+        return true
+    }
+
+    return false
+}
+
 fn validate_type_group_3(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
     if validate_type_arm_15(tree, item, tag) then return true
 
@@ -1597,6 +1669,8 @@ fn validate_type_group_3(sexp.Tree tree, signed item, string tag) → bool ⇥ w
     if validate_type_arm_18(tree, item, tag) then return true
 
     if validate_type_arm_19(tree, item, tag) then return true
+
+    if validate_type_arm_space(tree, item, tag) then return true
 
     return false
 }
@@ -2261,6 +2335,140 @@ fn annotations_rows(sexp.Tree tree, signed parent, signed index, bool folded) �
     }
 }
 
+fn space_constraint_shape(sexp.Tree tree, signed node, bool folded) → void ⇥ wire.WireError {
+    wire.expect_tag(tree, node, "constraint")
+    wire.expect_arity(tree, node, 5)
+    space_constraint_polarity(tree, wire.child(tree, node, 1))
+    annotations_rows(tree, node, 2, folded)
+    tagged(tree, node, 3, "expression", 5)
+    tagged_span(tree, node, 4, folded)
+}
+
+fn space_expr_kind_shape(sexp.Tree tree, signed kind, bool folded, signed depth) → void ⇥ wire.WireError {
+    let string ktag ← wire.symbol(tree, wire.child(tree, kind, 0))
+
+    if ktag ≡ "named" {
+        wire.expect_arity(tree, kind, 3)
+        optional_def(tree, wire.child(tree, kind, 1))
+        text_list(tree, wire.child(tree, kind, 2), "path")
+    }
+    elif ktag ≡ "paren" {
+        wire.expect_arity(tree, kind, 2)
+        space_expr_shape(tree, wire.child(tree, kind, 1), folded, depth + 1)
+    }
+    elif ktag ≡ "specialize" {
+        wire.expect_arity(tree, kind, 3)
+        space_expr_shape(tree, wire.child(tree, kind, 1), folded, depth + 1)
+        space_args_shape(tree, wire.child(tree, kind, 2))
+    }
+    elif ktag ≡ "refine" {
+        wire.expect_arity(tree, kind, 3)
+        space_expr_shape(tree, wire.child(tree, kind, 1), folded, depth + 1)
+        rows(tree, kind, 2, "constraint", 5)
+        let signed constraints ← wire.child(tree, kind, 2)
+
+        for range 1 ‥ wire.arity(tree, constraints) let i {
+            space_constraint_shape(tree, wire.child(tree, constraints, i), folded)
+        }
+    }
+    elif ktag ≡ "binary" {
+        wire.expect_arity(tree, kind, 4)
+        space_expr_shape(tree, wire.child(tree, kind, 1), folded, depth + 1)
+        space_bin_op(tree, wire.child(tree, kind, 2))
+        space_expr_shape(tree, wire.child(tree, kind, 3), folded, depth + 1)
+    }
+    else {
+        throw variant Invalid { reason = "invalid space expr kind", node = kind }
+    }
+}
+
+fn space_expr_shape(sexp.Tree tree, signed node, bool folded, signed depth) → void ⇥ wire.WireError {
+    if depth ≻ 64 then throw variant Invalid { reason = "space expr depth exceeded", node = node }
+
+    wire.expect_tag(tree, node, "space-expr")
+    wire.expect_arity(tree, node, 4)
+    parse_small_uint(tree, wire.child(tree, node, 1), 4294967295)
+    space_expr_kind_shape(tree, wire.child(tree, node, 2), folded, depth)
+    tagged_span(tree, node, 3, folded)
+}
+
+fn space_lookup_rows(sexp.Tree tree, signed table, string label) → void ⇥ wire.WireError {
+    wire.expect_tag(tree, table, label)
+    mut set<string> seen ← empty
+
+    for range 1 ‥ wire.arity(tree, table) let i {
+        let signed entry ← wire.child(tree, table, i)
+        wire.expect_tag(tree, entry, "entry")
+        wire.expect_arity(tree, entry, 3)
+        let string sym ← wire.string_atom(tree, wire.child(tree, entry, 1))
+        def_shape(tree, wire.child(tree, entry, 2))
+
+        if seen.has(sym) then throw variant Invalid { reason = "duplicate lookup entry in space", node = entry }
+
+        seen.add(sym)
+    }
+}
+
+fn space_axis_row(sexp.Tree tree, signed axis, bool folded) → void ⇥ wire.WireError {
+    wire.expect_tag(tree, axis, "axis")
+    wire.expect_arity(tree, axis, 8)
+    def_shape(tree, wire.child(tree, axis, 1))
+    wire.string_atom(tree, wire.child(tree, axis, 2))
+    parse_small_uint(tree, wire.child(tree, axis, 3), 4294967295)
+    tagged(tree, axis, 4, "expression", 5)
+    annotations_rows(tree, axis, 5, folded)
+    parse_small_uint(tree, wire.child(tree, axis, 6), 4294967295)
+    tagged_span(tree, axis, 7, folded)
+}
+
+fn space_method_row(sexp.Tree tree, signed method, bool folded) → void ⇥ wire.WireError {
+    wire.expect_tag(tree, method, "method")
+    wire.expect_arity(tree, method, 8)
+    def_shape(tree, wire.child(tree, method, 1))
+    wire.string_atom(tree, wire.child(tree, method, 2))
+    parse_small_uint(tree, wire.child(tree, method, 3), 4294967295)
+    tagged(tree, method, 4, "expression", 5)
+    annotations_rows(tree, method, 5, folded)
+    tagged_span(tree, method, 6, folded)
+    tagged(tree, method, 7, "axis-deps", -1)
+    definition_rows(tree, method, 7)
+}
+
+fn space_decl_shape(sexp.Tree tree, signed kind, bool folded) → void ⇥ wire.WireError {
+    wire.expect_arity(tree, kind, 9)
+    wire.string_atom(tree, wire.child(tree, kind, 1))
+    tagged(tree, kind, 2, "type-params", -1)
+    let signed derived ← wire.child(tree, kind, 3)
+
+    if ¬ is_nil(tree, derived) {
+        space_expr_shape(tree, derived, folded, 0)
+    }
+
+    tagged(tree, kind, 4, "axes", -1)
+    let signed axes ← wire.child(tree, kind, 4)
+
+    for range 1 ‥ wire.arity(tree, axes) let i {
+        space_axis_row(tree, wire.child(tree, axes, i), folded)
+    }
+
+    space_lookup_rows(tree, wire.child(tree, kind, 5), "axis-lookup")
+    tagged(tree, kind, 6, "constraints", -1)
+    let signed constraints ← wire.child(tree, kind, 6)
+
+    for range 1 ‥ wire.arity(tree, constraints) let i {
+        space_constraint_shape(tree, wire.child(tree, constraints, i), folded)
+    }
+
+    tagged(tree, kind, 7, "methods", -1)
+    let signed methods ← wire.child(tree, kind, 7)
+
+    for range 1 ‥ wire.arity(tree, methods) let i {
+        space_method_row(tree, wire.child(tree, methods, i), folded)
+    }
+
+    space_lookup_rows(tree, wire.child(tree, kind, 8), "method-lookup")
+}
+
 fn module_rows(sexp.Tree tree, signed module, bool folded) → void ⇥ wire.WireError {
     rows(tree, module, 1, "item", 6)
     annotations_rows(tree, module, 3, folded)
@@ -2277,7 +2485,10 @@ fn module_rows(sexp.Tree tree, signed module, bool folded) → void ⇥ wire.Wir
         let signed kind ← wire.child(tree, item, 4)
         let string tag ← wire.symbol(tree, wire.child(tree, kind, 0))
 
-        if tag ≢ "function" and tag ≢ "struct" and tag ≢ "enum" and tag ≢ "interface" and tag ≢ "type-alias" and tag ≢ "schema" and tag ≢ "constant" and tag ≢ "import" {
+        if tag ≡ "space" {
+            space_decl_shape(tree, kind, folded)
+        }
+        elif tag ∉ ["function", "struct", "enum", "interface", "type-alias", "schema", "constant", "import"] {
             throw variant Invalid { reason = "invalid item kind", node = kind }
         }
 
@@ -2693,7 +2904,117 @@ fn presentation_decls_vpaths(sexp.Tree tree, signed decls) → void ⇥ wire.Wir
     }
 }
 
-fn presentation_decls_authored(sexp.Tree tree, signed presentation) → void ⇥ wire.WireError {
+fn type_form_head_shape(sexp.Tree tree, signed head) → void ⇥ wire.WireError {
+    let sexp.SexpNode node ← wire.node(tree, head)
+
+    match node {
+        case Symbol let name {
+            if ¬ is_bare_symbol(tree, head) or name ∉ ["infer", "union-hole"] {
+                throw variant Invalid { reason = "invalid type form head", node = head }
+            }
+        }
+        case _ {
+            let string htag ← wire.symbol(tree, wire.child(tree, head, 0))
+
+            if htag ≡ "semantic" {
+                wire.expect_arity(tree, head, 2)
+                parse_small_uint(tree, wire.child(tree, head, 1), 255)
+            }
+            elif htag ≡ "named" {
+                wire.expect_arity(tree, head, 3)
+                def_shape(tree, wire.child(tree, head, 1))
+                text_list(tree, wire.child(tree, head, 2), "path")
+            }
+            elif htag ≡ "imported-alias" {
+                wire.expect_arity(tree, head, 2)
+                text_list(tree, wire.child(tree, head, 1), "path")
+            }
+            else {
+                throw variant Invalid { reason = "invalid type form head", node = head }
+            }
+        }
+    }
+}
+
+fn type_form_range_bound(sexp.Tree tree, signed bound) → void ⇥ wire.WireError {
+    let string btag ← wire.symbol(tree, wire.child(tree, bound, 0))
+
+    if btag ≡ "literal" {
+        wire.expect_arity(tree, bound, 2)
+        wire.string_atom(tree, wire.child(tree, bound, 1))
+    }
+    elif btag ≡ "unbounded" {
+        wire.expect_arity(tree, bound, 2)
+        cli_bool(tree, wire.child(tree, bound, 1))
+    }
+    elif btag ≡ "name" {
+        wire.expect_arity(tree, bound, 3)
+        wire.string_atom(tree, wire.child(tree, bound, 1))
+        cli_bool(tree, wire.child(tree, bound, 2))
+    }
+    elif btag ≡ "affine" {
+        wire.expect_arity(tree, bound, 4)
+        wire.string_atom(tree, wire.child(tree, bound, 1))
+        cli_bool(tree, wire.child(tree, bound, 2))
+        wire.integer(tree, wire.child(tree, bound, 3), true)
+    }
+    else {
+        throw variant Invalid { reason = "invalid type form range bound", node = bound }
+    }
+}
+
+fn type_form_arg_shape(sexp.Tree tree, signed arg, bool folded, signed depth) → void ⇥ wire.WireError {
+    let string atag ← wire.symbol(tree, wire.child(tree, arg, 0))
+
+    if atag ≡ "type" {
+        wire.expect_arity(tree, arg, 2)
+        type_form_shape(tree, wire.child(tree, arg, 1), folded, depth + 1)
+    }
+    elif atag ≡ "size" {
+        wire.expect_arity(tree, arg, 2)
+        parse_small_uint(tree, wire.child(tree, arg, 1), 4294967295)
+    }
+    elif atag ≡ "name" {
+        wire.expect_arity(tree, arg, 2)
+        wire.string_atom(tree, wire.child(tree, arg, 1))
+    }
+    elif atag ≡ "range" {
+        wire.expect_arity(tree, arg, 4)
+        type_form_range_bound(tree, wire.child(tree, arg, 1))
+        type_form_range_bound(tree, wire.child(tree, arg, 2))
+        cli_bool(tree, wire.child(tree, arg, 3))
+    }
+    elif atag ≡ "policy" {
+        wire.expect_arity(tree, arg, 2)
+        generic_policy_arg_shape(tree, wire.child(tree, arg, 1))
+    }
+    elif atag ≡ "space" {
+        wire.expect_arity(tree, arg, 2)
+        space_expr_shape(tree, wire.child(tree, arg, 1), folded, depth + 1)
+    }
+    else {
+        throw variant Invalid { reason = "invalid type form arg", node = arg }
+    }
+}
+
+fn type_form_shape(sexp.Tree tree, signed form, bool folded, signed depth) → void ⇥ wire.WireError {
+    if depth ≻ 64 then throw variant Invalid { reason = "type form depth exceeded", node = form }
+
+    wire.expect_tag(tree, form, "form")
+    wire.expect_arity(tree, form, 5)
+    parse_small_uint(tree, wire.child(tree, form, 1), 4294967295)
+    type_form_head_shape(tree, wire.child(tree, form, 2))
+    tagged(tree, form, 3, "args", -1)
+    let signed args ← wire.child(tree, form, 3)
+
+    for range 1 ‥ wire.arity(tree, args) let i {
+        type_form_arg_shape(tree, wire.child(tree, args, i), folded, depth)
+    }
+
+    optional_text(tree, wire.child(tree, form, 4))
+}
+
+fn presentation_decls_authored(sexp.Tree tree, signed presentation, bool folded) → void ⇥ wire.WireError {
     let signed authored ← wire.child(tree, presentation, 6)
 
     for range 1 ‥ wire.arity(tree, authored) let i {
@@ -2715,7 +3036,7 @@ fn presentation_decls_authored(sexp.Tree tree, signed presentation) → void ⇥
         }
 
         wire.symbol(tree, wire.child(tree, wire.child(tree, site, 2), 0))
-        wire.symbol(tree, wire.child(tree, wire.child(tree, row, 2), 0))
+        type_form_shape(tree, wire.child(tree, row, 2), folded, 0)
     }
 }
 
@@ -2753,7 +3074,7 @@ fn presentation_decls(sexp.Tree tree, signed decls, signed presentation, bool fo
     presentation_decls_dmarks(tree, decls)
     presentation_decls_enums(tree, decls)
     presentation_decls_vpaths(tree, decls)
-    presentation_decls_authored(tree, presentation)
+    presentation_decls_authored(tree, presentation, folded)
     presentation_decls_preludes(tree, presentation)
     presentation_decls_hooks(tree, presentation, folded)
 }
@@ -2761,8 +3082,54 @@ fn presentation_decls(sexp.Tree tree, signed decls, signed presentation, bool fo
 fn nominal_kind(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
     let string kind ← wire.symbol(tree, id)
 
-    if kind ≢ "struct" and kind ≢ "enum" and kind ≢ "interface" {
-        throw variant Invalid { reason = "invalid nominal kind", node = id }
+    if kind ∉ ["struct", "enum", "interface", "space"] then throw variant Invalid { reason = "invalid nominal kind", node = id }
+}
+
+fn file_export_space_shape(sexp.Tree tree, signed snap) → void ⇥ wire.WireError {
+    wire.expect_arity(tree, snap, 5)
+    def_shape(tree, wire.child(tree, snap, 1))
+    parse_small_uint(tree, wire.child(tree, snap, 2), 4294967295)
+    tagged(tree, snap, 3, "axes", -1)
+    let signed axes ← wire.child(tree, snap, 3)
+
+    for range 1 ‥ wire.arity(tree, axes) let j {
+        let signed axis ← wire.child(tree, axes, j)
+        wire.expect_tag(tree, axis, "axis")
+        wire.expect_arity(tree, axis, 3)
+        wire.string_atom(tree, wire.child(tree, axis, 1))
+        def_shape(tree, wire.child(tree, axis, 2))
+    }
+
+    tagged(tree, snap, 4, "methods", -1)
+    let signed methods ← wire.child(tree, snap, 4)
+
+    for range 1 ‥ wire.arity(tree, methods) let j {
+        let signed method ← wire.child(tree, methods, j)
+        wire.expect_tag(tree, method, "method")
+        wire.expect_arity(tree, method, 3)
+        wire.string_atom(tree, wire.child(tree, method, 1))
+        def_shape(tree, wire.child(tree, method, 2))
+    }
+}
+
+fn file_interface_exports_shape(sexp.Tree tree, signed iface) → void ⇥ wire.WireError {
+    tagged(tree, iface, 3, "exports", -1)
+    let signed exports ← wire.child(tree, iface, 3)
+
+    for range 1 ‥ wire.arity(tree, exports) let i {
+        let signed row ← wire.child(tree, exports, i)
+        wire.expect_tag(tree, row, "row")
+        wire.expect_arity(tree, row, 3)
+        wire.string_atom(tree, wire.child(tree, row, 1))
+        let signed snap ← wire.child(tree, row, 2)
+        let string stag ← wire.symbol(tree, wire.child(tree, snap, 0))
+
+        if stag ≡ "space" {
+            file_export_space_shape(tree, snap)
+        }
+        elif stag ∉ ["function", "type", "enum", "struct"] {
+            throw variant Invalid { reason = "invalid file export", node = snap }
+        }
     }
 }
 
@@ -2781,6 +3148,7 @@ fn resolver_rows(sexp.Tree tree, signed resolver, bool folded) → void ⇥ wire
         let signed row ← wire.child(tree, ifaces, i)
         wire.string_atom(tree, wire.child(tree, row, 1))
         tagged(tree, row, 2, "interface", 16)
+        file_interface_exports_shape(tree, wire.child(tree, row, 2))
     }
 
     let signed imp_nom ← wire.child(tree, resolver, 4)
@@ -3463,6 +3831,54 @@ fn structural_statement_value(sexp.Tree tree, signed kind, string tag) → void 
     }
 }
 
+fn control_target_id_shape(sexp.Tree tree, signed node) → void ⇥ wire.WireError {
+    if is_nil(tree, node) then return
+
+    let string ttag ← wire.symbol(tree, wire.child(tree, node, 0))
+
+    if ttag ≡ "sequential" {
+        wire.expect_arity(tree, node, 3)
+        parse_small_uint(tree, wire.child(tree, node, 1), 4294967295)
+        wire.integer(tree, wire.child(tree, node, 2), false)
+    }
+    elif ttag ∈ ["lane", "breakable"] {
+        wire.expect_arity(tree, node, 2)
+        parse_small_uint(tree, wire.child(tree, node, 1), 4294967295)
+    }
+    else {
+        throw variant Invalid { reason = "invalid control target id", node = node }
+    }
+}
+
+fn control_target_shape(sexp.Tree tree, signed node) → void ⇥ wire.WireError {
+    wire.expect_tag(tree, node, "target")
+    wire.expect_arity(tree, node, 3)
+    tagged(tree, node, 1, "coords", -1)
+    let signed coords ← wire.child(tree, node, 1)
+
+    if wire.arity(tree, coords) ≺ 2 then throw variant Invalid { reason = "control target coordinates must be non-empty", node = coords }
+
+    for range 1 ‥ wire.arity(tree, coords) let i {
+        let signed coord ← wire.child(tree, coords, i)
+        wire.expect_tag(tree, coord, "coord")
+        wire.expect_arity(tree, coord, 3)
+        def_shape(tree, wire.child(tree, coord, 1))
+        wire.string_atom(tree, wire.child(tree, coord, 2))
+    }
+
+    control_target_id_shape(tree, wire.child(tree, node, 2))
+}
+
+fn jump_statement_shape(sexp.Tree tree, signed kind) → void ⇥ wire.WireError {
+    let signed count ← wire.arity(tree, kind)
+
+    if count ∉ [1, 2] then throw variant Invalid { reason = "invalid jump statement arity", node = kind }
+
+    if count ≡ 2 {
+        control_target_shape(tree, wire.child(tree, kind, 1))
+    }
+}
+
 fn structural_statement(sexp.Tree tree, signed statements, signed i, bool folded) → void ⇥ wire.WireError {
     let signed statement ← wire.child(tree, statements, i)
     wire.integer(tree, wire.child(tree, statement, 1), false)
@@ -3470,10 +3886,13 @@ fn structural_statement(sexp.Tree tree, signed statements, signed i, bool folded
     let signed kind ← wire.child(tree, statement, 3)
     let string tag ← wire.symbol(tree, wire.child(tree, kind, 0))
 
-    if tag ≡ "local-statement" or tag ≡ "expr" or tag ≡ "return" or tag ≡ "return-thread" or tag ≡ "reduce-next" {
+    if tag ∈ ["local-statement", "expr", "return", "return-thread", "reduce-next"] {
         structural_statement_value(tree, kind, tag)
     }
-    elif tag ≡ "reduce-stop" or tag ≡ "unsupported-reduce-stop" or tag ≡ "break" or tag ≡ "continue" or tag ≡ "pass" {
+    elif tag ∈ ["break", "continue"] {
+        jump_statement_shape(tree, kind)
+    }
+    elif tag ∈ ["reduce-stop", "unsupported-reduce-stop", "pass"] {
         wire.expect_arity(tree, kind, 1)
     }
     elif tag ≡ "inc-dec" {
@@ -4707,5 +5126,76 @@ describe "generic_calls, lane_rows, discipline_rows, and trivia_rows" {
         assert result(fixture.replace("(owners)", "(owners (owner 0 item (bogus 0)))")) ≡ "invalid owner reference"
         assert result(fixture.replace("(attachments)", «(attachments (attachment 0 (leading (comment "hi" (span 0 0)) (newline (span 0 0)))))»)) ≡ "ok"
         assert result(fixture.replace("(attachments)", "(attachments (attachment 0 (leading (bogus))))")) ≡ "invalid trivia"
+    }
+}
+
+describe "schema 170-173 shape validation with schema-169 gate intact" {
+    test "keeps version gate at schema 169 and rejects schema 173" {
+        assert envelope.schema_version() ≡ 169
+        let string fixture ← hir_fixture()
+        let string s173 ← fixture.replace("(header 169 8636301201451487047)", "(header 173 12096131061528053179)")
+        let sexp.Limits budget ← sexp.Limits { bytes = 32768, nodes = 4096, children = 4096, atom_bytes = 4096, depth = 128 }
+        mut bool saw_unsupported ← false
+
+        do {
+            let envelope.Envelope ? ← envelope.decode(s173 ↦ list<b8>, envelope.OwnerId { value = 1 }, envelope.Limits { wire = budget, sections = 10 })
+            assert false
+        }
+        catch err {
+            match err {
+                case UnsupportedSchema let ? then saw_unsupported ← true
+                case _ then assert false
+            }
+        }
+
+        assert saw_unsupported
+    }
+
+    test "validates space and point type nodes and space refs" {
+        let string fixture ← hir_fixture()
+        let string valid_types ← «(primitive decimal) (space (def user 0)) (point (named (def user 0))) (point (refine (named (def user 0)) 102 118)) (point (specialize (binary (named (def user 0)) intersection (named (def user 2))) (args (type 0) (size 0))))»
+        assert result(fixture.replace("(primitive decimal)", valid_types)) ≡ "ok"
+        assert result(fixture.replace("(primitive decimal)", "(primitive decimal) (space)")) ≡ "wrong arity"
+        assert result(fixture.replace("(primitive decimal)", "(primitive decimal) (point (refine (named (def user 0)) 20 10))")) ≡ "invalid space refine span"
+        assert result(fixture.replace("(primitive decimal)", "(primitive decimal) (point (binary (named (def user 0)) xor (named (def user 2))))")) ≡ "invalid space binary operator"
+        assert result(fixture.replace("(primitive decimal)", "(primitive decimal) (point (bogus (def user 0)))")) ≡ "invalid space ref"
+    }
+
+    test "validates space declarations, nominal kind space, and file-interface space exports" {
+        let string fixture ← hir_fixture()
+        let string space_item ← «(item 0 (def user 0) (annotations) (space "Grid" (type-params) ~nil (axes (axis (def user 1) "x" 1 (expression 0 (span 0 0) 1 (literal (int 1))) (annotations) 0 (span 0 0))) (axis-lookup (entry "x" (def user 1))) (constraints (constraint with (annotations) (expression 1 (span 0 0) 3 (literal (bool ~true))) (span 0 0))) (methods (method (def user 2) "m" 1 (expression 2 (span 0 0) 1 (literal (int 0))) (annotations) (span 0 0) (axis-deps (def user 1)))) (method-lookup (entry "m" (def user 2)))) (span 0 0))».replace("~", "#")
+        assert result(fixture.replace("module\n    (items)", "module\n    (items " + space_item + ")")) ≡ "ok"
+        assert result(fixture.replace("module\n    (items)", "module\n    (items " + space_item.replace("(axis-lookup (entry \"x\" (def user 1)))", "(axis-lookup (entry \"x\" (def user 1)) (entry \"x\" (def user 2)))") + ")")) ≡ "duplicate lookup entry in space"
+        assert result(fixture.replace("module\n    (items)", "module\n    (items " + space_item.replace("(constraint with", "(constraint maybe") + ")")) ≡ "invalid space constraint polarity"
+        assert result(fixture.replace("module\n    (items)", "module\n    (items (item 0 (def user 0) (annotations) (space \"Grid\") (span 0 0)))")) ≡ "wrong arity"
+        assert result(fixture.replace("(imported-nominal-types)", «(imported-nominal-types (row space "Grid" 0))»)) ≡ "ok"
+        let string space_export ← «(file-interfaces (row "m" (interface (a) (b) (exports (row "Grid" (space (def user 0) 0 (axes (axis "x" (def user 1))) (methods (method "m" (def user 2)))))) (d) (e) (f) (g) (h) (i) (j) (k) (l) (m) (n) (o))))»
+        assert result(fixture.replace("(file-interfaces)", space_export)) ≡ "ok"
+        assert result(fixture.replace("(file-interfaces)", space_export.replace("(space (def user 0) 0 (axes (axis \"x\" (def user 1))) (methods (method \"m\" (def user 2))))", "(space (def user 0))"))) ≡ "wrong arity"
+        assert result(fixture.replace("(file-interfaces)", space_export.replace("(space (def user 0) 0 (axes (axis \"x\" (def user 1))) (methods (method \"m\" (def user 2))))", "(bogus)"))) ≡ "invalid file export"
+    }
+
+    test "validates targeted break and continue jump payloads" {
+        let string fixture ← hir_fixture()
+        let string valid_cont ← "(continue (target (coords (coord (def hir-synthetic 3) \"i\")) (sequential 57 0)))"
+        let string valid_break ← "(break (target (coords (coord (def hir-synthetic 3) \"i\")) (lane 12)))"
+        let string valid_brk_nil ← "(break (target (coords (coord (def hir-synthetic 3) \"i\")) #nil))"
+        let string old_stmt ← "(\n          statement\n          0\n          (span 0 0)\n          (\n            expr\n            (\n              expression\n              2\n              (span 0 0)\n              5\n              (\n                output\n                print\n                (\n                  arguments\n                  (\n                    expression\n                    1\n                    (span 0 0)\n                    0\n                    (literal (string \"Salve, Munde!\"))\n                  )\n                )\n              )\n            )\n          )\n        )"
+        assert result(fixture.replace(old_stmt, "(statement 0 (span 0 0) " + valid_cont + ")")) ≡ "ok"
+        assert result(fixture.replace(old_stmt, "(statement 0 (span 0 0) " + valid_break + ")")) ≡ "ok"
+        assert result(fixture.replace(old_stmt, "(statement 0 (span 0 0) " + valid_brk_nil + ")")) ≡ "ok"
+        assert result(fixture.replace(old_stmt, "(statement 0 (span 0 0) (continue (target (coords) #nil)))")) ≡ "control target coordinates must be non-empty"
+        assert result(fixture.replace(old_stmt, "(statement 0 (span 0 0) (break (target (coords (coord (def hir-synthetic 3) \"i\")) (bogus 1))))")) ≡ "invalid control target id"
+        assert result(fixture.replace(old_stmt, "(statement 0 (span 0 0) (break (target) extra))")) ≡ "invalid jump statement arity"
+    }
+
+    test "validates inline space refinements inside authored-types" {
+        let string fixture ← hir_fixture()
+        let string valid_authored ← «(authored-types (authored (site (def hir-synthetic 0) (parameter 0)) (form 1 (semantic 0) (args (space (space-expr 15 (refine (space-expr 11 (named (def user 0) (path "Grid")) (span 97 101)) (constraints (constraint with (annotations) (expression 12 (span 109 116) ~nil (path (def user 1))) (span 104 116)))) (span 97 118)))) ~nil)))».replace("~", "#")
+        assert result(fixture.replace("(authored-types)", valid_authored)) ≡ "ok"
+        assert result(fixture.replace("(authored-types)", "(authored-types (authored (site (def hir-synthetic 0) (parameter 0)) (form 1 infer (args) #nil)))")) ≡ "ok"
+        assert result(fixture.replace("(authored-types)", "(authored-types (authored (site (def hir-synthetic 0) (parameter 0)) (form 1)))")) ≡ "wrong arity"
+        assert result(fixture.replace("(authored-types)", "(authored-types (authored (site (def hir-synthetic 0) (parameter 0)) (form 1 (semantic 0) (args (bogus 0)) #nil)))")) ≡ "invalid type form arg"
+        assert result(fixture.replace("(authored-types)", valid_authored.replace("(space-expr 15", "(bad-expr 15"))) ≡ "wrong tag"
     }
 }

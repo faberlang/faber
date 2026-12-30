@@ -885,6 +885,60 @@ fn decode_guard_statement(types.Tables tables, signed statement, signed id, sign
     return Statement { node = statement, id = id, kind = "guard", expression = -1, owner = owner, local_name = envelope.SymbolId { owner = owner, index = -1 }, local_type = envelope.TypeId { owner = owner, index = -1 }, local_definition = envelope.DefId { owner = owner, raw = -1 }, nested_expressions = nested_expressions, nested_blocks = nested_blocks }
 }
 
+fn validate_control_target_id(sexp.Tree tree, signed node) → void ⇥ envelope.HirError {
+    if nil(tree, node) then return
+
+    let string ttag ← tag(tree, child(tree, node, 0))
+
+    if ttag ≡ "sequential" {
+        shape(tree, node, ttag, 3)
+        unsigned(tree, child(tree, node, 1))
+        unsigned_u64(tree, child(tree, node, 2))
+        return
+    }
+
+    if ttag ∈ ["lane", "breakable"] {
+        shape(tree, node, ttag, 2)
+        unsigned(tree, child(tree, node, 1))
+        return
+    }
+
+    throw variant Malformed { reason = "invalid control target id", node = node }
+}
+
+fn validate_control_target(types.Tables tables, signed node) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let envelope.OwnerId owner ← tables.artifact.owner
+    shape(tree, node, "target", 3)
+    let signed coords ← child(tree, node, 1)
+    shape(tree, coords, "coords", -1)
+
+    if arity(tree, coords) ≺ 2 then throw variant Malformed { reason = "control target coordinates must be non-empty", node = coords }
+
+    for range 1 ‥ arity(tree, coords) let i {
+        let signed coord ← child(tree, coords, i)
+        shape(tree, coord, "coord", 3)
+        envelope.decode_def(tree, child(tree, coord, 1), owner)
+        symbol_index(tables, child(tree, coord, 2))
+    }
+
+    validate_control_target_id(tree, child(tree, node, 2))
+}
+
+fn decode_jump_statement(types.Tables tables, envelope.OwnerId owner, signed statement, signed id, signed payload, string kind) → Statement ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let signed count ← arity(tree, payload)
+
+    if count ≡ 1 then return simple_statement(owner, statement, id, kind, -1)
+
+    if count ≡ 2 {
+        validate_control_target(tables, child(tree, payload, 1))
+        return simple_statement(owner, statement, id, kind + "-targeted", -1)
+    }
+
+    throw variant Malformed { reason = "invalid jump statement arity", node = payload }
+}
+
 fn decode_statement_node(types.Tables tables, signed statement) → Statement ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let envelope.OwnerId owner ← tables.artifact.owner
@@ -915,7 +969,9 @@ fn decode_statement_node(types.Tables tables, signed statement) → Statement �
         return simple_statement(owner, statement, id, kind, expression)
     }
 
-    if kind ∈ ["reduce-stop", "unsupported-reduce-stop", "break", "continue", "pass"] {
+    if kind ∈ ["break", "continue"] then return decode_jump_statement(tables, owner, statement, id, payload, kind)
+
+    if kind ∈ ["reduce-stop", "unsupported-reduce-stop", "pass"] {
         shape(tree, payload, kind, 1)
         return simple_statement(owner, statement, id, kind, -1)
     }
@@ -1451,12 +1507,135 @@ fn decode_expression_for_fields(types.Tables tables, sexp.Tree tree, envelope.Ow
     append_field_steps(tables, child(tree, payload, 9), mut blocks)
 }
 
-fn decode_expression_map_fields(types.Tables tables, sexp.Tree tree, envelope.OwnerId owner, signed payload, mut envelope.DefId definition, mut list<signed> children, mut list<signed> blocks, mut signed conversion_target) → void ⇥ envelope.HirError {
+fn decode_space_applied_arg(types.Tables tables, signed arg) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let string atag ← tag(tree, child(tree, arg, 0))
+    shape(tree, arg, atag, 2)
+
+    if atag ≡ "type" {
+        validate_type_id(tables, child(tree, arg, 1), "applied type outside table")
+    }
+    elif atag ≡ "size" {
+        validate_index_id(tables, child(tree, arg, 1), "applied size outside table")
+    }
+    elif atag ≡ "policy" {
+        let signed pol ← child(tree, arg, 1)
+        let string ptag ← tag(tree, child(tree, pol, 0))
+        shape(tree, pol, ptag, 2)
+
+        if ptag ∈ ["policy", "param"] {
+            symbol_index(tables, child(tree, pol, 1))
+        }
+        elif ptag ≡ "infer" {
+            unsigned(tree, child(tree, pol, 1))
+        }
+        else {
+            throw variant Malformed { reason = "invalid applied policy arg", node = pol }
+        }
+    }
+    else {
+        throw variant Malformed { reason = "invalid applied arg", node = arg }
+    }
+}
+
+fn validate_space_constraint(types.Tables tables, signed node) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    shape(tree, node, "constraint", 5)
+    let string pol ← tag(tree, child(tree, node, 1))
+
+    if pol ∉ ["with", "without"] then throw variant Malformed { reason = "invalid space constraint polarity", node = node }
+
+    shape(tree, child(tree, node, 2), "annotations", -1)
+    shape(tree, child(tree, node, 3), "expression", 5)
+    validate_span(tables, child(tree, node, 4))
+}
+
+fn validate_space_expr_args_at(types.Tables tables, signed args_node) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    shape(tree, args_node, "args", -1)
+
+    for range 1 ‥ arity(tree, args_node) let i {
+        decode_space_applied_arg(tables, child(tree, args_node, i))
+    }
+}
+
+fn validate_space_expr_constraints_at(types.Tables tables, signed constraints) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    shape(tree, constraints, "constraints", -1)
+
+    for range 1 ‥ arity(tree, constraints) let i {
+        validate_space_constraint(tables, child(tree, constraints, i))
+    }
+}
+
+fn validate_space_expr_kind_at(types.Tables tables, signed kind, signed depth) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let string ktag ← tag(tree, child(tree, kind, 0))
+
+    if ktag ≡ "named" {
+        shape(tree, kind, ktag, 3)
+        let signed def_opt ← child(tree, kind, 1)
+
+        if ¬ nil(tree, def_opt) {
+            envelope.decode_def(tree, def_opt, tables.artifact.owner)
+        }
+
+        validate_symbol_list(tables, child(tree, kind, 2), "path")
+    }
+    elif ktag ≡ "paren" {
+        shape(tree, kind, ktag, 2)
+        validate_space_expr_at(tables, child(tree, kind, 1), depth + 1)
+    }
+    elif ktag ≡ "specialize" {
+        shape(tree, kind, ktag, 3)
+        validate_space_expr_at(tables, child(tree, kind, 1), depth + 1)
+        validate_space_expr_args_at(tables, child(tree, kind, 2))
+    }
+    elif ktag ≡ "refine" {
+        shape(tree, kind, ktag, 3)
+        validate_space_expr_at(tables, child(tree, kind, 1), depth + 1)
+        validate_space_expr_constraints_at(tables, child(tree, kind, 2))
+    }
+    elif ktag ≡ "binary" {
+        shape(tree, kind, ktag, 4)
+        validate_space_expr_at(tables, child(tree, kind, 1), depth + 1)
+        let string op ← tag(tree, child(tree, kind, 2))
+
+        if op ∉ ["product", "intersection", "union", "difference"] then throw variant Malformed { reason = "invalid space binary operator", node = kind }
+
+        validate_space_expr_at(tables, child(tree, kind, 3), depth + 1)
+    }
+    else {
+        throw variant Malformed { reason = "invalid space expr kind", node = kind }
+    }
+}
+
+fn validate_space_expr_at(types.Tables tables, signed node, signed depth) → void ⇥ envelope.HirError {
+    if depth ≻ 64 then throw variant LimitExceeded { reason = "space expr depth exceeded" }
+
+    let sexp.Tree tree ← tables.artifact.tree
+    shape(tree, node, "space-expr", 4)
+    unsigned(tree, child(tree, node, 1))
+    validate_span(tables, child(tree, node, 3))
+    validate_space_expr_kind_at(tables, child(tree, node, 2), depth)
+}
+
+fn decode_expression_point_construct(types.Tables tables, sexp.Tree tree, signed payload, mut list<signed> children, mut signed conversion_target) → void ⇥ envelope.HirError {
+    shape(tree, payload, "point-construct", 4)
+    validate_space_expr_at(tables, child(tree, payload, 1), 0)
+    conversion_target ← validate_type_id(tables, child(tree, payload, 2), "point-construct target type outside table")
+    let signed fields ← child(tree, payload, 3)
+    shape(tree, fields, "fields", -1)
+
+    for range 1 ‥ arity(tree, fields) let i {
+        append_object_field(tables, child(tree, fields, i), mut children)
+    }
+}
+
+fn decode_expression_map_fields(types.Tables tables, sexp.Tree tree, envelope.OwnerId owner, signed payload, mut string detail, mut envelope.DefId definition, mut list<signed> children, mut list<signed> blocks, mut signed conversion_target) → void ⇥ envelope.HirError {
     let signed count ← arity(tree, payload)
 
-    if count ≢ 7 and count ≢ 9 {
-        throw variant Malformed { reason = "invalid map-fields arity", node = payload }
-    }
+    if count ∉ [7, 9, 10, 11] then throw variant Malformed { reason = "invalid map-fields arity", node = payload }
 
     children.append(child(tree, payload, 1))
     definition ← envelope.decode_def(tree, child(tree, payload, 2), owner)
@@ -1470,7 +1649,7 @@ fn decode_expression_map_fields(types.Tables tables, sexp.Tree tree, envelope.Ow
     blocks.append(child(tree, payload, 5))
     append_field_steps(tables, child(tree, payload, 6), mut blocks)
 
-    if count ≡ 9 {
+    if count ≽ 9 {
         let signed additional ← child(tree, payload, 7)
         shape(tree, additional, "map-sources", -1)
 
@@ -1486,6 +1665,24 @@ fn decode_expression_map_fields(types.Tables tables, sexp.Tree tree, envelope.Ow
 
         if ¬ nil(tree, nb) {
             validate_binding(tables, nb)
+        }
+    }
+
+    if count ≽ 10 {
+        let signed coords ← child(tree, payload, 9)
+        shape(tree, coords, "map-coordinates", -1)
+
+        for range 1 ‥ arity(tree, coords) let i {
+            validate_binding(tables, child(tree, coords, i))
+        }
+    }
+
+    if count ≡ 11 {
+        let signed sm ← child(tree, payload, 10)
+
+        if ¬ nil(tree, sm) {
+            shape(tree, sm, "space-map", 1)
+            detail ← "space-map"
         }
     }
 }
@@ -2035,7 +2232,12 @@ fn decode_expression_payload(types.Tables tables, sexp.Tree tree, envelope.Owner
     }
 
     if kind ≡ "map-fields" {
-        decode_expression_map_fields(tables, tree, owner, payload, mut definition, mut children, mut blocks, mut conversion_target)
+        decode_expression_map_fields(tables, tree, owner, payload, mut detail, mut definition, mut children, mut blocks, mut conversion_target)
+        return
+    }
+
+    if kind ≡ "point-construct" {
+        decode_expression_point_construct(tables, tree, payload, mut children, mut conversion_target)
         return
     }
 
@@ -2458,4 +2660,206 @@ fn walk_block(types.Tables tables, Block block, signed max_nodes) → list<Expre
     }
 
     return walk_items(tables, roots, root_is_block, max_nodes)
+}
+
++++ faber test
+import from "./body" let body
+import from "faber:hir/envelope" let envelope
+import from "faber:hir/module" let module
+import from "faber:hir/types" let types
+import from "faber:sexp" let sexp
+
+fn make_tables(string table_src, string interner_src, string items_src) → types.Tables ⇥ envelope.HirError {
+    let string head ← "(\n  artifact\n  (header 169 8636301201451487047)\n  (source \"abc123\" \"test.fab\")\n  " + interner_src + "\n  " + table_src + "\n  "
+    let string mid ← "(resolved-generic-calls) (tensor-edge-policies (calls) (shifted-expressions) (shifted-view-expressions) (shifted-bindings) (shifted-view-bindings) (checked-call-contexts) (function-requirements) (provider-impls) (ordering-comparisons) (word-routes)) (shape-obligations (calls) (call-size-bindings) (functions) (stores) (function-size-bindings) (proven-indexes)) (provenance) (kernel-requirements) (discard-exprs) (module " + items_src + " #nil (annotations) #nil #false) (presentation (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 0)) implicit #nil) (exprs (marks) (payloads)) (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords)) (bindings (discards) (destructures) (modifiers)) (decls (dmarks) (ordered-enums) (variant-paths)) (authored-types) (reduction-preludes) (test-hooks)) #nil (resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles)) (libraries (bindings) (items) (exports) (reexports)) (function-facts (entries) #nil) (resolved-uses) (lanes) (gpu-builtins) (providers) (contract-roles (ordering #nil) (ordering-bindings) (closing #nil) (sinking #nil) (sinking-bindings)) (kernel-eligibility) (display-tokens \"true\" \"false\" \"none\" \"tuple\") #nil (deprecations (module #nil) (policies) (definitions) (members)) (stamp 42) (portable-policy \"\") (callable-discipline) (conversion-policy-verdicts) (local-constant-facts))"
+    let sexp.Limits budget ← sexp.Limits { bytes = 65536, nodes = 8192, children = 8192, atom_bytes = 4096, depth = 128 }
+    let envelope.Envelope art ← envelope.decode((head + mid) ↦ list<b8>, envelope.OwnerId { value = 1 }, envelope.Limits { wire = budget, sections = 10 })
+    return types.decode(art)
+}
+
+fn tables_with_expr(string expr_src, string interner_src) → types.Tables ⇥ envelope.HirError {
+    let string full_table ← "(type-table (next-index-var 0) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices (literal 3)) (types (primitive int) (point (named (def user 0)))))"
+    let string items_src ← "(items (item 0 (def user 9) (annotations) (constant \"k\" 0 " + expr_src + " #false #false #nil) (span 0 0)))"
+    return make_tables(full_table, interner_src, items_src)
+}
+
+fn is_expr_list(sexp.Tree tree, signed id) → bool {
+    let sexp.SexpNode cur ← tree.nodes[id]
+
+    match cur {
+        case List let first, count {
+            if count ≢ 5 then return false
+
+            let sexp.SexpNode h ← tree.nodes[tree.kids[first]]
+
+            match h {
+                case Symbol let text then return text ≡ "expression"
+                case _ then return false
+            }
+        }
+        case _ then return false
+    }
+}
+
+fn find_expr_node(types.Tables tables) → signed {
+    let sexp.Tree tree ← tables.artifact.tree
+    mut signed found ← -1
+
+    for range 0 ‥ tree.nodes.length() let id {
+        if is_expr_list(tree, id) then found ← id
+    }
+
+    return found
+}
+
+describe "schema 170-173 body and module reader boundaries" {
+    test "distinguishes targeted break and continue from untargeted jumps" {
+        let string interner ← "(interner \"f\" \"i\")"
+        let string tbl ← "(type-table (next-index-var 0) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices) (types (primitive int)))"
+        let string block_src ← "(block (statements (statement 0 (span 0 0) (break)) (statement 1 (span 0 0) (continue)) (statement 2 (span 0 0) (break (target (coords (coord (def hir-synthetic 3) \"i\")) (sequential 57 0)))) (statement 3 (span 0 0) (continue (target (coords (coord (def hir-synthetic 3) \"i\")) #nil)))) #nil (span 0 0) (discipline #false #false #false) #nil #nil)"
+        mut bool saw_err ← false
+
+        do {
+            let string blk_in_art ← "(items (item 0 (def user 1) (annotations) (function \"f\" (type-params) (parameters) #nil 0 #nil " + block_src + " sync-finite (flags #false #false #false #false #false #false #false #false #false #false) #nil) (span 0 0)))"
+            let types.Tables tables ← make_tables(tbl, interner, blk_in_art)
+            let module.Module mod ← module.decode(tables.artifact, 4, 4)
+            let body.Block blk ← body.decode_block(tables, mod.units[0].functions[0].body)
+            assert blk.statements.length() ≡ 4
+            assert blk.statements[0].kind ≡ "break"
+            assert blk.statements[1].kind ≡ "continue"
+            assert blk.statements[2].kind ≡ "break-targeted"
+            assert blk.statements[3].kind ≡ "continue-targeted"
+            let string bad_blk ← "(items (item 0 (def user 1) (annotations) (function \"f\" (type-params) (parameters) #nil 0 #nil (block (statements (statement 0 (span 0 0) (break (target (coords) #nil)))) #nil (span 0 0) (discipline #false #false #false) #nil #nil) sync-finite (flags #false #false #false #false #false #false #false #false #false #false) #nil) (span 0 0)))"
+
+            do {
+                let types.Tables bad_t ← make_tables(tbl, interner, bad_blk)
+                let module.Module bad_m ← module.decode(bad_t.artifact, 4, 4)
+                body.decode_block(bad_t, bad_m.units[0].functions[0].body)
+            }
+            catch err {
+                match err {
+                    case Malformed let reason, node then saw_err ← reason ≡ "control target coordinates must be non-empty"
+                    case _ then assert false
+                }
+            }
+        }
+        catch err {
+            assert false
+        }
+
+        assert saw_err
+    }
+
+    test "validates map-fields arity 10 and 11 and marks space-map detail" {
+        let string interner ← "(interner \"p\" \"i\")"
+        let string empty_block ← "(block (statements) #nil (span 0 0) (discipline #false #false #false) #nil #nil)"
+        let string src_expr ← "(expression 1 (span 0 0) 0 (path (def user 0)))"
+        let string sm_expr ← "(expression 2 (span 0 0) 0 (map-fields " + src_expr + " (def hir-synthetic 9) \"p\" 0 " + empty_block + " (field-steps) (map-sources) (binding (def hir-synthetic 10) \"i\") (map-coordinates) (space-map)))"
+        let string nil_sm_expr ← "(expression 2 (span 0 0) 0 (map-fields " + src_expr + " (def hir-synthetic 9) \"p\" 0 " + empty_block + " (field-steps) (map-sources) (binding (def hir-synthetic 10) \"i\") (map-coordinates (binding (def hir-synthetic 11) \"i\")) #nil))"
+        let string bad_arity ← "(expression 2 (span 0 0) 0 (map-fields " + src_expr + " (def hir-synthetic 9) \"p\" 0 " + empty_block + " (field-steps) (map-sources)))"
+        let string bad_coords ← "(expression 2 (span 0 0) 0 (map-fields " + src_expr + " (def hir-synthetic 9) \"p\" 0 " + empty_block + " (field-steps) (map-sources) #nil (wrong-coords)))"
+        mut bool saw_arity ← false
+        mut bool saw_coords ← false
+
+        do {
+            let types.Tables t_sm ← tables_with_expr(sm_expr, interner)
+            let body.Expression e_sm ← body.decode_expression(t_sm, find_expr_node(t_sm))
+            assert e_sm.kind ≡ "map-fields"
+            assert e_sm.detail ≡ "space-map"
+            let types.Tables t_nil ← tables_with_expr(nil_sm_expr, interner)
+            let body.Expression e_nil ← body.decode_expression(t_nil, find_expr_node(t_nil))
+            assert e_nil.kind ≡ "map-fields"
+            assert e_nil.detail ≡ ""
+
+            do {
+                let types.Tables t_bad ← tables_with_expr(bad_arity, interner)
+                body.decode_expression(t_bad, find_expr_node(t_bad))
+            }
+            catch err {
+                match err {
+                    case Malformed let reason, node then saw_arity ← reason ≡ "invalid map-fields arity"
+                    case _ then assert false
+                }
+            }
+
+            do {
+                let types.Tables t_badc ← tables_with_expr(bad_coords, interner)
+                body.decode_expression(t_badc, find_expr_node(t_badc))
+            }
+            catch err {
+                match err {
+                    case Malformed let reason, node then saw_coords ← reason ≡ "wrong tag"
+                    case _ then assert false
+                }
+            }
+        }
+        catch err {
+            assert false
+        }
+
+        assert saw_arity
+        assert saw_coords
+    }
+
+    test "accepts point-construct structurally and rejects malformed payloads" {
+        let string interner ← "(interner \"Grid\" \"x\")"
+        let string pc_expr ← "(expression 2 (span 0 0) 1 (point-construct (space-expr 1 (named (def user 0) (path \"Grid\")) (span 0 0)) 1 (fields (object-field (ident \"x\") (expression 3 (span 0 0) 0 (literal (int 1)))))))"
+        let string bad_pc ← "(expression 2 (span 0 0) 1 (point-construct (space-expr 1 (named (def user 0) (path \"Grid\")) (span 0 0)) 1))"
+        mut bool saw_bad ← false
+
+        do {
+            let types.Tables t_pc ← tables_with_expr(pc_expr, interner)
+            let body.Expression e_pc ← body.decode_expression(t_pc, find_expr_node(t_pc))
+            assert e_pc.kind ≡ "point-construct"
+            assert e_pc.conversion_target.index ≡ 1
+
+            do {
+                let types.Tables t_bad ← tables_with_expr(bad_pc, interner)
+                body.decode_expression(t_bad, find_expr_node(t_bad))
+            }
+            catch err {
+                match err {
+                    case Malformed let reason, node then saw_bad ← reason ≡ "wrong arity"
+                    case _ then assert false
+                }
+            }
+        }
+        catch err {
+            assert false
+        }
+
+        assert saw_bad
+    }
+
+    test "decodes space item declarations and rejects duplicate lookup entries" {
+        let string interner ← "(interner \"Grid\" \"x\")"
+        let string tbl ← "(type-table (next-index-var 0) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices) (types (primitive int)))"
+        let string sp_item ← "(items (item 0 (def user 0) (annotations) (space \"Grid\" (type-params) #nil (axes (axis (def user 1) \"x\" 0 (expression 0 (span 0 0) 0 (literal (int 1))) (annotations) 0 (span 0 0))) (axis-lookup (entry \"x\" (def user 1))) (constraints) (methods) (method-lookup)) (span 0 0)))"
+        let string dup_item ← sp_item.replace("(axis-lookup (entry \"x\" (def user 1)))", "(axis-lookup (entry \"x\" (def user 1)) (entry \"x\" (def user 2)))")
+        mut bool saw_dup ← false
+
+        do {
+            let types.Tables t ← make_tables(tbl, interner, sp_item)
+            let module.Module m ← module.decode(t.artifact, 4, 4)
+            assert m.units[0].spaces.length() ≡ 1
+            assert m.units[0].spaces[0].axes.length() ≡ 1
+            assert m.units[0].spaces[0].axis_lookup.length() ≡ 1
+
+            do {
+                let types.Tables t_dup ← make_tables(tbl, interner, dup_item)
+                module.decode(t_dup.artifact, 4, 4)
+            }
+            catch err {
+                match err {
+                    case Malformed let reason, node then saw_dup ← reason ≡ "duplicate lookup entry in space"
+                    case _ then assert false
+                }
+            }
+        }
+        catch err {
+            assert false
+        }
+
+        assert saw_dup
+    }
 }

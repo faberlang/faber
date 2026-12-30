@@ -293,6 +293,57 @@ class Import {
 }
 
 @ public
+class SpaceLookupEntry {
+    let envelope.SymbolId name
+    let envelope.DefId definition
+}
+
+@ public
+class SpaceAxis {
+    let envelope.DefId definition
+    let envelope.SymbolId name
+    let envelope.TypeId ty
+    let signed domain_node
+    let signed annotations
+    let signed order
+    let signed span_node
+}
+
+@ public
+class SpaceConstraint {
+    let string polarity
+    let signed annotations
+    let signed predicate_node
+    let signed span_node
+}
+
+@ public
+class SpaceMethod {
+    let envelope.DefId definition
+    let envelope.SymbolId name
+    let envelope.TypeId return_type
+    let signed body_node
+    let signed annotations
+    let signed span_node
+    let list<envelope.DefId> axis_deps
+}
+
+@ public
+class Space {
+    let envelope.DefId definition
+    let envelope.SymbolId name
+    let list<TypeParam> type_params
+    let signed derived_node
+    let list<SpaceAxis> axes
+    let list<SpaceLookupEntry> axis_lookup
+    let list<SpaceConstraint> constraints
+    let list<SpaceMethod> methods
+    let list<SpaceLookupEntry> method_lookup
+    let signed annotations
+    let signed span_node
+}
+
+@ public
 union ItemKind {
     FunctionItem {
         Function value
@@ -317,6 +368,9 @@ union ItemKind {
     },
     ImportItemKind {
         Import value
+    },
+    SpaceItem {
+        Space value
     }
 }
 
@@ -712,6 +766,7 @@ class Unit {
     let list<TypeAlias> type_aliases = []
     let list<Schema> schemas = []
     let list<Constant> constants = []
+    let list<Space> spaces = []
     let list<Item> items = []
     let list<ResolvedGenericCall> resolved_generic_calls = []
     let list<LocalConstantFact> local_constant_facts = []
@@ -2334,6 +2389,7 @@ class UnitItems {
     mut list<TypeAlias> type_aliases = []
     mut list<Schema> schemas = []
     mut list<Constant> constants = []
+    mut list<Space> spaces = []
     mut list<Item> items = []
     mut list<signed> opaque_declarations = []
 }
@@ -2651,6 +2707,254 @@ fn decode_constant_item(types.Tables tables, signed kind, envelope.DefId def, si
     return Constant { definition = def, name = kname, ty_index = kty_idx, ty = envelope.TypeId { owner = owner, index = kty_idx }, value_node = val_node, mutable = kmut, is_await = kawait, has_static = has_static, static_authored_node = static_authored, static_size_decl = static_size, annotations = item_ann, span_node = item_span }
 }
 
+fn validate_space_applied_arg(types.Tables tables, signed arg) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let string atag ← tag(tree, child(tree, arg, 0))
+    shape(tree, arg, atag, 2)
+
+    if atag ≡ "type" {
+        type_index(tables, child(tree, arg, 1))
+    }
+    elif atag ≡ "size" {
+        let signed idx ← unsigned_u32(tree, child(tree, arg, 1))
+
+        if idx ≽ tables.index_count then throw variant InvalidReference { reason = "shape index out of range" }
+    }
+    elif atag ≡ "policy" {
+        let signed pol ← child(tree, arg, 1)
+        let string ptag ← tag(tree, child(tree, pol, 0))
+        shape(tree, pol, ptag, 2)
+
+        if ptag ∈ ["policy", "param"] {
+            symbol_id(tables, child(tree, pol, 1))
+        }
+        elif ptag ≡ "infer" {
+            unsigned_u32(tree, child(tree, pol, 1))
+        }
+        else {
+            throw variant Malformed { reason = "invalid applied policy arg", node = pol }
+        }
+    }
+    else {
+        throw variant Malformed { reason = "invalid applied arg", node = arg }
+    }
+}
+
+fn decode_space_constraint(types.Tables tables, signed node, mut list<signed> opaque_declarations) → SpaceConstraint ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let bool folded ← tables.artifact.spans_folded
+    shape(tree, node, "constraint", 5)
+    let string polarity ← tag(tree, child(tree, node, 1))
+
+    if polarity ∉ ["with", "without"] then throw variant Malformed { reason = "invalid space constraint polarity", node = node }
+
+    let signed ann ← child(tree, node, 2)
+    annotations(tables, ann)
+    opaque_declarations.append(ann)
+    let signed predicate ← child(tree, node, 3)
+    shape(tree, predicate, "expression", 5)
+    opaque_declarations.append(predicate)
+    let signed sp ← child(tree, node, 4)
+    span(tree, sp, folded)
+    return SpaceConstraint { polarity = polarity, annotations = ann, predicate_node = predicate, span_node = sp }
+}
+
+fn validate_space_expr_args(types.Tables tables, signed args_node) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    shape(tree, args_node, "args", -1)
+
+    for range 1 ‥ arity(tree, args_node) let i {
+        validate_space_applied_arg(tables, child(tree, args_node, i))
+    }
+}
+
+fn validate_space_expr_constraints(types.Tables tables, signed constraints, mut list<signed> opaque_declarations) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    shape(tree, constraints, "constraints", -1)
+
+    for range 1 ‥ arity(tree, constraints) let i {
+        decode_space_constraint(tables, child(tree, constraints, i), mut opaque_declarations)
+    }
+}
+
+fn validate_space_expr_named(types.Tables tables, signed kind) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    shape(tree, kind, "named", 3)
+    let signed def_opt ← child(tree, kind, 1)
+
+    if ¬ nil(tree, def_opt) {
+        envelope.decode_def(tree, def_opt, tables.artifact.owner)
+    }
+
+    let signed path_node ← child(tree, kind, 2)
+    shape(tree, path_node, "path", -1)
+
+    for range 1 ‥ arity(tree, path_node) let i {
+        symbol_id(tables, child(tree, path_node, i))
+    }
+}
+
+fn validate_space_expr_kind(types.Tables tables, signed kind, signed depth, mut list<signed> opaque_declarations) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let string ktag ← tag(tree, child(tree, kind, 0))
+
+    if ktag ≡ "named" {
+        validate_space_expr_named(tables, kind)
+    }
+    elif ktag ≡ "paren" {
+        shape(tree, kind, ktag, 2)
+        validate_space_expr(tables, child(tree, kind, 1), depth + 1, mut opaque_declarations)
+    }
+    elif ktag ≡ "specialize" {
+        shape(tree, kind, ktag, 3)
+        validate_space_expr(tables, child(tree, kind, 1), depth + 1, mut opaque_declarations)
+        validate_space_expr_args(tables, child(tree, kind, 2))
+    }
+    elif ktag ≡ "refine" {
+        shape(tree, kind, ktag, 3)
+        validate_space_expr(tables, child(tree, kind, 1), depth + 1, mut opaque_declarations)
+        validate_space_expr_constraints(tables, child(tree, kind, 2), mut opaque_declarations)
+    }
+    elif ktag ≡ "binary" {
+        shape(tree, kind, ktag, 4)
+        validate_space_expr(tables, child(tree, kind, 1), depth + 1, mut opaque_declarations)
+        let string op ← tag(tree, child(tree, kind, 2))
+
+        if op ∉ ["product", "intersection", "union", "difference"] then throw variant Malformed { reason = "invalid space binary operator", node = kind }
+
+        validate_space_expr(tables, child(tree, kind, 3), depth + 1, mut opaque_declarations)
+    }
+    else {
+        throw variant Malformed { reason = "invalid space expr kind", node = kind }
+    }
+}
+
+fn validate_space_expr(types.Tables tables, signed node, signed depth, mut list<signed> opaque_declarations) → void ⇥ envelope.HirError {
+    if depth ≻ 64 then throw variant LimitExceeded { reason = "space expr depth exceeded" }
+
+    let sexp.Tree tree ← tables.artifact.tree
+    shape(tree, node, "space-expr", 4)
+    unsigned_u32(tree, child(tree, node, 1))
+    span(tree, child(tree, node, 3), tables.artifact.spans_folded)
+    validate_space_expr_kind(tables, child(tree, node, 2), depth, mut opaque_declarations)
+}
+
+fn decode_space_lookup(types.Tables tables, signed node, string label) → list<SpaceLookupEntry> ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let envelope.OwnerId owner ← tables.artifact.owner
+    shape(tree, node, label, -1)
+    mut list<SpaceLookupEntry> entries ← []
+    mut set<signed> seen_syms ← empty
+
+    for range 1 ‥ arity(tree, node) let i {
+        let signed entry ← child(tree, node, i)
+        shape(tree, entry, "entry", 3)
+        let envelope.SymbolId sym ← symbol_id(tables, child(tree, entry, 1))
+        let envelope.DefId def ← envelope.decode_def(tree, child(tree, entry, 2), owner)
+
+        if seen_syms.has(sym.index) then throw variant Malformed { reason = "duplicate lookup entry in space", node = entry }
+
+        seen_syms.add(sym.index)
+        entries.append(SpaceLookupEntry { name = sym, definition = def })
+    }
+
+    return entries
+}
+
+fn decode_space_axes(types.Tables tables, signed node, mut map<signed, bool> seen, mut list<signed> opaque_declarations) → list<SpaceAxis> ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let bool folded ← tables.artifact.spans_folded
+    let envelope.OwnerId owner ← tables.artifact.owner
+    shape(tree, node, "axes", -1)
+    mut list<SpaceAxis> result ← []
+
+    for range 1 ‥ arity(tree, node) let i {
+        let signed axis ← child(tree, node, i)
+        shape(tree, axis, "axis", 8)
+        let envelope.DefId adef ← envelope.decode_def(tree, child(tree, axis, 1), owner)
+        declare(mut seen, adef)
+        let envelope.SymbolId aname ← symbol_id(tables, child(tree, axis, 2))
+        let signed aty ← type_index(tables, child(tree, axis, 3))
+        let signed domain ← child(tree, axis, 4)
+        shape(tree, domain, "expression", 5)
+        opaque_declarations.append(domain)
+        let signed ann ← child(tree, axis, 5)
+        annotations(tables, ann)
+        opaque_declarations.append(ann)
+        let signed order ← unsigned_u32(tree, child(tree, axis, 6))
+        let signed sp ← child(tree, axis, 7)
+        span(tree, sp, folded)
+        result.append(SpaceAxis { definition = adef, name = aname, ty = envelope.TypeId { owner = owner, index = aty }, domain_node = domain, annotations = ann, order = order, span_node = sp })
+    }
+
+    return result
+}
+
+fn decode_space_methods(types.Tables tables, signed node, mut map<signed, bool> seen, mut list<signed> opaque_declarations) → list<SpaceMethod> ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let bool folded ← tables.artifact.spans_folded
+    let envelope.OwnerId owner ← tables.artifact.owner
+    shape(tree, node, "methods", -1)
+    mut list<SpaceMethod> result ← []
+
+    for range 1 ‥ arity(tree, node) let i {
+        let signed method ← child(tree, node, i)
+        shape(tree, method, "method", 8)
+        let envelope.DefId mdef ← envelope.decode_def(tree, child(tree, method, 1), owner)
+        declare(mut seen, mdef)
+        let envelope.SymbolId mname ← symbol_id(tables, child(tree, method, 2))
+        let signed mty ← type_index(tables, child(tree, method, 3))
+        let signed body ← child(tree, method, 4)
+        shape(tree, body, "expression", 5)
+        opaque_declarations.append(body)
+        let signed ann ← child(tree, method, 5)
+        annotations(tables, ann)
+        opaque_declarations.append(ann)
+        let signed sp ← child(tree, method, 6)
+        span(tree, sp, folded)
+        let signed deps_node ← child(tree, method, 7)
+        shape(tree, deps_node, "axis-deps", -1)
+        mut list<envelope.DefId> deps ← []
+
+        for range 1 ‥ arity(tree, deps_node) let j {
+            deps.append(envelope.decode_def(tree, child(tree, deps_node, j), owner))
+        }
+
+        result.append(SpaceMethod { definition = mdef, name = mname, return_type = envelope.TypeId { owner = owner, index = mty }, body_node = body, annotations = ann, span_node = sp, axis_deps = deps })
+    }
+
+    return result
+}
+
+fn decode_space_item(types.Tables tables, signed kind, envelope.DefId def, signed item_ann, signed item_span, mut map<signed, bool> seen, mut list<signed> opaque_declarations) → Space ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    opaque_declarations.append(item_ann)
+    shape(tree, kind, "space", 9)
+    let envelope.SymbolId sname ← symbol_id(tables, child(tree, kind, 1))
+    let list<TypeParam> stps ← generic_parameters(tables, child(tree, kind, 2), mut seen)
+    let signed derived ← child(tree, kind, 3)
+    mut signed derived_node ← -1
+
+    if ¬ nil(tree, derived) {
+        validate_space_expr(tables, derived, 0, mut opaque_declarations)
+        derived_node ← derived
+    }
+
+    let list<SpaceAxis> axes ← decode_space_axes(tables, child(tree, kind, 4), mut seen, mut opaque_declarations)
+    let list<SpaceLookupEntry> axis_lookup ← decode_space_lookup(tables, child(tree, kind, 5), "axis-lookup")
+    let signed constraints_node ← child(tree, kind, 6)
+    shape(tree, constraints_node, "constraints", -1)
+    mut list<SpaceConstraint> constraints ← []
+
+    for range 1 ‥ arity(tree, constraints_node) let i {
+        constraints.append(decode_space_constraint(tables, child(tree, constraints_node, i), mut opaque_declarations))
+    }
+
+    let list<SpaceMethod> methods ← decode_space_methods(tables, child(tree, kind, 7), mut seen, mut opaque_declarations)
+    let list<SpaceLookupEntry> method_lookup ← decode_space_lookup(tables, child(tree, kind, 8), "method-lookup")
+    return Space { definition = def, name = sname, type_params = stps, derived_node = derived_node, axes = axes, axis_lookup = axis_lookup, constraints = constraints, methods = methods, method_lookup = method_lookup, annotations = item_ann, span_node = item_span }
+}
+
 fn decode_unit_item_row(types.Tables tables, signed row, mut UnitItems acc, mut map<signed, bool> seen) → void ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let bool folded ← tables.artifact.spans_folded
@@ -2720,6 +3024,13 @@ fn decode_unit_item_row(types.Tables tables, signed row, mut UnitItems acc, mut 
         let Constant c ← decode_constant_item(tables, kind, def, item_ann, item_span, mut acc.opaque_declarations)
         acc.constants.append(c)
         acc.items.append(Item { id = item_id, definition = def, annotations = item_ann, kind = variant ConstantItem { value = c }, span_node = item_span })
+        return
+    }
+
+    if name ≡ "space" {
+        let Space sp ← decode_space_item(tables, kind, def, item_ann, item_span, mut seen, mut acc.opaque_declarations)
+        acc.spaces.append(sp)
+        acc.items.append(Item { id = item_id, definition = def, annotations = item_ann, kind = variant SpaceItem { value = sp }, span_node = item_span })
         return
     }
 
@@ -2835,7 +3146,7 @@ fn unit(types.Tables tables, signed module, signed resolver, signed libraries, s
     let list<ResolvedGenericCall> resolved_generic_calls ← decode_generic_calls_table(tree, owner, generic_calls_node)
     let list<LocalConstantFact> local_constant_facts ← decode_local_constant_facts_table(tree, owner, local_const_node)
     let types.Tables indexed_tables ← types.Tables { artifact = tables.artifact, interner = tables.interner, types = tables.types, symbol_count = tables.symbol_count, type_count = tables.type_count, definitions = seen, table_node = tables.table_node, indices = tables.indices, index_count = tables.index_count, next_index_var = tables.next_index_var, unspecified_shape = tables.unspecified_shape, authored_bits = tables.authored_bits, authored_page_width = tables.authored_page_width }
-    return Unit { tables = indexed_tables, conversion_verdicts = conversion_verdicts, parent = parent, path = path, entry_present = ¬ nil(tree, entry), entry_body = entry, entry_args_index = args, entry_args = envelope.SymbolId { owner = owner, index = args }, entry_async = entry_async, entry_annotations = child(tree, module, 3), functions = acc.functions, imports = acc.imports, bindings = bindings, library_bindings = libs.bindings, library_items = libs.items, structs = acc.structs, enums = acc.enums, interfaces = acc.interfaces, type_aliases = acc.type_aliases, schemas = acc.schemas, constants = acc.constants, items = acc.items, resolved_generic_calls = resolved_generic_calls, local_constant_facts = local_constant_facts }
+    return Unit { tables = indexed_tables, conversion_verdicts = conversion_verdicts, parent = parent, path = path, entry_present = ¬ nil(tree, entry), entry_body = entry, entry_args_index = args, entry_args = envelope.SymbolId { owner = owner, index = args }, entry_async = entry_async, entry_annotations = child(tree, module, 3), functions = acc.functions, imports = acc.imports, bindings = bindings, library_bindings = libs.bindings, library_items = libs.items, structs = acc.structs, enums = acc.enums, interfaces = acc.interfaces, type_aliases = acc.type_aliases, schemas = acc.schemas, constants = acc.constants, spaces = acc.spaces, items = acc.items, resolved_generic_calls = resolved_generic_calls, local_constant_facts = local_constant_facts }
 }
 
 fn decode_provider_row(envelope.Envelope artifact, signed row, signed parent, signed depth, mut list<Unit> units, mut list<signed> containers, mut list<signed> parents, mut list<signed> depths) → string ⇥ envelope.HirError {
