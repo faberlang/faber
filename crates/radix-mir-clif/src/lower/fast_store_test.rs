@@ -1136,5 +1136,112 @@ fn copy_store_with_live_value_is_not_fused() {
     assert!(!ir[0].contains("sadd_overflow"), "{}", ir[0]);
 }
 
+#[test]
+fn narrow_remainder_guards_bounds_and_replays_exact_result() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let int = MirType::semantic(types.primitive(Primitive::Int));
+    let u16_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U16));
+    let s17_ty =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(17)));
+
+    for (result_ty, low, high, input, divisor, dynamic, expected) in [
+        // `ModPow2` with unsigned narrow `u16` result (in-range and out-of-range).
+        (u16_ty, "0", "0xffff", 12_345, 131_072, false, 12_345),
+        (u16_ty, "0", "0xffff", 70_000, 131_072, false, 70_000),
+        (u16_ty, "0", "0xffff", -1, 131_072, false, 131_071),
+        // `DivConst` remainder with `u16` result.
+        (u16_ty, "0", "0xffff", 12_345, 100_000, false, 12_345),
+        (u16_ty, "0", "0xffff", 70_000, 100_000, false, 70_000),
+        // `DivNegConst` remainder with `u16` result (negative remainder below lower bound).
+        (u16_ty, "0", "0xffff", 14, -7, false, 0),
+        (u16_ty, "0", "0xffff", 15, -7, false, -6),
+        // `DivDynamic` remainder with `u16` result.
+        (u16_ty, "0", "0xffff", 14, -7, true, 0),
+        (u16_ty, "0", "0xffff", 15, -7, true, -6),
+        // Signed narrow `signed[17]` result (both upper and lower bound violations).
+        (s17_ty, "-65536", "0xffff", 65_535, 131_072, false, 65_535),
+        (s17_ty, "-65536", "0xffff", 65_536, 131_072, false, 65_536),
+        (
+            s17_ty, "-65536", "0xffff", -65_536, -100_000, false, -65_536,
+        ),
+        (
+            s17_ty, "-65536", "0xffff", -65_537, -100_000, false, -65_537,
+        ),
+    ] {
+        // Store into trapping `int` so `chain.bounds` is `None` and the only
+        // source of range checks on the hot path is `narrow_remainder`.
+        let mut store = store_convert_stmt(
+            MirPlace::temp(MirTempId(1)),
+            MirOperand::Temp(MirTempId(0)),
+            int,
+            None,
+        );
+        if let MirStatementKind::RuntimeCall { call, .. } = &mut store.kind
+            && let MirIntrinsic::Convert(conversion) = &mut call.intrinsic
+        {
+            conversion.source_ty = result_ty;
+        }
+        let mut locals = vec![local(0, int)];
+        let mut statements = vec![assign_stmt(
+            MirPlace::local(MirLocalId(0)),
+            0,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(input))),
+            int,
+        )];
+        let rhs = if dynamic {
+            locals.push(local(1, int));
+            statements.push(assign_stmt(
+                MirPlace::local(MirLocalId(1)),
+                1,
+                MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(divisor))),
+                int,
+            ));
+            MirOperand::Place(MirPlace::local(MirLocalId(1)))
+        } else {
+            MirOperand::Constant(MirConstant::Int(divisor))
+        };
+        statements.push(assign_stmt(
+            MirPlace::temp(MirTempId(0)),
+            2,
+            MirValueKind::Binary {
+                op: MirBinOp::Mod,
+                lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                rhs,
+            },
+            result_ty,
+        ));
+        statements.push(store);
+
+        let (result, ir) = run_single_i64(
+            &types,
+            &interner,
+            locals,
+            vec![temp(0, result_ty), temp(1, int)],
+            statements,
+            MirOperand::Temp(MirTempId(1)),
+        );
+        assert_eq!(result, expected, "ir:\n{}", ir[0]);
+        let (hot, cold) = ir[0]
+            .split_once("block1 cold:")
+            .unwrap_or_else(|| panic!("expected cold replay block:\n{}", ir[0]));
+        assert!(
+            hot.lines()
+                .any(|line| line.contains("icmp slt") && line.ends_with(&format!("= {low}"))),
+            "expected lower-bound guard `icmp slt ... {low}` on hot path:\n{hot}"
+        );
+        assert!(
+            hot.lines()
+                .any(|line| line.contains("icmp sgt") && line.ends_with(&format!("= {high}"))),
+            "expected upper-bound guard `icmp sgt ... {high}` on hot path:\n{hot}"
+        );
+        assert!(
+            hot.contains("brif") && !cold.is_empty(),
+            "expected branch to cold replay block:\n{}",
+            ir[0]
+        );
+    }
+}
+
 #[path = "fast_store_extrema_test.rs"]
 mod extrema_test;
