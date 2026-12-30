@@ -2912,6 +2912,33 @@ impl MirKernelSignature {
             );
         }
 
+        // A void recipe-bearing kernel with one explicit `mut` tensor output and only
+        // tensor/struct/non-`u32` scalar inputs has no positional invocation index. Route it
+        // through the multi-input path without a builtin index so a trailing scalar data
+        // argument (such as an `f32` scale) or trailing `mut` output is not refused by
+        // `require_u32_index`, while applying the body's collection-op launch contract.
+        // Bodies with a `u32` scalar parameter, zero `mut` outputs, or multiple `mut`
+        // outputs keep the legacy positional `input*/output/index` rule.
+        if body_has_recipe_op(function)
+            && let Some(output_position) =
+                Self::single_explicit_tensor_output_position(function, validation, false)
+        {
+            return Self::single_lane_kernel(
+                function,
+                output_position,
+                IndexedViewKernelContext {
+                    validation,
+                    builtin_inputs: Vec::new(),
+                    interner,
+                    allow_host_owned_tensor_entry,
+                    allow_empty_lane: false,
+                    output_position: u32::try_from(output_position)
+                        .map_err(|_| MirAbiError::new(ERR_KERNEL_RESOURCE_BINDING_OVERFLOW))?,
+                    extra_output_positions: Vec::new(),
+                },
+            );
+        }
+
         match function.params.as_slice() {
             [param] => Self::return_buffer_kernel(
                 function,
@@ -4279,10 +4306,12 @@ impl MirKernelSignature {
         if let Some(index) = index {
             require_u32_index(index.ty, validation)?;
         }
+        let explicit_output_recipe = index.is_none() && body_has_recipe_op(function);
         // An elementwise output-parameter kernel has no index parameter either,
         // but it is not a single lane: it runs per element.
         let elementwise_output = index.is_none() && body_has_tensor_elementwise(function);
-        let per_lane = (index.is_none() && !elementwise_output) || is_lane_form(function);
+        let per_lane = (index.is_none() && !elementwise_output && !explicit_output_recipe)
+            || is_lane_form(function);
 
         // Whole-tensor elementwise entries and carried lane-domain entries are
         // guarded by call-site geometry: an empty domain launches no invocations.
@@ -4407,7 +4436,7 @@ impl MirKernelSignature {
             ),
         };
         maybe_append_runtime_extent(function, &mut signature, validation);
-        if index.is_none() && !elementwise_output {
+        if index.is_none() && !elementwise_output && !explicit_output_recipe {
             // Single lane: one thread runs the whole body. No recipe contract
             // applies; the body's collection-op statements are scalar math.
             signature.dispatch_size = MirKernelDispatchSize { x: 1, y: 1, z: 1 };
@@ -4626,20 +4655,32 @@ impl MirKernelSignature {
         function: &MirFunction,
         validation: &MirValidationContext<'_>,
     ) -> bool {
+        // A body carrying a tensor recipe (matmul, reduction, softmax, ...)
+        // is that recipe's kernel, not a sequential one. The scalar `abs` /
+        // `minimum` / `floor` / `sqrt` operations are not recipes.
+        if body_has_recipe_op(function) {
+            return false;
+        }
+        Self::single_explicit_tensor_output_position(
+            function,
+            validation,
+            !body_has_tensor_elementwise(function),
+        )
+        .is_some()
+    }
+
+    /// Return the sole `mut` tensor output position for a void non-lane kernel whose parameters
+    /// are all tensors, structs, optional single-lane vectors, or non-`u32` kernel scalars.
+    fn single_explicit_tensor_output_position(
+        function: &MirFunction,
+        validation: &MirValidationContext<'_>,
+        allow_vector_params: bool,
+    ) -> Option<usize> {
         if function.params.len() < 2
             || is_lane_form(function)
             || !is_vacuum(function.return_ty, validation)
         {
-            return false;
-        }
-        // A body carrying a tensor recipe (matmul, reduction, softmax, ...)
-        // is that recipe's kernel, not a sequential one. The scalar `abs` /
-        // `minimum` / `floor` / `sqrt` operations are not recipes.
-        if crate::collection_ops::collection_ops_for_function(function)
-            .into_iter()
-            .any(crate::collection_recipe_ops::is_recipe_op)
-        {
-            return false;
+            return None;
         }
         let is_tensor = |param: &MirParam| {
             matches!(
@@ -4650,20 +4691,21 @@ impl MirKernelSignature {
         let mut mut_params = function
             .params
             .iter()
-            .filter(|param| param.mode == MirParamMode::MutRef);
-        let (Some(output), None) = (mut_params.next(), mut_params.next()) else {
-            return false;
+            .enumerate()
+            .filter(|(_, param)| param.mode == MirParamMode::MutRef);
+        let (Some((output_position, output)), None) = (mut_params.next(), mut_params.next()) else {
+            return None;
         };
-        is_tensor(output)
+        let all_admitted = is_tensor(output)
             && function.params.iter().all(|param| {
                 is_tensor(param)
-                    || single_lane_vector_param(param.ty, validation)
-                        && !body_has_tensor_elementwise(function)
+                    || allow_vector_params && single_lane_vector_param(param.ty, validation)
                     || genus_param_layout(param.ty, validation).is_ok_and(|genus| genus.is_some())
                     || Self::is_kernel_scalar_type(param.ty, validation).is_ok_and(|scalar| {
                         scalar && require_u32_index(param.ty, validation).is_err()
                     })
-            })
+            });
+        all_admitted.then_some(output_position)
     }
 
     /// Whether a void kernel has only read-only tensor parameters: a body with
@@ -4754,9 +4796,9 @@ impl MirKernelSignature {
     /// Delegate implicit output-parameter binding while omitting the output from the input list.
     ///
     /// `output_position` must be a valid index selected from the one mutable tensor parameter.
-    /// Despite the name, this adapter also handles elementwise output bodies: the delegated
-    /// constructor chooses per-element versus one-invocation dispatch. The context supplies no
-    /// builtin parameters.
+    /// Despite the name, this adapter also handles elementwise output and explicit-output recipe
+    /// bodies: the delegated constructor chooses per-element, recipe-contract, or one-invocation
+    /// dispatch. The context supplies no builtin parameters.
     fn single_lane_kernel(
         function: &MirFunction,
         output_position: usize,
@@ -5007,6 +5049,13 @@ impl MirKernelSignature {
         };
         u32::try_from(threads).ok()
     }
+}
+
+/// Whether the function body carries a collection recipe op (`matmul`, `transpose`, etc.).
+fn body_has_recipe_op(function: &MirFunction) -> bool {
+    crate::collection_ops::collection_ops_for_function(function)
+        .into_iter()
+        .any(crate::collection_recipe_ops::is_recipe_op)
 }
 
 /// Detect statement shapes that distinguish per-element output bodies from sequential bodies.
