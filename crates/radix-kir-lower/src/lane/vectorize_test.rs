@@ -2691,6 +2691,277 @@ fn kir_proof_refresh_keeps_var_unproven_when_any_load_is_unproven_or_checked_liv
 }
 
 #[test]
+fn kir_proof_refresh_invalidates_atomic_fold_scan_and_exit_arm_overwrites() {
+    use super::super::body::Bindings;
+    use super::super::body::Buffer as LaneBuffer;
+    use super::super::body::IndexBounds;
+    use super::super::flow_walk::{self, BoundsCheckPolicy};
+    use super::super::types::{Carrier, Cell};
+    use radix_kir::build::expr::var;
+    use radix_kir::fold::{Domain, Fold, FoldOp, FoldOrder, FoldScope, SlotOrder};
+    use radix_kir::ir::{AtomicOp, Constant, FaultRecord, MemoryOrder, Place, Scope};
+    use radix_kir::range::Facts;
+    use radix_kir::scan::{Scan, ScanOp, ScanOrder, ScanTotal};
+    use radix_kir::{FAULT_FATAL_BOUNDS, Launch, Size};
+    use std::collections::HashMap;
+
+    let idx = VarId(10);
+    let other = VarId(11);
+    let idx_expr = var(idx);
+    let load_at = |target: &Expr| Expr::Load {
+        from: Place::Buffer {
+            param: "b0".to_owned(),
+            index: Box::new(target.clone()),
+        },
+        width: AccessWidth::W1,
+        align: AlignFact::Element,
+    };
+    let params = vec![
+        Param::Buffer {
+            name: "b0".to_owned(),
+            elem: ElemType::Value(Type::Scalar(ScalarType::F32)),
+            access: Access::ReadWrite,
+            align: AlignFact::Element,
+        },
+        Param::Scalar {
+            name: "n".to_owned(),
+            ty: Type::Scalar(ScalarType::I64),
+        },
+    ];
+    let mut bindings = Bindings::for_lane();
+    bindings.policy.bounds = IndexBounds::Checked(HashMap::from([(
+        "b0".to_owned(),
+        lit_int(ScalarType::I64, 16),
+    )]));
+    bindings.buffers.map.insert(
+        (radix_mir::MirLocalId(0), None),
+        LaneBuffer {
+            name: "b0".to_owned(),
+            cell: Cell {
+                scalar: ScalarType::F32,
+                policy: StorePolicy::Plain,
+                carrier: Carrier::F32,
+                range: None,
+            },
+            lanes: None,
+            packed: None,
+            record: None,
+        },
+    );
+    let launch = Launch::linear(Size::Literal(32), Size::Literal(1));
+    let guard_then_refresh = |stmts: Vec<Stmt>| {
+        let mut reads = ReadFacts::default();
+        reads.record("b0", &idx_expr, false);
+        reads.refresh(&stmts, &params, &launch, &[], &bindings);
+        reads.is_proven("b0", idx)
+    };
+
+    // Case 1: `Atomic { result: Some(idx), .. }` invalidates an earlier guard on `idx`.
+    let atomic_body = vec![
+        Stmt::Var {
+            var: idx,
+            ty: Type::Scalar(ScalarType::I64),
+        },
+        Stmt::Assign {
+            var: idx,
+            value: Expr::ThreadId(radix_kir::ir::Axis::X),
+        },
+        Stmt::If {
+            cond: lt(idx_expr.clone(), lit_int(ScalarType::I64, 16)),
+            then_block: vec![
+                Stmt::Atomic {
+                    op: AtomicOp::Add,
+                    target: Place::Scratch {
+                        name: "sc".to_owned(),
+                        index: Box::new(lit_int(ScalarType::I64, 0)),
+                    },
+                    value: lit_int(ScalarType::I64, 1),
+                    expected: None,
+                    scope: Scope::Device,
+                    order: MemoryOrder::Relaxed,
+                    result: Some(idx),
+                },
+                Stmt::Let {
+                    var: VarId(20),
+                    value: load_at(&idx_expr),
+                },
+            ],
+            else_block: Vec::new(),
+        },
+    ];
+    assert!(
+        !guard_then_refresh(atomic_body),
+        "Atomic result write must invalidate prior flow guard on idx"
+    );
+
+    // Case 2: `Fold { result: idx, .. }` invalidates an earlier guard on `idx`.
+    let fold_body = vec![
+        Stmt::Var {
+            var: idx,
+            ty: Type::Scalar(ScalarType::I64),
+        },
+        Stmt::Assign {
+            var: idx,
+            value: Expr::ThreadId(radix_kir::ir::Axis::X),
+        },
+        Stmt::If {
+            cond: lt(idx_expr.clone(), lit_int(ScalarType::I64, 16)),
+            then_block: vec![
+                Stmt::Fold(Fold {
+                    op: FoldOp::Count,
+                    ty: ScalarType::I64,
+                    domain: Domain {
+                        count: Size::Literal(4),
+                        index: VarId(21),
+                        elem: Box::new(Expr::Const(Constant::Bool(true))),
+                    },
+                    scope: FoldScope::Serial,
+                    order: FoldOrder::Target,
+                    result: idx,
+                }),
+                Stmt::Let {
+                    var: VarId(22),
+                    value: load_at(&idx_expr),
+                },
+            ],
+            else_block: Vec::new(),
+        },
+    ];
+    assert!(
+        !guard_then_refresh(fold_body),
+        "Fold result write must invalidate prior flow guard on idx"
+    );
+
+    // Case 3: `Scan` scopes/invalidates `domain.index` so an outer guard on the
+    // same VarId cannot prove a load inside `domain.elem` or `output.index()`.
+    let scan_body = vec![
+        Stmt::Let {
+            var: idx,
+            value: Expr::ThreadId(radix_kir::ir::Axis::X),
+        },
+        Stmt::If {
+            cond: lt(idx_expr.clone(), lit_int(ScalarType::I64, 16)),
+            then_block: vec![Stmt::Scan(Scan {
+                op: ScanOp::Sum,
+                total: ScanTotal::Inclusive,
+                domain: Domain {
+                    count: Size::Literal(4),
+                    index: idx,
+                    elem: Box::new(load_at(&idx_expr)),
+                },
+                order: ScanOrder::Blocked {
+                    block: Size::Literal(4),
+                    carry_order: SlotOrder::Ascending,
+                },
+                output: Place::Buffer {
+                    param: "b0".to_owned(),
+                    index: Box::new(load_at(&idx_expr)),
+                },
+            })],
+            else_block: Vec::new(),
+        },
+    ];
+    assert!(
+        !guard_then_refresh(scan_body),
+        "Scan domain.index must not inherit an outer flow guard on the same VarId"
+    );
+
+    // Case 4: Exiting `then` arm must push `cond == false` *before* invalidating
+    // variables assigned on the surviving `else` fallthrough path.
+    let overwrite_body = vec![
+        Stmt::Var {
+            var: idx,
+            ty: Type::Scalar(ScalarType::I64),
+        },
+        Stmt::Assign {
+            var: idx,
+            value: Expr::ThreadId(radix_kir::ir::Axis::X),
+        },
+        Stmt::If {
+            cond: ge(idx_expr.clone(), lit_int(ScalarType::I64, 16)),
+            then_block: vec![Stmt::Return],
+            else_block: vec![
+                Stmt::Let {
+                    var: other,
+                    value: Expr::ScalarOf("n".to_owned()),
+                },
+                Stmt::Assign {
+                    var: idx,
+                    value: var(other),
+                },
+            ],
+        },
+        Stmt::Let {
+            var: VarId(23),
+            value: load_at(&idx_expr),
+        },
+    ];
+    assert!(
+        !guard_then_refresh(overwrite_body),
+        "fallthrough assignment in else_block must invalidate the exiting-arm guard"
+    );
+
+    // Case 5: Exiting `then` arm that does NOT overwrite `idx` DOES prove `idx < 16`.
+    let clean_exit_body = vec![
+        Stmt::Let {
+            var: idx,
+            value: Expr::ThreadId(radix_kir::ir::Axis::X),
+        },
+        Stmt::If {
+            cond: ge(idx_expr.clone(), lit_int(ScalarType::I64, 16)),
+            then_block: vec![Stmt::Return],
+            else_block: Vec::new(),
+        },
+        Stmt::Let {
+            var: VarId(24),
+            value: load_at(&idx_expr),
+        },
+    ];
+    assert!(
+        guard_then_refresh(clean_exit_body),
+        "clean non-bounds exiting arm should prove idx < 16 on the fallthrough path"
+    );
+
+    // Case 6: BoundsCheckPolicy explicitly toggles FAULT_FATAL_BOUNDS self-proof.
+    let bounds_arm_body = vec![
+        Stmt::Let {
+            var: idx,
+            value: Expr::ThreadId(radix_kir::ir::Axis::X),
+        },
+        Stmt::If {
+            cond: ge(idx_expr.clone(), lit_int(ScalarType::I64, 16)),
+            then_block: vec![Stmt::Fault(FaultRecord {
+                code: FAULT_FATAL_BOUNDS,
+                detail: Some(idx_expr.clone()),
+            })],
+            else_block: Vec::new(),
+        },
+        Stmt::Let {
+            var: VarId(25),
+            value: load_at(&idx_expr),
+        },
+    ];
+    let extent = lit_int(ScalarType::I64, 16);
+    for (policy, expected_proven) in [
+        (BoundsCheckPolicy::ExemptFatalBoundsCheck, false),
+        (BoundsCheckPolicy::GuardAllExits, true),
+    ] {
+        let mut facts = Facts::analyze_without_checks(&bounds_arm_body, &params, Some(&launch));
+        let mut saw_load = None;
+        flow_walk::walk_block(&mut facts, &bounds_arm_body, policy, &mut |facts, expr| {
+            if matches!(expr, Expr::Load { .. }) {
+                saw_load = Some(facts.proven_index(&idx_expr, &extent));
+            }
+        });
+        assert_eq!(
+            saw_load,
+            Some(expected_proven),
+            "unexpected proven_index result for {policy:?}"
+        );
+    }
+}
+
+#[test]
 fn lane_advisories_report_surviving_bounds_fault_and_unproven_vectorization_until_proven() {
     use super::VectorizeDeclineReason;
     use crate::lane::{LaneAdvisory, LoopFaultKind};

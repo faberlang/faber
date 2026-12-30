@@ -21,6 +21,7 @@
 //! requires syntactically non-faulting operations and definitely initialized
 //! operands, without speculating loads or checks.
 
+use super::flow_walk::{self, BoundsCheckPolicy};
 use radix_kir::ir::{
     ArithOp, CompareOp, Constant, FragEpilogue, Rounding, StorePolicy, StorePolicyKind, UnaryOp,
 };
@@ -1309,7 +1310,7 @@ fn prune_block(
         match stmt {
             Stmt::Let { var, value } => {
                 let known_bool = truth(&value, facts, &live, flow_bools);
-                facts.pin_let(var, &value);
+                flow_walk::apply_let_flow(facts, var, &value);
                 if let Some(known) = known_bool {
                     flow_bools.insert(var, known);
                 } else {
@@ -1322,19 +1323,7 @@ fn prune_block(
             }
             Stmt::Assign { var, value } => {
                 let known_bool = truth(&value, facts, &live, flow_bools);
-                // Keep constant assignment intervals, and pin copies so a
-                // copied loop predicate can guard its branch until invalidated.
-                // Do not otherwise infer dynamic assignment intervals here.
-                if matches!(facts.range(&value), (Some(lo), Some(hi)) if lo == hi) {
-                    facts.record_flow_assign(var, &value);
-                } else {
-                    facts.invalidate_flow_var(var);
-                    // A copied predicate can still dominate the following branch.
-                    // Pin it at this assignment; later writes invalidate its dependencies.
-                    if matches!(&value, Expr::Var(source) if *source != var) {
-                        facts.pin_let(var, &value);
-                    }
-                }
+                flow_walk::apply_assign_flow(facts, var, &value);
                 if let Some(known) = known_bool {
                     flow_bools.insert(var, known);
                 } else {
@@ -1366,21 +1355,17 @@ fn prune_block(
                         let mut when_false = live.clone();
                         when_false.push((cond.clone(), false));
 
-                        let pre_flow = facts.snapshot_flow();
-                        let then_mark = facts.push_flow_guard(&cond, true);
+                        let then_scope = flow_walk::enter_branch_flow(facts, &cond, true);
                         let mut then_bools = flow_bools.clone();
                         let then_block =
                             prune_block(then_block, facts, &when_true, &mut then_bools);
-                        facts.pop_guards(then_mark);
-                        facts.restore_flow(pre_flow);
+                        flow_walk::exit_branch_flow(facts, then_scope);
 
-                        let pre_flow = facts.snapshot_flow();
-                        let else_mark = facts.push_flow_guard(&cond, false);
+                        let else_scope = flow_walk::enter_branch_flow(facts, &cond, false);
                         let mut else_bools = flow_bools.clone();
                         let else_block =
                             prune_block(else_block, facts, &when_false, &mut else_bools);
-                        facts.pop_guards(else_mark);
-                        facts.restore_flow(pre_flow);
+                        flow_walk::exit_branch_flow(facts, else_scope);
 
                         for var in &written {
                             flow_bools.remove(var);
@@ -1390,21 +1375,15 @@ fn prune_block(
                             // Neither arm writes or faults, so the branch is a no-op;
                             // the condition itself cannot fault (operands are pure).
                         } else {
-                            if radix_kir::range::block_exits_arm(&then_block)
-                                && !radix_kir::range::block_exits_arm(&else_block)
-                            {
-                                marks.push(facts.push_flow_guard(&cond, false));
-                                facts.invalidate_assigned_in(&else_block);
-                                live.push((cond.clone(), false));
-                            } else if radix_kir::range::block_exits_arm(&else_block)
-                                && !radix_kir::range::block_exits_arm(&then_block)
-                            {
-                                marks.push(facts.push_flow_guard(&cond, true));
-                                facts.invalidate_assigned_in(&then_block);
-                                live.push((cond.clone(), true));
-                            } else {
-                                facts.invalidate_assigned_in(&then_block);
-                                facts.invalidate_assigned_in(&else_block);
+                            if let Some(polarity) = flow_walk::finish_if_flow(
+                                facts,
+                                &cond,
+                                &then_block,
+                                &else_block,
+                                BoundsCheckPolicy::GuardAllExits,
+                                &mut marks,
+                            ) {
+                                live.push((cond.clone(), polarity));
                             }
                             out.push(Stmt::If {
                                 cond,
@@ -1432,14 +1411,9 @@ fn prune_block(
                 for var in &written {
                     loop_bools.remove(var);
                 }
-                let pre_flow = facts.snapshot_flow();
-                facts.invalidate_assigned_in(&body);
-                let loop_mark = facts.push_for_guard(var, &from, &to);
+                let scope = flow_walk::enter_for_flow(facts, var, &from, &to, &body);
                 let pruned = prune_block(body, facts, &loop_live, &mut loop_bools);
-                facts.pop_guards(loop_mark);
-                facts.restore_flow(pre_flow);
-                facts.invalidate_assigned_in(&pruned);
-                facts.invalidate_flow_var(var);
+                flow_walk::exit_for_flow(facts, scope, var, &pruned);
                 for var in &written {
                     flow_bools.remove(var);
                 }
@@ -1461,11 +1435,9 @@ fn prune_block(
                 for var in &written {
                     loop_bools.remove(var);
                 }
-                let pre_flow = facts.snapshot_flow();
-                facts.invalidate_assigned_in(&body);
+                let snapshot = flow_walk::enter_loop_flow(facts, &body);
                 let pruned = prune_block(body, facts, &loop_live, &mut loop_bools);
-                facts.restore_flow(pre_flow);
-                facts.invalidate_assigned_in(&pruned);
+                flow_walk::exit_loop_flow(facts, snapshot, &pruned);
                 for var in &written {
                     flow_bools.remove(var);
                 }
@@ -1473,22 +1445,17 @@ fn prune_block(
                 invalidate(&mut live, &written, memory);
             }
             other => {
-                let (written, memory) = writes_of(std::slice::from_ref(&other), &[]);
-                if let Stmt::Atomic {
-                    result: Some(var), ..
-                } = &other
-                {
-                    facts.invalidate_flow_var(*var);
-                    flow_bools.remove(var);
+                let (mut written, memory) = writes_of(std::slice::from_ref(&other), &[]);
+                if let Some(var) = flow_walk::apply_effect_flow(facts, &other) {
+                    flow_bools.remove(&var);
+                    written.insert(var);
                 }
                 out.push(other);
                 invalidate(&mut live, &written, memory);
             }
         }
     }
-    for mark in marks.into_iter().rev() {
-        facts.pop_guards(mark);
-    }
+    flow_walk::pop_marks(facts, marks);
     out
 }
 
