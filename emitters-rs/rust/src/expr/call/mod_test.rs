@@ -704,7 +704,7 @@ fn policy_specialized_namespace_routes_forward_witness() {
     let mut libraries = aliasing_registry(ns, DefId(5), false);
     libraries
         .reexports
-        .insert((ns, "child".to_owned()), "crate::child".to_owned());
+        .insert((ns, "child".to_owned()), "norma:child".to_owned());
     let mut codegen = RustCodegen::new_with_library_registry_and_test_selection(
         &hir, &interner, &libraries, None,
     );
@@ -800,5 +800,158 @@ fn policy_specialized_namespace_routes_forward_witness() {
         None,
     )
     .unwrap();
-    assert_eq!(writer.finish(), "saluta__faber_policy_66617374()");
+    assert_eq!(
+        writer.finish(),
+        "crate::auxilium::saluta__faber_policy_66617374()"
+    );
+}
+
+#[test]
+fn neutral_library_provenance_derives_paths_and_rejects_malformed_reexports() {
+    use radix_hir::{
+        LibraryBinding, LibraryIdentity, LibraryItem, LibraryItemKind, LibraryProvider,
+    };
+
+    let mut interner = Interner::new();
+    let reexport_call = interner.intern("child.run");
+    let ns = DefId(3);
+    let fn_def = DefId(5);
+    let type_def = DefId(6);
+    let hir = empty_hir();
+    let types = TypeTable::new();
+    let scoped = LibraryIdentity {
+        provider: LibraryProvider::Package("@foo/util".to_owned()),
+        module_path: vec!["my-math".to_owned()],
+    };
+    let mut libraries = LibraryRegistry::default();
+    libraries.bindings.insert(
+        ns,
+        LibraryBinding {
+            local_def_id: ns,
+            identity: scoped.clone(),
+            rust_runtime_module: Some("legacy_tokio".to_owned()),
+            rust_runtime_methods: std::collections::BTreeMap::default(),
+        },
+    );
+    libraries.items.insert(
+        fn_def,
+        LibraryItem {
+            def_id: fn_def,
+            identity: scoped.clone(),
+            exported_name: "run".to_owned(),
+            kind: LibraryItemKind::Function,
+            is_failable: false,
+            is_async: false,
+            rust_runtime_type: None,
+            elide_rust_decl: false,
+        },
+    );
+    libraries.items.insert(
+        type_def,
+        LibraryItem {
+            def_id: type_def,
+            identity: scoped,
+            exported_name: "Matrix".to_owned(),
+            kind: LibraryItemKind::Struct,
+            is_failable: false,
+            is_async: false,
+            rust_runtime_type: None,
+            elide_rust_decl: false,
+        },
+    );
+    libraries
+        .reexports
+        .insert((ns, "child".to_owned()), "@foo/util:math/my-vec".to_owned());
+
+    let codegen = RustCodegen::new_with_library_registry_and_test_selection(
+        &hir, &interner, &libraries, None,
+    );
+    assert_eq!(
+        codegen.library_item_call_path(ns, "run").as_deref(),
+        Some("crate::pkg_foo_s_util::my_math::run")
+    );
+    assert_eq!(
+        codegen.unique_library_type_path_by_name("Matrix"),
+        Some("crate::pkg_foo_s_util::my_math::Matrix")
+    );
+    assert_eq!(
+        codegen
+            .library_reexport_namespace(ns, "child")
+            .unwrap()
+            .as_deref(),
+        Some("crate::pkg_foo_s_util::math::my_vec")
+    );
+    assert!(!codegen.needs_tokio_block_on());
+
+    let receiver = HirExpression {
+        id: HirId(0),
+        kind: HirExpressionKind::Path(ns),
+        ty: None,
+        span: Span::default(),
+    };
+    let mut writer = CodeWriter::new();
+    let mut emitter = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut writer,
+        ExprEmitPolicy::new(true, false, false),
+    );
+    assert!(
+        try_generate_library_reexport_namespace_call(
+            &mut emitter,
+            HirId(10),
+            &receiver,
+            reexport_call,
+            &[],
+            &[],
+            None,
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        writer.finish(),
+        "crate::pkg_foo_s_util::math::my_vec::run()"
+    );
+
+    for bad in [
+        "crate::child",
+        "norma_rt::http",
+        "no_separator",
+        ":missing_pkg",
+        "pkg:a//b",
+        "pkg:trailing/",
+    ] {
+        let mut bad_libraries = libraries.clone();
+        bad_libraries
+            .reexports
+            .insert((ns, "child".to_owned()), bad.to_owned());
+        let bad_codegen = RustCodegen::new_with_library_registry_and_test_selection(
+            &hir,
+            &interner,
+            &bad_libraries,
+            None,
+        );
+        let mut writer = CodeWriter::new();
+        let mut emitter = ExprEmitter::new(
+            &bad_codegen,
+            &types,
+            &mut writer,
+            ExprEmitPolicy::new(true, false, false),
+        );
+        let err = try_generate_library_reexport_namespace_call(
+            &mut emitter,
+            HirId(11),
+            &receiver,
+            reexport_call,
+            &[],
+            &[],
+            None,
+        )
+        .expect_err("malformed reexport identity must fail");
+        assert!(
+            err.message.contains("malformed library re-export identity"),
+            "unexpected error for {bad:?}: {}",
+            err.message
+        );
+    }
 }

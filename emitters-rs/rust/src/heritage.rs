@@ -167,10 +167,7 @@ fn sanitize_path(path: &str) -> String {
 /// library types) pass through.
 pub(crate) fn type_renders_as_dyn_trait(codegen: &RustCodegen<'_>, ty: &Type) -> bool {
     match ty {
-        Type::Interface(def_id) => {
-            codegen.library_runtime_type(*def_id).is_none()
-                && codegen.runtime_interface_type(*def_id).is_none()
-        }
+        Type::Interface(def_id) => codegen.runtime_interface_type(*def_id).is_none(),
         Type::Intersection(_) => true,
         _ => false,
     }

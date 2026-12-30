@@ -549,18 +549,9 @@ pub fn type_to_rust(codegen: &RustCodegen<'_>, type_id: TypeId, types: &TypeTabl
         }
 
         Type::Struct(def_id) if codegen.is_frame_stream_def(*def_id) => "faber::Sermo".to_owned(),
-        Type::Struct(def_id) => codegen
-            .library_runtime_type(*def_id)
-            .map_or_else(|| codegen.rust_type_path_for_def(*def_id), str::to_owned),
-
-        Type::Enum(def_id) => codegen
-            .library_runtime_type(*def_id)
-            .map_or_else(|| codegen.rust_type_path_for_def(*def_id), str::to_owned),
+        Type::Struct(def_id) | Type::Enum(def_id) => codegen.rust_type_path_for_def(*def_id),
 
         Type::Interface(def_id) => {
-            if let Some(runtime_type) = codegen.library_runtime_type(*def_id) {
-                return runtime_type.to_owned();
-            }
             if let Some(path) = codegen.imported_namespace_type_path(*def_id) {
                 return format!("dyn {path}");
             }
@@ -1211,8 +1202,7 @@ fn resolve_alias_target(types: &TypeTable, type_id: TypeId) -> &Type {
 /// Library runtime types and runtime interface types are concrete `Sized` Rust
 /// types; only the `dyn Trait` trait-object renderings are unsized.
 pub(super) fn interface_renders_as_dyn_trait(codegen: &RustCodegen<'_>, def_id: DefId) -> bool {
-    codegen.library_runtime_type(def_id).is_none()
-        && codegen.runtime_interface_type(def_id).is_none()
+    codegen.runtime_interface_type(def_id).is_none()
 }
 
 /// The unsized dispatch shape a by-value position must box (U2).
@@ -1623,7 +1613,6 @@ fn nominal_def_resolves_as_type(codegen: &RustCodegen<'_>, def_id: radix_hir::De
         return false;
     }
     codegen.imported_namespace_type_path(def_id).is_some()
-        || codegen.library_runtime_type(def_id).is_some()
         || codegen.is_frame_stream_def(def_id)
         || codegen.heritage().struct_item(def_id).is_some()
         || codegen.enum_item(def_id).is_some()

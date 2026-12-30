@@ -819,16 +819,12 @@ impl<'a> RustCodegen<'a> {
             ) {
                 continue;
             }
-            let path = item.rust_runtime_type.clone().unwrap_or_else(|| {
-                let mut path = String::from("crate");
-                for segment in &item.identity.module_path {
-                    path.push_str("::");
-                    path.push_str(segment);
-                }
-                path.push_str("::");
-                path.push_str(&item.exported_name);
-                path
-            });
+            let mut path = radix_codegen_shared::library_module::rust_library_module_path(
+                &item.identity,
+                None,
+            );
+            path.push_str("::");
+            path.push_str(&item.exported_name);
             match path_candidates.entry(item.exported_name.clone()) {
                 std::collections::hash_map::Entry::Vacant(entry) => {
                     entry.insert(Some(path));
@@ -1156,7 +1152,7 @@ impl<'a> RustCodegen<'a> {
             .map(String::as_str)
     }
 
-    pub(super) fn unique_library_type_path_by_name(&self, name: &str) -> Option<&str> {
+    pub(crate) fn unique_library_type_path_by_name(&self, name: &str) -> Option<&str> {
         self.unique_library_type_path_by_name
             .get(name)
             .map(String::as_str)
@@ -1166,11 +1162,28 @@ impl<'a> RustCodegen<'a> {
         &self,
         parent_def_id: DefId,
         child_name: &str,
-    ) -> Option<&str> {
-        self.libraries
+    ) -> Result<Option<String>, CodegenError> {
+        let Some(raw_identity) = self
+            .libraries
             .reexports
             .get(&(parent_def_id, child_name.to_owned()))
-            .map(String::as_str)
+        else {
+            return Ok(None);
+        };
+        let Some(path) =
+            radix_codegen_shared::library_module::rust_library_reexport_path(raw_identity, None)
+        else {
+            return Err(CodegenError {
+                message: format!(
+                    "malformed library re-export identity `{raw_identity}` for member `{child_name}`"
+                ),
+                args: vec![radix_diagnostics::DiagnosticArg::new(
+                    "identity",
+                    raw_identity.as_str(),
+                )],
+            });
+        };
+        Ok(Some(path))
     }
 
     pub(crate) fn is_library_binding(&self, def_id: DefId) -> bool {
@@ -1221,17 +1234,14 @@ impl<'a> RustCodegen<'a> {
         by_name.get(member_path).copied()
     }
 
-    pub(crate) fn library_runtime_call_path(
+    pub(crate) fn library_item_call_path(
         &self,
         binding_def_id: DefId,
         member_path: &str,
-    ) -> Option<&str> {
+    ) -> Option<String> {
         let def_id = self.library_item_def_id(binding_def_id, member_path)?;
-        self.libraries
-            .items
-            .get(&def_id)?
-            .rust_runtime_type
-            .as_deref()
+        let item = self.libraries.items.get(&def_id)?;
+        radix_codegen_shared::library_module::rust_library_item_path(item, None)
     }
 
     pub(crate) fn is_option_param_def(&self, def_id: DefId) -> bool {

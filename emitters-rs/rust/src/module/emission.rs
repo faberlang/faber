@@ -114,7 +114,7 @@ impl<'a> RustCodegen<'a> {
         match &item.kind {
             HirItemKind::Space(_) => {}
             HirItemKind::Function(func) => {
-                if func.field_walk_template || self.should_elide_library_decl(item.def_id) {
+                if func.field_walk_template {
                     return Ok(());
                 }
                 if let Some(command) = cli_program.and_then(|program| {
@@ -221,47 +221,15 @@ impl<'a> RustCodegen<'a> {
         Ok(())
     }
 
-    /// Library-backed interfaces whose Rust declarations are elided in favor of
-    /// a concrete runtime type.
+    /// Library-backed runtime interface overrides are retired in canonical HIR.
     pub(super) fn collect_runtime_interfaces(
         &self,
-        hir: &HirModule,
+        _hir: &HirModule,
     ) -> FxHashMap<DefId, RuntimeInterfaceInfo> {
-        let mut interfaces = FxHashMap::default();
-
-        for item in &hir.items {
-            let HirItemKind::Interface(_) = &item.kind else {
-                continue;
-            };
-
-            let Some(info) = self.library_runtime_interface_info(item.def_id) else {
-                continue;
-            };
-
-            interfaces.insert(item.def_id, info);
-        }
-
-        interfaces
+        FxHashMap::default()
     }
 
-    pub(super) fn library_runtime_interface_info(
-        &self,
-        def_id: DefId,
-    ) -> Option<RuntimeInterfaceInfo> {
-        let item = self.libraries.items.get(&def_id)?;
-        if item.kind != LibraryItemKind::Interface || !item.elide_rust_decl {
-            return None;
-        }
-
-        Some(RuntimeInterfaceInfo {
-            rust_type: item.rust_runtime_type.clone(),
-        })
-    }
-
-    /// The Rust spelling of the `block_on` the entry and route adapters call: the
-    /// Tokio form when a library binding brings a Tokio runtime type, else the
-    /// std form. Both live in the `faber` crate (`block_on_tokio` behind its
-    /// `tokio` feature).
+    /// The Rust spelling of the `block_on` the entry and route adapters call.
     pub(crate) fn block_on_spelling(&self) -> String {
         runtime_helper(if self.needs_tokio_block_on() {
             &GEN_BLOCK_ON_TOKIO
@@ -271,15 +239,8 @@ impl<'a> RustCodegen<'a> {
     }
 
     pub(crate) fn needs_tokio_block_on(&self) -> bool {
-        self.libraries
-            .bindings
-            .values()
-            .any(|binding| binding.rust_runtime_module.is_some())
-            || self
-                .libraries
-                .items
-                .values()
-                .any(|item| item.rust_runtime_type.is_some())
+        // Legacy `rust_runtime_module` and `rust_runtime_type` slots are retired in canonical HIR.
+        false
     }
 
     /// Precompute struct field metadata needed by Rust declaration and literal emission.
