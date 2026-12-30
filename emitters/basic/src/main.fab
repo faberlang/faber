@@ -23,6 +23,8 @@ import from "norma:emitter"
 
 import from "norma:fs"
 
+import from "norma:hir/envelope"
+
 import from "norma:process"
 
 import from "norma:sexp"
@@ -32,8 +34,6 @@ import from "./emitter" let basic_emitter
 import from "./hir"
 
 import from "./protocol"
-
-const signed HIR_SCHEMA = 169
 
 main {
     let list<string> args ← process.argv()
@@ -101,29 +101,21 @@ main {
         process.exit_process(65)
     }
 
-    # Parse HIR artifact (for type-table, interner, and display tokens).
+    # Validate and parse HIR artifact through the shared norma:hir/envelope gate.
     mut sexp.Tree htree ← sexp.Tree { nodes = [], kids = [], root = 0 }
 
     do {
-        htree ← sexp.parse(hir_section)
+        let envelope.Envelope env ← protocol.decode_hir(hir_section)
+
+        if envelope.is_canonical(env) {
+            protocol.write_refusal("refusal", "schema", "basic_schema_error", "hir-format", "canonical HIR format is not yet supported on target basic")
+            process.exit_process(65)
+        }
+
+        htree ← env.tree
     }
     catch err {
-        protocol.write_refusal("refusal", "sexp", "basic_sexp_error", "hir-sexp", sexp.describe(err))
-        process.exit_process(65)
-    }
-
-    let list<signed> hroot_kids ← sexp.kids_of(htree, htree.root)
-
-    if hroot_kids.length() ≺ 2 or ¬ sexp.is_symbol(htree, hroot_kids[0]) or sexp.text(htree, hroot_kids[0]) ≢ "artifact" {
-        protocol.write_refusal("refusal", "schema", "basic_schema_error", "artifact", "expected top-level (artifact ...) HIR document")
-        process.exit_process(65)
-    }
-
-    let signed hheader ← hir.find_child_by_tag(htree, htree.root, "header")
-    let list<signed> hheader_kids ← when hheader ≽ 0 then sexp.kids_of(htree, hheader) else []
-
-    if hheader ≺ 0 or hheader_kids.length() ≺ 2 or hir.parse_int_atom(htree, hheader_kids[1]) ≢ HIR_SCHEMA {
-        protocol.write_refusal("refusal", "schema", "basic_schema_error", "hir-header", "expected HIR schema version §"(HIR_SCHEMA))
+        protocol.write_refusal("refusal", "schema", "basic_schema_error", protocol.hir_error_shape(err), protocol.format_hir_error(err))
         process.exit_process(65)
     }
 

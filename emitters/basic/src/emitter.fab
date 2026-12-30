@@ -214,6 +214,31 @@ fn first_ascii_letter_upper(string s) → string {
     return ""
 }
 
+fn parse_u64_hi_lo(string raw_bits) → list<signed> {
+    mut signed hi ← 0
+    mut signed lo ← 0
+    let list<b8> raw_bytes ↤ raw_bits
+
+    for from raw_bytes let rb {
+        let signed d ← ((rb ↦ u8) ↦ signed) - 48
+
+        if d ≽ 0 and d ≼ 9 {
+            let signed total_lo ← lo * 10 + d
+            lo ← total_lo % 4294967296
+            hi ← (hi * 10 + total_lo / 4294967296) % 4294967296
+        }
+    }
+
+    return [hi, lo]
+}
+
+fn bits_pair_to_f64(signed hi, signed lo) → f64 {
+    let signed signed_hi ← when hi ≽ 2147483648 then hi - 4294967296 else hi
+    let i64 ibits ↤ signed_hi * 4294967296 + lo ⊥ 0
+    let f64 val ↤ ibits ↦ b64
+    return val
+}
+
 fn is_printable_basic_ascii(string text) → bool {
     for from text let ch {
         if ¬ ch.ascii() or ch.control() or ch ≡ «"» {
@@ -892,15 +917,19 @@ class BasicEmitter {
     }
 
     fn float_atom_from_bits(string raw_bits) → AtomRes {
-        let u64 bits ↤ raw_bits ⊥ 0
-        let u64 exp_bits ← (bits / 4503599627370496) % 2048
+        # Parse decimal u64 IEEE-754 bits via two 32-bit halves to avoid the
+        # clif-jit b64_to_u64 capability refusal on string -> u64 conversions.
+        let list<signed> parts ← parse_u64_hi_lo(raw_bits)
+        let signed hi ← parts[0]
+        let signed lo ← parts[1]
+        let signed exp_bits ← (hi / 1048576) % 2048
 
         if exp_bits ≡ 2047 {
             self.fail_unsupported("non-finite float constant")
             return AtomRes { text = "", scalar = hir.SCALAR_NONE, ok = false }
         }
 
-        let f64 val ↤ bits ↦ b64
+        let f64 val ← bits_pair_to_f64(hi, lo)
         let f64 mag ← when val ≺ 0.0 then -val else val
 
         if mag ≢ 0.0 and (mag ≺ 2.93873588e-39 or mag ≻ 1.70141183e38) {
