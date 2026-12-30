@@ -300,14 +300,24 @@ fn build_controller_stats(state: &Arc<ControllerState>) -> wire::WorkerStats {
     let meta = state.meta.lock().unwrap_or_else(PoisonError::into_inner);
     let slot_id = state.config.partitions.first().map_or(0, |p| p.id);
     let span_ref = runtime_stats.span.as_ref();
+    let expected_leaves = state.mesh.total_partitions();
     let sub_global_partitions = span_ref
         .map(|s| s.partitions)
         .filter(|&n| n > 0)
-        .unwrap_or(state.mesh.total_partitions() as u64);
-    let sub_max_partition_peak_bytes = span_ref
-        .and_then(|s| s.capacity.as_ref())
+        .unwrap_or(expected_leaves as u64);
+    let cap_ref = span_ref.and_then(|s| s.capacity.as_ref());
+    let sub_max_partition_peak_bytes = cap_ref
         .and_then(|c| c.peak_per_partition.iter().copied().max())
         .unwrap_or(runtime_stats.peak_allocated_bytes);
+    let sub_leaf_peak_bytes = cap_ref
+        .map(|c| c.peak_per_partition.as_slice())
+        .filter(|peaks| {
+            sub_global_partitions == expected_leaves as u64
+                && peaks.len() == expected_leaves
+                && peaks.len() <= wire::MAX_COLLECTION_ITEMS
+        })
+        .map(<[u64]>::to_vec)
+        .unwrap_or_default();
     let sub_configured_workers = runtime_stats
         .cluster
         .as_ref()
@@ -372,6 +382,7 @@ fn build_controller_stats(state: &Arc<ControllerState>) -> wire::WorkerStats {
         sub_configured_workers,
         sub_global_partitions,
         sub_max_partition_peak_bytes,
+        sub_leaf_peak_bytes,
     }
 }
 

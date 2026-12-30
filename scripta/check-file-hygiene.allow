@@ -13,8 +13,8 @@
 # fails as stale — remove it in the same commit.
 
 # Production .rs files (>= 2000 LOC)
-# Updated for Phase 3 hierarchical sub-cluster support (sub-cluster RPC helpers extracted to remote_subcluster.rs)
-4801 crates/faber-device-runtime/src/cluster/remote.rs
+# Updated for Phase 3 hierarchical sub-cluster support and #4176 validated per-leaf peaks
+4810 crates/faber-device-runtime/src/cluster/remote.rs
 # Updated for Phase 3 sub-cluster WorkerStats rollup fields and pub(super) exports shared with controller_server.rs
 4418 crates/faber-device-runtime/src/cluster/worker.rs
 2178 crates/faber-device-runtime/src/device/kir_target.rs
@@ -46,8 +46,8 @@
 2332 crates/radix-codegen-shared/src/runtime_api.rs
 # Updated for Phase 3 DeviceRuntime::alloc_slab_window and launch_sub_span default hooks
 2180 crates/radix-device-core/src/runtime.rs
-# Updated for Phase 3 recursive DeviceMesh spanning (nested mesh helpers extracted to span_nested.rs)
-5598 crates/radix-device-core/src/span.rs
+# Updated for Phase 3 recursive DeviceMesh spanning and #4176 strict nested per-leaf peak rollup
+5606 crates/radix-device-core/src/span.rs
 2695 crates/radix-device-cuda/src/system.rs
 2468 crates/radix-device-metal/src/lib.rs
 # Updated for #2807 device advisories I0011 and I0012

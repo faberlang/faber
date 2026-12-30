@@ -767,6 +767,31 @@ pub struct WorkerStats {
     pub sub_global_partitions: u64,
     #[serde(default)]
     pub sub_max_partition_peak_bytes: u64,
+    /// Observed peak allocated bytes for each inner leaf partition, in partition order.
+    /// Empty when leaf-level peaks are unavailable or unreported; never padded or synthesized.
+    #[serde(default, deserialize_with = "bounded_vec")]
+    pub sub_leaf_peak_bytes: Vec<u64>,
+}
+
+impl WorkerStats {
+    /// # Errors
+    /// Rejects unbounded collections or inconsistent sub-cluster per-leaf peak cardinality.
+    pub fn validate(&self) -> Result<(), ProtocolError> {
+        if self.launches.len() > MAX_COLLECTION_ITEMS
+            || self.partitions.len() > MAX_COLLECTION_ITEMS
+            || self.entries.len() > MAX_COLLECTION_ITEMS
+            || self.entry_gpu.len() > MAX_COLLECTION_ITEMS
+            || self.sub_leaf_peak_bytes.len() > MAX_COLLECTION_ITEMS
+        {
+            return Err(ProtocolError::Budget);
+        }
+        if !self.sub_leaf_peak_bytes.is_empty()
+            && self.sub_global_partitions != self.sub_leaf_peak_bytes.len() as u64
+        {
+            return Err(ProtocolError::Malformed);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1247,6 +1272,7 @@ impl Envelope {
                 }
                 Ok(())
             }
+            Message::Stats(stats) => stats.validate(),
             _ => Ok(()),
         }
     }

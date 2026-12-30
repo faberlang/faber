@@ -1132,3 +1132,82 @@ fn subcluster_admission_slab_window_and_subspan_messages_validate() {
         Err(ProtocolError::Range)
     );
 }
+
+#[test]
+fn worker_stats_sub_leaf_peak_bytes_round_trips_and_validates_cardinality() {
+    let limits = Limits::default();
+
+    // Asymmetric per-leaf peaks round-trip in partition order with aggregate max kept separate.
+    let asymmetric = WorkerStats {
+        sub_global_partitions: 2,
+        sub_max_partition_peak_bytes: 100,
+        sub_leaf_peak_bytes: vec![100, 1],
+        ..WorkerStats::default()
+    };
+    let msg = Message::Stats(asymmetric.clone());
+    wrap(msg.clone())
+        .validate(&limits)
+        .expect("valid asymmetric leaf peaks");
+    let encoded = postcard::to_allocvec(&msg).expect("encode Stats");
+    let decoded: Message = postcard::from_bytes(&encoded).expect("decode Stats");
+    assert_eq!(decoded, msg);
+    let Message::Stats(decoded_stats) = decoded else {
+        panic!("expected Message::Stats");
+    };
+    assert_eq!(decoded_stats.sub_leaf_peak_bytes, vec![100, 1]);
+    assert_eq!(decoded_stats.sub_max_partition_peak_bytes, 100);
+
+    // Missing per-leaf peaks (empty vector) remain valid and never manufacture entries.
+    let missing = WorkerStats {
+        sub_global_partitions: 2,
+        sub_max_partition_peak_bytes: 100,
+        sub_leaf_peak_bytes: Vec::new(),
+        ..WorkerStats::default()
+    };
+    let missing_msg = Message::Stats(missing.clone());
+    wrap(missing_msg.clone())
+        .validate(&limits)
+        .expect("empty leaf peaks indicate missing telemetry");
+    let decoded_missing: Message =
+        postcard::from_bytes(&postcard::to_allocvec(&missing_msg).expect("encode"))
+            .expect("decode");
+    assert_eq!(decoded_missing, missing_msg);
+
+    // Truncated non-empty leaf peak vector is rejected as malformed.
+    let truncated = WorkerStats {
+        sub_global_partitions: 2,
+        sub_max_partition_peak_bytes: 100,
+        sub_leaf_peak_bytes: vec![100],
+        ..WorkerStats::default()
+    };
+    assert_eq!(
+        wrap(Message::Stats(truncated)).validate(&limits),
+        Err(ProtocolError::Malformed)
+    );
+
+    // Non-empty leaf peaks with zero global partitions are rejected as malformed.
+    let zero_global = WorkerStats {
+        sub_global_partitions: 0,
+        sub_max_partition_peak_bytes: 100,
+        sub_leaf_peak_bytes: vec![100, 1],
+        ..WorkerStats::default()
+    };
+    assert_eq!(
+        wrap(Message::Stats(zero_global)).validate(&limits),
+        Err(ProtocolError::Malformed)
+    );
+
+    // Over-limit leaf peaks are rejected by both validate() and bounded_vec deserialization.
+    let oversized = WorkerStats {
+        sub_global_partitions: (MAX_COLLECTION_ITEMS + 1) as u64,
+        sub_max_partition_peak_bytes: 100,
+        sub_leaf_peak_bytes: vec![100; MAX_COLLECTION_ITEMS + 1],
+        ..WorkerStats::default()
+    };
+    assert_eq!(
+        wrap(Message::Stats(oversized.clone())).validate(&limits),
+        Err(ProtocolError::Budget)
+    );
+    let oversized_bytes = postcard::to_allocvec(&Message::Stats(oversized)).expect("encode");
+    assert!(postcard::from_bytes::<Message>(&oversized_bytes).is_err());
+}

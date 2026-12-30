@@ -5424,13 +5424,17 @@ impl DeviceRuntime for SpanningRuntime {
         } else {
             None
         };
-        let mut peaks = if let Some(ref child_span) = first_child_span
-            && let Some(ref cap) = child_span.capacity
-            && !cap.peak_per_partition.is_empty()
-        {
-            cap.peak_per_partition.clone()
+        let (mut peaks, mut peaks_complete) = if self.leaf_stride > 1 {
+            if let Some(ref child_span) = first_child_span
+                && let Some(ref cap) = child_span.capacity
+                && cap.peak_per_partition.len() == self.leaf_stride
+            {
+                (cap.peak_per_partition.clone(), true)
+            } else {
+                (Vec::new(), false)
+            }
         } else {
-            vec![stats.peak_allocated_bytes]
+            (vec![stats.peak_allocated_bytes], true)
         };
         let mut child_moved_bytes = first_child_span.as_ref().map_or(0, |s| s.moved_bytes);
         let mut child_transfers = first_child_span.as_ref().map_or(0, |s| s.transfers);
@@ -5453,22 +5457,26 @@ impl DeviceRuntime for SpanningRuntime {
         }
         for child in &self.children[1..] {
             let other = child.stats();
-            if self.leaf_stride > 1
-                && let Some(ref child_span) = other.span
-            {
-                child_moved_bytes = child_moved_bytes.saturating_add(child_span.moved_bytes);
-                child_transfers = child_transfers.saturating_add(child_span.transfers);
-                child_peer_bytes = child_peer_bytes.saturating_add(child_span.peer_bytes);
-                child_cluster_peer_bytes =
-                    child_cluster_peer_bytes.saturating_add(child_span.cluster_peer_bytes);
-                child_host_staged_bytes =
-                    child_host_staged_bytes.saturating_add(child_span.host_staged_bytes);
-                if let Some(ref cap) = child_span.capacity
-                    && !cap.peak_per_partition.is_empty()
-                {
-                    peaks.extend_from_slice(&cap.peak_per_partition);
-                } else {
-                    peaks.push(other.peak_allocated_bytes);
+            if self.leaf_stride > 1 {
+                if let Some(ref child_span) = other.span {
+                    child_moved_bytes = child_moved_bytes.saturating_add(child_span.moved_bytes);
+                    child_transfers = child_transfers.saturating_add(child_span.transfers);
+                    child_peer_bytes = child_peer_bytes.saturating_add(child_span.peer_bytes);
+                    child_cluster_peer_bytes =
+                        child_cluster_peer_bytes.saturating_add(child_span.cluster_peer_bytes);
+                    child_host_staged_bytes =
+                        child_host_staged_bytes.saturating_add(child_span.host_staged_bytes);
+                }
+                if peaks_complete {
+                    if let Some(ref child_span) = other.span
+                        && let Some(ref cap) = child_span.capacity
+                        && cap.peak_per_partition.len() == self.leaf_stride
+                    {
+                        peaks.extend_from_slice(&cap.peak_per_partition);
+                    } else {
+                        peaks.clear();
+                        peaks_complete = false;
+                    }
                 }
             } else {
                 peaks.push(other.peak_allocated_bytes);
