@@ -550,3 +550,169 @@ fn cold_and_warm_v2_store_control_matches_selection_and_reads() {
     assert_eq!(warm.reads, cold.reads);
     assert!(!store.root().join(PINS_DIR_NAME).exists());
 }
+
+fn focused_filter(includes: &[&str]) -> TestSourceFilter {
+    TestSourceFilter {
+        include: includes
+            .iter()
+            .map(|include| (*include).to_owned())
+            .collect(),
+        exclude: Vec::new(),
+    }
+}
+
+#[test]
+fn focused_entryless_library_includes_imported_helper_and_colocated_test_section() {
+    let fixture = ClosureFixture::new(Some(MANIFEST_ENTRYLESS_LIB), Some("src"), "lib.fab", true);
+    let spec = discover_package(&fixture.root).unwrap();
+    let focus = fixture.focus_proba.clone().unwrap();
+    let extra = fixture.extra_test.clone().unwrap();
+    let extra_unit = crate::test_sections::test_section_unit_path(&extra);
+    let filter = focused_filter(&["focus.proba", "extra_test.fab"]);
+
+    let outcome = observe_package(&spec, true, Some(&filter));
+    let expected_body = BTreeSet::from([
+        focus.clone(),
+        fixture.direct.clone(),
+        fixture.transitive.clone(),
+        extra.clone(),
+    ]);
+    let mut expected_loaded = expected_body.clone();
+    expected_loaded.insert(extra_unit);
+    assert_eq!(outcome.loaded, Ok(expected_loaded));
+    // Selected standalone + colocated roots are seeded; the focus import pulls
+    // in direct/transitive, while the malformed archive gets no body read.
+    assert_reads(
+        &outcome,
+        &BTreeSet::from([focus, extra]),
+        &BTreeSet::new(),
+        &expected_body,
+        &fixture.all_sources(),
+    );
+    assert!(!outcome.reads.paths(Kind::Body).contains(&fixture.archive));
+}
+
+#[test]
+fn focused_manifest_backed_includes_colocated_and_probes_only_the_selected_fab() {
+    let fixture = ClosureFixture::new(Some(MANIFEST_BINARY), Some("src"), "main.fab", true);
+    let spec = discover_package(&fixture.root).unwrap();
+    let focus = fixture.focus_proba.clone().unwrap();
+    let extra = fixture.extra_test.clone().unwrap();
+    let extra_unit = crate::test_sections::test_section_unit_path(&extra);
+    let filter = focused_filter(&["focus.proba", "extra_test.fab"]);
+
+    let outcome = observe_package(&spec, true, Some(&filter));
+    let mut expected_body = fixture.entry_closure();
+    expected_body.extend([focus.clone(), extra.clone()]);
+    let mut expected_loaded = expected_body.clone();
+    expected_loaded.insert(extra_unit);
+    assert_eq!(outcome.loaded, Ok(expected_loaded));
+    // Non-directory seeding probes only the selected colocated .fab; the
+    // excluded malformed archive is neither probed nor body-read/parsed.
+    assert_reads(
+        &outcome,
+        &BTreeSet::from([fixture.entry.clone(), focus, extra.clone()]),
+        &BTreeSet::from([extra]),
+        &expected_body,
+        &fixture.all_sources(),
+    );
+    assert!(
+        !outcome
+            .reads
+            .paths(Kind::Discovery)
+            .contains(&fixture.archive)
+    );
+    assert!(!outcome.reads.paths(Kind::Body).contains(&fixture.archive));
+}
+
+#[test]
+fn focused_cache_off_and_on_skip_malformed_excluded_but_cache_on_hashes_all_sources() {
+    let fixture = ClosureFixture::new(Some(MANIFEST_ENTRYLESS_LIB), Some("src"), "lib.fab", true);
+    let spec = discover_package(&fixture.root).unwrap();
+    let focus = fixture.focus_proba.clone().unwrap();
+    let filter = focused_filter(&["focus.proba"]);
+    let expected_body = BTreeSet::from([
+        focus.clone(),
+        fixture.direct.clone(),
+        fixture.transitive.clone(),
+    ]);
+
+    // Cache-off: load only, so no fingerprint reads are recorded at all.
+    let resolver = LibraryResolver::with_optional_home(None).without_in_tree_home();
+    let observer = Observer::install();
+    let loaded = load_package_with_config(
+        &spec,
+        &resolver,
+        &Config::default(),
+        true,
+        Some(&filter),
+        &test_seams(),
+    );
+    let records = ObservedReads::from_records(observer.collect());
+    let loaded_summary = match &loaded {
+        Ok(files) => Ok(loaded_paths(files)),
+        Err(diags) => Err(error_files(diags)),
+    };
+    assert_eq!(loaded_summary, Ok(expected_body.clone()));
+    assert_eq!(records.paths(Kind::Fingerprint), BTreeSet::new());
+    assert_eq!(records.paths(Kind::Body), expected_body);
+    assert!(!records.paths(Kind::Body).contains(&fixture.archive));
+    assert!(
+        !records
+            .paths(Kind::Body)
+            .contains(&fixture.other_proba.clone().unwrap())
+    );
+
+    // Cache-on: the fingerprint hashes every package source (excluded
+    // archive/other included) without parsing them, so the malformed excluded
+    // archive still cannot fail the focused run.
+    let (outcome, _fingerprint) = observe_package_with_fingerprint(&spec, true, Some(&filter));
+    assert_eq!(outcome.loaded, Ok(expected_body.clone()));
+    assert_reads(
+        &outcome,
+        &BTreeSet::from([focus]),
+        &BTreeSet::new(),
+        &expected_body,
+        &fixture.all_sources(),
+    );
+}
+
+#[test]
+fn focused_selected_malformed_archive_errors_cache_off_and_on() {
+    let fixture = ClosureFixture::new(Some(MANIFEST_ENTRYLESS_LIB), Some("src"), "lib.fab", true);
+    let spec = discover_package(&fixture.root).unwrap();
+    let filter = focused_filter(&["archive.fab"]);
+    let expected_error = BTreeSet::from([fixture.archive.clone()]);
+
+    // Cache-off: selecting the malformed archive makes its body parse fail.
+    let resolver = LibraryResolver::with_optional_home(None).without_in_tree_home();
+    let observer = Observer::install();
+    let loaded = load_package_with_config(
+        &spec,
+        &resolver,
+        &Config::default(),
+        true,
+        Some(&filter),
+        &test_seams(),
+    );
+    let records = ObservedReads::from_records(observer.collect());
+    let loaded_summary = match &loaded {
+        Ok(files) => Ok(loaded_paths(files)),
+        Err(diags) => Err(error_files(diags)),
+    };
+    assert_eq!(loaded_summary, Err(expected_error.clone()));
+    assert_eq!(records.paths(Kind::Body), expected_error);
+    assert_eq!(records.paths(Kind::Fingerprint), BTreeSet::new());
+
+    // Cache-on: the error still surfaces, while the fingerprint remains the
+    // all-sources hash captured independently of parsing.
+    let (outcome, _fingerprint) = observe_package_with_fingerprint(&spec, true, Some(&filter));
+    assert_eq!(outcome.loaded, Err(expected_error.clone()));
+    assert_reads(
+        &outcome,
+        &expected_error.clone(),
+        &BTreeSet::new(),
+        &expected_error,
+        &fixture.all_sources(),
+    );
+}

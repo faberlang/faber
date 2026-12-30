@@ -1,8 +1,7 @@
-Fix Python emitter d64 sqrt and store quantization
+Prove focused test listing skips excluded malformed sources
 
-Decimal sqrt now roots at max(8, operand scale) instead of scale 0
-for integer-scale operands, preserving wider operand scales, and
-d64 stores (declarations, assignments, returns, int conversions,
-and literals) quantize half-even to 8 decimal places. The decimal
-sqrt expectation in the Python emitter verification suite is
-unchanged because it already matches the ruled corpus oracle.
+Document the minimum-reads bound for parse-only test discovery and
+record its candidate content reads. Add focused coverage showing
+excluded malformed .fab and .proba files are neither probed, read,
+nor parsed, selected malformed files still fail, colocated sections
+list, and cache-on fingerprinting hashes all sources without parsing.
