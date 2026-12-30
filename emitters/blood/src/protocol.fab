@@ -16,10 +16,11 @@ Refusal messages originate in the emitter and identify the rejected shape.
 +++ faber
 # Keep process I/O and JSON diagnostics separate from HIR traversal.
 import from "norma:console"
+import from "norma:hir/envelope"
 
 @ public
 fn capabilities_json() → string {
-    return «{"protocol_version":1,"target":"blood","description":"Blood source emitter","output_extension":"blood","supports_package":false,"supports_build":false,"supports_run":false,"input_tiers":["hir"],"schema_versions":{"hir":169}}»
+    return «{"protocol_version":1,"target":"blood","description":"Blood source emitter","output_extension":"blood","supports_package":false,"supports_build":false,"supports_run":false,"input_tiers":["hir"],"schema_versions":{"hir":§}}»(envelope.schema_version())
 }
 
 @ public
@@ -76,6 +77,7 @@ fn json_escape(string s) → string {
 }
 
 +++ faber test
+import from "norma:hir/envelope"
 import from "./protocol" let { capabilities_json, format_refusal }
 
 describe "Blood protocol" {
@@ -85,7 +87,7 @@ describe "Blood protocol" {
         assert caps.contains(«"target":"blood"»)
         assert caps.contains(«"output_extension":"blood"»)
         assert caps.contains(«"input_tiers":["hir"]»)
-        assert caps.contains(«"hir":169»)
+        assert caps.contains(«"hir":§»(envelope.schema_version()))
         assert caps.contains(«"supports_package":false»)
         assert caps.contains(«"supports_build":false»)
         assert caps.contains(«"supports_run":false»)
