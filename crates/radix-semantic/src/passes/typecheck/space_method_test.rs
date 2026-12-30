@@ -148,6 +148,32 @@ main {
     assert!(!fixture.success());
 }
 
+#[test]
+fn mapping_closure_refuses_subset_constant_without_ordinal_conversion() {
+    let fixture = analyze_source_en(
+        r#"
+space Bit { axis bool value ∈ [false, true] }
+space TrueBit = Bit { with value ≡ true }
+space Logic = Bit → Bit
+main { let point<Logic> f ← fn (point<Bit> x) ∴ TrueBit[0] }
+"#,
+    );
+    expect_error_diag(&fixture, DiagnosticId::SpaceMappingClosureUnproven);
+}
+
+#[test]
+fn mapping_closure_refuses_narrower_explicit_return_signature() {
+    let fixture = analyze_source_en(
+        r#"
+space Bit { axis bool value ∈ [false, true] }
+space TrueBit = Bit { with value ≡ true }
+space Logic = TrueBit → Bit
+main { let point<Logic> f ← fn (point<TrueBit> x) → point<TrueBit> ∴ x }
+"#,
+    );
+    expect_error_diag(&fixture, DiagnosticId::SpaceMappingClosureUnproven);
+}
+
 fn find_space<'a>(fixture: &'a AnalyzedFixture, name: &str) -> (DefId, &'a HirSpaceDecl) {
     let hir = fixture.result.hir.as_ref().expect("expected HIR");
     hir.items

@@ -1,4 +1,4 @@
-//! Compact host representation of indexed finite mappings.
+//! Compact host representation of finite mappings.
 use super::*;
 use radix_hir::HirCallArg;
 
@@ -103,15 +103,68 @@ impl FunctionBuilder<'_> {
         point_ty: MirType,
         span: Span,
     ) -> MirOperand {
+        self.mapping_construct_tagged(0, ordinal, point_ty, span)
+    }
+
+    fn mapping_construct_tagged(&mut self, tag: i64, payload: MirOperand, point_ty: MirType, span: Span) -> MirOperand {
         self.construct_temp(
             MirAggregateKind::Point,
             MirAggregateFields::Ordered(vec![
-                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(0))),
-                MirAggregateItem::Operand(ordinal),
+                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(tag))),
+                MirAggregateItem::Operand(payload),
             ]),
             point_ty,
             span,
         )
+    }
+
+    pub(super) fn lower_mapping_closure(
+        &mut self,
+        params: &[radix_hir::HirParam],
+        ret: Option<&TypeId>,
+        err: Option<&TypeId>,
+        body: &HirExpression,
+        expr: &HirExpression,
+        space: &radix_types::SpaceRef,
+    ) -> Option<MirOperand> {
+        if self.is_device_lowering() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "device closure-backed mapping"));
+            return None;
+        }
+        let Some((domain, codomain)) = radix_hir::mapping_closure::mapping_operands(space, self.types) else {
+            self.errors
+                .push(MirError::not_yet(expr.span, "mapping closure operands"));
+            return None;
+        };
+        let return_ok = ret.is_none_or(|ret| matches!(self.normalized_type(*ret), Type::Point(actual) if self.types.space_refs_equal(actual, &codomain)));
+        if !return_ok
+            || err.is_some()
+            || !radix_hir::mapping_closure::admits(params, body, &domain, &codomain, self.types)
+        {
+            self.errors
+                .push(MirError::validation(expr.span, "mapping closure admission proof failed"));
+            return None;
+        }
+        let Some(plan) = closure_plan(body, params[0].def_id, &domain, &codomain, self.types) else {
+            self.errors
+                .push(MirError::not_yet(expr.span, "mapping closure expression shape"));
+            return None;
+        };
+        let (tag, payload) = match plan {
+            ClosurePlan::Leaf(ClosureLeaf::Identity) => (1, SpaceCount::ZERO),
+            ClosurePlan::Leaf(ClosureLeaf::Constant(n)) => (2, SpaceCount::from(u128::from(n))),
+            ClosurePlan::Branch { axis, yes, no } => {
+                let tag = i64::try_from(axis).ok()?.checked_add(3)?;
+                let base = SpaceCount::from(1_u128 << 65);
+                let high = &base * &SpaceCount::from(leaf_code(yes));
+                (tag, &high + &SpaceCount::from(leaf_code(no)))
+            }
+        };
+        let inf = self.mapping_inf()?;
+        let payload = self.mapping_constant(&payload, inf, expr.span);
+        let point_ty = self.expr_ty(expr)?;
+        Some(self.mapping_construct_tagged(tag, payload, point_ty, expr.span))
     }
 
     fn mapping_trap(&mut self, span: Span) {
@@ -270,36 +323,70 @@ impl FunctionBuilder<'_> {
             return None;
         };
         let function = self.lower_expr_value(callee)?;
-        let ordinal = self.mapping_payload(function, callee_ty, expr.span);
+        let function = self.assign_temp_place(MirValueKind::Operand(function), callee_ty, expr.span);
+        let mut tag = function.clone();
+        tag.projections
+            .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(0))));
+        let mut payload = function;
+        payload
+            .projections
+            .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(1))));
+        let tag = MirOperand::Place(tag);
+        let payload = MirOperand::Place(payload);
         let Some(inf) = self.mapping_inf() else {
             self.errors
                 .push(MirError::not_yet(expr.span, "mapping application requires inf type"));
             return None;
         };
+        let key_ty = self.expr_ty(&key.expr)?;
+        let key_value = self.lower_expr_value(&key.expr)?;
+        let key_place = self.assign_temp_place(MirValueKind::Operand(key_value), key_ty, key.expr.span);
+        let result_ty = self.expr_ty(expr)?;
+        let result = self.next_local_id();
+        self.storage.locals.push(MirLocalDecl {
+            id: result,
+            name: None,
+            ty: result_ty,
+            mutable: true,
+            span: expr.span,
+        });
+        let done = self.fresh_block(expr.span);
+        let indexed = self.fresh_block(expr.span);
+        let other = self.fresh_block(expr.span);
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let is_indexed = self.binary_temp(
+            MirBinOp::Eq,
+            tag.clone(),
+            MirOperand::Constant(MirConstant::Int(0)),
+            boolean,
+            expr.span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_indexed, then_block: indexed, else_block: other },
+            expr.span,
+        );
+        self.switch_to(indexed);
         let mut scratch = self.types.clone();
-        let Ok(key_mapping) = mapping_operands(&info.domain, &mut scratch) else {
-            self.errors.push(MirError::not_yet(
-                expr.span,
-                "mapping application requires a resolved input domain",
-            ));
-            return None;
-        };
-        let key_mapping = key_mapping.is_some();
-        let key_ordinal = if key_mapping {
-            let ty = self.expr_ty(&key.expr)?;
-            let value = self.lower_expr_value(&key.expr)?;
-            self.mapping_payload(value, ty, expr.span)
-        } else {
-            let Ok(Some(spec)) = self.types.resolve_space_ref_domain_readonly(&info.domain) else {
-                self.errors.push(MirError::not_yet(
-                    expr.span,
-                    "mapping application requires a concrete input domain",
-                ));
+        let key_mapping = match mapping_operands(&info.domain, &mut scratch) {
+            Ok(value) => value.is_some(),
+            Err(_) => {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "mapping key requires resolved operands"));
                 return None;
+            }
+        };
+        let key_ordinal = if key_mapping {
+            self.mapping_payload(MirOperand::Place(key_place.clone()), key_ty, expr.span)
+        } else {
+            let spec = match self.types.resolve_space_ref_domain_readonly(&info.domain) {
+                Ok(Some(spec)) => spec,
+                _ => {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "mapping key requires a resolved space domain"));
+                    return None;
+                }
             };
-            let key_ty = self.expr_ty(&key.expr)?;
-            let value = self.lower_expr_value(&key.expr)?;
-            self.lower_space_member_ordinal_operand(&spec, value, key_ty, expr.span)?
+            self.lower_space_member_ordinal_operand(&spec, MirOperand::Place(key_place.clone()), key_ty, key.expr.span)?
         };
         if inputs == SpaceCount::ZERO || outputs == SpaceCount::ZERO {
             self.errors
@@ -309,28 +396,218 @@ impl FunctionBuilder<'_> {
         let digit = if outputs == SpaceCount::ONE {
             self.mapping_constant(&SpaceCount::ZERO, inf, expr.span)
         } else {
-            self.mapping_digit(ordinal, key_ordinal, &inputs, &outputs, expr.span)?
+            self.mapping_digit(payload.clone(), key_ordinal, &inputs, &outputs, expr.span)?
         };
-        let result_ty = self.expr_ty(expr)?;
-        let Ok(output_mapping) = mapping_operands(&info.codomain, &mut scratch) else {
-            self.errors.push(MirError::not_yet(
-                expr.span,
-                "mapping application requires a resolved output domain",
-            ));
+        let indexed_result = self.mapping_result(&info.codomain, digit, result_ty, expr.span)?;
+        self.assign(MirPlace::local(result), indexed_result, result_ty, expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(done), expr.span);
+
+        self.switch_to(other);
+        let identity = self.fresh_block(expr.span);
+        let next = self.fresh_block(expr.span);
+        let is_identity = self.binary_temp(
+            MirBinOp::Eq,
+            tag.clone(),
+            MirOperand::Constant(MirConstant::Int(1)),
+            boolean,
+            expr.span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_identity, then_block: identity, else_block: next },
+            expr.span,
+        );
+        self.switch_to(identity);
+        if let Some(value) = self.mapping_identity(&info.domain, &info.codomain, &key_place, result_ty, expr.span) {
+            self.assign(MirPlace::local(result), value, result_ty, expr.span);
+            self.terminate_current(MirTerminatorKind::Goto(done), expr.span);
+        } else {
+            self.mapping_trap(expr.span);
+        }
+
+        self.switch_to(next);
+        let constant = self.fresh_block(expr.span);
+        let mut next = self.fresh_block(expr.span);
+        let is_constant = self.binary_temp(
+            MirBinOp::Eq,
+            tag.clone(),
+            MirOperand::Constant(MirConstant::Int(2)),
+            boolean,
+            expr.span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_constant, then_block: constant, else_block: next },
+            expr.span,
+        );
+        self.switch_to(constant);
+        let value = self.mapping_result(&info.codomain, payload.clone(), result_ty, expr.span)?;
+        self.assign(MirPlace::local(result), value, result_ty, expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(done), expr.span);
+
+        if let Ok(Some(spec)) = self.types.resolve_space_ref_domain_readonly(&info.domain) {
+            for (axis_index, axis) in spec.axes.iter().enumerate() {
+                if !matches!(self.types.get(axis.ty), Type::Primitive(Primitive::Bool)) {
+                    continue;
+                }
+                self.switch_to(next);
+                let branch = self.fresh_block(expr.span);
+                next = self.fresh_block(expr.span);
+                let axis_tag = i64::try_from(axis_index).ok()?.checked_add(3)?;
+                let matches = self.binary_temp(
+                    MirBinOp::Eq,
+                    tag.clone(),
+                    MirOperand::Constant(MirConstant::Int(axis_tag)),
+                    boolean,
+                    expr.span,
+                );
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: matches, then_block: branch, else_block: next },
+                    expr.span,
+                );
+                self.switch_to(branch);
+                let mut field = key_place.clone();
+                field.projections.push(MirProjection::Field(axis.name));
+                let yes = self.fresh_block(expr.span);
+                let no = self.fresh_block(expr.span);
+                let selected = self.next_local_id();
+                self.storage.locals.push(MirLocalDecl {
+                    id: selected,
+                    name: None,
+                    ty: inf,
+                    mutable: true,
+                    span: expr.span,
+                });
+                let select_done = self.fresh_block(expr.span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: MirOperand::Place(field), then_block: yes, else_block: no },
+                    expr.span,
+                );
+                self.switch_to(yes);
+                let base = self.mapping_constant(&SpaceCount::from(1_u128 << 65), inf, expr.span);
+                let code = self.binary_temp(MirBinOp::Div, payload.clone(), base, inf, expr.span);
+                self.assign(MirPlace::local(selected), code, inf, expr.span);
+                self.terminate_current(MirTerminatorKind::Goto(select_done), expr.span);
+                self.switch_to(no);
+                let base = self.mapping_constant(&SpaceCount::from(1_u128 << 65), inf, expr.span);
+                let code = self.binary_temp(MirBinOp::Mod, payload.clone(), base, inf, expr.span);
+                self.assign(MirPlace::local(selected), code, inf, expr.span);
+                self.terminate_current(MirTerminatorKind::Goto(select_done), expr.span);
+                self.switch_to(select_done);
+                self.mapping_selected_leaf(
+                    MirOperand::Place(MirPlace::local(selected)),
+                    &info,
+                    &key_place,
+                    result,
+                    result_ty,
+                    done,
+                    expr.span,
+                )?;
+            }
+        }
+        self.switch_to(next);
+        self.mapping_trap(expr.span);
+        self.switch_to(done);
+        Some(MirOperand::Place(MirPlace::local(result)))
+    }
+
+    fn mapping_result(
+        &mut self,
+        codomain: &radix_types::SpaceRef,
+        ordinal: MirOperand,
+        result_ty: MirType,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let mut scratch = self.types.clone();
+        let Ok(output_mapping) = mapping_operands(codomain, &mut scratch) else {
+            self.errors
+                .push(MirError::not_yet(span, "mapping application requires a resolved output domain"));
             return None;
         };
         if output_mapping.is_some() {
-            Some(self.mapping_construct(digit, result_ty, expr.span))
+            Some(self.mapping_construct(ordinal, result_ty, span))
         } else {
-            let Ok(Some(spec)) = self.types.resolve_space_ref_domain_readonly(&info.codomain) else {
-                self.errors.push(MirError::not_yet(
-                    expr.span,
-                    "mapping application requires a concrete output domain",
-                ));
+            let Ok(Some(spec)) = self.types.resolve_space_ref_domain_readonly(codomain) else {
+                self.errors
+                    .push(MirError::not_yet(span, "mapping application requires a concrete output domain"));
                 return None;
             };
-            self.lower_space_lookup_operand(&spec, digit, inf, result_ty, expr.span)
+            let inf = self.mapping_inf()?;
+            self.lower_space_lookup_operand(&spec, ordinal, inf, result_ty, span)
         }
+    }
+
+    fn mapping_selected_leaf(
+        &mut self,
+        code: MirOperand,
+        info: &SpaceMappingOperands,
+        key: &MirPlace,
+        result: MirLocalId,
+        result_ty: MirType,
+        done: MirBlockId,
+        span: Span,
+    ) -> Option<()> {
+        let inf = self.mapping_inf()?;
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let zero = self.mapping_constant(&SpaceCount::ZERO, inf, span);
+        let is_identity = self.binary_temp(MirBinOp::Eq, code.clone(), zero, boolean, span);
+        let identity = self.fresh_block(span);
+        let constant = self.fresh_block(span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_identity, then_block: identity, else_block: constant },
+            span,
+        );
+        self.switch_to(identity);
+        if let Some(value) = self.mapping_identity(&info.domain, &info.codomain, key, result_ty, span) {
+            self.assign(MirPlace::local(result), value, result_ty, span);
+            self.terminate_current(MirTerminatorKind::Goto(done), span);
+        } else {
+            self.mapping_trap(span);
+        }
+        self.switch_to(constant);
+        let one = self.mapping_constant(&SpaceCount::ONE, inf, span);
+        let ordinal = self.binary_temp(MirBinOp::Sub, code, one, inf, span);
+        let value = self.mapping_result(&info.codomain, ordinal, result_ty, span)?;
+        self.assign(MirPlace::local(result), value, result_ty, span);
+        self.terminate_current(MirTerminatorKind::Goto(done), span);
+        Some(())
+    }
+
+    fn mapping_identity(
+        &mut self,
+        domain: &radix_types::SpaceRef,
+        codomain: &radix_types::SpaceRef,
+        key: &MirPlace,
+        result_ty: MirType,
+        span: Span,
+    ) -> Option<MirOperand> {
+        if self.types.space_refs_equal(domain, codomain) {
+            return Some(MirOperand::Place(key.clone()));
+        }
+        if self.types.space_ref_subset(domain, codomain) != Some(true) {
+            return None;
+        }
+        let source = self
+            .types
+            .resolve_space_ref_domain_readonly(domain)
+            .ok()??;
+        let target = self
+            .types
+            .resolve_space_ref_domain_readonly(codomain)
+            .ok()??;
+        if source.axes.len() != target.axes.len() {
+            return None;
+        }
+        let mut fields = Vec::with_capacity(target.axes.len());
+        for (input, output) in source.axes.iter().zip(&target.axes) {
+            if input.name != output.name || !self.types.equals(input.ty, output.ty) {
+                return None;
+            }
+            let mut coordinate = key.clone();
+            coordinate
+                .projections
+                .push(MirProjection::Field(input.name));
+            fields.push(MirAggregateItem::Operand(MirOperand::Place(coordinate)));
+        }
+        Some(self.construct_temp(MirAggregateKind::Point, MirAggregateFields::Ordered(fields), result_ty, span))
     }
 
     fn mapping_digit(
@@ -397,4 +674,120 @@ impl FunctionBuilder<'_> {
         self.switch_to(done);
         Some(self.binary_temp(MirBinOp::Mod, MirOperand::Place(MirPlace::local(quotient)), base, inf, span))
     }
+}
+
+#[derive(Clone, Copy)]
+enum ClosureLeaf {
+    Identity,
+    Constant(u64),
+}
+
+enum ClosurePlan {
+    Leaf(ClosureLeaf),
+    Branch {
+        axis: usize,
+        yes: ClosureLeaf,
+        no: ClosureLeaf,
+    },
+}
+
+fn leaf_code(leaf: ClosureLeaf) -> u128 {
+    match leaf {
+        ClosureLeaf::Identity => 0,
+        ClosureLeaf::Constant(n) => u128::from(n) + 1,
+    }
+}
+
+fn closure_value(expr: &HirExpression) -> Option<&HirExpression> {
+    match &expr.kind {
+        radix_hir::HirExpressionKind::Block(block) => match (block.statements.as_slice(), &block.expr) {
+            ([], Some(value)) => closure_value(value),
+            ([stmt], None) => match &stmt.kind {
+                radix_hir::HirStatementKind::Return(Some(value)) => closure_value(value),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => Some(expr),
+    }
+}
+
+fn block_value(block: &radix_hir::HirBlock) -> Option<&HirExpression> {
+    match (block.statements.as_slice(), &block.expr) {
+        ([], Some(value)) => closure_value(value),
+        ([stmt], None) => match &stmt.kind {
+            radix_hir::HirStatementKind::Return(Some(value)) => closure_value(value),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn closure_leaf(
+    expr: &HirExpression,
+    param: DefId,
+    domain: &radix_types::SpaceRef,
+    codomain: &radix_types::SpaceRef,
+    types: &TypeTable,
+) -> Option<ClosureLeaf> {
+    use radix_hir::{HirExpressionKind as E, HirLiteral};
+    match &closure_value(expr)?.kind {
+        E::Path(id) if *id == param && types.space_ref_subset(domain, codomain) == Some(true) => {
+            Some(ClosureLeaf::Identity)
+        }
+        E::Index(object, index) => {
+            let Type::Space(id) = types.get(object.ty?) else {
+                return None;
+            };
+            if !types.space_refs_equal(&radix_types::SpaceRef::Named(*id), codomain) {
+                return None;
+            }
+            match index.kind {
+                E::Literal(HirLiteral::Int(n)) | E::Literal(HirLiteral::IntText { value: n, .. }) => {
+                    Some(ClosureLeaf::Constant(n))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn closure_plan(
+    expr: &HirExpression,
+    param: DefId,
+    domain: &radix_types::SpaceRef,
+    codomain: &radix_types::SpaceRef,
+    types: &TypeTable,
+) -> Option<ClosurePlan> {
+    use radix_hir::{HirExpressionKind as E, HirLiteral, HirUnOp};
+    let value = closure_value(expr)?;
+    if let Some(leaf) = closure_leaf(value, param, domain, codomain, types) {
+        return Some(ClosurePlan::Leaf(leaf));
+    }
+    let E::If { cond, then_block, then_catch: None, else_block: Some(other) } = &value.kind else {
+        return None;
+    };
+    let mut yes = closure_leaf(block_value(then_block)?, param, domain, codomain, types)?;
+    let mut no = closure_leaf(block_value(other)?, param, domain, codomain, types)?;
+    let mut condition = cond.as_ref();
+    while let E::Unary(HirUnOp::Not, inner) = &condition.kind {
+        std::mem::swap(&mut yes, &mut no);
+        condition = inner;
+    }
+    if let E::Literal(HirLiteral::Bool(b)) = condition.kind {
+        return Some(ClosurePlan::Leaf(if b { yes } else { no }));
+    }
+    let E::Field(base, name) = &condition.kind else {
+        return None;
+    };
+    if !matches!(base.kind, E::Path(id) if id == param) {
+        return None;
+    }
+    let spec = types.resolve_space_ref_domain_readonly(domain).ok()??;
+    let axis = spec
+        .axes
+        .iter()
+        .position(|axis| axis.name == *name && matches!(types.get(axis.ty), Type::Primitive(Primitive::Bool)))?;
+    Some(ClosurePlan::Branch { axis, yes, no })
 }

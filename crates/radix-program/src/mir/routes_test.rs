@@ -739,3 +739,207 @@ main {{
         );
     }
 }
+
+#[test]
+fn mapping_closures_match_indexed_points_across_calls_and_returns() {
+    let source = r#"
+space Bit { axis bool value ∈ [false, true] }
+space Logic = Bit → Bit
+fn forward(point<Logic> f) → point<Logic> ∴ f
+fn flip() → point<Logic> {
+    return fn (point<Bit> x) ∴ when x.value then Bit[0] else Bit[1]
+}
+fn observe(point<Logic> f) {
+    print f(Bit[0]).value
+    print f(Bit[1]).value
+}
+fn ordinary((signed) capture → signed f, signed n) → signed ∴ f(n)
+main {
+    let point<Logic> indexed ← Logic[2]
+    let point<Logic> closure ← fn (point<Bit> x) ∴ when x.value then Bit[0] else Bit[1]
+    observe(forward(indexed))
+    observe(forward(closure))
+    observe(forward(flip()))
+    let signed bias ← 5
+    print ordinary(fn (signed n) capture → signed ∴ n + bias, 7)
+}
+"#;
+    let (_dir, entry) = package("mapping-closure-calls-and-returns", source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert_eq!(
+        out.assert_ok(),
+        &["true", "false", "true", "false", "true", "false", "12"]
+    );
+}
+
+#[test]
+fn mapping_closures_apply_on_large_domain_without_materializing_mapping() {
+    let source = r#"
+space Line { axis size x ∈ 0 ‥ 4294967296 }
+space Transform = Line → Line
+fn forward(point<Transform> f) → point<Transform> ∴ f
+fn identity() → point<Transform> {
+    return fn (point<Line> x) ∴ x
+}
+fn zero() → point<Transform> {
+    return fn (point<Line> x) ∴ Line[0]
+}
+fn read(point<Transform> f, point<Line> x) → unsigned ∴ f(x).x
+main {
+    let point<Transform> id ← forward(identity())
+    let point<Transform> constant ← forward(zero())
+    print read(id, Line[0])
+    print read(id, Line[4294967295])
+    print read(constant, Line[0])
+    print read(constant, Line[4294967295])
+}
+"#;
+    let (_dir, entry) = package("mapping-closure-large-domain", source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert_eq!(out.assert_ok(), &["0", "4294967295", "0", "0"]);
+    with_interpreted_lowered_package_mir(
+        &Config::default(),
+        &entry,
+        &crate::test_support::test_mir_seams(),
+        |lowered| {
+            let types = lowered.validated.validation().types.as_table();
+            let mut tags = Vec::new();
+            for statement in lowered
+                .validated
+                .program()
+                .functions
+                .iter()
+                .flat_map(|function| &function.blocks)
+                .flat_map(|block| &block.statements)
+            {
+                let radix_mir::MirStatementKind::Construct { aggregate, .. } = &statement.kind
+                else {
+                    continue;
+                };
+                let radix_types::Type::Point(space) = types.get(aggregate.ty.semantic_id()) else {
+                    continue;
+                };
+                if radix_hir::mapping_closure::mapping_operands(space, types).is_none() {
+                    continue;
+                }
+                let radix_mir::MirAggregateFields::Ordered(fields) = &aggregate.fields else {
+                    panic!("mapping point has non-positional storage: {aggregate:?}");
+                };
+                assert_eq!(
+                    fields.len(),
+                    2,
+                    "mapping point must remain compact: {aggregate:?}"
+                );
+                if let radix_mir::MirAggregateItem::Operand(radix_mir::MirOperand::Constant(
+                    radix_mir::MirConstant::Int(tag),
+                )) = &fields[0]
+                {
+                    tags.push(*tag);
+                }
+            }
+            assert!(
+                tags.contains(&1) && tags.contains(&2),
+                "missing identity or constant mapping: {tags:?}"
+            );
+        },
+    )
+    .expect("inspect large mapping MIR");
+}
+
+#[test]
+fn mapping_closure_rejects_captures_and_unproved_results() {
+    for expression in [
+        "fn (point<Bit> x) ∴ captured",
+        "fn (point<Bit> x) ∴ Bit[2]",
+        "fn (point<Bit> x) → point<Other> ∴ Bit[0]",
+    ] {
+        let source = format!(
+            r#"
+space Bit {{ axis bool value ∈ [false, true] }}
+space Other {{ axis bool value ∈ [false, true] }}
+space Logic = Bit → Bit
+main {{
+    let point<Bit> captured ← Bit[0]
+    let point<Logic> f ← {expression}
+    print f(Bit[0]).value
+}}
+"#
+        );
+        let (_dir, entry) = package("mapping-closure-refused", &source);
+        let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+        assert!(
+            out.prepare_failed,
+            "accepted unproved mapping closure: {expression}: {out:?}"
+        );
+        assert!(
+            out.stderr.contains("E2040"),
+            "missing totality diagnostic: {out:?}"
+        );
+    }
+}
+
+#[test]
+fn mapping_closure_identity_widens_refined_domain() {
+    let source = r#"
+space Bit { axis bool value ∈ [false, true] }
+space TrueBit = Bit { without value ≡ false }
+space Widen = TrueBit → Bit
+main {
+    let point<Widen> identity ← fn (point<TrueBit> x) ∴ x
+    print identity(TrueBit[0]).value
+}
+"#;
+    let (_dir, entry) = package("mapping-closure-refined-identity", source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert_eq!(out.assert_ok(), &["true"]);
+}
+
+#[test]
+fn mapping_closure_wide_domain_keys_execute_once() {
+    let source = r#"
+space Bit { axis bool value ∈ [false, true] }
+space Wide64 {
+    axis unsigned a ∈ 0 ‥ 4294967296
+    axis unsigned b ∈ 0 ‥ 4294967296
+}
+space Wide96 {
+    axis unsigned a ∈ 0 ‥ 4294967296
+    axis unsigned b ∈ 0 ‥ 4294967296
+    axis unsigned c ∈ 0 ‥ 4294967296
+}
+space Wide128 {
+    axis unsigned a ∈ 0 ‥ 4294967296
+    axis unsigned b ∈ 0 ‥ 4294967296
+    axis unsigned c ∈ 0 ‥ 4294967296
+    axis unsigned d ∈ 0 ‥ 4294967296
+}
+space Map64 = Wide64 → Bit
+space Map96 = Wide96 → Bit
+space Map128 = Wide128 → Bit
+space Unit {}
+space UnitMap = Unit → Bit
+fn key96() → point<Wide96> {
+    print 96
+    return Wide96[0]
+}
+main {
+    let point<Map64> f64 ← fn (point<Wide64> x) ∴ Bit[1]
+    let point<Map96> f96 ← fn (point<Wide96> x) ∴ Bit[1]
+    let point<Map128> f128 ← fn (point<Wide128> x) ∴ Bit[1]
+    let point<Map128> indexed ← Map128[0]
+    let point<UnitMap> unit ← fn (point<Unit> x) ∴ Bit[1]
+    print f64(Wide64[0]).value
+    print f96(key96()).value
+    print f128(Wide128[0]).value
+    assert f128(Wide128[0]).value
+    print indexed(Wide128[0]).value
+    print unit(Unit[0]).value
+}
+"#;
+    let (_dir, entry) = package("mapping-closure-wide-domain", source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert_eq!(
+        out.assert_ok(),
+        &["true", "96", "true", "true", "false", "true"]
+    );
+}

@@ -1,7 +1,8 @@
 //! A deliberately small, structural totality proof for finite mapping closures.
 //!
 //! The proof admits no captures or calls. It accepts identity and constant
-//! ordinal lookups, and conditionals whose tests read a Boolean input axis.
+//! ordinal lookups in the exact codomain, and one conditional whose test reads
+//! a Boolean input axis. Nested conditional results are not admitted.
 //! All other operations fail closed. Handles must belong to `types`.
 
 use radix_types::{Primitive, SpaceRef, Type, TypeTable};
@@ -60,7 +61,7 @@ pub fn admits(
     {
         return false;
     }
-    result(body, param.def_id, domain, codomain, types, 0)
+    result(body, param.def_id, domain, codomain, types, 0, true)
 }
 
 fn result(
@@ -70,6 +71,7 @@ fn result(
     codomain: &SpaceRef,
     types: &TypeTable,
     depth: usize,
+    can_branch: bool,
 ) -> bool {
     if depth >= 128 {
         return false;
@@ -86,7 +88,7 @@ fn result(
                 return false;
             }
             let output = SpaceRef::Named(*space);
-            if types.space_ref_subset(&output, codomain) != Some(true) {
+            if !types.space_refs_equal(&output, codomain) {
                 return false;
             }
             let n = match index.kind {
@@ -101,16 +103,18 @@ fn result(
                 count > &radix_types::space_count::SpaceCount::from(u128::from(n))
             })
         }
-        E::Block(block) => result_block(block, param, domain, codomain, types, depth + 1),
+        E::Block(block) => {
+            result_block(block, param, domain, codomain, types, depth + 1, can_branch)
+        }
         E::If {
             cond,
             then_block,
             then_catch: None,
             else_block: Some(other),
-        } => {
+        } if can_branch => {
             condition(cond, param, domain, types, depth + 1)
-                && result_block(then_block, param, domain, codomain, types, depth + 1)
-                && result_block(other, param, domain, codomain, types, depth + 1)
+                && result_block(then_block, param, domain, codomain, types, depth + 1, false)
+                && result_block(other, param, domain, codomain, types, depth + 1, false)
         }
         _ => false,
     }
@@ -123,14 +127,15 @@ fn result_block(
     codomain: &SpaceRef,
     types: &TypeTable,
     depth: usize,
+    can_branch: bool,
 ) -> bool {
     if depth >= 128 || block.breakable.is_some() {
         return false;
     }
     match (block.statements.as_slice(), &block.expr) {
-        ([], Some(expr)) => result(expr, param, domain, codomain, types, depth + 1),
+        ([], Some(expr)) => result(expr, param, domain, codomain, types, depth + 1, can_branch),
         ([stmt], None) => {
-            matches!(&stmt.kind, HirStatementKind::Return(Some(expr)) if result(expr, param, domain, codomain, types, depth + 1))
+            matches!(&stmt.kind, HirStatementKind::Return(Some(expr)) if result(expr, param, domain, codomain, types, depth + 1, can_branch))
         }
         _ => false,
     }

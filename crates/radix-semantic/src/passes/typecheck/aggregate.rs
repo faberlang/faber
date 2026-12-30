@@ -446,7 +446,13 @@ impl TypeChecker<'_> {
         if let Some((mapping_ty, domain, codomain)) = mapping {
             // `capture` opts into an environment even when the current body
             // happens not to reference one. Admission is intentionally closed.
-            if self.resolver.clausura_qualifiers(hir_id).is_capturing
+            let return_exact = explicit_ret.is_none_or(|ret| {
+                expected_sig
+                    .as_ref()
+                    .is_some_and(|sig| self.types.equals(self.resolve_inferred_type(ret), sig.ret))
+            });
+            if !return_exact
+                || self.resolver.clausura_qualifiers(hir_id).is_capturing
                 || explicit_err.is_some()
                 || !radix_hir::mapping_closure::admits(params, body, &domain, &codomain, self.types)
             {

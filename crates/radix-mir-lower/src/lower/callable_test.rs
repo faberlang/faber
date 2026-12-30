@@ -33,17 +33,17 @@ fn point_typed_closures_cannot_lower_as_ordinary_closures_or_callbacks() {
                 .lower_clausura_expr(&[], None, None, &body, &closure)
                 .is_none()
         );
-        assert_eq!(
-            ordinary.errors[0].issue,
-            "unsupported_mir_lowering_closure_backed_mapping_points_not_yet"
-        );
+        assert!(!ordinary.errors.is_empty(), "malformed point closure must be diagnosed");
         let mut callback = FunctionBuilder::new(&types);
         assert!(
             callback
                 .lower_closure_function(&closure, MirType::semantic(ret))
                 .is_none()
         );
-        assert_eq!(callback.errors[0].issue, ordinary.errors[0].issue);
+        assert_eq!(
+            callback.errors[0].issue,
+            "unsupported_mir_lowering_closure_backed_mapping_points_not_yet"
+        );
     }
     let parameter = types.intern(Type::Param(Symbol(3)));
     let generic_alias = types.intern(Type::Alias(DefId(94), parameter));
@@ -65,6 +65,78 @@ fn point_typed_closures_cannot_lower_as_ordinary_closures_or_callbacks() {
         builder.errors[0].issue,
         "unsupported_mir_lowering_unresolved_applied_closure_type_not_yet"
     );
+}
+
+#[test]
+fn mapping_closure_is_refused_for_device_lowering() {
+    use radix_types::SpaceRef;
+
+    let mut types = TypeTable::new();
+    let space = SpaceRef::Mapping {
+        domain: Box::new(SpaceRef::Named(DefId(91))),
+        codomain: Box::new(SpaceRef::Named(DefId(92))),
+    };
+    let point = types.point(space);
+    let body = HirExpression { id: HirId(2), kind: HirExpressionKind::Empty, ty: Some(point), span: Span::default() };
+    let closure = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Closure(Vec::new(), None, None, Box::new(body.clone())),
+        ty: Some(point),
+        span: Span::default(),
+    };
+    let mut builder = FunctionBuilder::new(&types);
+    builder.context.kernel_lowering = KernelLowering::Device;
+    builder.device.role = Some(MirDeviceRole::Kernel);
+    assert!(
+        builder
+            .lower_clausura_expr(&[], None, None, &body, &closure)
+            .is_none()
+    );
+    assert_eq!(
+        builder.errors[0].issue,
+        "unsupported_mir_lowering_device_closure_backed_mapping_not_yet"
+    );
+}
+
+#[test]
+fn mapping_closure_rechecks_effectful_body_before_lowering() {
+    use radix_types::SpaceRef;
+
+    let mut types = TypeTable::new();
+    let domain = SpaceRef::Named(DefId(91));
+    let point = types.point(domain.clone());
+    let mapping = types.point(SpaceRef::Mapping { domain: Box::new(domain.clone()), codomain: Box::new(domain) });
+    let param = radix_hir::HirParam {
+        def_id: DefId(92),
+        name: Symbol(1),
+        ty: point,
+        mode: radix_hir::HirParamMode::Owned,
+        optional: false,
+        sponte: false,
+        default: None,
+        span: Span::default(),
+    };
+    let callee =
+        HirExpression { id: HirId(2), kind: HirExpressionKind::Path(DefId(93)), ty: None, span: Span::default() };
+    let body = HirExpression {
+        id: HirId(3),
+        kind: HirExpressionKind::Call(Box::new(callee), Vec::new(), Vec::new(), None),
+        ty: Some(point),
+        span: Span::default(),
+    };
+    let closure = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Closure(vec![param.clone()], None, None, Box::new(body.clone())),
+        ty: Some(mapping),
+        span: Span::default(),
+    };
+    let mut builder = FunctionBuilder::new(&types);
+    assert!(
+        builder
+            .lower_clausura_expr(&[param], None, None, &body, &closure)
+            .is_none()
+    );
+    assert!(builder.errors[0].message.contains("admission proof failed"));
 }
 
 #[test]
