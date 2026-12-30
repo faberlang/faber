@@ -568,7 +568,7 @@ fn convert_core(mut state.Emitter em, list<signed> parts, bool has_default) → 
 
     if dst_ty ≡ "d64" and src_ty ≡ "int" {
         # d64 is a signed 64-bit carrier scaled by 10^8; omit ERR017 when ctx is empty so string catch arms match.
-        if ctx ≡ "" then return "(lambda _n: Decimal(_n) if -(1 << 63) <= _n * 100000000 < (1 << 63) else (_ for _ in ()).throw(_Failure('text to integer conversion out of range', 65)))(§)"(emit_expr(mut em, source))
+        if ctx ≡ "" then return "_decimal_store((lambda _n: Decimal(_n) if -(1 << 63) <= _n * 100000000 < (1 << 63) else (_ for _ in ()).throw(_Failure('text to integer conversion out of range', 65)))(§))"(emit_expr(mut em, source))
 
         return "_decimal_store(Decimal(§), §)"(emit_expr(mut em, source), state.literal(ctx))
     }

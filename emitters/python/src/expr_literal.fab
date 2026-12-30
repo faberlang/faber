@@ -94,7 +94,7 @@ fn text_float(state.Emitter em, signed node, list<signed> ks, list<signed> lit) 
         }
     }
 
-    if width ≡ "d64" then return "Decimal(§)"(number)
+    if width ≡ "d64" then return "_decimal_store(Decimal(§))"(number)
 
     if width ≡ "f16" then return "_f16(_frac_to_f64(Fraction(§)))"(number)
 

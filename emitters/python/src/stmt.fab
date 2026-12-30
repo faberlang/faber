@@ -589,6 +589,8 @@ fn store_value_from(state.Emitter em, signed type_atom, signed src_expr_node, st
 
     if ty ≡ "bf16" then return "_bf16(§)"(value)
 
+    if ty ≡ "d64" then return "_decimal_store(§, §)"(value, state.literal(context))
+
     if ty ≡ "ranged-int" then return store_ranged_int(em, val_atom, value, context)
 
     if ty ≡ "witness-ranged-int" then return em.word(val_atom, value, context)

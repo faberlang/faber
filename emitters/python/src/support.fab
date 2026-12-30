@@ -730,24 +730,42 @@ fn prelude_tail() → string {
             return '0' if text in ('', '-0') else text
 
         def _decimal_sqrt(value):
+            if isinstance(value, bool) or not isinstance(value, (Decimal, int, float)):
+                return _trap('decimal sqrt of non-decimal value', 70, 'ERR032')
+            if isinstance(value, float):
+                if not math.isfinite(value):
+                    return _trap('decimal sqrt of non-finite value', 70, 'ERR032')
+                value = Decimal(str(value))
+            elif isinstance(value, int):
+                value = Decimal(value)
+            if not value.is_finite():
+                return _trap('decimal sqrt of non-finite value', 70, 'ERR032')
             if value < 0:
                 return _trap('decimal sqrt of negative value', 70, 'ERR032')
             parts = value.as_tuple()
-            scale = max(0, -parts.exponent)
+            scale = max(8, -parts.exponent)
             carrier = 0
             for digit in parts.digits:
                 carrier = carrier * 10 + digit
-            carrier *= 10 ** max(0, parts.exponent)
-            radicand = carrier * 10 ** scale
+            radicand = carrier * 10 ** (parts.exponent + 2 * scale)
             root = math.isqrt(radicand)
             if radicand - root * root > root:
                 root += 1
             return Decimal((0, tuple(int(digit) for digit in str(root)), -scale))
 
         def _decimal_store(value, context=''):
+            if isinstance(value, bool) or not isinstance(value, (Decimal, int, float)):
+                raise _Failure('value to decimal conversion failed', 65, 'ERR016')
+            if isinstance(value, float):
+                if not math.isfinite(value):
+                    raise _Failure('text to integer conversion failed', 65, 'ERR016')
+                value = Decimal(str(value))
+            elif isinstance(value, int):
+                value = Decimal(value)
+            if not value.is_finite():
+                raise _Failure('text to integer conversion failed', 65, 'ERR016')
             with localcontext() as ctx:
-                if value.is_finite():
-                    ctx.prec = max(ctx.prec, abs(value.adjusted()) + 32)
+                ctx.prec = max(ctx.prec, abs(value.adjusted()) + 32)
                 value = value.quantize(Decimal('0.00000001'), rounding=ROUND_HALF_EVEN)
                 scaled = value * 100000000
             if not -(1 << 63) <= scaled < (1 << 63):
