@@ -5,7 +5,7 @@ kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "comparison", "equality", "equality_tail", "literal", "nota_stmt"]
 category = "comparison"
 canonical = false
-summary = "Mixed numerus/fractus ordering (< >) executes at the widened float join."
+summary = "Mixed signed/fractus ordering (< >) executes at the widened float join."
 syntax = "<expression> < <expression> | <expression> > <expression>"
 related = ["≅", "comparatio", "fractus", "numerus"]
 locale = "en"
@@ -17,11 +17,11 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # =============================================================================
-# mixed-ordering-join — numerus/fractus ordering compares exact values
+# mixed-ordering-join — signed/fractus ordering compares exact values
 # =============================================================================
 #
 # What this teaches:
-#   • `numerus ≺ fractus` and `numerus ≻ fractus` compare the true
+#   • `signed ≺ fractus` and `signed ≻ fractus` compare the true
 #     mathematical values of both operands; no `↦` is needed to cross the
 #     integer and float families in a comparison.
 #   • The comparison is exact above 2^53 too: the integer side is never
@@ -36,7 +36,7 @@ import from "norma:console"
 # See also: ≅, comparatio, fractus, numerus
 # =============================================================================
 
-# operatores/mixed-ordering-join — numerus ≺ fractus ≻
+# operatores/mixed-ordering-join — signed ≺ fractus ≻
 #
 # WHY: a comparison stores nothing, so it crosses number families without a
 # conversion and answers with the true ordering. `9007199254740993` is not

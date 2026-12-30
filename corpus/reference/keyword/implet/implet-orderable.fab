@@ -23,12 +23,12 @@ import from "norma:console"
 #
 # What this teaches:
 #   • `Orderable<T>` lives in norma (`norma:order`) and has one method,
-#     `compare(T other) → int`: negative, zero, or positive.
+#     `compare(T other) → signed`: negative, zero, or positive.
 #   • A class opts in with `implements Orderable<Self>`. Then `≺ ≻ ≼ ≽` on
 #     that class call its `compare`, so the glyphs can never disagree.
 #   • `T implements Orderable<T>` bounds a generic; `≻` on `T` calls
 #     `compare` too.
-#   • int, float, string and instant conform without any code. float orders
+#   • signed, float, string and instant conform without any code. float orders
 #     by IEEE 754 totalOrder through the contract, so NaN sorts above every
 #     number (the bare glyphs on float stay IEEE: NaN compares false).
 #   • Tuples order lexicographically when every element is Orderable.

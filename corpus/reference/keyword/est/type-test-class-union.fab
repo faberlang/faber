@@ -23,9 +23,9 @@ import from "norma:console"
 # What this teaches:
 #   • Class unions — `A ∪ B` in a parameter lets `is A` / `is B` select the
 #     member, and the taken branch narrows so `v.x` / `v.s` typecheck.
-#   • Inline unions — `int ∪ string` needs no declaration; `not is` is the
+#   • Inline unions — `signed ∪ string` needs no declaration; `not is` is the
 #     spelled negation of a type test.
-#   • Generic parameters — `T` is erased, so `is int` tests the runtime tag.
+#   • Generic parameters — `T` is erased, so `is signed` tests the runtime tag.
 #   • Loops — a tested element narrows inside the loop body, and the
 #     `else then` arm covers the other member.
 #

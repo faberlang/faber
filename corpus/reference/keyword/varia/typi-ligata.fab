@@ -39,7 +39,7 @@ import from "norma:console"
 #   bindingStmt :← ('varia' | 'sit') type ident '←' expr
 #
 # EXPECTED OUTPUT:
-#   Prints initial and updated values for numerus, textus, bivalens, and fractus.
+#   Prints initial and updated values for signed, textus, bivalens, and fractus.
 
 main {
     # --- Typed immutable declarations ---

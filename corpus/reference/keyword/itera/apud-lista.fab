@@ -23,7 +23,7 @@ import from "norma:console"
 # What this teaches:
 #   • the `at` names are exactly what goes in the index brackets to get the
 #     element back: `days[i]` is `day`, so `at [i]` binds the position
-#   • a lista is rank 1 — one name, bound as a `numerus` counting from 0
+#   • a lista is rank 1 — one name, bound as a `signed` counting from 0
 #
 # Common mistakes:
 #   • writing `at [i, j]` over `list<list<T>>` — a list of lists is still

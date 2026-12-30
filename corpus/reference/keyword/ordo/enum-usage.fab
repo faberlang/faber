@@ -34,7 +34,7 @@ import from "norma:console"
 #
 # Common mistakes:
 #   • Comparing an enum value with a number — enum values are not integers
-#     here; read the number with `↦ int` (see enum-values).
+#     here; read the number with `↦ signed` (see enum-values).
 #   • Writing `=` for a run-time store — re-pointing a name is `←`.
 #
 # See also: ordo, genus

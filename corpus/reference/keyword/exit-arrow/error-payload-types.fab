@@ -16,14 +16,14 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # =============================================================================
-# ⇥ — A failable function's error channel carries an int, a bool or a class value, and the handler reads the payload.
+# ⇥ — A failable function's error channel carries a signed, a bool or a class value, and the handler reads the payload.
 # =============================================================================
 #
 # What this teaches:
 #   • `⇥ E` names the payload type, and `throw` carries a value of that
-#     type: `⇥ int`, `⇥ bool` and `⇥ Failure` all work
+#     type: `⇥ signed`, `⇥ bool` and `⇥ Failure` all work
 #   • A `do … catch err` handler receives the payload as `err` with its
-#     own type: an `int` adds, a `bool` tests, a class value reads its
+#     own type: a `signed` adds, a `bool` tests, a class value reads its
 #     fields
 #   • A call that does not fail still returns its normal value, and the
 #     handler does not run

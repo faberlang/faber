@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "arithmetic"
 canonical = true
 summary = "An integer power never has a negative exponent: a constant one is a compile error, any other traps."
-syntax = "<numerus>.power(<numerus>)"
+syntax = "<signed>.power(<signed>)"
 related = ["numerus", "fractus", "wrapping"]
 locale = "en"
 

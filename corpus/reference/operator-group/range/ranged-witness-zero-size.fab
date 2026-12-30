@@ -25,7 +25,7 @@ import from "norma:console"
 # =============================================================================
 #
 # N is zero, so the inclusive high end is N - 1: below zero. The peeled witness
-# end crosses the shape bridge as numerus, and the empty range traps at the
+# end crosses the shape bridge as signed, and the empty range traps at the
 # store instead of failing in the bridge.
 # =============================================================================
 

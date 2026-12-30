@@ -22,7 +22,7 @@ import from "norma:console"
 #
 # What this teaches:
 #   • Generic aliases — an alias declared with type parameters names a family of types
-#   • Applying an alias to type arguments — `Pairs<int>` expands like its body `list<int>`
+#   • Applying an alias to type arguments — `Pairs<signed>` expands like its body `list<signed>`
 #
 # Common mistakes:
 #   • treating an alias as a new type — a typus alias is transparent, not nominal

@@ -56,7 +56,7 @@ fn imprime(ref string label) → void {
     console.out ⇇ "§\n"(label)
 }
 
-# --- Mutable borrow: double the caller's numerus in place ---
+# --- Mutable borrow: double the caller's signed in place ---
 
 fn duplica(mut signed value) → void {
     value ← value * 2

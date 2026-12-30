@@ -32,7 +32,7 @@ import from "norma:console"
 
 # Inline value unions and discerne on discretio
 #
-# typus Valor = numerus ∪ textus models a non-nullable ad-hoc union.
+# typus Valor = signed ∪ textus models a non-nullable ad-hoc union.
 # discretio + discerne handles tagged variants with payloads.
 #
 # GRAMMAR:

@@ -17,14 +17,14 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # =============================================================================
-# apud proven index — host `at [i]` binders carry `trapping<int, 0 ‥ E>`.
+# apud proven index — host `at [i]` binders carry `trapping<signed, 0 ‥ E>`.
 # =============================================================================
 #
 # What this teaches:
 #   • host `at [i]` over a tensor or matrix with definite axis extents types
-#     each coordinate binder as `trapping<int, 0 ‥ E>`
+#     each coordinate binder as `trapping<signed, 0 ‥ E>`
 #   • the binder's range type proves `other[i]` and `mat[[r, c]]` in bounds
-#   • `int` is admitted as a range width for ranged policy types (`trapping<int, 0 ‥ E>`)
+#   • `signed` is admitted as a range width for ranged policy types (`trapping<signed, 0 ‥ E>`)
 #
 # See also: apud, itera, trapping<W, lo ‥ hi>
 # =============================================================================

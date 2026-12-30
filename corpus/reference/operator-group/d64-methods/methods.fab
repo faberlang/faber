@@ -26,7 +26,7 @@ import from "norma:console"
 #     `1.5.sign()` is `1`, and `0.0.sign()` is `0` (design note prints it as `0`).
 #   • `power` is exact at the scaled carrier — `a.power(2)` squares 1.5
 #     exactly and stores `2.25`, not a float approximation, because the
-#     exponent runs at plain `numerus` over the exact 128-bit product and the
+#     exponent runs at plain `signed` over the exact 128-bit product and the
 #     slot rounds once, half-even, to scale 8. A negative exponent is
 #     `power_exponent_negative` on an integer receiver.
 #   • `minimum`, `maximum`, `abs`, `⊔` and `⊓` are the same numeric method

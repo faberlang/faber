@@ -7,7 +7,7 @@ category = "reduction"
 grammar = ["carried_reducta_expr"]
 canonical = false
 summary = "`redde nulla` statum optionalem ad `nihil` promovet et iterationem pergit, distincte a `siste`."
-syntax = "sit numerus ∪ nihil res ← reducta ex xs fer 1 ut acc sit x { redde nulla }"
+syntax = "sit signatus ∪ nihil res ← reducta ex xs fer 1 ut acc sit x { redde nulla }"
 related = ["reducta", "nihil"]
 
 [case.targets.c]

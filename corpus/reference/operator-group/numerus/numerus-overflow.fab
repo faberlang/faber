@@ -5,8 +5,8 @@ kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "additive_expr", "multiplicative_expr", "expression", "literal", "nota_stmt"]
 category = "arithmetic"
 canonical = true
-summary = "Numerus arithmetic is exact; a value that does not fit its slot traps at the store."
-syntax = "<numerus> + <numerus>"
+summary = "Signed arithmetic is exact; a value that does not fit its slot traps at the store."
+syntax = "<signed> + <signed>"
 related = ["+", "numerus"]
 locale = "en"
 
@@ -21,7 +21,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # =============================================================================
-# numerus — Numerus arithmetic is exact; a value that does not fit traps at the store.
+# numerus — Integer arithmetic is exact; a value that does not fit traps at the store.
 # =============================================================================
 #
 # What this teaches:
@@ -38,7 +38,7 @@ import from "norma:console"
 #   • Expecting `max + 1` to wrap to the minimum, or to trap where it is computed.
 #   • Expecting the store trap to be recoverable with `fac … cape` — an implicit
 #     store trap is not in the `⇥` channel; use `↦ … ⊥` for a recoverable check.
-#   • Expecting numerus to wrap like modular words — use `wrapping<W>` for that.
+#   • Expecting signed to wrap like modular words — use `wrapping<W>` for that.
 #
 # See also: +, numerus, wrapping
 # =============================================================================
@@ -46,7 +46,7 @@ import from "norma:console"
 # numerus-overflow — exact arithmetic, checked store
 #
 # POLICY:
-#   Bare `numerus` is i64. Integer arithmetic is exact. The policy of the
+#   Bare `signed` is i64. Integer arithmetic is exact. The policy of the
 #   destination slot is applied where a value lands in it, and a trapping slot
 #   aborts on a value that does not fit. No arithmetic wraps silently.
 

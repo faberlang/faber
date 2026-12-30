@@ -22,8 +22,8 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • Migrate `lambda int x: x * 2` or `int x ∴ x * 2` to
-#     `fn (int x) ∴ x * 2` (la `functio (numerus x) ∴ x * 2`).
+#   • Migrate `lambda signed x: x * 2` or `signed x ∴ x * 2` to
+#     `fn (signed x) ∴ x * 2` (la `functio (signatus x) ∴ x * 2`).
 #   • Parentheses are required for every anonymous function parameter list.
 #   • The old heads are retired, not alternate accepted syntax.
 #

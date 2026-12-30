@@ -21,7 +21,7 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • `at [i]` on a rank-1 tensor binds the lane index as a `numerus`
+#   • `at [i]` on a rank-1 tensor binds the lane index as a `signed`
 #     alongside the element — one statement, no nested `from range` loop
 #   • the coordinate is outer-first by construction: rank 1 has exactly one
 #     axis, so the flattening order is the axis itself

@@ -17,11 +17,11 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # =============================================================================
-# functio — Failable function-value callback: (string, int) → Tensor ⇥ LookupError
+# functio — Failable function-value callback: (string, signed) → Tensor ⇥ LookupError
 # =============================================================================
 #
 # What this teaches:
-#   • A named (string, int) → tensor<f32, [1]> ⇥ LookupError callback keeps E
+#   • A named (string, signed) → tensor<f32, [1]> ⇥ LookupError callback keeps E
 #     as a function value. Call-through from a ⇥ LookupError apply site
 #     propagates the throw (Rust Result + ?).
 #   • Related keywords: functio, ⇥, iace, redde
@@ -35,7 +35,7 @@ import from "norma:console"
 
 # functio failable-fn-value — named callback throw through a function-typed parameter
 #
-# (string, int) → tensor<f32, [1]> ⇥ LookupError
+# (string, signed) → tensor<f32, [1]> ⇥ LookupError
 # apply(lookup, name, layer) re-throws lookup's ⇥ without fac/cape.
 #
 # GRAMMAR:

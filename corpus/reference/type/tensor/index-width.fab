@@ -22,7 +22,7 @@ import from "norma:console"
 #
 # What this teaches:
 #   • Index width flexibility — `accipe` and `ponde` accept any i64-fit integer list type
-#   • GPU integration — u32 thread ids flow directly without a bare-numerus detour
+#   • GPU integration — u32 thread ids flow directly without a bare-signed detour
 #
 # Common mistakes:
 #   • using u64 index values before a checked conversion policy exists — u64 is rejected for index vectors
@@ -43,7 +43,7 @@ import from "norma:console"
 #   tensorIndexVector :← lista<i64-fit integer>  (accepted at NumerusArray intrinsic slots)
 #
 # WHY:
-#   GPU thread ids are u32; forcing a bare-numerus detour broke the KIR source
+#   GPU thread ids are u32; forcing a bare-signed detour broke the KIR source
 #   shape. The exception is structural (i64-fit lista<integer>), not a lattice
 #   widening.
 #
@@ -53,7 +53,7 @@ import from "norma:console"
 main {
     mut tf32[4] input ← tf32[4] {}
 
-    # u32 thread id flowing directly into accipe — no bare-numerus detour.
+    # u32 thread id flowing directly into accipe — no bare-signed detour.
     let u32 index ← 1
     let f32 first ← input.get([index]) ⊥ 0.0
     input.set([index], 9.0)

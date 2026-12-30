@@ -48,7 +48,7 @@ import from "norma:console"
 #
 # Common mistakes:
 #   • Writing a big literal into a bounded or unannotated slot — the value
-#     does not fit `numerus`; declare the slot `inf`.
+#     does not fit `signed`; declare the slot `inf`.
 #   • Expecting `u64 - u64` to be `inf` — it stays `i64`. Opt in by widening
 #     an operand: `(a ↦ inf) - b`.
 #   • Using `inf` for a tensor element or in a kernel — both are host-only

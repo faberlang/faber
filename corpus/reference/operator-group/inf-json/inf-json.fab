@@ -28,7 +28,7 @@ import from "norma:console"
 #     bare number, never a string and never a rounded float.
 #
 # Common mistakes:
-#   • Reading a big integer as `numerus` — it needs the `inf` slot.
+#   • Reading a big integer as `signed` — it needs the `inf` slot.
 #
 # See also: inf, valor, json, ↦, ⊥
 # =============================================================================
