@@ -1189,6 +1189,8 @@ mod not_yet_issue_test;
 #[cfg(test)]
 mod policy_float_test;
 #[cfg(test)]
+mod reduction_test;
+#[cfg(test)]
 mod sort_test;
 #[cfg(test)]
 mod target_import_coercion_test;

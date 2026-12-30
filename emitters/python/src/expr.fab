@@ -2457,7 +2457,9 @@ fn tensor_axis_reduction(mut state.Emitter em, signed src_node, signed type_atom
         body ← emit_block_expr(mut em, parts[10])
     }
 
-    let _ res_ty ← when em.type_name(hir.parse_int_atom(em.tree, type_atom)) ≡ "tensor" then expr_values.tensor_elem(em, type_atom) else element
+    let _ res_is_tensor ← em.type_name(hir.parse_int_atom(em.tree, type_atom)) ≡ "tensor"
+    let _ res_elem_atom ← when res_is_tensor then em.tensor_fields(type_atom)[1] else em.tensor_fields(src_kids[3])[1]
+    let _ res_ty ← when res_is_tensor then expr_values.tensor_elem(em, type_atom) else element
     let _ group_vals ← "[(lambda §: §)(§) §§]"(elem_binder, body, flat_expr, inner_loops.join(" "), filt)
     mut string agg ← ""
 
@@ -2471,7 +2473,8 @@ fn tensor_axis_reduction(mut state.Emitter em, signed src_node, signed type_atom
         agg ← when ¬ hir.is_nil(em.tree, parts[10]) or element ≡ "bool" then "sum(1 for _v in § if _v)"(group_vals) else "len(§)"(group_vals)
     }
     else {
-        agg ← expr_methods.reduction_op_expr(op, res_ty, group_vals)
+        let _ agg_ty ← when op ≡ "product" then em.type_name(hir.parse_int_atom(em.tree, res_elem_atom)) else res_ty
+        agg ← expr_methods.reduction_op_expr(op, agg_ty, group_vals, expr_values.elem_bit_width(em, res_elem_atom), expr_values.elem_is_signed(em, res_elem_atom))
     }
 
     mut list<string> outer_loops ← []
@@ -3288,7 +3291,11 @@ fn tensor_call(mut state.Emitter em, signed call_node, signed result_type, signe
     }
 
     let _ base ← emit_expr(mut em, parts[1])
-    return expr_tensor.emit_tensor_method_ex(em, operation, shape, dims, element, type_args, base, args, arg_types, arg_markers, arg_elems)
+    let _ elem_atom ← em.tensor_fields(type_atom)[1]
+    let _ elem_ty_name ← em.type_name(hir.parse_int_atom(em.tree, elem_atom))
+    let _ elem_bits ← expr_values.elem_bit_width(em, elem_atom)
+    let _ elem_is_signed ← expr_values.elem_is_signed(em, elem_atom)
+    return expr_tensor.emit_tensor_method_ex(em, operation, shape, dims, element, type_args, base, args, arg_types, arg_markers, arg_elems, elem_ty_name, elem_bits, elem_is_signed)
 }
 
 fn register_binary(mut state.Emitter em, signed result_atom, string op, signed lhs_node, signed rhs_node, string left_type, string right_type) → string ⇥ string {
