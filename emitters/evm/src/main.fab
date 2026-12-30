@@ -98,30 +98,14 @@ main {
         process.exit_process(65)
     }
 
-    mut sexp.Tree htree ← sexp.Tree { nodes ← [], kids ← [], root ← 0 }
+    let hir.HirAdmission admission ← hir.decode_hir(hir_section)
 
-    do {
-        htree ← sexp.parse(hir_section)
-    }
-    catch err {
-        protocol.write_refusal("refusal", "sexp", "evm_sexp_error", "hir-sexp", sexp.describe(err))
+    if ¬ admission.ok {
+        protocol.write_refusal("refusal", admission.category, admission.issue, admission.shape, admission.message)
         process.exit_process(65)
     }
 
-    let list<signed> hroot_kids ← sexp.kids_of(htree, htree.root)
-
-    if hroot_kids.length() ≡ 0 or mir.head_sym(htree, htree.root) ≢ "artifact" {
-        protocol.write_refusal("refusal", "schema", "evm_schema_error", "hir", "expected top-level (artifact ...) form")
-        process.exit_process(65)
-    }
-
-    let signed hir_schema ← hir.hir_schema_version(htree, htree.root)
-
-    if hir_schema ≢ hir.HIR_SCHEMA_VERSION {
-        protocol.write_refusal("refusal", "schema", "evm_hir_schema_unsupported", "hir", "expected HIR schema §, got §"(hir.HIR_SCHEMA_VERSION, hir_schema))
-        process.exit_process(65)
-    }
-
+    let sexp.Tree htree ← admission.tree
     let list<signed> type_nodes ← hir.extract_type_nodes(htree, htree.root)
     let list<string> interner ← hir.extract_interner(htree, htree.root)
 
