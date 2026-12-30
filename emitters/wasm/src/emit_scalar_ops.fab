@@ -339,7 +339,14 @@ fn emit_bool_binop(mut es.FnState st, mut es.EmitErr err, string raw_op) → voi
 }
 
 @ public
-fn emit_wide_binary_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string raw_op, signed width) → void {
+fn emit_wide_binary_op(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    mut es.EmitErr err,
+    string raw_op,
+    signed width,
+    bool unsigned_result
+) → void {
     let string op ← eo.normalize_eq_op(raw_op)
 
     if eo.is_fuzzy_eq_op(op) {
@@ -364,17 +371,20 @@ fn emit_wide_binary_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err,
         return
     }
 
+    # Bit 0x200 tells `__faber_rt_v1_wide_op` to validate and return an unsigned u64 bit pattern when width is 0.
+    let signed op_flag ← when width ≡ 0 and unsigned_result then 0x200 else 0
+
     switch op {
-        case "add" { st.i32_const(binary.OP_I64_ADD) }
-        case "sub" { st.i32_const(binary.OP_I64_SUB) }
-        case "mul" { st.i32_const(binary.OP_I64_MUL) }
-        case "div", "floor-div" { st.i32_const(binary.OP_I64_DIV_S) }
-        case "mod", "rem" { st.i32_const(binary.OP_I64_REM_S) }
-        case "bit-and" { st.i32_const(binary.OP_I64_AND) }
-        case "bit-or" { st.i32_const(binary.OP_I64_OR) }
-        case "bit-xor" { st.i32_const(binary.OP_I64_XOR) }
-        case "shl" { st.i32_const(binary.OP_I64_SHL) }
-        case "shr" { st.i32_const(binary.OP_I64_SHR_S) }
+        case "add" { st.i32_const(binary.OP_I64_ADD ∨ op_flag) }
+        case "sub" { st.i32_const(binary.OP_I64_SUB ∨ op_flag) }
+        case "mul" { st.i32_const(binary.OP_I64_MUL ∨ op_flag) }
+        case "div", "floor-div" { st.i32_const(binary.OP_I64_DIV_S ∨ op_flag) }
+        case "mod", "rem" { st.i32_const(binary.OP_I64_REM_S ∨ op_flag) }
+        case "bit-and" { st.i32_const(binary.OP_I64_AND ∨ op_flag) }
+        case "bit-or" { st.i32_const(binary.OP_I64_OR ∨ op_flag) }
+        case "bit-xor" { st.i32_const(binary.OP_I64_XOR ∨ op_flag) }
+        case "shl" { st.i32_const(binary.OP_I64_SHL ∨ op_flag) }
+        case "shr" { st.i32_const(binary.OP_I64_SHR_S ∨ op_flag) }
         default {
             err.set_err("wasm_unsupported_binop_not_yet", op, "unsupported wide integer operation")
             return

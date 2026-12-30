@@ -2288,6 +2288,7 @@ fn emit_wide_binary_op_in(
     mut es.EmitErr err,
     string raw_op,
     signed width,
+    bool unsigned_result,
     signed lhs_node,
     signed rhs_node
 ) → void {
@@ -2299,12 +2300,15 @@ fn emit_wide_binary_op_in(
         let list<signed> lmw ← et.modular_word_spec(htree, type_nodes, mut resolved_types, lty)
         let list<signed> rmw ← et.modular_word_spec(htree, type_nodes, mut resolved_types, rty)
         let bool is_mod ← lmw[0] ≻ 0 or rmw[0] ≻ 0
-        st.i32_const(when is_mod then binary.OP_I64_REM_S else 0x181)
+        # Bit 0x200 tells `__faber_rt_v1_wide_op` to validate and return an unsigned u64 bit pattern when width is 0.
+        let signed op_flag ← when width ≡ 0 and unsigned_result then 0x200 else 0
+        let signed base_op ← when is_mod then binary.OP_I64_REM_S else 0x181
+        st.i32_const(base_op ∨ op_flag)
         st.i32_const(width)
         st.call(mod.imp_wide_op)
         es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
         return
     }
 
-    eso.emit_wide_binary_op(mut st, mod, mut err, raw_op, width)
+    eso.emit_wide_binary_op(mut st, mod, mut err, raw_op, width, unsigned_result)
 }
