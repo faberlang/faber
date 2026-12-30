@@ -193,6 +193,10 @@ pub enum RowParam {
     Mask(String, ScalarType),
     /// The dynamic epsilon scalar.
     Epsilon(String, ScalarType),
+    /// Second input operand of a fused residual addition (`input + rhs`).
+    ResidualRhs(String, ScalarType),
+    /// Output buffer receiving the fused residual sum (`input + rhs`).
+    ResidualOutput(String, ScalarType),
     /// A logical extent the dispatcher binds.
     Extent {
         buffer: String,
@@ -359,6 +363,8 @@ pub fn build(
     };
     let mut input = None;
     let mut output = None;
+    let mut residual_rhs = None;
+    let mut residual_output = None;
     let mut gamma = None;
     let mut beta = None;
     let mut mask = None;
@@ -411,6 +417,23 @@ pub fn build(
                 }
                 epsilon_scalar = Some((kernel.scalar(name, *elem), widen(*elem)?));
             }
+            RowParam::ResidualRhs(name, elem) => {
+                if residual_rhs.is_some() {
+                    return Err(shape("duplicate residual rhs parameter"));
+                }
+                residual_rhs = Some((kernel.buffer(name, *elem, Access::Read), widen(*elem)?));
+            }
+            RowParam::ResidualOutput(name, elem) => {
+                if residual_output.is_some() {
+                    return Err(shape("duplicate residual output parameter"));
+                }
+                loaded(*elem)?;
+                residual_output = Some((
+                    kernel.buffer(name, *elem, Access::Write),
+                    name.clone(),
+                    *elem,
+                ));
+            }
             RowParam::Extent { buffer, axis } => {
                 kernel.extent(buffer, *axis);
             }
@@ -418,6 +441,13 @@ pub fn build(
     }
     let input = input.ok_or(shape("no input parameter"))?;
     let (output, output_name, output_elem) = output.ok_or(shape("no output parameter"))?;
+    if residual_rhs.is_some() != residual_output.is_some() {
+        return Err(shape("residual add requires both rhs and residual output"));
+    }
+    if residual_rhs.is_some() && !matches!(spec.kind, RowKind::RmsNorm | RowKind::LayerNorm { .. })
+    {
+        return Err(shape("residual add is only supported for normalizations"));
+    }
     let epsilon = match (&spec.kind, spec.epsilon, epsilon_scalar) {
         (RowKind::RmsNorm | RowKind::LayerNorm { .. }, Some(Epsilon::Literal(value)), None) => {
             Some(epsilon_literal(value, compute))
@@ -548,6 +578,10 @@ pub fn build(
     let value = |j: Expr| -> Expr {
         let at = flat(j);
         let x = computed(input.load(at.clone()), input_ty, compute);
+        let x = match &residual_rhs {
+            Some((rhs, rhs_ty)) => add(x, computed(rhs.load(at.clone()), *rhs_ty, compute)),
+            None => x,
+        };
         let x = match &scaled {
             Some(factor) => mul(x, factor.clone()),
             None => x,
@@ -646,10 +680,26 @@ pub fn build(
             let mean = k.bind(div(sumsq, width_f.clone()));
             let eps = epsilon.clone().unwrap_or_else(|| lit(0.0));
             let scale = k.bind(div(lit(1.0), math1(MathFn::Sqrt, add(mean, eps))));
-            write(k, width.clone(), &|j| {
-                let g = affine(&gamma, j.clone()).unwrap_or_else(|| lit(1.0));
-                mul(mul(value(j), scale.clone()), g)
-            });
+            if let Some((res, _, _)) = &residual_output {
+                k.if_then(live.clone(), |k| {
+                    k.for_range(
+                        lane.clone(),
+                        width.clone(),
+                        Size::lit(u64::from(row_lanes)),
+                        |k, j| {
+                            let x = value(j.clone());
+                            k.store(res.at(flat(j.clone())), x.clone());
+                            let g = affine(&gamma, j.clone()).unwrap_or_else(|| lit(1.0));
+                            k.store(output.at(flat(j)), mul(mul(x, scale.clone()), g));
+                        },
+                    );
+                });
+            } else {
+                write(k, width.clone(), &|j| {
+                    let g = affine(&gamma, j.clone()).unwrap_or_else(|| lit(1.0));
+                    mul(mul(value(j), scale.clone()), g)
+                });
+            }
         }
         RowKind::LayerNorm { .. } => {
             let total = fold(k, FoldOp::Sum, &value);
@@ -659,20 +709,63 @@ pub fn build(
             let var = k.bind(div(spread, width_f.clone()));
             let eps = epsilon.clone().unwrap_or_else(|| lit(0.0));
             let scale = k.bind(div(lit(1.0), math1(MathFn::Sqrt, add(var, eps))));
-            write(k, width.clone(), &|j| {
-                let mut y = mul(deviation(j.clone()), scale.clone());
-                if let Some(g) = affine(&gamma, j.clone()) {
-                    y = mul(y, g);
-                }
-                if let Some(b) = affine(&beta, j.clone()) {
-                    y = add(y, b);
-                }
-                y
-            });
+            if let Some((res, _, _)) = &residual_output {
+                k.if_then(live.clone(), |k| {
+                    k.for_range(
+                        lane.clone(),
+                        width.clone(),
+                        Size::lit(u64::from(row_lanes)),
+                        |k, j| {
+                            let x = value(j.clone());
+                            k.store(res.at(flat(j.clone())), x.clone());
+                            let mut y = mul(sub(x, mean.clone()), scale.clone());
+                            if let Some(g) = affine(&gamma, j.clone()) {
+                                y = mul(y, g);
+                            }
+                            if let Some(b) = affine(&beta, j.clone()) {
+                                y = add(y, b);
+                            }
+                            k.store(output.at(flat(j)), y);
+                        },
+                    );
+                });
+            } else {
+                write(k, width.clone(), &|j| {
+                    let mut y = mul(deviation(j.clone()), scale.clone());
+                    if let Some(g) = affine(&gamma, j.clone()) {
+                        y = mul(y, g);
+                    }
+                    if let Some(b) = affine(&beta, j.clone()) {
+                        y = add(y, b);
+                    }
+                    y
+                });
+            }
         }
     });
 
-    let out_bytes = u64::from(output_elem.size_bytes());
+    let owned_write = |name: String, elem: ScalarType| {
+        let bytes = u64::from(elem.size_bytes());
+        OwnedWrite {
+            target: WriteTarget::Buffer(name),
+            order: radix_kir::UnitOrder::Ascending,
+            bytes_per_unit: Size::Mul(
+                Box::new(Size::lit(u64::from(rows_per_group) * bytes)),
+                Box::new(spec.width.clone()),
+            ),
+            total_bytes: Size::Mul(
+                Box::new(Size::Mul(
+                    Box::new(Size::lit(bytes)),
+                    Box::new(spec.rows.clone()),
+                )),
+                Box::new(spec.width.clone()),
+            ),
+        }
+    };
+    let mut owned = vec![owned_write(output_name, output_elem)];
+    if let Some((_, res_name, res_elem)) = residual_output {
+        owned.push(owned_write(res_name, res_elem));
+    }
     let mut program = ProgramBuilder::new(&name, target, tier);
     program.determinism(spec.determinism);
     if class == RowClass::Narrow {
@@ -701,21 +794,7 @@ pub fn build(
     program.span(StageSpan::SplitWorkgroups {
         range: ROW_WINDOW.to_owned(),
         workgroups_per_unit: 1,
-        owned: vec![OwnedWrite {
-            target: WriteTarget::Buffer(output_name),
-            order: radix_kir::UnitOrder::Ascending,
-            bytes_per_unit: Size::Mul(
-                Box::new(Size::lit(u64::from(rows_per_group) * out_bytes)),
-                Box::new(spec.width.clone()),
-            ),
-            total_bytes: Size::Mul(
-                Box::new(Size::Mul(
-                    Box::new(Size::lit(out_bytes)),
-                    Box::new(spec.rows.clone()),
-                )),
-                Box::new(spec.width.clone()),
-            ),
-        }],
+        owned,
         reads: Vec::new(),
     });
     Ok(program.build())
