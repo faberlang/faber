@@ -1,3 +1,5 @@
-Derive Ed25519 public keys from seeds
+Admit host tensors on package CLIF JIT routes
 
-Add RFC 8032 public-key derivation and corpus vectors.
+Pass the empty device route to the three package JIT compilations so
+dense host tensors bind against the runtime symbols like the object
+and single-module routes, while kernel dispatch stays refused.

@@ -641,15 +641,22 @@ pub fn compile_package_clif_with_arguments_and_host_mir_cache(
                         })
                         .map_err(declined)
                     }
-                    radix_module::ClifEngine::Jit(runtime) => radix_mir_clif::emit_jit(
-                        &lowered.validated,
-                        &lowered.interner,
-                        &runtime.symbols(),
-                    )
-                    .map(|program| {
-                        radix_module::Output::ClifJit(radix_module::ClifJitOutput { program })
-                    })
-                    .map_err(declined),
+                    radix_module::ClifEngine::Jit(runtime) => {
+                        // Match the Object arm above: the empty route binds the
+                        // runtime's host-tensor entries, while every kernel
+                        // dispatch stays refused by name.
+                        let route = radix_mir_clif::capability::DeviceRoute::default();
+                        radix_mir_clif::emit_jit_with_device(
+                            &lowered.validated,
+                            &lowered.interner,
+                            &runtime.symbols(),
+                            &route,
+                        )
+                        .map(|program| {
+                            radix_module::Output::ClifJit(radix_module::ClifJitOutput { program })
+                        })
+                        .map_err(declined)
+                    }
                 }
             },
         );
@@ -714,15 +721,22 @@ pub fn compile_package_clif_with_timing(
                         })
                         .map_err(declined)
                 }
-                radix_module::ClifEngine::Jit(runtime) => radix_mir_clif::emit_jit(
-                    &lowered.validated,
-                    &lowered.interner,
-                    &runtime.symbols(),
-                )
-                .map(|program| {
-                    radix_module::Output::ClifJit(radix_module::ClifJitOutput { program })
-                })
-                .map_err(declined),
+                radix_module::ClifEngine::Jit(runtime) => {
+                    // Match the untimed Jit arm: the empty route admits host
+                    // tensors against the runtime symbols, while kernel
+                    // dispatch without a device session stays refused by name.
+                    let route = radix_mir_clif::capability::DeviceRoute::default();
+                    radix_mir_clif::emit_jit_with_device(
+                        &lowered.validated,
+                        &lowered.interner,
+                        &runtime.symbols(),
+                        &route,
+                    )
+                    .map(|program| {
+                        radix_module::Output::ClifJit(radix_module::ClifJitOutput { program })
+                    })
+                    .map_err(declined)
+                }
             };
             let host_compile_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
             output.map(|output| TimedClifCompile {
@@ -746,6 +760,10 @@ mod tests;
 #[cfg(all(test, feature = "mir-clif"))]
 #[path = "elementary_math_refusal_test.rs"]
 mod elementary_math_refusal_test;
+
+#[cfg(all(test, feature = "mir-clif"))]
+#[path = "host_tensor_jit_route_test.rs"]
+mod host_tensor_jit_route_test;
 
 #[cfg(feature = "mir-clif")]
 #[path = "emit_deprecated_io.rs"]

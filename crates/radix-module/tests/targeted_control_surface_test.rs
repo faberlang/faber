@@ -172,52 +172,10 @@ fn targeted_control_surface_test() {
             .find(|(name, _, _)| *name == case_name)
             .expect("known child case");
         let full_path = repo_root().join(rel_path);
-        let doc = std::fs::read_to_string(&full_path).expect("read corpus file");
-        let source = extract_section(&doc, "faber");
         faber_cli::package::register_clif_runtime();
         let runtime = radix_module::installed_clif_runtime()
             .expect("runtime symbols")
             .clone();
-        if case_name.starts_with("targeted-continue-") {
-            // `radix_program::emit::compile_package_clif` currently calls `emit_jit` without
-            // the host-tensor device route; run the tensor + `thread lane` cases through
-            // `radix_module::driver::compile` (which calls `emit_jit_with_device`) with
-            // explicit runtime assertions for the exact `+++ text stdout` values.
-            let asserted = if *locale == "en" {
-                source
-                    .replace("import from \"norma:console\"\n", "")
-                    .replace(
-                        "console.out ⇇ \"§ § §\\n\"(shaped, mapped, lane_sum)",
-                        "assert shaped ≡ 21\n    assert mapped ≡ 10\n    assert lane_sum ≡ 14.0",
-                    )
-            } else {
-                source
-                    .replace("importa ex \"norma:console\"\n", "")
-                    .replace(
-                        "console.out ⇇ \"§ §\\n\"(shaped, lane_sum)",
-                        "adfirma shaped ≡ 21\n    adfirma lane_sum ≡ 14.0",
-                    )
-            };
-            let config = base_config(locale)
-                .with_target(Target::MirClif)
-                .with_clif_engine(ClifEngine::Jit(runtime));
-            let session = Session::new(config);
-            let result = radix_module::driver::compile(
-                &session,
-                &case_name,
-                &asserted,
-                radix_module::driver::ModuleCompileRequest::default(),
-            );
-            assert!(
-                result.success(),
-                "CLIF driver compile failed for {case_name}: {:?}",
-                result.diagnostics
-            );
-            let Some(Output::ClifJit(output)) = result.output else {
-                panic!("no JIT image for {case_name}");
-            };
-            faber_cli::package::run_image_or_refuse(|| Ok(output.program));
-        }
         let library_home = repo_root().join("native");
         let config = Config::default()
             .with_target(Target::MirClif)
@@ -303,13 +261,11 @@ fn targeted_control_surface_test() {
             .lines()
             .filter(|line| !line.is_empty() && !line.starts_with("running ") && !line.starts_with("test "))
             .collect();
-        if !name.starts_with("targeted-continue-") {
-            assert_eq!(
-                actual_lines.join("\n"),
-                expected.trim(),
-                "stdout mismatch for {name}:\nraw stdout: {stdout:?}\nexpected:   {expected:?}"
-            );
-        }
+        assert_eq!(
+            actual_lines.join("\n"),
+            expected.trim(),
+            "stdout mismatch for {name}:\nraw stdout: {stdout:?}\nexpected:   {expected:?}"
+        );
     }
 
     // 3. Verify all reject corpus cases produce their exact expected diagnostic.

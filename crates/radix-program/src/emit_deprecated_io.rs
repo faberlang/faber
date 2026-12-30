@@ -165,12 +165,19 @@ pub fn compile_file_clif(
                     return Err(vec![diagnostic]);
                 }
                 let output = match &config.clif_engine {
-                    ClifEngine::Jit(runtime) => radix_mir_clif::emit_jit(
-                        &lowered.validated,
-                        &lowered.interner,
-                        &runtime.symbols(),
-                    )
-                    .map(|program| Output::ClifJit(radix_module::ClifJitOutput { program })),
+                    ClifEngine::Jit(runtime) => {
+                        // Match the Object arm below: the empty route binds the
+                        // runtime's host-tensor entries, while every kernel
+                        // dispatch stays refused by name.
+                        let route = radix_mir_clif::capability::DeviceRoute::default();
+                        radix_mir_clif::emit_jit_with_device(
+                            &lowered.validated,
+                            &lowered.interner,
+                            &runtime.symbols(),
+                            &route,
+                        )
+                        .map(|program| Output::ClifJit(radix_module::ClifJitOutput { program }))
+                    }
                     ClifEngine::Object => radix_mir_clif::emit_object_with_cli_help(
                         &lowered.validated,
                         &lowered.interner,
