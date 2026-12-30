@@ -315,6 +315,7 @@ fn load_tool_defs(config.Config cfg) → list<value> ⇥ string {
 
 fn available_tools(config.Config cfg, list<value> defs, mut list<value> messages) → bool ⇥ string {
     if ¬ cfg.reference_hosted then return defs.length() ≻ 0
+
     let void ? ← reference.flush(mut messages)
     let reference.Stats stats ← reference.stats()
     return cfg.enable_tools and stats.tools
@@ -325,11 +326,14 @@ fn compact_history(config.Config cfg, mut list<value> messages) async → void �
         let void ? ← await compaction.maybe_compact(cfg, mut messages)
         return
     }
+
     let void ? ← reference.flush(mut messages)
     let reference.Stats stats ← reference.stats()
+
     if cfg.context_budget_chars ≼ 0 or stats.chars ≼ cfg.context_budget_chars {
         return
     }
+
     messages ← reference.read()
     let void ? ← await compaction.maybe_compact(cfg, mut messages)
     messages ← empty
@@ -337,10 +341,12 @@ fn compact_history(config.Config cfg, mut list<value> messages) async → void �
 
 fn request_turn(config.Config cfg, list<value> messages, list<value> defs, bool has_tools, bool past_budget) async → gateway.TurnResult ⇥ string {
     let bool disabled ← past_budget and cfg.final_synthesis
+
     if cfg.reference_hosted {
         let gateway.TurnResult result ↢ gateway.complete_reference(cfg, has_tools and ¬ disabled)
         return result
     }
+
     let list<value> selected ← when disabled then empty else defs
     let gateway.TurnResult result ↢ gateway.complete(cfg, messages, selected)
     return result
@@ -377,6 +383,7 @@ fn run(config.Config cfg) async → signed ⇥ string {
     if cfg.reference_hosted and ¬ cfg.hosted {
         throw "reference history requires hosted mode"
     }
+
     mut list<value> messages ← init_messages(cfg)
     let list<value> tool_defs ← load_tool_defs(cfg)
     mut UsageTotals usage ← UsageTotals {}

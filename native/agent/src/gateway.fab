@@ -287,9 +287,11 @@ fn complete_reference(config.Config cfg, bool tools_enabled) async → TurnResul
     mut map<string, value> request ← empty
     request["model"] ↤ cfg.model
     request["tools_enabled"] ↤ tools_enabled
+
     if cfg.max_tokens ≻ 0 {
         request["max_tokens"] ↤ cfg.max_tokens
     }
+
     let value tree ↤ request
     let json doc ↤ tree
     let string wire ↢ compiler.reference_complete(json.stringify(doc))

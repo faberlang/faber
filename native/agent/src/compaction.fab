@@ -341,15 +341,18 @@ fn fold_once(config.Config cfg, mut list<value> messages) async → bool {
     }
 
     let string wire ← compaction_wire_text(parsed, chunk.from_seam, chunk.to_seam, chunk.level)
+
     if cfg.reference_hosted {
         do {
             let void ? ← reference.replace(chunk.lo, chunk.hi, make_msg("user", wire))
         }
         catch err {
             if cfg.verbose then console.err ⇇ "compaction replacement failed: §\n"(err)
+
             return false
         }
     }
+
     mut list<value> rebuilt ← empty
     mut signed at ← 0
 

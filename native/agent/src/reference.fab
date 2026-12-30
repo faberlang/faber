@@ -19,6 +19,7 @@ fn flush(mut list<value> messages) → void ⇥ string {
         let json doc ↤ message
         let string ? ← compiler.reference_append(json.stringify(doc))
     }
+
     messages ← empty
 }
 
