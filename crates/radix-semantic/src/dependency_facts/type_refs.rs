@@ -435,6 +435,9 @@ pub(super) fn record_expr_types<'expr>(
             rec(*target, active_role);
             proj.record_space_expr_types(ctx, cache, row, space, in_handled, &mut preds);
         }
+        HirExpressionKind::SpaceSpecialize { space } => {
+            proj.record_space_expr_types(ctx, cache, row, space, in_handled, &mut preds);
+        }
         _ => {}
     }
     preds

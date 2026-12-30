@@ -707,6 +707,7 @@ pub fn walk_expr<V: Visitor>(visitor: &mut V, expr: &Expr) {
         ExprKind::Trap(trap) => visitor.visit_block(&trap.body),
         ExprKind::CallDefault(call_default) => walk_call_default_expr(visitor, call_default),
         ExprKind::Format(format) => visitor.visit_expr(&format.value),
+        ExprKind::SpaceSpecialize(space) => visitor.visit_space_expr(space),
     }
 }
 

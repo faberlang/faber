@@ -1009,6 +1009,48 @@ functio pick(punctum<(A ∪ B) ∩ C> p, punctum<A ∩ (B ∪ C)> q) → punctum
 }
 
 #[test]
+fn for_from_specialized_space_roundtrips_all_styles_and_locales() {
+    let en_src = r#"
+space Pixels<size H, size W> {
+    axis size row ∈ 0 ‥ H
+    axis size col ∈ 0 ‥ W
+}
+
+@ public
+kernel fill<size N>(mut tensor<u32, [N, 3]> out) → void {
+    for from Pixels<size N, size 3> at [i, j] thread lane let [row, col] {
+        out[[i, j]] ← row
+    }
+}
+"#;
+    for style in [
+        FormatStyle::Preserve,
+        FormatStyle::Common,
+        FormatStyle::Canonical,
+        FormatStyle::Compact,
+    ] {
+        let (first, _, _) = analyze_and_emit(en_src, "en", "en", style);
+        assert!(
+            first.contains("Pixels<size N, size 3>"),
+            "style {style:?} dropped specialization:\n{first}"
+        );
+        let (second, _, _) = analyze_and_emit(&first, "en", "en", style);
+        assert_eq!(first, second, "style {style:?} not idempotent");
+    }
+
+    let (la_code, _, _) = analyze_and_emit(en_src, "en", "la", FormatStyle::Preserve);
+    assert!(
+        la_code.contains("Pixels<magnitudo N, magnitudo 3>"),
+        "la emit dropped specialization:\n{la_code}"
+    );
+    let (en_back, _, _) = analyze_and_emit(&la_code, "la", "en", FormatStyle::Preserve);
+    assert!(
+        en_back.contains("Pixels<size N, size 3>"),
+        "la→en roundtrip dropped specialization:\n{en_back}"
+    );
+}
+
+#[test]
 fn space_loop_binders_roundtrip_across_core_locales() {
     let source = r#"
 space Grid {

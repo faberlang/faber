@@ -968,6 +968,9 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
                 visitor.visit_object_field(field);
             }
         }
+        HirExpressionKind::SpaceSpecialize { space } => {
+            visitor.visit_space_expr(space);
+        }
     }
 }
 
@@ -1982,6 +1985,9 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             for field in fields {
                 visitor.visit_object_field_mut(field);
             }
+        }
+        HirExpressionKind::SpaceSpecialize { space } => {
+            visitor.visit_space_expr_mut(space);
         }
     }
 }

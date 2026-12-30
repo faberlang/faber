@@ -599,6 +599,35 @@ impl TypeTable {
         &self.indices[id.0 as usize]
     }
 
+    /// Look up an already-interned `IndexExpr::Affine { base, offset }` whose
+    /// base matches `target_base` directly or structurally, without mutating the arena.
+    #[must_use]
+    pub fn find_affine_index(&self, target_base: IndexId, target_offset: i128) -> Option<IndexId> {
+        let want_base = self.get_index(target_base);
+        self.indices
+            .iter()
+            .enumerate()
+            .find_map(|(i, expr)| match expr {
+                IndexExpr::Affine { base, offset }
+                    if *offset == target_offset
+                        && (*base == target_base || self.get_index(*base) == want_base) =>
+                {
+                    u32::try_from(i).ok().map(IndexId)
+                }
+                _ => None,
+            })
+    }
+
+    /// Look up an already-interned `IndexExpr::Unspecified` handle without mutating the arena.
+    #[must_use]
+    pub fn find_unspecified_index(&self) -> Option<IndexId> {
+        self.indices.iter().enumerate().find_map(|(i, expr)| {
+            matches!(expr, IndexExpr::Unspecified)
+                .then(|| u32::try_from(i).ok().map(IndexId))
+                .flatten()
+        })
+    }
+
     /// Number of interned index expressions.
     #[must_use]
     pub fn index_count(&self) -> usize {

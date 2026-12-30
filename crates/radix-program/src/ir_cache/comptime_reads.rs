@@ -3009,6 +3009,72 @@ impl<'a> BodyHasher<'a> {
                     }
                 }
             }
+            HirExpressionKind::SpaceSpecialize { space } => {
+                self.tag(65);
+                self.hash_space_expr(space);
+            }
+        }
+    }
+
+    fn hash_space_expr(&mut self, space: &radix_module::hir::HirSpaceExpr) {
+        use radix_module::hir::HirSpaceExprKind;
+        use radix_types::AppliedArg;
+        match &space.kind {
+            HirSpaceExprKind::Named { def_id, path } => {
+                self.tag(1);
+                self.tag(u8::from(def_id.is_some()));
+                if let Some(def_id) = def_id {
+                    self.hash_def(*def_id);
+                }
+                self.hash_usize(path.len());
+                for segment in path {
+                    self.hash_sym(*segment);
+                }
+            }
+            HirSpaceExprKind::Paren(inner) => {
+                self.tag(2);
+                self.hash_space_expr(inner);
+            }
+            HirSpaceExprKind::Specialize { base, args } => {
+                self.tag(3);
+                self.hash_space_expr(base);
+                self.hash_usize(args.len());
+                for arg in args {
+                    match arg {
+                        AppliedArg::Type(ty) => {
+                            self.tag(1);
+                            self.hash_opt_type(Some(*ty));
+                        }
+                        AppliedArg::Size(idx) => {
+                            self.tag(2);
+                            self.hash_index(*idx);
+                        }
+                        AppliedArg::Policy(policy) => {
+                            self.tag(3);
+                            self.hash_str(&format!("{policy:?}"));
+                        }
+                    }
+                }
+            }
+            HirSpaceExprKind::Refine { base, constraints } => {
+                self.tag(4);
+                self.hash_space_expr(base);
+                self.hash_usize(constraints.len());
+                for constraint in constraints {
+                    self.hash_expr(&constraint.predicate);
+                }
+            }
+            HirSpaceExprKind::Binary { left, op, right } => {
+                self.tag(5);
+                self.hash_space_expr(left);
+                self.tag(*op as u8);
+                self.hash_space_expr(right);
+            }
+            HirSpaceExprKind::Mapping { domain, codomain } => {
+                self.tag(6);
+                self.hash_space_expr(domain);
+                self.hash_space_expr(codomain);
+            }
         }
     }
 }

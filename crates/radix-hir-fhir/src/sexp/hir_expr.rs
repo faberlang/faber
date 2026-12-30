@@ -336,6 +336,10 @@ pub fn encode_hir_expression(v: &HirExpression, i: &Interner) -> Result<Sexp, Hi
                 ),
             ],
         ),
+        K::SpaceSpecialize { space } => node(
+            "space-specialize",
+            [super::hir_decl::encode_space_expr(space, i)?],
+        ),
         K::Error => {
             return Err(invalid("unsupported expression kind"));
         }
@@ -704,6 +708,9 @@ pub fn decode_hir_expression(
                     .collect::<Result<Vec<_>, _>>()?,
             }
         }
+        ("space-specialize", [space]) => K::SpaceSpecialize {
+            space: super::hir_decl::decode_space_expr(space, i, types)?,
+        },
         (tag, args) => super::hir_expr_places::decode(tag, args, i, types)?,
     };
     Ok(HirExpression {

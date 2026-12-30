@@ -797,6 +797,7 @@ fn rewrite_template(
                 | HirExpressionKind::CopyInto { .. }
                 | HirExpressionKind::SinkInto { .. }
                 | HirExpressionKind::PointConstruct { .. }
+                | HirExpressionKind::SpaceSpecialize { .. }
                 | HirExpressionKind::Error => {}
             }
             walk_expr_mut(self, expr);

@@ -430,7 +430,8 @@ fn scan_rust_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
         | ExprKind::Self_(_)
         | ExprKind::Embed(_)
         | ExprKind::Route(_)
-        | ExprKind::Construct(_) => {}
+        | ExprKind::Construct(_)
+        | ExprKind::SpaceSpecialize(_) => {}
     }
 }
 

@@ -2142,7 +2142,20 @@ impl TypeChecker<'_> {
         let peeled = self.types.peel_access_marker(resolved).1;
         match self.types.get(peeled).clone() {
             Type::Space(def_id) => {
-                let Some(domain) = self.types.space_domain(def_id) else {
+                let specialized = source.and_then(|expr| match &expr.kind {
+                    HirExpressionKind::SpaceSpecialize { space } => {
+                        let space_ref = space.to_space_ref()?;
+                        self.types
+                            .resolve_space_ref_domain_readonly(&space_ref)
+                            .ok()
+                            .flatten()
+                    }
+                    _ => None,
+                });
+                let domain_ref = specialized
+                    .as_ref()
+                    .or_else(|| self.types.space_domain(def_id));
+                let Some(domain) = domain_ref else {
                     return;
                 };
                 let extents: Vec<_> = domain.axes.iter().map(|axis| axis.extent).collect();

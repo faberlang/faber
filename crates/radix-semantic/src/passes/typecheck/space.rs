@@ -647,6 +647,26 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Check an explicitly specialized space source expression (`Pixels<size N>`)
+    /// used in a loop head, returning its base `Type::Space(DefId)` after validating
+    /// specialization arity, sorts, duplicate coordinates, axis bounds, and capacity metrics.
+    pub(in crate::passes::typecheck) fn check_space_specialize_expr(
+        &mut self,
+        space: &mut HirSpaceExpr,
+        _span: Span,
+    ) -> TypeId {
+        let space_ref = space.to_space_ref();
+        let Some(_spec) =
+            self.resolve_and_check_hir_space_expr_inner(space, None, space_ref.as_ref())
+        else {
+            return self.error_type;
+        };
+        let Some(base_def) = space_expr_base_def(space) else {
+            return self.error_type;
+        };
+        self.types.intern(Type::Space(base_def))
+    }
+
     fn resolve_and_check_hir_space_expr(
         &mut self,
         expr: &mut HirSpaceExpr,
@@ -1967,31 +1987,18 @@ impl TypeChecker<'_> {
     }
 }
 
-fn hir_space_reference(expr: &HirSpaceExpr) -> Option<SpaceRef> {
+fn space_expr_base_def(expr: &HirSpaceExpr) -> Option<DefId> {
     match &expr.kind {
-        HirSpaceExprKind::Named {
-            def_id: Some(id), ..
-        } => Some(SpaceRef::Named(*id)),
-        HirSpaceExprKind::Named { def_id: None, .. } => None,
-        HirSpaceExprKind::Paren(inner) => hir_space_reference(inner),
-        HirSpaceExprKind::Specialize { base, args } => Some(SpaceRef::Specialize {
-            base: Box::new(hir_space_reference(base)?),
-            args: args.clone(),
-        }),
-        HirSpaceExprKind::Refine { base, .. } => Some(SpaceRef::Refine {
-            base: Box::new(hir_space_reference(base)?),
-            span: (expr.span.start, expr.span.end),
-        }),
-        HirSpaceExprKind::Binary { left, op, right } => Some(SpaceRef::Binary {
-            left: Box::new(hir_space_reference(left)?),
-            op: *op,
-            right: Box::new(hir_space_reference(right)?),
-        }),
-        HirSpaceExprKind::Mapping { domain, codomain } => Some(SpaceRef::Mapping {
-            domain: Box::new(hir_space_reference(domain)?),
-            codomain: Box::new(hir_space_reference(codomain)?),
-        }),
+        HirSpaceExprKind::Named { def_id, .. } => *def_id,
+        HirSpaceExprKind::Paren(inner)
+        | HirSpaceExprKind::Specialize { base: inner, .. }
+        | HirSpaceExprKind::Refine { base: inner, .. } => space_expr_base_def(inner),
+        HirSpaceExprKind::Binary { .. } | HirSpaceExprKind::Mapping { .. } => None,
     }
+}
+
+fn hir_space_reference(expr: &HirSpaceExpr) -> Option<SpaceRef> {
+    expr.to_space_ref()
 }
 
 fn hir_mapping_reference(expr: &HirSpaceExpr, types: &TypeTable) -> Option<SpaceRef> {
@@ -2924,7 +2931,8 @@ fn normalize_space_predicate_with(
         | HirExpressionKind::Sort { .. }
         | HirExpressionKind::ShapedCompare(_)
         | HirExpressionKind::ShapedConversion(_)
-        | HirExpressionKind::PointConstruct { .. } => {
+        | HirExpressionKind::PointConstruct { .. }
+        | HirExpressionKind::SpaceSpecialize { .. } => {
             report(SpacePredicateFail::UnsupportedExpr, inner.span);
             Err(())
         }

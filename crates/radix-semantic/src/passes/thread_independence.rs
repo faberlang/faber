@@ -1636,8 +1636,20 @@ fn tensor_shape_dims(ty: TypeId, types: &TypeTable) -> Option<Vec<radix_types::I
 }
 
 /// The physical grid for a space uses axis positions, not the coordinate values.
-fn lane_domain_dims(ty: TypeId, types: &TypeTable) -> Option<Vec<radix_types::IndexId>> {
-    let mut ty = types.peel_access_marker(ty).1;
+fn lane_domain_dims(
+    source: &HirExpression,
+    types: &TypeTable,
+) -> Option<Vec<radix_types::IndexId>> {
+    if let HirExpressionKind::SpaceSpecialize { space } = &source.kind {
+        let space_ref = space.to_space_ref()?;
+        return Some(
+            types
+                .resolve_space_ref_domain_readonly(&space_ref)
+                .ok()??
+                .extents(),
+        );
+    }
+    let mut ty = types.peel_access_marker(source.ty?).1;
     loop {
         match types.get(ty) {
             Type::Alias(_, target) => ty = *target,
@@ -1690,10 +1702,7 @@ fn permuted_lane_store(
     if permutation.len() != composed.len() || permutation.len() < 2 {
         return false;
     }
-    let Some(source_ty) = source.ty else {
-        return false;
-    };
-    let Some(domain) = lane_domain_dims(source_ty, types) else {
+    let Some(domain) = lane_domain_dims(source, types) else {
         return false;
     };
     let Some(root_ty) = aliases.root_types.get(&root).copied() else {

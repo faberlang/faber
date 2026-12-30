@@ -1972,6 +1972,10 @@ pub enum ExprKind {
     CallDefault(CallDefaultExpr),
     /// Format operator: `value ¶ "spec"`, producing `textus` after typechecking.
     Format(FormatExpr),
+    /// Explicitly specialized computational space reference in an `ex` loop source
+    /// (`Pixels<size N>`, `pkg.Pixels<size 2, size 3>`). Does not consume a trailing
+    /// `{ ... }` block as an inline space refinement.
+    SpaceSpecialize(Box<SpaceExpr>),
 }
 
 /// `call ⊥ default`: the call-site default channel.

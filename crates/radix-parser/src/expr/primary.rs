@@ -755,7 +755,7 @@ impl Parser {
     }
 
     /// Whether `sym` claims the contextual `punctum` / `point` constructor head.
-    pub(super) fn is_point_constructor_surface(&self, sym: radix_lexer::Symbol) -> bool {
+    pub(crate) fn is_point_constructor_surface(&self, sym: radix_lexer::Symbol) -> bool {
         self.keyword_claim_id(sym) == Some(radix_lexer::KeywordId::Punctum)
     }
 

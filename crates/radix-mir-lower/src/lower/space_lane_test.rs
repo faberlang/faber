@@ -982,3 +982,586 @@ kernel pixels(mut tensor<u64, [2]> out) → void {
     assert_eq!(status[0], radix_kir_clif::abi::STATUS_OK);
     assert_eq!(output, [1_u64 << 32, 65537_u64 * 65537]);
 }
+
+#[test]
+fn direct_specialized_concrete_space_lane_matches_oracle() {
+    let source = r#"+++ faber
+space Pixels<size H, size W> {
+    axis size row ∈ 0 ‥ H
+    axis size col ∈ 0 ‥ W
+}
+
+@ public
+kernel pixels(mut tensor<u32, [2, 3]> out) → void {
+    for from Pixels<size 2, size 3> at [i, j] thread lane let [row, col] {
+        out[[i, j]] ← row * 10 + col
+    }
+}
+"#;
+    let (program, types, interner, metadata) = lower_device_case(source);
+    let validated = radix_mir::ValidatedMir::new(program, radix_mir::MirValidationContext::new(&types)).unwrap();
+    let (device, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &validated,
+        &interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .unwrap();
+    let unit = &device.kernels[0];
+    let radix_kir_lower::CollectionKernelPlan::LaneGrid { source_resource, rank, nested_workgroup, head_axes, .. } =
+        &unit.plan
+    else {
+        panic!("{:?}", unit.plan)
+    };
+    assert_eq!(*source_resource, None);
+    assert_eq!(
+        head_axes,
+        &[
+            radix_kir_lower::kernel_plan::LaneGridAxis::Literal(2),
+            radix_kir_lower::kernel_plan::LaneGridAxis::Literal(3),
+        ]
+    );
+    let kernel = radix_kir_lower::lane::LaneKernel {
+        name: &unit.entry,
+        function: &emissions[0].function,
+        signature: &emissions[0].signature,
+        context: validated.validation(),
+        domain: None,
+        rank: *rank,
+        nested_workgroup: *nested_workgroup,
+        functions: &validated.program().functions,
+        recoverable: &[],
+        checked_slots: &[],
+    };
+    let kir = radix_kir_lower::lane::lower_lane_head_kernel(
+        &kernel,
+        None,
+        &radix_kir::Target::cranelift(),
+        radix_kir::KernelTier::Default,
+        radix_kir::Determinism::Bounded,
+        1,
+        head_axes,
+    )
+    .unwrap();
+    let text = radix_kir::dump::dump(&kir);
+    assert_eq!(text.matches("param buffer").count(), 1, "{text}");
+    let stage = radix_kir_clif::kir::compile_lane_stage(&kir, &radix_kir::Target::cranelift(), 0).unwrap();
+    let mut output = [99_u32; 6];
+    let args = [radix_kir_clif::abi::PackedArgRepr {
+        read: output.as_ptr().cast(),
+        scratch: output.as_mut_ptr().cast(),
+        len: 24,
+        element: 4,
+    }];
+    let mut status = [u32::MAX; 4];
+    // SAFETY: the only binding is the live, writable output buffer.
+    unsafe { (stage.entry())(0, 6, args.as_ptr(), args.len(), status.as_mut_ptr()) };
+    assert_eq!(status[0], radix_kir_clif::abi::STATUS_OK);
+    assert_eq!(output, [0, 1, 2, 10, 11, 12]);
+}
+
+#[test]
+fn direct_specialized_concrete_patch_predicate_matches_oracle() {
+    let source = r#"+++ faber
+space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis size channels ∈ [1, 3, 4]
+    with Side % edge ≡ 0
+    without edge ≡ 4 and channels ≡ 3
+}
+
+@ public
+kernel pixels(mut tensor<u32, [3, 3]> out) → void {
+    for from Patch<size 16> at [i, j] thread lane let [edge, channels] {
+        out[[i, j]] ← edge * edge * channels
+    }
+}
+"#;
+    let (program, types, interner, metadata) = lower_device_case(source);
+    let validated = radix_mir::ValidatedMir::new(program, radix_mir::MirValidationContext::new(&types)).unwrap();
+    let (device, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &validated,
+        &interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .unwrap();
+    let unit = &device.kernels[0];
+    let radix_kir_lower::CollectionKernelPlan::LaneGrid { source_resource, rank, nested_workgroup, head_axes, .. } =
+        &unit.plan
+    else {
+        panic!("{:?}", unit.plan)
+    };
+    assert_eq!(*source_resource, None);
+    let kernel = radix_kir_lower::lane::LaneKernel {
+        name: &unit.entry,
+        function: &emissions[0].function,
+        signature: &emissions[0].signature,
+        context: validated.validation(),
+        domain: None,
+        rank: *rank,
+        nested_workgroup: *nested_workgroup,
+        functions: &validated.program().functions,
+        recoverable: &[],
+        checked_slots: &[],
+    };
+    let kir = radix_kir_lower::lane::lower_lane_head_kernel(
+        &kernel,
+        None,
+        &radix_kir::Target::cranelift(),
+        radix_kir::KernelTier::Default,
+        radix_kir::Determinism::Bounded,
+        1,
+        head_axes,
+    )
+    .unwrap();
+    let text = radix_kir::dump::dump(&kir);
+    assert_eq!(text.matches("param buffer").count(), 1, "{text}");
+    let stage = radix_kir_clif::kir::compile_lane_stage(&kir, &radix_kir::Target::cranelift(), 0).unwrap();
+    let mut output = [99_u32; 9];
+    let args = [radix_kir_clif::abi::PackedArgRepr {
+        read: output.as_ptr().cast(),
+        scratch: output.as_mut_ptr().cast(),
+        len: 36,
+        element: 4,
+    }];
+    let mut status = [u32::MAX; 4];
+    // SAFETY: the only binding is the live, writable output buffer.
+    unsafe { (stage.entry())(0, 9, args.as_ptr(), args.len(), status.as_mut_ptr()) };
+    assert_eq!(status[0], radix_kir_clif::abi::STATUS_OK);
+    assert_eq!(output, [4, 12, 16, 16, 99, 64, 64, 192, 256]);
+}
+
+#[test]
+fn direct_specialized_empty_concrete_space_lane_schedules_no_work() {
+    let source = r#"+++ faber
+space Pixels<size H, size W> {
+    axis size row ∈ 0 ‥ H
+    axis size col ∈ 0 ‥ W
+}
+
+@ public
+kernel pixels(mut tensor<u32, [0, 3]> out) → void {
+    for from Pixels<size 0, size 3> at [i, j] thread lane let [row, col] {
+        assert false panic "empty domain executed"
+        out[[i, j]] ← row
+    }
+}
+"#;
+    let (program, types, interner, metadata) = lower_device_case(source);
+    let validated = radix_mir::ValidatedMir::new(program, radix_mir::MirValidationContext::new(&types)).unwrap();
+    let (device, _, _) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &validated,
+        &interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .unwrap();
+    let unit = &device.kernels[0];
+    let radix_kir_lower::CollectionKernelPlan::LaneGrid { source_resource, head_axes, .. } = &unit.plan else {
+        panic!("{:?}", unit.plan)
+    };
+    assert_eq!(*source_resource, None);
+    assert_eq!(
+        head_axes,
+        &[
+            radix_kir_lower::kernel_plan::LaneGridAxis::Literal(0),
+            radix_kir_lower::kernel_plan::LaneGridAxis::Literal(3),
+        ]
+    );
+    assert_eq!(unit.launch.dispatch_size.x, 0);
+}
+
+#[test]
+fn direct_specialized_non_square_symbolic_space_lane_executes_output_only() {
+    let source = r#"+++ faber
+space Pixels<size Side> {
+    axis size row ∈ 0 ‥ Side
+    axis size col ∈ 0 ‥ 3
+}
+
+@ public
+kernel pixels<size N>(mut tensor<u32, [N, 3]> out) → void {
+    for from Pixels<size N> at [i, j] thread lane let [row, col] {
+        out[[i, j]] ← row
+    }
+}
+"#;
+    let (_, types, interner, metadata, templates) = lower_device_case_with_templates(source);
+    let program = radix_mir::MirProgram { functions: templates };
+    let validated = radix_mir::ValidatedMir::new(program, radix_mir::MirValidationContext::new(&types)).unwrap();
+    let (device, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &validated,
+        &interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .unwrap();
+    let unit = &device.kernels[0];
+    let radix_kir_lower::CollectionKernelPlan::LaneGrid { source_resource, rank, nested_workgroup, head_axes, .. } =
+        &unit.plan
+    else {
+        panic!("{:?}", unit.plan)
+    };
+    assert_eq!(*source_resource, None);
+    assert_eq!(
+        head_axes,
+        &[
+            radix_kir_lower::kernel_plan::LaneGridAxis::Tensor { resource: 0, axis: 0, inclusive: false },
+            radix_kir_lower::kernel_plan::LaneGridAxis::Literal(3),
+        ]
+    );
+    let kernel = radix_kir_lower::lane::LaneKernel {
+        name: &unit.entry,
+        function: &emissions[0].function,
+        signature: &emissions[0].signature,
+        context: validated.validation(),
+        domain: None,
+        rank: *rank,
+        nested_workgroup: *nested_workgroup,
+        functions: &validated.program().functions,
+        recoverable: &[],
+        checked_slots: &[],
+    };
+    let kir = radix_kir_lower::lane::lower_lane_head_kernel(
+        &kernel,
+        None,
+        &radix_kir::Target::cranelift(),
+        radix_kir::KernelTier::Default,
+        radix_kir::Determinism::Bounded,
+        1,
+        head_axes,
+    )
+    .unwrap();
+    let text = radix_kir::dump::dump(&kir);
+    assert_eq!(text.matches("param buffer").count(), 1, "{text}");
+    assert!(text.contains("extent"), "{text}");
+    let stage = radix_kir_clif::kir::compile_lane_stage(&kir, &radix_kir::Target::cranelift(), 0).unwrap();
+    use radix_kir::printer::BindingSource;
+    use radix_kir::{Access, BoundParam, ConstantValue};
+    use radix_kir_clif::abi::PackedArgRepr;
+    for n in [0_u32, 2, 4] {
+        let geometry =
+            radix_kir_lower::device_program::launch_geometry::launch_stages_for_call(unit, &[vec![u64::from(n), 3]])
+                .unwrap();
+        if n == 0 {
+            assert!(matches!(
+                geometry,
+                radix_kir_lower::device_program::launch_geometry::LaunchStages::Empty
+            ));
+            continue;
+        }
+        let mut output = vec![99_u8; n as usize * 3 * 4];
+        let mut constants = stage
+            .stage
+            .bindings
+            .iter()
+            .find_map(|binding| match &binding.source {
+                BindingSource::Constants(block) => Some(
+                    block
+                        .pack(|value| match value {
+                            ConstantValue::Extent { buffer, axis } if buffer == "b0" => {
+                                Ok::<_, String>((if *axis == 0 { n } else { 3_u32 }).to_le_bytes().to_vec())
+                            }
+                            other => panic!("unexpected constant {other:?}"),
+                        })
+                        .unwrap(),
+                ),
+                _ => None,
+            })
+            .unwrap();
+        let rows: Vec<_> = stage
+            .stage
+            .bindings
+            .iter()
+            .map(|binding| match &binding.source {
+                BindingSource::Param(BoundParam::Buffer { access: Access::ReadWrite, .. }) => {
+                    PackedArgRepr { read: output.as_ptr(), scratch: output.as_mut_ptr(), len: output.len(), element: 4 }
+                }
+                BindingSource::Constants(_) => PackedArgRepr {
+                    read: constants.as_ptr(),
+                    scratch: constants.as_mut_ptr(),
+                    len: constants.len(),
+                    element: 0,
+                },
+                other => panic!("unexpected binding {other:?}"),
+            })
+            .collect();
+        let mut status = [u32::MAX; 4];
+        // SAFETY: the output and constant bindings remain live during this synchronous call.
+        unsafe { (stage.entry())(0, u64::from(n) * 3, rows.as_ptr(), rows.len(), status.as_mut_ptr()) };
+        assert_eq!(status[0], radix_kir_clif::abi::STATUS_OK, "{status:?}");
+        let actual: Vec<u32> = output
+            .chunks_exact(4)
+            .map(|bytes| u32::from_le_bytes(bytes.try_into().unwrap()))
+            .collect();
+        let expected: Vec<u32> = (0..n).flat_map(|row| [row; 3]).collect();
+        assert_eq!(actual, expected, "n={n}");
+    }
+}
+
+#[test]
+fn direct_specialized_swapped_symbolic_space_lane_preserves_parameter_identity() {
+    let source = r#"+++ faber
+space Pixels<size A, size B> {
+    axis size row ∈ 0 ‥ A
+    axis size col ∈ 0 ‥ B
+}
+
+@ public
+kernel pixels<size H, size W>(mut tensor<u32, [W, H]> out) → void {
+    for from Pixels<size W, size H> at [i, j] thread lane let [row, col] {
+        if col ≡ 0 {
+            out[[i, j]] ← row
+        } else {
+            out[[i, j]] ← col
+        }
+    }
+}
+"#;
+    let (_, types, interner, metadata, templates) = lower_device_case_with_templates(source);
+    let program = radix_mir::MirProgram { functions: templates };
+    let validated = radix_mir::ValidatedMir::new(program, radix_mir::MirValidationContext::new(&types)).unwrap();
+    let (device, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &validated,
+        &interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .unwrap();
+    let unit = &device.kernels[0];
+    let radix_kir_lower::CollectionKernelPlan::LaneGrid { source_resource, rank, nested_workgroup, head_axes, .. } =
+        &unit.plan
+    else {
+        panic!("{:?}", unit.plan)
+    };
+    assert_eq!(*source_resource, None);
+    assert_eq!(
+        head_axes,
+        &[
+            radix_kir_lower::kernel_plan::LaneGridAxis::Tensor { resource: 0, axis: 0, inclusive: false },
+            radix_kir_lower::kernel_plan::LaneGridAxis::Tensor { resource: 0, axis: 1, inclusive: false },
+        ]
+    );
+    let kernel = radix_kir_lower::lane::LaneKernel {
+        name: &unit.entry,
+        function: &emissions[0].function,
+        signature: &emissions[0].signature,
+        context: validated.validation(),
+        domain: None,
+        rank: *rank,
+        nested_workgroup: *nested_workgroup,
+        functions: &validated.program().functions,
+        recoverable: &[],
+        checked_slots: &[],
+    };
+    let kir = radix_kir_lower::lane::lower_lane_head_kernel(
+        &kernel,
+        None,
+        &radix_kir::Target::cranelift(),
+        radix_kir::KernelTier::Default,
+        radix_kir::Determinism::Bounded,
+        1,
+        head_axes,
+    )
+    .unwrap();
+    let text = radix_kir::dump::dump(&kir);
+    assert_eq!(text.matches("param buffer").count(), 1, "{text}");
+    let stage = radix_kir_clif::kir::compile_lane_stage(&kir, &radix_kir::Target::cranelift(), 0).unwrap();
+    use radix_kir::printer::BindingSource;
+    use radix_kir::{Access, BoundParam, ConstantValue};
+    use radix_kir_clif::abi::PackedArgRepr;
+    let (w, h) = (4_u32, 2_u32);
+    let mut output = vec![0_u8; (w * h) as usize * 4];
+    let mut constants = stage
+        .stage
+        .bindings
+        .iter()
+        .find_map(|binding| match &binding.source {
+            BindingSource::Constants(block) => Some(
+                block
+                    .pack(|value| match value {
+                        ConstantValue::Extent { buffer, axis } if buffer == "b0" => {
+                            Ok::<_, String>((if *axis == 0 { w } else { h }).to_le_bytes().to_vec())
+                        }
+                        other => panic!("unexpected constant {other:?}"),
+                    })
+                    .unwrap(),
+            ),
+            _ => None,
+        })
+        .unwrap();
+    let rows: Vec<_> = stage
+        .stage
+        .bindings
+        .iter()
+        .map(|binding| match &binding.source {
+            BindingSource::Param(BoundParam::Buffer { access: Access::ReadWrite, .. }) => {
+                PackedArgRepr { read: output.as_ptr(), scratch: output.as_mut_ptr(), len: output.len(), element: 4 }
+            }
+            BindingSource::Constants(_) => PackedArgRepr {
+                read: constants.as_ptr(),
+                scratch: constants.as_mut_ptr(),
+                len: constants.len(),
+                element: 0,
+            },
+            other => panic!("unexpected binding {other:?}"),
+        })
+        .collect();
+    let mut status = [u32::MAX; 4];
+    // SAFETY: the output and constant bindings remain live during this synchronous call.
+    unsafe { (stage.entry())(0, u64::from(w * h), rows.as_ptr(), rows.len(), status.as_mut_ptr()) };
+    assert_eq!(status[0], radix_kir_clif::abi::STATUS_OK, "{status:?}");
+    let actual: Vec<u32> = output
+        .chunks_exact(4)
+        .map(|bytes| u32::from_le_bytes(bytes.try_into().unwrap()))
+        .collect();
+    let expected: Vec<u32> = (0..w)
+        .flat_map(|row| (0..h).map(move |col| if col == 0 { row } else { col }))
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn direct_specialized_inclusive_distinct_name_space_lane_executes_output_only() {
+    let source = r#"+++ faber
+space Span<size Side> {
+    axis size row ∈ 0 … Side
+    axis size col ∈ 0 ‥ 3
+}
+
+@ public
+kernel pixels<size N>(mut tensor<u32, [N + 1, 3]> out) → void {
+    for from Span<size N> at [i, j] thread lane let [row, col] {
+        out[[i, j]] ← row
+    }
+}
+"#;
+    let (_, types, interner, metadata, templates) = lower_device_case_with_templates(source);
+    let program = radix_mir::MirProgram { functions: templates };
+    let validated = radix_mir::ValidatedMir::new(program, radix_mir::MirValidationContext::new(&types)).unwrap();
+    let (device, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &validated,
+        &interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .unwrap();
+    let unit = &device.kernels[0];
+    let radix_kir_lower::CollectionKernelPlan::LaneGrid { source_resource, rank, nested_workgroup, head_axes, .. } =
+        &unit.plan
+    else {
+        panic!("{:?}", unit.plan)
+    };
+    assert_eq!(*source_resource, None);
+    assert_eq!(
+        head_axes,
+        &[
+            radix_kir_lower::kernel_plan::LaneGridAxis::Tensor { resource: 0, axis: 0, inclusive: false },
+            radix_kir_lower::kernel_plan::LaneGridAxis::Literal(3),
+        ]
+    );
+    let kernel = radix_kir_lower::lane::LaneKernel {
+        name: &unit.entry,
+        function: &emissions[0].function,
+        signature: &emissions[0].signature,
+        context: validated.validation(),
+        domain: None,
+        rank: *rank,
+        nested_workgroup: *nested_workgroup,
+        functions: &validated.program().functions,
+        recoverable: &[],
+        checked_slots: &[],
+    };
+    let kir = radix_kir_lower::lane::lower_lane_head_kernel(
+        &kernel,
+        None,
+        &radix_kir::Target::cranelift(),
+        radix_kir::KernelTier::Default,
+        radix_kir::Determinism::Bounded,
+        1,
+        head_axes,
+    )
+    .unwrap();
+    let text = radix_kir::dump::dump(&kir);
+    assert_eq!(text.matches("param buffer").count(), 1, "{text}");
+    let stage = radix_kir_clif::kir::compile_lane_stage(&kir, &radix_kir::Target::cranelift(), 0).unwrap();
+    use radix_kir::printer::BindingSource;
+    use radix_kir::{Access, BoundParam, ConstantValue};
+    use radix_kir_clif::abi::PackedArgRepr;
+    for n in [0_u32, 2, 4] {
+        let rows_count = n + 1;
+        let mut output = vec![99_u8; rows_count as usize * 3 * 4];
+        let mut constants = stage
+            .stage
+            .bindings
+            .iter()
+            .find_map(|binding| match &binding.source {
+                BindingSource::Constants(block) => Some(
+                    block
+                        .pack(|value| match value {
+                            ConstantValue::Extent { buffer, axis } if buffer == "b0" => Ok::<_, String>(
+                                (if *axis == 0 { rows_count } else { 3_u32 })
+                                    .to_le_bytes()
+                                    .to_vec(),
+                            ),
+                            other => panic!("unexpected constant {other:?}"),
+                        })
+                        .unwrap(),
+                ),
+                _ => None,
+            })
+            .unwrap();
+        let rows: Vec<_> = stage
+            .stage
+            .bindings
+            .iter()
+            .map(|binding| match &binding.source {
+                BindingSource::Param(BoundParam::Buffer { access: Access::ReadWrite, .. }) => {
+                    PackedArgRepr { read: output.as_ptr(), scratch: output.as_mut_ptr(), len: output.len(), element: 4 }
+                }
+                BindingSource::Constants(_) => PackedArgRepr {
+                    read: constants.as_ptr(),
+                    scratch: constants.as_mut_ptr(),
+                    len: constants.len(),
+                    element: 0,
+                },
+                other => panic!("unexpected binding {other:?}"),
+            })
+            .collect();
+        let mut status = [u32::MAX; 4];
+        // SAFETY: the output and constant bindings remain live during this synchronous call.
+        unsafe { (stage.entry())(0, u64::from(rows_count) * 3, rows.as_ptr(), rows.len(), status.as_mut_ptr()) };
+        assert_eq!(status[0], radix_kir_clif::abi::STATUS_OK, "{status:?}");
+        let actual: Vec<u32> = output
+            .chunks_exact(4)
+            .map(|bytes| u32::from_le_bytes(bytes.try_into().unwrap()))
+            .collect();
+        let expected: Vec<u32> = (0..=n).flat_map(|row| [row; 3]).collect();
+        assert_eq!(actual, expected, "n={n}");
+    }
+}

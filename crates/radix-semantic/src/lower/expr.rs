@@ -584,6 +584,9 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
             value: Box::new(lower_expr(lowerer, &format.value)),
             spec: format.spec,
         },
+        ExprKind::SpaceSpecialize(space) => HirExpressionKind::SpaceSpecialize {
+            space: lowerer.lower_space_expr(space),
+        },
     };
 
     HirExpression {

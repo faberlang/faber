@@ -331,6 +331,44 @@ impl FunctionBuilder<'_> {
         Some(())
     }
 
+    pub(super) fn check_space_spec_execution_capacity(
+        &mut self,
+        spec: &SpaceDomainSpec,
+        span: Span,
+        issue: &str,
+        operation: &str,
+        target: &str,
+        limit: u128,
+    ) -> Option<()> {
+        let Some(capacity) = spec.capacity(self.types).ok().flatten() else {
+            return Some(());
+        };
+        if capacity > radix_types::space_count::SpaceCount::from(limit) {
+            self.errors.push(MirError {
+                message: format!("{operation} on {target} requires rectangular capacity {capacity}; limit is {limit}"),
+                issue: issue.to_owned(),
+                span,
+                definition_span: None,
+            });
+            return None;
+        }
+        Some(())
+    }
+
+    pub(in crate::lower) fn resolve_loop_space_spec(
+        iter: &radix_hir::HirExpression,
+        space: DefId,
+        types: &TypeTable,
+    ) -> Result<Option<SpaceDomainSpec>, SpaceSpecializeError> {
+        if let radix_hir::HirExpressionKind::SpaceSpecialize { space: space_expr } = &iter.kind {
+            let Some(space_ref) = space_expr.to_space_ref() else {
+                return Ok(None);
+            };
+            return types.resolve_space_ref_domain_readonly(&space_ref);
+        }
+        Ok(types.space_domain(space).cloned())
+    }
+
     pub(super) fn lower_space_relation(
         &mut self,
         left: &HirExpression,
@@ -1258,6 +1296,13 @@ impl FunctionBuilder<'_> {
                     let mut seen = handroll::FxHashSet::default();
                     if let Some(operand) = self.try_lower_runtime_index_operand(*idx, target_ty, span, &mut seen) {
                         return Some(operand);
+                    }
+                    if self.is_device_lowering()
+                        && let radix_types::IndexExpr::Param(name) = self.types.get_index(*idx)
+                    {
+                        let name = *name;
+                        let target = MirType::semantic(target_ty);
+                        return self.product_size_extent(name, target, span);
                     }
                     self.errors
                         .push(MirError::not_yet(span, "symbolic size expression in point domain"));

@@ -313,7 +313,7 @@ impl Parser {
         })
     }
 
-    pub(super) fn parse_space_type_arguments(&mut self) -> Result<Vec<GenericArgExpr>, ParseError> {
+    pub(crate) fn parse_space_type_arguments(&mut self) -> Result<Vec<GenericArgExpr>, ParseError> {
         self.advance(); // consume `<`
         if self.check(&TokenKind::GtAscii) {
             return Err(ParseError::from_id(

@@ -1479,3 +1479,127 @@ space Ordinary {
     );
     assert!(matches!(space.axes[6].domain.kind, ExprKind::Ident(..)));
 }
+
+#[test]
+fn for_from_specialized_space_parses_without_ascii_comparison_error() {
+    use radix_syntax::{GenericArgExpr, ShapeExpr, SpaceExprKind};
+
+    let result = parse_en("for from Pixels<size N> let p { }");
+    assert!(result.success(), "{:?}", result.errors);
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::For(loop_stmt) = &program.statements[0].kind else {
+        panic!("expected For, got {:?}", program.statements[0].kind);
+    };
+    let ExprKind::SpaceSpecialize(space) = &loop_stmt.clauses[0].sources[0].kind else {
+        panic!(
+            "expected SpaceSpecialize, got {:?}",
+            loop_stmt.clauses[0].sources[0].kind
+        );
+    };
+    let SpaceExprKind::Specialize { base, args } = &space.kind else {
+        panic!("expected Specialize, got {:?}", space.kind);
+    };
+    assert!(matches!(&base.kind, SpaceExprKind::Named(path) if path.len() == 1));
+    assert_eq!(args.len(), 1);
+    assert!(matches!(&args[0], GenericArgExpr::Size(ShapeExpr::Lift(_))));
+
+    // Latin surface (`itera ex Pixels<magnitudo N> sit p { }`)
+    let la_result = parse_la("itera ex Pixels<magnitudo N> sit p { }");
+    assert!(la_result.success(), "{:?}", la_result.errors);
+    let la_program = la_result.program.as_ref().expect("program");
+    let StmtKind::For(la_loop) = &la_program.statements[0].kind else {
+        panic!("expected For");
+    };
+    assert!(matches!(
+        la_loop.clauses[0].sources[0].kind,
+        ExprKind::SpaceSpecialize(_)
+    ));
+
+    // Qualified multi-arg concrete + symbolic source
+    let multi = parse_en("for from pkg.Pixels<size 2, size M> let p { }");
+    assert!(multi.success(), "{:?}", multi.errors);
+    let StmtKind::For(multi_loop) = &multi.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected For");
+    };
+    let ExprKind::SpaceSpecialize(multi_space) = &multi_loop.clauses[0].sources[0].kind else {
+        panic!("expected SpaceSpecialize");
+    };
+    let SpaceExprKind::Specialize { base, args } = &multi_space.kind else {
+        panic!("expected Specialize");
+    };
+    assert!(matches!(&base.kind, SpaceExprKind::Named(path) if path.len() == 2));
+    assert_eq!(args.len(), 2);
+
+    // No-binder loop body `{ }` must not be swallowed as a space refinement block.
+    let no_binder = parse_en("for from Pixels<size N> { }");
+    assert!(no_binder.success(), "{:?}", no_binder.errors);
+    let StmtKind::For(nb_loop) = &no_binder.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected For");
+    };
+    assert!(matches!(
+        nb_loop.clauses[0].sources[0].kind,
+        ExprKind::SpaceSpecialize(_)
+    ));
+
+    // Nested generic argument
+    let nested = parse_en("for from Outer<Inner<size 2>> let p { }");
+    assert!(nested.success(), "{:?}", nested.errors);
+    let StmtKind::For(nested_loop) = &nested.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected For");
+    };
+    assert!(matches!(
+        nested_loop.clauses[0].sources[0].kind,
+        ExprKind::SpaceSpecialize(_)
+    ));
+}
+
+#[test]
+fn for_from_space_specialize_preserves_comparisons_and_generic_calls() {
+    // Actual ASCII comparison in source position still reports E0381.
+    let cmp_source = parse_en("for from a < b let x { }");
+    assert!(!cmp_source.success());
+    assert!(
+        cmp_source
+            .errors
+            .iter()
+            .any(|e| e.diagnostic_id == Some(DiagnosticId::ComparisonAsciiRetired)),
+        "{:?}",
+        cmp_source.errors
+    );
+
+    // Non-terminator after `>` does not falsely commit SpaceSpecialize.
+    let cmp_pair = parse_en("for from a < b, c > d let x { }");
+    assert!(!cmp_pair.success());
+    assert!(
+        cmp_pair
+            .errors
+            .iter()
+            .any(|e| e.diagnostic_id == Some(DiagnosticId::ComparisonAsciiRetired)),
+        "{:?}",
+        cmp_pair.errors
+    );
+
+    // Actual ASCII comparison in filter position still reports E0381.
+    let cmp_filter = parse_en("for from xs let x if x < 3 { }");
+    assert!(!cmp_filter.success());
+    assert!(
+        cmp_filter
+            .errors
+            .iter()
+            .any(|e| e.diagnostic_id == Some(DiagnosticId::ComparisonAsciiRetired)),
+        "{:?}",
+        cmp_filter.errors
+    );
+
+    // Generic function call returning an iterable stays ExprKind::Call.
+    let call_source = parse_en("for from foo<signed>(x) let y { }");
+    assert!(call_source.success(), "{:?}", call_source.errors);
+    let StmtKind::For(call_loop) = &call_source.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected For");
+    };
+    assert!(
+        matches!(call_loop.clauses[0].sources[0].kind, ExprKind::Call(_)),
+        "got {:?}",
+        call_loop.clauses[0].sources[0].kind
+    );
+}

@@ -406,6 +406,7 @@ impl AirPurityChecker<'_> {
             | HirExpressionKind::Literal(_)
             | HirExpressionKind::Embed(_)
             | HirExpressionKind::Empty
+            | HirExpressionKind::SpaceSpecialize { .. }
             | HirExpressionKind::Error => {}
             HirExpressionKind::PointConstruct { space, fields, .. } => {
                 fn check_space(

@@ -1298,11 +1298,15 @@ impl FunctionBuilder<'_> {
         if self.types.space_mapping(space).is_some() {
             return self.lower_mapping_itera(coordinates, binding, name, space, body, expr, target_id, map_output);
         }
-        if self
-            .types
-            .space_domain(space)
-            .is_some_and(|domain| domain.predicate.constant_bool(None) == Some(false))
-        {
+        let spec = match Self::resolve_loop_space_spec(iter, space, self.types) {
+            Ok(Some(spec)) => spec,
+            _ => {
+                self.errors
+                    .push(MirError::not_yet(iter.span, "space traversal requires a concrete domain"));
+                return None;
+            }
+        };
+        if spec.predicate.constant_bool(None) == Some(false) {
             return Some(());
         }
         let (issue, target, limit) = if device {
@@ -1310,10 +1314,10 @@ impl FunctionBuilder<'_> {
         } else {
             ("space_traversal_host_index_limit", "host", i64::MAX as u128)
         };
-        self.check_space_execution_capacity(space, iter.span, issue, "space traversal", target, limit)?;
-        let descriptor = match SpaceLoweringDescriptor::from_space_def(space, self.types) {
-            Some(Ok(descriptor)) => descriptor,
-            _ => {
+        self.check_space_spec_execution_capacity(&spec, iter.span, issue, "space traversal", target, limit)?;
+        let descriptor = match SpaceLoweringDescriptor::from_spec(&spec, self.types) {
+            Ok(descriptor) => descriptor,
+            Err(_) => {
                 self.errors
                     .push(MirError::not_yet(iter.span, "space traversal requires a concrete domain"));
                 return None;

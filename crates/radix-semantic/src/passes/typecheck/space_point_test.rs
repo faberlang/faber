@@ -119,6 +119,210 @@ fn identity(point<Logic> f) → point<Logic> { return f }
 }
 
 #[test]
+fn for_from_specialized_space_checks_identity_arity_and_bounds() {
+    // Valid distinct parameter name (space uses Side, kernel uses N)
+    // and verify `out[[i, j]]` is proven in bounds (zero UnprovenKernelIndex).
+    let distinct = analyze_ok_en(
+        r#"
+space Pixels<size Side> {
+    axis size row ∈ 0 ‥ Side
+    axis size col ∈ 0 ‥ 3
+}
+@ public
+kernel fill<size N>(mut tensor<u32, [N, 3]> out) → void {
+    for from Pixels<size N> at [i, j] thread lane let [row, col] {
+        out[[i, j]] ← row
+    }
+}
+"#,
+    );
+    assert!(
+        !distinct
+            .result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::UnprovenKernelIndex)),
+        "specialized loop source must prove out[[i, j]] bounds: {:?}",
+        distinct.result.diagnostics
+    );
+
+    // Valid swapped parameter names preserve distinct argument identity
+    let swapped = analyze_ok_en(
+        r#"
+space Pixels<size A, size B> {
+    axis size row ∈ 0 ‥ A
+    axis size col ∈ 0 ‥ B
+}
+@ public
+kernel fill<size H, size W>(mut tensor<u32, [W, H]> out) → void {
+    for from Pixels<size W, size H> at [i, j] thread lane let [row, col] {
+        out[[i, j]] ← row
+    }
+}
+"#,
+    );
+    assert!(
+        !swapped
+            .result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::UnprovenKernelIndex)),
+        "swapped specialized loop source must prove out[[i, j]] bounds: {:?}",
+        swapped.result.diagnostics
+    );
+
+    // Missing binding: space parameter `Side` is NOT captured from its own spelling!
+    let missing = analyze_source_en(
+        r#"
+space Pixels<size Side> {
+    axis size row ∈ 0 ‥ Side
+    axis size col ∈ 0 ‥ 3
+}
+@ public
+kernel fill<size N>(mut tensor<u32, [N, 3]> out) → void {
+    for from Pixels<size Side> at [i, j] thread lane let [row, col] {
+        out[[i, j]] ← row + col
+    }
+}
+"#,
+    );
+    assert!(!missing.success(), "missing size binding must fail");
+
+    // Missing `size` marker on loop specialization argument
+    let bare_arg = analyze_source_en(
+        r#"
+space Pixels<size Side> {
+    axis size row ∈ 0 ‥ Side
+    axis size col ∈ 0 ‥ 3
+}
+@ public
+kernel fill<size N>(mut tensor<u32, [N, 3]> out) → void {
+    for from Pixels<N> at [i, j] thread lane let [row, col] {
+        out[[i, j]] ← row + col
+    }
+}
+"#,
+    );
+    assert!(
+        !bare_arg.success(),
+        "bare size arg without `size` marker must fail"
+    );
+
+    // Wrong arity
+    let bad_arity = analyze_source_en(
+        r#"
+space Pixels<size A, size B> {
+    axis size row ∈ 0 ‥ A
+    axis size col ∈ 0 ‥ B
+}
+@ public
+kernel fill<size N>(mut tensor<u32, [N, 3]> out) → void {
+    for from Pixels<size N> at [i, j] thread lane let [row, col] {
+        out[[i, j]] ← row + col
+    }
+}
+"#,
+    );
+    expect_error_diag(&bad_arity, DiagnosticId::GenericArgumentArityMismatch);
+
+    // Out-of-range concrete specialization for bounded axis type (`u8`)
+    let out_of_range = analyze_source_en(
+        r#"
+space Small<size Side> {
+    axis u8 row ∈ 0 … Side
+    axis u8 col ∈ 0 ‥ 3
+}
+@ public
+kernel fill(mut tensor<u32, [1, 3]> out) → void {
+    for from Small<size 300> at [i, j] thread lane let [row, col] {
+        out[[i, j]] ← row + col
+    }
+}
+"#,
+    );
+    assert!(
+        !out_of_range.success(),
+        "out-of-range u8 specialization must fail"
+    );
+
+    // Element binding carries the specialized SpaceRef (not bare SpaceRef::Named)
+    let fixture = analyze_ok_en(
+        r#"
+space Pixels<size Side> {
+    axis size row ∈ 0 ‥ Side
+    axis size col ∈ 0 ‥ 3
+}
+fn use_specialized() → void {
+    for from Pixels<size 2> let p {
+        let point<Pixels<size 2>> copy_p ← p
+        let _ ? ← copy_p.row
+    }
+}
+"#,
+    );
+    assert!(fixture.success());
+
+    // Distinct-name 0 … N inclusive axis preserves substituted affine extent (Affine(N, 1), NOT Side)
+    let inclusive = analyze_ok_en(
+        r#"
+space Span<size Side> {
+    axis size row ∈ 0 … Side
+    axis size col ∈ 0 ‥ 3
+}
+@ public
+kernel fill<size N>(mut tensor<u32, [N + 1, 3]> out) → void {
+    for from Span<size N> at [i, j] thread lane let [row, col] {
+        out[[i, j]] ← row
+    }
+}
+"#,
+    );
+    assert!(
+        !inclusive
+            .result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::UnprovenKernelIndex)),
+        "distinct-name 0 … N axis must prove out[[i, j]] bounds: {:?}",
+        inclusive.result.diagnostics
+    );
+    let span_def = inclusive
+        .result
+        .resolver
+        .lookup_type(inclusive.interner.lookup("Span").expect("Span symbol"))
+        .expect("Span def");
+    let n_sym = inclusive.interner.lookup("N").expect("N symbol");
+    let span_spec = inclusive
+        .result
+        .types
+        .space_domain(span_def)
+        .expect("Span spec");
+    let n_id = (0..inclusive.result.types.index_count())
+        .find_map(|i| {
+            let id = radix_types::IndexId(u32::try_from(i).ok()?);
+            matches!(inclusive.result.types.get_index(id), radix_types::IndexExpr::Param(sym) if *sym == n_sym)
+                .then_some(id)
+        })
+        .expect("Param(N) index");
+    let specialized = span_spec
+        .specialize_readonly(
+            &[radix_types::AppliedArg::Size(n_id)],
+            &inclusive.result.types,
+        )
+        .expect("specialize_readonly for 0 … N");
+    match inclusive.result.types.get_index(specialized.axes[0].extent) {
+        radix_types::IndexExpr::Affine { base, offset: 1 } => {
+            assert!(
+                matches!(inclusive.result.types.get_index(*base), radix_types::IndexExpr::Param(sym) if *sym == n_sym),
+                "expected Affine(Param(N), 1), got {:?}",
+                inclusive.result.types.get_index(specialized.axes[0].extent)
+            );
+        }
+        other => panic!("expected Affine(Param(N), 1), got {other:?}"),
+    }
+}
+
+#[test]
 fn point_widening_requires_proven_containment() {
     let prefix = r#"
 space Grid { axis size x ∈ [1, 2, 3, 4] }
