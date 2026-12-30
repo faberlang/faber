@@ -1,8 +1,12 @@
 use crate::document::{DocumentError, EmitError};
-use crate::loaded_adapter::{EmitOptions, emit_configured};
+use crate::loaded_adapter::{
+    EmitOptions, emit_configured, emit_provider_configured, is_inline_runtime_provider,
+};
 use crate::{RuntimeHelpers, SwiftNeeds, SwiftOutput};
 use radix_hir_fhir::emitter_package::{EmitterPackage, load_units};
-use std::collections::{HashMap, HashSet};
+use radix_hir_fhir::loaded::{LoadedProvider, LoadedProviderEntry};
+use radix_runtime_contract::display_tokens::DisplayTokens;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 pub fn emit_swift_package_dir(dir: &Path) -> Result<SwiftOutput, EmitError> {
@@ -26,6 +30,320 @@ pub fn emit_swift_package_dir_with_options(
         serde_json::from_str(&text).map_err(|e| DocumentError::Codec(e.to_string()))?;
     let units = load_units(&package, read).map_err(DocumentError::Codec)?;
     emit_swift_package_units_with_options(&package, &units, options)
+}
+
+fn is_relative_specifier(path: &str) -> bool {
+    path.starts_with("./") || path.starts_with("../")
+}
+
+fn canonical_provider_key(parent: Option<&str>, specifier: &str) -> String {
+    if is_relative_specifier(specifier)
+        && let Some(parent_key) = parent
+        && let Some((provider, rest)) = parent_key.split_once(':')
+    {
+        let mut segments: Vec<String> = rest
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+        // Drop the parent module leaf to resolve relative to its directory.
+        segments.pop();
+        let parts: Vec<&str> = specifier.split('/').filter(|s| !s.is_empty()).collect();
+        for (idx, part) in parts.iter().enumerate() {
+            match *part {
+                "." => {}
+                ".." => {
+                    segments.pop();
+                }
+                seg => {
+                    let is_last = idx + 1 == parts.len();
+                    let cleaned = if is_last {
+                        seg.strip_suffix(".fab").unwrap_or(seg)
+                    } else {
+                        seg
+                    };
+                    segments.push(cleaned.to_owned());
+                }
+            }
+        }
+        return format!("{provider}:{}", segments.join("/"));
+    }
+    specifier.to_owned()
+}
+
+fn find_provider_entry<'a>(
+    providers: &'a BTreeMap<String, LoadedProviderEntry>,
+    path: &str,
+) -> Option<&'a LoadedProviderEntry> {
+    if let Some(entry) = providers.get(path) {
+        return Some(entry);
+    }
+    let (prefix, rest) = path.split_once(':')?;
+    let alt_sep = if rest.contains('/') {
+        rest.replace('/', ":")
+    } else {
+        rest.replace(':', "/")
+    };
+    let mut keys = vec![format!("{prefix}:{alt_sep}")];
+    let alt_prefix = match prefix {
+        "norma" => Some("faber"),
+        "faber" => Some("norma"),
+        _ => None,
+    };
+    if let Some(other) = alt_prefix {
+        keys.push(format!("{other}:{rest}"));
+        keys.push(format!("{other}:{alt_sep}"));
+    }
+    keys.into_iter().find_map(|key| providers.get(&key))
+}
+
+fn sanitize_provider_namespace(canonical_key: &str) -> String {
+    let mut raw = String::with_capacity(canonical_key.len());
+    for ch in canonical_key.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            raw.push(ch);
+        } else {
+            raw.push('_');
+        }
+    }
+    if raw.is_empty()
+        || raw
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_digit() || c == '_')
+    {
+        return format!("Provider_{raw}");
+    }
+    let mut chars = raw.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_else(|| "Provider".into())
+}
+
+fn allocate_provider_namespace(
+    canonical_key: &str,
+    used: &mut HashSet<String>,
+    entry_decl_names: &HashSet<String>,
+) -> String {
+    let base = sanitize_provider_namespace(canonical_key);
+    let mut candidate = base.clone();
+    let mut suffix = 2usize;
+    while used.contains(&candidate) || entry_decl_names.contains(&candidate) {
+        candidate = format!("{base}_{suffix}");
+        suffix += 1;
+    }
+    used.insert(candidate.clone());
+    candidate
+}
+
+fn import_satisfied_by_aliases(
+    import: &radix_hir::HirImport,
+    interner: &radix_lexer::Interner,
+    aliases: &HashMap<String, String>,
+) -> bool {
+    let path = interner.resolve(import.path);
+    if import.selective {
+        aliases.contains_key(path)
+    } else {
+        !import.items.is_empty()
+            && import.items.iter().all(|entry| {
+                let binding = entry.alias.unwrap_or(entry.name);
+                aliases.contains_key(interner.resolve(binding))
+            })
+    }
+}
+
+struct PlannedProvider<'a> {
+    provider: &'a LoadedProvider,
+    display_tokens: &'a DisplayTokens,
+    namespace: String,
+    aliases: HashMap<String, String>,
+}
+
+struct CarriedProviderPlan<'a> {
+    namespace_by_canonical: HashMap<String, String>,
+    namespace_by_identity: HashMap<String, String>,
+    order: Vec<PlannedProvider<'a>>,
+    visiting: HashSet<String>,
+    used: &'a mut HashSet<String>,
+    entry_decl_names: &'a HashSet<String>,
+}
+
+impl<'a> CarriedProviderPlan<'a> {
+    fn new(used: &'a mut HashSet<String>, entry_decl_names: &'a HashSet<String>) -> Self {
+        Self {
+            namespace_by_canonical: HashMap::new(),
+            namespace_by_identity: HashMap::new(),
+            order: Vec::new(),
+            visiting: HashSet::new(),
+            used,
+            entry_decl_names,
+        }
+    }
+
+    fn record_identity_alias(&mut self, parent_key: Option<&str>, path: &str, ns: &str) {
+        if !is_relative_specifier(path) {
+            return;
+        }
+        let Some(pk) = parent_key else {
+            return;
+        };
+        let trimmed = path.trim_start_matches("./");
+        let raw_key = format!("{pk}/{trimmed}");
+        self.namespace_by_identity
+            .entry(raw_key)
+            .or_insert_with(|| ns.to_owned());
+        if let Some(stem) = trimmed.strip_suffix(".fab") {
+            let stem_key = format!("{pk}/{stem}");
+            self.namespace_by_identity
+                .entry(stem_key)
+                .or_insert_with(|| ns.to_owned());
+        }
+    }
+
+    fn collect_from_unit(
+        &mut self,
+        hir: &radix_hir::HirModule,
+        providers: &'a BTreeMap<String, LoadedProviderEntry>,
+        interner: &radix_lexer::Interner,
+        display_tokens: &'a DisplayTokens,
+        parent_key: Option<&str>,
+        local_aliases: &HashMap<String, String>,
+    ) -> Result<(), EmitError> {
+        let empty = HashMap::new();
+        for item in &hir.items {
+            let radix_hir::HirItemKind::Import(import) = &item.kind else {
+                continue;
+            };
+            if import.target.is_some() {
+                continue;
+            }
+            let path = interner.resolve(import.path);
+            if is_inline_runtime_provider(path)
+                || import_satisfied_by_aliases(import, interner, local_aliases)
+            {
+                continue;
+            }
+            let Some(entry) = find_provider_entry(providers, path) else {
+                continue;
+            };
+            let provider = match entry {
+                LoadedProviderEntry::Unit(provider) => provider.as_ref(),
+                LoadedProviderEntry::Failed { message } => {
+                    return Err(DocumentError::Codec(format!(
+                        "Swift carried provider `{path}` failed analysis: {message}"
+                    ))
+                    .into());
+                }
+            };
+            let canonical = canonical_provider_key(parent_key, path);
+            if let Some(existing_ns) = self.namespace_by_canonical.get(&canonical).cloned() {
+                self.record_identity_alias(parent_key, path, &existing_ns);
+                continue;
+            }
+            if !self.visiting.insert(canonical.clone()) {
+                continue;
+            }
+            self.collect_from_unit(
+                &provider.artifact.hir,
+                &provider.nested,
+                &provider.interner,
+                display_tokens,
+                Some(&canonical),
+                &empty,
+            )?;
+            let ns = allocate_provider_namespace(&canonical, self.used, self.entry_decl_names);
+            let aliases = self.build_aliases(
+                &provider.artifact.hir,
+                &provider.artifact.resolver,
+                &provider.nested,
+                &provider.interner,
+                Some(&canonical),
+                &empty,
+            );
+            self.namespace_by_canonical
+                .insert(canonical.clone(), ns.clone());
+            self.record_identity_alias(parent_key, path, &ns);
+            self.order.push(PlannedProvider {
+                provider,
+                display_tokens,
+                namespace: ns,
+                aliases,
+            });
+            self.visiting.remove(&canonical);
+        }
+        Ok(())
+    }
+
+    fn lookup_identity_namespace(
+        &self,
+        identity: &radix_hir_fhir::artifact::InterfaceLibraryIdentityWire,
+    ) -> Option<&str> {
+        let key = format!("{}:{}", identity.provider, identity.module_path.join("/"));
+        self.namespace_by_canonical
+            .get(&key)
+            .or_else(|| self.namespace_by_identity.get(&key))
+            .map(String::as_str)
+    }
+
+    fn build_aliases(
+        &self,
+        hir: &radix_hir::HirModule,
+        resolver: &radix_hir_fhir::artifact::ResolverSnapshot,
+        providers: &BTreeMap<String, LoadedProviderEntry>,
+        interner: &radix_lexer::Interner,
+        parent_key: Option<&str>,
+        base_aliases: &HashMap<String, String>,
+    ) -> HashMap<String, String> {
+        let mut aliases = base_aliases.clone();
+        for item in &hir.items {
+            let radix_hir::HirItemKind::Import(import) = &item.kind else {
+                continue;
+            };
+            if import.target.is_some() {
+                continue;
+            }
+            let path = interner.resolve(import.path);
+            if is_inline_runtime_provider(path)
+                || import_satisfied_by_aliases(import, interner, base_aliases)
+            {
+                continue;
+            }
+            if find_provider_entry(providers, path).is_none() {
+                continue;
+            }
+            let canonical = canonical_provider_key(parent_key, path);
+            let Some(ns) = self.namespace_by_canonical.get(&canonical) else {
+                continue;
+            };
+            if import.selective {
+                aliases.entry(path.to_owned()).or_insert_with(|| ns.clone());
+            } else {
+                for entry in &import.items {
+                    let binding = interner.resolve(entry.alias.unwrap_or(entry.name));
+                    aliases
+                        .entry(binding.to_owned())
+                        .or_insert_with(|| ns.clone());
+                }
+            }
+        }
+        // Transitive carried types (e.g. a provider re-exposing a type from
+        // its own relative import) are absent from `hir.items` imports but
+        // carry their source `identity` in `resolver.file_interfaces`.
+        for (ns_sym, iface) in &resolver.file_interfaces {
+            let name = interner.resolve(*ns_sym);
+            if aliases.contains_key(name) {
+                continue;
+            }
+            if let Some(identity) = &iface.identity
+                && let Some(ns) = self.lookup_identity_namespace(identity)
+            {
+                aliases.insert(name.to_owned(), ns.to_owned());
+            }
+        }
+        aliases
+    }
 }
 
 pub fn emit_swift_package_units_with_options(
@@ -71,6 +389,7 @@ pub fn emit_swift_package_units_with_options(
         namespaces.insert(m.source.as_str(), name);
     }
     let entry_index = indexes[entry.as_str()];
+    let mut entry_decl_names = HashSet::new();
     for item in &units[entry_index].artifact.hir.items {
         use radix_hir::HirItemKind;
         let name = match &item.kind {
@@ -82,10 +401,14 @@ pub fn emit_swift_package_units_with_options(
             HirItemKind::Constant(v) => Some(v.name),
             _ => None,
         };
-        if name.is_some_and(|n| used.contains(units[entry_index].interner.resolve(n))) {
-            return Err(
-                DocumentError::Codec("Swift package entry namespace collision".into()).into(),
-            );
+        if let Some(n) = name {
+            let resolved = units[entry_index].interner.resolve(n);
+            if used.contains(resolved) {
+                return Err(
+                    DocumentError::Codec("Swift package entry namespace collision".into()).into(),
+                );
+            }
+            entry_decl_names.insert(resolved.to_owned());
         }
     }
     fn visit(
@@ -117,23 +440,67 @@ pub fn emit_swift_package_units_with_options(
     }
     order.retain(|i| *i != entry_index);
     order.push(entry_index);
+    let local_aliases: Vec<HashMap<String, String>> = package
+        .modules
+        .iter()
+        .map(|m| {
+            m.imports
+                .iter()
+                .filter_map(|e| {
+                    namespaces
+                        .get(e.source.as_str())
+                        .map(|n| (e.binding.clone(), n.clone()))
+                })
+                .collect()
+        })
+        .collect();
+
+    let mut provider_plan = CarriedProviderPlan::new(&mut used, &entry_decl_names);
+    for &i in &order {
+        let unit = &units[i];
+        provider_plan.collect_from_unit(
+            &unit.artifact.hir,
+            &unit.provider_units,
+            &unit.interner,
+            &unit.display_tokens,
+            None,
+            &local_aliases[i],
+        )?;
+    }
+
     let mut needs = SwiftNeeds::default();
     let mut helpers = RuntimeHelpers::default();
     let mut served_routes = Vec::new();
     let mut external_routes = Vec::new();
     let mut failable_exports = Vec::new();
     let mut pieces = Vec::new();
+    for planned in &provider_plan.order {
+        let output = emit_provider_configured(
+            planned.provider,
+            planned.display_tokens,
+            &planned.namespace,
+            &planned.aliases,
+            Some((&needs, helpers)),
+            options.library,
+            &failable_exports,
+        )?;
+        needs = output.needs;
+        helpers = output.runtime_helpers;
+        served_routes.extend(output.served_routes);
+        external_routes.extend(output.external_routes);
+        failable_exports.extend(output.failable_exports);
+        pieces.push(output.code);
+    }
     for i in order {
         let m = &package.modules[i];
-        let aliases: HashMap<String, String> = m
-            .imports
-            .iter()
-            .filter_map(|e| {
-                namespaces
-                    .get(e.source.as_str())
-                    .map(|n| (e.binding.clone(), n.clone()))
-            })
-            .collect();
+        let aliases = provider_plan.build_aliases(
+            &units[i].artifact.hir,
+            &units[i].artifact.resolver,
+            &units[i].provider_units,
+            &units[i].interner,
+            None,
+            &local_aliases[i],
+        );
         let is_entry = i == entry_index;
         let passed_routes = if is_entry {
             (served_routes.clone(), external_routes.clone())
@@ -165,3 +532,7 @@ pub fn emit_swift_package_units_with_options(
         failable_exports,
     })
 }
+
+#[cfg(test)]
+#[path = "package_test.rs"]
+mod package_test;
