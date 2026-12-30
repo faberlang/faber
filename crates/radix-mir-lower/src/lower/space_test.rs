@@ -2861,3 +2861,188 @@ fn apply() → bool {
     try_lower_source_to_mir(source, crate::lower::MirLoweringOptions::default())
         .expect("subset identity has a coordinate-preserving mapping");
 }
+
+#[test]
+fn mapping_closure_inverse_has_bounded_refusal() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Bit { axis bool value ∈ [false, true] }
+space Logic = Bit → Bit
+space Holes { axis bool value ∈ [false, true] axis signed n ∈ [0, 1, 2] without n ≡ 1 }
+space HoleMap = Holes → Bit
+space Empty { axis bool value ∈ [false, true] without true }
+space EmptyMap = Empty → Bit
+space Large { axis signed value ∈ 0 … 299 }
+space LargeMap = Large → Bit
+fn refuse() → void {
+    let point<LargeMap> large ← fn (point<Large> x) ∴ Bit[1]
+    let _ ordinal ← LargeMap.ordinal(large)
+}
+fn verify() → void {
+    let point<Logic> f ← fn (point<Bit> x) ∴ Bit[0]
+    let point<Logic> i ← fn (point<Bit> x) ∴ x
+    let point<Logic> n ← fn (point<Bit> x) ∴ when x.value then Bit[0] else Bit[1]
+    let point<Logic> m ← fn (point<Bit> x) ∴ when ¬x.value then Bit[1] else Bit[0]
+    let point<Logic> t ← fn (point<Bit> x) ∴ Bit[1]
+    assert Logic.ordinal(f) ≡ 0
+    assert Logic.ordinal(i) ≡ 1
+    assert Logic.ordinal(n) ≡ 2
+    assert Logic.ordinal(m) ≡ 2
+    assert Logic.ordinal(t) ≡ 3
+    let point<Logic> recovered ← Logic[Logic.ordinal(n)]
+    assert recovered(Bit[0]).value ≡ n(Bit[0]).value
+    assert recovered(Bit[1]).value ≡ n(Bit[1]).value
+    let point<HoleMap> h ← fn (point<Holes> x) ∴ when x.value then Bit[1] else Bit[0]
+    assert HoleMap.ordinal(h) ≡ 3
+    let point<EmptyMap> e ← fn (point<Empty> x) ∴ Bit[1]
+    assert EmptyMap.ordinal(e) ≡ 0
+    let point<LargeMap> large ← fn (point<Large> x) ∴ Bit[1]
+    assert large(Large[299]).value
+    let point<LargeMap> indexed ← LargeMap[0]
+    assert LargeMap.ordinal(indexed) ≡ 0
+}
+"#,
+    );
+    let refuse = find_mir_function(&lowered, "refuse");
+    assert!(
+        refuse
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| {
+                matches!(&statement.kind, MirStatementKind::RuntimeCall { call, .. }
+            if call.intrinsic == MirIntrinsic::Panic && call.args.iter().any(|arg| matches!(arg,
+                MirOperand::Constant(MirConstant::String(symbol))
+                    if lowered.interner.resolve(*symbol).contains("mapping ordinal: closure evaluation exceeds"))))
+            })
+    );
+}
+
+#[test]
+fn mapping_inverse_refuses_scratch_only_affine_operands_without_losing_indexed_path() {
+    let source = r#"
+space Axis<size N> { axis size x ∈ 0 ‥ N }
+space Bit { axis bool value ∈ [false, true] }
+space InputMap<size N> = Axis<size N> → Bit
+space OutputMap<size N> = Bit → Axis<size N>
+space ScopedMap<size N> = Axis<size N> → Bit
+space InputBound = InputMap<size 3>
+space OutputBound = OutputMap<size 3>
+space ScopedBound = ScopedMap<size 3>
+fn input_ordinal(point<InputBound> f) → inf { return InputBound.ordinal(f) }
+fn output_ordinal(point<OutputBound> f) → inf { return OutputBound.ordinal(f) }
+fn scoped_ordinal(point<ScopedBound> f) → inf { return ScopedBound.ordinal(f) }
+"#;
+    let lowered = try_lower_source_to_mir_with_analysis_edit(
+        source,
+        crate::lower::MirLoweringOptions::default(),
+        |analysis, interner| {
+            for (name, bound, output) in [("InputMap", "InputBound", false), ("OutputMap", "OutputBound", true)] {
+                let id = space_def_id(analysis, interner, name);
+                let mut mapping = analysis
+                    .types
+                    .space_mapping(id)
+                    .expect("mapping metadata")
+                    .clone();
+                let operand = if output {
+                    &mut mapping.codomain
+                } else {
+                    &mut mapping.domain
+                };
+                let SpaceRef::Specialize { args, .. } = operand else {
+                    panic!("specialized operand")
+                };
+                let [AppliedArg::Size(base)] = args.as_mut_slice() else {
+                    panic!("size argument")
+                };
+                *base = analysis
+                    .types
+                    .intern_index(IndexExpr::Affine { base: *base, offset: 137 });
+                analysis.types.register_space_mapping(id, mapping);
+
+                let bound = space_def_id(analysis, interner, bound);
+                let mut scratch = analysis.types.clone();
+                let info = radix_types::space_mapping::mapping_operands(&SpaceRef::Named(bound), &mut scratch)
+                    .expect("resolve affine specialization")
+                    .expect("mapping");
+                let operand = if output { &info.codomain } else { &info.domain };
+                assert!(
+                    !operand.refs_in_bounds(analysis.types.type_count(), analysis.types.index_count()),
+                    "fixture must produce a scratch-only index"
+                );
+            }
+            let id = space_def_id(analysis, interner, "ScopedMap");
+            let mut mapping = analysis
+                .types
+                .space_mapping(id)
+                .expect("mapping metadata")
+                .clone();
+            let SpaceRef::Specialize { args, .. } = &mapping.domain else {
+                panic!("specialized operand")
+            };
+            let [AppliedArg::Size(param)] = args.as_slice() else {
+                panic!("size argument")
+            };
+            let predicate = radix_types::space::SpacePredicateExpr::Binary {
+                op: radix_types::space::SpacePredicateBinOp::Lt,
+                lhs: Box::new(radix_types::space::SpacePredicateExpr::Axis(0)),
+                rhs: Box::new(radix_types::space::SpacePredicateExpr::Value(
+                    radix_types::space::SpaceAxisValue::SizeExpr(*param),
+                )),
+            };
+            let span = (u32::MAX - 1, u32::MAX);
+            analysis
+                .types
+                .register_space_refinement(span, predicate.clone());
+            mapping.domain = SpaceRef::Refine { base: Box::new(mapping.domain), span };
+            analysis.types.register_space_mapping(id, mapping);
+            let bound = space_def_id(analysis, interner, "ScopedBound");
+            let mut scratch = analysis.types.clone();
+            let info = radix_types::space_mapping::mapping_operands(&SpaceRef::Named(bound), &mut scratch)
+                .expect("resolve specialized overlay")
+                .expect("mapping");
+            assert!(
+                info.domain
+                    .refs_in_bounds(analysis.types.type_count(), analysis.types.index_count())
+            );
+            assert_ne!(
+                info.refinements.get(&span),
+                Some(&predicate),
+                "fixture must substitute the scoped witness"
+            );
+            assert_eq!(
+                analysis.types.space_refinement(span),
+                Some(&predicate),
+                "source witness must remain unchanged"
+            );
+        },
+    )
+    .expect("scratch-only affine operands must not panic or suppress the indexed path");
+    for name in ["input_ordinal", "output_ordinal", "scoped_ordinal"] {
+        let function = find_mir_function(&lowered, name);
+        assert!(
+            function
+                .blocks
+                .iter()
+                .any(|block| matches!(block.terminator.kind, MirTerminatorKind::Branch { .. }))
+        );
+        assert!(function.blocks.iter().flat_map(|block| &block.statements).any(|statement| {
+            matches!(&statement.kind, MirStatementKind::Assign { value, .. }
+                if matches!(&value.kind, MirValueKind::Operand(MirOperand::Place(place))
+                    if matches!(place.projections.as_slice(), [MirProjection::Index(MirOperand::Constant(MirConstant::Int(1)))])))
+        }), "{name}: indexed payload must remain reachable");
+        assert!(
+            function
+                .blocks
+                .iter()
+                .flat_map(|block| &block.statements)
+                .any(|statement| {
+                    matches!(&statement.kind, MirStatementKind::RuntimeCall { call, .. }
+                if call.intrinsic == MirIntrinsic::Panic && call.args.iter().any(|arg| matches!(arg,
+                    MirOperand::Constant(MirConstant::String(symbol))
+                        if lowered.interner.resolve(*symbol).contains("mapping ordinal: closure evaluation exceeds"))))
+                }),
+            "{name}: closure recovery must refuse"
+        );
+    }
+}

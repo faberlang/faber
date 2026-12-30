@@ -104,3 +104,29 @@ fn space_power_budget_boundaries_and_proven_positive_exponents() -> Result<(), S
     assert_ne!(unresolved, zero);
     Ok(())
 }
+
+#[test]
+fn count_lower_bound_is_concrete_and_saturating() {
+    let mut arena = SpaceExprArena::default();
+    let zero = arena.constant(SpaceCount::ZERO).unwrap();
+    let one = arena.constant(SpaceCount::ONE).unwrap();
+    let two = arena.constant(SpaceCount::from(2)).unwrap();
+    let exponent = arena.constant(SpaceCount::from(131_072)).unwrap();
+    let huge = arena.power(two, exponent).unwrap();
+    let cap = 1_u128 << 64;
+    assert!(arena.proves_at_least(huge, cap));
+    assert!(!arena.proves_at_least(one, cap));
+    assert!(!arena.proves_at_least(zero, 1));
+    assert!(arena.proves_at_least(one, 1));
+    let product = arena.product(huge, zero).unwrap();
+    assert!(!arena.proves_at_least(product, 1));
+    let symbol = arena.symbol("n").unwrap();
+    let unknown = arena.power(two, symbol).unwrap();
+    assert!(!arena.proves_at_least(unknown, cap));
+    let n64 = arena.constant(SpaceCount::from(64)).unwrap();
+    let exact_bound = arena.power(two, n64).unwrap();
+    assert!(arena.proves_at_least(exact_bound, cap));
+    assert!(!arena.proves_at_least(exact_bound, cap + 1));
+    assert!(arena.proves_at_least(huge, 0));
+    assert!(!arena.proves_at_least(unknown, 0));
+}

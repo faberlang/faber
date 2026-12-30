@@ -236,6 +236,56 @@ impl SpaceExprArena {
         true
     }
 
+    /// Prove a concrete expression is at least `bound` without expanding it.
+    ///
+    /// Arithmetic saturates at the bound; unknown symbols and invalid handles
+    /// return `false`. Work is bounded by the arena size and logarithm of the
+    /// bound, regardless of the numeric size of the expression.
+    #[must_use]
+    pub fn proves_at_least(&self, root: SpaceExprId, bound: u128) -> bool {
+        if !self.is_concrete(root) {
+            return false;
+        }
+        bound == 0 || self.capped_value(root, bound, &mut HashMap::new()) == Some(bound)
+    }
+
+    fn capped_value(
+        &self,
+        id: SpaceExprId,
+        cap: u128,
+        memo: &mut HashMap<SpaceExprId, u128>,
+    ) -> Option<u128> {
+        if let Some(value) = memo.get(&id) {
+            return Some(*value);
+        }
+        let value = match self.node(id).ok()? {
+            Node::Constant(value) => value.to_u128().unwrap_or(cap).min(cap),
+            Node::Symbol(_) => return None,
+            Node::Product(a, b) => capped_product(
+                self.capped_value(*a, cap, memo)?,
+                self.capped_value(*b, cap, memo)?,
+                cap,
+            ),
+            Node::Power(a, b) => {
+                let mut base = self.capped_value(*a, cap, memo)?;
+                let mut exponent = self.capped_value(*b, cap, memo)?;
+                let mut result = 1_u128.min(cap);
+                while exponent != 0 {
+                    if exponent & 1 != 0 {
+                        result = capped_product(result, base, cap);
+                    }
+                    exponent >>= 1;
+                    if exponent != 0 {
+                        base = capped_product(base, base, cap);
+                    }
+                }
+                result
+            }
+        };
+        memo.insert(id, value);
+        Some(value)
+    }
+
     /// Materialize an exact expression only when every intermediate fits the bit budget.
     /// Returns `None` for unresolved symbols or when the conservative bound is exceeded.
     pub fn materialize(&self, root: SpaceExprId, max_bits: u64) -> Option<SpaceCount> {
@@ -334,6 +384,10 @@ fn append(out: &mut String, text: &str, max: usize) -> Result<(), SpaceExprLimit
     }
     out.push_str(text);
     Ok(())
+}
+
+fn capped_product(a: u128, b: u128, cap: u128) -> u128 {
+    a.checked_mul(b).unwrap_or(cap).min(cap)
 }
 
 fn bounded_mul(a: &SpaceCount, b: &SpaceCount, bits: u64) -> Option<SpaceCount> {
