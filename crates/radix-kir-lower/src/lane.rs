@@ -2218,17 +2218,27 @@ fn domain_total(
         && axes
             .iter()
             .all(|axis| bindings.buffers.extents.contains(&(buffer.clone(), *axis)));
-    if all_bound {
+    let total = if all_bound {
         axes.iter()
             .map(|axis| Size::extent(&buffer, *axis))
             .reduce(Size::times)
-            .ok_or_else(|| internal("a domain of rank zero"))
+            .ok_or_else(|| internal("a domain of rank zero"))?
     } else if axes.len() == usize::from(kernel.rank)
         && domain.element_count != radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT
     {
-        Ok(Size::lit(domain.element_count))
+        Size::lit(domain.element_count)
     } else {
-        Err(internal("a run-time shaped domain with unbound extents"))
+        return Err(internal("a run-time shaped domain with unbound extents"));
+    };
+    // Ordinary `thread lane` bodies address the flat lane domain with a `u32`
+    // carrier (`lane_form.rs::lane_word`); refuse static domains above
+    // `u32::MAX` before emission rather than wrapping `total` or `lane`.
+    match total.literal() {
+        Ok(Some(count)) if count > u64::from(u32::MAX) => {
+            Err(not_yet("a lane domain exceeding the u32 invocation domain"))
+        }
+        Err(_) => Err(not_yet("an overflowing lane domain")),
+        _ => Ok(total),
     }
 }
 

@@ -2483,7 +2483,7 @@ fn kernel_admission_rejects_sparse_storage_by_name() {
 }
 
 #[test]
-fn kernel_admission_adds_rank_three_and_four_with_rank_five_closed() {
+fn kernel_admission_admits_scalar_rank_five_and_keeps_higher_and_non_scalar_closed() {
     let types = TypeTable::new();
     let validation = MirValidationContext::new(&types);
     let rank3 = crate::MirDeviceViewLayout::device_handle_row_major(crate::MirScalarLayout::F32, 3);
@@ -2491,15 +2491,52 @@ fn kernel_admission_adds_rank_three_and_four_with_rank_five_closed() {
         .expect("contiguous rank-3 device view is admitted");
 
     // U1 head-axis: the batched matmul route binds the rank-4 Q operand
-    // (`[kv_heads, q_per_kv, query_seq, head_dim]`); rank 5 stays
-    // fail-closed.
+    // (`[kv_heads, q_per_kv, query_seq, head_dim]`).
     let rank4 = crate::MirDeviceViewLayout::device_handle_row_major(crate::MirScalarLayout::F32, 4);
     require_kernel_device_view(rank4, &validation, false)
         .expect("contiguous rank-4 device view is admitted");
 
-    let rank5 = crate::MirDeviceViewLayout::device_handle_row_major(crate::MirScalarLayout::F32, 5);
-    let error = require_kernel_device_view(rank5, &validation, false)
-        .expect_err("rank 5 stays fail-closed");
+    // Contiguous zero-offset rank-5 scalar views are admitted for ordinary lane
+    // kernels; non-contiguous, offset, non-row-major, non-scalar, and rank-6
+    // views stay fail-closed.
+    let rank5 = crate::MirDeviceViewLayout::device_handle_row_major(crate::MirScalarLayout::I32, 5);
+    require_kernel_device_view(rank5, &validation, false)
+        .expect("contiguous zero-offset rank-5 scalar device view is admitted");
+
+    for bad_layout in [
+        crate::MirDeviceViewLayout {
+            contiguous: false,
+            ..rank5
+        },
+        crate::MirDeviceViewLayout {
+            row_major: false,
+            ..rank5
+        },
+        crate::MirDeviceViewLayout {
+            offset_elements: 1,
+            ..rank5
+        },
+    ] {
+        let error = require_kernel_device_view(bad_layout, &validation, false)
+            .expect_err("non-contiguous, non-row-major, or offset rank-5 view must be rejected");
+        assert_eq!(error.message, "kernel device view layout");
+    }
+
+    let rank5_vec = crate::MirDeviceViewLayout {
+        element: crate::MirDeviceViewElement::Vector(crate::MirDeviceVectorLayout {
+            element: crate::MirScalarLayout::F32,
+            width: 4,
+            align: 16,
+        }),
+        ..rank5
+    };
+    let error = require_kernel_device_view(rank5_vec, &validation, false)
+        .expect_err("rank-5 vector view stays fail-closed");
+    assert_eq!(error.issue, "mir_kernel_device_view_rank_unsupported");
+
+    let rank6 = crate::MirDeviceViewLayout::device_handle_row_major(crate::MirScalarLayout::I32, 6);
+    let error = require_kernel_device_view(rank6, &validation, false)
+        .expect_err("rank 6 stays fail-closed");
     assert_eq!(error.issue, "mir_kernel_device_view_rank_unsupported");
 }
 

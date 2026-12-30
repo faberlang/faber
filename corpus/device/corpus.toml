@@ -100,6 +100,7 @@ cases = [
     "loop-carry-probe",
     "metal-lifted-select",
     "qkv-transpose-matmul",
+    "rank5-lane-view",
     "rope-runtime-kir",
     "runtime-transpose",
     "span-train-probe",

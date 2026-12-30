@@ -1042,9 +1042,9 @@ pub fn device_view_element_type(
 ///
 /// Requires device-handle/device-locus storage, or host-owned/host-locus storage with explicit
 /// entry opt-in; sparse storage is always refused first. Views must be row-major, contiguous,
-/// zero-offset, and rank one through four. Scalar/vector lanes must use an admitted transport
-/// layout; backend capability checks remain separate. Record cells require a resolvable, nonempty
-/// struct layout with a byte size that fits `u16`.
+/// zero-offset, and rank one through four (one through five for scalar views). Scalar/vector
+/// lanes must use an admitted transport layout; backend capability checks remain separate. Record
+/// cells require a resolvable, nonempty struct layout with a byte size that fits `u16`.
 ///
 /// Vector width legality is assumed from layout construction, not rechecked here. The view's
 /// dimension product and target-specific support are separate obligations. Failures return named
@@ -1074,9 +1074,15 @@ pub fn require_kernel_device_view(
     if !view.row_major || !view.contiguous || view.offset_elements != 0 {
         return Err(MirAbiError::new("kernel device view layout"));
     }
-    // Rank four covers batched/head-axis matrix operands; higher ranks have no admitted mapping
-    // here even when they are physically contiguous.
-    if view.rank < 1 || view.rank > 4 {
+    // Rank four covers batched/head-axis matrix operands and non-scalar views.
+    // Contiguous zero-offset rank-five scalar views are admitted for ordinary
+    // lane kernels; operator-specific recipes enforce their own rank limits.
+    let max_rank = if matches!(view.element, crate::MirDeviceViewElement::Scalar(_)) {
+        5
+    } else {
+        4
+    };
+    if view.rank < 1 || view.rank > max_rank {
         return Err(MirAbiError::new(format!(
             "kernel device view rank {}",
             view.rank
