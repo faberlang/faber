@@ -60,6 +60,14 @@ fn wait_for_inbox(bool hosted) async → string ⇥ string {
 }
 
 @ public
+fn drain_for_inbox(bool hosted) async → string ⇥ string {
+    if ¬ hosted then return inbox_drain()
+
+    let string req ← ""
+    return call 'faber:compiler/inbox_drain' (req) ↦ string
+}
+
+@ public
 fn complete(string body) async → string ⇥ string {
     return call 'faber:agent/complete' (body) ↦ string
 }

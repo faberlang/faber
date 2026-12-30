@@ -279,3 +279,15 @@ fn wait_inbox(bool hosted) async → InboxEvent {
         return empty_inbox(true)
     }
 }
+
+@ public
+fn drain_for_agent(bool hosted) async → InboxEvent {
+    do {
+        let string wire ↢ compiler.drain_for_inbox(hosted)
+        return parse_inbox(wire, false)
+    }
+    catch err {
+        let string ? ← err
+        return empty_inbox(false)
+    }
+}

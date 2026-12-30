@@ -330,3 +330,196 @@ fn tasks_retention_bounds_preserve_delivery_and_summaries() {
             .all(|task| task.get("output").is_none())
     );
 }
+
+#[test]
+fn inbox_hosted_registration_control_and_drop() {
+    use faber::frame::{
+        self, Cancellation, DispatchError, HostDispatch, ResponseSender, SermoRequest,
+    };
+    use std::future::Future;
+    use std::task::{Context, Poll, Wake, Waker};
+
+    struct Host(TaskSupervisor, TaskControl);
+    impl HostDispatch for Host {
+        fn start(
+            &self,
+            request: SermoRequest,
+            sender: ResponseSender,
+            cancellation: Cancellation,
+        ) -> Result<(), DispatchError> {
+            self.0
+                .register_hosted_inbox(
+                    sender,
+                    cancellation,
+                    Some(self.1.clone()),
+                    request.route == "test:drain",
+                )
+                .map_err(|e| DispatchError::new("test", e))
+        }
+    }
+    struct Noop;
+    impl Wake for Noop {
+        fn wake(self: Arc<Self>) {}
+    }
+    let tasks = TaskSupervisor::new();
+    let control = TaskControl::new();
+    let (finish, wait) = channel();
+    tasks
+        .spawn_detached("work", true, move |_| {
+            wait.recv().unwrap();
+            Ok("result".to_owned())
+        })
+        .unwrap();
+    let host = Arc::new(Host(tasks.clone(), control.clone()));
+    let mut sermo = frame::sermo_open_with_dispatch("test:inbox", host.clone());
+    frame::sermo_set_opener(&mut sermo, faber::Valor::Nihil);
+    let waker = Waker::from(Arc::new(Noop));
+    let mut cx = Context::from_waker(&waker);
+    control.pause();
+    let mut drain = frame::sermo_open_with_dispatch("test:drain", host.clone());
+    frame::sermo_set_opener(&mut drain, faber::Valor::Nihil);
+    {
+        let mut recv = Box::pin(frame::sermo_recv_async(&mut drain));
+        assert!(matches!(recv.as_mut().poll(&mut cx), Poll::Pending));
+        control.resume(Some("drain-steer".to_owned()));
+        let Poll::Ready(Some(item)) = recv.as_mut().poll(&mut cx) else {
+            panic!("drain did not wake")
+        };
+        assert!(format!("{:?}", item.data).contains("drain-steer"));
+    }
+    drop(drain);
+    {
+        let mut recv = Box::pin(frame::sermo_recv_async(&mut sermo));
+        assert!(matches!(recv.as_mut().poll(&mut cx), Poll::Pending));
+        control.pause();
+        control.resume(Some("steer".to_owned()));
+        let Poll::Ready(Some(item)) = recv.as_mut().poll(&mut cx) else {
+            panic!("steering did not wake inbox")
+        };
+        assert!(format!("{:?}", item.data).contains("steer"));
+    }
+    drop(sermo);
+    let mut abandoned = frame::sermo_open_with_dispatch("test:inbox", host.clone());
+    frame::sermo_set_opener(&mut abandoned, faber::Valor::Nihil);
+    {
+        let mut recv = Box::pin(frame::sermo_recv_async(&mut abandoned));
+        assert!(matches!(recv.as_mut().poll(&mut cx), Poll::Pending));
+    }
+    assert!(super::lock_unpoisoned(&tasks.state.0).waiter.is_none());
+    drop(abandoned);
+    let mut second = frame::sermo_open_with_dispatch("test:inbox", host);
+    frame::sermo_set_opener(&mut second, faber::Valor::Nihil);
+    finish.send(()).unwrap();
+    let text = frame::sermo_materialize_textus(&mut second);
+    assert!(text.contains("result"));
+    assert!(tasks.wait_for_idle(Duration::from_secs(2)));
+    assert!(tasks.drain_inbox().messages.is_empty());
+
+    for _ in 0..16 {
+        let tasks = TaskSupervisor::new();
+        let (finish, wait) = channel();
+        tasks
+            .spawn_detached("race", true, move |_| {
+                wait.recv().unwrap();
+                Ok("race-payload".to_owned())
+            })
+            .unwrap();
+        let host = Arc::new(Host(tasks.clone(), TaskControl::new()));
+        let mut sermo = frame::sermo_open_with_dispatch("test:inbox", host);
+        frame::sermo_set_opener(&mut sermo, faber::Valor::Nihil);
+        finish.send(()).unwrap();
+        let text = frame::sermo_materialize_textus(&mut sermo);
+        assert_eq!(text.matches("race-payload").count(), 1);
+        assert!(tasks.drain_inbox().messages.is_empty());
+    }
+
+    let tasks = TaskSupervisor::new();
+    let (finish, wait) = channel();
+    tasks
+        .spawn_passive_tracked_with_id("listener", true, move |_, _| {
+            wait.recv().unwrap();
+            TaskOutcome::Completed("closed".into())
+        })
+        .unwrap();
+    assert_eq!(tasks.drain_inbox().pending_notify, 1);
+    let host = Arc::new(Host(tasks.clone(), TaskControl::new()));
+    let mut sermo = frame::sermo_open_with_dispatch("test:inbox", host);
+    frame::sermo_set_opener(&mut sermo, faber::Valor::Nihil);
+    let response: serde_json::Value =
+        serde_json::from_str(&frame::sermo_materialize_textus(&mut sermo)).unwrap();
+    assert_eq!(response["done"], true);
+    finish.send(()).unwrap();
+    assert!(tasks.wait_for_idle(Duration::from_secs(2)));
+
+    let tasks = TaskSupervisor::new();
+    let control = TaskControl::new();
+    let (finish, wait) = channel();
+    let id = tasks
+        .spawn_detached("cancel-work", true, move |_| {
+            wait.recv().unwrap();
+            TaskOutcome::Completed("actual outcome".into())
+        })
+        .unwrap();
+    let host = Arc::new(Host(tasks.clone(), control.clone()));
+    let mut sermo = frame::sermo_open_with_dispatch("test:inbox", host);
+    frame::sermo_set_opener(&mut sermo, faber::Valor::Nihil);
+    {
+        let mut recv = Box::pin(frame::sermo_recv_async(&mut sermo));
+        assert!(matches!(recv.as_mut().poll(&mut cx), Poll::Pending));
+        control.cancel();
+        let Poll::Ready(Some(item)) = recv.as_mut().poll(&mut cx) else {
+            panic!("cancellation did not wake inbox")
+        };
+        let faber::Valor::Textus(text) = item.data else {
+            panic!("expected text")
+        };
+        let response: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(response["cancelled"], true);
+    }
+    assert!(!tasks.shutdown(Duration::ZERO));
+    assert_eq!(
+        tasks.status_json(Some(&id.to_string())).unwrap()["status"],
+        "cancelling"
+    );
+    finish.send(()).unwrap();
+    assert!(tasks.wait_for_idle(Duration::from_secs(2)));
+    assert_eq!(
+        tasks.status_json(Some(&id.to_string())).unwrap()["status"],
+        "completed"
+    );
+
+    let tasks = TaskSupervisor::new();
+    let (finish, wait) = channel();
+    let id = tasks
+        .spawn_detached("shutdown-work", true, move |_| {
+            wait.recv().unwrap();
+            TaskOutcome::Completed("finished".into())
+        })
+        .unwrap();
+    let host = Arc::new(Host(tasks.clone(), TaskControl::new()));
+    let mut sermo = frame::sermo_open_with_dispatch("test:inbox", host);
+    frame::sermo_set_opener(&mut sermo, faber::Valor::Nihil);
+    {
+        let mut recv = Box::pin(frame::sermo_recv_async(&mut sermo));
+        assert!(matches!(recv.as_mut().poll(&mut cx), Poll::Pending));
+        assert!(!tasks.shutdown(Duration::ZERO));
+        let Poll::Ready(Some(item)) = recv.as_mut().poll(&mut cx) else {
+            panic!("shutdown did not wake inbox")
+        };
+        let faber::Valor::Textus(text) = item.data else {
+            panic!("expected text")
+        };
+        let response: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(response["done"], true);
+    }
+    assert_eq!(
+        tasks.status_json(Some(&id.to_string())).unwrap()["status"],
+        "cancelling"
+    );
+    finish.send(()).unwrap();
+    assert!(tasks.wait_for_idle(Duration::from_secs(2)));
+    assert_eq!(
+        tasks.status_json(Some(&id.to_string())).unwrap()["status"],
+        "completed"
+    );
+}

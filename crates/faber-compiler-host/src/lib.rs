@@ -362,6 +362,7 @@ pub struct CliDispatch {
     inner: Arc<Inner>,
 }
 
+#[derive(Clone)]
 struct ConsoleCapture {
     stdout: Arc<Mutex<String>>,
     stderr: Arc<Mutex<String>>,
@@ -374,6 +375,7 @@ struct Inner {
     read_only: bool,
     parent_control: Option<TaskControl>,
     console_capture: Option<ConsoleCapture>,
+    hosted_inbox: bool,
 }
 
 enum Request {
@@ -437,6 +439,24 @@ impl CliDispatch {
                 read_only,
                 parent_control: None,
                 console_capture: None,
+                hosted_inbox: false,
+            }),
+        }
+    }
+
+    /// Return a dispatch sharing this session's resources, with event-driven
+    /// inbox replies suitable for a hosted agent future.
+    #[must_use]
+    pub fn with_hosted_inbox(&self) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                requests: self.inner.requests.clone(),
+                registry: Arc::clone(&self.inner.registry),
+                tasks: self.inner.tasks.clone(),
+                read_only: self.inner.read_only,
+                parent_control: self.inner.parent_control.clone(),
+                console_capture: self.inner.console_capture.clone(),
+                hosted_inbox: true,
             }),
         }
     }
@@ -501,6 +521,7 @@ impl CliDispatch {
                 read_only: effective_read_only,
                 parent_control: Some(parent_control),
                 console_capture: Some(ConsoleCapture { stdout, stderr }),
+                hosted_inbox: self.inner.hosted_inbox,
             }),
         }
     }
@@ -901,7 +922,11 @@ impl CliDispatch {
             cancelled = poll.cancelled;
             messages.extend(poll.messages);
         }
-        let batch = self.inner.tasks.drain_inbox();
+        let batch = if self.inner.hosted_inbox {
+            self.inner.tasks.drain_hosted_inbox()
+        } else {
+            self.inner.tasks.drain_inbox()
+        };
         messages.extend(batch.messages);
         json!({
             "cancelled": cancelled,
@@ -1026,6 +1051,18 @@ impl HostDispatch for CliDispatch {
             return Ok(());
         }
         let route = request.route.clone();
+        if self.inner.hosted_inbox && (route == INBOX_WAIT_ROUTE || route == INBOX_DRAIN_ROUTE) {
+            return self
+                .inner
+                .tasks
+                .register_hosted_inbox(
+                    responses,
+                    cancellation,
+                    self.inner.parent_control.clone(),
+                    route == INBOX_DRAIN_ROUTE,
+                )
+                .map_err(|error| DispatchError::new("host_inbox_wait", error));
+        }
         if !is_meta_route(&route) && self.tool_for_route(&route).is_none() {
             // Not a compiler route (or an unknown op under the
             // prefix): delegate non-compiler routes so Norma leaves

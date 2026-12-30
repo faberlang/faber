@@ -308,14 +308,60 @@ pub struct SermoRequest {
     pub target: Option<&'static str>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Cancellation {
     cancelled: Arc<AtomicBool>,
+    abandoned_receive: Arc<Mutex<AbandonedReceive>>,
     #[cfg(feature = "leaf")]
     pub(crate) timer: Arc<std::sync::Mutex<Option<crate::timer::Registration>>>,
 }
 
+#[derive(Default)]
+struct AbandonedReceive {
+    abandoned: bool,
+    callback: Option<std::sync::Weak<dyn Fn() + Send + Sync>>,
+}
+
+impl std::fmt::Debug for Cancellation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cancellation")
+            .field("cancelled", &self.is_cancelled())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Cancellation {
+    /// Subscribe to abandonment of a pending receive. The caller retains the
+    /// callback; the subscription itself does not extend its lifetime.
+    pub fn on_receive_abandoned(&self, callback: &Arc<dyn Fn() + Send + Sync>) {
+        let mut state = self
+            .abandoned_receive
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if state.abandoned {
+            drop(state);
+            callback();
+        } else {
+            state.callback = Some(Arc::downgrade(callback));
+        }
+    }
+
+    fn abandon_receive(&self) {
+        let callback = {
+            let mut state = self
+                .abandoned_receive
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            state.abandoned = true;
+            state
+                .callback
+                .take()
+                .and_then(|callback| callback.upgrade())
+        };
+        if let Some(callback) = callback {
+            callback();
+        }
+    }
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         #[cfg(feature = "leaf")]
@@ -1089,6 +1135,7 @@ pub fn test_response_sender(route: &str) -> (Sermo, ResponseSender, Cancellation
     }
     let cancellation = Cancellation {
         cancelled: Arc::new(AtomicBool::new(false)),
+        abandoned_receive: Arc::new(Mutex::new(AbandonedReceive::default())),
         #[cfg(feature = "leaf")]
         timer: Arc::new(std::sync::Mutex::new(None)),
     };
@@ -1616,10 +1663,15 @@ impl Drop for SermoRecvFuture<'_> {
 
 fn cancel_runtime_response(shared: &Arc<SermoShared>) {
     let mut inner = lock_sermo(shared);
-    if let Some(cancellation) = inner.runtime_cancellation.take() {
+    let cancellation = inner.runtime_cancellation.take();
+    if let Some(cancellation) = &cancellation {
         cancellation.cancel();
         wake_incoming(&mut inner);
         shared.incoming_changed.notify_all();
+    }
+    drop(inner);
+    if let Some(cancellation) = cancellation {
+        cancellation.abandon_receive();
     }
 }
 
@@ -1662,6 +1714,7 @@ fn start_runtime_response(
     let request = sermo_request(inner, target);
     let cancellation = Cancellation {
         cancelled: Arc::new(AtomicBool::new(false)),
+        abandoned_receive: Arc::new(Mutex::new(AbandonedReceive::default())),
         #[cfg(feature = "leaf")]
         timer: Arc::new(std::sync::Mutex::new(None)),
     };
