@@ -77,7 +77,7 @@ fn cmd_test_source_has_no_cargo_or_rust_executor() {
     // Inspect only production code (exclude any test module, which names banned APIs).
     let source = include_str!("test.rs");
     let production = source
-        .split("#[cfg(test)]")
+        .split("\n#[cfg(test)]\n#[path")
         .next()
         .expect("production source");
     assert!(
@@ -93,8 +93,14 @@ fn cmd_test_source_has_no_cargo_or_rust_executor() {
         "cmd_test must not emit a generated test crate"
     );
     assert!(
-        production.contains("run_proba_cases") && production.contains("run_test_case"),
-        "cmd_test must run each case through proba and the JIT case runner"
+        production.contains("run_unit_cases_with_shared_jit")
+            && production.contains("run_test_case"),
+        "cmd_test must delegate case execution to test_execution and the JIT case runner"
+    );
+    let execution_source = include_str!("../test_execution.rs");
+    assert!(
+        execution_source.contains("run_proba_cases"),
+        "test_execution must run each case through proba"
     );
 }
 
@@ -190,7 +196,7 @@ fn package_analysis_repeated_warning_codes_collapse_to_a_count() {
 fn cmd_test_routes_through_package_discovery() {
     let source = include_str!("test.rs");
     let production = source
-        .split("#[cfg(test)]")
+        .split("\n#[cfg(test)]\n#[path")
         .next()
         .expect("production source");
     assert!(
@@ -479,7 +485,7 @@ targets = ["rust"]
 fn cmd_test_applies_empty_run_law_and_does_not_widen_unmatched_include() {
     let source = include_str!("test.rs");
     let production = source
-        .split("#[cfg(test)]")
+        .split("\n#[cfg(test)]\n#[path")
         .next()
         .expect("production source");
     assert!(
@@ -504,7 +510,7 @@ fn cmd_test_applies_empty_run_law_and_does_not_widen_unmatched_include() {
 fn cmd_test_json_report_emits_blocked_census() {
     let command_source = include_str!("test.rs");
     let command_production = command_source
-        .split("#[cfg(test)]")
+        .split("\n#[cfg(test)]\n#[path")
         .next()
         .expect("production source");
     assert!(

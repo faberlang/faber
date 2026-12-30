@@ -108,6 +108,9 @@ pub mod target_catalog;
 /// Shared parse-only test discovery, scoping, and standalone file routing for `faber test`.
 #[cfg(feature = "run")]
 pub(crate) mod test_discovery;
+/// Shared case execution, worker scaling, and package test-unit orchestration for `faber test`.
+#[cfg(feature = "run")]
+pub(crate) mod test_execution;
 /// Shared result accounting and text/JSON reporting for `faber test`.
 #[cfg(feature = "run")]
 pub(crate) mod test_report;
@@ -280,6 +283,8 @@ mod reference_parse_test;
 mod reference_test;
 #[cfg(all(test, feature = "run"))]
 mod test_discovery_test;
+#[cfg(all(test, feature = "run"))]
+mod test_execution_test;
 #[cfg(all(test, feature = "run"))]
 mod test_report_test;
 #[cfg(all(test, feature = "run"))]
