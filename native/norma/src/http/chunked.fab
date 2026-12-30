@@ -79,7 +79,9 @@ fn find_crlf(list<b8> data, signed start) → signed {
     mut signed i ← start
 
     for ∞ while i + 1 ≺ data.length() {
-        if byte_at(data, i) ≡ 13 and byte_at(data, i + 1) ≡ 10 then return i
+        if byte_at(data, i) ≡ 13 and byte_at(data, i + 1) ≡ 10 {
+            return i
+        }
 
         i ↑
     }
@@ -105,7 +107,9 @@ fn parse_size_line(list<b8> data, signed start, signed end) → signed ⇥ strin
 
     if digits ≻ 8 then throw "norma:http/chunked.decode: invalid size line"
 
-    if i ≺ end then parse_extensions(data, i, end)
+    if i ≺ end {
+        parse_extensions(data, i, end)
+    }
 
     # The run is 1..=8 verified hex digits, so both conversions always hold.
     let string run ↤ data[start ‥ i] ⊥ ""
@@ -114,11 +118,17 @@ fn parse_size_line(list<b8> data, signed start, signed end) → signed ⇥ strin
 }
 
 fn hex_digit(signed n) → signed {
-    if n ≽ 48 and n ≼ 57 then return n - 48
+    if n ≽ 48 and n ≼ 57 {
+        return n - 48
+    }
 
-    if n ≽ 65 and n ≼ 70 then return n - 55
+    if n ≽ 65 and n ≼ 70 {
+        return n - 55
+    }
 
-    if n ≽ 97 and n ≼ 102 then return n - 87
+    if n ≽ 97 and n ≼ 102 {
+        return n - 87
+    }
 
     return -1
 }
@@ -169,7 +179,9 @@ fn parse_quoted(list<b8> data, signed start, signed end) → signed ⇥ string {
     for ∞ while i ≺ end {
         let signed n ← byte_at(data, i)
 
-        if n ≡ 13 or n ≡ 10 then throw "norma:http/chunked.decode: illegal extension"
+        if n ≡ 13 or n ≡ 10 {
+            throw "norma:http/chunked.decode: illegal extension"
+        }
 
         if n ≡ 34 then return i + 1
 
@@ -180,7 +192,9 @@ fn parse_quoted(list<b8> data, signed start, signed end) → signed ⇥ string {
 
             let signed esc ← byte_at(data, i)
 
-            if esc ≡ 13 or esc ≡ 10 then throw "norma:http/chunked.decode: illegal extension"
+            if esc ≡ 13 or esc ≡ 10 {
+                throw "norma:http/chunked.decode: illegal extension"
+            }
         }
 
         i ↑
@@ -195,7 +209,9 @@ fn skip_bws(list<b8> data, signed start, signed end) → signed {
     for ∞ while i ≺ end {
         let signed n ← byte_at(data, i)
 
-        if n ≢ 32 and n ≢ 9 then return i
+        if n ≢ 32 and n ≢ 9 {
+            return i
+        }
 
         i ↑
     }
@@ -229,7 +245,9 @@ fn skip_trailers(list<b8> data, signed start) → signed ⇥ string {
         let list<b8> name ← data.slice(i, colon) ⊥ empty
         let list<b8> value ← data.slice(colon + 1, line_end) ⊥ empty
 
-        if ¬ headers.is_token_bytes(name) or ¬ headers.is_field_value_bytes(value) then throw "norma:http/chunked.decode: invalid trailer"
+        if ¬ headers.is_token_bytes(name) or ¬ headers.is_field_value_bytes(value) {
+            throw "norma:http/chunked.decode: invalid trailer"
+        }
 
         i ← line_end + 2
     }

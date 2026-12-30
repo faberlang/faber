@@ -130,7 +130,9 @@ fn encode_array(mut list<u8> parts, list<value> items) → void {
     mut bool first ← true
 
     for from items let item {
-        if ¬ first then parts.append(44 ↦ u8 ⊥ 0)
+        if ¬ first {
+            parts.append(44 ↦ u8 ⊥ 0)
+        }
 
         first ← false
         encode(mut parts, item)
@@ -173,7 +175,9 @@ fn encode_object(mut list<u8> parts, map<string, value> fields) → void {
     mut bool first ← true
 
     for from keys let key {
-        if ¬ first then parts.append(44 ↦ u8 ⊥ 0)
+        if ¬ first {
+            parts.append(44 ↦ u8 ⊥ 0)
+        }
 
         first ← false
         quote(mut parts, key)
@@ -199,7 +203,9 @@ fn encode_object_pretty(mut list<u8> parts, map<string, value> fields, string un
     mut bool first ← true
 
     for from keys let key {
-        if ¬ first then parts.append(44 ↦ u8 ⊥ 0)
+        if ¬ first {
+            parts.append(44 ↦ u8 ⊥ 0)
+        }
 
         first ← false
         append_text(mut parts, "\n")
@@ -227,7 +233,9 @@ fn encode_array_pretty(mut list<u8> parts, list<value> items, string unit, strin
     mut bool first ← true
 
     for from items let item {
-        if ¬ first then parts.append(44 ↦ u8 ⊥ 0)
+        if ¬ first {
+            parts.append(44 ↦ u8 ⊥ 0)
+        }
 
         first ← false
         append_text(mut parts, "\n")

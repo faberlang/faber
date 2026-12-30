@@ -86,7 +86,9 @@ class SortedMap<K, V, via Dir ∈ [asc, desc] = asc> {
     # Insert or update a binding. Maintains the sorted key index.
     # Reuses the tabula insert stem.
     fn put(K key, V value) → void {
-        if ¬ self.entries.has(key) then insert<K, via Dir>(mut self.index, key)
+        if ¬ self.entries.has(key) {
+            insert<K, via Dir>(mut self.index, key)
+        }
 
         self.entries.put(key, value)
     }
@@ -209,7 +211,9 @@ fn remove_at<K>(mut list<K> index, signed positio) → void {
 
         if extans ≡ null then continue
 
-        if i ≢ positio then out.append(extans)
+        if i ≢ positio {
+            out.append(extans)
+        }
     }
 
     for ∞ until index.is_empty() {

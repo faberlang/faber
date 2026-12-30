@@ -54,39 +54,17 @@ fn leaf_all() → list<Leaf> {
 @ public
 fn leaf_as_str(Leaf leaf) → string {
     match leaf {
-        case Fs {
-            return "fs"
-        }
-        case Stdio {
-            return "stdio"
-        }
-        case Process {
-            return "process"
-        }
-        case Clock {
-            return "clock"
-        }
-        case Entropy {
-            return "entropy"
-        }
-        case Tcp {
-            return "tcp"
-        }
-        case Http {
-            return "http"
-        }
-        case Websocket {
-            return "websocket"
-        }
-        case Machine {
-            return "machine"
-        }
-        case Channel {
-            return "channel"
-        }
-        case Mesh {
-            return "mesh"
-        }
+        case Fs then return "fs"
+        case Stdio then return "stdio"
+        case Process then return "process"
+        case Clock then return "clock"
+        case Entropy then return "entropy"
+        case Tcp then return "tcp"
+        case Http then return "http"
+        case Websocket then return "websocket"
+        case Machine then return "machine"
+        case Channel then return "channel"
+        case Mesh then return "mesh"
     }
 }
 
@@ -105,47 +83,19 @@ fn leaf_from_route(string route) → Leaf ∪ none {
     let string prefix ← route_prefix_before_sep(route)
 
     switch prefix {
-        case "solum" {
-            return Fs
-        }
-        case "seratura" {
-            return Fs
-        }
-        case "package_fs" {
-            return Fs
-        }
-        case "consolum" {
-            return Stdio
-        }
-        case "processus" {
-            return Process
-        }
-        case "tempus" {
-            return Clock
-        }
-        case "aleator" {
-            return Entropy
-        }
-        case "caelum" {
-            return Tcp
-        }
-        case "http" {
-            return Http
-        }
-        case "websocket" {
-            return Websocket
-        }
-        case "machina" {
-            return Machine
-        }
-        case "channel" {
-            return Channel
-        }
-        case "mesh" {
-            return Mesh
-        }
-        default {
-            return null
-        }
+        case "solum" then return Fs
+        case "seratura" then return Fs
+        case "package_fs" then return Fs
+        case "consolum" then return Stdio
+        case "processus" then return Process
+        case "tempus" then return Clock
+        case "aleator" then return Entropy
+        case "caelum" then return Tcp
+        case "http" then return Http
+        case "websocket" then return Websocket
+        case "machina" then return Machine
+        case "channel" then return Channel
+        case "mesh" then return Mesh
+        default then return null
     }
 }

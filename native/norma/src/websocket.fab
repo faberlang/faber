@@ -148,13 +148,17 @@ fn receive_text(Socket socket) → string ∪ none ⇥ fault.IoFault {
 
         kind ↤ fields["kind"]
 
-        if kind ≡ "text" then text ↤ fields["text"]
+        if kind ≡ "text" {
+            text ↤ fields["text"]
+        }
     }
     catch err {
         panic "norma:websocket.receive: malformed carrier: §"(err)
     }
 
-    if done or kind ≡ "close" then return null
+    if done or kind ≡ "close" {
+        return null
+    }
 
     if kind ≡ "binary" then throw variant InvalidArgument { path ← "websocket:receive" }
 
