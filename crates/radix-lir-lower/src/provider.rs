@@ -59,46 +59,81 @@ impl LeafFamily {
     }
 }
 
+enum PackageModule<'a> {
+    Stdlib(&'a str),
+    Bare(&'a str),
+}
+
+fn classify_package_module(module: &str) -> Option<PackageModule<'_>> {
+    if let Some(suffix) = module
+        .strip_prefix("norma:")
+        .or_else(|| module.strip_prefix("faber:"))
+    {
+        return Some(PackageModule::Stdlib(suffix));
+    }
+    if module.contains(':') {
+        return None;
+    }
+    Some(PackageModule::Bare(module))
+}
+
+fn resolve_stdlib_family(suffix: &str) -> Option<LeafFamily> {
+    match suffix {
+        "console" => Some(LeafFamily::Console),
+        "fs" => Some(LeafFamily::Fs),
+        "process" => Some(LeafFamily::Process),
+        "random" => Some(LeafFamily::Random),
+        "time" => Some(LeafFamily::Time),
+        "net" => Some(LeafFamily::Net),
+        "http" | "http/client" | "http/server" => Some(LeafFamily::Http),
+        "db" => Some(LeafFamily::Db),
+        _ => None,
+    }
+}
+
+fn resolve_leaf_family(
+    provider: &MirProvider,
+    interner: &radix_lexer::Interner,
+) -> Option<LeafFamily> {
+    match provider.kind {
+        MirProviderKind::Kernel(KernelModule::Console) => Some(LeafFamily::Console),
+        MirProviderKind::Kernel(KernelModule::Filesystem) => Some(LeafFamily::Fs),
+        MirProviderKind::Kernel(KernelModule::Process) => Some(LeafFamily::Process),
+        MirProviderKind::Kernel(KernelModule::Random) => Some(LeafFamily::Random),
+        MirProviderKind::Kernel(_) => None,
+        MirProviderKind::Package => {
+            let mod_head = provider
+                .module
+                .first()
+                .map(|sym| interner.resolve(*sym))
+                .unwrap_or("");
+            match classify_package_module(mod_head)? {
+                PackageModule::Stdlib(suffix) => resolve_stdlib_family(suffix),
+                PackageModule::Bare(name) => {
+                    let fs_latin = radix_lexer::KeywordId::Solum.canonical_key();
+                    match name {
+                        "consolum" => Some(LeafFamily::Console),
+                        head if head == fs_latin => Some(LeafFamily::Fs),
+                        "processus" => Some(LeafFamily::Process),
+                        "aleator" => Some(LeafFamily::Random),
+                        "tempus" => Some(LeafFamily::Time),
+                        "caelum" => Some(LeafFamily::Net),
+                        "http/client" | "http/server" => None,
+                        other => resolve_stdlib_family(other),
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Map a `MirProvider` (module path + operation name) to its canonical `faber-leaf` route.
 fn resolve_leaf_route(
     provider: &MirProvider,
     interner: &radix_lexer::Interner,
 ) -> Option<LeafRoute> {
     let op = interner.resolve(provider.name);
-    let mod_head = provider
-        .module
-        .first()
-        .map(|sym| interner.resolve(*sym))
-        .unwrap_or("");
-    let fs_latin = radix_lexer::KeywordId::Solum.canonical_key();
-    let family = match (provider.kind, mod_head) {
-        (MirProviderKind::Kernel(KernelModule::Console), _)
-        | (MirProviderKind::Package, "norma:console" | "faber:console" | "console" | "consolum") => {
-            LeafFamily::Console
-        }
-        (MirProviderKind::Kernel(KernelModule::Filesystem), _)
-        | (MirProviderKind::Package, "norma:fs" | "faber:fs" | "fs") => LeafFamily::Fs,
-        (MirProviderKind::Package, head) if head == fs_latin => LeafFamily::Fs,
-        (MirProviderKind::Kernel(KernelModule::Process), _)
-        | (MirProviderKind::Package, "norma:process" | "faber:process" | "process" | "processus") => {
-            LeafFamily::Process
-        }
-        (MirProviderKind::Kernel(KernelModule::Random), _)
-        | (MirProviderKind::Package, "norma:random" | "faber:random" | "random" | "aleator") => {
-            LeafFamily::Random
-        }
-        (MirProviderKind::Package, "norma:time" | "faber:time" | "time" | "tempus") => {
-            LeafFamily::Time
-        }
-        (MirProviderKind::Package, "norma:net" | "faber:net" | "net" | "caelum") => LeafFamily::Net,
-        (
-            MirProviderKind::Package,
-            "norma:http" | "faber:http" | "http" | "norma:http/client" | "faber:http/client"
-            | "norma:http/server" | "faber:http/server",
-        ) => LeafFamily::Http,
-        (MirProviderKind::Package, "norma:db" | "faber:db" | "db") => LeafFamily::Db,
-        _ => return None,
-    };
+    let family = resolve_leaf_family(provider, interner)?;
     let (verb, append_newline) = match (family, op) {
         // Console (`native/norma/src/console.fab`)
         (LeafFamily::Console, "print" | "write_line") => ("dic", true),
