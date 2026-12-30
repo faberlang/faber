@@ -295,9 +295,10 @@ use super::{
 };
 use radix_hir::{HirSpaceConstraint, HirSpaceExpr, HirSpaceExprKind};
 use radix_syntax::SpaceConstraintPolarity;
+use radix_types::space::MAX_NESTED_SPACE_DEPTH;
 use radix_types::{
-    SpaceAxisDomain, SpaceAxisSpec, SpacePredicateBinOp, SpacePredicateExpr, SpacePredicateUnOp,
-    evaluate_index_dimension,
+    SpaceAxisDomain, SpaceAxisSpec, SpacePredicateBinOp, SpacePredicateExpr, SpacePredicateProjectionStep,
+    SpacePredicateUnOp, evaluate_index_dimension,
 };
 
 impl FunctionBuilder<'_> {
@@ -414,6 +415,14 @@ impl FunctionBuilder<'_> {
         };
         self.emit_space_axis_uniqueness_checks(&domain.axes, expr.span)?;
         let point_ty = self.expr_ty(point)?;
+        let point_domain = match self.normalized_type(point_ty.semantic_id()).clone() {
+            Type::Point(point_ref) => self
+                .types
+                .resolve_space_ref_domain_readonly(&point_ref)
+                .ok()
+                .flatten(),
+            _ => None,
+        };
         let value = self.lower_expr_value(point)?;
         let place = match value {
             MirOperand::Place(place) => place,
@@ -428,11 +437,44 @@ impl FunctionBuilder<'_> {
                 coordinate
             })
             .collect();
-        let member = self.lower_space_predicate_bool(&domain.predicate, &domain, &coords, expr.span)?;
+        let mut fail_block: Option<MirBlockId> = None;
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+        for (idx, axis) in domain.axes.iter().enumerate() {
+            let SpaceAxisDomain::Space(source_ref) = &axis.domain else {
+                continue;
+            };
+            let already_proven = point_domain
+                .as_ref()
+                .and_then(|pd| pd.axes.get(idx))
+                .is_some_and(|pa| matches!(&pa.domain, SpaceAxisDomain::Space(src) if self.types.space_refs_equal(src, source_ref)));
+            if already_proven {
+                continue;
+            }
+            self.emit_axis_domain_check_at_depth(axis, &coords[idx], &mut fail_block, expr.span, 0)?;
+        }
+        let pred_ok = self.lower_space_predicate_bool(&domain.predicate, &domain, &coords, expr.span)?;
+        let member = if let Some(fail) = fail_block {
+            let result_local =
+                self.alloc_point_coord_local(bool_ty, MirOperand::Constant(MirConstant::Bool(false)), expr.span);
+            let done = self.fresh_block(expr.span);
+            self.assign(MirPlace::local(result_local), pred_ok, bool_ty, expr.span);
+            self.terminate_current(MirTerminatorKind::Goto(done), expr.span);
+            self.switch_to(fail);
+            self.assign(
+                MirPlace::local(result_local),
+                MirOperand::Constant(MirConstant::Bool(false)),
+                bool_ty,
+                expr.span,
+            );
+            self.terminate_current(MirTerminatorKind::Goto(done), expr.span);
+            self.switch_to(done);
+            MirOperand::Place(MirPlace::local(result_local))
+        } else {
+            pred_ok
+        };
         if !negated {
             return Some(member);
         }
-        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
         Some(self.assign_temp(MirValueKind::Unary { op: MirUnOp::Not, operand: member }, bool_ty, expr.span))
     }
 
@@ -499,6 +541,14 @@ impl FunctionBuilder<'_> {
                             const_coords[axis_idx] = Some(const_val);
                             needs_domain_check[axis_idx] = false;
                         }
+                    } else if let SpaceAxisDomain::Space(source_ref) = &axis.domain
+                        && let Some(val_ty) = val_expr.ty
+                        && let Type::Point(val_space_ref) = self.normalized_type(val_ty)
+                        && self.types.space_refs_equal(val_space_ref, source_ref)
+                    {
+                        // A typed point already proven to belong to the exact axis source domain
+                        // requires no redundant inner membership check at outer construction time.
+                        needs_domain_check[axis_idx] = false;
                     }
                 }
                 HirObjectKey::Spread(source_expr) => {
@@ -610,23 +660,7 @@ impl FunctionBuilder<'_> {
             }
         }
 
-        if let Some(trap) = trap_block {
-            let resume = self.storage.frontier.current();
-            self.switch_to(trap);
-            let message = MirOperand::Constant(MirConstant::String(self.context.diagnostics.point_membership_failed));
-            let never = MirType::semantic(self.types.primitive(Primitive::Never));
-            self.append_stmt(MirStatement {
-                kind: MirStatementKind::RuntimeCall {
-                    destination: None,
-                    call: MirRuntimeCall { intrinsic: MirIntrinsic::Panic, args: vec![message], return_ty: never },
-                },
-                span: expr.span,
-            });
-            self.terminate_current(MirTerminatorKind::Unreachable, expr.span);
-            if let Some(resume_block) = resume {
-                self.switch_to(resume_block);
-            }
-        }
+        self.emit_point_membership_trap_block(trap_block, expr.span);
 
         let ordered_coords = coord_places
             .into_iter()
@@ -740,12 +774,91 @@ impl FunctionBuilder<'_> {
         Some(())
     }
 
+    fn emit_point_membership_trap_block(&mut self, trap_block: Option<MirBlockId>, span: Span) {
+        if let Some(trap) = trap_block {
+            let resume = self.storage.frontier.current();
+            self.switch_to(trap);
+            let message = MirOperand::Constant(MirConstant::String(self.context.diagnostics.point_membership_failed));
+            let never = MirType::semantic(self.types.primitive(Primitive::Never));
+            self.append_stmt(MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: None,
+                    call: MirRuntimeCall { intrinsic: MirIntrinsic::Panic, args: vec![message], return_ty: never },
+                },
+                span,
+            });
+            self.terminate_current(MirTerminatorKind::Unreachable, span);
+            if let Some(resume_block) = resume {
+                self.switch_to(resume_block);
+            }
+        }
+    }
+
+    pub(super) fn emit_space_membership_check_with_trap(
+        &mut self,
+        domain: &SpaceDomainSpec,
+        place: &MirPlace,
+        span: Span,
+        depth: usize,
+    ) -> Option<()> {
+        let mut trap_block: Option<MirBlockId> = None;
+        self.emit_space_membership_check(domain, place, &mut trap_block, span, depth)?;
+        self.emit_point_membership_trap_block(trap_block, span);
+        Some(())
+    }
+
+    fn emit_space_membership_check(
+        &mut self,
+        domain: &SpaceDomainSpec,
+        place: &MirPlace,
+        fail_block: &mut Option<MirBlockId>,
+        span: Span,
+        depth: usize,
+    ) -> Option<()> {
+        if depth >= MAX_NESTED_SPACE_DEPTH {
+            self.errors
+                .push(MirError::not_yet(span, "nested point axis depth limit"));
+            return None;
+        }
+        self.emit_space_axis_uniqueness_checks(&domain.axes, span)?;
+        let const_pred = domain.predicate.constant_bool(Some(self.types));
+        if const_pred == Some(false) {
+            self.emit_branch_or_trap(MirOperand::Constant(MirConstant::Bool(false)), fail_block, span);
+            return Some(());
+        }
+        let mut inner_places = Vec::with_capacity(domain.axes.len());
+        for axis in &domain.axes {
+            let mut inner_place = place.clone();
+            inner_place
+                .projections
+                .push(MirProjection::Field(axis.name));
+            self.emit_axis_domain_check_at_depth(axis, &inner_place, fail_block, span, depth + 1)?;
+            inner_places.push(inner_place);
+        }
+        if const_pred != Some(true) {
+            let pred_ok = self.lower_space_predicate_bool(&domain.predicate, domain, &inner_places, span)?;
+            self.emit_branch_or_trap(pred_ok, fail_block, span);
+        }
+        Some(())
+    }
+
     fn emit_axis_domain_check(
         &mut self,
         axis: &SpaceAxisSpec,
         coord_place: &MirPlace,
         trap_block: &mut Option<MirBlockId>,
         span: Span,
+    ) -> Option<()> {
+        self.emit_axis_domain_check_at_depth(axis, coord_place, trap_block, span, 0)
+    }
+
+    fn emit_axis_domain_check_at_depth(
+        &mut self,
+        axis: &SpaceAxisSpec,
+        coord_place: &MirPlace,
+        trap_block: &mut Option<MirBlockId>,
+        span: Span,
+        depth: usize,
     ) -> Option<()> {
         let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
         let coord_op = MirOperand::Place(coord_place.clone());
@@ -810,10 +923,28 @@ impl FunctionBuilder<'_> {
                 }
                 Some(())
             }
-            SpaceAxisDomain::Space(_) => {
-                self.errors
-                    .push(MirError::not_yet(span, "nested point axis domain membership check"));
-                None
+            SpaceAxisDomain::Space(source_ref) => {
+                if depth >= MAX_NESTED_SPACE_DEPTH {
+                    self.errors
+                        .push(MirError::not_yet(span, "nested point axis depth limit"));
+                    return None;
+                }
+                if let SpaceRef::Named(def) = source_ref
+                    && self.types.space_mapping(*def).is_some()
+                {
+                    self.errors
+                        .push(MirError::not_yet(span, "mapping coordinate axis membership check"));
+                    return None;
+                }
+                let inner_domain = match self.types.resolve_space_ref_domain_readonly(source_ref) {
+                    Ok(Some(spec)) => spec,
+                    _ => {
+                        self.errors
+                            .push(MirError::not_yet(span, "nested point axis domain membership check"));
+                        return None;
+                    }
+                };
+                self.emit_space_membership_check(&inner_domain, coord_place, trap_block, span, depth + 1)
             }
         }
     }
@@ -991,10 +1122,51 @@ impl FunctionBuilder<'_> {
                 let place = coord_places[*order as usize].clone();
                 Some((MirOperand::Place(place), axis.ty))
             }
-            SpacePredicateExpr::Projection { .. } => {
-                self.errors
-                    .push(MirError::not_yet(span, "nested point projection in space predicate"));
-                None
+            SpacePredicateExpr::Projection { axis, steps, ty } => {
+                let Some(outer_axis) = domain.axes.get(*axis as usize) else {
+                    self.errors
+                        .push(MirError::not_yet(span, "space predicate axis out of range"));
+                    return None;
+                };
+                let mut place = coord_places[*axis as usize].clone();
+                let mut current_ty = outer_axis.ty;
+                for step in steps {
+                    match step {
+                        SpacePredicateProjectionStep::Axis { order, name } => {
+                            let Type::Point(space_ref) = self.normalized_type(current_ty).clone() else {
+                                self.errors
+                                    .push(MirError::not_yet(span, "nested point projection requires a point axis"));
+                                return None;
+                            };
+                            let Ok(Some(inner_domain)) = self.types.resolve_space_ref_domain_readonly(&space_ref)
+                            else {
+                                self.errors.push(MirError::not_yet(
+                                    span,
+                                    "nested point projection missing inner space domain",
+                                ));
+                                return None;
+                            };
+                            let Some(inner_axis) = inner_domain.axes.get(*order as usize) else {
+                                self.errors
+                                    .push(MirError::not_yet(span, "nested point projection inner axis out of range"));
+                                return None;
+                            };
+                            if inner_axis.name != *name {
+                                self.errors
+                                    .push(MirError::not_yet(span, "nested point projection axis name mismatch"));
+                                return None;
+                            }
+                            place.projections.push(MirProjection::Field(*name));
+                            current_ty = inner_axis.ty;
+                        }
+                        SpacePredicateProjectionStep::Method { .. } => {
+                            self.errors
+                                .push(MirError::not_yet(span, "nested point method projection in space predicate"));
+                            return None;
+                        }
+                    }
+                }
+                Some((MirOperand::Place(place), *ty))
             }
             SpacePredicateExpr::Unary { op, operand } => {
                 let (val, val_ty) = self.lower_space_predicate_expr(operand, hint_ty, domain, coord_places, span)?;
@@ -1528,3 +1700,7 @@ fn collect_hir_space_refine_constraints<'a>(space: &'a HirSpaceExpr, out: &mut V
 #[cfg(test)]
 #[path = "space_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "space_nested_test.rs"]
+mod nested_tests;

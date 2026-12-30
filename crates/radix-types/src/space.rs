@@ -3829,7 +3829,7 @@ fn axis_values_strictly_equal(lhs: &SpaceAxisValue, rhs: &SpaceAxisValue) -> boo
 }
 
 /// Maximum nesting depth for recursive ordinary space-axis resolution and metrics evaluation.
-const MAX_NESTED_SPACE_DEPTH: usize = 64;
+pub const MAX_NESTED_SPACE_DEPTH: usize = 64;
 
 #[derive(Clone)]
 enum AxisExtentResult {

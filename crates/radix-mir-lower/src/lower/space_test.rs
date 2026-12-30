@@ -213,7 +213,7 @@ space TwelveByTen {
     );
 }
 
-fn try_lower_source_to_mir(
+pub(super) fn try_lower_source_to_mir(
     source: &str,
     options: crate::lower::MirLoweringOptions,
 ) -> Result<crate::lower::LoweredMirUnit<'static>, Vec<MirError>> {
@@ -292,7 +292,7 @@ fn try_lower_source_to_mir_with_analysis_edit(
     lower_analyzed_unit(view, options)
 }
 
-fn lower_source_to_mir(source: &str) -> crate::lower::LoweredMirUnit<'static> {
+pub(super) fn lower_source_to_mir(source: &str) -> crate::lower::LoweredMirUnit<'static> {
     try_lower_source_to_mir(source, crate::lower::MirLoweringOptions::default()).expect("MIR lowering")
 }
 
@@ -725,7 +725,10 @@ fn run_virtual_cell(program: &radix_kir::Program, input: Option<u32>, output_wid
     )
 }
 
-fn find_mir_function<'a>(unit: &'a crate::lower::LoweredMirUnit<'_>, name: &str) -> &'a crate::lower::MirFunction {
+pub(super) fn find_mir_function<'a>(
+    unit: &'a crate::lower::LoweredMirUnit<'_>,
+    name: &str,
+) -> &'a crate::lower::MirFunction {
     unit.validated
         .program()
         .functions
@@ -737,7 +740,7 @@ fn find_mir_function<'a>(unit: &'a crate::lower::LoweredMirUnit<'_>, name: &str)
         .unwrap_or_else(|| panic!("MIR function `{name}` not found"))
 }
 
-fn count_panic_traps(func: &crate::lower::MirFunction) -> usize {
+pub(super) fn count_panic_traps(func: &crate::lower::MirFunction) -> usize {
     func.blocks
         .iter()
         .flat_map(|block| block.statements.iter())
@@ -2843,33 +2846,31 @@ fn missing_space_domain_lookup_reports_error() {
 }
 
 #[test]
-fn nested_point_axis_space_declines_mir_lowering_explicitly() {
-    for (body, expected_issue) in [
-        (
-            "fn query(signed i) → point<Link> { return Link[i] }",
-            "unsupported_mir_lowering_space_lookup_requires_a_concrete_domain_not_yet",
-        ),
-        (
-            "fn query(point<Link> p) → signed { return Link.ordinal(p) }",
-            "unsupported_mir_lowering_space_point_query_requires_a_concrete_dense_layout_not_yet",
-        ),
-        (
-            "fn query(point<Link> p) → list<signed, [2]> { return Link.indices(p) }",
-            "unsupported_mir_lowering_space_point_query_requires_a_concrete_dense_layout_not_yet",
-        ),
-        (
-            "fn query() → signed { mut signed n ← 0\n for from Link let p { n ← n + 1 }\n return n }",
-            "unsupported_mir_lowering_space_traversal_requires_a_concrete_domain_not_yet",
-        ),
+fn nested_point_axis_space_lowers_queries_and_declines_traversal_for_4409() {
+    for body in [
+        "fn query(signed i) → point<Link> { return Link[i] }",
+        "fn query(point<Link> p) → signed { return Link.ordinal(p) }",
+        "fn query(point<Link> p) → list<signed, [2]> { return Link.indices(p) }",
     ] {
         let source = format!(
             "space Worker {{ axis unsigned id ∈ 0 ‥ 4 }}\nspace Link {{ axis point<Worker> sender ∈ Worker\n axis point<Worker> receiver ∈ Worker }}\n{body}\n"
         );
-        let errors =
-            try_lower_source_to_mir_with_analysis_edit(&source, crate::lower::MirLoweringOptions::default(), |_, _| {})
-                .expect_err("nested point axis MIR lowering must decline explicitly");
-        assert!(errors.iter().any(|error| error.issue == expected_issue), "{body}: {errors:?}");
+        try_lower_source_to_mir_with_analysis_edit(&source, crate::lower::MirLoweringOptions::default(), |_, _| {})
+            .unwrap_or_else(|errors| {
+                panic!("expected nested point query to lower cleanly for `{body}`, got: {errors:?}")
+            });
     }
+
+    let loop_source = "space Worker { axis unsigned id ∈ 0 ‥ 4 }\nspace Link { axis point<Worker> sender ∈ Worker\n axis point<Worker> receiver ∈ Worker }\nfn query() → signed { mut signed n ← 0\n for from Link let p { n ← n + 1 }\n return n }\n";
+    let errors =
+        try_lower_source_to_mir_with_analysis_edit(loop_source, crate::lower::MirLoweringOptions::default(), |_, _| {})
+            .expect_err("nested point axis traversal must decline explicitly for #4409");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue == "unsupported_mir_lowering_nested_point_space_traversal_not_yet"),
+        "{errors:?}"
+    );
 }
 
 #[test]
