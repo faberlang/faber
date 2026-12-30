@@ -1930,37 +1930,7 @@ impl FunctionBuilder<'_> {
                 .get(&(def, *method))
                 .copied()
         {
-            let base = self.lower_expr_value(object)?;
-            let ty = self.expr_ty(expr)?;
-            let operands_effect_free = args
-                .iter()
-                .all(|arg| arg.marker != Some(radix_hir::HirArgMarker::Copy) && arg.expr.is_effect_free_operand());
-            return self.lower_option_chain_guarded(
-                &base,
-                object.ty,
-                operands_effect_free,
-                ty,
-                expr.span,
-                |this, captured_base| {
-                    let mut call_args = Vec::with_capacity(args.len() + 1);
-                    call_args.push(captured_base.clone());
-                    call_args.extend(this.lower_method_call_args(target.def_id, object, args, expr.span)?);
-                    this.coerce_call_args_for_definition(
-                        target.def_id,
-                        None,
-                        Some(object),
-                        args,
-                        &mut call_args,
-                        1,
-                        expr.span,
-                    );
-                    this.emit_call_shape_check(expr.id, &mut call_args, 1, expr.span)?;
-                    Some(MirOptionChainLink::Call {
-                        callee: MirCallee::definition_with_type_args(target.def_id, Vec::new()),
-                        args: call_args,
-                    })
-                },
-            );
+            return self.lower_option_chain_method_call(object, *method, target, args, conversion, expr);
         }
 
         let value_callee = match &callee.kind {

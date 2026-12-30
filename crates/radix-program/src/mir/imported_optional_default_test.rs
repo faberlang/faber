@@ -249,6 +249,67 @@ main {
 }
 
 #[test]
+fn imported_generic_class_optional_chain_method_calls_run() {
+    let dir = crate::test_support::test_temp_dir("imported-generic-optional-chain-method");
+    let util = r#"@ public
+class Box<T> {
+    let T value
+
+    fn with_fallback(T ∪ none alt coalesce null) → T {
+        if alt ⊭ none {
+            return alt
+        }
+        return self.value
+    }
+
+    fn bump(signed x, signed bonus coalesce 10) → signed {
+        return x + bonus
+    }
+}
+
+@ public
+fn make_box<T>(T value) → Box<T> {
+    return Box<T> { value ← value }
+}
+"#;
+    let main = r#"import from "./util" util
+
+main {
+    let util.Box<signed> bi ← util.make_box<signed>(100)
+    let util.Box<signed> ∪ none maybe_bi ← bi
+    let util.Box<signed> ∪ none none_bi ← null
+    print maybe_bi?bump(4, 5) ⁇ -1
+    print maybe_bi?bump(4) ⁇ -1
+    print maybe_bi?with_fallback(7) ⁇ -1
+    print maybe_bi?with_fallback() ⁇ -1
+    print none_bi?bump(4, 5) ⁇ -1
+    print none_bi?bump(4) ⁇ -1
+    print none_bi?with_fallback(7) ⁇ -1
+    print none_bi?with_fallback() ⁇ -1
+
+    let util.Box<string> bs ← util.make_box<string>("base")
+    let util.Box<string> ∪ none maybe_bs ← bs
+    let util.Box<string> ∪ none none_bs ← null
+    print maybe_bs?bump(2, 3) ⁇ -1
+    print maybe_bs?bump(2) ⁇ -1
+    print maybe_bs?with_fallback("override") ⁇ "missing"
+    print maybe_bs?with_fallback() ⁇ "missing"
+    print none_bs?with_fallback("override") ⁇ "missing"
+    print none_bs?with_fallback() ⁇ "missing"
+}
+"#;
+    let entry = write_package(dir.as_ref(), util, main);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert_eq!(
+        out.assert_ok(),
+        &[
+            "9", "14", "7", "100", "-1", "-1", "-1", "-1", "5", "12", "override", "base",
+            "missing", "missing",
+        ]
+    );
+}
+
+#[test]
 fn imported_generic_optional_tensor_links_and_validates() {
     let dir = crate::test_support::test_temp_dir("imported-optional-tensor-generic");
     let lib = r#"+++
