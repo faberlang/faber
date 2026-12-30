@@ -26,8 +26,19 @@ faber emit --target wgsl-text path/to/shader.fab
 
 ## Testing
 
+Run the full verification suite (including HIR plugin checks when paired with a matching schema-169 compiler; HIR schema sync is tracked separately in `#3323`):
+
 ```bash
-python3 wgsl/tests/verify.py
+python3 emitters/wgsl/tests/verify.py
+```
+
+Regenerate or check the compiler-produced WGSL-target KIR lane fixtures (`tests/fixtures/kir/`) without sibling checkouts or browser hardware:
+
+```bash
+fsh --library-home native emitters/wgsl/tests/generate_kir_fixtures.fab --write
+fsh --library-home native emitters/wgsl/tests/generate_kir_fixtures.fab --check
+faber test --library-home native emitters/wgsl/tests/generate_kir_fixtures.fab
+python3 emitters/wgsl/tests/verify.py --kir-only
 ```
 
 When `naga` (from `naga-cli`) is installed on `PATH`, `verify.py` validates every emitted `.wgsl` module with `naga`.
