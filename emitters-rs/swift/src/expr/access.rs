@@ -485,10 +485,14 @@ pub(super) fn generate_method_call_expr(
 
     let temp_args = collect_unboxed_inout_rebind_args(codegen, method_def, args, labels, false);
     let method_needs_try = method_def.is_some_and(|def| codegen.is_failable_def(def));
+    let caller_owns_try = codegen.failable_method_def(receiver, method).is_some();
     let method_is_async = method_def.is_some_and(|def| codegen.async_functions.contains(&def));
-    let method_unhandled =
-        method_needs_try && !codegen.in_call_default.get() && codegen.unhandled_call_aborts();
-    let method_try_prefix = if !method_needs_try || codegen.in_call_default.get() {
+    let method_unhandled = method_needs_try
+        && !caller_owns_try
+        && !codegen.in_call_default.get()
+        && codegen.unhandled_call_aborts();
+    let method_try_prefix = if !method_needs_try || caller_owns_try || codegen.in_call_default.get()
+    {
         ""
     } else {
         "try "

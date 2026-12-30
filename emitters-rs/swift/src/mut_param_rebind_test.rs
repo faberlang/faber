@@ -281,6 +281,111 @@ fn mut_list_param_rebind_emits_and_runs_swift6() {
     let sym_y = interner.intern("y");
     let sym_h = interner.intern("h");
 
+    let sym_throwing_rebind = interner.intern("throwing_rebind");
+    let sym_throwing_rebind_method = interner.intern("throwing_rebind_method");
+    let sym_tm_res = interner.intern("tm_res");
+    let sym_tf_res = interner.intern("tf_res");
+    let fn_mut_throws_int = types.intern(Type::Func(radix_types::FuncSig {
+        type_params: vec![],
+        params: vec![radix_types::ParamType {
+            ty: mut_list_ty,
+            mode: radix_types::SemanticParamMode::MutRef,
+            optional: false,
+            sponte: false,
+        }],
+        ret: int_ty,
+        err: Some(int_ty),
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: false,
+    }));
+    let throwing_method = radix_hir::HirMethod {
+        def_id: DefId(97),
+        func: HirFunction {
+            name: sym_throwing_rebind_method,
+            type_params: vec![],
+            params: vec![b.mut_param(DefId(98), sym_xs, mut_list_ty)],
+            ret_ty: Some(int_ty),
+            err_ty: Some(int_ty),
+            body: Some(HirBlock::simple(
+                vec![
+                    b.local(DefId(99), sym_y, list_ty, b.path(DefId(98), list_ty), true),
+                    b.append_stmt(b.path(DefId(99), list_ty), 5, sym_append, int_ty, void_ty),
+                    b.assign_stmt(
+                        b.path(DefId(98), list_ty),
+                        b.int_list(&[70, 80], list_ty, int_ty),
+                    ),
+                    b.return_stmt(b.int_lit(77, int_ty)),
+                ],
+                None,
+                b.span,
+            )),
+            is_async: false,
+            is_generator: false,
+            is_kernel: false,
+            posture: radix_syntax::CallablePosture::SyncFinite,
+            is_pure: false,
+            is_readonly: false,
+            is_static: false,
+            is_arena: false,
+            is_capturing: false,
+            test: None,
+            field_walk_template: false,
+            field_walk_instance: false,
+            cli_args: None,
+        },
+        annotations: vec![],
+        receiver: radix_hir::HirReceiver::Ref,
+        span: b.span,
+    };
+    let throwing_rebind = HirItem {
+        id: b.id(),
+        def_id: DefId(96),
+        kind: HirItemKind::Function(Box::new(HirFunction {
+            name: sym_throwing_rebind,
+            type_params: vec![],
+            params: vec![b.mut_param(DefId(201), sym_xs, mut_list_ty)],
+            ret_ty: Some(int_ty),
+            err_ty: Some(int_ty),
+            body: Some(HirBlock::simple(
+                vec![
+                    b.local(
+                        DefId(202),
+                        sym_y,
+                        list_ty,
+                        b.path(DefId(201), list_ty),
+                        true,
+                    ),
+                    b.append_stmt(b.path(DefId(202), list_ty), 6, sym_append, int_ty, void_ty),
+                    b.assign_stmt(
+                        b.path(DefId(201), list_ty),
+                        b.int_list(&[90, 91], list_ty, int_ty),
+                    ),
+                    b.return_stmt(b.int_lit(88, int_ty)),
+                ],
+                None,
+                b.span,
+            )),
+            is_async: false,
+            is_generator: false,
+            is_kernel: false,
+            posture: radix_syntax::CallablePosture::SyncFinite,
+            is_pure: false,
+            is_readonly: false,
+            is_static: false,
+            is_arena: false,
+            is_capturing: false,
+            test: None,
+            field_walk_template: false,
+            field_walk_instance: false,
+            cli_args: None,
+        })),
+        annotations: vec![],
+        span: b.span,
+    };
     let holder_item = HirItem {
         id: b.id(),
         def_id: DefId(1),
@@ -297,7 +402,7 @@ fn mut_list_param_rebind_emits_and_runs_swift6() {
                 init: None,
                 span: b.span,
             }],
-            methods: vec![],
+            methods: vec![throwing_method],
             implements: vec![],
         }),
         annotations: vec![],
@@ -857,6 +962,55 @@ fn mut_list_param_rebind_emits_and_runs_swift6() {
                 vec![(Some(HirArgMarker::Mut), mats_effectful_elem)],
                 void_ty,
             )),
+            b.local(
+                DefId(121),
+                sym_tm_res,
+                int_ty,
+                b.expr(
+                    HirExpressionKind::MethodCall(
+                        Box::new(b.path(DefId(110), holder_ty)),
+                        sym_throwing_rebind_method,
+                        vec![],
+                        vec![HirCallArg {
+                            name: None,
+                            expr: b.expr(
+                                HirExpressionKind::Index(
+                                    Box::new(b.path(DefId(116), grid_ty)),
+                                    Box::new(b.int_lit(0, int_ty)),
+                                ),
+                                list_ty,
+                            ),
+                            marker: Some(HirArgMarker::Mut),
+                            spread: false,
+                            span: b.span,
+                        }],
+                        None,
+                    ),
+                    int_ty,
+                ),
+                false,
+            ),
+            b.local(
+                DefId(122),
+                sym_tf_res,
+                int_ty,
+                b.call_expr(
+                    DefId(96),
+                    fn_mut_throws_int,
+                    vec![(
+                        Some(HirArgMarker::Mut),
+                        b.expr(
+                            HirExpressionKind::Index(
+                                Box::new(b.path(DefId(116), grid_ty)),
+                                Box::new(b.int_lit(1, int_ty)),
+                            ),
+                            list_ty,
+                        ),
+                    )],
+                    int_ty,
+                ),
+                false,
+            ),
             b.local(DefId(117), sym_marker, int_ty, b.int_lit(0, int_ty), false),
         ],
         None,
@@ -877,6 +1031,7 @@ fn mut_list_param_rebind_emits_and_runs_swift6() {
             id_int,
             rebind_and_check,
             next_idx,
+            throwing_rebind,
         ],
         entry: Some(entry_block),
         entry_annotations: vec![],
@@ -928,6 +1083,16 @@ fn mut_list_param_rebind_emits_and_runs_swift6() {
         code.contains("id_int(v: 41)"),
         "nested call must not inherit outer boxed-inout temp:\n{code}"
     );
+    // Verify failable method and free helper emit a single outer try (no `try try`
+    // and no nested `faberTryBang`).
+    assert!(
+        !code.contains("try try"),
+        "failable call must not duplicate try prefix:\n{code}"
+    );
+    assert!(
+        !code.contains("faberTryBang { faberTryBang"),
+        "failable method call must not nest faberTryBang:\n{code}"
+    );
     // Verify `async` callee receiving an unboxed non-local place refuses cleanly.
     let mut async_hir = hir.clone();
     if let HirItemKind::Function(func) = &mut async_hir.items[4].kind {
@@ -966,7 +1131,9 @@ fn mut_list_param_rebind_emits_and_runs_swift6() {
         "var l_pub_plain: [Int] = [1, 2]\n",
         "public_mutate_then_rebind(xs: &l_pub_plain)\n",
         "precondition(l_pub_plain == [10, 20], \"public wrapper plain: \\(l_pub_plain)\")\n",
-        "precondition(l_grid == [[50, 60], [30, 40]], \"grid element rebind: \\(l_grid)\")\n",
+        "precondition(l_grid == [[70, 80], [90, 91]], \"grid element rebind: \\(l_grid)\")\n",
+        "precondition(l_tm_res == 77, \"throwing method result: \\(l_tm_res)\")\n",
+        "precondition(l_tf_res == 88, \"throwing free helper result: \\(l_tf_res)\")\n",
         "precondition(l_nested_res == 41, \"nested call arg leaked temp: \\(l_nested_res)\")\n",
         "precondition(l_mats == [[[50, 60]], [[9, 9]]], \"effectful nested index: \\(l_mats)\")\n",
     );
