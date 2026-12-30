@@ -76,6 +76,8 @@ pub mod shaped_compare;
 pub mod shaped_conversion;
 /// Typed finite axis domains and specialization for computational spaces.
 pub mod space;
+/// Exact concrete counts for space metrics and ordinal arithmetic.
+pub mod space_count;
 /// Strongly connected components of declaration graphs keyed by definition identity.
 pub mod type_graph;
 mod types;
