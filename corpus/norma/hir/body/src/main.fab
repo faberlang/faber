@@ -621,6 +621,7 @@ main {
             case AliasCycle let reason { panic "cycle: " + reason }
             case WrongOwner let reason { panic "owner: " + reason }
             case UnsupportedConstruct let reason { panic "construct: " + reason }
+            case UnsupportedFeature let reason { panic "feature: " + reason }
         }
     }
 }

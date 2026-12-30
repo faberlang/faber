@@ -39,6 +39,7 @@ fn outcome(string source, envelope.Limits budget) → string {
             case AliasCycle let reason { return "cycle" }
             case WrongOwner let reason { return "owner" }
             case UnsupportedConstruct let reason { return "construct" }
+            case UnsupportedFeature let reason { return "feature" }
         }
     }
 }
