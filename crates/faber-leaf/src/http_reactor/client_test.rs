@@ -1175,6 +1175,120 @@ mod unix_tests {
     }
 
     #[test]
+    fn rejected_transfer_coding_closes_reused_socket_without_pooling() {
+        let _guard = test_lock();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (release_tx, release_rx) = std::sync::mpsc::sync_channel::<()>(1);
+        let srv = thread::spawn(move || {
+            let mut ports = Vec::new();
+            // Connection 1: serve one valid keep-alive response, then a rejected
+            // transfer-coding response on the same reused socket. Keep it open
+            // until the client verifies the socket was not re-pooled.
+            let (mut sock1, peer1) = listener.accept().unwrap();
+            let _req1 = read_http_head(&mut sock1).unwrap();
+            ports.push(peer1.port());
+            sock1
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok",
+                )
+                .unwrap();
+            sock1.flush().unwrap();
+
+            let _req2 = read_http_head(&mut sock1).unwrap();
+            ports.push(peer1.port());
+            sock1
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, gzip\r\nContent-Length: 5\r\nConnection: keep-alive\r\n\r\n",
+                )
+                .unwrap();
+            sock1.flush().unwrap();
+
+            // Connection 2: must be a fresh TCP connection because connection 1 was closed.
+            let (mut sock2, peer2) = listener.accept().unwrap();
+            let _req3 = read_http_head(&mut sock2).unwrap();
+            ports.push(peer2.port());
+            sock2
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nfresh",
+                )
+                .unwrap();
+            sock2.flush().unwrap();
+
+            let _wait = release_rx.recv();
+            ports
+        });
+
+        let pool_id = as_int(&call_ok("http:client_open_pool", &[]));
+        let url = format!("http://{addr}/check");
+
+        let req1 = as_int(&call_ok(
+            "http:client_start",
+            &[
+                Arg::Int(pool_id),
+                Arg::Str("GET".to_owned()),
+                Arg::Str(url.clone()),
+            ],
+        ));
+        let ev1 = poll_events(pool_id, 2000, 8);
+        assert_eq!(ev1.len(), 1);
+        assert_eq!(field_str(&ev1[0], "kind"), "response");
+        assert_eq!(field_int(&ev1[0], "req_id"), req1);
+        assert_eq!(field_bytes(&ev1[0], "body"), b"ok");
+        assert_eq!(field_int(&stats_map(pool_id), "idle_conns"), 1);
+
+        let req2 = as_int(&call_ok(
+            "http:client_start",
+            &[
+                Arg::Int(pool_id),
+                Arg::Str("GET".to_owned()),
+                Arg::Str(url.clone()),
+            ],
+        ));
+        let ev2 = poll_events(pool_id, 2000, 8);
+        assert_eq!(ev2.len(), 1);
+        assert_eq!(field_str(&ev2[0], "kind"), "error");
+        assert_eq!(field_int(&ev2[0], "req_id"), req2);
+        assert_eq!(field_str(&ev2[0], "error_kind"), "Protocol");
+
+        let after_err = stats_map(pool_id);
+        assert_eq!(field_int(&after_err, "idle_conns"), 0);
+        assert_eq!(field_int(&after_err, "active_conns"), 0);
+        assert_eq!(field_int(&after_err, "pool_hits"), 1);
+        assert_eq!(field_int(&after_err, "pool_misses"), 1);
+        assert_eq!(field_int(&after_err, "errors"), 1);
+
+        let req3 = as_int(&call_ok(
+            "http:client_start",
+            &[Arg::Int(pool_id), Arg::Str("GET".to_owned()), Arg::Str(url)],
+        ));
+        let ev3 = poll_events(pool_id, 2000, 8);
+        assert_eq!(ev3.len(), 1);
+        assert_eq!(field_str(&ev3[0], "kind"), "response");
+        assert_eq!(field_int(&ev3[0], "req_id"), req3);
+        assert_eq!(field_bytes(&ev3[0], "body"), b"fresh");
+
+        let after_ok = stats_map(pool_id);
+        assert_eq!(field_int(&after_ok, "idle_conns"), 0);
+        assert_eq!(field_int(&after_ok, "pool_hits"), 1);
+        assert_eq!(field_int(&after_ok, "pool_misses"), 2);
+
+        let _sent = release_tx.send(());
+        let ports = srv.join().unwrap();
+        call_ok("http:client_close_pool", &[Arg::Int(pool_id)]);
+
+        assert_eq!(ports.len(), 3);
+        assert_eq!(
+            ports[0], ports[1],
+            "second request should reuse connection 1"
+        );
+        assert_ne!(
+            ports[2], ports[0],
+            "third request must not reuse rejected socket"
+        );
+    }
+
+    #[test]
     fn reset_handles_closes_open_client_pools() {
         let _guard = test_lock();
         let pool_id = as_int(&call_ok("http:client_open_pool", &[]));

@@ -357,6 +357,46 @@ fn validate_request_framing(
     }
 }
 
+fn resolve_response_transfer_codings(
+    version: u8,
+    headers: &[(String, Vec<u8>)],
+) -> Result<Option<BodyMode>, ParseError> {
+    let mut saw_chunked = false;
+    for (name, val) in headers {
+        if !name.eq_ignore_ascii_case("transfer-encoding") {
+            continue;
+        }
+        if version != 1 {
+            return Err(ParseError::InvalidFraming(
+                "Transfer-Encoding forbidden in HTTP/1.0",
+            ));
+        }
+        let text = std::str::from_utf8(val)
+            .map_err(|_| ParseError::InvalidFraming("invalid Transfer-Encoding"))?;
+        for raw_part in text.split(',') {
+            let coding = raw_part.trim_matches([' ', '\t']);
+            if coding.is_empty() || !coding.bytes().all(is_tchar) {
+                return Err(ParseError::InvalidFraming("malformed Transfer-Encoding"));
+            }
+            if coding.eq_ignore_ascii_case("chunked") {
+                if saw_chunked {
+                    return Err(ParseError::InvalidFraming(
+                        "duplicate chunked Transfer-Encoding",
+                    ));
+                }
+                saw_chunked = true;
+            } else if saw_chunked {
+                return Err(ParseError::InvalidFraming(
+                    "chunked Transfer-Encoding must be final",
+                ));
+            } else {
+                return Err(ParseError::InvalidFraming("unsupported Transfer-Encoding"));
+            }
+        }
+    }
+    Ok(saw_chunked.then_some(BodyMode::Chunked))
+}
+
 fn determine_response_body(
     version: u8,
     status: u16,
@@ -367,40 +407,37 @@ fn determine_response_body(
     if is_head_request || (100..200).contains(&status) || status == 204 || status == 304 {
         return Ok(BodyMode::None);
     }
-    let mut chunked = false;
+    let te_mode = resolve_response_transfer_codings(version, headers)?;
     let mut content_length: Option<u64> = None;
     for (name, val) in headers {
-        if name.eq_ignore_ascii_case("transfer-encoding") && version == 1 {
-            let text = std::str::from_utf8(val)
-                .map_err(|_| ParseError::InvalidFraming("invalid Transfer-Encoding"))?;
-            if text
-                .split(',')
-                .any(|part| part.trim().eq_ignore_ascii_case("chunked"))
-            {
-                chunked = true;
-            }
-        } else if name.eq_ignore_ascii_case("content-length") {
-            let text = std::str::from_utf8(val)
-                .map_err(|_| ParseError::InvalidFraming("malformed Content-Length"))?;
-            let trimmed = text.trim();
-            if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
-                return Err(ParseError::InvalidFraming("malformed Content-Length"));
-            }
-            let parsed = trimmed
-                .parse::<u64>()
-                .map_err(|_| ParseError::InvalidFraming("Content-Length overflow"))?;
-            if let Some(prev) = content_length
-                && prev != parsed
-            {
-                return Err(ParseError::InvalidFraming(
-                    "conflicting Content-Length headers",
-                ));
-            }
-            content_length = Some(parsed);
+        if !name.eq_ignore_ascii_case("content-length") {
+            continue;
         }
+        let text = std::str::from_utf8(val)
+            .map_err(|_| ParseError::InvalidFraming("malformed Content-Length"))?;
+        let trimmed = text.trim();
+        if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(ParseError::InvalidFraming("malformed Content-Length"));
+        }
+        let parsed = trimmed
+            .parse::<u64>()
+            .map_err(|_| ParseError::InvalidFraming("Content-Length overflow"))?;
+        if let Some(prev) = content_length
+            && prev != parsed
+        {
+            return Err(ParseError::InvalidFraming(
+                "conflicting Content-Length headers",
+            ));
+        }
+        content_length = Some(parsed);
     }
-    if chunked {
-        return Ok(BodyMode::Chunked);
+    if let Some(mode) = te_mode {
+        if content_length.is_some() {
+            return Err(ParseError::InvalidFraming(
+                "conflicting Content-Length and Transfer-Encoding",
+            ));
+        }
+        return Ok(mode);
     }
     if let Some(len) = content_length {
         if usize::try_from(len).unwrap_or(usize::MAX) > max_body_bytes {
