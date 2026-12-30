@@ -492,6 +492,31 @@ fn collect_func_slot_maps(
     }
 }
 
+fn scan_block_uses(
+    sexp.Tree mtree,
+    signed bnode,
+    mut UseCounts uses,
+    mut map<string, ValueDef> defs,
+    mut map<string, ValueDef> temp_defs
+) → void {
+    let signed bid ← mir.parse_int_atom(mtree, mir.field_val(mtree, bnode, "id"))
+    let signed stmts_node ← mir.field_val(mtree, bnode, "statements")
+
+    if stmts_node ≽ 0 and sexp.is_list(mtree, stmts_node) {
+        let list<signed> stmts ← sexp.kids_of(mtree, stmts_node)
+
+        for range 0 ‥ stmts.length() let idx {
+            scan_stmt_uses(mtree, bid, idx, stmts[idx], mut uses, mut defs, mut temp_defs)
+        }
+    }
+
+    let signed term_node ← mir.field_val(mtree, bnode, "terminator")
+
+    if term_node ≽ 0 {
+        visit_terminator(mtree, mir.field_val(mtree, term_node, "kind"), mut uses)
+    }
+}
+
 fn collect_wrap_ctx(sexp.Tree htree, list<signed> type_nodes, sexp.Tree mtree, signed func_node) → WrapCtx {
     mut UseCounts uses ← UseCounts { values ← {}, temps ← {}, temp_writes ← {} }
     mut map<string, signed> param_tys ← {}
@@ -505,22 +530,7 @@ fn collect_wrap_ctx(sexp.Tree htree, list<signed> type_nodes, sexp.Tree mtree, s
 
     if blocks_node ≽ 0 and sexp.is_list(mtree, blocks_node) {
         for from sexp.kids_of(mtree, blocks_node) let bnode {
-            let signed bid ← mir.parse_int_atom(mtree, mir.field_val(mtree, bnode, "id"))
-            let signed stmts_node ← mir.field_val(mtree, bnode, "statements")
-
-            if stmts_node ≽ 0 and sexp.is_list(mtree, stmts_node) {
-                let list<signed> stmts ← sexp.kids_of(mtree, stmts_node)
-
-                for range 0 ‥ stmts.length() let idx {
-                    scan_stmt_uses(mtree, bid, idx, stmts[idx], mut uses, mut defs, mut temp_defs)
-                }
-            }
-
-            let signed term_node ← mir.field_val(mtree, bnode, "terminator")
-
-            if term_node ≽ 0 {
-                visit_terminator(mtree, mir.field_val(mtree, term_node, "kind"), mut uses)
-            }
+            scan_block_uses(mtree, bnode, mut uses, mut defs, mut temp_defs)
         }
     }
 

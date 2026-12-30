@@ -48,105 +48,82 @@ fn rotl64_lo(signed hi, signed lo, signed r) → signed {
     return a ∨ b
 }
 
+fn keccak_theta(mut list<signed> hi, mut list<signed> lo, mut list<signed> c_hi, mut list<signed> c_lo) → void {
+    for range 0 ‥ 5 let x {
+        c_hi[x] ← hi[x] ⊻ hi[x + 5] ⊻ hi[x + 10] ⊻ hi[x + 15] ⊻ hi[x + 20]
+        c_lo[x] ← lo[x] ⊻ lo[x + 5] ⊻ lo[x + 10] ⊻ lo[x + 15] ⊻ lo[x + 20]
+    }
+
+    for range 0 ‥ 5 let x {
+        let signed prev ← (x + 4) % 5
+        let signed next ← (x + 1) % 5
+        let signed d_hi ← c_hi[prev] ⊻ rotl64_hi(c_hi[next], c_lo[next], 1)
+        let signed d_lo ← c_lo[prev] ⊻ rotl64_lo(c_hi[next], c_lo[next], 1)
+
+        for range 0 ‥ 5 let y {
+            let signed idx ← x + y * 5
+            hi[idx] ← hi[idx] ⊻ d_hi
+            lo[idx] ← lo[idx] ⊻ d_lo
+        }
+    }
+}
+
+fn keccak_rho_pi(list<signed> hi, list<signed> lo, list<signed> rot, mut list<signed> b_hi, mut list<signed> b_lo) → void {
+    for range 0 ‥ 5 let y {
+        for range 0 ‥ 5 let x {
+            let signed idx ← x + y * 5
+            let signed dst ← y + ((2 * x + 3 * y) % 5) * 5
+            let signed r ← rot[idx]
+            b_hi[dst] ← rotl64_hi(hi[idx], lo[idx], r)
+            b_lo[dst] ← rotl64_lo(hi[idx], lo[idx], r)
+        }
+    }
+}
+
+fn keccak_chi(list<signed> b_hi, list<signed> b_lo, mut list<signed> hi, mut list<signed> lo) → void {
+    for range 0 ‥ 5 let y {
+        let signed row ← y * 5
+
+        for range 0 ‥ 5 let x {
+            let signed i0 ← row + x
+            let signed i1 ← row + (x + 1) % 5
+            let signed i2 ← row + (x + 2) % 5
+            let signed not1_hi ← ∼ b_hi[i1] ∧ MASK32
+            let signed not1_lo ← ∼ b_lo[i1] ∧ MASK32
+            hi[i0] ← b_hi[i0] ⊻ (not1_hi ∧ b_hi[i2])
+            lo[i0] ← b_lo[i0] ⊻ (not1_lo ∧ b_lo[i2])
+        }
+    }
+}
+
+fn keccak_iota(mut list<signed> hi, mut list<signed> lo, signed rc_hi, signed rc_lo) → void {
+    hi[0] ← hi[0] ⊻ rc_hi
+    lo[0] ← lo[0] ⊻ rc_lo
+}
+
 fn keccak_f1600(mut list<signed> hi, mut list<signed> lo) → void {
-    let list<signed> rc_hi ← [
-        0x00000000, 0x00000000, 0x80000000, 0x80000000,
-        0x00000000, 0x00000000, 0x80000000, 0x80000000,
-        0x00000000, 0x00000000, 0x00000000, 0x00000000,
-        0x00000000, 0x80000000, 0x80000000, 0x80000000,
-        0x80000000, 0x80000000, 0x00000000, 0x80000000,
-        0x80000000, 0x80000000, 0x00000000, 0x80000000
-    ]
-    let list<signed> rc_lo ← [
-        0x00000001, 0x00008082, 0x0000808A, 0x80008000,
-        0x0000808B, 0x80000001, 0x80008081, 0x00008009,
-        0x0000008A, 0x00000088, 0x80008009, 0x8000000A,
-        0x8000808B, 0x0000008B, 0x00008089, 0x00008003,
-        0x00008002, 0x00000080, 0x0000800A, 0x8000000A,
-        0x80008081, 0x00008080, 0x80000001, 0x80008008
-    ]
-    let list<signed> rot ← [
-        0, 1, 62, 28, 27,
-        36, 44, 6, 55, 20,
-        3, 10, 43, 25, 39,
-        41, 45, 15, 21, 8,
-        18, 2, 61, 56, 14
-    ]
+    let list<signed> rc_hi ← [0x00000000, 0x00000000, 0x80000000, 0x80000000, 0x00000000, 0x00000000, 0x80000000, 0x80000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x80000000, 0x80000000, 0x80000000, 0x80000000, 0x80000000, 0x00000000, 0x80000000, 0x80000000, 0x80000000, 0x00000000, 0x80000000]
+    let list<signed> rc_lo ← [0x00000001, 0x00008082, 0x0000808A, 0x80008000, 0x0000808B, 0x80000001, 0x80008081, 0x00008009, 0x0000008A, 0x00000088, 0x80008009, 0x8000000A, 0x8000808B, 0x0000008B, 0x00008089, 0x00008003, 0x00008002, 0x00000080, 0x0000800A, 0x8000000A, 0x80008081, 0x00008080, 0x80000001, 0x80008008]
+    let list<signed> rot ← [0, 1, 62, 28, 27, 36, 44, 6, 55, 20, 3, 10, 43, 25, 39, 41, 45, 15, 21, 8, 18, 2, 61, 56, 14]
 
     mut list<signed> c_hi ← [0, 0, 0, 0, 0]
     mut list<signed> c_lo ← [0, 0, 0, 0, 0]
-    mut list<signed> b_hi ← [
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
-    ]
-    mut list<signed> b_lo ← [
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
-    ]
+    mut list<signed> b_hi ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    mut list<signed> b_lo ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
     for range 0 ‥ 24 let round {
-        # Theta step
-        for range 0 ‥ 5 let x {
-            c_hi[x] ← hi[x] ⊻ hi[x + 5] ⊻ hi[x + 10] ⊻ hi[x + 15] ⊻ hi[x + 20]
-            c_lo[x] ← lo[x] ⊻ lo[x + 5] ⊻ lo[x + 10] ⊻ lo[x + 15] ⊻ lo[x + 20]
-        }
-
-        for range 0 ‥ 5 let x {
-            let signed prev ← (x + 4) % 5
-            let signed next ← (x + 1) % 5
-            let signed d_hi ← c_hi[prev] ⊻ rotl64_hi(c_hi[next], c_lo[next], 1)
-            let signed d_lo ← c_lo[prev] ⊻ rotl64_lo(c_hi[next], c_lo[next], 1)
-
-            for range 0 ‥ 5 let y {
-                let signed idx ← x + y * 5
-                hi[idx] ← hi[idx] ⊻ d_hi
-                lo[idx] ← lo[idx] ⊻ d_lo
-            }
-        }
-
-        # Rho and Pi steps
-        for range 0 ‥ 5 let y {
-            for range 0 ‥ 5 let x {
-                let signed idx ← x + y * 5
-                let signed dst ← y + ((2 * x + 3 * y) % 5) * 5
-                let signed r ← rot[idx]
-                b_hi[dst] ← rotl64_hi(hi[idx], lo[idx], r)
-                b_lo[dst] ← rotl64_lo(hi[idx], lo[idx], r)
-            }
-        }
-
-        # Chi step
-        for range 0 ‥ 5 let y {
-            let signed row ← y * 5
-
-            for range 0 ‥ 5 let x {
-                let signed i0 ← row + x
-                let signed i1 ← row + (x + 1) % 5
-                let signed i2 ← row + (x + 2) % 5
-                let signed not1_hi ← (∼ b_hi[i1]) ∧ MASK32
-                let signed not1_lo ← (∼ b_lo[i1]) ∧ MASK32
-                hi[i0] ← b_hi[i0] ⊻ (not1_hi ∧ b_hi[i2])
-                lo[i0] ← b_lo[i0] ⊻ (not1_lo ∧ b_lo[i2])
-            }
-        }
-
-        # Iota step
-        hi[0] ← hi[0] ⊻ rc_hi[round]
-        lo[0] ← lo[0] ⊻ rc_lo[round]
+        keccak_theta(mut hi, mut lo, mut c_hi, mut c_lo)
+        keccak_rho_pi(hi, lo, rot, mut b_hi, mut b_lo)
+        keccak_chi(b_hi, b_lo, mut hi, mut lo)
+        keccak_iota(mut hi, mut lo, rc_hi[round], rc_lo[round])
     }
 }
 
 # Compute the 32-byte Keccak-256 digest of a byte list (each element in 0..=255).
 @ public
 fn keccak256_bytes(list<signed> input) → list<signed> {
-    mut list<signed> hi ← [
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
-    ]
-    mut list<signed> lo ← [
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
-    ]
+    mut list<signed> hi ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    mut list<signed> lo ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
     # Build padded message with rate = 136 bytes (1088 bits).
     mut list<signed> msg ← []
@@ -201,7 +178,7 @@ fn keccak256_bytes(list<signed> input) → list<signed> {
 # Encode a string to UTF-8 bytes via `norma:text`.
 fn string_to_utf8_bytes(string input) → list<signed> {
     let list<b8> raw ← text.encode(input)
-    return raw.map(fn (b8 b) → signed ∴ (b ↦ u8) ↦ signed)
+    return raw.map(fn (b8 b) capture → signed ∴ (b ↦ u8) ↦ signed)
 }
 
 # Compute the big-endian 4-byte Ethereum ABI selector as an integer in 0..=0xFFFFFFFF.
@@ -209,4 +186,31 @@ fn string_to_utf8_bytes(string input) → list<signed> {
 fn function_selector_u32(string signature) → signed {
     let list<signed> digest ← keccak256_bytes(string_to_utf8_bytes(signature))
     return (digest[0] ⇐ 24) ∨ (digest[1] ⇐ 16) ∨ (digest[2] ⇐ 8) ∨ digest[3]
+}
+
++++ faber test
+test "keccak256 of empty input matches standard vector" {
+    let list<signed> expected ← [
+        0xc5, 0xd2, 0x46, 0x01, 0x86, 0xf7, 0x23, 0x3c,
+        0x92, 0x7e, 0x7d, 0xb2, 0xdc, 0xc7, 0x03, 0xc0,
+        0xe5, 0x00, 0xb6, 0x53, 0xca, 0x82, 0x27, 0x3b,
+        0x7b, 0xfa, 0xd8, 0x04, 0x5d, 0x85, 0xa4, 0x70
+    ]
+    let list<signed> actual ← keccak256_bytes([])
+    assert actual ≡ expected
+}
+
+test "keccak256 of abc matches standard vector" {
+    let list<signed> expected ← [
+        0x4e, 0x03, 0x65, 0x7a, 0xea, 0x45, 0xa9, 0x4f,
+        0xc7, 0xd4, 0x7b, 0xa8, 0x26, 0xc8, 0xd6, 0x67,
+        0xc0, 0xd1, 0xe6, 0xe3, 0x3a, 0x64, 0xa0, 0x36,
+        0xec, 0x44, 0xf5, 0x8f, 0xa1, 0x2d, 0x6c, 0x45
+    ]
+    let list<signed> actual ← keccak256_bytes([97, 98, 99])
+    assert actual ≡ expected
+}
+
+test "function_selector_u32 matches ERC-20 transfer selector" {
+    assert function_selector_u32("transfer(address,uint256)") ≡ 0xa9059cbb
 }
