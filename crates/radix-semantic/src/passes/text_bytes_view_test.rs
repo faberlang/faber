@@ -118,7 +118,12 @@ main {
     if n ≡ 0 { }
 }
 "#;
-    for supported in [Target::MirClif, Target::HirRust, Target::HirFhir] {
+    for supported in [
+        Target::MirClif,
+        Target::HirRust,
+        Target::HirFhir,
+        Target::HirFaber,
+    ] {
         let found = error_ids(&analyze_en_on(supported, source));
         assert!(found.is_empty(), "{supported:?}: {found:?}");
     }
