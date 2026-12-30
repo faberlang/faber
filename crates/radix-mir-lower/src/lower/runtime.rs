@@ -534,9 +534,16 @@ impl FunctionBuilder<'_> {
                     ))
                 }
                 "longitudo" => {
-                    let count = descriptor.spec.cardinality(self.types).ok()?.exact();
-                    match count.and_then(|count| i64::try_from(count).ok()) {
-                        Some(count) => Some(MirOperand::Constant(MirConstant::Int(count))),
+                    let count = descriptor.spec.cardinality(self.types).ok()?;
+                    match count.exact() {
+                        Some(count) => match count.to_u128().and_then(|n| i64::try_from(n).ok()) {
+                            Some(count) => Some(MirOperand::Constant(MirConstant::Int(count))),
+                            None => {
+                                self.errors
+                                    .push(MirError::not_yet(expr.span, "space cardinality exceeds host index range"));
+                                None
+                            }
+                        },
                         None => self.lower_space_cardinality(&descriptor, expr),
                     }
                 }

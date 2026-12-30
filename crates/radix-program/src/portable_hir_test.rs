@@ -904,7 +904,11 @@ fn space_imported_specializations_reload_domain_facts_and_track_edits() {
 
     fn collect_domain_facts(unit: &AnalyzedModule, spec: &SpaceDomainSpec) -> DomainFacts {
         let metrics = spec.metrics(&unit.types).expect("concrete space metrics");
-        let cap = metrics.capacity.expect("concrete bounding capacity");
+        let cap = metrics
+            .capacity
+            .as_ref()
+            .and_then(|n| n.to_u128())
+            .expect("small concrete bounding capacity");
         let mut mask = Vec::with_capacity(usize::try_from(cap).expect("small test capacity"));
         for pos in 0..cap {
             let indices = spec
@@ -939,7 +943,7 @@ fn space_imported_specializations_reload_domain_facts_and_track_edits() {
             .collect();
         DomainFacts {
             shape: metrics.shape,
-            capacity: metrics.capacity,
+            capacity: metrics.capacity.and_then(|n| n.to_u128()),
             cardinality: metrics.cardinality,
             mask,
             method_deps,
@@ -1109,13 +1113,22 @@ fn space_imported_specializations_reload_domain_facts_and_track_edits() {
     // Independent shapes, capacities, cardinalities, and membership masks for size 16 vs size 6.
     assert_eq!(reloaded_params[0].shape, vec![Some(16), Some(16)]);
     assert_eq!(reloaded_params[0].capacity, Some(256));
-    assert_eq!(reloaded_params[0].cardinality, SpaceCardinality::Exact(120));
+    assert_eq!(
+        reloaded_params[0].cardinality,
+        SpaceCardinality::Exact(120.into())
+    );
     assert_eq!(reloaded_params[1].shape, vec![Some(6), Some(6)]);
     assert_eq!(reloaded_params[1].capacity, Some(36));
-    assert_eq!(reloaded_params[1].cardinality, SpaceCardinality::Exact(15));
+    assert_eq!(
+        reloaded_params[1].cardinality,
+        SpaceCardinality::Exact(15.into())
+    );
     assert_eq!(reloaded_params[2].shape, vec![Some(6), Some(6)]);
     assert_eq!(reloaded_params[2].capacity, Some(36));
-    assert_eq!(reloaded_params[2].cardinality, SpaceCardinality::Exact(10));
+    assert_eq!(
+        reloaded_params[2].cardinality,
+        SpaceCardinality::Exact(10.into())
+    );
     assert_ne!(reloaded_params[0].mask, reloaded_params[1].mask);
     assert_ne!(reloaded_params[1].mask, reloaded_params[2].mask);
 
@@ -1186,11 +1199,11 @@ fn space_imported_specializations_reload_domain_facts_and_track_edits() {
     assert_eq!(reloaded_pred_params, fresh_pred_params);
     assert_eq!(
         reloaded_pred_params[0].cardinality,
-        SpaceCardinality::Exact(105)
+        SpaceCardinality::Exact(105.into())
     );
     assert_eq!(
         reloaded_pred_params[1].cardinality,
-        SpaceCardinality::Exact(10)
+        SpaceCardinality::Exact(10.into())
     );
     assert_ne!(reloaded_pred_params[0].mask, reloaded_params[0].mask);
     assert_ne!(reloaded_pred_params[1].mask, reloaded_params[1].mask);

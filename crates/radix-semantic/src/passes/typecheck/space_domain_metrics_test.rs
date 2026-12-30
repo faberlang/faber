@@ -9,23 +9,20 @@
 //!   `O(rank)` without a point table or a trillion compiler iterations.
 //! - Exactness guarantee: never substitutes bounding capacity when a constrained count
 //!   exceeds `EXACT_COUNT_BUDGET` or depends on unbound symbolic `size` parameters.
-//! - Checked multiplication overflow (`u128`) reports `SpaceCapacityError::Overflow` and
-//!   emits `DiagnosticId::SpaceCapacityOverflow` (`E2022`) cleanly.
+//! - Wide concrete products retain exact capacity without point enumeration.
 //! - Small constrained-domain enumeration oracles match streaming odometer counts.
 
 use std::time::Instant;
 
-use radix_diagnostics::DiagnosticId;
 use radix_hir::{DefId, HirItemKind};
 use radix_types::{
     EXACT_COUNT_BUDGET, IndexExpr, SpaceAxisDomain, SpaceAxisSpec, SpaceAxisValue,
-    SpaceCapacityError, SpaceCardinality, SpaceCardinalityUnknownReason, SpaceDomainSpec,
-    SpacePredicateEvalError, SpacePredicateExpr, TypeTable,
+    SpaceCardinality, SpaceCardinalityUnknownReason, SpaceDomainSpec, SpacePredicateEvalError,
+    SpacePredicateExpr, TypeTable,
 };
 
 use super::test_support::{
     AnalyzedFixture, analyze_ok_la, analyze_source_la, analyze_source_with_config,
-    args_have_no_legacy_message,
 };
 use crate::PassConfig;
 use crate::locale::LocalePack;
@@ -71,29 +68,6 @@ fn space_spec<'a>(fixture: &'a AnalyzedFixture, name: &str) -> &'a SpaceDomainSp
         .types
         .space_domain(def_id)
         .unwrap_or_else(|| panic!("space domain spec `{name}` not found"))
-}
-
-fn expect_error_diag<'a>(
-    fixture: &'a AnalyzedFixture,
-    id: DiagnosticId,
-) -> &'a crate::SemanticError {
-    let diag = fixture
-        .result
-        .diagnostics
-        .iter()
-        .find(|d| d.is_error() && d.diagnostic_id == Some(id))
-        .unwrap_or_else(|| {
-            panic!(
-                "expected error diagnostic {id:?}, got: {:?}",
-                fixture.result.diagnostics
-            )
-        });
-    assert!(
-        args_have_no_legacy_message(&diag.args),
-        "space diagnostic should use structured args without legacy prose: {:?}",
-        diag.args
-    );
-    diag
 }
 
 #[test]
@@ -154,16 +128,22 @@ space PatchConstFalse {
     assert_eq!(patch16_metrics.rank, 2);
     assert_eq!(patch16_metrics.shape, vec![Some(3), Some(3)]);
     assert_eq!(patch16_metrics.concrete_shape(), Some(vec![3, 3]));
-    assert_eq!(patch16_metrics.capacity, Some(9));
-    assert_eq!(patch16_metrics.cardinality, SpaceCardinality::Exact(8));
+    assert_eq!(patch16_metrics.capacity, Some(9.into()));
+    assert_eq!(
+        patch16_metrics.cardinality,
+        SpaceCardinality::Exact(8.into())
+    );
 
     // At Side = 6: only edge = 2 survives across all 3 channels => cardinality 3.
     let patch6 = space_spec(&fixture, "Patch6");
     let patch6_metrics = patch6.metrics(types).expect("Patch6 metrics");
     assert_eq!(patch6_metrics.rank, 2);
     assert_eq!(patch6_metrics.concrete_shape(), Some(vec![3, 3]));
-    assert_eq!(patch6_metrics.capacity, Some(9));
-    assert_eq!(patch6_metrics.cardinality, SpaceCardinality::Exact(3));
+    assert_eq!(patch6_metrics.capacity, Some(9.into()));
+    assert_eq!(
+        patch6_metrics.cardinality,
+        SpaceCardinality::Exact(3.into())
+    );
 
     // Unspecialized Patch<size Side>: bounding shape [3, 3] and capacity 9 are known,
     // while cardinality is explicitly Unknown(Symbolic) rather than substituting 9.
@@ -171,7 +151,7 @@ space PatchConstFalse {
     let patch_sym_metrics = patch_sym.metrics(types).expect("Patch<Side> metrics");
     assert_eq!(patch_sym_metrics.rank, 2);
     assert_eq!(patch_sym_metrics.concrete_shape(), Some(vec![3, 3]));
-    assert_eq!(patch_sym_metrics.capacity, Some(9));
+    assert_eq!(patch_sym_metrics.capacity, Some(9.into()));
     assert_eq!(
         patch_sym_metrics.cardinality,
         SpaceCardinality::Unknown {
@@ -195,10 +175,10 @@ space PatchConstFalse {
             Some(vec![3, 3]),
             "{empty_name} shape"
         );
-        assert_eq!(metrics.capacity, Some(9), "{empty_name} capacity");
+        assert_eq!(metrics.capacity, Some(9.into()), "{empty_name} capacity");
         assert_eq!(
             metrics.cardinality,
-            SpaceCardinality::Exact(0),
+            SpaceCardinality::Exact(0.into()),
             "{empty_name} cardinality"
         );
     }
@@ -244,7 +224,7 @@ spatium ZeroRankFalse {
     let metrics = range_grid.metrics(types).expect("RangeGrid metrics");
     assert_eq!(metrics.rank, 3);
     assert_eq!(metrics.concrete_shape(), Some(vec![5, 4, 3]));
-    assert_eq!(metrics.capacity, Some(60));
+    assert_eq!(metrics.capacity, Some(60.into()));
 
     let mut oracle_count = 0_u128;
     for x in 0_i128..5 {
@@ -268,14 +248,17 @@ spatium ZeroRankFalse {
             }
         }
     }
-    assert_eq!(metrics.cardinality, SpaceCardinality::Exact(oracle_count));
+    assert_eq!(
+        metrics.cardinality,
+        SpaceCardinality::Exact(oracle_count.into())
+    );
 
     for name in ["EmptyAxis", "EmptyAxisConstrained"] {
         let m = space_spec(&fixture, name).metrics(types).expect(name);
         assert_eq!(m.rank, 2);
         assert_eq!(m.concrete_shape(), Some(vec![0, 3]));
-        assert_eq!(m.capacity, Some(0));
-        assert_eq!(m.cardinality, SpaceCardinality::Exact(0));
+        assert_eq!(m.capacity, Some(0.into()));
+        assert_eq!(m.cardinality, SpaceCardinality::Exact(0.into()));
     }
 
     let zero_rank = space_spec(&fixture, "ZeroRank")
@@ -283,16 +266,19 @@ spatium ZeroRankFalse {
         .expect("ZeroRank");
     assert_eq!(zero_rank.rank, 0);
     assert_eq!(zero_rank.concrete_shape(), Some(vec![]));
-    assert_eq!(zero_rank.capacity, Some(1));
-    assert_eq!(zero_rank.cardinality, SpaceCardinality::Exact(1));
+    assert_eq!(zero_rank.capacity, Some(1.into()));
+    assert_eq!(zero_rank.cardinality, SpaceCardinality::Exact(1.into()));
 
     let zero_rank_false = space_spec(&fixture, "ZeroRankFalse")
         .metrics(types)
         .expect("ZeroRankFalse");
     assert_eq!(zero_rank_false.rank, 0);
     assert_eq!(zero_rank_false.concrete_shape(), Some(vec![]));
-    assert_eq!(zero_rank_false.capacity, Some(1));
-    assert_eq!(zero_rank_false.cardinality, SpaceCardinality::Exact(0));
+    assert_eq!(zero_rank_false.capacity, Some(1.into()));
+    assert_eq!(
+        zero_rank_false.cardinality,
+        SpaceCardinality::Exact(0.into())
+    );
 }
 
 #[test]
@@ -362,8 +348,11 @@ space TwelveByTenEmpty {
 
         assert_eq!(metrics.rank, 12);
         assert_eq!(metrics.concrete_shape(), Some(vec![10; 12]));
-        assert_eq!(metrics.capacity, Some(expected_cap));
-        assert_eq!(metrics.cardinality, SpaceCardinality::Exact(expected_cap));
+        assert_eq!(metrics.capacity, Some(expected_cap.into()));
+        assert_eq!(
+            metrics.cardinality,
+            SpaceCardinality::Exact(expected_cap.into())
+        );
 
         // Representation size stays O(rank), not O(10^12).
         let repr_bytes = std::mem::size_of_val(spec)
@@ -382,8 +371,8 @@ space TwelveByTenEmpty {
     let empty_spec = space_spec(&fixture, "TwelveByTenEmpty");
     let empty_metrics = empty_spec.metrics(types).expect("TwelveByTenEmpty metrics");
     assert_eq!(empty_metrics.rank, 12);
-    assert_eq!(empty_metrics.capacity, Some(expected_cap));
-    assert_eq!(empty_metrics.cardinality, SpaceCardinality::Exact(0));
+    assert_eq!(empty_metrics.capacity, Some(expected_cap.into()));
+    assert_eq!(empty_metrics.cardinality, SpaceCardinality::Exact(0.into()));
 }
 
 #[test]
@@ -439,12 +428,12 @@ space SymbolicGrid10 = SymbolicRange<size 10>
     // NEVER substituted with 10^12!
     let constrained = space_spec(&fixture, "TwelveByTenConstrained");
     let constrained_metrics = constrained.metrics(types).expect("constrained metrics");
-    assert_eq!(constrained_metrics.capacity, Some(1_000_000_000_000));
+    assert_eq!(constrained_metrics.capacity, Some(1_000_000_000_000.into()));
     assert_eq!(
         constrained_metrics.cardinality,
         SpaceCardinality::Unknown {
             reason: SpaceCardinalityUnknownReason::BudgetExceeded {
-                bound: 1_000_000_000_000,
+                bound: 1_000_000_000_000_u128.into(),
                 limit: EXACT_COUNT_BUDGET,
             },
         }
@@ -455,18 +444,18 @@ space SymbolicGrid10 = SymbolicRange<size 10>
     let at_budget = space_spec(&fixture, "AtBudgetBoundary")
         .metrics(types)
         .expect("AtBudgetBoundary");
-    assert_eq!(at_budget.capacity, Some(EXACT_COUNT_BUDGET));
-    assert_eq!(at_budget.cardinality, SpaceCardinality::Exact(256));
+    assert_eq!(at_budget.capacity, Some(EXACT_COUNT_BUDGET.into()));
+    assert_eq!(at_budget.cardinality, SpaceCardinality::Exact(256.into()));
 
     // Exceeds default budget by 1 (65_537): explicitly deferred unless caller raises budget.
     let over_by_one_spec = space_spec(&fixture, "OverBudgetByOne");
     let over_by_one = over_by_one_spec.metrics(types).expect("OverBudgetByOne");
-    assert_eq!(over_by_one.capacity, Some(EXACT_COUNT_BUDGET + 1));
+    assert_eq!(over_by_one.capacity, Some((EXACT_COUNT_BUDGET + 1).into()));
     assert_eq!(
         over_by_one.cardinality,
         SpaceCardinality::Unknown {
             reason: SpaceCardinalityUnknownReason::BudgetExceeded {
-                bound: EXACT_COUNT_BUDGET + 1,
+                bound: (EXACT_COUNT_BUDGET + 1).into(),
                 limit: EXACT_COUNT_BUDGET,
             },
         }
@@ -474,7 +463,10 @@ space SymbolicGrid10 = SymbolicRange<size 10>
     let raised_budget = over_by_one_spec
         .metrics_with_budget(types, EXACT_COUNT_BUDGET + 1)
         .expect("raised budget");
-    assert_eq!(raised_budget.cardinality, SpaceCardinality::Exact(10));
+    assert_eq!(
+        raised_budget.cardinality,
+        SpaceCardinality::Exact(10.into())
+    );
 
     // Symbolic range axes keep shape/capacity symbolic and return Unknown(Symbolic).
     for sym_name in ["SymbolicRange", "SymbolicRangeConstrained"] {
@@ -498,8 +490,11 @@ space SymbolicGrid10 = SymbolicRange<size 10>
         .metrics(types)
         .expect("SymbolicGrid10");
     assert_eq!(concrete_grid.concrete_shape(), Some(vec![10, 3]));
-    assert_eq!(concrete_grid.capacity, Some(30));
-    assert_eq!(concrete_grid.cardinality, SpaceCardinality::Exact(30));
+    assert_eq!(concrete_grid.capacity, Some(30.into()));
+    assert_eq!(
+        concrete_grid.cardinality,
+        SpaceCardinality::Exact(30.into())
+    );
 }
 
 #[test]
@@ -533,14 +528,10 @@ fn checked_capacity_overflow_and_predicate_errors_report_cleanly() {
         methods: Vec::new(),
         predicate: SpacePredicateExpr::bool(true),
     };
-    assert_eq!(
-        overflow_spec.capacity(&types),
-        Err(SpaceCapacityError::Overflow)
-    );
-    assert_eq!(
-        overflow_spec.metrics(&types),
-        Err(SpaceCapacityError::Overflow)
-    );
+    let metrics = overflow_spec.metrics(&types).expect("wide metrics");
+    let expected = "6277101735386680762814942322444851025767571854389858533375";
+    assert_eq!(metrics.capacity.as_ref().unwrap().to_string(), expected);
+    assert_eq!(metrics.cardinality.exact().unwrap().to_string(), expected);
 
     // Adding a zero-extent fourth axis makes the concrete bounding box empty (0), not overflow.
     let zero_extent = types.intern_index(IndexExpr::Literal(0));
@@ -566,14 +557,14 @@ fn checked_capacity_overflow_and_predicate_errors_report_cleanly() {
         methods: Vec::new(),
         predicate: SpacePredicateExpr::bool(true),
     };
-    assert_eq!(zero_box_spec.capacity(&types), Ok(Some(0)));
+    assert_eq!(zero_box_spec.capacity(&types), Ok(Some(0_u128.into())));
     assert_eq!(
         zero_box_spec.cardinality(&types),
-        Ok(SpaceCardinality::Exact(0))
+        Ok(SpaceCardinality::Exact(0.into()))
     );
     drop(interner);
 
-    // 2. Semantic checking reports E2022 SpaceCapacityOverflow for concrete base spaces.
+    // 2. Semantic checking admits concrete wide base spaces.
     let base_overflow_en = analyze_source_en(
         r#"
 space OverflowBase {
@@ -583,7 +574,11 @@ space OverflowBase {
 }
 "#,
     );
-    expect_error_diag(&base_overflow_en, DiagnosticId::SpaceCapacityOverflow);
+    assert!(
+        base_overflow_en.success(),
+        "{:?}",
+        base_overflow_en.result.diagnostics
+    );
 
     let base_overflow_la = analyze_source_la(
         r#"
@@ -594,9 +589,13 @@ spatium OverflowBase {
 }
 "#,
     );
-    expect_error_diag(&base_overflow_la, DiagnosticId::SpaceCapacityOverflow);
+    assert!(
+        base_overflow_la.success(),
+        "{:?}",
+        base_overflow_la.result.diagnostics
+    );
 
-    // 3. Semantic checking reports E2022 when specializing a generic space overflows u128.
+    // 3. Semantic checking admits wide specializations.
     let spec_overflow_en = analyze_source_en(
         r#"
 space Huge<size A, size B, size C> {
@@ -608,7 +607,11 @@ space Huge<size A, size B, size C> {
 space OverflowDerived = Huge<size 18446744073709551615, size 18446744073709551615, size 18446744073709551615>
 "#,
     );
-    expect_error_diag(&spec_overflow_en, DiagnosticId::SpaceCapacityOverflow);
+    assert!(
+        spec_overflow_en.success(),
+        "{:?}",
+        spec_overflow_en.result.diagnostics
+    );
 
     let point_overflow_en = analyze_source_en(
         r#"
@@ -621,7 +624,11 @@ space Huge<size A, size B, size C> {
 fn accept(point<Huge<size 18446744073709551615, size 18446744073709551615, size 18446744073709551615>> p) → void {}
 "#,
     );
-    expect_error_diag(&point_overflow_en, DiagnosticId::SpaceCapacityOverflow);
+    assert!(
+        point_overflow_en.success(),
+        "{:?}",
+        point_overflow_en.result.diagnostics
+    );
 
     // 4. Predicate evaluation failure inside a small constrained space returns Unknown(PredicateError)
     // rather than crashing or substituting bounding capacity.
@@ -636,7 +643,7 @@ space DivByZeroPred {
     let div_zero_metrics = space_spec(&div_zero_fixture, "DivByZeroPred")
         .metrics(&div_zero_fixture.result.types)
         .expect("metrics should return Unknown(PredicateError)");
-    assert_eq!(div_zero_metrics.capacity, Some(3));
+    assert_eq!(div_zero_metrics.capacity, Some(3.into()));
     assert_eq!(
         div_zero_metrics.cardinality,
         SpaceCardinality::Unknown {
@@ -644,5 +651,65 @@ space DivByZeroPred {
                 SpacePredicateEvalError::DivideByZero,
             ),
         }
+    );
+}
+
+#[test]
+fn wide_spaces_keep_exact_capacity_and_defer_membership_without_enumeration() {
+    let axes = |n: usize| {
+        (0..n)
+            .map(|i| format!("    axis size a{i} ∈ 0 ‥ 4294967296\n"))
+            .collect::<String>()
+    };
+    let source = format!(
+        r#"
+space Four {{
+{four}}}
+space ThirtyTwo {{
+{thirty_two}}}
+space Empty = Four {{ with false }}
+space Constrained = Four {{ with a0 ≡ 1 }}
+space Left {{
+    axis size left0 ∈ 0 ‥ 3
+    axis size left1 ∈ 0 ‥ 100000000000000
+    axis size left2 ∈ 0 ‥ 100000000000000
+}}
+space Right {{
+    axis size right0 ∈ 0 ‥ 10000000000
+    axis size right1 ∈ 0 ‥ 10000000000
+    axis size right2 ∈ 0 ‥ 10000000000
+}}
+space Product = Left × Right
+"#,
+        four = axes(4),
+        thirty_two = axes(32)
+    );
+    let fixture = analyze_ok_en(&source);
+    let types = &fixture.result.types;
+    for (name, rank, bits) in [("Four", 4, 129), ("ThirtyTwo", 32, 1025)] {
+        let metrics = space_spec(&fixture, name).metrics(types).unwrap();
+        assert_eq!(metrics.rank, rank);
+        assert_eq!(metrics.concrete_shape(), Some(vec![1_u64 << 32; rank]));
+        assert_eq!(metrics.capacity.as_ref().unwrap().bit_len(), bits);
+        assert_eq!(metrics.cardinality.exact(), metrics.capacity.as_ref());
+    }
+    let empty = space_spec(&fixture, "Empty").metrics(types).unwrap();
+    assert_eq!(empty.cardinality.exact().unwrap().to_u128(), Some(0));
+    assert_eq!(empty.capacity.unwrap().bit_len(), 129);
+    let constrained = space_spec(&fixture, "Constrained").metrics(types).unwrap();
+    match constrained.cardinality {
+        SpaceCardinality::Unknown {
+            reason: SpaceCardinalityUnknownReason::BudgetExceeded { bound, limit },
+        } => {
+            assert_eq!(Some(bound), constrained.capacity);
+            assert_eq!(limit, EXACT_COUNT_BUDGET);
+        }
+        other => panic!("expected deferred membership, got {other:?}"),
+    }
+    let product = space_spec(&fixture, "Product").metrics(types).unwrap();
+    assert_eq!(product.rank, 6);
+    assert_eq!(
+        product.capacity.unwrap().to_string(),
+        format!("3{}", "0".repeat(58))
     );
 }

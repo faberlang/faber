@@ -317,7 +317,7 @@ space Chain = Grid
         assert_eq!(actual, positions, "{name}");
         assert_eq!(
             spec.metrics(types).unwrap().cardinality,
-            radix_types::SpaceCardinality::Exact(positions.len() as u128)
+            radix_types::SpaceCardinality::Exact((positions.len() as u128).into())
         );
     }
     let a = space_def_id(&fixture, "A");
@@ -452,7 +452,7 @@ space Other { axis size x ∈ [1, 2] fn value() → size ∴ x }
         .unwrap();
     assert_eq!(
         combined.metrics(&types).unwrap().cardinality,
-        radix_types::SpaceCardinality::Exact(2)
+        radix_types::SpaceCardinality::Exact(2.into())
     );
     assert_eq!(combined.axes[0].def_id, domains[0].axes[0].def_id);
     assert_eq!(
