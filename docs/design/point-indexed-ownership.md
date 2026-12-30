@@ -1,28 +1,18 @@
 # Point-keyed owner identity and factory lifetime
 
-> **Status:** Proposed specification for
-> [#4447](https://github.com/faberlang/faber/issues/4447) (part of
-> [#4400](https://github.com/faberlang/faber/issues/4400) under
-> [#4374](https://github.com/faberlang/faber/issues/4374)).
-> **Implementation is paused.** This document introduces **no** Rust, Norma, or
-> compiler changes. Every section labels what is **settled**, what exists in
-> the **current baseline**, what is **derived**, and what remains **proposed
-> for operator approval** (collected in [Section 9](#9-open-decisions-for-operator-approval)).
-
-This specification separates finite-domain identity from effectful instance
-lifetime and host placement. It defines the candidate owner/entry state
-machine, portable logical addressing, teardown invariants, and open API/policy
-questions that must be approved before implementation begins in
-[#4448](https://github.com/faberlang/faber/issues/4448)–[#4454](https://github.com/faberlang/faber/issues/4454).
-
----
+This specification records the approved owner contract for
+[#4447](https://github.com/faberlang/faber/issues/4447) and Track 6
+([#4400](https://github.com/faberlang/faber/issues/4400)). The
+[combined operator ruling](https://github.com/faberlang/faber/issues/4374#operator-ruling-for-tracks-37)
+authorizes the observable lifecycle in Sections 5–6. Prove the generic
+owner in host code before committing to a public Norma surface.
 
 ## 1. Core separations and non-goals
 
 ### 1.1 Three settled separations
 
 Per [#4447](https://github.com/faberlang/faber/issues/4447) and
-[#4374](https://github.com/faberlang/faber/issues/4374), this contract keeps
+[#4374](https://github.com/faberlang/faber/issues/4374), and [Revised Ruling 8](https://github.com/faberlang/faber/issues/4418#issuecomment-8234092529), this contract keeps
 three concerns strictly separate:
 
 1. **Mathematical lookup vs. allocation and instantiation.**
@@ -89,12 +79,12 @@ claims that point-keyed owners already exist.
 The motivating domain from [#4374](https://github.com/faberlang/faber/issues/4374)
 illustrates every required identity distinction:
 
-> **Support level:** *Proposed surface example — not claimed executable on
+> **Support level:** *Illustrative example — not claimed executable on
 > current `main`.* Structured `point<Worker>` axes and `Link → Bit` over this
 > shape require `#4395` / `#4396` work alongside `#4400`.
 
 ```fab
-# Proposed surface (en) — illustrates #4374 motivating domains only.
+# Illustrative domain declarations (en) — illustrates #4374 motivating domains only.
 # Bit is an ordered two-member domain.
 
 space Worker {
@@ -132,7 +122,7 @@ Cardinalities (derived mathematically):
 | I-5 | A second lookup/reference to the same worker key in one owner observes that worker's permitted mutations. | One logical key in one owner maps to at most one live instance identity. Mutations in Owner A never appear in Owner B. | `#4450`, `#4454` |
 | I-6 | A proven subset point key (e.g., `point<Team0Worker>` where `Team0Worker ⊆ Worker`) translates to the **same** entry as the matching `point<Worker>`. | Translation normalizes into the owner's pinned domain coordinates/ordinal before key lookup; subsets do not create parallel key slots. | `#4448` |
 | I-7 | Changing placement (new node/driver/slot) **cannot** change the logical key. | Placement metadata and `PlacementEpoch` live outside the logical key. | `#4452`, `#4453` |
-| I-8 | A hosted-session admission handle (`SessionHandle` / `AgentHandle`) or bare ordinal alone is insufficient for durable addressing. | `AgentHandle` is 4 bytes, process-local, and non-reusable across restarts; bare ordinals lose domain/hole/revision meaning. | `#4452`, `#4453` |
+| I-8 | A hosted-session admission handle (`SessionHandle` / `AgentHandle`) or bare ordinal alone is insufficient for durable addressing. | `AgentHandle` is 4 bytes, process-local and scoped to its runtime incarnation; bare ordinals lose domain/hole/revision meaning. | `#4452`, `#4453` |
 | I-9 | An empty owner (0 admitted points, from a filtered-out domain or zero-length axis) constructs **0** instances and rejects all point lookups cleanly. | No factory call is ever attempted; `length()` is `0`. | `#4448`, `#4449` |
 | I-10 | An excluded point (hole), a point from an unrelated equal-shaped domain, or an unaffordable key is rejected before touching any entry or factory. | Domain identity and revision are checked, not mere cardinality or integer shape. | `#4448` |
 
@@ -140,9 +130,7 @@ Cardinalities (derived mathematically):
 
 ## 4. Identity model: logical keys, owners, placement epochs, and handles
 
-To keep the three separations in Section 1.1 unbreakable, four distinct types
-form the identity boundary. Their exact public spellings are proposed for
-operator approval in [OD-1](#od-1-public-norma-module-type-method-surface-and-latin-spellings).
+The terms below describe the host identity boundary. Public Norma names are deferred under [Section 9](#9-approved-host-boundary).
 
 | Concept | Fields (logical) | Scope & mutability | Allowed on the wire? |
 | --- | --- | --- | --- |
@@ -202,7 +190,7 @@ keeping unrelated sessions and owners isolated.
 
 ---
 
-## 5. Entry lifecycle and state-transition table (candidate contract)
+## 5. Entry lifecycle and state-transition table
 
 Each admitted point key inside one owner has its own entry state machine
 isolated from every other owner (and, for lazy construction, from independent
@@ -219,7 +207,7 @@ An owner moves monotonically through four phases:
 | `closing` | Teardown has started: admissions closed, waiters cancelled, in-flight factories signalled, `ready` entries draining LIFO. | **No** (`OwnerClosed`) | **No** (`OwnerClosed`) |
 | `closed` | All reachable entries are closed; `CloseReport` records any unconfirmed teardown or cleanup errors. | **No** (`OwnerClosed`) | **No** (`OwnerClosed`) |
 
-> **All-or-nothing eager publication (candidate rule):** If eager
+> **All-or-nothing eager publication.** If eager
 > initialization fails at key *k*, the owner never enters `open`. Earlier
 > `ready` entries (keys `k-1 .. 0`) are rolled back in reverse construction
 > order (LIFO), all cleanup errors are preserved, and the caller receives the
@@ -240,7 +228,7 @@ in a lazy owner behave as `vacant` without allocating storage until demanded):
   serialization.
 - **`failed`**: The latest construction attempt failed (or was rejected as
   recursive). No instance exists; the failure reason is cached until an
-  explicit retry (candidate policy — see [OD-2](#od-2-retry-policy-failure-caching-and-waiter-cancellation-semantics)).
+  explicit retry.
 - **`closed`**: The owner is `closing`/`closed` (or the entry was explicitly
   torn down). Terminal for this owner lifetime; old handles are stale and
   rejected.
@@ -282,29 +270,29 @@ progress concurrently (`#4451`).
 | `vacant` | `get_or_init(k)` / lazy demand (`owner == open`) | `constructing` | Allocate `attempt_id`, mark `k` active on owner's re-entrancy guard, attach caller as waiter #1, start **one** factory attempt outside table lock. | Caller awaits attempt completion |
 | `vacant` | Eager build step (`owner == initializing`) | `constructing` | Same as above, driven sequentially in domain order. | Eager builder awaits step |
 | `vacant` | `get(k)` (peek without creating) | `vacant` | Does **not** trigger construction. | `none` / `NotInitialized` |
-| `vacant` | `retry(k)` | `vacant` | Refused — nothing has failed. | `Err(NotFailed)` *(candidate; see OD-2)* |
+| `vacant` | `retry(k)` | `vacant` | Refused — nothing has failed. | `Err(NotFailed)` |
 | `vacant` | `close` (`owner` enters `closing`) | `closed` | No factory was called; no teardown needed. | Owner close proceeds; `0` instances closed |
 | `constructing` | Concurrent `get_or_init(k)` from a distinct caller (`owner == open`) | `constructing` | Caller is **not** inside `k`'s active factory. Joins the single in-flight attempt's waiter list. **No second factory call.** | Waiter awaits the shared attempt result |
 | `constructing` | **Recursive initialization** (`get_or_init(k)` or `with_mut(k)` re-entering `k` from inside `k`'s active factory) | `constructing` *(unchanged)* | Detected by the active-construction guard **before** waiter insertion (prevents self-deadlock). Does not poison or cancel the outer attempt unless the factory itself propagates the error. | `Err(RecursiveInit)` returned immediately to the recursive call |
 | `constructing` | **Cancel one waiter** while ≥ 1 other waiter remains | `constructing` | Cancelled waiter is removed from the waiter list immediately. In-flight attempt **continues unaffected**. | Cancelled waiter gets `Err(Cancelled)`; remaining waiter(s) still receive final `ready` or `failed` outcome |
-| `constructing` | **Cancel last waiter** (waiter count becomes 0) | `constructing` *(candidate — see OD-2)* | Candidate default: let the in-flight attempt finish and publish if `owner == open` (or discard if `closing`). Alternative: send cooperative abort signal to factory. | Cancelled waiter gets `Err(Cancelled)` |
-| `constructing` | Demand on a **different** key `k' ≠ k` (`owner == open`) | `k`: `constructing`; `k'`: transitions independently | Table lock is not held during `k`'s factory, so `k'` progresses independently (`#4451`). *(Cross-key cycles checked — see OD-4.)* | Handled by `k'`'s row |
+| `constructing` | **Cancel last waiter** (waiter count becomes 0) | `constructing` | The attempt continues and can publish while the owner is open. Owner close signals cooperative cancellation. | Cancelled waiter gets `Err(Cancelled)` |
+| `constructing` | Demand on a **different** key `k' ≠ k` (`owner == open`) | `k`: `constructing`; `k'`: transitions independently | Table lock is not held during `k`'s factory, so `k'` progresses independently (`#4451`). Reject cyclic waits within the owner. | Handled by `k'`'s row |
 | `constructing` | Factory returns `Ok(instance)` and `owner ∈ {initializing, open}` | `ready` | **Atomic publish:** store fully initialized `instance`, assign new `entry_gen`, clear active-construction marker, drain waiter list and wake all remaining waiters. | All attached waiters receive valid handle/access to the single instance |
 | `constructing` | Factory returns `Err(e)` (or trapped/panicked) and `owner == open` | `failed` | **No partial instance published.** Clear active-construction marker, cache failure summary `e`, drain waiter list and wake all remaining waiters. | All attached waiters receive `Err(InitFailed(e))` |
 | `constructing` | Factory returns `Err(e)` during **eager** build (`owner == initializing`) | `failed` → **rollback** → `closed` | Trigger eager LIFO rollback: close every earlier `ready` entry (`k-1 .. 0`) once, aggregate any cleanup errors, mark owner `closed` without publishing. | Caller receives `Err(EagerInitFailed { failed_key, cause, rollback_errors, unconfirmed })` |
 | `constructing` | **Owner `close` arrives while constructing** | `closed` *(awaiting factory settle)* | Owner enters `closing`; signal cooperative abort to factory; wake all attached waiters with `Err(OwnerClosed)`; record entry as pending teardown confirmation until factory settles. | Waiters receive `Err(OwnerClosed)`; close report marks unconfirmed if factory has not confirmed stop |
-| `constructing` *(after owner `closing`)* | Late factory returns `Ok(instance)` after close began | `closed` | **Never publish** into a `closing`/`closed` owner. Immediately destroy `instance` via its teardown hook; if destruction fails or is unconfirmed, record in `CloseReport`. | Waiters already got `OwnerClosed`; teardown failure recorded in `CloseReport` |
-| `constructing` *(after owner `closing`)* | Late factory returns `Err(e)` / confirms abort | `closed` | No live instance was leaked. Mark entry teardown confirmed (unless factory signalled backend work remains unconfirmed). | Update `CloseReport` confirmation status |
+| `constructing` *(after owner `closing`)* | Late factory returns `Ok(instance)` after close began | `closed` | **Never publish** into a `closing`/`closed` owner. Immediately destroy `instance` via its teardown hook; if destruction fails or is unconfirmed, record in `CloseReport`. | Waiters already got `OwnerClosed`; teardown failure is recorded in the shutdown ledger |
+| `constructing` *(after owner `closing`)* | Late factory returns `Err(e)` / confirms abort | `closed` | No live instance was leaked. Mark entry teardown confirmed (unless factory signalled backend work remains unconfirmed). | Update the shutdown ledger |
 | `ready` | `get(k)` / `get_or_init(k)` (`owner == open`) | `ready` | **0** factory calls. Returns handle/reference matching current `entry_gen`. | `Ok(handle)` observing all prior permitted mutations |
-| `ready` | Scoped mutation (`with_mut(k, f)`) with valid handle matching `entry_gen` | `ready` | Serialized under owner-local/entry-local exclusivity; concurrent conflicting mutation is rejected/serialized (see [OD-4](#od-4-owner-local-serialization-exclusive-mutation-and-re-entrancy-scope)). | Callback result; subsequent lookups see permitted mutations |
+| `ready` | Scoped mutation (`with_mut(k, f)`) with valid handle matching `entry_gen` | `ready` | Mutation has exclusive access for its duration. A conflicting mutation must wait or be refused. | Callback result; subsequent lookups see permitted mutations |
 | `ready` | Mutation or lookup with **stale handle** (wrong `entry_gen`, wrong `OwnerId`, or post-close) | `ready` *(or `closed`)* | Rejected before touching instance state. | `Err(StaleHandle)` |
 | `ready` | `retry(k)` | `ready` | Refused — entry is already initialized. | `Err(AlreadyInitialized)` |
 | `ready` | `close` (`owner` enters `closing`) | `closed` | Invalidate `entry_gen` immediately (future handles become stale). Invoke instance teardown **exactly once** (LIFO across owner). If teardown fails or cannot confirm stop, record in `CloseReport.errors` / `CloseReport.unconfirmed`. | Confirmed clean or recorded unconfirmed in `CloseReport` |
-| `failed` | `get(k)` / `get_or_init(k)` (`owner == open`) | `failed` | **No automatic retry.** Returns cached failure summary without invoking factory. | `Err(InitFailed(cached_cause))` *(candidate — see OD-2)* |
+| `failed` | `get(k)` / `get_or_init(k)` (`owner == open`) | `failed` | **No automatic retry.** Returns cached failure summary without invoking factory. | `Err(InitFailed(cached_cause))` |
 | `failed` | **Explicit `retry(k)`** (`owner == open`) | `constructing` | Clears cached failure for a fresh `attempt_id`, marks active-construction guard, starts one new attempt. Concurrent waiters joining during retry observe the new attempt. | Caller awaits retry attempt |
 | `failed` | `close` (`owner` enters `closing`) | `closed` | No instance to destroy; clears failure slot for final closed state. | Owner close proceeds cleanly |
 | `closed` | Any `get(k)`, `get_or_init(k)`, `retry(k)`, or mutation | `closed` | Rejected immediately without invoking factory or touching old state. | `Err(OwnerClosed)` (or `Err(StaleHandle)` when presented a retained handle) |
-| `closed` | **`close()` called a second time** | `closed` | **No second teardown** of any entry (`close` runs at most once per entry). | Returns idempotent `CloseReport` (or `Err(AlreadyClosed)` — see [OD-3](#od-3-publication-teardown-ordering-and-unconfirmed-shutdown-reporting)) |
+| `closed` | **`close()` called a second time** | `closed` | **No second teardown** of any entry (`close` runs at most once per entry). | Returns the recorded `CloseReport` |
 | *(any unconfirmed)* | Teardown could not confirm stop of an entry's backend / late factory | `closed` *(tainted)* | Logically closed for all future admissions and lookups, **never** reported as a clean confirmed close. Aligns with `HostedChildren::close` / `TaskOutcome::ShutdownUnconfirmed`. | `CloseReport` flags entry in `unconfirmed` (plus error detail) |
 
 ---
@@ -313,7 +301,7 @@ progress concurrently (`#4451`).
 
 ### 6.1 Owner-local serialization & exclusive mutation
 
-The candidate starting point from `#4374` is **owner-local serialization**:
+Owner-local transitions serialize. Independent ready keys and construction attempts can make progress:
 
 - Metadata transitions (`vacant → constructing → ready | failed | closed`,
   waiter attach/detach, `entry_gen` checks, and `owner` phase changes) execute
@@ -329,9 +317,10 @@ The candidate starting point from `#4374` is **owner-local serialization**:
     than deadlocking on a mutex.
 - Permitted mutations on a `ready` instance execute exclusively (at most one
   writer at a time per instance, no simultaneous aliasing mutable borrows).
-  Whether mutation uses a scoped callback (`with_mut`), an exclusive guard, or
-  serialized command dispatch is open for operator sign-off in
-  [OD-4](#od-4-owner-local-serialization-exclusive-mutation-and-re-entrancy-scope).
+  Scope exclusive access to the mutation operation. It must neither escape
+  as a mutable alias nor overlap teardown of the same instance. A ready
+  sibling may be consulted while a factory runs. Reject same-key recursion
+  and cross-key wait cycles.
 
 ### 6.2 Deterministic teardown order
 
@@ -343,7 +332,8 @@ sequence:
    `OwnerClosed` (or `StaleHandle` for stale handles).
 2. **Detach and wake waiters:** Every pending waiter across all `constructing`
    slots receives `OwnerClosed`.
-3. **Signal in-flight constructions:** Send cooperative cancellation to every
+3. **Settle in-flight work:** Stop admitting mutations and wait for active
+   exclusive access to be released before tearing down that instance. Send cooperative cancellation to every
    active attempt. Track attempts that have not yet settled as unconfirmed
    until their factory exits and any late `Ok(instance)` is destroyed (never
    published).
@@ -353,7 +343,8 @@ sequence:
    aborting teardown of remaining entries.
 5. **Finalize `closed` and report honestly:** Record `CloseReport` containing
    confirmed-closed count, all aggregated cleanup errors, and all entries with
-   unconfirmed shutdown. **Never report a clean confirmed close when any entry
+   unconfirmed shutdown at return time. Later completions update the shutdown
+   ledger. A repeated close returns the recorded report. **Never report a clean confirmed close when any entry
    is unconfirmed or tainted.**
 
 This aligns directly with the existing hosted child teardown pattern in
@@ -404,168 +395,33 @@ and the language skill:
 
 ---
 
-## 9. Open decisions for operator approval
+## 9. Approved host boundary
 
-None of the choices below are operator rulings yet. Implementation issues
-should treat each **recommended starting point** as provisional until approved.
-
-### OD-1: Public Norma module, type, method surface, and Latin spellings
-
-- **Decision needed:** Where does the public API live, what are the exact
-  `en` and `la` spellings, and should `#4448`–`#4453` prove the contract in
-  Rust host code before freezing a public Norma surface?
-- **Recommended starting point:** Prove the generic owner contract in host code
-  first (keeping it independent of `HostedDriver`), and propose one English
-  module path **`faber:owners`** (recall module paths are always English;
-  Latin paths are `E1739`). Candidate surface (illustrative, **not** reserved
-  in locale packs or checked by the compiler yet):
-  - Types (`en` / candidate `la`): `Owner<D, T>` / `Dominus<D, T>`,
-    `PointKey<D>` / `ClavisPuncti<D>`, `EntryHandle<D, T>` / `Ansa<D, T>`,
-    `OwnerAddress` / `InscriptioDomini`, `PlacementEpoch` / `EpochaLoci`,
-    `CloseReport` / `RelatioClausurae`, `InstanceFault` / `CulpaInstantiae`.
-  - Methods (ordinary calls, matching `#4374` method convention and avoiding
-    collision with `#4374` Ruling 7 intrinsic names on spaces/points):
-    `length()`, `get(key)`, `get_or_init(key)` *(lazy)*, `retry(key)` *(lazy)*,
-    `with_mut(key, f)`, `address(key)`, `close()`.
-  - Fault variants (following `fault.IoFault` — discriminated union, no
-    message strings): `InvalidKey`, `DomainMismatch`, `UnaffordableKey`,
-    `InitFailed`, `RecursiveInit`, `Cancelled`, `StaleHandle`, `StaleEpoch`,
-    `OwnerClosed`, `NotFailed`, `AlreadyInitialized`, `ShutdownUnconfirmed`.
-- **Alternatives:**
-  - *Extend `faber:mesh`:* Keeps networking/addressing in one module, but couples
-    pure local ownership (which has no sockets or routing) to mesh I/O types.
-  - *Immediate Norma-first surface in `#4448`:* Exposes the final language API
-    earlier, but blocks `#4448` on `#4418` generic space-parameter spelling and
-    risks churn if `#4449`–`#4453` reveal friction.
-
-### OD-2: Retry policy, failure caching, and waiter cancellation semantics
-
-- **Decision needed:**
-  1. Should `failed` cache its error until explicit `retry(key)`, or auto-retry
-     on the next `get_or_init(key)`?
-  2. When the **last** waiter cancels during an in-flight lazy construction,
-     should the attempt finish normally or be cooperatively aborted?
-- **Recommended starting point:**
-  1. **Cache `failed` + explicit `retry(key)`.** Prevents silent retry storms
-     for expensive/effectful factories and makes failure deterministic for
-     waiters arriving after the failure.
-  2. **Last-waiter cancellation continues** the attempt to completion if the
-     owner stays `open` (avoiding wasted partial work when another caller asks
-     shortly after, and keeping cancellation strictly distinct from owner
-     shutdown). Only owner `close` cancels an in-flight construction.
-- **Alternatives:**
-  - *Auto-evict `failed → vacant` on failure:* Simpler state set, but risks
-    hidden retry loops under repeated polling.
-  - *Cooperative abort when waiter count hits 0:* Saves resources for abandoned
-    slow factories, but requires a deterministic cancellation-race rule when a
-    new waiter arrives right as abort is signalled (would need an extra
-    `cancelling` substate).
-
-### OD-3: Publication, teardown ordering, and unconfirmed-shutdown reporting
-
-- **Decision needed:**
-  1. Confirm atomic all-or-nothing eager publication and LIFO rollback/close order.
-  2. Should calling `close()` a second time be idempotent (returning the cached
-     `CloseReport`) or fail with `AlreadyClosed`?
-  3. How should unconfirmed shutdown and cleanup errors be reported: structured
-     `CloseReport` return value, `⇥ InstanceFault.ShutdownUnconfirmed`, or both?
-- **Recommended starting point:**
-  1. **Atomic eager publish + LIFO rollback/close** (symmetric with RAII and
-     scoped cleanup; never exposes a partial owner).
-  2. **Idempotent `close()`** returning the finalized `CloseReport` (never runs
-     any destructor twice; preserves prior unconfirmed entries on repeat calls).
-  3. **Return `CloseReport`** directly on `close()` (containing `confirmed_count`,
-     `errors`, and `unconfirmed` keys/IDs) rather than throwing on the first
-     error, so **all** failures are preserved together. The `#4453` host adapter
-     maps unconfirmed entries directly to `TaskOutcome::ShutdownUnconfirmed`
-     and `TeardownRecord.tainted`.
-- **Alternatives:**
-  - *Throw `InstanceFault.ShutdownUnconfirmed` on `⇥`:* Forces callers to handle
-    unconfirmed teardown via `do/catch`, matching `faber:fault` ergonomics, but
-    requires bundling the full report inside the fault payload so no entry error
-    is lost.
-  - *FIFO close order:* Matches creation order rather than unwinding
-    dependencies; unsafe if later entries reference earlier entries.
-
-### OD-4: Owner-local serialization, exclusive mutation, and re-entrancy scope
-
-- **Decision needed:**
-  1. What exclusive mutation contract should callers use: scoped callback
-     `with_mut(key, f)`, RAII/borrow guard, or message/command dispatch?
-  2. Should a factory executing inside an owner reject **same-key** recursion
-     only (plus cross-key cycles), or **any** re-entrant lookup into the same
-     owner?
-  3. Confirm metadata lock is **not** held across factory execution or user
-     callbacks (required for `#4451` independent progress on `k' ≠ k`).
-- **Recommended starting point:**
-  1. **Scoped exclusive callback `with_mut(key, fn (mut T) → R) → R`** (avoids
-     escaping mutable alias handles that undermine single-owner serialization
-     and aligns with Faber's `E1535`/`E1537` borrow discipline). Note: closure
-     capture limitations in Faber (`E1664` for bounded buffers) must be checked
-     before locking this into Norma.
-  2. **Reject same-key recursion + cross-key wait cycles** (via the owner's
-     active-construction dependency edge set) while permitting reads of
-     already-`ready` entries inside the same owner.
-  3. **Short metadata critical section only** — never hold the owner table lock
-     across factory execution or callbacks.
-- **Alternatives:**
-  - *Reject all owner re-entrancy inside factories:* Simpler implementation and
-    trivially deadlock-free, but prevents a worker factory from consulting a
-    sibling `ready` entry during initialization.
-  - *Per-key command mailbox / actor loop:* Cleanest fit for async hosted
-    sessions (`#4453`), but heavier for simple synchronous in-process owners.
-  - *Explicit exclusive borrow guard:* More ergonomic than callbacks in Rust,
-    but requires lifetime/drop enforcement in Faber source that does not yet
-    exist for arbitrary user handles.
-
-### OD-5: Compact ordinal vs. structured key representation & affordability bound
-
-- **Decision needed:** What affordability limit governs whether a domain uses a
-  compact integer ordinal (`u64` / `u128`) vs. canonical structured coordinates,
-  and should oversized domains fail with `UnaffordableKey`?
-- **Recommended starting point:** Reuse checked compact ordinals when the
-  domain cardinality fits `u64` (matching existing host indexing); support
-  canonical coordinate tuples when explicitly requested for structured sparse
-  access; refuse any dense table allocation or silent ordinal narrowing
-  (`UnaffordableKey`). Defer arbitrary-width (`> u128`) key indexing budgets
-  until a concrete consumer needs them.
-- **Alternatives:** Always use structured coordinate tuples (simpler uniformity,
-  more bytes/hashing on dense small domains like `Worker`), or allow `inf`
-  ordinals everywhere (unbounded allocation cost, harder wire format).
-
-### OD-6: Wire envelope compatibility with `AgentEnvelope`
-
-- **Decision needed:** Should `OwnerAddress` + `PlacementEpoch` define a
-  separate versioned envelope schema, or extend `AgentEnvelope`?
-- **Recommended starting point:** **Separate versioned schema** (do not break
-  `AgentEnvelope` `ENVELOPE_VERSION = 1` in
-  [`agent_address.rs`](../../crates/faber-compiler-host/src/agent_address.rs#L13),
-  which validates `obj.len() == 8`). Leave `AgentHandle`'s 4-byte, 24-bit
-  non-recycling layout untouched.
-- **Alternatives:** Bump `AgentEnvelope` to version 2 with optional owner/epoch
-  fields (consolidates transport framing, but couples unrelated mesh/agent
-  callers to `#4400`).
-
-### OD-7: Initial value of `PlacementEpoch`
-
-- **Decision needed:** Should `PlacementEpoch` start at `1` (reserving `0` as
-  unset, matching `AgentHandle` and `docs/design/agent-history-handles.md`) or
-  `0`?
-- **Recommended starting point:** Start at **`1`**, reserve **`0` as unset**,
-  and increment via checked `u64::checked_add(1)` (never wrap).
-- **Alternatives:** Start at `0` with `Option<PlacementEpoch>` for unset (more
-  Rust-idiomatic, less consistent with existing handle conventions).
-
-### OD-8: Target refusals and diagnostic code allocation
-
-- **Decision needed:** Confirm that owners remain host-only in this phase and
-  defer allocating `E####` diagnostic codes until implementation PRs land.
-- **Recommended starting point:** Host-only initial contract (CLIF host and
-  `faber-compiler-host`). Device kernels and non-host source emitters explicitly
-  refuse owner instantiation/lookup with no silent fallback. Allocate permanent
-  diagnostic codes in
-  [`docs/design/diagnostic-code-allocation.tsv`](./diagnostic-code-allocation.tsv)
-  only when the enforcing implementation PR is authorized.
+- **Host proof first.** Build the generic owner independently of
+  `HostedDriver`. Validate the lifecycle with a host fixture and the
+  opt-in hosted adapter. Names such as `get_or_init`, `retry` and `close`
+  describe operations here. Public Norma types, spellings and fault
+  payloads can be designed after the host proof.
+- **Construction and retry.** Publish an eager owner atomically and roll back
+  initialized entries in reverse order on failure. Lazy requests share one
+  attempt per key. Cache failure until explicit retry. Cancelling any waiter
+  detaches it. An attempt continues with zero waiters while its owner is open.
+- **Close.** Seal admission, wake waiters and signal pending factories.
+  Invalidate handles and clean up each initialized instance at most once.
+  A close report records confirmed entries, all cleanup errors, and
+  unconfirmed shutdown. Repeated close returns the recorded report without
+  repeating teardown. Late factory results are disposed of under the owner
+  shutdown path and never published. See
+  [the hosted handle lifecycle](agent-history-handles.md) for the existing
+  unconfirmed-shutdown precedent.
+- **Keys and placement.** Validate compact keys against the pinned domain
+  revision where affordable. Refuse unaffordable keys before invoking a factory.
+  The mock resolver uses a canonical address and a separate checked placement
+  epoch. The existing hosted envelope remains independent.
+- **Implementation scope.** Scoped exclusive access, key carrier selection,
+  mock envelope encoding, epoch initialization and diagnostic allocation
+  belong to the leaf implementations. Live distributed migration and the
+  public Norma API are outside this host proof.
 
 ---
 
