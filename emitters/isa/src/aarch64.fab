@@ -1068,8 +1068,8 @@ fn allocate_aarch64(lir.LirFunc f, list<signed> block_order, map<string, bool> e
     mut bool has_call ← false
 
     for from f.blocks let b {
-        for from b.insts let inst {
-            if lir.is_call_op(inst.op) then has_call ← true
+        for range 0 ‥ b.insts.length() let ii {
+            if lir.is_call_op(b.insts[ii].op) and ¬ opt.is_terminal_trap_call(b, ii) then has_call ← true
         }
     }
 
@@ -1108,7 +1108,7 @@ fn allocate_aarch64(lir.LirFunc f, list<signed> block_order, map<string, bool> e
         reg_pool.append(r)
     }
 
-    return opt.allocate_optimized(f, block_order, reg_pool, callee_saved, 4, elided_vals, true)
+    return opt.allocate_optimized_with_terminal_traps(f, block_order, reg_pool, callee_saved, 4, elided_vals, true)
 }
 
 fn resolve_jump_target(lir.LirFunc f, map<string, signed> block_idx, bool opt_basic, string target) → string {
@@ -1410,6 +1410,14 @@ fn max_outgoing_arg_bytes(lir.LirFunc func, map<string, list<string>> fn_param_t
     return max_bytes
 }
 
+fn reg_for_val_if_any(opt.AllocPlan plan, string v) → signed {
+    if v ∈ plan.slot_load_alias ∴ plan.slot_load_alias[v]
+
+    if v ∈ plan.val_reg ∴ plan.val_reg[v]
+
+    return -1
+}
+
 fn load_call_args_darwin(mut ArmEmitter fe, opt.AllocPlan plan, list<string> call_args, list<string> callee_ptys) → void ⇥ string {
     let abi.DarwinArgPlan ap ← abi.compute_darwin_args(callee_ptys)
 
@@ -1435,11 +1443,9 @@ fn load_call_args_darwin(mut ArmEmitter fe, opt.AllocPlan plan, list<string> cal
         }
     }
 
-    # 2. Populate GPR (x0..x7) and FP/SIMD (s0..s7 / d0..d7 / q0..q7) argument registers.
+    # 2. Populate FP/SIMD (s0..s7 / d0..d7 / q0..q7) argument registers before clobbering GPR arg regs.
     for range 0 ‥ call_args.length() let aidx {
-        let signed k ← ap.kinds[aidx]
-
-        if k ≡ 1 {
+        if ap.kinds[aidx] ≡ 1 {
             let string aty ← callee_ptys[aidx]
 
             if lir.is_v128_ty(aty) then fe.load_frame_q(ap.locs[aidx], plan.val_stack[call_args[aidx]])
@@ -1448,8 +1454,38 @@ fn load_call_args_darwin(mut ArmEmitter fe, opt.AllocPlan plan, list<string> cal
                 fe.fmov_from_gpr(aty ≡ "f64", ap.locs[aidx], r)
             }
         }
-        elif k ≡ 3 then load_i128(mut fe, plan, call_args[aidx], ap.locs[aidx], ap.locs[aidx] + 1)
-        elif k ≡ 0 then load_val(mut fe, plan, call_args[aidx], ap.locs[aidx])
+    }
+
+    # 3. Schedule register-sourced GPR argument moves (x0..x7) so caller-saved sources are never clobbered early.
+    mut list<signed> move_srcs ← []
+    mut list<signed> move_dsts ← []
+
+    for range 0 ‥ call_args.length() let aidx {
+        if ap.kinds[aidx] ≡ 0 {
+            let signed src ← reg_for_val_if_any(plan, call_args[aidx])
+            let signed dst ← ap.locs[aidx]
+
+            if src ≽ 0 and src ≢ dst {
+                move_srcs.append(src)
+                move_dsts.append(dst)
+            }
+        }
+    }
+
+    if move_srcs.length() ≻ 0 {
+        let list<copies.CopyStep> steps ← copies.schedule(move_srcs, move_dsts, SCRATCH0)
+
+        for from steps let st {
+            fe.mov_x64(st.dst, st.src)
+        }
+    }
+
+    # 4. Load stack-sourced GPR and i128 arguments after all register-source reads finish.
+    for range 0 ‥ call_args.length() let aidx {
+        let signed k ← ap.kinds[aidx]
+
+        if k ≡ 3 then load_i128(mut fe, plan, call_args[aidx], ap.locs[aidx], ap.locs[aidx] + 1)
+        elif k ≡ 0 and reg_for_val_if_any(plan, call_args[aidx]) ≺ 0 then fe.load_frame_u64(ap.locs[aidx], plan.val_stack[call_args[aidx]])
     }
 }
 
@@ -4920,6 +4956,128 @@ describe "aarch64 switch key validation and extension" {
             let string scalar_ops ← protocol.extract_lir_section(scalar_raw).replace("(functions", «(entries (entry export "switch_i8_signed" fn49) (entry export "switch_i64_args" fn48)) (functions»)
             let string ops_asm ← compile_lir_asm(scalar_ops, true, lir.default_display_tokens())
             assert ops_asm.contains("sbfm x9, x9, #0, #7")
+        }
+        catch err { panic err }
+    }
+}
+
+describe "terminal trap call register allocation" {
+    test "checked add with cold trap call avoids callee-saved saves and breaks arg swap cycles" {
+        let string input ← «(lir (schema 1) (name "chk_add")
+          (data (obj data0 "__faber_trap_suffix_0" (align 1) (readonly #true) (bytes 65 66 67 68)))
+          (imports (import imp0 "__faber_rt_v1_trap_store_wide" (sig (cc c) (params ptr i64 i64 ptr i64 i8) (rets))))
+          (entries (entry export "add_checked" fn0))
+          (functions
+            (fn fn0 "add_checked" (sig (cc fast) (params ptr i64 i64) (rets i64))
+              (block bb0 (params (v0 ptr) (v1 i64) (v3 i64))
+                (inst (res (v9 i64) (v10 i8)) (int.ovf sadd.ovf v1 v3))
+                (br v10 (bb1) (bb2)))
+              (block bb2 (ret v9))
+              (block bb1 (hint cold)
+                (inst (res (v11 i128)) (convert sext v1 i128))
+                (inst (res (v12 i128)) (convert sext v3 i128))
+                (inst (res (v13 i128)) (int add v11 v12))
+                (inst (res (v14 ptr)) (data.addr data0))
+                (inst (res (v15 i64)) (const (i64 +4)))
+                (inst (res (v16 i8)) (const (i8 +0)))
+                (inst (res (v17 i64)) (convert trunc v13 i64))
+                (inst (res (v18 i128)) (const (i128 +64)))
+                (inst (res (v19 i128)) (bit ashr v13 v18))
+                (inst (res (v20 i64)) (convert trunc v19 i64))
+                (inst (res) (call.import imp0 v0 v17 v20 v14 v15 v16))
+                (trap store-overflow 0)))))»
+        do {
+            let string asm ← compile_lir_asm(input, true, lir.default_display_tokens())
+            assert ¬ asm.contains(".long")
+            assert ¬ asm.contains("stp x19,")
+            assert ¬ asm.contains("ldp x19,")
+            assert asm.contains("adds x")
+            assert asm.contains("bl ___faber_rt_v1_trap_store_wide")
+            assert asm.contains("bl ___faber_rt_v1_trap_kind_site")
+            assert asm.contains("brk #1")
+        }
+        catch err { panic err }
+    }
+
+    test "genuine returning call and non-terminal trap calls keep callee-saved allocation" {
+        let string returning_call ← «(lir (schema 1) (name "ret_call")
+          (entries (entry export "caller" fn0) (entry export "callee" fn1))
+          (functions
+            (fn fn0 "caller" (sig (cc fast) (params i64 i64) (rets i64))
+              (block bb0 (params (v0 i64) (v1 i64))
+                (inst (res (v2 i64)) (int add v0 v1))
+                (inst (res (v3 i64)) (call fn1 v0 v1))
+                (inst (res (v4 i64)) (int add v2 v3))
+                (ret v4)))
+            (fn fn1 "callee" (sig (cc fast) (params i64 i64) (rets i64))
+              (block bb0 (params (v0 i64) (v1 i64))
+                (inst (res (v2 i64)) (int add v0 v1))
+                (ret v2)))))»
+        let string trap_with_prior_call ← «(lir (schema 1) (name "trap_prior")
+          (imports
+            (import imp0 "prep_trap" (sig (cc c) (params i64) (rets)))
+            (import imp1 "finish_trap" (sig (cc c) (params i64) (rets))))
+          (entries (entry export "f" fn0))
+          (functions
+            (fn fn0 "f" (sig (cc fast) (params i64 i64) (rets i64))
+              (block bb0 (params (v0 i64) (v1 i64))
+                (inst (res (v2 i64) (v3 i8)) (int.ovf sadd.ovf v0 v1))
+                (br v3 (bb1) (bb2)))
+              (block bb2 (ret v2))
+              (block bb1 (hint cold)
+                (inst (res) (call.import imp0 v0))
+                (inst (res) (call.import imp1 v1))
+                (trap store-overflow 0)))))»
+        let string trap_with_ret_call ← «(lir (schema 1) (name "trap_ret")
+          (imports (import imp0 "trap_code" (sig (cc c) (params i64) (rets i64))))
+          (entries (entry export "f" fn0))
+          (functions
+            (fn fn0 "f" (sig (cc fast) (params i64 i64) (rets i64))
+              (block bb0 (params (v0 i64) (v1 i64))
+                (inst (res (v2 i64) (v3 i8)) (int.ovf sadd.ovf v0 v1))
+                (br v3 (bb1) (bb2)))
+              (block bb2 (ret v2))
+              (block bb1 (hint cold)
+                (inst (res (v4 i64)) (call.import imp0 v0))
+                (trap store-overflow 0)))))»
+        do {
+            for from [returning_call, trap_with_prior_call, trap_with_ret_call] let src {
+                let string asm ← compile_lir_asm(src, true, lir.default_display_tokens())
+                assert ¬ asm.contains(".long")
+                assert asm.contains("stp x19,")
+                assert asm.contains("ldp x19,")
+            }
+        }
+        catch err { panic err }
+    }
+
+    test "multiple exits with only terminal trap calls avoid callee-saved saves" {
+        let string input ← «(lir (schema 1) (name "multi_exit_trap")
+          (imports (import imp0 "__faber_rt_v1_trap_store_wide" (sig (cc c) (params ptr i64 i64 ptr i64 i8) (rets))))
+          (entries (entry export "multi_exit" fn0))
+          (functions
+            (fn fn0 "multi_exit" (sig (cc fast) (params ptr i64 i64 i64) (rets i64))
+              (block bb0 (params (v0 ptr) (v1 i64) (v2 i64) (v3 i64))
+                (inst (res (v4 i64)) (const (i64 +0)))
+                (inst (res (v5 i8)) (cmp eq v1 v4))
+                (br v5 (bb1) (bb2)))
+              (block bb1 (ret v2))
+              (block bb2
+                (inst (res (v6 i64) (v7 i8)) (int.ovf sadd.ovf v2 v3))
+                (br v7 (bb3) (bb4)))
+              (block bb4 (ret v6))
+              (block bb3 (hint cold)
+                (inst (res (v8 i64)) (const (i64 +0)))
+                (inst (res (v9 i8)) (const (i8 +0)))
+                (inst (res) (call.import imp0 v0 v2 v3 v0 v8 v9))
+                (trap store-overflow 0)))))»
+        do {
+            let string asm ← compile_lir_asm(input, true, lir.default_display_tokens())
+            assert ¬ asm.contains(".long")
+            assert ¬ asm.contains("stp x19,")
+            assert ¬ asm.contains("ldp x19,")
+            assert arm_count_substr(asm, "\n    ret\n") ≡ 2
+            assert asm.contains("bl ___faber_rt_v1_trap_store_wide")
         }
         catch err { panic err }
     }
