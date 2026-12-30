@@ -165,7 +165,6 @@ fn typescript_names_server_route_refusals_and_admits_client_routes() {
         "http:respond_open",
         "http:respond_chunk",
         "http:respond_finish",
-        "http:stop",
         "http:port",
         "websocket:accept",
     ] {
@@ -208,6 +207,8 @@ fn typescript_names_server_route_refusals_and_admits_client_routes() {
         "http:read",
         "http:request_send",
         "http:request_head",
+        "http:stop",
+        "faber:http/stop",
     ] {
         let module = ad_module(&mut interner, route);
         let routes = routes_of(&module, &interner);

@@ -47,7 +47,6 @@ test("server accept loops and unknown routes stay absent", () => {
     "http:listen",
     "http:accept",
     "http:respond",
-    "http:stop",
     "websocket:accept",
     "machina:specimen",
     "no:such-route",

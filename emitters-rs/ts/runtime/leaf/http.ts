@@ -210,6 +210,14 @@ function uploadFinish(args: unknown[]): unknown {
     throw error;
   }
 }
+function stopRoute(args: unknown[]): unknown {
+  const handleId = leafInt(args, 0);
+  const handle = handles.get(handleId);
+  if (handle === undefined) return undefined;
+  handles.delete(handleId);
+  if (handle.kind !== "agent") tcpBridge.close(handle.id);
+  return undefined;
+}
 /** Drop registered HTTP client handles, closing any owned sockets. */
 export function resetHttpHandles(): void {
   const pending = [...handles.values()];
@@ -265,5 +273,6 @@ export const httpClientRoutes: LeafFamily = {
   "http:upload_open": { reply: true, run: uploadOpen },
   "http:upload_chunk": { reply: false, run: uploadChunk },
   "http:upload_finish": { reply: true, run: uploadFinish },
+  "http:stop": { reply: false, run: stopRoute },
   "http:request_head": { reply: true, run: requestHead },
 };
