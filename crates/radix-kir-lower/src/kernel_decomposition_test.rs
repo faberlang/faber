@@ -4347,6 +4347,75 @@ fn explicit_output_signature_binds_the_output_parameter_and_the_index() {
 }
 
 #[test]
+fn explicit_output_signature_binds_trailing_f32_scale_without_index_builtin() {
+    let mut types = TypeTable::new();
+    let f32_ty = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F32));
+    let q_ty = {
+        let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+        let axes = [1, 8, 1, 64]
+            .into_iter()
+            .map(|dim| types.intern_index(radix_types::IndexExpr::Literal(dim)))
+            .collect();
+        let shape = types.intern_index(radix_types::IndexExpr::Tuple(axes));
+        MirType::semantic(types.tensor_with_shape(f32_id, shape))
+    };
+    let k_ty = {
+        let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+        let axes = [1, 8, 64, 1024]
+            .into_iter()
+            .map(|dim| types.intern_index(radix_types::IndexExpr::Literal(dim)))
+            .collect();
+        let shape = types.intern_index(radix_types::IndexExpr::Tuple(axes));
+        MirType::semantic(types.tensor_with_shape(f32_id, shape))
+    };
+    let out_ty = {
+        let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+        let axes = [1, 8, 1, 1024]
+            .into_iter()
+            .map(|dim| types.intern_index(radix_types::IndexExpr::Literal(dim)))
+            .collect();
+        let shape = types.intern_index(radix_types::IndexExpr::Tuple(axes));
+        MirType::semantic(types.tensor_with_shape(f32_id, shape))
+    };
+    let vacuum = MirType::semantic(types.intern(Type::Primitive(Primitive::Void)));
+    let mut function = device_function(
+        &[(0, q_ty), (1, k_ty), (2, out_ty), (3, f32_ty)],
+        vec![
+            collection_statement(MirCollectionOp::TensorMatMul, &[0, 1], 4, out_ty),
+            copy_statement(2, 4, out_ty),
+        ],
+        None,
+        vacuum,
+    );
+    function.params[2].mode = MirParamMode::MutRef;
+    let validation = MirValidationContext::new(&types);
+    let interner = radix_lexer::Interner::new();
+
+    let signature = crate::device_program_plans::explicit_output_subchain_signature(
+        &function,
+        MirLocalId(2),
+        &validation,
+        &interner,
+    )
+    .expect("explicit-output score GEMM with trailing f32 scale must synthesize an ABI");
+
+    assert_eq!(signature.input.source_local, Some(MirLocalId(0)));
+    assert_eq!(signature.extra_inputs[0].source_local, Some(MirLocalId(1)));
+    assert_eq!(signature.extra_inputs[1].source_local, Some(MirLocalId(3)));
+    assert_eq!(signature.extra_inputs[1].element_count, 1);
+    assert_eq!(signature.output.source_local, Some(MirLocalId(2)));
+    assert!(signature.builtin_inputs.is_empty());
+    assert_eq!(
+        (
+            signature.dispatch_size.x,
+            signature.dispatch_size.y,
+            signature.dispatch_size.z
+        ),
+        (128, 8, 1)
+    );
+}
+
+#[test]
 fn an_output_parameter_stored_by_two_subchains_fails_closed() {
     // `y ⇇ c` stores in the first subchain and `y ⇇ d` again in the second:
     // an output parameter has one producing subchain, so the body must refuse
