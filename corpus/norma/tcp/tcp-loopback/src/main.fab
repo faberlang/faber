@@ -18,7 +18,6 @@ import from "norma:console"
 # Error paths: a connect to a closed listener faults ConnectionRefused, a
 # second listen on a live port faults AddrInUse, and listen_tls with absent
 # PEM paths faults NotFound.
-
 import from "norma:net"
 
 import from "norma:net/listener"
@@ -66,7 +65,7 @@ main {
     mut list<b8> request ← ||
 
     for ∞ while request.length() ≺ payload.length() {
-        let list<b8> chunk ← peer.read_bytes(payload.length() - request.length()) coalesce ||
+        let list<b8> chunk ← peer.read_bytes(payload.length() - request.length()) ⁇ ||
         assert chunk.length() ≻ 0
         request.extend(chunk)
     }
@@ -79,7 +78,7 @@ main {
     mut list<b8> response ← ||
 
     for ∞ while response.length() ≺ reply.length() {
-        let list<b8> chunk ← client.read_bytes(reply.length() - response.length()) coalesce ||
+        let list<b8> chunk ← client.read_bytes(reply.length() - response.length()) ⁇ ||
         assert chunk.length() ≻ 0
         response.extend(chunk)
     }
@@ -89,8 +88,8 @@ main {
     # caelum:claude on the client: the peer's next read observes the closed
     # peer as an absent (none) result, not as a zero-length list.
     client.write_bytes(|41 42|)
-    assert (peer.read_bytes(1) coalesce ||) ≡ |41|
-    assert (peer.read_bytes(1) coalesce ||) ≡ |42|
+    assert peer.read_bytes(1) ⁇ || ≡ |41|
+    assert peer.read_bytes(1) ⁇ || ≡ |42|
     client.close()
     let list<b8> ∪ none eof ← peer.read_bytes(1)
     assert eof ⊨ none
@@ -111,13 +110,11 @@ main {
     }
     catch err {
         match err {
-            case fault.ConnectionRefused let path {
+            case ConnectionRefused let path {
                 assert path.length() ≻ 0
                 refused ← true
             }
-            case _ {
-                assert false panic "connect fault was not ConnectionRefused"
-            }
+            case _ then assert false panic "connect fault was not ConnectionRefused"
         }
     }
 
@@ -136,13 +133,11 @@ main {
     }
     catch err {
         match err {
-            case fault.AddrInUse let path {
+            case AddrInUse let path {
                 assert path.length() ≻ 0
                 in_use ← true
             }
-            case _ {
-                assert false panic "second listen fault was not AddrInUse"
-            }
+            case _ then assert false panic "second listen fault was not AddrInUse"
         }
     }
 
@@ -161,22 +156,32 @@ main {
     }
     catch err {
         match err {
-            case fault.NotFound let path {
+            case NotFound let path {
                 assert path.length() ≻ 0
                 tls_faulted ← true
             }
-            case fault.InvalidArgument let path {
+            case InvalidArgument let path {
                 assert path.length() ≻ 0
                 tls_faulted ← true
             }
-            case _ {
-                assert false panic "listen_tls fault was neither NotFound nor InvalidArgument"
-            }
+            case _ then assert false panic "listen_tls fault was neither NotFound nor InvalidArgument"
         }
     }
 
     assert tls_faulted
-    console.out ⇇ "§\n"( "tcp-loopback-ok")
+
+    # caelum:ausculta with explicit loopback bind host and optional server_name.
+    let listener.Listener loopback_server ← net.listen(0, "127.0.0.1")
+    let signed loopback_port ← loopback_server.port()
+    assert loopback_port ≻ 0
+    let connection.Socket loopback_client ← net.connect("127.0.0.1", loopback_port, false, "tunnel.example")
+    let connection.Socket loopback_peer ← loopback_server.accept()
+    assert loopback_peer.local().host ≡ "127.0.0.1"
+    assert loopback_peer.local().port ≡ loopback_port
+    loopback_client.close()
+    loopback_peer.close()
+    loopback_server.close()
+    console.out ⇇ "§\n"("tcp-loopback-ok")
 }
 
 +++ text stdout

@@ -1,4 +1,4 @@
-use super::{Arg, Reply, is_route, reset_handles, serve};
+use super::{Arg, Reply, connect_with_roots, is_route, reset_handles, serve};
 use crate::LeafErrorKind;
 use std::thread;
 
@@ -197,4 +197,243 @@ fn unix_round_trip_and_path_failures() {
     );
     assert_eq!(stale.path(), path);
     assert_eq!(stale.route(), "caelum:ausculta_unix");
+}
+
+#[test]
+fn listen_bind_host_honors_loopback_default_and_unowned_address() {
+    let _guard = crate::test_support::handle_table_guard();
+    reset_handles();
+    for args in [
+        vec![Arg::Int(0)],
+        vec![Arg::Int(0), Arg::Str("127.0.0.1".to_owned())],
+        vec![Arg::Int(0), Arg::Str(String::new())],
+        vec![
+            Arg::Int(0),
+            Arg::Nil,
+            Arg::Nil,
+            Arg::Str("127.0.0.1".to_owned()),
+        ],
+    ] {
+        let Reply::Int(listener) = serve_ok("caelum:ausculta", &args) else {
+            panic!("expected listener id");
+        };
+        let Reply::Int(port) = serve_ok("caelum:portus", &[Arg::Int(listener)]) else {
+            panic!("expected port");
+        };
+        let server = thread::spawn(move || {
+            let Reply::Int(peer) = serve_ok("caelum:accipe", &[Arg::Int(listener)]) else {
+                panic!("expected accepted peer");
+            };
+            let Reply::Map(fields) = serve_ok("caelum:locus", &[Arg::Int(peer)]) else {
+                panic!("expected local endpoint map");
+            };
+            assert!(fields.contains(&("host".to_owned(), Reply::Str("127.0.0.1".to_owned()))));
+            assert!(fields.contains(&("port".to_owned(), Reply::Int(port))));
+            serve_ok("caelum:claude", &[Arg::Int(peer)]);
+            serve_ok("caelum:claude", &[Arg::Int(listener)]);
+        });
+        let Reply::Int(client) = serve_ok(
+            "caelum:necte",
+            &[
+                Arg::Str("127.0.0.1".to_owned()),
+                Arg::Int(port),
+                Arg::Bool(false),
+            ],
+        ) else {
+            panic!("expected client id");
+        };
+        serve_ok("caelum:claude", &[Arg::Int(client)]);
+        server.join().expect("server");
+    }
+
+    for args in [
+        vec![Arg::Int(0), Arg::Str("cert.pem".to_owned()), Arg::Nil],
+        vec![Arg::Int(0), Arg::Nil, Arg::Str("key.pem".to_owned())],
+    ] {
+        let error = serve("caelum:ausculta", &args)
+            .expect("tcp route")
+            .expect_err("partial TLS args must fail");
+        assert_eq!(error.kind(), LeafErrorKind::InvalidArgument);
+    }
+
+    // RFC 5737 TEST-NET-1 should not be assigned locally; bind must fail instead of falling back.
+    let error = serve(
+        "caelum:ausculta",
+        &[Arg::Int(0), Arg::Str("192.0.2.1".to_owned())],
+    )
+    .expect("tcp route")
+    .expect_err("unowned bind address must fail");
+    assert_eq!(error.route(), "caelum:ausculta");
+    assert_eq!(error.kind(), LeafErrorKind::Io);
+    reset_handles();
+}
+
+#[test]
+fn tls_connect_server_name_override_verifies_cert() {
+    let _guard = crate::test_support::handle_table_guard();
+    reset_handles();
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).expect("ca params");
+    ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    ca_params.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign];
+    let ca_key = rcgen::KeyPair::generate().expect("ca key");
+    let ca = ca_params.self_signed(&ca_key).expect("ca cert");
+
+    let server_key = rcgen::KeyPair::generate().expect("server key");
+    let server_params =
+        rcgen::CertificateParams::new(vec!["tunnel.example".to_owned()]).expect("server params");
+    let server_cert = server_params
+        .signed_by(&server_key, &ca, &ca_key)
+        .expect("server cert");
+
+    let cert_path = dir.path().join("server.pem");
+    let key_path = dir.path().join("server.key");
+    std::fs::write(&cert_path, server_cert.pem()).expect("write cert");
+    std::fs::write(&key_path, server_key.serialize_pem()).expect("write key");
+
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(ca.der().clone()).expect("add ca root");
+
+    let Reply::Int(listener) = serve_ok(
+        "caelum:ausculta",
+        &[
+            Arg::Int(0),
+            Arg::Str(cert_path.to_str().expect("utf8 cert path").to_owned()),
+            Arg::Str(key_path.to_str().expect("utf8 key path").to_owned()),
+            Arg::Str("127.0.0.1".to_owned()),
+        ],
+    ) else {
+        panic!("expected tls listener id");
+    };
+    let Reply::Int(port) = serve_ok("caelum:portus", &[Arg::Int(listener)]) else {
+        panic!("expected port");
+    };
+
+    // Matching SNI override succeeds when dialing the numeric loopback IP.
+    let ok_server = thread::spawn(move || {
+        let Reply::Int(peer) = serve_ok("caelum:accipe", &[Arg::Int(listener)]) else {
+            panic!("expected accepted tls peer");
+        };
+        assert_eq!(
+            serve_ok("caelum:hauri", &[Arg::Int(peer), Arg::Int(4)]),
+            Reply::Bytes(b"ping".to_vec())
+        );
+        serve_ok(
+            "caelum:funde",
+            &[Arg::Int(peer), Arg::Bytes(b"pong".to_vec())],
+        );
+        serve_ok("caelum:claude", &[Arg::Int(peer)]);
+    });
+    let Reply::Int(client) = connect_with_roots(
+        &[
+            Arg::Str("127.0.0.1".to_owned()),
+            Arg::Int(port),
+            Arg::Bool(true),
+            Arg::Str("tunnel.example".to_owned()),
+        ],
+        || roots.clone(),
+    )
+    .expect("tls connect with matching server_name") else {
+        panic!("expected client id");
+    };
+    serve_ok(
+        "caelum:funde",
+        &[Arg::Int(client), Arg::Bytes(b"ping".to_vec())],
+    );
+    assert_eq!(
+        serve_ok("caelum:hauri", &[Arg::Int(client), Arg::Int(4)]),
+        Reply::Bytes(b"pong".to_vec())
+    );
+    serve_ok("caelum:claude", &[Arg::Int(client)]);
+    ok_server.join().expect("ok server");
+
+    // Absent, empty, and mismatched server_name all fail verification on first I/O.
+    for extra in [
+        None,
+        Some(Arg::Str(String::new())),
+        Some(Arg::Str("other.example".to_owned())),
+    ] {
+        let fail_server = thread::spawn(move || {
+            let Reply::Int(peer) = serve_ok("caelum:accipe", &[Arg::Int(listener)]) else {
+                panic!("expected accepted tls peer");
+            };
+            drop(serve("caelum:hauri", &[Arg::Int(peer), Arg::Int(4)]));
+            serve_ok("caelum:claude", &[Arg::Int(peer)]);
+        });
+        let mut args = vec![
+            Arg::Str("127.0.0.1".to_owned()),
+            Arg::Int(port),
+            Arg::Bool(true),
+        ];
+        if let Some(name) = extra {
+            args.push(name);
+        }
+        let Reply::Int(client) =
+            connect_with_roots(&args, || roots.clone()).expect("deferred tls connect")
+        else {
+            panic!("expected client id");
+        };
+        assert!(
+            serve(
+                "caelum:funde",
+                &[Arg::Int(client), Arg::Bytes(b"ping".to_vec())]
+            )
+            .expect("tcp route")
+            .is_err(),
+            "verification must fail when server_name does not match cert SAN"
+        );
+        serve_ok("caelum:claude", &[Arg::Int(client)]);
+        fail_server.join().expect("fail server");
+    }
+
+    // Invalid server_name is rejected as InvalidArgument.
+    let invalid_server = thread::spawn(move || {
+        let Reply::Int(peer) = serve_ok("caelum:accipe", &[Arg::Int(listener)]) else {
+            panic!("expected accepted tls peer");
+        };
+        serve_ok("caelum:claude", &[Arg::Int(peer)]);
+    });
+    let invalid = connect_with_roots(
+        &[
+            Arg::Str("127.0.0.1".to_owned()),
+            Arg::Int(port),
+            Arg::Bool(true),
+            Arg::Str("bad name\0".to_owned()),
+        ],
+        || roots.clone(),
+    )
+    .expect_err("invalid server_name must fail");
+    assert_eq!(invalid.kind(), LeafErrorKind::InvalidArgument);
+    invalid_server.join().expect("invalid server");
+
+    serve_ok("caelum:claude", &[Arg::Int(listener)]);
+    reset_handles();
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_socket_set_mode_updates_permissions() {
+    let _guard = crate::test_support::handle_table_guard();
+    reset_handles();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir
+        .path()
+        .join("mode.sock")
+        .to_str()
+        .expect("utf8 path")
+        .to_owned();
+    let Reply::Int(listener) = serve_ok("caelum:ausculta_unix", &[Arg::Str(path.clone())]) else {
+        panic!("expected unix listener id");
+    };
+    let set_reply = crate::fs::serve("solum:modum", &[Arg::Str(path.clone()), Arg::Int(0o666)])
+        .expect("fs route")
+        .expect("set_mode on unix socket");
+    assert_eq!(set_reply, Reply::Unit);
+    let mode_reply = crate::fs::serve("solum:modus", &[Arg::Str(path)])
+        .expect("fs route")
+        .expect("mode on unix socket");
+    assert_eq!(mode_reply, Reply::Int(0o666));
+    serve_ok("caelum:claude", &[Arg::Int(listener)]);
+    reset_handles();
 }
