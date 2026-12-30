@@ -2551,8 +2551,11 @@ fn materialize_handler_list(
 }
 
 #[path = "sermo_bytes.rs"]
-mod sermo_bytes;
-use sermo_bytes::{drain_generator_bytes, materialize_handler_packed_bytes, single_text_handler};
+pub(crate) mod sermo_bytes;
+use sermo_bytes::{
+    drain_generator_bytes, drain_generator_packed_bytes, materialize_handler_packed_bytes,
+    packed_from_strs, single_text_handler,
+};
 
 /// Materialize conversation `handle` as a `lista<b8>`.
 ///
@@ -2609,10 +2612,8 @@ pub(self) fn materialize_packed_bytes_with(
     binding: ServiceBinding,
 ) -> *mut super::packed_byte_list::PackedByteList {
     let single_text = single_text_handler(handle);
-    if let Some(drained) = drain_generator_bytes(arena, handle) {
-        return drained.map_or(fallback, |bytes| {
-            super::packed_byte_list::packed_new_from(arena, &bytes)
-        });
+    if let Some(drained) = drain_generator_packed_bytes(arena, handle) {
+        return drained.unwrap_or(fallback);
     }
     if !single_text && let Some(result) = materialize_handler_packed_bytes(arena, handle) {
         return result.unwrap_or(fallback);
@@ -2639,12 +2640,7 @@ pub(self) fn materialize_packed_bytes_with(
         }
         Ok(Reply::Strs(parts)) => {
             open.fault = None;
-            if let [single] = parts.as_slice() {
-                super::packed_byte_list::packed_new_from(arena, single.as_bytes())
-            } else {
-                let joined = parts.concat();
-                super::packed_byte_list::packed_new_from(arena, joined.as_bytes())
-            }
+            packed_from_strs(arena, parts)
         }
         Ok(_) => {
             open.fault = Some(Fault::closed(
