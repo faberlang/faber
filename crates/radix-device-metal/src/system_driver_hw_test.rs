@@ -1160,7 +1160,10 @@ fn current_resident_bytes() -> Option<u64> {
 /// Repeated command-buffer commits and encoder scopes must drain Objective-C
 /// autorelease pools rather than leaking `MTLCommandBuffer` or encoder objects
 /// across iterations on worker threads that have no outer pool.
+/// Run only this test on an idle GPU with
+/// `cargo test --locked -p radix-device-metal --lib system_driver_autoreleasepool_bounds_rss_across_many_commits -- --ignored --test-threads=1`.
 #[test]
+#[ignore = "process-wide RSS measurement; run alone on an idle device"]
 fn system_driver_autoreleasepool_bounds_rss_across_many_commits() {
     let devices = crate::system_devices();
     let Some(device) = devices.first() else {
