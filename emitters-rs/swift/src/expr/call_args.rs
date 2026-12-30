@@ -169,6 +169,277 @@ fn peel_marked_path(mut expr: &HirExpression) -> Option<DefId> {
     }
 }
 
+fn peel_marked_field<'a>(
+    codegen: &SwiftCodegen<'_>,
+    mut expr: &'a HirExpression,
+) -> Option<(&'a HirExpression, Symbol)> {
+    while let HirExpressionKind::Marked { expr: inner, .. } = &expr.kind {
+        expr = inner;
+    }
+    match &expr.kind {
+        HirExpressionKind::Field(object, field_name)
+            if codegen
+                .struct_def_of_expr(object)
+                .is_some_and(|sd| codegen.is_boxed_field(sd, *field_name)) =>
+        {
+            Some((object.as_ref(), *field_name))
+        }
+        _ => None,
+    }
+}
+
+fn boxed_inout_arg_is_direct(codegen: &SwiftCodegen<'_>, expr: &HirExpression) -> bool {
+    if let Some(arg_def) = peel_marked_path(expr)
+        && (codegen.boxed_collection_locals.contains(&arg_def)
+            || codegen.boxed_value_params.contains(&arg_def))
+    {
+        return true;
+    }
+    peel_marked_field(codegen, expr).is_some()
+}
+
+fn resolve_arg_target_idx(
+    arg: &HirCallArg,
+    arg_idx: usize,
+    labels: Option<&[Option<Symbol>]>,
+) -> Option<usize> {
+    match arg.name {
+        Some(label) => labels
+            .and_then(|ls| ls.iter().position(|l| *l == Some(label)))
+            .or(labels.is_none().then_some(arg_idx)),
+        None => Some(arg_idx),
+    }
+}
+
+/// Whether calling `callee_def` with `args` should target the internal
+/// `_fabboxfn_` twin of a `public_boxed_rebind_shims` function.
+pub(super) fn call_uses_boxed_rebind_shim(
+    codegen: &SwiftCodegen<'_>,
+    callee_def: Option<DefId>,
+    args: &[HirCallArg],
+    labels: Option<&[Option<Symbol>]>,
+) -> bool {
+    let Some(def_id) = callee_def else {
+        return false;
+    };
+    if !codegen.public_boxed_rebind_shims.contains(&def_id) {
+        return false;
+    }
+    args.iter().enumerate().any(|(arg_idx, arg)| {
+        resolve_arg_target_idx(arg, arg_idx, labels).is_some_and(|idx| {
+            codegen.is_boxed_inout_rebind_param_at(callee_def, idx)
+                && boxed_inout_arg_is_direct(codegen, &arg.expr)
+        })
+    })
+}
+
+/// Collect `(arg_idx, arg_expr)` pairs for arguments targeting a
+/// `boxed_inout_rebind_positions` parameter that are not already backed by a
+/// `FaberRef<T>` box (e.g., array elements `grid[i]`, unboxed fields, or
+/// place-rooted forwarding locals).
+pub(super) fn collect_unboxed_inout_rebind_args<'a>(
+    codegen: &SwiftCodegen<'_>,
+    callee_def: Option<DefId>,
+    args: &'a [HirCallArg],
+    labels: Option<&[Option<Symbol>]>,
+    use_boxed_shim: bool,
+) -> Vec<(usize, &'a HirExpression)> {
+    let Some(def_id) = callee_def else {
+        return Vec::new();
+    };
+    if codegen.public_boxed_rebind_shims.contains(&def_id) && !use_boxed_shim {
+        return Vec::new();
+    }
+    args.iter()
+        .enumerate()
+        .filter_map(|(arg_idx, arg)| {
+            let target_idx = resolve_arg_target_idx(arg, arg_idx, labels)?;
+            if codegen.is_boxed_inout_rebind_param_at(callee_def, target_idx)
+                && !boxed_inout_arg_is_direct(codegen, &arg.expr)
+            {
+                Some((arg_idx, &arg.expr))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Build an eval-once Swift place expression for an unboxed `inout FaberRef`
+/// argument, binding any effectful index expressions (at any nesting depth)
+/// and class receivers once into `preamble`.
+fn build_boxed_inout_place(
+    codegen: &SwiftCodegen<'_>,
+    raw_expr: &HirExpression,
+    counter: &mut usize,
+    preamble: &mut Vec<String>,
+) -> Result<String, CodegenError> {
+    let expr = peel_mut_marks(raw_expr);
+    match &expr.kind {
+        HirExpressionKind::Path(_) => {
+            let mut w = CodeWriter::new();
+            super::generate_place_expr(codegen, expr, &mut w)?;
+            Ok(w.finish())
+        }
+        HirExpressionKind::Index(object, index) => {
+            let obj_place = build_boxed_inout_place(codegen, object, counter, preamble)?;
+            let idx_place = if super::is_effectful(index) {
+                let idx_temp = format!("_fabarg_idx_{}_{}", expr.id.0, *counter);
+                *counter += 1;
+                let mut w = CodeWriter::new();
+                super::exact::generate_index_operand(codegen, object, index, &mut w)?;
+                preamble.push(format!("let {idx_temp} = {}; ", w.finish()));
+                idx_temp
+            } else {
+                let mut w = CodeWriter::new();
+                super::exact::generate_index_operand(codegen, object, index, &mut w)?;
+                w.finish()
+            };
+            Ok(format!("{obj_place}[{idx_place}]"))
+        }
+        HirExpressionKind::Field(object, field_name) => {
+            let field = codegen.resolve_ident(*field_name);
+            if !super::is_effectful(object) {
+                let mut w = CodeWriter::new();
+                super::generate_place_expr(codegen, object, &mut w)?;
+                return Ok(format!("{}.{field}", w.finish()));
+            }
+            // An index chain rooted at a plain place (e.g. `holders[next()].items`)
+            // binds each effectful index once and writes through the original place
+            // for both reference types and value types.
+            let mut sub_preamble = Vec::new();
+            let mut sub_counter = *counter;
+            if matches!(
+                peel_mut_marks(object).kind,
+                HirExpressionKind::Index(..) | HirExpressionKind::Field(..)
+            ) && let Ok(obj_place) =
+                build_boxed_inout_place(codegen, object, &mut sub_counter, &mut sub_preamble)
+            {
+                *counter = sub_counter;
+                preamble.extend(sub_preamble);
+                return Ok(format!("{obj_place}.{field}"));
+            }
+            // An arbitrary effectful receiver can only be `let`-bound once when
+            // it is a Swift class (reference type); a value-type copy would lose
+            // the `defer` writeback.
+            if codegen.struct_def_of_expr(object).is_some() {
+                let recv_temp = format!("_fabarg_recv_{}_{}", expr.id.0, *counter);
+                *counter += 1;
+                let mut w = CodeWriter::new();
+                generate_expr(codegen, object, &mut w)?;
+                preamble.push(format!("let {recv_temp} = {}; ", w.finish()));
+                return Ok(format!("{recv_temp}.{field}"));
+            }
+            Err(CodegenError::not_yet(
+                "passing a field of an effectful value expression to a mut parameter that may rebind it is not supported in Swift"
+                    .to_owned(),
+                vec![DiagnosticArg::new(
+                    "issue",
+                    "swift_collection_aliased_mut_arg_rebind_unsupported",
+                )],
+            ))
+        }
+        _ => {
+            if super::is_effectful(expr) {
+                return Err(CodegenError::not_yet(
+                    "passing an effectful expression to a mut parameter that may rebind it is not supported in Swift"
+                        .to_owned(),
+                    vec![DiagnosticArg::new(
+                        "issue",
+                        "swift_collection_aliased_mut_arg_rebind_unsupported",
+                    )],
+                ));
+            }
+            let mut w = CodeWriter::new();
+            super::generate_place_expr(codegen, expr, &mut w)?;
+            Ok(w.finish())
+        }
+    }
+}
+
+fn peel_mut_marks(mut expr: &HirExpression) -> &HirExpression {
+    while let HirExpressionKind::Marked { expr: inner, .. } = &expr.kind {
+        expr = inner;
+    }
+    expr
+}
+
+/// Wrap a call expression in an IIFE that boxes any unboxed non-local places
+/// targeting `inout FaberRef<T>` parameters and writes them back via `defer`.
+pub(super) fn write_with_boxed_inout_temps<F>(
+    codegen: &SwiftCodegen<'_>,
+    temp_args: &[(usize, &HirExpression)],
+    needs_try: bool,
+    is_async: bool,
+    try_prefix: &str,
+    emit_call: F,
+    writer: &mut CodeWriter,
+) -> Result<(), CodegenError>
+where
+    F: FnOnce(&mut CodeWriter) -> Result<(), CodegenError>,
+{
+    if temp_args.is_empty() {
+        writer.write(try_prefix);
+        return emit_call(writer);
+    }
+    if is_async {
+        return Err(CodegenError::not_yet(
+            "passing an unboxed non-local place to an async mut parameter that may rebind it is not supported in Swift"
+                .to_owned(),
+            vec![DiagnosticArg::new(
+                "issue",
+                "swift_async_unboxed_mut_rebind_arg_unsupported",
+            )],
+        ));
+    }
+    // Pre-build all places so any unsupported effectful place fails cleanly
+    // before emitting partial wrapper syntax.
+    let mut preamble = Vec::new();
+    let mut bindings = Vec::with_capacity(temp_args.len());
+    let mut counter = 0usize;
+    for &(arg_idx, raw_expr) in temp_args {
+        let place = build_boxed_inout_place(codegen, raw_expr, &mut counter, &mut preamble)?;
+        let temp_name = format!("_fabarg_{}_{arg_idx}", raw_expr.id.0);
+        bindings.push((raw_expr.id, temp_name, place));
+    }
+    codegen.uses_ref_box.set(true);
+    let inner_throws = needs_try;
+    writer.write(try_prefix);
+    writer.write(if inner_throws {
+        "({ () throws in "
+    } else {
+        "({ "
+    });
+    for line in &preamble {
+        writer.write(line);
+    }
+    let mut temp_map = handroll::FxHashMap::default();
+    let mut defer_writes = Vec::with_capacity(bindings.len());
+    for (expr_id, temp_name, place) in bindings {
+        writer.write(&format!("var {temp_name} = FaberRef({place}); "));
+        defer_writes.push(format!("defer {{ {place} = {temp_name}.value }}; "));
+        temp_map.insert(expr_id, temp_name);
+    }
+    for d in &defer_writes {
+        writer.write(d);
+    }
+    writer.write(if inner_throws {
+        "return try "
+    } else {
+        "return "
+    });
+    let prev = codegen.active_boxed_inout_temp_args.replace(temp_map);
+    let result = if inner_throws {
+        codegen.within_throwing_closure(|| emit_call(writer))
+    } else {
+        emit_call(writer)
+    };
+    codegen.active_boxed_inout_temp_args.replace(prev);
+    result?;
+    writer.write(" })()");
+    Ok(())
+}
+
 /// The declared type of an operand's Swift storage, looking through the
 /// argument-coercion retype.
 ///
@@ -466,6 +737,7 @@ fn write_call_arguments_inner_scoped(
     trailing: &[String],
     writer: &mut CodeWriter,
 ) -> Result<(), CodegenError> {
+    let active_boxed_temps = codegen.active_boxed_inout_temp_args.take();
     writer.write("(");
     for (i, arg) in args.iter().enumerate() {
         if i > 0 {
@@ -587,6 +859,42 @@ fn write_call_arguments_inner_scoped(
             HirExpressionKind::Literal(_) => false,
             _ => arg_optional,
         };
+        if let Some(temp_name) = active_boxed_temps.get(&arg.expr.id) {
+            writer.write("&");
+            writer.write(temp_name);
+            continue;
+        }
+        let use_boxed_inout = match callee_def {
+            Some(def_id) if codegen.public_boxed_rebind_shims.contains(&def_id) => {
+                codegen.in_boxed_rebind_shim_call.get()
+            }
+            _ => true,
+        };
+        let target_idx = resolve_arg_target_idx(arg, i, labels).unwrap_or(i);
+        if use_boxed_inout && codegen.is_boxed_inout_rebind_param_at(callee_def, target_idx) {
+            writer.write("&");
+            if let Some(arg_def) = peel_marked_path(&arg.expr)
+                && (codegen.boxed_collection_locals.contains(&arg_def)
+                    || codegen.boxed_value_params.contains(&arg_def))
+            {
+                writer.write(&crate::stmt::shared_collection_box_name(
+                    &codegen.resolve_def(arg_def),
+                ));
+                continue;
+            }
+            if let Some((object, field_name)) = peel_marked_field(codegen, &arg.expr) {
+                super::write_boxed_field_place(codegen, object, field_name, writer)?;
+                continue;
+            }
+            return Err(CodegenError::not_yet(
+                "passing an unboxed place to a mut parameter that may rebind it is not supported in Swift"
+                    .to_owned(),
+                vec![DiagnosticArg::new(
+                    "issue",
+                    "swift_collection_aliased_mut_arg_rebind_unsupported",
+                )],
+            ));
+        }
         if codegen.is_boxed_param_at(callee_def, i) {
             if mutable
                 && let Some(arg_def) = peel_marked_path(&arg.expr)

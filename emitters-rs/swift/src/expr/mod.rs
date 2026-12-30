@@ -920,18 +920,6 @@ fn generate_slot_expr_assign(
                 ));
             }
             if let HirExpressionKind::Path(def_id) = &lhs.kind
-                && codegen.refused_inout_rebind_locals.contains(def_id)
-            {
-                return Err(CodegenError::not_yet(
-                    "rebinding an aliased mut collection parameter is not supported in Swift"
-                        .to_owned(),
-                    vec![DiagnosticArg::new(
-                        "issue",
-                        "swift_collection_mut_param_rebind_unsupported",
-                    )],
-                ));
-            }
-            if let HirExpressionKind::Path(def_id) = &lhs.kind
                 && codegen.boxed_collection_locals.contains(def_id)
             {
                 let lhs_box =
@@ -1029,18 +1017,6 @@ fn generate_slot_expr_assign(
                     vec![DiagnosticArg::new(
                         "issue",
                         "swift_collection_place_alias_rebind_unsupported",
-                    )],
-                ));
-            }
-            if let HirExpressionKind::Path(def_id) = &target.kind
-                && codegen.refused_inout_rebind_locals.contains(def_id)
-            {
-                return Err(CodegenError::not_yet(
-                    "rebinding an aliased mut collection parameter is not supported in Swift"
-                        .to_owned(),
-                    vec![DiagnosticArg::new(
-                        "issue",
-                        "swift_collection_mut_param_rebind_unsupported",
                     )],
                 ));
             }

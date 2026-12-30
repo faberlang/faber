@@ -20,7 +20,9 @@ use radix_hir::{HirExpression, HirExpressionKind};
 use radix_intrinsics::IntrinsicId;
 use radix_types::{DefId, Primitive, Type, TypeId};
 
-use super::call_args::write_typed_call_arguments;
+use super::call_args::{
+    collect_unboxed_inout_rebind_args, write_typed_call_arguments, write_with_boxed_inout_temps,
+};
 use super::generate_expr;
 use super::generate_narrowed_use_expr;
 
@@ -481,13 +483,45 @@ pub(super) fn generate_method_call_expr(
         return Ok(());
     }
 
+    let temp_args = collect_unboxed_inout_rebind_args(codegen, method_def, args, labels, false);
+    let method_needs_try = method_def.is_some_and(|def| codegen.is_failable_def(def));
+    let caller_owns_try = codegen.failable_method_def(receiver, method).is_some();
+    let method_is_async = method_def.is_some_and(|def| codegen.async_functions.contains(&def));
+    let method_unhandled = method_needs_try
+        && !caller_owns_try
+        && !codegen.in_call_default.get()
+        && codegen.unhandled_call_aborts();
+    let method_try_prefix = if !method_needs_try || caller_owns_try || codegen.in_call_default.get()
+    {
+        ""
+    } else {
+        "try "
+    };
     if let HirExpressionKind::Path(def_id) = &receiver.kind
         && codegen.is_struct_def(*def_id)
     {
-        writer.write("self.");
-        writer.write(&crate::ident::swift_ident(method_name));
-        write_typed_call_arguments(codegen, method_def, args, labels, param_tys, writer)?;
-        return Ok(());
+        if method_unhandled && !temp_args.is_empty() {
+            codegen.uses_try_bang.set(true);
+            codegen.uses_trap_helpers.set(true);
+            writer.write("faberTryBang { ");
+        }
+        let res = write_with_boxed_inout_temps(
+            codegen,
+            &temp_args,
+            method_needs_try,
+            method_is_async,
+            method_try_prefix,
+            |writer| {
+                writer.write("self.");
+                writer.write(&crate::ident::swift_ident(method_name));
+                write_typed_call_arguments(codegen, method_def, args, labels, param_tys, writer)
+            },
+            writer,
+        );
+        if method_unhandled && !temp_args.is_empty() {
+            writer.write(" }");
+        }
+        return res;
     }
 
     // A catalog intrinsic on a builtin receiver is not a Swift member. User
@@ -502,11 +536,29 @@ pub(super) fn generate_method_call_expr(
         ));
     }
 
-    generate_narrowed_use_expr(codegen, receiver, writer)?;
-    writer.write(".");
-    writer.write(&crate::ident::swift_ident(method_name));
-    write_typed_call_arguments(codegen, method_def, args, labels, param_tys, writer)?;
-    Ok(())
+    if method_unhandled && !temp_args.is_empty() {
+        codegen.uses_try_bang.set(true);
+        codegen.uses_trap_helpers.set(true);
+        writer.write("faberTryBang { ");
+    }
+    let res = write_with_boxed_inout_temps(
+        codegen,
+        &temp_args,
+        method_needs_try,
+        method_is_async,
+        method_try_prefix,
+        |writer| {
+            generate_narrowed_use_expr(codegen, receiver, writer)?;
+            writer.write(".");
+            writer.write(&crate::ident::swift_ident(method_name));
+            write_typed_call_arguments(codegen, method_def, args, labels, param_tys, writer)
+        },
+        writer,
+    );
+    if method_unhandled && !temp_args.is_empty() {
+        writer.write(" }");
+    }
+    res
 }
 
 #[cfg(test)]

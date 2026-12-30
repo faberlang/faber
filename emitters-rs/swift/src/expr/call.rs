@@ -19,8 +19,9 @@ use radix_diagnostics::DiagnosticArg;
 use radix_hir::{HirCallArg, HirExpression, HirExpressionKind};
 
 use super::call_args::{
-    spread_call_shape, write_positional_call_arguments_with_trailing, write_spread_call,
-    write_typed_call_arguments_with_trailing,
+    call_uses_boxed_rebind_shim, collect_unboxed_inout_rebind_args, spread_call_shape,
+    write_positional_call_arguments_with_trailing, write_spread_call,
+    write_typed_call_arguments_with_trailing, write_with_boxed_inout_temps,
 };
 use super::generate_expr;
 
@@ -170,32 +171,17 @@ pub(super) fn generate_call_expr(
         codegen.uses_trap_helpers.set(true);
         writer.write("faberTryBang { ");
     }
-    writer.write(try_prefix);
-    // A narrowed union still has union storage; extract its callable payload
-    // once before applying it. Optional callable paths unwrap below.
-    let narrowed_union = match (&callee.kind, callee.ty) {
-        (HirExpressionKind::Path(def_id), Some(member)) => codegen
-            .binding_type(*def_id)
-            .and_then(|union| codegen.union_case_for_types(union, member))
-            .map(|(_, case)| (*def_id, member, case)),
-        _ => None,
-    };
-    if let Some((def_id, member, case)) = narrowed_union {
-        writer.write("({ () -> ");
-        writer.write(&crate::types::type_to_swift(codegen, member)?);
-        writer.write(" in if case let .");
-        writer.write(&crate::ident::swift_ident(&case));
-        writer.write("(__faber_callee) = ");
-        writer.write(&codegen.resolve_def(def_id));
-        writer.write(" { return __faber_callee }; fatalError(\"invalid narrowed union\") })()");
-    } else if let HirExpressionKind::Path(def_id) = &callee.kind {
-        writer.write(&codegen.resolve_def(*def_id));
-        if super::narrowed_use_requires_unwrap(codegen, callee) {
-            writer.write("!");
-        }
-    } else {
-        generate_expr(codegen, callee, writer)?;
-    }
+    let callee_def = optional_method
+        .and_then(|(_, method)| {
+            method_receiver_def.and_then(|def_id| codegen.method_def_id(def_id, method))
+        })
+        .or(match &callee.kind {
+            HirExpressionKind::Path(def_id) => Some(*def_id),
+            _ => None,
+        });
+    let use_boxed_shim = call_uses_boxed_rebind_shim(codegen, callee_def, args, labels);
+    let temp_args =
+        collect_unboxed_inout_rebind_args(codegen, callee_def, args, labels, use_boxed_shim);
     // S7-U2b: resolve labels from the callee's parameter list so positional
     // source calls emit labeled Swift calls (`adde(10, 20)` → `adde(a: 10,
     // b: 20)`); unknown callees emit positionally.
@@ -222,36 +208,76 @@ pub(super) fn generate_call_expr(
             },
             _ => None,
         });
-    let callee_def = optional_method
-        .and_then(|(_, method)| {
-            method_receiver_def.and_then(|def_id| codegen.method_def_id(def_id, method))
-        })
-        .or(match &callee.kind {
-            HirExpressionKind::Path(def_id) => Some(*def_id),
-            _ => None,
-        });
-    if positional_package_call {
-        write_positional_call_arguments_with_trailing(
-            codegen,
-            callee_def,
-            args,
-            param_tys.as_deref(),
-            param_modes.as_deref(),
-            &trailing,
-            writer,
-        )?;
-    } else {
-        write_typed_call_arguments_with_trailing(
-            codegen,
-            callee_def,
-            args,
-            labels,
-            param_tys.as_deref(),
-            param_modes.as_deref(),
-            &trailing,
-            writer,
-        )?;
-    }
+    let is_async_call = callee_def.is_some_and(|def| codegen.async_functions.contains(&def))
+        || callee.ty.is_some_and(
+            |ty| matches!(codegen.ty(ty), radix_types::Type::Func(sig) if sig.is_async),
+        );
+    write_with_boxed_inout_temps(
+        codegen,
+        &temp_args,
+        needs_try,
+        is_async_call,
+        try_prefix,
+        |writer| {
+            // A narrowed union still has union storage; extract its callable payload
+            // once before applying it. Optional callable paths unwrap below.
+            let narrowed_union = match (&callee.kind, callee.ty) {
+                (HirExpressionKind::Path(def_id), Some(member)) => codegen
+                    .binding_type(*def_id)
+                    .and_then(|union| codegen.union_case_for_types(union, member))
+                    .map(|(_, case)| (*def_id, member, case)),
+                _ => None,
+            };
+            if let Some((def_id, member, case)) = narrowed_union {
+                writer.write("({ () -> ");
+                writer.write(&crate::types::type_to_swift(codegen, member)?);
+                writer.write(" in if case let .");
+                writer.write(&crate::ident::swift_ident(&case));
+                writer.write("(__faber_callee) = ");
+                writer.write(&codegen.resolve_def(def_id));
+                writer.write(
+                    " { return __faber_callee }; fatalError(\"invalid narrowed union\") })()",
+                );
+            } else if let HirExpressionKind::Path(def_id) = &callee.kind {
+                if use_boxed_shim {
+                    writer.write(&codegen.boxed_inout_rebind_helper_name(*def_id));
+                } else {
+                    writer.write(&codegen.resolve_def(*def_id));
+                }
+                if super::narrowed_use_requires_unwrap(codegen, callee) {
+                    writer.write("!");
+                }
+            } else {
+                generate_expr(codegen, callee, writer)?;
+            }
+            let prev_shim = codegen.in_boxed_rebind_shim_call.replace(use_boxed_shim);
+            let res = if positional_package_call {
+                write_positional_call_arguments_with_trailing(
+                    codegen,
+                    callee_def,
+                    args,
+                    param_tys.as_deref(),
+                    param_modes.as_deref(),
+                    &trailing,
+                    writer,
+                )
+            } else {
+                write_typed_call_arguments_with_trailing(
+                    codegen,
+                    callee_def,
+                    args,
+                    labels,
+                    param_tys.as_deref(),
+                    param_modes.as_deref(),
+                    &trailing,
+                    writer,
+                )
+            };
+            codegen.in_boxed_rebind_shim_call.set(prev_shim);
+            res
+        },
+        writer,
+    )?;
     if unhandled {
         writer.write(" }");
     }
