@@ -888,6 +888,276 @@ fn local_derived_space_does_not_shadow_imported_space_navigation() {
 }
 
 #[test]
+fn local_and_param_references_do_not_leak_colliding_cross_file_members() {
+    let dir = fresh_temp_dir("refs-collision-scope");
+    let src = dir.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\n",
+    )
+    .unwrap();
+
+    let provider = src.join("domain.fab");
+    let provider_text = "\
+@ public
+fn edge() → unsigned {
+    return 1
+}
+
+@ public
+space Patch<size Side> {
+    axis size edge ∈ [2, 4]
+    fn samples() → size ∴ edge * edge
+}
+
+@ public
+space Small = Patch<size 16> { with edge ≼ 4 }
+
+@ public
+class Box {
+    let unsigned edge
+}
+
+@ public
+fn read_param(unsigned edge) → unsigned {
+    return edge + 1
+}
+
+@ public
+fn read_local() → unsigned {
+    let unsigned edge ← 2
+    return edge + 3
+}
+
+@ public
+fn read_box(Box b) → unsigned {
+    return b.edge
+}
+";
+    fs::write(&provider, provider_text).unwrap();
+
+    let consumer = src.join("main.fab");
+    let consumer_text = "\
+import from \"./domain\" let dom
+import from \"./domain\" let { edge as domain_edge }
+
+@ public
+fn edge() → unsigned {
+    return 9
+}
+
+fn consume(point<dom.Small> p, dom.Box b, unsigned edge) → unsigned {
+    return p.edge + b.edge + domain_edge() + edge
+}
+
+fn consume_local() → unsigned {
+    let unsigned edge ← 5
+    return edge
+}
+
+main {}
+";
+    fs::write(&consumer, consumer_text).unwrap();
+
+    let third = src.join("third.fab");
+    let third_text = "\
+import from \"./main\" let { edge as main_edge }
+
+fn call_main_edge() → unsigned {
+    return main_edge()
+}
+";
+    fs::write(&third, third_text).unwrap();
+
+    let mut session = WorkspaceSession::new(Config::default(), None).with_roots([&dir]);
+    for path in [&provider, &consumer, &third] {
+        let (_, analysis) = session.analyze_file(path).unwrap();
+        assert!(
+            !analysis
+                .diagnostics
+                .iter()
+                .any(|d| d.severity == crate::diagnostics::DiagnosticSeverity::Error),
+            "{}: {:?}",
+            path.display(),
+            analysis.diagnostics
+        );
+    }
+
+    let provider_norm = normalize_workspace_path(&provider);
+    let consumer_norm = normalize_workspace_path(&consumer);
+    let third_norm = normalize_workspace_path(&third);
+
+    let provider_fn_decl = provider_text.find("fn edge()").unwrap() + 3;
+    let provider_axis_decl = provider_text.find("axis size edge").unwrap() + "axis size ".len();
+    let provider_box_decl =
+        provider_text.find("let unsigned edge").unwrap() + "let unsigned ".len();
+    let provider_param_decl =
+        provider_text.find("read_param(unsigned edge").unwrap() + "read_param(unsigned ".len();
+    let provider_param_use = provider_text.find("return edge + 1").unwrap() + "return ".len();
+    let provider_local_decl =
+        provider_text.rfind("let unsigned edge").unwrap() + "let unsigned ".len();
+    let provider_local_use = provider_text.find("return edge + 3").unwrap() + "return ".len();
+    let provider_box_use = provider_text.find("return b.edge").unwrap() + "return b.".len();
+
+    let consumer_param_decl = consumer_text.find("unsigned edge)").unwrap() + "unsigned ".len();
+    let consumer_param_use = consumer_text.find("+ edge\n").unwrap() + 2;
+    let consumer_local_decl =
+        consumer_text.find("let unsigned edge").unwrap() + "let unsigned ".len();
+    let consumer_point_edge = consumer_text.find("p.edge").unwrap() + 2;
+    let consumer_domain_edge_call = consumer_text.find("domain_edge()").unwrap();
+
+    // 1. Provider parameter `edge` reports only its own declaration and use.
+    let provider_param_refs = session.references(&provider, provider_param_decl, true);
+    assert!(
+        provider_param_refs.iter().all(|r| r.path == provider_norm
+            && (r.span.start == provider_param_decl || r.span.start == provider_param_use)),
+        "provider param leaked unrelated refs: {provider_param_refs:?}"
+    );
+    assert!(
+        provider_param_refs
+            .iter()
+            .any(|r| r.span.start == provider_param_use),
+        "provider param missing its own use: {provider_param_refs:?}"
+    );
+
+    // 2. Provider local `edge` reports only its own declaration and use.
+    let provider_local_refs = session.references(&provider, provider_local_decl, true);
+    assert!(
+        provider_local_refs.iter().all(|r| r.path == provider_norm
+            && (r.span.start == provider_local_decl || r.span.start == provider_local_use)),
+        "provider local leaked unrelated refs: {provider_local_refs:?}"
+    );
+    assert!(
+        provider_local_refs
+            .iter()
+            .any(|r| r.span.start == provider_local_use),
+        "provider local missing its own use: {provider_local_refs:?}"
+    );
+
+    // 3. Consumer parameter `edge` excludes third.fab's import of main.fab's `fn edge()`
+    //    and excludes domain.fab's space axis, class field, and top-level `fn edge()`.
+    let consumer_param_refs = session.references(&consumer, consumer_param_decl, true);
+    assert!(
+        consumer_param_refs.iter().all(|r| r.path == consumer_norm
+            && (r.span.start == consumer_param_decl || r.span.start == consumer_param_use)),
+        "consumer param leaked unrelated refs: {consumer_param_refs:?}"
+    );
+    assert!(
+        consumer_param_refs
+            .iter()
+            .any(|r| r.span.start == consumer_param_use),
+        "consumer param missing its own use: {consumer_param_refs:?}"
+    );
+
+    // 4. Consumer local `edge` also excludes third.fab and domain.fab.
+    let consumer_local_refs = session.references(&consumer, consumer_local_decl, true);
+    assert!(
+        consumer_local_refs
+            .iter()
+            .all(|r| r.path == consumer_norm && r.span.start != consumer_param_decl),
+        "consumer local leaked unrelated refs: {consumer_local_refs:?}"
+    );
+    assert!(
+        !consumer_local_refs.iter().any(|r| r.path == third_norm),
+        "consumer local leaked third.fab refs: {consumer_local_refs:?}"
+    );
+
+    // 5. References from imported top-level `domain_edge()` only match provider's top-level
+    //    `fn edge()` and its cross-file uses, NOT Patch.edge, Box.edge, or param/local `edge`.
+    let domain_edge_refs = session.references(&consumer, consumer_domain_edge_call, true);
+    assert!(
+        domain_edge_refs
+            .iter()
+            .any(|r| r.path == provider_norm && r.span.start == provider_fn_decl),
+        "imported fn edge missing provider decl: {domain_edge_refs:?}"
+    );
+    assert!(
+        domain_edge_refs
+            .iter()
+            .any(|r| r.path == consumer_norm && r.span.start == consumer_domain_edge_call),
+        "imported fn edge missing consumer call: {domain_edge_refs:?}"
+    );
+    for forbidden in [
+        provider_axis_decl,
+        provider_box_decl,
+        provider_box_use,
+        provider_param_decl,
+        provider_param_use,
+        provider_local_decl,
+        provider_local_use,
+    ] {
+        assert!(
+            !domain_edge_refs
+                .iter()
+                .any(|r| r.path == provider_norm && r.span.start == forbidden),
+            "imported fn edge leaked provider span {forbidden}: {domain_edge_refs:?}"
+        );
+    }
+
+    // 6. References from imported derived-space axis `p.edge` keep Patch.edge cross-file lookup
+    //    while excluding Box.edge, top-level `fn edge()`, and all param/local `edge`.
+    let point_edge_refs = session.references(&consumer, consumer_point_edge, true);
+    assert!(
+        point_edge_refs
+            .iter()
+            .any(|r| r.path == provider_norm && r.span.start == provider_axis_decl),
+        "p.edge missing provider axis decl: {point_edge_refs:?}"
+    );
+    assert!(
+        point_edge_refs
+            .iter()
+            .any(|r| r.path == consumer_norm && r.span.start == consumer_point_edge),
+        "p.edge missing consumer use: {point_edge_refs:?}"
+    );
+    for forbidden in [
+        provider_fn_decl,
+        provider_box_decl,
+        provider_box_use,
+        provider_param_decl,
+        provider_local_decl,
+    ] {
+        assert!(
+            !point_edge_refs
+                .iter()
+                .any(|r| r.path == provider_norm && r.span.start == forbidden),
+            "p.edge leaked provider span {forbidden}: {point_edge_refs:?}"
+        );
+    }
+
+    // 7. References from provider's `Box.edge` exclude Patch.edge, top-level `fn edge()`,
+    //    and all param/local `edge`.
+    let box_edge_refs = session.references(&provider, provider_box_decl, true);
+    assert!(
+        box_edge_refs
+            .iter()
+            .any(|r| r.path == provider_norm && r.span.start == provider_box_use),
+        "Box.edge missing provider use: {box_edge_refs:?}"
+    );
+    for forbidden in [
+        provider_fn_decl,
+        provider_axis_decl,
+        provider_param_decl,
+        provider_local_decl,
+    ] {
+        assert!(
+            !box_edge_refs
+                .iter()
+                .any(|r| r.path == provider_norm && r.span.start == forbidden),
+            "Box.edge leaked provider span {forbidden}: {box_edge_refs:?}"
+        );
+    }
+    assert!(
+        !box_edge_refs
+            .iter()
+            .any(|r| r.path == consumer_norm && r.span.start == consumer_point_edge),
+        "Box.edge leaked consumer p.edge: {box_edge_refs:?}"
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn space_reference_example_checks() {
     let source = include_str!("../../../corpus/reference/keyword/spatium/spatium.fab");
     let session = WorkspaceSession::new(Config::default(), None);

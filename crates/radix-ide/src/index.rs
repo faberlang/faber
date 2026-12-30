@@ -191,6 +191,7 @@ pub struct DocumentIndex {
 struct DefRecord {
     name: String,
     qualified_name: Option<String>,
+    is_top_level: bool,
     kind: SymbolKind,
     selection_span: Span,
     hover_markdown: String,
@@ -567,12 +568,10 @@ impl DocumentIndex {
             && let Some(target_def) = self.def_at(offset)
         {
             let mut spans = self.references_for_def(target_def, include_declaration);
-            if let Some(record) = self.defs.get(&target_def.0)
-                && let Some(test) = self.test_section.as_deref()
-            {
-                spans.extend(test.self_program_refs_for(
-                    record.qualified_name.as_deref().unwrap_or(&record.name),
-                ));
+            if let Some(test) = self.test_section.as_deref() {
+                for name in self.reference_names_for_def(target_def) {
+                    spans.extend(test.self_program_refs_for(&name));
+                }
                 spans.sort_by_key(|span| (span.start, span.end));
                 spans.dedup();
             }
@@ -583,11 +582,15 @@ impl DocumentIndex {
             return Vec::new();
         };
         if let Some(self_ref) = test.self_program_ref_at_byte(raw_byte) {
-            let mut spans = self.references_by_name(&self_ref.member_name, include_declaration);
-            spans.extend(test.self_program_refs_for(&self_ref.member_name));
-            spans.sort_by_key(|span| (span.start, span.end));
-            spans.dedup();
-            return spans;
+            if self
+                .resolve_external_member_def(&self_ref.member_name)
+                .is_some()
+            {
+                return self
+                    .external_member_references(&self_ref.member_name, include_declaration)
+                    .0;
+            }
+            return test.self_program_refs_for(&self_ref.member_name);
         }
         test.references_at_byte(raw_byte, include_declaration)
     }
@@ -715,56 +718,109 @@ impl DocumentIndex {
         ids
     }
 
-    pub(crate) fn equivalent_reference_names(&self, name: &str) -> Vec<String> {
-        let ids = if name.contains('.') {
-            self.matching_def_ids(name)
-        } else {
-            self.defs
+    fn resolve_external_member_def(&self, name: &str) -> Option<DefId> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if trimmed.contains('.') {
+            let mut matches: Vec<DefId> = self
+                .defs
                 .iter()
-                .filter_map(|(&id, record)| {
-                    (record.qualified_name.is_none() && record.name == name).then_some(DefId(id))
+                .filter_map(|(&raw_id, record)| {
+                    (record.qualified_name.as_deref() == Some(trimmed)).then_some(DefId(raw_id))
                 })
-                .collect()
-        };
-        self.reference_names_for_ids(name, ids)
+                .collect();
+            if matches.is_empty()
+                && let Some(&id) = self.space_member_aliases.get(trimmed)
+                && self.defs.contains_key(&id.0)
+            {
+                return Some(id);
+            }
+            matches.sort_by_key(|id| {
+                self.defs.get(&id.0).map_or((u32::MAX, u32::MAX), |rec| {
+                    (rec.selection_span.start, rec.selection_span.end)
+                })
+            });
+            return matches.into_iter().next();
+        }
+        let mut matches: Vec<DefId> = self
+            .defs
+            .iter()
+            .filter_map(|(&raw_id, record)| {
+                (record.is_top_level && record.name == trimmed).then_some(DefId(raw_id))
+            })
+            .collect();
+        matches.sort_by_key(|id| {
+            self.defs.get(&id.0).map_or((u32::MAX, u32::MAX), |rec| {
+                (rec.selection_span.start, rec.selection_span.end)
+            })
+        });
+        matches.into_iter().next()
     }
 
-    pub(crate) fn equivalent_reference_names_at_byte(
-        &self,
-        raw_byte: usize,
-        fallback: &str,
-    ) -> Vec<String> {
-        let id =
-            raw_byte_to_body(self.body_coords, raw_byte).and_then(|offset| self.def_at(offset));
-        if let Some(id) = id {
-            return self.reference_names_for_ids(fallback, vec![id]);
+    pub(crate) fn equivalent_reference_names_at_byte(&self, raw_byte: usize) -> Vec<String> {
+        if let Some(id) =
+            raw_byte_to_body(self.body_coords, raw_byte).and_then(|offset| self.def_at(offset))
+        {
+            return self.reference_names_for_def(id);
         }
         if let Some(test) = self.test_section.as_deref()
-            && let Some(offset) = raw_byte_to_body(test.body_coords, raw_byte)
-            && let Some(id) = test.def_at(offset)
+            && let Some(self_ref) = test.self_program_ref_at_byte(raw_byte)
         {
-            return test.reference_names_for_ids(fallback, vec![id]);
+            return self
+                .resolve_external_member_def(&self_ref.member_name)
+                .map_or_else(
+                    || vec![self_ref.member_name.clone()],
+                    |id| self.reference_names_for_def(id),
+                );
         }
-        self.equivalent_reference_names(fallback)
+        Vec::new()
     }
 
-    fn reference_names_for_ids(&self, name: &str, ids: Vec<DefId>) -> Vec<String> {
-        let mut names = BTreeSet::from([name.to_owned()]);
-        for id in ids {
-            if let Some(record) = self.defs.get(&id.0) {
-                names.insert(
-                    record
-                        .qualified_name
-                        .clone()
-                        .unwrap_or_else(|| record.name.clone()),
-                );
-            }
-            names.extend(
-                self.space_member_aliases
-                    .iter()
-                    .filter_map(|(alias, target)| (*target == id).then(|| alias.clone())),
-            );
+    pub(crate) fn external_member_references(
+        &self,
+        member_name: &str,
+        include_declaration: bool,
+    ) -> (Vec<TextSpan>, Vec<String>) {
+        let trimmed = member_name.trim();
+        let Some(def_id) = self.resolve_external_member_def(trimmed) else {
+            return (Vec::new(), vec![trimmed.to_owned()]);
+        };
+        let mut target_names = self.reference_names_for_def(def_id);
+        if target_names.is_empty() {
+            target_names.push(trimmed.to_owned());
         }
+        let mut spans = self.references_for_def(def_id, include_declaration);
+        if let Some(test) = self.test_section.as_deref() {
+            for name in &target_names {
+                spans.extend(test.self_program_refs_for(name));
+            }
+        }
+        spans.sort_by_key(|span| (span.start, span.end));
+        spans.dedup();
+        (spans, target_names)
+    }
+
+    fn reference_names_for_def(&self, id: DefId) -> Vec<String> {
+        let Some(record) = self.defs.get(&id.0) else {
+            return Vec::new();
+        };
+        let mut names = BTreeSet::new();
+        if let Some(qualified) = &record.qualified_name {
+            names.insert(qualified.clone());
+        } else if record.is_top_level {
+            names.insert(record.name.clone());
+        } else {
+            // Local variables, parameters, type parameters, and pattern/catch/loop
+            // bindings cannot be referenced from another file or via a self-import.
+            return Vec::new();
+        }
+        names.extend(
+            self.space_member_aliases
+                .iter()
+                .filter_map(|(alias, target)| (*target == id).then(|| alias.clone())),
+        );
         names.into_iter().collect()
     }
 
@@ -1531,6 +1587,7 @@ impl HirIndexer<'_> {
             DefRecord {
                 name: name.clone(),
                 qualified_name: None,
+                is_top_level: true,
                 kind: SymbolKind::Struct,
                 selection_span,
                 hover_markdown: hover,
@@ -1550,6 +1607,7 @@ impl HirIndexer<'_> {
                 DefRecord {
                     name: aname.clone(),
                     qualified_name: Some(format!("{name}.{aname}")),
+                    is_top_level: false,
                     kind: SymbolKind::Field,
                     selection_span: aspan,
                     hover_markdown: a_hover,
@@ -1578,6 +1636,7 @@ impl HirIndexer<'_> {
                 DefRecord {
                     name: mname.clone(),
                     qualified_name: Some(format!("{name}.{mname}")),
+                    is_top_level: false,
                     kind: SymbolKind::Method,
                     selection_span: mspan,
                     hover_markdown: m_hover,
@@ -1625,6 +1684,7 @@ impl HirIndexer<'_> {
             DefRecord {
                 name: name.clone(),
                 qualified_name: None,
+                is_top_level: true,
                 kind: SymbolKind::Function,
                 selection_span,
                 hover_markdown: hover,
@@ -1657,6 +1717,7 @@ impl HirIndexer<'_> {
             DefRecord {
                 name: name.clone(),
                 qualified_name: None,
+                is_top_level: true,
                 kind: SymbolKind::Class,
                 selection_span,
                 hover_markdown: hover,
@@ -1706,6 +1767,7 @@ impl HirIndexer<'_> {
             DefRecord {
                 name: name.clone(),
                 qualified_name: Some(format!("{owner_name}.{name}")),
+                is_top_level: false,
                 kind,
                 selection_span,
                 hover_markdown: hover,
@@ -1742,6 +1804,7 @@ impl HirIndexer<'_> {
             DefRecord {
                 name: name.clone(),
                 qualified_name: Some(format!("{owner_name}.{name}")),
+                is_top_level: false,
                 kind: SymbolKind::Method,
                 selection_span,
                 hover_markdown: hover,
@@ -1777,6 +1840,7 @@ impl HirIndexer<'_> {
             DefRecord {
                 name: name.clone(),
                 qualified_name: None,
+                is_top_level: true,
                 kind: SymbolKind::Enum,
                 selection_span,
                 hover_markdown: hover,
@@ -1826,6 +1890,7 @@ impl HirIndexer<'_> {
             DefRecord {
                 name: name.clone(),
                 qualified_name: Some(format!("{owner_name}.{name}")),
+                is_top_level: false,
                 kind: SymbolKind::EnumMember,
                 selection_span,
                 hover_markdown: hover,
@@ -1858,6 +1923,7 @@ impl HirIndexer<'_> {
             DefRecord {
                 name: name.clone(),
                 qualified_name: None,
+                is_top_level: true,
                 kind: SymbolKind::Interface,
                 selection_span,
                 hover_markdown: hover,
@@ -1902,6 +1968,7 @@ impl HirIndexer<'_> {
             DefRecord {
                 name: name.clone(),
                 qualified_name: Some(format!("{owner_name}.{name}")),
+                is_top_level: false,
                 kind: SymbolKind::Constant,
                 selection_span,
                 hover_markdown: hover,
@@ -1959,6 +2026,7 @@ impl HirIndexer<'_> {
             DefRecord {
                 name: name.clone(),
                 qualified_name: Some(format!("{owner_name}.{name}")),
+                is_top_level: false,
                 kind: SymbolKind::Method,
                 selection_span,
                 hover_markdown: hover,
@@ -1997,6 +2065,7 @@ impl HirIndexer<'_> {
             DefRecord {
                 name: name.clone(),
                 qualified_name: None,
+                is_top_level: true,
                 kind: SymbolKind::TypeParameter,
                 selection_span,
                 hover_markdown: hover,
@@ -2025,6 +2094,7 @@ impl HirIndexer<'_> {
             DefRecord {
                 name: name.clone(),
                 qualified_name: None,
+                is_top_level: true,
                 kind: SymbolKind::Struct,
                 selection_span,
                 hover_markdown: hover,
@@ -2062,6 +2132,7 @@ impl HirIndexer<'_> {
             DefRecord {
                 name: name.clone(),
                 qualified_name: None,
+                is_top_level: true,
                 kind: SymbolKind::Constant,
                 selection_span,
                 hover_markdown: hover,
@@ -2313,6 +2384,7 @@ impl HirIndexer<'_> {
             DefRecord {
                 name,
                 qualified_name: None,
+                is_top_level: false,
                 kind: SymbolKind::Variable,
                 selection_span,
                 hover_markdown: hover,
@@ -2345,6 +2417,7 @@ impl HirVisitor for HirIndexer<'_> {
             DefRecord {
                 name,
                 qualified_name: None,
+                is_top_level: false,
                 kind: SymbolKind::TypeParameter,
                 selection_span,
                 hover_markdown: hover,
@@ -2363,6 +2436,7 @@ impl HirVisitor for HirIndexer<'_> {
             DefRecord {
                 name,
                 qualified_name: None,
+                is_top_level: false,
                 kind: SymbolKind::Variable,
                 selection_span,
                 hover_markdown: hover,
@@ -2439,6 +2513,7 @@ impl HirVisitor for HirIndexer<'_> {
             DefRecord {
                 name,
                 qualified_name: None,
+                is_top_level: false,
                 kind: SymbolKind::Variable,
                 selection_span,
                 hover_markdown: hover,
@@ -2808,6 +2883,7 @@ impl HirIndexer<'_> {
             DefRecord {
                 name,
                 qualified_name: None,
+                is_top_level: false,
                 kind: SymbolKind::Variable,
                 selection_span,
                 hover_markdown: hover,
@@ -2841,6 +2917,7 @@ impl HirIndexer<'_> {
             DefRecord {
                 name,
                 qualified_name: None,
+                is_top_level: false,
                 kind: SymbolKind::Variable,
                 selection_span,
                 hover_markdown: hover,
