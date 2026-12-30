@@ -202,6 +202,18 @@ INLINE_EXECUTABLES = [
 
 INLINE_REFUSALS = [
     (
+        "range_lane",
+        '+++ toml\nlocale = "en"\n+++ faber\nmain {\n    for range 0 ‥ 4 thread lane let i { let signed z ← i }\n}\n',
+        "pascal_target_unsupported_not_yet",
+        "thread lane",
+    ),
+    (
+        "lockstep_lane",
+        '+++ toml\nlocale = "en"\n+++ faber\nmain {\n    for from [1, 2] with [3, 4] at [i] thread lane let x with y { let signed z ← x + y }\n}\n',
+        "pascal_target_unsupported_not_yet",
+        "thread lane",
+    ),
+    (
         "authored_i128",
         "+++ toml\nlocale = \"en\"\n+++ faber\nmain {\n    let i128 x ← 1\n    print x\n}\n",
         "wide_int_width_target_unsupported_not_yet",
