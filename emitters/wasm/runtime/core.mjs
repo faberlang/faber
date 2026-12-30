@@ -5161,18 +5161,18 @@ export function buildFaberHost({
       const parseIntArg = (raw, label, binding, reject) => {
         const trimmed = String(raw);
         if (!/^[+-]?\d+$/.test(trimmed)) {
-          reject(`invalid numerus value '${trimmed}' for ${label} '${binding}'`);
+          reject(`invalid signatus value '${trimmed}' for ${label} '${binding}'`);
         }
         try {
           const bi = BigInt(trimmed);
           const min = -(1n << 63n);
           const max = (1n << 63n) - 1n;
           if (bi < min || bi > max) {
-            reject(`invalid numerus value '${trimmed}' for ${label} '${binding}'`);
+            reject(`invalid signatus value '${trimmed}' for ${label} '${binding}'`);
           }
           return bi;
         } catch {
-          reject(`invalid numerus value '${trimmed}' for ${label} '${binding}'`);
+          reject(`invalid signatus value '${trimmed}' for ${label} '${binding}'`);
         }
       };
 
