@@ -1591,7 +1591,10 @@ impl TypeChecker<'_> {
         // not author, the promoted type stays on the node so downstream
         // lowering sees the settled contract; the callable-discipline pass
         // validates the body against the resolver's authored marks, not
-        // this annotation.
+        // this annotation. (`capture`/`readonly` are never promoted, so
+        // authored marks for them always survive.) A slot whose shape —
+        // arity, async, generator — differs from the authored signature is
+        // an already-diagnosed mismatch and keeps the slot repaint.
         if matches!(expr.kind, HirExpressionKind::Closure(..))
             && ty != self.error_type
             && resolved != synthesized_resolved
@@ -1608,6 +1611,9 @@ impl TypeChecker<'_> {
                 _ => None,
             };
             if let (Some(slot_sig), Some(synth_sig)) = (slot_sig, synth_sig)
+                && slot_sig.params.len() == synth_sig.params.len()
+                && slot_sig.is_async == synth_sig.is_async
+                && slot_sig.is_generator == synth_sig.is_generator
                 && !(slot_sig.is_pure && !synth_sig.is_pure)
                 && !(slot_sig.is_static && !synth_sig.is_static)
             {
