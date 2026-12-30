@@ -24,8 +24,22 @@
 use crate::{DefId, HirId};
 use handroll::{FxHashMap, FxHashSet};
 use radix_lexer::Span;
-use radix_types::IndexId;
 use radix_types::numeric_range::ExactRange;
+use radix_types::{IndexId, SpaceRef};
+
+/// Checked destination-membership obligation recorded for an individual point store
+/// whose source and destination spaces are compatible but whose membership could not
+/// be proven statically (Ruling 4).
+///
+/// Consumed by host lowering (`#4479`) to enforce membership once at runtime with
+/// trapping semantics. Until implemented, MIR lowering refuses execution explicitly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PointStoreObligation {
+    /// Destination space whose membership invariant must hold at runtime.
+    pub destination: SpaceRef,
+    /// Source span of the stored point expression.
+    pub span: Span,
+}
 
 /// Equality required between two dimension expressions at a runtime boundary.
 ///
@@ -144,4 +158,10 @@ pub struct ShapeObligationTable {
     /// Not serialized in the portable `radix-hir-fhir` wire schema; wire decode
     /// leaves this empty, which consumers treat conservatively as unknown.
     pub exact_host_locals: FxHashMap<DefId, ExactRange>,
+    /// Unresolved compatible point-store membership obligations keyed by the stored
+    /// expression's `HirId` (Ruling 4).
+    ///
+    /// Not yet serialized in the portable `radix-hir-fhir` wire schema (persistence
+    /// tracked in `#4410`); wire decode leaves this empty.
+    pub point_membership_checks: FxHashMap<HirId, PointStoreObligation>,
 }

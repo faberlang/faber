@@ -3784,3 +3784,40 @@ fn verify_mappings() {
             })
     );
 }
+
+#[test]
+fn unresolved_point_membership_obligation_refuses_mir_lowering() {
+    let unresolved = r#"
+space Worker { axis unsigned id ∈ 0 ‥ 8 }
+space Senior = Worker { with id ≽ 4 }
+fn narrow(point<Worker> worker) → point<Senior> {
+    let point<Senior> s ← worker
+    return s
+}
+"#;
+    let err = try_lower_source_to_mir(unresolved, crate::lower::MirLoweringOptions::default())
+        .expect_err("unresolved compatible point-membership store must refuse MIR lowering until #4479");
+    assert!(
+        err.iter().any(|e| {
+            e.message
+                .contains("runtime checked point destination membership")
+                && e.issue.ends_with("_not_yet")
+        }),
+        "expected MirError::not_yet for runtime checked point destination membership, got: {err:?}"
+    );
+
+    let proven = r#"
+space Worker { axis unsigned id ∈ 0 ‥ 8 }
+space Senior = Worker { with id ≽ 4 }
+fn proven(point<Worker> worker) → unsigned {
+    let point<Senior> known ← Worker[6]
+    if worker ∈ Senior {
+        let point<Senior> guarded ← worker
+        return known.id + guarded.id
+    }
+    return known.id
+}
+"#;
+    let _ = try_lower_source_to_mir(proven, crate::lower::MirLoweringOptions::default())
+        .expect("proven-fit point stores must lower without a runtime membership refusal");
+}

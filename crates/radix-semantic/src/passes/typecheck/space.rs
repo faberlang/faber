@@ -4057,6 +4057,7 @@ impl TypeChecker<'_> {
 
     pub(crate) fn check_point_construct(
         &mut self,
+        expr_id: HirId,
         space: &mut HirSpaceExpr,
         target: TypeId,
         fields: &mut [radix_hir::HirObjectField],
@@ -4267,6 +4268,8 @@ impl TypeChecker<'_> {
                 expr_span,
                 &[("spatium", space_label)],
             );
+        } else if const_coords.iter().any(Option::is_some) {
+            self.flow.point_expr_coords.insert(expr_id, const_coords);
         }
 
         target

@@ -335,21 +335,35 @@ fn accepts_parent(point<Grid> p) → unsigned ∴ p.x
         "{prefix}\nfn use_tiny(point<Tiny> p) → unsigned ∴ accepts_parent(p)"
     ));
     assert!(accepted.success(), "{:?}", accepted.result.diagnostics);
-    for body in [
-        "fn reverse(point<Grid> p) → point<Tiny> ∴ p",
-        "fn disjoint(point<Other> p) → point<Small> ∴ p",
-    ] {
-        let rejected = analyze_source_en(&format!("{prefix}\n{body}"));
-        assert!(
-            rejected
-                .result
-                .diagnostics
-                .iter()
-                .any(|d| d.is_error() && d.kind == crate::SemanticErrorKind::TypeMismatch),
-            "must reject {body}: {:?}",
-            rejected.result.diagnostics
-        );
-    }
+    assert!(
+        accepted
+            .result
+            .shape_obligations
+            .point_membership_checks
+            .is_empty(),
+        "proven subset widening must record no runtime membership obligation"
+    );
+    // Ruling 4: compatible reverse store is unresolved compatible (records obligation for #4479).
+    let reverse = analyze_source_en(&format!(
+        "{prefix}\nfn reverse(point<Grid> p) → point<Tiny> ∴ p"
+    ));
+    assert!(reverse.success(), "{:?}", reverse.result.diagnostics);
+    assert_eq!(
+        reverse
+            .result
+            .shape_obligations
+            .point_membership_checks
+            .len(),
+        1,
+        "compatible reverse store must record one runtime membership obligation"
+    );
+    // Compatible disjoint spaces have no common member: proven violation (E2027).
+    let disjoint = analyze_source_en(&format!(
+        "{prefix}\nfn disjoint(point<Other> p) → point<Small> ∴ p"
+    ));
+    expect_error_diag(&disjoint, DiagnosticId::SpacePointExcludedByPredicate);
+    // Failed global containment proof (budget exceeded) must remain unresolved compatible,
+    // never proving an individual value invalid while keeping `space_ref_subset == None`.
     let unknown = analyze_source_en(
         r#"
 space Huge { axis size x ∈ 0 ‥ 100000 }
@@ -359,8 +373,18 @@ fn uncertain(point<A> p) → point<B> ∴ p
 "#,
     );
     assert!(
-        !unknown.success(),
-        "budget-exceeded containment must not grant conversion"
+        unknown.success(),
+        "budget-exceeded containment must be unresolved compatible under Ruling 4: {:?}",
+        unknown.result.diagnostics
+    );
+    assert_eq!(
+        unknown
+            .result
+            .shape_obligations
+            .point_membership_checks
+            .len(),
+        1,
+        "budget-exceeded compatible store must record a runtime membership obligation"
     );
     let hir = unknown.result.hir.as_ref().expect("partial HIR");
     let id = |name| {
@@ -382,6 +406,226 @@ fn uncertain(point<A> p) → point<B> ∴ p
             &radix_types::SpaceRef::Named(id("B"))
         ),
         None
+    );
+}
+
+#[test]
+fn ruling4_worker_senior_individual_point_stores() {
+    let prefix = r#"
+space Worker { axis unsigned id ∈ 0 ‥ 8 }
+space Senior = Worker { with id ≽ 4 }
+space Other { axis unsigned id ∈ 0 ‥ 8 }
+fn take_senior(point<Senior> s) → unsigned ∴ s.id
+fn take_worker(point<Worker> w) → unsigned ∴ w.id
+"#;
+    // 1. Proven fit: known Worker ID 6, Senior -> Worker widening, and immutable let binding.
+    let proven_fit = analyze_ok_en(&format!(
+        r#"{prefix}
+fn fit() → unsigned {{
+    let point<Senior> s1 ← point<Worker> {{ id ← 6 }}
+    let point<Senior> s2 ← Worker[6]
+    let point<Worker> w6 ← point<Worker> {{ id ← 6 }}
+    let point<Senior> s3 ← w6
+    let point<Worker> w6b ← Worker[6]
+    let point<Senior> s4 ← w6b
+    mut point<Senior> sm ← s1
+    sm ← Worker[6]
+    let unsigned a ← take_senior(Worker[6])
+    let unsigned b ← take_worker(s1)
+    return a + b + s2.id + s3.id + s4.id + sm.id
+}}
+fn ret_fit() → point<Senior> {{ return Worker[6] }}
+"#
+    ));
+    assert!(
+        proven_fit
+            .result
+            .shape_obligations
+            .point_membership_checks
+            .is_empty(),
+        "proven-fit stores must not record runtime obligations: {:?}",
+        proven_fit.result.shape_obligations.point_membership_checks
+    );
+
+    // 2. Proven violation: known Worker ID 2 rejected at compile time, including with `←`,
+    //    without emitting a duplicate generic type-mismatch cascade.
+    for body in [
+        "fn bad_let() → point<Senior> { let point<Senior> s ← point<Worker> { id ← 2 } return s }",
+        "fn bad_idx() → point<Senior> { let point<Senior> s ← Worker[2] return s }",
+        "fn bad_bind() → point<Senior> { let point<Worker> w ← Worker[2] let point<Senior> s ← w return s }",
+        "fn bad_assign() → point<Senior> { mut point<Senior> s ← Worker[6] s ← Worker[2] return s }",
+        "fn bad_assign_lit() → point<Senior> { mut point<Senior> s ← Worker[6] s ← point<Worker> { id ← 2 } return s }",
+        "fn bad_arg() → unsigned { return take_senior(Worker[2]) }",
+        "fn bad_ret() → point<Senior> { return Worker[2] }",
+    ] {
+        let rejected = analyze_source_en(&format!("{prefix}\n{body}"));
+        expect_error_diag(&rejected, DiagnosticId::SpacePointExcludedByPredicate);
+        assert!(
+            !rejected.result.diagnostics.iter().any(|d| {
+                d.is_error()
+                    && matches!(
+                        d.diagnostic_id,
+                        Some(
+                            DiagnosticId::InitializerAnnotationMismatch
+                                | DiagnosticId::AssignmentTypeMismatch
+                                | DiagnosticId::ReturnTypeMismatch
+                                | DiagnosticId::SemanticArgumentTypeMismatch
+                        )
+                    )
+            }),
+            "proven violation must not emit duplicate mismatch cascade for `{body}`: {:?}",
+            rejected.result.diagnostics
+        );
+    }
+
+    // 3. Unresolved compatible: arbitrary point<Worker> -> point<Senior> typechecks and records
+    //    checked destination-membership obligations for #4479.
+    let unresolved = analyze_ok_en(&format!(
+        r#"{prefix}
+fn checked_all(point<Worker> w) → point<Senior> {{
+    let point<Senior> s1 ← w
+    mut point<Senior> s2 ← Worker[6]
+    s2 ← w
+    let unsigned _a ← take_senior(w)
+    let unsigned _b ← s1.id + s2.id
+    return w
+}}
+"#
+    ));
+    assert_eq!(
+        unresolved
+            .result
+            .shape_obligations
+            .point_membership_checks
+            .len(),
+        4,
+        "expected 4 unresolved compatible obligations (let, assign, arg, return), got: {:?}",
+        unresolved.result.shape_obligations.point_membership_checks
+    );
+
+    // 4. Incompatible origins stay rejected with the existing TypeMismatch error.
+    let unrelated = analyze_source_en(&format!(
+        "{prefix}\nfn bad(point<Other> o) → point<Worker> ∴ o"
+    ));
+    assert!(
+        unrelated
+            .result
+            .diagnostics
+            .iter()
+            .any(|d| d.is_error() && d.kind == crate::SemanticErrorKind::TypeMismatch),
+        "unrelated domains must stay rejected: {:?}",
+        unrelated.result.diagnostics
+    );
+
+    // 5. Ruling 5 whole-axis requirement remains unchanged.
+    let bad_axis = analyze_source_en(&format!(
+        r#"{prefix}
+space Bad {{
+    axis point<Senior> supervisor ∈ Worker
+}}
+"#
+    ));
+    expect_error_diag(&bad_axis, DiagnosticId::SpaceAxisElementTypeMismatch);
+}
+
+#[test]
+fn ruling4_dominating_membership_guard_and_invalidation() {
+    let prefix = r#"
+space Worker { axis unsigned id ∈ 0 ‥ 8 }
+space Senior = Worker { with id ≽ 4 }
+"#;
+    // Dominating positive guard proves membership with zero obligations.
+    let guarded = analyze_ok_en(&format!(
+        r#"{prefix}
+fn guarded(point<Worker> worker) → unsigned {{
+    if worker ∈ Senior {{
+        let point<Senior> s ← worker
+        return s.id
+    }}
+    return 0
+}}
+"#
+    ));
+    assert!(
+        guarded
+            .result
+            .shape_obligations
+            .point_membership_checks
+            .is_empty(),
+        "dominating `if worker ∈ Senior` must eliminate runtime check obligation: {:?}",
+        guarded.result.shape_obligations.point_membership_checks
+    );
+
+    // Negated guard fallthrough also proves membership with zero obligations.
+    let negated = analyze_ok_en(&format!(
+        r#"{prefix}
+fn negated(point<Worker> worker) → unsigned {{
+    if worker ∉ Senior {{
+        return 0
+    }}
+    let point<Senior> s ← worker
+    return s.id
+}}
+"#
+    ));
+    assert!(
+        negated
+            .result
+            .shape_obligations
+            .point_membership_checks
+            .is_empty(),
+        "dominating `if worker ∉ Senior {{ return }}` fallthrough must eliminate obligation: {:?}",
+        negated.result.shape_obligations.point_membership_checks
+    );
+
+    // Mutating `worker` invalidates the dominating guard fact; the store before mutation
+    // has no obligation, and the store after mutation records exactly one obligation.
+    let invalidated = analyze_ok_en(&format!(
+        r#"{prefix}
+fn mutated(mut point<Worker> worker, point<Worker> other) → unsigned {{
+    if worker ∈ Senior {{
+        let point<Senior> before ← worker
+        worker ← other
+        let point<Senior> after ← worker
+        return before.id + after.id
+    }}
+    return 0
+}}
+"#
+    ));
+    assert_eq!(
+        invalidated
+            .result
+            .shape_obligations
+            .point_membership_checks
+            .len(),
+        1,
+        "mutation must invalidate the guard fact so only `after` requires a check: {:?}",
+        invalidated.result.shape_obligations.point_membership_checks
+    );
+
+    // After the `if` exits without returning, the guard fact no longer dominates.
+    let after_if = analyze_ok_en(&format!(
+        r#"{prefix}
+fn after_if(point<Worker> worker) → unsigned {{
+    if worker ∈ Senior {{
+        let point<Senior> inside ← worker
+        let unsigned _n ← inside.id
+    }}
+    let point<Senior> outside ← worker
+    return outside.id
+}}
+"#
+    ));
+    assert_eq!(
+        after_if
+            .result
+            .shape_obligations
+            .point_membership_checks
+            .len(),
+        1,
+        "only the post-if store should require a runtime check: {:?}",
+        after_if.result.shape_obligations.point_membership_checks
     );
 }
 

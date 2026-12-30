@@ -604,6 +604,12 @@ impl TypeChecker<'_> {
             }
             (None, None) => self.fresh_infer(),
         };
+        if !local.mutable
+            && let Some(init) = local.init.as_ref()
+            && let Some(coords) = self.known_point_coords(init)
+        {
+            self.flow.point_coords.insert(local.def_id, coords);
+        }
         if local.size.is_static()
             && let Some(init) = local.init.as_mut()
             && let Some(value) =
@@ -1523,6 +1529,7 @@ pub(super) const fn is_store_value_refusal(id: Option<radix_diagnostics::Diagnos
                 | DiagnosticId::AxisReductionRankUnsupported
                 | DiagnosticId::AxisReductionRepeated
                 | DiagnosticId::PositionalVariantConstructor
+                | DiagnosticId::SpacePointExcludedByPredicate
         )
     )
 }
