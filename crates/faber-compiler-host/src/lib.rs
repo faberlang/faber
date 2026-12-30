@@ -105,6 +105,13 @@ pub struct ToolInvocation {
     pub(crate) control: Option<TaskControl>,
     pub(crate) processes: cli_tool::ProcessTracking,
 }
+impl ToolInvocation {
+    /// Cooperative control for this invocation, when managed by a host.
+    #[must_use]
+    pub fn control(&self) -> Option<&TaskControl> {
+        self.control.as_ref()
+    }
+}
 
 /// One agent tool plugin: a self-contained definition plus its
 /// execution. Registering a tool makes it appear in `tools_list`,
@@ -123,6 +130,37 @@ pub trait AgentTool: Send + Sync {
     /// instead of wrapping the call in an outer detached task.
     fn manages_own_task(&self) -> bool {
         false
+    }
+
+    /// Whether this plugin starts a nonblocking hosted operation.
+    fn supports_hosted_async(&self) -> bool {
+        false
+    }
+
+    /// Start a nonblocking operation. Invoke `complete` exactly once, including
+    /// failures. Returning does not imply that the operation has stopped.
+    fn start_hosted_async(
+        &self,
+        _ctx: ToolCtx,
+        _arguments: Value,
+        complete: Box<dyn FnOnce(Result<String, String>) + Send>,
+    ) {
+        complete(Err("hosted async operation is unavailable".to_owned()));
+    }
+
+    /// Start a hosted operation with its cooperative cancellation handle.
+    fn start_hosted_async_controlled(
+        &self,
+        ctx: ToolCtx,
+        arguments: Value,
+        _invocation: ToolInvocation,
+        complete: Box<dyn FnOnce(TaskOutcome) + Send>,
+    ) {
+        self.start_hosted_async(
+            ctx,
+            arguments,
+            Box::new(move |result| complete(result.into())),
+        );
     }
 
     /// Execute the tool with JSON arguments. `Ok` text is the
@@ -342,7 +380,7 @@ enum Request {
     Call {
         tool: String,
         arguments: Value,
-        reply: Sender<String>,
+        reply: Sender<Result<String, String>>,
     },
 }
 
@@ -367,13 +405,9 @@ fn run_server_loop(mut server: Server, requests: std::sync::mpsc::Receiver<Reque
                     .first()
                     .map(|content| content.text.clone())
                     .unwrap_or_default();
-                if result.is_error {
-                    format!("error: {text}")
-                } else {
-                    text
-                }
+                if result.is_error { Err(text) } else { Ok(text) }
             }
-            Err(_) => "error: compiler tool panicked".to_owned(),
+            Err(_) => Err("compiler tool panicked".to_owned()),
         };
         drop(reply.send(text));
     }
@@ -581,6 +615,7 @@ impl CliDispatch {
             self.inner.parent_control.clone(),
             cli_tool::ProcessTracking::default(),
         )
+        .unwrap_or_else(|error| format!("error: {error}"))
     }
 
     fn call_tool_controlled(
@@ -589,15 +624,15 @@ impl CliDispatch {
         arguments: &Value,
         control: Option<TaskControl>,
         processes: cli_tool::ProcessTracking,
-    ) -> String {
+    ) -> Result<String, String> {
         let Some(entry) = self.inner.registry.get(tool) else {
             if is_compiler_tool(tool) {
-                return format!("error: tool '{tool}' is not available in this session");
+                return Err(format!("tool '{tool}' is not available in this session"));
             }
-            return format!("error: unknown MCP tool '{tool}'");
+            return Err(format!("unknown MCP tool '{tool}'"));
         };
         if self.inner.read_only && entry.definition().annotations.read_only_hint != Some(true) {
-            return format!("error: tool '{tool}' is not available in read-only mode");
+            return Err(format!("tool '{tool}' is not available in read-only mode"));
         }
         if !is_compiler_tool(tool) {
             return self.call_plugin(entry, arguments, control, processes);
@@ -609,11 +644,11 @@ impl CliDispatch {
             reply,
         });
         if sent.is_err() {
-            return "error: compiler dispatch worker unavailable".to_owned();
+            return Err("compiler dispatch worker unavailable".to_owned());
         }
         match receiver.recv() {
             Ok(text) => text,
-            Err(_) => "error: compiler dispatch worker unavailable".to_owned(),
+            Err(_) => Err("compiler dispatch worker unavailable".to_owned()),
         }
     }
 
@@ -623,13 +658,13 @@ impl CliDispatch {
         arguments: &Value,
         control: Option<TaskControl>,
         processes: cli_tool::ProcessTracking,
-    ) -> String {
+    ) -> Result<String, String> {
         let definition = plugin.definition();
         if self.inner.read_only && definition.annotations.read_only_hint != Some(true) {
-            return format!(
-                "error: tool '{}' is not available in read-only mode",
+            return Err(format!(
+                "tool '{}' is not available in read-only mode",
                 definition.name
-            );
+            ));
         }
         let ctx = ToolCtx {
             read_only: self.inner.read_only,
@@ -647,9 +682,8 @@ impl CliDispatch {
             control.observe_cancellation();
         }
         match outcome {
-            Ok(Ok(text)) => text,
-            Ok(Err(err)) => format!("error: {err}"),
-            Err(_) => "error: tool panicked".to_owned(),
+            Ok(result) => result,
+            Err(_) => Err("tool panicked".to_owned()),
         }
     }
 
@@ -818,7 +852,7 @@ impl CliDispatch {
                             TaskOutcome::Cancelled
                         }
                         _ if control.cancellation_observed() => TaskOutcome::Cancelled,
-                        _ => TaskOutcome::Completed(result),
+                        _ => TaskOutcome::from(result),
                     }
                 },
             );
