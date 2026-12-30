@@ -834,3 +834,162 @@ fn background_relay_serves_second_connection_concurrently() {
     serve_ok("caelum:claude", &[Arg::Int(unix_listener)]);
     reset_handles();
 }
+
+fn tcp_loopback_pair() -> (std::net::TcpStream, std::net::TcpStream) {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind loopback");
+    let addr = listener.local_addr().expect("local addr");
+    let client = std::net::TcpStream::connect(addr).expect("connect loopback");
+    let (server, _) = listener.accept().expect("accept loopback");
+    (client, server)
+}
+
+#[cfg(unix)]
+fn reset_tcp_peer(stream: std::net::TcpStream) {
+    use std::os::unix::io::AsRawFd;
+
+    let linger = libc::linger {
+        l_onoff: 1,
+        l_linger: 0,
+    };
+    // SAFETY: `stream` owns a valid socket fd for the duration of `setsockopt`,
+    // and `linger` is an initialized `libc::linger` matching `optlen`.
+    let rc = unsafe {
+        libc::setsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_LINGER,
+            (&raw const linger).cast::<libc::c_void>(),
+            u32::try_from(std::mem::size_of::<libc::linger>()).expect("linger size fits socklen_t"),
+        )
+    };
+    assert_eq!(
+        rc,
+        0,
+        "setsockopt SO_LINGER failed: {}",
+        std::io::Error::last_os_error()
+    );
+    drop(stream);
+}
+
+#[cfg(unix)]
+fn assert_blocking_relay_reset_unblocks_idle_peer(reset_side_a: bool) {
+    use std::net::Shutdown;
+    use std::time::Duration;
+
+    let _guard = crate::test_support::handle_table_guard();
+    let (peer_a, relay_a) = tcp_loopback_pair();
+    let (peer_b, relay_b) = tcp_loopback_pair();
+
+    // Retain raw cleanup handles without setting timeouts on the relay sockets.
+    let cleanup_a = relay_a.try_clone().expect("clone cleanup_a");
+    let cleanup_b = relay_b.try_clone().expect("clone cleanup_b");
+    let (tx, rx) = std::sync::mpsc::channel();
+
+    let worker = thread::spawn(move || {
+        let mut handle_a = super::super::Handle::Stream(relay_a);
+        let mut handle_b = super::super::Handle::Stream(relay_b);
+        let outcome = super::run_relay_blocking(&mut handle_a, &mut handle_b, "caelum:relay");
+        drop(tx.send(outcome));
+    });
+
+    let idle_peer = if reset_side_a {
+        reset_tcp_peer(peer_a);
+        peer_b
+    } else {
+        reset_tcp_peer(peer_b);
+        peer_a
+    };
+
+    // Must complete with error BEFORE the idle peer is shut down or dropped.
+    let outcome = rx.recv_timeout(Duration::from_secs(2));
+    let Ok((result, a_closed, b_closed)) = outcome else {
+        drop(idle_peer.shutdown(Shutdown::Both));
+        drop(cleanup_a.shutdown(Shutdown::Both));
+        drop(cleanup_b.shutdown(Shutdown::Both));
+        drop(idle_peer);
+        let _ = worker.join();
+        panic!(
+            "blocking relay hung when side {} reset while opposite peer stayed idle",
+            if reset_side_a { "A" } else { "B" }
+        );
+    };
+
+    drop(idle_peer);
+    worker.join().expect("relay worker");
+
+    let err = result.expect_err("peer reset must propagate an error");
+    assert_eq!(err.route(), "caelum:relay");
+    assert_eq!(err.kind(), LeafErrorKind::ConnectionReset);
+    assert!(!a_closed);
+    assert!(!b_closed);
+}
+
+#[cfg(unix)]
+#[test]
+fn blocking_relay_a_reset_unblocks_idle_b_promptly() {
+    assert_blocking_relay_reset_unblocks_idle_peer(true);
+}
+
+#[cfg(unix)]
+#[test]
+fn blocking_relay_b_reset_unblocks_idle_a_promptly() {
+    assert_blocking_relay_reset_unblocks_idle_peer(false);
+}
+
+#[test]
+fn blocking_relay_half_close_drains_delayed_reverse_response() {
+    use std::io::{Read, Write};
+    use std::net::Shutdown;
+    use std::time::Duration;
+
+    let _guard = crate::test_support::handle_table_guard();
+    let timeout = Duration::from_secs(5);
+    let (mut peer_a, relay_a) = tcp_loopback_pair();
+    let (mut peer_b, relay_b) = tcp_loopback_pair();
+    peer_a
+        .set_read_timeout(Some(timeout))
+        .expect("peer_a read timeout");
+    peer_b
+        .set_read_timeout(Some(timeout))
+        .expect("peer_b read timeout");
+
+    let cleanup_a = relay_a.try_clone().expect("clone cleanup_a");
+    let cleanup_b = relay_b.try_clone().expect("clone cleanup_b");
+    let (tx, rx) = std::sync::mpsc::channel();
+
+    let worker = thread::spawn(move || {
+        let mut handle_a = super::super::Handle::Stream(relay_a);
+        let mut handle_b = super::super::Handle::Stream(relay_b);
+        let outcome = super::run_relay_blocking(&mut handle_a, &mut handle_b, "caelum:relay");
+        drop(tx.send(outcome));
+    });
+
+    let server = thread::spawn(move || {
+        let mut req = Vec::new();
+        peer_b.read_to_end(&mut req).expect("server read to eof");
+        assert_eq!(req, b"req-half-close");
+        peer_b.write_all(b"delayed-res").expect("server write");
+        peer_b.shutdown(Shutdown::Write).expect("server half-close");
+    });
+
+    peer_a.write_all(b"req-half-close").expect("client write");
+    peer_a.shutdown(Shutdown::Write).expect("client half-close");
+    let mut res = Vec::new();
+    peer_a.read_to_end(&mut res).expect("client read to eof");
+    assert_eq!(res, b"delayed-res");
+
+    let Ok((result, a_closed, b_closed)) = rx.recv_timeout(timeout) else {
+        drop(cleanup_a.shutdown(Shutdown::Both));
+        drop(cleanup_b.shutdown(Shutdown::Both));
+        let _ = worker.join();
+        let _ = server.join();
+        panic!("blocking relay hung during clean half-close exchange");
+    };
+
+    server.join().expect("server");
+    worker.join().expect("relay worker");
+
+    assert_eq!(result.expect("clean half-close must succeed"), (14, 11));
+    assert!(a_closed);
+    assert!(b_closed);
+}
