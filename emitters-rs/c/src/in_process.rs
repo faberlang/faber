@@ -9,6 +9,8 @@ use radix_hir_fhir::emitter_package::EmitterPackage;
 use radix_hir_fhir::loaded::{LoadedUnit, reconstruct};
 use serde::Serialize;
 
+use std::collections::BTreeMap;
+
 use crate::build::{
     BuildError, build_c_document, build_c_emitter_package, build_c_loaded_unit, build_c_package_dir,
 };
@@ -39,10 +41,7 @@ impl InProcessEmitter for Emitter {
         match request.verb {
             EmitterVerb::Emit => run_emit(request),
             EmitterVerb::Build => run_build(request),
-            EmitterVerb::BuildFiles => Err(refusal_error(
-                &Refusal::usage("`c` emitter does not support `build-files`"),
-                EXIT_USAGE,
-            )),
+            EmitterVerb::BuildFiles => run_build_files(request),
         }
     }
 }
@@ -203,3 +202,113 @@ fn run_build(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError
 
     Ok(EmitterPayload::executable(built.bytes))
 }
+
+#[derive(Serialize)]
+struct PackageFileArtifact {
+    path: String,
+    text: String,
+}
+
+#[derive(Serialize)]
+struct PackageFilesBundle {
+    entry: String,
+    files: Vec<PackageFileArtifact>,
+}
+
+fn serialize_c_package_files(
+    output: crate::package::CPackageOutput,
+) -> Result<EmitterPayload, EmitterError> {
+    let mut by_path: BTreeMap<String, String> = BTreeMap::new();
+    let mut entry = None;
+    for unit in output.units {
+        if unit.is_entry {
+            if entry.replace(unit.file.clone()).is_some() {
+                return Err(refusal_error(
+                    &Refusal::new(
+                        "section",
+                        "package_c_duplicate_entry",
+                        "package",
+                        "package C build produced multiple entry units",
+                    ),
+                    EXIT_DATA_ERROR,
+                ));
+            }
+        }
+        if by_path.insert(unit.file.clone(), unit.code).is_some() {
+            return Err(refusal_error(
+                &Refusal::new(
+                    "section",
+                    "package_c_unit_file_collision",
+                    "package",
+                    format!("duplicate C package output path `{}`", unit.file),
+                ),
+                EXIT_DATA_ERROR,
+            ));
+        }
+    }
+    let Some(entry) = entry else {
+        return Err(refusal_error(
+            &Refusal::new(
+                "section",
+                "package_c_entry_missing",
+                "package",
+                "package C build produced no entry unit",
+            ),
+            EXIT_DATA_ERROR,
+        ));
+    };
+    let files = by_path
+        .into_iter()
+        .map(|(path, text)| PackageFileArtifact { path, text })
+        .collect();
+    let mut serialized =
+        serde_json::to_string(&PackageFilesBundle { entry, files }).map_err(|err| {
+            refusal_error(
+                &Refusal::io(format!("failed to serialize package bundle: {err}")),
+                EXIT_IO_ERROR,
+            )
+        })?;
+    serialized.push('\n');
+    Ok(EmitterPayload::text(serialized))
+}
+
+fn run_build_files(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+    let output = match request.input {
+        EmitterInput::PackageDir(dir) => emit_c_package_dir(dir),
+        EmitterInput::SealedIr(ir) => {
+            if let Some((package, units)) = ir.downcast_ref::<(EmitterPackage, Vec<LoadedUnit>)>() {
+                emit_c_package(package, units)
+            } else if let Some((package, artifacts)) =
+                ir.downcast_ref::<(EmitterPackage, Vec<HirArtifact>)>()
+            {
+                artifacts
+                    .iter()
+                    .cloned()
+                    .map(reconstruct)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| EmitError::Document(crate::document::DocumentError::from(err)))
+                    .and_then(|units| emit_c_package(package, &units))
+            } else {
+                return Err(refusal_error(
+                    &Refusal::usage(
+                        "`c build-files` sealed IR requires `(EmitterPackage, Vec<LoadedUnit>)` or `(EmitterPackage, Vec<HirArtifact>)`",
+                    ),
+                    EXIT_USAGE,
+                ));
+            }
+        }
+        EmitterInput::Document(_) => {
+            return Err(refusal_error(
+                &Refusal::usage("`build-files` requires a package input"),
+                EXIT_USAGE,
+            ));
+        }
+    }
+    .map_err(|err| emit_error(&err))?;
+
+    serialize_c_package_files(output)
+}
+
+#[cfg(test)]
+#[path = "in_process_build_files_test.rs"]
+mod build_files_tests;

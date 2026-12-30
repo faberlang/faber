@@ -9,6 +9,8 @@ use radix_hir_fhir::emitter_package::EmitterPackage;
 use radix_hir_fhir::loaded::{LoadedUnit, reconstruct};
 use serde::Serialize;
 
+use std::collections::BTreeMap;
+
 use crate::document::{EmitError, emit_go_document};
 use crate::loaded_adapter::{EmitOptions, emit_loaded_unit};
 use crate::protocol::{
@@ -36,10 +38,7 @@ impl InProcessEmitter for Emitter {
         match request.verb {
             EmitterVerb::Emit => run_emit(request),
             EmitterVerb::Build => run_build(request),
-            EmitterVerb::BuildFiles => Err(refusal_error(
-                &Refusal::usage("`go` emitter does not support `build-files`"),
-                EXIT_USAGE,
-            )),
+            EmitterVerb::BuildFiles => run_build_files(request),
         }
     }
 }
@@ -208,3 +207,120 @@ fn run_build(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError
 
     Ok(EmitterPayload::executable(bytes))
 }
+
+const GO_ENTRY_FILE: &str = "main.go";
+
+#[derive(Serialize)]
+struct PackageFileArtifact {
+    path: String,
+    text: String,
+}
+
+#[derive(Serialize)]
+struct PackageFilesBundle {
+    entry: String,
+    files: Vec<PackageFileArtifact>,
+}
+
+fn serialize_go_package_files(
+    plan: crate::package::EmittedGoPackage,
+) -> Result<EmitterPayload, EmitterError> {
+    let mut by_path: BTreeMap<String, String> = BTreeMap::new();
+    for (path, text) in plan.modules {
+        if by_path.insert(path.clone(), text).is_some() {
+            return Err(refusal_error(
+                &Refusal::new(
+                    "section",
+                    "package_go_unit_file_collision",
+                    "package",
+                    format!("duplicate Go package output path `{path}`"),
+                ),
+                EXIT_DATA_ERROR,
+            ));
+        }
+    }
+    if by_path
+        .insert(GO_ENTRY_FILE.to_owned(), plan.entry_code)
+        .is_some()
+    {
+        return Err(refusal_error(
+            &Refusal::new(
+                "section",
+                "package_go_unit_file_collision",
+                "package",
+                format!("sibling Go module collides with entry `{GO_ENTRY_FILE}`"),
+            ),
+            EXIT_DATA_ERROR,
+        ));
+    }
+    let files = by_path
+        .into_iter()
+        .map(|(path, text)| PackageFileArtifact { path, text })
+        .collect();
+    let mut serialized = serde_json::to_string(&PackageFilesBundle {
+        entry: GO_ENTRY_FILE.to_owned(),
+        files,
+    })
+    .map_err(|err| {
+        refusal_error(
+            &Refusal::io(format!("failed to serialize package bundle: {err}")),
+            EXIT_IO_ERROR,
+        )
+    })?;
+    serialized.push('\n');
+    Ok(EmitterPayload::text(serialized))
+}
+
+fn run_build_files(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+    let plan = match request.input {
+        EmitterInput::PackageDir(dir) => crate::package::emit_package_plan(dir),
+        EmitterInput::SealedIr(ir) => {
+            if let Some((package, artifacts)) =
+                ir.downcast_ref::<(EmitterPackage, Vec<HirArtifact>)>()
+            {
+                if package.modules.len() != artifacts.len() {
+                    return Err(refusal_error(
+                        &Refusal::new(
+                            "section",
+                            "package_go_length_mismatch",
+                            "package",
+                            format!(
+                                "emitter package has {} module records but {} HIR artifacts",
+                                package.modules.len(),
+                                artifacts.len()
+                            ),
+                        ),
+                        EXIT_DATA_ERROR,
+                    ));
+                }
+                artifacts
+                    .iter()
+                    .cloned()
+                    .map(reconstruct)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| EmitError::Document(crate::document::DocumentError::from(err)))
+                    .and_then(|units| crate::package::emit_package_plan_units(package, units))
+            } else {
+                return Err(refusal_error(
+                    &Refusal::usage(
+                        "`go build-files` sealed IR requires `(EmitterPackage, Vec<HirArtifact>)`",
+                    ),
+                    EXIT_USAGE,
+                ));
+            }
+        }
+        EmitterInput::Document(_) => {
+            return Err(refusal_error(
+                &Refusal::usage("`build-files` requires a package input"),
+                EXIT_USAGE,
+            ));
+        }
+    }
+    .map_err(|err| emit_error(&err))?;
+
+    serialize_go_package_files(plan)
+}
+
+#[cfg(test)]
+#[path = "in_process_build_files_test.rs"]
+mod build_files_tests;
