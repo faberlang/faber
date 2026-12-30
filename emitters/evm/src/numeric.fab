@@ -9,6 +9,8 @@ import from "norma:sexp"
 
 import from "./assemble"
 
+import from "./hir"
+
 import from "./mir"
 
 @ public
@@ -202,7 +204,7 @@ fn scalar_from_node(sexp.Tree htree, signed nid) → Scalar {
 
 @ public
 fn scalar(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → Scalar {
-    let signed peeled ← mir.peel_type(htree, type_nodes, ty_id)
+    let signed peeled ← hir.peel_type(htree, type_nodes, ty_id)
 
     if peeled ≺ 0 or peeled ≽ type_nodes.length() then return err_scalar("unsupported_type_not_yet", "unknown type")
 
@@ -218,7 +220,7 @@ fn is_wide_staged_width(sexp.Tree htree, signed wnode) → bool {
 
 @ public
 fn staged(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → Scalar {
-    let signed peeled ← mir.peel_type(htree, type_nodes, ty_id)
+    let signed peeled ← hir.peel_type(htree, type_nodes, ty_id)
 
     if peeled ≺ 0 or peeled ≽ type_nodes.length() then return err_scalar("unsupported_type_not_yet", "unknown type")
 
@@ -238,7 +240,7 @@ fn is_named_int_width(string w) → bool {
 
 @ public
 fn modular_word_key(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → string {
-    let signed resolved ← mir.resolve_alias(htree, type_nodes, ty_id)
+    let signed resolved ← hir.resolve_alias(htree, type_nodes, ty_id)
 
     if resolved ≺ 0 or resolved ≽ type_nodes.length() then return ""
 
@@ -348,7 +350,7 @@ fn abi_type_name(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → str
 
     if sc.kind ≡ SCALAR_ERR then return ""
 
-    let signed peeled ← mir.peel_type(htree, type_nodes, ty_id)
+    let signed peeled ← hir.peel_type(htree, type_nodes, ty_id)
     let signed nid ← type_nodes[peeled]
     let string tag ← mir.head_sym(htree, nid)
     let list<signed> ks ← sexp.kids_of(htree, nid)
