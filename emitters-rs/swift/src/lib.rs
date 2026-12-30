@@ -341,6 +341,12 @@ pub struct SwiftCodegen<'a> {
     /// Declared alternate-exit types for functions and methods.
     function_err_types: FxHashMap<DefId, TypeId>,
 
+    /// Registered one-argument `@ conversion` rows declared in this unit.
+    conversion_rows: Vec<sermo::ConversionRow>,
+
+    /// Declared error type of the active callable or handler body, when known.
+    current_err_ty: Cell<Option<TypeId>>,
+
     /// Whether body emission has shape obligations for this callable.
     shape_obligations: shape_boundary::SwiftShapeObligations,
     enclosing_shape_calls: RefCell<Vec<shape_boundary::EnclosingCall>>,
@@ -715,6 +721,8 @@ impl<'a> SwiftCodegen<'a> {
             failable_defs: FxHashSet::default(),
             generic_alias_defs: FxHashSet::default(),
             function_err_types: FxHashMap::default(),
+            conversion_rows: Vec::new(),
+            current_err_ty: Cell::new(None),
             shape_obligations: shape_boundary::SwiftShapeObligations::default(),
             enclosing_shape_calls: RefCell::new(Vec::new()),
             function_type_params: hir
@@ -885,6 +893,7 @@ impl<'a> SwiftCodegen<'a> {
             .map(|item| item.def_id)
             .collect();
         codegen.function_err_types = collect_function_err_types(hir);
+        codegen.conversion_rows = sermo::collect_conversion_rows(hir, interner);
         codegen.size_parameter_names.extend(
             codegen
                 .function_type_params
@@ -3281,6 +3290,21 @@ impl<'a> SwiftCodegen<'a> {
     /// Marks a failable function body while it is emitted.
     pub(crate) fn replace_in_failable_fn(&self, failable: bool) -> bool {
         self.in_failable_fn.replace(failable)
+    }
+
+    /// Declared alternate-exit type of the active callable or handler body, when known.
+    pub(crate) fn current_err_ty(&self) -> Option<TypeId> {
+        self.current_err_ty.get()
+    }
+
+    /// Replaces the active alternate-exit type and returns the previous value.
+    pub(crate) fn replace_current_err_ty(&self, ty: Option<TypeId>) -> Option<TypeId> {
+        self.current_err_ty.replace(ty)
+    }
+
+    /// Declared alternate-exit type for `def_id`, when known.
+    pub(crate) fn function_err_type(&self, def_id: DefId) -> Option<TypeId> {
+        self.function_err_types.get(&def_id).copied()
     }
 
     /// Sets the kernel-role function whose body is being emitted and returns

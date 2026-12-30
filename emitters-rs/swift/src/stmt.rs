@@ -406,6 +406,7 @@ fn write_local_stmt(
             std::mem::replace(&mut *codegen.async_arg_overrides.borrow_mut(), overrides);
         // The closure itself owns the alternate exit, irrespective of the enclosing frame.
         let previous = codegen.replace_in_failable_fn(true);
+        let previous_err_ty = codegen.replace_current_err_ty(None);
         let main = codegen.replace_in_main_frame(false);
         let result = (|| {
             let mut call = CodeWriter::new();
@@ -419,6 +420,7 @@ fn write_local_stmt(
             Ok(())
         })();
         codegen.replace_in_failable_fn(previous);
+        codegen.replace_current_err_ty(previous_err_ty);
         codegen.replace_in_main_frame(main);
         *codegen.async_arg_overrides.borrow_mut() = prior_overrides;
         result?;

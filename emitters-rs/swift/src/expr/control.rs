@@ -2170,9 +2170,11 @@ pub(super) fn generate_handled_expr(
 ) -> Result<(), CodegenError> {
     writer.writeln("do {");
     let mut body_result = Ok(());
+    let was_err_ty = codegen.replace_current_err_ty(catch.binding_ty);
     writer.indented(|writer| {
         body_result = codegen.within_handler(|| generate_block_stmts(codegen, body, writer));
     });
+    codegen.replace_current_err_ty(was_err_ty);
     body_result?;
     writer.writeln("} catch {");
     let mut catch_result = Ok(());
@@ -2375,6 +2377,7 @@ pub(super) fn generate_si_with_cape(
         // the do block as an if/else so the catch is the only clause.
         writer.writeln("do {");
         let mut inner_result = Ok(());
+        let was_err_ty = codegen.replace_current_err_ty(cape.binding_ty);
         writer.indented(|writer| {
             inner_result = codegen.within_handler(|| {
                 writer.write("if try ");
@@ -2386,14 +2389,18 @@ pub(super) fn generate_si_with_cape(
                 Ok(())
             });
         });
+        codegen.replace_current_err_ty(was_err_ty);
         inner_result?;
         writer.writeln("} catch {");
     } else {
         writer.write("do { if try ");
-        codegen.within_handler(|| {
+        let was_err_ty = codegen.replace_current_err_ty(cape.binding_ty);
+        let cond_result = codegen.within_handler(|| {
             super::generate_expr_paren_if_closure(codegen, cond, writer)?;
             write_braced_block(codegen, then_block, writer)
-        })?;
+        });
+        codegen.replace_current_err_ty(was_err_ty);
+        cond_result?;
         writer.writeln(" } catch {");
     }
     let mut result = Ok(());

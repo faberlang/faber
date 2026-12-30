@@ -1058,3 +1058,584 @@ fn recovered_void_route_with_unit_pass_literal_emits_clean_unit_tuple_without_th
         output.code
     );
 }
+
+#[test]
+fn sermo_fault_maps_through_conversion_row_and_preserves_channels() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+
+    let void_ty = types.primitive(Primitive::Void);
+    let string_ty = types.primitive(Primitive::String);
+    let value_ty = types.primitive(Primitive::Value);
+    let unknown_ty = types.primitive(Primitive::Unknown);
+    let sermo_ty = types.intern(Type::Struct(DefId(2)));
+    let io_fault_ty = types.intern(Type::Enum(DefId(10)));
+
+    let make_route_read = |id_base: u32,
+                           route: &str,
+                           cmd_param: DefId,
+                           target_ty: TypeId,
+                           recovery: Option<HirExpression>,
+                           interner: &mut Interner| {
+        HirExpression {
+            id: HirId(id_base),
+            kind: HirExpressionKind::Conversion {
+                source: Box::new(HirExpression {
+                    id: HirId(id_base + 1),
+                    kind: HirExpressionKind::Route {
+                        route: interner.intern(route),
+                        opener: Some(Box::new(HirExpression {
+                            id: HirId(id_base + 2),
+                            kind: HirExpressionKind::Path(cmd_param),
+                            ty: Some(string_ty),
+                            span: Span::default(),
+                        })),
+                    },
+                    ty: Some(sermo_ty),
+                    span: Span::default(),
+                }),
+                target: HirConversionTarget::Type(target_ty),
+                params: Vec::new(),
+                recovery: recovery.map(Box::new),
+                route: None,
+                implicit: None,
+            },
+            ty: Some(target_ty),
+            span: Span::default(),
+        }
+    };
+
+    let make_exec_fn = |item_def: DefId,
+                        item_hir: u32,
+                        name: &str,
+                        param_def: DefId,
+                        ret_ty: TypeId,
+                        err_ty: Option<TypeId>,
+                        body_expr: HirExpression,
+                        is_void: bool,
+                        interner: &mut Interner| {
+        let param_name = interner.intern("command");
+        let stmt = if is_void {
+            HirStatement {
+                id: HirId(item_hir + 10),
+                kind: HirStatementKind::Expr(body_expr),
+                span: Span::default(),
+            }
+        } else {
+            HirStatement {
+                id: HirId(item_hir + 10),
+                kind: HirStatementKind::Return(Some(body_expr)),
+                span: Span::default(),
+            }
+        };
+        HirItem {
+            id: HirId(item_hir),
+            def_id: item_def,
+            kind: HirItemKind::Function(Box::new(HirFunction {
+                name: interner.intern(name),
+                type_params: Vec::new(),
+                params: vec![HirParam {
+                    def_id: param_def,
+                    name: param_name,
+                    ty: string_ty,
+                    mode: HirParamMode::Owned,
+                    optional: false,
+                    sponte: false,
+                    default: None,
+                    span: Span::default(),
+                }],
+                cli_args: None,
+                ret_ty: Some(ret_ty),
+                err_ty,
+                body: Some(HirBlock::simple(vec![stmt], None, Span::default())),
+                is_generator: false,
+                is_kernel: false,
+                posture: CallablePosture::SyncFinite,
+                is_async: false,
+                test: None,
+                field_walk_template: false,
+                field_walk_instance: false,
+                is_capturing: false,
+                is_pure: false,
+                is_readonly: false,
+                is_static: false,
+                is_arena: false,
+            })),
+            annotations: Vec::new(),
+            span: Span::default(),
+        }
+    };
+
+    // `@ conversion fn io_fault(value raw) → Flt.IoFault { return inspectFault(raw) }`
+    let raw_param = DefId(20);
+    let inspect_def = DefId(21);
+    let row_item = HirItem {
+        id: HirId(100),
+        def_id: DefId(11),
+        kind: HirItemKind::Function(make_func(
+            interner.intern("io_fault"),
+            vec![HirParam {
+                def_id: raw_param,
+                name: interner.intern("raw"),
+                ty: value_ty,
+                mode: HirParamMode::Owned,
+                optional: false,
+                sponte: false,
+                default: None,
+                span: Span::default(),
+            }],
+            Some(io_fault_ty),
+            Some(HirBlock::simple(
+                vec![HirStatement {
+                    id: HirId(101),
+                    kind: HirStatementKind::Return(Some(HirExpression {
+                        id: HirId(102),
+                        kind: HirExpressionKind::Call(
+                            Box::new(HirExpression {
+                                id: HirId(103),
+                                kind: HirExpressionKind::Path(inspect_def),
+                                ty: None,
+                                span: Span::default(),
+                            }),
+                            Vec::new(),
+                            vec![radix_hir::HirCallArg {
+                                name: None,
+                                spread: false,
+                                marker: None,
+                                expr: HirExpression {
+                                    id: HirId(104),
+                                    kind: HirExpressionKind::Path(raw_param),
+                                    ty: Some(value_ty),
+                                    span: Span::default(),
+                                },
+                                span: Span::default(),
+                            }],
+                            None,
+                        ),
+                        ty: Some(io_fault_ty),
+                        span: Span::default(),
+                    })),
+                    span: Span::default(),
+                }],
+                None,
+                Span::default(),
+            )),
+        )),
+        annotations: vec![HirAnnotation::with_fields(
+            interner.intern("conversio"),
+            Vec::new(),
+            Span::default(),
+        )],
+        span: Span::default(),
+    };
+
+    let exec_read = make_route_read(
+        210,
+        "processus:exsequi",
+        DefId(31),
+        string_ty,
+        None,
+        &mut interner,
+    );
+    let exec_item = make_exec_fn(
+        DefId(30),
+        200,
+        "exec",
+        DefId(31),
+        string_ty,
+        Some(io_fault_ty),
+        exec_read,
+        false,
+        &mut interner,
+    );
+
+    let exec_void_read = make_route_read(
+        260,
+        "processus:ping",
+        DefId(33),
+        void_ty,
+        None,
+        &mut interner,
+    );
+    let exec_void_item = make_exec_fn(
+        DefId(32),
+        250,
+        "exec_void",
+        DefId(33),
+        void_ty,
+        Some(io_fault_ty),
+        exec_void_read,
+        true,
+        &mut interner,
+    );
+
+    let exec_text_read = make_route_read(
+        310,
+        "processus:exsequi",
+        DefId(41),
+        string_ty,
+        None,
+        &mut interner,
+    );
+    let exec_text_item = make_exec_fn(
+        DefId(40),
+        300,
+        "exec_text",
+        DefId(41),
+        string_ty,
+        Some(string_ty),
+        exec_text_read,
+        false,
+        &mut interner,
+    );
+
+    let exec_unknown_read = make_route_read(
+        360,
+        "processus:exsequi",
+        DefId(51),
+        string_ty,
+        None,
+        &mut interner,
+    );
+    let exec_unknown_item = make_exec_fn(
+        DefId(50),
+        350,
+        "exec_unknown",
+        DefId(51),
+        string_ty,
+        Some(unknown_ty),
+        exec_unknown_read,
+        false,
+        &mut interner,
+    );
+
+    let exec_value_read = make_route_read(
+        410,
+        "processus:exsequi",
+        DefId(61),
+        string_ty,
+        None,
+        &mut interner,
+    );
+    let exec_value_item = make_exec_fn(
+        DefId(60),
+        400,
+        "exec_value",
+        DefId(61),
+        string_ty,
+        Some(value_ty),
+        exec_value_read,
+        false,
+        &mut interner,
+    );
+
+    let recovered_lit = HirExpression {
+        id: HirId(465),
+        kind: HirExpressionKind::Literal(HirLiteral::String(interner.intern("recovered"))),
+        ty: Some(string_ty),
+        span: Span::default(),
+    };
+    let exec_recovered_read = make_route_read(
+        460,
+        "processus:exsequi",
+        DefId(71),
+        string_ty,
+        Some(recovered_lit),
+        &mut interner,
+    );
+    let exec_recovered_item = make_exec_fn(
+        DefId(70),
+        450,
+        "exec_recovered",
+        DefId(71),
+        string_ty,
+        Some(io_fault_ty),
+        exec_recovered_read,
+        false,
+        &mut interner,
+    );
+
+    let handled_read = make_route_read(
+        510,
+        "processus:exsequi",
+        DefId(81),
+        string_ty,
+        None,
+        &mut interner,
+    );
+    let handled_stmt = HirStatement {
+        id: HirId(505),
+        kind: HirStatementKind::Expr(HirExpression {
+            id: HirId(506),
+            kind: HirExpressionKind::Handled {
+                body: HirBlock::simple(
+                    vec![HirStatement {
+                        id: HirId(507),
+                        kind: HirStatementKind::Return(Some(handled_read)),
+                        span: Span::default(),
+                    }],
+                    None,
+                    Span::default(),
+                ),
+                catch: Box::new(radix_hir::HirCatch {
+                    binding_def_id: DefId(82),
+                    binding_name: interner.intern("err"),
+                    binding_ty: Some(io_fault_ty),
+                    body: HirBlock::simple(
+                        vec![HirStatement {
+                            id: HirId(508),
+                            kind: HirStatementKind::Return(Some(HirExpression {
+                                id: HirId(509),
+                                kind: HirExpressionKind::Literal(HirLiteral::String(
+                                    interner.intern("handled-ok"),
+                                )),
+                                ty: Some(string_ty),
+                                span: Span::default(),
+                            })),
+                            span: Span::default(),
+                        }],
+                        None,
+                        Span::default(),
+                    ),
+                    span: Span::default(),
+                }),
+            },
+            ty: Some(string_ty),
+            span: Span::default(),
+        }),
+        span: Span::default(),
+    };
+    let exec_handled_item = HirItem {
+        id: HirId(500),
+        def_id: DefId(80),
+        kind: HirItemKind::Function(make_func(
+            interner.intern("exec_handled"),
+            vec![HirParam {
+                def_id: DefId(81),
+                name: interner.intern("command"),
+                ty: string_ty,
+                mode: HirParamMode::Owned,
+                optional: false,
+                sponte: false,
+                default: None,
+                span: Span::default(),
+            }],
+            Some(string_ty),
+            Some(HirBlock::simple(vec![handled_stmt], None, Span::default())),
+        )),
+        annotations: Vec::new(),
+        span: Span::default(),
+    };
+
+    let hir = HirModule {
+        items: vec![
+            row_item,
+            exec_item,
+            exec_void_item,
+            exec_text_item,
+            exec_unknown_item,
+            exec_value_item,
+            exec_recovered_item,
+            exec_handled_item,
+        ],
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+
+    let sermo_name = interner.intern("sermo");
+    let io_fault_name = interner.intern("IoFault");
+    let inspect_name = interner.intern("inspectFault");
+    let mut codegen = SwiftCodegen::new(&hir, &types, &interner);
+    codegen.register_external_def(DefId(2), sermo_name);
+    codegen.register_external_def(DefId(10), io_fault_name);
+    codegen.register_external_def(inspect_def, inspect_name);
+    codegen.set_selective_bindings([(
+        DefId(10),
+        crate::SelectiveBinding::NamespaceMember {
+            namespace: "Flt".to_owned(),
+            member: "IoFault".to_owned(),
+        },
+    )]);
+    let output = codegen
+        .generate(&hir, &types, &interner)
+        .expect("sermo fault mapping module emits");
+    let code = &output.code;
+
+    assert!(
+        code.contains(
+            "catch let _faberFault as Flt.IoFault { throw _faberFault } catch { throw io_fault(raw: "
+        ),
+        "declared imported fault channel must preserve nominal throws and route sermo faults through io_fault:\n{code}"
+    );
+    let exec_text_slice = &code[code.find("func exec_text(").expect("exec_text")..];
+    let exec_text_body = &exec_text_slice[..exec_text_slice.find("\n}").expect("end exec_text")];
+    assert!(
+        !exec_text_body.contains("io_fault(") && !exec_text_body.contains("FaberValor.tabula"),
+        "textus channel must not route through conversion row:\n{exec_text_body}"
+    );
+    let exec_unknown_slice = &code[code.find("func exec_unknown(").expect("exec_unknown")..];
+    let exec_unknown_body =
+        &exec_unknown_slice[..exec_unknown_slice.find("\n}").expect("end exec_unknown")];
+    assert!(
+        !exec_unknown_body.contains("io_fault(")
+            && !exec_unknown_body.contains("FaberValor.tabula"),
+        "ignotum channel must not route through conversion row:\n{exec_unknown_body}"
+    );
+    let exec_recovered_slice = &code[code.find("func exec_recovered(").expect("exec_recovered")..];
+    let exec_recovered_body = &exec_recovered_slice[..exec_recovered_slice
+        .find("\n}")
+        .expect("end exec_recovered")];
+    assert!(
+        !exec_recovered_body.contains("io_fault("),
+        "recovered sermo read must not route through conversion row:\n{exec_recovered_body}"
+    );
+    let exec_handled_slice = &code[code.find("func exec_handled(").expect("exec_handled")..];
+    let exec_handled_body =
+        &exec_handled_slice[..exec_handled_slice.find("\n}").expect("end exec_handled")];
+    assert!(
+        exec_handled_body.contains("throw io_fault(raw: "),
+        "do/catch with nominal IoFault binding must map sermo faults through io_fault:\n{exec_handled_body}"
+    );
+
+    let driver = r#"
+import FaberRuntime
+
+enum Flt {
+    enum IoFault: Error, Equatable {
+        case notFound(path: String)
+        case io(path: String)
+    }
+}
+
+func inspectFault(_ raw: FaberValor) -> Flt.IoFault {
+    guard case .tabula(let rec) = raw else {
+        fatalError("expected tabula record, got \(raw)")
+    }
+    let kind: String
+    if case .textus(let k)? = rec["kind"] { kind = k } else { kind = "" }
+    let path: String
+    if case .textus(let p)? = rec["path"] { path = p } else { path = "" }
+    return kind == "NotFound" ? .notFound(path: path) : .io(path: path)
+}
+
+func runDriver() {
+    FaberSermo.reset()
+    FaberSermo.registerRoute("processus:exsequi") { opener in
+        let cmd = opener as? String ?? ""
+        switch cmd {
+        case "ok":
+            return "stdout-ok"
+        case "not-found":
+            throw FaberSermoFault(kind: "NotFound", message: "missing", path: "/tmp/absent")
+        case "io-nil-path":
+            throw FaberSermoFault(kind: "Io", message: "boom", path: nil)
+        case "explicit-nominal":
+            throw Flt.IoFault.notFound(path: "/explicit")
+        case "explicit-valor":
+            throw FaberRuntimeError.value(FaberValor.textus("raw-valor"))
+        default:
+            throw FaberRuntimeError.error("plain-error")
+        }
+    }
+    FaberSermo.registerRoute("processus:ping") { _ in
+        throw FaberSermoFault(kind: "NotFound", message: "ping-missing", path: "/ping")
+    }
+
+    // 1. Success path.
+    assert((try? exec(command: "ok")) == "stdout-ok")
+
+    // 2. Sermo fault mapped through conversion row with kind + path.
+    do {
+        _ = try exec(command: "not-found")
+        fatalError("expected throw")
+    } catch let fault as Flt.IoFault {
+        assert(fault == .notFound(path: "/tmp/absent"), "got \(fault)")
+    } catch {
+        fatalError("unexpected error: \(error)")
+    }
+
+    // 3. Void read maps through conversion row.
+    do {
+        try exec_void(command: "not-found")
+        fatalError("expected throw")
+    } catch let fault as Flt.IoFault {
+        assert(fault == .notFound(path: "/ping"), "got \(fault)")
+    } catch {
+        fatalError("unexpected error: \(error)")
+    }
+
+    // 4. Nil path becomes empty string, unknown kind maps to .io.
+    do {
+        _ = try exec(command: "io-nil-path")
+        fatalError("expected throw")
+    } catch let fault as Flt.IoFault {
+        assert(fault == .io(path: ""), "got \(fault)")
+    } catch {
+        fatalError("unexpected error: \(error)")
+    }
+
+    // 5. Explicit nominal throw preserved verbatim.
+    do {
+        _ = try exec(command: "explicit-nominal")
+        fatalError("expected throw")
+    } catch let fault as Flt.IoFault {
+        assert(fault == .notFound(path: "/explicit"), "got \(fault)")
+    } catch {
+        fatalError("unexpected error: \(error)")
+    }
+
+    // 6. textus and ignotum channels preserve raw fault message.
+    do {
+        _ = try exec_text(command: "not-found")
+        fatalError("expected throw")
+    } catch {
+        assert(error is FaberSermoFault, "expected raw FaberSermoFault, got \(error)")
+        assert(FaberRuntimeError.message(from: error) == "missing")
+    }
+    do {
+        _ = try exec_unknown(command: "not-found")
+        fatalError("expected throw")
+    } catch {
+        assert(error is FaberSermoFault, "expected raw FaberSermoFault, got \(error)")
+        assert(FaberRuntimeError.message(from: error) == "missing")
+    }
+
+    // 7. value channel wraps crossing record directly, preserves explicit FaberValor throws.
+    do {
+        _ = try exec_value(command: "not-found")
+        fatalError("expected throw")
+    } catch {
+        let got = FaberRuntimeError.unwrap(error, as: FaberValor.self)
+        assert(got == .tabula(["kind": .textus("NotFound"), "path": .textus("/tmp/absent")]), "got \(got)")
+    }
+    do {
+        _ = try exec_value(command: "explicit-valor")
+        fatalError("expected throw")
+    } catch {
+        let got = FaberRuntimeError.unwrap(error, as: FaberValor.self)
+        assert(got == .textus("raw-valor"), "got \(got)")
+    }
+
+    // 8. Recovered read never throws.
+    assert((try? exec_recovered(command: "not-found")) == "recovered")
+
+    // 9. do/catch with nominal IoFault binding maps sermo fault before as! cast.
+    assert(exec_handled(command: "not-found") == "handled-ok")
+
+    print("ok")
+}
+runDriver()
+"#;
+
+    let proc_swift = code.replace("faberFail(\"no entry function in MIR program\", 70)", "");
+    let run = compile_and_run_swift(&[("Proc.swift", &proc_swift), ("main.swift", driver)]);
+    assert!(
+        run.status.success(),
+        "compiled Swift program failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "ok");
+}

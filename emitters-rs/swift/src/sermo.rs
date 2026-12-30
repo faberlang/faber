@@ -150,6 +150,167 @@ pub fn generate_route_expr(
     Ok(())
 }
 
+/// One registered `@ conversion` row declared in this unit.
+#[derive(Clone, Copy)]
+pub(crate) struct ConversionRow {
+    pub(crate) def_id: DefId,
+    pub(crate) source: TypeId,
+    pub(crate) destination: TypeId,
+}
+
+#[derive(Clone, Copy)]
+enum FrameFaultRoute {
+    Direct,
+    Row(DefId),
+}
+
+/// Collect one-parameter `@ conversion` functions declared in `hir`.
+pub(crate) fn collect_conversion_rows(
+    hir: &HirModule,
+    interner: &radix_lexer::Interner,
+) -> Vec<ConversionRow> {
+    hir.items
+        .iter()
+        .filter_map(|item| {
+            let HirItemKind::Function(func) = &item.kind else {
+                return None;
+            };
+            if func.params.len() != 1
+                || !item
+                    .annotations
+                    .iter()
+                    .any(|annotation| interner.resolve(annotation.family) == "conversio")
+            {
+                return None;
+            }
+            Some(ConversionRow {
+                def_id: item.def_id,
+                source: func.params[0].ty,
+                destination: func.ret_ty?,
+            })
+        })
+        .collect()
+}
+
+const SERMO_FAULT_RECORD_EXPR: &str = "(error as? FaberSermoFault).map { _faberSermoFault in FaberValor.tabula([\"kind\": .textus(_faberSermoFault.kind), \"path\": .textus(_faberSermoFault.path ?? \"\")]) } ?? FaberValor.tabula([\"kind\": .textus(\"\"), \"path\": .textus(\"\")])";
+
+fn frame_fault_route(codegen: &SwiftCodegen<'_>) -> Option<(FrameFaultRoute, TypeId)> {
+    let err_ty = codegen.current_err_ty()?;
+    let peeled = peel_alias_ref(codegen, err_ty);
+    match codegen.types.get(peeled) {
+        // Preserve Swift's existing textus/ignotum handling via FaberRuntimeError.message(from:).
+        Type::Primitive(Primitive::String | Primitive::Ascii | Primitive::Unknown)
+        | Type::BoundedAscii { .. } => return None,
+        Type::Primitive(Primitive::Value) => return Some((FrameFaultRoute::Direct, err_ty)),
+        _ => {}
+    }
+    let valor = codegen.types.primitive(Primitive::Value);
+    codegen
+        .conversion_rows
+        .iter()
+        .find(|row| {
+            codegen.types.equals(row.source, valor) && codegen.types.equals(row.destination, err_ty)
+        })
+        .map(|row| (FrameFaultRoute::Row(row.def_id), err_ty))
+}
+
+fn sermo_read_return_swift(
+    codegen: &SwiftCodegen<'_>,
+    target_ty: TypeId,
+) -> Result<String, CodegenError> {
+    match codegen.types.get(target_ty) {
+        Type::Primitive(Primitive::Void) => Ok("Void".to_owned()),
+        Type::Primitive(Primitive::String | Primitive::Ascii) => Ok("String".to_owned()),
+        Type::Primitive(Primitive::Bool) => Ok("Bool".to_owned()),
+        Type::Primitive(Primitive::Int | Primitive::Signed) => Ok("Int".to_owned()),
+        Type::Primitive(Primitive::Float)
+        | Type::SizedNumeric(Primitive::Float, radix_types::NumericWidth::F64) => {
+            Ok("Double".to_owned())
+        }
+        Type::SizedNumeric(Primitive::Float, radix_types::NumericWidth::F32) => {
+            Ok("Float".to_owned())
+        }
+        _ => {
+            if let Some(inner_ty) = optional_inner_type(codegen, target_ty) {
+                let inner_swift = type_to_swift(codegen, inner_ty)?;
+                Ok(format!("{inner_swift}?"))
+            } else {
+                type_to_swift(codegen, target_ty)
+            }
+        }
+    }
+}
+
+fn write_mapped_sermo_read(
+    codegen: &SwiftCodegen<'_>,
+    source: &HirExpression,
+    target_ty: TypeId,
+    route: FrameFaultRoute,
+    err_ty: TypeId,
+    writer: &mut CodeWriter,
+) -> Result<(), CodegenError> {
+    let is_void = matches!(
+        codegen.types.get(target_ty),
+        Type::Primitive(Primitive::Void)
+    );
+    let ret_swift = sermo_read_return_swift(codegen, target_ty)?;
+    let peeled_err = peel_alias_ref(codegen, err_ty);
+    let err_is_nominal = matches!(
+        codegen.types.get(peeled_err),
+        Type::Struct(_) | Type::Enum(_) | Type::Interface(_)
+    );
+    writer.write(&format!("try ({{ () throws -> {ret_swift} in do {{ "));
+    if !is_void {
+        writer.write("return ");
+    }
+    writer.write("try ");
+    write_sermo_read_inner(codegen, source, target_ty, writer)?;
+    writer.write(" } ");
+    match route {
+        FrameFaultRoute::Direct => {
+            writer.write("catch { if let _faberFault = error as? FaberRuntimeError, case .value(let _faberPayload) = _faberFault, _faberPayload is FaberValor { throw _faberFault }; throw FaberRuntimeError.value(");
+            writer.write(SERMO_FAULT_RECORD_EXPR);
+            writer.write(") }");
+        }
+        FrameFaultRoute::Row(row_def_id) => {
+            let err_swift = type_to_swift(codegen, err_ty)?;
+            let row_name = codegen.resolve_def(row_def_id);
+            let row_arg_label = if codegen.is_package_member_mode() {
+                String::new()
+            } else {
+                codegen
+                    .callable_labels(row_def_id)
+                    .and_then(|labels| labels.first())
+                    .and_then(|label| *label)
+                    .map_or_else(String::new, |sym| {
+                        let raw = codegen.resolve_symbol(sym);
+                        if raw == "?" {
+                            String::new()
+                        } else {
+                            format!("{raw}: ")
+                        }
+                    })
+            };
+            let row_try = if codegen.is_failable_def(row_def_id) {
+                "try "
+            } else {
+                ""
+            };
+            if err_is_nominal {
+                writer.write(&format!(
+                    "catch let _faberFault as {err_swift} {{ throw _faberFault }} catch {{ throw {row_try}{row_name}({row_arg_label}{SERMO_FAULT_RECORD_EXPR}) }}"
+                ));
+            } else {
+                writer.write(&format!(
+                    "catch {{ if FaberRuntimeError.tryUnwrap(error, as: {err_swift}.self) != nil {{ throw error }}; throw FaberRuntimeError.value({row_try}{row_name}({row_arg_label}{SERMO_FAULT_RECORD_EXPR})) }}"
+                ));
+            }
+        }
+    }
+    writer.write(" }())");
+    Ok(())
+}
+
 /// Emit `sermo ↦ T [⊥ recovery]` using `FaberSermo` materializers.
 ///
 /// # Errors
@@ -191,8 +352,12 @@ pub fn generate_sermo_conversion(
     if codegen.in_call_default.get() {
         write_sermo_read_inner(codegen, source, peeled, writer)?;
     } else if codegen.can_throw() {
-        writer.write("try ");
-        write_sermo_read_inner(codegen, source, peeled, writer)?;
+        if let Some((route, err_ty)) = frame_fault_route(codegen) {
+            write_mapped_sermo_read(codegen, source, peeled, route, err_ty, writer)?;
+        } else {
+            writer.write("try ");
+            write_sermo_read_inner(codegen, source, peeled, writer)?;
+        }
     } else {
         codegen.uses_try_bang.set(true);
         writer.write("faberTryBang { try ");

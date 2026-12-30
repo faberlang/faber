@@ -6048,6 +6048,7 @@ pub(super) fn generate_closure_expr(
     // Return statements in this body target the closure, not its enclosing callable.
     let was_return_type = codegen.replace_current_return_type(return_type);
     let was_failable = codegen.replace_in_failable_fn(error_type.is_some());
+    let was_err_ty = codegen.replace_current_err_ty(error_type);
     let was_main = if error_type.is_some() {
         Some(codegen.replace_in_main_frame(false))
     } else {
@@ -6100,6 +6101,7 @@ pub(super) fn generate_closure_expr(
     }
     codegen.replace_current_return_type(was_return_type);
     codegen.replace_in_failable_fn(was_failable);
+    codegen.replace_current_err_ty(was_err_ty);
     if let Some(was_main) = was_main {
         codegen.replace_in_main_frame(was_main);
     }
