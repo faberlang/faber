@@ -1532,3 +1532,125 @@ fn provider_resolution_reentry_reports_diagnostic_and_allows_retry() {
     assert!(library_cached_provider_unit(&a, &resolver, &mut cache).is_ok());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn managed_scoped_library_resolves_aliased_transitive_self_imports_and_locked_root() {
+    let root = temp_root("managed-scoped-self-imports");
+    let managed_home = root.join("libraries");
+    let versioned = managed_home.join("@acme/sample-1.0.0");
+    let consumer = root.join("consumer");
+    fs::create_dir_all(versioned.join("src/sub")).expect("mkdir library");
+    fs::create_dir_all(consumer.join("src")).expect("mkdir consumer");
+
+    fs::write(
+        versioned.join("faber.toml"),
+        "[package]\nname = \"sample\"\nversion = \"1.0.0\"\n\n[library]\nprovider = \"sample\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"clif\"]\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("write lib manifest");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("sample-1.0.0", managed_home.join("@acme/sample"))
+        .expect("symlink active library");
+    #[cfg(not(unix))]
+    let managed_target = versioned.clone();
+    #[cfg(unix)]
+    let managed_target = managed_home.join("@acme/sample");
+
+    write_en_fab_file(
+        &versioned.join("src/types.fab"),
+        "@ public\nclass Pair {\n    let signed left\n    let signed right\n}\n\n@ public\nfn make_pair(signed a, signed b) → Pair {\n    return Pair { left ← a, right ← b }\n}\n",
+    );
+    write_en_fab_file(
+        &versioned.join("src/sub/helper.fab"),
+        "@ public\nfn offset(signed v) → signed {\n    return v + 1\n}\n",
+    );
+    write_en_fab_file(
+        &versioned.join("src/sub/leaf.fab"),
+        "import from \"sample:types\" let types\n\n@ public\nfn pair_sum(types.Pair p) → signed {\n    return p.left + p.right\n}\n",
+    );
+    write_en_fab_file(
+        &versioned.join("src/sub/entry.fab"),
+        "import from \"./helper\" let helper\nimport from \"sample:sub/leaf\" let sub_leaf\nimport from \"sample:types\" let types\n\n@ public\nfn compute(signed a, signed b) → signed {\n    let types.Pair p ← types.make_pair(a, b)\n    return helper.offset(sub_leaf.pair_sum(p))\n}\n",
+    );
+
+    let resolver = LibraryResolver::new(&managed_home)
+        .with_home_kind(LibraryHomeKind::Managed)
+        .with_dependency_aliases(BTreeMap::from([(
+            "sample".to_owned(),
+            "@acme/sample".to_owned(),
+        )]));
+
+    let direct = resolver
+        .resolve("@acme/sample:sub/entry")
+        .expect("direct scoped")
+        .expect("some");
+    let aliased = resolver
+        .resolve("sample:sub/entry")
+        .expect("aliased scoped")
+        .expect("some");
+    assert_eq!(direct.package, "@acme/sample");
+    assert_eq!(aliased.package, "@acme/sample");
+    assert_eq!(direct.interface_path, aliased.interface_path);
+    assert!(direct.interface_path.starts_with(&managed_target));
+
+    let self_mod = resolver
+        .resolve_from_library(&direct, "sample:sub/leaf")
+        .expect("nested self-import")
+        .expect("some");
+    assert_eq!(self_mod.package, "@acme/sample");
+    assert_eq!(self_mod.module_path, vec!["sub", "leaf"]);
+
+    // Verify locked resolution without a configured library_home (offline rebuild shape).
+    let locked_resolver = LibraryResolver::with_optional_home(None)
+        .with_dependency_aliases(BTreeMap::from([(
+            "sample".to_owned(),
+            "@acme/sample".to_owned(),
+        )]))
+        .with_package_lock(
+            BTreeMap::new(),
+            BTreeMap::from([(
+                "@acme/sample".to_owned(),
+                LockedLibraryPackage {
+                    name: "@acme/sample".to_owned(),
+                    version: "1.0.0".to_owned(),
+                    interface_root: versioned.join("src"),
+                },
+            )]),
+        );
+
+    fs::write(
+        consumer.join("faber.toml"),
+        "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n[dependencies]\nsample = \"@acme/sample\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\ntarget = \"clif\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("write consumer manifest");
+    write_en_fab_file(
+        &consumer.join("src/main.fab"),
+        "import from \"sample:sub/entry\" let { compute }\n\nmain {\n    print compute(10, 11)\n}\n",
+    );
+
+    let config = Config::default().with_target(radix_module::codegen::Target::MirClif);
+    thread_local! {
+        static TEST_LOCKED_RESOLVER: std::cell::RefCell<Option<LibraryResolver>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    fn test_locked_resolver(
+        _config: &Config,
+        _package_root: &Path,
+    ) -> Result<LibraryResolver, Vec<radix_module::diagnostics::Diagnostic>> {
+        Ok(TEST_LOCKED_RESOLVER
+            .with(|slot| slot.borrow().clone().expect("locked resolver installed")))
+    }
+    TEST_LOCKED_RESOLVER.with(|slot| *slot.borrow_mut() = Some(locked_resolver));
+    let seams = crate::analyze::AnalysisSeams {
+        locale_loader: crate::test_support::test_locale_pack,
+        manifest_validator: |_| Ok(()),
+        resolver_for_package: test_locked_resolver,
+    };
+    let (package, cache) =
+        crate::analyze::analyze_package_retaining_library_cache(&config, &consumer, &seams)
+            .unwrap_or_else(|diags| panic!("locked analysis failed: {diags:#?}"));
+    TEST_LOCKED_RESOLVER.with(|slot| *slot.borrow_mut() = None);
+    crate::mir::prepare_external_mir_package(package, &config, cache)
+        .unwrap_or_else(|diags| panic!("locked MIR lowering failed: {diags:#?}"));
+
+    let _ = fs::remove_dir_all(&root);
+}

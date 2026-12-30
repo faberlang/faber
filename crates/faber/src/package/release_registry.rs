@@ -1468,6 +1468,25 @@ struct RepoReleaseContext<'a> {
     compat: &'a FaberCompatibility,
 }
 
+/// Parse a `.identity.json` receipt, annotating missing `target_triple` errors with the
+/// expected catalog/release target triple.
+pub(super) fn parse_identity_receipt(
+    raw: &[u8],
+    identity_url: &str,
+    expected_triple: &str,
+) -> Result<ReleaseIdentity, String> {
+    serde_json::from_slice(raw).map_err(|err| {
+        let detail = err.to_string();
+        if detail.contains("missing field `target_triple`") {
+            format!(
+                "cannot parse identity receipt `{identity_url}`: {detail} (expected `target_triple`: `{expected_triple}`)"
+            )
+        } else {
+            format!("cannot parse identity receipt `{identity_url}`: {detail}")
+        }
+    })
+}
+
 fn evaluate_repo_release_candidate(
     ctx: &RepoReleaseContext<'_>,
     version: &Version,
@@ -1483,8 +1502,13 @@ fn evaluate_repo_release_candidate(
     let raw_identity = transport
         .fetch_bytes(&identity_url)
         .map_err(|err| format!("cannot fetch identity receipt {identity_url}: {err}"))?;
-    let identity: ReleaseIdentity = serde_json::from_slice(&raw_identity)
-        .map_err(|err| format!("cannot parse identity receipt {identity_url}: {err}"))?;
+    let identity = parse_identity_receipt(&raw_identity, &identity_url, selected_triple)?;
+    if identity.target_triple != selected_triple {
+        return Ok(CandidateVerdict::Rejected(format!(
+            "{version}: identity receipt `{identity_name}` has target_triple `{}` which does not match expected `{selected_triple}`",
+            identity.target_triple
+        )));
+    }
     if identity.schema_version != SCHEMA_VERSION {
         return Ok(CandidateVerdict::Rejected(format!(
             "{version}: unsupported identity schemaVersion {}",
@@ -1770,8 +1794,8 @@ fn verify_identity(
     }
     if identity.target_triple != resolved.selected_triple {
         return Err(format!(
-            "identity target_triple `{}` does not match expected `{}`",
-            identity.target_triple, resolved.selected_triple
+            "identity receipt `{}` has target_triple `{}` which does not match expected `{}`",
+            resolved.asset.identity, identity.target_triple, resolved.selected_triple
         ));
     }
     let version = Version::parse(&identity.version)
