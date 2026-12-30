@@ -1153,3 +1153,405 @@ fn in_process_sealed_hir_matches_document_bytes_and_honors_document_fallbacks() 
     assert_eq!(MOCK.sealed_hits.load(Ordering::SeqCst), 3);
     assert_eq!(MOCK.document_hits.load(Ordering::SeqCst), 5);
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[test]
+fn emit_with_requirements_routes_through_document_path() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn extract_hir_sexp_payload(doc: &str) -> &str {
+        let mut offset = 0;
+        for line in doc.split_inclusive('\n') {
+            offset += line.len();
+            if line.starts_with("+++ sexp hir") {
+                return &doc[offset..];
+            }
+        }
+        panic!("document is missing a `+++ sexp hir` section");
+    }
+
+    struct ReqMockEmitter {
+        sealed_hits: AtomicUsize,
+        document_hits: AtomicUsize,
+    }
+
+    impl faber_emitter_api::InProcessEmitter for ReqMockEmitter {
+        fn target(&self) -> &'static str {
+            "sealedhirreqtest"
+        }
+
+        fn supports_sealed_ir(&self) -> bool {
+            true
+        }
+
+        fn capabilities_json(&self) -> Result<String, faber_emitter_api::EmitterError> {
+            Ok(r#"{"protocol_version":1,"target":"sealedhirreqtest","output_extension":"txt","supports_package":false,"host_float_widen":false,"supports_rational":true,"package_omit_local_providers":true,"cache_section":"lean model","input_tiers":[{"tier":"hir","formats":[1],"features":["rational-v1"]}]}"#.to_owned())
+        }
+
+        fn execute(
+            &self,
+            request: faber_emitter_api::EmitterRequest<'_>,
+        ) -> Result<faber_emitter_api::EmitterPayload, faber_emitter_api::EmitterError> {
+            match request.input {
+                faber_emitter_api::EmitterInput::SealedIr(_) => {
+                    self.sealed_hits.fetch_add(1, Ordering::SeqCst);
+                    Err(faber_emitter_api::EmitterError::usage(
+                        "sealedhirreqtest",
+                        "emit_with_requirements must not take the sealed-IR route",
+                    ))
+                }
+                faber_emitter_api::EmitterInput::Document(doc) => {
+                    self.document_hits.fetch_add(1, Ordering::SeqCst);
+                    let payload = extract_hir_sexp_payload(doc);
+                    Ok(faber_emitter_api::EmitterPayload::text(payload.to_owned()))
+                }
+                _ => Err(faber_emitter_api::EmitterError::usage(
+                    "sealedhirreqtest",
+                    "unexpected emitter input variant",
+                )),
+            }
+        }
+    }
+
+    static MOCK: ReqMockEmitter = ReqMockEmitter {
+        sealed_hits: AtomicUsize::new(0),
+        document_hits: AtomicUsize::new(0),
+    };
+    faber_emitter_api::register(&MOCK);
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    let signed x ← 42\n    assert x ≡ 42\n}\n";
+    let src_path = dir.path().join("req.fab");
+    std::fs::write(&src_path, source).expect("write req.fab");
+    let src_str = src_path.to_str().expect("utf8");
+
+    let prepare_calls = Cell::new(0usize);
+    let doc_prepare = |tier: Tier, req: &TierInput<'_>| -> Result<String, Failure> {
+        prepare_calls.set(prepare_calls.get() + 1);
+        assert_eq!(tier, Tier::Hir, "expected HIR tier request");
+        assert!(
+            req.hir_canonical,
+            "dual-capable mock must negotiate canonical HIR format 1"
+        );
+        let source = std::fs::read_to_string(req.input).expect("read source");
+        let config = faber_cli::package::product_locale_base()
+            .with_target(radix::module::codegen::Target::HirFhir);
+        let output =
+            radix::services::emit_executable_canonical_hir_document(&config, req.input, &source)
+                .map_err(|diagnostics| {
+                    Failure::from(format!("canonical HIR prepare failed: {diagnostics:?}"))
+                })?;
+        Ok(output.text)
+    };
+
+    let empty_out = dir.path().join("req_empty.txt");
+    emit_with_requirements(
+        "sealedhirreqtest",
+        src_str,
+        None,
+        Some(&empty_out),
+        &[],
+        &doc_prepare,
+    )
+    .expect("emit_with_requirements empty");
+    assert_eq!(prepare_calls.get(), 1);
+    assert_eq!(MOCK.sealed_hits.load(Ordering::SeqCst), 0);
+    assert_eq!(MOCK.document_hits.load(Ordering::SeqCst), 1);
+
+    let empty_bytes = std::fs::read(&empty_out).expect("read req_empty.txt");
+    let empty_text = std::str::from_utf8(&empty_bytes).expect("utf8 canonical HIR");
+    let header = radix_hir_fhir::decode_canonical_header_sexp(empty_text)
+        .expect("expected valid canonical HIR format 1 header");
+    assert_eq!(header.format, radix_hir_fhir::CANONICAL_FORMAT_VERSION);
+
+    let supported_reqs = [RequiredFeature::new("rational-v1")];
+    let supported_out = dir.path().join("req_supported.txt");
+    emit_with_requirements(
+        "sealedhirreqtest",
+        src_str,
+        None,
+        Some(&supported_out),
+        &[(Tier::Hir, &supported_reqs)],
+        &doc_prepare,
+    )
+    .expect("emit_with_requirements supported");
+    assert_eq!(prepare_calls.get(), 2);
+    assert_eq!(MOCK.sealed_hits.load(Ordering::SeqCst), 0);
+    assert_eq!(MOCK.document_hits.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        std::fs::read(&supported_out).expect("read req_supported.txt"),
+        empty_bytes
+    );
+}
+
+#[cfg(feature = "lir")]
+#[test]
+fn in_process_sealed_lir_matches_document_bytes() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn extract_lir_sexp_payload(doc: &str) -> &str {
+        let mut offset = 0;
+        for line in doc.split_inclusive('\n') {
+            offset += line.len();
+            if line.starts_with("+++ sexp lir") {
+                return &doc[offset..];
+            }
+        }
+        panic!("document is missing a `+++ sexp lir` section");
+    }
+
+    fn prepare_canonical_lir_in_process(
+        tier: Tier,
+        req: &TierInput<'_>,
+    ) -> Result<String, Failure> {
+        assert_eq!(tier, Tier::Lir, "expected LIR tier request");
+        assert!(
+            req.lir_canonical,
+            "LIR format-1 mock must negotiate canonical LIR"
+        );
+        let (name, source) = match req.stdin {
+            Some(bytes) => (
+                "<stdin>".to_owned(),
+                std::str::from_utf8(bytes).expect("utf8 stdin").to_owned(),
+            ),
+            None => (
+                req.input.to_owned(),
+                std::fs::read_to_string(req.input).expect("read source"),
+            ),
+        };
+        let config = faber_cli::package::product_locale_base()
+            .with_target(radix::module::codegen::Target::MirClif);
+        let output =
+            radix::services::emit_portable_lir_document_with_format(&name, &source, config, true)
+                .map_err(|messages| {
+                Failure::from(format!("canonical LIR prepare failed: {messages:?}"))
+            })?;
+        Ok(output.text)
+    }
+
+    struct LirParityMockEmitter {
+        sealed_hits: AtomicUsize,
+        document_hits: AtomicUsize,
+    }
+
+    impl faber_emitter_api::InProcessEmitter for LirParityMockEmitter {
+        fn target(&self) -> &'static str {
+            "sealedlirparitytest"
+        }
+
+        fn supports_sealed_ir(&self) -> bool {
+            true
+        }
+
+        fn capabilities_json(&self) -> Result<String, faber_emitter_api::EmitterError> {
+            Ok(r#"{"protocol_version":1,"target":"sealedlirparitytest","output_extension":"txt","supports_package":false,"host_float_widen":false,"supports_rational":true,"package_omit_local_providers":true,"cache_section":"lean model","input_tiers":[{"tier":"lir","formats":[1],"features":["int-64-v1"]}]}"#.to_owned())
+        }
+
+        fn execute(
+            &self,
+            request: faber_emitter_api::EmitterRequest<'_>,
+        ) -> Result<faber_emitter_api::EmitterPayload, faber_emitter_api::EmitterError> {
+            match request.input {
+                faber_emitter_api::EmitterInput::SealedIr(ir) => {
+                    let Some(program) = ir.downcast_ref::<radix_lir::Program>() else {
+                        return Err(faber_emitter_api::EmitterError::usage(
+                            "sealedlirparitytest",
+                            "unexpected sealed IR payload type",
+                        ));
+                    };
+                    self.sealed_hits.fetch_add(1, Ordering::SeqCst);
+                    let mut payload = radix_lir::sexp::encode_canonical(program).to_string_pretty();
+                    if !payload.ends_with('\n') {
+                        payload.push('\n');
+                    }
+                    Ok(faber_emitter_api::EmitterPayload::text(payload))
+                }
+                faber_emitter_api::EmitterInput::Document(doc) => {
+                    self.document_hits.fetch_add(1, Ordering::SeqCst);
+                    let payload = extract_lir_sexp_payload(doc);
+                    Ok(faber_emitter_api::EmitterPayload::text(payload.to_owned()))
+                }
+                _ => Err(faber_emitter_api::EmitterError::usage(
+                    "sealedlirparitytest",
+                    "unexpected emitter input variant",
+                )),
+            }
+        }
+    }
+
+    static MOCK: LirParityMockEmitter = LirParityMockEmitter {
+        sealed_hits: AtomicUsize::new(0),
+        document_hits: AtomicUsize::new(0),
+    };
+    faber_emitter_api::register(&MOCK);
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    let signed x ← 42\n    assert x ≡ 42\n}\n";
+    let src_path = dir.path().join("lir_parity.fab");
+    std::fs::write(&src_path, source).expect("write lir_parity.fab");
+    let src_str = src_path.to_str().expect("utf8");
+
+    let prepare_calls = Cell::new(0usize);
+    let panic_prepare = |_tier: Tier, _req: &TierInput<'_>| -> Result<String, Failure> {
+        prepare_calls.set(prepare_calls.get() + 1);
+        Err(Failure::from(
+            "prepare hook must not run on sealed LIR path".to_owned(),
+        ))
+    };
+    let doc_prepare = |tier: Tier, req: &TierInput<'_>| -> Result<String, Failure> {
+        prepare_calls.set(prepare_calls.get() + 1);
+        prepare_canonical_lir_in_process(tier, req)
+    };
+
+    // 1. File path: sealed-IR route (`prepare_sealed_lir_program`).
+    let sealed_file_out = dir.path().join("sealed_lir_file.txt");
+    emit_with_options(
+        EmitRequest {
+            target: "sealedlirparitytest",
+            input: src_str,
+            stdin: None,
+            output: Some(&sealed_file_out),
+            build_dir: None,
+            cache: false,
+            package: false,
+            emit_library: false,
+            asm: false,
+            library_home: None,
+            rational: None,
+            preflight_package: None,
+            deferred_preflight: None,
+            cache_mode: None,
+            program_requires: &[],
+            with_tests: false,
+            locale: None,
+            release: false,
+            sealed_ir_eligible: true,
+            destination: super::OutputDestination::SingleFile,
+        },
+        |_| true,
+        &panic_prepare,
+    )
+    .expect("sealed LIR file emit");
+    assert_eq!(prepare_calls.get(), 0);
+    assert_eq!(MOCK.sealed_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(MOCK.document_hits.load(Ordering::SeqCst), 0);
+
+    // 2. File path: document route via builtin portable LIR service.
+    let doc_file_out = dir.path().join("doc_lir_file.txt");
+    emit_with_options(
+        EmitRequest {
+            target: "sealedlirparitytest",
+            input: src_str,
+            stdin: None,
+            output: Some(&doc_file_out),
+            build_dir: None,
+            cache: false,
+            package: false,
+            emit_library: false,
+            asm: false,
+            library_home: None,
+            rational: None,
+            preflight_package: None,
+            deferred_preflight: None,
+            cache_mode: None,
+            program_requires: &[],
+            with_tests: false,
+            locale: None,
+            release: false,
+            sealed_ir_eligible: false,
+            destination: super::OutputDestination::SingleFile,
+        },
+        |_| true,
+        &doc_prepare,
+    )
+    .expect("document LIR file emit");
+    assert_eq!(prepare_calls.get(), 1);
+    assert_eq!(MOCK.sealed_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(MOCK.document_hits.load(Ordering::SeqCst), 1);
+
+    let sealed_file_bytes = std::fs::read(&sealed_file_out).expect("read sealed_lir_file.txt");
+    let doc_file_bytes = std::fs::read(&doc_file_out).expect("read doc_lir_file.txt");
+    let sealed_file_text = std::str::from_utf8(&sealed_file_bytes).expect("utf8 canonical LIR");
+    let decoded = radix_lir::sexp::decode_with_header(sealed_file_text)
+        .expect("expected valid canonical LIR format 1 header");
+    assert_eq!(
+        decoded.header.family,
+        radix_lir::sexp::WireFamily::Canonical
+    );
+    assert_eq!(decoded.header.version, 1);
+    assert_eq!(
+        sealed_file_bytes, doc_file_bytes,
+        "sealed-IR LIR file output must be byte-identical to document output"
+    );
+
+    // 3. Stdin path: sealed-IR route vs builtin portable LIR service.
+    let sealed_stdin_out = dir.path().join("sealed_lir_stdin.txt");
+    emit_with_options(
+        EmitRequest {
+            target: "sealedlirparitytest",
+            input: "-",
+            stdin: Some(source.as_bytes()),
+            output: Some(&sealed_stdin_out),
+            build_dir: None,
+            cache: false,
+            package: false,
+            emit_library: false,
+            asm: false,
+            library_home: None,
+            rational: None,
+            preflight_package: None,
+            deferred_preflight: None,
+            cache_mode: None,
+            program_requires: &[],
+            with_tests: false,
+            locale: None,
+            release: false,
+            sealed_ir_eligible: true,
+            destination: super::OutputDestination::SingleFile,
+        },
+        |_| true,
+        &panic_prepare,
+    )
+    .expect("sealed LIR stdin emit");
+    assert_eq!(prepare_calls.get(), 1);
+    assert_eq!(MOCK.sealed_hits.load(Ordering::SeqCst), 2);
+    assert_eq!(MOCK.document_hits.load(Ordering::SeqCst), 1);
+
+    let doc_stdin_out = dir.path().join("doc_lir_stdin.txt");
+    emit_with_options(
+        EmitRequest {
+            target: "sealedlirparitytest",
+            input: "-",
+            stdin: Some(source.as_bytes()),
+            output: Some(&doc_stdin_out),
+            build_dir: None,
+            cache: false,
+            package: false,
+            emit_library: false,
+            asm: false,
+            library_home: None,
+            rational: None,
+            preflight_package: None,
+            deferred_preflight: None,
+            cache_mode: None,
+            program_requires: &[],
+            with_tests: false,
+            locale: None,
+            release: false,
+            sealed_ir_eligible: false,
+            destination: super::OutputDestination::SingleFile,
+        },
+        |_| true,
+        &doc_prepare,
+    )
+    .expect("document LIR stdin emit");
+    assert_eq!(prepare_calls.get(), 2);
+    assert_eq!(MOCK.sealed_hits.load(Ordering::SeqCst), 2);
+    assert_eq!(MOCK.document_hits.load(Ordering::SeqCst), 2);
+
+    assert_eq!(
+        std::fs::read(&sealed_stdin_out).expect("read sealed_lir_stdin.txt"),
+        std::fs::read(&doc_stdin_out).expect("read doc_lir_stdin.txt"),
+        "sealed-IR LIR stdin output must be byte-identical to document output"
+    );
+}
