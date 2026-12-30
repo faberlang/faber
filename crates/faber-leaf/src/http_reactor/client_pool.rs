@@ -11,13 +11,13 @@ mod unix_pool {
     };
     use super::super::slab::{DeadlineHeap, Slab};
     use super::super::sys::{build_http_client_tls, ignore_sigpipe};
+    use crate::reactor_wake::{CommandSender, wake_channel_from_pipe};
     use faber_channel_wire::reactor::Reactor;
-    use faber_channel_wire::sys::{close_fd, make_wake_pipe, trigger_wake};
+    use faber_channel_wire::sys::{close_fd, make_wake_pipe};
     use std::collections::{HashMap, VecDeque};
     use std::io;
-    use std::os::unix::io::RawFd;
     use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-    use std::sync::mpsc::{self, Sender};
+    use std::sync::mpsc;
     use std::sync::{Arc, Condvar, Mutex};
     use std::thread::{self, JoinHandle};
     use std::time::Duration;
@@ -33,9 +33,7 @@ mod unix_pool {
     /// Running non-blocking HTTP/1.1 + WebSocket client pool handle.
     pub(crate) struct ClientPool {
         stats: Arc<ClientStats>,
-        cmd_tx: Mutex<Option<Sender<ClientCmd>>>,
-        wake_write_fd: Mutex<Option<RawFd>>,
-        wake_pending: Arc<AtomicBool>,
+        cmd_sender: CommandSender<ClientCmd>,
         events: Arc<(Mutex<VecDeque<ClientEvent>>, Condvar)>,
         closed: Arc<AtomicBool>,
         worker: Mutex<Option<JoinHandle<()>>>,
@@ -62,14 +60,13 @@ mod unix_pool {
             let stats = Arc::new(ClientStats::default());
             let events = Arc::new((Mutex::new(VecDeque::new()), Condvar::new()));
             let closed = Arc::new(AtomicBool::new(false));
-            let wake_pending = Arc::new(AtomicBool::new(false));
-            let (cmd_tx, cmd_rx) = mpsc::channel::<ClientCmd>();
+            let (cmd_sender, mut cmd_receiver) =
+                wake_channel_from_pipe::<ClientCmd>(wake_read_fd, wake_write_fd);
             let (ready_tx, ready_rx) = mpsc::sync_channel::<io::Result<()>>(1);
 
             let stats_thread = Arc::clone(&stats);
             let events_thread = Arc::clone(&events);
             let closed_thread = Arc::clone(&closed);
-            let wake_pending_thread = Arc::clone(&wake_pending);
 
             let worker = match thread::Builder::new()
                 .name("faber-http-client".to_owned())
@@ -77,13 +74,13 @@ mod unix_pool {
                     let mut reactor = match Reactor::new() {
                         Ok(r) => r,
                         Err(err) => {
-                            close_fd(wake_read_fd);
+                            cmd_receiver.close_read_fd();
                             drop(ready_tx.send(Err(err)));
                             return;
                         }
                     };
                     if let Err(err) = reactor.add_read(wake_read_fd, WAKE_TOKEN) {
-                        close_fd(wake_read_fd);
+                        cmd_receiver.close_read_fd();
                         drop(ready_tx.send(Err(err)));
                         return;
                     }
@@ -102,12 +99,11 @@ mod unix_pool {
                         event_queue: events_thread,
                         pending_events: Vec::new(),
                     };
-                    reactor_state.run(&cmd_rx, wake_read_fd, &wake_pending_thread, &closed_thread);
+                    reactor_state.run(&mut cmd_receiver, &closed_thread);
                 }) {
                 Ok(handle) => handle,
                 Err(err) => {
-                    close_fd(wake_read_fd);
-                    close_fd(wake_write_fd);
+                    cmd_sender.close_write_fd();
                     return Err(err);
                 }
             };
@@ -116,21 +112,19 @@ mod unix_pool {
                 Ok(Ok(())) => {}
                 Ok(Err(err)) => {
                     drop(worker.join());
-                    close_fd(wake_write_fd);
+                    cmd_sender.close_write_fd();
                     return Err(err);
                 }
                 Err(_) => {
                     drop(worker.join());
-                    close_fd(wake_write_fd);
+                    cmd_sender.close_write_fd();
                     return Err(io::Error::other("client reactor failed to start"));
                 }
             }
 
             Ok(Self {
                 stats,
-                cmd_tx: Mutex::new(Some(cmd_tx)),
-                wake_write_fd: Mutex::new(Some(wake_write_fd)),
-                wake_pending,
+                cmd_sender,
                 events,
                 closed,
                 worker: Mutex::new(Some(worker)),
@@ -139,23 +133,7 @@ mod unix_pool {
 
         /// Enqueue a command onto the reactor thread and ring its wake pipe.
         pub(crate) fn send_cmd(&self, cmd: ClientCmd) -> bool {
-            let sent = {
-                let guard = match self.cmd_tx.lock() {
-                    Ok(g) => g,
-                    Err(p) => p.into_inner(),
-                };
-                guard.as_ref().is_some_and(|tx| tx.send(cmd).is_ok())
-            };
-            if sent && !self.wake_pending.swap(true, Ordering::SeqCst) {
-                let wfd = match self.wake_write_fd.lock() {
-                    Ok(g) => *g,
-                    Err(p) => *p.into_inner(),
-                };
-                if let Some(fd) = wfd {
-                    trigger_wake(fd);
-                }
-            }
-            sent
+            self.cmd_sender.send(cmd).is_accepted()
         }
 
         /// Wait up to `timeout_ms` and drain up to `max_events` queued client events.
@@ -199,14 +177,7 @@ mod unix_pool {
         /// Gracefully stop the reactor thread, close all sockets, and join cleanly.
         pub(crate) fn close(&self) {
             self.closed.store(true, Ordering::Release);
-            self.notify_cmd(ClientCmd::Shutdown);
-            {
-                let mut guard = match self.cmd_tx.lock() {
-                    Ok(g) => g,
-                    Err(p) => p.into_inner(),
-                };
-                guard.take();
-            }
+            self.cmd_sender.begin_shutdown(Some(ClientCmd::Shutdown));
             let (_lock, cvar) = &*self.events;
             cvar.notify_all();
             let handle = {
@@ -219,16 +190,7 @@ mod unix_pool {
             if let Some(h) = handle {
                 drop(h.join());
             }
-            let wfd = {
-                let mut guard = match self.wake_write_fd.lock() {
-                    Ok(g) => g,
-                    Err(p) => p.into_inner(),
-                };
-                guard.take()
-            };
-            if let Some(fd) = wfd {
-                close_fd(fd);
-            }
+            self.cmd_sender.close_write_fd();
         }
     }
 
