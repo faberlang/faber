@@ -10,11 +10,12 @@ use crate::{AgentTool, CliDispatch, ToolCtx};
 use radix_mcp::WorkspaceRoots;
 use radix_mcp::protocol::{ToolAnnotations, ToolDefinition};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -237,6 +238,58 @@ fn resolve_writable_file(roots: &WorkspaceRoots, requested: &str) -> Result<Path
         resolved.push(part);
     }
     Ok(resolved)
+}
+
+// Shared across dispatches, while weak entries avoid retaining idle path locks.
+static MUTATION_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
+
+struct MutationLock {
+    path: PathBuf,
+    lock: Arc<Mutex<()>>,
+}
+
+impl MutationLock {
+    fn for_path(path: PathBuf) -> Self {
+        let registry = MUTATION_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+        let mut entries = registry.lock().unwrap_or_else(|err| err.into_inner());
+        let lock = entries
+            .get(&path)
+            .and_then(Weak::upgrade)
+            .unwrap_or_else(|| {
+                let lock = Arc::new(Mutex::new(()));
+                entries.insert(path.clone(), Arc::downgrade(&lock));
+                lock
+            });
+        Self { path, lock }
+    }
+}
+
+impl Drop for MutationLock {
+    fn drop(&mut self) {
+        let registry = MUTATION_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+        let mut entries = registry.lock().unwrap_or_else(|err| err.into_inner());
+        if Arc::strong_count(&self.lock) == 1 {
+            entries.remove(&self.path);
+        }
+    }
+}
+
+fn with_mutation_lock<T>(
+    roots: &WorkspaceRoots,
+    requested: &str,
+    operation: impl FnOnce(&Path) -> Result<T, String>,
+) -> Result<T, String> {
+    loop {
+        let target = resolve_writable_file(roots, requested)?;
+        let entry = MutationLock::for_path(target.clone());
+        let _guard = entry.lock.lock().unwrap_or_else(|err| err.into_inner());
+        // Resolution can change while waiting (for example, a file was created).
+        // Revalidate the root and retry under the lock for the new destination.
+        if resolve_writable_file(roots, requested)? != target {
+            continue;
+        }
+        return operation(&target);
+    }
 }
 
 fn require_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -513,10 +566,11 @@ impl AgentTool for WriteFileTool {
     fn call(&self, _ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
         let raw_path = require_str(arguments, "path")?;
         let content = require_str(arguments, "content")?;
-        let target = resolve_writable_file(&self.config.roots, raw_path)?;
-        fs::write(&target, content).map_err(|err| format!("write_file failed: {err}"))?;
-        let display = self.config.roots.display_relative(&target);
-        Ok(format!("wrote {} bytes to {display}", content.len()))
+        with_mutation_lock(&self.config.roots, raw_path, |target| {
+            fs::write(target, content).map_err(|err| format!("write_file failed: {err}"))?;
+            let display = self.config.roots.display_relative(target);
+            Ok(format!("wrote {} bytes to {display}", content.len()))
+        })
     }
 }
 
@@ -549,26 +603,31 @@ impl AgentTool for EditFileTool {
         if old_text.is_empty() {
             return Err("edit_file failed: old_text must not be empty".to_owned());
         }
-        let (target, content) = self.config.roots.read_utf8_file(raw_path)?;
-        let matches = content.matches(old_text).count();
-        let display = self.config.roots.display_relative(&target);
-        if matches == 0 {
-            return Err(format!(
-                "edit_file failed: old_text not found in '{display}'"
-            ));
-        }
-        if matches > 1 {
-            return Err(format!(
-                "edit_file failed: old_text matched {matches} times in '{display}'; include more surrounding context"
-            ));
-        }
-        let updated = content.replacen(old_text, new_text, 1);
-        fs::write(&target, updated).map_err(|err| format!("edit_file failed: {err}"))?;
-        Ok(format!(
-            "edited {display} (replaced {} chars with {} chars)",
-            old_text.chars().count(),
-            new_text.chars().count()
-        ))
+        with_mutation_lock(&self.config.roots, raw_path, |target| {
+            let (resolved, content) = self.config.roots.read_utf8_file(raw_path)?;
+            if resolved != target {
+                return Err("edit_file failed: destination changed during resolution".to_owned());
+            }
+            let matches = content.matches(old_text).count();
+            let display = self.config.roots.display_relative(&target);
+            if matches == 0 {
+                return Err(format!(
+                    "edit_file failed: old_text not found in '{display}'"
+                ));
+            }
+            if matches > 1 {
+                return Err(format!(
+                    "edit_file failed: old_text matched {matches} times in '{display}'; include more surrounding context"
+                ));
+            }
+            let updated = content.replacen(old_text, new_text, 1);
+            fs::write(target, updated).map_err(|err| format!("edit_file failed: {err}"))?;
+            Ok(format!(
+                "edited {display} (replaced {} chars with {} chars)",
+                old_text.chars().count(),
+                new_text.chars().count()
+            ))
+        })
     }
 }
 
