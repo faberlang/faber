@@ -2,7 +2,77 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/sexp/src/main.fab} is the CLI entry point for the external
+Racket validation emitter plugin (\texttt{faber-emit-sexp}). It lowers
+compiler-generated S-expression IR bundles or version-1 package transport
+directories into a single \texttt{\#lang racket} module backed by
+\texttt{./runtime} and reports failures through \texttt{./protocol}.
+
+\subsection*{Input Tiers and Schema Boundaries}
+\begin{itemize}
+  \item \texttt{capabilities} advertises protocol version~1,
+        \texttt{target = "sexp"}, \texttt{input\_tiers = ["hir", "mir"]}, and
+        \texttt{schema\_versions = \{"hir": 169, "mir": 4\}}.
+  \item \texttt{read\_unit} accepts \texttt{+++ sexp mir} schema~2 and
+        schema~4 documents; other schema versions are refused. Schema~4
+        requires the \texttt{types}, \texttt{layouts}, \texttt{metadata}, and
+        \texttt{symbols} arenas.
+  \item For the entry module, \texttt{+++ sexp hir} is read when schema~4 is
+        used or an HIR section is present. CLI planning (\texttt{cli\_code})
+        accepts artifact headers 159, 160, 161, 167, 168, and 169.
+  \item Standalone schema-2 MIR without arenas can lower basic functions,
+        while arena-dependent constructs (integer/decimal constant targets,
+        array construction, and method receiver writeback) fail closed when
+        \texttt{types} or \texttt{metadata} arenas are absent.
+\end{itemize}
+
+\subsection*{Pipeline Stages}
+\begin{itemize}
+  \item \textbf{CLI dispatch (\texttt{main}):} accepts \texttt{capabilities},
+        \texttt{emit}, or \texttt{build} with an optional file path, package
+        directory, or \texttt{-}/stdin; invalid invocations exit with~64.
+  \item \textbf{Graph and link resolution (\texttt{graph}, \texttt{read\_unit},
+        \texttt{validate\_links}):} loads a single document or a version-1
+        \texttt{package.json} (\texttt{modules} and \texttt{mir\_providers}),
+        assigns module-local prefixes (\texttt{m<i>f}), rejects path
+        separators or \texttt{..} in document names, and checks that every
+        cross-module \texttt{mir\_links} edge matches a rendered function and
+        definition ID.
+  \item \textbf{Unit and CLI lowering (\texttt{Unit}, \texttt{cli\_code},
+        \texttt{emit\_unit}):} translates MIR functions, blocks, statements,
+        checked conversions, and terminators into Racket forms; derives the
+        argument parser prelude from entry HIR when present; lowers required
+        \texttt{norma:console} providers through \texttt{console\_sink}.
+  \item \textbf{Emission (\texttt{translate}):} prepends
+        \texttt{runtime.prelude()}, emits entry display tokens and functions,
+        invokes the unique entry function (or \texttt{selected} subcommand
+        dispatcher), and exits with \texttt{(modulo status 256)} for exact
+        integer results or~0 otherwise.
+\end{itemize}
+
+\subsection*{Target Refusals}
+Translation errors are caught in \texttt{main}, written to stderr as a
+structured JSON refusal envelope via \texttt{protocol.write\_refusal} with
+shape \texttt{"mir"}, and exit with status~2 without emitting output on stdout.
+Errors prefixed with \texttt{sexp\_cli\_} preserve their message as the
+\texttt{issue} code (\texttt{sexp\_cli\_operand\_type\_unsupported},
+\texttt{sexp\_cli\_operand\_default\_unsupported},
+\texttt{sexp\_cli\_mode\_unsupported},
+\texttt{sexp\_cli\_mounted\_command\_unsupported}); other refusals use
+\texttt{sexp\_unsupported}. Common refusal boundaries include unsupported MIR
+or HIR schemas, missing arenas, unresolved or ambiguous calls/links, async or
+generator functions, non-console providers, unsupported parameter modes,
+expressions, statements, runtime ops, or terminators, and dynamic
+\texttt{value}/\texttt{json} to tensor conversions.
+
 +++ faber
+# External Racket validation emitter plugin (`faber-emit-sexp`).
+# Consumes `+++ sexp mir` (schemas 2 and 4) and optional entry `+++ sexp hir`
+# bundles, or version-1 package transport directories, emitting a single
+# `#lang racket` module with structured JSON refusals on stderr.
+
 import from "norma:console"
 
 import from "norma:fs"
@@ -16,6 +86,7 @@ import from "./runtime"
 import from "norma:json"
 import from "norma:value"
 
+# --- S-expression reader and quoting helpers ---
 class Reader {
     let sexp.Tree tree
 
@@ -203,6 +274,7 @@ fn has_section(string doc, string tier) → bool {
     return false
 }
 
+# --- Package and module data structures ---
 class Link {
     mut string document
     mut signed function
@@ -224,6 +296,7 @@ class Package {
     mut list<Module> mir_providers
 }
 
+# --- Collection and binary operator mapping ---
 fn collection_expr(string tag, list<string> parts) → string ⇥ string {
     let _ x ← parts[0]
 
@@ -300,6 +373,7 @@ fn operation(string op) → string ⇥ string {
     throw "unsupported binary " + op
 }
 
+# --- MIR function lowering ---
 # Function identity is scoped to a module. Only explicit links cross modules.
 class Unit {
     let Reader r
@@ -1171,6 +1245,7 @@ class Unit {
     }
 }
 
+# --- HIR CLI planning and Racket argument parser ---
 class Plan {
     let string code = ""
     let map<string, string> records = empty
@@ -1328,6 +1403,7 @@ fn parser_code() → string {
     return «(define parsed (make-hash))↵(define (bad msg) (eprintf "error: ~a\n" msg) (exit 2))↵(define (help)↵  (printf "Usage: ~a [OPTIONS]\n" tool)↵  (for ([s specs]) (displayln (string-join (third s) ", ")))↵  (for ([s commands]) (displayln (string-join (caar s) " ")))↵  (exit 0))↵(define (decode type raw)↵  (case type↵    [(int) (unless (regexp-match? #px"^[+-]?[0-9]+$" raw) (bad "expected integer"))↵           (define n (string->number raw))↵           (unless (<= -9223372036854775808 n 9223372036854775807) (bad "integer out of range")) n]↵    [(bool) (cond [(equal? raw "true") #t] [(equal? raw "false") #f] [else (bad "expected boolean")])]↵    [else raw]))↵(define (operands) (filter (lambda (s) (null? (third s))) specs))↵(define selected #f)↵(let parse ([args (vector->list (current-command-line-arguments))]↵            [pos (operands)] [options? #t])↵  (cond↵    [(null? args)↵     (when (and (pair? commands) (not selected)) (help))↵     (when (ormap fifth pos) (bad "missing operand"))]↵    [else↵    (define arg (car args))↵    (define tail (cdr args))↵    (cond↵      [(and options? (equal? arg "--")) (parse tail pos #f)]↵      [(and options? (member arg '("-h" "--help"))) (help)]↵      [(and options? version-text (equal? arg "--version")) (displayln version-text) (exit 0)]↵      [(and options? (string-prefix? arg "-") (not (and (pair? pos) (eq? (second (car pos)) 'int) (regexp-match? #px"^-[0-9]+$" arg))))↵       (define parts (regexp-match #px"^([^=]+)(?:=(.*))?$" arg))↵       (define spec (findf (lambda (s) (member (second parts) (third s))) specs))↵       (unless spec (bad (string-append "unknown option " arg)))↵       (define inline (third parts))↵       (define flag (fourth spec))↵       (when (and flag inline) (bad "flag takes no value"))↵       (define raw (or inline (and (pair? tail) (car tail))))↵       (unless (or raw flag) (bad "missing option value"))↵       (hash-set! parsed (first spec) (or flag (decode (second spec) raw)))↵       (parse (if (or flag inline) tail (cdr tail)) pos #t)]↵      [(and (pair? commands) (not selected))↵       (define choice (for*/first ([cmd commands] [path (first cmd)] #:when (list-prefix? path args)) (cons cmd path)))↵       (unless choice (bad "unknown command"))↵       (set! selected (second (car choice)))↵       (set! specs (third (car choice)))↵       (parse (drop args (length (cdr choice))) (operands) #t)]↵      [else↵       (when (null? pos) (bad "unexpected operand"))↵       (define val (decode (second (car pos)) arg))↵       (define rest? (sixth (car pos)))↵       (define key (caar pos))↵       (hash-set! parsed key (if rest? (append (hash-ref parsed key '()) (list val)) val))↵       (parse tail (if rest? pos (cdr pos)) options?)])]))↵»
 }
 
+# --- Package graph, validation, and translation ---
 fn read_file(string path) → string ⇥ string {
     do {
         return fs.read_file<string>(path)
@@ -1588,6 +1664,7 @@ fn translate(string input, bool package_mode) → string ⇥ string {
     return output.join("\n")
 }
 
+# --- Plugin CLI entry point ---
 main {
     let _ args ← process.argv()
 
