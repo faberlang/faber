@@ -105,6 +105,9 @@ pub mod run_stats;
 pub mod source_probe;
 /// Shared target spelling catalog and feature-derived rows used by `faber targets`.
 pub mod target_catalog;
+/// Shared parse-only test discovery, scoping, and standalone file routing for `faber test`.
+#[cfg(feature = "run")]
+pub(crate) mod test_discovery;
 /// Shared result accounting and text/JSON reporting for `faber test`.
 #[cfg(feature = "run")]
 pub(crate) mod test_report;
@@ -275,6 +278,8 @@ mod package_not_yet_test;
 mod reference_parse_test;
 #[cfg(test)]
 mod reference_test;
+#[cfg(all(test, feature = "run"))]
+mod test_discovery_test;
 #[cfg(all(test, feature = "run"))]
 mod test_report_test;
 #[cfg(all(test, feature = "run"))]
