@@ -110,7 +110,8 @@ fn lower(target: &Target, returns_value: bool, nested_workgroup: Option<u32>) ->
         group_captures: Vec::new(),
         cpu_only_group_key: false,
         cpu_only_group_copy: false,
-        source: 0,
+        source: Some(0),
+        virtual_domain: None,
         output: 1,
         op: radix_mir::MirReduceOp::Sum,
         out_index: OutOperand::Scratch,
@@ -118,6 +119,7 @@ fn lower(target: &Target, returns_value: bool, nested_workgroup: Option<u32>) ->
         value: radix_kir_lower::lane::ReduceValue::Number,
         rank: 1,
         arg_coords: radix_kir_lower::grid_reduce::ArgCoords::Flat,
+        preconditions: Vec::new(),
     };
     lower_reduce_tail(
         &kernel,
