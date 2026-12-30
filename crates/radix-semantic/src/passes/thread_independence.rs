@@ -297,6 +297,14 @@ fn invalidate_reachable<T: Copy + Eq + std::hash::Hash>(
     }
 }
 
+fn copy_view_defs(bindings: &[HirLocal], types: &TypeTable) -> FxHashSet<DefId> {
+    bindings
+        .iter()
+        .filter(|local| local.ty.is_some_and(|ty| types.is_copy_view(ty)))
+        .map(|local| local.def_id)
+        .collect()
+}
+
 /// Inputs for one alias-equation build: the analysed body plus the shared
 /// analysis environment that reads it.
 struct AliasInput<'a, 'm> {
@@ -404,11 +412,12 @@ impl Aliases {
                 );
             }
         }
+        let copy_views = copy_view_defs(&result.bindings, types);
         // Each poison round only grows the poisoned sets, so a few rounds per
         // call and binding settle it; anything longer is declined as unknown.
         let rounds = result.bindings.len() + result.stores.len() + effects.calls.len() + 2;
         for _ in 0..rounds {
-            if !result.propagate(types, interner) {
+            if !result.propagate(&copy_views, types, interner) {
                 result.uncertain = true;
                 return result;
             }
@@ -424,7 +433,12 @@ impl Aliases {
     /// Acyclic propagation needs at most one round per equation. A cycle that
     /// keeps transforming views has no finite address certificate. Returns
     /// whether the facts settled.
-    fn propagate(&mut self, types: &TypeTable, interner: &Interner) -> bool {
+    fn propagate(
+        &mut self,
+        copy_views: &FxHashSet<DefId>,
+        types: &TypeTable,
+        interner: &Interner,
+    ) -> bool {
         let rounds = 2 * (self.bindings.len() + self.stores.len() + 1);
         let bindings = std::mem::take(&mut self.bindings);
         let stores = std::mem::take(&mut self.stores);
@@ -456,10 +470,7 @@ impl Aliases {
                 let facts = self.facts(source, types, interner);
                 match &target.kind {
                     HirExpressionKind::Path(def) => {
-                        let copied = bindings.iter().any(|local| {
-                            local.def_id == *def
-                                && local.ty.is_some_and(|ty| types.is_copy_view(ty))
-                        });
+                        let copied = copy_views.contains(def);
                         changed |= !self.values.contains_key(def);
                         changed |= self
                             .values
