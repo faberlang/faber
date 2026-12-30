@@ -141,6 +141,39 @@ mod unix_io {
         err.kind() == io::ErrorKind::WouldBlock || err.raw_os_error() == Some(libc::EAGAIN)
     }
 
+    /// Validate caller framing headers for a chunked streaming HTTP request.
+    ///
+    /// Rejects `Content-Length` and incompatible, repeated, or conflicting
+    /// `Transfer-Encoding` headers case-insensitively. Returns `Ok(true)` when
+    /// a single valid `Transfer-Encoding: chunked` declaration is present.
+    pub(crate) fn validate_streaming_request_headers(
+        headers: &[(String, String)],
+    ) -> Result<bool, ParseError> {
+        let mut has_chunked_te = false;
+        for (name, value) in headers {
+            if name.eq_ignore_ascii_case("content-length") {
+                return Err(ParseError::InvalidHeader(
+                    "streaming request controls body framing; Content-Length is not allowed",
+                ));
+            }
+            if name.eq_ignore_ascii_case("transfer-encoding") {
+                if has_chunked_te {
+                    return Err(ParseError::InvalidHeader(
+                        "duplicate Transfer-Encoding header in streaming request",
+                    ));
+                }
+                let trimmed = value.trim_matches(|c| c == ' ' || c == '\t');
+                if !trimmed.eq_ignore_ascii_case("chunked") {
+                    return Err(ParseError::InvalidHeader(
+                        "streaming request requires Transfer-Encoding: chunked",
+                    ));
+                }
+                has_chunked_te = true;
+            }
+        }
+        Ok(has_chunked_te)
+    }
+
     /// Serialize a keep-alive HTTP/1.1 request head (plus optional fixed body) into `out`.
     pub(crate) fn encode_http_request(
         out: &mut Vec<u8>,
@@ -154,9 +187,11 @@ mod unix_io {
         let has_host = headers
             .iter()
             .any(|(name, _)| name.eq_ignore_ascii_case("host"));
-        let has_te = headers
-            .iter()
-            .any(|(name, _)| name.eq_ignore_ascii_case("transfer-encoding"));
+        let has_te = if streaming_req {
+            validate_streaming_request_headers(headers)?
+        } else {
+            false
+        };
         let mut header_refs: Vec<(&str, &str)> = Vec::with_capacity(headers.len() + 2);
         if !has_host {
             header_refs.push(("Host", host_header));
@@ -238,5 +273,5 @@ mod unix_io {
 pub(crate) use unix_io::{
     READ_CHUNK_BYTES, classify_io_error, classify_parse_error, classify_ws_error,
     encode_http_request, header_bytes_to_strings, is_idle_socket_alive, read_transport,
-    write_transport,
+    validate_streaming_request_headers, write_transport,
 };

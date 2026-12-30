@@ -14,6 +14,7 @@ mod unix_routes {
         bytes_or_str, event_to_reply, expect_int, expect_str, optional_bool, optional_timeout_ms,
         parse_headers_arg, parse_pool_config,
     };
+    use super::super::client_io::validate_streaming_request_headers;
     use super::super::client_pool::{ClientPool, next_client_id};
     use super::super::client_types::{ClientCmd, ClientPoolConfig, parse_client_url};
     use crate::error::LeafError;
@@ -152,6 +153,8 @@ mod unix_routes {
         let url_str = expect_str(ROUTE, args, 2, "url")?;
         let url = parse_client_url(ROUTE, url_str, false)?;
         let headers = parse_headers_arg(ROUTE, args.get(3))?;
+        validate_streaming_request_headers(&headers)
+            .map_err(|err| LeafError::invalid_argument(ROUTE, err.to_string()))?;
         let stream_response = optional_bool(ROUTE, args.get(4), "stream_response")?;
         let timeout_ms = optional_timeout_ms(ROUTE, args.get(5))?;
         let pool = get_pool(ROUTE, pool_id)?;
