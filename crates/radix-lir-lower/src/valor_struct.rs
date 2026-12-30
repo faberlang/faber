@@ -398,6 +398,7 @@ impl FnLowerer<'_> {
             cur,
             comp,
         )?;
+        let info = info.clone();
         self.xconv_branch(
             bad,
             dest,
@@ -406,7 +407,12 @@ impl FnLowerer<'_> {
             xf(LABEL_VALUE, LABEL_LIST),
             cur,
             comp,
-            |_, _, _| Ok(LoweredValue::RuntimeArray { handle }),
+            |_, _, _| {
+                Ok(LoweredValue::RuntimeArray {
+                    handle,
+                    info: info.clone(),
+                })
+            },
         )?;
         Ok(true)
     }
@@ -1010,6 +1016,7 @@ impl FnLowerer<'_> {
             {
                 LoweredValue::RuntimeArray {
                     handle: self.emit_array_new(&mut cur.insts, info.value_kind),
+                    info: info.clone(),
                 }
             }
             ValueRepr::Handle(kind @ (HandleKind::Map | HandleKind::Ledger)) => {
@@ -1329,7 +1336,13 @@ impl FnLowerer<'_> {
                     cur,
                     comp,
                 )?;
-                Ok(Some((LoweredValue::RuntimeArray { handle: h }, bad)))
+                Ok(Some((
+                    LoweredValue::RuntimeArray {
+                        handle: h,
+                        info: info.clone(),
+                    },
+                    bad,
+                )))
             }
             ValueRepr::Handle(kind @ (HandleKind::Map | HandleKind::Ledger)) => {
                 let (key_ty, val_ty, is_ledger) = match self.types.get(peeled_ty) {

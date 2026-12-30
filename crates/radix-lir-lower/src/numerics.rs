@@ -1824,7 +1824,7 @@ impl FnLowerer<'_> {
             // `list<inf>.sum()` / `list<dec>.sum()`
             (MirCollectionOp::Sum, ValueRepr::RuntimeArray(info)) => match info.elem.as_ref() {
                 ValueRepr::Handle(HandleKind::Inf) => {
-                    let LoweredValue::RuntimeArray { handle: arr } =
+                    let LoweredValue::RuntimeArray { handle: arr, .. } =
                         self.lower_typed_operand(first, cursor, completed, None)?
                     else {
                         return Ok(false);
@@ -1843,7 +1843,7 @@ impl FnLowerer<'_> {
                     Ok(true)
                 }
                 ValueRepr::Handle(HandleKind::Decimal) => {
-                    let LoweredValue::RuntimeArray { handle: arr } =
+                    let LoweredValue::RuntimeArray { handle: arr, .. } =
                         self.lower_typed_operand(first, cursor, completed, None)?
                     else {
                         return Ok(false);
@@ -1873,7 +1873,7 @@ impl FnLowerer<'_> {
                             Ok(ValueRepr::Handle(HandleKind::Inf))
                         ) =>
                 {
-                    let LoweredValue::RuntimeArray { handle: arr } =
+                    let LoweredValue::RuntimeArray { handle: arr, .. } =
                         self.lower_typed_operand(first, cursor, completed, None)?
                     else {
                         return Ok(false);
@@ -2462,12 +2462,15 @@ impl FnLowerer<'_> {
             MirCollectionOp::IntervalMaterialize => {
                 let imp = self.imports.interval_materialize_array();
                 let arr = self.call_rt_import_val(&mut cursor.insts, imp, &[recv], Ty::Ptr);
-                self.write_optional_dest(
-                    destination,
-                    LoweredValue::RuntimeArray { handle: arr },
-                    cursor,
-                    completed,
-                )?;
+                if destination.is_some() {
+                    let info = self.runtime_array_info_for_dest(destination, &cursor.block_vals)?;
+                    self.write_optional_dest(
+                        destination,
+                        LoweredValue::RuntimeArray { handle: arr, info },
+                        cursor,
+                        completed,
+                    )?;
+                }
                 Ok(true)
             }
             _ => Ok(false),

@@ -45,6 +45,7 @@ enum SeqKind {
         value_kind: u32,
         min_len: u64,
         max_len: Option<u64>,
+        info: crate::layout::RuntimeArrayInfo,
     },
     Bounded {
         elem: ElemSpec,
@@ -183,6 +184,7 @@ impl FnLowerer<'_> {
                     value_kind: info.value_kind,
                     min_len,
                     max_len,
+                    info: info.clone(),
                 })
             }
             _ => {
@@ -616,8 +618,9 @@ impl FnLowerer<'_> {
                 ptr: dst_state,
                 kind: HandleKind::Bytes,
             },
-            SeqKind::Array { .. } => LoweredValue::RuntimeArray {
+            SeqKind::Array { info, .. } => LoweredValue::RuntimeArray {
                 handle: self.emit_load_ptr(&mut cur.insts, dst_state, 0),
+                info: info.clone(),
             },
             SeqKind::Bounded { layout, .. } => LoweredValue::Physical {
                 addr: dst_state,
@@ -1379,11 +1382,18 @@ impl FnLowerer<'_> {
                 };
                 Ok((LoweredValue::Handle { ptr: p, kind: *k }, bad, to))
             }
-            ValueRepr::RuntimeArray(_) => {
+            ValueRepr::RuntimeArray(info) => {
                 let imp = self.imports.value_get_array_or();
                 let a = self.call_rt_import_val(&mut cur.insts, imp, &[vp, np], Ty::Ptr);
                 let bad = self.emit_cmp(&mut cur.insts, CmpOp::Eq, a, np);
-                Ok((LoweredValue::RuntimeArray { handle: a }, bad, LABEL_LIST))
+                Ok((
+                    LoweredValue::RuntimeArray {
+                        handle: a,
+                        info: info.clone(),
+                    },
+                    bad,
+                    LABEL_LIST,
+                ))
             }
             ValueRepr::Handle(k @ (HandleKind::Map | HandleKind::Ledger)) => {
                 let imp = self.imports.value_get_map_or();
@@ -1604,14 +1614,26 @@ impl FnLowerer<'_> {
             seal_jmp(cur, comp, done_loop, done_loop, saved);
         }
         let fh = self.emit_load_ptr(&mut cur.insts, ha, 0);
+        let di = di.clone();
         if has_bounds || plan.can_fail() {
             let fb = self.ld_u8(&mut cur.insts, fail_slot, 0);
             let msg = xf_msg(LABEL_LIST, LABEL_LIST, trap_text::LIST_TO_BOUNDED_FAILED);
             self.xconv_branch(fb, dest, conv, dst_r, msg, cur, comp, |_, _, _| {
-                Ok(LoweredValue::RuntimeArray { handle: fh })
+                Ok(LoweredValue::RuntimeArray {
+                    handle: fh,
+                    info: di.clone(),
+                })
             })?;
         } else {
-            self.write_opt_dest(dest, LoweredValue::RuntimeArray { handle: fh }, cur, comp)?;
+            self.write_opt_dest(
+                dest,
+                LoweredValue::RuntimeArray {
+                    handle: fh,
+                    info: di,
+                },
+                cur,
+                comp,
+            )?;
         }
         Ok(true)
     }

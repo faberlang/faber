@@ -985,7 +985,7 @@ impl FnLowerer<'_> {
                 cursor.block_vals = saved_vals;
                 Ok(merge_val)
             }
-            LoweredValue::RuntimeArray { handle }
+            LoweredValue::RuntimeArray { handle, .. }
                 if self
                     .array_elem_ty(opt_ty)
                     .is_some_and(|e| self.type_needs_struct_valor_boxing(e)) =>

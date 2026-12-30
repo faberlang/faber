@@ -371,7 +371,12 @@ impl FnLowerer<'_> {
         let dst = self.resolve_place_typed(dst_place, cursor, completed)?;
         self.write_resolved_place(
             dst,
-            LoweredValue::RuntimeArray { handle },
+            LoweredValue::RuntimeArray {
+                handle,
+                info: crate::layout::RuntimeArrayInfo::from_elem(ValueRepr::Handle(
+                    HandleKind::Text,
+                )),
+            },
             cursor,
             completed,
         )

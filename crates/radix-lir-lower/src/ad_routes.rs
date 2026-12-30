@@ -611,7 +611,7 @@ impl FnLowerer<'_> {
             }
             ValueRepr::RuntimeArray(_) => {
                 let coerced = self.coerce_to_repr(err_val, &err_repr, cursor, completed)?;
-                let LoweredValue::RuntimeArray { handle } = coerced else {
+                let LoweredValue::RuntimeArray { handle, .. } = coerced else {
                     return Err(refuse("return-error-repr-mismatch", &self.name));
                 };
                 err_child = self.emit_arena_detach(&mut cursor.insts)?;
@@ -1311,9 +1311,13 @@ impl FnLowerer<'_> {
             (ValueRepr::Handle(kind), Some(ptr), _) => {
                 self.box_to_value(LoweredValue::Handle { ptr, kind: *kind }, &mut cursor.insts)?
             }
-            (ValueRepr::RuntimeArray(_), Some(handle), _) => {
-                self.box_to_value(LoweredValue::RuntimeArray { handle }, &mut cursor.insts)?
-            }
+            (ValueRepr::RuntimeArray(info), Some(handle), _) => self.box_to_value(
+                LoweredValue::RuntimeArray {
+                    handle,
+                    info: info.clone(),
+                },
+                &mut cursor.insts,
+            )?,
             (ValueRepr::Physical(layout), _, Some(addr)) => self.box_to_value_typed(
                 LoweredValue::Physical {
                     addr,
@@ -1466,7 +1470,10 @@ impl FnLowerer<'_> {
         let imp = self.imports.channel_materialize_strs();
         let handle = self.call_rt_import_val(&mut cursor.insts, imp, &[channel_ptr], Ty::Ptr);
         self.emit_sermo_fault_crossing(channel_ptr, cursor, completed)?;
-        Ok(LoweredValue::RuntimeArray { handle })
+        Ok(LoweredValue::RuntimeArray {
+            handle,
+            info: crate::layout::RuntimeArrayInfo::from_elem(ValueRepr::Handle(HandleKind::Text)),
+        })
     }
 
     pub(crate) fn lower_channel_handle_arg(

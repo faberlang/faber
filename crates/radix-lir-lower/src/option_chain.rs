@@ -987,7 +987,7 @@ impl FnLowerer<'_> {
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
         match inner {
-            LoweredValue::RuntimeArray { handle } => {
+            LoweredValue::RuntimeArray { handle, .. } => {
                 let elem_repr = match inner_repr {
                     ValueRepr::RuntimeArray(info) => (*info.elem).clone(),
                     _ => return Err(refuse("option-chain-index", &self.name)),
@@ -1450,9 +1450,10 @@ impl FnLowerer<'_> {
             (ValueRepr::Void | ValueRepr::Never, _, _) => Ok(LoweredValue::Void),
             (ValueRepr::Nil, _, _) => Ok(LoweredValue::Nil),
             (ValueRepr::Scalar(info), Some(rv), _) => Ok(LoweredValue::Scalar(rv, *info)),
-            (ValueRepr::RuntimeArray(_), Some(rv), _) => {
-                Ok(LoweredValue::RuntimeArray { handle: rv })
-            }
+            (ValueRepr::RuntimeArray(info), Some(rv), _) => Ok(LoweredValue::RuntimeArray {
+                handle: rv,
+                info: info.clone(),
+            }),
             (ValueRepr::Handle(kind), Some(rv), _) => Ok(LoweredValue::Handle {
                 ptr: rv,
                 kind: *kind,

@@ -1480,13 +1480,16 @@ impl FnLowerer<'_> {
                 };
                 LoweredValue::Scalar(v, *err_info)
             }
-            ValueRepr::RuntimeArray(_) => {
+            ValueRepr::RuntimeArray(info) => {
                 let handle = if let Some(slot) = err_slot {
                     self.load_slot(&mut err_cursor.insts, slot, Ty::Ptr)
                 } else {
                     err_payload.ok_or_else(|| refuse("try-call-without-error-ty", &self.name))?
                 };
-                LoweredValue::RuntimeArray { handle }
+                LoweredValue::RuntimeArray {
+                    handle,
+                    info: info.clone(),
+                }
             }
             ValueRepr::Handle(kind) => {
                 let ptr = if let Some(slot) = err_slot {
@@ -1548,11 +1551,14 @@ impl FnLowerer<'_> {
                 let dest = self.resolve_place_typed(dest_place, cursor, completed)?;
                 self.write_resolved_place(dest, LoweredValue::Scalar(rv, *info), cursor, completed)
             }
-            (ValueRepr::RuntimeArray(_), Some(rv), _) => {
+            (ValueRepr::RuntimeArray(info), Some(rv), _) => {
                 let dest = self.resolve_place_typed(dest_place, cursor, completed)?;
                 self.write_resolved_place(
                     dest,
-                    LoweredValue::RuntimeArray { handle: rv },
+                    LoweredValue::RuntimeArray {
+                        handle: rv,
+                        info: info.clone(),
+                    },
                     cursor,
                     completed,
                 )

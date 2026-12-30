@@ -115,7 +115,12 @@ impl FnLowerer<'_> {
                     self.call_rt_import_val(&mut cursor.insts, imp, &[regex_ptr, text], Ty::Ptr);
                 self.write_opt_dest(
                     destination,
-                    LoweredValue::RuntimeArray { handle: out },
+                    LoweredValue::RuntimeArray {
+                        handle: out,
+                        info: crate::layout::RuntimeArrayInfo::from_elem(ValueRepr::Handle(
+                            HandleKind::Text,
+                        )),
+                    },
                     cursor,
                     completed,
                 )
@@ -130,7 +135,12 @@ impl FnLowerer<'_> {
                     self.call_rt_import_val(&mut cursor.insts, imp, &[regex_ptr, text], Ty::Ptr);
                 self.write_opt_dest(
                     destination,
-                    LoweredValue::RuntimeArray { handle: out },
+                    LoweredValue::RuntimeArray {
+                        handle: out,
+                        info: crate::layout::RuntimeArrayInfo::from_elem(ValueRepr::Handle(
+                            HandleKind::Text,
+                        )),
+                    },
                     cursor,
                     completed,
                 )
@@ -164,7 +174,10 @@ impl FnLowerer<'_> {
                 };
                 let text = self.lower_text_arg(text_op, cursor, completed)?;
                 let repls = self.lower_typed_operand(repls_op, cursor, completed, None)?;
-                let LoweredValue::RuntimeArray { handle: repls_ptr } = repls else {
+                let LoweredValue::RuntimeArray {
+                    handle: repls_ptr, ..
+                } = repls
+                else {
                     return Err(refuse("runtime-call-regex", &self.name));
                 };
                 let imp = self.imports.regex_replace_each();
@@ -498,7 +511,7 @@ impl FnLowerer<'_> {
         recv_op: &MirOperand,
         set_ptr: ValId,
         args: &[MirOperand],
-        _return_ty: MirType,
+        return_ty: MirType,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
@@ -644,9 +657,10 @@ impl FnLowerer<'_> {
             MirCollectionOp::Keys | MirCollectionOp::Values => {
                 let imp = self.imports.map_keys();
                 let out = self.call_rt_import_val(&mut cursor.insts, imp, &[set_ptr], Ty::Ptr);
+                let info = self.runtime_array_info_for_ty(return_ty)?;
                 self.write_opt_dest(
                     destination,
-                    LoweredValue::RuntimeArray { handle: out },
+                    LoweredValue::RuntimeArray { handle: out, info },
                     cursor,
                     completed,
                 )
@@ -1134,7 +1148,7 @@ impl FnLowerer<'_> {
         if matches!(dst_repr, ValueRepr::Handle(HandleKind::Set))
             && matches!(src_repr, ValueRepr::RuntimeArray(_))
         {
-            let LoweredValue::RuntimeArray { handle } =
+            let LoweredValue::RuntimeArray { handle, .. } =
                 self.lower_typed_operand(arg, cursor, completed, Some(src_repr))?
             else {
                 return Err(refuse("runtime-call-convert", &self.name));
@@ -1155,7 +1169,7 @@ impl FnLowerer<'_> {
 
         // `Set` -> `Array`
         if matches!(src_repr, ValueRepr::Handle(HandleKind::Set))
-            && matches!(dst_repr, ValueRepr::RuntimeArray(_))
+            && let ValueRepr::RuntimeArray(info) = dst_repr
         {
             let LoweredValue::Handle { ptr, .. } =
                 self.lower_typed_operand(arg, cursor, completed, Some(src_repr))?
@@ -1166,7 +1180,10 @@ impl FnLowerer<'_> {
             let list = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr);
             self.write_opt_dest(
                 destination,
-                LoweredValue::RuntimeArray { handle: list },
+                LoweredValue::RuntimeArray {
+                    handle: list,
+                    info: info.clone(),
+                },
                 cursor,
                 completed,
             )?;
@@ -1177,7 +1194,7 @@ impl FnLowerer<'_> {
         if matches!(
             src_repr,
             ValueRepr::Handle(HandleKind::Map | HandleKind::Ledger)
-        ) && matches!(dst_repr, ValueRepr::RuntimeArray(_))
+        ) && let ValueRepr::RuntimeArray(info) = dst_repr
         {
             let (Type::Map(k_ty, v_ty) | Type::Ledger(k_ty, v_ty), Type::Array(to_ty)) =
                 (self.types.get(src_ty), self.types.get(dst_ty))
@@ -1202,7 +1219,10 @@ impl FnLowerer<'_> {
             let list = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr);
             self.write_opt_dest(
                 destination,
-                LoweredValue::RuntimeArray { handle: list },
+                LoweredValue::RuntimeArray {
+                    handle: list,
+                    info: info.clone(),
+                },
                 cursor,
                 completed,
             )?;
@@ -1319,7 +1339,7 @@ impl FnLowerer<'_> {
             && let (ValueRepr::RuntimeArray(si), ValueRepr::RuntimeArray(di)) = (src_repr, dst_repr)
             && si.elem == di.elem
         {
-            let LoweredValue::RuntimeArray { handle } =
+            let LoweredValue::RuntimeArray { handle, .. } =
                 self.lower_typed_operand(arg, cursor, completed, Some(src_repr))?
             else {
                 return Err(refuse("runtime-call-convert", &self.name));
@@ -1374,7 +1394,10 @@ impl FnLowerer<'_> {
             };
             self.write_opt_dest(
                 destination,
-                LoweredValue::RuntimeArray { handle: out_handle },
+                LoweredValue::RuntimeArray {
+                    handle: out_handle,
+                    info: di.clone(),
+                },
                 cursor,
                 completed,
             )?;
@@ -1562,7 +1585,7 @@ impl FnLowerer<'_> {
         if let Some(rec_op) = conv.recovery.as_ref() {
             let rec_ptr = if matches!(dst_repr, ValueRepr::RuntimeArray(_)) {
                 match self.lower_typed_operand(rec_op, cursor, completed, Some(dst_repr))? {
-                    LoweredValue::RuntimeArray { handle } => handle,
+                    LoweredValue::RuntimeArray { handle, .. } => handle,
                     _ => ok_ptr,
                 }
             } else if kind == HandleKind::Text {

@@ -601,7 +601,7 @@ impl FnLowerer<'_> {
                 let [list_arg] = sum_call.args.as_slice() else {
                     return Err(crate::refuse("fused-wide-op", &self.name));
                 };
-                let LoweredValue::RuntimeArray { handle } =
+                let LoweredValue::RuntimeArray { handle, .. } =
                     self.lower_typed_operand(list_arg, cursor, completed, None)?
                 else {
                     return Err(crate::refuse("fused-wide-op", &self.name));

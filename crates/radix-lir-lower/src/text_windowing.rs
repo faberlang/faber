@@ -95,7 +95,10 @@ impl<'a> FnLowerer<'a> {
                 self.call_rt_import_val(&mut cursor.insts, imp, &[handle, iv_ptr], Ty::Ptr);
             if is_last {
                 return Ok(ProjectedStep::Done(ResolvedPlace::Computed(
-                    LoweredValue::RuntimeArray { handle: windowed },
+                    LoweredValue::RuntimeArray {
+                        handle: windowed,
+                        info,
+                    },
                 )));
             }
             let slot_addr = self.spill_ptr_slot(windowed, &mut cursor.insts);
@@ -348,6 +351,7 @@ impl<'a> FnLowerer<'a> {
         &mut self,
         destination: &Option<MirPlace>,
         handle: ValId,
+        info: RuntimeArrayInfo,
         idx_op: &MirOperand,
         return_ty: MirType,
         cursor: &mut BlockCursor,
@@ -363,7 +367,7 @@ impl<'a> FnLowerer<'a> {
             let out = self.call_rt_import_val(&mut cursor.insts, imp, &[handle, iv_ptr], Ty::Ptr);
             return self.write_opt_dest(
                 destination,
-                LoweredValue::RuntimeArray { handle: out },
+                LoweredValue::RuntimeArray { handle: out, info },
                 cursor,
                 completed,
             );

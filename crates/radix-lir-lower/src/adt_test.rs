@@ -1900,9 +1900,6 @@ fn value_runtime_array_repr_from_block_type() {
     let id = MirValueId(0);
     lowerer.block_val_tys.insert(id, array);
     lowerer.val_reprs.insert(id, ValueRepr::Void);
-    let mut values = HashMap::new();
-    values.insert(id, LoweredValue::RuntimeArray { handle: ValId(0) });
-    let actual = lowerer.peek_operand_repr(&MirOperand::Value(id), &values);
     let expected = crate::layout::classify_repr_with_channels(
         &mir_ctx,
         MirType::semantic(array),
@@ -1910,20 +1907,70 @@ fn value_runtime_array_repr_from_block_type() {
         &channel_handles,
     )
     .unwrap();
-    assert!(matches!(expected, ValueRepr::RuntimeArray(_)));
-    assert_eq!(actual, Some(expected));
+    let ValueRepr::RuntimeArray(ref expected_info) = expected else {
+        panic!("expected RuntimeArray repr, got {expected:?}");
+    };
+    let mut values = HashMap::new();
+    values.insert(
+        id,
+        LoweredValue::RuntimeArray {
+            handle: ValId(0),
+            info: expected_info.clone(),
+        },
+    );
+    let actual = lowerer.peek_operand_repr(&MirOperand::Value(id), &values);
+    assert_eq!(actual, Some(expected.clone()));
 
-    // Exercise dispatch with a runtime array whose element type is unavailable.
+    // Without block_val_tys and with a stale val_reprs entry, peek_value_repr still
+    // recovers RuntimeArrayInfo directly from LoweredValue::RuntimeArray.
+    let local_only = MirValueId(3);
+    lowerer.val_reprs.insert(local_only, ValueRepr::Void);
+    values.insert(
+        local_only,
+        LoweredValue::RuntimeArray {
+            handle: ValId(0),
+            info: expected_info.clone(),
+        },
+    );
+    assert_eq!(
+        lowerer.peek_operand_repr(&MirOperand::Value(local_only), &values),
+        Some(expected.clone())
+    );
+
+    // Exercise dispatch with a runtime array whose element repr is opaque (i128).
     let unknown = MirValueId(1);
     let known = MirValueId(2);
     lowerer.block_val_tys.insert(known, list_int);
+    let int_info = match crate::layout::classify_repr_with_channels(
+        &mir_ctx,
+        MirType::semantic(list_int),
+        &lowerer.name,
+        &channel_handles,
+    )
+    .unwrap()
+    {
+        ValueRepr::RuntimeArray(info) => info,
+        other => panic!("expected RuntimeArray repr, got {other:?}"),
+    };
     let mut cursor = BlockCursor {
         cur_bb_id: BlockId(0),
         cur_bb_params: vec![],
         insts: vec![],
         block_vals: HashMap::from([
-            (unknown, LoweredValue::RuntimeArray { handle: ValId(0) }),
-            (known, LoweredValue::RuntimeArray { handle: ValId(0) }),
+            (
+                unknown,
+                LoweredValue::RuntimeArray {
+                    handle: ValId(0),
+                    info: expected_info.clone(),
+                },
+            ),
+            (
+                known,
+                LoweredValue::RuntimeArray {
+                    handle: ValId(0),
+                    info: int_info,
+                },
+            ),
         ]),
     };
     use radix_types::MirCollectionOp;

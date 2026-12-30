@@ -603,9 +603,15 @@ impl FnLowerer<'_> {
             );
         }
 
+        let ValueRepr::RuntimeArray(info) = dst_repr else {
+            return Err(refuse("runtime-call-collection", &self.name));
+        };
         self.write_opt_dest(
             destination,
-            LoweredValue::RuntimeArray { handle: out_arr },
+            LoweredValue::RuntimeArray {
+                handle: out_arr,
+                info,
+            },
             cursor,
             completed,
         )

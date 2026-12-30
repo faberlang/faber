@@ -1171,9 +1171,12 @@ impl FnLowerer<'_> {
                     let v = self.load_slot(&mut cursor.insts, wb.cell_slot, info.ty);
                     LoweredValue::Scalar(v, *info)
                 }
-                ValueRepr::RuntimeArray(_) => {
+                ValueRepr::RuntimeArray(info) => {
                     let handle = self.load_slot(&mut cursor.insts, wb.cell_slot, Ty::Ptr);
-                    LoweredValue::RuntimeArray { handle }
+                    LoweredValue::RuntimeArray {
+                        handle,
+                        info: info.clone(),
+                    }
                 }
                 ValueRepr::Handle(kind) => {
                     let ptr = self.load_slot(&mut cursor.insts, wb.cell_slot, Ty::Ptr);
@@ -3144,7 +3147,7 @@ fn lower_function(
                                     &mut completed_blocks,
                                 )?;
                             }
-                            (ValueRepr::RuntimeArray(_), Some(rv), _) => {
+                            (ValueRepr::RuntimeArray(info), Some(rv), _) => {
                                 let dest = lowerer.resolve_place_typed(
                                     dest_place,
                                     &mut cursor,
@@ -3152,7 +3155,10 @@ fn lower_function(
                                 )?;
                                 lowerer.write_resolved_place(
                                     dest,
-                                    LoweredValue::RuntimeArray { handle: rv },
+                                    LoweredValue::RuntimeArray {
+                                        handle: rv,
+                                        info: info.clone(),
+                                    },
                                     &mut cursor,
                                     &mut completed_blocks,
                                 )?;
@@ -3306,7 +3312,7 @@ fn lower_function(
                                 &mut cursor,
                                 &mut completed_blocks,
                             )?;
-                            let LoweredValue::RuntimeArray { handle } = coerced else {
+                            let LoweredValue::RuntimeArray { handle, .. } = coerced else {
                                 return Err(refuse("return-repr-mismatch", &lowerer.name));
                             };
                             child = lowerer.emit_arena_detach(&mut cursor.insts)?;
@@ -3654,7 +3660,7 @@ fn lower_function(
                                 &mut completed_blocks,
                             )?;
                         }
-                        (ValueRepr::RuntimeArray(_), Some(pv), _) => {
+                        (ValueRepr::RuntimeArray(info), Some(pv), _) => {
                             let dest = lowerer.resolve_place_typed(
                                 dest_place,
                                 &mut ok_cursor,
@@ -3662,7 +3668,10 @@ fn lower_function(
                             )?;
                             lowerer.write_resolved_place(
                                 dest,
-                                LoweredValue::RuntimeArray { handle: pv },
+                                LoweredValue::RuntimeArray {
+                                    handle: pv,
+                                    info: info.clone(),
+                                },
                                 &mut ok_cursor,
                                 &mut completed_blocks,
                             )?;
@@ -3733,14 +3742,17 @@ fn lower_function(
                         };
                         LoweredValue::Scalar(v, *err_info)
                     }
-                    ValueRepr::RuntimeArray(_) => {
+                    ValueRepr::RuntimeArray(info) => {
                         let handle = if let Some(slot) = err_slot {
                             lowerer.load_slot(&mut err_cursor.insts, slot, Ty::Ptr)
                         } else {
                             err_payload
                                 .ok_or_else(|| refuse("try-call-without-error-ty", &lowerer.name))?
                         };
-                        LoweredValue::RuntimeArray { handle }
+                        LoweredValue::RuntimeArray {
+                            handle,
+                            info: info.clone(),
+                        }
                     }
                     ValueRepr::Handle(kind) => {
                         let ptr = if let Some(slot) = err_slot {

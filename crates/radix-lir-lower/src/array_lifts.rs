@@ -212,10 +212,7 @@ impl FnLowerer<'_> {
             let peek = self.peek_operand_repr(arg, &cursor.block_vals);
             let lowered = self.lower_typed_operand(arg, cursor, completed, peek.as_ref())?;
             let (src, list_len) = match lowered {
-                LoweredValue::RuntimeArray { handle } => {
-                    let Some(ValueRepr::RuntimeArray(info)) = peek else {
-                        return Err(refuse("runtime-call-collection", &self.name));
-                    };
+                LoweredValue::RuntimeArray { handle, info } => {
                     let elem_repr = (*info.elem).clone();
                     if !is_supported_elem_repr(&elem_repr) {
                         return Err(refuse("runtime-call-collection", &self.name));
@@ -403,7 +400,10 @@ impl FnLowerer<'_> {
         )?;
 
         let out_val = match dst {
-            LiftDest::RuntimeArray { handle, .. } => LoweredValue::RuntimeArray { handle },
+            LiftDest::RuntimeArray { handle, elem_repr } => LoweredValue::RuntimeArray {
+                handle,
+                info: crate::layout::RuntimeArrayInfo::from_elem(elem_repr),
+            },
             LiftDest::BoundedArray {
                 slot, addr, layout, ..
             } => LoweredValue::Physical {

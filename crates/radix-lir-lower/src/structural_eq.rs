@@ -407,8 +407,8 @@ impl FnLowerer<'_> {
             }
             // RuntimeArray vs RuntimeArray
             (
-                LoweredValue::RuntimeArray { handle: lh },
-                LoweredValue::RuntimeArray { handle: rh },
+                LoweredValue::RuntimeArray { handle: lh, .. },
+                LoweredValue::RuntimeArray { handle: rh, .. },
             ) => {
                 let (Some(li), Some(ri)) = (lhs_arr_info, rhs_arr_info) else {
                     return Err(refuse("structural-eq-runtime-array-info", &self.name));

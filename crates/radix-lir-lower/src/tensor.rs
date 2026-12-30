@@ -521,7 +521,7 @@ impl FnLowerer<'_> {
         let Some(op) = shape_op else {
             return Err(refuse("runtime-call-tensor", &self.name));
         };
-        let LoweredValue::RuntimeArray { handle } =
+        let LoweredValue::RuntimeArray { handle, .. } =
             self.lower_typed_operand(op, cursor, completed, None)?
         else {
             return Err(refuse("runtime-call-tensor", &self.name));
@@ -640,8 +640,9 @@ impl FnLowerer<'_> {
                 ptr: self.emit_convert(insts, ConvertOp::Bitcast, bits, Ty::Ptr),
                 kind: *kind,
             }),
-            ValueRepr::RuntimeArray(_) => Ok(LoweredValue::RuntimeArray {
+            ValueRepr::RuntimeArray(info) => Ok(LoweredValue::RuntimeArray {
                 handle: self.emit_convert(insts, ConvertOp::Bitcast, bits, Ty::Ptr),
+                info: info.clone(),
             }),
             _ => Err(refuse("runtime-call-tensor", &self.name)),
         }
@@ -781,7 +782,9 @@ impl FnLowerer<'_> {
         )?;
         let idx_val = self.lower_typed_operand(idx_op, cursor, completed, None)?;
         let (index, is_coord_list) = match idx_val {
-            LoweredValue::RuntimeArray { handle: list_ptr } => (list_ptr, true),
+            LoweredValue::RuntimeArray {
+                handle: list_ptr, ..
+            } => (list_ptr, true),
             LoweredValue::Scalar(v, info) => {
                 let i64_idx = self.widen_scalar(&mut cursor.insts, v, info, Ty::I64);
                 (i64_idx, false)
@@ -1513,8 +1516,9 @@ impl FnLowerer<'_> {
                 resolve_type(self.types, dst_elem_peeled),
                 Type::Bits(BitsWidth::B8)
             ) || !conv.params.is_empty());
-            let LoweredValue::RuntimeArray { handle: raw_list } =
-                self.lower_typed_operand(arg, cursor, completed, None)?
+            let LoweredValue::RuntimeArray {
+                handle: raw_list, ..
+            } = self.lower_typed_operand(arg, cursor, completed, None)?
             else {
                 return Err(refuse("runtime-call-convert", &self.name));
             };
@@ -1596,9 +1600,10 @@ impl FnLowerer<'_> {
             } else {
                 raw_list
             };
+            let info = self.runtime_array_info_for_ty(MirType::semantic(dst_ty))?;
             self.write_opt_dest(
                 destination,
-                LoweredValue::RuntimeArray { handle: list },
+                LoweredValue::RuntimeArray { handle: list, info },
                 cursor,
                 completed,
             )?;

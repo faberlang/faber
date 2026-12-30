@@ -916,7 +916,7 @@ impl FnLowerer<'_> {
             LoweredValue::Handle { ptr, kind } => self
                 .format_container_handle(ptr, kind, &mut cursor.insts)
                 .ok_or_else(|| refuse("runtime-call-format", &self.name)),
-            LoweredValue::RuntimeArray { handle } => {
+            LoweredValue::RuntimeArray { handle, .. } => {
                 self.render_runtime_array_to_text(handle, opt_ty, ctx, cursor, completed)
             }
             LoweredValue::Physical {
@@ -2102,7 +2102,7 @@ impl FnLowerer<'_> {
                 ptr,
                 kind: HandleKind::Tensor,
             } => Ok(self.emit_valor_tensor(insts, ptr)),
-            LoweredValue::RuntimeArray { handle } => {
+            LoweredValue::RuntimeArray { handle, .. } => {
                 let imp = self.imports.value_array();
                 Ok(self.call_rt_import_val(insts, imp, &[handle], Ty::Ptr))
             }
@@ -2449,7 +2449,7 @@ impl FnLowerer<'_> {
         insts: &mut Vec<Inst>,
     ) -> Result<ValId, LowerError> {
         match val {
-            LoweredValue::Handle { ptr, .. } | LoweredValue::RuntimeArray { handle: ptr } => {
+            LoweredValue::Handle { ptr, .. } | LoweredValue::RuntimeArray { handle: ptr, .. } => {
                 let out = self.alloc_val();
                 insts.push(Inst {
                     results: vec![(out, Ty::I64)],

@@ -195,6 +195,16 @@ pub(crate) struct RuntimeArrayInfo {
     pub(crate) value_kind: u32,
 }
 
+impl RuntimeArrayInfo {
+    pub(crate) fn from_elem(elem: ValueRepr) -> Self {
+        let value_kind = repr_abi_value_kind(&elem);
+        Self {
+            elem: Box::new(elem),
+            value_kind,
+        }
+    }
+}
+
 /// Resolved inline byte layout for a physical aggregate.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct PhysicalLayout {

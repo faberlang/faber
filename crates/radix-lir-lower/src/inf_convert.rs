@@ -1228,7 +1228,7 @@ impl FnLowerer<'_> {
                 Ok(true)
             }
             // `list<b8> / list<u8> -> inf` (honoring `via be|le`)
-            (LoweredValue::RuntimeArray { handle }, ValueRepr::Handle(HandleKind::Inf))
+            (LoweredValue::RuntimeArray { handle, .. }, ValueRepr::Handle(HandleKind::Inf))
                 if matches!(
                     peel_aliases(self.mir_ctx, conv.source_ty.semantic_id())
                         .map(|id| self.types.get(id)),
@@ -1328,7 +1328,10 @@ impl FnLowerer<'_> {
                     self.copy_bytes_to_byte_list(bytes, info.value_kind, cursor, completed)?;
                 self.write_optional_dest(
                     destination,
-                    LoweredValue::RuntimeArray { handle },
+                    LoweredValue::RuntimeArray {
+                        handle,
+                        info: info.clone(),
+                    },
                     cursor,
                     completed,
                 )?;
