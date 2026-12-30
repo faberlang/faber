@@ -2,7 +2,28 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+\subsection*{Entry Point Ownership}
+\texttt{emitters/python/src/main.fab} is the external plugin CLI entry point
+for \texttt{faber-emit-python}. It owns argument dispatch, directory-vs-file
+input selection, top-level error catching, and process exit codes.
+
+\begin{itemize}
+  \item \textbf{Delegation:} protocol framing (capabilities JSON, stdin
+        reading, and structured stderr refusals) lives in \texttt{./protocol};
+        file/package reading, dependency-ordered orchestration, and calls into
+        \texttt{./decl} live in \texttt{./api}.
+  \item \textbf{Verbs:} \texttt{capabilities} / \texttt{--capabilities}
+        prints the protocol descriptor and exits \texttt{0}; \texttt{emit},
+        \texttt{build}, and \texttt{build-files} dispatch to \texttt{./api}
+        (directory inputs invoke package entry points; \texttt{-} or an omitted
+        second argument reads stdin). Invalid invocation exits \texttt{64}, and
+        thrown errors emit a \texttt{python\_unsupported} refusal JSON record
+        and exit \texttt{2}.
+\end{itemize}
+
 +++ faber
+# Plugin CLI entry point for `faber-emit-python`; delegates translation to `./api`.
 import from "norma:console"
 import from "norma:fs"
 import from "norma:process"

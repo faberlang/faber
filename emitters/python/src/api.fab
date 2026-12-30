@@ -1,7 +1,43 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+\subsection*{API Ownership}
+\texttt{emitters/python/src/api.fab} owns the programmatic document and package
+orchestration surface for \texttt{faber-emit-python}. CLI parsing, stdin
+collection, and refusal formatting stay in \texttt{./main} and
+\texttt{./protocol}; HIR-to-Python lowering lives in \texttt{./decl}, module
+naming and artifact framing in \texttt{./layout}, and shared runtime helpers in
+\texttt{./support}.
+
+\subsection*{Single-Document and Package Contracts}
+\begin{itemize}
+  \item \textbf{Single documents:} \texttt{emit\_document} and
+        \texttt{build\_document} both call \texttt{decl.translate} without a
+        package preface; they differ only in \texttt{require\_entry}
+        (\texttt{false} vs.\ \texttt{true}).
+  \item \textbf{Packages:} \texttt{package\_script} decodes
+        \texttt{package.json} under fixed \texttt{package.Limits}
+        (16\,MiB metadata, 4096 modules, 65536 imports/providers), refuses
+        non-empty device documents, reads module documents through
+        \texttt{norma:ir/package\_fs} (64\,MiB cap), rejects missing entries,
+        duplicate or invalid import bindings, and dependency cycles, and
+        translates dependencies in topological order under \texttt{m<i>}
+        prefixes.
+  \item \textbf{Command resolution:} only modules directly imported by the
+        entry register \texttt{state.module\_key(segments)} exports; conflicting
+        mappings fail with \texttt{"ambiguous command module"}.
+  \item \textbf{Output shapes:} \texttt{emit\_package} and
+        \texttt{build\_package} both call \texttt{package\_script(root, false)}
+        and return one concatenated Python script. \texttt{build\_files} wraps
+        output in \texttt{\{"entry":"main.py","files":[...]\}}, splitting
+        \texttt{\_faber\_error.py} and sibling module files only when the
+        package has more than one module.
+\end{itemize}
+
 +++ faber
+# Document and package orchestration API for `faber-emit-python`.
+# CLI dispatch and refusal reporting stay in `./main` and `./protocol`.
 import from "norma:fs"
 import from "norma:ir/package" let package
 import from "norma:ir/package_fs" let package_fs
