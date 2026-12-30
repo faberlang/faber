@@ -17,13 +17,28 @@ the artifact or choose a different target.
 +++ faber
 # Decode a versioned artifact before inspecting any executable nodes.
 import from "norma:ir/document" let ir_document
+import from "norma:hir/envelope"
 import from "norma:crypto"
 import from "norma:encoding"
 import from "norma:sexp"
 
 import from "./hir"
 
-# Positional layout from radix-hir-fhir's schema 169 envelope.
+fn validate_header_version(sexp.Tree tree, signed header) → void ⇥ string {
+    do {
+        envelope.verify_header_version(tree, header)
+    }
+    catch err {
+        match err {
+            case Malformed let reason, ? then throw reason
+            case UnsupportedSchema let reason then throw reason
+            case UnsupportedShape let reason then throw reason
+            case _ then throw "invalid HIR header"
+        }
+    }
+}
+
+# Positional layout from radix-hir-fhir's approved legacy HIR envelope.
 # Empty slots are optional CLI and conversation definitions.
 fn validate_header(sexp.Tree tree) → void ⇥ string {
     let list<string> fields ← ["artifact", "header", "source", "interner", "type-table", "resolved-generic-calls", "tensor-edge-policies", "shape-obligations", "provenance", "kernel-requirements", "discard-exprs", "module", "presentation", "", "resolver", "libraries", "function-facts", "resolved-uses", "lanes", "gpu-builtins", "providers", "contract-roles", "kernel-eligibility", "display-tokens", "", "deprecations", "stamp", "portable-policy", "callable-discipline", "conversion-policy-verdicts", "local-constant-facts"]
@@ -36,13 +51,7 @@ fn validate_header(sexp.Tree tree) → void ⇥ string {
         }
     }
 
-    let _ header ← hir.child(tree, tree.root, 1)
-
-    if ¬ hir.tagged(tree, header, "header", 3) then throw "invalid HIR header"
-
-    if hir.parse_int_atom(tree, hir.child(tree, header, 1)) ≢ 169 then throw "unsupported HIR schema"
-
-    if hir.atom_text(tree, hir.child(tree, header, 2)) ≢ "8636301201451487047" then throw "unsupported HIR wire shape"
+    validate_header_version(tree, hir.child(tree, tree.root, 1))
 }
 
 @ public
@@ -125,6 +134,7 @@ fn decode(string document) → sexp.Tree ⇥ string {
 }
 
 +++ faber test
+import from "norma:hir/envelope"
 import from "./artifact" let { decode }
 
 fn decode_error(string document) → string {
@@ -137,7 +147,26 @@ fn decode_error(string document) → string {
     }
 }
 
+fn envelope_fixture(string header) → string {
+    let string body ← "(artifact § (source) (interner) (type-table (types)) (resolved-generic-calls) (tensor-edge-policies) (shape-obligations) (provenance) (kernel-requirements) (discard-exprs) (module (items) #nil (annotations) #nil #false) (presentation) #nil (resolver) (libraries) (function-facts) (resolved-uses) (lanes) (gpu-builtins) (providers) (contract-roles) (kernel-eligibility) (display-tokens) #nil (deprecations) (stamp) (portable-policy) (callable-discipline) (conversion-policy-verdicts) (local-constant-facts))"(header)
+    return "+++ sexp hir\n§\n"(body)
+}
+
 describe "Blood HIR envelope" {
+    test "accepts the approved schema and shape" {
+        let string header ← "(header § §)"(envelope.schema_version(), envelope.shape_hash())
+        assert decode_error(envelope_fixture(header)) ≡ "accepted"
+    }
+
+    test "rejects stale schema 169" {
+        assert decode_error(envelope_fixture("(header 169 8636301201451487047)")) ≡ "unsupported HIR schema"
+    }
+
+    test "rejects mismatched shape for approved schema" {
+        let string header ← "(header § 8636301201451487047)"(envelope.schema_version())
+        assert decode_error(envelope_fixture(header)) ≡ "unsupported HIR shape"
+    }
+
     test "rejects absent and malformed documents" {
         assert decode_error("") ≢ "accepted"
     }

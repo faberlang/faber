@@ -11,6 +11,7 @@ import from "norma:console"
 import from "norma:crypto"
 import from "norma:encoding"
 import from "norma:fs"
+import from "norma:hir/envelope"
 import from "norma:ir/document"
 import from "norma:json"
 import from "norma:process"
@@ -185,14 +186,17 @@ fn verify(string faber, string plugin, string root, string scratch) → void ⇥
 
     if captext ≢ checked(caps_alias) then throw "capabilities differ"
 
-    for from [«"protocol_version":1», «"output_extension":"blood"», «"input_tiers":["hir"]», «"hir":169», «"supports_package":false», «"supports_build":false», «"supports_run":false»] let field {
+    for from [«"protocol_version":1», «"output_extension":"blood"», «"input_tiers":["hir"]», «"hir":§»(envelope.schema_version()), «"supports_package":false», «"supports_build":false», «"supports_run":false»] let field {
         if ¬ captext.contains(field) then throw "missing capability: §"(field)
     }
 
     let json parsed ← json.parse(captext)
     let value metadata ↤ parsed
+    let value schemas ← value.get(metadata, "schema_versions")
 
     if value.get(metadata, "target") ↦ string ⊥ "" ≢ "blood" then throw "wrong capability target"
+
+    if value.get(schemas, "hir") ↦ signed ⊥ -1 ≢ envelope.schema_version() then throw "wrong capability HIR schema"
 
     let string fixture ← fs.join([root, "emitters", "blood", "tests", "fixtures", "protocol", "unsupported.fab"])
     let string hir ← checked(invoke([faber, "emit", "--target", "hir", fixture], root, "", env))
@@ -219,8 +223,13 @@ fn verify(string faber, string plugin, string root, string scratch) → void ⇥
     }
 
     let string body ← hir_body(hir)
-    let string wrong_schema ← redigest(mutate(body, "(header 169 ", "(header 999 "))
+    let string current_header ← "(header § §)"(envelope.schema_version(), envelope.shape_hash())
+    let string wrong_schema ← redigest(mutate(body, "(header § "(envelope.schema_version()), "(header 999 "))
     refusal(invoke([plugin, "emit"], root, wrong_schema, env), 65, "blood_schema_error")
+    let string stale_schema ← redigest(mutate(body, current_header, "(header 169 8636301201451487047)"))
+    refusal(invoke([plugin, "emit"], root, stale_schema, env), 65, "blood_schema_error")
+    let string wrong_shape ← redigest(mutate(body, current_header, "(header § 8636301201451487047)"(envelope.schema_version())))
+    refusal(invoke([plugin, "emit"], root, wrong_shape, env), 65, "blood_schema_error")
     let list<b8> body_bytes ↤ body
     let string prefix ↤ body_bytes[0 ‥ body_bytes.length() - 2]
     let string duplicate ← redigest(prefix + " (module) )\n")
