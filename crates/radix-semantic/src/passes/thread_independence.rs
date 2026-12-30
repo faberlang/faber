@@ -1943,12 +1943,27 @@ impl BodyProof<'_> {
         write: bool,
         span: Span,
     ) {
-        let composed = self
+        let composed: Vec<Coordinate> = self
             .stack
             .iter()
             .flat_map(|&index| self.loops[index].coords.clone())
             .collect();
-        let coords = coords.and_then(|coords| self.map_coords(coords));
+        // Reads alone may keep a helper-local counted suffix (a live serial
+        // binder absent from the frame) beside the substituted caller
+        // coordinates; writes keep the fail-closed mapping, and the later
+        // certified-row check still decides whether the read stays inside
+        // the lane-owned row.
+        let coords = coords.and_then(|coords| {
+            if write {
+                self.map_coords(coords)
+            } else {
+                let lane_vars: Vec<DefId> = composed
+                    .iter()
+                    .filter_map(Coordinate::plain_variable)
+                    .collect();
+                self.map_read_coords(coords, &self.serial_binders, &lane_vars)
+            }
+        });
         self.accesses.push(Access {
             facts,
             coords,
