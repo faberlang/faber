@@ -1,3 +1,3 @@
-Derive Ed25519 public keys from seeds
+Extract remapped validation into a submodule
 
-Add RFC 8032 public-key derivation and corpus vectors.
+Move RemappedValidation, its merge/apply logic, and the linked-unit collection helpers out of lower.rs into lower_remapped_validation.rs, bringing lower.rs back under its frozen file-hygiene ceiling.
