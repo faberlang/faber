@@ -163,6 +163,115 @@ impl<'a> FnLowerer<'a> {
         }
     }
 
+    fn narrow_i128_index_to_i64(
+        &mut self,
+        idx_val: ValId,
+        idx_info: crate::ScalarInfo,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> ValId {
+        // Match CLIF `operand.rs`: reject wide indices outside signed `i64` carrier first
+        // with `integer index out of range` before checking live collection length.
+        let max_i64 = self.emit_const(&mut cursor.insts, Constant::I128(i128::from(i64::MAX)));
+        let out_of_i64 = if idx_info.is_signed_int() {
+            let min_i64 = self.emit_const(&mut cursor.insts, Constant::I128(i128::from(i64::MIN)));
+            let below = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx_val, min_i64);
+            let above = self.emit_cmp(&mut cursor.insts, CmpOp::SGt, idx_val, max_i64);
+            self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, below, above)
+        } else {
+            self.emit_cmp(&mut cursor.insts, CmpOp::UGt, idx_val, max_i64)
+        };
+        self.emit_message_trap_branch(
+            cursor,
+            completed,
+            out_of_i64,
+            INTEGER_INDEX_OUT_OF_RANGE,
+            TRAP_KIND_PROGRAM_LOGIC,
+            TrapKind::ProgramLogic,
+        );
+        self.emit_convert(&mut cursor.insts, ConvertOp::Trunc, idx_val, Ty::I64)
+    }
+
+    fn narrow_i128_index_fits_i64_opt(
+        &mut self,
+        idx_val: ValId,
+        idx_info: crate::ScalarInfo,
+        cursor: &mut BlockCursor,
+    ) -> ValId {
+        let max_i64 = self.emit_const(&mut cursor.insts, Constant::I128(i128::from(i64::MAX)));
+        let fits = if idx_info.is_signed_int() {
+            let zero = self.emit_const(&mut cursor.insts, Constant::I128(0));
+            let ge_zero = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, idx_val, zero);
+            let le_max = self.emit_cmp(&mut cursor.insts, CmpOp::SLe, idx_val, max_i64);
+            self.emit_bit(&mut cursor.insts, BitOp::And, Ty::I8, ge_zero, le_max)
+        } else {
+            self.emit_cmp(&mut cursor.insts, CmpOp::ULe, idx_val, max_i64)
+        };
+        let trunc = self.emit_convert(&mut cursor.insts, ConvertOp::Trunc, idx_val, Ty::I64);
+        let neg_one = self.emit_const(&mut cursor.insts, Constant::I64(-1));
+        let sel = self.alloc_val();
+        cursor.insts.push(Inst {
+            results: vec![(sel, Ty::I64)],
+            op: Op::Select {
+                cond: fits,
+                when_true: trunc,
+                when_false: neg_one,
+            },
+        });
+        sel
+    }
+
+    fn narrow_index_to_i64(
+        &mut self,
+        idx_val: LoweredValue,
+        refuse_reason: &'static str,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        match idx_val {
+            LoweredValue::Scalar(scalar_val, idx_info) if idx_info.ty.is_int() => {
+                if idx_info.ty == Ty::I128 {
+                    Ok(self.narrow_i128_index_to_i64(scalar_val, idx_info, cursor, completed))
+                } else {
+                    Ok(self.fit_extend(&mut cursor.insts, scalar_val, idx_info, Ty::I64))
+                }
+            }
+            LoweredValue::Physical {
+                addr: waddr,
+                layout,
+                ..
+            } if crate::wide::wide_spec(&layout).is_some() => {
+                Ok(self.narrow_wide_index_to_i64(waddr, cursor, completed))
+            }
+            _ => Err(refuse(refuse_reason, &self.name)),
+        }
+    }
+
+    fn narrow_index_fits_i64_opt(
+        &mut self,
+        idx_val: LoweredValue,
+        refuse_reason: &'static str,
+        cursor: &mut BlockCursor,
+    ) -> Result<ValId, LowerError> {
+        match idx_val {
+            LoweredValue::Scalar(scalar_val, idx_info) if idx_info.ty.is_int() => {
+                if idx_info.ty == Ty::I128 {
+                    Ok(self.narrow_i128_index_fits_i64_opt(scalar_val, idx_info, cursor))
+                } else {
+                    Ok(self.fit_extend(&mut cursor.insts, scalar_val, idx_info, Ty::I64))
+                }
+            }
+            LoweredValue::Physical {
+                addr: waddr,
+                layout,
+                ..
+            } if crate::wide::wide_spec(&layout).is_some() => {
+                Ok(self.narrow_wide_index_fits_i64_opt(waddr, cursor))
+            }
+            _ => Err(refuse(refuse_reason, &self.name)),
+        }
+    }
+
     fn emit_runtime_index_check(
         &mut self,
         handle: ValId,
@@ -172,35 +281,12 @@ impl<'a> FnLowerer<'a> {
         completed: &mut Vec<Block>,
     ) -> ValId {
         let live_len = self.emit_array_length(&mut cursor.insts, handle);
-        let (oob, idx_i64) = if idx_info.ty == Ty::I128 {
-            // Match CLIF `operand.rs`: reject wide indices outside signed `i64` carrier first
-            // with `integer index out of range` before checking live array length.
-            let max_i64 = self.emit_const(&mut cursor.insts, Constant::I128(i128::from(i64::MAX)));
-            let out_of_i64 = if idx_info.is_signed_int() {
-                let min_i64 =
-                    self.emit_const(&mut cursor.insts, Constant::I128(i128::from(i64::MIN)));
-                let below = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx_val, min_i64);
-                let above = self.emit_cmp(&mut cursor.insts, CmpOp::SGt, idx_val, max_i64);
-                self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, below, above)
-            } else {
-                self.emit_cmp(&mut cursor.insts, CmpOp::UGt, idx_val, max_i64)
-            };
-            self.emit_message_trap_branch(
-                cursor,
-                completed,
-                out_of_i64,
-                INTEGER_INDEX_OUT_OF_RANGE,
-                TRAP_KIND_PROGRAM_LOGIC,
-                TrapKind::ProgramLogic,
-            );
-            let idx_i64 = self.emit_convert(&mut cursor.insts, ConvertOp::Trunc, idx_val, Ty::I64);
-            let oob = self.emit_cmp(&mut cursor.insts, CmpOp::UGe, idx_i64, live_len);
-            (oob, idx_i64)
+        let idx_i64 = if idx_info.ty == Ty::I128 {
+            self.narrow_i128_index_to_i64(idx_val, idx_info, cursor, completed)
         } else {
-            let idx_i64 = self.fit_extend(&mut cursor.insts, idx_val, idx_info, Ty::I64);
-            let oob = self.emit_cmp(&mut cursor.insts, CmpOp::UGe, idx_i64, live_len);
-            (oob, idx_i64)
+            self.fit_extend(&mut cursor.insts, idx_val, idx_info, Ty::I64)
         };
+        let oob = self.emit_cmp(&mut cursor.insts, CmpOp::UGe, idx_i64, live_len);
         self.emit_trap_branch(cursor, completed, oob, TrapKind::IndexOutOfBounds);
         idx_i64
     }
@@ -225,22 +311,18 @@ impl<'a> FnLowerer<'a> {
             raw_ptr
         };
         let idx_val = self.lower_typed_operand(idx_op, cursor, completed, None)?;
-        let res_text = match idx_val {
-            LoweredValue::Handle {
-                ptr: iv_ptr,
-                kind: HandleKind::Interval,
-            } => {
-                let imp = self.imports.text_range();
-                self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr, iv_ptr], Ty::Ptr)
-            }
-            LoweredValue::Scalar(scalar_val, idx_info)
-                if idx_info.ty.is_int() && idx_info.ty != Ty::I128 =>
-            {
-                let idx_i64 = self.fit_extend(&mut cursor.insts, scalar_val, idx_info, Ty::I64);
-                let imp = self.imports.text_index();
-                self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr, idx_i64], Ty::Ptr)
-            }
-            _ => return Err(refuse("non-int-text-index", &self.name)),
+        let res_text = if let LoweredValue::Handle {
+            ptr: iv_ptr,
+            kind: HandleKind::Interval,
+        } = idx_val
+        {
+            let imp = self.imports.text_range();
+            self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr, iv_ptr], Ty::Ptr)
+        } else {
+            let idx_i64 =
+                self.narrow_index_to_i64(idx_val, "non-int-text-index", cursor, completed)?;
+            let imp = self.imports.text_index();
+            self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr, idx_i64], Ty::Ptr)
         };
         let out_ptr = if kind == HandleKind::Ascii {
             let imp = self.imports.ascii_from_text();
@@ -296,51 +378,7 @@ impl<'a> FnLowerer<'a> {
             })
         );
         if is_opt {
-            let idx = match idx_val {
-                LoweredValue::Scalar(scalar_val, idx_info) if idx_info.ty.is_int() => {
-                    if idx_info.ty == Ty::I128 {
-                        let max_i64 = self
-                            .emit_const(&mut cursor.insts, Constant::I128(i128::from(i64::MAX)));
-                        let fits = if idx_info.is_signed_int() {
-                            let zero = self.emit_const(&mut cursor.insts, Constant::I128(0));
-                            let ge_zero =
-                                self.emit_cmp(&mut cursor.insts, CmpOp::SGe, scalar_val, zero);
-                            let le_max =
-                                self.emit_cmp(&mut cursor.insts, CmpOp::SLe, scalar_val, max_i64);
-                            self.emit_bit(&mut cursor.insts, BitOp::And, Ty::I8, ge_zero, le_max)
-                        } else {
-                            self.emit_cmp(&mut cursor.insts, CmpOp::ULe, scalar_val, max_i64)
-                        };
-                        let trunc = self.emit_convert(
-                            &mut cursor.insts,
-                            ConvertOp::Trunc,
-                            scalar_val,
-                            Ty::I64,
-                        );
-                        let neg_one = self.emit_const(&mut cursor.insts, Constant::I64(-1));
-                        let sel = self.alloc_val();
-                        cursor.insts.push(Inst {
-                            results: vec![(sel, Ty::I64)],
-                            op: Op::Select {
-                                cond: fits,
-                                when_true: trunc,
-                                when_false: neg_one,
-                            },
-                        });
-                        sel
-                    } else {
-                        self.fit_extend(&mut cursor.insts, scalar_val, idx_info, Ty::I64)
-                    }
-                }
-                LoweredValue::Physical {
-                    addr: waddr,
-                    layout,
-                    ..
-                } if crate::wide::wide_spec(&layout).is_some() => {
-                    self.narrow_wide_index_fits_i64_opt(waddr, cursor)
-                }
-                _ => return Err(refuse("runtime-call-collection", &self.name)),
-            };
+            let idx = self.narrow_index_fits_i64_opt(idx_val, "runtime-call-collection", cursor)?;
             self.emit_array_opt_result(
                 destination,
                 handle,
@@ -411,13 +449,6 @@ impl<'a> FnLowerer<'a> {
                 completed,
             );
         }
-        let LoweredValue::Scalar(scalar_val, idx_info) = idx_val else {
-            return Err(refuse("runtime-call-collection", &self.name));
-        };
-        if !idx_info.ty.is_int() || idx_info.ty == Ty::I128 {
-            return Err(refuse("runtime-call-collection", &self.name));
-        }
-        let idx = self.fit_extend(&mut cursor.insts, scalar_val, idx_info, Ty::I64);
         if let ValueRepr::Physical(layout) = &dst_repr
             && let AggregateLayoutKind::Option {
                 payload,
@@ -425,6 +456,7 @@ impl<'a> FnLowerer<'a> {
                 ..
             } = &layout.kind
         {
+            let idx = self.narrow_index_fits_i64_opt(idx_val, "runtime-call-collection", cursor)?;
             let imp = self.imports.text_index_opt();
             let ch_ptr = self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr, idx], Ty::Ptr);
             let null = self.emit_const(&mut cursor.insts, Constant::NullPtr);
@@ -457,6 +489,8 @@ impl<'a> FnLowerer<'a> {
                 completed,
             )
         } else {
+            let idx =
+                self.narrow_index_to_i64(idx_val, "runtime-call-collection", cursor, completed)?;
             let imp = self.imports.text_index();
             let res_text =
                 self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr, idx], Ty::Ptr);

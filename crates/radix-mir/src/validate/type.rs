@@ -729,7 +729,7 @@ impl Validator<'_, '_> {
                 );
                 return self.primitive(Primitive::String);
             }
-            self.require_numerus_index(index, span, "string index is not int");
+            self.require_list_index(index, span, "string index is not int");
         }
         if let Some(id) = self.context.types.find_bounded_string_one() {
             MirType::semantic(id)
@@ -756,7 +756,7 @@ impl Validator<'_, '_> {
                 );
                 return self.primitive(Primitive::Ascii);
             }
-            self.require_numerus_index(index, span, "ascii index is not int");
+            self.require_list_index(index, span, "ascii index is not int");
         }
         if let Some(id) = self.context.types.find_bounded_ascii_one() {
             MirType::semantic(id)
