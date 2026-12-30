@@ -250,6 +250,9 @@ pub(super) fn generate_call_expr(
             } else {
                 generate_expr(codegen, callee, writer)?;
             }
+            Ok(())
+        },
+        |writer| {
             let prev_shim = codegen.in_boxed_rebind_shim_call.replace(use_boxed_shim);
             let res = if positional_package_call {
                 write_positional_call_arguments_with_trailing(

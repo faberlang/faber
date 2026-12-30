@@ -514,6 +514,9 @@ pub(super) fn generate_method_call_expr(
             |writer| {
                 writer.write("self.");
                 writer.write(&crate::ident::swift_ident(method_name));
+                Ok(())
+            },
+            |writer| {
                 write_typed_call_arguments(codegen, method_def, args, labels, param_tys, writer)
             },
             writer,
@@ -551,8 +554,9 @@ pub(super) fn generate_method_call_expr(
             generate_narrowed_use_expr(codegen, receiver, writer)?;
             writer.write(".");
             writer.write(&crate::ident::swift_ident(method_name));
-            write_typed_call_arguments(codegen, method_def, args, labels, param_tys, writer)
+            Ok(())
         },
+        |writer| write_typed_call_arguments(codegen, method_def, args, labels, param_tys, writer),
         writer,
     );
     if method_unhandled && !temp_args.is_empty() {
