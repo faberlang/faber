@@ -1078,12 +1078,54 @@ pub(super) fn package_analysis_config(
     config
 }
 
+/// Compute the `source_identity.content_hash` matching standalone
+/// `prepare_executable_hir_artifact` and document emission for a single-file
+/// preflight node.
+///
+/// Returns `None` when source cannot be read/peeled or when automatic preflight
+/// selection did not capture import digests for a file with imports, signaling
+/// the caller to fall back to standalone preparation.
+#[cfg(all(feature = "hir-fhir", feature = "mir-clif"))]
+fn single_file_portable_hir_content_hash(
+    input: &str,
+    node: &radix::program::analyze::AnalyzedProgramNode,
+) -> Option<String> {
+    let raw_source = std::fs::read_to_string(&node.path).ok()?;
+    let peeled = radix::module::driver::peel_raw_source(input, &raw_source).ok()?;
+    if !peeled.has_program {
+        return Some(String::new());
+    }
+    if let Some(digests) = node.portable_hir_import_digests.as_deref() {
+        return Some(radix::module::driver::portable_hir_freshness_stamp(
+            peeled.body,
+            digests,
+        ));
+    }
+    let has_imports = node
+        .analysis
+        .hir
+        .items
+        .iter()
+        .any(|item| matches!(item.kind, radix::module::hir::HirItemKind::Import(_)))
+        || !node.expanded_library_imports.is_empty()
+        || !node.analysis.provider_units.is_empty();
+    if has_imports {
+        return None;
+    }
+    Some(radix::module::driver::portable_hir_freshness_stamp(
+        peeled.body,
+        &[],
+    ))
+}
+
 /// Reuse a single-file preflight analysis to build a validated in-memory
 /// [`radix_hir_fhir::HirArtifact`] without re-analyzing the source file.
 ///
 /// Returns `Ok(None)` whenever the retained preflight package does not match
-/// the exact config key or belongs to a manifest-backed package (where
-/// standalone emission may apply manifest diagnostic/kernel overrides).
+/// the exact config key, belongs to a manifest-backed package (where
+/// standalone emission may apply manifest diagnostic/kernel overrides), or
+/// cannot produce a `source_identity.content_hash` matching standalone and
+/// document emission.
 #[cfg(all(feature = "hir-fhir", feature = "mir-clif"))]
 pub(super) fn prepare_sealed_single_hir_from_preflight(
     input: &str,
@@ -1109,6 +1151,15 @@ pub(super) fn prepare_sealed_single_hir_from_preflight(
     if package.spec.manifest_backed {
         return Ok(None);
     }
+    let Some(entry_id) = package.entry.as_ref() else {
+        return Ok(None);
+    };
+    let Some(entry_node) = package.nodes.get(entry_id) else {
+        return Ok(None);
+    };
+    let Some(content_hash) = single_file_portable_hir_content_hash(input, entry_node) else {
+        return Ok(None);
+    };
     radix::program::qualify::evaluate_emitter_initializers(&mut package, &config)
         .map_err(diagnostics)?;
     for diagnostic in &package.diagnostics {
@@ -1120,11 +1171,12 @@ pub(super) fn prepare_sealed_single_hir_from_preflight(
     let Some(node) = package.nodes.get(entry_id) else {
         return Ok(None);
     };
-    let artifact = radix::services::prepare_portable_hir_package_artifact(
+    let artifact = radix::services::prepare_portable_hir_package_artifact_with_content_hash(
         input,
         &node.analysis,
         &config,
         host_float_widen,
+        &content_hash,
     )
     .map_err(diagnostics)?;
     Ok(Some(artifact))

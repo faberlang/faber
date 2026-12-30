@@ -397,7 +397,24 @@ pub fn prepare_portable_hir_package_artifact(
     config: &Config,
     host_float_widen: bool,
 ) -> Result<radix_hir_fhir::HirArtifact, Vec<Diagnostic>> {
-    prepare_portable_hir_package_artifact_with_omitted_providers(name, unit, config, host_float_widen, None)
+    prepare_portable_hir_package_artifact_inner(name, unit, config, host_float_widen, None, "")
+}
+
+/// Build and validate a [`radix_hir_fhir::HirArtifact`] for a package-analyzed
+/// module with an explicit `source_identity.content_hash`, without S-expression
+/// serialization.
+///
+/// # Errors
+/// Returns diagnostics if the analyzed module, carried provider, validation, or
+/// host-float adaptation fails.
+pub fn prepare_portable_hir_package_artifact_with_content_hash(
+    name: &str,
+    unit: &AnalyzedModule,
+    config: &Config,
+    host_float_widen: bool,
+    content_hash: &str,
+) -> Result<radix_hir_fhir::HirArtifact, Vec<Diagnostic>> {
+    prepare_portable_hir_package_artifact_inner(name, unit, config, host_float_widen, None, content_hash)
 }
 
 /// Build and validate a [`radix_hir_fhir::HirArtifact`] for a package-analyzed
@@ -414,6 +431,17 @@ pub fn prepare_portable_hir_package_artifact_with_omitted_providers(
     host_float_widen: bool,
     omitted_providers: Option<&BTreeSet<String>>,
 ) -> Result<radix_hir_fhir::HirArtifact, Vec<Diagnostic>> {
+    prepare_portable_hir_package_artifact_inner(name, unit, config, host_float_widen, omitted_providers, "")
+}
+
+fn prepare_portable_hir_package_artifact_inner(
+    name: &str,
+    unit: &AnalyzedModule,
+    config: &Config,
+    host_float_widen: bool,
+    omitted_providers: Option<&BTreeSet<String>>,
+    content_hash: &str,
+) -> Result<radix_hir_fhir::HirArtifact, Vec<Diagnostic>> {
     if unit.diagnostics.iter().any(Diagnostic::is_error) {
         return Err(unit.diagnostics.clone());
     }
@@ -422,8 +450,10 @@ pub fn prepare_portable_hir_package_artifact_with_omitted_providers(
     check_provider_units_healthy_filtered(name, &unit.provider_units, filter)?;
     let relative_path = portable_relative_path(name);
     let mut artifact = match filter {
-        Some(omitted) => crate::hir::serialize::from_analyzed_with_omitted_providers(unit, "", &relative_path, omitted),
-        None => crate::hir::serialize::from_analyzed(unit, "", &relative_path),
+        Some(omitted) => {
+            crate::hir::serialize::from_analyzed_with_omitted_providers(unit, content_hash, &relative_path, omitted)
+        }
+        None => crate::hir::serialize::from_analyzed(unit, content_hash, &relative_path),
     };
     artifact.analysis_stamp = 0;
     radix_hir_fhir::validate_hir_artifact(&artifact).map_err(|error| {
