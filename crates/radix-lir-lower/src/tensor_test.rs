@@ -154,6 +154,25 @@ fn run_with_host(program: &Program, host: &mut TensorMockHost) -> Outcome {
     run(&checked, FuncId(0), &[Scalar::Ptr(0x1000)], host).expect("oracle run should succeed")
 }
 
+fn checked_tensor_flat_index(shape: &[i64], coords: &[i64]) -> Result<usize, TrapKind> {
+    if coords.len() != shape.len() {
+        return Err(TrapKind::ProgramLogic);
+    }
+    let mut flat = 0usize;
+    for (&coord, &extent) in coords.iter().zip(shape.iter()) {
+        if coord < 0 || coord >= extent {
+            return Err(TrapKind::ProgramLogic);
+        }
+        let dim = usize::try_from(extent).map_err(|_| TrapKind::ProgramLogic)?;
+        let c = usize::try_from(coord).map_err(|_| TrapKind::ProgramLogic)?;
+        flat = flat
+            .checked_mul(dim)
+            .and_then(|base| base.checked_add(c))
+            .ok_or(TrapKind::ProgramLogic)?;
+    }
+    Ok(flat)
+}
+
 #[derive(Default)]
 struct TensorMockHost {
     next_handle: i64,
@@ -315,16 +334,22 @@ impl RuntimeHost for TensorMockHost {
             }
             SYMBOL_TENSOR_GET => {
                 let coords = self.arrays.get(&ptr_at(2)).cloned().unwrap_or_default();
-                let (_, shape, data) = self.tensors.get(&i64_at(1)).cloned().unwrap();
-                let flat = coords[0] * shape[1] + coords[1];
-                Ok(Some(Scalar::I64(data[flat as usize])))
+                let (_, shape, data) = self
+                    .tensors
+                    .get(&i64_at(1))
+                    .cloned()
+                    .ok_or(TrapKind::ProgramLogic)?;
+                let flat = checked_tensor_flat_index(&shape, &coords)?;
+                Ok(Some(Scalar::I64(data[flat])))
             }
             SYMBOL_TENSOR_SET => {
                 let coords = self.arrays.get(&ptr_at(2)).cloned().unwrap_or_default();
                 let v = i64_at(4);
-                if let Some((_, shape, data)) = self.tensors.get_mut(&i64_at(1)) {
-                    data[(coords[0] * shape[1] + coords[1]) as usize] = v;
-                }
+                let Some((_, shape, data)) = self.tensors.get_mut(&i64_at(1)) else {
+                    return Err(TrapKind::ProgramLogic);
+                };
+                let flat = checked_tensor_flat_index(shape, &coords)?;
+                data[flat] = v;
                 Ok(None)
             }
             SYMBOL_TENSOR_LIFT | SYMBOL_TENSOR_ARITHMETIC => {
@@ -1773,6 +1798,359 @@ fn tensor_create_dynamic_shape_runtime_array_preserves_extent_checks_oracle() {
         run_with_host(&lir_neg, &mut host_neg),
         Outcome::Trapped {
             kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
+}
+
+fn make_coord_array(dst: u32, arr_ty: MirType, coords: Vec<MirOperand>) -> MirStatement {
+    MirStatement {
+        kind: MirStatementKind::Construct {
+            destination: MirPlace::local(MirLocalId(dst)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Array,
+                ty: arr_ty,
+                fields: MirAggregateFields::Ordered(
+                    coords.into_iter().map(MirAggregateItem::Operand).collect(),
+                ),
+            },
+        },
+        span: span(),
+    }
+}
+
+fn make_float_tensor_2x2(
+    grid: u32,
+    tf64: MirType,
+    flat_tmp: u32,
+    shape_tmp: u32,
+    list_f64: MirType,
+    list_i64: MirType,
+) -> Vec<MirStatement> {
+    vec![
+        MirStatement {
+            kind: MirStatementKind::Construct {
+                destination: MirPlace::local(MirLocalId(flat_tmp)),
+                aggregate: MirAggregate {
+                    kind: MirAggregateKind::Array,
+                    ty: list_f64,
+                    fields: MirAggregateFields::Ordered(
+                        [0.0, 0.0, 0.0, 0.0]
+                            .into_iter()
+                            .map(|f| {
+                                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Float(
+                                    f,
+                                )))
+                            })
+                            .collect(),
+                    ),
+                },
+            },
+            span: span(),
+        },
+        make_array(shape_tmp, list_i64, &[2, 2]),
+        MirStatement {
+            kind: MirStatementKind::Construct {
+                destination: MirPlace::local(MirLocalId(grid)),
+                aggregate: MirAggregate {
+                    kind: MirAggregateKind::Tensor,
+                    ty: tf64,
+                    fields: MirAggregateFields::Ordered(vec![]),
+                },
+            },
+            span: span(),
+        },
+        rt_call(
+            Some(grid),
+            MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat),
+            vec![loc(grid), loc(flat_tmp), loc(shape_tmp)],
+            tf64,
+        ),
+    ]
+}
+
+#[test]
+fn tensor_inline_bounded_array_coords_read_and_write_oracle() {
+    let mut types = TypeTable::new();
+    let i64_ty = types.primitive(Primitive::Int);
+    let i32_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I32));
+    let f64_ty = types.primitive(Primitive::Float);
+    let two = types.intern_index(IndexExpr::Literal(2));
+    let shape_2x2 = types.intern_index(IndexExpr::Tuple(vec![two, two]));
+    let tf64 = MirType::semantic(types.intern(Type::Tensor(f64_ty, shape_2x2)));
+    let list_f64 = MirType::semantic(types.intern(Type::Array(f64_ty)));
+    let list_i64 = MirType::semantic(types.intern(Type::Array(i64_ty)));
+    let bounded_i64 = MirType::semantic(types.intern(Type::BoundedArray {
+        element: i64_ty,
+        capacity: two,
+    }));
+    let bounded_i32 = MirType::semantic(types.intern(Type::BoundedArray {
+        element: i32_ty,
+        capacity: two,
+    }));
+    let i_ty = MirType::semantic(i64_ty);
+    let f_ty = MirType::semantic(f64_ty);
+    let b_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    let v_ty = MirType::semantic(types.primitive(Primitive::Void));
+
+    let assert_cell_eq = |cell_tmp: u32, cond_tmp: u32, expected: f64| -> Vec<MirStatement> {
+        vec![
+            assign_val(
+                cond_tmp,
+                b_ty,
+                MirValueKind::Binary {
+                    op: MirBinOp::Eq,
+                    lhs: loc(cell_tmp),
+                    rhs: MirOperand::Constant(MirConstant::Float(expected)),
+                },
+            ),
+            rt_call(None, MirIntrinsic::Assert, vec![loc(cond_tmp)], v_ty),
+        ]
+    };
+
+    let mut stmts = make_float_tensor_2x2(0, tf64, 1, 2, list_f64, list_i64);
+    // Named list<signed> write `grid[ix] = 2.0`, inline BoundedArray read `grid[[0, 1]] == 2.0`.
+    stmts.push(make_array(3, list_i64, &[0, 1]));
+    stmts.push(rt_call(
+        None,
+        MirIntrinsic::Collection(MirCollectionOp::TensorSet),
+        vec![
+            loc(0),
+            loc(3),
+            MirOperand::Constant(MirConstant::Float(2.0)),
+        ],
+        v_ty,
+    ));
+    stmts.push(make_array(4, bounded_i64, &[0, 1]));
+    stmts.push(rt_call(
+        Some(5),
+        MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+        vec![loc(0), loc(4)],
+        f_ty,
+    ));
+    stmts.extend(assert_cell_eq(5, 6, 2.0));
+
+    // Inline BoundedArray write `grid[[1, 0]] = 5.0`, named list<signed> read `grid[ix2] == 5.0`.
+    stmts.push(make_array(4, bounded_i64, &[1, 0]));
+    stmts.push(rt_call(
+        None,
+        MirIntrinsic::Collection(MirCollectionOp::TensorSet),
+        vec![
+            loc(0),
+            loc(4),
+            MirOperand::Constant(MirConstant::Float(5.0)),
+        ],
+        v_ty,
+    ));
+    stmts.push(make_array(3, list_i64, &[1, 0]));
+    stmts.push(rt_call(
+        Some(5),
+        MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+        vec![loc(0), loc(3)],
+        f_ty,
+    ));
+    stmts.extend(assert_cell_eq(5, 6, 5.0));
+
+    // Dynamic variable coordinate updates `grid[[row, 0]] = 3.0` then `row = 1; grid[[row, 1]] = 7.0`.
+    stmts.push(assign_val(
+        7,
+        i_ty,
+        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+    ));
+    stmts.push(make_coord_array(
+        4,
+        bounded_i64,
+        vec![loc(7), MirOperand::Constant(MirConstant::Int(0))],
+    ));
+    stmts.push(rt_call(
+        None,
+        MirIntrinsic::Collection(MirCollectionOp::TensorSet),
+        vec![
+            loc(0),
+            loc(4),
+            MirOperand::Constant(MirConstant::Float(3.0)),
+        ],
+        v_ty,
+    ));
+    stmts.push(assign_val(
+        7,
+        i_ty,
+        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(1))),
+    ));
+    stmts.push(make_coord_array(
+        4,
+        bounded_i64,
+        vec![loc(7), MirOperand::Constant(MirConstant::Int(1))],
+    ));
+    stmts.push(rt_call(
+        None,
+        MirIntrinsic::Collection(MirCollectionOp::TensorSet),
+        vec![
+            loc(0),
+            loc(4),
+            MirOperand::Constant(MirConstant::Float(7.0)),
+        ],
+        v_ty,
+    ));
+    // Verify narrow signed i32 BoundedArray coordinates widen cleanly on read and write.
+    stmts.push(make_array(8, bounded_i32, &[0, 0]));
+    stmts.push(rt_call(
+        Some(5),
+        MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+        vec![loc(0), loc(8)],
+        f_ty,
+    ));
+    stmts.extend(assert_cell_eq(5, 6, 3.0));
+    stmts.push(make_array(8, bounded_i32, &[1, 1]));
+    stmts.push(rt_call(
+        Some(5),
+        MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+        vec![loc(0), loc(8)],
+        f_ty,
+    ));
+    stmts.extend(assert_cell_eq(5, 6, 7.0));
+    // Write via narrow i32 BoundedArray `[0, 0]` = 11.0 and read back.
+    stmts.push(make_array(8, bounded_i32, &[0, 0]));
+    stmts.push(rt_call(
+        None,
+        MirIntrinsic::Collection(MirCollectionOp::TensorSet),
+        vec![
+            loc(0),
+            loc(8),
+            MirOperand::Constant(MirConstant::Float(11.0)),
+        ],
+        v_ty,
+    ));
+    stmts.push(rt_call(
+        Some(5),
+        MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+        vec![loc(0), loc(8)],
+        f_ty,
+    ));
+    stmts.extend(assert_cell_eq(5, 6, 11.0));
+
+    let f = simple_fn(
+        0,
+        vec![
+            local(0, tf64),
+            local(1, list_f64),
+            local(2, list_i64),
+            local(3, list_i64),
+            local(4, bounded_i64),
+            local(5, f_ty),
+            local(6, b_ty),
+            local(7, i_ty),
+            local(8, bounded_i32),
+        ],
+        i_ty,
+        vec![blk(
+            0,
+            stmts,
+            MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(1)))),
+                span: span(),
+            },
+        )],
+    );
+
+    let lir = lower_and_roundtrip(vec![f], types);
+    let mut host = TensorMockHost::default();
+    assert_eq!(
+        run_with_host(&lir, &mut host),
+        Outcome::Returned(vec![Scalar::I64(1)])
+    );
+    let (_, shape, data) = host.tensors.values().next().unwrap();
+    assert_eq!(shape, &[2, 2]);
+    let bits: Vec<i64> = [11.0_f64, 2.0, 5.0, 7.0]
+        .into_iter()
+        .map(|f| f.to_bits() as i64)
+        .collect();
+    assert_eq!(data, &bits);
+}
+
+#[test]
+fn tensor_inline_coords_column_overflow_and_negative_fault_oracle() {
+    let mut types = TypeTable::new();
+    let i64_ty = types.primitive(Primitive::Int);
+    let i32_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I32));
+    let f64_ty = types.primitive(Primitive::Float);
+    let two = types.intern_index(IndexExpr::Literal(2));
+    let shape_2x2 = types.intern_index(IndexExpr::Tuple(vec![two, two]));
+    let tf64 = MirType::semantic(types.intern(Type::Tensor(f64_ty, shape_2x2)));
+    let list_f64 = MirType::semantic(types.intern(Type::Array(f64_ty)));
+    let list_i64 = MirType::semantic(types.intern(Type::Array(i64_ty)));
+    let bounded_i64 = MirType::semantic(types.intern(Type::BoundedArray {
+        element: i64_ty,
+        capacity: two,
+    }));
+    let bounded_i32 = MirType::semantic(types.intern(Type::BoundedArray {
+        element: i32_ty,
+        capacity: two,
+    }));
+    let f_ty = MirType::semantic(f64_ty);
+    let v_ty = MirType::semantic(types.primitive(Primitive::Void));
+
+    let run_case = |coord_ty: MirType, coords: [i64; 2], is_write: bool| -> Outcome {
+        let mut stmts = make_float_tensor_2x2(0, tf64, 1, 2, list_f64, list_i64);
+        stmts.push(make_array(3, coord_ty, &coords));
+        if is_write {
+            stmts.push(rt_call(
+                None,
+                MirIntrinsic::Collection(MirCollectionOp::TensorSet),
+                vec![
+                    loc(0),
+                    loc(3),
+                    MirOperand::Constant(MirConstant::Float(9.0)),
+                ],
+                v_ty,
+            ));
+        } else {
+            stmts.push(rt_call(
+                Some(4),
+                MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                vec![loc(0), loc(3)],
+                f_ty,
+            ));
+        }
+        let f = simple_fn(
+            0,
+            vec![
+                local(0, tf64),
+                local(1, list_f64),
+                local(2, list_i64),
+                local(3, coord_ty),
+                local(4, f_ty),
+            ],
+            v_ty,
+            vec![blk(
+                0,
+                stmts,
+                MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: span(),
+                },
+            )],
+        );
+        let lir = lower_and_roundtrip(vec![f], types.clone());
+        let mut host = TensorMockHost::default();
+        run_with_host(&lir, &mut host)
+    };
+
+    // `[0, 2]` on `[2, 2]` overflows column 2 even though `0 * 2 + 2 = 2` is a valid flat ordinal.
+    for is_write in [false, true] {
+        assert!(matches!(
+            run_case(bounded_i64, [0, 2], is_write),
+            Outcome::Trapped {
+                kind: TrapKind::ProgramLogic,
+                ..
+            }
+        ));
+    }
+    // Negative narrow `i32` coordinate must sign-extend to `-1` and trap.
+    assert!(matches!(
+        run_case(bounded_i32, [-1, 0], false),
+        Outcome::Trapped {
+            kind: TrapKind::ProgramLogic,
             ..
         }
     ));
