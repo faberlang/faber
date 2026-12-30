@@ -2748,8 +2748,16 @@ impl Lowerer<'_> {
             ty: None,
             span,
         };
+        let stmt_id = self.next_hir_id();
+        // `warn` and `debug` lower to the same stderr sink; only this mark
+        // remembers which keyword was authored, so re-emission can restore it.
+        if matches!(stmt.kind, radix_syntax::OutputKind::Debug) {
+            self.presentation
+                .exprs
+                .mark(stmt_id, radix_hir::HirExprMarkKind::DeprecatedDebugOutput);
+        }
         HirStatementKind::Expr(HirExpression {
-            id: self.next_hir_id(),
+            id: stmt_id,
             kind: HirExpressionKind::CopyInto {
                 target: Box::new(target),
                 value: Box::new(value),

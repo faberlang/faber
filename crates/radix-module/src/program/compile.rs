@@ -1171,9 +1171,13 @@ fn try_prepare_portable_dual(
 ///
 /// An existing file delegates to [`prepare_program_module`] with the supplied raw `source`; its
 /// contents are not reread. Other names, directories, and metadata failures return a rewrapped
-/// session with unchanged configuration, an empty contract/provider view, and no package
-/// identities. The name test performs filesystem I/O; unlike in-memory compilation, this entry
-/// deliberately makes a path-shaped diagnostic name opt into discovery when the file exists.
+/// session with unchanged configuration and no package identities. The name test performs
+/// filesystem I/O; unlike in-memory compilation, this entry deliberately makes a path-shaped
+/// diagnostic name opt into discovery when the file exists. Authored-import discovery stays
+/// file-backed, but the hidden deprecated-I/O console edge is installed for an in-memory name
+/// too when the parsed source requires it and the provider resolves: deprecated output forms
+/// lower through that compiler-only module, so without the edge the same source would format
+/// from a real file yet fail analysis from memory.
 ///
 /// # Errors
 ///
@@ -1189,14 +1193,43 @@ pub fn prepare_program_module_for_name(
     if path.is_file() {
         prepare_program_module(path, source, session)
     } else {
+        // Best-effort hidden-console install: any parse or resolution failure
+        // keeps the empty contract below, leaving the source to the driver
+        // exactly as before this edge existed.
+        let mut contract = ImportContract::default();
+        let pack = if session.config.locale_pack_explicit {
+            session.config.locale_pack.clone()
+        } else {
+            frontmatter_locale_pack_from_source(&session.config, name, source)
+                .ok()
+                .flatten()
+                .or_else(|| session.config.locale_pack.clone())
+        };
+        if let Some((program, interner)) =
+            parse_program_for_namespace_exports_with_config(name, source, pack.as_ref(), &session.config)
+            && crate::semantic::deprecated_io::required(&program, &interner).is_some()
+        {
+            install_deprecated_console(
+                session,
+                path,
+                pack.as_ref(),
+                session.config.import_path_templates.as_ref(),
+                &mut contract,
+            );
+            if !contract.import_resolve_failures.is_empty() {
+                contract = ImportContract::default();
+            }
+        }
+        let provider_units = contract.provider_units.clone();
+        let library_package_roots = contract.library_package_roots.clone();
         Ok(PreparedProgramModule {
             // Re-wrap, not a fresh run: in-memory names keep the driver's
             // memo identity even without a contract walk.
             session: session.re_wrap(session.config.clone()),
-            contract: crate::driver::ModuleImportContract::default(),
+            contract: contract.into_module_contract(),
             package_identities: None,
-            provider_units: crate::driver::ProviderUnitView::default(),
-            library_package_roots: BTreeSet::new(),
+            provider_units,
+            library_package_roots,
         })
     }
 }

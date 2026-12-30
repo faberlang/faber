@@ -907,6 +907,11 @@ pub(crate) fn typecheck_with_config(
                 .exprs
                 .ids_with_mark(radix_hir::HirExprMarkKind::ParenthesizedCall),
         );
+        checker.presentation.deprecated_debug_ids.extend(
+            presentation
+                .exprs
+                .ids_with_mark(radix_hir::HirExprMarkKind::DeprecatedDebugOutput),
+        );
         checker.collect_ordo_members(hir, presentation);
     }
     checker.check_program(hir);
@@ -933,6 +938,10 @@ pub(crate) fn typecheck_with_config(
         presentation.exprs.mark_many(
             checker.presentation.direct_route_call_ids.drain(..),
             radix_hir::HirExprMarkKind::Glyph,
+        );
+        presentation.exprs.mark_many(
+            checker.presentation.split_deprecated_debug_ids.drain(..),
+            radix_hir::HirExprMarkKind::DeprecatedDebugOutput,
         );
         presentation
             .loops
@@ -1104,6 +1113,8 @@ impl<'a> TypeChecker<'a> {
                 empty_dense_ids: Vec::new(),
                 inferred_constructor_ids: Vec::new(),
                 direct_route_call_ids: Vec::new(),
+                deprecated_debug_ids: FxHashSet::default(),
+                split_deprecated_debug_ids: Vec::new(),
                 axis_sugar: Vec::new(),
                 range_coordinates: Vec::new(),
                 control_destinations: Vec::new(),

@@ -71,6 +71,7 @@ impl TypeChecker<'_> {
         let Some(template) = interner.lookup(single) else {
             return;
         };
+        let is_deprecated_debug = self.presentation.deprecated_debug_ids.contains(&expr.id);
         let mut statements = Vec::with_capacity(args.len());
         // Move each original argument exactly once. Clone only the generated member access,
         // with fresh identities for every clone; no argument is visited or checked again.
@@ -93,10 +94,16 @@ impl TypeChecker<'_> {
                 ty: item.ty,
                 span: item.span,
             });
+            let stmt_expr_id = self.fresh_hir_id();
+            if is_deprecated_debug {
+                self.presentation
+                    .split_deprecated_debug_ids
+                    .push(stmt_expr_id);
+            }
             statements.push(HirStatement {
                 id: self.fresh_hir_id(),
                 kind: HirStatementKind::Expr(HirExpression {
-                    id: self.fresh_hir_id(),
+                    id: stmt_expr_id,
                     kind: HirExpressionKind::SinkInto {
                         sink: new_sink,
                         item,

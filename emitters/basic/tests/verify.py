@@ -111,7 +111,7 @@ def main() -> int:
             assert cap["target"] == "basic"
             assert cap["output_extension"] == "bas"
             assert cap["input_tiers"] == ["hir", "mir"]
-            assert cap.get("schema_versions", {}).get("hir") == 175
+            assert cap.get("schema_versions", {}).get("hir") == 176
             assert cap.get("schema_versions", {}).get("mir") == 2
             assert "mir_options" not in cap
         print("PASS capabilities handshake (native + JIT)")

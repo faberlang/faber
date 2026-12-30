@@ -114,6 +114,7 @@ fn expr_mark_tag(kind: HirExprMarkKind) -> u8 {
         HirExprMarkKind::ClosureThen => 10,
         HirExprMarkKind::ParenthesizedCall => 11,
         HirExprMarkKind::MatchDefault => 12,
+        HirExprMarkKind::DeprecatedDebugOutput => 13,
     }
 }
 

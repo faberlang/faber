@@ -1047,7 +1047,8 @@ pub struct FunctionProvenanceTableWire {
 /// Version 173 adds `HirTypeFormArg::Space` to preserve authored inline space refinements in point type annotations.
 /// Version 174 adds finite function-space syntax nodes.
 /// Version 175 adds semantic mapping space references.
-pub const SCHEMA_VERSION: u32 = 175;
+/// Version 176 adds the `DeprecatedDebugOutput` presentation mark.
+pub const SCHEMA_VERSION: u32 = 176;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
