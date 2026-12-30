@@ -104,6 +104,77 @@ fn imported_optional_default_scalar_and_text_run() {
 }
 
 #[test]
+fn imported_class_method_coalesce_defaults_run() {
+    let dir = crate::test_support::test_temp_dir("imported-method-coalesce-default");
+    let util = r#"@ public
+class Cfg {
+    let signed port
+}
+
+@ public
+class Node {
+    let signed base
+
+    fn add_link(signed peer_id, string endpoint, Cfg ∪ none cfg coalesce null) → signed {
+        if cfg ⊭ none {
+            return self.base + peer_id + cfg.port + endpoint.length()
+        }
+        return self.base + peer_id + endpoint.length()
+    }
+
+    fn bump(signed x, signed bonus coalesce 10) → signed {
+        return self.base + x + bonus
+    }
+
+    fn self_bump(signed x) → signed {
+        return self.bump(x)
+    }
+}
+
+@ public
+fn make_node(signed base) → Node {
+    return Node { base ← base }
+}
+
+@ public
+fn make_cfg(signed port) → Cfg {
+    return Cfg { port ← port }
+}
+"#;
+    let main = r#"import from "./util" util
+
+class LocalBox {
+    let signed base
+
+    fn add(signed x, signed bonus coalesce 7) → signed {
+        return self.base + x + bonus
+    }
+}
+
+main {
+    let util.Node n ← util.make_node(100)
+    let util.Cfg cfg ← util.make_cfg(42)
+    print n.add_link(1, "ab")
+    print n.add_link(1, "ab", cfg)
+    print n.bump(2)
+    print n.bump(2, 5)
+    print n.self_bump(3)
+    let util.Node ∪ none maybe_node ← n
+    print maybe_node?bump(4) ⁇ -1
+    let LocalBox b ← LocalBox { base ← 10 }
+    print b.add(3)
+    print b.add(3, 2)
+}
+"#;
+    let entry = write_package(dir.as_ref(), util, main);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert_eq!(
+        out.assert_ok(),
+        &["103", "145", "112", "107", "113", "114", "20", "15"]
+    );
+}
+
+#[test]
 fn imported_generic_optional_tensor_links_and_validates() {
     let dir = crate::test_support::test_temp_dir("imported-optional-tensor-generic");
     let lib = r#"+++

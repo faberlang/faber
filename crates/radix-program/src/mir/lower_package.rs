@@ -2616,27 +2616,78 @@ struct CallableUse {
     indirect: bool,
 }
 
-#[derive(Default)]
-struct CallableUseCollector {
+struct CallableUseCollector<'a> {
     uses: HashMap<DefId, CallableUse>,
+    types: &'a TypeTable,
+    interner: &'a Interner,
+    method_targets: Option<&'a HashMap<(DefId, String), DefId>>,
 }
 
-impl radix_module::hir::visit::HirVisitor for CallableUseCollector {
+impl CallableUseCollector<'_> {
+    fn resolve_method_target(&self, receiver: &HirExpression, method: Symbol) -> Option<DefId> {
+        let targets = self.method_targets?;
+        let mut current = receiver.ty?;
+        let owner_def = loop {
+            match self.types.get(current) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) | Type::Option(inner) => {
+                    current = *inner;
+                }
+                Type::Struct(def_id) => break *def_id,
+                Type::Applied(base, _) => current = *base,
+                _ => return None,
+            }
+        };
+        targets
+            .get(&(owner_def, self.interner.resolve(method).to_owned()))
+            .copied()
+    }
+
+    fn record_call_args(
+        &mut self,
+        def: DefId,
+        args: &[radix_module::hir::HirCallArg],
+        arg_offset: usize,
+    ) {
+        let usage = self.uses.entry(def).or_default();
+        if args.iter().any(|arg| arg.spread) {
+            usage.indirect = true;
+        } else {
+            let count = arg_offset + args.len();
+            usage.minimum_args = Some(usage.minimum_args.map_or(count, |old| old.min(count)));
+        }
+    }
+}
+
+impl radix_module::hir::visit::HirVisitor for CallableUseCollector<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
         use radix_module::hir::visit::walk_expr;
-        if let HirExpressionKind::Call(callee, _, args, _) = &expr.kind
-            && let HirExpressionKind::Path(def) = callee.kind
-        {
-            let usage = self.uses.entry(def).or_default();
-            if args.iter().any(|arg| arg.spread) {
-                usage.indirect = true;
-            } else {
-                usage.minimum_args = Some(
-                    usage
-                        .minimum_args
-                        .map_or(args.len(), |old| old.min(args.len())),
-                );
+        if let HirExpressionKind::Call(callee, _, args, _) = &expr.kind {
+            if let HirExpressionKind::Path(def) = callee.kind {
+                self.record_call_args(def, args, 0);
+                for arg in args {
+                    self.visit_expr(&arg.expr);
+                }
+                return;
             }
+            if let HirExpressionKind::OptionalChain(
+                receiver,
+                radix_module::hir::HirOptionalChainKind::Member(method),
+            ) = &callee.kind
+                && let Some(def) = self.resolve_method_target(receiver, *method)
+            {
+                self.record_call_args(def, args, 1);
+                self.visit_expr(receiver);
+                for arg in args {
+                    self.visit_expr(&arg.expr);
+                }
+                return;
+            }
+        }
+        if let HirExpressionKind::MethodCall(receiver, method, _, args, _) = &expr.kind
+            && let Some(def) = self.resolve_method_target(receiver, *method)
+        {
+            self.record_call_args(def, args, 1);
+            self.visit_expr(receiver);
             for arg in args {
                 self.visit_expr(&arg.expr);
             }
@@ -2657,10 +2708,11 @@ struct UnsafeCallableRefinements {
 
 /// Build synthetic-callee parameter metadata with defaults transplanted into the caller.
 ///
-/// Only namespace-call targets for `caller_path` participate. The shared map is empty when there
-/// are no such targets; a target without linked parameter metadata gets no entry. Each parameter
-/// retains its optional flag, and `default == None` means there is no supplied default expression.
-/// Single-module call lowering uses this map to supply omitted imported arguments.
+/// Namespace-call and linked struct-method targets for `caller_path` participate. The shared map is
+/// empty when there are no such targets; a target without linked parameter metadata gets no entry.
+/// Each parameter retains its optional flag, and `default == None` means there is no supplied
+/// default expression. Single-module call and method lowering use this map to supply omitted
+/// imported arguments.
 ///
 /// Defaults use the caller's interner/types and the linked-constant path map. Deterministic
 /// call-target order matters because transplanting defaults allocates symbols and types.
@@ -2687,20 +2739,29 @@ fn imported_function_params_for_caller<'a>(
         .calls
         .iter()
         .filter(|((path, _, _), _)| path == caller_path)
+        .map(|((_, def_id, name), synthetic)| (0u8, def_id.0, name.as_str(), *synthetic))
         .collect::<Vec<_>>();
+    if let Some(methods) = links.method_targets.get(caller_path) {
+        targets.extend(
+            methods
+                .iter()
+                .map(|((def_id, name), synthetic)| (1u8, def_id.0, name.as_str(), *synthetic)),
+        );
+    }
     if targets.is_empty() {
         return Ok(std::sync::Arc::new(HashMap::new()));
     }
-    targets.sort_by(|((_, lhs_def, lhs_name), _), ((_, rhs_def, rhs_name), _)| {
-        (lhs_def.0, lhs_name).cmp(&(rhs_def.0, rhs_name))
-    });
+    targets.sort_by(|lhs, rhs| (lhs.0, lhs.1, lhs.2).cmp(&(rhs.0, rhs.1, rhs.2)));
     let const_path_rewrites = linked_const_path_rewrites(links);
     let no_rewrites = HashMap::new();
     let mut parameters = HashMap::new();
     let mut diagnostics = Vec::new();
     let mut unsafe_refinements: HashMap<DefId, UnsafeCallableRefinements> = HashMap::new();
-    for (_, synthetic) in targets {
-        let Some(imported) = links.imported_function_params.get(synthetic) else {
+    for (_, _, _, synthetic) in targets {
+        if parameters.contains_key(&synthetic) {
+            continue;
+        }
+        let Some(imported) = links.imported_function_params.get(&synthetic) else {
             continue;
         };
         // The source analysis is borrowed from the sibling nodes (disjoint
@@ -2855,16 +2916,21 @@ fn imported_function_params_for_caller<'a>(
             });
         }
         if unsafe_callable.parameter_type || !unsafe_callable.defaults.is_empty() {
-            unsafe_refinements.insert(*synthetic, unsafe_callable);
+            unsafe_refinements.insert(synthetic, unsafe_callable);
         }
         if !failed {
-            parameters.insert(*synthetic, params);
+            parameters.insert(synthetic, params);
         }
     }
     // Namespace metadata can include unused exports. Refuse an unsafe default only if the
     // caller or one of its reachable defaults references it; unrelated exports must not block.
     use radix_module::hir::visit::HirVisitor;
-    let mut collector = CallableUseCollector::default();
+    let mut collector = CallableUseCollector {
+        uses: HashMap::new(),
+        types: &caller.types,
+        interner: &caller.interner,
+        method_targets: links.method_targets.get(caller_path),
+    };
     collector.visit_program(&caller.hir);
     loop {
         let before = collector.uses.clone();

@@ -1412,9 +1412,10 @@ fn link_library_method_targets(
         /// Interface identity used for imported nominal lookup; `None` makes this source
         /// ineligible.
         identity: Option<radix_module::file_interface::InterfaceLibraryIdentity>,
-        /// Struct export name, source method name, and source method definition, in discovery
-        /// order.
-        methods: Vec<(String, String, DefId)>,
+        /// Struct export name, source method name, source method definition, and optional/default
+        /// parameter metadata (when the struct is nongeneric and at least one parameter is optional
+        /// or defaulted), in discovery order.
+        methods: Vec<(String, String, DefId, Option<Vec<ImportedParamMeta>>)>,
     }
     let collect_methods =
         |interface: &radix_module::file_interface::FileInterface,
@@ -1428,19 +1429,49 @@ fn link_library_method_targets(
                 };
                 // Interface exports carry names and signatures, not the source method DefIds
                 // needed to find bodies after lowering. Join them to their declaring HIR struct.
-                let Some(strukt) = analysis.hir.items.iter().find_map(|item| {
+                let Some((strukt_def_id, strukt)) = analysis.hir.items.iter().find_map(|item| {
                     let HirItemKind::Struct(strukt) = &item.kind else {
                         return None;
                     };
-                    (analysis.interner.resolve(strukt.name) == struct_export.name).then_some(strukt)
+                    (analysis.interner.resolve(strukt.name) == struct_export.name)
+                        .then_some((item.def_id, strukt))
                 }) else {
                     continue;
                 };
+                let self_ty = analysis.types.find_struct(strukt_def_id);
                 for method in &strukt.methods {
+                    // Only carry metadata for nongeneric structs whose methods actually declare an
+                    // optional or defaulted parameter so plain-method imports keep empty param maps
+                    // and existing host MIR cache eligibility.
+                    // Reserve slot 0 for the receiver to match `function_param_map` and rewritten
+                    // `Call(Path(method), [self, ...])` call sites.
+                    let optional_params = self_ty
+                        .filter(|_| {
+                            strukt.type_params.is_empty()
+                                && method
+                                    .func
+                                    .params
+                                    .iter()
+                                    .any(|param| param.optional || param.default.is_some())
+                        })
+                        .map(|self_ty| {
+                            std::iter::once(ImportedParamMeta {
+                                ty: self_ty,
+                                optional: false,
+                                default: None,
+                            })
+                            .chain(method.func.params.iter().map(|param| ImportedParamMeta {
+                                ty: param.ty,
+                                optional: param.optional,
+                                default: param.default.clone(),
+                            }))
+                            .collect::<Vec<_>>()
+                        });
                     methods.push((
                         struct_export.name.clone(),
                         analysis.interner.resolve(method.func.name).to_owned(),
                         method.def_id,
+                        optional_params,
                     ));
                 }
             }
@@ -1486,7 +1517,7 @@ fn link_library_method_targets(
             let Some(identity) = source.identity.as_ref() else {
                 continue;
             };
-            for (struct_name, method_name, method_def_id) in &source.methods {
+            for (struct_name, method_name, method_def_id, optional_params) in &source.methods {
                 let Some(entry_nominal_def) = resolver.imported_nominal_def_id_by_name(
                     radix_module::file_interface::InterfaceNominalKind::Struct,
                     Some(identity),
@@ -1503,6 +1534,15 @@ fn link_library_method_targets(
                         links.next_synthetic += 1;
                         def_id
                     });
+                if let Some(params) = optional_params {
+                    links
+                        .imported_function_params
+                        .entry(synthetic)
+                        .or_insert_with(|| ImportedFunctionParams {
+                            source_path: source.source_path.clone(),
+                            params: params.clone(),
+                        });
+                }
                 links
                     .method_targets
                     .entry(caller_path.to_path_buf())
