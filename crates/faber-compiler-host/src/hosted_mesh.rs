@@ -227,6 +227,10 @@ impl HostedMesh {
     pub fn route(runtime: &RuntimeId) -> String {
         format!("@host/{}:agent", runtime.as_str())
     }
+    pub fn node_id(&self) -> i64 {
+        self.node
+    }
+
     pub fn endpoint(&self) -> &str {
         &self.endpoint
     }
@@ -456,8 +460,31 @@ impl HostedMesh {
     pub fn poll_admitting(
         &mut self,
         timeout_ms: i64,
-        mut admit: impl FnMut(&AgentEnvelope) -> Result<(), String>,
+        admit: impl FnMut(&AgentEnvelope) -> Result<(), String>,
     ) -> Result<(), String> {
+        self.poll_events(timeout_ms.clamp(0, 100), 64, false, admit)
+            .map(|_| ())
+    }
+
+    /// Drain at most `max_events` queued Mesh events without blocking, returning
+    /// the number of events consumed from the node queue.
+    pub fn poll_bounded(
+        &mut self,
+        max_events: usize,
+        server_only: bool,
+        admit: impl FnMut(&AgentEnvelope) -> Result<(), String>,
+    ) -> Result<usize, String> {
+        let limit = i64::try_from(max_events.max(1)).map_err(|_| "mesh event limit overflow")?;
+        self.poll_events(0, limit, server_only, admit)
+    }
+
+    fn poll_events(
+        &mut self,
+        timeout_ms: i64,
+        max_events: i64,
+        server_only: bool,
+        mut admit: impl FnMut(&AgentEnvelope) -> Result<(), String>,
+    ) -> Result<usize, String> {
         let abandoned: Vec<i64> = self
             .pending
             .iter()
@@ -473,14 +500,15 @@ impl HostedMesh {
             "mesh:next_events",
             &[
                 Arg::Int(self.node),
-                Arg::Int(timeout_ms.clamp(0, 100)),
-                Arg::Int(64),
-                Arg::Bool(false),
+                Arg::Int(timeout_ms),
+                Arg::Int(max_events),
+                Arg::Bool(server_only),
             ],
         )? {
             Reply::List(events) => events,
             _ => return Err("invalid mesh events".into()),
         };
+        let count = events.len();
         for event in events {
             match text(&event, "kind") {
                 Some("request") => self.inbound(&event, &mut admit),
@@ -488,7 +516,7 @@ impl HostedMesh {
                 _ => {}
             }
         }
-        Ok(())
+        Ok(count)
     }
 
     fn inbound(
