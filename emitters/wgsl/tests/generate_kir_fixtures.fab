@@ -1,0 +1,382 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Regenerate and structurally verify WGSL-target KIR lane fixtures.
+#
+# Usage:
+#   fsh emitters/wgsl/tests/generate_kir_fixtures.fab [--write | --check] [--library-home <dir>]
+#
+# Set FABER=<path> to override the compiler executable (defaults to "faber").
+# Independent of sibling checkouts and browser hardware.
+
+import from "faber:console"
+
+import from "faber:fault"
+
+import from "faber:fs"
+
+import from "faber:fs/path"
+
+import from "faber:kir"
+
+import from "faber:kir/body"
+
+import from "faber:kir/program"
+
+import from "faber:kir/target"
+
+import from "faber:process"
+
+import from "faber:sexp"
+
+import from "faber:text"
+
+import from "faber:value"
+
+@ public
+class FixtureSpec {
+    let string name
+    let signed min_elements
+    let bool expect_guard
+}
+
+class CliConfig {
+    let bool check_only
+    let string library_home
+    let string faber_bin
+}
+
+class BodySummary {
+    let bool has_buffer_load
+    let bool has_buffer_store
+    let bool has_guard
+}
+
+const list<FixtureSpec> FIXTURES = [FixtureSpec { name ← "flat_copy", min_elements ← 64, expect_guard ← false }, FixtureSpec { name ← "nondiv_transform", min_elements ← 70, expect_guard ← true }]
+
+fn default_kir_limits() → kir.KirLimits {
+    let sexp.Limits wire ← sexp.Limits { bytes ← 16777216, nodes ← 262144, children ← 524288, atom_bytes ← 1048576, depth ← 128 }
+    return kir.KirLimits { wire ← wire, sections ← 8, target_bytes ← 1048576, target_depth ← 32 }
+}
+
+fn default_body_limits() → body.Limits {
+    return body.Limits { nodes ← 65536, depth ← 128 }
+}
+
+fn target_error_text(target.TargetError err) → string {
+    match err {
+        case target.TargetError.Malformed let msg then return msg
+        case target.TargetError.UnsupportedSchema let msg then return msg
+        case target.TargetError.LimitExceeded let msg then return msg
+        case target.TargetError.InvalidReference let msg then return msg
+        case target.TargetError.UnsupportedConstruct let msg then return msg
+    }
+}
+
+fn io_error_text(fault.IoFault err) → string {
+    match err {
+        case fault.IoFault.NotFound let p then return "not found: §"(p)
+        case fault.IoFault.Permission let p then return "permission denied: §"(p)
+        case fault.IoFault.IsADirectory let p then return "is a directory: §"(p)
+        case fault.IoFault.NotADirectory let p then return "not a directory: §"(p)
+        default then return "I/O error"
+    }
+}
+
+@ public
+fn resolve_kir_dir() → string {
+    let string ∪ none script ← process.script_path()
+
+    if script ⊭ none then return path.join([path.parent(script), "fixtures", "kir"])
+
+    return path.join(["emitters", "wgsl", "tests", "fixtures", "kir"])
+}
+
+fn parse_cli(list<string> args) → CliConfig ⇥ string {
+    mut bool check_only ← false
+    mut string library_home ← "native"
+    let string faber_bin ← process.read_env("FABER") ⁇ "faber"
+    mut signed i ← 0
+
+    for ∞ while i ≺ args.length() {
+        let string arg ← args[i]
+
+        if arg ≡ "--check" {
+            check_only ← true
+            i ↑
+        }
+        elif arg ≡ "--write" {
+            check_only ← false
+            i ↑
+        }
+        elif arg ≡ "--library-home" {
+            require i + 1 ≺ args.length() throw "--library-home requires a value"
+            library_home ← args[i + 1]
+            i ← i + 2
+        }
+        else {
+            throw "unknown argument: §"(arg)
+        }
+    }
+
+    return CliConfig { check_only ← check_only, library_home ← library_home, faber_bin ← faber_bin }
+}
+
+fn is_buffer_node(body.Node node) → bool {
+    return node.kind ≡ "Buffer"
+}
+
+fn touches_buffer(body.Body decoded, body.Node node) → bool {
+    if node.children.length() ≺ 1 then return false
+
+    return is_buffer_node(decoded.nodes[node.children[0]])
+}
+
+fn summarize_body(body.Body decoded) → BodySummary {
+    mut bool has_load ← false
+    mut bool has_store ← false
+    mut bool has_guard ← false
+
+    for from decoded.nodes let node {
+        if node.kind ≡ "Load" and touches_buffer(decoded, node) {
+            has_load ← true
+        }
+        elif node.kind ≡ "Store" and touches_buffer(decoded, node) {
+            has_store ← true
+        }
+        elif node.kind ≡ "If" {
+            has_guard ← true
+        }
+    }
+
+    return BodySummary { has_buffer_load ← has_load, has_buffer_store ← has_store, has_guard ← has_guard }
+}
+
+fn check_literal_dim(program.SizeExpr dim, string label) → signed ⇥ string {
+    require dim.kind ≡ "Literal" throw "§ must be a literal extent, got §"(label, dim.kind)
+    require dim.literal ≻ 0 throw "§ must be positive, got §"(label, dim.literal)
+    return dim.literal
+}
+
+fn check_launch(program.Launch launch, FixtureSpec spec) → void ⇥ string {
+    require launch.grid.length() ≡ 3 throw "§: expected 3D launch grid"(spec.name)
+    require launch.workgroup.length() ≡ 3 throw "§: expected 3D workgroup"(spec.name)
+    let signed gx ← check_literal_dim(launch.grid[0], "grid[0]")
+    let signed wx ← check_literal_dim(launch.workgroup[0], "workgroup[0]")
+    let signed ? ← check_literal_dim(launch.grid[1], "grid[1]")
+    let signed ? ← check_literal_dim(launch.grid[2], "grid[2]")
+    let signed ? ← check_literal_dim(launch.workgroup[1], "workgroup[1]")
+    let signed ? ← check_literal_dim(launch.workgroup[2], "workgroup[2]")
+    require gx * wx ≽ spec.min_elements throw "§: launch covers § lanes, need at least §"(spec.name, gx * wx, spec.min_elements)
+
+    if spec.expect_guard {
+        require gx * wx ≻ spec.min_elements throw "§: non-divisible fixture should launch partial tail lanes"(spec.name)
+    }
+    else {
+        require gx * wx ≡ spec.min_elements throw "§: flat copy fixture should match element count exactly"(spec.name)
+    }
+}
+
+fn check_buffer_params(list<program.Param> params, string fixture_name) → void ⇥ string {
+    mut bool saw_read ← false
+    mut bool saw_write ← false
+
+    for from params let p {
+        if p.kind ≡ "Buffer" and p.access ≡ "Read" {
+            saw_read ← true
+        }
+        elif p.kind ≡ "Buffer" and p.access ∈ ["ReadWrite", "Write"] {
+            saw_write ← true
+        }
+    }
+
+    require saw_read throw "§: missing Read buffer parameter"(fixture_name)
+    require saw_write throw "§: missing writable buffer parameter"(fixture_name)
+}
+
+fn decode_first_program(string doc, string fixture_name) → program.Program ⇥ string {
+    mut list<program.Program> progs ← []
+
+    do {
+        progs ← kir.decode_programs(text.encode(doc), default_kir_limits())
+    }
+    catch err {
+        throw "§: KIR decode failed: §"(fixture_name, target_error_text(err))
+    }
+
+    require progs.length() ≡ 1 throw "§: expected exactly 1 KIR program, got §"(fixture_name, progs.length())
+    return progs[0]
+}
+
+@ public
+fn verify_kir_document(string doc, FixtureSpec spec) → void ⇥ string {
+    let program.Program prog ← decode_first_program(doc, spec.name)
+    require prog.target ≡ "wgsl" throw "§: expected target wgsl, got §"(spec.name, prog.target)
+    require prog.stages.length() ≡ 1 throw "§: expected exactly 1 stage, got §"(spec.name, prog.stages.length())
+    let program.Stage stage ← prog.stages[0]
+    require stage.work.kind ≡ "Kernel" throw "§: expected Kernel stage, got §"(spec.name, stage.work.kind)
+    require stage.work.domain ≡ "Lane" throw "§: expected Lane domain, got §"(spec.name, stage.work.domain)
+    check_launch(stage.launch, spec)
+    check_buffer_params(stage.work.params, spec.name)
+    mut body.Body decoded ← body.Body { nodes ← [], roots ← [], folds ← [], scans ← [], frags ← [], epilogues ← [], matmuls ← [], atomics ← [] }
+
+    do {
+        decoded ← kir.decode_body(prog.tree, stage.work.body, default_body_limits())
+    }
+    catch err {
+        throw "§: KIR body decode failed: §"(spec.name, target_error_text(err))
+    }
+
+    let BodySummary summary ← summarize_body(decoded)
+    require summary.has_buffer_load throw "§: expected buffer Load operation"(spec.name)
+    require summary.has_buffer_store throw "§: expected buffer Store operation"(spec.name)
+
+    if spec.expect_guard {
+        require summary.has_guard throw "§: expected partial-workgroup If guard"(spec.name)
+    }
+}
+
+fn run_faber_emit(CliConfig cfg, string fab_path) → string ⇥ string {
+    mut list<string> cmd ← [cfg.faber_bin, "emit"]
+
+    if cfg.library_home.length() ≻ 0 {
+        cmd.append("--library-home")
+        cmd.append(cfg.library_home)
+    }
+
+    cmd.extend(["-t", "kir", "--kir-target", "wgsl", fab_path])
+    mut value res ← null
+
+    do {
+        res ← process.capture(cmd)
+    }
+    catch err {
+        throw "failed to run `§`: §"(cfg.faber_bin, io_error_text(err))
+    }
+
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    require status ≡ 0 throw "faber emit failed for § (exit §): §"(fab_path, status, stderr_text)
+    return stdout_text
+}
+
+fn process_fixture(CliConfig cfg, string kir_dir, FixtureSpec spec) → void ⇥ string {
+    let string fab_path ← path.join([kir_dir, "§.fab"(spec.name)])
+    let string kir_path ← path.join([kir_dir, "§.kir"(spec.name)])
+    let string live ← run_faber_emit(cfg, fab_path)
+    verify_kir_document(live, spec)
+
+    if cfg.check_only {
+        mut string stored ← ""
+
+        do {
+            stored ← fs.read_file<string>(kir_path)
+        }
+        catch err {
+            throw "failed to read §: §"(kir_path, io_error_text(err))
+        }
+
+        verify_kir_document(stored, spec)
+        console.out ⇇ "PASS kir fixture: §\n"(spec.name)
+        return
+    }
+
+    do {
+        fs.write_file(kir_path, live)
+    }
+    catch err {
+        throw "failed to write §: §"(kir_path, io_error_text(err))
+    }
+
+    console.out ⇇ "WROTE §\n"(kir_path)
+}
+
+main {
+    do {
+        let CliConfig cfg ← parse_cli(process.argv())
+        let string kir_dir ← resolve_kir_dir()
+
+        for from FIXTURES let spec {
+            process_fixture(cfg, kir_dir, spec)
+        }
+    }
+    catch err {
+        console.err ⇇ "error: §\n"(err)
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+import from "faber:fs"
+
+import from "faber:fs/path"
+
+import from "./generate_kir_fixtures" let { FixtureSpec, resolve_kir_dir, verify_kir_document }
+
+test "verify_kir_document checks target, stage, launch, and buffer ops" {
+    let FixtureSpec spec ← FixtureSpec { name ← "flat_copy", min_elements ← 64, expect_guard ← false }
+    let string doc ← fs.read_file<string>(path.join([resolve_kir_dir(), "flat_copy.kir"])) ⊥ ""
+    assert doc.length() ≻ 0
+    mut bool ok ← false
+
+    do {
+        verify_kir_document(doc, spec)
+        ok ← true
+    }
+    catch err {
+        let _ ? ← err
+        ok ← false
+    }
+
+    assert ok
+}
+
+test "verify_kir_document rejects wrong target and missing guard" {
+    let string flat_doc ← fs.read_file<string>(path.join([resolve_kir_dir(), "flat_copy.kir"])) ⊥ ""
+    assert flat_doc.length() ≻ 0
+    let FixtureSpec guard_spec ← FixtureSpec { name ← "nondiv_transform", min_elements ← 63, expect_guard ← true }
+    mut bool rejected_guard ← false
+
+    do {
+        verify_kir_document(flat_doc, guard_spec)
+    }
+    catch err {
+        rejected_guard ← err.contains("guard")
+    }
+
+    assert rejected_guard
+    let string bad_target ← flat_doc.replace(«("target" (string "wgsl"))», «("target" (string "metal"))»)
+    let FixtureSpec flat_spec ← FixtureSpec { name ← "flat_copy", min_elements ← 64, expect_guard ← false }
+    mut bool rejected_target ← false
+
+    do {
+        verify_kir_document(bad_target, flat_spec)
+    }
+    catch err {
+        rejected_target ← err.contains("target")
+    }
+
+    assert rejected_target
+}
+
+test "verify_kir_document does not pin generated variable numbers" {
+    let FixtureSpec spec ← FixtureSpec { name ← "flat_copy", min_elements ← 64, expect_guard ← false }
+    let string doc ← fs.read_file<string>(path.join([resolve_kir_dir(), "flat_copy.kir"])) ⊥ ""
+    assert doc.length() ≻ 0
+    let string renumbered ← doc.replace(«("var" (number 0))», «("var" (number 42))»).replace(«("Var" (number 0))», «("Var" (number 42))»)
+    mut bool ok ← false
+
+    do {
+        verify_kir_document(renumbered, spec)
+        ok ← true
+    }
+    catch err {
+        let _ ? ← err
+        ok ← false
+    }
+
+    assert ok
+}

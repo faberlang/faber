@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel copy_lane(tensor<f32, [64]> src, mut tensor<f32, [64]> dst) → void {
+    for from src at [i] thread lane let v {
+        dst[[i]] ← v
+    }
+}

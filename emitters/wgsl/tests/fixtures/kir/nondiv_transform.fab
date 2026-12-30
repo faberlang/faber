@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel scale_bias_lane(tensor<f32, [70]> src, mut tensor<f32, [70]> dst) → void {
+    for from src at [i] thread lane let v {
+        dst[[i]] ← v * 2.0 + 1.0
+    }
+}
