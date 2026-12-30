@@ -688,6 +688,66 @@ fn run_relay(
     handle_b: &mut Handle,
     route: &'static str,
 ) -> (Result<(u64, u64), LeafError>, bool, bool) {
+    run_relay_blocking(handle_a, handle_b, route)
+}
+
+/// Blocking two-thread TCP relay used on non-Unix hosts and exercised directly by Unix tests.
+#[cfg(any(not(unix), test))]
+fn run_relay_blocking(
+    handle_a: &mut Handle,
+    handle_b: &mut Handle,
+    route: &'static str,
+) -> (Result<(u64, u64), LeafError>, bool, bool) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct WakeGuard<'a> {
+        a: &'a TcpStream,
+        b: &'a TcpStream,
+        failed: &'a AtomicBool,
+        armed: bool,
+    }
+
+    impl<'a> WakeGuard<'a> {
+        fn new(a: &'a TcpStream, b: &'a TcpStream, failed: &'a AtomicBool) -> Self {
+            Self {
+                a,
+                b,
+                failed,
+                armed: true,
+            }
+        }
+
+        fn disarm(&mut self) {
+            self.armed = false;
+        }
+
+        fn wake(&mut self) {
+            if self.armed {
+                self.armed = false;
+                self.failed.store(true, Ordering::Release);
+                // Wake both blocking pumps if either side hits a fatal error or panics.
+                drop(self.a.shutdown(Shutdown::Both));
+                drop(self.b.shutdown(Shutdown::Both));
+            }
+        }
+    }
+
+    impl Drop for WakeGuard<'_> {
+        fn drop(&mut self) {
+            self.wake();
+        }
+    }
+
+    fn record_first_error(slot: &Mutex<Option<io::Error>>, failed: &AtomicBool, err: io::Error) {
+        let mut guard = slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.is_none() {
+            *guard = Some(err);
+        }
+        failed.store(true, Ordering::Release);
+    }
+
     let (Handle::Stream(stream_a), Handle::Stream(stream_b)) = (handle_a, handle_b) else {
         return (
             Err(LeafError::unavailable(
@@ -722,25 +782,67 @@ fn run_relay(
             false,
         );
     };
-    let pump = |src: &mut TcpStream, dst: &mut TcpStream| -> io::Result<u64> {
-        let count = io::copy(src, dst)?;
-        dst.flush()?;
-        match dst.shutdown(Shutdown::Write) {
-            Ok(()) => Ok(count),
-            Err(err) if err.kind() == io::ErrorKind::NotConnected => Ok(count),
-            Err(err) => Err(err),
+    let wake_a: &TcpStream = stream_a;
+    let wake_b: &TcpStream = stream_b;
+    let first_error = Mutex::new(None);
+    let failed = AtomicBool::new(false);
+    let pump = |src: &mut TcpStream, dst: &mut TcpStream| -> Option<u64> {
+        let mut guard = WakeGuard::new(wake_a, wake_b, &failed);
+        let result = (|| -> io::Result<u64> {
+            let count = io::copy(src, dst)?;
+            if failed.load(Ordering::Acquire) {
+                return Ok(count);
+            }
+            dst.flush()?;
+            match dst.shutdown(Shutdown::Write) {
+                Ok(()) => Ok(count),
+                Err(err) if err.kind() == io::ErrorKind::NotConnected => Ok(count),
+                Err(err) => Err(err),
+            }
+        })();
+        match result {
+            Ok(count) => {
+                guard.disarm();
+                Some(count)
+            }
+            Err(err) => {
+                record_first_error(&first_error, &failed, err);
+                guard.wake();
+                None
+            }
         }
     };
     let (ab, ba) = std::thread::scope(|scope| {
         let t_ab = scope.spawn(move || pump(&mut a_read, &mut b_write));
         let ba = pump(&mut b_read, &mut a_write);
-        let ab = t_ab
-            .join()
-            .unwrap_or_else(|_| Err(io::Error::other("relay thread panicked")));
+        let ab = t_ab.join();
         (ab, ba)
     });
+    if let Some(err) = first_error
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    {
+        return (Err(LeafError::from_io(route, "", &err)), false, false);
+    }
     match (ab, ba) {
-        (Ok(a_to_b), Ok(b_to_a)) => (Ok((a_to_b, b_to_a)), true, true),
-        (Err(err), _) | (_, Err(err)) => (Err(LeafError::from_io(route, "", &err)), false, false),
+        (Ok(Some(a_to_b)), Some(b_to_a)) => (Ok((a_to_b, b_to_a)), true, true),
+        (Err(_), _) => (
+            Err(LeafError::from_io(
+                route,
+                "",
+                &io::Error::other("relay thread panicked"),
+            )),
+            false,
+            false,
+        ),
+        (_, _) => (
+            Err(LeafError::from_io(
+                route,
+                "",
+                &io::Error::other("relay pump failed"),
+            )),
+            false,
+            false,
+        ),
     }
 }
