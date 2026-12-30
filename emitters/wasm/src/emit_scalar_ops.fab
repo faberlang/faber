@@ -38,8 +38,8 @@ fn emit_string_binop(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, s
     let string op ← eo.normalize_eq_op(raw_op)
 
     switch op {
-        case "add" { st.call(mod.imp_text_concat) }
-        case "eq" { st.call(mod.imp_text_eq) }
+        case "add" then st.call(mod.imp_text_concat)
+        case "eq" then st.call(mod.imp_text_eq)
         case "not-eq", "ne" {
             st.call(mod.imp_text_eq)
             st.op(binary.OP_I32_EQZ)
@@ -64,9 +64,7 @@ fn emit_string_binop(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, s
             st.i32_const(0)
             st.op(binary.OP_I32_GE_S)
         }
-        default {
-            err.set_err("wasm_unsupported_binop_not_yet", op, «unsupported string binary op: §»(op))
-        }
+        default then err.set_err("wasm_unsupported_binop_not_yet", op, "unsupported string binary op: §"(op))
     }
 }
 
@@ -82,7 +80,7 @@ fn emit_enum_binop(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, str
         st.op(binary.OP_I32_EQZ)
     }
     else {
-        err.set_err("wasm_unsupported_binop_not_yet", op, «unsupported enum binary op: §»(op))
+        err.set_err("wasm_unsupported_binop_not_yet", op, "unsupported enum binary op: §"(op))
     }
 }
 
@@ -183,9 +181,9 @@ fn emit_i64_binop_ex(mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr er
     let string op ← eo.normalize_eq_op(raw_op)
 
     switch op {
-        case "add" { st.op(binary.OP_I64_ADD) }
-        case "sub" { st.op(binary.OP_I64_SUB) }
-        case "mul" { st.op(binary.OP_I64_MUL) }
+        case "add" then st.op(binary.OP_I64_ADD)
+        case "sub" then st.op(binary.OP_I64_SUB)
+        case "mul" then st.op(binary.OP_I64_MUL)
         case "div", "floor-div" {
             if is_unsigned {
                 st.op(binary.OP_I64_DIV_U)
@@ -202,9 +200,9 @@ fn emit_i64_binop_ex(mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr er
                 emit_i64_floor_mod(mut st)
             }
         }
-        case "bit-and" { st.op(binary.OP_I64_AND) }
-        case "bit-or" { st.op(binary.OP_I64_OR) }
-        case "bit-xor" { st.op(binary.OP_I64_XOR) }
+        case "bit-and" then st.op(binary.OP_I64_AND)
+        case "bit-or" then st.op(binary.OP_I64_OR)
+        case "bit-xor" then st.op(binary.OP_I64_XOR)
         case "shl", "shr" {
             let signed count ← st.alloc_local(-1, binary.VAL_I64)
             let signed lhs_loc ← st.alloc_local(-1, binary.VAL_I64)
@@ -250,13 +248,13 @@ fn emit_i64_binop_ex(mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr er
 
             st.op(binary.OP_END)
         }
-        case "eq" { st.op(binary.OP_I64_EQ) }
-        case "not-eq", "ne" { st.op(binary.OP_I64_NE) }
-        case "lt" { st.op(when is_unsigned then binary.OP_I64_LT_U else binary.OP_I64_LT_S) }
-        case "lt-eq", "le" { st.op(when is_unsigned then binary.OP_I64_LE_U else binary.OP_I64_LE_S) }
-        case "gt" { st.op(when is_unsigned then binary.OP_I64_GT_U else binary.OP_I64_GT_S) }
-        case "gt-eq", "ge" { st.op(when is_unsigned then binary.OP_I64_GE_U else binary.OP_I64_GE_S) }
-        default { err.set_err("wasm_unsupported_binop_not_yet", op, «unsupported i64 binary op: §»(op)) }
+        case "eq" then st.op(binary.OP_I64_EQ)
+        case "not-eq", "ne" then st.op(binary.OP_I64_NE)
+        case "lt" then st.op(when is_unsigned then binary.OP_I64_LT_U else binary.OP_I64_LT_S)
+        case "lt-eq", "le" then st.op(when is_unsigned then binary.OP_I64_LE_U else binary.OP_I64_LE_S)
+        case "gt" then st.op(when is_unsigned then binary.OP_I64_GT_U else binary.OP_I64_GT_S)
+        case "gt-eq", "ge" then st.op(when is_unsigned then binary.OP_I64_GE_U else binary.OP_I64_GE_S)
+        default then err.set_err("wasm_unsupported_binop_not_yet", op, "unsupported i64 binary op: §"(op))
     }
 }
 
@@ -265,26 +263,26 @@ fn emit_i64_binop(mut es.FnState st, mut es.EmitErr err, string raw_op) → void
     let string op ← eo.normalize_eq_op(raw_op)
 
     switch op {
-        case "add" { st.op(binary.OP_I64_ADD) }
-        case "sub" { st.op(binary.OP_I64_SUB) }
-        case "mul" { st.op(binary.OP_I64_MUL) }
-        case "div", "floor-div" { emit_i64_floor_div(mut st) }
-        case "mod", "rem" { emit_i64_floor_mod(mut st) }
-        case "bit-and" { st.op(binary.OP_I64_AND) }
-        case "bit-or" { st.op(binary.OP_I64_OR) }
-        case "bit-xor" { st.op(binary.OP_I64_XOR) }
-        case "shl" { st.op(binary.OP_I64_SHL) }
-        case "shr" { st.op(binary.OP_I64_SHR_S) }
-        case "eq" { st.op(binary.OP_I64_EQ) }
-        case "not-eq" { st.op(binary.OP_I64_NE) }
-        case "ne" { st.op(binary.OP_I64_NE) }
-        case "lt" { st.op(binary.OP_I64_LT_S) }
-        case "lt-eq" { st.op(binary.OP_I64_LE_S) }
-        case "le" { st.op(binary.OP_I64_LE_S) }
-        case "gt" { st.op(binary.OP_I64_GT_S) }
-        case "gt-eq" { st.op(binary.OP_I64_GE_S) }
-        case "ge" { st.op(binary.OP_I64_GE_S) }
-        default { err.set_err("wasm_unsupported_binop_not_yet", op, «unsupported i64 binary op: §»(op)) }
+        case "add" then st.op(binary.OP_I64_ADD)
+        case "sub" then st.op(binary.OP_I64_SUB)
+        case "mul" then st.op(binary.OP_I64_MUL)
+        case "div", "floor-div" then emit_i64_floor_div(mut st)
+        case "mod", "rem" then emit_i64_floor_mod(mut st)
+        case "bit-and" then st.op(binary.OP_I64_AND)
+        case "bit-or" then st.op(binary.OP_I64_OR)
+        case "bit-xor" then st.op(binary.OP_I64_XOR)
+        case "shl" then st.op(binary.OP_I64_SHL)
+        case "shr" then st.op(binary.OP_I64_SHR_S)
+        case "eq" then st.op(binary.OP_I64_EQ)
+        case "not-eq" then st.op(binary.OP_I64_NE)
+        case "ne" then st.op(binary.OP_I64_NE)
+        case "lt" then st.op(binary.OP_I64_LT_S)
+        case "lt-eq" then st.op(binary.OP_I64_LE_S)
+        case "le" then st.op(binary.OP_I64_LE_S)
+        case "gt" then st.op(binary.OP_I64_GT_S)
+        case "gt-eq" then st.op(binary.OP_I64_GE_S)
+        case "ge" then st.op(binary.OP_I64_GE_S)
+        default then err.set_err("wasm_unsupported_binop_not_yet", op, "unsupported i64 binary op: §"(op))
     }
 }
 
@@ -293,10 +291,10 @@ fn emit_f64_binop(mut es.FnState st, mut es.EmitErr err, string raw_op) → void
     let string op ← eo.normalize_eq_op(raw_op)
 
     switch op {
-        case "add" { st.op(binary.OP_F64_ADD) }
-        case "sub" { st.op(binary.OP_F64_SUB) }
-        case "mul" { st.op(binary.OP_F64_MUL) }
-        case "div", "true-div" { st.op(binary.OP_F64_DIV) }
+        case "add" then st.op(binary.OP_F64_ADD)
+        case "sub" then st.op(binary.OP_F64_SUB)
+        case "mul" then st.op(binary.OP_F64_MUL)
+        case "div", "true-div" then st.op(binary.OP_F64_DIV)
         case "mod", "rem" {
             let signed rhs_loc ← st.alloc_local(-1, binary.VAL_F64)
             let signed lhs_loc ← st.alloc_local(-1, binary.VAL_F64)
@@ -311,16 +309,16 @@ fn emit_f64_binop(mut es.FnState st, mut es.EmitErr err, string raw_op) → void
             st.op(binary.OP_F64_MUL)
             st.op(binary.OP_F64_SUB)
         }
-        case "eq" { st.op(binary.OP_F64_EQ) }
-        case "not-eq" { st.op(binary.OP_F64_NE) }
-        case "ne" { st.op(binary.OP_F64_NE) }
-        case "lt" { st.op(binary.OP_F64_LT) }
-        case "lt-eq" { st.op(binary.OP_F64_LE) }
-        case "le" { st.op(binary.OP_F64_LE) }
-        case "gt" { st.op(binary.OP_F64_GT) }
-        case "gt-eq" { st.op(binary.OP_F64_GE) }
-        case "ge" { st.op(binary.OP_F64_GE) }
-        default { err.set_err("wasm_unsupported_binop_not_yet", op, «unsupported f64 binary op: §»(op)) }
+        case "eq" then st.op(binary.OP_F64_EQ)
+        case "not-eq" then st.op(binary.OP_F64_NE)
+        case "ne" then st.op(binary.OP_F64_NE)
+        case "lt" then st.op(binary.OP_F64_LT)
+        case "lt-eq" then st.op(binary.OP_F64_LE)
+        case "le" then st.op(binary.OP_F64_LE)
+        case "gt" then st.op(binary.OP_F64_GT)
+        case "gt-eq" then st.op(binary.OP_F64_GE)
+        case "ge" then st.op(binary.OP_F64_GE)
+        default then err.set_err("wasm_unsupported_binop_not_yet", op, "unsupported f64 binary op: §"(op))
     }
 }
 
@@ -329,24 +327,17 @@ fn emit_bool_binop(mut es.FnState st, mut es.EmitErr err, string raw_op) → voi
     let string op ← eo.normalize_eq_op(raw_op)
 
     switch op {
-        case "and" { st.op(binary.OP_I32_AND) }
-        case "or" { st.op(binary.OP_I32_OR) }
-        case "eq" { st.op(binary.OP_I32_EQ) }
-        case "not-eq" { st.op(binary.OP_I32_NE) }
-        case "ne" { st.op(binary.OP_I32_NE) }
-        default { err.set_err("wasm_unsupported_binop_not_yet", op, «unsupported bool binary op: §»(op)) }
+        case "and" then st.op(binary.OP_I32_AND)
+        case "or" then st.op(binary.OP_I32_OR)
+        case "eq" then st.op(binary.OP_I32_EQ)
+        case "not-eq" then st.op(binary.OP_I32_NE)
+        case "ne" then st.op(binary.OP_I32_NE)
+        default then err.set_err("wasm_unsupported_binop_not_yet", op, "unsupported bool binary op: §"(op))
     }
 }
 
 @ public
-fn emit_wide_binary_op(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mut es.EmitErr err,
-    string raw_op,
-    signed width,
-    bool unsigned_result
-) → void {
+fn emit_wide_binary_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string raw_op, signed width, bool unsigned_result) → void {
     let string op ← eo.normalize_eq_op(raw_op)
 
     if eo.is_fuzzy_eq_op(op) {
@@ -375,16 +366,16 @@ fn emit_wide_binary_op(
     let signed op_flag ← when width ≡ 0 and unsigned_result then 0x200 else 0
 
     switch op {
-        case "add" { st.i32_const(binary.OP_I64_ADD ∨ op_flag) }
-        case "sub" { st.i32_const(binary.OP_I64_SUB ∨ op_flag) }
-        case "mul" { st.i32_const(binary.OP_I64_MUL ∨ op_flag) }
-        case "div", "floor-div" { st.i32_const(binary.OP_I64_DIV_S ∨ op_flag) }
-        case "mod", "rem" { st.i32_const(binary.OP_I64_REM_S ∨ op_flag) }
-        case "bit-and" { st.i32_const(binary.OP_I64_AND ∨ op_flag) }
-        case "bit-or" { st.i32_const(binary.OP_I64_OR ∨ op_flag) }
-        case "bit-xor" { st.i32_const(binary.OP_I64_XOR ∨ op_flag) }
-        case "shl" { st.i32_const(binary.OP_I64_SHL ∨ op_flag) }
-        case "shr" { st.i32_const(binary.OP_I64_SHR_S ∨ op_flag) }
+        case "add" then st.i32_const(binary.OP_I64_ADD ∨ op_flag)
+        case "sub" then st.i32_const(binary.OP_I64_SUB ∨ op_flag)
+        case "mul" then st.i32_const(binary.OP_I64_MUL ∨ op_flag)
+        case "div", "floor-div" then st.i32_const(binary.OP_I64_DIV_S ∨ op_flag)
+        case "mod", "rem" then st.i32_const(binary.OP_I64_REM_S ∨ op_flag)
+        case "bit-and" then st.i32_const(binary.OP_I64_AND ∨ op_flag)
+        case "bit-or" then st.i32_const(binary.OP_I64_OR ∨ op_flag)
+        case "bit-xor" then st.i32_const(binary.OP_I64_XOR ∨ op_flag)
+        case "shl" then st.i32_const(binary.OP_I64_SHL ∨ op_flag)
+        case "shr" then st.i32_const(binary.OP_I64_SHR_S ∨ op_flag)
         default {
             err.set_err("wasm_unsupported_binop_not_yet", op, "unsupported wide integer operation")
             return
@@ -457,14 +448,7 @@ fn emit_checked_i64_overflow_test(mut es.FnState st, string op, signed lhs_loc, 
     st.op(binary.OP_I64_LT_S)
 }
 
-fn emit_store_trap_wide_site(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed wide_loc,
-    signed dst_w,
-    signed dst_uns,
-    string suffix
-) → void {
+fn emit_store_trap_wide_site(mut es.FnState st, mut mb.WasmModule mod, signed wide_loc, signed dst_w, signed dst_uns, string suffix) → void {
     let signed res_loc ← st.alloc_local(-1, binary.VAL_I64)
     st.call(mod.imp_err_enter)
     st.local_get(wide_loc)
@@ -510,13 +494,7 @@ fn emit_store_trap_wide_site(
     st.local_get(res_loc)
 }
 
-fn emit_store_trap_unsigned_site(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed val_loc,
-    signed dst_w,
-    string suffix
-) → void {
+fn emit_store_trap_unsigned_site(mut es.FnState st, mut mb.WasmModule mod, signed val_loc, signed dst_w, string suffix) → void {
     let signed res_loc ← st.alloc_local(-1, binary.VAL_I64)
     st.call(mod.imp_err_enter)
     st.local_get(val_loc)
@@ -552,15 +530,7 @@ fn emit_store_trap_unsigned_site(
     st.local_get(res_loc)
 }
 
-fn emit_signed_narrow_check(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed src_int_w,
-    signed src_int_sign,
-    signed dst_int_w,
-    bool is_store,
-    string store_suffix
-) → void {
+fn emit_signed_narrow_check(mut es.FnState st, mut mb.WasmModule mod, signed src_int_w, signed src_int_sign, signed dst_int_w, bool is_store, string store_suffix) → void {
     let signed val_loc ← st.alloc_local(-1, binary.VAL_I64)
     let signed lo_v ← -(1 ⇐ (dst_int_w - 1))
     let signed hi_v ← (1 ⇐ (dst_int_w - 1)) - 1
@@ -587,7 +557,7 @@ fn emit_signed_narrow_check(
     st.ctrl_depth ← st.ctrl_depth + 1
 
     if is_store {
-        let string suffix ← when store_suffix.length() ≻ 0 then store_suffix else « does not fit in `i§` (integer overflow)»(dst_int_w)
+        let string suffix ← when store_suffix.length() ≻ 0 then store_suffix else " does not fit in `i§` (integer overflow)"(dst_int_w)
 
         if src_u64 {
             st.local_get(val_loc)
@@ -622,13 +592,10 @@ fn emit_signed_narrow_check(
     st.local_get(val_loc)
 }
 
-fn emit_text_int_range_check(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed dst_int_w,
-    signed dst_int_sign
-) → void {
-    if dst_int_w ≼ 0 or (dst_int_w ≽ 64 and dst_int_sign ≡ 0) then return
+fn emit_text_int_range_check(mut es.FnState st, mut mb.WasmModule mod, signed dst_int_w, signed dst_int_sign) → void {
+    if dst_int_w ≼ 0 or (dst_int_w ≽ 64 and dst_int_sign ≡ 0) {
+        return
+    }
 
     let signed val_loc ← st.alloc_local(-1, binary.VAL_I64)
     st.local_set(val_loc)
@@ -677,27 +644,21 @@ fn emit_text_int_range_check(
 }
 
 fn conv_store_kind(sexp.Tree htree, signed conv_node) → string {
-    if conv_node ≺ 0 or hir.kid_count(htree, conv_node) ≺ 7 then return ""
+    if conv_node ≺ 0 or hir.kid_count(htree, conv_node) ≺ 7 {
+        return ""
+    }
 
     let signed sn ← hir.kid_at(htree, conv_node, 6)
 
-    if hir.is_nil(htree, sn) or hir.head_sym(htree, sn) ≢ "store" or hir.kid_count(htree, sn) ≺ 2 then return ""
+    if hir.is_nil(htree, sn) or hir.head_sym(htree, sn) ≢ "store" or hir.kid_count(htree, sn) ≺ 2 {
+        return ""
+    }
 
     return hir.atom_text(htree, hir.kid_at(htree, sn, 1))
 }
 
 @ public
-fn emit_checked_i64_narrow_tail(
-    sexp.Tree htree,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    string op,
-    signed width,
-    signed lhs_loc,
-    signed rhs_loc,
-    signed res_loc,
-    signed conv_node
-) → void {
+fn emit_checked_i64_narrow_tail(sexp.Tree htree, mut es.FnState st, mut mb.WasmModule mod, string op, signed width, signed lhs_loc, signed rhs_loc, signed res_loc, signed conv_node) → void {
     let string skind ← conv_store_kind(htree, conv_node)
     let bool is_store ← skind.length() ≻ 0 and skind ≢ "return"
     let string suffix ← when is_store then store_site_suffix(htree, conv_node, 64, 0) else ""
@@ -743,12 +704,7 @@ fn emit_checked_i64_narrow_tail(
 }
 
 @ public
-fn emit_text_to_bool(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    string true_tok,
-    string false_tok
-) → void {
+fn emit_text_to_bool(mut es.FnState st, mut mb.WasmModule mod, string true_tok, string false_tok) → void {
     let signed s_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.local_set(s_loc)
     st.local_get(s_loc)
@@ -815,29 +771,29 @@ fn try_emit_text_conversion_cast(mut es.FnState st, mb.WasmModule mod, string sk
 @ public
 fn emit_string_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string mname, signed arg_count) → void {
     switch mname {
-        case "longitudo" { st.call(mod.imp_text_length) }
-        case "length" { st.call(mod.imp_text_length) }
-        case "inanis", "vacua", "is_empty" { st.call(mod.imp_text_is_empty) }
-        case "maiuscula" { st.call(mod.imp_text_uppercase) }
-        case "uppercase" { st.call(mod.imp_text_uppercase) }
-        case "minuscula" { st.call(mod.imp_text_lowercase) }
-        case "lowercase" { st.call(mod.imp_text_lowercase) }
-        case "recide" { st.call(mod.imp_text_trim) }
-        case "trim" { st.call(mod.imp_text_trim) }
-        case "continet" { st.call(mod.imp_text_contains) }
-        case "contains" { st.call(mod.imp_text_contains) }
-        case "initium" { st.call(mod.imp_text_starts_with) }
-        case "starts_with" { st.call(mod.imp_text_starts_with) }
-        case "finis" { st.call(mod.imp_text_ends_with) }
-        case "ends_with" { st.call(mod.imp_text_ends_with) }
-        case "muta" { st.call(mod.imp_text_replace) }
-        case "replace" { st.call(mod.imp_text_replace) }
+        case "longitudo" then st.call(mod.imp_text_length)
+        case "length" then st.call(mod.imp_text_length)
+        case "inanis", "vacua", "is_empty" then st.call(mod.imp_text_is_empty)
+        case "maiuscula" then st.call(mod.imp_text_uppercase)
+        case "uppercase" then st.call(mod.imp_text_uppercase)
+        case "minuscula" then st.call(mod.imp_text_lowercase)
+        case "lowercase" then st.call(mod.imp_text_lowercase)
+        case "recide" then st.call(mod.imp_text_trim)
+        case "trim" then st.call(mod.imp_text_trim)
+        case "continet" then st.call(mod.imp_text_contains)
+        case "contains" then st.call(mod.imp_text_contains)
+        case "initium" then st.call(mod.imp_text_starts_with)
+        case "starts_with" then st.call(mod.imp_text_starts_with)
+        case "finis" then st.call(mod.imp_text_ends_with)
+        case "ends_with" then st.call(mod.imp_text_ends_with)
+        case "muta" then st.call(mod.imp_text_replace)
+        case "replace" then st.call(mod.imp_text_replace)
         case "sectio", "slice" {
             st.call(mod.imp_text_slice)
             es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
         }
-        case "divide" { st.call(mod.imp_text_split) }
-        case "split" { st.call(mod.imp_text_split) }
+        case "divide" then st.call(mod.imp_text_split)
+        case "split" then st.call(mod.imp_text_split)
         case "reperi", "find" {
             if arg_count ≺ 3 {
                 st.i64_const(0)
@@ -845,14 +801,14 @@ fn emit_string_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr er
 
             st.call(mod.imp_text_find)
         }
-        case "accipe", "get" { st.call(mod.imp_text_get) }
+        case "accipe", "get" then st.call(mod.imp_text_get)
         case "apud", "at" {
             st.call(mod.imp_text_at)
             es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
         }
-        case "munita", "escape" { st.call(mod.imp_text_escape) }
-        case "cursor", "iterator" { st.call(mod.imp_text_chars) }
-        case "prospectus_octetorum", "bytes", "octeti" { st.call(mod.imp_text_bytes) }
+        case "munita", "escape" then st.call(mod.imp_text_escape)
+        case "cursor", "iterator" then st.call(mod.imp_text_chars)
+        case "prospectus_octetorum", "bytes", "octeti" then st.call(mod.imp_text_bytes)
         case "digit" {
             st.i32_const(0)
             st.call(mod.imp_text_char_class)
@@ -889,7 +845,7 @@ fn emit_string_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr er
             st.call(mod.imp_text_parse_float)
             es.emit_post_failable_check(mut st, mod, binary.VAL_F64)
         }
-        default { err.set_err("wasm_unsupported_string_method_not_yet", mname, «unsupported string method: §»(mname)) }
+        default then err.set_err("wasm_unsupported_string_method_not_yet", mname, "unsupported string method: §"(mname))
     }
 }
 
@@ -900,16 +856,16 @@ fn emit_set_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, 
             st.call(mod.imp_set_add)
             st.op(binary.OP_DROP)
         }
-        case "dele", "delete", "remove" { st.call(mod.imp_set_delete) }
-        case "longitudo", "length" { st.call(mod.imp_set_length) }
-        case "inanis", "vacua", "is_empty" { st.call(mod.imp_set_is_empty) }
-        case "continet", "contains", "habet", "has" { st.call(mod.imp_set_contains) }
-        case "unio", "union" { st.call(mod.imp_set_union) }
-        case "intersectio", "intersection" { st.call(mod.imp_set_intersection) }
-        case "differentia", "difference" { st.call(mod.imp_set_difference) }
-        case "symmetrica", "difference_symmetric" { st.call(mod.imp_set_symmetric_difference) }
-        case "is_subset", "subseteq" { st.call(mod.imp_set_is_subset) }
-        case "is_superset", "supseteq" { st.call(mod.imp_set_is_superset) }
+        case "dele", "delete", "remove" then st.call(mod.imp_set_delete)
+        case "longitudo", "length" then st.call(mod.imp_set_length)
+        case "inanis", "vacua", "is_empty" then st.call(mod.imp_set_is_empty)
+        case "continet", "contains", "habet", "has" then st.call(mod.imp_set_contains)
+        case "unio", "union" then st.call(mod.imp_set_union)
+        case "intersectio", "intersection" then st.call(mod.imp_set_intersection)
+        case "differentia", "difference" then st.call(mod.imp_set_difference)
+        case "symmetrica", "difference_symmetric" then st.call(mod.imp_set_symmetric_difference)
+        case "is_subset", "subseteq" then st.call(mod.imp_set_is_subset)
+        case "is_superset", "supseteq" then st.call(mod.imp_set_is_superset)
         case "subset" {
             let signed b_loc ← st.alloc_local(-1, binary.VAL_I32)
             let signed a_loc ← st.alloc_local(-1, binary.VAL_I32)
@@ -940,7 +896,7 @@ fn emit_set_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, 
             st.op(binary.OP_I64_GT_S)
             st.op(binary.OP_I32_AND)
         }
-        default { err.set_err("wasm_unsupported_set_method_not_yet", mname, «unsupported set method: §»(mname)) }
+        default then err.set_err("wasm_unsupported_set_method_not_yet", mname, "unsupported set method: §"(mname))
     }
 }
 
@@ -998,16 +954,10 @@ fn emit_range_advance(mut es.FnState st, signed idx_loc, signed step_loc, signed
 }
 
 @ public
-fn emit_variant_slot_binding(
-    sexp.Tree htree,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mb.StructMeta sm,
-    signed subj_loc,
-    signed slot,
-    signed bnode
-) → void {
-    if hir.head_sym(htree, bnode) ≢ "binding" or slot ≽ sm.field_types.length() then return
+fn emit_variant_slot_binding(sexp.Tree htree, mut es.FnState st, mb.WasmModule mod, mb.StructMeta sm, signed subj_loc, signed slot, signed bnode) → void {
+    if hir.head_sym(htree, bnode) ≢ "binding" or slot ≽ sm.field_types.length() {
+        return
+    }
 
     let list<signed> bks ← hir.kids_or_empty(htree, bnode)
 
@@ -1033,13 +983,7 @@ fn emit_variant_slot_binding(
 }
 
 @ public
-fn emit_json_value(
-    sexp.Tree htree,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    signed vnode
-) → void {
+fn emit_json_value(sexp.Tree htree, mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, signed vnode) → void {
     let string vtag ← hir.head_sym(htree, vnode)
     let list<signed> vks ← hir.kids_or_empty(htree, vnode)
 
@@ -1050,7 +994,7 @@ fn emit_json_value(
 
     if vtag ≡ "int" and vks.length() ≽ 2 {
         let string raw ← hir.atom_text(htree, vks[1])
-        st.i64_const(when raw.starts_with("+") then ((raw[1 ‥ raw.length()]) ↦ signed ⊥ 0) else (raw ↦ signed ⊥ 0))
+        st.i64_const(when raw.starts_with("+") then raw[1 ‥ raw.length()] ↦ signed ⊥ 0 else raw ↦ signed ⊥ 0)
         return
     }
 
@@ -1075,18 +1019,11 @@ fn emit_json_value(
         }
     }
 
-    err.set_err("wasm_unsupported_literal_not_yet", vtag, «unsupported json map value kind: §»(vtag))
+    err.set_err("wasm_unsupported_literal_not_yet", vtag, "unsupported json map value kind: §"(vtag))
 }
 
 @ public
-fn emit_empty_op(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mut es.EmitErr err,
-    string k,
-    signed elem_kcode,
-    signed val_kcode
-) → void {
+fn emit_empty_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string k, signed elem_kcode, signed val_kcode) → void {
     if k ≡ "map" {
         st.i32_const(elem_kcode)
         st.i32_const(val_kcode)
@@ -1112,18 +1049,11 @@ fn emit_empty_op(
         return
     }
 
-    err.set_err("wasm_unsupported_empty_not_yet", k, «empty is not supported for type kind `§`»(k))
+    err.set_err("wasm_unsupported_empty_not_yet", k, "empty is not supported for type kind `§`"(k))
 }
 
 @ public
-fn emit_inc_dec_local(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed def_id,
-    signed lidx,
-    signed word_w,
-    string op
-) → void {
+fn emit_inc_dec_local(mut es.FnState st, mb.WasmModule mod, signed def_id, signed lidx, signed word_w, string op) → void {
     if st.is_boxed_def(def_id) {
         st.local_get(lidx)
         st.i64_const(0)
@@ -1145,14 +1075,7 @@ fn emit_inc_dec_local(
 }
 
 @ public
-fn emit_field_inc_dec_tail(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed obj_tmp,
-    signed slot,
-    signed word_w,
-    string op
-) → void {
+fn emit_field_inc_dec_tail(mut es.FnState st, mb.WasmModule mod, signed obj_tmp, signed slot, signed word_w, string op) → void {
     st.local_set(obj_tmp)
     st.local_get(obj_tmp)
     st.i32_const(slot)
@@ -1226,15 +1149,7 @@ fn emit_console_value_tail(mut es.FnState st, mb.WasmModule mod, string akind) �
 }
 
 @ public
-fn emit_json_map(
-    sexp.Tree htree,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    signed json_node,
-    string kkind,
-    string vkind
-) → void {
+fn emit_json_map(sexp.Tree htree, mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, signed json_node, string kkind, string vkind) → void {
     let list<signed> jks ← hir.kids_or_empty(htree, json_node)
 
     if jks.length() ≺ 2 then return
@@ -1257,7 +1172,9 @@ fn emit_json_map(
     for range 1 ‥ members.length() let i {
         let list<signed> mk ← hir.kids_or_empty(htree, members[i])
 
-        if hir.head_sym(htree, members[i]) ≢ "member" or mk.length() ≺ 4 then continue
+        if hir.head_sym(htree, members[i]) ≢ "member" or mk.length() ≺ 4 {
+            continue
+        }
 
         st.local_get(h_loc)
         es.emit_text_const(mut st, mut mod, hir.string_atom_text(htree, mk[2]))
@@ -1283,25 +1200,29 @@ fn emit_json_map(
 
 @ public
 fn conv_params_radix_hint(sexp.Tree htree, signed params) → signed {
-    if params ≺ 0 or hir.is_nil(htree, params) or hir.kid_count(htree, params) ≺ 2 then return 0
+    if params ≺ 0 or hir.is_nil(htree, params) or hir.kid_count(htree, params) ≺ 2 {
+        return 0
+    }
 
     switch hir.atom_text(htree, hir.kid_at(htree, params, 1)) {
-        case "hex" { return 16 }
-        case "oct" { return 8 }
-        case "bin" { return 2 }
-        default { return 0 }
+        case "hex" then return 16
+        case "oct" then return 8
+        case "bin" then return 2
+        default then return 0
     }
 }
 
 @ public
 fn conv_params_round_mode(sexp.Tree htree, signed params) → signed {
-    if params ≺ 0 or hir.is_nil(htree, params) or hir.kid_count(htree, params) ≺ 2 then return 0
+    if params ≺ 0 or hir.is_nil(htree, params) or hir.kid_count(htree, params) ≺ 2 {
+        return 0
+    }
 
     switch hir.atom_text(htree, hir.kid_at(htree, params, 1)) {
-        case "floor" { return 1 }
-        case "ceil" { return 2 }
-        case "half_even" { return 3 }
-        default { return 0 }
+        case "floor" then return 1
+        case "ceil" then return 2
+        case "half_even" then return 3
+        default then return 0
     }
 }
 
@@ -1338,7 +1259,9 @@ fn emit_try_catch_open(mut es.FnState st, mb.WasmModule mod) → void {
 
 @ public
 fn emit_try_catch_mid(mut es.FnState st, mb.WasmModule mod, signed res_loc) → void {
-    if res_loc ≽ 0 then st.local_set(res_loc)
+    if res_loc ≽ 0 {
+        st.local_set(res_loc)
+    }
 
     st.catch_depths ← es.pop_last(st.catch_depths)
     st.ctrl_depth ← st.ctrl_depth - 1
@@ -1357,23 +1280,13 @@ fn emit_try_catch_end(mut es.FnState st, signed res_loc) → void {
     st.ctrl_depth ← st.ctrl_depth - 1
     st.op(binary.OP_END)
 
-    if res_loc ≽ 0 then st.local_get(res_loc)
+    if res_loc ≽ 0 {
+        st.local_get(res_loc)
+    }
 }
 
 @ public
-fn emit_conv_assign_store(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    string lkind,
-    signed def_id,
-    signed obj_loc,
-    signed key_loc,
-    signed val_loc,
-    signed slot,
-    signed fty,
-    string ckind,
-    string ekind
-) → void {
+fn emit_conv_assign_store(mut es.FnState st, mb.WasmModule mod, string lkind, signed def_id, signed obj_loc, signed key_loc, signed val_loc, signed slot, signed fty, string ckind, string ekind) → void {
     if lkind ≡ "path" {
         let signed lidx ← st.find_local(def_id)
         st.local_get(val_loc)
@@ -1388,7 +1301,9 @@ fn emit_conv_assign_store(
                 st.call(mod.imp_array_set_f64)
             }
             else {
-                if vwty ≡ binary.VAL_I32 then st.op(binary.OP_I64_EXTEND_I32_S)
+                if vwty ≡ binary.VAL_I32 {
+                    st.op(binary.OP_I64_EXTEND_I32_S)
+                }
 
                 st.call(mod.imp_array_set)
             }
@@ -1431,7 +1346,9 @@ fn emit_conv_assign_store(
                 st.call(mod.imp_map_put_f64)
             }
             else {
-                if et.is_handle_kind(ekind) then st.op(binary.OP_I64_EXTEND_I32_S)
+                if et.is_handle_kind(ekind) {
+                    st.op(binary.OP_I64_EXTEND_I32_S)
+                }
 
                 st.call(mod.imp_map_put)
             }
@@ -1443,7 +1360,9 @@ fn emit_conv_assign_store(
                 st.call(mod.imp_array_set_f64)
             }
             else {
-                if et.is_handle_kind(ekind) then st.op(binary.OP_I64_EXTEND_I32_S)
+                if et.is_handle_kind(ekind) {
+                    st.op(binary.OP_I64_EXTEND_I32_S)
+                }
 
                 st.call(mod.imp_array_set)
             }
@@ -1454,14 +1373,7 @@ fn emit_conv_assign_store(
 }
 
 @ public
-fn emit_non_null_member(
-    sexp.Tree htree,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mb.StructMeta sm,
-    signed step,
-    signed res_ty
-) → signed {
+fn emit_non_null_member(sexp.Tree htree, mut es.FnState st, mb.WasmModule mod, mb.StructMeta sm, signed step, signed res_ty) → signed {
     let string fname ← hir.string_atom_text(htree, hir.kid_at(htree, step, 1))
     let signed slot ← es.find_string_idx(sm.field_names, fname)
 
@@ -1471,14 +1383,7 @@ fn emit_non_null_member(
     return slot
 }
 
-fn emit_round_f64_to_target(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed target_ty
-) → void {
+fn emit_round_f64_to_target(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut es.FnState st, mut mb.WasmModule mod, signed target_ty) → void {
     let string tfk ← et.sized_float_kind(htree, type_nodes, mut resolved_types, target_ty)
 
     if tfk ≡ "f32" {
@@ -1495,30 +1400,20 @@ fn emit_round_f64_to_target(
     }
 }
 
-fn try_emit_option_cast_conv(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    signed src_ty,
-    signed target_ty,
-    signed conv_or_params,
-    bool is_assign
-) → bool {
+fn try_emit_option_cast_conv(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, signed src_ty, signed target_ty, signed conv_or_params, bool is_assign) → bool {
     let signed src_elem_ty ← et.option_elem_ty(htree, type_nodes, mut resolved_types, src_ty)
     let signed dst_elem_ty ← et.option_elem_ty(htree, type_nodes, mut resolved_types, target_ty)
 
-    if src_elem_ty ≺ 0 or dst_elem_ty ≺ 0 then return false
+    if src_elem_ty ≺ 0 or dst_elem_ty ≺ 0 {
+        return false
+    }
 
     let string sek ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, src_elem_ty)
     let string dek ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, dst_elem_ty)
     let string dst_fk ← when dek ≡ "float" then et.sized_float_kind(htree, type_nodes, mut resolved_types, dst_elem_ty) else ""
     let bool need_conv ← (sek ≡ "wide" and dek ≡ "int") or (sek ≡ "int" and dek ≡ "wide") or (sek ≡ "float" and dek ≡ "float" and (dst_fk ≡ "f32" or dst_fk ≡ "f16" or dst_fk ≡ "bf16"))
 
-    if ¬need_conv then return false
+    if ¬ need_conv then return false
 
     let signed opt_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.local_set(opt_loc)
@@ -1577,6 +1472,7 @@ fn emit_text_codepoint_to_i64(mut es.FnState st, mut mb.WasmModule mod) → void
     st.local_get(arr_loc)
     st.call(mod.imp_array_length)
     st.local_set(len_loc)
+
     # len == 1 -> ASCII byte
     st.local_get(len_loc)
     st.i64_const(1)
@@ -1603,6 +1499,7 @@ fn emit_text_codepoint_to_i64(mut es.FnState st, mut mb.WasmModule mod) → void
     st.ctrl_depth ← st.ctrl_depth - 1
     st.op(binary.OP_ELSE)
     st.ctrl_depth ← st.ctrl_depth + 1
+
     # len == 2 -> 2-byte UTF-8
     st.local_get(len_loc)
     st.i64_const(2)
@@ -1630,6 +1527,7 @@ fn emit_text_codepoint_to_i64(mut es.FnState st, mut mb.WasmModule mod) → void
     st.ctrl_depth ← st.ctrl_depth - 1
     st.op(binary.OP_ELSE)
     st.ctrl_depth ← st.ctrl_depth + 1
+
     # len == 3 -> 3-byte UTF-8
     st.local_get(len_loc)
     st.i64_const(3)
@@ -1667,6 +1565,7 @@ fn emit_text_codepoint_to_i64(mut es.FnState st, mut mb.WasmModule mod) → void
     st.ctrl_depth ← st.ctrl_depth - 1
     st.op(binary.OP_ELSE)
     st.ctrl_depth ← st.ctrl_depth + 1
+
     # len == 4 -> 4-byte UTF-8
     st.local_get(len_loc)
     st.i64_const(4)
@@ -1729,19 +1628,7 @@ fn emit_text_codepoint_to_i64(mut es.FnState st, mut mb.WasmModule mod) → void
 }
 
 @ public
-fn emit_conv_assign_cast(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    signed src_ty,
-    signed target_ty,
-    signed params_node,
-    string dst_opt_ek
-) → void {
+fn emit_conv_assign_cast(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, signed src_ty, signed target_ty, signed params_node, string dst_opt_ek) → void {
     let string sk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, src_ty)
     let string tk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, target_ty)
 
@@ -1793,7 +1680,9 @@ fn emit_conv_assign_cast(
         return
     }
 
-    if sk ≡ "option" and tk ≡ "option" and try_emit_option_cast_conv(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, mut err, src_ty, target_ty, params_node, true) then return
+    if sk ≡ "option" and tk ≡ "option" and try_emit_option_cast_conv(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, mut err, src_ty, target_ty, params_node, true) {
+        return
+    }
 
     let signed dst_ww ← when sk ≡ "int" and tk ≡ "int" then et.word_width(htree, type_nodes, mut resolved_types, target_ty) else 0
     let signed src_ww ← when sk ≡ "int" and (tk ≡ "int" or tk ≡ "inf") then et.word_width(htree, type_nodes, mut resolved_types, src_ty) else 0
@@ -1849,37 +1738,11 @@ fn emit_conv_assign_cast(
 
     let signed round_mode ← when sk ≡ "float" and (tk ≡ "inf" or tk ≡ "int") then conv_params_round_mode(htree, params_node) else 0
     let signed radix ← when sk ≡ "string" and tk ≡ "int" then conv_params_radix_hint(htree, params_node) else 0
-    emit_conversion_cast_op_ex(
-        mut st,
-        mut mod,
-        mut err,
-        sk,
-        tk,
-        dst_wide,
-        src_ww,
-        dst_ww,
-        dhead,
-        src_ew,
-        dst_ew,
-        dst_opt_ek,
-        src_int_w,
-        src_int_sign,
-        dst_int_w,
-        dst_int_sign,
-        round_mode,
-        radix,
-        false,
-        ""
-    )
+    emit_conversion_cast_op_ex(mut st, mut mod, mut err, sk, tk, dst_wide, src_ww, dst_ww, dhead, src_ew, dst_ew, dst_opt_ek, src_int_w, src_int_sign, dst_int_w, dst_int_sign, round_mode, radix, false, "")
 }
 
 @ public
-fn inc_dec_type_policy(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → string {
+fn inc_dec_type_policy(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → string {
     let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
@@ -1891,18 +1754,15 @@ fn inc_dec_type_policy(
 
     if head ≡ "saturating-word" then return "sat"
 
-    if head ≡ "sized-numeric" or head ≡ "primitive" then return "trap"
+    if head ≡ "sized-numeric" or head ≡ "primitive" {
+        return "trap"
+    }
 
     return ""
 }
 
 @ public
-fn inc_dec_type_width_sign(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → list<signed> {
+fn inc_dec_type_width_sign(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → list<signed> {
     let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
@@ -1913,15 +1773,15 @@ fn inc_dec_type_width_sign(
     if head ≡ "modular-word" {
         if hir.kid_count(htree, nid) ≽ 2 {
             switch hir.atom_text(htree, hir.kid_at(htree, nid, 1)) {
-                case "i8" { return [8, 0] }
-                case "i16" { return [16, 0] }
-                case "i32" { return [32, 0] }
-                case "i64" { return [64, 0] }
-                case "u8" { return [8, 1] }
-                case "u16" { return [16, 1] }
-                case "u32" { return [32, 1] }
-                case "u64" { return [64, 1] }
-                default { return [0, 1] }
+                case "i8" then return [8, 0]
+                case "i16" then return [16, 0]
+                case "i32" then return [32, 0]
+                case "i64" then return [64, 0]
+                case "u8" then return [8, 1]
+                case "u16" then return [16, 1]
+                case "u32" then return [32, 1]
+                case "u64" then return [64, 1]
+                default then return [0, 1]
             }
         }
     }
@@ -1930,38 +1790,46 @@ fn inc_dec_type_width_sign(
 }
 
 fn conv_radix_hint(sexp.Tree htree, signed conv_node) → signed {
-    if conv_node ≺ 0 or hir.kid_count(htree, conv_node) ≺ 4 then return 0
+    if conv_node ≺ 0 or hir.kid_count(htree, conv_node) ≺ 4 {
+        return 0
+    }
 
     let signed params ← hir.kid_at(htree, conv_node, 3)
 
     if hir.kid_count(htree, params) ≺ 2 then return 0
 
     switch hir.atom_text(htree, hir.kid_at(htree, params, 1)) {
-        case "hex" { return 16 }
-        case "oct" { return 8 }
-        case "bin" { return 2 }
-        default { return 0 }
+        case "hex" then return 16
+        case "oct" then return 8
+        case "bin" then return 2
+        default then return 0
     }
 }
 
 fn conv_is_store(sexp.Tree htree, signed conv_node) → bool {
-    if conv_node ≺ 0 or hir.kid_count(htree, conv_node) ≺ 7 then return false
+    if conv_node ≺ 0 or hir.kid_count(htree, conv_node) ≺ 7 {
+        return false
+    }
 
     let signed store_node ← hir.kid_at(htree, conv_node, 6)
-    return ¬hir.is_nil(htree, store_node) and hir.head_sym(htree, store_node) ≡ "store"
+    return ¬ hir.is_nil(htree, store_node) and hir.head_sym(htree, store_node) ≡ "store"
 }
 
 fn store_site_suffix(sexp.Tree htree, signed conv_node, signed dst_int_w, signed dst_int_sign) → string {
-    if conv_node ≺ 0 or hir.kid_count(htree, conv_node) ≺ 7 then return ""
+    if conv_node ≺ 0 or hir.kid_count(htree, conv_node) ≺ 7 {
+        return ""
+    }
 
     let signed sn ← hir.kid_at(htree, conv_node, 6)
 
-    if hir.is_nil(htree, sn) or hir.head_sym(htree, sn) ≢ "store" or hir.kid_count(htree, sn) ≺ 2 then return ""
+    if hir.is_nil(htree, sn) or hir.head_sym(htree, sn) ≢ "store" or hir.kid_count(htree, sn) ≺ 2 {
+        return ""
+    }
 
     let string kind ← hir.atom_text(htree, hir.kid_at(htree, sn, 1))
     mut string slot ← ""
 
-    if hir.kid_count(htree, sn) ≽ 3 and ¬hir.is_nil(htree, hir.kid_at(htree, sn, 2)) {
+    if hir.kid_count(htree, sn) ≽ 3 and ¬ hir.is_nil(htree, hir.kid_at(htree, sn, 2)) {
         slot ← hir.string_atom_text(htree, hir.kid_at(htree, sn, 2))
     }
 
@@ -1969,94 +1837,33 @@ fn store_site_suffix(sexp.Tree htree, signed conv_node, signed dst_int_w, signed
 
     if slot.length() ≻ 0 {
         switch kind {
-            case "declaration" { pos ← «declaration of `§`»(slot) }
-            case "assignment" { pos ← «assignment to `§`»(slot) }
-            case "argument" { pos ← «argument `§`»(slot) }
-            case "field" { pos ← «field `§`»(slot) }
-            case "await-binding" { pos ← «await-binding `§`»(slot) }
-            default { pos ← kind }
+            case "declaration" then pos ← "declaration of `§`"(slot)
+            case "assignment" then pos ← "assignment to `§`"(slot)
+            case "argument" then pos ← "argument `§`"(slot)
+            case "field" then pos ← "field `§`"(slot)
+            case "await-binding" then pos ← "await-binding `§`"(slot)
+            default then pos ← kind
         }
     }
     else {
         switch kind {
-            case "element" { pos ← "collection element" }
-            case "parameter-default" { pos ← "parameter default" }
-            case "tuple-position" { pos ← "tuple position" }
-            case "conversion-default" { pos ← "conversion default" }
-            default { pos ← kind }
+            case "element" then pos ← "collection element"
+            case "parameter-default" then pos ← "parameter default"
+            case "tuple-position" then pos ← "tuple position"
+            case "conversion-default" then pos ← "conversion default"
+            default then pos ← kind
         }
     }
 
-    let string tname ← «§§»(when dst_int_sign ≢ 0 then "u" else "i", dst_int_w)
-    return « does not fit in `§` (§) (integer overflow)»(tname, pos)
+    let string tname ← "§§"(when dst_int_sign ≢ 0 then "u" else "i", dst_int_w)
+    return " does not fit in `§` (§) (integer overflow)"(tname, pos)
 }
 
-fn emit_conversion_cast_op_with_mode(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    string sk,
-    string tk,
-    signed dst_wide_w,
-    signed src_word_w,
-    signed dst_word_w,
-    string dst_head,
-    signed src_elem_w,
-    signed dst_elem_w,
-    string dst_opt_ekind,
-    signed dst_int_w,
-    signed dst_int_sign,
-    signed round_mode,
-    signed radix,
-    bool is_store,
-    string store_suffix
-) → void {
-    emit_conversion_cast_op_ex(
-        mut st,
-        mut mod,
-        mut err,
-        sk,
-        tk,
-        dst_wide_w,
-        src_word_w,
-        dst_word_w,
-        dst_head,
-        src_elem_w,
-        dst_elem_w,
-        dst_opt_ekind,
-        64,
-        0,
-        dst_int_w,
-        dst_int_sign,
-        round_mode,
-        radix,
-        is_store,
-        store_suffix
-    )
+fn emit_conversion_cast_op_with_mode(mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, string sk, string tk, signed dst_wide_w, signed src_word_w, signed dst_word_w, string dst_head, signed src_elem_w, signed dst_elem_w, string dst_opt_ekind, signed dst_int_w, signed dst_int_sign, signed round_mode, signed radix, bool is_store, string store_suffix) → void {
+    emit_conversion_cast_op_ex(mut st, mut mod, mut err, sk, tk, dst_wide_w, src_word_w, dst_word_w, dst_head, src_elem_w, dst_elem_w, dst_opt_ekind, 64, 0, dst_int_w, dst_int_sign, round_mode, radix, is_store, store_suffix)
 }
 
-fn emit_conversion_cast_op_ex(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    string sk,
-    string tk,
-    signed dst_wide_w,
-    signed src_word_w,
-    signed dst_word_w,
-    string dst_head,
-    signed src_elem_w,
-    signed dst_elem_w,
-    string dst_opt_ekind,
-    signed src_int_w,
-    signed src_int_sign,
-    signed dst_int_w,
-    signed dst_int_sign,
-    signed round_mode,
-    signed radix,
-    bool is_store,
-    string store_suffix
-) → void {
+fn emit_conversion_cast_op_ex(mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, string sk, string tk, signed dst_wide_w, signed src_word_w, signed dst_word_w, string dst_head, signed src_elem_w, signed dst_elem_w, string dst_opt_ekind, signed src_int_w, signed src_int_sign, signed dst_int_w, signed dst_int_sign, signed round_mode, signed radix, bool is_store, string store_suffix) → void {
     if sk ≡ "wide" and (tk ≡ "int" or tk ≡ "wide") {
         if is_store {
             if store_suffix.length() ≻ 0 {
@@ -2088,7 +1895,7 @@ fn emit_conversion_cast_op_ex(
         let bool src_u64 ← src_int_w ≡ 64 and src_int_sign ≢ 0
         st.call(when src_u64 then mod.imp_wide_u64 else mod.imp_wide_int)
 
-        if is_store and dst_int_sign ≢ 0 and ¬src_u64 {
+        if is_store and dst_int_sign ≢ 0 and ¬ src_u64 {
             if store_suffix.length() ≻ 0 {
                 let signed w_loc ← st.alloc_local(-1, binary.VAL_I64)
                 st.local_set(w_loc)
@@ -2293,7 +2100,7 @@ fn emit_conversion_cast_op_ex(
     }
 
     if sk ≡ "inf" or tk ≡ "inf" {
-        err.set_err("wasm_unsupported_inf_not_yet", «§→§»(sk, tk), «inf conversion `§` → `§` is not supported by faber-emit-wasm»(sk, tk))
+        err.set_err("wasm_unsupported_inf_not_yet", "§→§"(sk, tk), "inf conversion `§` → `§` is not supported by faber-emit-wasm"(sk, tk))
         return
     }
 
@@ -2329,63 +2136,17 @@ fn emit_conversion_cast_op_ex(
     }
 
     if sk ≢ tk {
-        err.set_err("wasm_unsupported_conversion_not_yet", «§→§»(sk, tk), «conversion `§` → `§` is not supported by faber-emit-wasm»(sk, tk))
+        err.set_err("wasm_unsupported_conversion_not_yet", "§→§"(sk, tk), "conversion `§` → `§` is not supported by faber-emit-wasm"(sk, tk))
     }
 }
 
 @ public
-fn emit_conversion_cast_op(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    string sk,
-    string tk,
-    signed dst_wide_w,
-    signed src_word_w,
-    signed dst_word_w,
-    string dst_head,
-    signed src_elem_w,
-    signed dst_elem_w,
-    string dst_opt_ekind,
-    signed dst_int_w,
-    signed dst_int_sign,
-    signed round_mode
-) → void {
-    emit_conversion_cast_op_with_mode(
-        mut st,
-        mut mod,
-        mut err,
-        sk,
-        tk,
-        dst_wide_w,
-        src_word_w,
-        dst_word_w,
-        dst_head,
-        src_elem_w,
-        dst_elem_w,
-        dst_opt_ekind,
-        dst_int_w,
-        dst_int_sign,
-        round_mode,
-        0,
-        false,
-        ""
-    )
+fn emit_conversion_cast_op(mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, string sk, string tk, signed dst_wide_w, signed src_word_w, signed dst_word_w, string dst_head, signed src_elem_w, signed dst_elem_w, string dst_opt_ekind, signed dst_int_w, signed dst_int_sign, signed round_mode) → void {
+    emit_conversion_cast_op_with_mode(mut st, mut mod, mut err, sk, tk, dst_wide_w, src_word_w, dst_word_w, dst_head, src_elem_w, dst_elem_w, dst_opt_ekind, dst_int_w, dst_int_sign, round_mode, 0, false, "")
 }
 
 @ public
-fn emit_literal_scalar_op(
-    sexp.Tree htree,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    signed inner,
-    string lkind,
-    signed ikn,
-    string tkind,
-    signed wide_w,
-    signed word_w
-) → void {
+fn emit_literal_scalar_op(sexp.Tree htree, mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, signed inner, string lkind, signed ikn, string tkind, signed wide_w, signed word_w) → void {
     if lkind ≡ "bytes" {
         st.i32_const(1)
         st.call(mod.imp_array_new)
@@ -2393,7 +2154,7 @@ fn emit_literal_scalar_op(
         for from hir.string_atom_text(htree, hir.kid_at(htree, inner, 1)).split(" ") let pair {
             if pair.length() ≡ 0 then continue
 
-            let signed octet ← (pair ↦ i64 via hex ⊥ (-1)) ↦ signed
+            let signed octet ↤ pair ↦ i64 via hex ⊥ -1
 
             if octet ≺ 0 or octet ≻ 255 {
                 err.set_err("wasm_invalid_literal", "bytes", "invalid byte literal")
@@ -2486,22 +2247,11 @@ fn emit_literal_scalar_op(
         return
     }
 
-    err.set_err("wasm_unsupported_literal_not_yet", lkind, «unsupported literal kind: §»(lkind))
+    err.set_err("wasm_unsupported_literal_not_yet", lkind, "unsupported literal kind: §"(lkind))
 }
 
 @ public
-fn emit_closure_expr_build(
-    sexp.Tree htree,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut list<ec.PendingClosure> pending_closures,
-    signed cur_unit,
-    list<string> policy_names,
-    list<string> policy_values,
-    string policy_key,
-    signed closure_node,
-    signed ty_id
-) → void {
+fn emit_closure_expr_build(sexp.Tree htree, mut es.FnState st, mut mb.WasmModule mod, mut list<ec.PendingClosure> pending_closures, signed cur_unit, list<string> policy_names, list<string> policy_values, string policy_key, signed closure_node, signed ty_id) → void {
     mod.register_closure_imports()
     let list<signed> caps ← ec.collect_closure_captures(htree, closure_node, st.local_defs)
     mut list<signed> cap_wtypes ← []
@@ -2538,19 +2288,7 @@ fn emit_closure_expr_build(
     }
 
     let signed table_idx ← mod.reserve_table_slot()
-    pending_closures.append(ec.PendingClosure {
-        table_idx ← table_idx,
-        unit_id ← cur_unit,
-        policy_names ← policy_names,
-        policy_values ← policy_values,
-        policy_key ← policy_key,
-        closure_node ← closure_node,
-        fn_ty_id ← ty_id,
-        capture_defs ← caps,
-        capture_wtypes ← cap_wtypes,
-        capture_ty_ids ← cap_ty_ids,
-        capture_boxed ← cap_boxed
-    })
+    pending_closures.append(ec.PendingClosure { table_idx ← table_idx, unit_id ← cur_unit, policy_names ← policy_names, policy_values ← policy_values, policy_key ← policy_key, closure_node ← closure_node, fn_ty_id ← ty_id, capture_defs ← caps, capture_wtypes ← cap_wtypes, capture_ty_ids ← cap_ty_ids, capture_boxed ← cap_boxed })
     st.i32_const(table_idx)
 
     if env_loc ≽ 0 {
@@ -2564,30 +2302,31 @@ fn emit_closure_expr_build(
 }
 
 @ public
-fn emit_collection_contains_tail(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    string rkind,
-    string ekind
-) → void {
+fn emit_collection_contains_tail(mut es.FnState st, mb.WasmModule mod, string rkind, string ekind) → void {
     switch rkind {
         case "array" {
             if ekind ≡ "float" {
                 st.call(mod.imp_array_contains_f64)
             }
             else {
-                if et.is_handle_kind(ekind) then st.op(binary.OP_I64_EXTEND_I32_S)
+                if et.is_handle_kind(ekind) {
+                    st.op(binary.OP_I64_EXTEND_I32_S)
+                }
 
                 st.call(mod.imp_array_contains)
             }
         }
         case "set" {
-            if et.is_handle_kind(ekind) then st.op(binary.OP_I64_EXTEND_I32_S)
+            if et.is_handle_kind(ekind) {
+                st.op(binary.OP_I64_EXTEND_I32_S)
+            }
 
             st.call(mod.imp_set_contains)
         }
         case "map" {
-            if et.is_handle_kind(ekind) then st.op(binary.OP_I64_EXTEND_I32_S)
+            if et.is_handle_kind(ekind) {
+                st.op(binary.OP_I64_EXTEND_I32_S)
+            }
 
             st.call(mod.imp_map_contains)
         }
@@ -2630,14 +2369,7 @@ fn emit_unary_tail(mut es.FnState st, mb.WasmModule mod, string op, string tk, s
 }
 
 @ public
-fn emit_fn_param_boxing(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    list<signed> pdefs,
-    list<signed> ptypes,
-    list<signed> pty_ids,
-    signed param_offset
-) → void {
+fn emit_fn_param_boxing(mut es.FnState st, mb.WasmModule mod, list<signed> pdefs, list<signed> ptypes, list<signed> pty_ids, signed param_offset) → void {
     for range 0 ‥ pdefs.length() let i {
         let signed pdef ← pdefs[i]
         let signed pwty ← ptypes[i + param_offset]
@@ -2661,11 +2393,7 @@ fn emit_fn_param_boxing(
 }
 
 @ public
-fn emit_closure_capture_loads(
-    mut es.FnState cst,
-    mb.WasmModule mod,
-    ec.PendingClosure pc
-) → void {
+fn emit_closure_capture_loads(mut es.FnState cst, mb.WasmModule mod, ec.PendingClosure pc) → void {
     for range 0 ‥ pc.capture_defs.length() let i {
         let signed cdef ← pc.capture_defs[i]
         let signed cwty ← pc.capture_wtypes[i]
@@ -2714,14 +2442,7 @@ fn emit_field_load_op(mut es.FnState st, mb.WasmModule mod, signed fty) → stri
 }
 
 @ public
-fn emit_optional_chain_tail(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed opt_loc,
-    signed slot,
-    signed fty,
-    signed kcode
-) → void {
+fn emit_optional_chain_tail(mut es.FnState st, mb.WasmModule mod, signed opt_loc, signed slot, signed fty, signed kcode) → void {
     st.local_set(opt_loc)
     st.local_get(opt_loc)
     st.call(mod.imp_option_is_present)
@@ -2758,14 +2479,7 @@ fn emit_optional_chain_tail(
 }
 
 @ public
-fn emit_option_payload_op(
-    sexp.Tree htree,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    string lkind,
-    list<signed> iks
-) → bool {
+fn emit_option_payload_op(sexp.Tree htree, mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, string lkind, list<signed> iks) → bool {
     if lkind ≡ "int" and iks.length() ≽ 2 {
         st.i64_const(hir.parse_int_atom(htree, iks[1]))
         return true
@@ -2783,20 +2497,12 @@ fn emit_option_payload_op(
         return true
     }
 
-    err.set_err("wasm_unsupported_literal_not_yet", lkind, «unsupported option literal kind: §»(lkind))
+    err.set_err("wasm_unsupported_literal_not_yet", lkind, "unsupported option literal kind: §"(lkind))
     return false
 }
 
 @ public
-fn emit_option_some_literal_op(
-    sexp.Tree htree,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    string ekind,
-    string lkind,
-    list<signed> iks
-) → void {
+fn emit_option_some_literal_op(sexp.Tree htree, mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, string ekind, string lkind, list<signed> iks) → void {
     if ekind ≡ "float" {
         if lkind ≡ "float-text" and iks.length() ≽ 2 and hir.kid_count(htree, iks[1]) ≽ 2 {
             let signed bits ← hir.parse_u64_bits_atom(htree, hir.kid_at(htree, iks[1], 1))
@@ -2808,7 +2514,7 @@ fn emit_option_some_literal_op(
             st.op(binary.OP_F64_CONVERT_I64_S)
         }
         else {
-            err.set_err("wasm_unsupported_literal_not_yet", lkind, «unsupported option literal kind: §»(lkind))
+            err.set_err("wasm_unsupported_literal_not_yet", lkind, "unsupported option literal kind: §"(lkind))
             return
         }
 
@@ -2817,22 +2523,18 @@ fn emit_option_some_literal_op(
         return
     }
 
-    if ¬emit_option_payload_op(htree, mut st, mut mod, mut err, lkind, iks) then return
+    if ¬ emit_option_payload_op(htree, mut st, mut mod, mut err, lkind, iks) then return
 
     st.i32_const(handle_kind_code(ekind))
     st.call(mod.imp_option_some)
 }
 
 @ public
-fn collect_ascribe_field_exprs(
-    sexp.Tree htree,
-    mb.StructMeta sm,
-    signed fields_node
-) → list<signed> {
+fn collect_ascribe_field_exprs(sexp.Tree htree, mb.StructMeta sm, signed fields_node) → list<signed> {
     let signed ekn ← hir.kid_count(htree, fields_node)
     mut list<signed> ordered_exprs ← []
 
-    for range 0 ‥ sm.field_names.length() let ? {
+    for range 0 ‥ sm.field_names.length() {
         ordered_exprs.append(-1)
     }
 
@@ -2854,12 +2556,7 @@ fn collect_ascribe_field_exprs(
 }
 
 @ public
-fn emit_path_local_value(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed def_id,
-    signed lidx
-) → void {
+fn emit_path_local_value(mut es.FnState st, mb.WasmModule mod, signed def_id, signed lidx) → void {
     if st.is_boxed_def(def_id) {
         let signed vwty ← st.find_local_type(def_id)
         st.local_get(lidx)
@@ -2872,14 +2569,7 @@ fn emit_path_local_value(
 }
 
 @ public
-fn emit_iface_dispatch_branch_open(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed recv_loc,
-    signed gid,
-    signed btype,
-    list<signed> arg_locs
-) → void {
+fn emit_iface_dispatch_branch_open(mut es.FnState st, mb.WasmModule mod, signed recv_loc, signed gid, signed btype, list<signed> arg_locs) → void {
     st.local_get(recv_loc)
     st.call(mod.imp_genus_id)
     st.i32_const(gid)
@@ -2905,16 +2595,7 @@ fn emit_iface_dispatch_close(mut es.FnState st, signed count) → void {
 }
 
 @ public
-fn build_indirect_sig_type(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    signed fn_nid,
-    ec.ClosureSig sig
-) → signed {
+fn build_indirect_sig_type(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut mb.WasmModule mod, mut es.EmitErr err, signed fn_nid, ec.ClosureSig sig) → signed {
     if sig.ret_ty_id ≺ 0 and hir.head_sym(htree, fn_nid) ≢ "func" {
         err.set_err("wasm_unsupported_call_not_yet", "call", "indirect call on non-function type")
         return -1
@@ -2927,7 +2608,7 @@ fn build_indirect_sig_type(
         let string pk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, pty)
 
         if pk ≡ "unsupported" {
-            err.set_err("wasm_unsupported_type_not_yet", «indirect param ty §»(pty), «unsupported type kind for faber-emit-wasm: indirect param ty §»(pty))
+            err.set_err("wasm_unsupported_type_not_yet", "indirect param ty §"(pty), "unsupported type kind for faber-emit-wasm: indirect param ty §"(pty))
             return -1
         }
 
@@ -2937,7 +2618,7 @@ fn build_indirect_sig_type(
     let string ret_kind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, sig.ret_ty_id)
 
     if ret_kind ≡ "unsupported" {
-        err.set_err("wasm_unsupported_type_not_yet", «indirect return ty §»(sig.ret_ty_id), «unsupported type kind for faber-emit-wasm: indirect return ty §»(sig.ret_ty_id))
+        err.set_err("wasm_unsupported_type_not_yet", "indirect return ty §"(sig.ret_ty_id), "unsupported type kind for faber-emit-wasm: indirect return ty §"(sig.ret_ty_id))
         return -1
     }
 
@@ -2952,16 +2633,7 @@ fn build_indirect_sig_type(
 }
 
 @ public
-fn emit_call_indirect_tail(
-    list<ug.UnitInfo> units,
-    signed cur_unit,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed fn_loc,
-    signed tidx,
-    bool is_failable,
-    signed ret_wty
-) → void {
+fn emit_call_indirect_tail(list<ug.UnitInfo> units, signed cur_unit, mut es.FnState st, mut mb.WasmModule mod, signed fn_loc, signed tidx, bool is_failable, signed ret_wty) → void {
     st.local_get(fn_loc)
     st.call(mod.imp_closure_fn)
     st.uses_indirect_call ← true
@@ -2976,19 +2648,7 @@ fn emit_call_indirect_tail(
 }
 
 @ public
-fn emit_conversion_cast_full(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    signed src_ty,
-    signed target_ty,
-    signed conv_node,
-    string dst_opt_ek
-) → void {
+fn emit_conversion_cast_full(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, signed src_ty, signed target_ty, signed conv_node, string dst_opt_ek) → void {
     let string sk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, src_ty)
     let string tk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, target_ty)
 
@@ -3040,7 +2700,9 @@ fn emit_conversion_cast_full(
         return
     }
 
-    if sk ≡ "option" and tk ≡ "option" and try_emit_option_cast_conv(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, mut err, src_ty, target_ty, conv_node, false) then return
+    if sk ≡ "option" and tk ≡ "option" and try_emit_option_cast_conv(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, mut err, src_ty, target_ty, conv_node, false) {
+        return
+    }
 
     let signed dst_ww ← when sk ≡ "int" and tk ≡ "int" then et.word_width(htree, type_nodes, mut resolved_types, target_ty) else 0
     let signed src_ww ← when sk ≡ "int" and (tk ≡ "int" or tk ≡ "inf") then et.word_width(htree, type_nodes, mut resolved_types, src_ty) else 0
@@ -3098,26 +2760,5 @@ fn emit_conversion_cast_full(
     let signed radix ← when sk ≡ "string" and tk ≡ "int" then conv_radix_hint(htree, conv_node) else 0
     let bool is_store ← conv_is_store(htree, conv_node)
     let string store_suffix ← when is_store then store_site_suffix(htree, conv_node, dst_int_w, dst_int_sign) else ""
-    emit_conversion_cast_op_ex(
-        mut st,
-        mut mod,
-        mut err,
-        sk,
-        tk,
-        dst_wide,
-        src_ww,
-        dst_ww,
-        dhead,
-        src_ew,
-        dst_ew,
-        dst_opt_ek,
-        src_int_w,
-        src_int_sign,
-        dst_int_w,
-        dst_int_sign,
-        round_mode,
-        radix,
-        is_store,
-        store_suffix
-    )
+    emit_conversion_cast_op_ex(mut st, mut mod, mut err, sk, tk, dst_wide, src_ww, dst_ww, dhead, src_ew, dst_ew, dst_opt_ek, src_int_w, src_int_sign, dst_int_w, dst_int_sign, round_mode, radix, is_store, store_suffix)
 }
