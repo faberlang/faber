@@ -232,6 +232,21 @@ impl NodeClient {
         Ok(launch_id)
     }
 
+    /// Validate per-leaf peak cardinality in an inspection snapshot against admitted topology.
+    ///
+    /// Empty vectors indicate missing measurements and are preserved without fabrication;
+    /// non-empty vectors must match the admitted sub-cluster leaf count.
+    pub(in crate::cluster) fn validate_subcluster_leaf_peaks(
+        &self,
+        stats: &wire::WorkerStats,
+    ) -> HostResult<Vec<u64>> {
+        validate_subcluster_leaf_peaks_for_topology(
+            stats,
+            self.config.worker.0,
+            self.subcluster_leaf_budget,
+        )
+    }
+
     /// Snapshot aggregated runtime and inner-span telemetry reported by one sub-cluster controller.
     pub(in crate::cluster) fn stats_for_subcluster(
         &self,
@@ -244,15 +259,21 @@ impl NodeClient {
             .get(&partition)
             .cloned()
             .unwrap_or_default();
-        let inspect = self.last_inspect;
+        let inspect = &self.last_inspect;
+        let expected_leaves = self
+            .subcluster_leaf_budget
+            .map_or(leaf_count, |(stride, _)| {
+                usize::try_from(stride).unwrap_or(leaf_count)
+            });
         let sub_leaves = usize::try_from(inspect.sub_global_partitions)
             .ok()
             .filter(|&n| n > 0)
-            .unwrap_or(leaf_count);
-        let peak_per_leaf = inspect
-            .sub_max_partition_peak_bytes
-            .max(stats.peak_allocated_bytes / (sub_leaves.max(1) as u64));
-        let leaf_peaks = vec![peak_per_leaf; sub_leaves];
+            .unwrap_or(expected_leaves);
+        let leaf_peaks = resolve_subcluster_leaf_peaks(
+            &inspect.sub_leaf_peak_bytes,
+            inspect.sub_global_partitions,
+            expected_leaves,
+        );
         stats.span = Some(radix_device_core::runtime::SpanStats {
             partitions: sub_leaves as u64,
             moved_bytes: inspect.sub_span_moved_bytes,
@@ -282,5 +303,120 @@ impl NodeClient {
             global_threads: 0,
         });
         stats
+    }
+}
+
+fn validate_subcluster_leaf_peaks_for_topology(
+    stats: &wire::WorkerStats,
+    worker_id: u64,
+    subcluster_leaf_budget: Option<(u64, u64)>,
+) -> HostResult<Vec<u64>> {
+    stats.validate().map_err(|err| {
+        HostError::internal(format!("worker {worker_id} malformed stats payload: {err}"))
+    })?;
+    if stats.sub_leaf_peak_bytes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some((expected_leaves, _)) = subcluster_leaf_budget else {
+        return Err(HostError::internal(format!(
+            "worker {worker_id} reported sub-cluster leaf peaks without sub-cluster admission"
+        )));
+    };
+    if stats.sub_global_partitions != expected_leaves
+        || stats.sub_leaf_peak_bytes.len() as u64 != expected_leaves
+    {
+        return Err(HostError::internal(format!(
+            "worker {worker_id} sub-cluster leaf peaks length {} (global {}) does not match admitted leaf count {expected_leaves}",
+            stats.sub_leaf_peak_bytes.len(),
+            stats.sub_global_partitions
+        )));
+    }
+    Ok(stats.sub_leaf_peak_bytes.clone())
+}
+
+fn resolve_subcluster_leaf_peaks(
+    observed_peaks: &[u64],
+    sub_global_partitions: u64,
+    expected_leaves: usize,
+) -> Vec<u64> {
+    if observed_peaks.len() == expected_leaves && sub_global_partitions == expected_leaves as u64 {
+        observed_peaks.to_vec()
+    } else {
+        Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subcluster_leaf_peak_validation_preserves_order_and_rejects_mismatches() {
+        let valid = wire::WorkerStats {
+            sub_global_partitions: 2,
+            sub_max_partition_peak_bytes: 100,
+            sub_leaf_peak_bytes: vec![100, 1],
+            ..wire::WorkerStats::default()
+        };
+        assert_eq!(
+            validate_subcluster_leaf_peaks_for_topology(&valid, 1, Some((2, 1024)))
+                .expect("valid asymmetric peaks"),
+            vec![100, 1]
+        );
+        assert_eq!(resolve_subcluster_leaf_peaks(&[100, 1], 2, 2), vec![100, 1]);
+
+        // Missing measurements stay empty and never repeat sub_max_partition_peak_bytes.
+        let missing = wire::WorkerStats {
+            sub_global_partitions: 2,
+            sub_max_partition_peak_bytes: 100,
+            sub_leaf_peak_bytes: Vec::new(),
+            ..wire::WorkerStats::default()
+        };
+        assert!(
+            validate_subcluster_leaf_peaks_for_topology(&missing, 1, Some((2, 1024)))
+                .expect("missing peaks allowed")
+                .is_empty()
+        );
+        assert!(resolve_subcluster_leaf_peaks(&[], 2, 2).is_empty());
+
+        // Self-consistent payload with wrong cardinality against admitted leaf count is rejected.
+        let wrong_admitted = wire::WorkerStats {
+            sub_global_partitions: 3,
+            sub_max_partition_peak_bytes: 100,
+            sub_leaf_peak_bytes: vec![100, 50, 1],
+            ..wire::WorkerStats::default()
+        };
+        assert!(
+            validate_subcluster_leaf_peaks_for_topology(&wrong_admitted, 1, Some((2, 1024)))
+                .is_err()
+        );
+        assert!(resolve_subcluster_leaf_peaks(&[100, 50, 1], 3, 2).is_empty());
+
+        // Non-empty leaf peaks from a flat leaf worker (no sub-cluster admission) are rejected.
+        assert!(validate_subcluster_leaf_peaks_for_topology(&valid, 1, None).is_err());
+
+        // Internally inconsistent payload is rejected even if admitted count matches global count.
+        let malformed = wire::WorkerStats {
+            sub_global_partitions: 2,
+            sub_max_partition_peak_bytes: 100,
+            sub_leaf_peak_bytes: vec![100],
+            ..wire::WorkerStats::default()
+        };
+        assert!(
+            validate_subcluster_leaf_peaks_for_topology(&malformed, 1, Some((2, 1024))).is_err()
+        );
+
+        // Single-leaf control passes with exact 1-element vector.
+        let single_leaf = wire::WorkerStats {
+            sub_global_partitions: 1,
+            sub_max_partition_peak_bytes: 64,
+            sub_leaf_peak_bytes: vec![64],
+            ..wire::WorkerStats::default()
+        };
+        assert_eq!(
+            validate_subcluster_leaf_peaks_for_topology(&single_leaf, 1, Some((1, 1024)))
+                .expect("single leaf"),
+            vec![64]
+        );
     }
 }

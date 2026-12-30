@@ -1849,3 +1849,284 @@ fn mesh_placement_span_stats_match_modeled_communication_counts() {
     assert_eq!(after_gather.host_staged_bytes, 0);
     assert_eq!(after_gather.moved_bytes - after_halo.moved_bytes, 72);
 }
+
+struct SubClusterStatsChild {
+    id: usize,
+    peak_allocated_bytes: u64,
+    leaf_peaks: Option<Vec<u64>>,
+    partitions: u64,
+}
+
+impl DeviceRuntime for SubClusterStatsChild {
+    fn class(&self) -> DeviceClass {
+        DeviceClass::Backend(DeviceBackend::Cuda)
+    }
+
+    fn spans_partitions(&self) -> bool {
+        true
+    }
+
+    fn discover(&mut self) -> HostResult<DeviceDiscoverySnapshot> {
+        Ok(DeviceDiscoverySnapshot::from_enumerated(0, Vec::new()))
+    }
+
+    fn open_partition(&mut self, _partition: &VirtualDevice) -> HostResult<()> {
+        Ok(())
+    }
+
+    fn open_partitions(&mut self, _partitions: &[VirtualDevice]) -> HostResult<()> {
+        Ok(())
+    }
+
+    fn compile(&mut self, _source: &ModuleSource) -> HostResult<ModuleId> {
+        unreachable!("stats test does not compile")
+    }
+
+    fn alloc(&mut self, _len_bytes: u64) -> HostResult<DeviceHandle> {
+        unreachable!("stats test does not alloc")
+    }
+
+    fn wrap_mapped(&mut self, _region: &MappedRegion) -> HostResult<DeviceHandle> {
+        unreachable!("stats test does not wrap_mapped")
+    }
+
+    fn write(
+        &mut self,
+        _buffer: DeviceHandle,
+        _offset_bytes: u64,
+        _bytes: &[u8],
+    ) -> HostResult<()> {
+        unreachable!("stats test does not write")
+    }
+
+    fn read(
+        &mut self,
+        _buffer: DeviceHandle,
+        _offset_bytes: u64,
+        _len_bytes: u64,
+    ) -> HostResult<Vec<u8>> {
+        unreachable!("stats test does not read")
+    }
+
+    fn launch(
+        &mut self,
+        _module: ModuleId,
+        _entry: &str,
+        _args: &[Arg<'_>],
+        _geometry: LaunchGeometry,
+    ) -> HostResult<LaunchId> {
+        unreachable!("stats test does not launch")
+    }
+
+    fn peer_endpoint(&self) -> Option<PeerEndpoint> {
+        Some(PeerEndpoint {
+            device: u32::try_from(self.id).expect("child id"),
+            context: self.id as u64,
+        })
+    }
+
+    fn link_to(&mut self, _peer: PeerEndpoint) -> HostResult<PeerLinkClass> {
+        Ok(PeerLinkClass::ClusterPeer)
+    }
+
+    fn sync(&mut self) -> HostResult<()> {
+        Ok(())
+    }
+
+    fn release(&mut self, _handle: DeviceHandle) -> HostResult<()> {
+        Ok(())
+    }
+
+    fn stats(&self) -> RuntimeStats {
+        let capacity = self.leaf_peaks.as_ref().map(|peaks| SpanCapacity {
+            sum_budget: 0,
+            min_budget: 0,
+            replicated_bytes: 0,
+            slab_bytes: 0,
+            peak_per_partition: peaks.clone(),
+        });
+        RuntimeStats {
+            peak_allocated_bytes: self.peak_allocated_bytes,
+            span: Some(SpanStats {
+                partitions: self.partitions,
+                capacity,
+                ..SpanStats::default()
+            }),
+            ..RuntimeStats::default()
+        }
+    }
+}
+
+fn nested_stats_runtime(
+    children_peaks: [(u64, Option<Vec<u64>>); 2],
+    leaf_budgets: [u64; 4],
+) -> SpanningRuntime {
+    let mesh = DeviceMesh::parse("2x2").expect("2x2 mesh");
+    let children: Vec<Box<dyn DeviceRuntime>> = children_peaks
+        .into_iter()
+        .enumerate()
+        .map(|(id, (peak_allocated_bytes, leaf_peaks))| {
+            Box::new(SubClusterStatsChild {
+                id,
+                peak_allocated_bytes,
+                leaf_peaks,
+                partitions: 2,
+            }) as Box<dyn DeviceRuntime>
+        })
+        .collect();
+    let vdevs: Vec<VirtualDevice> = leaf_budgets
+        .into_iter()
+        .enumerate()
+        .map(|(idx, budget)| {
+            let device = PhysicalDeviceId::cuda(format!("cuda:test-{idx}"), None);
+            let binding = WorkerEndpointBinding {
+                coordinator: device,
+                worker: WorkerIdentity::new(
+                    WorkerId::new((idx / 2) as u64 + 1),
+                    WorkerIncarnation::new([1; 16]),
+                ),
+                local_partition: u32::try_from(idx).expect("idx"),
+                cpu_workers: None,
+            };
+            let caps = DeviceCapabilities {
+                compute_capability: ComputeCapability { major: 8, minor: 0 },
+                sm_count: 1,
+                dtype_surface: DtypeSurface::empty(),
+                max_threads_per_workgroup: 32,
+                workgroup_shared_memory_min_bytes: 0,
+                workgroup_shared_memory_max_bytes: 0,
+                collective_width: 32,
+                unified_memory: false,
+            };
+            VirtualDevice::worker_endpoint(
+                VirtualDevicePartitionId::new(idx as u64),
+                DeviceClass::Backend(DeviceBackend::Cuda),
+                binding,
+                caps,
+                MemoryBudget::new(budget),
+                SafePhysicalLimit::new(budget),
+            )
+            .expect("vdev")
+        })
+        .collect();
+    let mut rt = SpanningRuntime::from_nested_mesh(
+        mesh,
+        children,
+        Some(Box::new(MockClusterFabric {
+            rig: ClusterRig::new(1),
+        })),
+    )
+    .expect("nested runtime");
+    rt.open_partitions(&vdevs).expect("open partitions");
+    rt
+}
+
+#[test]
+fn nested_mesh_preserves_asymmetric_leaf_peaks_and_never_fabricates_missing_leaves() {
+    // Two controllers with asymmetric peaks [100, 1] and [7, 42] preserve order and budgets.
+    let rt = nested_stats_runtime(
+        [(101, Some(vec![100, 1])), (49, Some(vec![7, 42]))],
+        [512, 256, 512, 1024],
+    );
+    let cap = rt.stats().span.expect("span").capacity.expect("capacity");
+    assert_eq!(cap.peak_per_partition, vec![100, 1, 7, 42]);
+    assert_eq!(cap.sum_budget, 2304);
+    assert_eq!(cap.min_budget, 256);
+
+    // Missing inner peaks on second controller must yield empty vector (no manufactured fallback).
+    let missing_second = nested_stats_runtime(
+        [(101, Some(vec![100, 1])), (49, Some(Vec::new()))],
+        [512, 256, 512, 1024],
+    );
+    let cap = missing_second
+        .stats()
+        .span
+        .expect("span")
+        .capacity
+        .expect("capacity");
+    assert!(cap.peak_per_partition.is_empty());
+    assert_eq!(cap.sum_budget, 2304);
+    assert_eq!(cap.min_budget, 256);
+
+    // Missing capacity on first controller must also yield empty vector.
+    let missing_first = nested_stats_runtime(
+        [(101, None), (49, Some(vec![7, 42]))],
+        [512, 256, 512, 1024],
+    );
+    let cap = missing_first
+        .stats()
+        .span
+        .expect("span")
+        .capacity
+        .expect("capacity");
+    assert!(cap.peak_per_partition.is_empty());
+
+    // Wrong cardinality (1 peak for leaf_stride = 2) must yield empty vector.
+    let wrong_len = nested_stats_runtime(
+        [(101, Some(vec![100, 1])), (49, Some(vec![7]))],
+        [512, 256, 512, 1024],
+    );
+    let cap = wrong_len
+        .stats()
+        .span
+        .expect("span")
+        .capacity
+        .expect("capacity");
+    assert!(cap.peak_per_partition.is_empty());
+
+    // Flat 2-partition cluster and single-leaf controls report per-child peaks directly.
+    let flat_children: Vec<Box<dyn DeviceRuntime>> = [100u64, 1u64]
+        .into_iter()
+        .enumerate()
+        .map(|(id, peak_allocated_bytes)| {
+            Box::new(SubClusterStatsChild {
+                id,
+                peak_allocated_bytes,
+                leaf_peaks: None,
+                partitions: 1,
+            }) as Box<dyn DeviceRuntime>
+        })
+        .collect();
+    let mut flat = SpanningRuntime::from_children(
+        flat_children,
+        Some(Box::new(MockClusterFabric {
+            rig: ClusterRig::new(1),
+        })),
+    )
+    .expect("flat runtime");
+    flat.open_partitions(&worker_partitions(
+        2,
+        1,
+        DeviceClass::Backend(DeviceBackend::Cuda),
+    ))
+    .expect("open flat partitions");
+    let flat_cap = flat
+        .stats()
+        .span
+        .expect("flat span")
+        .capacity
+        .expect("flat capacity");
+    assert_eq!(flat_cap.peak_per_partition, vec![100, 1]);
+
+    let single_child: Vec<Box<dyn DeviceRuntime>> = vec![Box::new(SubClusterStatsChild {
+        id: 0,
+        peak_allocated_bytes: 64,
+        leaf_peaks: None,
+        partitions: 1,
+    })];
+    let mut single = SpanningRuntime::from_children(single_child, None).expect("single runtime");
+    single
+        .open_partitions(&worker_partitions(
+            1,
+            1,
+            DeviceClass::Backend(DeviceBackend::Cuda),
+        ))
+        .expect("open single partition");
+    let single_cap = single
+        .stats()
+        .span
+        .expect("single span")
+        .capacity
+        .expect("single capacity");
+    assert_eq!(single_cap.peak_per_partition, vec![64]);
+}

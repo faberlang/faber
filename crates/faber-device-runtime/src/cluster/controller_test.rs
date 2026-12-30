@@ -458,3 +458,74 @@ fn run_controller_rejects_non_gpu_and_rank_one_mesh_slice() {
     .expect_err("rank-1 mesh slice must be rejected by faber controller");
     assert!(rank1_err.contains("rank >= 2"), "got: {rank1_err}");
 }
+
+#[test]
+fn recursive_3d_controller_reports_asymmetric_per_leaf_peaks() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let token_path = write_test_token(dir.path());
+    let root_port = pick_free_port();
+    let root_addr = format!("127.0.0.1:{root_port}");
+
+    // 3D [2, 2, 2]: 2 controllers, each owning 4 leaves across 2 workers.
+    let per_leaf_budget: u64 = 1024 * 1024;
+    let mut threads = Vec::new();
+    for pod in 0..2u32 {
+        let pod_port = pick_free_port();
+        let pod_addr = format!("127.0.0.1:{pod_port}");
+        threads.push(spawn_controller_daemon(
+            root_addr.clone(),
+            pod_addr.clone(),
+            "2x2".to_owned(),
+            token_path.clone(),
+            pod,
+        ));
+        for _w in 0..2u32 {
+            threads.push(spawn_leaf_worker(
+                pod_addr.clone(),
+                token_path.clone(),
+                2,
+                per_leaf_budget,
+            ));
+        }
+    }
+
+    let (mut opened, _receipt) = open_root_mesh("2x2x2", root_port, &token_path);
+
+    // 9 rows * 64 B across 8 leaves -> owned bytes [128, 64, 64, 64, 64, 64, 64, 64];
+    // with 16 B neighbor halos -> extents [144, 96, 96, 96, 96, 96, 96, 80].
+    let slab = opened
+        .runtime
+        .alloc_laid_out_zeroed(
+            9 * 64,
+            &Layout::Slab(SlabSpec {
+                row_bytes: 64,
+                align_rows: 1,
+                halo_bytes: 16,
+            }),
+        )
+        .expect("alloc asymmetric 3D slab");
+    opened.runtime.sync().expect("sync to inspect leaf peaks");
+
+    let stats = opened.runtime.stats();
+    let capacity = stats
+        .span
+        .as_ref()
+        .expect("span stats")
+        .capacity
+        .as_ref()
+        .expect("capacity stats");
+    assert_eq!(
+        capacity.peak_per_partition,
+        vec![144, 96, 96, 96, 96, 96, 96, 80],
+        "nested controllers must report observed asymmetric per-leaf peaks in partition order"
+    );
+    assert_eq!(capacity.sum_budget, per_leaf_budget * 8);
+    assert_eq!(capacity.min_budget, per_leaf_budget);
+
+    opened.runtime.release(slab).expect("release slab");
+    drop(opened);
+    for handle in threads {
+        let res = handle.join().expect("child thread did not panic");
+        assert!(res.is_ok(), "child daemon exited with error: {res:?}");
+    }
+}

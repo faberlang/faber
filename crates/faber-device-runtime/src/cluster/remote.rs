@@ -273,7 +273,7 @@ pub struct NodeClient {
 }
 
 /// Latest scalar worker-level counters refreshed from `Message::Inspect`.
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone)]
 struct WorkerInspectSummary {
     process_id: u32,
     resource_bytes: u64,
@@ -294,6 +294,7 @@ struct WorkerInspectSummary {
     sub_configured_workers: u64,
     sub_global_partitions: u64,
     sub_max_partition_peak_bytes: u64,
+    sub_leaf_peak_bytes: Vec<u64>,
 }
 
 /// Convert a wire fault code into the appropriate `HostError` category.
@@ -1045,7 +1046,8 @@ impl NodeClient {
     }
 
     /// Apply a received `Message::Stats` snapshot to cached per-partition and worker telemetry.
-    fn apply_inspect_stats(&mut self, stats: wire::WorkerStats) {
+    fn apply_inspect_stats(&mut self, stats: wire::WorkerStats) -> HostResult<()> {
+        let sub_leaf_peak_bytes = self.validate_subcluster_leaf_peaks(&stats)?;
         self.inspect_dirty = false;
         self.last_inspect = WorkerInspectSummary {
             process_id: stats.process_id,
@@ -1067,6 +1069,7 @@ impl NodeClient {
             sub_configured_workers: stats.sub_configured_workers,
             sub_global_partitions: stats.sub_global_partitions,
             sub_max_partition_peak_bytes: stats.sub_max_partition_peak_bytes,
+            sub_leaf_peak_bytes,
         };
         let mut by_part_entry_gpu: BTreeMap<u32, Vec<EntryGpuStats>> = BTreeMap::new();
         for eg in stats.entry_gpu {
@@ -1098,6 +1101,7 @@ impl NodeClient {
             let confirmed_peak = self.confirmed_peak_bytes.entry(part.partition).or_insert(0);
             *confirmed_peak = (*confirmed_peak).max(part.peak_allocated_bytes);
         }
+        Ok(())
     }
 
     pub(super) fn set_gpu_timing(&mut self, enabled: bool) {
@@ -1891,7 +1895,7 @@ impl NodeClient {
         }
         if let Some(req) = inspect_req {
             match self.receive_for(req, "inspect")? {
-                Message::Stats(stats) => self.apply_inspect_stats(stats),
+                Message::Stats(stats) => self.apply_inspect_stats(stats)?,
                 other => {
                     return Err(HostError::internal(format!(
                         "worker {} unexpected inspect reply: {other:?}",

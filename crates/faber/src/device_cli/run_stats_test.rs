@@ -1047,6 +1047,33 @@ fn device_span_stats_carry_the_capacity_and_placement_rows() {
     let decoded: run_stats::DeviceSpanMetadata =
         serde_json::from_value(old).expect("pre-slab artifact");
     assert!(decoded.capacity.is_none() && decoded.placement.is_empty());
+
+    // Asymmetric nested leaf peaks and empty/missing vectors round-trip unchanged.
+    for peaks in [vec![100, 1, 7, 42], vec![64], Vec::new()] {
+        let nested = SpanStats {
+            partitions: 4,
+            capacity: Some(SpanCapacity {
+                sum_budget: 4096,
+                min_budget: 512,
+                replicated_bytes: 0,
+                slab_bytes: 150,
+                peak_per_partition: peaks.clone(),
+            }),
+            ..SpanStats::default()
+        };
+        let meta = run_stats::device_span_metadata_from_stats(&nested);
+        let json = serde_json::to_value(&meta).expect("nested span JSON");
+        assert_eq!(
+            json["capacity"]["peak_per_partition"],
+            serde_json::json!(peaks)
+        );
+        let round_trip: run_stats::DeviceSpanMetadata =
+            serde_json::from_value(json).expect("round-trip nested span");
+        assert_eq!(
+            round_trip.capacity.expect("capacity").peak_per_partition,
+            peaks
+        );
+    }
 }
 
 #[test]
