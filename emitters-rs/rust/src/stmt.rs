@@ -667,6 +667,26 @@ impl LocalUseFacts {
         tail: Option<&HirExpression>,
         types: &TypeTable,
     ) -> Self {
+        let guard_uses = collect_guard_uses(statements, tail);
+        Self::collect_inner(types, None, Some((statements, tail)), guard_uses)
+    }
+
+    /// Collect hygiene facts over a borrowed [`ForGuardView`] without
+    /// materializing or cloning the loop tail.
+    pub(crate) fn collect_for_guard_view(
+        view: radix_codegen_shared::for_guards::ForGuardView<'_>,
+        types: &TypeTable,
+    ) -> Self {
+        let guard_uses = collect_guard_uses_for_view(view);
+        Self::collect_inner(types, Some(view), None, guard_uses)
+    }
+
+    fn collect_inner(
+        types: &TypeTable,
+        view: Option<radix_codegen_shared::for_guards::ForGuardView<'_>>,
+        block: Option<(&[HirStatement], Option<&HirExpression>)>,
+        guard_uses: handroll::FxHashMap<HirId, Vec<(HirId, Option<TypeId>)>>,
+    ) -> Self {
         #[derive(Clone, Copy)]
         enum UseEvent {
             Read(DefId),
@@ -958,11 +978,38 @@ impl LocalUseFacts {
             types,
             scanned_types: handroll::FxHashSet::default(),
         };
-        for stmt in statements {
-            radix_hir::visit::HirVisitor::visit_stmt(&mut collector, stmt);
-        }
-        if let Some(expr) = tail {
-            radix_hir::visit::HirVisitor::visit_expr(&mut collector, expr);
+        if let Some(view) = view {
+            for stmt in view.prelude {
+                radix_hir::visit::HirVisitor::visit_stmt(&mut collector, stmt);
+            }
+            if let Some(guard) = view.guard {
+                radix_hir::visit::HirVisitor::visit_expr(&mut collector, &guard.cond);
+            }
+            if let Some(filter) = view.filter {
+                radix_hir::visit::HirVisitor::visit_expr(&mut collector, filter);
+                collector.scope_defs.push(handroll::FxHashSet::default());
+                for stmt in view.tail_statements {
+                    radix_hir::visit::HirVisitor::visit_stmt(&mut collector, stmt);
+                }
+                if let Some(expr) = view.tail_expr {
+                    radix_hir::visit::HirVisitor::visit_expr(&mut collector, expr);
+                }
+                collector.scope_defs.pop();
+            } else {
+                for stmt in view.tail_statements {
+                    radix_hir::visit::HirVisitor::visit_stmt(&mut collector, stmt);
+                }
+                if let Some(expr) = view.tail_expr {
+                    radix_hir::visit::HirVisitor::visit_expr(&mut collector, expr);
+                }
+            }
+        } else if let Some((statements, tail)) = block {
+            for stmt in statements {
+                radix_hir::visit::HirVisitor::visit_stmt(&mut collector, stmt);
+            }
+            if let Some(expr) = tail {
+                radix_hir::visit::HirVisitor::visit_expr(&mut collector, expr);
+            }
         }
 
         // Backward liveness: a write is live only when a read is reachable in
@@ -1008,13 +1055,13 @@ impl LocalUseFacts {
             receivers: collector.receivers,
             dead_stores,
             dead_assigns,
-            guard_uses: collect_guard_uses(statements, tail),
+            guard_uses,
         }
     }
 
     /// Occurrences of the binding a nil-guard statement guards, in the rest
     /// of its block.
-    fn guard_uses(&self, guard: HirId) -> Option<&[(HirId, Option<TypeId>)]> {
+    pub(crate) fn guard_uses(&self, guard: HirId) -> Option<&[(HirId, Option<TypeId>)]> {
         self.guard_uses.get(&guard).map(Vec::as_slice)
     }
 
@@ -1053,6 +1100,102 @@ impl LocalUseFacts {
 
 /// Occurrences of the binding each nil-guard statement guards, in the
 /// statements after it and the block tail.
+fn collect_guard_uses_for_view(
+    view: radix_codegen_shared::for_guards::ForGuardView<'_>,
+) -> handroll::FxHashMap<HirId, Vec<(HirId, Option<TypeId>)>> {
+    struct Occurrences {
+        def_id: DefId,
+        found: Vec<(HirId, Option<TypeId>)>,
+    }
+    impl radix_hir::visit::HirVisitor for Occurrences {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if matches!(&expr.kind, HirExpressionKind::Path(def_id) if *def_id == self.def_id) {
+                self.found.push((expr.id, expr.ty));
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut guards = handroll::FxHashMap::default();
+    for (index, stmt) in view.prelude.iter().enumerate() {
+        let HirStatementKind::Expr(expr) = &stmt.kind else {
+            continue;
+        };
+        let Some(def_id) = crate::expr::nil_guard_candidate(expr) else {
+            continue;
+        };
+        let mut occurrences = Occurrences {
+            def_id,
+            found: Vec::new(),
+        };
+        for later in &view.prelude[index + 1..] {
+            radix_hir::visit::HirVisitor::visit_stmt(&mut occurrences, later);
+        }
+        if let Some(guard) = view.guard {
+            radix_hir::visit::HirVisitor::visit_expr(&mut occurrences, &guard.cond);
+        }
+        if let Some(filter) = view.filter {
+            radix_hir::visit::HirVisitor::visit_expr(&mut occurrences, filter);
+        }
+        for later in view.tail_statements {
+            radix_hir::visit::HirVisitor::visit_stmt(&mut occurrences, later);
+        }
+        if let Some(tail) = view.tail_expr {
+            radix_hir::visit::HirVisitor::visit_expr(&mut occurrences, tail);
+        }
+        if !occurrences.found.is_empty() {
+            guards.insert(expr.id, occurrences.found);
+        }
+    }
+    if let Some(guard) = view.guard
+        && guard.polarity == radix_hir::HirLoopGuardPolarity::Until
+        && let Some(def_id) = crate::expr::nil_guard_cond_candidate(&guard.cond)
+    {
+        let mut occurrences = Occurrences {
+            def_id,
+            found: Vec::new(),
+        };
+        if let Some(filter) = view.filter {
+            radix_hir::visit::HirVisitor::visit_expr(&mut occurrences, filter);
+        }
+        for later in view.tail_statements {
+            radix_hir::visit::HirVisitor::visit_stmt(&mut occurrences, later);
+        }
+        if let Some(tail) = view.tail_expr {
+            radix_hir::visit::HirVisitor::visit_expr(&mut occurrences, tail);
+        }
+        if !occurrences.found.is_empty() {
+            guards.insert(
+                radix_codegen_shared::for_guards::SYNTHETIC_GUARD_IF_ID,
+                occurrences.found,
+            );
+        }
+    }
+    if view.filter.is_none() {
+        for (index, stmt) in view.tail_statements.iter().enumerate() {
+            let HirStatementKind::Expr(expr) = &stmt.kind else {
+                continue;
+            };
+            let Some(def_id) = crate::expr::nil_guard_candidate(expr) else {
+                continue;
+            };
+            let mut occurrences = Occurrences {
+                def_id,
+                found: Vec::new(),
+            };
+            for later in &view.tail_statements[index + 1..] {
+                radix_hir::visit::HirVisitor::visit_stmt(&mut occurrences, later);
+            }
+            if let Some(tail) = view.tail_expr {
+                radix_hir::visit::HirVisitor::visit_expr(&mut occurrences, tail);
+            }
+            if !occurrences.found.is_empty() {
+                guards.insert(expr.id, occurrences.found);
+            }
+        }
+    }
+    guards
+}
+
 fn collect_guard_uses(
     statements: &[HirStatement],
     tail: Option<&HirExpression>,

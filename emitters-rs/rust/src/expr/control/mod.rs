@@ -12,6 +12,10 @@
 //! synthesize hidden accumulator variables or branch coercions for unsupported
 //! HIR shapes.
 
+#[cfg(test)]
+#[path = "for_guard_view_emit_test.rs"]
+mod for_guard_view_emit_tests;
+
 mod branch;
 mod handled;
 mod iteration;
@@ -19,13 +23,13 @@ mod map_size_guard;
 mod match_expr;
 pub(super) mod tensor_loop_access;
 
-pub(super) use branch::generate_if_expr_with_emitter;
+pub(super) use branch::{generate_if_expr_with_emitter, generate_option_branch_expr_with_emitter};
 pub(super) use handled::{
     handled_body_always_throws, handled_body_ends_in_throw, write_handled_catch_block,
 };
 pub(super) use iteration::{
     enclosing_return_needs_divergent_tail, generate_for_expr_with_emitter,
-    generate_lockstep_for_expr_with_emitter, generate_loop_body_after_scope_lets,
+    generate_lockstep_for_expr_with_emitter, generate_loop_body_view_after_scope_lets,
     generate_range_product_for_expr_with_emitter, generate_range_value_with_emitter,
     range_value_uses_magnus, threaded_lockstep, try_generate_handled_loop_expr_with_emitter,
 };
@@ -46,9 +50,8 @@ use super::{
     CodeWriter, CodegenError, DefId, ExprEmitPolicy, ExprEmitter, HirBlock, HirExpression,
     HirExpressionKind, HirForMode, HirLiteral, HirMatchArm, HirParam, HirPattern, HirRangeKind,
     Primitive, RustCodegen, Type, TypeId, TypeTable, boxed_pattern_bindings,
-    generate_block_with_emitter, generate_block_with_emitter_as_type, generate_literal,
-    generate_pattern_with_scrutinee_type, generate_type_test_pattern, type_from_id,
-    type_test_pattern_is_catchall,
+    generate_block_with_emitter_as_type, generate_literal, generate_pattern_with_scrutinee_type,
+    generate_type_test_pattern, type_from_id, type_test_pattern_is_catchall,
 };
 
 /// Emit a closure literal as a shared function value:

@@ -17,9 +17,7 @@
 
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{self, HirVisitor};
-use radix_hir::{
-    DefId, HirBlock, HirExpression, HirExpressionKind, HirId, HirLiteral, HirRangeKind,
-};
+use radix_hir::{DefId, HirExpression, HirExpressionKind, HirId, HirLiteral, HirRangeKind};
 use radix_syntax::GenericParamKind;
 use radix_types::TypeTable;
 
@@ -239,9 +237,9 @@ struct BaseRead {
 /// Emit the row-major base bindings for the reads directly in `block`, then
 /// install them for the duration of the body. Nested range bodies are skipped:
 /// their own pre-scan runs when they are emitted.
-pub(super) fn push_body_read_bases(
+pub(super) fn push_view_read_bases(
     emitter: &mut ExprEmitter<'_, '_>,
-    block: &HirBlock,
+    view: radix_codegen_shared::for_guards::ForGuardView<'_>,
 ) -> Result<bool, CodegenError> {
     let mut scanner = BaseScanner {
         codegen: emitter.codegen,
@@ -249,7 +247,7 @@ pub(super) fn push_body_read_bases(
         reads: Vec::new(),
         seen: FxHashSet::default(),
     };
-    scanner.visit_block(block);
+    view.visit_with(&mut scanner);
     if scanner.reads.is_empty() {
         return Ok(false);
     }

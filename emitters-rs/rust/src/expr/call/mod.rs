@@ -69,12 +69,12 @@ use super::super::types::{
 // WHY: this import block is load-bearing beyond this file — the sibling
 // submodules (`args`, `intrinsics`) fetch names like `HirArrayElement` and
 // `type_id_is_dynamic_valor` through `super::`, so removal breaks them.
-use super::control::generate_loop_body_after_scope_lets;
+use super::control::generate_loop_body_view_after_scope_lets;
 use super::instant_precision::runtime_instant_precision;
 use super::trap_form::{self, TrapKind};
 use super::trap_wrap::{ReceiverMark, wrap_fail_result, wrap_ok, wrap_some};
 use super::{
-    CodegenError, DefId, ExprEmitter, HirArrayElement, HirBlock, HirCallArg, HirExpression,
+    CodegenError, DefId, ExprEmitter, HirArrayElement, HirCallArg, HirExpression,
     HirExpressionKind, HirForMode, HirLiteral, HirOptionalChainKind, Primitive, RustCodegen,
     Symbol, Type, TypeId, TypeTable, expr_may_already_produce_option,
     generate_value_extract_option_from_binding, type_from_id, type_id_is_dynamic_value,
@@ -3482,7 +3482,7 @@ pub(in crate::expr) fn try_emit_tuus_cursor_for_loop(
     mode: HirForMode,
     binding: DefId,
     iter: &HirExpression,
-    block: &HirBlock,
+    view: radix_codegen_shared::for_guards::ForGuardView<'_>,
     catch: Option<&radix_hir::HirCatch>,
 ) -> Result<bool, CodegenError> {
     if !matches!(mode, HirForMode::From) {
@@ -3519,7 +3519,7 @@ pub(in crate::expr) fn try_emit_tuus_cursor_for_loop(
     emitter.writer.write(" = ");
     write_scrinium_from_runtime_frame_var(emitter, frame_prefix, "runtime_frame", payload_ty)?;
     emitter.writer.writeln(";");
-    generate_loop_body_after_scope_lets(emitter, block, catch, loop_label, &[binding_name])?;
+    generate_loop_body_view_after_scope_lets(emitter, view, catch, loop_label, &[binding_name])?;
     emitter.writer.writeln("}");
     Ok(true)
 }
