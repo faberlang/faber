@@ -40,6 +40,8 @@ mod canonical_style_test;
 #[cfg(test)]
 mod compact_style_test;
 #[cfg(test)]
+mod for_destructure_roundtrip_test;
+#[cfg(test)]
 mod imported_device_test;
 #[cfg(test)]
 mod map_fields_test;
