@@ -66,7 +66,7 @@ fn is_reduction_int_type(sexp.Tree tree, list<signed> type_nodes, signed ty_id) 
     let list<signed> ks ← sexp.kids_of(tree, nid)
     let string tag ← kids_head_sym(tree, ks)
 
-    if tag ≡ "primitive" and ks.length() ≽ 2 then return sexp.text(tree, ks[1]) ≡ "int"
+    if tag ≡ "primitive" and ks.length() ≽ 2 then return sexp.text(tree, ks[1]) ∈ ["int", "signed"]
 
     if tag ≡ "sized-numeric" and ks.length() ≽ 3 and sexp.text(tree, ks[1]) ≡ "int" {
         return is_i64_or_wide_int_width(tree, ks[2])
@@ -92,7 +92,7 @@ fn classify_type_code(sexp.Tree tree, list<signed> type_nodes, signed ty_id) →
     if tag ≡ "primitive" and ks.length() ≽ 2 {
         let string p ← sexp.text(tree, ks[1])
 
-        if p ≡ "int" then return TY_INT
+        if p ∈ ["int", "signed"] then return TY_INT
 
         if p ≡ "string" then return TY_TEXT
 
@@ -137,6 +137,7 @@ fn item_construct_name(string ktag) → string {
         case "interface" { return "interface declaration" }
         case "type-alias" { return "type alias" }
         case "schema" { return "schema declaration" }
+        case "space" { return "space declaration" }
         case "import" { return "import (library modules)" }
     }
 
@@ -298,6 +299,8 @@ fn describe_type_parts(sexp.Tree tree, string tag, list<signed> ks) → string {
         case "func" { return "function value type" }
         case "param" { return "generic type" }
         case "applied" { return "generic type" }
+        case "space" { return "space type" }
+        case "point" { return "point type" }
     }
 
     return "type outside the scalar subset"
@@ -417,6 +420,8 @@ fn construct_name(string tag) → string {
         case "sink-into" { return "sink-into statement" }
         case "format" { return "format operator" }
         case "marked" { return "value-side copy or own marker" }
+        case "point-construct" { return "point construction" }
+        case "space-expr" { return "space expression" }
         case "error" { return "error placeholder" }
     }
 

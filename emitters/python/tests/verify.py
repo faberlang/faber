@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise HIR 169, package dispatch, build, and explicit refusals."""
+"""Exercise HIR 173, package dispatch, build, and explicit refusals."""
 import hashlib
 import json
 import os
@@ -19,16 +19,19 @@ def run(*cmd, data=None, env=None, status=0):
     return result
 
 
-def refuse(doc):
+def refuse(doc, expect=None):
     result = run(PLUGIN, "emit", data=doc, status=2)
     assert result.stdout == ""
-    assert json.loads(result.stderr)["issue"] == "python_unsupported"
+    payload = json.loads(result.stderr)
+    assert payload["issue"] == "python_unsupported", payload
+    if expect is not None:
+        assert expect in payload["message"], (expect, payload)
 
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     caps = json.loads(run(PLUGIN, "capabilities").stdout)
-    assert caps["schema_versions"] == {"hir": 169}
+    assert caps["schema_versions"] == {"hir": 173}
     assert caps["host_float_widen"] is True
     assert "library_output_extension" not in caps
     assert "package_omit_local_providers" not in caps
@@ -54,7 +57,8 @@ main { console.out ⇇ "§\\n"(greeting()) }
     scalar_script.write_text(run(PLUGIN, "emit", data=scalar_hir).stdout)
     check = "import runpy,sys; m=runpy.run_path(sys.argv[1]); assert m['fab_4096'](21)==42"
     run("python3", "-c", check, scalar_script)
-    refuse(hir.replace("(header 169 ", "(header 999 ", 1))
+    refuse(hir.replace("(header 173 ", "(header 999 ", 1))
+    refuse(hir.replace("(header 173 12096131061528053179)", "(header 169 8636301201451487047)", 1))
     refuse(hir + hir)
     refuse(hir.replace("+++ sexp hir sha256:", "+++ sexp hir sha256:bad", 1))
     refuse("+++ sexp hir\n(artifact)")
@@ -82,19 +86,34 @@ main { console.out ⇇ "§\\n"(greeting()) }
     assert not gap.stdout and json.loads(gap.stderr)["category"] == "not_yet"
 
     # Use real producer output for both executable and malformed-wire checks.
-    def mutate(doc, old, new):
+    def mutate(doc, old, new, expect=None):
         assert old in doc
         changed = doc.replace(old, new, 1)
         prefix, section = changed.split("+++ sexp hir sha256:", 1)
         _, body = section.split("\n", 1)
         digest = hashlib.sha256(body.encode()).hexdigest()
-        refuse(f"{prefix}+++ sexp hir sha256:{digest}\n{body}")
+        refuse(f"{prefix}+++ sexp hir sha256:{digest}\n{body}", expect=expect)
 
-    refuse(scalar_hir.replace("(int 21)", "(int 22)", 1))
-    mutate(scalar_hir, "(header 169 ", "(header 999 ")
-    mutate(scalar_hir, "(header 169 8636301201451487047)", "(header 169 0)")
-    for bad in ("(def user 995904)", "(def hir-synthetic 99)", "(def builtin 0)"):
-        mutate(scalar_hir, "(path (def hir-synthetic 0))", f"(path {bad})")
+    refuse(scalar_hir.replace("(int 21)", "(int 22)", 1), expect="digest mismatch")
+    mutate(scalar_hir, "(header 173 ", "(header 999 ", expect="unsupported HIR schema")
+    mutate(scalar_hir, "(header 173 12096131061528053179)", "(header 169 8636301201451487047)", expect="unsupported HIR schema")
+    mutate(scalar_hir, "(header 173 12096131061528053179)", "(header 173 8636301201451487047)", expect="unsupported HIR shape")
+    mutate(scalar_hir, "(header 173 12096131061528053179)", "(header 173 0)", expect="unsupported HIR shape")
+    for bad in ("(def user 995904)", "(def hir-synthetic 1073741824)", "(def builtin 0)"):
+        mutate(scalar_hir, "(path (def hir-synthetic 0))", f"(path {bad})", expect="definition offset outside band")
+    mutate(scalar_hir, "(path (def hir-synthetic 0))", "(path (def hir-synthetic 99))", expect="unresolved definition")
+    mutate(scalar_hir, "(primitive decimal)", "(primitive decimal)\n      (space (def user 0))", expect="unsupported space type")
+    mutate(scalar_hir, "(primitive decimal)", "(primitive decimal)\n      (point (named (def user 0)))", expect="unsupported space type")
+    space_item = '(item 99 (def user 99) (annotations) (space "Grid" (type-params) #nil (axes (axis (def user 100) "x" 1 (expression 0 (span 0 0) 1 (literal (int 1))) (annotations) 0 (span 0 0))) (axis-lookup (entry "x" (def user 100))) (constraints) (methods) (method-lookup)) (span 0 0))'
+    mutate(scalar_hir, "(\n    module\n    (\n      items", f"(\n    module\n    (\n      items\n      {space_item}", expect="unsupported module item")
+    loop_src = root / "loop.fab"
+    loop_src.write_text("main { for ∞ { break } }\n")
+    loop_hir = run(FABER, "emit", "--target", "hir", loop_src).stdout
+    mutate(loop_hir, "(break)", '(break (target (coords (coord (def hir-synthetic 3) "i")) (lane 12)))', expect="unsupported targeted break")
+    cont_src = root / "cont.fab"
+    cont_src.write_text("main { for ∞ { continue } }\n")
+    cont_hir = run(FABER, "emit", "--target", "hir", cont_src).stdout
+    mutate(cont_hir, "(continue)", '(continue (target (coords (coord (def hir-synthetic 3) "i")) (sequential 57 0)))', expect="unsupported targeted continue")
 
     def execute(name, body, stdin=b"", status=0):
         src = root / (name + ".fab")
@@ -1556,4 +1575,4 @@ main {
             generated = run("python3", program)
             assert generated.stdout == reference.stdout and not generated.stderr, (name, generated, reference)
         print("Two corpus cases matched the host output")
-    print("HIR 169 single-file and package emit/build execution and refusals passed")
+    print("HIR 173 single-file and package emit/build execution and refusals passed")

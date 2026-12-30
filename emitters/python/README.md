@@ -6,11 +6,12 @@ Installing the preview does not change the compiler's built-in Python route.
 
 ## Compatibility
 
-Use a compiler that supplies `norma:ir/document`, `norma:ir/package`,
+Use a compiler that supplies `norma:hir/envelope`, `norma:ir/document`, `norma:ir/package`,
 `norma:ir/package_fs`, and
-HIR 169 with shape hash `8636301201451487047`. Inspect the `header` of a
+HIR 173 with shape hash `12096131061528053179`. Inspect the `header` of a
 compiler-generated HIR document to check both values. A schema match alone
-is insufficient. The reader verifies a SHA-256 annotation when present.
+is insufficient. The reader verifies a SHA-256 annotation when present, then
+validates the envelope and payload through `norma:hir/envelope`.
 An incompatible header, malformed package graph or unsupported operation
 causes a structured `python_unsupported` refusal on stderr with exit 2.
 The emitter assembles the script in memory before writing stdout.
@@ -76,7 +77,7 @@ It uses a temporary `pyprobe` target to exercise compiler package transport.
 ## Install from the workspace
 
 ```sh
-faber library install "$PWD" --member python --allow-leaves console,crypto,encoding,ir,process,sexp,text,value
+faber library install "$PWD" --member python --allow-leaves console,crypto,encoding,hir,ir,process,sexp,text,value
 faber library list
 plugin="$HOME/.faber/emitters/faber-emit-python"
 "$plugin" capabilities

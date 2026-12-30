@@ -45,8 +45,8 @@ import from "./binary"
 
 fn value_type(plan_ir.Width width) → signed {
     match width {
-        case Width.I32 then return binary.VAL_I32
-        case Width.I64 then return binary.VAL_I64
+        case I32 then return binary.VAL_I32
+        case I64 then return binary.VAL_I64
         case F64 then return binary.VAL_F64
     }
 }
@@ -104,8 +104,8 @@ fn encode(plan_ir.VerifiedPlan plan) → list<b8> ⇥ binary.BinaryError {
         function_types.append(types.length())
         types.append(signature(body.sig))
         mut binary.ByteBuf bytes ← binary.new_buf()
-        # The section writer appends the final function End itself.
 
+        # The section writer appends the final function End itself.
         for exclusive body.steps.length() - 1 let i {
             write_step(mut bytes, body.steps[i])
         }

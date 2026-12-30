@@ -95,6 +95,7 @@ main {
         }
         catch err {
             let _ ? ← err
+
             # `"text §"(a, b)` interpolates values into the string, keeping
             # the surrounding message readable.
             protocol.write_refusal("refusal", "io", "odin_io_error", "io", "failed to read §"(path))
@@ -120,44 +121,25 @@ main {
         process.exit_process(65)
     }
 
-    # Parse the section into an S-expression tree: a flat arena of symbol,
-    # string, and list nodes linked by child ids. Each S-expression node is
-    # addressed by its index. The empty tree below only initializes the
-    # `mut` binding before parsing can throw.
-    mut sexp.Tree tree ← sexp.Tree { nodes = [], kids = [], root = 0 }
+    # Parse and validate the HIR section through the shared Norma reader so
+    # schema version, shape hash, and payload structure enforce the same
+    # contract advertised by capabilities.
+    let protocol.HirIntake intake ← protocol.decode_hir_section(section)
 
-    do {
-        tree ← sexp.parse(section)
-    }
-    catch err {
-        protocol.write_refusal("refusal", "sexp", "odin_sexp_error", "sexp", sexp.describe(err))
+    if ¬ intake.ok {
+        protocol.write_refusal("refusal", "schema", "odin_schema_error", intake.shape, intake.message)
         process.exit_process(65)
     }
+
+    let sexp.Tree tree ← intake.tree
 
     # Shape check 1: the root must be an `(artifact ...)` list with a child
     # after the head symbol. A mismatch refuses under the `artifact` shape,
     # a fixed label consumers can match instead of parsing prose.
     let list<signed> root_kids ← sexp.kids_of(tree, tree.root)
 
-    if root_kids.length() ≺ 2 or ¬sexp.is_symbol(tree, root_kids[0]) or sexp.text(tree, root_kids[0]) ≢ "artifact" {
+    if root_kids.length() ≺ 2 or ¬ sexp.is_symbol(tree, root_kids[0]) or sexp.text(tree, root_kids[0]) ≢ "artifact" {
         protocol.write_refusal("refusal", "schema", "odin_schema_error", "artifact", "expected top-level (artifact ...) HIR document")
-        process.exit_process(65)
-    }
-
-    # HIR schema 167 moved the range direction and kind fields and removed
-    # the legacy output expression. Refuse other schema versions before any
-    # positional decoding so a future artifact cannot be miscompiled.
-    let signed header_id ← hir.find_child_by_tag(tree, tree.root, "header")
-
-    if header_id ≺ 0 {
-        protocol.write_refusal("refusal", "schema", "odin_schema_error", "hir", "missing HIR schema header")
-        process.exit_process(65)
-    }
-
-    let list<signed> header_kids ← sexp.kids_of(tree, header_id)
-
-    if header_kids.length() ≢ 3 or hir.parse_int_atom(tree, header_kids[1]) ≢ 169 {
-        protocol.write_refusal("refusal", "schema", "odin_schema_error", "hir", "unsupported HIR schema version (expected 169)")
         process.exit_process(65)
     }
 
@@ -204,7 +186,7 @@ main {
     # implemented" from "not representable"; exit 2 marks a refusal that is
     # a target limitation rather than bad input.
     if odin.has_err() {
-        let string issue ← odin.err_category ≡ "not_yet" ✓ "odin_target_unsupported_not_yet" ✗ "odin_target_unsupported"
+        let string issue ← when odin.err_category ≡ "not_yet" then "odin_target_unsupported_not_yet" else "odin_target_unsupported"
         protocol.write_refusal("refusal", odin.err_category, issue, odin.err_shape, odin.err_msg)
         process.exit_process(2)
     }

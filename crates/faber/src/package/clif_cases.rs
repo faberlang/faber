@@ -468,17 +468,18 @@ pub fn run_attempts_parallel(
 
         let mut progressed = false;
 
-        // Drain every child that has already exited without blocking.
-        loop {
+        // Drain every child owned by this run that has already exited without blocking.
+        let mut idx = 0usize;
+        while idx < in_flight.len() {
+            let pid = in_flight[idx].pid;
             let mut status = 0;
-            // SAFETY: `status` is a valid out pointer; `-1` waits for any direct child of ours.
-            let waited = unsafe { libc::waitpid(-1, &raw mut status, libc::WNOHANG) };
-            if waited <= 0 {
-                break;
-            }
-            if let Some(pos) = in_flight.iter().position(|active| active.pid == waited) {
+            // SAFETY: `pid` is a direct child owned by this run and `status` is a valid out
+            // pointer. Polling each owned PID avoids reaping sibling threads' children when
+            // concurrent tests run in the same process.
+            let waited = unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) };
+            if waited == pid {
                 progressed = true;
-                let mut finished = in_flight.swap_remove(pos);
+                let mut finished = in_flight.swap_remove(idx);
                 let elapsed = finished.started.elapsed().as_millis();
                 let attempt = attempt_from_ended(
                     ended_from_status(status),
@@ -489,6 +490,8 @@ pub fn run_attempts_parallel(
                     kill_and_reap_all(&mut in_flight);
                     return;
                 }
+            } else {
+                idx += 1;
             }
         }
 

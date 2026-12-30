@@ -3446,14 +3446,28 @@ fn emit_block_slice(mut state.Emitter em, signed node, signed start_idx, signed 
                 }
             }
         }
-        elif tag ≡ "continue" and em.loop_depth ≻ 0 {
-            out.append(indent + "continue")
+        elif tag ≡ "continue" {
+            if parts.length() ≻ 1 then throw "unsupported targeted continue"
+
+            if em.loop_depth ≻ 0 {
+                out.append(indent + "continue")
+            }
+            else {
+                throw "unsupported statement " + tag
+            }
         }
-        elif tag ≡ "break" and break_target ≢ "" {
-            out.append("§raise §()"(indent, break_target))
-        }
-        elif tag ≡ "break" and em.loop_depth ≻ 0 {
-            out.append(indent + "break")
+        elif tag ≡ "break" {
+            if parts.length() ≻ 1 then throw "unsupported targeted break"
+
+            if break_target ≢ "" {
+                out.append("§raise §()"(indent, break_target))
+            }
+            elif em.loop_depth ≻ 0 {
+                out.append(indent + "break")
+            }
+            else {
+                throw "unsupported statement " + tag
+            }
         }
         elif tag ≡ "inc-dec" and parts.length() ≡ 3 {
             let _ op ← em.atom(parts[2])

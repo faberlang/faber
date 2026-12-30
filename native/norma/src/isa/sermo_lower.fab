@@ -74,9 +74,7 @@ fn add_import(mut Link link, program.Import item) → void ⇥ string {
     let plan_ir.Width w ← plan_ir.Width.I32
     link.names[item.id] ← name
 
-    if name ∈ ["sermo_open", "sermo_open_handler", "sermo_set_opener", "sermo_set_handler_reply", "sermo_failed", "sermo_fault_message", "sermo_release_storage", "valor_text"] {
-        return
-    }
+    if name ∈ ["sermo_open", "sermo_open_handler", "sermo_set_opener", "sermo_set_handler_reply", "sermo_failed", "sermo_fault_message", "sermo_release_storage", "valor_text"] then return
 
     if name ≡ "sermo_materialize_text" {
         bind(mut link, "route_call_text", [w, w, plan_ir.Width.I64], [w])
@@ -123,7 +121,7 @@ fn add_data(mut Link link, program.DataObject obj) → void ⇥ string {
         let signed len ← obj.bytes.length() - 8
 
         for exclusive 8 let i {
-            require ((obj.bytes[i] ↦ u8) ↦ signed) ≡ ((len ⇒ (8 * i)) ∧ 255) throw "incorrect text length"
+            require (obj.bytes[i] ↦ u8) ↦ signed ≡ (len ⇒ (8 * i)) ∧ 255 throw "incorrect text length"
         }
 
         link.texts[obj.id] ← len
@@ -176,7 +174,9 @@ fn materialize(mut Frame fr, Link link, signed origin, bool discard) → void �
         let string target ← when discard then "route_call_void" else "route_call_text"
         fr.steps.append(variant plan_ir.Step.Invoke { index ← link.bindings[target] })
 
-        if discard then push_i32(mut fr, 0)
+        if discard {
+            push_i32(mut fr, 0)
+        }
     }
 
     fr.materialized.add(origin)
@@ -190,7 +190,9 @@ fn channel_op(mut Frame fr, Link link, string name, list<signed> args, signed de
         get(mut fr, args[1])
         fr.channels[dest] ← dest
 
-        if name ≡ "sermo_open_handler" then fr.local_routes.add(dest)
+        if name ≡ "sermo_open_handler" {
+            fr.local_routes.add(dest)
+        }
 
         return
     }
@@ -278,15 +280,19 @@ fn convert(mut Frame fr, ir.ConvertOp op, signed src, types.Ty dst) → void ⇥
     let plan_ir.Width to_ty ← width(dst)
 
     match op {
-        case ir.ConvertOp.Bitcast { }
-        case ir.ConvertOp.ZExt { }
-        case ir.ConvertOp.Trunc { }
+        case ir.ConvertOp.Bitcast {}
+        case ir.ConvertOp.ZExt {}
+        case ir.ConvertOp.Trunc {}
         case _ then throw "unsupported Sermo cast"
     }
 
     if from_ty ≢ to_ty {
-        if to_ty ≡ plan_ir.Width.I64 then fr.steps.append(variant plan_ir.Step.Extend)
-        else { fr.steps.append(variant plan_ir.Step.Wrap) }
+        if to_ty ≡ plan_ir.Width.I64 {
+            fr.steps.append(variant plan_ir.Step.Extend)
+        }
+        else {
+            fr.steps.append(variant plan_ir.Step.Wrap)
+        }
     }
 }
 
@@ -345,8 +351,12 @@ fn emit_local_op(mut Frame fr, ir.Op op) → void ⇥ string {
             get(mut fr, rhs)
             require how ∈ [ir.CmpOp.Eq, ir.CmpOp.Ne] throw "unsupported Sermo comparison"
 
-            if how ≡ ir.CmpOp.Eq then fr.steps.append(variant plan_ir.Step.EqualI32)
-            else { fr.steps.append(variant plan_ir.Step.NotEqualI32) }
+            if how ≡ ir.CmpOp.Eq {
+                fr.steps.append(variant plan_ir.Step.EqualI32)
+            }
+            else {
+                fr.steps.append(variant plan_ir.Step.NotEqualI32)
+            }
         }
         case _ then throw "unsupported instruction in Sermo function"
     }
@@ -379,15 +389,19 @@ fn emit_local_alias(mut Frame fr, ir.Op op, signed dest) → void ⇥ string {
             let signed slot ← fr.addresses[addr]
             reject fr.slot_channels.has(slot) throw "ambiguous channel reassignment"
 
-            if fr.channels.has(v) then fr.slot_channels[slot] ← fr.channels[v]
+            if fr.channels.has(v) {
+                fr.slot_channels[slot] ← fr.channels[v]
+            }
         }
         case ir.Op.Load let addr, ?, ?, ? {
             require fr.addresses.has(addr) throw "unsupported indirect load"
             let signed slot ← fr.addresses[addr]
 
-            if fr.slot_channels.has(slot) then fr.channels[dest] ← fr.slot_channels[slot]
+            if fr.slot_channels.has(slot) {
+                fr.channels[dest] ← fr.slot_channels[slot]
+            }
         }
-        case _ { }
+        case _ {}
     }
 }
 
@@ -410,10 +424,12 @@ fn terminate(mut Frame fr, ir.Term term, bool forward_chain) → void ⇥ string
             fr.steps.append(variant plan_ir.Step.Else)
             jump(mut fr, no, ns)
             fr.steps.append(variant plan_ir.Step.End)
+
             # In the dispatcher both arms are later in the instruction stream.
             # A miss can continue without rechecking every earlier route.
-
-            if ¬ forward_chain then fr.steps.append(variant plan_ir.Step.Br { depth ← 1 })
+            if ¬ forward_chain {
+                fr.steps.append(variant plan_ir.Step.Br { depth ← 1 })
+            }
         }
         case ir.Term.Return let vals {
             for from vals let v {
@@ -436,9 +452,11 @@ fn is_forward_chain(program.Function f) → bool {
 
         match block.term {
             case ir.Term.Branch let ?, yes, ?, no, ? {
-                if yes ≼ i or no ≼ i then return false
+                if yes ≼ i or no ≼ i {
+                    return false
+                }
             }
-            case ir.Term.Return let ? { }
+            case ir.Term.Return let ? {}
             case _ then return false
         }
     }

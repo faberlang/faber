@@ -34,9 +34,13 @@ fn displacement(signed n, signed bits) → signed {
     return when n ∧ sign ≢ 0 then n - (1 ⇐ bits) else n
 }
 
-fn target_offset(signed offset, signed imm, signed bits) → signed ∴ offset + displacement(imm, bits) * 4
+fn target_offset(signed offset, signed imm, signed bits) → signed {
+    return offset + displacement(imm, bits) * 4
+}
 
-fn target(signed offset, signed imm, signed bits) → string ∴ "L_§"(target_offset(offset, imm, bits))
+fn target(signed offset, signed imm, signed bits) → string {
+    return "L_§"(target_offset(offset, imm, bits))
+}
 
 fn branch_target(signed w, signed off, signed reloc) → signed ∪ none {
     if reloc ≢ 0 then return null
@@ -65,7 +69,7 @@ fn instruction(signed w, signed off, string symbol, signed reloc) → string {
     let signed rd ← w ∧ 31
     let signed rn ← (w ⇒ 5) ∧ 31
     let signed rm ← (w ⇒ 16) ∧ 31
-    let bool wide ← (w ∧ 0x80000000) ≢ 0
+    let bool wide ← w ∧ 0x80000000 ≢ 0
 
     if reloc ≡ 1 then return "bl §"(symbol)
 
@@ -99,7 +103,9 @@ fn instruction(signed w, signed off, string symbol, signed reloc) → string {
         let bool flags ← w ∧ 0x20000000 ≢ 0
         mut string op ← when sub then "sub" else "add"
 
-        if flags then op ← op + "s"
+        if flags {
+            op ← op + "s"
+        }
 
         let signed imm ← ((w ⇒ 10) ∧ 0xfff) * (when w ∧ 0x400000 ≢ 0 then 4096 else 1)
         return "§ §, §, #§"(op, reg(rd, wide, ¬ flags), reg(rn, wide, true), imm)
@@ -110,7 +116,9 @@ fn instruction(signed w, signed off, string symbol, signed reloc) → string {
         let bool flags ← w ∧ 0x20000000 ≢ 0
         mut string op ← when sub then "sub" else "add"
 
-        if flags then op ← op + "s"
+        if flags {
+            op ← op + "s"
+        }
 
         return "§ §, §, §"(op, reg(rd, wide, false), reg(rn, wide, false), reg(rm, wide, false))
     }
@@ -119,9 +127,13 @@ fn instruction(signed w, signed off, string symbol, signed reloc) → string {
         let signed opc ← (w ⇒ 29) ∧ 3
         mut string op ← "movn"
 
-        if opc ≡ 2 then op ← "movz"
+        if opc ≡ 2 {
+            op ← "movz"
+        }
 
-        if opc ≡ 3 then op ← "movk"
+        if opc ≡ 3 {
+            op ← "movk"
+        }
 
         return "§ §, #§, lsl #§"(op, reg(rd, wide, false), (w ⇒ 5) ∧ 0xffff, ((w ⇒ 21) ∧ 3) * 16)
     }
@@ -131,9 +143,13 @@ fn instruction(signed w, signed off, string symbol, signed reloc) → string {
         let bool load ← w ∧ 0x00400000 ≢ 0
         mut string op ← when load then "ldr" else "str"
 
-        if size ≡ 0 then op ← op + "b"
+        if size ≡ 0 {
+            op ← op + "b"
+        }
 
-        if size ≡ 1 then op ← op + "h"
+        if size ≡ 1 {
+            op ← op + "h"
+        }
 
         let signed imm ← ((w ⇒ 10) ∧ 0xfff) * (1 ⇐ size)
         return "§ §, [§, #§]"(op, reg(rd, size ≡ 3, false), reg(rn, true, true), imm)
@@ -169,7 +185,9 @@ fn instruction(signed w, signed off, string symbol, signed reloc) → string {
 fn align_log2(signed align) → signed {
     mut signed n ← 3
 
-    for ∞ while (1 ⇐ n) ≺ align { n ↑ }
+    for ∞ while 1 ⇐ n ≺ align {
+        n ↑
+    }
 
     return n
 }
@@ -178,23 +196,31 @@ fn section_data(string heading, list<signed> data, signed align, macho.SectionKi
     mut bool has_symbol ← false
 
     for from symbols let sym {
-        if sym.section ≡ kind then has_symbol ← true
+        if sym.section ≡ kind {
+            has_symbol ← true
+        }
     }
 
-    if data.length() ≡ 0 and ¬ has_symbol then return ""
+    if data.length() ≡ 0 and ¬ has_symbol {
+        return ""
+    }
 
     mut string out ← heading + "\n.p2align §\n"(align_log2(align))
 
     for range 0 ‥ data.length() let i {
         for from symbols let sym {
-            if sym.section ≡ kind and sym.offset ≡ i then out ← out + sym.name + ":\n"
+            if sym.section ≡ kind and sym.offset ≡ i {
+                out ← "§§:\n"(out, sym.name)
+            }
         }
 
         out ← out + "    .byte §\n"(data[i])
     }
 
     for from symbols let sym {
-        if sym.section ≡ kind and sym.offset ≡ data.length() then out ← out + sym.name + ":\n"
+        if sym.section ≡ kind and sym.offset ≡ data.length() {
+            out ← "§§:\n"(out, sym.name)
+        }
     }
 
     return out
@@ -212,13 +238,17 @@ fn bss_data(macho.MachOInput obj) → string {
         mut signed end ← obj.bss_size
 
         for from obj.defined let other {
-            if other.section ≡ macho.SectionKind.Bss and other.offset ≻ sym.offset and other.offset ≺ end then end ← other.offset
+            if other.section ≡ macho.SectionKind.Bss and other.offset ≻ sym.offset and other.offset ≺ end {
+                end ← other.offset
+            }
         }
 
         for range idx + 1 ‥ obj.defined.length() let j {
             let macho.DefinedSym other ← obj.defined[j]
 
-            if other.section ≡ macho.SectionKind.Bss and other.offset ≡ sym.offset then end ← sym.offset
+            if other.section ≡ macho.SectionKind.Bss and other.offset ≡ sym.offset {
+                end ← sym.offset
+            }
         }
 
         let signed align ← when first then align_log2(obj.bss_align) else 0
@@ -238,7 +268,9 @@ fn render(macho.MachOInput obj) → string {
         reloc_symbols[r.offset] ← r.symbol
         let signed code ← reloc_code(r.kind)
 
-        if code ≢ 0 then reloc_codes[r.offset] ← code
+        if code ≢ 0 {
+            reloc_codes[r.offset] ← code
+        }
     }
 
     mut set<signed> targets ← empty
@@ -248,7 +280,9 @@ fn render(macho.MachOInput obj) → string {
         let signed reloc ← reloc_codes.get(off) ⁇ 0
         let signed ∪ none dst ← branch_target(obj.text_words[i], off, reloc)
 
-        if dst ≢ null then targets.add(dst)
+        if dst ≢ null {
+            targets.add(dst)
+        }
     }
 
     mut string out ← ".text\n"
@@ -258,30 +292,38 @@ fn render(macho.MachOInput obj) → string {
 
         for from obj.defined let sym {
             if sym.section ≡ macho.SectionKind.Text and sym.offset ≡ off {
-                if sym.global then out ← out + ".globl §\n"(sym.name)
+                if sym.global {
+                    out ← out + ".globl §\n"(sym.name)
+                }
 
-                out ← out + sym.name + ":\n"
+                out ← "§§:\n"(out, sym.name)
             }
         }
 
-        if targets.has(off) then out ← out + "L_§:\n"(off)
+        if targets.has(off) {
+            out ← out + "L_§:\n"(off)
+        }
 
         let signed reloc ← reloc_codes.get(off) ⁇ 0
         let string symbol ← reloc_symbols.get(off) ⁇ ""
-        out ← out + "    " + instruction(obj.text_words[i], off, symbol, reloc) + "\n"
+        out ← "§    §\n"(out, instruction(obj.text_words[i], off, symbol, reloc))
     }
 
     let signed text_end ← obj.text_words.length() * 4
 
     for from obj.defined let sym {
         if sym.section ≡ macho.SectionKind.Text and sym.offset ≡ text_end {
-            if sym.global then out ← out + ".globl §\n"(sym.name)
+            if sym.global {
+                out ← out + ".globl §\n"(sym.name)
+            }
 
-            out ← out + sym.name + ":\n"
+            out ← "§§:\n"(out, sym.name)
         }
     }
 
-    if targets.has(text_end) then out ← out + "L_§:\n"(text_end)
+    if targets.has(text_end) {
+        out ← out + "L_§:\n"(text_end)
+    }
 
     out ← out + section_data(".section __TEXT,__const", obj.const_data, obj.const_align, macho.SectionKind.Const, obj.defined)
     out ← out + section_data(".data", obj.rw_data, obj.rw_data_align, macho.SectionKind.Data, obj.defined)

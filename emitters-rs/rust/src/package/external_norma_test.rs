@@ -271,6 +271,7 @@ fn collect_mounts_recurses_and_normalizes_nested_faber_aliases() {
         vecs(&["__faber_compat_console_0"]),
         "faber",
         vecs(&["console"]),
+        &NormaModuleRelocations::new(),
         &mut mounts,
     )
     .expect("nested mounts collect cleanly");
@@ -322,6 +323,7 @@ fn collect_mounts_rejects_invalid_nested_norma_segment() {
         vecs(&["http"]),
         "norma",
         vecs(&["http"]),
+        &NormaModuleRelocations::new(),
         &mut mounts,
     )
     .expect_err("keyword segment must be rejected");
@@ -383,8 +385,11 @@ fn plan_collects_nested_external_norma_and_faber_alias_mounts() {
         make_unit("src/app.fab", sibling_providers),
     ];
 
-    let resolved =
-        plan(&package, &units, Some("__faber_compat_console_0")).expect("valid nested plan");
+    let relocations = NormaModuleRelocations::from([(
+        "console".to_owned(),
+        "__faber_compat_console_0".to_owned(),
+    )]);
+    let resolved = plan(&package, &units, &relocations).expect("valid nested plan");
     assert_eq!(resolved.len(), 3);
     assert_eq!(
         resolved.get(&vecs(&["__faber_compat_console_0"])),
@@ -438,7 +443,7 @@ fn plan_refuses_conflicting_nested_external_mounts() {
         make_unit("src/main.fab", make_http_parent()),
         make_unit("src/app.fab", BTreeMap::new()),
     ];
-    let err = plan(&foreign_pkg, &foreign_units, None)
+    let err = plan(&foreign_pkg, &foreign_units, &NormaModuleRelocations::new())
         .expect_err("foreign mount must conflict with nested faber:* mount");
     assert_eq!(
         err.message,
@@ -461,7 +466,7 @@ fn plan_refuses_conflicting_nested_external_mounts() {
         make_unit("src/main.fab", make_http_parent()),
         make_unit("src/http/client.fab", BTreeMap::new()),
     ];
-    let err = plan(&local_pkg, &local_units, None)
+    let err = plan(&local_pkg, &local_units, &NormaModuleRelocations::new())
         .expect_err("local module must conflict with nested faber:* mount");
     assert_eq!(
         err.message,
@@ -502,11 +507,155 @@ fn plan_refuses_conflicting_nested_external_mounts() {
     let err = plan(
         &nested_pkg,
         &[make_unit("src/main.fab", nested_units)],
-        None,
+        &NormaModuleRelocations::new(),
     )
     .expect_err("nested foreign provider must conflict with nested faber:* mount");
     assert_eq!(
         err.message,
         "external Norma module `shared` conflicts with provider `other`"
+    );
+}
+
+#[test]
+fn relocates_colliding_norma_provider_root_away_from_local_module() {
+    let mut entry_providers = BTreeMap::new();
+    entry_providers.insert(
+        "norma:hir/envelope".to_owned(),
+        LoadedProviderEntry::Unit(Box::new(make_provider(true, BTreeMap::new()))),
+    );
+    entry_providers.insert(
+        "norma:value".to_owned(),
+        LoadedProviderEntry::Unit(Box::new(make_provider(true, BTreeMap::new()))),
+    );
+
+    let package = make_package(
+        Some("src/main.fab"),
+        vec![
+            make_module(
+                "src/main.fab",
+                &["main"],
+                vec![
+                    provider_spec("envelope", "norma", &["hir", "envelope"]),
+                    provider_spec("value", "norma", &["value"]),
+                ],
+            ),
+            make_module("src/hir.fab", &["hir"], Vec::new()),
+        ],
+    );
+    let units = vec![
+        make_unit("src/main.fab", entry_providers),
+        make_unit("src/hir.fab", BTreeMap::new()),
+    ];
+
+    let relocations = norma_module_relocations(&package, &units);
+    assert_eq!(
+        relocations.get("hir").map(String::as_str),
+        Some("__faber_compat_hir_0")
+    );
+    assert!(!relocations.contains_key("value"));
+
+    let resolved = plan(&package, &units, &relocations).expect("relocated mount succeeds");
+    assert_eq!(
+        resolved.get(&vecs(&["__faber_compat_hir_0", "envelope"])),
+        Some(&vecs(&["hir", "envelope"]))
+    );
+    assert_eq!(resolved.get(&vecs(&["value"])), Some(&vecs(&["value"])));
+    assert!(!resolved.contains_key(&vecs(&["hir", "envelope"])));
+
+    // Emitted module tree places the local `hir` module and the relocated
+    // external Norma re-export under disjoint `pub mod` roots.
+    let mut tree = ModuleNode::default();
+    tree.insert(
+        &vecs(&["hir"]),
+        "pub fn local_marker() -> i64 { 1 }\n".to_owned(),
+    );
+    let output_segments = vecs(&["__faber_compat_hir_0", "envelope"]);
+    let canonical = resolved.get(&output_segments).unwrap();
+    tree.insert(
+        &output_segments,
+        format!("pub use faber_gen_norma::{}::*;\n", canonical.join("::")),
+    );
+    let rendered = tree.render(0);
+    assert!(rendered.contains("pub mod hir {"), "{rendered}");
+    assert!(
+        rendered.contains("pub mod __faber_compat_hir_0 {"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("pub use faber_gen_norma::hir::envelope::*;"),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn relocates_nested_norma_provider_root_colliding_with_local_module() {
+    let mut outer_nested = BTreeMap::new();
+    outer_nested.insert(
+        "faber:hir/envelope".to_owned(),
+        LoadedProviderEntry::Unit(Box::new(make_provider(true, BTreeMap::new()))),
+    );
+    let mut entry_providers = BTreeMap::new();
+    entry_providers.insert(
+        "norma:outer".to_owned(),
+        LoadedProviderEntry::Unit(Box::new(make_provider(false, outer_nested))),
+    );
+
+    let package = make_package(
+        Some("src/main.fab"),
+        vec![
+            make_module(
+                "src/main.fab",
+                &["main"],
+                vec![provider_spec("outer", "norma", &["outer"])],
+            ),
+            make_module("src/hir.fab", &["hir"], Vec::new()),
+        ],
+    );
+    let units = vec![
+        make_unit("src/main.fab", entry_providers),
+        make_unit("src/hir.fab", BTreeMap::new()),
+    ];
+
+    let relocations = norma_module_relocations(&package, &units);
+    assert_eq!(
+        relocations.get("hir").map(String::as_str),
+        Some("__faber_compat_hir_0")
+    );
+    let resolved = plan(&package, &units, &relocations).expect("nested relocation succeeds");
+    assert_eq!(
+        resolved.get(&vecs(&["__faber_compat_hir_0", "envelope"])),
+        Some(&vecs(&["hir", "envelope"]))
+    );
+}
+
+#[test]
+fn relocates_only_colliding_norma_root_and_preserves_foreign_conflict() {
+    let mut entry_providers = BTreeMap::new();
+    entry_providers.insert(
+        "norma:hir/envelope".to_owned(),
+        LoadedProviderEntry::Unit(Box::new(make_provider(true, BTreeMap::new()))),
+    );
+    let package = make_package(
+        Some("src/main.fab"),
+        vec![make_module(
+            "src/main.fab",
+            &["main"],
+            vec![
+                provider_spec("envelope", "norma", &["hir", "envelope"]),
+                provider_spec("foreign", "other", &["hir", "envelope"]),
+            ],
+        )],
+    );
+    let units = vec![make_unit("src/main.fab", entry_providers)];
+
+    // No local `hir` module means Norma is not relocated and the foreign
+    // provider conflict is still rejected.
+    let relocations = norma_module_relocations(&package, &units);
+    assert!(relocations.is_empty());
+    let err =
+        plan(&package, &units, &relocations).expect_err("foreign conflict must remain rejected");
+    assert_eq!(
+        err.message,
+        "external Norma module `hir::envelope` conflicts with provider `other`"
     );
 }

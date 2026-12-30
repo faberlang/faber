@@ -265,6 +265,9 @@ class ModuleCtx {
         elif tag ≡ "schema" {
             self.fail_not_yet("schema")
         }
+        elif tag ≡ "space" {
+            self.fail_not_yet("space")
+        }
         elif tag ≡ "import" {
             self.fail_not_yet("import")
         }

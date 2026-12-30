@@ -421,7 +421,7 @@ fn numerus_integer_width(sexp.Tree tree, list<signed> type_nodes, signed ty_id) 
     let string tag ← hir.head_sym(tree, nid)
     let list<signed> ks ← sexp.kids_of(tree, nid)
 
-    if tag ≡ "primitive" and ks.length() ≽ 2 then return when sexp.text(tree, ks[1]) ≡ "int" then W_I64 else 0
+    if tag ≡ "primitive" and ks.length() ≽ 2 then return when sexp.text(tree, ks[1]) ∈ ["int", "signed"] then W_I64 else 0
 
     if tag ≡ "sized-numeric" then return sized_numerus_width(tree, ks)
 
@@ -496,7 +496,7 @@ fn cell_of(sexp.Tree tree, list<signed> type_nodes, signed ty_id, bool has_autho
 }
 
 fn primitive_cell(string p) → Cell {
-    if p ≡ "int" then return cell_int(W_I64, POL_TRAP)
+    if p ∈ ["int", "signed"] then return cell_int(W_I64, POL_TRAP)
 
     if p ≡ "bool" then return cell_simple(CELL_BOOL)
 
@@ -568,7 +568,7 @@ fn shares_a_line(sexp.Tree tree, list<signed> type_nodes, signed ty_id) → bool
 
     if tag ≡ "primitive" and ks.length() ≽ 2 {
         let string p ← sexp.text(tree, ks[1])
-        return p ≡ "bool" or p ≡ "int" or p ≡ "float" or p ≡ "string"
+        return p ∈ ["bool", "int", "signed", "float", "string"]
     }
 
     if tag ≡ "sized-numeric" and ks.length() ≽ 3 {
@@ -624,7 +624,7 @@ fn is_exact_primitive_int(sexp.Tree tree, list<signed> type_nodes, signed ty_id)
 
     let list<signed> ks ← sexp.kids_of(tree, nid)
 
-    return ks.length() ≽ 2 and (sexp.text(tree, ks[1])) ≡ "int"
+    return ks.length() ≽ 2 and sexp.text(tree, ks[1]) ∈ ["int", "signed"]
 }
 
 # Mirror `can_fuse_trapping_int_store`: a single add/sub/mul/div/neg over

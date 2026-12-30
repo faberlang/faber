@@ -7,6 +7,8 @@ locale = "en"
 # Provides typed accessors over canonical `+++ sexp hir` type tables,
 # interners, DefId bands, and `@ contract { target = "evm" }` metadata.
 
+import from "norma:hir/envelope"
+
 import from "norma:sexp"
 
 import from "./mir"
@@ -20,8 +22,67 @@ const signed DEF_BASE_PACKAGE_MIR_SYNTHETIC = 2000000000
 const signed DEF_BASE_PROVIDER = 2147479552
 const signed DEF_BASE_COMPANION = 2147483648
 
+const signed MAX_HIR_BYTES = 67108864
+const signed MAX_HIR_NODES = 2000000
+const signed MAX_HIR_CHILDREN = 2000000
+const signed MAX_HIR_ATOM_BYTES = 1048576
+const signed MAX_HIR_DEPTH = 512
+const signed MAX_HIR_SECTIONS = 64
+
 @ public
-const signed HIR_SCHEMA_VERSION = 169
+class HirAdmission {
+    let bool ok
+    let string category
+    let string issue
+    let string shape
+    let string message
+    let sexp.Tree tree
+}
+
+fn empty_tree() → sexp.Tree {
+    return sexp.Tree { nodes ← [], kids ← [], root ← 0 }
+}
+
+fn admit_err(string category, string issue, string shape, string message) → HirAdmission {
+    return HirAdmission { ok ← false, category ← category, issue ← issue, shape ← shape, message ← message, tree ← empty_tree() }
+}
+
+fn hir_limits() → envelope.Limits {
+    let sexp.Limits wire ← sexp.Limits { bytes = MAX_HIR_BYTES, nodes = MAX_HIR_NODES, children = MAX_HIR_CHILDREN, atom_bytes = MAX_HIR_ATOM_BYTES, depth = MAX_HIR_DEPTH }
+    return envelope.Limits { wire = wire, sections = MAX_HIR_SECTIONS }
+}
+
+fn refusal_for_hir_error(envelope.HirError err) → HirAdmission {
+    match err {
+        case UnsupportedSchema let reason then return admit_err("schema", "evm_hir_schema_unsupported", "hir", "§; expected HIR schema §"(reason, envelope.schema_version()))
+        case UnsupportedShape let reason then return admit_err("schema", "evm_hir_shape_unsupported", "hir", "§; expected HIR shape §"(reason, envelope.shape_hash()))
+        case LimitExceeded let reason then return admit_err("schema", "evm_hir_limit_exceeded", "hir", reason)
+        case Malformed let reason, ? then return admit_err("schema", "evm_schema_error", "hir", reason)
+        case InvalidReference let reason then return admit_err("schema", "evm_schema_error", "hir", reason)
+        case AliasCycle let reason then return admit_err("schema", "evm_schema_error", "hir", reason)
+        case WrongOwner let reason then return admit_err("schema", "evm_schema_error", "hir", reason)
+        case UnsupportedConstruct let reason then return admit_err("unsupported", "evm_hir_construct_unsupported", "hir", reason)
+        case UnsupportedFeature let reason then return admit_err("unsupported", "evm_hir_feature_unsupported", "hir", reason)
+    }
+}
+
+# Decode and validate a `+++ sexp hir` payload through the shared
+# `norma:hir/envelope` reader, admitting only the active legacy contract.
+@ public
+fn decode_hir(string hir_section) → HirAdmission {
+    do {
+        let envelope.Envelope env ← envelope.decode(hir_section ↦ list<b8>, envelope.OwnerId { value = 1 }, hir_limits())
+
+        if envelope.is_canonical(env) or mir.head_sym(env.tree, env.tree.root) ≢ "artifact" {
+            return admit_err("schema", "evm_schema_error", "hir", "canonical HIR format is not supported on target evm; expected legacy HIR schema §"(envelope.schema_version()))
+        }
+
+        return HirAdmission { ok ← true, category ← "", issue ← "", shape ← "", message ← "", tree ← env.tree }
+    }
+    catch err {
+        return refusal_for_hir_error(err)
+    }
+}
 
 @ public
 fn extract_interner(sexp.Tree htree, signed artifact_id) → list<string> {
@@ -42,20 +103,6 @@ fn extract_interner(sexp.Tree htree, signed artifact_id) → list<string> {
     }
 
     return table
-}
-
-# Read the HIR artifact header `(header <schema> <fingerprint>)`.
-@ public
-fn hir_schema_version(sexp.Tree htree, signed artifact_id) → signed {
-    let signed header ← mir.find_child_by_tag(htree, artifact_id, "header")
-
-    if header ≺ 0 then return -1
-
-    let list<signed> ks ← sexp.kids_of(htree, header)
-
-    if ks.length() ≺ 2 then return -1
-
-    return mir.parse_int_atom(htree, ks[1])
 }
 
 @ public
@@ -311,4 +358,78 @@ fn has_evm_contract_annotation(sexp.Tree htree, signed ann_list_node) → bool {
     }
 
     return false
+}
+
++++ faber test
+import from "./hir"
+import from "norma:hir/envelope"
+
+fn minimal_hir(string schema_text, string shape_text) → string {
+    let string doc ← «(
+  artifact
+  (header § §)
+  (source "abc123" "test.fab")
+  (interner "evm_entry")
+  (type-table (next-index-var 0) (unspecified-shape @nil) (authored-bits 0) (authored-page-width @f) (indices) (types (primitive string) (primitive int) (primitive float) (primitive bool) (primitive none) (primitive void) (primitive never) (primitive unknown) (primitive bytes) (primitive regex) (primitive match) (primitive json) (primitive value) (primitive ascii) (primitive instant) (primitive signed) (primitive unsigned) (primitive decimal)))
+  (resolved-generic-calls)
+  (tensor-edge-policies (calls) (shifted-expressions) (shifted-view-expressions) (shifted-bindings) (shifted-view-bindings) (checked-call-contexts) (function-requirements) (provider-impls) (ordering-comparisons) (word-routes))
+  (shape-obligations (calls) (call-size-bindings) (functions) (stores) (function-size-bindings) (proven-indexes))
+  (provenance)
+  (kernel-requirements)
+  (discard-exprs)
+  (module (items) @nil (annotations) @nil @false)
+  (presentation (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 0)) implicit @nil) (exprs (marks) (payloads)) (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords)) (bindings (discards) (destructures) (modifiers)) (decls (dmarks) (ordered-enums) (variant-paths)) (authored-types) (reduction-preludes) (test-hooks))
+  @nil
+  (resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles))
+  (libraries (bindings) (items) (exports) (reexports))
+  (function-facts (entries) @nil)
+  (resolved-uses)
+  (lanes)
+  (gpu-builtins)
+  (providers)
+  (contract-roles (ordering @nil) (ordering-bindings) (closing @nil) (sinking @nil) (sinking-bindings))
+  (kernel-eligibility)
+  (display-tokens "true" "false" "none" "tuple")
+  @nil
+  (deprecations (module @nil) (policies) (definitions) (members))
+  (stamp 42)
+  (portable-policy "")
+  (callable-discipline)
+  (conversion-policy-verdicts)
+  (local-constant-facts)
+)»(schema_text, shape_text)
+    return doc.replace("@", "\u{0023}")
+}
+
+describe "evm HIR envelope admission" {
+    test "accepts active host schema and shape hash" {
+        let hir.HirAdmission adm ← hir.decode_hir(minimal_hir("§"(envelope.schema_version()), envelope.shape_hash()))
+        assert adm.ok
+        assert hir.extract_interner(adm.tree, adm.tree.root).length() ≡ 1
+        assert hir.extract_type_nodes(adm.tree, adm.tree.root).length() ≡ 18
+    }
+
+    test "rejects stale schema 169 with structured schema refusal" {
+        let hir.HirAdmission adm ← hir.decode_hir(minimal_hir("169", "8636301201451487047"))
+        assert ¬ adm.ok
+        assert adm.issue ≡ "evm_hir_schema_unsupported"
+        assert adm.message.contains("§"(envelope.schema_version()))
+    }
+
+    test "rejects wrong wire shape hash with structured shape refusal" {
+        let hir.HirAdmission adm ← hir.decode_hir(minimal_hir("§"(envelope.schema_version()), "999"))
+        assert ¬ adm.ok
+        assert adm.issue ≡ "evm_hir_shape_unsupported"
+        assert adm.message.contains(envelope.shape_hash())
+    }
+
+    test "rejects malformed header and canonical root" {
+        let hir.HirAdmission mal ← hir.decode_hir("(artifact (header §))"(envelope.schema_version()))
+        assert ¬ mal.ok
+        assert mal.issue ≡ "evm_schema_error"
+
+        let hir.HirAdmission canon ← hir.decode_hir("(hir (format 1) (requires ()))")
+        assert ¬ canon.ok
+        assert canon.issue ≡ "evm_schema_error"
+    }
 }

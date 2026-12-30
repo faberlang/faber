@@ -6,10 +6,11 @@ locale = "en"
 # stdin collection, and structured JSON refusal reporting on stderr.
 
 import from "norma:console"
+import from "norma:hir/envelope"
 
 @ public
 fn capabilities_json() → string {
-    return «{↵  "protocol_version": 1,↵  "target": "python",↵  "description": "Pure-Faber Python source emitter consuming +++ sexp hir",↵  "output_extension": "py",↵  "host_float_widen": true,↵  "supports_package": true,↵  "supports_build": true,↵  "package_files_v1": true,↵  "supports_run": false,↵  "distinct_build_verb": true,↵  "input_tiers": ["hir"],↵  "schema_versions": {"hir": 169}↵}»
+    return «{↵  "protocol_version": 1,↵  "target": "python",↵  "description": "Pure-Faber Python source emitter consuming +++ sexp hir",↵  "output_extension": "py",↵  "host_float_widen": true,↵  "supports_package": true,↵  "supports_build": true,↵  "package_files_v1": true,↵  "supports_run": false,↵  "distinct_build_verb": true,↵  "input_tiers": ["hir"],↵  "schema_versions": {"hir": §}↵}»(envelope.schema_version())
 }
 
 @ public
@@ -46,4 +47,15 @@ fn json_escape(string s) → string {
     let string quote ← «"»
     let string escaped ← s.replace("\\", "\\\\").replace(quote, "\\" + quote).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
     return «"§"»(escaped)
+}
+
++++ faber test
+import from "./protocol" let protocol
+import from "norma:hir/envelope" let envelope
+
+describe "python protocol capabilities" {
+    test "derives hir schema version from shared envelope identity" {
+        let string caps ← protocol.capabilities_json()
+        assert caps.contains(«"schema_versions": {"hir": §}»(envelope.schema_version()))
+    }
 }
