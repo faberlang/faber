@@ -43,8 +43,9 @@ an IR cache hit. These probes did not execute emitted target programs.
 The Metal fixture carries an E1741 target
 expectation, verified by the explicit `emit` command above. GPU execution
 remains unverified. The CLI's normal checked formatter reached a stable result
-on the new non-reject examples. The existing parameterized `spatium.fab`
-reference still reports its previously recorded E0046 re-emission divergence.
+on the new non-reject examples. The parameterized `spatium.fab` reference
+formats cleanly under both Preserve and `--common` since the #4149
+fingerprint fixes.
 
 The reject cases under `corpus/reference/reject/function-space-*` pin E0972
 for the too-narrow count destination, E0877/E0825 for a key from another space,
@@ -163,12 +164,12 @@ Notes:
 3. **Factored optimization epic (#3068):** Algebraic factoring of separable
    space reductions and extrema is intentionally deferred to a dedicated
    follow-up optimization epic.
-4. **Formatter round-trip on parameterized spaces:** `faber format --common`
-   currently reports `E0046` (`HIR meaning diverged after source re-emission`)
-   on parameterized `space Patch<size Side>` declarations, and single-file
-   `format --common` on a file with a relative `./domain` space import reports
-   `E0049`. Semantic checking, `ir export-dual`, `clif-jit`, native `clif`,
-   and device KIR execution are unaffected.
+4. **Formatter round-trip on parameterized spaces:** Parameterized
+   `space Patch<size Side>` declarations format cleanly under Preserve,
+   `--common`, `--canonical`, and `--compact` (#4149). Single-file
+   `format --common` on a file with a relative `./domain` space import still
+   reports `E0049`. Semantic checking, `ir export-dual`, `clif-jit`, native
+   `clif`, and device KIR execution are unaffected.
 5. **Standalone package IR export:** `faber ir export-standalone` requires a
    reduced-package cache generation; reload conformance above is therefore
    verified via `faber ir export-dual` (`+++ sexp hir`) and warm `target/faber/ir/v2`

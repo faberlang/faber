@@ -39,14 +39,14 @@ use crate::{Diagnostic, FaberOutput};
 use handroll::FxHashMap;
 use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_function, walk_item};
 use radix_hir::{
-    HirExpression, HirExpressionKind, HirItem, HirItemKind, HirOwnerRef, HirTypeForm, HirTypeFormArg, HirTypeFormHead,
-    HirTypeSlot,
+    HirExpression, HirExpressionKind, HirItem, HirItemKind, HirOwnerRef, HirSpaceExpr, HirSpaceExprKind, HirTypeForm,
+    HirTypeFormArg, HirTypeFormHead, HirTypeSlot,
 };
 use radix_lexer::{Interner, TokenKind, lex, lex_with_locale_pack};
 use radix_parser::parse;
 use radix_syntax::TypeFormLevel;
 use radix_syntax::{BlockStmt, CommentLine, ElseClause, IfBody, IfStmt, Stmt, StmtKind, Visitor, walk_stmt};
-use radix_types::{AppliedArg, BitsWidth, Primitive, Type, TypeId};
+use radix_types::{AppliedArg, BitsWidth, GenericPolicyArg, Primitive, SpaceRef, Type, TypeId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -1770,11 +1770,251 @@ fn type_form_signature(analysis: &AnalyzedModule, form: &HirTypeForm) -> String 
                 }
                 radix_types::GenericPolicyArg::Infer(_) => "via-hole".to_owned(),
             },
-            HirTypeFormArg::Space(space) => format!("space({space:?})"),
+            HirTypeFormArg::Space(space) => {
+                format!("space({})", space_expr_shape(analysis, space, &mut BTreeSet::new()))
+            }
         })
         .collect::<Vec<_>>()
         .join(",");
     format!("{head}[{args}]")
+}
+
+/// Render an authored space expression without leaking analysis-local IDs or spans.
+///
+/// The raw Debug form embeds symbol numbers, node IDs, and source spans that
+/// legitimately shift when the emitter rewrites the source, so names resolve
+/// through this analysis, definition identities use declaration spellings,
+/// and constraint predicates go through [`canonical_expr_debug`].
+fn space_expr_shape(analysis: &AnalyzedModule, space: &HirSpaceExpr, active: &mut BTreeSet<u32>) -> String {
+    match &space.kind {
+        HirSpaceExprKind::Named { def_id, path } => {
+            let path = path
+                .iter()
+                .map(|symbol| analysis.interner.resolve(*symbol))
+                .collect::<Vec<_>>()
+                .join(".");
+            def_id.map_or_else(
+                || format!("named({path})"),
+                |def_id| format!("named({path}={})", declaration_name(analysis, def_id)),
+            )
+        }
+        HirSpaceExprKind::Paren(inner) => space_expr_shape(analysis, inner, active),
+        HirSpaceExprKind::Specialize { base, args } => {
+            let args = args
+                .iter()
+                .map(|arg| applied_arg_shape(analysis, arg, active))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("specialize<{};{}>", space_expr_shape(analysis, base, active), args)
+        }
+        HirSpaceExprKind::Refine { base, constraints } => {
+            let constraints = constraints
+                .iter()
+                .map(|constraint| {
+                    format!(
+                        "{:?}:{}",
+                        constraint.polarity,
+                        canonical_expr_debug(analysis, &constraint.predicate, active)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("refine<{};{}>", space_expr_shape(analysis, base, active), constraints)
+        }
+        HirSpaceExprKind::Binary { left, op, right } => format!(
+            "binary<{};{:?};{}>",
+            space_expr_shape(analysis, left, active),
+            op,
+            space_expr_shape(analysis, right, active)
+        ),
+        HirSpaceExprKind::Mapping { domain, codomain } => format!(
+            "mapping<{};{}>",
+            space_expr_shape(analysis, domain, active),
+            space_expr_shape(analysis, codomain, active)
+        ),
+    }
+}
+
+/// Render a semantic space reference without leaking analysis-local IDs or spans.
+///
+/// [`SpaceRef::Refine`] carries only a source byte range beyond its base —
+/// the constraint text itself lives on the authored expression — and those
+/// offsets shift under re-emission, so the range is erased here.
+fn space_ref_shape(analysis: &AnalyzedModule, space: &SpaceRef, active: &mut BTreeSet<u32>) -> String {
+    match space {
+        SpaceRef::Named(def_id) => declaration_name(analysis, *def_id),
+        SpaceRef::Specialize { base, args } => {
+            let args = args
+                .iter()
+                .map(|arg| applied_arg_shape(analysis, arg, active))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("specialize<{};{}>", space_ref_shape(analysis, base, active), args)
+        }
+        SpaceRef::Refine { base, .. } => format!("refine<{}>", space_ref_shape(analysis, base, active)),
+        SpaceRef::Mapping { domain, codomain } => format!(
+            "mapping<{};{}>",
+            space_ref_shape(analysis, domain, active),
+            space_ref_shape(analysis, codomain, active)
+        ),
+        SpaceRef::Binary { left, op, right } => format!(
+            "binary<{};{:?};{}>",
+            space_ref_shape(analysis, left, active),
+            op,
+            space_ref_shape(analysis, right, active)
+        ),
+    }
+}
+
+/// Render one applied generic argument in the style of [`canonical_type_shape`].
+fn applied_arg_shape(analysis: &AnalyzedModule, arg: &AppliedArg, active: &mut BTreeSet<u32>) -> String {
+    match arg {
+        AppliedArg::Type(ty) => canonical_type_shape(analysis, *ty, active),
+        AppliedArg::Size(index) => crate::semantic::format_figura(*index, &analysis.types, &analysis.interner),
+        AppliedArg::Policy(policy) => match policy {
+            GenericPolicyArg::Policy(symbol) => format!("via:{}", analysis.interner.resolve(*symbol)),
+            GenericPolicyArg::Param(symbol) => format!("via-param:{}", analysis.interner.resolve(*symbol)),
+            GenericPolicyArg::Infer(_) => "via-hole".to_owned(),
+        },
+    }
+}
+
+/// Render an expression's Debug form with analysis-local facts resolved or erased.
+///
+/// Symbols resolve to their spellings, spans erase, type/index handles expand
+/// through this analysis's arenas, and definition/node identities renumber by
+/// first occurrence within this rendering. Text inside quoted strings is
+/// copied verbatim, mirroring the meaning fingerprint's scanner.
+fn canonical_expr_debug(analysis: &AnalyzedModule, expr: &HirExpression, active: &mut BTreeSet<u32>) -> String {
+    let debug = format!("{expr:?}");
+    let mut out = String::with_capacity(debug.len());
+    let mut renumbered: FxHashMap<(&'static str, u64), usize> = FxHashMap::default();
+    let mut counters: FxHashMap<&'static str, usize> = FxHashMap::default();
+    let mut index = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    while let Some(ch) = debug[index..].chars().next() {
+        if !in_string
+            && let Some(consumed) =
+                canonical_expr_rewrite(analysis, &debug, index, active, &mut renumbered, &mut counters, &mut out)
+        {
+            index += consumed;
+            continue;
+        }
+        out.push(ch);
+        index += ch.len_utf8();
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+        } else if ch == '"' {
+            in_string = true;
+        }
+    }
+    out
+}
+
+/// Rewrite one recognized handle at `index` in expression Debug text, if present.
+///
+/// Returns the byte count consumed after pushing the replacement onto `out`.
+/// Word-boundary and uppercase-start guards keep plain identifiers intact.
+#[allow(clippy::too_many_arguments)]
+fn canonical_expr_rewrite(
+    analysis: &AnalyzedModule,
+    debug: &str,
+    index: usize,
+    active: &mut BTreeSet<u32>,
+    renumbered: &mut FxHashMap<(&'static str, u64), usize>,
+    counters: &mut FxHashMap<&'static str, usize>,
+    out: &mut String,
+) -> Option<usize> {
+    let rest = &debug[index..];
+    let starts_word = index == 0 || {
+        let prev = debug.as_bytes()[index - 1];
+        !(prev.is_ascii_alphanumeric() || prev == b'_')
+    };
+    if !starts_word || !rest.as_bytes()[0].is_ascii_uppercase() {
+        return None;
+    }
+    if let Some(after) = rest.strip_prefix("Span { start: ") {
+        let close = after.find('}')?;
+        out.push('_');
+        return Some("Span { start: ".len() + close + 1);
+    }
+    let open = rest.find('(')?;
+    let head = &rest[..open];
+    if !head.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return None;
+    }
+    let digits_len = rest[open + 1..]
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .count();
+    if digits_len == 0 || rest.as_bytes().get(open + 1 + digits_len) != Some(&b')') {
+        return None;
+    }
+    let value: u64 = rest[open + 1..open + 1 + digits_len].parse().ok()?;
+    let consumed = open + 2 + digits_len;
+    match head {
+        "Symbol" => {
+            let resolved = usize::try_from(value)
+                .ok()
+                .and_then(|at| analysis.interner.strings().get(at))
+                .map_or("<unresolved>".to_owned(), |text| format!("{text:?}"));
+            out.push_str("Symbol(");
+            out.push_str(&resolved);
+            out.push(')');
+        }
+        "TypeId" => {
+            let shape = u32::try_from(value)
+                .ok()
+                .filter(|id| (*id as usize) < analysis.types.type_count());
+            match shape {
+                Some(id) => {
+                    out.push_str("Type(");
+                    out.push_str(&canonical_type_shape(analysis, TypeId(id), active));
+                    out.push(')');
+                }
+                None => out.push_str("Type(<unknown>)"),
+            }
+        }
+        "IndexId" => {
+            let shape = u32::try_from(value)
+                .ok()
+                .filter(|id| (*id as usize) < analysis.types.index_count());
+            match shape {
+                Some(id) => out.push_str(&crate::semantic::format_figura(
+                    radix_types::IndexId(id),
+                    &analysis.types,
+                    &analysis.interner,
+                )),
+                None => out.push_str("<unknown>"),
+            }
+        }
+        "DefId" | "HirId" | "InferVar" | "IndexVar" => {
+            let family: &'static str = match head {
+                "DefId" => "DefId",
+                "HirId" => "HirId",
+                "InferVar" => "InferVar",
+                _ => "IndexVar",
+            };
+            let next = counters.entry(family).or_default();
+            let number = *renumbered.entry((family, value)).or_insert_with(|| {
+                let assigned = *next;
+                *next += 1;
+                assigned
+            });
+            out.push_str(family);
+            out.push('#');
+            out.push_str(&number.to_string());
+        }
+        _ => return None,
+    }
+    Some(consumed)
 }
 
 /// Render a comparison shape without leaking analysis-local type IDs.
@@ -2035,8 +2275,8 @@ fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut
         ),
         Type::Complex(elem) => format!("complex<{}>", canonical_type_shape(analysis, *elem, active)),
         Type::Rational => "rational".to_owned(),
-        Type::Space(def_id) => format!("space<{}>", def_id.0),
-        Type::Point(space) => format!("point<{space:?}>"),
+        Type::Space(def_id) => format!("space<{}>", declaration_name(analysis, *def_id)),
+        Type::Point(space) => format!("point<{}>", space_ref_shape(analysis, space, active)),
         Type::Error => "error".to_owned(),
     };
     active.remove(&type_id.0);
