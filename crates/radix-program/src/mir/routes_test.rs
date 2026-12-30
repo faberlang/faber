@@ -398,3 +398,39 @@ fn empty_space_lookup_traps_at_runtime() {
         "empty lookup must trap during execution: {out:?}"
     );
 }
+
+#[test]
+fn filtered_space_compact_ordinal_skips_hole() {
+    let source = "space Grid {\n\
+        axis size x ∈ [2, 4, 8]\n\
+        axis size y ∈ [1, 3, 4]\n\
+        without x ≡ 4 and y ≡ 3\n\
+        }\n\
+        fn probe(signed i) {\n\
+        let _ p ← Grid[i]\n\
+        print p.x\n print p.y\n print Grid.ordinal(p)\n\
+        print Grid.indices(p)[0]\n print Grid.indices(p)[1]\n\
+        }\n\
+        main { probe(4) }\n";
+    let (_dir, entry) = package("filtered-space-ordinal", source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert_eq!(out.assert_ok(), &["4", "4", "4", "1", "2"]);
+}
+
+#[test]
+fn wide_space_negative_ordinal_traps() {
+    let axes = (0..4)
+        .map(|i| format!("    axis size a{i} ∈ 0 ‥ 4294967296\n"))
+        .collect::<String>();
+    let source = format!(
+        "space Wide {{\n{axes}}}\n\
+         fn probe(inf n) {{\n let _ p ← Wide[n]\n print p.a0\n }}\n\
+         main {{ probe(-1) }}\n"
+    );
+    let (_dir, entry) = package("wide-space-negative", &source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert!(
+        !out.prepare_failed && out.exit_code == Some(70) && !out.stderr.is_empty(),
+        "a negative ordinal must trap at execution: {out:?}"
+    );
+}
