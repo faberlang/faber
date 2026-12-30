@@ -803,6 +803,13 @@ pub struct Fetched {
 /// A redirect received on the last permitted request exhausts the chain and returns an error.
 pub const MAX_REDIRECTS: usize = 5;
 
+/// Static route recorded on a [`LeafError`] when a declared-length HTTP response body ends
+/// before all announced bytes arrive.
+///
+/// Distinguishes a truncated download body from pre-head failures (which report `http:request`)
+/// while preserving `LeafErrorKind::Io` and an empty `path()` on the Faber-visible `facts()` wire.
+pub const TRUNCATED_BODY_ROUTE: &str = "http:request_body";
+
 /// Perform a blocking GET and return an owned binary response, following limited redirects.
 ///
 /// `url` must use lowercase `http://` or `https://`. Headers are appended verbatim to each request;
@@ -830,8 +837,10 @@ pub const MAX_REDIRECTS: usize = 5;
 ///
 /// Returns [`LeafError`] on URL/port rejection, connect, TLS, parse, checked body-limit, or I/O
 /// failure; an unusable/missing redirect `Location`; or exhaustion of [`MAX_REDIRECTS`]. Helpers
-/// can identify `http:request` rather than `http:fetch`. Earlier network requests are not undone.
-/// A declared-length short read or EOF before the next chunk-size line is an error.
+/// can identify `http:request` (or [`TRUNCATED_BODY_ROUTE`] on a declared-length response short
+/// read) rather than `http:fetch`. Earlier network requests are not undone.
+/// A declared-length short read reports the received and declared byte counts while keeping
+/// `LeafErrorKind::Io` and an empty `path()`; EOF before the next chunk-size line is an error.
 ///
 /// # Panics
 ///
@@ -1978,13 +1987,16 @@ fn read_length_body_with_progress(
                 Err(err) => return Err(LeafError::from_io(route, "", &err)),
             };
             if n == 0 {
+                let err_route = if route == "http:request" {
+                    TRUNCATED_BODY_ROUTE
+                } else {
+                    route
+                };
+                let message = format!("connection closed after {} of {length} bytes", body.len());
                 return Err(LeafError::from_io(
-                    route,
+                    err_route,
                     "",
-                    &std::io::Error::new(
-                        std::io::ErrorKind::UnexpectedEof,
-                        "failed to fill whole buffer",
-                    ),
+                    &std::io::Error::new(std::io::ErrorKind::UnexpectedEof, message),
                 ));
             }
             body.extend_from_slice(&scratch[..n]);

@@ -764,6 +764,19 @@ impl LiveTransport {
     }
 }
 
+/// Format a failure from [`faber_leaf::http::fetch`] for CLI and registry diagnostics.
+///
+/// Pre-head failures keep `cannot reach {url}: ...`, while a declared-length response body that
+/// closed early is reported as an interrupted download so callers know the server was reached.
+#[must_use]
+pub fn format_fetch_error(url: &str, err: &faber_leaf::LeafError) -> String {
+    if err.route() == faber_leaf::http::TRUNCATED_BODY_ROUTE {
+        format!("download interrupted from {url}: {err}")
+    } else {
+        format!("cannot reach {url}: {err}")
+    }
+}
+
 impl RegistryTransport for LiveTransport {
     fn fetch_bytes(&mut self, url: &str) -> Result<Vec<u8>, FetchError> {
         if !url.contains("://") {
@@ -789,7 +802,7 @@ impl RegistryTransport for LiveTransport {
             }
         }
         let response = faber_leaf::http::fetch(url, &headers, MAX_DOWNLOAD_BYTES)
-            .map_err(|err| FetchError::Failed(format!("cannot reach {url}: {err}")))?;
+            .map_err(|err| FetchError::Failed(format_fetch_error(url, &err)))?;
         if response.body.len() > MAX_DOWNLOAD_BYTES {
             return Err(FetchError::Failed(format!(
                 "response from {url} exceeds size limit"
