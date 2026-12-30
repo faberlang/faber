@@ -1401,6 +1401,7 @@ impl WindowOps<metal::CommandBuffer, metal::ComputeCommandEncoder, SampleStore>
 pub struct SharedMetalContext {
     device: metal::Device,
     queue: metal::CommandQueue,
+    resolve_queue: metal::CommandQueue,
     pipelines: std::sync::Arc<
         std::sync::Mutex<BTreeMap<Vec<u8>, BTreeMap<String, metal::ComputePipelineState>>>,
     >,
@@ -1412,9 +1413,11 @@ pub struct SharedMetalContext {
 impl SharedMetalContext {
     /// Open one shared Metal context sized for `partitions` logical partitions on `registry_id`.
     ///
-    /// Allocates a single `MTLCommandQueue` with `max(64, partitions * 4)` command-buffer slots
-    /// so lazy per-partition encoding never exhausts Metal's default 64-buffer queue cap while
-    /// keeping system-wide live Metal queues strictly `1` per worker process.
+    /// Allocates a single window `MTLCommandQueue` and a separate counter-resolve
+    /// `MTLCommandQueue`, each with `max(64, partitions * 4)` command-buffer slots so lazy
+    /// per-partition encoding and counter resolves never exhaust Metal's default 64-buffer
+    /// queue cap. Window launches stay on `1` queue per worker process while counter resolves
+    /// stay independent of newer launch windows.
     ///
     /// # Errors
     ///
@@ -1436,9 +1439,11 @@ impl SharedMetalContext {
                 .saturating_mul(SLOTS_PER_PARTITION)
                 .max(64);
             let queue = device.new_command_queue_with_max_command_buffer_count(max_buffers);
+            let resolve_queue = device.new_command_queue_with_max_command_buffer_count(max_buffers);
             Ok(Self {
                 device,
                 queue,
+                resolve_queue,
                 pipelines: std::sync::Arc::new(std::sync::Mutex::new(BTreeMap::new())),
                 zero_fill: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 cache_hits: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -1543,13 +1548,13 @@ impl SystemMetalDriver {
     }
 
     /// Construct a private-buffer [`SystemMetalDriver`] sharing its `MTLDevice`, bounded
-    /// command queue, and compiled pipeline cache from `shared`.
+    /// window and counter-resolve command queues, and compiled pipeline cache from `shared`.
     #[must_use]
     pub fn open_shared(shared: &SharedMetalContext, _slot: usize) -> Self {
         Self {
             device: shared.device.clone(),
             queue: shared.queue.clone(),
-            resolve_queue: shared.queue.clone(),
+            resolve_queue: shared.resolve_queue.clone(),
             shared: Some(shared.clone()),
             modules: BTreeMap::new(),
             buffers: BTreeMap::new(),
