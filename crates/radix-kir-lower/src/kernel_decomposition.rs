@@ -292,6 +292,222 @@ pub fn decompose_kernel_function_with_options(
     decompose_kernel_function_split(function, validation, limit, resident_transposes, false)
 }
 
+fn active_resident_transposes(
+    function: &MirFunction,
+    block: &MirBlock,
+    validation: &MirValidationContext<'_>,
+    resident_transposes: bool,
+    recognizes_permute_swap: bool,
+) -> Vec<radix_mir::resident_transpose::ResidentTranspose> {
+    radix_mir::resident_transpose::resident_transposes(function, validation)
+        .into_iter()
+        .filter(|resident| {
+            resident_transposes
+                || (recognizes_permute_swap
+                    && function.blocks.iter().flat_map(|block| &block.statements).any(|statement| {
+                        resident.is_view_statement(statement)
+                            && matches!(&statement.kind, MirStatementKind::RuntimeCall { call, .. }
+                            if matches!(&call.intrinsic, radix_mir::MirIntrinsic::TensorPermute(map) if map.as_slice() == [1, 0]))
+                    }))
+        })
+        .filter(|resident| {
+            // Only a view and its forward may precede the product in its slice. Other
+            // statements can open another group and strand the view.
+            let Some(start) = block.statements.iter().position(|s| {
+                matches!(s.kind, MirStatementKind::RuntimeCall { .. })
+                    && resident.is_view_statement(s)
+            }) else {
+                return false;
+            };
+            let Some(end) = block.statements.iter().position(|s| {
+                matches!(&s.kind, MirStatementKind::RuntimeCall { call, .. }
+                    if call.intrinsic == radix_mir::MirIntrinsic::Collection(radix_mir::MirCollectionOp::TensorMatMul)
+                        && call.args.get(1).is_some_and(|arg| resident.is_view_operand(arg)))
+            }) else {
+                return false;
+            };
+            start < end
+                && block.statements[start + 1..end]
+                    .iter()
+                    .all(|s| resident.is_view_statement(s))
+        })
+        .collect()
+}
+
+fn is_unprojected_temp(operand: &MirOperand, temp: MirTempId) -> bool {
+    match operand {
+        MirOperand::Temp(id) => *id == temp,
+        MirOperand::Place(place) => {
+            place.projections.is_empty() && place.base == MirPlaceBase::Temp(temp)
+        }
+        _ => false,
+    }
+}
+
+fn terminator_writes_slot(terminator: &MirTerminatorKind, slot: &MirPlaceBase) -> bool {
+    match terminator {
+        MirTerminatorKind::TryCall {
+            destination,
+            error_place,
+            ..
+        } => {
+            destination
+                .as_ref()
+                .is_some_and(|place| &place.base == slot)
+                || &error_place.base == slot
+        }
+        _ => false,
+    }
+}
+
+/// Promote inline non-resident `TensorTranspose` temporaries that feed the left
+/// operand of a `TensorMatMul` into fresh locals before slicing.
+///
+/// Subchain buffer identities and `consumes` edges are local-based, and
+/// `MatMulPlan` only folds resident right-operand transposes. Leaving an inline
+/// left transpose in a temporary drops the producer/consumer edge and fails ABI
+/// synthesis with `recipe operand must reference a tensor local`. Works for both
+/// value-returning bodies and explicit `MutRef` output-parameter bodies (`dw ⇇
+/// x⊺ ⋅ dr`) without relaxing `range::expand`'s parameter-mutation guard.
+fn promote_inline_left_transpose_temps(
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+    resident_transposes: bool,
+    recognizes_permute_swap: bool,
+) -> Option<MirFunction> {
+    if function.blocks.len() != 1 {
+        return None;
+    }
+    let block = &function.blocks[0];
+    let residents = active_resident_transposes(
+        function,
+        block,
+        validation,
+        resident_transposes,
+        recognizes_permute_swap,
+    );
+    let mut candidates: Vec<(MirTempId, usize, MirTemp)> = Vec::new();
+    for (def_idx, statement) in block.statements.iter().enumerate() {
+        let MirStatementKind::RuntimeCall {
+            destination:
+                Some(MirPlace {
+                    base: MirPlaceBase::Temp(temp),
+                    projections,
+                    ..
+                }),
+            call,
+        } = &statement.kind
+        else {
+            continue;
+        };
+        if !projections.is_empty()
+            || call.intrinsic
+                != radix_mir::MirIntrinsic::Collection(radix_mir::MirCollectionOp::TensorTranspose)
+        {
+            continue;
+        }
+        let slot = MirPlaceBase::Temp(*temp);
+        if residents
+            .iter()
+            .any(|resident| resident.destination_slot() == slot)
+        {
+            continue;
+        }
+        let Some(decl) = function.temps.iter().find(|decl| decl.id == *temp) else {
+            continue;
+        };
+        let def_count = block
+            .statements
+            .iter()
+            .filter(|other| {
+                radix_mir::read_analysis::statement_destination_place(other)
+                    .is_some_and(|place| place.base == slot)
+            })
+            .count();
+        if def_count != 1 || terminator_writes_slot(&block.terminator.kind, &slot) {
+            continue;
+        }
+        if radix_mir::read_analysis::terminator_read_slots(&block.terminator.kind).contains(&slot) {
+            continue;
+        }
+        let total_reads: usize = block
+            .statements
+            .iter()
+            .flat_map(radix_mir::read_analysis::statement_read_slots)
+            .filter(|read| *read == slot)
+            .count();
+        let mut matmul_reads = 0usize;
+        let mut feeds_left = false;
+        for (reader_idx, reader) in block.statements.iter().enumerate() {
+            if reader_idx <= def_idx {
+                continue;
+            }
+            let MirStatementKind::RuntimeCall { call, .. } = &reader.kind else {
+                continue;
+            };
+            if call.intrinsic
+                != radix_mir::MirIntrinsic::Collection(radix_mir::MirCollectionOp::TensorMatMul)
+            {
+                continue;
+            }
+            for (arg_idx, arg) in call.args.iter().enumerate() {
+                if is_unprojected_temp(arg, *temp) {
+                    matmul_reads += 1;
+                    if arg_idx == 0 {
+                        feeds_left = true;
+                    }
+                }
+            }
+        }
+        if feeds_left && total_reads == matmul_reads {
+            candidates.push((*temp, def_idx, decl.clone()));
+        }
+    }
+    if candidates.is_empty() {
+        return None;
+    }
+    let mut snapshot = function.clone();
+    let mut next_local = snapshot
+        .locals
+        .iter()
+        .map(|local| local.id.0)
+        .chain(snapshot.params.iter().map(|param| param.local.0))
+        .max()
+        .unwrap_or(0);
+    for (temp, def_idx, decl) in candidates {
+        next_local = next_local.checked_add(1)?;
+        let fresh = MirLocalId(next_local);
+        snapshot.locals.push(radix_mir::MirLocal {
+            id: fresh,
+            name: None,
+            ty: decl.ty,
+            mutable: false,
+            span: decl.span,
+        });
+        if let MirStatementKind::RuntimeCall { destination, .. } =
+            &mut snapshot.blocks[0].statements[def_idx].kind
+        {
+            *destination = Some(MirPlace::local(fresh));
+        }
+        for reader in &mut snapshot.blocks[0].statements[def_idx + 1..] {
+            let MirStatementKind::RuntimeCall { call, .. } = &mut reader.kind else {
+                continue;
+            };
+            if call.intrinsic
+                != radix_mir::MirIntrinsic::Collection(radix_mir::MirCollectionOp::TensorMatMul)
+            {
+                continue;
+            }
+            for arg in &mut call.args {
+                if is_unprojected_temp(arg, temp) {
+                    *arg = MirOperand::Place(MirPlace::local(fresh));
+                }
+            }
+        }
+    }
+    Some(snapshot)
+}
+
 // Construct a private emission snapshot for a single, straight-line elementwise
 // view consumer. The original function and its caller-facing parameter type are
 // never modified. A source with any other reader needs separate logical inputs.
@@ -736,6 +952,24 @@ pub fn decompose_kernel_function_split_with_boundaries(
         decomposition.expanded_source = Some(Box::new(expanded));
         return Ok(decomposition);
     }
+    if let Some(snapshot) = promote_inline_left_transpose_temps(
+        function,
+        validation,
+        resident_transposes,
+        recognizes_permute_swap,
+    ) {
+        let mut decomposition = decompose_kernel_function_split_with_boundaries(
+            &snapshot,
+            validation,
+            limit,
+            resident_transposes,
+            recognizes_permute_swap,
+            split_recipes,
+            &BTreeSet::new(),
+        )?;
+        decomposition.expanded_source = Some(Box::new(snapshot));
+        return Ok(decomposition);
+    }
 
     // Track producer lineage separately from source adjacency. A new lineage can require an
     // elementwise join group instead of fusion into a recipe that happens to precede it.
@@ -777,39 +1011,13 @@ pub fn decompose_kernel_function_split_with_boundaries(
     // Returned tuple assembly is handled separately because it defines the ABI output boundary.
     // A resident transpose is its product's out-major right operand, not a recipe of its own:
     // it opens the product's group the way the product would, and the product then joins it.
-    let residents = radix_mir::resident_transpose::resident_transposes(function, validation)
-        .into_iter()
-        .filter(|resident| {
-            resident_transposes
-                || (recognizes_permute_swap
-                    && function.blocks.iter().flat_map(|block| &block.statements).any(|statement| {
-                        resident.is_view_statement(statement)
-                            && matches!(&statement.kind, MirStatementKind::RuntimeCall { call, .. }
-                            if matches!(&call.intrinsic, radix_mir::MirIntrinsic::TensorPermute(map) if map.as_slice() == [1, 0]))
-                    }))
-        })
-        .filter(|resident| {
-            // Only a view and its forward may precede the product in its slice. Other
-            // statements can open another group and strand the view.
-            let Some(start) = block.statements.iter().position(|s| {
-                matches!(s.kind, MirStatementKind::RuntimeCall { .. })
-                    && resident.is_view_statement(s)
-            }) else {
-                return false;
-            };
-            let Some(end) = block.statements.iter().position(|s| {
-                matches!(&s.kind, MirStatementKind::RuntimeCall { call, .. }
-                    if call.intrinsic == radix_mir::MirIntrinsic::Collection(radix_mir::MirCollectionOp::TensorMatMul)
-                        && call.args.get(1).is_some_and(|arg| resident.is_view_operand(arg)))
-            }) else {
-                return false;
-            };
-            start < end
-                && block.statements[start + 1..end]
-                    .iter()
-                    .all(|s| resident.is_view_statement(s))
-        })
-        .collect::<Vec<_>>();
+    let residents = active_resident_transposes(
+        function,
+        block,
+        validation,
+        resident_transposes,
+        recognizes_permute_swap,
+    );
     // Whether the open group holds computation (not only moves and constants): a lineage-free
     // prefix that a product must not absorb when recipes are split.
     let group_computes = |current: &[usize]| {
