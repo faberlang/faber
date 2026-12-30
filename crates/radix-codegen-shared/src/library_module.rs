@@ -19,6 +19,26 @@ use radix_hir::{LibraryIdentity, LibraryItem, LibraryItemKind, LibraryProvider};
 
 use crate::ident::sanitize_rust_module_ident;
 
+/// Borrow the module path after a recognized standard-library prefix
+/// (`norma:` or `faber:`), returning `None` for any other specifier, an empty
+/// module path, or a module path containing `:`.
+///
+/// The original specifier is never rewritten here so callers keep authored
+/// paths and bindings intact for diagnostics and emitted messages.
+#[must_use]
+pub fn strip_stdlib_module_prefix(path: &str) -> Option<&str> {
+    path.strip_prefix("norma:")
+        .or_else(|| path.strip_prefix("faber:"))
+        .filter(|module| !module.is_empty() && !module.contains(':'))
+}
+
+/// Whether `path` names `module` under either recognized standard-library
+/// prefix (`norma:<module>` or `faber:<module>`).
+#[must_use]
+pub fn is_stdlib_module(path: &str, module: &str) -> bool {
+    strip_stdlib_module_prefix(path) == Some(module)
+}
+
 /// Derive a dash-joined stem from a validated provider/module specifier.
 ///
 /// For example, `tela:dom` becomes `tela-dom`, and `triga:graph/object` becomes

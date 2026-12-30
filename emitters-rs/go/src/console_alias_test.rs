@@ -59,7 +59,7 @@ fn empty_provider() -> LoadedProviderEntry {
     }))
 }
 
-fn build_console_unit(import_path: &str, selective: bool) -> LoadedUnit {
+fn build_console_unit(import_path: &str, selective: bool, alias: Option<&str>) -> LoadedUnit {
     let mut interner = Interner::new();
     let types = TypeTable::new();
     let str_ty = types.primitive(Primitive::String);
@@ -67,6 +67,7 @@ fn build_console_unit(import_path: &str, selective: bool) -> LoadedUnit {
 
     let path_sym = interner.intern(import_path);
     let console_sym = interner.intern("console");
+    let alias_sym = alias.map(|name| interner.intern(name));
     let out_sym = interner.intern("out");
     let print_sym = interner.intern("print");
     let msg_sym = interner.intern("salve\n");
@@ -126,7 +127,7 @@ fn build_console_unit(import_path: &str, selective: bool) -> LoadedUnit {
                 items: vec![HirImportItem {
                     def_id: print_def,
                     name: print_sym,
-                    alias: None,
+                    alias: alias_sym,
                 }],
                 selective: true,
                 target: None,
@@ -178,7 +179,7 @@ fn build_console_unit(import_path: &str, selective: bool) -> LoadedUnit {
                 items: vec![HirImportItem {
                     def_id: console_def,
                     name: console_sym,
-                    alias: None,
+                    alias: alias_sym,
                 }],
                 selective: false,
                 target: None,
@@ -314,13 +315,13 @@ fn build_console_unit(import_path: &str, selective: bool) -> LoadedUnit {
 #[test]
 fn norma_and_faber_console_imports_lower_identically() {
     let norma_whole = emit_loaded_unit(
-        &build_console_unit("norma:console", false),
+        &build_console_unit("norma:console", false, None),
         &EmitOptions::default(),
     )
     .expect("whole-module norma:console emits Go")
     .code;
     let faber_whole = emit_loaded_unit(
-        &build_console_unit("faber:console", false),
+        &build_console_unit("faber:console", false, None),
         &EmitOptions::default(),
     )
     .expect("whole-module faber:console emits Go")
@@ -333,13 +334,13 @@ fn norma_and_faber_console_imports_lower_identically() {
     assert!(faber_whole.contains("fmt.Println(msg)"), "{faber_whole}");
 
     let norma_selective = emit_loaded_unit(
-        &build_console_unit("norma:console", true),
+        &build_console_unit("norma:console", true, None),
         &EmitOptions::default(),
     )
     .expect("selective norma:console emits Go")
     .code;
     let faber_selective = emit_loaded_unit(
-        &build_console_unit("faber:console", true),
+        &build_console_unit("faber:console", true, None),
         &EmitOptions::default(),
     )
     .expect("selective faber:console emits Go")
@@ -349,4 +350,59 @@ fn norma_and_faber_console_imports_lower_identically() {
         faber_selective.contains("fmt.Println(msg)"),
         "{faber_selective}"
     );
+
+    let norma_say = emit_loaded_unit(
+        &build_console_unit("norma:console", true, Some("say")),
+        &EmitOptions::default(),
+    )
+    .expect("aliased selective norma:console emits Go")
+    .code;
+    let faber_say = emit_loaded_unit(
+        &build_console_unit("faber:console", true, Some("say")),
+        &EmitOptions::default(),
+    )
+    .expect("aliased selective faber:console emits Go")
+    .code;
+    let faber_shout = emit_loaded_unit(
+        &build_console_unit("faber:console", true, Some("shout")),
+        &EmitOptions::default(),
+    )
+    .expect("distinct aliased selective faber:console emits Go")
+    .code;
+    assert_eq!(norma_say, faber_say);
+    assert_ne!(faber_say, faber_shout);
+    assert!(faber_say.contains("func say("), "{faber_say}");
+    assert!(faber_shout.contains("func shout("), "{faber_shout}");
+}
+
+#[test]
+fn nested_and_lookalike_console_providers_are_rejected() {
+    for spec in [
+        "norma:console/sub",
+        "faber:console/sub",
+        "norma:console2",
+        "faber:console2",
+        "norma:console:extra",
+        "my-norma:console",
+        "other:console",
+        "norma:",
+        "faber:",
+    ] {
+        assert!(
+            emit_loaded_unit(
+                &build_console_unit(spec, false, None),
+                &EmitOptions::default(),
+            )
+            .is_err(),
+            "expected whole-module `{spec}` to be rejected in Go"
+        );
+        assert!(
+            emit_loaded_unit(
+                &build_console_unit(spec, true, None),
+                &EmitOptions::default(),
+            )
+            .is_err(),
+            "expected selective `{spec}` to be rejected in Go"
+        );
+    }
 }

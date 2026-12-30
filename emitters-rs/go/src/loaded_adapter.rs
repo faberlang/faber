@@ -1,5 +1,6 @@
 use crate::{ConsoleSink, GoCodegen, GoOutput, ImportedSelectiveBinding, StdioWriteShim};
 use handroll::FxHashMap;
+use radix_codegen_shared::library_module::is_stdlib_module;
 use radix_codegen_shared::{Codegen, CodegenError};
 use radix_hir::{
     DefId, HirExpression, HirExpressionKind, HirItemKind,
@@ -106,9 +107,7 @@ fn collect_import_facts(
     allow_local_imports: bool,
 ) -> Result<ImportFacts, CodegenError> {
     for (name, provider) in &unit.provider_units {
-        if matches!(name.as_str(), "norma:console" | "faber:console")
-            || (allow_local_imports && is_local_specifier(name))
-        {
+        if is_stdlib_module(name, "console") || (allow_local_imports && is_local_specifier(name)) {
             if let LoadedProviderEntry::Failed { message } = provider {
                 return Err(unsupported(&format!("provider `{name}` failed: {message}")));
             }
@@ -131,7 +130,7 @@ fn collect_import_facts(
                 continue;
             }
             let path = unit.interner.resolve(import.path);
-            if matches!(path, "norma:console" | "faber:console") {
+            if is_stdlib_module(path, "console") {
                 if import.selective {
                     let iface = unit
                         .artifact

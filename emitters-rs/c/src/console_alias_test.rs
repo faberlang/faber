@@ -10,13 +10,14 @@ use radix_lexer::{Interner, Span};
 use radix_syntax::Visibility;
 use radix_types::{Primitive, TypeTable};
 
-fn emit_console_program(import_path: &str) -> String {
+fn try_emit_console_program(import_path: &str, alias: Option<&str>) -> Result<String, String> {
     let mut names = Interner::new();
     let types = TypeTable::new();
     let str_ty = types.primitive(Primitive::String);
     let console_def = DefId(1);
     let path = names.intern(import_path);
     let console = names.intern("console");
+    let alias_sym = alias.map(|name| names.intern(name));
     let out_sym = names.intern("out");
     let msg = names.intern("salve\n");
 
@@ -30,7 +31,7 @@ fn emit_console_program(import_path: &str) -> String {
             items: vec![HirImportItem {
                 def_id: console_def,
                 name: console,
-                alias: None,
+                alias: alias_sym,
             }],
             selective: false,
             target: None,
@@ -80,8 +81,12 @@ fn emit_console_program(import_path: &str) -> String {
     let codegen = CCodegen::new(&hir, &names);
     codegen
         .generate(&hir, &types, &names)
-        .expect("console import emits C")
-        .code
+        .map(|output| output.code)
+        .map_err(|error| error.message)
+}
+
+fn emit_console_program(import_path: &str) -> String {
+    try_emit_console_program(import_path, None).expect("console import emits C")
 }
 
 #[test]
@@ -93,4 +98,28 @@ fn norma_and_faber_console_imports_lower_identically() {
         faber_output.contains("stdout"),
         "expected console sink output in emitted C:\n{faber_output}"
     );
+    assert_eq!(
+        try_emit_console_program("norma:console", Some("io")).expect("aliased norma:console"),
+        try_emit_console_program("faber:console", Some("io")).expect("aliased faber:console")
+    );
+}
+
+#[test]
+fn nested_and_lookalike_console_providers_are_rejected() {
+    for spec in [
+        "norma:console/sub",
+        "faber:console/sub",
+        "norma:console2",
+        "faber:console2",
+        "norma:console:extra",
+        "my-norma:console",
+        "other:console",
+        "norma:",
+        "faber:",
+    ] {
+        assert!(
+            try_emit_console_program(spec, None).is_err(),
+            "expected lookalike/nested provider `{spec}` to be rejected in C"
+        );
+    }
 }
