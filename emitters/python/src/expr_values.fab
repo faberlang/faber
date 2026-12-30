@@ -286,7 +286,45 @@ fn mat_dims(state.Emitter em, signed type_atom) → list<signed> ⇥ string {
 }
 
 @ public
+fn is_register_elem(string el) → bool {
+    return el.starts_with("vector:") or el.starts_with("matrix:")
+}
+
+@ public
+fn repeat_zero(string zero_expr, string count, bool mutable_elem) → string {
+    if mutable_elem then return "[§ for _ in range(§)]"(zero_expr, count)
+
+    return "[§] * §"(zero_expr, count)
+}
+
+fn register_zero(string el) → string ∪ none {
+    if el.starts_with("vector:") {
+        let _ parts ← el.split(":")
+
+        if parts.length() ≺ 3 then return null
+
+        let _ lane ← parts[2 ‥ parts.length()].join(":")
+        return repeat_zero(elem_zero(lane), parts[1], is_register_elem(lane))
+    }
+
+    if el.starts_with("matrix:") {
+        let _ parts ← el.split(":")
+
+        if parts.length() ≺ 4 then return null
+
+        let _ lane ← parts[3 ‥ parts.length()].join(":")
+        return "[§ for _ in range(§)]"(repeat_zero(elem_zero(lane), parts[2], is_register_elem(lane)), parts[1])
+    }
+
+    return null
+}
+
+@ public
 fn elem_zero(string el) → string {
+    let string ∪ none reg ← register_zero(el)
+
+    if reg ≢ null then return reg
+
     if el ≡ "f16" then return "_f16(0.0)"
 
     if el ≡ "bf16" then return "_bf16(0.0)"
@@ -1593,4 +1631,43 @@ fn complex_wrap(string el, string expr) → string {
 fn format_expr(string val, string spec) → string {
     let _ helper ← «lambda _v, _sp: (lambda _m: (lambda _fill, _align, _sign, _zero, _w, _prec, _kind: (lambda _pad: (_pad(_v[:int(_prec)] if _prec is not None else _v, _w, _fill, _align) if isinstance(_v, str) else (_pad('NaN', _w, _fill, _align) if isinstance(_v, float) and math.isnan(_v) else ((lambda _d: (lambda _sgn, _ad: (lambda _fmt: _pad(_fmt, _w, _fill, _align))((_sgn + ('0' if _prec is None else '0.' + '0' * int(_prec)) + 'e0') if _ad == 0 else (lambda _e0: (lambda _q: (lambda _t: _sgn + _t[1] + 'e' + str(_t[0]))((_e0 + 1, ('1' + ('.' + '0' * int(_prec) if _prec is not None and int(_prec) > 0 else '')) if _prec is not None else '1') if Decimal(_q) >= 10 else (_e0, _q.rstrip('0').rstrip('.') if _prec is None and '.' in _q else _q)))(format(_ad.scaleb(-_e0), f'.{int(_prec)}f') if _prec is not None else format(_ad.scaleb(-_e0), 'f')))(_ad.adjusted())))(('-' if _d.is_signed() and _d != 0 else ('+' if _sign == '+' else (' ' if _sign == ' ' else ''))), abs(_d)))(_v) if isinstance(_v, Decimal) and _kind == 'e' else ((lambda _s: (lambda _p: _pad(_p[0] + 'e' + str(int(_p[1])), _w, _fill, _align))(_s.split('e')) if 'e' in _s and _prec is None and isinstance(_v, int) else _pad(format(_v, _sp), _w, _fill, _align))((repr(float(_v)) if 'e' in repr(float(_v)) else format(float(_v), '.15e')).replace('e+00', 'e0').replace('e+', 'e')) if isinstance(_v, int) and not isinstance(_v, bool) and _kind == 'e' else (format(Decimal(_v) if isinstance(_v, int) and not isinstance(_v, bool) else _v, f'{_fill if _align else ""}{_align}{_sign}{_zero}{_w}.{_prec}f') if _kind == '' and _prec is not None and isinstance(_v, (Decimal, float, int)) and not isinstance(_v, bool) else format(_v, _sp)))))))(lambda _s, _ww, _ff, _al: _s if not _ww or len(_s) >= int(_ww) else ((_ff * (int(_ww) - len(_s)) + _s) if _al == '>' or not _al else ((_s + _ff * (int(_ww) - len(_s))) if _al == '<' else ((_ff * ((int(_ww) - len(_s)) // 2)) + _s + (_ff * (int(_ww) - len(_s) - (int(_ww) - len(_s)) // 2)))))))(_m.group(1) or ' ', _m.group(2) or '', _m.group(3) or '', _m.group(4) or '', _m.group(5) or '', _m.group(6), _m.group(7) or '') if _m else format(_v, _sp))(__import__('re').fullmatch(r'(?:(.)?([<>^]))?([+ -])?(0)?(\d+)?(?:\.(\d+))?([a-zA-Z]?)', _sp))»
     return "(§)(§, §)"(helper, val, spec)
+}
+
++++ faber test
+test "elem_zero handles scalar element kinds" {
+    assert elem_zero("f16") ≡ "_f16(0.0)"
+    assert elem_zero("bf16") ≡ "_bf16(0.0)"
+    assert elem_zero("f32") ≡ "_f32(0.0)"
+    assert elem_zero("f64") ≡ "0.0"
+    assert elem_zero("float") ≡ "0.0"
+    assert elem_zero("bool") ≡ "False"
+    assert elem_zero("d64") ≡ "Decimal(0)"
+    assert elem_zero("string") ≡ "''"
+    assert elem_zero("option") ≡ "None"
+    assert elem_zero("b8") ≡ "_Byte(0)"
+    assert elem_zero("b32") ≡ "_Bits(0, 32)"
+    assert elem_zero("i32") ≡ "0"
+}
+
+test "elem_zero handles vector and matrix register element kinds" {
+    assert elem_zero("vector:4:f32") ≡ "[_f32(0.0)] * 4"
+    assert elem_zero("vector:3:i32") ≡ "[0] * 3"
+    assert elem_zero("vector:2:b16") ≡ "[_Bits(0, 16)] * 2"
+    assert elem_zero("vector:2:f64") ≡ "[0.0] * 2"
+    assert elem_zero("matrix:2:3:f32") ≡ "[[_f32(0.0)] * 3 for _ in range(2)]"
+    assert elem_zero("matrix:3:2:i32") ≡ "[[0] * 2 for _ in range(3)]"
+    assert elem_zero("vector:2:vector:3:f32") ≡ "[[_f32(0.0)] * 3 for _ in range(2)]"
+    assert elem_zero("matrix:2:3:vector:4:f32") ≡ "[[[_f32(0.0)] * 4 for _ in range(3)] for _ in range(2)]"
+    assert elem_zero("vector:4") ≡ "0"
+    assert elem_zero("matrix:2:3") ≡ "0"
+}
+
+test "is_register_elem and repeat_zero prevent aliasing for register cells" {
+    assert is_register_elem("vector:4:f32")
+    assert is_register_elem("matrix:2:3:f32")
+    assert ¬ is_register_elem("f32")
+    assert ¬ is_register_elem("i32")
+    assert repeat_zero("_f32(0.0)", "math.prod([2])", false) ≡ "[_f32(0.0)] * math.prod([2])"
+    assert repeat_zero("[_f32(0.0)] * 4", "math.prod([2])", true) ≡ "[[_f32(0.0)] * 4 for _ in range(math.prod([2]))]"
+    assert repeat_zero("[[_f32(0.0)] * 3 for _ in range(2)]", "math.prod([2])", true) ≡ "[[[_f32(0.0)] * 3 for _ in range(2)] for _ in range(math.prod([2]))]"
 }
