@@ -45,6 +45,10 @@ use crate::lane::{CapturedKind, captured_kind};
 use crate::product_recipe::{Slot, slot_of_operand, slot_of_place};
 use crate::recipes::{buffer_name, recipe_name};
 use crate::scan::{KEY_VAR_BASE, KEY_VAR_SPAN, KeyAxis, ScanGroup};
+
+#[path = "grid_precondition.rs"]
+pub mod precondition;
+pub use precondition::{GridPrecondExpr, GridPrecondition, PrecondLogicOp};
 use radix_kir::ir::{Constant, FaultRecord, Rounding, StorePolicy};
 use radix_kir::{
     Determinism, Expr, FAULT_FATAL_BOUNDS, FoldOp, KernelTier, Program, ScalarType, Size, Stmt,
@@ -235,6 +239,8 @@ pub struct GridOperands {
     /// How an arg extremum's winner reaches the output: the flat source index, or the winner's
     /// row-major coordinates for a rank-r source whose result is the r-coordinate tuple.
     pub arg_coords: crate::grid_reduce::ArgCoords,
+    /// Checked leading preconditions executed in source order before reduction writes.
+    pub preconditions: Vec<GridPrecondition>,
 }
 
 /// Where a statement that only binds a constant or an extent writes: a whole
@@ -1445,13 +1451,15 @@ fn analyze_grid_operands(
     // that are consumed by the final result path are accepted below.
     let mut aliases: BTreeMap<Slot, MirOperand> = BTreeMap::new();
     let mut store = None;
-    for statement in &block.statements {
+    let mut precond = precondition::PrecondTracker::default();
+    for (stmt_index, statement) in block.statements.iter().enumerate() {
         let written = match &statement.kind {
             MirStatementKind::Assign { place, .. } => Some(place),
             MirStatementKind::RuntimeCall { destination, .. }
             | MirStatementKind::Call { destination, .. } => destination.as_ref(),
             MirStatementKind::Construct { destination, .. } => Some(destination),
         };
+        precond.on_write(written, output_local, &fused)?;
         if let Some(slot) = written.and_then(|place| binding_slot(place, output_local)) {
             float_constants.remove(&slot);
         }
@@ -1459,10 +1467,13 @@ fn analyze_grid_operands(
             MirStatementKind::Assign { place, value } => match &value.kind {
                 // Extent bindings are collected ahead of the loop, by
                 // `bound_extents`, which rejects the same forms.
-                MirValueKind::TensorExtent { .. } => {}
+                MirValueKind::TensorExtent { tensor, axis } => {
+                    precond.record_extent(place, output_local, tensor, *axis);
+                }
                 MirValueKind::Operand(MirOperand::Constant(constant)) => {
                     let slot = binding_slot(place, output_local).ok_or_else(fused)?;
                     data.insert(slot);
+                    precond.record_constant(stmt_index, place, value, output_local, constant);
                     if let MirConstant::Float(value) = constant {
                         float_constants.insert(slot, *value);
                     }
@@ -1506,6 +1517,18 @@ fn analyze_grid_operands(
                         }
                     }
                 }
+                _ if grouped
+                    && call.is_none()
+                    && conversion.is_none()
+                    && store.is_none()
+                    && aliases.is_empty() =>
+                {
+                    if !precond
+                        .try_record_assign(stmt_index, place, value, emission, context, &fused)?
+                    {
+                        return Err(fused());
+                    }
+                }
                 _ => return Err(fused()),
             },
             MirStatementKind::RuntimeCall {
@@ -1525,6 +1548,18 @@ fn analyze_grid_operands(
                 }
                 _ => return Err(fused()),
             },
+            MirStatementKind::RuntimeCall {
+                destination: None,
+                call: runtime,
+            } if grouped
+                && call.is_none()
+                && conversion.is_none()
+                && store.is_none()
+                && aliases.is_empty()
+                && matches!(runtime.intrinsic, MirIntrinsic::Assert) =>
+            {
+                precond.record_assert(stmt_index, runtime, emission, context, &fused)?;
+            }
             _ => return Err(fused()),
         }
     }
@@ -1552,6 +1587,9 @@ fn analyze_grid_operands(
         }
     };
     if let Some(domain) = &reduce.virtual_domain {
+        if !precond.is_empty() {
+            return Err(fused());
+        }
         if conversion.is_some() || !reduce.term_body.is_empty() {
             return Err(refuse("virtual grid reduction body"));
         }
@@ -1740,6 +1778,7 @@ fn analyze_grid_operands(
             value: ReduceValue::of(context.types.as_table(), reduce.term_ty),
             rank: *rank,
             arg_coords: crate::grid_reduce::ArgCoords::Flat,
+            preconditions: Vec::new(),
         });
     }
     let mut arg_coords = crate::grid_reduce::ArgCoords::Flat;
@@ -2061,6 +2100,12 @@ fn analyze_grid_operands(
             .ok_or_else(fused)?
         }
     };
+    if !precond.is_empty()
+        && (!grouped || op != MirReduceOp::Sum || reduce.ordered || reduce.term_captures.is_some())
+    {
+        return Err(fused());
+    }
+    let preconditions = precond.finalize(block, emission, &fused)?;
     Ok(GridOperands {
         ordered: reduce.ordered,
         declared_body: reduce.term_captures.is_none(),
@@ -2083,6 +2128,7 @@ fn analyze_grid_operands(
         value: ReduceValue::of(context.types.as_table(), reduce.term_ty),
         rank: *rank,
         arg_coords,
+        preconditions,
     })
 }
 
@@ -2435,12 +2481,18 @@ pub fn lower_grid_kernel(
                     "an exact grouped sum with too many buckets for CPU rescans",
                 ));
             }
-            return Ok(vec![crate::grid_reduce::build_exact_grouped_sum(
+            let program = crate::grid_reduce::build_exact_grouped_sum(
                 &spec,
                 operands.rank,
                 target,
                 tier,
                 operands.cpu_only_group_copy,
+            )?;
+            return Ok(vec![precondition::prepend_preconditions(
+                program,
+                &operands.preconditions,
+                elems,
+                target,
             )?]);
         }
         if operands.declared_body && target.kind == radix_kir::TargetKind::Cranelift {
@@ -2449,10 +2501,16 @@ pub fn lower_grid_kernel(
             ));
         }
     }
-    Ok(vec![build(
+    let program = build(
         &grid_spec(name, operands, elems, determinism, target)?,
         target,
         tier,
+    )?;
+    Ok(vec![precondition::prepend_preconditions(
+        program,
+        &operands.preconditions,
+        elems,
+        target,
     )?])
 }
 
@@ -2471,3 +2529,7 @@ mod half_capture_tests;
 #[cfg(test)]
 #[path = "grid_axis_sum_copy_test.rs"]
 mod axis_sum_copy_tests;
+
+#[cfg(test)]
+#[path = "grid_precondition_test.rs"]
+mod precondition_tests;
