@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Bounded JS host execution test for schema-173 WASM emission (#4180).
+// Bounded JS host execution test for schema-174 WASM emission (#4180).
 //
 // Exercises the selected WASM compiler/provider on:
 //   1. A shaped single-file input (vector<f32, [3]> dot product + untargeted jumps)

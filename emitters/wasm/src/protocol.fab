@@ -6,10 +6,11 @@ locale = "en"
 # stdin collection, and structured JSON refusal reporting on stderr.
 
 import from "norma:console"
+import from "norma:hir/envelope"
 
 @ public
 fn capabilities_json() → string {
-    return «{↵  "protocol_version": 1,↵  "target": "wasm",↵  "description": "Pure-Faber WebAssembly 1.0 binary emitter plugin consuming +++ sexp hir",↵  "output_extension": "wasm",↵  "supports_package": true,↵  "supports_build": true,↵  "supports_run": false,↵  "package_omit_local_providers": true,↵  "package_compact_hir": true,↵  "package_bfab_versions": [1],↵  "package_module_digests": true,↵  "input_tiers": ["hir"],↵  "schema_versions": {↵    "hir": 173↵  }↵}»
+    return «{↵  "protocol_version": 1,↵  "target": "wasm",↵  "description": "Pure-Faber WebAssembly 1.0 binary emitter plugin consuming +++ sexp hir",↵  "output_extension": "wasm",↵  "supports_package": true,↵  "supports_build": true,↵  "supports_run": false,↵  "package_omit_local_providers": true,↵  "package_compact_hir": true,↵  "package_bfab_versions": [1],↵  "package_module_digests": true,↵  "input_tiers": ["hir"],↵  "schema_versions": {↵    "hir": §↵  }↵}»(envelope.schema_version())
 }
 
 @ public

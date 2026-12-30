@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise HIR 173, package dispatch, build, and explicit refusals."""
+"""Exercise HIR 174, package dispatch, build, and explicit refusals."""
 import hashlib
 import json
 import os
@@ -31,7 +31,7 @@ def refuse(doc, expect=None):
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     caps = json.loads(run(PLUGIN, "capabilities").stdout)
-    assert caps["schema_versions"] == {"hir": 173}
+    assert caps["schema_versions"] == {"hir": 174}
     assert caps["host_float_widen"] is True
     assert "library_output_extension" not in caps
     assert "package_omit_local_providers" not in caps
@@ -57,8 +57,8 @@ main { console.out ⇇ "§\\n"(greeting()) }
     scalar_script.write_text(run(PLUGIN, "emit", data=scalar_hir).stdout)
     check = "import runpy,sys; m=runpy.run_path(sys.argv[1]); assert m['fab_4096'](21)==42"
     run("python3", "-c", check, scalar_script)
-    refuse(hir.replace("(header 173 ", "(header 999 ", 1))
-    refuse(hir.replace("(header 173 12096131061528053179)", "(header 169 8636301201451487047)", 1))
+    refuse(hir.replace("(header 174 ", "(header 999 ", 1))
+    refuse(hir.replace("(header 174 12096131061528053179)", "(header 169 8636301201451487047)", 1))
     refuse(hir + hir)
     refuse(hir.replace("+++ sexp hir sha256:", "+++ sexp hir sha256:bad", 1))
     refuse("+++ sexp hir\n(artifact)")
@@ -95,10 +95,10 @@ main { console.out ⇇ "§\\n"(greeting()) }
         refuse(f"{prefix}+++ sexp hir sha256:{digest}\n{body}", expect=expect)
 
     refuse(scalar_hir.replace("(int 21)", "(int 22)", 1), expect="digest mismatch")
-    mutate(scalar_hir, "(header 173 ", "(header 999 ", expect="unsupported HIR schema")
-    mutate(scalar_hir, "(header 173 12096131061528053179)", "(header 169 8636301201451487047)", expect="unsupported HIR schema")
-    mutate(scalar_hir, "(header 173 12096131061528053179)", "(header 173 8636301201451487047)", expect="unsupported HIR shape")
-    mutate(scalar_hir, "(header 173 12096131061528053179)", "(header 173 0)", expect="unsupported HIR shape")
+    mutate(scalar_hir, "(header 174 ", "(header 999 ", expect="unsupported HIR schema")
+    mutate(scalar_hir, "(header 174 12096131061528053179)", "(header 169 8636301201451487047)", expect="unsupported HIR schema")
+    mutate(scalar_hir, "(header 174 12096131061528053179)", "(header 174 8636301201451487047)", expect="unsupported HIR shape")
+    mutate(scalar_hir, "(header 174 12096131061528053179)", "(header 174 0)", expect="unsupported HIR shape")
     for bad in ("(def user 995904)", "(def hir-synthetic 1073741824)", "(def builtin 0)"):
         mutate(scalar_hir, "(path (def hir-synthetic 0))", f"(path {bad})", expect="definition offset outside band")
     mutate(scalar_hir, "(path (def hir-synthetic 0))", "(path (def hir-synthetic 99))", expect="unresolved definition")
@@ -1575,4 +1575,4 @@ main {
             generated = run("python3", program)
             assert generated.stdout == reference.stdout and not generated.stderr, (name, generated, reference)
         print("Two corpus cases matched the host output")
-    print("HIR 173 single-file and package emit/build execution and refusals passed")
+    print("HIR 174 single-file and package emit/build execution and refusals passed")
