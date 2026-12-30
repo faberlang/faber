@@ -1178,3 +1178,62 @@ fn local_refinement() {
     let (back, _, _) = analyze_and_emit(&la, "la", "en", FormatStyle::Preserve);
     assert_eq!(back, en, "en → la → en must match en → en");
 }
+
+#[test]
+fn space_axis_implied_ranges_preserve_authored_spelling_and_roundtrip() {
+    let source = "\
+space Grid<size Width> {
+    axis unsigned ex4 ∈ exclusive 4
+    axis unsigned in3 ∈ inclusive 3
+    axis unsigned ex0 ∈ exclusive 0
+    axis unsigned in0 ∈ inclusive 0
+    axis unsigned exw ∈ exclusive Width
+    axis unsigned exs ∈ exclusive 8 step 2
+    axis unsigned ins ∈ inclusive 8 step 2
+    axis unsigned exp4 ∈ 0 ‥ 4
+    axis unsigned exp3 ∈ 0 … 3
+}
+";
+    let expected_en = [
+        "axis unsigned ex4 ∈ exclusive 4",
+        "axis unsigned in3 ∈ inclusive 3",
+        "axis unsigned ex0 ∈ exclusive 0",
+        "axis unsigned in0 ∈ inclusive 0",
+        "axis unsigned exw ∈ exclusive Width",
+        "axis unsigned exs ∈ exclusive 8 step 2",
+        "axis unsigned ins ∈ inclusive 8 step 2",
+        "axis unsigned exp4 ∈ 0 ‥ 4",
+        "axis unsigned exp3 ∈ 0 … 3",
+    ];
+    let expected_la = [
+        "axis insignatus ex4 ∈ ante 4",
+        "axis insignatus in3 ∈ usque 3",
+        "axis insignatus ex0 ∈ ante 0",
+        "axis insignatus in0 ∈ usque 0",
+        "axis insignatus exw ∈ ante Width",
+        "axis insignatus exs ∈ ante 8 per 2",
+        "axis insignatus ins ∈ usque 8 per 2",
+        "axis insignatus exp4 ∈ 0 ‥ 4",
+        "axis insignatus exp3 ∈ 0 … 3",
+    ];
+    for style in [
+        FormatStyle::Preserve,
+        FormatStyle::Common,
+        FormatStyle::Canonical,
+        FormatStyle::Compact,
+    ] {
+        let (en, _, _) = analyze_and_emit(source, "en", "en", style);
+        for line in expected_en {
+            assert!(en.contains(line), "{style:?} missing `{line}` in:\n{en}");
+        }
+        let (en_again, _, _) = analyze_and_emit(&en, "en", "en", style);
+        assert_eq!(en_again, en, "{style:?} EN roundtrip must be idempotent");
+
+        let (la, _, _) = analyze_and_emit(&en, "en", "la", style);
+        for line in expected_la {
+            assert!(la.contains(line), "{style:?} missing `{line}` in:\n{la}");
+        }
+        let (back, _, _) = analyze_and_emit(&la, "la", "en", style);
+        assert_eq!(back, en, "{style:?} en → la → en must match en → en");
+    }
+}

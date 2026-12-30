@@ -1665,7 +1665,7 @@ impl super::FaberCodegen<'_> {
                 writer.write(" ");
                 writer.write(&self.symbol_to_string(axis.name));
                 writer.write(" ∈ ");
-                self.write_expr(&axis.domain, names, surface, writer);
+                self.write_space_axis_domain(&axis.domain, names, surface, writer);
                 writer.newline();
             }
 

@@ -477,7 +477,7 @@ impl Parser {
                 self.current_span(),
             ));
         }
-        let domain = Box::new(self.parse_space_member_expr()?);
+        let domain = Box::new(self.parse_space_axis_domain()?);
         let span = start.merge(self.previous_span());
         let trailing_comment = self.parse_inline_comment();
         Ok(SpaceAxis {

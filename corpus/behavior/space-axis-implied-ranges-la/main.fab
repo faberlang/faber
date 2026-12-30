@@ -1,0 +1,124 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+spatium ImpliedEx4 {
+    axis insignatus x ∈ ante 4
+}
+
+spatium ExplicitEx4 {
+    axis insignatus x ∈ 0 ‥ 4
+}
+
+spatium ImpliedIn3 {
+    axis insignatus x ∈ usque 3
+}
+
+spatium ExplicitIn3 {
+    axis insignatus x ∈ 0 … 3
+}
+
+spatium ImpliedEx0 {
+    axis insignatus x ∈ ante 0
+}
+
+spatium ExplicitEx0 {
+    axis insignatus x ∈ 0 ‥ 0
+}
+
+spatium ImpliedIn0 {
+    axis insignatus x ∈ usque 0
+}
+
+spatium ExplicitIn0 {
+    axis insignatus x ∈ 0 … 0
+}
+
+spatium ImpliedExStep {
+    axis insignatus x ∈ ante 8 per 2
+}
+
+spatium ExplicitExStep {
+    axis insignatus x ∈ 0 ‥ 8 per 2
+}
+
+spatium ImpliedInStep {
+    axis insignatus x ∈ usque 8 per 2
+}
+
+spatium ExplicitInStep {
+    axis insignatus x ∈ 0 … 8 per 2
+}
+
+spatium Crates<magnitudo Latitudo, magnitudo Altitudo> {
+    axis insignatus x ∈ ante Latitudo
+    axis insignatus y ∈ ante Altitudo
+}
+
+spatium Crates3x2 = Crates<magnitudo 3, magnitudo 2>
+
+incipit {
+    adfirma ImpliedEx4.longitudo() ≡ ExplicitEx4.longitudo()
+    adfirma ImpliedEx4.longitudo() ≡ 4
+
+    itera ante 4 sit i {
+        adfirma ImpliedEx4[i].x ≡ ExplicitEx4[i].x
+        adfirma ImpliedEx4[i].x ≡ i
+    }
+
+    adfirma ImpliedIn3.longitudo() ≡ ExplicitIn3.longitudo()
+    adfirma ImpliedIn3.longitudo() ≡ 4
+
+    itera usque 3 sit i {
+        adfirma ImpliedIn3[i].x ≡ ExplicitIn3[i].x
+        adfirma ImpliedIn3[i].x ≡ i
+    }
+
+    adfirma ImpliedEx0.longitudo() ≡ ExplicitEx0.longitudo()
+    adfirma ImpliedEx0.longitudo() ≡ 0
+    adfirma ImpliedIn0.longitudo() ≡ ExplicitIn0.longitudo()
+    adfirma ImpliedIn0.longitudo() ≡ 1
+    adfirma ImpliedIn0[0].x ≡ 0
+
+    adfirma ImpliedExStep.longitudo() ≡ ExplicitExStep.longitudo()
+    adfirma ImpliedExStep.longitudo() ≡ 4
+
+    itera ante 4 sit i {
+        adfirma ImpliedExStep[i].x ≡ ExplicitExStep[i].x
+        adfirma ImpliedExStep[i].x ≡ i * 2
+    }
+
+    adfirma ImpliedInStep.longitudo() ≡ ExplicitInStep.longitudo()
+    adfirma ImpliedInStep.longitudo() ≡ 5
+
+    itera ante 5 sit i {
+        adfirma ImpliedInStep[i].x ≡ ExplicitInStep[i].x
+        adfirma ImpliedInStep[i].x ≡ i * 2
+    }
+
+    adfirma Crates3x2.longitudo() ≡ 6
+    adfirma Crates3x2.shape() ≡ [3, 2]
+    adfirma Crates3x2[0].x ≡ 0 et Crates3x2[0].y ≡ 0
+    adfirma Crates3x2[5].x ≡ 2 et Crates3x2[5].y ≡ 1
+}

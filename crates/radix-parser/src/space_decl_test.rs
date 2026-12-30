@@ -47,6 +47,9 @@ impl KeywordPack for EnSpacePack {
             "faber" => Some("faber"),
             "public" => Some("publica"),
             "tag" => Some("tag"),
+            "exclusive" => Some("ante"),
+            "inclusive" => Some("usque"),
+            "step" => Some("per"),
             _ => None,
         }
     }
@@ -84,9 +87,8 @@ impl KeywordPack for LaSpacePack {
         match text {
             "spatium" | "punctum" | "cum" | "sine" | "axis" | "magnitudo" | "functio" | "et"
             | "aut" | "non" | "sit" | "fixum" | "varia" | "redde" | "si" | "secus" | "itera"
-            | "ex" | "verum" | "falsum" | "tacet" | "genus" | "faber" | "publica" => {
-                radix_lexer::lookup_keyword_spec(text).map(|spec| spec.text)
-            }
+            | "ex" | "verum" | "falsum" | "tacet" | "genus" | "faber" | "publica" | "ante"
+            | "usque" | "per" => radix_lexer::lookup_keyword_spec(text).map(|spec| spec.text),
             _ => None,
         }
     }
@@ -1297,4 +1299,183 @@ let point<Derived> p ← point<Derived> { edge ← 4 }
             "space_expr", // Derived in point constructor
         ]
     );
+}
+
+#[test]
+fn space_axis_accepts_implied_zero_ranges_in_en_and_la() {
+    use radix_syntax::{Literal, RangeKind};
+
+    let en = parse_en(
+        "\
+space Grid<size Width> {
+    axis unsigned ex4 ∈ exclusive 4
+    axis unsigned in3 ∈ inclusive 3
+    axis unsigned ex0 ∈ exclusive 0
+    axis unsigned in0 ∈ inclusive 0
+    axis unsigned exw ∈ exclusive Width
+    axis unsigned exs ∈ exclusive 8 step 2
+    axis unsigned ins ∈ inclusive 8 step 2
+    axis unsigned exp4 ∈ 0 ‥ 4
+    axis unsigned exp3 ∈ 0 … 3
+}
+",
+    );
+    assert!(en.success(), "{:?}", en.errors);
+    let en_prog = en.program.as_ref().expect("program");
+    let StmtKind::Space(en_space) = &en_prog.statements[0].kind else {
+        panic!("expected space declaration");
+    };
+    let expected = [
+        ("ex4", true, false, false),
+        ("in3", true, true, false),
+        ("ex0", true, false, false),
+        ("in0", true, true, false),
+        ("exw", true, false, false),
+        ("exs", true, false, true),
+        ("ins", true, true, true),
+        ("exp4", false, false, false),
+        ("exp3", false, true, false),
+    ];
+    assert_eq!(en_space.axes.len(), expected.len());
+    for (axis, (name, implied, inclusive, has_step)) in en_space.axes.iter().zip(expected) {
+        assert_eq!(en.interner.resolve(axis.name.name), name);
+        let ExprKind::Range(range) = &axis.domain.kind else {
+            panic!(
+                "expected range domain for {name}, got {:?}",
+                axis.domain.kind
+            );
+        };
+        assert_eq!(range.implied_start, implied, "{name}");
+        assert!(!range.descending, "{name}");
+        assert_eq!(
+            matches!(range.kind, RangeKind::Inclusive),
+            inclusive,
+            "{name}"
+        );
+        assert_eq!(range.step.is_some(), has_step, "{name}");
+        assert!(
+            matches!(range.start.kind, ExprKind::Literal(Literal::Int(0))),
+            "{name}: expected zero start, got {:?}",
+            range.start.kind
+        );
+    }
+
+    let la = parse_la(
+        "\
+spatium Crates<magnitudo Latitudo> {
+    axis insignatus ex4 ∈ ante 4
+    axis insignatus in3 ∈ usque 3
+    axis insignatus ex0 ∈ ante 0
+    axis insignatus in0 ∈ usque 0
+    axis insignatus exw ∈ ante Latitudo
+    axis insignatus exs ∈ ante 8 per 2
+    axis insignatus ins ∈ usque 8 per 2
+    axis insignatus exp4 ∈ 0 ‥ 4
+    axis insignatus exp3 ∈ 0 … 3
+}
+",
+    );
+    assert!(la.success(), "{:?}", la.errors);
+    let la_prog = la.program.as_ref().expect("program");
+    let StmtKind::Space(la_space) = &la_prog.statements[0].kind else {
+        panic!("expected space declaration");
+    };
+    assert_eq!(la_space.axes.len(), expected.len());
+    for (axis, (name, implied, inclusive, has_step)) in la_space.axes.iter().zip(expected) {
+        assert_eq!(la.interner.resolve(axis.name.name), name);
+        let ExprKind::Range(range) = &axis.domain.kind else {
+            panic!(
+                "expected range domain for {name}, got {:?}",
+                axis.domain.kind
+            );
+        };
+        assert_eq!(range.implied_start, implied, "la {name}");
+        assert!(!range.descending, "la {name}");
+        assert_eq!(
+            matches!(range.kind, RangeKind::Inclusive),
+            inclusive,
+            "la {name}"
+        );
+        assert_eq!(range.step.is_some(), has_step, "la {name}");
+        assert!(
+            matches!(range.start.kind, ExprKind::Literal(Literal::Int(0))),
+            "la {name}: expected zero start, got {:?}",
+            range.start.kind
+        );
+    }
+}
+
+#[test]
+fn space_axis_implied_ranges_refuse_infinity_and_preserve_ordinary_syntax() {
+    for source in [
+        "space S { axis unsigned x ∈ exclusive ∞ }",
+        "space S { axis unsigned x ∈ inclusive ∞ }",
+    ] {
+        let result = parse_en(source);
+        assert!(
+            result
+                .errors
+                .iter()
+                .any(|err| err.diagnostic_id == Some(DiagnosticId::ImpliedRangeInfinityRefused)),
+            "{source}: {:?}",
+            result.errors
+        );
+    }
+
+    let la_inf = parse_la("spatium S { axis insignatus x ∈ ante ∞ }");
+    assert!(
+        la_inf
+            .errors
+            .iter()
+            .any(|err| err.diagnostic_id == Some(DiagnosticId::ImpliedRangeInfinityRefused)),
+        "{:?}",
+        la_inf.errors
+    );
+
+    // Non-axis positions inside a space declaration still reject implied range words with E0211.
+    for source in [
+        "space S { axis unsigned x ∈ [0, 1]\nwith exclusive 4 }",
+        "space S { axis unsigned x ∈ [0, 1]\nfn f() → size ∴ inclusive 3 }",
+    ] {
+        let result = parse_en(source);
+        assert!(
+            result
+                .errors
+                .iter()
+                .any(|err| err.diagnostic_id == Some(DiagnosticId::RangeStartRequired)),
+            "{source}: {:?}",
+            result.errors
+        );
+    }
+
+    // Ordinary calls, indexes, binary operators, explicit ranges, and bare identifiers stay intact.
+    let ordinary = parse_en(
+        "\
+space Ordinary {
+    axis signed call_dom ∈ exclusive(4)
+    axis signed idx_dom ∈ inclusive[0]
+    axis signed add_dom ∈ exclusive + 1
+    axis signed sub_dom ∈ inclusive - 1
+    axis signed tight_sub ∈ exclusive -1
+    axis signed exp_rng ∈ exclusive ‥ 4
+    axis signed bare_id ∈ exclusive
+}
+",
+    );
+    assert!(ordinary.success(), "{:?}", ordinary.errors);
+    let program = ordinary.program.as_ref().expect("program");
+    let StmtKind::Space(space) = &program.statements[0].kind else {
+        panic!("expected space declaration");
+    };
+    assert!(matches!(space.axes[0].domain.kind, ExprKind::Call(..)));
+    assert!(matches!(space.axes[1].domain.kind, ExprKind::Index(..)));
+    assert!(matches!(space.axes[2].domain.kind, ExprKind::Binary(..)));
+    assert!(matches!(space.axes[3].domain.kind, ExprKind::Binary(..)));
+    assert!(matches!(space.axes[4].domain.kind, ExprKind::Binary(..)));
+    assert!(
+        matches!(&space.axes[5].domain.kind, ExprKind::Range(r) if !r.implied_start),
+        "expected explicit range, got {:?}",
+        space.axes[5].domain.kind
+    );
+    assert!(matches!(space.axes[6].domain.kind, ExprKind::Ident(..)));
 }
