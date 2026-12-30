@@ -377,3 +377,48 @@ fn projection_steps_and_types_distinguish_format_fingerprints() {
     assert_ne!(debug_axis, debug_method);
     assert_ne!(debug_axis, debug_ty);
 }
+
+#[test]
+fn composite_mapping_corpus_formats_idempotently_en_and_la() {
+    use crate::driver::{FormatStyle, reemit_faber};
+    use crate::locale::workspace_locale_pack_path;
+    let cases = [
+        ("en", "corpus/behavior/composite-mapping-config/main.fab"),
+        ("la", "corpus/behavior/composite-mapping-config-la/main.fab"),
+        ("en", "corpus/behavior/composite-mapping-inverse-budget/main.fab"),
+        ("en", "corpus/product/composite-mapping-import/domain.fab"),
+    ];
+    for (locale, rel_path) in cases {
+        let path = format!("{}/../../{rel_path}", env!("CARGO_MANIFEST_DIR"));
+        let raw = std::fs::read_to_string(&path).expect("read corpus fixture");
+        let pack = LocalePack::from_toml_path(workspace_locale_pack_path(locale)).expect("load locale pack");
+        let config = Config::default()
+            .with_resolved_locale_pack(pack.clone())
+            .with_format_style(FormatStyle::Common);
+        let session = Session::new(config);
+        let once = reemit_faber(&session, &pack, &path, &raw);
+        assert!(
+            once.success(),
+            "common format pass 1 failed for {rel_path}: {:?}",
+            once.diagnostics
+        );
+        let once_code = once.output.expect("pass 1 output").code;
+        let twice = reemit_faber(&session, &pack, &path, &once_code);
+        assert!(
+            twice.success(),
+            "common format pass 2 failed for {rel_path}: {:?}",
+            twice.diagnostics
+        );
+        let twice_code = twice.output.expect("pass 2 output").code;
+        assert_eq!(
+            once_code, twice_code,
+            "common format must be idempotent for {rel_path}\n--- once ---\n{once_code}\n--- twice ---\n{twice_code}"
+        );
+        if let Some((_, body)) = raw.split_once("+++ faber\n") {
+            assert_eq!(
+                body, once_code,
+                "corpus fixture {rel_path} should match common format output\n--- authored ---\n{body}\n--- formatted ---\n{once_code}"
+            );
+        }
+    }
+}

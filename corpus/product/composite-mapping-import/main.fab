@@ -1,0 +1,78 @@
++++ toml
+[case]
+category = "package"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "./domain"
+
+fn pow2(signed n) → inf {
+    mut inf acc ← 1
+
+    for exclusive n {
+        acc ← acc * 2
+    }
+
+    return acc
+}
+
+main {
+    let inf two_128 ← pow2(128)
+    let inf two_224 ← pow2(224)
+    let inf cap ← two_224 * 4
+
+    assert domain.Link.capacity() ≡ 1024
+    assert domain.Link.length() ≡ 224
+    assert domain.Config.capacity() ≡ cap
+    assert domain.Config.length() ≡ cap
+
+    let point<domain.Link> l0 ← domain.Link[0]
+    let point<domain.Link> l95 ← domain.Link[95]
+    let point<domain.Link> l223 ← domain.Link[223]
+
+    let inf mid_ord ← (two_128 + 1) * 4 + 1
+    let point<domain.Config> cmid ← domain.Config[mid_ord]
+    assert cmid.mode ≡ 1
+    assert cmid.topology(l0) ≡ domain.Bit[0]
+    assert cmid.topology(l95) ≡ domain.Bit[1]
+    assert cmid.topology(l223) ≡ domain.Bit[1]
+    assert domain.apply_topology(cmid, l95) ≡ domain.Bit[1]
+    assert domain.apply_topology(cmid, l223) ≡ domain.Bit[1]
+    assert domain.Config.ordinal(cmid) ≡ mid_ord
+    assert cmid.ordinal() ≡ mid_ord
+
+    let inf last_ord ← cap - 1
+    let point<domain.Config> clast ← domain.Config[last_ord]
+    assert clast.mode ≡ 3
+    assert domain.apply_topology(clast, l0) ≡ domain.Bit[1]
+    assert domain.apply_topology(clast, l95) ≡ domain.Bit[1]
+    assert domain.apply_topology(clast, l223) ≡ domain.Bit[1]
+    assert domain.Config.ordinal(clast) ≡ last_ord
+    assert clast.ordinal() ≡ last_ord
+
+    let point<domain.Topology> const_one ← domain.constant_one_topology()
+    let point<domain.Config> c_cls ← point<domain.Config> { topology ← const_one, mode ← 2 }
+    assert c_cls.mode ≡ 2
+    assert domain.apply_topology(c_cls, l0) ≡ domain.Bit[1]
+    assert domain.apply_topology(c_cls, l223) ≡ domain.Bit[1]
+}

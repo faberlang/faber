@@ -1,0 +1,152 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+spatium Bit {
+    axis bivalens valor ∈ [falsum, verum]
+}
+
+spatium Operarius {
+    axis insignatus turma ∈ ante 4
+    axis insignatus sedes ∈ ante 8
+}
+
+spatium Nexus {
+    axis punctum<Operarius> mittor ∈ Operarius
+    axis punctum<Operarius> receptor ∈ Operarius
+
+    cum mittor.turma ≡ receptor.turma
+    sine mittor.sedes ≡ receptor.sedes
+}
+
+spatium Topologia = Nexus → Bit
+
+spatium Configuratio {
+    axis punctum<Topologia> topologia ∈ Topologia
+    axis insignatus modus ∈ ante 4
+}
+
+spatium ConfiguratioInv {
+    axis insignatus modus ∈ ante 4
+    axis punctum<Topologia> topologia ∈ Topologia
+}
+
+functio pot2(signatus n) → inf {
+    varia inf acc ← 1
+
+    itera ante n {
+        acc ← acc * 2
+    }
+
+    redde acc
+}
+
+functio applica_topologia(punctum<Configuratio> cfg, punctum<Nexus> nexus) → punctum<Bit> {
+    redde cfg.topologia(nexus)
+}
+
+incipit {
+    sit inf duo_128 ← pot2(128)
+    sit inf duo_223 ← pot2(223)
+    sit inf duo_224 ← duo_223 * 2
+    sit inf cap ← duo_224 * 4
+
+    adfirma Nexus.capacitas() ≡ 1024
+    adfirma Nexus.longitudo() ≡ 224
+    adfirma Configuratio.capacitas() ≡ cap
+    adfirma Configuratio.longitudo() ≡ cap
+
+    sit punctum<Nexus> l0 ← Nexus[0]
+    sit punctum<Nexus> l95 ← Nexus[95]
+    sit punctum<Nexus> l223 ← Nexus[223]
+
+    sit punctum<Configuratio> c0 ← Configuratio[0]
+    adfirma c0.modus ≡ 0
+    adfirma c0.topologia(l0) ≡ Bit[0]
+    adfirma c0.topologia(l95) ≡ Bit[0]
+    adfirma c0.topologia(l223) ≡ Bit[0]
+    adfirma Configuratio.ordinalis(c0) ≡ 0
+    adfirma c0.ordinalis() ≡ 0
+
+    sit punctum<Configuratio> c1 ← Configuratio[1]
+    adfirma c1.modus ≡ 1
+    adfirma c1.topologia(l0) ≡ Bit[0]
+    adfirma c1.topologia(l223) ≡ Bit[0]
+    adfirma Configuratio.ordinalis(c1) ≡ 1
+    adfirma c1.ordinalis() ≡ 1
+
+    sit punctum<Configuratio> c3 ← Configuratio[3]
+    adfirma c3.modus ≡ 3
+    adfirma c3.topologia(l0) ≡ Bit[0]
+    adfirma c3.topologia(l223) ≡ Bit[0]
+    adfirma Configuratio.ordinalis(c3) ≡ 3
+    adfirma c3.ordinalis() ≡ 3
+
+    sit inf med_ord ← (duo_128 + 1) * 4 + 1
+    sit punctum<Configuratio> cmed ← Configuratio[med_ord]
+    adfirma cmed.modus ≡ 1
+    adfirma cmed.topologia(l0) ≡ Bit[0]
+    adfirma cmed.topologia(l95) ≡ Bit[1]
+    adfirma cmed.topologia(l223) ≡ Bit[1]
+    adfirma applica_topologia(cmed, l95) ≡ Bit[1]
+    adfirma applica_topologia(cmed, l223) ≡ Bit[1]
+    adfirma Configuratio.ordinalis(cmed) ≡ med_ord
+    adfirma cmed.ordinalis() ≡ med_ord
+
+    sit inf alt_ord ← duo_223 * 4 + 2
+    sit punctum<Configuratio> calt ← Configuratio[alt_ord]
+    adfirma calt.modus ≡ 2
+    adfirma calt.topologia(l0) ≡ Bit[1]
+    adfirma calt.topologia(l95) ≡ Bit[0]
+    adfirma calt.topologia(l223) ≡ Bit[0]
+    sit punctum<Topologia> calt_topo ← calt.topologia
+    adfirma calt_topo(l0) ≡ Bit[1]
+    adfirma Configuratio.ordinalis(calt) ≡ alt_ord
+    adfirma calt.ordinalis() ≡ alt_ord
+
+    sit inf ult_ord ← cap - 1
+    sit punctum<Configuratio> cult ← Configuratio[ult_ord]
+    adfirma cult.modus ≡ 3
+    adfirma cult.topologia(l0) ≡ Bit[1]
+    adfirma cult.topologia(l95) ≡ Bit[1]
+    adfirma cult.topologia(l223) ≡ Bit[1]
+    adfirma Configuratio.ordinalis(cult) ≡ ult_ord
+    adfirma cult.ordinalis() ≡ ult_ord
+
+    sit inf inv_ord ← 2 * duo_224 + duo_223 + 1
+    sit punctum<ConfiguratioInv> cinv ← ConfiguratioInv[inv_ord]
+    adfirma cinv.modus ≡ 2
+    adfirma cinv.topologia(l0) ≡ Bit[1]
+    adfirma cinv.topologia(l95) ≡ Bit[0]
+    adfirma cinv.topologia(l223) ≡ Bit[1]
+    adfirma ConfiguratioInv.ordinalis(cinv) ≡ inv_ord
+    adfirma cinv.ordinalis() ≡ inv_ord
+
+    sit punctum<Topologia> unus ← functio (punctum<Nexus> ?) ∴ Bit[1]
+    sit punctum<Configuratio> c_cls ← punctum<Configuratio> { topologia ← unus, modus ← 2 }
+    adfirma c_cls.modus ≡ 2
+    adfirma c_cls.topologia(l0) ≡ Bit[1]
+    adfirma c_cls.topologia(l223) ≡ Bit[1]
+    adfirma applica_topologia(c_cls, l95) ≡ Bit[1]
+}
