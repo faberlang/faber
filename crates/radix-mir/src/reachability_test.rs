@@ -2,12 +2,13 @@ use super::*;
 use crate::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBlock, MirBlockId,
     MirClosureCallee, MirClosureEnvironmentId, MirClosureValue, MirConversion, MirConversionFlavor,
-    MirCursorStream, MirFunction, MirHostLaneCaptureMode, MirHostLaneLaunch, MirLocalId,
-    MirOperand, MirPlace, MirProgram, MirRuntimeCall, MirStatement, MirStatementKind,
-    MirSwitchCase, MirTerminator, MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind,
+    MirCursorStream, MirFunction, MirHostLaneCaptureMode, MirHostLaneLaunch, MirLocal, MirLocalId,
+    MirNamedOperand, MirOperand, MirPlace, MirProgram, MirRuntimeCall, MirStatement,
+    MirStatementKind, MirStructFieldDefaults, MirSwitchCase, MirTemp, MirTempId, MirTerminator,
+    MirTerminatorKind, MirType, MirTypeCheckOp, MirValue, MirValueId, MirValueKind,
 };
 use radix_lexer::Span;
-use radix_types::TypeId;
+use radix_types::{IndexId, TypeId};
 use std::collections::BTreeSet;
 
 fn fn_with_source(
@@ -634,4 +635,612 @@ fn empty_roots_and_missing_root_id_are_handled_cleanly() {
         Some(ReachabilityReason::Root(ArtifactRootKind::LibraryExport))
     );
     assert!(!missing.is_reachable(MirFunctionId(0)));
+}
+
+// --- Observable dependency classification (tree-shaking T04) ---
+
+fn dep(
+    owner: u32,
+    class: DependencyClass,
+    site: DependencySite,
+    target: DependencyTarget,
+) -> ReachabilityDependency {
+    ReachabilityDependency {
+        owner: MirFunctionId(owner),
+        class,
+        site,
+        target,
+    }
+}
+
+fn runtime_call_stmt(call: MirRuntimeCall) -> MirStatement {
+    MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: None,
+            call,
+        },
+        span: Span::default(),
+    }
+}
+
+fn conversion(
+    recovery: Option<MirOperand>,
+    struct_defaults: Vec<MirStructFieldDefaults>,
+) -> MirConversion {
+    MirConversion {
+        store: None,
+        flavor: MirConversionFlavor::Runtime,
+        source_ty: MirType::semantic(TypeId(0)),
+        target_ty: MirType::semantic(TypeId(0)),
+        params: Vec::new(),
+        recovery,
+        recovery_block: None,
+        struct_defaults,
+    }
+}
+
+fn assign_constant(local: u32, value: MirConstant, ty: MirType) -> MirStatement {
+    MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::local(MirLocalId(local)),
+            value: MirValue {
+                id: MirValueId(local),
+                kind: MirValueKind::Operand(MirOperand::Constant(value)),
+                ty,
+                span: Span::default(),
+            },
+        },
+        span: Span::default(),
+    }
+}
+
+fn function_default(field_value: MirOperand) -> MirStructFieldDefaults {
+    MirStructFieldDefaults {
+        def_id: DefId(600),
+        fields: vec![MirNamedOperand {
+            name: radix_lexer::Symbol(0),
+            value: field_value,
+        }],
+    }
+}
+
+#[test]
+fn observable_effect_root_retains_initialization_effects() {
+    let program = MirProgram {
+        functions: vec![
+            // 0: source-less synthetic initializer seeded only for its observable effect.
+            fn_with_source(
+                0,
+                None,
+                vec![call_stmt(MirCallee::Function(MirFunctionId(1)))],
+                MirTerminatorKind::Return(None),
+            ),
+            fn_with_source(
+                1,
+                None,
+                vec![call_stmt(MirCallee::Definition {
+                    source: DefId(900),
+                    type_args: Vec::new(),
+                })],
+                MirTerminatorKind::Return(None),
+            ),
+            fn_with_source(2, Some(900), Vec::new(), MirTerminatorKind::Return(None)),
+            // 3: unrelated callable the effect root never references.
+            fn_with_source(3, Some(901), Vec::new(), MirTerminatorKind::Return(None)),
+        ],
+    };
+
+    let reached = program_reachability(
+        &program,
+        &ArtifactRoots::observable_effects([MirFunctionId(0)]),
+    );
+    assert_eq!(reached.roots().kind(), ArtifactRootKind::ObservableEffect);
+    assert_eq!(
+        reached.reachable_ids().collect::<Vec<_>>(),
+        vec![MirFunctionId(0), MirFunctionId(1), MirFunctionId(2)]
+    );
+    assert_eq!(
+        reached.reason(MirFunctionId(0)),
+        Some(ReachabilityReason::Root(ArtifactRootKind::ObservableEffect))
+    );
+    assert_eq!(reached.reason(MirFunctionId(3)), None);
+    assert!(reached.dependencies().contains(&dep(
+        0,
+        DependencyClass::Effect,
+        DependencySite::Call,
+        DependencyTarget::Function(MirFunctionId(1)),
+    )));
+    assert!(reached.dependencies().contains(&dep(
+        1,
+        DependencyClass::Effect,
+        DependencySite::Call,
+        DependencyTarget::Definition(DefId(900)),
+    )));
+    // The dropped callable contributes no dependency fact at all.
+    assert_eq!(reached.dependencies_of(MirFunctionId(3)).count(), 0);
+}
+
+#[test]
+fn live_literal_is_materialized_and_dropped_body_literal_is_not() {
+    let program = MirProgram {
+        functions: vec![
+            fn_with_source(
+                0,
+                None,
+                vec![
+                    assign_constant(0, MirConstant::Int(7), MirType::semantic(TypeId(0))),
+                    assign_constant(
+                        1,
+                        MirConstant::ShapeSize {
+                            shape: IndexId(4),
+                            axis: None,
+                        },
+                        MirType::semantic(TypeId(1)),
+                    ),
+                ],
+                MirTerminatorKind::Return(None),
+            ),
+            // 1: dropped body carrying its own literal; nothing may be materialized from it.
+            fn_with_source(
+                1,
+                Some(40),
+                vec![assign_constant(
+                    0,
+                    MirConstant::Int(9),
+                    MirType::semantic(TypeId(0)),
+                )],
+                MirTerminatorKind::Return(None),
+            ),
+        ],
+    };
+
+    let reached = program_reachability(&program, &ArtifactRoots::executable([MirFunctionId(0)]));
+    assert!(!reached.is_reachable(MirFunctionId(1)));
+    assert_eq!(reached.dependencies_of(MirFunctionId(1)).count(), 0);
+    let materialized: Vec<ReachabilityDependency> = reached.materialized().copied().collect();
+    assert!(materialized.contains(&dep(
+        0,
+        DependencyClass::Data,
+        DependencySite::Literal,
+        DependencyTarget::Payload,
+    )));
+    assert!(materialized.contains(&dep(
+        0,
+        DependencyClass::Data,
+        DependencySite::ShapeSize,
+        DependencyTarget::Payload,
+    )));
+    assert!(
+        materialized
+            .iter()
+            .all(|dependency| dependency.owner == MirFunctionId(0))
+    );
+}
+
+#[test]
+fn type_only_reference_retains_nothing() {
+    let mut root = fn_with_source(
+        0,
+        None,
+        vec![
+            // A definition call naming only a compile-time instantiation argument.
+            call_stmt(MirCallee::Definition {
+                source: DefId(4100),
+                type_args: vec![MirType::semantic(TypeId(5))],
+            }),
+            // A runtime variant-tag check names a type, never a body to retain.
+            runtime_call_stmt(MirRuntimeCall {
+                intrinsic: MirIntrinsic::TypeCheck(MirTypeCheckOp {
+                    positive: true,
+                    ty: MirType::semantic(TypeId(6)),
+                }),
+                args: vec![MirOperand::Constant(MirConstant::Unit)],
+                return_ty: MirType::semantic(TypeId(7)),
+            }),
+        ],
+        MirTerminatorKind::Return(None),
+    );
+    root.locals = vec![MirLocal {
+        id: MirLocalId(0),
+        name: None,
+        ty: MirType::semantic(TypeId(3)),
+        mutable: true,
+        span: Span::default(),
+    }];
+    root.temps = vec![MirTemp {
+        id: MirTempId(0),
+        ty: MirType::semantic(TypeId(4)),
+        span: Span::default(),
+    }];
+
+    let program = MirProgram {
+        functions: vec![
+            root,
+            // 1: has no body reference from the root; a type argument alone never retains it.
+            fn_with_source(1, Some(4101), Vec::new(), MirTerminatorKind::Return(None)),
+        ],
+    };
+
+    let reached = program_reachability(&program, &ArtifactRoots::executable([MirFunctionId(0)]));
+    assert_eq!(
+        reached.reachable_ids().collect::<Vec<_>>(),
+        vec![MirFunctionId(0)]
+    );
+    assert!(!reached.is_reachable(MirFunctionId(1)));
+    for type_id in [0, 3, 4, 5, 6, 7] {
+        assert!(reached.type_only().any(|dependency| {
+            dependency.owner == MirFunctionId(0)
+                && dependency.site == DependencySite::Type
+                && dependency.target == DependencyTarget::Type(TypeId(type_id))
+        }));
+    }
+    // Type-only facts retain no code and materialize no data: the call's unit argument is the
+    // only payload the retained body carries.
+    assert_eq!(
+        reached.materialized().copied().collect::<Vec<_>>(),
+        vec![dep(
+            0,
+            DependencyClass::Data,
+            DependencySite::Literal,
+            DependencyTarget::Payload,
+        )]
+    );
+}
+
+#[test]
+fn layout_and_implicit_default_required_by_live_value_are_materialized() {
+    let program = MirProgram {
+        functions: vec![
+            fn_with_source(
+                0,
+                None,
+                vec![
+                    // A live value whose type selects a physical layout.
+                    assign_constant(
+                        0,
+                        MirConstant::Int(1),
+                        MirType::with_layout(TypeId(2), MirLayoutId(7)),
+                    ),
+                    // A conversion whose struct default names function 1 and whose recovery
+                    // handler names function 2; neither call appears in source syntax.
+                    runtime_call_stmt(MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(conversion(
+                            Some(MirOperand::Constant(MirConstant::Function(MirFunctionId(
+                                2,
+                            )))),
+                            vec![function_default(MirOperand::Constant(
+                                MirConstant::Function(MirFunctionId(1)),
+                            ))],
+                        )),
+                        args: vec![MirOperand::Constant(MirConstant::Int(5))],
+                        return_ty: MirType::semantic(TypeId(0)),
+                    }),
+                ],
+                MirTerminatorKind::Return(None),
+            ),
+            fn_with_source(1, None, Vec::new(), MirTerminatorKind::Return(None)),
+            fn_with_source(2, None, Vec::new(), MirTerminatorKind::Return(None)),
+            // 3: dropped body with its own layout selection.
+            fn_with_source(
+                3,
+                Some(71),
+                vec![assign_constant(
+                    0,
+                    MirConstant::Int(1),
+                    MirType::with_layout(TypeId(2), MirLayoutId(9)),
+                )],
+                MirTerminatorKind::Return(None),
+            ),
+        ],
+    };
+
+    let reached = program_reachability(&program, &ArtifactRoots::executable([MirFunctionId(0)]));
+    assert_eq!(
+        reached.reachable_ids().collect::<Vec<_>>(),
+        vec![MirFunctionId(0), MirFunctionId(1), MirFunctionId(2)]
+    );
+    // The layout of a live value is data the artifact must materialize; the dropped body's
+    // layout selection is not.
+    assert!(reached.dependencies().contains(&dep(
+        0,
+        DependencyClass::Data,
+        DependencySite::Type,
+        DependencyTarget::Layout(MirLayoutId(7)),
+    )));
+    assert!(
+        !reached
+            .dependencies()
+            .iter()
+            .any(|dependency| dependency.target == DependencyTarget::Layout(MirLayoutId(9)))
+    );
+    // The implicit default and the failure-only recovery handler are both retained with the
+    // deterministic identity reason that pre-existing edge kinds use, and classified as effects.
+    assert_eq!(
+        reached.reason(MirFunctionId(1)),
+        Some(ReachabilityReason::FunctionConstant {
+            caller: MirFunctionId(0),
+        })
+    );
+    assert!(reached.dependencies().contains(&dep(
+        0,
+        DependencyClass::Effect,
+        DependencySite::ImplicitDefault,
+        DependencyTarget::Function(MirFunctionId(1)),
+    )));
+    assert!(reached.dependencies().contains(&dep(
+        0,
+        DependencyClass::Effect,
+        DependencySite::Failure,
+        DependencyTarget::Function(MirFunctionId(2)),
+    )));
+}
+
+#[test]
+fn failure_path_is_the_sole_user_of_a_dependency() {
+    let mut root = fn_with_source(
+        0,
+        None,
+        vec![runtime_call_stmt(MirRuntimeCall {
+            intrinsic: MirIntrinsic::Convert(conversion(
+                Some(MirOperand::Constant(MirConstant::Function(MirFunctionId(
+                    1,
+                )))),
+                Vec::new(),
+            )),
+            args: Vec::new(),
+            return_ty: MirType::semantic(TypeId(0)),
+        })],
+        MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::Function(MirFunctionId(
+            2,
+        )))),
+    );
+    root.error_ty = Some(MirType::semantic(TypeId(0)));
+
+    let program = MirProgram {
+        functions: vec![
+            root,
+            fn_with_source(1, None, Vec::new(), MirTerminatorKind::Return(None)),
+            fn_with_source(2, None, Vec::new(), MirTerminatorKind::Return(None)),
+        ],
+    };
+
+    let reached = program_reachability(&program, &ArtifactRoots::executable([MirFunctionId(0)]));
+    assert_eq!(
+        reached.reachable_ids().collect::<Vec<_>>(),
+        vec![MirFunctionId(0), MirFunctionId(1), MirFunctionId(2)]
+    );
+    for id in [1, 2] {
+        let records: Vec<ReachabilityDependency> = reached
+            .dependencies()
+            .iter()
+            .copied()
+            .filter(|dependency| dependency.target == DependencyTarget::Function(MirFunctionId(id)))
+            .collect();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].class, DependencyClass::Effect);
+        // Nothing in ordinary flow reaches these targets: the failure path is the only user.
+        assert_eq!(records[0].site, DependencySite::Failure);
+        assert_eq!(
+            reached.reason(MirFunctionId(id)),
+            Some(ReachabilityReason::FunctionConstant {
+                caller: MirFunctionId(0),
+            })
+        );
+    }
+}
+
+#[test]
+fn lowered_synthetic_effect_keeps_the_identity_a_source_call_would_retain() {
+    // Before lowering, the source body calls function 1 directly.
+    let source_program = MirProgram {
+        functions: vec![
+            fn_with_source(
+                0,
+                None,
+                vec![call_stmt(MirCallee::Function(MirFunctionId(1)))],
+                MirTerminatorKind::Return(None),
+            ),
+            fn_with_source(1, None, Vec::new(), MirTerminatorKind::Return(None)),
+        ],
+    };
+    // After lowering, the same dependency is an implicit conversion struct default with no
+    // source syntax naming function 1.
+    let lowered_program = MirProgram {
+        functions: vec![
+            fn_with_source(
+                0,
+                None,
+                vec![runtime_call_stmt(MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Convert(conversion(
+                        None,
+                        vec![function_default(MirOperand::Constant(
+                            MirConstant::Function(MirFunctionId(1)),
+                        ))],
+                    )),
+                    args: Vec::new(),
+                    return_ty: MirType::semantic(TypeId(0)),
+                })],
+                MirTerminatorKind::Return(None),
+            ),
+            fn_with_source(1, None, Vec::new(), MirTerminatorKind::Return(None)),
+        ],
+    };
+
+    let before = program_reachability(
+        &source_program,
+        &ArtifactRoots::executable([MirFunctionId(0)]),
+    );
+    let after = program_reachability(
+        &lowered_program,
+        &ArtifactRoots::executable([MirFunctionId(0)]),
+    );
+
+    // Retained identities are unchanged by the lowering step.
+    assert_eq!(
+        before.reachable_ids().collect::<Vec<_>>(),
+        after.reachable_ids().collect::<Vec<_>>()
+    );
+    assert_eq!(before.discovery_order(), after.discovery_order());
+    assert!(after.is_reachable(MirFunctionId(1)));
+    // Both reasons name the same caller; the classified site records that lowering, not source
+    // syntax, produced the lowered edge.
+    assert_eq!(
+        before.reason(MirFunctionId(1)),
+        Some(ReachabilityReason::DirectCall {
+            caller: MirFunctionId(0),
+        })
+    );
+    assert_eq!(
+        after.reason(MirFunctionId(1)),
+        Some(ReachabilityReason::FunctionConstant {
+            caller: MirFunctionId(0),
+        })
+    );
+    let before_sites: Vec<DependencySite> = before
+        .dependencies()
+        .iter()
+        .filter(|dependency| dependency.target == DependencyTarget::Function(MirFunctionId(1)))
+        .map(|dependency| dependency.site)
+        .collect();
+    let after_sites: Vec<DependencySite> = after
+        .dependencies()
+        .iter()
+        .filter(|dependency| dependency.target == DependencyTarget::Function(MirFunctionId(1)))
+        .map(|dependency| dependency.site)
+        .collect();
+    assert_eq!(before_sites, vec![DependencySite::Call]);
+    assert_eq!(after_sites, vec![DependencySite::ImplicitDefault]);
+}
+
+#[test]
+fn unknown_effect_sites_are_recorded_and_match_full_retention() {
+    let mut root = fn_with_source(
+        0,
+        None,
+        vec![
+            // The callee identity is materialized as a constant earlier in the body.
+            fn_const_assign(1),
+            // An indirect call through a temporary cannot be resolved at the call site.
+            call_stmt(MirCallee::Value(MirOperand::Temp(MirTempId(0)))),
+            // An indirect call whose operand is a function constant still names its target.
+            call_stmt(MirCallee::Value(MirOperand::Constant(
+                MirConstant::Function(MirFunctionId(2)),
+            ))),
+        ],
+        MirTerminatorKind::Return(None),
+    );
+    root.temps = vec![MirTemp {
+        id: MirTempId(0),
+        ty: MirType::semantic(TypeId(0)),
+        span: Span::default(),
+    }];
+
+    let program = MirProgram {
+        functions: vec![
+            root,
+            fn_with_source(1, None, Vec::new(), MirTerminatorKind::Return(None)),
+            fn_with_source(2, None, Vec::new(), MirTerminatorKind::Return(None)),
+            fn_with_source(3, Some(9), Vec::new(), MirTerminatorKind::Return(None)),
+        ],
+    };
+
+    let reached = program_reachability(&program, &ArtifactRoots::executable([MirFunctionId(0)]));
+    // An indirect call never silently drops the identity its body materialized.
+    assert!(reached.is_reachable(MirFunctionId(1)));
+    assert!(reached.is_reachable(MirFunctionId(2)));
+    assert!(!reached.is_reachable(MirFunctionId(3)));
+    let unresolved: Vec<ReachabilityDependency> = reached.unresolved_effects().copied().collect();
+    assert_eq!(
+        unresolved,
+        vec![dep(
+            0,
+            DependencyClass::Effect,
+            DependencySite::Unknown,
+            DependencyTarget::Payload,
+        )]
+    );
+    assert!(reached.dependencies().contains(&dep(
+        0,
+        DependencyClass::Effect,
+        DependencySite::Call,
+        DependencyTarget::Function(MirFunctionId(2)),
+    )));
+
+    // Compare against full retention: retaining every function must reproduce each classified
+    // dependency of the retained bodies unchanged, and every effect it names must stay retained.
+    let all_ids: Vec<MirFunctionId> = program
+        .functions
+        .iter()
+        .map(|function| function.id)
+        .collect();
+    let full = program_reachability(&program, &ArtifactRoots::executable(all_ids));
+    for dependency in reached.dependencies() {
+        assert!(
+            full.dependencies().contains(dependency),
+            "full retention must reproduce every classified dependency: {dependency:?}"
+        );
+    }
+    assert_eq!(
+        reached.unresolved_effects().collect::<Vec<_>>(),
+        full.unresolved_effects().collect::<Vec<_>>()
+    );
+    for dependency in reached.dependencies() {
+        if dependency.class != DependencyClass::Effect {
+            continue;
+        }
+        if let DependencyTarget::Function(target) = dependency.target {
+            assert!(reached.is_reachable(target));
+        }
+    }
+}
+
+#[test]
+fn dependencies_stay_deterministic_across_function_reordering() {
+    let functions = vec![
+        fn_with_source(
+            0,
+            None,
+            vec![
+                call_stmt(MirCallee::Function(MirFunctionId(1))),
+                assign_constant(0, MirConstant::Int(3), MirType::semantic(TypeId(0))),
+            ],
+            MirTerminatorKind::Return(None),
+        ),
+        fn_with_source(
+            1,
+            Some(20),
+            vec![runtime_call_stmt(MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(conversion(
+                    None,
+                    vec![function_default(MirOperand::Constant(
+                        MirConstant::Function(MirFunctionId(2)),
+                    ))],
+                )),
+                args: Vec::new(),
+                return_ty: MirType::semantic(TypeId(0)),
+            })],
+            MirTerminatorKind::Return(None),
+        ),
+        fn_with_source(2, Some(21), Vec::new(), MirTerminatorKind::Return(None)),
+    ];
+
+    let roots = ArtifactRoots::executable([MirFunctionId(0)]);
+    let forward = program_reachability(
+        &MirProgram {
+            functions: functions.clone(),
+        },
+        &roots,
+    );
+    let mut reversed_functions = functions;
+    reversed_functions.reverse();
+    let reversed = program_reachability(
+        &MirProgram {
+            functions: reversed_functions,
+        },
+        &roots,
+    );
+
+    assert_eq!(forward, reversed);
+    assert_eq!(forward.dependencies(), reversed.dependencies());
+    assert!(!forward.dependencies().is_empty());
 }

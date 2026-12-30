@@ -1,6 +1,6 @@
 # `faber-emit-fortran`
 
-Pure-Faber external emitter plugin targeting Modern Fortran (`.f90`, `iso_fortran_env`) over canonical `+++ sexp hir`. Capability metadata and header admission derive the active HIR schema identity and shape hash from `norma:hir/envelope` (currently schema `173`). Stale schemas, mismatched shapes, and unsupported constructs (including spaces and targeted jumps) are refused with a structured JSON diagnostic.
+Pure-Faber external emitter plugin targeting Modern Fortran (`.f90`, `iso_fortran_env`) over canonical `+++ sexp hir`. Capability metadata and header admission derive the active HIR schema identity and shape hash from `norma:hir/envelope` (currently schema `175`). Stale schemas, mismatched shapes, and unsupported constructs (including spaces and targeted jumps) are refused with a structured JSON diagnostic.
 
 ## Usage
 
