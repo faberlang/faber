@@ -284,8 +284,11 @@ impl TypeChecker<'_> {
         // one enum vertex represents every possible variant's outgoing fields.
         let mut fields: Vec<(DefId, Span, radix_lexer::Symbol, TypeId)> = Vec::new();
         let mut nodes = FxHashSet::default();
+        // Record the first item per DefId so duplicate-id tie-breaking matches
+        // the prior `hir.items.iter().find(...)` scan in O(1) per warned field.
+        let mut owner_names: FxHashMap<DefId, Option<radix_lexer::Symbol>> = FxHashMap::default();
         for item in &hir.items {
-            match &item.kind {
+            let owner_sym = match &item.kind {
                 HirItemKind::Struct(genus) => {
                     nodes.insert(item.def_id);
                     for field in &genus.fields {
@@ -293,6 +296,7 @@ impl TypeChecker<'_> {
                             fields.push((item.def_id, field.span, field.name, field.ty));
                         }
                     }
+                    Some(genus.name)
                 }
                 HirItemKind::Enum(discretio) => {
                     nodes.insert(item.def_id);
@@ -300,8 +304,12 @@ impl TypeChecker<'_> {
                     for field in discretio.commune_fields.iter().chain(variant_fields) {
                         fields.push((item.def_id, field.span, field.name, field.ty));
                     }
+                    Some(discretio.name)
                 }
-                _ => {}
+                _ => None,
+            };
+            if self.interner.is_some() {
+                owner_names.entry(item.def_id).or_insert(owner_sym);
             }
         }
 
@@ -342,15 +350,10 @@ impl TypeChecker<'_> {
             let (owner_name, field_name) = self.interner.map_or_else(
                 || (String::new(), String::new()),
                 |interner| {
-                    let owner_name = hir
-                        .items
-                        .iter()
-                        .find(|item| item.def_id == owner)
-                        .and_then(|item| match &item.kind {
-                            HirItemKind::Struct(genus) => Some(genus.name),
-                            HirItemKind::Enum(discretio) => Some(discretio.name),
-                            _ => None,
-                        })
+                    let owner_name = owner_names
+                        .get(&owner)
+                        .copied()
+                        .flatten()
                         .map_or_else(String::new, |sym| interner.resolve(sym).to_owned());
                     (owner_name, interner.resolve(name).to_owned())
                 },
