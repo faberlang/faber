@@ -3,26 +3,57 @@ locale = "en"
 
 +++ faber
 # Plugin protocol helpers for faber-emit-basic: capabilities handshake JSON,
-# stdin collection, and structured JSON refusal reporting on stderr.
+# HIR envelope admission, stdin collection, and structured JSON refusal output.
 
 import from "norma:console"
 
+import from "norma:hir/envelope"
+
+import from "norma:sexp"
+
+fn hir_limits() → envelope.Limits {
+    let sexp.Limits wire ← sexp.Limits { bytes = 67108864, nodes = 4194304, children = 4194304, atom_bytes = 4194304, depth = 512 }
+    return envelope.Limits { wire = wire, sections = 64 }
+}
+
+@ public
+fn decode_hir(string hir_section) → envelope.Envelope ⇥ envelope.HirError {
+    return envelope.decode_text_folded(hir_section, envelope.OwnerId { value = 1 }, hir_limits())
+}
+
+@ public
+fn hir_error_shape(envelope.HirError err) → string {
+    match err {
+        case envelope.HirError.UnsupportedSchema let ? then return "hir-header"
+        case envelope.HirError.UnsupportedShape let ? then return "hir-shape"
+        case envelope.HirError.UnsupportedFeature let ? then return "hir-feature"
+        case envelope.HirError.UnsupportedConstruct let ? then return "hir-construct"
+        case envelope.HirError.LimitExceeded let ? then return "hir-limits"
+        case envelope.HirError.InvalidReference let ? then return "hir-reference"
+        case envelope.HirError.AliasCycle let ? then return "hir-alias"
+        case envelope.HirError.WrongOwner let ? then return "hir-owner"
+        case envelope.HirError.Malformed let ?, ? then return "hir-envelope"
+    }
+}
+
+@ public
+fn format_hir_error(envelope.HirError err) → string {
+    match err {
+        case envelope.HirError.UnsupportedSchema let reason then return reason
+        case envelope.HirError.UnsupportedShape let reason then return reason
+        case envelope.HirError.UnsupportedFeature let reason then return reason
+        case envelope.HirError.UnsupportedConstruct let reason then return reason
+        case envelope.HirError.LimitExceeded let reason then return reason
+        case envelope.HirError.InvalidReference let reason then return reason
+        case envelope.HirError.AliasCycle let reason then return reason
+        case envelope.HirError.WrongOwner let reason then return reason
+        case envelope.HirError.Malformed let reason, ? then return reason
+    }
+}
+
 @ public
 fn capabilities_json() → string {
-    return «{
-  "protocol_version": 1,
-  "target": "basic",
-  "description": "Pure-Faber Commodore 64 BASIC V2 emitter plugin consuming +++ sexp mir",
-  "output_extension": "bas",
-  "supports_package": false,
-  "supports_build": false,
-  "supports_run": false,
-  "input_tiers": ["hir", "mir"],
-  "schema_versions": {
-    "hir": 169,
-    "mir": 2
-  }
-}»
+    return «{↵  "protocol_version": 1,↵  "target": "basic",↵  "description": "Pure-Faber Commodore 64 BASIC V2 emitter plugin consuming +++ sexp mir",↵  "output_extension": "bas",↵  "supports_package": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": ["hir", "mir"],↵  "schema_versions": {↵    "hir": §,↵    "mir": 2↵  }↵}»(envelope.schema_version())
 }
 
 @ public
@@ -32,9 +63,7 @@ fn read_all_stdin() → string {
     for ∞ {
         let string ∪ none next ← console.read_line()
 
-        if next ⊨ none {
-            break
-        }
+        if next ⊨ none then break
 
         let string line ↤ next
         lines.append(line + "\n")
@@ -58,4 +87,38 @@ fn write_refusal(string kind, string category, string issue, string shape, strin
 fn json_escape(string s) → string {
     let string escaped ← s.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
     return «"§"»(escaped)
+}
+
++++ faber test
+import from "./protocol" let protocol
+
+import from "norma:hir/envelope" let envelope
+
+fn minimal_hir(signed schema, string shape) → string {
+    return "(artifact (header § §) "(schema, shape) + «(source "abc123" "test.fab") (interner "x") (type-table (next-index-var 0) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices) (types (primitive signed))) (resolved-generic-calls) (tensor-edge-policies (calls) (shifted-expressions) (shifted-view-expressions) (shifted-bindings) (shifted-view-bindings) (checked-call-contexts) (function-requirements) (provider-impls) (ordering-comparisons) (word-routes)) (shape-obligations (calls) (call-size-bindings) (functions) (stores) (function-size-bindings) (proven-indexes)) (provenance) (kernel-requirements) (discard-exprs) (module (items) (block (statements) #nil (span 0 0) (discipline #false #false #false) #nil #nil) (annotations) #nil #false) (presentation (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 0)) implicit #nil) (exprs (marks) (payloads)) (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords)) (bindings (discards) (destructures) (modifiers)) (decls (dmarks) (ordered-enums) (variant-paths)) (authored-types) (reduction-preludes) (test-hooks)) #nil (resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles)) (libraries (bindings) (items) (exports) (reexports)) (function-facts (entries) #nil) (resolved-uses) (lanes) (gpu-builtins) (providers) (contract-roles (ordering #nil) (ordering-bindings) (closing #nil) (sinking #nil) (sinking-bindings)) (kernel-eligibility) (display-tokens "true" "false" "none" "tuple") #nil (deprecations (module #nil) (policies) (definitions) (members)) (stamp 42) (portable-policy "") (callable-discipline) (conversion-policy-verdicts) (local-constant-facts))»
+}
+
+fn decode_shape(string src) → string {
+    do {
+        let envelope.Envelope env ← protocol.decode_hir(src)
+        return when envelope.is_canonical(env) then "ok:canonical" else "ok:legacy"
+    }
+    catch err {
+        return protocol.hir_error_shape(err)
+    }
+}
+
+describe "basic protocol HIR admission" {
+    test "capabilities derive hir schema from shared envelope" {
+        let string caps ← protocol.capabilities_json()
+        assert caps.contains(«"hir": §»(envelope.schema_version()))
+        assert caps.contains(«"mir": 2»)
+    }
+
+    test "admits approved schema and rejects stale 169 or mismatched shape" {
+        assert decode_shape(minimal_hir(envelope.schema_version(), envelope.shape_hash())) ≡ "ok:legacy"
+        assert decode_shape(minimal_hir(169, envelope.shape_hash())) ≡ "hir-header"
+        assert decode_shape(minimal_hir(envelope.schema_version(), "9999999999999999999")) ≡ "hir-shape"
+        assert decode_shape("(not-an-artifact)") ≡ "hir-envelope"
+    }
 }
