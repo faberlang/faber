@@ -44,7 +44,8 @@ mod ownership;
 #[cfg(test)]
 use ownership::RowOwnership;
 use ownership::{
-    WrittenAccesses, classify_row, lane_invariant, lane_terms_only, read_in_certified_row,
+    InterleavedContext, WrittenAccesses, classify_row, lane_invariant, lane_terms_only,
+    read_in_certified_row,
 };
 
 #[cfg(test)]
@@ -1544,6 +1545,69 @@ fn counted_range(
     Some((binding, (lo, hi)))
 }
 
+fn static_two_axis_extents(ty: TypeId, types: &TypeTable) -> Option<(i128, i128)> {
+    let dims = tensor_shape_dims(ty, types)?;
+    let [d0, d1] = dims.as_slice() else {
+        return None;
+    };
+    let e0 = match types.get_index(*d0) {
+        radix_types::IndexExpr::Literal(n) => i128::from(*n),
+        _ => return None,
+    };
+    let e1 = match types.get_index(*d1) {
+        radix_types::IndexExpr::Literal(n) => i128::from(*n),
+        _ => return None,
+    };
+    (e0 >= 1 && e1 >= 1).then_some((e0, e1))
+}
+
+fn int_type_bounds(ty: TypeId, types: &TypeTable) -> Option<(i128, i128)> {
+    use radix_types::numeric_range::ExactRange;
+    use radix_types::{NumericWidth, Primitive};
+    match types.get(ty) {
+        Type::Alias(_, target) => int_type_bounds(*target, types),
+        Type::Primitive(Primitive::Int | Primitive::Signed) => {
+            ExactRange::from_width(NumericWidth::I64)?.to_int_range()
+        }
+        Type::Primitive(Primitive::Unsigned) => {
+            ExactRange::from_width(NumericWidth::U64)?.to_int_range()
+        }
+        Type::SizedNumeric(_, width) => ExactRange::from_width(*width)?.to_int_range(),
+        _ => None,
+    }
+}
+
+/// Propagate a counted-loop range across a value-preserving head conversion
+/// local (such as `for exclusive 4 let w ↦ i32`).
+fn range_conversion_binder(
+    body: &HirBlock,
+    source_binder: DefId,
+    (lo, hi): (i128, i128),
+    types: &TypeTable,
+) -> Option<DefId> {
+    let HirStatementKind::Local(local) = &body.statements.first()?.kind else {
+        return None;
+    };
+    if local.mutable || local.is_await || local.runtime_provided {
+        return None;
+    }
+    let HirExpressionKind::Conversion {
+        source,
+        target: HirConversionTarget::Type(target),
+        route: None,
+        recovery: None,
+        ..
+    } = &local.init.as_ref()?.kind
+    else {
+        return None;
+    };
+    if !matches!(source.kind, HirExpressionKind::Path(def) if def == source_binder) {
+        return None;
+    }
+    let (ty_lo, ty_hi) = int_type_bounds(*target, types)?;
+    (lo >= ty_lo && hi <= ty_hi).then_some(local.def_id)
+}
+
 fn tensor_shape_dims(ty: TypeId, types: &TypeTable) -> Option<Vec<radix_types::IndexId>> {
     let mut ty = types.peel_access_marker(ty).1;
     loop {
@@ -2019,8 +2083,17 @@ impl BodyProof<'_> {
                 step.as_deref(),
                 *kind,
             ) {
+                let converted = range_conversion_binder(body, binding, range.1, self.types);
                 self.range_stack.push(range);
+                if let Some(converted) = converted {
+                    self.serial_binders.push(converted);
+                    self.range_stack.push((converted, range.1));
+                }
                 self.visit_block(body);
+                if converted.is_some() {
+                    self.range_stack.pop();
+                    self.serial_binders.pop();
+                }
                 self.range_stack.pop();
             } else {
                 self.visit_block(body);
@@ -2777,10 +2850,42 @@ fn discover_writes(
                     .iter()
                     .any(|source_storage| source_storage.root == storage.root)
             });
-            let classification =
-                classify_row(&proof.loops, access, physical.as_deref(), writes_source);
+            let interleaved_ctx = if access.depth == 1
+                && !writes_source
+                && storage.transforms.is_empty()
+                && !source_facts.unknown
+                && !source_facts.storage.is_empty()
+                && source_facts.storage.iter().all(|s| s.transforms.is_empty())
+            {
+                let src_dims = source.ty.and_then(|ty| static_two_axis_extents(ty, types));
+                let dst_dims = aliases
+                    .root_types
+                    .get(&storage.root)
+                    .copied()
+                    .and_then(|ty| static_two_axis_extents(ty, types));
+                src_dims
+                    .zip(dst_dims)
+                    .map(
+                        |((src_rows, lane_extent), (dst_rows, dst_cols))| InterleavedContext {
+                            src_rows,
+                            lane_extent,
+                            dst_rows,
+                            dst_cols,
+                        },
+                    )
+            } else {
+                None
+            };
+            let classification = classify_row(
+                &proof.loops,
+                access,
+                physical.as_deref(),
+                writes_source,
+                interleaved_ctx,
+            );
             let axis_owned = classification.axis_owned;
             let flattened_lane_row = classification.flattened_lane_row;
+            let interleaved_row = classification.interleaved_row;
             let ownership = classification.ownership;
             let has_serial_channel = classification.has_serial_channel;
             let permuted_prefix = classification.permuted_prefix;
@@ -2819,6 +2924,7 @@ fn discover_writes(
                     && (permuted_store
                         || axis_owned
                         || flattened_lane_row
+                        || interleaved_row
                         || if expected.is_empty() {
                             lane_part.as_ref() == Some(&access.composed)
                         } else {
