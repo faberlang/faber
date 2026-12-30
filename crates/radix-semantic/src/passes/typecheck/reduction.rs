@@ -2404,6 +2404,7 @@ pub(crate) fn is_numeric_scalar(types: &TypeTable, ty: TypeId) -> bool {
         types.get(ty),
         Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
             | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
+            | Type::Rational
     )
 }
 

@@ -235,7 +235,7 @@ fn rational_widening_pipeline() {
         ),
         (
             "functio f(rationalis r) → rationalis { redde r % r }",
-            radix_diagnostics::DiagnosticId::SemanticNumericOperandsRequired011,
+            radix_diagnostics::DiagnosticId::RationalOperatorRefused,
         ),
         (
             "functio f(rationalis r, lista<i64> xs) → vacuum { sit _ a ← [r, sparge xs] }",

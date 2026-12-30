@@ -1361,7 +1361,7 @@ pub(super) fn check_intrinsic_method_call(
         && !ctx
             .components
             .inner()
-            .is_some_and(|inner| checker.is_numeric(inner))
+            .is_some_and(|inner| checker.is_numeric(inner) || checker.is_rational_type(inner))
     {
         checker.invalid_operand_types(
             radix_diagnostics::DiagnosticId::NumericListElementsRequired,
@@ -3579,7 +3579,8 @@ fn resolve_return_type(
             let complex_tensor_sum = matches!(entry.return_kind, IntrinsicReturnKind::NumericSum)
                 && matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Tensor)
                 && checker.complex_component_of(inner).is_some();
-            if !checker.is_numeric(inner) && !complex_tensor_sum {
+            if !checker.is_numeric(inner) && !complex_tensor_sum && !checker.is_rational_type(inner)
+            {
                 checker.invalid_operand_types(
                     radix_diagnostics::DiagnosticId::NumericListElementsRequired,
                     span,
@@ -3626,7 +3627,7 @@ fn resolve_return_type(
             let Some(inner) = ctx.components.inner() else {
                 return checker.error_type;
             };
-            if !checker.is_numeric(inner) {
+            if !checker.is_numeric(inner) && !checker.is_rational_type(inner) {
                 checker.invalid_operand_types(
                     radix_diagnostics::DiagnosticId::NumericListElementsRequired,
                     span,

@@ -221,6 +221,9 @@ impl TypeChecker<'_> {
             );
             return;
         }
+        if self.check_rational_member_assign(peeled, name, span) {
+            return;
+        }
         if let Type::Point(space_ref) = self.types.get(peeled)
             && let Some(domain) = self.types.space_ref_base_domain(space_ref)
             && domain.axis(name).is_some()
@@ -786,6 +789,9 @@ impl TypeChecker<'_> {
         }
         if let Type::Complex(component) = *self.types.get(resolved) {
             return self.check_complex_member(component, name, span);
+        }
+        if matches!(self.types.get(resolved), Type::Rational) {
+            return self.check_rational_member(name, span);
         }
         if let Type::Record(fields) = self.types.get(resolved) {
             if let Some(field_ty) = fields.get(&name).copied() {

@@ -4755,15 +4755,17 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversionTarget) ->
 fn via_target_takes_rounding_hint(lowerer: &Lowerer<'_>, target: &HirConversionTarget) -> bool {
     let HirConversionTarget::Type(ty) = target;
     match lowerer.types.get(*ty) {
-        crate::Type::Primitive(Primitive::Int | Primitive::Signed)
+        crate::Type::Primitive(
+            Primitive::Int | Primitive::Signed | Primitive::Float | Primitive::Decimal,
+        )
         | crate::Type::ModularWord(_)
         | crate::Type::SaturatingWord(_)
         | crate::Type::RangedInt { .. }
         | crate::Type::WitnessRangedInt { .. }
+        | crate::Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
         | crate::Type::Alias(..)
         | crate::Type::Param(_)
         | crate::Type::Error => true,
-        crate::Type::SizedNumeric(Primitive::Int, width) => !width.is_decimal(),
         _ => false,
     }
 }

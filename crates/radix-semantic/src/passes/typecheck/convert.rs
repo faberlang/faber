@@ -1499,7 +1499,7 @@ impl TypeChecker<'_> {
     }
 
     /// Reject an unexpected `via` hint on a conversion row that takes no hint.
-    fn reject_conversion_via_hint_unsupported(
+    pub(super) fn reject_conversion_via_hint_unsupported(
         &mut self,
         params: &[Symbol],
         span: radix_lexer::Span,
@@ -1624,6 +1624,15 @@ impl TypeChecker<'_> {
                 self.check_conversion_failure_channel(source_ty, target_resolved, span);
             }
             return target_resolved;
+        }
+        if let Some(result_ty) = self.check_rational_conversion(
+            source_ty,
+            target_resolved,
+            params,
+            recovery.as_deref_mut(),
+            span,
+        ) {
+            return result_ty;
         }
         let rounded = match self.conversion_row_preflight(source_ty, target_resolved, params, span)
         {
@@ -4760,7 +4769,7 @@ impl TypeChecker<'_> {
 
     /// Integer operand of a saturating-word conversion: `numerus<W>` (not a
     /// decimal width), `modulus<W>`, or `saturatus<W>`.
-    fn is_integer_conversion_operand(&self, ty: TypeId) -> bool {
+    pub(super) fn is_integer_conversion_operand(&self, ty: TypeId) -> bool {
         match self.types.get(self.peel_alias_chain(ty)) {
             Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
             | Type::ModularWord(_)
@@ -4940,6 +4949,10 @@ impl TypeChecker<'_> {
                 self.check_complex_object_fields(component, entries, target_resolved, span);
                 Some(target_resolved)
             }
+            Type::Rational => {
+                self.check_rational_object_fields(entries, target_resolved, span);
+                Some(target_resolved)
+            }
             // Unsupported target shapes let the caller continue with ordinary
             // source checking; every variant is named so a new one must be
             // routed deliberately.
@@ -4990,7 +5003,6 @@ impl TypeChecker<'_> {
             | Type::Union(_)
             | Type::Intersection(_)
             | Type::Tuple(_)
-            | Type::Rational
             | Type::Error
             | Type::SymbolicFloat { .. }
             | Type::SymbolicSigned { .. }
