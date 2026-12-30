@@ -4,12 +4,12 @@ use super::*;
 use crate::{LowerConfig, lower_program_with_config, sexp, validate};
 use radix_abi::{
     SYMBOL_ARENA_ALLOC, SYMBOL_ARRAY_GET, SYMBOL_ARRAY_LENGTH, SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_PUSH,
-    SYMBOL_TENSOR_ARITHMETIC, SYMBOL_TENSOR_DUPLICATE, SYMBOL_TENSOR_EMPTY, SYMBOL_TENSOR_EXTENT,
-    SYMBOL_TENSOR_FILL, SYMBOL_TENSOR_FLAT_FAILURE, SYMBOL_TENSOR_FLATTEN, SYMBOL_TENSOR_FORMAT,
-    SYMBOL_TENSOR_FROM_FLAT_CELLS, SYMBOL_TENSOR_GET, SYMBOL_TENSOR_INDEX, SYMBOL_TENSOR_LENGTH,
-    SYMBOL_TENSOR_LIFT, SYMBOL_TENSOR_LIMES_BUILTIN, SYMBOL_TENSOR_MAP, SYMBOL_TENSOR_MATMUL,
-    SYMBOL_TENSOR_MEAN, SYMBOL_TENSOR_NARROW_CHECKED, SYMBOL_TENSOR_NARROW_FAILURE,
-    SYMBOL_TENSOR_RANK, SYMBOL_TENSOR_RESHAPE, SYMBOL_TENSOR_SET,
+    SYMBOL_TENSOR_ARITHMETIC, SYMBOL_TENSOR_CREATE, SYMBOL_TENSOR_DUPLICATE, SYMBOL_TENSOR_EMPTY,
+    SYMBOL_TENSOR_EXTENT, SYMBOL_TENSOR_FILL, SYMBOL_TENSOR_FLAT_FAILURE, SYMBOL_TENSOR_FLATTEN,
+    SYMBOL_TENSOR_FORMAT, SYMBOL_TENSOR_FROM_FLAT_CELLS, SYMBOL_TENSOR_GET, SYMBOL_TENSOR_INDEX,
+    SYMBOL_TENSOR_LENGTH, SYMBOL_TENSOR_LIFT, SYMBOL_TENSOR_LIMES_BUILTIN, SYMBOL_TENSOR_MAP,
+    SYMBOL_TENSOR_MATMUL, SYMBOL_TENSOR_MEAN, SYMBOL_TENSOR_NARROW_CHECKED,
+    SYMBOL_TENSOR_NARROW_FAILURE, SYMBOL_TENSOR_RANK, SYMBOL_TENSOR_RESHAPE, SYMBOL_TENSOR_SET,
     SYMBOL_TENSOR_SET_INDEX_UNCHECKED, SYMBOL_TENSOR_SHAPE, SYMBOL_TENSOR_SHAPE_CHECK,
     SYMBOL_TENSOR_SHAPE_SIZE, SYMBOL_TENSOR_SHAPED_COMPARE, SYMBOL_TENSOR_SLICE, SYMBOL_TENSOR_SUM,
     SYMBOL_TENSOR_TRANSPOSE, SYMBOL_TENSOR_WHOLE_EQ, SYMBOL_TRAP, SYMBOL_VALOR_TENSOR,
@@ -161,6 +161,7 @@ struct TensorMockHost {
     tensors: HashMap<i64, (i64, Vec<i64>, Vec<i64>)>,
     arrays: HashMap<u64, Vec<i64>>,
     calls: Vec<String>,
+    created_calls: Vec<(i32, i64, Vec<i64>, i64)>,
     fail_next_from_flat: bool,
     fail_next_narrow: bool,
 }
@@ -234,6 +235,26 @@ impl RuntimeHost for TensorMockHost {
                 vec![],
                 vec![],
             )))),
+            SYMBOL_TENSOR_CREATE => {
+                let fill_tag = i32_at(1);
+                let fill_bits = i64_at(2);
+                let shape = self.arrays.get(&ptr_at(3)).cloned().unwrap_or_default();
+                let kind = i64_at(4);
+                self.created_calls
+                    .push((fill_tag, fill_bits, shape.clone(), kind));
+                let count = shape.iter().try_fold(1usize, |acc, &d| {
+                    let dim = usize::try_from(d).ok()?;
+                    acc.checked_mul(dim)
+                });
+                let Some(count) = count else {
+                    return Err(TrapKind::ConversionFailed);
+                };
+                Ok(Some(Scalar::I64(self.new_tensor(
+                    kind,
+                    shape,
+                    vec![fill_bits; count],
+                ))))
+            }
             SYMBOL_TENSOR_FROM_FLAT_CELLS => {
                 if self.fail_next_from_flat {
                     self.fail_next_from_flat = false;
@@ -1504,4 +1525,255 @@ fn tensor_fill_mut_param_with_dropped_temp_emits_in_place_copy_zero() {
         }
     }
     assert_eq!(copy_flags, vec![0]);
+}
+
+#[test]
+fn tensor_create_fixed_shape_bounded_array_lowers_and_runs_oracle() {
+    let mut types = TypeTable::new();
+    let i64_ty = types.primitive(Primitive::Int);
+    let f64_ty = types.primitive(Primitive::Float);
+    let two = types.intern_index(IndexExpr::Literal(2));
+    let shape_2x2 = types.intern_index(IndexExpr::Tuple(vec![two, two]));
+    let tf64 = MirType::semantic(types.intern(Type::Tensor(f64_ty, shape_2x2)));
+    let bounded_shape_ty = MirType::semantic(types.intern(Type::BoundedArray {
+        element: i64_ty,
+        capacity: two,
+    }));
+    let list_i64 = MirType::semantic(types.intern(Type::Array(i64_ty)));
+    let i_ty = MirType::semantic(i64_ty);
+    let f_ty = MirType::semantic(f64_ty);
+    let b_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    let v_ty = MirType::semantic(types.primitive(Primitive::Void));
+
+    let f = simple_fn(
+        0,
+        vec![
+            local(0, tf64),
+            local(1, bounded_shape_ty),
+            local(2, list_i64),
+            local(3, i_ty),
+            local(4, i_ty),
+            local(5, i_ty),
+            local(6, i_ty),
+            local(7, f_ty),
+            local(8, i_ty),
+            local(9, i_ty),
+            local(10, b_ty),
+        ],
+        i_ty,
+        vec![blk(
+            0,
+            vec![
+                MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: MirPlace::local(MirLocalId(0)),
+                        aggregate: MirAggregate {
+                            kind: MirAggregateKind::Tensor,
+                            ty: tf64,
+                            fields: MirAggregateFields::Ordered(vec![]),
+                        },
+                    },
+                    span: span(),
+                },
+                make_array(1, bounded_shape_ty, &[2, 2]),
+                rt_call(
+                    Some(0),
+                    MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                    vec![
+                        loc(0),
+                        MirOperand::Constant(MirConstant::Float(0.0)),
+                        loc(1),
+                    ],
+                    tf64,
+                ),
+                rt_call(
+                    Some(3),
+                    MirIntrinsic::Collection(MirCollectionOp::Length),
+                    vec![loc(0)],
+                    i_ty,
+                ),
+                rt_call(
+                    Some(4),
+                    MirIntrinsic::Collection(MirCollectionOp::TensorRank),
+                    vec![loc(0)],
+                    i_ty,
+                ),
+                assign_val(
+                    5,
+                    i_ty,
+                    MirValueKind::TensorExtent {
+                        tensor: loc(0),
+                        axis: 0,
+                    },
+                ),
+                assign_val(
+                    6,
+                    i_ty,
+                    MirValueKind::TensorExtent {
+                        tensor: loc(0),
+                        axis: 1,
+                    },
+                ),
+                make_array(2, list_i64, &[1, 0]),
+                rt_call(
+                    Some(7),
+                    MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                    vec![loc(0), loc(2)],
+                    f_ty,
+                ),
+                assign_val(
+                    10,
+                    b_ty,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Eq,
+                        lhs: loc(7),
+                        rhs: MirOperand::Constant(MirConstant::Float(0.0)),
+                    },
+                ),
+                rt_call(None, MirIntrinsic::Assert, vec![loc(10)], v_ty),
+                assign_val(
+                    8,
+                    i_ty,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Add,
+                        lhs: loc(3),
+                        rhs: loc(4),
+                    },
+                ),
+                assign_val(
+                    9,
+                    i_ty,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Add,
+                        lhs: loc(5),
+                        rhs: loc(6),
+                    },
+                ),
+                assign_val(
+                    8,
+                    i_ty,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Add,
+                        lhs: loc(8),
+                        rhs: loc(9),
+                    },
+                ),
+            ],
+            MirTerminator {
+                kind: MirTerminatorKind::Return(Some(loc(8))),
+                span: span(),
+            },
+        )],
+    );
+
+    let lir = lower_and_roundtrip(vec![f], types);
+    assert!(lir.imports.iter().any(|i| i.name == SYMBOL_TENSOR_CREATE));
+    let mut host = TensorMockHost::default();
+    // length(4) + rank(2) + extent0(2) + extent1(2) = 10
+    assert_eq!(
+        run_with_host(&lir, &mut host),
+        Outcome::Returned(vec![Scalar::I64(10)])
+    );
+    assert_eq!(
+        host.created_calls,
+        vec![(
+            TAG_FLOAT,
+            0.0_f64.to_bits() as i64,
+            vec![2, 2],
+            DENSE_KIND_F64
+        )]
+    );
+    assert!(
+        host.calls.iter().any(|c| c == SYMBOL_TENSOR_GET),
+        "missing {SYMBOL_TENSOR_GET}"
+    );
+    let created = host
+        .tensors
+        .values()
+        .find(|(_, s, _)| s == &[2, 2])
+        .unwrap();
+    assert_eq!(created.0, DENSE_KIND_F64);
+    assert_eq!(created.2, vec![0.0_f64.to_bits() as i64; 4]);
+}
+
+#[test]
+fn tensor_create_dynamic_shape_runtime_array_preserves_extent_checks_oracle() {
+    let mut types = TypeTable::new();
+    let i64_ty = types.primitive(Primitive::Int);
+    let f64_ty = types.primitive(Primitive::Float);
+    let dyn_shape = types.intern_index(IndexExpr::Unspecified);
+    let tf64 = MirType::semantic(types.intern(Type::Tensor(f64_ty, dyn_shape)));
+    let list_i64 = MirType::semantic(types.intern(Type::Array(i64_ty)));
+    let i_ty = MirType::semantic(i64_ty);
+
+    let build_fn = |dims: [i64; 2]| {
+        simple_fn(
+            0,
+            vec![local(0, tf64), local(1, list_i64), local(2, i_ty)],
+            i_ty,
+            vec![blk(
+                0,
+                vec![
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(0)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Tensor,
+                                ty: tf64,
+                                fields: MirAggregateFields::Ordered(vec![]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    make_array(1, list_i64, &dims),
+                    rt_call(
+                        Some(0),
+                        MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                        vec![
+                            loc(0),
+                            MirOperand::Constant(MirConstant::Float(0.0)),
+                            loc(1),
+                        ],
+                        tf64,
+                    ),
+                    rt_call(
+                        Some(2),
+                        MirIntrinsic::Collection(MirCollectionOp::Length),
+                        vec![loc(0)],
+                        i_ty,
+                    ),
+                ],
+                MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(loc(2))),
+                    span: span(),
+                },
+            )],
+        )
+    };
+
+    let lir_ok = lower_and_roundtrip(vec![build_fn([2, 3])], types.clone());
+    let mut host = TensorMockHost::default();
+    assert_eq!(
+        run_with_host(&lir_ok, &mut host),
+        Outcome::Returned(vec![Scalar::I64(6)])
+    );
+    assert_eq!(
+        host.created_calls,
+        vec![(
+            TAG_FLOAT,
+            0.0_f64.to_bits() as i64,
+            vec![2, 3],
+            DENSE_KIND_F64
+        )]
+    );
+
+    let lir_neg = lower_and_roundtrip(vec![build_fn([-1, 3])], types);
+    let mut host_neg = TensorMockHost::default();
+    assert!(matches!(
+        run_with_host(&lir_neg, &mut host_neg),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
 }

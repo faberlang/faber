@@ -737,11 +737,7 @@ impl FnLowerer<'_> {
         else {
             return Err(refuse("runtime-call-tensor", &self.name));
         };
-        let LoweredValue::RuntimeArray { handle: shape } =
-            self.lower_typed_operand(shape_op, cursor, completed, None)?
-        else {
-            return Err(refuse("runtime-call-tensor", &self.name));
-        };
+        let shape = self.emit_tensor_extents(return_ty, Some(shape_op), cursor, completed)?;
         let fill = self.lower_typed_operand(fill_op, cursor, completed, None)?;
         let (tag, bits) = self.encode_tensor_cell_value(&mut cursor.insts, fill, Some(elem))?;
         let kind_v = self.emit_const(&mut cursor.insts, Constant::I64(kind));
