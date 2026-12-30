@@ -7,7 +7,7 @@ use super::{
 };
 use crate::lower::conversion_payload::label;
 use radix_mir::visit::{
-    MirVisitor, terminator_successors, walk_aggregate, walk_callee, walk_operand, walk_place,
+    MirVisitor, block_successors, walk_aggregate, walk_callee, walk_operand, walk_place,
     walk_runtime_call, walk_value,
 };
 
@@ -247,7 +247,7 @@ fn can_revisit_without_passing(
     let Some(&start_idx) = blocks.get(&target) else {
         return true;
     };
-    let mut stack = terminator_successors(&function.blocks[start_idx].terminator.kind);
+    let mut stack = block_successors(&function.blocks[start_idx]);
     let mut seen = FxHashSet::default();
     while let Some(next) = stack.pop() {
         if next == target {
@@ -257,7 +257,7 @@ fn can_revisit_without_passing(
             continue;
         }
         if let Some(&idx) = blocks.get(&next) {
-            stack.extend(terminator_successors(&function.blocks[idx].terminator.kind));
+            stack.extend(block_successors(&function.blocks[idx]));
         }
     }
     false
