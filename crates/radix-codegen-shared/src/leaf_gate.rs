@@ -125,7 +125,6 @@ fn is_typescript_server_route(route: &str) -> bool {
             | "http:respond_open"
             | "http:respond_chunk"
             | "http:respond_finish"
-            | "http:stop"
             | "http:port"
             | "websocket:accept"
     )
