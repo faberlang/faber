@@ -323,10 +323,20 @@ fn emit_statement_kind(mut state.Emitter em, mut state.CodeWriter w, mut state.R
             return
         }
         case "break" {
+            if ks.length() ≻ 1 {
+                em.fail_not_yet("targeted break jump")
+                return
+            }
+
             w.writeln("Break;")
             return
         }
         case "continue" {
+            if ks.length() ≻ 1 {
+                em.fail_not_yet("targeted continue jump")
+                return
+            }
+
             w.writeln(when rt.continue_label.length() ≻ 0 then "goto §;"(rt.continue_label) else "Continue;")
             return
         }
