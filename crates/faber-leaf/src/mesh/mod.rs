@@ -43,6 +43,9 @@ mod fallback_tests;
 #[path = "mesh_healing_test.rs"]
 mod healing_tests;
 #[cfg(test)]
+#[path = "mesh_ready_queue_test.rs"]
+mod ready_queue_tests;
+#[cfg(test)]
 #[path = "mesh_stream_test.rs"]
 mod stream_tests;
 #[cfg(test)]

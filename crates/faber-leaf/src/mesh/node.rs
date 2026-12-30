@@ -8,10 +8,12 @@ use super::types::{
 };
 use crate::channel::tls::{TlsClientBundle, TlsServerBundle};
 use crate::channel::transport::{ResolvedEndpoint, TransportListener};
+use crate::reactor_wake::{CommandReceiver, DrainOutcome, wake_channel};
+use crate::ready_queue::{ReadyQueue, ReadyToken};
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
 use faber_channel_wire::reactor::{Event, Reactor};
 use faber_channel_wire::routing::{encode_lsa, fnv1a_64};
-use faber_channel_wire::sys::{close_fd, current_uid, drain_wake, ignore_sigpipe, make_wake_pipe};
+use faber_channel_wire::sys::{current_uid, ignore_sigpipe};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::sync::{Arc, Condvar, Mutex, mpsc};
@@ -80,7 +82,8 @@ pub(super) struct NodeState {
     pub(super) stats: NodeStats,
     pub(super) events: Arc<(Mutex<VecDeque<QueuedNodeEvent>>, Condvar)>,
     pub(super) pending_drops: Vec<u64>,
-    pub(super) more_reads_pending: bool,
+    pub(super) buffered_reads: ReadyQueue<u64>,
+    buffered_batch: Vec<ReadyToken>,
     pub(super) stopping: bool,
 }
 
@@ -94,6 +97,24 @@ struct NodeBindOptions {
 }
 
 impl NodeState {
+    #[cfg(test)]
+    pub(super) fn new_for_test(my_id: u16, target: &ResolvedEndpoint) -> io::Result<Self> {
+        let events = Arc::new((Mutex::new(VecDeque::new()), Condvar::new()));
+        Self::new(
+            my_id,
+            target,
+            Vec::new(),
+            NodeBindOptions {
+                tls_server: None,
+                tls_client: None,
+                ws_headers: Vec::new(),
+                peer_admission: PeerAdmission::Dynamic,
+                inbound_limits: None,
+            },
+            events,
+        )
+    }
+
     fn new(
         my_id: u16,
         target: &ResolvedEndpoint,
@@ -198,9 +219,24 @@ impl NodeState {
             stats: NodeStats::default(),
             events,
             pending_drops: Vec::new(),
-            more_reads_pending: false,
+            buffered_reads: ReadyQueue::new(),
+            buffered_batch: Vec::new(),
             stopping: false,
         })
+    }
+
+    pub(super) fn register_conn(&mut self, mut conn: NodeConn) -> u64 {
+        let cid = conn.raw.id;
+        conn.buffered_read_token = self.buffered_reads.register(cid);
+        self.conns.insert(cid, conn);
+        cid
+    }
+
+    pub(super) fn mark_buffered_read_ready(&mut self, cid: u64) -> bool {
+        let Some(token) = self.conns.get(&cid).and_then(|c| c.buffered_read_token) else {
+            return false;
+        };
+        self.buffered_reads.mark_ready(token)
     }
 
     pub(super) fn cleanup_listener(&mut self) {
@@ -282,6 +318,9 @@ impl NodeState {
         let Some(conn) = self.conns.remove(&cid) else {
             return;
         };
+        if let Some(token) = conn.buffered_read_token {
+            self.buffered_reads.unregister(token);
+        }
         let fd = conn.raw.stream.as_raw_fd();
         self.reactor.del_read(fd);
         if conn.raw.write_armed {
@@ -355,18 +394,30 @@ impl NodeState {
         }
     }
 
-    fn dispatch_event(&mut self, ev: &Event, wake_rx: i32, cmd_rx: &mpsc::Receiver<NodeCmd>) {
-        match ev.token {
-            TOKEN_WAKE => {
-                drain_wake(wake_rx);
-                while let Ok(cmd) = cmd_rx.try_recv() {
-                    self.handle_cmd(cmd);
-                    self.drain_pending_drops();
-                    if self.stopping {
-                        return;
-                    }
-                }
+    fn drain_commands(
+        &mut self,
+        cmd_rx: &mut CommandReceiver<NodeCmd>,
+        saw_wake: bool,
+        wake_registered: &mut bool,
+    ) -> bool {
+        let outcome = cmd_rx.drain_commands(saw_wake, |cmd| {
+            if self.stopping {
+                return;
             }
+            self.handle_cmd(cmd);
+            self.drain_pending_drops();
+        });
+        if outcome == DrainOutcome::WakePipeClosed && *wake_registered {
+            if let Some(fd) = cmd_rx.read_fd() {
+                self.reactor.del_read(fd);
+            }
+            *wake_registered = false;
+        }
+        self.stopping || outcome == DrainOutcome::Closed
+    }
+
+    fn dispatch_event(&mut self, ev: &Event) {
+        match ev.token {
             TOKEN_LISTENER => self.accept_pending(),
             cid => {
                 if let Some(NodeConnRole::ConnectingMesh { peer_id, addr_idx }) =
@@ -383,13 +434,7 @@ impl NodeState {
                     self.drain_pending_drops();
                 }
                 if ev.is_writable() && self.conns.contains_key(&cid) {
-                    let ok = self
-                        .conns
-                        .get_mut(&cid)
-                        .is_none_or(|c| c.raw.flush_nonblocking(&mut self.reactor));
-                    if !ok {
-                        self.drop_conn(cid);
-                    }
+                    self.flush_conn(cid);
                     self.drain_pending_drops();
                 }
                 if ev.is_hup() && self.conns.contains_key(&cid) {
@@ -404,31 +449,37 @@ impl NodeState {
         }
     }
 
-    fn run(mut self, wake_rx: i32, cmd_rx: mpsc::Receiver<NodeCmd>) {
-        let cmd_rx = cmd_rx;
+    fn run(mut self, cmd_rx: &mut CommandReceiver<NodeCmd>) {
         let mut evs: Vec<Event> = Vec::with_capacity(256);
         let mut last_retry = Instant::now();
+        let mut wake_registered = true;
         while !self.stopping {
-            while let Ok(cmd) = cmd_rx.try_recv() {
-                self.handle_cmd(cmd);
-                self.drain_pending_drops();
+            if self.drain_commands(cmd_rx, false, &mut wake_registered) {
+                break;
+            }
+            let wait_ms = if self.buffered_reads.has_ready() || cmd_rx.is_pending() {
+                0
+            } else {
+                10
+            };
+            if self.reactor.wait(&mut evs, Some(wait_ms)).is_err() {
+                break;
+            }
+            for ev in &evs {
+                if ev.token == TOKEN_WAKE {
+                    if self.drain_commands(cmd_rx, true, &mut wake_registered) {
+                        self.stopping = true;
+                        break;
+                    }
+                    continue;
+                }
+                self.dispatch_event(ev);
                 if self.stopping {
                     break;
                 }
             }
             if self.stopping {
                 break;
-            }
-            let wait_ms = if self.more_reads_pending { 0 } else { 10 };
-            self.more_reads_pending = false;
-            if self.reactor.wait(&mut evs, Some(wait_ms)).is_err() {
-                break;
-            }
-            for ev in &evs {
-                self.dispatch_event(ev, wake_rx, &cmd_rx);
-                if self.stopping {
-                    break;
-                }
             }
             self.drain_buffered_reads();
             self.drain_pending_drops();
@@ -440,23 +491,37 @@ impl NodeState {
                 self.flush_ls_updates(false);
             }
         }
+        if wake_registered && let Some(fd) = cmd_rx.read_fd() {
+            self.reactor.del_read(fd);
+        }
         self.cleanup_listener();
-        close_fd(wake_rx);
+        cmd_rx.close_read_fd();
     }
 
-    fn drain_buffered_reads(&mut self) {
-        let buffered: Vec<u64> = self
-            .conns
-            .iter()
-            .filter(|(_, c)| c.raw.stream.has_buffered_read())
-            .map(|(&cid, _)| cid)
-            .collect();
-        for cid in buffered {
-            if self.conns.contains_key(&cid) {
-                self.read_conn(cid);
-                self.drain_pending_drops();
-            }
+    pub(super) fn drain_buffered_reads(&mut self) {
+        let max_items = self.buffered_reads.ready_len();
+        if max_items == 0 {
+            return;
         }
+        let mut batch = std::mem::take(&mut self.buffered_batch);
+        batch.clear();
+        self.buffered_reads.drain_ready(max_items, &mut batch);
+        for token in batch.drain(..) {
+            if self.stopping {
+                break;
+            }
+            let Some(&cid) = self.buffered_reads.get(token) else {
+                continue;
+            };
+            if !self.conns.contains_key(&cid) {
+                continue;
+            }
+            let still_ready = self.read_conn_continuation(cid);
+            self.drain_pending_drops();
+            self.buffered_reads
+                .finish_turn(token, still_ready && self.conns.contains_key(&cid));
+        }
+        self.buffered_batch = batch;
     }
 }
 
@@ -493,8 +558,7 @@ pub(super) fn spawn_node_instance_with_options(
     inbound_limits: Option<InboundLimits>,
 ) -> io::Result<Arc<NodeHandle>> {
     ignore_sigpipe();
-    let (wake_rx, wake_tx) = make_wake_pipe()?;
-    let (cmd_tx, cmd_rx) = mpsc::channel::<NodeCmd>();
+    let (cmd_sender, mut cmd_rx) = wake_channel::<NodeCmd>()?;
     let events = Arc::new((Mutex::new(VecDeque::new()), Condvar::new()));
     let (ready_tx, ready_rx) = mpsc::channel::<io::Result<String>>();
     let ev_clone = Arc::clone(&events);
@@ -512,14 +576,20 @@ pub(super) fn spawn_node_instance_with_options(
         },
     };
 
-    std::thread::Builder::new()
+    let spawn_res = std::thread::Builder::new()
         .name(format!("faber-mesh-n{my_id}"))
         .spawn(move || {
             let state = match NodeState::new(my_id, &target, local_routes, bind_opts, ev_clone) {
                 Ok(mut s) => {
+                    let Some(wake_rx) = cmd_rx.read_fd() else {
+                        s.cleanup_listener();
+                        cmd_rx.close_read_fd();
+                        drop(ready_tx.send(Err(io::Error::other("mesh wake pipe missing"))));
+                        return;
+                    };
                     if let Err(err) = s.reactor.add_read(wake_rx, TOKEN_WAKE) {
                         s.cleanup_listener();
-                        close_fd(wake_rx);
+                        cmd_rx.close_read_fd();
                         drop(ready_tx.send(Err(err)));
                         return;
                     }
@@ -528,28 +598,31 @@ pub(super) fn spawn_node_instance_with_options(
                     s
                 }
                 Err(err) => {
-                    close_fd(wake_rx);
+                    cmd_rx.close_read_fd();
                     drop(ready_tx.send(Err(err)));
                     return;
                 }
             };
-            state.run(wake_rx, cmd_rx);
-        })?;
+            state.run(&mut cmd_rx);
+        });
+    if let Err(err) = spawn_res {
+        cmd_sender.close_write_fd();
+        return Err(err);
+    }
 
     match ready_rx.recv() {
         Ok(Ok(bound_addr)) => Ok(Arc::new(NodeHandle::new(
-            cmd_tx,
-            wake_tx,
+            cmd_sender,
             events,
             bound_addr,
             has_tls_client,
         ))),
         Ok(Err(err)) => {
-            close_fd(wake_tx);
+            cmd_sender.close_write_fd();
             Err(err)
         }
         Err(_) => {
-            close_fd(wake_tx);
+            cmd_sender.close_write_fd();
             Err(io::Error::other("mesh node thread exited during startup"))
         }
     }

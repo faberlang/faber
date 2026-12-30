@@ -98,7 +98,7 @@ impl NodeState {
             },
         );
         conn.init_parity(self.my_id, peer_id);
-        self.conns.insert(cid, conn);
+        self.register_conn(conn);
         self.pending_dials.insert(peer_id);
         self.send_hello_mesh(cid);
     }
@@ -229,8 +229,7 @@ impl NodeState {
                     if self.reactor.add_read(fd, cid).is_err() {
                         continue;
                     }
-                    self.conns
-                        .insert(cid, NodeConn::new(cid, stream, NodeConnRole::PendingAccept));
+                    self.register_conn(NodeConn::new(cid, stream, NodeConnRole::PendingAccept));
                 }
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
@@ -240,28 +239,57 @@ impl NodeState {
     }
 
     pub(super) fn read_conn(&mut self, cid: u64) {
+        if self.read_conn_continuation(cid) {
+            self.mark_buffered_read_ready(cid);
+        }
+    }
+
+    pub(super) fn read_conn_continuation(&mut self, cid: u64) -> bool {
         let mut packets = Vec::new();
         let outcome = match self.conns.get_mut(&cid) {
             Some(conn) => conn
                 .raw
                 .read_packets_bounded(MAX_READ_BYTES_PER_TURN, &mut packets),
-            None => return,
+            None => return false,
         };
         for pkt in packets {
             if !self.conns.contains_key(&cid) {
-                return;
+                return false;
             }
             self.handle_packet(cid, pkt);
             self.drain_pending_drops();
         }
         match outcome {
-            ReadOutcome::Closed if self.conns.contains_key(&cid) => self.drop_conn(cid),
-            ReadOutcome::BudgetHit => {
-                self.more_reads_pending = true;
-                self.flush_if_needed(cid);
+            ReadOutcome::Closed if self.conns.contains_key(&cid) => {
+                self.drop_conn(cid);
+                false
             }
-            ReadOutcome::Drained => self.flush_if_needed(cid),
-            ReadOutcome::Closed => {}
+            ReadOutcome::BudgetHit => {
+                self.flush_if_needed(cid);
+                self.conns.contains_key(&cid)
+            }
+            ReadOutcome::Drained => {
+                self.flush_if_needed(cid);
+                false
+            }
+            ReadOutcome::Closed => false,
+        }
+    }
+
+    pub(super) fn flush_conn(&mut self, cid: u64) {
+        let Some(conn) = self.conns.get_mut(&cid) else {
+            return;
+        };
+        let was_ready = conn.raw.stream.is_ready();
+        let ok = conn.raw.flush_nonblocking(&mut self.reactor);
+        let enqueue =
+            ok && !was_ready && conn.raw.stream.is_ready() && conn.raw.stream.has_buffered_read();
+        if !ok {
+            self.drop_conn(cid);
+            return;
+        }
+        if enqueue {
+            self.mark_buffered_read_ready(cid);
         }
     }
 
@@ -270,11 +298,8 @@ impl NodeState {
             .conns
             .get(&cid)
             .is_some_and(|conn| conn.raw.needs_flush());
-        if needs_flush
-            && let Some(conn) = self.conns.get_mut(&cid)
-            && !conn.raw.flush_nonblocking(&mut self.reactor)
-        {
-            self.drop_conn(cid);
+        if needs_flush {
+            self.flush_conn(cid);
         }
     }
 }
