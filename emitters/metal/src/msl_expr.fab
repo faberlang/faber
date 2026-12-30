@@ -15,64 +15,32 @@ import from "./msl_decimal"
 
 fn axis_field(string axis) → string ⇥ protocol.EmitError {
     switch axis {
-        case "X" {
-            return "x"
-        }
-        case "Y" {
-            return "y"
-        }
-        case "Z" {
-            return "z"
-        }
-        default {
-            throw protocol.not_yet(axis, "metal printer: unknown axis `§`"(axis))
-        }
+        case "X" then return "x"
+        case "Y" then return "y"
+        case "Z" then return "z"
+        default then throw protocol.not_yet(axis, "metal printer: unknown axis `§`"(axis))
     }
 }
 
 fn lane_field(signed lane) → string ⇥ protocol.EmitError {
     switch lane {
-        case 0 {
-            return "x"
-        }
-        case 1 {
-            return "y"
-        }
-        case 2 {
-            return "z"
-        }
-        case 3 {
-            return "w"
-        }
-        default {
-            throw protocol.not_yet("Extract", "metal printer: vector lane `§` out of range"(lane))
-        }
+        case 0 then return "x"
+        case 1 then return "y"
+        case 2 then return "z"
+        case 3 then return "w"
+        default then throw protocol.not_yet("Extract", "metal printer: vector lane `§` out of range"(lane))
     }
 }
 
 fn compare_op(string op) → string ⇥ protocol.EmitError {
     switch op {
-        case "Eq" {
-            return "=="
-        }
-        case "Ne" {
-            return "!="
-        }
-        case "Lt" {
-            return "<"
-        }
-        case "Le" {
-            return "<="
-        }
-        case "Gt" {
-            return ">"
-        }
-        case "Ge" {
-            return ">="
-        }
-        default {
-            throw protocol.not_yet(op, "metal printer: compare op `§` is not implemented"(op))
-        }
+        case "Eq" then return "=="
+        case "Ne" then return "!="
+        case "Lt" then return "<"
+        case "Le" then return "<="
+        case "Gt" then return ">"
+        case "Ge" then return ">="
+        default then throw protocol.not_yet(op, "metal printer: compare op `§` is not implemented"(op))
     }
 }
 
@@ -120,33 +88,21 @@ fn emit_field_of(msl_bindings.StageContext ctx, string param, string field) → 
 
 fn emit_const(body.Node node) → string ⇥ protocol.EmitError {
     switch node.op {
-        case "Int" {
-            return msl_types.int_literal(node.ty, node.text)
-        }
-        case "Float" {
-            return msl_types.float_literal(node.ty, node.text)
-        }
-        case "Bool" {
-            return node.text
-        }
-        default {
-            throw protocol.not_yet(node.op, "metal printer: constant kind `§` is not implemented"(node.op))
-        }
+        case "Int" then return msl_types.int_literal(node.ty, node.text)
+        case "Float" then return msl_types.float_literal(node.ty, node.text)
+        case "Bool" then return node.text
+        default then throw protocol.not_yet(node.op, "metal printer: constant kind `§` is not implemented"(node.op))
     }
 }
 
 fn place_const_addr_space(msl_writer.Emitter em, body.Node place) → string {
     if place.kind ≡ "Private" {
-        if em.ctx.const_privates.has(place.text) {
-            return "constant "
-        }
+        if em.ctx.const_privates.has(place.text) then return "constant "
 
         return "thread const "
     }
 
-    if place.kind ≡ "Shared" {
-        return "threadgroup const "
-    }
+    if place.kind ≡ "Shared" then return "threadgroup const "
 
     return "device const "
 }
@@ -156,9 +112,7 @@ fn emit_load_wide_bf16(mut msl_writer.Emitter em, body.Node node, string addr_sp
     let string fn_name ← when node.width ≡ "W2" then "kir_bf16x2_to_f32" else "kir_bf16x4_to_f32"
     let string uvec_ty ← msl_types.msl_vector("ushort", node.width, false)
 
-    if msl_writer.vector_aligned(node, "Bf16") {
-        return "§{fn}(*(§{as}§{uvty}*)(§{base} + (§{idx})))"(fn: fn_name, as: addr_space, uvty: uvec_ty, base: base, idx: idx)
-    }
+    if msl_writer.vector_aligned(node, "Bf16") then return "§{fn}(*(§{as}§{uvty}*)(§{base} + (§{idx})))"(fn: fn_name, as: addr_space, uvty: uvec_ty, base: base, idx: idx)
 
     let string packed_uty ← msl_types.msl_vector("ushort", node.width, true)
     return "§{fn}(§{uvty}(*(§{as}§{puty}*)(§{base} + (§{idx}))))"(fn: fn_name, uvty: uvec_ty, as: addr_space, puty: packed_uty, base: base, idx: idx)
@@ -167,9 +121,7 @@ fn emit_load_wide_bf16(mut msl_writer.Emitter em, body.Node node, string addr_sp
 fn emit_load_wide(mut msl_writer.Emitter em, body.Node node, body.Node place, string base, string idx, string elem_sc) → string ⇥ protocol.EmitError {
     let string addr_space ← place_const_addr_space(em, place)
 
-    if elem_sc ≡ "Bf16" {
-        return emit_load_wide_bf16(mut em, node, addr_space, base, idx)
-    }
+    if elem_sc ≡ "Bf16" then return emit_load_wide_bf16(mut em, node, addr_space, base, idx)
 
     let string elem_msl ← msl_types.msl_scalar(elem_sc)
     let bool is_f16 ← elem_sc ≡ "F16"
@@ -179,9 +131,7 @@ fn emit_load_wide(mut msl_writer.Emitter em, body.Node node, body.Node place, st
         let string vec_ty ← msl_types.msl_vector(elem_msl, node.width, false)
         let string loaded ← "(*(§{as}§{vty}*)(§{base} + (§{idx})))"(as: addr_space, vty: vec_ty, base: base, idx: idx)
 
-        if is_f16 {
-            return "§{fvec}(§{v})"(fvec: out_ty, v: loaded)
-        }
+        if is_f16 then return "§{fvec}(§{v})"(fvec: out_ty, v: loaded)
 
         return loaded
     }
@@ -190,14 +140,12 @@ fn emit_load_wide(mut msl_writer.Emitter em, body.Node node, body.Node place, st
     return "§{vty}(*(§{as}§{pty}*)(§{base} + (§{idx})))"(vty: out_ty, as: addr_space, pty: packed_ty, base: base, idx: idx)
 }
 
-@ public {}
+@ public
 fn emit_place_index(mut msl_writer.Emitter em, body.Node place) → string ⇥ protocol.EmitError {
     if place.kind ≡ "Buffer" and ¬ em.ctx.wide_buffers.has(place.text) {
         let string reduced ← try_emit_reduced_word(mut em, place.children[0])
 
-        if reduced ≢ "" {
-            return reduced
-        }
+        if reduced ≢ "" then return reduced
     }
 
     return em.place_index(place, emit(mut em, place.children[0]))
@@ -214,9 +162,7 @@ fn emit_load(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.
         let string raw ← "§{base}[§{idx}]"(base: base, idx: idx)
 
         if elem_vt.kind ≡ "Scalar" {
-            if elem_vt.scalar ≡ "F16" {
-                return "float(§)"(raw)
-            }
+            if elem_vt.scalar ≡ "F16" then return "float(§)"(raw)
 
             if elem_vt.scalar ≡ "Bf16" {
                 em.need("bfloat16")
@@ -235,9 +181,7 @@ fn emit_packed_load(mut msl_writer.Emitter em, body.Node node) → string ⇥ pr
     let string base ← em.place_ident(place)
     let string idx ← em.place_index(place, emit(mut em, place.children[0]))
 
-    if node.width ≡ "W1" {
-        return "static_cast<uint>(§{base}[§{idx}])"(base: base, idx: idx)
-    }
+    if node.width ≡ "W1" then return "static_cast<uint>(§{base}[§{idx}])"(base: base, idx: idx)
 
     if node.width ≡ "W2" {
         if node.align ≡ "Bytes" and node.align_bytes ≽ 2 and node.align_bytes % 2 ≡ 0 {
@@ -259,9 +203,7 @@ fn emit_packed_load(mut msl_writer.Emitter em, body.Node node) → string ⇥ pr
 fn emit_float_from_bits(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
     let string bits ← emit(mut em, node.children[0])
 
-    if node.op ≡ "Half" {
-        return "float(as_type<half>(ushort((§) & 0xffffu)))"(bits)
-    }
+    if node.op ≡ "Half" then return "float(as_type<half>(ushort((§) & 0xffffu)))"(bits)
 
     return "as_type<float>(((§) & 0xffffu) << 16u)"(bits)
 }
@@ -269,9 +211,7 @@ fn emit_float_from_bits(mut msl_writer.Emitter em, body.Node node) → string �
 fn emit_float_to_bits(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
     let string val ← emit(mut em, node.children[0])
 
-    if node.op ≡ "Half" {
-        return "uint(as_type<ushort>(half(§)))"(val)
-    }
+    if node.op ≡ "Half" then return "uint(as_type<ushort>(half(§)))"(val)
 
     em.need("bfloat16")
     return "uint(kir_f32_to_bf16_rne(§))"(val)
@@ -295,13 +235,9 @@ class ExtremumNan {
 }
 
 fn stable_operand_eq(body.Node a, body.Node b) → bool {
-    if a.kind ≢ b.kind {
-        return false
-    }
+    if a.kind ≢ b.kind then return false
 
-    if a.kind ≡ "Var" {
-        return a.var ≡ b.var
-    }
+    if a.kind ≡ "Var" then return a.var ≡ b.var
 
     if a.kind ≡ "Const" and a.op ≡ "Float" {
         return b.op ≡ "Float" and a.ty ≡ b.ty and a.text ≡ b.text
@@ -351,9 +287,7 @@ fn matches_neg_of(msl_writer.Emitter em, signed id, body.Node target) → bool {
 fn matches_extremum_zeros(msl_writer.Emitter em, signed z_id, body.Node a, body.Node b, bool greater) → bool {
     let body.Node z ← em.node(z_id)
 
-    if greater {
-        return z.kind ≡ "Arith" and z.op ≡ "Add" and stable_operand_eq(em.node(z.children[0]), a) and stable_operand_eq(em.node(z.children[1]), b)
-    }
+    if greater then return z.kind ≡ "Arith" and z.op ≡ "Add" and stable_operand_eq(em.node(z.children[0]), a) and stable_operand_eq(em.node(z.children[1]), b)
 
     if z.kind ≢ "Unary" or z.op ≢ "Neg" {
         return false
@@ -417,9 +351,7 @@ fn extremum_pair_valid(msl_writer.Emitter em, ExtremumNan unwrapped, signed a_id
         return false
     }
 
-    if unwrapped.has_pair {
-        return stable_operand_eq(em.node(unwrapped.a_id), a) and stable_operand_eq(em.node(unwrapped.b_id), b)
-    }
+    if unwrapped.has_pair then return stable_operand_eq(em.node(unwrapped.a_id), a) and stable_operand_eq(em.node(unwrapped.b_id), b)
 
     return true
 }
@@ -432,9 +364,7 @@ fn try_pointwise_extremum(mut msl_writer.Emitter em, signed inner_id) → string
     let ExtremumNan unwrapped ← unwrap_extremum_nans(em, inner_id)
     let body.Node ord ← em.node(unwrapped.ordered_id)
 
-    if ord.kind ≢ "Select" {
-        return ""
-    }
+    if ord.kind ≢ "Select" then return ""
 
     let body.Node cmp ← em.node(ord.children[0])
 
@@ -449,9 +379,7 @@ fn try_pointwise_extremum(mut msl_writer.Emitter em, signed inner_id) → string
         return ""
     }
 
-    if ¬ matches_extremum_else(em, ord.children[2], cmp.op, em.node(a_id), em.node(b_id)) {
-        return ""
-    }
+    if ¬ matches_extremum_else(em, ord.children[2], cmp.op, em.node(a_id), em.node(b_id)) then return ""
 
     let string a_str ← emit(mut em, a_id)
     let string b_str ← emit(mut em, b_id)
@@ -463,9 +391,7 @@ fn emit_math_expr(mut msl_writer.Emitter em, body.Node node) → string ⇥ prot
     if node.op ≡ "PointwiseExtremum" {
         let string fast_ext ← try_pointwise_extremum(mut em, node.children[0])
 
-        if fast_ext ≢ "" {
-            return fast_ext
-        }
+        if fast_ext ≢ "" then return fast_ext
 
         return emit(mut em, node.children[0])
     }
@@ -515,18 +441,10 @@ fn emit_unary(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol
     let string val ← emit(mut em, child_id)
 
     switch node.op {
-        case "Neg" {
-            return "(-§)"(val)
-        }
-        case "Not" {
-            return "(!§)"(val)
-        }
-        case "BitNot" {
-            return "static_cast<§{ty}>(~(§{v}))"(ty: msl_types.msl_value_type(em.node_type(child_id)), v: val)
-        }
-        default {
-            throw protocol.not_yet(node.op, "metal printer: unary op `§` is not implemented"(node.op))
-        }
+        case "Neg" then return "(-§)"(val)
+        case "Not" then return "(!§)"(val)
+        case "BitNot" then return "static_cast<§{ty}>(~(§{v}))"(ty: msl_types.msl_value_type(em.node_type(child_id)), v: val)
+        default then throw protocol.not_yet(node.op, "metal printer: unary op `§` is not implemented"(node.op))
     }
 }
 
@@ -568,9 +486,7 @@ fn emit_signed_div_rem(mut msl_writer.Emitter em, string op, signed lhs_id, sign
         let signed sh ← em.facts.exact_pow2(rhs_id)
 
         if sh ≽ 0 and sh ≼ 30 {
-            if op ≡ "Div" {
-                return "static_cast<§{ty}>(static_cast<§{u}>(§{l}) >> §{s}u)"(ty: msl_ty, u: u_ty, l: lhs, s: sh)
-            }
+            if op ≡ "Div" then return "static_cast<§{ty}>(static_cast<§{u}>(§{l}) >> §{s}u)"(ty: msl_ty, u: u_ty, l: lhs, s: sh)
 
             return "static_cast<§{ty}>(static_cast<§{u}>(§{l}) & static_cast<§{u}>(§{m}))"(ty: msl_ty, u: u_ty, l: lhs, m: pow2_mask(sh))
         }
@@ -598,9 +514,7 @@ fn emit_unsigned_div_rem(mut msl_writer.Emitter em, string op, signed rhs_id, st
         let signed sh ← em.facts.exact_pow2(rhs_id)
 
         if sh ≽ 0 and sh ≼ 30 {
-            if op ≡ "Div" {
-                return "(§{l} >> §{s}u)"(l: lhs, s: sh)
-            }
+            if op ≡ "Div" then return "(§{l} >> §{s}u)"(l: lhs, s: sh)
 
             return "(§{l} & static_cast<§{ty}>(§{m}))"(l: lhs, ty: msl_ty, m: pow2_mask(sh))
         }
@@ -629,9 +543,7 @@ fn emit_div_or_rem(mut msl_writer.Emitter em, string op, signed lhs_id, signed r
         return "(§{l} / §{r})"(l: lhs, r: rhs)
     }
 
-    if msl_types.is_signed_int(sc) {
-        return emit_signed_div_rem(mut em, op, lhs_id, rhs_id, lhs, rhs, sc)
-    }
+    if msl_types.is_signed_int(sc) then return emit_signed_div_rem(mut em, op, lhs_id, rhs_id, lhs, rhs, sc)
 
     return emit_unsigned_div_rem(mut em, op, rhs_id, lhs, rhs, sc)
 }
@@ -662,15 +574,9 @@ fn emit_wrap_arith(msl_writer.Emitter em, string op, signed rhs_id, string lhs, 
     let string u_ty ← msl_types.unsigned_msl_for_width(msl_types.scalar_bit_width(sc))
 
     switch op {
-        case "WrapAdd" {
-            return "as_type<§{ty}>(static_cast<§{u}>(static_cast<§{u}>(§{l}) + static_cast<§{u}>(§{r})))"(ty: msl_ty, u: u_ty, l: lhs, r: rhs)
-        }
-        case "WrapSub" {
-            return "as_type<§{ty}>(static_cast<§{u}>(static_cast<§{u}>(§{l}) - static_cast<§{u}>(§{r})))"(ty: msl_ty, u: u_ty, l: lhs, r: rhs)
-        }
-        case "WrapMul" {
-            return "as_type<§{ty}>(static_cast<§{u}>(static_cast<§{u}>(§{l}) * static_cast<§{u}>(§{r})))"(ty: msl_ty, u: u_ty, l: lhs, r: rhs)
-        }
+        case "WrapAdd" then return "as_type<§{ty}>(static_cast<§{u}>(static_cast<§{u}>(§{l}) + static_cast<§{u}>(§{r})))"(ty: msl_ty, u: u_ty, l: lhs, r: rhs)
+        case "WrapSub" then return "as_type<§{ty}>(static_cast<§{u}>(static_cast<§{u}>(§{l}) - static_cast<§{u}>(§{r})))"(ty: msl_ty, u: u_ty, l: lhs, r: rhs)
+        case "WrapMul" then return "as_type<§{ty}>(static_cast<§{u}>(static_cast<§{u}>(§{l}) * static_cast<§{u}>(§{r})))"(ty: msl_ty, u: u_ty, l: lhs, r: rhs)
         case "WrapShl" {
             let signed bits ← msl_types.scalar_bit_width(sc)
             let signed imm ← immediate_shift_count(em, rhs_id)
@@ -681,9 +587,7 @@ fn emit_wrap_arith(msl_writer.Emitter em, string op, signed rhs_id, string lhs, 
 
             return "as_type<§{ty}>(static_cast<ulong>(§{r}) >= §{w}ul ? static_cast<§{u}>(0) : static_cast<§{u}>(static_cast<§{u}>(§{l}) << static_cast<§{u}>(§{r})))"(ty: msl_ty, r: rhs, w: bits, u: u_ty, l: lhs)
         }
-        default {
-            throw protocol.not_yet(op, "metal printer: wrap op `§` is not implemented"(op))
-        }
+        default then throw protocol.not_yet(op, "metal printer: wrap op `§` is not implemented"(op))
     }
 }
 
@@ -703,13 +607,9 @@ fn strip_wide_converts(msl_writer.Emitter em, signed id) → signed {
 }
 
 fn axis_from_name(string op) → string {
-    if op ≡ "X" {
-        return "x"
-    }
+    if op ≡ "X" then return "x"
 
-    if op ≡ "Y" {
-        return "y"
-    }
+    if op ≡ "Y" then return "y"
 
     return "z"
 }
@@ -733,17 +633,13 @@ fn match_global_lane_axis(msl_writer.Emitter em, signed lhs_id, signed rhs_id) �
     let body.Node g ← em.node(strip_wide_converts(em, mul.children[0]))
     let body.Node s ← em.node(strip_wide_converts(em, mul.children[1]))
 
-    if ¬ is_gid_gsz_pair(g, s, tid.op) {
-        return ""
-    }
+    if ¬ is_gid_gsz_pair(g, s, tid.op) then return ""
 
     return axis_from_name(tid.op)
 }
 
 fn try_sincos_div(mut msl_writer.Emitter em, signed lhs_id, signed rhs_id) → string {
-    if em.ctx.tier ≢ "Default" {
-        return ""
-    }
+    if em.ctx.tier ≢ "Default" then return ""
 
     let body.Node lhs_node ← em.node(lhs_id)
     let body.Node rhs_node ← em.node(rhs_id)
@@ -759,9 +655,7 @@ fn try_sincos_div(mut msl_writer.Emitter em, signed lhs_id, signed rhs_id) → s
         return ""
     }
 
-    if em.node_type(lhs_node.children[0]).scalar ≢ "F32" {
-        return ""
-    }
+    if em.node_type(lhs_node.children[0]).scalar ≢ "F32" then return ""
 
     em.need("math_sincos_div")
     return "kir_math_sincos_div(v§)"(lv.var)
@@ -780,9 +674,7 @@ fn try_emit_arith_fast(mut msl_writer.Emitter em, body.Node node, signed id) →
     let signed rhs_id ← node.children[1]
     let string sc ← em.node_type(lhs_id).scalar
 
-    if node.op ≡ "Div" {
-        return try_sincos_div(mut em, lhs_id, rhs_id)
-    }
+    if node.op ≡ "Div" then return try_sincos_div(mut em, lhs_id, rhs_id)
 
     if node.op ≡ "Add" and (sc ≡ "U64" or sc ≡ "I64") {
         let string ax ← match_global_lane_axis(em, lhs_id, rhs_id)
@@ -806,9 +698,7 @@ fn try_emit_arith_fast(mut msl_writer.Emitter em, body.Node node, signed id) →
 fn emit_arith(mut msl_writer.Emitter em, body.Node node, signed id) → string ⇥ protocol.EmitError {
     let string fast ← try_emit_arith_fast(mut em, node, id)
 
-    if fast ≢ "" {
-        return fast
-    }
+    if fast ≢ "" then return fast
 
     let signed lhs_id ← node.children[0]
     let signed rhs_id ← node.children[1]
@@ -817,62 +707,28 @@ fn emit_arith(mut msl_writer.Emitter em, body.Node node, signed id) → string �
     let string sc ← em.node_type(lhs_id).scalar
 
     switch node.op {
-        case "Add" {
-            return "(§{l} + §{r})"(l: lhs, r: rhs)
-        }
-        case "Sub" {
-            return "(§{l} - §{r})"(l: lhs, r: rhs)
-        }
-        case "Mul" {
-            return "(§{l} * §{r})"(l: lhs, r: rhs)
-        }
-        case "Div" {
-            return emit_div_or_rem(mut em, "Div", lhs_id, rhs_id, lhs, rhs, sc)
-        }
-        case "Rem" {
-            return emit_div_or_rem(mut em, "Rem", lhs_id, rhs_id, lhs, rhs, sc)
-        }
-        case "BitAnd" {
-            return "(§{l} & §{r})"(l: lhs, r: rhs)
-        }
-        case "BitOr" {
-            return "(§{l} | §{r})"(l: lhs, r: rhs)
-        }
-        case "BitXor" {
-            return "(§{l} ^ §{r})"(l: lhs, r: rhs)
-        }
-        case "Shl" {
-            return emit_shift(em, "Shl", lhs_id, rhs_id, lhs, rhs, sc)
-        }
-        case "Shr" {
-            return emit_shift(em, "Shr", lhs_id, rhs_id, lhs, rhs, sc)
-        }
-        case "And" {
-            return "(§{l} && §{r})"(l: lhs, r: rhs)
-        }
-        case "Or" {
-            return "(§{l} || §{r})"(l: lhs, r: rhs)
-        }
-        default {
-            return emit_wrap_arith(em, node.op, rhs_id, lhs, rhs, sc)
-        }
+        case "Add" then return "(§{l} + §{r})"(l: lhs, r: rhs)
+        case "Sub" then return "(§{l} - §{r})"(l: lhs, r: rhs)
+        case "Mul" then return "(§{l} * §{r})"(l: lhs, r: rhs)
+        case "Div" then return emit_div_or_rem(mut em, "Div", lhs_id, rhs_id, lhs, rhs, sc)
+        case "Rem" then return emit_div_or_rem(mut em, "Rem", lhs_id, rhs_id, lhs, rhs, sc)
+        case "BitAnd" then return "(§{l} & §{r})"(l: lhs, r: rhs)
+        case "BitOr" then return "(§{l} | §{r})"(l: lhs, r: rhs)
+        case "BitXor" then return "(§{l} ^ §{r})"(l: lhs, r: rhs)
+        case "Shl" then return emit_shift(em, "Shl", lhs_id, rhs_id, lhs, rhs, sc)
+        case "Shr" then return emit_shift(em, "Shr", lhs_id, rhs_id, lhs, rhs, sc)
+        case "And" then return "(§{l} && §{r})"(l: lhs, r: rhs)
+        case "Or" then return "(§{l} || §{r})"(l: lhs, r: rhs)
+        default then return emit_wrap_arith(em, node.op, rhs_id, lhs, rhs, sc)
     }
 }
 
 fn overflow_helper_name(string op) → string {
     switch op {
-        case "Add" {
-            return "kir_add_overflows"
-        }
-        case "Sub" {
-            return "kir_sub_overflows"
-        }
-        case "Mul" {
-            return "kir_mul_overflows"
-        }
-        default {
-            return "kir_shl_overflows"
-        }
+        case "Add" then return "kir_add_overflows"
+        case "Sub" then return "kir_sub_overflows"
+        case "Mul" then return "kir_mul_overflows"
+        default then return "kir_shl_overflows"
     }
 }
 
@@ -890,19 +746,11 @@ fn emit_narrow_overflows(mut msl_writer.Emitter em, body.Node node, string lhs, 
     em.pre("const §{w} §{tb} = static_cast<§{w}>(§{r});"(w: wide, tb: tb, r: rhs))
 
     switch node.op {
-        case "Add" {
-            return "!§{fits}(§{a} + §{b}, §{lo}, §{hi})"(fits: fits, a: ta, b: tb, lo: lo, hi: hi)
-        }
-        case "Sub" {
-            return when signed then "!kir_fits_i64(§{a} - §{b}, §{lo}, §{hi})"(a: ta, b: tb, lo: lo, hi: hi) else "(§{a} < §{b})"(a: ta, b: tb)
-        }
-        case "Mul" {
-            return "!§{fits}(§{a} * §{b}, §{lo}, §{hi})"(fits: fits, a: ta, b: tb, lo: lo, hi: hi)
-        }
+        case "Add" then return "!§{fits}(§{a} + §{b}, §{lo}, §{hi})"(fits: fits, a: ta, b: tb, lo: lo, hi: hi)
+        case "Sub" then return when signed then "!kir_fits_i64(§{a} - §{b}, §{lo}, §{hi})"(a: ta, b: tb, lo: lo, hi: hi) else "(§{a} < §{b})"(a: ta, b: tb)
+        case "Mul" then return "!§{fits}(§{a} * §{b}, §{lo}, §{hi})"(fits: fits, a: ta, b: tb, lo: lo, hi: hi)
         default {
-            if signed {
-                return "(§{b} < 0l || (§{a} != 0l && (§{b} >= §{w}l || !kir_fits_i64(§{a} << §{b}, §{lo}, §{hi}))))"(a: ta, b: tb, w: bits, lo: lo, hi: hi)
-            }
+            if signed then return "(§{b} < 0l || (§{a} != 0l && (§{b} >= §{w}l || !kir_fits_i64(§{a} << §{b}, §{lo}, §{hi}))))"(a: ta, b: tb, w: bits, lo: lo, hi: hi)
 
             return "(§{a} != 0ul && (§{b} >= §{w}ul || !kir_fits_u64(§{a} << §{b}, §{lo}, §{hi})))"(a: ta, b: tb, w: bits, lo: lo, hi: hi)
         }
@@ -964,35 +812,19 @@ fn emit_select(mut msl_writer.Emitter em, signed id) → string ⇥ protocol.Emi
 fn ring_word_symbol(body.Node n) → string {
     if n.kind ≡ "Arith" {
         switch n.op {
-            case "WrapAdd" {
-                return "+"
-            }
-            case "WrapSub" {
-                return "-"
-            }
-            case "WrapMul" {
-                return "*"
-            }
-            default {
-                return ""
-            }
+            case "WrapAdd" then return "+"
+            case "WrapSub" then return "-"
+            case "WrapMul" then return "*"
+            default then return ""
         }
     }
 
     if n.kind ≡ "Word" {
         switch n.op {
-            case "Add" {
-                return "+"
-            }
-            case "Sub" {
-                return "-"
-            }
-            case "Mul" {
-                return "*"
-            }
-            default {
-                return ""
-            }
+            case "Add" then return "+"
+            case "Sub" then return "-"
+            case "Mul" then return "*"
+            default then return ""
         }
     }
 
@@ -1026,21 +858,15 @@ fn is_plain_u32_widen(msl_writer.Emitter em, body.Node n) → bool {
 fn emit_low_u32(mut msl_writer.Emitter em, signed id) → string ⇥ protocol.EmitError {
     let string nested ← try_emit_reduced_word(mut em, id)
 
-    if nested ≢ "" {
-        return nested
-    }
+    if nested ≢ "" then return nested
 
     let string lit ← try_u32_literal(em, id)
 
-    if lit ≢ "" {
-        return lit
-    }
+    if lit ≢ "" then return lit
 
     let body.Node n ← em.node(id)
 
-    if is_plain_u32_widen(em, n) {
-        return emit(mut em, n.children[0])
-    }
+    if is_plain_u32_widen(em, n) then return emit(mut em, n.children[0])
 
     let string sc ← em.node_type(id).scalar
     let string raw ← emit(mut em, id)
@@ -1078,13 +904,9 @@ fn try_narrow_int_to_f32(msl_writer.Emitter em, body.Node node, signed src_id, s
         return ""
     }
 
-    if em.facts.proven_in_i32(src_id) {
-        return "static_cast<float>(static_cast<int>(§))"(val)
-    }
+    if em.facts.proven_in_i32(src_id) then return "static_cast<float>(static_cast<int>(§))"(val)
 
-    if em.facts.proven_in_u32(src_id) {
-        return "static_cast<float>(static_cast<uint>(§))"(val)
-    }
+    if em.facts.proven_in_u32(src_id) then return "static_cast<float>(static_cast<uint>(§))"(val)
 
     return ""
 }
@@ -1095,18 +917,14 @@ fn emit_convert(mut msl_writer.Emitter em, body.Node node) → string ⇥ protoc
     if (node.ty ≡ "U32" or node.ty ≡ "I32") and (node.policy ≡ "Plain" or node.policy ≡ "Wrapping") {
         let string reduced ← try_emit_reduced_word(mut em, src_id)
 
-        if reduced ≢ "" {
-            return when node.ty ≡ "U32" then reduced else "as_type<int>(§)"(reduced)
-        }
+        if reduced ≢ "" then return when node.ty ≡ "U32" then reduced else "as_type<int>(§)"(reduced)
     }
 
     let string src_sc ← em.node_type(src_id).scalar
     let string val ← emit(mut em, src_id)
     let string narrow_fp ← try_narrow_int_to_f32(em, node, src_id, src_sc, val)
 
-    if narrow_fp ≢ "" {
-        return narrow_fp
-    }
+    if narrow_fp ≢ "" then return narrow_fp
 
     let _ pol ← msl_policy.PolicySpec { kind ← node.policy, ranged ← node.policy_ranged, lo ← node.policy_lo, hi ← node.policy_hi, rounding ← node.rounding }
     let _ req ← msl_policy.ConvertRequest { val ← val, src_ty ← src_sc, dst_ty ← node.ty, policy ← pol }
@@ -1169,9 +987,7 @@ fn emit_dot(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.E
     let string b ← emit(mut em, node.children[1])
     let msl_types.ValueType vt ← em.node_type(a_id)
 
-    if msl_types.is_float(vt.scalar) {
-        return "dot(§{a}, §{b})"(a: a, b: b)
-    }
+    if msl_types.is_float(vt.scalar) then return "dot(§{a}, §{b})"(a: a, b: b)
 
     let string ta ← em.tmp()
     let string tb ← em.tmp()
@@ -1179,62 +995,32 @@ fn emit_dot(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.E
     em.pre("const §{ty} §{t} = §{v};"(ty: vec_ty, t: ta, v: a))
     em.pre("const §{ty} §{t} = §{v};"(ty: vec_ty, t: tb, v: b))
 
-    if node.width ≡ "W2" {
-        return "((§{a}).x * (§{b}).x + (§{a}).y * (§{b}).y)"(a: ta, b: tb)
-    }
+    if node.width ≡ "W2" then return "((§{a}).x * (§{b}).x + (§{a}).y * (§{b}).y)"(a: ta, b: tb)
 
     return "(((§{a}).x * (§{b}).x + (§{a}).y * (§{b}).y) + ((§{a}).z * (§{b}).z + (§{a}).w * (§{b}).w))"(a: ta, b: tb)
 }
 
 fn emit_coop_expr(mut msl_writer.Emitter em, body.Node node, signed id) → string ⇥ protocol.EmitError {
     switch node.kind {
-        case "SubgroupLane" {
-            return "kir_sl"
-        }
-        case "SubgroupWidth" {
-            return "32u"
-        }
-        case "SubgroupBroadcast" {
-            return emit_subgroup_exchange(mut em, node, true)
-        }
-        case "SubgroupShuffle" {
-            return emit_subgroup_exchange(mut em, node, false)
-        }
-        case "WorkgroupBroadcast" {
-            return emit_workgroup_broadcast(mut em, node, id)
-        }
-        case "Dot" {
-            return emit_dot(mut em, node)
-        }
-        default {
-            throw protocol.not_yet(node.kind, "metal printer: expression `§` is not implemented yet"(node.kind))
-        }
+        case "SubgroupLane" then return "kir_sl"
+        case "SubgroupWidth" then return "32u"
+        case "SubgroupBroadcast" then return emit_subgroup_exchange(mut em, node, true)
+        case "SubgroupShuffle" then return emit_subgroup_exchange(mut em, node, false)
+        case "WorkgroupBroadcast" then return emit_workgroup_broadcast(mut em, node, id)
+        case "Dot" then return emit_dot(mut em, node)
+        default then throw protocol.not_yet(node.kind, "metal printer: expression `§` is not implemented yet"(node.kind))
     }
 }
 
 fn emit_special(mut msl_writer.Emitter em, body.Node node, signed id) → string ⇥ protocol.EmitError {
     switch node.kind {
-        case "PackedLoad" {
-            return emit_packed_load(mut em, node)
-        }
-        case "Math" {
-            return emit_math_expr(mut em, node)
-        }
-        case "FloatFromBits" {
-            return emit_float_from_bits(mut em, node)
-        }
-        case "FloatToBits" {
-            return emit_float_to_bits(mut em, node)
-        }
-        case "IntDot" {
-            return emit_int_dot(mut em, node)
-        }
-        case "Decimal" {
-            return emit_decimal_expr(mut em, node)
-        }
-        default {
-            return emit_coop_expr(mut em, node, id)
-        }
+        case "PackedLoad" then return emit_packed_load(mut em, node)
+        case "Math" then return emit_math_expr(mut em, node)
+        case "FloatFromBits" then return emit_float_from_bits(mut em, node)
+        case "FloatToBits" then return emit_float_to_bits(mut em, node)
+        case "IntDot" then return emit_int_dot(mut em, node)
+        case "Decimal" then return emit_decimal_expr(mut em, node)
+        default then return emit_coop_expr(mut em, node, id)
     }
 }
 
@@ -1242,91 +1028,43 @@ fn emit_compound(mut msl_writer.Emitter em, signed id) → string ⇥ protocol.E
     let body.Node node ← em.node(id)
 
     switch node.kind {
-        case "Load" {
-            return emit_load(mut em, node)
-        }
-        case "Extract" {
-            return "(§{vec}).§{lane}"(vec: emit(mut em, node.children[0]), lane: lane_field(node.axis))
-        }
-        case "Pack" {
-            return emit_pack(mut em, node)
-        }
-        case "Unary" {
-            return emit_unary(mut em, node)
-        }
-        case "Arith" {
-            return emit_arith(mut em, node, id)
-        }
-        case "Compare" {
-            return "(§{l} §{op} §{r})"(l: emit(mut em, node.children[0]), op: compare_op(node.op), r: emit(mut em, node.children[1]))
-        }
-        case "Fma" {
-            return emit_fma(mut em, node)
-        }
-        case "Select" {
-            return emit_select(mut em, id)
-        }
-        case "Convert" {
-            return emit_convert(mut em, node)
-        }
-        case "Bitcast" {
-            return "as_type<§{ty}>(§{v})"(ty: msl_types.msl_scalar(node.ty), v: emit(mut em, node.children[0]))
-        }
-        case "MulHi" {
-            return "mulhi(§{a}, §{b})"(a: emit(mut em, node.children[0]), b: emit(mut em, node.children[1]))
-        }
+        case "Load" then return emit_load(mut em, node)
+        case "Extract" then return "(§{vec}).§{lane}"(vec: emit(mut em, node.children[0]), lane: lane_field(node.axis))
+        case "Pack" then return emit_pack(mut em, node)
+        case "Unary" then return emit_unary(mut em, node)
+        case "Arith" then return emit_arith(mut em, node, id)
+        case "Compare" then return "(§{l} §{op} §{r})"(l: emit(mut em, node.children[0]), op: compare_op(node.op), r: emit(mut em, node.children[1]))
+        case "Fma" then return emit_fma(mut em, node)
+        case "Select" then return emit_select(mut em, id)
+        case "Convert" then return emit_convert(mut em, node)
+        case "Bitcast" then return "as_type<§{ty}>(§{v})"(ty: msl_types.msl_scalar(node.ty), v: emit(mut em, node.children[0]))
+        case "MulHi" then return "mulhi(§{a}, §{b})"(a: emit(mut em, node.children[0]), b: emit(mut em, node.children[1]))
         case "Word" {
             let signed rhs_id ← node.children[1]
             let string lhs ← emit(mut em, node.children[0])
             let string rhs ← emit(mut em, rhs_id)
             return emit_wrap_arith(em, "Wrap§"(node.op), rhs_id, lhs, rhs, node.ty)
         }
-        case "Overflows" {
-            return emit_overflows(mut em, node)
-        }
-        default {
-            return emit_special(mut em, node, id)
-        }
+        case "Overflows" then return emit_overflows(mut em, node)
+        default then return emit_special(mut em, node, id)
     }
 }
 
-@ public {}
+@ public
 fn emit(mut msl_writer.Emitter em, signed id) → string ⇥ protocol.EmitError {
     let body.Node node ← em.node(id)
 
     switch node.kind {
-        case "Const" {
-            return emit_const(node)
-        }
-        case "Var" {
-            return "v§"(node.var)
-        }
-        case "ThreadId" {
-            return "kir_tid.§"(axis_field(node.op))
-        }
-        case "GroupId" {
-            return "kir_gid.§"(axis_field(node.op))
-        }
-        case "GroupSize" {
-            return "kir_gsz.§"(axis_field(node.op))
-        }
-        case "ExtentOf" {
-            return msl_bindings.emit_extent_read(em.ctx, node.text, node.axis)
-        }
-        case "ScalarOf" {
-            return emit_scalar_of(em, node.text)
-        }
-        case "RangeOf" {
-            return emit_range_of(em.ctx, node.text)
-        }
-        case "SlabOriginOf" {
-            return emit_slab_origin_of(em.ctx, node.text)
-        }
-        case "FieldOf" {
-            return emit_field_of(em.ctx, node.text, node.op)
-        }
-        default {
-            return emit_compound(mut em, id)
-        }
+        case "Const" then return emit_const(node)
+        case "Var" then return "v§"(node.var)
+        case "ThreadId" then return "kir_tid.§"(axis_field(node.op))
+        case "GroupId" then return "kir_gid.§"(axis_field(node.op))
+        case "GroupSize" then return "kir_gsz.§"(axis_field(node.op))
+        case "ExtentOf" then return msl_bindings.emit_extent_read(em.ctx, node.text, node.axis)
+        case "ScalarOf" then return emit_scalar_of(em, node.text)
+        case "RangeOf" then return emit_range_of(em.ctx, node.text)
+        case "SlabOriginOf" then return emit_slab_origin_of(em.ctx, node.text)
+        case "FieldOf" then return emit_field_of(em.ctx, node.text, node.op)
+        default then return emit_compound(mut em, id)
     }
 }

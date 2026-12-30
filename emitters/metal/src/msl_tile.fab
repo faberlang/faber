@@ -18,15 +18,9 @@ fn frag_matrix_type(string elem, signed m, signed n) → string ⇥ protocol.Emi
     require m ≡ 8 and n ≡ 8 throw protocol.refusal("unsupported", "metal_unsupported_frag_shape", "§{m}x§{n}"(m: m, n: n), "metal printer: simdgroup_matrix only supports 8x8 fragments")
 
     switch elem {
-        case "F32" {
-            return "simdgroup_float8x8"
-        }
-        case "F16" {
-            return "simdgroup_half8x8"
-        }
-        default {
-            throw protocol.refusal("unsupported", "metal_unsupported_frag_elem", elem, "metal printer: simdgroup_matrix element type `§` is not supported"(elem))
-        }
+        case "F32" then return "simdgroup_float8x8"
+        case "F16" then return "simdgroup_half8x8"
+        default then throw protocol.refusal("unsupported", "metal_unsupported_frag_elem", elem, "metal printer: simdgroup_matrix element type `§` is not supported"(elem))
     }
 }
 
@@ -39,7 +33,7 @@ fn frag_ident(signed frag_id) → string {
     return "kir_frag§"(frag_id)
 }
 
-@ public {}
+@ public
 fn emit_frag_fill(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ protocol.EmitError {
     let body.FragMeta meta ← em.decoded.frags[stmt.meta]
     let string mat_ty ← frag_acc_type(meta.elem, meta.m, meta.n)
@@ -55,7 +49,7 @@ fn emit_frag_fill(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ protoc
     em.line("§{id} = make_filled_simdgroup_matrix<float, 8>(§{v});"(id: ident, v: val))
 }
 
-@ public {}
+@ public
 fn emit_frag_load(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ protocol.EmitError {
     let body.FragMeta meta ← em.decoded.frags[stmt.meta]
     let string mat_ty ← frag_matrix_type(meta.elem, meta.m, meta.n)
@@ -78,7 +72,7 @@ fn emit_frag_load(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ protoc
     em.line("simdgroup_load(§{id}, &§{b}[§{i}], static_cast<ulong>(§{p}));"(id: ident, b: base, i: idx, p: pitch))
 }
 
-@ public {}
+@ public
 fn emit_tile_mma(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ protocol.EmitError {
     let body.FragMeta meta ← em.decoded.frags[stmt.meta]
     let _ ? ← frag_matrix_type(meta.elem, meta.m, meta.n)
@@ -101,9 +95,7 @@ fn emit_exp_call(mut msl_writer.Emitter em, string arg) → string {
 # Loads an 8-element column bias vector into every row of a fragment using a
 # zero-stride hardware `simdgroup_load`, avoiding threadgroup staging and barriers.
 fn emit_bias_frag(mut msl_writer.Emitter em, signed bias_place_id, string frag_var, string iter_var) → string ⇥ protocol.EmitError {
-    if bias_place_id ≺ 0 {
-        return ""
-    }
+    if bias_place_id ≺ 0 then return ""
 
     let body.Node bp ← em.node(bias_place_id)
     let string bbase ← em.place_ident(bp)
@@ -123,9 +115,7 @@ fn emit_bias_frag(mut msl_writer.Emitter em, signed bias_place_id, string frag_v
 }
 
 fn add_optional_bias(string val_expr, string bias_expr) → string {
-    if bias_expr ≡ "" {
-        return val_expr
-    }
+    if bias_expr ≡ "" then return val_expr
 
     return "(§{v} + §{b})"(v: val_expr, b: bias_expr)
 }
@@ -175,9 +165,7 @@ fn emit_epilogue_elem(mut msl_writer.Emitter em, body.EpilogueMeta ep, string ta
             let string ex ← emit_exp_call(mut em, "-§_v"(tag))
             em.line("§{el} = §{t}_v / (1.0f + §{e});"(el: elem_ref, t: tag, e: ex))
         }
-        case "Bias" {
-            em.line("§{el} = §{el} + §{b};"(el: elem_ref, b: bias_a))
-        }
+        case "Bias" then em.line("§{el} = §{el} + §{b};"(el: elem_ref, b: bias_a))
         case "BiasSilu" {
             em.line("const float §{t}_v = §{el} + §{b};"(t: tag, el: elem_ref, b: bias_a))
             let string ex ← emit_exp_call(mut em, "-§_v"(tag))
@@ -197,9 +185,7 @@ fn emit_epilogue_elem(mut msl_writer.Emitter em, body.EpilogueMeta ep, string ta
             let string ex ← emit_exp_call(mut em, "-§_vb"(tag))
             em.line("§{el} = §{t}_va * (1.0f / (1.0f + §{e}));"(el: elem_ref, t: tag, e: ex))
         }
-        default {
-            throw protocol.not_yet(ep.kind, "metal printer: fragment epilogue `§` is not implemented"(ep.kind))
-        }
+        default then throw protocol.not_yet(ep.kind, "metal printer: fragment epilogue `§` is not implemented"(ep.kind))
     }
 }
 
@@ -217,9 +203,7 @@ fn emit_frag_store_raw(mut msl_writer.Emitter em, string acc_id, string dst_sc, 
         return
     }
 
-    if dst_sc ≢ "F32" {
-        throw protocol.refusal("unsupported", "metal_unsupported_frag_store_elem", dst_sc, "metal printer: simdgroup_store element type `§` is not supported"(dst_sc))
-    }
+    if dst_sc ≢ "F32" then throw protocol.refusal("unsupported", "metal_unsupported_frag_store_elem", dst_sc, "metal printer: simdgroup_store element type `§` is not supported"(dst_sc))
 
     em.line("simdgroup_store(§{f}, &§{b}[§{i}], static_cast<ulong>(§{p}));"(f: acc_id, b: base, i: idx, p: pitch))
 }
@@ -248,7 +232,7 @@ fn emit_frag_epilogue(mut msl_writer.Emitter em, string acc_id, body.EpilogueMet
     em.line("}")
 }
 
-@ public {}
+@ public
 fn emit_frag_store(mut msl_writer.Emitter em, body.Node stmt, signed stmt_id) → void ⇥ protocol.EmitError {
     let body.FragMeta meta ← em.decoded.frags[stmt.meta]
     let signed place_id ← stmt.children[0]
@@ -278,7 +262,7 @@ fn emit_frag_store(mut msl_writer.Emitter em, body.Node stmt, signed stmt_id) �
     emit_frag_store_raw(mut em, acc_id, dst_sc, base, idx, pitch, "st§"(stmt_id))
 }
 
-@ public {}
+@ public
 fn emit_matmul2d(mut msl_writer.Emitter em, body.Node stmt, signed stmt_id) → void ⇥ protocol.EmitError {
     require em.ctx.target ≡ "metal4" throw protocol.refusal("unsupported", "metal_unsupported_matmul2d", "Matmul2d", "metal printer: Matmul2d requires target metal4")
     let body.Matmul2dMeta meta ← em.decoded.matmuls[stmt.meta]
@@ -318,7 +302,7 @@ fn emit_matmul2d(mut msl_writer.Emitter em, body.Node stmt, signed stmt_id) → 
     em.line("}")
 }
 
-@ public {}
+@ public
 fn collect_tile_helpers(map<string, bool> flags, mut list<msl_helpers.HelperBlock> out) → void {
     if flags.has("mpp_header") {
         out.append(mpp_header_helper())

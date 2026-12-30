@@ -76,9 +76,7 @@ fn use_fast_math(msl_writer.Emitter em) → bool {
 }
 
 fn emit_unary_math(mut msl_writer.Emitter em, string flag, string op_name, string arg) → string {
-    if use_fast_math(em) {
-        return "fast::§{op}(§{x})"(op: op_name, x: arg)
-    }
+    if use_fast_math(em) then return "fast::§{op}(§{x})"(op: op_name, x: arg)
 
     if em.ctx.determinism ≡ "Deterministic" {
         em.need(flag)
@@ -94,9 +92,7 @@ fn emit_trig(mut msl_writer.Emitter em, string func, list<string> args) → stri
 
     switch func {
         case "Sin" {
-            if fast {
-                return "fast::sin(§)"(args[0])
-            }
+            if fast then return "fast::sin(§)"(args[0])
 
             if det {
                 em.need("math_sincos")
@@ -106,9 +102,7 @@ fn emit_trig(mut msl_writer.Emitter em, string func, list<string> args) → stri
             return "precise::sin(§)"(args[0])
         }
         case "Cos" {
-            if fast {
-                return "fast::cos(§)"(args[0])
-            }
+            if fast then return "fast::cos(§)"(args[0])
 
             if det {
                 em.need("math_sincos")
@@ -132,9 +126,7 @@ fn emit_trig(mut msl_writer.Emitter em, string func, list<string> args) → stri
             return "kir_math_sincos_precise(§)"(args[0])
         }
         case "Atan2" {
-            if fast {
-                return "fast::atan2(§{y}, §{x})"(y: args[0], x: args[1])
-            }
+            if fast then return "fast::atan2(§{y}, §{x})"(y: args[0], x: args[1])
 
             if det {
                 em.need("math_atan2")
@@ -143,37 +135,23 @@ fn emit_trig(mut msl_writer.Emitter em, string func, list<string> args) → stri
 
             return "precise::atan2(§{y}, §{x})"(y: args[0], x: args[1])
         }
-        default {
-            throw protocol.not_yet(func, "metal printer: math function `§` is not implemented"(func))
-        }
+        default then throw protocol.not_yet(func, "metal printer: math function `§` is not implemented"(func))
     }
 }
 
 fn emit_transcendental(mut msl_writer.Emitter em, string func, list<string> args) → string ⇥ protocol.EmitError {
     switch func {
-        case "Exp" {
-            return emit_unary_math(mut em, "math_exp", "exp", args[0])
-        }
-        case "Exp2" {
-            return emit_unary_math(mut em, "math_exp2", "exp2", args[0])
-        }
-        case "Log" {
-            return emit_unary_math(mut em, "math_log", "log", args[0])
-        }
-        case "Log2" {
-            return emit_unary_math(mut em, "math_log2", "log2", args[0])
-        }
-        case "Tanh" {
-            return emit_unary_math(mut em, "math_tanh", "tanh", args[0])
-        }
+        case "Exp" then return emit_unary_math(mut em, "math_exp", "exp", args[0])
+        case "Exp2" then return emit_unary_math(mut em, "math_exp2", "exp2", args[0])
+        case "Log" then return emit_unary_math(mut em, "math_log", "log", args[0])
+        case "Log2" then return emit_unary_math(mut em, "math_log2", "log2", args[0])
+        case "Tanh" then return emit_unary_math(mut em, "math_tanh", "tanh", args[0])
         case "Erf" {
             em.need("math_erf")
             return "kir_math_erf(§)"(args[0])
         }
         case "Pow" {
-            if use_fast_math(em) {
-                return "fast::pow(§{x}, §{y})"(x: args[0], y: args[1])
-            }
+            if use_fast_math(em) then return "fast::pow(§{x}, §{y})"(x: args[0], y: args[1])
 
             if em.ctx.determinism ≡ "Deterministic" {
                 em.need("math_pow")
@@ -182,77 +160,41 @@ fn emit_transcendental(mut msl_writer.Emitter em, string func, list<string> args
 
             return "precise::pow(§{x}, §{y})"(x: args[0], y: args[1])
         }
-        default {
-            return emit_trig(mut em, func, args)
-        }
+        default then return emit_trig(mut em, func, args)
     }
 }
 
 fn emit_ldexp_inline(string x_expr, string k_expr, string k_scalar) → string {
     switch k_scalar {
-        case "I32" {
-            return "ldexp(§{x}, clamp(§{k}, -2048, 2048))"(x: x_expr, k: k_expr)
-        }
-        case "U32" {
-            return "ldexp(§{x}, int(min(§{k}, 2048u)))"(x: x_expr, k: k_expr)
-        }
-        case "I64" {
-            return "ldexp(§{x}, int(clamp(§{k}, -2048l, 2048l)))"(x: x_expr, k: k_expr)
-        }
-        case "U64" {
-            return "ldexp(§{x}, int(min(§{k}, 2048ul)))"(x: x_expr, k: k_expr)
-        }
-        case "I16" {
-            return "ldexp(§{x}, int(§{k}))"(x: x_expr, k: k_expr)
-        }
-        case "I8" {
-            return "ldexp(§{x}, int(§{k}))"(x: x_expr, k: k_expr)
-        }
-        default {
-            return "ldexp(§{x}, int(min(uint(§{k}), 2048u)))"(x: x_expr, k: k_expr)
-        }
+        case "I32" then return "ldexp(§{x}, clamp(§{k}, -2048, 2048))"(x: x_expr, k: k_expr)
+        case "U32" then return "ldexp(§{x}, int(min(§{k}, 2048u)))"(x: x_expr, k: k_expr)
+        case "I64" then return "ldexp(§{x}, int(clamp(§{k}, -2048l, 2048l)))"(x: x_expr, k: k_expr)
+        case "U64" then return "ldexp(§{x}, int(min(§{k}, 2048ul)))"(x: x_expr, k: k_expr)
+        case "I16" then return "ldexp(§{x}, int(§{k}))"(x: x_expr, k: k_expr)
+        case "I8" then return "ldexp(§{x}, int(§{k}))"(x: x_expr, k: k_expr)
+        default then return "ldexp(§{x}, int(min(uint(§{k}), 2048u)))"(x: x_expr, k: k_expr)
     }
 }
 
-@ public {}
+@ public
 fn emit_math(mut msl_writer.Emitter em, body.Node node, list<string> args, string arg0_scalar, string arg1_scalar) → string ⇥ protocol.EmitError {
     let bool fast ← use_fast_math(em)
 
     switch node.op {
-        case "PointwiseExtremum" {
-            return "(§)"(args[0])
-        }
-        case "Abs" {
-            return when arg0_scalar ≡ "I32" then "abs(§)"(args[0]) else "fabs(§)"(args[0])
-        }
-        case "Floor" {
-            return "floor(§)"(args[0])
-        }
-        case "Ceil" {
-            return "ceil(§)"(args[0])
-        }
-        case "Trunc" {
-            return "trunc(§)"(args[0])
-        }
-        case "Sqrt" {
-            return when fast then "fast::sqrt(§)"(args[0]) else "precise::sqrt(§)"(args[0])
-        }
-        case "Rsqrt" {
-            return when fast then "fast::rsqrt(§)"(args[0]) else "(1.0f / precise::sqrt(§))"(args[0])
-        }
-        case "Fmod" {
-            return "fmod(§{x}, §{y})"(x: args[0], y: args[1])
-        }
+        case "PointwiseExtremum" then return "(§)"(args[0])
+        case "Abs" then return when arg0_scalar ≡ "I32" then "abs(§)"(args[0]) else "fabs(§)"(args[0])
+        case "Floor" then return "floor(§)"(args[0])
+        case "Ceil" then return "ceil(§)"(args[0])
+        case "Trunc" then return "trunc(§)"(args[0])
+        case "Sqrt" then return when fast then "fast::sqrt(§)"(args[0]) else "precise::sqrt(§)"(args[0])
+        case "Rsqrt" then return when fast then "fast::rsqrt(§)"(args[0]) else "(1.0f / precise::sqrt(§))"(args[0])
+        case "Fmod" then return "fmod(§{x}, §{y})"(x: args[0], y: args[1])
         case "Hypot" {
             em.need("math_hypot")
             return "kir_math_hypot(§{y}, §{x})"(y: args[0], x: args[1])
         }
-        case "Ldexp" {
-            return emit_ldexp_inline(args[0], args[1], arg1_scalar)
-        }
-        default {
-            return emit_transcendental(mut em, node.op, args)
-        }
+        case "Ldexp" then return emit_ldexp_inline(args[0], args[1], arg1_scalar)
+        default then return emit_transcendental(mut em, node.op, args)
     }
 }
 
@@ -326,7 +268,7 @@ fn collect_trig_misc_helpers(map<string, bool> flags, mut list<msl_helpers.Helpe
     }
 }
 
-@ public {}
+@ public
 fn collect_math_helpers(map<string, bool> flags, mut list<msl_helpers.HelperBlock> out) → void {
     collect_exp_helpers(flags, mut out)
     collect_log_helpers(flags, mut out)
