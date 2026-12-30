@@ -4948,6 +4948,9 @@ pub(crate) fn write_assign_value(
         };
         return exact::generate_implicit_store(codegen, rhs, target, &site, writer);
     }
+    if super::exact_acc::try_generate_assign_value(codegen, lhs, rhs, writer)? {
+        return Ok(());
+    }
     if register_class_store_copies(codegen, rhs) {
         // A register-class `vector` is a silent value: `b ← a` copies
         // (operator ruling 7b25889f R1). The Go carrier holds its lanes in a

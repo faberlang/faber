@@ -422,3 +422,346 @@ func main() {{
     );
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "ok");
 }
+
+fn bounded_acc_fixture_source() -> &'static str {
+    r"
+functio loop_acc() purus → signatus {
+    sit lista<signatus> edges ← [-300, -129, -128, -1, 0, 1, 127, 128]
+    varia signatus acc ← 0
+    itera ex edges sit x {
+        sit modulus<i8> c ← x ↦ modulus<i8>
+        sit signatus v ← (c ↦ i8) ↦ signatus
+        acc ← (acc * 31 + v) % 1000000007
+    }
+    redde acc
+}
+
+functio loop_acc_neg_inputs() purus → signatus {
+    sit lista<signatus> edges ← [-128, -127, -1]
+    varia signatus acc ← 0
+    itera ex edges sit x {
+        sit modulus<i8> c ← x ↦ modulus<i8>
+        sit signatus v ← (c ↦ i8) ↦ signatus
+        acc ← (acc * 31 + v) % 1000000007
+    }
+    redde acc
+}
+
+functio loop_acc_neg_mul() purus → signatus {
+    sit lista<signatus> edges ← [-128, -1, 0, 1, 127]
+    varia signatus acc ← 0
+    itera ex edges sit x {
+        sit modulus<i8> c ← x ↦ modulus<i8>
+        sit signatus v ← (c ↦ i8) ↦ signatus
+        acc ← (acc * (-31) + v) % 1000000007
+    }
+    redde acc
+}
+
+functio loop_acc_neg_div() purus → signatus {
+    sit lista<signatus> edges ← [-128, -1, 0, 1, 127]
+    varia signatus acc ← 0
+    itera ex edges sit x {
+        sit modulus<i8> c ← x ↦ modulus<i8>
+        sit signatus v ← (c ↦ i8) ↦ signatus
+        acc ← (acc * 31 + v) % (-1000000007)
+    }
+    redde acc
+}
+
+functio loop_acc_sub_commuted() purus → signatus {
+    sit lista<signatus> edges ← [-128, -1, 0, 1, 127]
+    varia signatus acc ← 0
+    itera ex edges sit x {
+        sit modulus<i8> c ← x ↦ modulus<i8>
+        sit signatus v ← (c ↦ i8) ↦ signatus
+        acc ← (acc * 31 - v) % 1000000007
+    }
+    redde acc
+}
+
+functio loop_acc_boundary_mod_minus_one() purus → signatus {
+    sit lista<signatus> edges ← [-128, -1, 0, 1, 127]
+    varia signatus acc ← 1000000006
+    itera ex edges sit x {
+        sit modulus<i8> c ← x ↦ modulus<i8>
+        sit signatus v ← (c ↦ i8) ↦ signatus
+        acc ← (acc * 31 + v) % 1000000007
+    }
+    redde acc
+}
+
+functio loop_acc_boundary_neg_init() purus → signatus {
+    sit lista<signatus> edges ← [-128, -1, 0, 1, 127]
+    varia signatus acc ← -1
+    itera ex edges sit x {
+        sit modulus<i8> c ← x ↦ modulus<i8>
+        sit signatus v ← (c ↦ i8) ↦ signatus
+        acc ← (acc * 31 + v) % 1000000007
+    }
+    redde acc
+}
+
+functio loop_acc_boundary_i64_fit() purus → signatus {
+    sit lista<signatus> edges ← [-128, -1, 0, 1, 127]
+    varia signatus acc ← 297528130221121796
+    itera ex edges sit x {
+        sit modulus<i8> c ← x ↦ modulus<i8>
+        sit signatus v ← (c ↦ i8) ↦ signatus
+        acc ← (acc * 31 + v) % 1000000007
+    }
+    redde acc
+}
+
+functio loop_acc_i64_commuted() purus → i64 {
+    sit lista<signatus> edges ← [-128, -1, 0, 1, 127]
+    varia i64 acc ← 0
+    itera ex edges sit x {
+        sit modulus<i8> c ← x ↦ modulus<i8>
+        sit signatus v ← (c ↦ i8) ↦ signatus
+        acc ← (v + 31 * acc) % 1000000007
+    }
+    redde acc
+}
+
+functio loop_acc_wide_init() purus → signatus {
+    sit lista<signatus> edges ← [-128, -1, 0, 1, 127]
+    varia signatus acc ← 297528130221121797
+    itera ex edges sit x {
+        sit modulus<i8> c ← x ↦ modulus<i8>
+        sit signatus v ← (c ↦ i8) ↦ signatus
+        acc ← (acc * 31 + v) % 1000000007
+    }
+    redde acc
+}
+
+functio loop_acc_wide_max_init() purus → signatus {
+    sit lista<signatus> edges ← [-128, -1, 0, 1, 127]
+    varia signatus acc ← 9223372036854775807
+    itera ex edges sit x {
+        sit modulus<i8> c ← x ↦ modulus<i8>
+        sit signatus v ← (c ↦ i8) ↦ signatus
+        acc ← (acc * 31 + v) % 1000000007
+    }
+    redde acc
+}
+
+functio loop_acc_wide_mul() purus → signatus {
+    sit lista<signatus> edges ← [-128, -1, 0, 1, 127]
+    varia signatus acc ← 0
+    itera ex edges sit x {
+        sit modulus<i8> c ← x ↦ modulus<i8>
+        sit signatus v ← (c ↦ i8) ↦ signatus
+        acc ← (acc * 10000000000 + v) % 1000000007
+    }
+    redde acc
+}
+
+functio loop_acc_wide_addend() purus → signatus {
+    sit lista<signatus> edges ← [-128, -1, 0, 1, 127]
+    varia signatus acc ← 0
+    itera ex edges sit x {
+        varia signatus v ← x
+        acc ← (acc * 31 + v) % 1000000007
+    }
+    redde acc
+}
+
+functio loop_acc_extra_assign() purus → signatus {
+    sit lista<signatus> edges ← [-128, -1, 0, 1, 127]
+    varia signatus acc ← 0
+    acc ← 5
+    itera ex edges sit x {
+        sit modulus<i8> c ← x ↦ modulus<i8>
+        sit signatus v ← (c ↦ i8) ↦ signatus
+        acc ← (acc * 31 + v) % 1000000007
+    }
+    redde acc
+}
+"
+}
+
+#[test]
+fn bounded_mul_add_mod_accumulator_specializes_only_when_proven() {
+    let go = emit_go_source(bounded_acc_fixture_source());
+    let orig = fn_body(&go, "loop_acc");
+    assert!(
+        orig.contains("var l_acc int64 = 0"),
+        "signed literal local must keep int64 carrier:\n{orig}"
+    );
+    for specialized in [
+        "loop_acc",
+        "loop_acc_neg_inputs",
+        "loop_acc_neg_mul",
+        "loop_acc_neg_div",
+        "loop_acc_sub_commuted",
+        "loop_acc_boundary_mod_minus_one",
+        "loop_acc_boundary_neg_init",
+        "loop_acc_boundary_i64_fit",
+        "loop_acc_i64_commuted",
+    ] {
+        let body = fn_body(&go, specialized);
+        assert!(
+            !body.contains("Inf"),
+            "{specialized} must avoid Inf helpers:\n{body}"
+        );
+        assert!(
+            !body.contains("ExactMul")
+                && !body.contains("ExactAdd")
+                && !body.contains("ExactMod")
+                && !body.contains("ExactStore"),
+            "{specialized} must avoid ExactX arithmetic/store helpers:\n{body}"
+        );
+        assert!(
+            body.contains("if __r < 0 { __r +=") || body.contains("if __r > 0 { __r +="),
+            "{specialized} must adjust for floor remainder:\n{body}"
+        );
+    }
+    assert!(
+        fn_body(&go, "loop_acc_neg_div").contains("if __r > 0 { __r += (-1000000007) }"),
+        "negative divisor must adjust positive remainders downward:\n{}",
+        fn_body(&go, "loop_acc_neg_div")
+    );
+    assert!(
+        orig.contains(
+            "__r := (__a*31 + __v) % 1000000007; if __r < 0 { __r += 1000000007 }; return __r"
+        ),
+        "unexpected emitted loop_acc body:\n{orig}"
+    );
+    assert!(
+        fn_body(&go, "loop_acc_i64_commuted").contains(
+            "__r := (__v + 31*__a) % 1000000007; if __r < 0 { __r += 1000000007 }; return __r"
+        ),
+        "unexpected emitted commuted body:\n{}",
+        fn_body(&go, "loop_acc_i64_commuted")
+    );
+    for unproved in [
+        "loop_acc_wide_init",
+        "loop_acc_wide_max_init",
+        "loop_acc_wide_mul",
+        "loop_acc_wide_addend",
+        "loop_acc_extra_assign",
+    ] {
+        let body = fn_body(&go, unproved);
+        assert!(
+            body.contains("rt.InfMul(")
+                && body.contains("rt.InfAdd(")
+                && body.contains("rt.InfMod("),
+            "{unproved} must stay on exact Inf arithmetic:\n{body}"
+        );
+    }
+}
+
+#[test]
+fn bounded_mul_add_mod_accumulator_matches_big_int_reference() {
+    if std::process::Command::new("go")
+        .arg("version")
+        .output()
+        .is_err()
+    {
+        return;
+    }
+    let emitted = emit_go_source(bounded_acc_fixture_source());
+    let harness = format!(
+        r#"package main
+
+import (
+    "fmt"
+    "math/big"
+    "strconv"
+    rt "faber/rt"
+)
+
+var _ = rt.ExactI
+
+{emitted}
+
+func refLoop(edges []int64, init int64, mul int64, div int64, sub bool, wrap bool) int64 {{
+    acc := big.NewInt(init)
+    k := big.NewInt(mul)
+    d := big.NewInt(div)
+    for _, x := range edges {{
+        var v int64
+        if wrap {{
+            v = int64(int8(x))
+        }} else {{
+            v = x
+        }}
+        prod := new(big.Int).Mul(acc, k)
+        vb := big.NewInt(v)
+        var sum *big.Int
+        if sub {{
+            sum = new(big.Int).Sub(prod, vb)
+        }} else {{
+            sum = new(big.Int).Add(prod, vb)
+        }}
+        rem := new(big.Int).Rem(sum, d)
+        if rem.Sign() != 0 && (rem.Sign() < 0) != (d.Sign() < 0) {{
+            rem.Add(rem, d)
+        }}
+        acc = rem
+    }}
+    return acc.Int64()
+}}
+
+func main() {{
+    edgesOrig := []int64{{-300, -129, -128, -1, 0, 1, 127, 128}}
+    edgesNeg := []int64{{-128, -127, -1}}
+    edgesSmall := []int64{{-128, -1, 0, 1, 127}}
+    cases := []struct {{
+        name string
+        got  int64
+        want int64
+    }}{{
+        {{"loop_acc", loop_acc(), refLoop(edgesOrig, 0, 31, 1000000007, false, true)}},
+        {{"loop_acc_neg_inputs", loop_acc_neg_inputs(), refLoop(edgesNeg, 0, 31, 1000000007, false, true)}},
+        {{"loop_acc_neg_mul", loop_acc_neg_mul(), refLoop(edgesSmall, 0, -31, 1000000007, false, true)}},
+        {{"loop_acc_neg_div", loop_acc_neg_div(), refLoop(edgesSmall, 0, 31, -1000000007, false, true)}},
+        {{"loop_acc_sub_commuted", loop_acc_sub_commuted(), refLoop(edgesSmall, 0, 31, 1000000007, true, true)}},
+        {{"loop_acc_boundary_mod_minus_one", loop_acc_boundary_mod_minus_one(), refLoop(edgesSmall, 1000000006, 31, 1000000007, false, true)}},
+        {{"loop_acc_boundary_neg_init", loop_acc_boundary_neg_init(), refLoop(edgesSmall, -1, 31, 1000000007, false, true)}},
+        {{"loop_acc_boundary_i64_fit", loop_acc_boundary_i64_fit(), refLoop(edgesSmall, 297528130221121796, 31, 1000000007, false, true)}},
+        {{"loop_acc_i64_commuted", loop_acc_i64_commuted(), refLoop(edgesSmall, 0, 31, 1000000007, false, true)}},
+        {{"loop_acc_wide_init", loop_acc_wide_init(), refLoop(edgesSmall, 297528130221121797, 31, 1000000007, false, true)}},
+        {{"loop_acc_wide_max_init", loop_acc_wide_max_init(), refLoop(edgesSmall, 9223372036854775807, 31, 1000000007, false, true)}},
+        {{"loop_acc_wide_mul", loop_acc_wide_mul(), refLoop(edgesSmall, 0, 10000000000, 1000000007, false, true)}},
+        {{"loop_acc_wide_addend", loop_acc_wide_addend(), refLoop(edgesSmall, 0, 31, 1000000007, false, false)}},
+        {{"loop_acc_extra_assign", loop_acc_extra_assign(), refLoop(edgesSmall, 5, 31, 1000000007, false, true)}},
+    }}
+    for _, tc := range cases {{
+        if tc.got != tc.want {{
+            panic(fmt.Sprintf("%s: got %d, want %d", tc.name, tc.got, tc.want))
+        }}
+    }}
+    fmt.Printf("ok loop_acc=%d\n", loop_acc())
+}}
+"#
+    );
+    let dir = tempfile::tempdir().expect("tempdir");
+    let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime");
+    std::fs::write(
+        dir.path().join("go.mod"),
+        format!(
+            "module test\n\ngo 1.22\nrequire faber/rt v0.0.0\nreplace faber/rt => {}\n",
+            runtime.display()
+        ),
+    )
+    .expect("write go.mod");
+    std::fs::write(dir.path().join("main.go"), harness).expect("write main.go");
+    let run = std::process::Command::new("go")
+        .args(["run", "."])
+        .current_dir(dir.path())
+        .output()
+        .expect("go run");
+    assert!(
+        run.status.success(),
+        "stderr:\n{}\nstdout:\n{}",
+        String::from_utf8_lossy(&run.stderr),
+        String::from_utf8_lossy(&run.stdout)
+    );
+    let out = String::from_utf8_lossy(&run.stdout);
+    assert!(
+        out.contains("ok loop_acc=492504238"),
+        "unexpected output: {out}"
+    );
+}

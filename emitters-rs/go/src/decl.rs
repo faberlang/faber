@@ -169,6 +169,8 @@ fn generate_function_as(
         } else {
             None
         };
+        let previous_bounded_acc = codegen
+            .replace_bounded_acc_updates(crate::expr::exact_acc::analyze_block(codegen, body));
         let result = write_function_body_scoped(
             codegen,
             func,
@@ -214,6 +216,7 @@ fn generate_function_as(
                 }
             },
         );
+        codegen.replace_bounded_acc_updates(previous_bounded_acc);
         if func.is_kernel {
             codegen.replace_kernel_name(previous_kernel_name);
         }
