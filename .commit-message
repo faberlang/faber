@@ -1,3 +1,8 @@
-Derive Ed25519 public keys from seeds
+Fix Python emitter d64 sqrt and store quantization
 
-Add RFC 8032 public-key derivation and corpus vectors.
+Decimal sqrt now roots at max(8, operand scale) instead of scale 0
+for integer-scale operands, preserving wider operand scales, and
+d64 stores (declarations, assignments, returns, int conversions,
+and literals) quantize half-even to 8 decimal places. The decimal
+sqrt expectation in the Python emitter verification suite is
+unchanged because it already matches the ruled corpus oracle.
