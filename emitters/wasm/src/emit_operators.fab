@@ -29,9 +29,13 @@ fn emit_f64_const(mut es.FnState st, signed bits) → void {
 
 @ public
 fn normalize_eq_op(string op) → string {
-    if op ≡ "approx-eq" or op ≡ "strict-eq" then return "eq"
+    if op ≡ "approx-eq" or op ≡ "strict-eq" {
+        return "eq"
+    }
 
-    if op ≡ "approx-not-eq" or op ≡ "strict-not-eq" then return "not-eq"
+    if op ≡ "approx-not-eq" or op ≡ "strict-not-eq" {
+        return "not-eq"
+    }
 
     return op
 }
@@ -73,11 +77,13 @@ fn emit_f64_fuzzy_eq_tail(mut es.FnState st, bool negated) → void {
     let signed a_loc ← st.alloc_local(-1, binary.VAL_F64)
     st.local_set(b_loc)
     st.local_set(a_loc)
+
     # distance = |a - b|
     st.local_get(a_loc)
     st.local_get(b_loc)
     st.op(binary.OP_F64_SUB)
     st.op(binary.OP_F64_ABS)
+
     # limit = 1e-9 * max(|a|, |b|)
     emit_f64_const(mut st, F64_BITS_FUZZY_REL)
     st.local_get(a_loc)
@@ -165,7 +171,7 @@ fn try_emit_float_classify_tail(mut es.FnState st, string mname) → bool {
             st.op(binary.OP_END)
             return true
         }
-        default { return false }
+        default then return false
     }
 }
 
@@ -223,7 +229,7 @@ fn try_emit_float_activation_tail(mut es.FnState st, mb.WasmModule mod, string m
             st.op(binary.OP_F64_DIV)
             return true
         }
-        default { return false }
+        default then return false
     }
 }
 
@@ -303,6 +309,7 @@ fn emit_word_rotate(mut es.FnState st, mb.WasmModule mod, signed word_w, bool le
     let signed x_loc ← st.alloc_local(-1, binary.VAL_I64)
     st.local_set(k_loc)
     st.local_set(x_loc)
+
     # Match emit_checked_shl/emit_checked_shr: reject negative rotate counts before rem_u/rotl/rotr.
     st.local_get(k_loc)
     st.i64_const(0)
@@ -344,7 +351,7 @@ fn emit_word_rotate(mut es.FnState st, mb.WasmModule mod, signed word_w, bool le
     es.mask_word(mut st, word_w)
     st.op(binary.OP_END)
 
-    if ¬is_unsigned and word_w ≺ 64 {
+    if ¬ is_unsigned and word_w ≺ 64 {
         let signed sh ← 64 - word_w
         st.i64_const(sh)
         st.op(binary.OP_I64_SHL)
@@ -466,7 +473,7 @@ fn emit_checked_div_mod(mut es.FnState st, mb.WasmModule mod, bool is_unsigned, 
     emit_int_method_err(mut st, mod)
     st.op(binary.OP_END)
 
-    if ¬is_unsigned {
+    if ¬ is_unsigned {
         st.local_get(x_loc)
         st.i64_const(-9223372036854775807 - 1)
         st.op(binary.OP_I64_EQ)
@@ -553,14 +560,7 @@ fn emit_checked_div_mod(mut es.FnState st, mb.WasmModule mod, bool is_unsigned, 
 }
 
 @ public
-fn emit_int_method_op(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mut es.EmitErr err,
-    string mname,
-    signed word_w,
-    bool is_unsigned
-) → void {
+fn emit_int_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string mname, signed word_w, bool is_unsigned) → void {
     let signed eff_w ← when word_w ≻ 0 then word_w else 64
 
     switch mname {
@@ -674,27 +674,20 @@ fn emit_int_method_op(
 
             st.op(binary.OP_I64_POPCNT)
         }
-        case "rotl" { emit_word_rotate(mut st, mod, eff_w, true, is_unsigned) }
-        case "rotr" { emit_word_rotate(mut st, mod, eff_w, false, is_unsigned) }
-        case "bswap" { emit_word_bswap(mut st, eff_w) }
-        case "reverse", "retro", "inverte" { emit_word_bit_reverse(mut st, eff_w) }
-        case "sinistrata" { emit_checked_shl(mut st, mod, is_unsigned) }
-        case "dextrata" { emit_checked_shr(mut st, mod, is_unsigned) }
-        case "divisa" { emit_checked_div_mod(mut st, mod, is_unsigned, false) }
-        case "modulata" { emit_checked_div_mod(mut st, mod, is_unsigned, true) }
-        default {
-            err.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on int»(mname))
-        }
+        case "rotl" then emit_word_rotate(mut st, mod, eff_w, true, is_unsigned)
+        case "rotr" then emit_word_rotate(mut st, mod, eff_w, false, is_unsigned)
+        case "bswap" then emit_word_bswap(mut st, eff_w)
+        case "reverse", "retro", "inverte" then emit_word_bit_reverse(mut st, eff_w)
+        case "sinistrata" then emit_checked_shl(mut st, mod, is_unsigned)
+        case "dextrata" then emit_checked_shr(mut st, mod, is_unsigned)
+        case "divisa" then emit_checked_div_mod(mut st, mod, is_unsigned, false)
+        case "modulata" then emit_checked_div_mod(mut st, mod, is_unsigned, true)
+        default then err.set_err("wasm_unsupported_method_not_yet", mname, "unsupported method '§' on int"(mname))
     }
 }
 
 @ public
-fn emit_modular_power_op(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed word_w,
-    bool is_unsigned
-) → void {
+fn emit_modular_power_op(mut es.FnState st, mb.WasmModule mod, signed word_w, bool is_unsigned) → void {
     let signed eff_w ← when word_w ≻ 0 then word_w else 64
     let signed exp_loc ← st.alloc_local(-1, binary.VAL_I64)
     let signed base_loc ← st.alloc_local(-1, binary.VAL_I64)
@@ -702,7 +695,7 @@ fn emit_modular_power_op(
     st.local_set(exp_loc)
     st.local_set(base_loc)
 
-    if ¬is_unsigned {
+    if ¬ is_unsigned {
         st.local_get(exp_loc)
         st.i64_const(0)
         st.op(binary.OP_I64_LT_S)
@@ -753,7 +746,7 @@ fn emit_modular_power_op(
     st.op(binary.OP_END)
     st.local_get(res_loc)
 
-    if ¬is_unsigned and eff_w ≺ 64 {
+    if ¬ is_unsigned and eff_w ≺ 64 {
         let signed sh ← 64 - eff_w
         st.i64_const(sh)
         st.op(binary.OP_I64_SHL)
@@ -763,12 +756,7 @@ fn emit_modular_power_op(
 }
 
 @ public
-fn emit_inf_method_op(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mut es.EmitErr err,
-    string mname
-) → void {
+fn emit_inf_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string mname) → void {
     switch mname {
         case "abs" {
             let signed x_loc ← st.alloc_local(-1, binary.VAL_I32)
@@ -916,24 +904,16 @@ fn emit_inf_method_op(
             st.op(binary.OP_END)
             st.local_get(res_loc)
         }
-        case "sinistrata" { emit_inf_arith_tail(mut st, mod, "shl") }
-        case "dextrata" { emit_inf_arith_tail(mut st, mod, "shr") }
-        case "divisa" { emit_inf_arith_tail(mut st, mod, "div") }
-        case "modulata" { emit_inf_arith_tail(mut st, mod, "mod") }
-        default {
-            err.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on inf»(mname))
-        }
+        case "sinistrata" then emit_inf_arith_tail(mut st, mod, "shl")
+        case "dextrata" then emit_inf_arith_tail(mut st, mod, "shr")
+        case "divisa" then emit_inf_arith_tail(mut st, mod, "div")
+        case "modulata" then emit_inf_arith_tail(mut st, mod, "mod")
+        default then err.set_err("wasm_unsupported_method_not_yet", mname, "unsupported method '§' on inf"(mname))
     }
 }
 
 @ public
-fn emit_wide_method_op(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mut es.EmitErr err,
-    string mname,
-    signed width
-) → void {
+fn emit_wide_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string mname, signed width) → void {
     switch mname {
         case "abs" {
             let signed x_loc ← st.alloc_local(-1, binary.VAL_I64)
@@ -1125,21 +1105,12 @@ fn emit_wide_method_op(
             st.call(mod.imp_wide_op)
             es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
         }
-        default {
-            err.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on wide»(mname))
-        }
+        default then err.set_err("wasm_unsupported_method_not_yet", mname, "unsupported method '§' on wide"(mname))
     }
 }
 
 @ public
-fn emit_format_spec_op(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    string subj_kind,
-    bool is_unsigned,
-    string spec
-) → void {
+fn emit_format_spec_op(mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, string subj_kind, bool is_unsigned, string spec) → void {
     es.emit_text_const(mut st, mut mod, spec)
 
     switch subj_kind {
@@ -1147,38 +1118,28 @@ fn emit_format_spec_op(
             st.i32_const(when is_unsigned then 1 else 0)
             st.call(mod.imp_format_spec_i64)
         }
-        case "float" {
-            st.call(mod.imp_format_spec_f64)
-        }
-        case "string" {
-            st.call(mod.imp_format_spec_text)
-        }
-        case "inf" {
-            st.call(mod.imp_format_spec_inf)
-        }
-        case "wide" {
-            st.call(mod.imp_format_spec_wide)
-        }
-        default {
-            err.set_err("wasm_unsupported_expr_not_yet", "format", «unsupported format spec subject kind: §»(subj_kind))
-        }
+        case "float" then st.call(mod.imp_format_spec_f64)
+        case "string" then st.call(mod.imp_format_spec_text)
+        case "inf" then st.call(mod.imp_format_spec_inf)
+        case "wide" then st.call(mod.imp_format_spec_wide)
+        default then err.set_err("wasm_unsupported_expr_not_yet", "format", "unsupported format spec subject kind: §"(subj_kind))
     }
 }
 
 @ public
 fn inf_arith_code(string op) → signed {
     switch op {
-        case "add" { return 0 }
-        case "sub" { return 1 }
-        case "mul" { return 2 }
-        case "div", "floor-div" { return 3 }
-        case "mod", "rem" { return 4 }
-        case "bit-and" { return 5 }
-        case "bit-or" { return 6 }
-        case "bit-xor" { return 7 }
-        case "shl" { return 8 }
-        case "shr" { return 9 }
-        default { return -1 }
+        case "add" then return 0
+        case "sub" then return 1
+        case "mul" then return 2
+        case "div", "floor-div" then return 3
+        case "mod", "rem" then return 4
+        case "bit-and" then return 5
+        case "bit-or" then return 6
+        case "bit-xor" then return 7
+        case "shl" then return 8
+        case "shr" then return 9
+        default then return -1
     }
 }
 
@@ -1241,13 +1202,13 @@ fn emit_range_membership_bounds(mut es.FnState st, signed val_loc, signed lo_loc
 @ public
 fn emit_format_arg_text_tail(mut es.FnState st, mb.WasmModule mod, string akind, signed elem_code) → void {
     switch akind {
-        case "int" { st.call(mod.imp_text_from_i64) }
-        case "float" { st.call(mod.imp_text_from_f64) }
-        case "bool" { st.call(mod.imp_text_from_bool) }
-        case "inf" { st.call(mod.imp_inf_text) }
-        case "wide" { st.call(mod.imp_wide_text) }
-        case "regex" { st.call(mod.imp_regex_text) }
-        case "match" { st.call(mod.imp_match_text) }
+        case "int" then st.call(mod.imp_text_from_i64)
+        case "float" then st.call(mod.imp_text_from_f64)
+        case "bool" then st.call(mod.imp_text_from_bool)
+        case "inf" then st.call(mod.imp_inf_text)
+        case "wide" then st.call(mod.imp_wide_text)
+        case "regex" then st.call(mod.imp_regex_text)
+        case "match" then st.call(mod.imp_match_text)
         case "option" {
             if elem_code ≽ 0 {
                 st.i32_const(elem_code)
@@ -1276,13 +1237,7 @@ fn emit_format_arg_text_tail(mut es.FnState st, mb.WasmModule mod, string akind,
 }
 
 @ public
-fn emit_type_check_option_tail(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    bool positive,
-    bool is_none_target,
-    string tk
-) → void {
+fn emit_type_check_option_tail(mut es.FnState st, mb.WasmModule mod, bool positive, bool is_none_target, string tk) → void {
     st.call(mod.imp_option_is_present)
 
     if is_none_target {
@@ -1294,7 +1249,7 @@ fn emit_type_check_option_tail(
         st.op(binary.OP_DROP)
         st.i32_const(when positive then 1 else 0)
     }
-    elif ¬positive {
+    elif ¬ positive {
         st.op(binary.OP_I32_EQZ)
     }
 }
@@ -1320,13 +1275,13 @@ fn emit_type_check_inf_tail(mut es.FnState st, mut es.EmitErr err, string tk, bo
         return true
     }
 
-    err.set_err("wasm_unsupported_expr_not_yet", "type-check", «unsupported inf type-check against `§`»(tk))
+    err.set_err("wasm_unsupported_expr_not_yet", "type-check", "unsupported inf type-check against `§`"(tk))
     return false
 }
 
 @ public
 fn emit_range_value_call(mut es.FnState st, mb.WasmModule mod, bool has_step, bool inclusive) → void {
-    if ¬has_step {
+    if ¬ has_step {
         st.i64_const(1)
     }
 
@@ -1337,13 +1292,7 @@ fn emit_range_value_call(mut es.FnState st, mb.WasmModule mod, bool has_step, bo
 }
 
 @ public
-fn emit_sort_entry_check(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed arr_loc,
-    signed len_loc,
-    signed idx_loc
-) → void {
+fn emit_sort_entry_check(mut es.FnState st, mb.WasmModule mod, signed arr_loc, signed len_loc, signed idx_loc) → void {
     st.local_get(arr_loc)
     st.call(mod.imp_array_length)
     st.local_set(len_loc)
@@ -1354,6 +1303,6 @@ fn emit_sort_entry_check(
 @ public
 fn emit_type_check_const_bool(mut es.FnState st, bool positive, bool truthy) → void {
     st.op(binary.OP_DROP)
-    let bool out ← when positive then truthy else ¬truthy
+    let bool out ← when positive then truthy else ¬ truthy
     st.i32_const(when out then 1 else 0)
 }

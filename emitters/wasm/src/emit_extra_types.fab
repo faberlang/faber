@@ -44,16 +44,13 @@ fn unpack_raw_i64(mut es.FnState st, string tk) → void {
 }
 
 @ public
-fn container_elem_ty(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → signed {
+fn container_elem_ty(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → signed {
     let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or hir.kid_count(htree, nid) ≺ 2 then return -1
+    if nid ≺ 0 or hir.kid_count(htree, nid) ≺ 2 {
+        return -1
+    }
 
     let string head ← hir.head_sym(htree, nid)
 
@@ -66,7 +63,9 @@ fn container_elem_ty(
 
 @ public
 fn index_literal_cap(sexp.Tree htree, signed root_node, signed idx_id) → signed {
-    if idx_id ≺ 0 or root_node ≺ 0 then return -1
+    if idx_id ≺ 0 or root_node ≺ 0 {
+        return -1
+    }
 
     let signed tt ← hir.find_child_by_tag(htree, root_node, "type-table")
 
@@ -90,13 +89,7 @@ fn index_literal_cap(sexp.Tree htree, signed root_node, signed idx_id) → signe
 }
 
 @ public
-fn container_cap(
-    sexp.Tree htree,
-    signed root_node,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → signed {
+fn container_cap(sexp.Tree htree, signed root_node, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → signed {
     let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
@@ -123,24 +116,22 @@ fn container_cap(
 }
 
 @ public
-fn heap_desc_and_cmp(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    signed ty_id
-) → signed {
+fn heap_desc_and_cmp(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, signed ty_id) → signed {
     let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "heap" then return 0
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "heap" {
+        return 0
+    }
 
     mut signed desc_bit ← 0
 
     if hir.kid_count(htree, nid) ≽ 4 {
         let string dir ← hir.atom_text(htree, hir.kid_at(htree, nid, 3))
 
-        if dir ≡ "desc" or dir ≡ "descendens" then desc_bit ← 1
+        if dir ≡ "desc" or dir ≡ "descendens" {
+            desc_bit ← 1
+        }
     }
 
     let signed elem_ty ← when hir.kid_count(htree, nid) ≽ 2 then hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1)) else -1
@@ -154,45 +145,42 @@ fn heap_desc_and_cmp(
         cmp_kind ← 2
     }
 
-    return (cmp_kind * 2) + desc_bit
+    return cmp_kind * 2 + desc_bit
 }
 
 @ public
-fn is_cf32(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → bool {
+fn is_cf32(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → bool {
     let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "complex" or hir.kid_count(htree, nid) ≺ 2 then return false
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "complex" or hir.kid_count(htree, nid) ≺ 2 {
+        return false
+    }
 
     let signed elem_ty ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
     let signed enid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, elem_ty)
 
-    if enid ≺ 0 or hir.head_sym(htree, enid) ≢ "sized-numeric" or hir.kid_count(htree, enid) ≺ 3 then return false
+    if enid ≺ 0 or hir.head_sym(htree, enid) ≢ "sized-numeric" or hir.kid_count(htree, enid) ≺ 3 {
+        return false
+    }
 
     return hir.atom_text(htree, hir.kid_at(htree, enid, 2)) ≡ "f32"
 }
 
 @ public
-fn tuple_elem_ty(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id,
-    signed idx
-) → signed {
+fn tuple_elem_ty(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id, signed idx) → signed {
     let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "tuple" then return -1
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "tuple" {
+        return -1
+    }
 
     let signed slot ← idx + 1
 
-    if slot ≺ 1 or slot ≽ hir.kid_count(htree, nid) then return -1
+    if slot ≺ 1 or slot ≽ hir.kid_count(htree, nid) {
+        return -1
+    }
 
     return hir.parse_int_atom(htree, hir.kid_at(htree, nid, slot))
 }
@@ -207,13 +195,7 @@ fn emit_tuple_ctor_prep(mut es.FnState st, mb.WasmModule mod, signed count) → 
 }
 
 @ public
-fn emit_tuple_slot_store(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed tup_loc,
-    signed idx,
-    string elem_kind
-) → void {
+fn emit_tuple_slot_store(mut es.FnState st, mb.WasmModule mod, signed tup_loc, signed idx, string elem_kind) → void {
     let signed val_loc ← st.alloc_local(-1, binary.VAL_I64)
     pack_raw_i64(mut st, elem_kind)
     st.local_set(val_loc)
@@ -234,24 +216,24 @@ fn emit_tuple_index_tail(mut es.FnState st, mb.WasmModule mod, string res_kind) 
 @ public
 fn complex_binop_code(string op) → signed {
     switch op {
-        case "add" { return 0 }
-        case "sub" { return 1 }
-        case "mul" { return 2 }
-        case "div", "true-div" { return 3 }
-        default { return -1 }
+        case "add" then return 0
+        case "sub" then return 1
+        case "mul" then return 2
+        case "div", "true-div" then return 3
+        default then return -1
     }
 }
 
 @ public
 fn complex_method_code(string mname) → signed {
     switch mname {
-        case "conj" { return 5 }
-        case "exp" { return 6 }
-        case "ln" { return 7 }
-        case "sqrt" { return 8 }
-        case "sin" { return 9 }
-        case "cos" { return 10 }
-        default { return -1 }
+        case "conj" then return 5
+        case "exp" then return 6
+        case "ln" then return 7
+        case "sqrt" then return 8
+        case "sin" then return 9
+        case "cos" then return 10
+        default then return -1
     }
 }
 
@@ -269,7 +251,7 @@ fn emit_complex_part(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, s
         return
     }
 
-    err.set_err("wasm_unknown_field", fname, «unknown complex field: §»(fname))
+    err.set_err("wasm_unknown_field", fname, "unknown complex field: §"(fname))
 }
 
 @ public
@@ -291,7 +273,7 @@ fn emit_complex_method_tail(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr
         return
     }
 
-    err.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on complex»(mname))
+    err.set_err("wasm_unsupported_method_not_yet", mname, "unsupported method '§' on complex"(mname))
 }
 
 @ public
@@ -316,29 +298,19 @@ fn find_complex_field_expr(sexp.Tree htree, signed entries_node, string target_n
 @ public
 fn qstack_arith_code(string op) → signed {
     switch op {
-        case "add" { return 0 }
-        case "sub" { return 1 }
-        case "mul" { return 2 }
-        case "div" { return 3 }
-        case "mod" { return 4 }
-        case "hadamard" { return 5 }
-        case "true-div", "hadamard-div" { return 6 }
-        default { return -1 }
+        case "add" then return 0
+        case "sub" then return 1
+        case "mul" then return 2
+        case "div" then return 3
+        case "mod" then return 4
+        case "hadamard" then return 5
+        case "true-div", "hadamard-div" then return 6
+        default then return -1
     }
 }
 
 @ public
-fn emit_extra_empty(
-    sexp.Tree htree,
-    signed root_node,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed ty_id,
-    string k
-) → bool {
+fn emit_extra_empty(sexp.Tree htree, signed root_node, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, signed ty_id, string k) → bool {
     if k ≡ "queue" or k ≡ "stack" {
         let signed elem_ty ← container_elem_ty(htree, type_nodes, mut resolved_types, ty_id)
         let string ek ← when elem_ty ≺ 0 then "int" else et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, elem_ty)
@@ -388,7 +360,9 @@ fn emit_qstack_conversion(mut es.FnState st, mb.WasmModule mod, string sk, strin
 }
 
 fn conv_endian_be(sexp.Tree htree, signed conv_node) → signed {
-    if conv_node ≺ 0 or hir.is_nil(htree, conv_node) then return -1
+    if conv_node ≺ 0 or hir.is_nil(htree, conv_node) {
+        return -1
+    }
 
     mut signed params ← conv_node
 
@@ -398,50 +372,48 @@ fn conv_endian_be(sexp.Tree htree, signed conv_node) → signed {
         params ← hir.kid_at(htree, conv_node, 3)
     }
 
-    if params ≺ 0 or hir.is_nil(htree, params) or hir.kid_count(htree, params) ≺ 2 then return -1
+    if params ≺ 0 or hir.is_nil(htree, params) or hir.kid_count(htree, params) ≺ 2 {
+        return -1
+    }
 
     let string hint ← hir.atom_text(htree, hir.kid_at(htree, params, 1))
 
-    if hint ≡ "be" or hint ≡ "big" then return 1
+    if hint ≡ "be" or hint ≡ "big" {
+        return 1
+    }
 
-    if hint ≡ "le" or hint ≡ "little" then return 0
+    if hint ≡ "le" or hint ≡ "little" {
+        return 0
+    }
 
     return -1
 }
 
 fn conv_round_mode_any(sexp.Tree htree, signed conv_node) → signed {
-    if conv_node ≺ 0 or hir.is_nil(htree, conv_node) then return 0
+    if conv_node ≺ 0 or hir.is_nil(htree, conv_node) {
+        return 0
+    }
 
     if hir.head_sym(htree, conv_node) ≡ "conversion" then return et.conv_round_mode(htree, conv_node)
 
     if hir.kid_count(htree, conv_node) ≺ 2 then return 0
 
     switch hir.atom_text(htree, hir.kid_at(htree, conv_node, 1)) {
-        case "floor" { return 1 }
-        case "ceil" { return 2 }
-        case "half_even" { return 3 }
-        default { return 0 }
+        case "floor" then return 1
+        case "ceil" then return 2
+        case "half_even" then return 3
+        default then return 0
     }
 }
 
-fn is_bytes_array(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → bool {
+fn is_bytes_array(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → bool {
     if et.is_bounded_bytes(htree, type_nodes, mut resolved_types, ty_id) then return true
 
     let signed aet ← et.array_elem_type(htree, type_nodes, mut resolved_types, ty_id)
     return aet ≽ 0 and et.bits_width(htree, type_nodes, mut resolved_types, aet) ≡ 8
 }
 
-fn is_u8_or_bytes_array(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → bool {
+fn is_u8_or_bytes_array(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → bool {
     if is_bytes_array(htree, type_nodes, mut resolved_types, ty_id) then return true
 
     let signed aet ← et.array_elem_type(htree, type_nodes, mut resolved_types, ty_id)
@@ -551,19 +523,7 @@ fn emit_bytes_to_inf(mut es.FnState st, mb.WasmModule mod, signed be) → void {
     st.local_get(acc_loc)
 }
 
-fn emit_scalar_bytes_conv(
-    sexp.Tree htree,
-    signed root_node,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed src_ty,
-    signed target_ty,
-    string sk,
-    string tk,
-    signed conv_node
-) → bool {
+fn emit_scalar_bytes_conv(sexp.Tree htree, signed root_node, list<signed> type_nodes, mut list<signed> resolved_types, mut es.FnState st, mb.WasmModule mod, signed src_ty, signed target_ty, string sk, string tk, signed conv_node) → bool {
     let signed be ← conv_endian_be(htree, conv_node)
 
     if be ≺ 0 then return false
@@ -658,17 +618,7 @@ fn emit_scalar_bytes_conv(
     return false
 }
 
-fn emit_bits_float_conv(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed src_ty,
-    signed target_ty,
-    string sk,
-    string tk
-) → bool {
+fn emit_bits_float_conv(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut es.FnState st, mb.WasmModule mod, signed src_ty, signed target_ty, string sk, string tk) → bool {
     let signed src_bw ← et.bits_width(htree, type_nodes, mut resolved_types, src_ty)
     let signed dst_bw ← et.bits_width(htree, type_nodes, mut resolved_types, target_ty)
 
@@ -730,12 +680,7 @@ fn emit_bits_float_conv(
     return false
 }
 
-fn bulk_elem_spec(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → list<signed> {
+fn bulk_elem_spec(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → list<signed> {
     if ty_id ≺ 0 then return [0, 0, 0, 0]
 
     let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
@@ -756,24 +701,24 @@ fn bulk_elem_spec(
 
         if kind ≡ "float" {
             switch w {
-                case "f16" { return [3, 16, 0, 0] }
-                case "bf16" { return [3, 16, 0, 1] }
-                case "f32" { return [3, 32, 0, 0] }
-                case "f64" { return [3, 64, 0, 0] }
-                default { return [0, 0, 0, 0] }
+                case "f16" then return [3, 16, 0, 0]
+                case "bf16" then return [3, 16, 0, 1]
+                case "f32" then return [3, 32, 0, 0]
+                case "f64" then return [3, 64, 0, 0]
+                default then return [0, 0, 0, 0]
             }
         }
 
         switch w {
-            case "i8" { return [2, 8, 1, 0] }
-            case "i16" { return [2, 16, 1, 0] }
-            case "i32" { return [2, 32, 1, 0] }
-            case "i64" { return [2, 64, 1, 0] }
-            case "u8" { return [2, 8, 0, 0] }
-            case "u16" { return [2, 16, 0, 0] }
-            case "u32" { return [2, 32, 0, 0] }
-            case "u64" { return [2, 64, 0, 0] }
-            default { return [0, 0, 0, 0] }
+            case "i8" then return [2, 8, 1, 0]
+            case "i16" then return [2, 16, 1, 0]
+            case "i32" then return [2, 32, 1, 0]
+            case "i64" then return [2, 64, 1, 0]
+            case "u8" then return [2, 8, 0, 0]
+            case "u16" then return [2, 16, 0, 0]
+            case "u32" then return [2, 32, 0, 0]
+            case "u64" then return [2, 64, 0, 0]
+            default then return [0, 0, 0, 0]
         }
     }
 
@@ -810,13 +755,7 @@ fn bulk_elem_spec(
     return [0, 0, 0, 0]
 }
 
-fn bulk_array_spec(
-    sexp.Tree htree,
-    signed root_node,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → list<signed> {
+fn bulk_array_spec(sexp.Tree htree, signed root_node, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → list<signed> {
     if et.is_bounded_bytes(htree, type_nodes, mut resolved_types, ty_id) {
         let signed cap ← index_literal_cap(htree, root_node, et.bounded_bytes_cap_idx(htree, type_nodes, mut resolved_types, ty_id))
         return [1, 8, 0, 0, cap]
@@ -968,30 +907,24 @@ fn emit_bulk_push_raw_i64(mut es.FnState st, mb.WasmModule mod, list<signed> spe
     st.op(binary.OP_DROP)
 }
 
-fn emit_bulk_bits_list_conv(
-    sexp.Tree htree,
-    signed root_node,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed src_ty,
-    signed target_ty,
-    string sk,
-    string tk,
-    signed conv_node
-) → bool {
-    if sk ≢ "array" or tk ≢ "array" then return false
+fn emit_bulk_bits_list_conv(sexp.Tree htree, signed root_node, list<signed> type_nodes, mut list<signed> resolved_types, mut es.FnState st, mb.WasmModule mod, signed src_ty, signed target_ty, string sk, string tk, signed conv_node) → bool {
+    if sk ≢ "array" or tk ≢ "array" {
+        return false
+    }
 
     let list<signed> src_spec ← bulk_array_spec(htree, root_node, type_nodes, mut resolved_types, src_ty)
     let list<signed> dst_spec ← bulk_array_spec(htree, root_node, type_nodes, mut resolved_types, target_ty)
 
-    if src_spec[0] ≡ 0 or dst_spec[0] ≡ 0 then return false
+    if src_spec[0] ≡ 0 or dst_spec[0] ≡ 0 {
+        return false
+    }
 
     let signed sbw ← src_spec[1]
     let signed dbw ← dst_spec[1]
 
-    if src_spec[0] ≡ dst_spec[0] and sbw ≡ dbw and src_spec[2] ≡ dst_spec[2] and src_spec[3] ≡ dst_spec[3] then return false
+    if src_spec[0] ≡ dst_spec[0] and sbw ≡ dbw and src_spec[2] ≡ dst_spec[2] and src_spec[3] ≡ dst_spec[3] {
+        return false
+    }
 
     let signed be ← conv_endian_be(htree, conv_node)
 
@@ -999,10 +932,14 @@ fn emit_bulk_bits_list_conv(
     # `emit_bounded_array_conv_tail` (`emit_checked_int_range_throw`); only
     # `bits` conversions or endian-hinted (`via le`/`via be`) forms reinterpret
     # raw bit patterns here.
-    if src_spec[0] ≢ 1 and dst_spec[0] ≢ 1 and be ≺ 0 then return false
+    if src_spec[0] ≢ 1 and dst_spec[0] ≢ 1 and be ≺ 0 {
+        return false
+    }
 
     if sbw ≢ dbw {
-        if be ≺ 0 or ¬is_byte_aligned_width(sbw) or ¬is_byte_aligned_width(dbw) then return false
+        if be ≺ 0 or ¬ is_byte_aligned_width(sbw) or ¬ is_byte_aligned_width(dbw) {
+            return false
+        }
     }
 
     let signed src_loc ← st.alloc_local(-1, binary.VAL_I32)
@@ -1154,13 +1091,7 @@ fn emit_bulk_bits_list_conv(
     return true
 }
 
-fn complex_array_spec(
-    sexp.Tree htree,
-    signed root_node,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → list<signed> {
+fn complex_array_spec(sexp.Tree htree, signed root_node, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → list<signed> {
     let signed elem_ty ← et.array_elem_type(htree, type_nodes, mut resolved_types, ty_id)
 
     if elem_ty ≺ 0 then return [0, 0, 0, 0, -1]
@@ -1168,7 +1099,9 @@ fn complex_array_spec(
     let signed epeeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, elem_ty)
     let signed enid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, epeeled)
 
-    if enid ≺ 0 or hir.head_sym(htree, enid) ≢ "complex" or hir.kid_count(htree, enid) ≺ 2 then return [0, 0, 0, 0, -1]
+    if enid ≺ 0 or hir.head_sym(htree, enid) ≢ "complex" or hir.kid_count(htree, enid) ≺ 2 {
+        return [0, 0, 0, 0, -1]
+    }
 
     let signed comp_ty ← hir.parse_int_atom(htree, hir.kid_at(htree, enid, 1))
     let list<signed> cspec ← bulk_elem_spec(htree, type_nodes, mut resolved_types, comp_ty)
@@ -1186,14 +1119,7 @@ fn complex_array_spec(
     return [1, cspec[1], 0, cspec[3], cap]
 }
 
-fn emit_push_f64_bytes(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed dst_loc,
-    signed bw,
-    signed is_bf16,
-    signed be
-) → void {
+fn emit_push_f64_bytes(mut es.FnState st, mb.WasmModule mod, signed dst_loc, signed bw, signed is_bf16, signed be) → void {
     let signed group ← bw / 8
     let signed bits_loc ← st.alloc_local(-1, binary.VAL_I64)
 
@@ -1229,16 +1155,7 @@ fn emit_push_f64_bytes(
     }
 }
 
-fn emit_load_f64_from_bytes(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed src_loc,
-    signed base_loc,
-    signed byte_off,
-    signed bw,
-    signed is_bf16,
-    signed be
-) → void {
+fn emit_load_f64_from_bytes(mut es.FnState st, mb.WasmModule mod, signed src_loc, signed base_loc, signed byte_off, signed bw, signed is_bf16, signed be) → void {
     let signed group ← bw / 8
     let signed acc_loc ← st.alloc_local(-1, binary.VAL_I64)
     st.i64_const(0)
@@ -1284,20 +1201,10 @@ fn emit_load_f64_from_bytes(
     }
 }
 
-fn emit_complex_bytes_list_conv(
-    sexp.Tree htree,
-    signed root_node,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed src_ty,
-    signed target_ty,
-    string sk,
-    string tk,
-    signed conv_node
-) → bool {
-    if sk ≢ "array" or tk ≢ "array" then return false
+fn emit_complex_bytes_list_conv(sexp.Tree htree, signed root_node, list<signed> type_nodes, mut list<signed> resolved_types, mut es.FnState st, mb.WasmModule mod, signed src_ty, signed target_ty, string sk, string tk, signed conv_node) → bool {
+    if sk ≢ "array" or tk ≢ "array" {
+        return false
+    }
 
     let signed be ← conv_endian_be(htree, conv_node)
 
@@ -1311,7 +1218,7 @@ fn emit_complex_bytes_list_conv(
     if src_c[0] ≢ 0 and dst_b {
         let signed bw ← src_c[1]
         let signed is_bf16 ← src_c[3]
-        let signed stride ← (bw / 8) * 2
+        let signed stride ← bw / 8 * 2
         let signed src_loc ← st.alloc_local(-1, binary.VAL_I32)
         let signed dst_loc ← st.alloc_local(-1, binary.VAL_I32)
         let signed len_loc ← st.alloc_local(-1, binary.VAL_I64)
@@ -1486,7 +1393,9 @@ fn emit_throw_or_trap_text(mut es.FnState st, mut mb.WasmModule mod, string msg)
 }
 
 fn ascii_pack_radix_char(sexp.Tree htree, signed conv_node) → string {
-    if conv_node ≺ 0 or hir.is_nil(htree, conv_node) then return ""
+    if conv_node ≺ 0 or hir.is_nil(htree, conv_node) {
+        return ""
+    }
 
     mut signed params ← conv_node
 
@@ -1496,22 +1405,19 @@ fn ascii_pack_radix_char(sexp.Tree htree, signed conv_node) → string {
         params ← hir.kid_at(htree, conv_node, 3)
     }
 
-    if params ≺ 0 or hir.is_nil(htree, params) or hir.kid_count(htree, params) ≺ 2 then return ""
+    if params ≺ 0 or hir.is_nil(htree, params) or hir.kid_count(htree, params) ≺ 2 {
+        return ""
+    }
 
     switch hir.atom_text(htree, hir.kid_at(htree, params, 1)) {
-        case "hex" { return "x" }
-        case "bin" { return "b" }
-        case "oct" { return "o" }
-        default { return "" }
+        case "hex" then return "x"
+        case "bin" then return "b"
+        case "oct" then return "o"
+        default then return ""
     }
 }
 
-fn is_ascii_type(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → bool {
+fn is_ascii_type(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → bool {
     let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
@@ -1524,12 +1430,7 @@ fn is_ascii_type(
     return head ≡ "primitive" and hir.kid_count(htree, nid) ≽ 2 and hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "ascii"
 }
 
-fn emit_check_text_ascii(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed text_loc,
-    string err_msg
-) → void {
+fn emit_check_text_ascii(mut es.FnState st, mut mb.WasmModule mod, signed text_loc, string err_msg) → void {
     let signed len_loc ← st.alloc_local(-1, binary.VAL_I64)
     let signed idx_loc ← st.alloc_local(-1, binary.VAL_I64)
     st.local_get(text_loc)
@@ -1571,12 +1472,7 @@ fn emit_check_text_ascii(
     st.op(binary.OP_END)
 }
 
-fn emit_check_bytes_ascii(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed arr_loc,
-    string err_msg
-) → void {
+fn emit_check_bytes_ascii(mut es.FnState st, mut mb.WasmModule mod, signed arr_loc, string err_msg) → void {
     let signed len_loc ← st.alloc_local(-1, binary.VAL_I64)
     let signed idx_loc ← st.alloc_local(-1, binary.VAL_I64)
     st.local_get(arr_loc)
@@ -1617,13 +1513,7 @@ fn emit_check_bytes_ascii(
     st.op(binary.OP_END)
 }
 
-fn emit_check_text_exact_len(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed text_loc,
-    signed cap,
-    string err_msg
-) → void {
+fn emit_check_text_exact_len(mut es.FnState st, mut mb.WasmModule mod, signed text_loc, signed cap, string err_msg) → void {
     st.local_get(text_loc)
     st.call(mod.imp_text_length)
     st.i64_const(cap)
@@ -1638,7 +1528,9 @@ fn emit_check_text_exact_len(
 
 @ public
 fn conv_is_code_hint(sexp.Tree htree, signed conv_or_params) → bool {
-    if conv_or_params ≺ 0 or hir.is_nil(htree, conv_or_params) then return false
+    if conv_or_params ≺ 0 or hir.is_nil(htree, conv_or_params) {
+        return false
+    }
 
     mut signed params ← conv_or_params
 
@@ -1648,20 +1540,19 @@ fn conv_is_code_hint(sexp.Tree htree, signed conv_or_params) → bool {
         params ← hir.kid_at(htree, conv_or_params, 3)
     }
 
-    if params ≺ 0 or hir.is_nil(htree, params) or hir.kid_count(htree, params) ≺ 2 then return false
+    if params ≺ 0 or hir.is_nil(htree, params) or hir.kid_count(htree, params) ≺ 2 {
+        return false
+    }
 
     return hir.atom_text(htree, hir.kid_at(htree, params, 1)) ≡ "code"
 }
 
-fn emit_codepoint_to_text(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    bool ascii_only
-) → void {
+fn emit_codepoint_to_text(mut es.FnState st, mut mb.WasmModule mod, bool ascii_only) → void {
     mod.register_word_imports()
     let signed cp_loc ← st.alloc_local(-1, binary.VAL_I64)
     let signed arr_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.local_set(cp_loc)
+
     # Validate range: 0 <= cp <= max_cp and not a UTF-16 surrogate (0xD800..=0xDFFF).
     st.local_get(cp_loc)
     st.i64_const(0)
@@ -1671,7 +1562,7 @@ fn emit_codepoint_to_text(
     st.op(binary.OP_I64_GT_S)
     st.op(binary.OP_I32_OR)
 
-    if ¬ascii_only {
+    if ¬ ascii_only {
         st.local_get(cp_loc)
         st.i64_const(0xD800)
         st.op(binary.OP_I64_GE_S)
@@ -1691,6 +1582,7 @@ fn emit_codepoint_to_text(
     st.i32_const(1)
     st.call(mod.imp_array_new)
     st.local_set(arr_loc)
+
     # 1-byte UTF-8: cp <= 0x7F
     st.local_get(cp_loc)
     st.i64_const(0x7F)
@@ -1705,6 +1597,7 @@ fn emit_codepoint_to_text(
     st.ctrl_depth ← st.ctrl_depth - 1
     st.op(binary.OP_ELSE)
     st.ctrl_depth ← st.ctrl_depth + 1
+
     # 2-byte UTF-8: cp <= 0x7FF
     st.local_get(cp_loc)
     st.i64_const(0x7FF)
@@ -1731,6 +1624,7 @@ fn emit_codepoint_to_text(
     st.ctrl_depth ← st.ctrl_depth - 1
     st.op(binary.OP_ELSE)
     st.ctrl_depth ← st.ctrl_depth + 1
+
     # 3-byte UTF-8: cp <= 0xFFFF
     st.local_get(cp_loc)
     st.i64_const(0xFFFF)
@@ -1767,6 +1661,7 @@ fn emit_codepoint_to_text(
     st.ctrl_depth ← st.ctrl_depth - 1
     st.op(binary.OP_ELSE)
     st.ctrl_depth ← st.ctrl_depth + 1
+
     # 4-byte UTF-8: cp <= 0x10FFFF
     st.local_get(arr_loc)
     st.local_get(cp_loc)
@@ -1816,19 +1711,7 @@ fn emit_codepoint_to_text(
 }
 
 @ public
-fn emit_ascii_conv(
-    sexp.Tree htree,
-    signed root_node,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed src_ty,
-    signed target_ty,
-    string sk,
-    string tk,
-    signed conv_node
-) → bool {
+fn emit_ascii_conv(sexp.Tree htree, signed root_node, list<signed> type_nodes, mut list<signed> resolved_types, mut es.FnState st, mut mb.WasmModule mod, signed src_ty, signed target_ty, string sk, string tk, signed conv_node) → bool {
     if tk ≢ "string" then return false
 
     let signed dst_peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, target_ty)
@@ -1870,7 +1753,7 @@ fn emit_ascii_conv(
 
     let bool dst_bounded ← dst_bounded_ascii
 
-    if ¬dst_ascii then return false
+    if ¬ dst_ascii then return false
 
     let string radix_ch ← ascii_pack_radix_char(htree, conv_node)
 
@@ -1889,7 +1772,7 @@ fn emit_ascii_conv(
 
     if dst_bounded and radix_ch.length() ≻ 0 and (sk ≡ "int" or sk ≡ "wide" or sk ≡ "inf") {
         let signed cap ← when hir.kid_count(htree, dst_nid) ≽ 2 then index_literal_cap(htree, root_node, hir.parse_int_atom(htree, hir.kid_at(htree, dst_nid, 1))) else -1
-        let string spec ← when cap ≻ 0 then «0§§»(cap, radix_ch) else «§»(radix_ch)
+        let string spec ← when cap ≻ 0 then "0§§"(cap, radix_ch) else "§"(radix_ch)
         let signed out_loc ← st.alloc_local(-1, binary.VAL_I32)
         es.emit_text_const(mut st, mut mod, spec)
 
@@ -1934,7 +1817,7 @@ fn emit_ascii_conv(
     }
 
     if sk ≡ "string" {
-        let bool need_ascii ← ¬is_ascii_type(htree, type_nodes, mut resolved_types, src_ty)
+        let bool need_ascii ← ¬ is_ascii_type(htree, type_nodes, mut resolved_types, src_ty)
         let signed cap ← when dst_bounded and hir.kid_count(htree, dst_nid) ≽ 2 then index_literal_cap(htree, root_node, hir.parse_int_atom(htree, hir.kid_at(htree, dst_nid, 1))) else -1
 
         if need_ascii or cap ≽ 0 {
@@ -2005,19 +1888,7 @@ fn emit_ascii_conv(
 }
 
 @ public
-fn emit_extra_conversion(
-    sexp.Tree htree,
-    signed root_node,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed src_ty,
-    signed target_ty,
-    string sk,
-    string tk,
-    signed conv_node
-) → bool {
+fn emit_extra_conversion(sexp.Tree htree, signed root_node, list<signed> type_nodes, mut list<signed> resolved_types, mut es.FnState st, mb.WasmModule mod, signed src_ty, signed target_ty, string sk, string tk, signed conv_node) → bool {
     let list<signed> dst_sat ← et.saturating_word_spec(htree, type_nodes, mut resolved_types, target_ty)
 
     if dst_sat[0] ≻ 0 {
@@ -2128,7 +1999,7 @@ fn emit_qstack_method_noarg(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr
         return
     }
 
-    err.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on §»(mname, rkind))
+    err.set_err("wasm_unsupported_method_not_yet", mname, "unsupported method '§' on §"(mname, rkind))
 }
 
 @ public
@@ -2141,11 +2012,11 @@ fn emit_heap_push_tail(mut es.FnState st, mb.WasmModule mod, string elem_kind) �
 @ public
 fn emit_heap_method_noarg(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string mname) → void {
     switch mname {
-        case "exime", "pop" { st.call(mod.imp_heap_pop) }
-        case "inspice", "peek" { st.call(mod.imp_heap_peek) }
-        case "longitudo", "length" { st.call(mod.imp_array_length) }
-        case "inanis", "isempty", "is_empty" { st.call(mod.imp_array_is_empty) }
-        default { err.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on heap»(mname)) }
+        case "exime", "pop" then st.call(mod.imp_heap_pop)
+        case "inspice", "peek" then st.call(mod.imp_heap_peek)
+        case "longitudo", "length" then st.call(mod.imp_array_length)
+        case "inanis", "isempty", "is_empty" then st.call(mod.imp_array_is_empty)
+        default then err.set_err("wasm_unsupported_method_not_yet", mname, "unsupported method '§' on heap"(mname))
     }
 }
 
@@ -2184,14 +2055,7 @@ fn emit_marked_expr_tail(sexp.Tree htree, mut es.FnState st, mb.WasmModule mod, 
 }
 
 @ public
-fn emit_qstack_binary_tail(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed op_code,
-    string lk,
-    string rk,
-    bool elem_is_float
-) → void {
+fn emit_qstack_binary_tail(mut es.FnState st, mb.WasmModule mod, signed op_code, string lk, string rk, bool elem_is_float) → void {
     let bool a_col ← lk ≡ "queue" or lk ≡ "stack"
     let bool b_col ← rk ≡ "queue" or rk ≡ "stack"
     let signed b_loc ← st.alloc_local(-1, binary.VAL_I64)

@@ -14,13 +14,10 @@ import from "./emit_state" let es
 import from "./hir"
 
 @ public
-fn resolve_type_node(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → signed {
-    if ty_id ≺ 0 or ty_id ≽ resolved_types.length() then return -1
+fn resolve_type_node(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → signed {
+    if ty_id ≺ 0 or ty_id ≽ resolved_types.length() {
+        return -1
+    }
 
     let signed cached ← resolved_types[ty_id]
 
@@ -34,12 +31,7 @@ fn resolve_type_node(
 # Mutable collection parameters arrive as `(ref ...)`. Peel that wrapper
 # before inspecting map/set/array/option heads, matching compute_type_kind.
 @ public
-fn unwrap_ref_ty_id(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → signed {
+fn unwrap_ref_ty_id(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → signed {
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, ty_id)
 
     if nid ≺ 0 then return ty_id
@@ -54,50 +46,41 @@ fn unwrap_ref_ty_id(
 }
 
 @ public
-fn wide_width(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → signed {
+fn wide_width(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → signed {
     let signed peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "sized-numeric" then return 0
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "sized-numeric" {
+        return 0
+    }
 
     if hir.kid_count(htree, nid) ≺ 3 then return 0
 
     let signed spec ← hir.kid_at(htree, nid, 2)
     let string shead ← hir.head_sym(htree, spec)
 
-    if shead ≢ "signed-bits" and shead ≢ "unsigned-bits" then return 0
+    if shead ≢ "signed-bits" and shead ≢ "unsigned-bits" {
+        return 0
+    }
 
     let signed width ← hir.parse_int_atom(htree, hir.kid_at(htree, spec, 1))
     return when width ≻ 64 then width else 0
 }
 
 @ public
-fn wide_is_unsigned(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → bool {
+fn wide_is_unsigned(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → bool {
     let signed peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "sized-numeric" or hir.kid_count(htree, nid) ≺ 3 then return false
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "sized-numeric" or hir.kid_count(htree, nid) ≺ 3 {
+        return false
+    }
 
     return hir.head_sym(htree, hir.kid_at(htree, nid, 2)) ≡ "unsigned-bits"
 }
 
 @ public
-fn wide_width_signed(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → signed {
+fn wide_width_signed(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → signed {
     let signed w ← wide_width(htree, type_nodes, mut resolved_types, ty_id)
 
     if w ≼ 0 then return 0
@@ -111,16 +94,13 @@ fn is_handle_kind(string k) → bool {
 }
 
 @ public
-fn bits_width(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → signed {
+fn bits_width(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → signed {
     let signed peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "bits" or hir.kid_count(htree, nid) ≺ 2 then return 0
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "bits" or hir.kid_count(htree, nid) ≺ 2 {
+        return 0
+    }
 
     let signed wnode ← hir.kid_at(htree, nid, 1)
 
@@ -130,21 +110,16 @@ fn bits_width(
     }
 
     switch hir.atom_text(htree, wnode) {
-        case "b8" { return 8 }
-        case "b16" { return 16 }
-        case "b32" { return 32 }
-        case "b64" { return 64 }
-        default { return 0 }
+        case "b8" then return 8
+        case "b16" then return 16
+        case "b32" then return 32
+        case "b64" then return 64
+        default then return 0
     }
 }
 
 @ public
-fn bits_display_kind(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → string {
+fn bits_display_kind(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → string {
     let signed bw ← bits_width(htree, type_nodes, mut resolved_types, ty_id)
 
     if bw ≡ 8 then return "b8"
@@ -155,94 +130,77 @@ fn bits_display_kind(
 
     if bw ≡ 64 then return "b64"
 
-    if bw ≻ 0 then return «b§»(bw)
+    if bw ≻ 0 then return "b§"(bw)
 
     return ""
 }
 
 @ public
 fn parse_bits_display_width(string kind) → signed {
-    if kind.length() ≺ 2 or ¬kind.starts_with("b") or kind ≡ "bool" then return 0
+    if kind.length() ≺ 2 or ¬ kind.starts_with("b") or kind ≡ "bool" {
+        return 0
+    }
 
-    let signed w ← kind[1 ‥ kind.length()] ↦ signed ⊥ 0
+    let signed w ↤ kind[1 ‥ kind.length()] ⊥ 0
     return when w ≽ 1 and w ≼ 64 then w else 0
 }
 
 @ public
-fn saturating_word_spec(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → list<signed> {
+fn saturating_word_spec(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → list<signed> {
     let signed peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "saturating-word" or hir.kid_count(htree, nid) ≺ 2 then return [0, 0]
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "saturating-word" or hir.kid_count(htree, nid) ≺ 2 {
+        return [0, 0]
+    }
 
     switch hir.atom_text(htree, hir.kid_at(htree, nid, 1)) {
-        case "i8" { return [8, 0] }
-        case "i16" { return [16, 0] }
-        case "i32" { return [32, 0] }
-        case "i64" { return [64, 0] }
-        case "u8" { return [8, 1] }
-        case "u16" { return [16, 1] }
-        case "u32" { return [32, 1] }
-        case "u64" { return [64, 1] }
-        default { return [0, 0] }
+        case "i8" then return [8, 0]
+        case "i16" then return [16, 0]
+        case "i32" then return [32, 0]
+        case "i64" then return [64, 0]
+        case "u8" then return [8, 1]
+        case "u16" then return [16, 1]
+        case "u32" then return [32, 1]
+        case "u64" then return [64, 1]
+        default then return [0, 0]
     }
 }
 
 @ public
-fn is_bounded_bytes(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → bool {
+fn is_bounded_bytes(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → bool {
     let signed peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
     return nid ≽ 0 and hir.head_sym(htree, nid) ≡ "bounded-bytes"
 }
 
 @ public
-fn bounded_bytes_cap_idx(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → signed {
+fn bounded_bytes_cap_idx(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → signed {
     let signed peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "bounded-bytes" or hir.kid_count(htree, nid) ≺ 2 then return -1
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "bounded-bytes" or hir.kid_count(htree, nid) ≺ 2 {
+        return -1
+    }
 
     return hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
 }
 
 @ public
-fn is_ledger_type(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → bool {
+fn is_ledger_type(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → bool {
     let signed peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
     return nid ≽ 0 and hir.head_sym(htree, nid) ≡ "ledger"
 }
 
 @ public
-fn sized_float_kind(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → string {
+fn sized_float_kind(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → string {
     let signed peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "sized-numeric" or hir.kid_count(htree, nid) ≺ 3 then return ""
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "sized-numeric" or hir.kid_count(htree, nid) ≺ 3 {
+        return ""
+    }
 
     if hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≢ "float" then return ""
 
@@ -250,22 +208,12 @@ fn sized_float_kind(
 }
 
 @ public
-fn is_f32_type(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → bool {
+fn is_f32_type(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → bool {
     return sized_float_kind(htree, type_nodes, mut resolved_types, ty_id) ≡ "f32"
 }
 
 @ public
-fn is_bytes_list_type(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → bool {
+fn is_bytes_list_type(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → bool {
     let signed ety ← array_elem_type(htree, type_nodes, mut resolved_types, ty_id)
 
     if ety ≺ 0 then return false
@@ -274,12 +222,7 @@ fn is_bytes_list_type(
 }
 
 @ public
-fn is_nested_list_type(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → bool {
+fn is_nested_list_type(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → bool {
     let signed ety ← array_elem_type(htree, type_nodes, mut resolved_types, ty_id)
 
     if ety ≺ 0 then return false
@@ -295,15 +238,15 @@ fn is_nested_list_type(
 @ public
 fn carrier_width_sign(string carrier) → list<signed> {
     switch carrier {
-        case "i8" { return [8, 0] }
-        case "i16" { return [16, 0] }
-        case "i32" { return [32, 0] }
-        case "i64" { return [64, 0] }
-        case "b8", "u8" { return [8, 1] }
-        case "u16" { return [16, 1] }
-        case "u32" { return [32, 1] }
-        case "u64" { return [64, 1] }
-        default { return [0, 0] }
+        case "i8" then return [8, 0]
+        case "i16" then return [16, 0]
+        case "i32" then return [32, 0]
+        case "i64" then return [64, 0]
+        case "b8", "u8" then return [8, 1]
+        case "u16" then return [16, 1]
+        case "u32" then return [32, 1]
+        case "u64" then return [64, 1]
+        default then return [0, 0]
     }
 }
 
@@ -321,7 +264,9 @@ fn is_ranged_int_lit(string raw) → bool {
     for range start ‥ raw.length() let i {
         let string ch ← raw[i ‥ i + 1]
 
-        if ch ≺ "0" or ch ≻ "9" then return false
+        if ch ≺ "0" or ch ≻ "9" {
+            return false
+        }
     }
 
     return true
@@ -332,20 +277,19 @@ fn strip_leading_plus(string raw) → string {
 }
 
 @ public
-fn ranged_int_spec(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → list<string> {
+fn ranged_int_spec(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → list<string> {
     let signed peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "ranged-int" or hir.kid_count(htree, nid) ≺ 5 then return []
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "ranged-int" or hir.kid_count(htree, nid) ≺ 5 {
+        return []
+    }
 
     let string pol ← hir.atom_text(htree, hir.kid_at(htree, nid, 1))
 
-    if pol ≢ "trapping" and pol ≢ "saturating" and pol ≢ "wrapping" then return []
+    if pol ≢ "trapping" and pol ≢ "saturating" and pol ≢ "wrapping" {
+        return []
+    }
 
     let string carrier ← hir.atom_text(htree, hir.kid_at(htree, nid, 2))
     let list<signed> ws ← carrier_width_sign(carrier)
@@ -355,7 +299,9 @@ fn ranged_int_spec(
     let string lo_raw ← hir.atom_text(htree, hir.kid_at(htree, nid, 3))
     let string hi_raw ← hir.atom_text(htree, hir.kid_at(htree, nid, 4))
 
-    if ¬is_ranged_int_lit(lo_raw) or ¬is_ranged_int_lit(hi_raw) then return []
+    if ¬ is_ranged_int_lit(lo_raw) or ¬ is_ranged_int_lit(hi_raw) {
+        return []
+    }
 
     return [pol, carrier, strip_leading_plus(lo_raw), strip_leading_plus(hi_raw)]
 }
@@ -365,45 +311,37 @@ fn ranged_int_policy(list<string> spec) → signed {
     if spec.length() ≺ 4 then return -1
 
     switch spec[0] {
-        case "trapping" { return 0 }
-        case "saturating" { return 1 }
-        case "wrapping" { return 2 }
-        default { return -1 }
+        case "trapping" then return 0
+        case "saturating" then return 1
+        case "wrapping" then return 2
+        default then return -1
     }
 }
 
 @ public
-fn modular_word_spec(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → list<signed> {
+fn modular_word_spec(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → list<signed> {
     let signed peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "modular-word" or hir.kid_count(htree, nid) ≺ 2 then return [0, 0]
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "modular-word" or hir.kid_count(htree, nid) ≺ 2 {
+        return [0, 0]
+    }
 
     switch hir.atom_text(htree, hir.kid_at(htree, nid, 1)) {
-        case "i8" { return [8, 0] }
-        case "i16" { return [16, 0] }
-        case "i32" { return [32, 0] }
-        case "i64" { return [64, 0] }
-        case "b8", "u8" { return [8, 1] }
-        case "u16" { return [16, 1] }
-        case "u32" { return [32, 1] }
-        case "u64" { return [64, 1] }
-        default { return [0, 0] }
+        case "i8" then return [8, 0]
+        case "i16" then return [16, 0]
+        case "i32" then return [32, 0]
+        case "i64" then return [64, 0]
+        case "b8", "u8" then return [8, 1]
+        case "u16" then return [16, 1]
+        case "u32" then return [32, 1]
+        case "u64" then return [64, 1]
+        default then return [0, 0]
     }
 }
 
 @ public
-fn word_width(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → signed {
+fn word_width(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → signed {
     let signed peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
@@ -425,28 +363,25 @@ fn word_width(
         return when rs.length() ≽ 4 and rs[1] ≡ "u64" then 64 else 0
     }
 
-    if head ≢ "modular-word" and head ≢ "sized-numeric" then return 0
+    if head ≢ "modular-word" and head ≢ "sized-numeric" {
+        return 0
+    }
 
     let signed idx ← when head ≡ "sized-numeric" then 2 else 1
 
     if hir.kid_count(htree, nid) ≼ idx then return 0
 
     switch hir.atom_text(htree, hir.kid_at(htree, nid, idx)) {
-        case "b8", "u8" { return 8 }
-        case "u16" { return 16 }
-        case "u32" { return 32 }
-        case "u64" { return 64 }
-        default { return 0 }
+        case "b8", "u8" then return 8
+        case "u16" then return 16
+        case "u32" then return 32
+        case "u64" then return 64
+        default then return 0
     }
 }
 
 @ public
-fn union_has_none(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed union_nid
-) → bool {
+fn union_has_none(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed union_nid) → bool {
     let signed kn ← hir.kid_count(htree, union_nid)
 
     for range 1 ‥ kn let i {
@@ -463,13 +398,7 @@ fn union_has_none(
 }
 
 @ public
-fn compute_type_kind(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    signed ty_id
-) → string {
+fn compute_type_kind(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, signed ty_id) → string {
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, ty_id)
 
     if nid ≺ 0 then return "int"
@@ -496,13 +425,17 @@ fn compute_type_kind(
 
             if w ≡ "d64" then return "d64"
 
-            if w ≡ "d32" or w ≡ "d128" or hir.head_sym(htree, w_nid) ≡ "decimal-bits" then return "unsupported"
+            if w ≡ "d32" or w ≡ "d128" or hir.head_sym(htree, w_nid) ≡ "decimal-bits" {
+                return "unsupported"
+            }
         }
 
         return when hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "float" then "float" else "int"
     }
 
-    if head ≡ "bits" and bits_width(htree, type_nodes, mut resolved_types, ty_id) ≻ 0 then return "int"
+    if head ≡ "bits" and bits_width(htree, type_nodes, mut resolved_types, ty_id) ≻ 0 {
+        return "int"
+    }
 
     if head ≡ "saturating-word" {
         let list<signed> ss ← saturating_word_spec(htree, type_nodes, mut resolved_types, ty_id)
@@ -535,7 +468,9 @@ fn compute_type_kind(
         }
     }
 
-    if head ≡ "bounded-ascii" or head ≡ "bounded-string" then return "string"
+    if head ≡ "bounded-ascii" or head ≡ "bounded-string" {
+        return "string"
+    }
 
     if head ≡ "cursor" and kn ≽ 2 {
         let string ik ← type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1)))
@@ -543,17 +478,25 @@ fn compute_type_kind(
         if ik ≡ "string" then return "cursor-string"
     }
 
-    if head ≡ "struct" or head ≡ "record" then return "struct"
+    if head ≡ "struct" or head ≡ "record" {
+        return "struct"
+    }
 
     if head ≡ "interface" then return "interface"
 
     if head ≡ "enum" then return "enum"
 
-    if head ≡ "array" or head ≡ "bounded-array" or head ≡ "bounded-bytes" then return "array"
+    if head ≡ "array" or head ≡ "bounded-array" or head ≡ "bounded-bytes" {
+        return "array"
+    }
 
-    if head ≡ "queue" or head ≡ "bounded-queue" then return "queue"
+    if head ≡ "queue" or head ≡ "bounded-queue" {
+        return "queue"
+    }
 
-    if head ≡ "stack" or head ≡ "bounded-stack" then return "stack"
+    if head ≡ "stack" or head ≡ "bounded-stack" {
+        return "stack"
+    }
 
     if head ≡ "heap" then return "heap"
 
@@ -567,7 +510,9 @@ fn compute_type_kind(
 
     if head ≡ "tensor" then return "tensor"
 
-    if head ≡ "map" or head ≡ "ledger" then return "map"
+    if head ≡ "map" or head ≡ "ledger" {
+        return "map"
+    }
 
     if head ≡ "set" then return "set"
 
@@ -577,19 +522,15 @@ fn compute_type_kind(
 
     if head ≡ "func" then return "fn"
 
-    if head ≡ "union" and union_has_none(htree, type_nodes, mut resolved_types, nid) then return "option"
+    if head ≡ "union" and union_has_none(htree, type_nodes, mut resolved_types, nid) {
+        return "option"
+    }
 
     return "unsupported"
 }
 
 @ public
-fn type_kind(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    signed ty_id
-) → string {
+fn type_kind(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, signed ty_id) → string {
     if ty_id ≺ 0 then return "void"
 
     if ty_id ≺ type_kinds.length() {
@@ -607,99 +548,89 @@ fn type_kind(
 
 @ public
 fn wasm_val_type_of_kind(string k) → signed {
-    if k ≡ "int" or k ≡ "wide" then return binary.VAL_I64
+    if k ≡ "int" or k ≡ "wide" {
+        return binary.VAL_I64
+    }
 
     if k ≡ "float" then return binary.VAL_F64
 
-    if k ≡ "d64" or k ≡ "vector" or k ≡ "matrix" or k ≡ "tensor" or es.is_i32_handle_kind(k) then return binary.VAL_I32
+    if k ≡ "d64" or k ≡ "vector" or k ≡ "matrix" or k ≡ "tensor" or es.is_i32_handle_kind(k) {
+        return binary.VAL_I32
+    }
 
     return 0
 }
 
 @ public
-fn map_key_kind(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    signed ty_id
-) → string {
+fn map_key_kind(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, signed ty_id) → string {
     let signed peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or (hir.head_sym(htree, nid) ≢ "map" and hir.head_sym(htree, nid) ≢ "ledger") or hir.kid_count(htree, nid) ≺ 2 then return "int"
+    if nid ≺ 0 or (hir.head_sym(htree, nid) ≢ "map" and hir.head_sym(htree, nid) ≢ "ledger") or hir.kid_count(htree, nid) ≺ 2 {
+        return "int"
+    }
 
     return type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1)))
 }
 
 @ public
-fn map_val_kind(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    signed ty_id
-) → string {
+fn map_val_kind(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, signed ty_id) → string {
     let signed peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or (hir.head_sym(htree, nid) ≢ "map" and hir.head_sym(htree, nid) ≢ "ledger") or hir.kid_count(htree, nid) ≺ 3 then return "int"
+    if nid ≺ 0 or (hir.head_sym(htree, nid) ≢ "map" and hir.head_sym(htree, nid) ≢ "ledger") or hir.kid_count(htree, nid) ≺ 3 {
+        return "int"
+    }
 
     return type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2)))
 }
 
 @ public
-fn set_elem_kind(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    signed ty_id
-) → string {
+fn set_elem_kind(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, signed ty_id) → string {
     let signed peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "set" or hir.kid_count(htree, nid) ≺ 2 then return "int"
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "set" or hir.kid_count(htree, nid) ≺ 2 {
+        return "int"
+    }
 
     return type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1)))
 }
 
 @ public
-fn array_elem_type(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → signed {
+fn array_elem_type(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → signed {
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, ty_id)
     let signed kn ← hir.kid_count(htree, nid)
 
-    if kn ≽ 3 and hir.head_sym(htree, nid) ≡ "ref" then return array_elem_type(htree, type_nodes, mut resolved_types, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2)))
+    if kn ≽ 3 and hir.head_sym(htree, nid) ≡ "ref" {
+        return array_elem_type(htree, type_nodes, mut resolved_types, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2)))
+    }
 
     let string head ← hir.head_sym(htree, nid)
 
-    if kn ≺ 2 or (head ≢ "array" and head ≢ "bounded-array") then return -1
+    if kn ≺ 2 or (head ≢ "array" and head ≢ "bounded-array") {
+        return -1
+    }
 
     return hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
 }
 
 @ public
-fn struct_def_of_type(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → signed {
+fn struct_def_of_type(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → signed {
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, ty_id)
     let signed kn ← hir.kid_count(htree, nid)
 
-    if kn ≽ 3 and hir.head_sym(htree, nid) ≡ "ref" then return struct_def_of_type(htree, type_nodes, mut resolved_types, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2)))
+    if kn ≽ 3 and hir.head_sym(htree, nid) ≡ "ref" {
+        return struct_def_of_type(htree, type_nodes, mut resolved_types, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2)))
+    }
 
     if nid ≺ 0 then return -1
 
     if hir.head_sym(htree, nid) ≡ "record" then return -1000000 - nid
 
-    if hir.head_sym(htree, nid) ≢ "struct" or kn ≺ 2 then return -1
+    if hir.head_sym(htree, nid) ≢ "struct" or kn ≺ 2 {
+        return -1
+    }
 
     return hir.decode_def_id(htree, hir.kid_at(htree, nid, 1))
 }
@@ -717,12 +648,7 @@ fn is_none_type(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → bool
 }
 
 @ public
-fn option_elem_ty(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → signed {
+fn option_elem_ty(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → signed {
     let signed peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
@@ -731,13 +657,15 @@ fn option_elem_ty(
     let string head ← hir.head_sym(htree, nid)
     let signed kn ← hir.kid_count(htree, nid)
 
-    if head ≡ "option" and kn ≽ 2 then return hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
+    if head ≡ "option" and kn ≽ 2 {
+        return hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
+    }
 
     if head ≡ "union" {
         for range 1 ‥ kn let i {
             let signed mty ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, i))
 
-            if ¬is_none_type(htree, type_nodes, mty) then return mty
+            if ¬ is_none_type(htree, type_nodes, mty) then return mty
         }
     }
 
@@ -745,30 +673,24 @@ fn option_elem_ty(
 }
 
 @ public
-fn map_val_type(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → signed {
+fn map_val_type(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → signed {
     let signed peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or (hir.head_sym(htree, nid) ≢ "map" and hir.head_sym(htree, nid) ≢ "ledger") or hir.kid_count(htree, nid) ≺ 3 then return -1
+    if nid ≺ 0 or (hir.head_sym(htree, nid) ≢ "map" and hir.head_sym(htree, nid) ≢ "ledger") or hir.kid_count(htree, nid) ≺ 3 {
+        return -1
+    }
 
     return hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2))
 }
 
 @ public
-fn is_plain_i64_int(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → bool {
+fn is_plain_i64_int(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → bool {
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, ty_id)
 
-    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "primitive" then return false
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "primitive" {
+        return false
+    }
 
     if hir.kid_count(htree, nid) ≺ 2 then return false
 
@@ -785,12 +707,7 @@ fn is_unsigned_primitive_node(sexp.Tree htree, signed nid) → bool {
 }
 
 @ public
-fn int_target_width_sign(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed target_ty
-) → list<signed> {
+fn int_target_width_sign(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed target_ty) → list<signed> {
     let signed peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, target_ty)
     let signed nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
@@ -825,15 +742,15 @@ fn int_target_width_sign(
         }
 
         switch hir.atom_text(htree, wnode) {
-            case "i8" { return [8, 0] }
-            case "i16" { return [16, 0] }
-            case "i32" { return [32, 0] }
-            case "i64" { return [64, 0] }
-            case "u8" { return [8, 1] }
-            case "u16" { return [16, 1] }
-            case "u32" { return [32, 1] }
-            case "u64" { return [64, 1] }
-            default { return [64, 0] }
+            case "i8" then return [8, 0]
+            case "i16" then return [16, 0]
+            case "i32" then return [32, 0]
+            case "i64" then return [64, 0]
+            case "u8" then return [8, 1]
+            case "u16" then return [16, 1]
+            case "u32" then return [32, 1]
+            case "u64" then return [64, 1]
+            default then return [64, 0]
         }
     }
 
@@ -842,17 +759,19 @@ fn int_target_width_sign(
 
 @ public
 fn conv_round_mode(sexp.Tree htree, signed conv_node) → signed {
-    if conv_node ≺ 0 or hir.kid_count(htree, conv_node) ≺ 4 then return 0
+    if conv_node ≺ 0 or hir.kid_count(htree, conv_node) ≺ 4 {
+        return 0
+    }
 
     let signed params ← hir.kid_at(htree, conv_node, 3)
 
     if hir.kid_count(htree, params) ≺ 2 then return 0
 
     switch hir.atom_text(htree, hir.kid_at(htree, params, 1)) {
-        case "floor" { return 1 }
-        case "ceil" { return 2 }
-        case "half_even" { return 3 }
-        default { return 0 }
+        case "floor" then return 1
+        case "ceil" then return 2
+        case "half_even" then return 3
+        default then return 0
     }
 }
 

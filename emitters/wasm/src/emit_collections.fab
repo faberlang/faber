@@ -31,39 +31,26 @@ fn handle_kind_code(string k) → signed {
 }
 
 @ public
-fn is_bounded_array(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → bool {
+fn is_bounded_array(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → bool {
     let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
     return nid ≽ 0 and hir.head_sym(htree, nid) ≡ "bounded-array"
 }
 
 @ public
-fn bounded_array_cap_idx(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → signed {
+fn bounded_array_cap_idx(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → signed {
     let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "bounded-array" or hir.kid_count(htree, nid) ≺ 3 then return -1
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "bounded-array" or hir.kid_count(htree, nid) ≺ 3 {
+        return -1
+    }
 
     return hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2))
 }
 
 @ public
-fn emit_bounded_array_set_cap(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed cap,
-    string trap_msg
-) → void {
+fn emit_bounded_array_set_cap(mut es.FnState st, mut mb.WasmModule mod, signed cap, string trap_msg) → void {
     let signed h_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.local_set(h_loc)
     st.local_get(h_loc)
@@ -82,15 +69,7 @@ fn emit_bounded_array_set_cap(
 }
 
 @ public
-fn emit_array_lit_cap_tail(
-    sexp.Tree htree,
-    signed root_node,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed ty_id
-) → void {
+fn emit_array_lit_cap_tail(sexp.Tree htree, signed root_node, list<signed> type_nodes, mut list<signed> resolved_types, mut es.FnState st, mut mb.WasmModule mod, signed ty_id) → void {
     if et.is_bounded_bytes(htree, type_nodes, mut resolved_types, ty_id) {
         let signed cap ← eet.index_literal_cap(htree, root_node, et.bounded_bytes_cap_idx(htree, type_nodes, mut resolved_types, ty_id))
 
@@ -110,12 +89,7 @@ fn emit_array_lit_cap_tail(
 }
 
 @ public
-fn emit_bounded_array_set_cap_throw(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed cap,
-    string err_msg
-) → void {
+fn emit_bounded_array_set_cap_throw(mut es.FnState st, mut mb.WasmModule mod, signed cap, string err_msg) → void {
     let signed h_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.local_set(h_loc)
     st.local_get(h_loc)
@@ -135,15 +109,10 @@ fn emit_bounded_array_set_cap_throw(
     st.call(mod.imp_array_set_cap)
 }
 
-fn emit_checked_int_range_throw(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed val_loc,
-    signed src_uns,
-    signed dst_w,
-    signed dst_uns
-) → void {
-    if dst_w ≼ 0 or dst_w ≻ 64 then return
+fn emit_checked_int_range_throw(mut es.FnState st, mut mb.WasmModule mod, signed val_loc, signed src_uns, signed dst_w, signed dst_uns) → void {
+    if dst_w ≼ 0 or dst_w ≻ 64 {
+        return
+    }
 
     mut bool need_lo ← false
     mut signed lo_v ← 0
@@ -174,7 +143,9 @@ fn emit_checked_int_range_throw(
         }
     }
 
-    if ¬need_lo and ¬need_hi then return
+    if ¬ need_lo and ¬ need_hi {
+        return
+    }
 
     if need_lo {
         st.local_get(val_loc)
@@ -203,18 +174,7 @@ fn emit_checked_int_range_throw(
 }
 
 @ public
-fn emit_bounded_array_conv_tail(
-    sexp.Tree htree,
-    signed root_node,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed src_ty,
-    signed target_ty,
-    signed conv_node
-) → bool {
+fn emit_bounded_array_conv_tail(sexp.Tree htree, signed root_node, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut mb.WasmModule mod, signed src_ty, signed target_ty, signed conv_node) → bool {
     let bool src_ba ← is_bounded_array(htree, type_nodes, mut resolved_types, src_ty)
     let bool dst_ba ← is_bounded_array(htree, type_nodes, mut resolved_types, target_ty)
     let bool src_bb ← et.is_bounded_bytes(htree, type_nodes, mut resolved_types, src_ty)
@@ -401,7 +361,7 @@ fn emit_bounded_array_conv_tail(
             return true
         }
     }
-    elif src_ba and ¬dst_bb {
+    elif src_ba and ¬ dst_bb {
         st.call(mod.imp_collection_copy)
         st.i32_const(-1)
         st.call(mod.imp_array_set_cap)
@@ -412,30 +372,16 @@ fn emit_bounded_array_conv_tail(
 }
 
 @ public
-fn emit_conv_assign_dispatch(
-    sexp.Tree htree,
-    list<ug.UnitInfo> units,
-    signed cur_unit,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    signed src_ty,
-    signed target_ty,
-    signed params_node,
-    string sk,
-    string tk,
-    string dst_opt_ek
-) → void {
+fn emit_conv_assign_dispatch(sexp.Tree htree, list<ug.UnitInfo> units, signed cur_unit, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, signed src_ty, signed target_ty, signed params_node, string sk, string tk, string dst_opt_ek) → void {
     let signed root_node ← units[cur_unit].root_node
 
     if eet.emit_ascii_conv(htree, root_node, type_nodes, mut resolved_types, mut st, mut mod, src_ty, target_ty, sk, tk, params_node) then return
 
     if eet.emit_extra_conversion(htree, root_node, type_nodes, mut resolved_types, mut st, mod, src_ty, target_ty, sk, tk, params_node) then return
 
-    if sk ≡ "array" and tk ≡ "array" and emit_bounded_array_conv_tail(htree, root_node, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, src_ty, target_ty, params_node) then return
+    if sk ≡ "array" and tk ≡ "array" and emit_bounded_array_conv_tail(htree, root_node, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, src_ty, target_ty, params_node) {
+        return
+    }
 
     if ej.emit_json_or_value_conversion(htree, type_nodes, mut resolved_types, mut type_kinds, units, cur_unit, mut st, mut mod, src_ty, target_ty, sk, tk) then return
 
@@ -450,30 +396,16 @@ fn emit_conv_assign_dispatch(
 }
 
 @ public
-fn emit_conversion_cast_dispatch(
-    sexp.Tree htree,
-    list<ug.UnitInfo> units,
-    signed cur_unit,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    signed src_ty,
-    signed target_ty,
-    signed conv_node,
-    string sk,
-    string tk,
-    string dst_opt_ek
-) → void {
+fn emit_conversion_cast_dispatch(sexp.Tree htree, list<ug.UnitInfo> units, signed cur_unit, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, signed src_ty, signed target_ty, signed conv_node, string sk, string tk, string dst_opt_ek) → void {
     let signed root_node ← units[cur_unit].root_node
 
     if eet.emit_ascii_conv(htree, root_node, type_nodes, mut resolved_types, mut st, mut mod, src_ty, target_ty, sk, tk, conv_node) then return
 
     if eet.emit_extra_conversion(htree, root_node, type_nodes, mut resolved_types, mut st, mod, src_ty, target_ty, sk, tk, conv_node) then return
 
-    if sk ≡ "array" and tk ≡ "array" and emit_bounded_array_conv_tail(htree, root_node, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, src_ty, target_ty, conv_node) then return
+    if sk ≡ "array" and tk ≡ "array" and emit_bounded_array_conv_tail(htree, root_node, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, src_ty, target_ty, conv_node) {
+        return
+    }
 
     if ej.emit_json_or_value_conversion(htree, type_nodes, mut resolved_types, mut type_kinds, units, cur_unit, mut st, mut mod, src_ty, target_ty, sk, tk) then return
 
@@ -488,20 +420,7 @@ fn emit_conversion_cast_dispatch(
 }
 
 @ public
-fn emit_empty_collection(
-    sexp.Tree htree,
-    signed root_node,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mut es.EmitErr err,
-    signed ty_id,
-    string k,
-    signed ek,
-    signed vk
-) → void {
+fn emit_empty_collection(sexp.Tree htree, signed root_node, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, signed ty_id, string k, signed ek, signed vk) → void {
     if eet.emit_extra_empty(htree, root_node, type_nodes, mut resolved_types, mut type_kinds, mut st, mod, ty_id, k) then return
 
     eso.emit_empty_op(mut st, mod, mut err, k, ek, vk)
@@ -534,7 +453,7 @@ fn count_explicit_args_after(sexp.Tree htree, signed args_node, signed start_idx
 
         if hir.kid_count(htree, next_arg) ≺ 5 then continue
 
-        if ¬hir.parse_bool_atom(htree, hir.kid_at(htree, next_arg, 2)) {
+        if ¬ hir.parse_bool_atom(htree, hir.kid_at(htree, next_arg, 2)) {
             count ← count + 1
         }
     }
@@ -543,45 +462,31 @@ fn count_explicit_args_after(sexp.Tree htree, signed args_node, signed start_idx
 }
 
 @ public
-fn is_copy_ref_param(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → bool {
+fn is_copy_ref_param(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → bool {
     let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, ty_id)
     return nid ≽ 0 and hir.kid_count(htree, nid) ≽ 3 and hir.head_sym(htree, nid) ≡ "ref" and hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "copy"
 }
 
 @ public
-fn param_needs_copy_clone(
-    list<sexp.Tree> trees,
-    list<ug.UnitInfo> units,
-    es.FnDecl callee,
-    signed pidx,
-    bool arg_has_copy
-) → bool {
-    if pidx ≺ 0 or pidx ≽ callee.param_ty_ids.length() then return false
+fn param_needs_copy_clone(list<sexp.Tree> trees, list<ug.UnitInfo> units, es.FnDecl callee, signed pidx, bool arg_has_copy) → bool {
+    if pidx ≺ 0 or pidx ≽ callee.param_ty_ids.length() {
+        return false
+    }
 
     let ug.UnitInfo cu ← units[callee.unit_id]
     mut list<signed> rtypes ← copy cu.resolved_types
     mut list<string> tkinds ← copy cu.type_kinds
     let signed pty ← callee.param_ty_ids[pidx]
 
-    if ¬arg_has_copy and ¬is_copy_ref_param(trees[cu.tree_idx], cu.type_nodes, mut rtypes, pty) then return false
+    if ¬ arg_has_copy and ¬ is_copy_ref_param(trees[cu.tree_idx], cu.type_nodes, mut rtypes, pty) {
+        return false
+    }
 
     return eet.is_copyable_kind(et.type_kind(trees[cu.tree_idx], cu.type_nodes, mut rtypes, mut tkinds, pty))
 }
 
 @ public
-fn emit_spread_arg_elem(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed arr_loc,
-    signed j,
-    signed pwty,
-    bool clone_copy
-) → void {
+fn emit_spread_arg_elem(mut es.FnState st, mb.WasmModule mod, signed arr_loc, signed j, signed pwty, bool clone_copy) → void {
     st.local_get(arr_loc)
     st.i64_const(j)
 
@@ -752,9 +657,9 @@ fn emit_array_extremum_opt(mut es.FnState st, mb.WasmModule mod, string ekind, b
 
 fn emit_array_contains_elem_eq(mut es.FnState st, mb.WasmModule mod, string ekind) → void {
     switch ekind {
-        case "string", "cursor-string" { st.call(mod.imp_text_eq) }
-        case "bool" { st.op(binary.OP_I32_EQ) }
-        default { st.call(mod.imp_aggregate_eq) }
+        case "string", "cursor-string" then st.call(mod.imp_text_eq)
+        case "bool" then st.op(binary.OP_I32_EQ)
+        default then st.call(mod.imp_aggregate_eq)
     }
 }
 
@@ -808,16 +713,7 @@ fn emit_array_contains_aggregate(mut es.FnState st, mb.WasmModule mod, string ek
 }
 
 @ public
-fn emit_array_method_call(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mut es.EmitErr err,
-    string mname,
-    string ekind,
-    bool wrap_opt,
-    signed argc,
-    string policy
-) → void {
+fn emit_array_method_call(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string mname, string ekind, bool wrap_opt, signed argc, string policy) → void {
     let bool narrow ← et.is_handle_kind(ekind)
     let bool is_f64 ← ekind ≡ "float"
 
@@ -892,14 +788,14 @@ fn emit_array_method_call(
     }
     else {
         switch mname {
-            case "accipe", "get" { st.call(mod.imp_array_lookup) }
-            case "extende", "extend" { st.call(mod.imp_array_extend) }
+            case "accipe", "get" then st.call(mod.imp_array_lookup)
+            case "extende", "extend" then st.call(mod.imp_array_extend)
             case "appende", "append", "push" {
                 st.call(when is_f64 then mod.imp_array_push_f64 else mod.imp_array_push)
                 st.op(binary.OP_DROP)
             }
-            case "longitudo", "length" { st.call(mod.imp_array_length) }
-            case "inanis", "vacua", "is_empty" { st.call(mod.imp_array_is_empty) }
+            case "longitudo", "length" then st.call(mod.imp_array_length)
+            case "inanis", "vacua", "is_empty" then st.call(mod.imp_array_is_empty)
             case "continet", "contains" {
                 if et.is_handle_kind(ekind) {
                     emit_array_contains_aggregate(mut st, mod, ekind)
@@ -920,9 +816,7 @@ fn emit_array_method_call(
                 st.call(mod.imp_array_sort)
                 st.op(binary.OP_DROP)
             }
-            case "summa", "sum" {
-                st.call(when is_f64 then mod.imp_array_sum_f64 else mod.imp_array_sum_i64)
-            }
+            case "summa", "sum" then st.call(when is_f64 then mod.imp_array_sum_f64 else mod.imp_array_sum_i64)
             case "prima", "primus", "first" {
                 if wrap_opt {
                     emit_array_extremum_opt(mut st, mod, ekind, false)
@@ -957,19 +851,13 @@ fn emit_array_method_call(
                 st.call(mod.imp_array_slice)
                 es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
             }
-            default { err.set_err("wasm_unsupported_array_method_not_yet", mname, «unsupported list method: §»(mname)) }
+            default then err.set_err("wasm_unsupported_array_method_not_yet", mname, "unsupported list method: §"(mname))
         }
     }
 }
 
 @ public
-fn emit_map_get_option_tail(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed map_loc,
-    signed key_loc,
-    string vkind
-) → void {
+fn emit_map_get_option_tail(mut es.FnState st, mb.WasmModule mod, signed map_loc, signed key_loc, string vkind) → void {
     let signed vcode ← handle_kind_code(vkind)
     st.local_get(map_loc)
     st.local_get(key_loc)
@@ -997,13 +885,7 @@ fn emit_map_get_option_tail(
 }
 
 @ public
-fn emit_map_method_tail(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mut es.EmitErr err,
-    string mname,
-    string vkind
-) → void {
+fn emit_map_method_tail(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string mname, string vkind) → void {
     if is_map_at_method(mname) {
         if vkind ≡ "float" {
             st.call(mod.imp_map_get_f64)
@@ -1023,12 +905,12 @@ fn emit_map_method_tail(
     }
     else {
         switch mname {
-            case "longitudo", "length" { st.call(mod.imp_map_length) }
-            case "inanis", "vacua", "is_empty" { st.call(mod.imp_map_is_empty) }
-            case "dele", "delete", "remove" { st.call(mod.imp_map_delete) }
-            case "claves", "keys" { st.call(mod.imp_map_keys) }
-            case "valores", "values" { st.call(mod.imp_map_values) }
-            default { err.set_err("wasm_unsupported_map_method_not_yet", mname, «unsupported map method: §»(mname)) }
+            case "longitudo", "length" then st.call(mod.imp_map_length)
+            case "inanis", "vacua", "is_empty" then st.call(mod.imp_map_is_empty)
+            case "dele", "delete", "remove" then st.call(mod.imp_map_delete)
+            case "claves", "keys" then st.call(mod.imp_map_keys)
+            case "valores", "values" then st.call(mod.imp_map_values)
+            default then err.set_err("wasm_unsupported_map_method_not_yet", mname, "unsupported map method: §"(mname))
         }
     }
 }
@@ -1097,7 +979,7 @@ fn emit_index_array_set_tail(mut es.FnState st, mb.WasmModule mod, string ekind)
 fn check_membership_elem_kind(mut es.EmitErr err, string op, string rkind, string ekind) → bool {
     if rkind ≡ "array" {
         if ekind ≢ "int" and ekind ≢ "float" and ekind ≢ "string" and ekind ≢ "bool" {
-            err.set_err("wasm_unsupported_binop_not_yet", «§ §»(op, ekind), «unsupported membership op `§` on list element kind `§`»(op, ekind))
+            err.set_err("wasm_unsupported_binop_not_yet", "§ §"(op, ekind), "unsupported membership op `§` on list element kind `§`"(op, ekind))
             return false
         }
 
@@ -1106,7 +988,7 @@ fn check_membership_elem_kind(mut es.EmitErr err, string op, string rkind, strin
 
     if rkind ≡ "set" {
         if ekind ≢ "int" and ekind ≢ "string" and ekind ≢ "bool" {
-            err.set_err("wasm_unsupported_binop_not_yet", «§ §»(op, ekind), «unsupported membership op `§` on set element kind `§`»(op, ekind))
+            err.set_err("wasm_unsupported_binop_not_yet", "§ §"(op, ekind), "unsupported membership op `§` on set element kind `§`"(op, ekind))
             return false
         }
 
@@ -1115,14 +997,14 @@ fn check_membership_elem_kind(mut es.EmitErr err, string op, string rkind, strin
 
     if rkind ≡ "map" {
         if ekind ≢ "int" and ekind ≢ "string" and ekind ≢ "bool" {
-            err.set_err("wasm_unsupported_binop_not_yet", «§ §»(op, ekind), «unsupported membership op `§` on map key kind `§`»(op, ekind))
+            err.set_err("wasm_unsupported_binop_not_yet", "§ §"(op, ekind), "unsupported membership op `§` on map key kind `§`"(op, ekind))
             return false
         }
 
         return true
     }
 
-    err.set_err("wasm_unsupported_binop_not_yet", «§ §»(rkind, op), «unsupported membership op `§` on type kind `§`»(op, rkind))
+    err.set_err("wasm_unsupported_binop_not_yet", "§ §"(rkind, op), "unsupported membership op `§` on type kind `§`"(op, rkind))
     return false
 }
 
@@ -1152,13 +1034,7 @@ fn emit_array_push_elem(mut es.FnState st, mb.WasmModule mod, string ekind, bool
 }
 
 @ public
-fn emit_range_slice_array(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    string ekind,
-    signed arr_loc,
-    signed range_loc
-) → void {
+fn emit_range_slice_array(mut es.FnState st, mut mb.WasmModule mod, string ekind, signed arr_loc, signed range_loc) → void {
     let signed start_loc ← st.alloc_local(-1, binary.VAL_I64)
     let signed end_loc ← st.alloc_local(-1, binary.VAL_I64)
     let signed step_loc ← st.alloc_local(-1, binary.VAL_I64)
@@ -1289,12 +1165,7 @@ fn emit_range_slice_array(
 }
 
 @ public
-fn emit_range_slice_string(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed str_loc,
-    signed range_loc
-) → void {
+fn emit_range_slice_string(mut es.FnState st, mut mb.WasmModule mod, signed str_loc, signed range_loc) → void {
     let signed start_loc ← st.alloc_local(-1, binary.VAL_I64)
     let signed end_loc ← st.alloc_local(-1, binary.VAL_I64)
     let signed step_loc ← st.alloc_local(-1, binary.VAL_I64)
