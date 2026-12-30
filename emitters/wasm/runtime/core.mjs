@@ -5126,6 +5126,8 @@ export function buildFaberHost({
         return out;
       };
 
+      const isRest = (e) => Boolean(e.rest) || e.kind === "int-list" || e.kind === "text-list" || e.kind === "bytes-list";
+
       const printHelp = (cmdLabel, text, flags, ops, isRoot) => {
         emitStdoutLine(usageLine(cmdLabel, flags, ops, isRoot));
         if (text) emitStdoutLine(`\n${text}`);
@@ -5139,7 +5141,8 @@ export function buildFaberHost({
         if (ops.length > 0) {
           emitStdoutLine("\nOperands:");
           for (const op of ops) {
-            emitStdoutLine(`  ${String(op.binding).padEnd(24)}${op.desc || ""}`);
+            const label = `${op.binding}${isRest(op) ? "..." : ""}`;
+            emitStdoutLine(`  ${label.padEnd(24)}${op.desc || ""}`);
           }
         }
         if (isRoot && commands.length > 0) {
@@ -5177,8 +5180,7 @@ export function buildFaberHost({
         const key = entry.binding;
         if (values.has(key)) return;
         const kind = entry.kind;
-        const isRest = Boolean(entry.rest) || kind === "int-list" || kind === "text-list" || kind === "bytes-list";
-        if (isRest) {
+        if (isRest(entry)) {
           const listKind = kind === "int-list" ? "int" : kind === "bytes-list" ? "bytes" : kind === "text-list" ? "text" : kind;
           values.set(key, { kind: "list", listKind, items: [] });
           return;
@@ -5274,8 +5276,7 @@ export function buildFaberHost({
 
         let posIdx = 0;
         for (const op of ops) {
-          const isRest = Boolean(op.rest) || op.kind === "int-list" || op.kind === "text-list" || op.kind === "bytes-list";
-          if (isRest) {
+          if (isRest(op)) {
             const listKind = op.kind === "int-list" ? "int" : op.kind === "bytes-list" ? "bytes" : op.kind === "text-list" ? "text" : op.kind;
             const items = [];
             while (posIdx < positional.length) {
