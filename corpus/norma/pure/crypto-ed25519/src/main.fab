@@ -10,7 +10,33 @@ import from "norma:console"
 import from "norma:crypto"
 
 # Pure-module proof for norma:crypto.verify_ed25519 against RFC 8032 §7.1
-# known-answer vectors plus adversarial rejections.
+# known-answer vectors plus RFC 8410 PEM decoding and adversarial rejections.
+
+fn wrap_pem(string label, string body, string eol) → string {
+    let string begin_line ← "-----§ §-----"("BEGIN", label)
+    let string end_line ← "-----§ §-----"("END", label)
+    return "§§§§§"(begin_line, eol, body, eol, end_line)
+}
+
+fn priv_pem_err(string pem) → string {
+    do {
+        let list<b8> ? ← crypto.decode_ed25519_private_key_pem(pem)
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+fn pub_pem_err(string pem) → string {
+    do {
+        let list<b8> ? ← crypto.decode_ed25519_public_key_pem(pem)
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
 
 main {
     let list<b8> empty_msg ← []
@@ -85,9 +111,48 @@ main {
     assert ¬ crypto.verify_ed25519(msg2, empty_msg, sig1)
     assert ¬ crypto.verify_ed25519(pk1, empty_msg, pk1)
 
+    # RFC 8410 PEM decoding (armor built at runtime to keep tree free of key markers)
+    let string priv_b64 ← "MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g"
+    let string pub_b64 ← "MCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="
+    let string priv_prefix ← "norma:crypto.decode_ed25519_private_key_pem: "
+    let string pub_prefix ← "norma:crypto.decode_ed25519_public_key_pem: "
+
+    let list<b8> decoded_seed ← crypto.decode_ed25519_private_key_pem(wrap_pem("PRIVATE KEY", priv_b64, "\n")) ⊥ empty_msg
+    assert decoded_seed ≡ seed1
+    assert (crypto.ed25519_public_key(decoded_seed) ⊥ empty_msg) ≡ pk1
+
+    let string priv_crlf ← "  \r\n§\r\n  "(wrap_pem("PRIVATE KEY", "MC4CAQAwBQYDK2Vw\r\nBCIEIJ1hsZ3v/VpguoRK\r\n9JLsLMREScVpezJpGXA7rAMcrn9g", "\r\n"))
+    assert (crypto.decode_ed25519_private_key_pem(priv_crlf) ⊥ empty_msg) ≡ seed1
+
+    let list<b8> decoded_pk ← crypto.decode_ed25519_public_key_pem(wrap_pem("PUBLIC KEY", pub_b64, "\n")) ⊥ empty_msg
+    assert decoded_pk ≡ pk1
+    assert crypto.verify_ed25519(decoded_pk, empty_msg, sig1)
+    assert ¬ crypto.verify_ed25519(decoded_pk, msg2, sig1)
+
+    let string pub_wrapped ← "\n  §\n\t "(wrap_pem("PUBLIC KEY", "MCowBQYDK2VwAyEA\r\n11qYAYKxCrfVS/7T\nyWQHOg7hcvPapiMlrwIaaPcHURo=", "\r\n"))
+    assert (crypto.decode_ed25519_public_key_pem(pub_wrapped) ⊥ empty_msg) ≡ pk1
+
+    # Negative PEM checks: wrong/mismatched armor, headers, trailing data, bad base64, wrong OID, params, length
+    assert priv_pem_err(wrap_pem("PUBLIC KEY", pub_b64, "\n")).starts_with(priv_prefix)
+    assert pub_pem_err(wrap_pem("PRIVATE KEY", priv_b64, "\n")).starts_with(pub_prefix)
+    assert priv_pem_err(wrap_pem("PRIVATE KEY", "Proc-Type: 4,ENCRYPTED\n\n" + priv_b64, "\n")).starts_with(priv_prefix)
+    assert priv_pem_err(wrap_pem("PRIVATE KEY", priv_b64, "\n") + "\ntrailing").starts_with(priv_prefix)
+    let string mismatched ← "-----§ §-----\n§\n-----§ §-----"("BEGIN", "PRIVATE KEY", priv_b64, "END", "PUBLIC KEY")
+    assert priv_pem_err(mismatched).starts_with(priv_prefix)
+    assert priv_pem_err(wrap_pem("PRIVATE KEY", "MC4CAQAwB!", "\n")) ≡ "norma:encoding.decode_base64: invalid character"
+    assert pub_pem_err(wrap_pem("PUBLIC KEY", "MCowB", "\n")) ≡ "norma:encoding.decode_base64: truncated input"
+    assert priv_pem_err(wrap_pem("PRIVATE KEY", "MC4CAQAwBQYDK2VuBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g", "\n")).starts_with(priv_prefix)
+    assert pub_pem_err(wrap_pem("PUBLIC KEY", "MCowBQYDK2VuAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=", "\n")).starts_with(pub_prefix)
+    assert priv_pem_err(wrap_pem("PRIVATE KEY", "MDACAQAwBwYDK2VwBQAEIgQgnWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A=", "\n")).starts_with(priv_prefix)
+    assert pub_pem_err(wrap_pem("PUBLIC KEY", "MCwwBwYDK2VwBQADIQDXWpgBgrEKt9VL/tPJZAc6DuFy89qmIyWvAhpo9wdRGg==", "\n")).starts_with(pub_prefix)
+    assert priv_pem_err(wrap_pem("PRIVATE KEY", "MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9gAA==", "\n")).starts_with(priv_prefix)
+    assert pub_pem_err(wrap_pem("PUBLIC KEY", "MCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURoA", "\n")).starts_with(pub_prefix)
+
     console.out ⇇ "ed25519: all RFC 8032 vectors matched\n"
+    console.out ⇇ "ed25519: all RFC 8410 PEM checks passed\n"
 }
 
 +++ text stdout
 ed25519: public keys derived
 ed25519: all RFC 8032 vectors matched
+ed25519: all RFC 8410 PEM checks passed

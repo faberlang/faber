@@ -3259,6 +3259,36 @@ surface = "ed25519_public_key"
 
 [[library_members]]
 provider = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "decode_ed25519_private_key_pem"
+surface = "decode_ed25519_private_key_pem"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "decode_ed25519_private_key_pem"
+surface = "decode_ed25519_private_key_pem"
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "decode_ed25519_public_key_pem"
+surface = "decode_ed25519_public_key_pem"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "decode_ed25519_public_key_pem"
+surface = "decode_ed25519_public_key_pem"
+
+[[library_members]]
+provider = "norma"
 module_path = ["http", "client"]
 kind = "function"
 canonical = "upload_open"
