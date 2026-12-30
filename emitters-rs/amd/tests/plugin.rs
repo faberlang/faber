@@ -96,14 +96,49 @@ fn capabilities_describe_snapshot_profile() {
 }
 
 #[test]
-fn multiple_programs_require_json_for_artifacts() {
+fn multiple_programs_merge_in_text_mode_and_split_in_json_mode() {
     let (_, program, target) = fixture();
     let doc = radix_kir::program_codec::encode_programs(&[
         (program.clone(), target.clone()),
         (program, target),
     ])
     .unwrap();
-    assert!(run_emit(&doc, EmitterOptions::default()).is_err());
+    let text_output = run_emit(&doc, EmitterOptions::default()).unwrap();
+    let text = String::from_utf8(text_output.bytes).unwrap();
+    assert_eq!(text.matches("target datalayout = ").count(), 1, "{text}");
+    assert_eq!(text.matches("target triple = ").count(), 1, "{text}");
+    assert_eq!(text.matches("attributes #0 = ").count(), 1, "{text}");
+    assert_eq!(
+        text.matches("define amdgpu_kernel void @").count(),
+        2,
+        "{text}"
+    );
+    assert!(text.contains("define amdgpu_kernel void @kir_k("), "{text}");
+    assert!(
+        text.contains("define amdgpu_kernel void @kir_k_2("),
+        "{text}"
+    );
+
+    let kir_output = run_emit(
+        &doc,
+        EmitterOptions {
+            output_format: OutputFormat::Kir,
+            ..EmitterOptions::default()
+        },
+    )
+    .unwrap();
+    let kir_text = String::from_utf8(kir_output.bytes).unwrap();
+    assert_eq!(
+        kir_text.matches("; === KIR (t) ===").count(),
+        2,
+        "{kir_text}"
+    );
+    assert_eq!(
+        kir_text.matches("target triple = ").count(),
+        1,
+        "{kir_text}"
+    );
+
     let output = run_emit(
         &doc,
         EmitterOptions {

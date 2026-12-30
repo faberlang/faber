@@ -561,3 +561,87 @@ fn narrow_cells_wrap_and_saturate_at_the_store_on_the_host() {
         }
     }
 }
+
+#[test]
+fn print_programs_merges_module_and_deduplicates_helpers_and_entries() {
+    let p1 = unary(ScalarType::F32, MathFn::Exp);
+    let p2 = unary(ScalarType::F32, MathFn::Exp);
+    let make_shared = || {
+        let mut kernel = KernelBuilder::new("shared_k");
+        let x = kernel.buffer("x", ScalarType::F32, Access::Read);
+        let y = kernel.buffer("y", ScalarType::F32, Access::Write);
+        let s = kernel.shared("buf", ScalarType::F32, Size::lit(64));
+        kernel.store(s.at(thread_x()), x.load(thread_x()));
+        kernel.store(y.at(thread_x()), s.load(thread_x()));
+        finish(kernel, Launch::linear(Size::lit(64), Size::lit(1)))
+    };
+    let p3 = make_shared();
+    let p4 = make_shared();
+
+    let target = target();
+    let empty = LlvmPrinter::amdgcn_gfx942()
+        .print_programs(&[], &target)
+        .unwrap();
+    assert_eq!(empty.matches("target triple = ").count(), 1, "{empty}");
+    assert!(!empty.contains("attributes #0"), "{empty}");
+    assert!(!empty.contains("define amdgpu_kernel"), "{empty}");
+
+    let merged = LlvmPrinter::amdgcn_gfx942()
+        .print_programs(&[&p1, &p2, &p3, &p4], &target)
+        .unwrap();
+    assert_eq!(
+        merged.matches("target datalayout = ").count(),
+        1,
+        "{merged}"
+    );
+    assert_eq!(merged.matches("target triple = ").count(), 1, "{merged}");
+    assert_eq!(merged.matches("attributes #0 = ").count(), 1, "{merged}");
+    assert_eq!(
+        merged.matches("define amdgpu_kernel void @").count(),
+        4,
+        "{merged}"
+    );
+    assert!(
+        merged.contains("define amdgpu_kernel void @kir_k("),
+        "{merged}"
+    );
+    assert!(
+        merged.contains("define amdgpu_kernel void @kir_k_2("),
+        "{merged}"
+    );
+    assert!(
+        merged.contains("define amdgpu_kernel void @kir_shared_k("),
+        "{merged}"
+    );
+    assert!(
+        merged.contains("define amdgpu_kernel void @kir_shared_k_2("),
+        "{merged}"
+    );
+    assert_eq!(
+        merged
+            .matches("define internal float @kir.math.exp.f32(")
+            .count(),
+        1,
+        "{merged}"
+    );
+    assert_eq!(
+        merged
+            .matches("declare i32 @llvm.amdgcn.workitem.id.x()")
+            .count(),
+        1,
+        "{merged}"
+    );
+    assert!(
+        merged.contains("@sh.kir_shared_k.buf = internal addrspace(3) global [64 x float]"),
+        "{merged}"
+    );
+    assert!(
+        merged.contains("@sh.kir_shared_k_2.buf = internal addrspace(3) global [64 x float]"),
+        "{merged}"
+    );
+    let single = print(&p1);
+    let single_via_programs = LlvmPrinter::amdgcn_gfx942()
+        .print_programs(&[&p1], &target)
+        .unwrap();
+    assert_eq!(single_via_programs, single);
+}

@@ -197,45 +197,65 @@ pub fn decode_kir_document(input: &str) -> Result<Vec<(Program, Target)>, Docume
     }
 }
 
-/// Print LLVM IR for all programs in the document.
+/// Print one LLVM IR module for all programs in the document.
 ///
 /// # Errors
 ///
-/// Returns [`EmitError`] if decoding fails, the document does not contain exactly one program,
-/// or the LLVM printer refuses the program.
+/// Returns [`EmitError`] if decoding fails, a target descriptor differs from `amdgcn-gfx942`,
+/// or the LLVM printer refuses any program.
 pub fn emit_llvm_module(input: &str, include_kir: bool) -> Result<String, EmitError> {
     let programs = decode_kir_document(input)?;
     emit_llvm_programs(&programs, include_kir)
 }
 
-/// Print LLVM IR for already-decoded KIR programs.
+/// Print one LLVM IR module from already-decoded KIR programs, sharing the
+/// preamble, declarations, helpers, kernel attribute group, and a unique entry
+/// namespace.
 ///
 /// # Errors
 ///
-/// Returns [`EmitError`] if the slice does not contain exactly one program or printing fails.
+/// Returns [`EmitError`] if a target descriptor differs from `amdgcn-gfx942` or printing fails.
 pub fn emit_llvm_programs(
     decoded: &[(Program, Target)],
     include_kir: bool,
 ) -> Result<String, EmitError> {
-    let programs = emit_amd_programs(decoded)?;
-    if programs.len() != 1 {
-        return Err(EmitError::Document(DocumentError::Codec(
-            "LLVM text output requires exactly one program; use --json for multiple programs"
-                .into(),
-        )));
-    }
-    let mut result = String::new();
-    for program in programs {
+    let target = Target::amdgcn_gfx942();
+    let mut programs = Vec::with_capacity(decoded.len());
+    let mut text = String::new();
+    for (program, descriptor) in decoded {
+        if descriptor != &target {
+            return Err(EmitError::Print {
+                program: program.name.clone(),
+                error: PrintError::unsupported(
+                    "target descriptor differs from amdgcn-gfx942",
+                    "amd",
+                ),
+            });
+        }
         if include_kir {
-            for line in program.kir_dump.lines() {
-                result.push_str("; ");
-                result.push_str(line);
-                result.push('\n');
+            text.push_str("; === KIR (");
+            text.push_str(&program.name);
+            text.push_str(") ===\n");
+            for line in radix_kir::dump::dump(program).lines() {
+                text.push_str("; ");
+                text.push_str(line);
+                text.push('\n');
             }
         }
-        result.push_str(&program.llvm_ir);
+        programs.push(program);
     }
-    Ok(result)
+    let module = LlvmPrinter::amdgcn_gfx942()
+        .print_programs(&programs, &target)
+        .map_err(|error| EmitError::Print {
+            program: if programs.len() == 1 {
+                programs[0].name.clone()
+            } else {
+                "module".into()
+            },
+            error,
+        })?;
+    text.push_str(&module);
+    Ok(text)
 }
 
 /// Decode and print each AMD program, preserving dispatch metadata.
