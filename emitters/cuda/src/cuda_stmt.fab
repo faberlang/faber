@@ -56,7 +56,7 @@ fn ptx_scope(string scope) → string {
 }
 
 fn guard_without_memory(list<body.Node> nodes, signed id) → bool {
-    let body.Node n ← nodes[id]
+    let body.Node n ← copy nodes[id]
 
     if n.kind ≡ "Const" or n.kind ≡ "Var" or n.kind ≡ "ScalarOf" or n.kind ≡ "ThreadId" or n.kind ≡ "GroupId" or n.kind ≡ "GroupSize" or n.kind ≡ "ExtentOf" {
         return true
@@ -74,7 +74,7 @@ fn guard_without_memory(list<body.Node> nodes, signed id) → bool {
 }
 
 fn stable_predicate(list<body.Node> nodes, signed id) → bool {
-    let body.Node n ← nodes[id]
+    let body.Node n ← copy nodes[id]
 
     if n.kind ≡ "Compare" {
         return guard_without_memory(nodes, n.children[0]) and guard_without_memory(nodes, n.children[1])
@@ -156,7 +156,7 @@ fn emit_flow_block(mut cuda_context.KernelPrinter kp, list<signed> stmts) → vo
 
     for ∞ while i ≺ stmts.length() {
         let signed sid ← stmts[i]
-        let body.Node st ← kp.decoded.nodes[sid]
+        let body.Node st ← copy kp.decoded.nodes[sid]
 
         if ¬ kp.fast() and i + 1 ≺ stmts.length() {
             let signed nsid ← stmts[i + 1]
@@ -185,7 +185,7 @@ fn emit_flow_block(mut cuda_context.KernelPrinter kp, list<signed> stmts) → vo
             clear_var_caches(mut kp, st.var)
         }
         elif st.kind ≡ "Atomic" and st.meta ≽ 0 and st.meta ≺ kp.decoded.atomics.length() {
-            let body.AtomicMeta am ← kp.decoded.atomics[st.meta]
+            let body.AtomicMeta am ← copy kp.decoded.atomics[st.meta]
 
             if am.has_result {
                 clear_var_caches(mut kp, am.result)
@@ -205,7 +205,7 @@ fn emit_flow_block(mut cuda_context.KernelPrinter kp, list<signed> stmts) → vo
             cuda_expr.record_swar_fact(mut kp, st.var, st.children[0])
         }
         elif st.kind ≡ "Atomic" and st.meta ≽ 0 and st.meta ≺ kp.decoded.atomics.length() {
-            let body.AtomicMeta am ← kp.decoded.atomics[st.meta]
+            let body.AtomicMeta am ← copy kp.decoded.atomics[st.meta]
 
             if am.has_result {
                 cuda_facts.invalidate_var(mut kp.facts, am.result)
@@ -213,8 +213,8 @@ fn emit_flow_block(mut cuda_context.KernelPrinter kp, list<signed> stmts) → vo
         }
         elif st.kind ≡ "If" and st.children.length() ≡ 3 {
             let signed cond_id ← st.children[0]
-            let list<signed> then_s ← kp.decoded.nodes[st.children[1]].children
-            let list<signed> else_s ← kp.decoded.nodes[st.children[2]].children
+            let list<signed> then_s ← copy kp.decoded.nodes[st.children[1]].children
+            let list<signed> else_s ← copy kp.decoded.nodes[st.children[2]].children
             let bool then_ex ← cuda_facts.block_exits_arm(kp.decoded.nodes, then_s)
             let bool else_ex ← cuda_facts.block_exits_arm(kp.decoded.nodes, else_s)
 
@@ -246,7 +246,7 @@ fn emit_flow_block(mut cuda_context.KernelPrinter kp, list<signed> stmts) → vo
 
 fn emit_let(mut cuda_context.KernelPrinter kp, body.Node st) → void ⇥ protocol.EmitError {
     let signed val_id ← st.children[0]
-    let body.Node vn ← kp.decoded.nodes[val_id]
+    let body.Node vn ← copy kp.decoded.nodes[val_id]
 
     if vn.kind ≡ "Math" and vn.op ≡ "SinCos" and vn.children.length() ≡ 1 {
         let cuda_types.RegValue x ← cuda_expr.emit_expr(mut kp, vn.children[0])
@@ -393,7 +393,7 @@ fn emit_let(mut cuda_context.KernelPrinter kp, body.Node st) → void ⇥ protoc
 }
 
 fn emit_stmt(mut cuda_context.KernelPrinter kp, signed stmt_id) → void ⇥ protocol.EmitError {
-    let body.Node st ← kp.decoded.nodes[stmt_id]
+    let body.Node st ← copy kp.decoded.nodes[stmt_id]
 
     switch st.kind {
         case "Let" {
@@ -468,7 +468,7 @@ fn emit_stmt(mut cuda_context.KernelPrinter kp, signed stmt_id) → void ⇥ pro
             let cuda_memory.Addr addr ← when st.width ≡ "W1" then cuda_expr.emit_store_place(mut kp, st.children[0]) else cuda_expr.emit_place(mut kp, st.children[0])
 
             if addr.space ≡ "const" {
-                let body.Node tn ← kp.decoded.nodes[st.children[0]]
+                let body.Node tn ← copy kp.decoded.nodes[st.children[0]]
                 throw protocol.internal("store into constant private array `§`"(tn.text))
             }
 
@@ -482,8 +482,8 @@ fn emit_stmt(mut cuda_context.KernelPrinter kp, signed stmt_id) → void ⇥ pro
         }
         case "If" {
             let signed cond_id ← st.children[0]
-            let list<signed> then_s ← kp.decoded.nodes[st.children[1]].children
-            let list<signed> else_s ← kp.decoded.nodes[st.children[2]].children
+            let list<signed> then_s ← copy kp.decoded.nodes[st.children[1]].children
+            let list<signed> else_s ← copy kp.decoded.nodes[st.children[2]].children
             let cuda_types.RegValue pred ← cuda_expr.emit_expr(mut kp, cond_id)
 
             if pred.ty ≢ "bool" {
@@ -524,13 +524,13 @@ fn emit_stmt(mut cuda_context.KernelPrinter kp, signed stmt_id) → void ⇥ pro
             kp.start_block(end)
         }
         case "For" {
-            let list<signed> body_s ← kp.decoded.nodes[st.children[2]].children
+            let list<signed> body_s ← copy kp.decoded.nodes[st.children[2]].children
             cuda_facts.invalidate_assigned_in(mut kp.facts, body_s)
             counted_loop(mut kp, st.var, st.children[0], st.children[1], st.size_node, body_s)
             cuda_facts.invalidate_assigned_in(mut kp.facts, body_s)
         }
         case "Loop" {
-            let list<signed> body_s ← kp.decoded.nodes[st.children[0]].children
+            let list<signed> body_s ← copy kp.decoded.nodes[st.children[0]].children
             cuda_facts.invalidate_assigned_in(mut kp.facts, body_s)
             let string head ← kp.label()
             let string exit ← kp.label()
@@ -572,13 +572,13 @@ fn emit_stmt(mut cuda_context.KernelPrinter kp, signed stmt_id) → void ⇥ pro
             throw protocol.not_yet("scan statements")
         }
         case "Atomic" {
-            let body.AtomicMeta am ← kp.decoded.atomics[st.meta]
+            let body.AtomicMeta am ← copy kp.decoded.atomics[st.meta]
 
             if am.op ≢ "Add" or am.has_expected {
                 throw protocol.not_yet("an atomic §"(am.op.lowercase()))
             }
 
-            let body.Node tgt ← kp.decoded.nodes[st.children[0]]
+            let body.Node tgt ← copy kp.decoded.nodes[st.children[0]]
 
             if tgt.kind ≡ "Private" {
                 throw protocol.not_yet("an atomic on private memory")

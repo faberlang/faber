@@ -596,13 +596,13 @@ fn invalidate_assigned_in(mut Facts facts, list<signed> block_roots) → void {
             continue
         }
 
-        let body.Node n ← facts.nodes[id]
+        let body.Node n ← copy facts.nodes[id]
 
         if n.kind ≡ "Assign" {
             invalidate_var(mut facts, n.var)
         }
         elif n.kind ≡ "Atomic" and n.meta ≽ 0 and n.meta ≺ facts.atomics.length() {
-            let body.AtomicMeta am ← facts.atomics[n.meta]
+            let body.AtomicMeta am ← copy facts.atomics[n.meta]
 
             if am.has_result {
                 invalidate_var(mut facts, am.result)
@@ -643,7 +643,7 @@ fn block_exits_arm(list<body.Node> nodes, list<signed> stmts) → bool {
         return false
     }
 
-    let body.Node last ← nodes[stmts[stmts.length() - 1]]
+    let body.Node last ← copy nodes[stmts[stmts.length() - 1]]
 
     if last.kind ≡ "Return" or last.kind ≡ "Fault" or last.kind ≡ "Break" {
         return true
@@ -669,7 +669,7 @@ fn push_flow_guard(mut Facts facts, signed cond_id, bool truth) → void {
         return
     }
 
-    let body.Node cond ← facts.nodes[cond_id]
+    let body.Node cond ← copy facts.nodes[cond_id]
 
     if cond.kind ≡ "Unary" and cond.op ≡ "Not" and cond.children.length() ≡ 1 {
         push_flow_guard(mut facts, cond.children[0], ¬ truth)
@@ -791,7 +791,7 @@ fn load_place_elem(Facts facts, signed place_id) → string {
         return ""
     }
 
-    let body.Node p ← facts.nodes[place_id]
+    let body.Node p ← copy facts.nodes[place_id]
 
     switch p.kind {
         case "Buffer" {
@@ -818,7 +818,7 @@ fn eval_range(Facts facts, signed expr_id, signed depth) → Interval {
         return unbounded()
     }
 
-    let body.Node n ← facts.nodes[expr_id]
+    let body.Node n ← copy facts.nodes[expr_id]
 
     switch n.kind {
         case "Const" {
@@ -926,7 +926,7 @@ fn eval_range(Facts facts, signed expr_id, signed depth) → Interval {
         }
         case "Extract" {
             if n.children.length() ≡ 1 {
-                let body.Node vec ← facts.nodes[n.children[0]]
+                let body.Node vec ← copy facts.nodes[n.children[0]]
 
                 if vec.kind ≡ "RangeOf" {
                     return range_iv(0, U32_MAX)
@@ -1068,19 +1068,19 @@ fn reduced_bindings(body.Body decoded) → map<signed, bool> {
                 mark_def(n.var, mut definitions, mut duplicates)
             }
             elif n.kind ≡ "Atomic" and n.meta ≽ 0 and n.meta ≺ decoded.atomics.length() {
-                let body.AtomicMeta am ← decoded.atomics[n.meta]
+                let body.AtomicMeta am ← copy decoded.atomics[n.meta]
 
                 if am.has_result {
                     mark_def(am.result, mut definitions, mut duplicates)
                 }
             }
             elif n.kind ≡ "Fold" and n.meta ≽ 0 and n.meta ≺ decoded.folds.length() {
-                let body.FoldMeta fm ← decoded.folds[n.meta]
+                let body.FoldMeta fm ← copy decoded.folds[n.meta]
                 mark_def(fm.domain_index, mut definitions, mut duplicates)
                 mark_def(fm.result, mut definitions, mut duplicates)
             }
             elif n.kind ≡ "Scan" and n.meta ≽ 0 and n.meta ≺ decoded.scans.length() {
-                let body.ScanMeta sm ← decoded.scans[n.meta]
+                let body.ScanMeta sm ← copy decoded.scans[n.meta]
                 mark_def(sm.domain_index, mut definitions, mut duplicates)
             }
         }
@@ -1089,7 +1089,7 @@ fn reduced_bindings(body.Body decoded) → map<signed, bool> {
                 uses.put(n.var, (uses.get(n.var) ⁇ 0) + 1)
             }
             elif n.kind ≡ "Convert" and (n.ty ≡ "U32" or n.ty ≡ "I32") and n.policy ≡ "Wrapping" and n.children.length() ≡ 1 {
-                let body.Node inner ← decoded.nodes[n.children[0]]
+                let body.Node inner ← copy decoded.nodes[n.children[0]]
 
                 if inner.kind ≡ "Var" {
                     roots.append(inner.var)
@@ -1118,7 +1118,7 @@ fn reduced_bindings(body.Body decoded) → map<signed, bool> {
             }
 
             let signed rhs_id ← bindings.get(v) ⁇ (-1)
-            let body.Node rhs ← decoded.nodes[rhs_id]
+            let body.Node rhs ← copy decoded.nodes[rhs_id]
 
             if rhs.kind ≡ "Var" {
                 v ← rhs.var
@@ -1192,7 +1192,7 @@ fn infer_expr_ty(Facts facts, list<body.Node> nodes, map<signed, string> var_tys
         return ""
     }
 
-    let body.Node n ← nodes[id]
+    let body.Node n ← copy nodes[id]
 
     switch n.kind {
         case "Const" {
@@ -1291,7 +1291,7 @@ fn is_int_literal(list<body.Node> nodes, signed id) → bool {
         return false
     }
 
-    let body.Node n ← nodes[id]
+    let body.Node n ← copy nodes[id]
     return n.kind ≡ "Const" and n.op ≡ "Int"
 }
 
@@ -1364,8 +1364,8 @@ class SincosPair {
 
 @ public {}
 fn adjacent_sincos(list<body.Node> nodes, signed first_id, signed second_id) → SincosPair ∪ none {
-    let body.Node a ← nodes[first_id]
-    let body.Node b ← nodes[second_id]
+    let body.Node a ← copy nodes[first_id]
+    let body.Node b ← copy nodes[second_id]
 
     if a.kind ≢ "Let" or b.kind ≢ "Let" or a.children.length() ≢ 1 or b.children.length() ≢ 1 {
         return null
@@ -1375,8 +1375,8 @@ fn adjacent_sincos(list<body.Node> nodes, signed first_id, signed second_id) →
         return null
     }
 
-    let body.Node ea ← nodes[a.children[0]]
-    let body.Node eb ← nodes[b.children[0]]
+    let body.Node ea ← copy nodes[a.children[0]]
+    let body.Node eb ← copy nodes[b.children[0]]
 
     if ea.kind ≢ "Math" or eb.kind ≢ "Math" or ea.children.length() ≢ 1 or eb.children.length() ≢ 1 {
         return null
@@ -1394,8 +1394,8 @@ fn adjacent_sincos(list<body.Node> nodes, signed first_id, signed second_id) →
         return null
     }
 
-    let body.Node arg_a ← nodes[ea.children[0]]
-    let body.Node arg_b ← nodes[eb.children[0]]
+    let body.Node arg_a ← copy nodes[ea.children[0]]
+    let body.Node arg_b ← copy nodes[eb.children[0]]
 
     if arg_a.kind ≢ "Var" or arg_b.kind ≢ "Var" or arg_a.var ≢ arg_b.var {
         return null
@@ -1424,8 +1424,8 @@ fn node_equal(list<body.Node> nodes, signed x, signed y) → bool {
         return true
     }
 
-    let body.Node a ← nodes[x]
-    let body.Node b ← nodes[y]
+    let body.Node a ← copy nodes[x]
+    let body.Node b ← copy nodes[y]
 
     if a.kind ≢ b.kind or a.op ≢ b.op or a.ty ≢ b.ty or a.text ≢ b.text or a.var ≢ b.var or a.children.length() ≢ b.children.length() {
         return false
@@ -1450,15 +1450,15 @@ fn match_pointwise_extremum(list<body.Node> nodes, signed expr_id) → ExtremumM
     mut bool has_nan ← false
     mut signed nan_a ← -1
     mut signed nan_b ← -1
-    let body.Node root ← nodes[expr_id]
+    let body.Node root ← copy nodes[expr_id]
 
     if root.kind ≡ "Select" and root.children.length() ≡ 3 {
-        let body.Node c1 ← nodes[root.children[0]]
+        let body.Node c1 ← copy nodes[root.children[0]]
         let signed a1 ← root.children[1]
-        let body.Node o1 ← nodes[root.children[2]]
+        let body.Node o1 ← copy nodes[root.children[2]]
 
         if c1.kind ≡ "Compare" and c1.op ≡ "Ne" and c1.children.length() ≡ 2 and node_equal(nodes, c1.children[0], c1.children[1]) and node_equal(nodes, c1.children[0], a1) and o1.kind ≡ "Select" and o1.children.length() ≡ 3 {
-            let body.Node c2 ← nodes[o1.children[0]]
+            let body.Node c2 ← copy nodes[o1.children[0]]
             let signed b2 ← o1.children[1]
 
             if c2.kind ≡ "Compare" and c2.op ≡ "Ne" and c2.children.length() ≡ 2 and node_equal(nodes, c2.children[0], c2.children[1]) and node_equal(nodes, c2.children[0], b2) {
@@ -1470,13 +1470,13 @@ fn match_pointwise_extremum(list<body.Node> nodes, signed expr_id) → ExtremumM
         }
     }
 
-    let body.Node ord ← nodes[ord_id]
+    let body.Node ord ← copy nodes[ord_id]
 
     if ord.kind ≢ "Select" or ord.children.length() ≢ 3 {
         return null
     }
 
-    let body.Node cmp ← nodes[ord.children[0]]
+    let body.Node cmp ← copy nodes[ord.children[0]]
 
     if cmp.kind ≢ "Compare" or (cmp.op ≢ "Gt" and cmp.op ≢ "Lt") or cmp.children.length() ≢ 2 {
         return null
@@ -1497,13 +1497,13 @@ fn match_pointwise_extremum(list<body.Node> nodes, signed expr_id) → ExtremumM
         return null
     }
 
-    let body.Node else_arm ← nodes[ord.children[2]]
+    let body.Node else_arm ← copy nodes[ord.children[2]]
 
     if else_arm.kind ≢ "Select" or else_arm.children.length() ≢ 3 {
         return null
     }
 
-    let body.Node cmp2 ← nodes[else_arm.children[0]]
+    let body.Node cmp2 ← copy nodes[else_arm.children[0]]
 
     if cmp2.kind ≢ "Compare" or cmp2.op ≢ cmp.op or cmp2.children.length() ≢ 2 {
         return null
@@ -1513,19 +1513,19 @@ fn match_pointwise_extremum(list<body.Node> nodes, signed expr_id) → ExtremumM
         return null
     }
 
-    let body.Node tie ← nodes[else_arm.children[2]]
+    let body.Node tie ← copy nodes[else_arm.children[2]]
 
     if tie.kind ≢ "Select" or tie.children.length() ≢ 3 {
         return null
     }
 
-    let body.Node tcmp ← nodes[tie.children[0]]
+    let body.Node tcmp ← copy nodes[tie.children[0]]
 
     if tcmp.kind ≢ "Compare" or tcmp.op ≢ "Eq" or tcmp.children.length() ≢ 2 or ¬ node_equal(nodes, tcmp.children[0], a_id) {
         return null
     }
 
-    let body.Node zero ← nodes[tcmp.children[1]]
+    let body.Node zero ← copy nodes[tcmp.children[1]]
 
     if zero.kind ≢ "Const" or zero.op ≢ "Float" or zero.text ≢ "0" {
         return null

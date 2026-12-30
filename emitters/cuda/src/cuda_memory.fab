@@ -24,23 +24,23 @@ class Addr {
 }
 
 fn strip_slab_origin(list<body.Node> nodes, string param, signed idx_id) → signed {
-    let body.Node n ← nodes[idx_id]
+    let body.Node n ← copy nodes[idx_id]
 
     if n.kind ≢ "Arith" or n.op ≢ "WrapSub" or n.children.length() ≢ 2 {
         return -1
     }
 
     mut signed rhs_id ← n.children[1]
-    let body.Node rhs ← nodes[rhs_id]
+    let body.Node rhs ← copy nodes[rhs_id]
 
     if rhs.kind ≡ "Convert" and (rhs.ty ≡ "I64" or rhs.ty ≡ "U64") and (rhs.policy ≡ "Plain" or rhs.policy ≡ "Wrapping") and rhs.children.length() ≡ 1 {
         rhs_id ← rhs.children[0]
     }
 
-    let body.Node orig ← nodes[rhs_id]
+    let body.Node orig ← copy nodes[rhs_id]
 
     if orig.kind ≡ "Extract" and orig.axis ≡ 0 and orig.children.length() ≡ 1 {
-        let body.Node vec ← nodes[orig.children[0]]
+        let body.Node vec ← copy nodes[orig.children[0]]
 
         if vec.kind ≡ "SlabOriginOf" and vec.text ≡ param {
             return n.children[0]
@@ -378,7 +378,7 @@ fn is_pow2_val(signed n) → bool {
 
 @ public {}
 fn record_index_offset(mut cuda_context.KernelPrinter kp, signed var_id, signed val_id) → void {
-    let body.Node v ← kp.decoded.nodes[val_id]
+    let body.Node v ← copy kp.decoded.nodes[val_id]
     mut signed src ← -1
     mut signed delta ← 0
 
@@ -387,8 +387,8 @@ fn record_index_offset(mut cuda_context.KernelPrinter kp, signed var_id, signed 
         delta ← 0
     }
     elif v.kind ≡ "Arith" and v.op ≡ "Add" and v.children.length() ≡ 2 {
-        let body.Node a ← kp.decoded.nodes[v.children[0]]
-        let body.Node b ← kp.decoded.nodes[v.children[1]]
+        let body.Node a ← copy kp.decoded.nodes[v.children[0]]
+        let body.Node b ← copy kp.decoded.nodes[v.children[1]]
 
         if a.kind ≡ "Var" and b.kind ≡ "Const" and b.op ≡ "Int" and ¬ b.text.starts_with("-") {
             let signed ∪ none off ← cuda_types.parse_int_exact(b.text) ⊥ null
@@ -446,7 +446,7 @@ fn record_index_offset(mut cuda_context.KernelPrinter kp, signed var_id, signed 
 
 @ public {}
 fn displaced_buffer_addr(mut cuda_context.KernelPrinter kp, string param, signed eff_idx, bool shifted) → Addr ∪ none ⇥ protocol.EmitError {
-    let body.Node idx ← kp.decoded.nodes[eff_idx]
+    let body.Node idx ← copy kp.decoded.nodes[eff_idx]
     mut signed raw_var ← -1
     mut signed raw_off ← 0
     mut string raw_lit_ty ← ""
@@ -455,8 +455,8 @@ fn displaced_buffer_addr(mut cuda_context.KernelPrinter kp, string param, signed
         raw_var ← idx.var
     }
     elif idx.kind ≡ "Arith" and idx.op ≡ "Add" and idx.children.length() ≡ 2 {
-        let body.Node b ← kp.decoded.nodes[idx.children[0]]
-        let body.Node o ← kp.decoded.nodes[idx.children[1]]
+        let body.Node b ← copy kp.decoded.nodes[idx.children[0]]
+        let body.Node o ← copy kp.decoded.nodes[idx.children[1]]
 
         if b.kind ≡ "Var" and o.kind ≡ "Const" and o.op ≡ "Int" and ¬ o.text.starts_with("-") {
             let signed ∪ none off ← cuda_types.parse_int_exact(o.text) ⊥ null
@@ -573,6 +573,6 @@ fn strip_slab(cuda_context.KernelPrinter kp, string param, signed idx_id) → si
 
 @ public {}
 fn is_place_displaced_ok(cuda_context.KernelPrinter kp, signed place_id) → bool {
-    let body.Node p ← kp.decoded.nodes[place_id]
+    let body.Node p ← copy kp.decoded.nodes[place_id]
     return p.kind ≡ "Buffer"
 }
