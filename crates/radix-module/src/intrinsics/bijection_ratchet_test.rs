@@ -106,6 +106,7 @@ fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
         ],
         IntrinsicReceiver::List => list_dtypes(),
         IntrinsicReceiver::Space => vec![dtype("space", "", "", "", "", "0", "numerus", "0")],
+        IntrinsicReceiver::Point => vec![dtype("point", "", "", "", "", "0", "numerus", "0")],
         IntrinsicReceiver::WordBits => vec![
             dtype("i32", "i32", "varia i32 r ← 1", "", "", "1", "i32", "0"),
             dtype("u32", "u32", "varia u32 r ← 1", "", "", "1", "u32", "0"),
@@ -464,6 +465,12 @@ fn probe_source(row: &crate::intrinsics::MethodIntrinsic, dtype: &Dtype, mutable
             .join(", ");
         return format!(
             "spatium Proba {{ axis magnitudo x ∈ [1, 2] }}\nfunctio proba() → vacuum {{ sit _ ex ← Proba.{}({args}) }}\nincipit {{}}\n",
+            row.faber_name
+        );
+    }
+    if row.receiver == IntrinsicReceiver::Point {
+        return format!(
+            "spatium Proba {{ axis magnitudo x ∈ [1, 2] }}\nfunctio proba(punctum<Proba> p) → vacuum {{ sit _ ex ← p.{}() }}\nincipit {{}}\n",
             row.faber_name
         );
     }

@@ -617,30 +617,7 @@ impl FunctionBuilder<'_> {
                             .push(MirError::validation(expr.span, "space point query arity mismatch"));
                         return None;
                     };
-                    let layout = match radix_types::space::SpaceWideDenseLayout::from_spec(&spec, self.types) {
-                        Ok(layout) => layout,
-                        Err(_) => {
-                            self.errors.push(MirError::not_yet(
-                                expr.span,
-                                "space point query requires a concrete dense layout",
-                            ));
-                            return None;
-                        }
-                    };
-                    if layout.capacity > radix_types::space_count::SpaceCount::from(i64::MAX as u128) {
-                        return self.lower_wide_space_point_query(&spec, &layout, &arg.expr, expr, name == "indices");
-                    }
-                    let descriptor = match super::space::SpaceLoweringDescriptor::from_spec(&spec, self.types) {
-                        Ok(descriptor) => descriptor,
-                        Err(_) => {
-                            self.errors.push(MirError::not_yet(
-                                expr.span,
-                                "space point query requires a concrete dense layout",
-                            ));
-                            return None;
-                        }
-                    };
-                    self.lower_space_point_query(&descriptor, &arg.expr, expr, name == "indices")
+                    self.lower_space_point_query_dispatch(&spec, &arg.expr, expr, name == "indices")
                 }
                 _ => {
                     self.errors
@@ -653,153 +630,174 @@ impl FunctionBuilder<'_> {
             && let Type::Point(space_ref) = self
                 .normalized_type(self.method_receiver_payload_id(ty))
                 .clone()
-            && let Ok(Some(domain)) = self.types.resolve_space_ref_domain_readonly(&space_ref)
-            && let Some(spec) = domain.method(method)
         {
-            let frozen = Arc::clone(&self.context.frozen);
-            let Some(body) = frozen.space_method(spec.def_id) else {
-                self.errors
-                    .push(MirError::not_yet(expr.span, "point method body"));
-                return None;
-            };
-            let params = frozen.space_method_params(spec.def_id);
-            let mut size_values = Vec::new();
-            for (name, index) in &spec.size_bindings {
-                let Some(param) = params.iter().find(|param| param.name == *name) else {
+            if args.is_empty()
+                && let Some(name) = self.resolve_method_name(method).map(str::to_owned)
+                && matches!(name.as_str(), "ordinalis" | "indices")
+            {
+                if radix_types::space_mapping::is_mapping_ref(&space_ref, self.types) {
+                    if name == "ordinalis" {
+                        return self.lower_mapping_inverse(receiver, expr);
+                    }
                     self.errors
-                        .push(MirError::validation(expr.span, "point method size parameter"));
+                        .push(MirError::not_yet(expr.span, "unsupported mapping-space operation"));
+                    return None;
+                }
+                let Ok(Some(domain)) = self.types.resolve_space_ref_domain_readonly(&space_ref) else {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "space point query requires a concrete domain"));
                     return None;
                 };
-                let value = match radix_types::evaluate_index_dimension(*index, self.types) {
-                    Ok(Some(value)) => MirOperand::Constant(MirConstant::UInt(value)),
-                    Ok(None) if !index_contains_runtime_extent(self.types, *index, &mut FxHashSet::default()) => {
-                        MirOperand::Constant(MirConstant::ShapeSize { shape: *index, axis: None })
-                    }
-                    _ => continue,
-                };
-                size_values.push((param.def_id, value));
+                return self.lower_space_point_query_dispatch(&domain, receiver, expr, name == "indices");
             }
-            let cache = self.space_projection_caches.get(&expr.id).copied();
-            let cache_join = if let Some(cache) = cache {
-                let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
-                let hit = self.binary_temp(
-                    MirBinOp::Lt,
-                    MirOperand::Place(MirPlace::local(cache.index)),
-                    MirOperand::Place(MirPlace::local(cache.end)),
-                    boolean,
-                    expr.span,
-                );
-                let hit_block = self.fresh_block(expr.span);
-                let miss_block = self.fresh_block(expr.span);
-                let join_block = self.fresh_block(expr.span);
-                self.terminate_current(
-                    MirTerminatorKind::Branch { condition: hit, then_block: hit_block, else_block: miss_block },
-                    expr.span,
-                );
-                self.switch_to(hit_block);
-                self.terminate_current(MirTerminatorKind::Goto(join_block), expr.span);
-                self.switch_to(miss_block);
-                Some((cache, join_block))
-            } else {
-                None
-            };
-            let lane_point = match receiver.kind {
-                HirExpressionKind::Path(binding)
-                    if domain.axes.iter().all(|axis| {
-                        self.device
-                            .lane_point_fields
-                            .contains_key(&(binding, axis.name))
-                    }) =>
-                {
-                    Some(binding)
-                }
-                _ => None,
-            };
-            let place = if lane_point.is_none() {
-                let recv = self.lower_expr_value(receiver)?;
-                let recv_ty = MirType::semantic(ty);
-                Some(self.assign_temp_place(MirValueKind::Operand(recv), recv_ty, receiver.span))
-            } else {
-                None
-            };
-            let mut saved = Vec::new();
-            for (def, value) in size_values {
-                let size_ty = MirType::semantic(self.types.primitive(Primitive::Unsigned));
-                let local = self.alloc_point_coord_local(size_ty, value, expr.span);
-                saved.push((
-                    def,
-                    self.bindings
-                        .insert(def, LocalBinding { local, ty: size_ty }),
-                ));
-            }
-            for axis in &domain.axes {
-                if !spec.axis_deps.contains(&axis.def_id) {
-                    continue;
-                }
-                let field = if let Some(binding) = lane_point {
-                    MirPlace::local(*self.device.lane_point_fields.get(&(binding, axis.name))?)
-                } else {
-                    let mut field = place.clone()?;
-                    field.projections.push(MirProjection::Field(axis.name));
-                    field
-                };
-                let axis_ty = MirType::semantic(axis.ty);
-                let local = self.alloc_point_coord_local(axis_ty, MirOperand::Place(field), expr.span);
-                saved.push((
-                    axis.def_id,
-                    self.bindings
-                        .insert(axis.def_id, LocalBinding { local, ty: axis_ty }),
-                ));
-            }
-            let result = if lane_point.is_some()
-                && matches!(self.normalized_type(spec.return_ty), Type::Primitive(Primitive::Unsigned))
+            if let Ok(Some(domain)) = self.types.resolve_space_ref_domain_readonly(&space_ref)
+                && let Some(spec) = domain.method(method)
             {
-                self.lower_proven_point_size_method(&body.body, &domain)
-                    .or_else(|| self.lower_expr_value(&body.body))
-            } else {
-                self.lower_expr_value(&body.body)
-            };
-            for (def, previous) in saved {
-                if let Some(binding) = previous {
-                    self.bindings.insert(def, binding);
-                } else {
-                    self.bindings.remove(&def);
+                let frozen = Arc::clone(&self.context.frozen);
+                let Some(body) = frozen.space_method(spec.def_id) else {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "point method body"));
+                    return None;
+                };
+                let params = frozen.space_method_params(spec.def_id);
+                let mut size_values = Vec::new();
+                for (name, index) in &spec.size_bindings {
+                    let Some(param) = params.iter().find(|param| param.name == *name) else {
+                        self.errors
+                            .push(MirError::validation(expr.span, "point method size parameter"));
+                        return None;
+                    };
+                    let value = match radix_types::evaluate_index_dimension(*index, self.types) {
+                        Ok(Some(value)) => MirOperand::Constant(MirConstant::UInt(value)),
+                        Ok(None) if !index_contains_runtime_extent(self.types, *index, &mut FxHashSet::default()) => {
+                            MirOperand::Constant(MirConstant::ShapeSize { shape: *index, axis: None })
+                        }
+                        _ => continue,
+                    };
+                    size_values.push((param.def_id, value));
                 }
+                let cache = self.space_projection_caches.get(&expr.id).copied();
+                let cache_join = if let Some(cache) = cache {
+                    let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+                    let hit = self.binary_temp(
+                        MirBinOp::Lt,
+                        MirOperand::Place(MirPlace::local(cache.index)),
+                        MirOperand::Place(MirPlace::local(cache.end)),
+                        boolean,
+                        expr.span,
+                    );
+                    let hit_block = self.fresh_block(expr.span);
+                    let miss_block = self.fresh_block(expr.span);
+                    let join_block = self.fresh_block(expr.span);
+                    self.terminate_current(
+                        MirTerminatorKind::Branch { condition: hit, then_block: hit_block, else_block: miss_block },
+                        expr.span,
+                    );
+                    self.switch_to(hit_block);
+                    self.terminate_current(MirTerminatorKind::Goto(join_block), expr.span);
+                    self.switch_to(miss_block);
+                    Some((cache, join_block))
+                } else {
+                    None
+                };
+                let lane_point = match receiver.kind {
+                    HirExpressionKind::Path(binding)
+                        if domain.axes.iter().all(|axis| {
+                            self.device
+                                .lane_point_fields
+                                .contains_key(&(binding, axis.name))
+                        }) =>
+                    {
+                        Some(binding)
+                    }
+                    _ => None,
+                };
+                let place = if lane_point.is_none() {
+                    let recv = self.lower_expr_value(receiver)?;
+                    let recv_ty = MirType::semantic(ty);
+                    Some(self.assign_temp_place(MirValueKind::Operand(recv), recv_ty, receiver.span))
+                } else {
+                    None
+                };
+                let mut saved = Vec::new();
+                for (def, value) in size_values {
+                    let size_ty = MirType::semantic(self.types.primitive(Primitive::Unsigned));
+                    let local = self.alloc_point_coord_local(size_ty, value, expr.span);
+                    saved.push((
+                        def,
+                        self.bindings
+                            .insert(def, LocalBinding { local, ty: size_ty }),
+                    ));
+                }
+                for axis in &domain.axes {
+                    if !spec.axis_deps.contains(&axis.def_id) {
+                        continue;
+                    }
+                    let field = if let Some(binding) = lane_point {
+                        MirPlace::local(*self.device.lane_point_fields.get(&(binding, axis.name))?)
+                    } else {
+                        let mut field = place.clone()?;
+                        field.projections.push(MirProjection::Field(axis.name));
+                        field
+                    };
+                    let axis_ty = MirType::semantic(axis.ty);
+                    let local = self.alloc_point_coord_local(axis_ty, MirOperand::Place(field), expr.span);
+                    saved.push((
+                        axis.def_id,
+                        self.bindings
+                            .insert(axis.def_id, LocalBinding { local, ty: axis_ty }),
+                    ));
+                }
+                let result = if lane_point.is_some()
+                    && matches!(self.normalized_type(spec.return_ty), Type::Primitive(Primitive::Unsigned))
+                {
+                    self.lower_proven_point_size_method(&body.body, &domain)
+                        .or_else(|| self.lower_expr_value(&body.body))
+                } else {
+                    self.lower_expr_value(&body.body)
+                };
+                for (def, previous) in saved {
+                    if let Some(binding) = previous {
+                        self.bindings.insert(def, binding);
+                    } else {
+                        self.bindings.remove(&def);
+                    }
+                }
+                if let Some((cache, join_block)) = cache_join {
+                    let value = result?;
+                    self.assign(MirPlace::local(cache.value), value, cache.value_ty, expr.span);
+                    // WHY: row-major capacity is a multiple of stride and fits i64, so this
+                    // exclusive group end cannot overflow. Compute it only after the method
+                    // succeeds; the loop index grows monotonically across admitted members.
+                    let integer = MirType::semantic(self.types.primitive(Primitive::Int));
+                    let remainder = self.binary_temp(
+                        MirBinOp::Mod,
+                        MirOperand::Place(MirPlace::local(cache.index)),
+                        MirOperand::Constant(MirConstant::Int(cache.stride)),
+                        integer,
+                        expr.span,
+                    );
+                    let remaining = self.binary_temp(
+                        MirBinOp::Sub,
+                        MirOperand::Constant(MirConstant::Int(cache.stride)),
+                        remainder,
+                        integer,
+                        expr.span,
+                    );
+                    let end = self.binary_temp(
+                        MirBinOp::Add,
+                        MirOperand::Place(MirPlace::local(cache.index)),
+                        remaining,
+                        integer,
+                        expr.span,
+                    );
+                    self.assign(MirPlace::local(cache.end), end, integer, expr.span);
+                    self.terminate_current(MirTerminatorKind::Goto(join_block), expr.span);
+                    self.switch_to(join_block);
+                    return Some(MirOperand::Place(MirPlace::local(cache.value)));
+                }
+                return result;
             }
-            if let Some((cache, join_block)) = cache_join {
-                let value = result?;
-                self.assign(MirPlace::local(cache.value), value, cache.value_ty, expr.span);
-                // WHY: row-major capacity is a multiple of stride and fits i64, so this
-                // exclusive group end cannot overflow. Compute it only after the method
-                // succeeds; the loop index grows monotonically across admitted members.
-                let integer = MirType::semantic(self.types.primitive(Primitive::Int));
-                let remainder = self.binary_temp(
-                    MirBinOp::Mod,
-                    MirOperand::Place(MirPlace::local(cache.index)),
-                    MirOperand::Constant(MirConstant::Int(cache.stride)),
-                    integer,
-                    expr.span,
-                );
-                let remaining = self.binary_temp(
-                    MirBinOp::Sub,
-                    MirOperand::Constant(MirConstant::Int(cache.stride)),
-                    remainder,
-                    integer,
-                    expr.span,
-                );
-                let end = self.binary_temp(
-                    MirBinOp::Add,
-                    MirOperand::Place(MirPlace::local(cache.index)),
-                    remaining,
-                    integer,
-                    expr.span,
-                );
-                self.assign(MirPlace::local(cache.end), end, integer, expr.span);
-                self.terminate_current(MirTerminatorKind::Goto(join_block), expr.span);
-                self.switch_to(join_block);
-                return Some(MirOperand::Place(MirPlace::local(cache.value)));
-            }
-            return result;
         }
         if self.resolve_method_name(method) == Some(radix_intrinsics::IntrinsicId::Routed.canonical_key())
             && receiver

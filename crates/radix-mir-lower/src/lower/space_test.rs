@@ -3690,3 +3690,97 @@ kernel multi_chunk_totals() → tensor<f32, [2, 2]> {
         }
     }
 }
+
+#[test]
+fn point_receiver_queries_execute_on_clif_jit_for_filtered_and_mapping_points() {
+    let filtered = lower_source_to_mir(
+        r#"
+space Filtered {
+    axis unsigned id ∈ [10, 20, 30]
+    without id ≡ 20
+}
+
+fn demo() {
+    let point<Filtered> p ← Filtered[1]
+    assert p.id ≡ 30
+    assert p.indices()[0] ≡ 2
+    assert p.indices()[0] ≡ Filtered.indices(p)[0]
+    assert p.ordinal() ≡ 1
+    assert p.ordinal() ≡ Filtered.ordinal(p)
+
+    let point<Filtered> first ← Filtered[0]
+    assert first.id ≡ 10
+    assert first.indices()[0] ≡ 0
+    assert first.ordinal() ≡ 0
+}
+"#,
+    );
+    let demo = find_mir_function(&filtered, "demo");
+    assert!(crate::clif_jit_test::run_clif_jit_function(&filtered.validated, &filtered.interner, demo.id).is_empty());
+
+    let mappings = lower_source_to_mir(
+        r#"
+space Bit { axis bool value ∈ [false, true] }
+space Logic = Bit → Bit
+space Address { axis size i ∈ 0 ‥ 1024 }
+space Register = Address → Bit
+space Large { axis signed value ∈ 0 … 299 }
+space LargeMap = Large → Bit
+
+fn refuse_closure_ordinal() → void {
+    let point<LargeMap> large ← fn (point<Large> x) ∴ Bit[1]
+    let _ ord ← large.ordinal()
+}
+
+fn wide_ordinal_matches() → bool {
+    let unsigned[1024] wide_n ← 17
+    let point<Register> wide ← Register[wide_n]
+    let unsigned[1024] via_point ← wide.ordinal()
+    let unsigned[1024] via_space ← Register.ordinal(wide)
+    return via_point ≡ via_space
+}
+
+fn verify_mappings() {
+    let point<Logic> indexed ← Logic[2]
+    assert indexed.ordinal() ≡ 2
+    assert indexed.ordinal() ≡ Logic.ordinal(indexed)
+
+    let point<Logic> negated ← fn (point<Bit> x) ∴ when x.value then Bit[0] else Bit[1]
+    assert negated.ordinal() ≡ 2
+    assert negated.ordinal() ≡ Logic.ordinal(negated)
+
+    let point<Bit → Bit> inline_fn ← fn (point<Bit> x) ∴ Bit[1]
+    assert inline_fn.ordinal() ≡ 3
+}
+"#,
+    );
+
+    // Confirm both wide mapping queries lower with identical unsigned[1024] result types.
+    let wide = find_mir_function(&mappings, "wide_ordinal_matches");
+    let wide_point_locals: Vec<_> = wide
+        .locals
+        .iter()
+        .filter(|local| {
+            local
+                .name
+                .is_some_and(|name| matches!(mappings.interner.resolve(name), "via_point" | "via_space"))
+        })
+        .map(|local| (mappings.interner.resolve(local.name.unwrap()), local.ty))
+        .collect();
+    assert_eq!(wide_point_locals.len(), 2, "{wide_point_locals:?}");
+    assert_eq!(wide_point_locals[0].1, wide_point_locals[1].1);
+
+    let refuse = find_mir_function(&mappings, "refuse_closure_ordinal");
+    assert!(
+        refuse
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| {
+                matches!(&statement.kind, MirStatementKind::RuntimeCall { call, .. }
+                    if call.intrinsic == MirIntrinsic::Panic && call.args.iter().any(|arg| matches!(arg,
+                        MirOperand::Constant(MirConstant::String(symbol))
+                            if mappings.interner.resolve(*symbol).contains("mapping ordinal: closure evaluation exceeds"))))
+            })
+    );
+}

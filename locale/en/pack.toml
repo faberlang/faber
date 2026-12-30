@@ -9171,6 +9171,10 @@ help = "specialize its size parameters before requesting a numeric count"
 message = "the space member count is deferred because its predicate could not be counted"
 help = "use a countable constraint or inspect the deferred count"
 
+[diagnostics.E2044]
+message = "`{spatium}` method `{name}` conflicts with a reserved intrinsic method"
+help = "rename `{name}` so it does not shadow the built-in `{spatium}` or `{punctum}` method"
+
 [diagnostics.E2008]
 message = "invalid result type `{ty}` for `{spatium}` method `{method}`"
 help = "return a concrete value type such as `{magnitudo}`, an integer, float, boolean, or text type"

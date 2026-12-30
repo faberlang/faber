@@ -1308,6 +1308,13 @@ impl crate::FaberCodegen<'_> {
                     )
                     .is_some();
                 }
+                Type::Point(_) => {
+                    return radix_intrinsics::lookup_method_named(
+                        radix_intrinsics::IntrinsicReceiver::Point,
+                        raw,
+                    )
+                    .is_some();
+                }
                 other => return !radix_intrinsics::receivers_for_type(other).is_empty(),
             }
         }
