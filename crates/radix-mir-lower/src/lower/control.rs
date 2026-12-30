@@ -50,6 +50,7 @@ mod host_lane;
 pub(in crate::lower) use grouped_reduction::finalize_filum_group_dimensions;
 mod range_lockstep_length;
 mod range_loop;
+mod range_wide_stride;
 pub(in crate::lower) mod reduction;
 mod regions;
 mod shaped_loop;

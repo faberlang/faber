@@ -88,6 +88,28 @@ fn wide_int_narrowing_conversions(validated: &ValidatedMir<'_>) -> Vec<(bool, bo
     found
 }
 
+/// Strip `norma:console` imports and redirect `console.out ⇇` to a local sink so
+/// corpus fixtures lower without a console stand-in while keeping all argument
+/// expressions lowered and validated.
+fn without_console(source: &str) -> String {
+    let mut normalized = String::from("fn __sink(string msg) {}\n");
+    for line in source.lines() {
+        if line.contains("import from \"norma:console\"") {
+            continue;
+        }
+        if let Some((indent, rest)) = line.split_once("console.out ⇇ ") {
+            normalized.push_str(indent);
+            normalized.push_str("__sink(");
+            normalized.push_str(rest);
+            normalized.push_str(")\n");
+        } else {
+            normalized.push_str(line);
+            normalized.push('\n');
+        }
+    }
+    normalized
+}
+
 /// `for exclusive limit - 1 { }` computes its bound as `signed[128]` exact arithmetic, so the
 /// walk's `int` counter carrier receives a checked narrowing conversion rather than an i128
 /// value. CLIF emission (the clif-jit backend) has to accept the walk; `text.split_n` carries
@@ -107,7 +129,7 @@ fn walk(signed limit) → signed {
 }
 
 main {
-    print walk(3)
+    let signed out ← walk(3)
 }
 "#;
     let conversions = with_lowered_source(source, |validated, _| wide_int_narrowing_conversions(validated));
@@ -125,15 +147,17 @@ main {
 fn wide_range_bound_beyond_the_carrier_still_emits_a_checked_walk() {
     let source = r#"
 fn walk(signed limit) → signed {
+    mut signed seen ← 0
+
     for exclusive limit + 1 {
-        print "unreachable"
+        seen ← seen + 1
     }
 
-    return 0
+    return seen
 }
 
 main {
-    print walk(9223372036854775807)
+    let signed out ← walk(9223372036854775807)
 }
 "#;
     let conversions = with_lowered_source(source, |validated, _| wide_int_narrowing_conversions(validated));
@@ -175,14 +199,15 @@ fn static_lockstep_checks_out_of_carrier_endpoint_before_walking() {
             false,
         ),
     ] {
-        let source = case
-            .split_once("+++ faber\n")
-            .unwrap()
-            .1
-            .split("\n+++ ")
-            .next()
-            .unwrap();
-        with_lowered_source(source, |validated, _| {
+        let source = without_console(
+            case.split_once("+++ faber\n")
+                .unwrap()
+                .1
+                .split("\n+++ ")
+                .next()
+                .unwrap(),
+        );
+        with_lowered_source(&source, |validated, _| {
             let evaluated = validated
                 .program()
                 .functions
@@ -222,7 +247,7 @@ fn walk(signed step) → signed {
 }
 
 main {
-    print walk(3)
+    let signed out ← walk(3)
 }
 "#;
     let conversions = with_lowered_source(source, |validated, _| wide_int_narrowing_conversions(validated));
@@ -295,9 +320,12 @@ fn sized_exit_values_are_lowered() {
 #[test]
 fn norma_json_unicode_arithmetic_emits_clif() {
     let source = include_str!("../../../../native/norma/src/json/solve.fab");
-    let start = source.find("fn scalar_to_string(").unwrap();
+    let start = source.find("fn append_scalar(").unwrap();
     let end = source.find("fn parse_number(").unwrap();
-    let source = format!("{}\nmain {{ print scalar_to_string(65) }}", &source[start..end]);
+    let source = format!(
+        "{}\nmain {{\n    mut list<u8> octets ← []\n    do {{\n        append_scalar(mut octets, 65)\n    }} catch err {{}}\n}}",
+        &source[start..end]
+    );
     with_lowered_source(&source, |_, _| ());
 }
 
@@ -309,10 +337,12 @@ fn wide_remainder_emits_clif() {
         include_str!("../../../../corpus/behavior/wide-remainder-word-zero/main.fab"),
     ] {
         let source = case.split_once("+++ faber\n").unwrap().1;
-        let source = source
-            .split_once("\n+++ ")
-            .map_or(source, |(source, _)| source);
-        with_lowered_source(source, |_, _| ());
+        let source = without_console(
+            source
+                .split_once("\n+++ ")
+                .map_or(source, |(source, _)| source),
+        );
+        with_lowered_source(&source, |_, _| ());
     }
 }
 
@@ -333,7 +363,7 @@ fn walk(signed limit) → signed {
 }
 
 main {
-    print walk(10)
+    let signed out ← walk(10)
 }
 "#;
     let conversions = with_lowered_source(source, |validated, _| wide_int_narrowing_conversions(validated));
@@ -353,15 +383,17 @@ main {
 fn wide_dynamic_lockstep_bound_beyond_the_carrier_still_emits_a_checked_walk() {
     let source = r#"
 fn walk(signed limit) → signed {
+    mut signed seen ← 0
+
     for exclusive limit + 1 with inclusive limit + 1 let i with j {
-        print "unreachable"
+        seen ← seen + 1
     }
 
-    return 0
+    return seen
 }
 
 main {
-    print walk(9223372036854775807)
+    let signed out ← walk(9223372036854775807)
 }
 "#;
     let conversions = with_lowered_source(source, |validated, _| wide_int_narrowing_conversions(validated));
@@ -473,11 +505,13 @@ fn walk_counters(function: &MirFunction) -> Vec<MirLocalId> {
 fn unsigned_implied_walk_bounds_lower_and_emit_through_clif() {
     let case = include_str!("../../../../corpus/behavior/implied-range/unsigned-wide/main.fab");
     let source = case.split_once("+++ faber\n").unwrap().1;
-    let source = source
-        .split_once("\n+++ ")
-        .map_or(source, |(source, _)| source);
+    let source = without_console(
+        source
+            .split_once("\n+++ ")
+            .map_or(source, |(source, _)| source),
+    );
     // `with_lowered_source` requires validation and CLIF object emission to accept the body.
-    let walks = with_lowered_source(source, |validated, interner| {
+    let walks = with_lowered_source(&source, |validated, interner| {
         let capability = radix_mir_clif::capability::classify_with_interner(
             validated.program(),
             validated.validation().types.as_table(),
@@ -671,4 +705,113 @@ main { let signed result ← walk(3, 9223372036854775808) }
         });
         assert!(guarded, "narrowing must be guarded by the remaining-distance comparison");
     });
+}
+
+#[test]
+fn ascending_compares_wide_stride_before_narrowing() {
+    for range_op in ["…", "‥"] {
+        let source = format!(
+            r#"
+fn walk(signed n, signed[128] stride) → signed {{
+    mut signed total ← 0
+    for range 0 {range_op} n step stride let i {{ total ← total + i }}
+    return total
+}}
+main {{ let signed result ← walk(3, 9223372036854775808) }}
+"#
+        );
+        with_lowered_source(&source, |validated, _| {
+            let conversions = wide_int_narrowing_conversions(validated);
+            assert!(
+                !conversions.is_empty(),
+                "the admitted ascending stride ({range_op}) must narrow on the fallthrough path"
+            );
+            let types = validated.validation().types.as_table();
+            let guarded = validated.program().functions.iter().any(|function| {
+                function.blocks.iter().any(|block| {
+                    let MirTerminatorKind::Branch { condition: MirOperand::Temp(cond), then_block, else_block } =
+                        block.terminator.kind
+                    else {
+                        return false;
+                    };
+                    let compares_wide_distance = block.statements.iter().any(|s| {
+                        matches!(
+                            &s.kind,
+                            MirStatementKind::Assign {
+                                value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Sub, .. }, ty, .. },
+                                ..
+                            } if matches!(types.get(ty.semantic_id()), Type::SizedNumeric(Primitive::Int, w) if w.is_wide_int())
+                        )
+                    }) && block.statements.iter().any(|s| {
+                        matches!(
+                            &s.kind,
+                            MirStatementKind::Assign {
+                                value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Gt, .. }, .. },
+                                ..
+                            }
+                        )
+                    }) && block.statements.iter().any(|s| {
+                        matches!(
+                            &s.kind,
+                            MirStatementKind::Assign {
+                                value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Lt, .. }, .. },
+                                ..
+                            }
+                        )
+                    }) && !block.statements.iter().any(|s| {
+                        matches!(
+                            &s.kind,
+                            MirStatementKind::Assign {
+                                value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::LtEq, .. }, .. },
+                                ..
+                            }
+                        )
+                    }) && block.statements.iter().any(|s| {
+                        matches!(
+                            &s.kind,
+                            MirStatementKind::Assign {
+                                place: MirPlace { base: MirPlaceBase::Temp(temp), projections },
+                                value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::And, .. }, .. },
+                            } if projections.is_empty() && temp == &cond
+                        )
+                    });
+                    let find = |id| function.blocks.iter().find(|b| b.id == id);
+                    let clamps_to_max = find(then_block).is_some_and(|clamp| {
+                        clamp.statements.iter().any(|s| {
+                            matches!(
+                                &s.kind,
+                                MirStatementKind::Assign {
+                                    value: MirValue {
+                                        kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(i64::MAX))),
+                                        ..
+                                    },
+                                    ..
+                                }
+                            )
+                        }) && !clamp.statements.iter().any(|s| {
+                            matches!(
+                                &s.kind,
+                                MirStatementKind::RuntimeCall { call, .. }
+                                    if matches!(call.intrinsic, MirIntrinsic::Convert(_))
+                            )
+                        })
+                    });
+                    let narrows_on_else = find(else_block).is_some_and(|narrow| {
+                        narrow.statements.iter().any(|s| {
+                            matches!(
+                                &s.kind,
+                                MirStatementKind::RuntimeCall { call, .. }
+                                    if matches!(call.intrinsic, MirIntrinsic::Convert(_))
+                            )
+                        })
+                    });
+                    compares_wide_distance && clamps_to_max && narrows_on_else
+                })
+            });
+            assert!(
+                guarded,
+                "ascending wide stride ({range_op}) must compare against loop distance in its own carrier before narrowing"
+            );
+        });
+    }
 }
