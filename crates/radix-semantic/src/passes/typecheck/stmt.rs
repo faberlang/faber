@@ -352,6 +352,12 @@ impl TypeChecker<'_> {
     ///
     /// Panics if a type ID inspected while checking belongs outside this checker's type table.
     pub fn check_local(&mut self, local: &mut HirLocal) {
+        // A `let size`/`const size` declaration is a dimension witness whatever
+        // carrier its initializer synthesizes (bare `unsigned` included), so
+        // shape boundaries can recognize it after this binding is installed.
+        if local.size != radix_hir::HirLocalSize::None {
+            self.size_witness_locals.insert(local.def_id);
+        }
         // A value-side `copy` is represented on the declared slot. Permit its
         // scalar form to reach this boundary only when lowering saw an index;
         // after checking the initializer, distinguish text reads from ordinary

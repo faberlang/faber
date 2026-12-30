@@ -431,6 +431,37 @@ impl TypeChecker<'_> {
             || self.is_integer_param_type(ty)
     }
 
+    /// Whether `ty` is an unsigned integer carrier that the `i64` index gate
+    /// excludes: bare `unsigned` (defaulting to `u64`), its symbolic-width
+    /// form, or a sized unsigned integer no wider than 64 bits. This never
+    /// admits an ordinary unsigned value as an index scalar; callers use it
+    /// only for bindings already declared as size witnesses (`let size`),
+    /// whose dimension identity lowering establishes independently of the
+    /// source carrier. Aliases and access markers are peeled.
+    pub(super) fn is_unsigned_integer_carrier(&self, ty: TypeId) -> bool {
+        let (_, mut payload) = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(ty));
+        while let Type::Alias(_, inner) = self.types.get(payload) {
+            payload = *inner;
+        }
+        match self.types.get(payload) {
+            Type::Primitive(Primitive::Unsigned) | Type::SymbolicUnsigned { .. } => true,
+            Type::SizedNumeric(_, width) => {
+                width.is_unsigned_int() && !width.is_wide_int() && !width.is_unbounded()
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `def_id` is a declared size witness whose scalar carrier is an
+    /// unsigned integer excluded by the `i64` index gate. Size witnesses are
+    /// admitted at shape boundaries on the strength of their declaration;
+    /// ordinary bare-`unsigned` bindings are not.
+    pub(super) fn is_unsigned_size_witness(&self, def_id: DefId, ty: TypeId) -> bool {
+        self.size_witness_locals.contains(&def_id) && self.is_unsigned_integer_carrier(ty)
+    }
+
     /// Recognize an `unsigned U` parameter through aliases and access markers.
     pub(super) fn is_unsigned_param_type(&self, ty: TypeId) -> bool {
         let (_, mut payload) = self

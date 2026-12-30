@@ -3324,7 +3324,10 @@ fn index_term_for_shape_expression(
         }
         if let Some(binding) = checker.lookup_binding(*def_id) {
             let ty = checker.resolve_inferred_type(binding.ty);
-            if checker.is_index_scalar(ty) {
+            // A declared size witness keeps its binding identity here even
+            // when its carrier is bare `unsigned`, matching the annotation
+            // figura lowering for the same declaration.
+            if checker.is_index_scalar(ty) || checker.is_unsigned_size_witness(*def_id, ty) {
                 // The same scalar binding can occur in both a tensor type
                 // annotation and a constructor shape list. Preserve its
                 // binding identity so the constructor result witnesses the

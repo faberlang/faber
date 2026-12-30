@@ -79,6 +79,41 @@ fn let_size_witness_is_an_annotation_literal_and_generic_call_extent() {
 }
 
 #[test]
+fn let_size_from_unsigned_flows_through_generic_call_assign() {
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    let result = analyze_source_with_config(
+        "fn keep_first<size H, size C>(tensor<f32, [H, C]> left, tensor<f32, [H, C]> right) → tensor<f32, [H, C]> {\n    return left\n}\n\nfn main() {\n    let unsigned context ← 64\n    let size C ← context\n    let tensor<f32, [15, size C]> sc ← tensor<f32, [15, size C]> {}\n    mut tensor<f32, [15, size C]> pr ← tensor<f32, [15, size C]> {}\n    pr ← keep_first(sc, sc)\n    print pr.shape().get(0)\n}\n",
+        config,
+    );
+    assert!(
+        result.is_ok(),
+        "let size from unsigned must flow through annotation, constructor, generic call, and assign: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        result
+            .result
+            .types
+            .resolved_generic_calls
+            .iter()
+            .any(|call| {
+                call.bindings
+                    .iter()
+                    .any(|binding| result.interner.resolve(binding.name) == "H")
+                    && call
+                        .bindings
+                        .iter()
+                        .any(|binding| result.interner.resolve(binding.name) == "C")
+            }),
+        "the size-generic call should infer both dimension bindings"
+    );
+}
+
+#[test]
 fn mutable_int_is_not_a_dimension_witness() {
     let mut config = PassConfig::for_target(Target::HirRust);
     config.locale_pack = Some(

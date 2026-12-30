@@ -626,6 +626,13 @@ pub(crate) struct TypeChecker<'a> {
     /// such a name may be modified, so a mutating receiver rooted in one is rejected.
     pub const_locals: FxHashSet<DefId>,
 
+    /// Locals declared `let size`/`const size`. Lowering already registers every
+    /// such binding as a dimension witness regardless of its source type, so
+    /// typechecking records the same fact here: a size witness keeps its
+    /// identity at shape boundaries even when its scalar carrier (bare
+    /// `unsigned`) is not an admitted `i64` index scalar for ordinary values.
+    pub(crate) size_witness_locals: FxHashSet<DefId>,
+
     /// Read-only parameters (unmarked or `de`) seen while checking bodies.
     /// Their aliases remain read-only, but a bind from the parameter is not SEM065.
     /// `DefId`s are unique, so the set needs no per-body scope.
@@ -1016,6 +1023,7 @@ impl<'a> TypeChecker<'a> {
             binding_names: FxHashMap::default(),
             external_sermo_locals: FxHashSet::default(),
             const_locals: FxHashSet::default(),
+            size_witness_locals: FxHashSet::default(),
             read_only_param_roots: FxHashSet::default(),
             current_call_declared_params: Vec::new(),
             air_lane_defs: FxHashSet::default(),
