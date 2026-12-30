@@ -196,13 +196,24 @@ pub fn materialize_ints(arena: *const Arena, handle: i64, fallback: *mut List) -
 }
 
 /// Materialize conversation `handle` as a `list<T>` under the active binding.
+///
+/// `target_depth` is the target type's list nesting depth (0 when unknown), the
+/// collect-vs-direct discriminator the generic list materializer requires.
 pub fn materialize_list(
     arena: *const Arena,
     handle: i64,
     fallback: *mut List,
     expected_tag: i32,
+    target_depth: i32,
 ) -> *mut List {
-    materialize_list_with(arena, handle, fallback, expected_tag, active_binding())
+    materialize_list_with(
+        arena,
+        handle,
+        fallback,
+        expected_tag,
+        target_depth,
+        active_binding(),
+    )
 }
 
 /// Materialize conversation `handle` as open data (`Present`) under the active binding.

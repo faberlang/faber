@@ -112,6 +112,7 @@ fn single_turn_list_replies_materialize_and_receive_with_deep_copy_isolation() {
         floats_handle,
         std::ptr::null_mut(),
         crate::TAG_FLOAT,
+        1,
     );
     assert_eq!(__faber_clif_v1_sermo_failed(arena, floats_handle), 0);
     let out_floats: Vec<f64> = unsafe { (*out).items.as_slice() }
@@ -171,6 +172,7 @@ fn single_turn_record_and_class_replies_cross_receive_list_and_valor_intact() {
         handle,
         std::ptr::null_mut(),
         crate::TAG_STRUCT,
+        1,
     );
     assert_eq!(__faber_clif_v1_sermo_failed(arena, handle), 0);
     let list_items = unsafe { (*as_list).items.as_slice() };
@@ -300,6 +302,7 @@ fn generator_string_f64_i32_and_record_routes_deliver_ordered_values_and_complet
         float_list_h,
         std::ptr::null_mut(),
         crate::TAG_FLOAT,
+        1,
     );
     assert_eq!(__faber_clif_v1_sermo_failed(arena, float_list_h), 0);
     let got_floats: Vec<f64> = unsafe { (*float_list).items.as_slice() }
@@ -345,6 +348,7 @@ fn generator_string_f64_i32_and_record_routes_deliver_ordered_values_and_complet
         i32_h,
         std::ptr::null_mut(),
         crate::TAG_INT,
+        1,
     );
     assert_eq!(__faber_clif_v1_sermo_failed(arena, i32_h), 0);
     assert_eq!(
@@ -397,6 +401,7 @@ fn generator_string_f64_i32_and_record_routes_deliver_ordered_values_and_complet
         rec_h,
         std::ptr::null_mut(),
         crate::TAG_STRUCT,
+        1,
     );
     assert_eq!(__faber_clif_v1_sermo_failed(arena, rec_h), 0);
     let ids: Vec<i64> = unsafe { (*rec_list).items.as_slice() }
@@ -475,5 +480,72 @@ fn single_turn_regressions_and_typed_generator_error_keep_expected_behavior() {
     assert_eq!(
         unsafe { crate::text_str(crate::text_bytes(close_msg)) },
         "stream boom"
+    );
+}
+
+#[test]
+fn single_turn_nested_list_reply_collects_one_level_deeper_without_losing_a_level() {
+    fn float_cells(list: *mut crate::List) -> Vec<f64> {
+        unsafe { (*list).items.as_slice() }
+            .iter()
+            .map(|&(tag, bits)| {
+                assert_eq!(tag, crate::TAG_FLOAT);
+                f64::from_bits(bits.cast_unsigned())
+            })
+            .collect()
+    }
+
+    let arena = crate::test_arena_ptr();
+
+    // Single-turn reply R = [[1.0, 2.0]] (`list<list<f64>>`).
+    let inner = crate::list_new_from(
+        arena,
+        &[
+            (crate::TAG_FLOAT, 1.0_f64.to_bits() as i64),
+            (crate::TAG_FLOAT, 2.0_f64.to_bits() as i64),
+        ],
+    );
+    let reply = crate::list_new_from(arena, &[(crate::TAG_LIST, inner as i64)]);
+    let handle = open_handler(arena, "bad:nested-floats");
+    __faber_clif_v1_sermo_set_handler_reply(arena, handle, crate::TAG_LIST, reply as i64);
+
+    // Collect form: `ch ↦ list<list<list<f64>>>` (depth 3) wraps the one reply
+    // instead of unwrapping it as the target, which previously handed float
+    // cells to list readers and segfaulted on iteration.
+    let collected = __faber_clif_v1_conversation_materialize_list(
+        arena,
+        handle,
+        std::ptr::null_mut(),
+        crate::TAG_LIST,
+        3,
+    );
+    assert_eq!(__faber_clif_v1_sermo_failed(arena, handle), 0);
+    let collected_items = unsafe { (*collected).items.as_slice() };
+    assert_eq!(collected_items.len(), 1);
+    assert_eq!(collected_items[0].0, crate::TAG_LIST);
+    let middle = collected_items[0].1 as *mut crate::List;
+    let middle_items = unsafe { (*middle).items.as_slice() };
+    assert_eq!(middle_items.len(), 1);
+    assert_eq!(middle_items[0].0, crate::TAG_LIST);
+    assert_eq!(
+        float_cells(middle_items[0].1 as *mut crate::List),
+        [1.0, 2.0]
+    );
+
+    // Direct form: `ch ↦ list<list<f64>>` (depth 2) answers the reply as-is.
+    let direct = __faber_clif_v1_conversation_materialize_list(
+        arena,
+        handle,
+        std::ptr::null_mut(),
+        crate::TAG_LIST,
+        2,
+    );
+    assert_eq!(__faber_clif_v1_sermo_failed(arena, handle), 0);
+    let direct_items = unsafe { (*direct).items.as_slice() };
+    assert_eq!(direct_items.len(), 1);
+    assert_eq!(direct_items[0].0, crate::TAG_LIST);
+    assert_eq!(
+        float_cells(direct_items[0].1 as *mut crate::List),
+        [1.0, 2.0]
     );
 }

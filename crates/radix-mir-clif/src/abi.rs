@@ -3076,11 +3076,14 @@ pub const SERMO_MATERIALIZE_STRS: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 /// Materialize a conversation (single-turn list/value or generator stream) as a `list<T>`
-/// whose elements carry `expected_tag`: (handle, fallback, expected_tag) -> a fresh list
-/// handle, or exactly `fallback` when the handler/leaf faults or the reply shape does not match.
+/// whose elements carry `expected_tag`: (handle, fallback, expected_tag, target_depth) ->
+/// a fresh list handle, or exactly `fallback` when the handler/leaf faults or the reply
+/// shape does not match. `target_depth` is the target type's list nesting depth (0 when
+/// unknown): a single-turn reply nested exactly one level shallower is the collect form
+/// `list<R>`, so the runtime wraps it in one element instead of unwrapping it as `R`.
 pub const SERMO_MATERIALIZE_LIST: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_conversation_materialize_list",
-    params: &[I64, Ptr, I32],
+    params: &[I64, Ptr, I32, I32],
     ret: Some(Ptr),
 };
 /// Materialize a conversation as open data: (handle, fallback) -> tagged box, null for nil, or

@@ -402,6 +402,30 @@ pub(super) fn sermo_handle_types(program: &MirProgram) -> FxHashSet<TypeId> {
     handles
 }
 
+/// List nesting depth of a conversation materialization target: `list<T>` is 1,
+/// `list<list<T>>` is 2, and non-list elements stop the count. The runtime compares
+/// a single-turn reply's observed nesting against this depth to tell the direct
+/// form (`target == reply`) from the collect form (`target == list<reply>`), which
+/// the element tag alone cannot distinguish when the element is itself a list.
+fn sermo_list_target_depth(types: &radix_types::TypeTable, target_ty: MirType) -> i64 {
+    let mut depth = 0;
+    let mut id = target_ty.semantic_id();
+    let mut seen = FxHashSet::default();
+    loop {
+        let peeled = types.peel_access_marker(id).1;
+        if !seen.insert(peeled) {
+            return depth;
+        }
+        match resolve(types, peeled) {
+            Type::Array(element) | Type::BoundedArray { element, .. } => {
+                depth += 1;
+                id = *element;
+            }
+            _ => return depth,
+        }
+    }
+}
+
 impl ModuleState<'_> {
     /// Resolve aliases before testing collected conversation identities.
     pub(super) fn is_sermo_handle(&self, ty: MirType) -> bool {
@@ -652,9 +676,16 @@ impl FunctionLower<'_, '_> {
                 let default = self.builder.ins().iconst(types::I64, 0);
                 let fallback = self.sermo_fallback(conversion, default)?;
                 let tag = self.builder.ins().iconst(types::I32, elem_tag);
+                let depth = self.builder.ins().iconst(
+                    types::I32,
+                    sermo_list_target_depth(types, conversion.target_ty),
+                );
                 list_fallback = Some(fallback);
                 (
-                    self.call_runtime(&abi::SERMO_MATERIALIZE_LIST, &[handle, fallback, tag])?,
+                    self.call_runtime(
+                        &abi::SERMO_MATERIALIZE_LIST,
+                        &[handle, fallback, tag, depth],
+                    )?,
                     Rep::List,
                 )
             }
