@@ -99,9 +99,27 @@ impl FunctionBuilder<'_> {
         MirOperand::Place(MirPlace::local(out))
     }
 
+    /// Retain a wide ascending stride in its authored carrier unless constant
+    /// endpoints prove the distance is strictly below `carrier_max`.
+    pub(super) fn ascending_wide_step_ty(
+        &self,
+        start: &HirExpression,
+        end: &HirExpression,
+        step: Option<&HirExpression>,
+        descending: bool,
+        index_ty: MirType,
+    ) -> MirType {
+        if descending || self.ascending_wide_distance_fits_narrow(start, end, index_ty) {
+            return index_ty;
+        }
+        step.and_then(|step| step.ty)
+            .filter(|&ty| self.wide_range_bound_narrows(ty, index_ty))
+            .map_or(index_ty, MirType::semantic)
+    }
+
     /// Return the inclusive maximum of `index_ty` when `step_ty` is unsigned
     /// and `index_ty` is signed, so endpoints can be biased into `step_ty`.
-    fn wide_unsigned_over_signed_max(&self, step_ty: MirType, index_ty: MirType) -> Option<MirConstant> {
+    pub(super) fn wide_unsigned_over_signed_max(&self, step_ty: MirType, index_ty: MirType) -> Option<MirConstant> {
         let step_is_unsigned = matches!(
             self.types.get(self.types.peel_access_marker(step_ty.semantic_id()).1),
             Type::SizedNumeric(Primitive::Int, width) if width.is_unsigned_int()
@@ -131,7 +149,7 @@ impl FunctionBuilder<'_> {
     /// Widen `lhs` and `rhs` from `index_ty` into `step_ty`, biasing signed
     /// narrow values by `2^(w-1)` when `step_ty` is unsigned.
     #[allow(clippy::too_many_arguments)]
-    fn widen_range_pair(
+    pub(super) fn widen_range_pair(
         &mut self,
         lhs: MirLocalId,
         rhs: MirLocalId,

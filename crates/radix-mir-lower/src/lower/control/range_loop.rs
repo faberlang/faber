@@ -1947,7 +1947,7 @@ impl FunctionBuilder<'_> {
     }
 
     /// Whether `source` is a wide integer endpoint and `carrier` a narrow one-word carrier.
-    fn wide_range_bound_narrows(&self, source: TypeId, carrier: MirType) -> bool {
+    pub(super) fn wide_range_bound_narrows(&self, source: TypeId, carrier: MirType) -> bool {
         let Type::SizedNumeric(Primitive::Int, width) = self.types.get(self.types.peel_access_marker(source).1) else {
             return false;
         };

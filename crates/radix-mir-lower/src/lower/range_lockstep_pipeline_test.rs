@@ -1530,6 +1530,455 @@ fn probe() → signed {
     });
 }
 
+fn is_wide_int_ty(types: &TypeTable, ty: MirType, expect_unsigned: Option<bool>) -> bool {
+    matches!(
+        types.get(types.peel_access_marker(ty.semantic_id()).1),
+        Type::SizedNumeric(Primitive::Int, w)
+            if w.is_wide_int() && expect_unsigned.is_none_or(|want| w.is_unsigned_int() == want)
+    )
+}
+
+fn find_fn<'a>(validated: &'a ValidatedMir<'_>, interner: &Interner, name: &str) -> &'a MirFunction {
+    validated
+        .program()
+        .functions
+        .iter()
+        .find(|f| f.name.is_some_and(|n| interner.resolve(n) == name))
+        .unwrap_or_else(|| panic!("missing function {name}"))
+}
+
+fn assert_wide_lockstep_function(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    name: &str,
+    expected_past_op: MirBinOp,
+    expect_unsigned: bool,
+    expect_mismatch_guard: bool,
+) {
+    let types = validated.validation().types.as_table();
+    let function = find_fn(validated, interner, name);
+    let is_wide = |ty: MirType| is_wide_int_ty(types, ty, Some(expect_unsigned));
+
+    let has_wide_stride_local = function.locals.iter().any(|l| is_wide(l.ty));
+    assert!(has_wide_stride_local, "{name}: stride local must stay wide");
+
+    let has_wide_extent_key = function.blocks.iter().any(|block| {
+        let has_div = block.statements.iter().any(|s| {
+            matches!(
+                &s.kind,
+                MirStatementKind::Assign {
+                    value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Div, .. }, ty, .. },
+                    ..
+                } if is_wide(*ty)
+            )
+        });
+        let has_mod = block.statements.iter().any(|s| {
+            matches!(
+                &s.kind,
+                MirStatementKind::Assign {
+                    value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Mod, .. }, ty, .. },
+                    ..
+                } if is_wide(*ty)
+            )
+        });
+        has_div && has_mod
+    });
+    assert!(
+        has_wide_extent_key,
+        "{name}: extent key must compute Div and Mod in wide carrier"
+    );
+
+    let has_wide_advance = function.blocks.iter().any(|block| {
+        let MirTerminatorKind::Branch { condition: MirOperand::Temp(cond), then_block, else_block } =
+            block.terminator.kind
+        else {
+            return false;
+        };
+        let Some(remaining_temp) = block.statements.iter().find_map(|s| match &s.kind {
+            MirStatementKind::Assign {
+                place: MirPlace { base: MirPlaceBase::Temp(temp), projections },
+                value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Sub, .. }, ty, .. },
+            } if projections.is_empty() && is_wide(*ty) => Some(*temp),
+            _ => None,
+        }) else {
+            return false;
+        };
+        let compares_step = block.statements.iter().any(|s| {
+            matches!(
+                &s.kind,
+                MirStatementKind::Assign {
+                    place: MirPlace { base: MirPlaceBase::Temp(temp), projections },
+                    value: MirValue {
+                        kind: MirValueKind::Binary { op, rhs: MirOperand::Temp(rhs), .. },
+                        ..
+                    },
+                } if projections.is_empty() && temp == &cond && *op == expected_past_op && *rhs == remaining_temp
+            )
+        });
+        if !compares_step {
+            return false;
+        }
+        let find = |id| function.blocks.iter().find(|b| b.id == id);
+        let advance_counter = find(else_block).and_then(|advance| {
+            let adds_wide = advance.statements.iter().any(|s| {
+                matches!(
+                    &s.kind,
+                    MirStatementKind::Assign {
+                        value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Add, .. }, ty, .. },
+                        ..
+                    } if is_wide(*ty)
+                )
+            });
+            if !adds_wide {
+                return None;
+            }
+            if expect_unsigned {
+                let MirTerminatorKind::Branch { then_block: pos_bb, else_block: neg_bb, .. } = advance.terminator.kind
+                else {
+                    return None;
+                };
+                let pos_converts = find(pos_bb).is_some_and(|b| {
+                    b.statements.iter().any(|s| {
+                        matches!(
+                            &s.kind,
+                            MirStatementKind::RuntimeCall { call, .. }
+                                if matches!(call.intrinsic, MirIntrinsic::Convert(_))
+                        )
+                    })
+                });
+                let neg_converts = find(neg_bb).is_some_and(|b| {
+                    b.statements.iter().any(|s| {
+                        matches!(
+                            &s.kind,
+                            MirStatementKind::RuntimeCall { call, .. }
+                                if matches!(call.intrinsic, MirIntrinsic::Convert(_))
+                        )
+                    })
+                });
+                if !(pos_converts && neg_converts) {
+                    return None;
+                }
+                find(pos_bb).and_then(|b| {
+                    b.statements.iter().rev().find_map(|s| match &s.kind {
+                        MirStatementKind::Assign {
+                            place: MirPlace { base: MirPlaceBase::Local(local), projections },
+                            ..
+                        } if projections.is_empty() => Some(*local),
+                        _ => None,
+                    })
+                })
+            } else {
+                let converts = advance.statements.iter().any(|s| {
+                    matches!(
+                        &s.kind,
+                        MirStatementKind::RuntimeCall { call, .. }
+                            if matches!(call.intrinsic, MirIntrinsic::Convert(_))
+                    )
+                });
+                if !converts {
+                    return None;
+                }
+                advance.statements.iter().rev().find_map(|s| match &s.kind {
+                    MirStatementKind::Assign {
+                        place: MirPlace { base: MirPlaceBase::Local(local), projections },
+                        ..
+                    } if projections.is_empty() => Some(*local),
+                    _ => None,
+                })
+            }
+        });
+        let Some(counter_local) = advance_counter else {
+            return false;
+        };
+        let exit_skips_counter_update = find(then_block).is_some_and(|exit| {
+            !exit.statements.iter().any(|s| {
+                matches!(
+                    &s.kind,
+                    MirStatementKind::Assign {
+                        place: MirPlace { base: MirPlaceBase::Local(local), projections },
+                        ..
+                    } if projections.is_empty() && *local == counter_local
+                )
+            })
+        });
+        exit_skips_counter_update
+    });
+    assert!(
+        has_wide_advance,
+        "{name}: ascending wide stride must guard advance with {expected_past_op:?} before narrowing"
+    );
+
+    if expect_mismatch_guard {
+        let has_mismatch_panic = function.blocks.iter().any(|b| {
+            b.statements.iter().any(|s| {
+                matches!(
+                    &s.kind,
+                    MirStatementKind::RuntimeCall { call, .. }
+                        if matches!(call.intrinsic, MirIntrinsic::Panic)
+                            && call.args.iter().any(|arg| matches!(
+                                arg,
+                                MirOperand::Constant(MirConstant::String(sym))
+                                    if interner.resolve(*sym).contains("equal length")
+                            ))
+                )
+            })
+        });
+        assert!(has_mismatch_panic, "{name}: must guard mismatch with equal-length panic");
+    }
+
+    let has_pos_step_trap = function.blocks.iter().any(|b| {
+        b.statements.iter().any(|s| {
+            matches!(
+                &s.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if matches!(call.intrinsic, MirIntrinsic::Panic)
+                        && call.args.iter().any(|arg| matches!(
+                            arg,
+                            MirOperand::Constant(MirConstant::String(sym))
+                                if interner.resolve(*sym).contains("positive")
+                        ))
+            )
+        })
+    });
+    assert!(has_pos_step_trap, "{name}: must validate positive wide stride before narrowing");
+}
+
+#[test]
+fn dynamic_lockstep_preserves_wide_ascending_strides() {
+    let source = r#"
+fn eval_start(mut list<signed> counts) → signed {
+    counts[0] ← counts[0] + 1
+    return 0
+}
+fn eval_end(mut list<signed> counts, signed v) → signed {
+    counts[1] ← counts[1] + 1
+    return v
+}
+fn eval_step(mut list<signed> counts, signed[128] s) → signed[128] {
+    counts[2] ← counts[2] + 1
+    return s
+}
+fn walk_issue_3982(signed n, signed[128] stride) → signed {
+    mut signed visits ← 0
+    for range 0 … n step stride with exclusive 1 let i with j { visits ↑ }
+    return visits
+}
+fn walk_wide_second(signed n, signed[128] stride) → signed {
+    mut signed visits ← 0
+    for exclusive 1 with 0 … n step stride let j with i { visits ↑ }
+    return visits
+}
+fn walk_exclusive_over_max(signed start, signed end, signed[128] stride) → signed {
+    mut signed visits ← 0
+    for range start ‥ end step stride with exclusive 1 let i with j { visits ↑ }
+    return visits
+}
+fn walk_inclusive_over_max_first(signed start, signed end, signed[128] stride) → signed {
+    mut signed visits ← 0
+    for range start … end step stride with exclusive 2 let i with j { visits ↑ }
+    return visits
+}
+fn walk_inclusive_over_max_second(signed start, signed end, signed[128] stride) → signed {
+    mut signed visits ← 0
+    for exclusive 2 with start … end step stride let j with i { visits ↑ }
+    return visits
+}
+fn walk_unsigned_wide(signed start, signed end, u128 stride) → signed {
+    mut signed visits ← 0
+    for range start … end step stride with exclusive 2 let i with j { visits ↑ }
+    return visits
+}
+fn walk_mixed_list_wide(signed end, signed[128] stride) → signed {
+    let list<signed> xs ← [10, 20]
+    mut signed visits ← 0
+    for from xs with 0 … end step stride let x with i { visits ↑ }
+    return visits
+}
+fn walk_with_descending_first(signed start, signed end, signed[128] stride) → signed {
+    mut signed visits ← 0
+    for reverse 0 ‥ 2 with start … end step stride let j with i { visits ↑ }
+    return visits
+}
+fn walk_with_descending_second(signed start, signed end, signed[128] stride) → signed {
+    mut signed visits ← 0
+    for range start … end step stride with reverse 0 ‥ 2 let i with j { visits ↑ }
+    return visits
+}
+fn walk_single_eval(signed n, signed[128] stride) → signed {
+    mut list<signed> counts ← [0, 0, 0]
+    mut signed visits ← 0
+    for range eval_start(mut counts) … eval_end(mut counts, n) step eval_step(mut counts, stride) with exclusive 1 let i with j {
+        visits ↑
+    }
+    return visits + counts[0] + counts[1] + counts[2]
+}
+fn walk_small_constant_distance(signed[128] stride) → signed {
+    mut signed visits ← 0
+    for range 0 … 10 step stride with exclusive 1 let i with j { visits ↑ }
+    return visits
+}
+fn body_marker() → signed { return 0 }
+fn walk_mismatch_before_body(signed start, signed end, signed[128] stride) → signed {
+    mut signed hit ← 0
+    for range start … end step stride with exclusive 1 let i with j {
+        hit ← body_marker()
+    }
+    return hit
+}
+fn main_anchor() → signed {
+    let signed min ← -9223372036854775807 - 1
+    let signed max ← 9223372036854775807
+    let signed[128] s_max ← max
+    let signed[128] two_63 ← s_max + 1
+    let signed[128] two_64_minus_1 ← two_63 + s_max
+    let signed[128] two_64 ← two_64_minus_1 + 1
+    let u128 u_max ← max
+    let u128 u_two_64_minus_1 ← u_max + u_max + 1
+    return walk_issue_3982(max, two_63)
+        + walk_wide_second(max, two_63)
+        + walk_exclusive_over_max(min, max, two_64)
+        + walk_inclusive_over_max_first(min, max, two_64_minus_1)
+        + walk_inclusive_over_max_second(min, max, two_64_minus_1)
+        + walk_unsigned_wide(min, max, u_two_64_minus_1)
+        + walk_mixed_list_wide(max, s_max)
+        + walk_with_descending_first(min, max, two_64_minus_1)
+        + walk_with_descending_second(min, max, two_64_minus_1)
+        + walk_single_eval(max, two_63)
+        + walk_small_constant_distance(two_63)
+        + walk_mismatch_before_body(min, max, two_64_minus_1)
+}
+"#;
+    with_lowered_case_mode_and_interner(source, "en", false, true, |validated, interner| {
+        for (name, op, unsigned) in [
+            ("walk_issue_3982", MirBinOp::Gt, false),
+            ("walk_wide_second", MirBinOp::Gt, false),
+            ("walk_exclusive_over_max", MirBinOp::GtEq, false),
+            ("walk_inclusive_over_max_first", MirBinOp::Gt, false),
+            ("walk_inclusive_over_max_second", MirBinOp::Gt, false),
+            ("walk_unsigned_wide", MirBinOp::Gt, true),
+            ("walk_mixed_list_wide", MirBinOp::Gt, false),
+            ("walk_with_descending_first", MirBinOp::Gt, false),
+            ("walk_with_descending_second", MirBinOp::Gt, false),
+            ("walk_single_eval", MirBinOp::Gt, false),
+            ("walk_mismatch_before_body", MirBinOp::Gt, false),
+        ] {
+            assert_wide_lockstep_function(validated, interner, name, op, unsigned, true);
+        }
+
+        // Single evaluation: each helper is called exactly once in MIR.
+        let single_eval = find_fn(validated, interner, "walk_single_eval");
+        for helper in ["eval_start", "eval_end", "eval_step"] {
+            let helper_fn = find_fn(validated, interner, helper);
+            let calls = single_eval
+                .blocks
+                .iter()
+                .flat_map(|b| &b.statements)
+                .filter(|s| match &s.kind {
+                    MirStatementKind::Call { callee: MirCallee::Function(fid), .. } => *fid == helper_fn.id,
+                    MirStatementKind::Call { callee: MirCallee::Definition { source, .. }, .. } => {
+                        helper_fn.source == Some(*source)
+                    }
+                    _ => false,
+                })
+                .count();
+            assert_eq!(calls, 1, "{helper} must be evaluated exactly once");
+        }
+
+        // Mismatch and positive-step panics must never follow the loop body block.
+        let mismatch_fn = find_fn(validated, interner, "walk_mismatch_before_body");
+        let block_has_panic = |block: &MirBlock, needle: &str| {
+            block.statements.iter().any(|s| {
+                matches!(
+                    &s.kind,
+                    MirStatementKind::RuntimeCall { call, .. }
+                        if matches!(call.intrinsic, MirIntrinsic::Panic)
+                            && call.args.iter().any(|arg| matches!(
+                                arg,
+                                MirOperand::Constant(MirConstant::String(sym))
+                                    if interner.resolve(*sym).contains(needle)
+                            ))
+                )
+            })
+        };
+        let marker_fn = find_fn(validated, interner, "body_marker");
+        let body_id = mismatch_fn
+            .blocks
+            .iter()
+            .find(|b| {
+                b.statements.iter().any(|s| match &s.kind {
+                    MirStatementKind::Call { callee: MirCallee::Function(fid), .. } => *fid == marker_fn.id,
+                    MirStatementKind::Call { callee: MirCallee::Definition { source, .. }, .. } => {
+                        marker_fn.source == Some(*source)
+                    }
+                    _ => false,
+                })
+            })
+            .expect("body marker block")
+            .id;
+        let mismatch_id = mismatch_fn
+            .blocks
+            .iter()
+            .find(|b| block_has_panic(b, "equal length"))
+            .expect("mismatch panic block")
+            .id;
+        let pos_id = mismatch_fn
+            .blocks
+            .iter()
+            .find(|b| block_has_panic(b, "positive"))
+            .expect("positive step panic block")
+            .id;
+        let entry = mismatch_fn.blocks[0].id;
+        let reachable_without = |from: MirBlockId, blocked: MirBlockId| {
+            let mut seen = vec![from];
+            let mut stack = vec![from];
+            while let Some(id) = stack.pop() {
+                if id == blocked {
+                    continue;
+                }
+                let Some(block) = mismatch_fn.blocks.iter().find(|b| b.id == id) else {
+                    continue;
+                };
+                for succ in match block.terminator.kind {
+                    MirTerminatorKind::Goto(t) => vec![t],
+                    MirTerminatorKind::Branch { then_block, else_block, .. } => vec![then_block, else_block],
+                    _ => Vec::new(),
+                } {
+                    if !seen.contains(&succ) {
+                        seen.push(succ);
+                        stack.push(succ);
+                    }
+                }
+            }
+            seen
+        };
+        let pre_body = reachable_without(entry, body_id);
+        assert!(pre_body.contains(&pos_id), "positive-step check must be reachable before body");
+        assert!(pre_body.contains(&mismatch_id), "mismatch check must be reachable before body");
+        let after_body = reachable_without(body_id, MirBlockId(u32::MAX));
+        assert!(!after_body.contains(&pos_id), "positive-step check must not follow body");
+        assert!(!after_body.contains(&mismatch_id), "mismatch check must not follow body");
+
+        // Constant small-distance walk still clamps/narrows without emitting wide advance.
+        let types = validated.validation().types.as_table();
+        let small = find_fn(validated, interner, "walk_small_constant_distance");
+        let has_wide_advance_sub = small.blocks.iter().any(|b| {
+            b.statements.iter().any(|s| {
+                matches!(
+                    &s.kind,
+                    MirStatementKind::Assign {
+                        value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Div, .. }, ty, .. },
+                        ..
+                    } if is_wide_int_ty(types, *ty, None)
+                )
+            })
+        });
+        assert!(
+            !has_wide_advance_sub,
+            "constant distance < carrier_max should still narrow via lower_wide_range_step_narrow"
+        );
+    });
+}
+
 #[test]
 fn widened_extrema_corpus_cases_lower_on_device() {
     for path in [

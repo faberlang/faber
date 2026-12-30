@@ -1807,6 +1807,7 @@ impl FunctionBuilder<'_> {
                 bool,
                 bool,
                 MirType,
+                MirType,
             ),
             Collection(MirPlace, MirType),
         }
@@ -1863,9 +1864,13 @@ impl FunctionBuilder<'_> {
         let mut axes = Vec::with_capacity(sources.len());
         for source in sources {
             if let HirExpressionKind::Range { start, end, step, kind, implied_start, descending, .. } = &source.kind {
+                let step_ty = self.ascending_wide_step_ty(start, end, step.as_deref(), *descending, number);
                 let index = local(self);
                 let bound = local(self);
-                let stride = local(self);
+                let stride = self.next_local_id();
+                self.storage
+                    .locals
+                    .push(MirLocalDecl { id: stride, name: None, ty: step_ty, mutable: true, span });
                 self.lower_range_bound(start, MirPlace::local(index), number)?;
                 if !self.current_is_open() {
                     return None;
@@ -1878,10 +1883,10 @@ impl FunctionBuilder<'_> {
                     .range_facts(start, end, step.as_deref(), number, *implied_start)
                     .with_ascending_only();
                 let next = self.fresh_block(span);
-                self.lower_range_step(index, bound, stride, step.as_deref(), facts, next, boolean, number, span)?;
+                self.lower_range_step(index, bound, stride, step.as_deref(), facts, next, boolean, step_ty, span)?;
                 self.switch_to(next);
-                let next = self.fresh_block(span);
-                let guard = if *descending {
+                let guard_next = self.fresh_block(span);
+                let guard = if *descending || step_ty != number {
                     None
                 } else {
                     self.range_carrier_edges(number).map(|(min, max)| {
@@ -1890,7 +1895,7 @@ impl FunctionBuilder<'_> {
                             min,
                             max,
                             facts.ascending_walk(),
-                            next,
+                            guard_next,
                             boolean,
                             number,
                             span,
@@ -1898,15 +1903,25 @@ impl FunctionBuilder<'_> {
                     })
                 };
                 if guard.is_none() {
-                    self.terminate_current(MirTerminatorKind::Goto(next), span);
+                    self.terminate_current(MirTerminatorKind::Goto(guard_next), span);
                 }
-                self.switch_to(next);
+                self.switch_to(guard_next);
                 let source_ty = source.ty?;
                 let Type::Range(element, _) = self.normalized_type(source_ty) else {
                     return None;
                 };
                 let element = MirType::semantic(*element);
-                axes.push(Axis::Range(index, bound, stride, *kind, guard, true, *descending, element));
+                axes.push(Axis::Range(
+                    index,
+                    bound,
+                    stride,
+                    *kind,
+                    guard,
+                    true,
+                    *descending,
+                    element,
+                    step_ty,
+                ));
             } else {
                 let ty = source.ty?;
                 let semantic = match self.normalized_type(ty) {
@@ -1968,8 +1983,12 @@ impl FunctionBuilder<'_> {
         let mut length = None;
         for axis in &axes {
             let key = match axis {
-                Axis::Range(index, bound, stride, kind, _, implied, _, _) => {
-                    self.lockstep_extent_key(*index, *bound, *stride, *kind, *implied, span)
+                Axis::Range(index, bound, stride, kind, _, implied, _, _, step_ty) => {
+                    if *step_ty != number {
+                        self.wide_lockstep_extent_key(*index, *bound, *stride, *step_ty, *kind, span)
+                    } else {
+                        self.lockstep_extent_key(*index, *bound, *stride, *kind, *implied, span)
+                    }
                 }
                 Axis::Collection(place, _) => {
                     let count = self.runtime_call_value(
@@ -2007,7 +2026,7 @@ impl FunctionBuilder<'_> {
         let mut binders = Vec::new();
         for ((def, name), axis) in bindings.iter().zip(&axes) {
             let ty = match axis {
-                Axis::Range(_, _, _, _, _, _, _, ty) => *ty,
+                Axis::Range(_, _, _, _, _, _, _, ty, _) => *ty,
                 Axis::Collection(_, ty) => *ty,
             };
             let id = self.next_local_id();
@@ -2037,7 +2056,7 @@ impl FunctionBuilder<'_> {
         self.switch_to(body_id);
         for (axis, (binder, ty)) in axes.iter().zip(binders) {
             let value = match axis {
-                Axis::Range(index, bound, stride, kind, _, _, descending, _) => {
+                Axis::Range(index, bound, stride, kind, _, _, descending, _, _) => {
                     if *descending {
                         let advance = self.binary_temp(
                             MirBinOp::Gt,
@@ -2126,29 +2145,37 @@ impl FunctionBuilder<'_> {
             let ranges: Vec<_> = axes
                 .iter()
                 .filter_map(|axis| match axis {
-                    Axis::Range(index, _, stride, _, guard, _, false, _) => Some((*index, *stride, guard)),
+                    Axis::Range(index, bound, stride, kind, guard, _, false, _, step_ty) => {
+                        Some((*index, *bound, *stride, *kind, guard, *step_ty))
+                    }
                     _ => None,
                 })
                 .collect();
             if ranges.is_empty() {
                 self.terminate_current(MirTerminatorKind::Goto(cond), span);
             } else {
-                for (i, (index, stride, guard)) in ranges.iter().enumerate() {
+                for (i, (index, bound, stride, kind, guard, step_ty)) in ranges.iter().enumerate() {
                     let next = if i + 1 == ranges.len() {
                         cond
                     } else {
                         self.fresh_block(span)
                     };
-                    self.lower_guarded_range_increment(
-                        *index,
-                        *stride,
-                        guard.as_ref(),
-                        next,
-                        after,
-                        boolean,
-                        number,
-                        span,
-                    );
+                    if *step_ty != number {
+                        self.lower_ascending_wide_advance(
+                            *bound, *index, *stride, *step_ty, *kind, next, after, boolean, number, span,
+                        );
+                    } else {
+                        self.lower_guarded_range_increment(
+                            *index,
+                            *stride,
+                            guard.as_ref(),
+                            next,
+                            after,
+                            boolean,
+                            number,
+                            span,
+                        );
+                    }
                     if next != cond {
                         self.switch_to(next);
                     }
@@ -2209,10 +2236,14 @@ impl FunctionBuilder<'_> {
                     .push(MirLocalDecl { id, name: None, ty: number, mutable: true, span });
                 id
             };
+            let step_ty = self.ascending_wide_step_ty(start, end, step.as_deref(), *descending, number);
             let start_local = local(self);
             let index = local(self);
             let bound = local(self);
-            let stride = local(self);
+            let stride = self.next_local_id();
+            self.storage
+                .locals
+                .push(MirLocalDecl { id: stride, name: None, ty: step_ty, mutable: true, span });
             self.lower_range_bound(start, MirPlace::local(index), number)?;
             if !self.current_is_open() {
                 return None;
@@ -2231,10 +2262,10 @@ impl FunctionBuilder<'_> {
                 .range_facts(start, end, step.as_deref(), number, *implied_start)
                 .with_ascending_only();
             let next = self.fresh_block(span);
-            self.lower_range_step(index, bound, stride, step.as_deref(), facts, next, boolean, number, span)?;
+            self.lower_range_step(index, bound, stride, step.as_deref(), facts, next, boolean, step_ty, span)?;
             self.switch_to(next);
             let guard_next = self.fresh_block(span);
-            let guard = if *descending {
+            let guard = if *descending || step_ty != number {
                 None
             } else {
                 self.range_carrier_edges(number).map(|(min, max)| {
@@ -2263,6 +2294,7 @@ impl FunctionBuilder<'_> {
                 facts.ascending_walk(),
                 guard,
                 *descending,
+                step_ty,
             ));
         }
         if let Some(capture) = capture {
@@ -2274,42 +2306,15 @@ impl FunctionBuilder<'_> {
         // length comparison, including when an earlier axis is empty.
         let keys: Vec<_> = axes
             .iter()
-            .map(|(_, index, bound, stride, kind, _, _, _)| {
-                self.lockstep_extent_key(*index, *bound, *stride, *kind, true, span)
+            .map(|(start_local, _, bound, stride, kind, _, _, _, step_ty)| {
+                if *step_ty != number {
+                    self.wide_lockstep_extent_key(*start_local, *bound, *stride, *step_ty, *kind, span)
+                } else {
+                    self.lockstep_extent_key(*start_local, *bound, *stride, *kind, true, span)
+                }
             })
             .collect();
-        for key in &keys[1..] {
-            let first_q = MirOperand::Place(MirPlace::local(keys[0].0));
-            let first_bit = MirOperand::Place(MirPlace::local(keys[0].1));
-            let equal_q =
-                self.binary_temp(MirBinOp::Eq, first_q, MirOperand::Place(MirPlace::local(key.0)), boolean, span);
-            let equal_bit = self.binary_temp(
-                MirBinOp::Eq,
-                first_bit,
-                MirOperand::Place(MirPlace::local(key.1)),
-                boolean,
-                span,
-            );
-            let equal = self.binary_temp(MirBinOp::And, equal_q, equal_bit, boolean, span);
-            let ok = self.fresh_block(span);
-            let mismatch = self.fresh_block(span);
-            self.terminate_current(
-                MirTerminatorKind::Branch { condition: equal, then_block: ok, else_block: mismatch },
-                span,
-            );
-            self.switch_to(mismatch);
-            let message = MirOperand::Constant(MirConstant::String(self.context.diagnostics.lockstep_length_mismatch));
-            let numquam = MirType::semantic(self.types.primitive(Primitive::Never));
-            self.append_stmt(MirStatement {
-                kind: MirStatementKind::RuntimeCall {
-                    destination: None,
-                    call: MirRuntimeCall { intrinsic: MirIntrinsic::Panic, args: vec![message], return_ty: numquam },
-                },
-                span,
-            });
-            self.terminate_current(MirTerminatorKind::Unreachable, span);
-            self.switch_to(ok);
-        }
+        self.guard_lockstep_extent_keys(&keys, span);
         let coordinate = self.next_local_id();
         self.storage.locals.push(MirLocalDecl {
             id: coordinate,
@@ -2362,7 +2367,7 @@ impl FunctionBuilder<'_> {
             // All axes are already proven equal-length by `keys`. Check admission on
             // `axes[0]`, seed descending axes once on entry, and advance on `increment`.
             let seed_block = self.fresh_block(span);
-            let (start0, index0, bound0, stride0, kind0, ascending0, _, descending0) = &axes[0];
+            let (start0, index0, bound0, stride0, kind0, ascending0, _, descending0, _) = &axes[0];
             if *descending0 {
                 self.lower_countdown_admission(
                     cond, *start0, *bound0, *index0, *kind0, seed_block, after, boolean, number, span,
@@ -2384,7 +2389,7 @@ impl FunctionBuilder<'_> {
                 );
             }
             self.switch_to(seed_block);
-            for (_, index, bound, _, kind, _, _, descending) in axes.iter().skip(1) {
+            for (_, index, bound, _, kind, _, _, descending, _) in axes.iter().skip(1) {
                 if *descending {
                     let seeded = if matches!(kind, HirRangeKind::Exclusive) {
                         self.binary_temp(
@@ -2403,7 +2408,7 @@ impl FunctionBuilder<'_> {
             self.terminate_current(MirTerminatorKind::Goto(body_id), span);
         } else {
             let mut check = cond;
-            for (i, (_, index, bound, stride, kind, ascending, _, _)) in axes.iter().enumerate() {
+            for (i, (_, index, bound, stride, kind, ascending, _, _, _)) in axes.iter().enumerate() {
                 let next = if i + 1 == axes.len() {
                     body_id
                 } else {
@@ -2462,13 +2467,26 @@ impl FunctionBuilder<'_> {
             }
             if any_descending {
                 let advance_rest = self.fresh_block(span);
-                let (start0, index0, bound0, stride0, kind0, ascending0, guard0, descending0) = &axes[0];
+                let (start0, index0, bound0, stride0, kind0, ascending0, guard0, descending0, step_ty0) = &axes[0];
                 if *descending0 {
                     self.lower_countdown_advance(
                         *start0,
                         *index0,
                         *stride0,
                         number,
+                        advance_rest,
+                        after,
+                        boolean,
+                        number,
+                        span,
+                    );
+                } else if *step_ty0 != number {
+                    self.lower_ascending_wide_advance(
+                        *bound0,
+                        *index0,
+                        *stride0,
+                        *step_ty0,
+                        *kind0,
                         advance_rest,
                         after,
                         boolean,
@@ -2503,34 +2521,48 @@ impl FunctionBuilder<'_> {
                     );
                 }
                 self.switch_to(advance_rest);
-                for (_, index, _, stride, _, _, _, descending) in axes.iter().skip(1) {
-                    let next_val = self.binary_temp(
-                        if *descending { MirBinOp::Sub } else { MirBinOp::Add },
-                        MirOperand::Place(MirPlace::local(*index)),
-                        MirOperand::Place(MirPlace::local(*stride)),
-                        number,
-                        span,
-                    );
-                    self.assign(MirPlace::local(*index), next_val, number, span);
+                for (_, index, bound, stride, kind, _, _, descending, step_ty) in axes.iter().skip(1) {
+                    if !*descending && *step_ty != number {
+                        let next_rest = self.fresh_block(span);
+                        self.lower_ascending_wide_advance(
+                            *bound, *index, *stride, *step_ty, *kind, next_rest, after, boolean, number, span,
+                        );
+                        self.switch_to(next_rest);
+                    } else {
+                        let next_val = self.binary_temp(
+                            if *descending { MirBinOp::Sub } else { MirBinOp::Add },
+                            MirOperand::Place(MirPlace::local(*index)),
+                            MirOperand::Place(MirPlace::local(*stride)),
+                            number,
+                            span,
+                        );
+                        self.assign(MirPlace::local(*index), next_val, number, span);
+                    }
                 }
                 self.terminate_current(MirTerminatorKind::Goto(body_id), span);
             } else {
-                for (i, (_, index, _, stride, _, _, guard, _)) in axes.iter().enumerate() {
+                for (i, (_, index, bound, stride, kind, _, guard, _, step_ty)) in axes.iter().enumerate() {
                     let next = if i + 1 == axes.len() {
                         cond
                     } else {
                         self.fresh_block(span)
                     };
-                    self.lower_guarded_range_increment(
-                        *index,
-                        *stride,
-                        guard.as_ref(),
-                        next,
-                        after,
-                        boolean,
-                        number,
-                        span,
-                    );
+                    if *step_ty != number {
+                        self.lower_ascending_wide_advance(
+                            *bound, *index, *stride, *step_ty, *kind, next, after, boolean, number, span,
+                        );
+                    } else {
+                        self.lower_guarded_range_increment(
+                            *index,
+                            *stride,
+                            guard.as_ref(),
+                            next,
+                            after,
+                            boolean,
+                            number,
+                            span,
+                        );
+                    }
                     if next != cond {
                         self.switch_to(next);
                     }

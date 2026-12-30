@@ -167,4 +167,76 @@ impl FunctionBuilder<'_> {
         self.switch_to(done);
         (quotient, bit)
     }
+
+    /// Exact entry-time extent key `(q, r)` for an ascending walk whose positive
+    /// `step` remains in its wider carrier `step_ty`.
+    pub(super) fn wide_lockstep_extent_key(
+        &mut self,
+        start: MirLocalId,
+        end: MirLocalId,
+        step: MirLocalId,
+        step_ty: MirType,
+        kind: HirRangeKind,
+        span: Span,
+    ) -> (MirLocalId, MirLocalId) {
+        let number = MirType::semantic(self.types.primitive(Primitive::Int));
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let local = |this: &mut Self| {
+            let id = this.next_local_id();
+            this.storage
+                .locals
+                .push(MirLocalDecl { id, name: None, ty: number, mutable: true, span });
+            id
+        };
+        let quotient = local(self);
+        let bit = local(self);
+        self.assign(
+            MirPlace::local(quotient),
+            MirOperand::Constant(MirConstant::Int(-1)),
+            number,
+            span,
+        );
+        self.assign(MirPlace::local(bit), MirOperand::Constant(MirConstant::Int(0)), number, span);
+
+        let bias_max = self.wide_unsigned_over_signed_max(step_ty, number);
+        let (start_wide, end_wide) = self.widen_range_pair(start, end, number, step_ty, bias_max, boolean, span);
+        let nonempty_op = match kind {
+            HirRangeKind::Exclusive => MirBinOp::Lt,
+            HirRangeKind::Inclusive => MirBinOp::LtEq,
+        };
+        let nonempty = self.binary_temp(nonempty_op, start_wide.clone(), end_wide.clone(), boolean, span);
+        let calculate = self.fresh_block(span);
+        let done = self.fresh_block(span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: nonempty, then_block: calculate, else_block: done },
+            span,
+        );
+        self.switch_to(calculate);
+        let raw_dist = self.binary_temp(MirBinOp::Sub, end_wide, start_wide, step_ty, span);
+        let dist = match kind {
+            HirRangeKind::Exclusive => {
+                let one_wide = self.convert_operand_to(
+                    MirOperand::Constant(MirConstant::Int(1)),
+                    number,
+                    step_ty.semantic_id(),
+                    span,
+                );
+                self.binary_temp(MirBinOp::Sub, raw_dist, one_wide, step_ty, span)
+            }
+            HirRangeKind::Inclusive => raw_dist,
+        };
+        let count_minus_one =
+            self.binary_temp(MirBinOp::Div, dist, MirOperand::Place(MirPlace::local(step)), step_ty, span);
+        let two_wide =
+            self.convert_operand_to(MirOperand::Constant(MirConstant::Int(2)), number, step_ty.semantic_id(), span);
+        let q_wide = self.binary_temp(MirBinOp::Div, count_minus_one.clone(), two_wide.clone(), step_ty, span);
+        let r_wide = self.binary_temp(MirBinOp::Mod, count_minus_one, two_wide, step_ty, span);
+        let q = self.convert_operand_to(q_wide, step_ty, number.semantic_id(), span);
+        let r = self.convert_operand_to(r_wide, step_ty, number.semantic_id(), span);
+        self.assign(MirPlace::local(quotient), q, number, span);
+        self.assign(MirPlace::local(bit), r, number, span);
+        self.terminate_current(MirTerminatorKind::Goto(done), span);
+        self.switch_to(done);
+        (quotient, bit)
+    }
 }
