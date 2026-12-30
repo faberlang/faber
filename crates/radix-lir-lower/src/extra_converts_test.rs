@@ -1979,6 +1979,11 @@ fn wave7b_valor_list_map_and_genus() {
         MirType::semantic(types.intern(Type::Struct(parent_def))),
         types.intern(Type::Struct(child_def)),
     );
+    let st_id = st_t.semantic_id();
+    let lst_t = MirType::semantic(types.array(st_id));
+    let mst_t = MirType::semantic(types.map(str_id, st_id));
+    let opt_st_id = types.intern(Type::Option(st_id));
+    let lopt_st_t = MirType::semantic(types.array(opt_st_id));
     let lchild_t = MirType::semantic(types.array(child_id));
     let empty_m = host.alloc_id();
     host.maps.insert(empty_m, vec![]);
@@ -1987,6 +1992,11 @@ fn wave7b_valor_list_map_and_genus() {
     host.vals
         .insert(v_list_empty_m, MockVal::List(vec![v_empty_m]));
     host.vals.insert(v_nil, MockVal::Nil);
+    let m_of_empty_m = host.alloc_id();
+    host.maps
+        .insert(m_of_empty_m, vec![(0x9000, v_empty_m as i64)]);
+    let v_map_empty_m = host.alloc_id();
+    host.vals.insert(v_map_empty_m, MockVal::Map(m_of_empty_m));
     assert!(matches!(host.vals.get(&v_nil), Some(MockVal::Nil)));
 
     let run_s =
@@ -2059,6 +2069,41 @@ fn wave7b_valor_list_map_and_genus() {
         host.traps.last().map(String::as_str),
         Some("value to record conversion failed")
     );
+    // Nested json -> list<genus>, map<string, genus>, list<option<genus>> fail closed on missing required fields,
+    // while valor -> ... continues to apply natural defaults.
+    assert!(matches!(
+        run_s(val_t, lst_t, vec![], v_list_empty_m, &mut host),
+        Outcome::Returned(_)
+    ));
+    assert!(matches!(
+        run_s(json_t, lst_t, vec![], v_list_empty_m, &mut host),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
+    assert!(matches!(
+        run_s(val_t, mst_t, vec![], v_map_empty_m, &mut host),
+        Outcome::Returned(_)
+    ));
+    assert!(matches!(
+        run_s(json_t, mst_t, vec![], v_map_empty_m, &mut host),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
+    assert!(matches!(
+        run_s(val_t, lopt_st_t, vec![], v_list_empty_m, &mut host),
+        Outcome::Returned(_)
+    ));
+    assert!(matches!(
+        run_s(json_t, lopt_st_t, vec![], v_list_empty_m, &mut host),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
     assert!(matches!(
         run_s(val_t, parent_t, vec![], v_empty_m, &mut host),
         Outcome::Trapped {

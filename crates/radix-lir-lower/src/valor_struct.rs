@@ -367,11 +367,13 @@ impl FnLowerer<'_> {
         vp: ValId,
         dest: &Option<MirPlace>,
         conv: &MirConversion,
+        src_ty: TypeId,
         dst_ty: TypeId,
         dst_r: &ValueRepr,
         cur: &mut BlockCursor,
         comp: &mut Vec<Block>,
     ) -> Result<bool, LowerError> {
+        let is_json = matches!(self.types.get(src_ty), Type::Primitive(Primitive::Json));
         let ValueRepr::RuntimeArray(info) = dst_r else {
             return Ok(false);
         };
@@ -390,7 +392,7 @@ impl FnLowerer<'_> {
             elem_ty,
             info.elem.as_ref(),
             (min_len, max_len),
-            false,
+            is_json,
             &conv.struct_defaults,
             0,
             cur,
@@ -505,11 +507,13 @@ impl FnLowerer<'_> {
         kind: HandleKind,
         dest: &Option<MirPlace>,
         conv: &MirConversion,
+        src_ty: TypeId,
         dst_ty: TypeId,
         dst_r: &ValueRepr,
         cur: &mut BlockCursor,
         comp: &mut Vec<Block>,
     ) -> Result<bool, LowerError> {
+        let is_json = matches!(self.types.get(src_ty), Type::Primitive(Primitive::Json));
         let (key_ty, val_ty, is_ledger) = match self.types.get(dst_ty) {
             Type::Map(k, v) => (*k, *v, false),
             Type::Ledger(k, v) => (*k, *v, true),
@@ -588,7 +592,7 @@ impl FnLowerer<'_> {
             is_ledger,
             val_ty,
             &v_repr,
-            false,
+            is_json,
             &conv.struct_defaults,
             0,
             cur,
