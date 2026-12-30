@@ -8,12 +8,14 @@ use faber_compiler_host::hosted::driver::{HostedDriver, SessionPoll};
 use faber_compiler_host::hosted::plugins::{HostedPluginPool, HostedPlugins};
 use faber_compiler_host::hosted::{COMPLETE_ROUTE, HostedSession};
 use faber_compiler_host::hosted_mesh::{HostedMesh, MeshLimits};
+use faber_compiler_host::mesh_auth::MeshIdentity;
 use faber_compiler_host::{
     AgentHandle, CliDispatch, HandleKind, INBOX_DRAIN_ROUTE, INBOX_WAIT_ROUTE,
 };
 use faber_gen_agent::{agent, config::Config};
 use faber_leaf::{Arg, Reply};
 use radix_mcp::{Server, ServerConfig};
+use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, mpsc};
@@ -109,16 +111,18 @@ fn answer(id: usize, step: usize, wire: &str) -> String {
             1 => {
                 assert_eq!(last["tool_call_id"], format!("call-{id}-0"));
                 let text: Value = serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
-                assert_eq!(text, "first-answer");
+                assert_eq!(text["source"]["kind"], "peer");
+                assert_eq!(text["message"], "first-answer");
                 Some((
                     "conversation_send",
-                    json!({"peer":0,"conversation":pair,"message":format!("second-after-{}", text.as_str().unwrap())}),
+                    json!({"peer":0,"conversation":pair,"message":format!("second-after-{}", text["message"].as_str().unwrap())}),
                 ))
             }
             2 => {
                 assert_eq!(last["tool_call_id"], format!("call-{id}-1"));
                 let text: Value = serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
-                assert_eq!(text, "second-answer");
+                assert_eq!(text["source"]["kind"], "peer");
+                assert_eq!(text["message"], "second-answer");
                 None
             }
             _ => panic!("extra initiator completion"),
@@ -130,6 +134,7 @@ fn answer(id: usize, step: usize, wire: &str) -> String {
                 assert_eq!(last["tool_call_id"], format!("call-{id}-{}", step - 1));
                 let received: Value =
                     serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
+                assert_eq!(received["source"]["kind"], "peer");
                 assert_eq!(received["conversation"], pair);
                 assert_eq!(
                     received["message"],
@@ -189,21 +194,35 @@ fn generated_mesh_two_way_correlated_conversations() {
         rpc_per_peer: 1,
         rpc_global: 1,
     };
-    let a = HostedMesh::start(
+    let ak = [11_u8; 32];
+    let bk = [12_u8; 32];
+    let public = |seed: &[u8; 32]| -> [u8; 32] {
+        Ed25519KeyPair::from_seed_unchecked(seed)
+            .unwrap()
+            .public_key()
+            .as_ref()
+            .try_into()
+            .unwrap()
+    };
+    let ai = MeshIdentity::new(ar.clone(), &ak, vec![(br.clone(), public(&bk))]).unwrap();
+    let bi = MeshIdentity::new(br.clone(), &bk, vec![(ar.clone(), public(&ak))]).unwrap();
+    let a = HostedMesh::start_authenticated(
         ar.clone(),
         411,
         "tcp://127.0.0.1:0",
         Arg::Nil,
-        Some(ga),
+        ga,
+        ai,
         limits,
     )
     .unwrap();
-    let b = HostedMesh::start(
+    let b = HostedMesh::start_authenticated(
         br.clone(),
         413,
         "tcp://127.0.0.1:0",
         Arg::Nil,
-        Some(gb),
+        gb,
+        bi,
         limits,
     )
     .unwrap();

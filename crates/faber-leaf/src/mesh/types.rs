@@ -194,6 +194,10 @@ pub(super) enum NodeCmd {
         route: String,
         payload: Value,
     },
+    CancelCall {
+        req_id: i64,
+        tx: mpsc::Sender<bool>,
+    },
     CallSync {
         route: String,
         payload: Value,

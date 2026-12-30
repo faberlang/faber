@@ -243,6 +243,7 @@ pub(super) fn serve(route: &str, opener: &[Arg]) -> Option<Result<Reply, LeafErr
         "mesh:add_route" => serve_add_route(&args),
         "mesh:remove_route" => serve_remove_route(&args),
         "mesh:call_async" => serve_call_async(&args),
+        "mesh:cancel_call" => serve_cancel_call(&args),
         "mesh:open" => serve_open(&args),
         "mesh:send" => serve_send(&args),
         "mesh:finish_send" => serve_finish_send(&args),
@@ -540,6 +541,19 @@ fn serve_call_async(args: &[Arg]) -> Result<Reply, LeafError> {
         return Err(LeafError::unavailable(R, "mesh node stopped"));
     }
     Ok(Reply::Unit)
+}
+
+fn serve_cancel_call(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:cancel_call";
+    let node = lookup_node(R, arg_int(R, args, 0, "handle")?)?;
+    let req_id = arg_int(R, args, 1, "req_id")?;
+    let (tx, rx) = mpsc::channel();
+    if !node.send_cmd(NodeCmd::CancelCall { req_id, tx }) {
+        return Err(LeafError::unavailable(R, "mesh node stopped"));
+    }
+    rx.recv_timeout(std::time::Duration::from_millis(50))
+        .map(Reply::Bool)
+        .map_err(|_| LeafError::unavailable(R, "mesh cancellation unconfirmed"))
 }
 
 fn serve_open(args: &[Arg]) -> Result<Reply, LeafError> {

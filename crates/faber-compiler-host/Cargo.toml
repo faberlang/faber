@@ -16,6 +16,7 @@ workspace = true
 faber = { package = "faber-rt-rust", path = "../../emitters-rs/rust/runtime/rust", default-features = false, features = ["leaf"] }
 faber-leaf = { path = "../faber-leaf" }
 radix-mcp = { path = "../radix-mcp" }
+ring = "0.17.14"
 serde_json = { version = "1", features = ["raw_value"] }
 
 [target.'cfg(unix)'.dependencies]

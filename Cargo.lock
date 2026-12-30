@@ -760,6 +760,7 @@ dependencies = [
  "faber-rt-rust",
  "libc",
  "radix-mcp",
+ "ring",
  "serde_json",
  "tempfile",
 ]
