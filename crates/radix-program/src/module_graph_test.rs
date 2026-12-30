@@ -528,11 +528,19 @@ fn module_graph_builder_dedups_duplicates_keeping_first_library_record() {
 }
 
 #[test]
-fn raw_module_graph_setters_leave_source_closure_empty() {
+fn raw_module_graph_setters_mark_source_closure_incomplete_not_empty() {
     let mut graph = ModuleGraph::default();
     assert!(graph.source_closure().is_empty());
+    assert!(!graph.source_closure().is_complete());
+
+    let empty_map = BTreeMap::new();
+    let empty_built = ModuleGraphBuilder::new(&empty_map).finish();
+    assert!(empty_built.source_closure().is_empty());
+    assert!(empty_built.source_closure().is_complete());
+    assert_ne!(graph.source_closure(), empty_built.source_closure());
+
     // Raw reconstruction setters preserve edge indexing without fabricating
-    // source paths; follow-up #4212 handles explicit incompleteness reporting.
+    // source paths and mark the inventory incomplete.
     graph.insert_local(module_id("a"), "b".to_owned(), module_id("b"));
     graph.insert_library(
         module_id("a"),
@@ -552,6 +560,78 @@ fn raw_module_graph_setters_leave_source_closure_empty() {
         1
     );
     assert!(graph.source_closure().is_empty());
+    assert!(!graph.source_closure().is_complete());
+    assert_ne!(graph.source_closure(), empty_built.source_closure());
+}
+
+#[test]
+fn raw_setter_after_builder_invalidates_completeness() {
+    let main_path = PathBuf::from("/pkg/main.fab");
+    let path_to_id = BTreeMap::from([(main_path.clone(), module_id("main"))]);
+
+    let mut local_graph = {
+        let mut builder = ModuleGraphBuilder::new(&path_to_id);
+        let _ = builder.record_root(&main_path).expect("main root");
+        builder.finish()
+    };
+    assert!(local_graph.source_closure().is_complete());
+    local_graph.insert_local(module_id("main"), "other".to_owned(), module_id("other"));
+    assert!(!local_graph.source_closure().is_complete());
+    assert_eq!(
+        local_graph.source_closure().roots(),
+        &BTreeSet::from([main_path.clone()])
+    );
+
+    let mut lib_graph = {
+        let mut builder = ModuleGraphBuilder::new(&path_to_id);
+        let _ = builder.record_root(&main_path).expect("main root");
+        builder.finish()
+    };
+    assert!(lib_graph.source_closure().is_complete());
+    lib_graph.insert_library(
+        module_id("main"),
+        lib_binding("math", "norma", "math", false, Visibility::Public, 1),
+    );
+    assert!(!lib_graph.source_closure().is_complete());
+}
+
+#[test]
+fn builder_without_provenance_keeps_edge_without_synthesizing_path() {
+    let main_path = PathBuf::from("/pkg/main.fab");
+    let helper_path = PathBuf::from("/pkg/helper.fab");
+    let path_to_id = BTreeMap::from([
+        (main_path.clone(), module_id("main")),
+        (helper_path.clone(), module_id("helper")),
+    ]);
+
+    let mut builder = ModuleGraphBuilder::new(&path_to_id);
+    let root = builder.record_root(&main_path).expect("main root");
+    builder.insert_local(&root, "helper".to_owned(), helper_path.clone());
+    builder.insert_local_without_provenance(
+        module_id("main"),
+        "ext".to_owned(),
+        module_id("provider"),
+    );
+    let graph = builder.finish();
+
+    assert_eq!(
+        graph.local_edges(&module_id("main")),
+        &[
+            ("helper".to_owned(), module_id("helper")),
+            ("ext".to_owned(), module_id("provider")),
+        ]
+    );
+    let inventory = graph.source_closure();
+    assert!(!inventory.is_complete());
+    assert_eq!(inventory.roots(), &BTreeSet::from([main_path.clone()]));
+    assert_eq!(
+        inventory.edges(),
+        &BTreeSet::from([SourceClosureEdge::local(
+            main_path,
+            "helper".to_owned(),
+            helper_path,
+        )])
+    );
 }
 
 trait LibraryImportBindingExt {

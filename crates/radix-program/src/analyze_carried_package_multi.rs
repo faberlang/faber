@@ -838,17 +838,23 @@ pub fn reconstruct_multi_provider_package(
         info.insert(ev.rel_path.clone(), (id.clone(), path.clone(), surface));
         pending.push((ev, id, path, unit, reader, exports, interface));
     }
+    // Only real local module paths belong in the source-closure builder;
+    // synthetic provider paths must never be recorded as source inputs.
+    let local_path_to_id: BTreeMap<PathBuf, ModuleId> = info
+        .values()
+        .map(|(id, path, _)| (path.clone(), id.clone()))
+        .collect();
+    let mut graph_builder = ModuleGraphBuilder::new(&local_path_to_id);
     let mut carried_links = BTreeMap::new();
-    graph::expand_verified_providers(
-        &mut graph,
-        &provider_info,
-        &info,
-        snapshot.package_name.as_ref(),
-        &snapshot.package_identity,
-        &mut carried_links,
-    )?;
     let mut used_providers = BTreeSet::new();
     for (ev, id, path, unit, reader, exports, interface) in pending {
+        let Some(root) = graph_builder.record_root(&path) else {
+            return Err(pkg_issue_file(
+                "missing_provider_handle",
+                &ev.rel_path,
+                "missing graph mapping for local module",
+            ));
+        };
         let mut links = BTreeMap::new();
         let mut namespace_exports = BTreeMap::new();
         let resolutions = snapshot.resolved_targets.get(&ev.rel_path).ok_or_else(|| {
@@ -930,9 +936,18 @@ pub fn reconstruct_multi_provider_package(
                     ));
                 }
                 namespace_exports.insert(binding.clone(), target_exports.clone());
-                graph
-                    .imports
-                    .insert_local(id.clone(), binding, target_id.clone());
+                match &link.target {
+                    VerifiedLinkTarget::Local(_) => {
+                        graph_builder.insert_local(&root, binding, target_path.clone());
+                    }
+                    VerifiedLinkTarget::ExternalProvider(_) => {
+                        graph_builder.insert_local_without_provenance(
+                            id.clone(),
+                            binding,
+                            target_id.clone(),
+                        );
+                    }
+                }
             }
         }
         if unit
@@ -975,9 +990,11 @@ pub fn reconstruct_multi_provider_package(
                     "conflicting implicit console binding",
                 ));
             }
-            graph
-                .imports
-                .insert_local(id.clone(), CONSOLE.to_owned(), target_id.clone());
+            graph_builder.insert_local_without_provenance(
+                id.clone(),
+                CONSOLE.to_owned(),
+                target_id.clone(),
+            );
             used_providers.insert(CONSOLE.to_owned());
             used_resolutions.insert(CONSOLE.to_owned());
         }
@@ -1024,6 +1041,15 @@ pub fn reconstruct_multi_provider_package(
             "unused provider evidence",
         ));
     }
+    graph.imports = graph_builder.finish();
+    graph::expand_verified_providers(
+        &mut graph,
+        &provider_info,
+        &info,
+        snapshot.package_name.as_ref(),
+        &snapshot.package_identity,
+        &mut carried_links,
+    )?;
     graph.carried_links = Some(carried_links);
     graph.routes = build_package_routes(&graph.nodes, snapshot.package_name.as_ref())?;
     Ok(graph)

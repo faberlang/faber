@@ -464,3 +464,179 @@ fn implicit_console_round_trips_without_sources() {
         );
     }
 }
+
+#[test]
+fn multi_provider_reconstruction_preserves_local_closure_and_marks_incomplete() {
+    use crate::analyze::SourceClosureEdgeKind;
+    use crate::read_observer::Observer;
+
+    let dir = test_temp_dir("multi-provider-closure-parity");
+    let root = dir.path();
+    let app = root.join("app");
+    fs::create_dir_all(app.join("src")).expect("app directory");
+    let mut lock = String::new();
+    for name in ["shared", "first", "second"] {
+        let lib = root.join("libhome").join(name);
+        fs::create_dir_all(lib.join("src")).expect("library directory");
+        fs::write(
+            lib.join("faber.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n[library]\nprovider = \"{name}\"\n[paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"clif\"]\n[locale]\nlocale = \"en\"\n"),
+        )
+        .expect("library manifest");
+        let source = if name != "shared" {
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"shared:lib\" let shared\n@ public\nfn value() → signed {\n    return shared.value()\n}\n"
+        } else {
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn value() → signed {\n    return 1\n}\n"
+        };
+        fs::write(lib.join("src/lib.fab"), source).expect("library source");
+        if name != "shared" {
+            use std::io::Write;
+            let mut manifest = fs::OpenOptions::new()
+                .append(true)
+                .open(lib.join("faber.toml"))
+                .expect("manifest");
+            manifest
+                .write_all(b"[dependencies]\nshared = \"1.0.0\"\n")
+                .expect("dependency");
+        }
+        let path = lib.display();
+        lock.push_str(&format!("[[package]]\nname = \"{name}\"\nversion = \"1.0.0\"\nsource = \"path:{path}\"\npackage_root = \"{path}\"\nkind = \"source\"\ntarget_language = \"\"\ntarget_triple = \"\"\ntarget_manifest = \"\"\ninterface_root = \"{path}/src\"\nartifact = \"\"\ncrate = \"\"\nrustc = \"\"\n"));
+    }
+    fs::write(
+        app.join("faber.toml"),
+        "[package]\nname = \"app\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[dependencies]\nfirst = \"1.0.0\"\nsecond = \"1.0.0\"\n[build]\nkind = \"bin\"\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("app manifest");
+    for name in ["first", "second"] {
+        fs::write(root.join("libhome").join(name).join("faber.lock"), &lock).expect("library lock");
+    }
+    fs::write(app.join("faber.lock"), lock).expect("lock");
+    fs::write(
+        app.join("src/main.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./middle\" let middle\nimport from \"first:lib\" let first\nimport from \"second:lib\" let second\nmain {\n    assert middle.value() + first.value() + second.value() ≡ 3\n}\n",
+    )
+    .expect("entry");
+    fs::write(
+        app.join("src/middle.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./leaf\" let leaf\nimport from \"first:lib\" let first\n@ public\nfn value() → signed {\n    return leaf.value() + first.value() - 1\n}\n",
+    )
+    .expect("middle");
+    fs::write(
+        app.join("src/leaf.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn value() → signed {\n    return 1\n}\n",
+    )
+    .expect("leaf");
+
+    let cfg = Config::default()
+        .with_target(Target::HirFhir)
+        .with_library_home(root.join("libhome"));
+    let (program, mut cache) =
+        analyze_package_retaining_library_cache(&cfg, &app, &test_analysis_seams())
+            .expect("analyze");
+    let source_closure = program.imports.source_closure().clone();
+    assert!(source_closure.is_complete());
+    assert!(
+        source_closure
+            .edges()
+            .iter()
+            .any(|edge| edge.kind == SourceClosureEdgeKind::Library)
+    );
+    let expected_local_edges: BTreeSet<_> = source_closure
+        .edges()
+        .iter()
+        .filter(|edge| edge.kind == SourceClosureEdgeKind::Local)
+        .cloned()
+        .collect();
+    assert_eq!(expected_local_edges.len(), 2);
+
+    let mut inputs = Vec::new();
+    for name in ["first", "second"] {
+        let binding = program
+            .nodes
+            .values()
+            .flat_map(|n| &n.expanded_library_imports)
+            .find(|i| i.module.package == name)
+            .expect("import");
+        let analysis = library_cached_analysis(binding, &program.library_resolver, &mut cache)
+            .expect("provider analysis")
+            .clone();
+        let exports = collect_export_surface(&analysis.hir, &analysis.interner)
+            .into_keys()
+            .collect();
+        inputs.push(QualifiedProviderInput {
+            import_path: format!("{name}:lib"),
+            identity: InterfaceLibraryIdentity {
+                provider: "package".to_owned(),
+                package: Some(name.to_owned()),
+                module_path: vec!["lib".to_owned()],
+            },
+            analysis,
+            source_hash: sha256_hex(
+                &fs::read(&binding.module.interface_path).expect("provider source"),
+            ),
+            locale_pack: LocalePack::from_toml_path(
+                radix_module::locale::workspace_locale_pack_path("en"),
+            )
+            .expect("reader"),
+            export_names: exports,
+        });
+    }
+    let hashes = program
+        .nodes
+        .values()
+        .map(|n| {
+            (
+                n.path.clone(),
+                sha256_hex(&fs::read(&n.path).expect("source")),
+            )
+        })
+        .collect();
+    let manifest_digest = sha256_hex(&fs::read(app.join("faber.toml")).expect("manifest"));
+    let snapshot = capture_multi_provider_package_snapshot(
+        &program,
+        Some("app".to_owned()),
+        &hashes,
+        &inputs,
+        Some(&manifest_digest),
+    )
+    .expect("capture");
+    let bytes = encode_multi_provider_package_snapshot(&snapshot).expect("encode");
+    drop(dir);
+
+    let decoded = decode_multi_provider_package_snapshot(&bytes).expect("decode");
+    for encoding in [SnapshotEncoding::CompactSexp, SnapshotEncoding::Bfab] {
+        let observer = Observer::install();
+        let restored = reconstruct_multi_provider_package(
+            &decoded,
+            &app,
+            encoding,
+            &snapshot.providers,
+            Some(&manifest_digest),
+            None,
+        )
+        .expect("reconstruct");
+        let reads = observer.collect();
+        assert!(reads.is_empty(), "unexpected source reads: {reads:?}");
+
+        let restored_closure = restored.imports.source_closure();
+        assert!(!restored_closure.is_complete());
+        assert_eq!(restored_closure.roots(), source_closure.roots());
+        assert_eq!(
+            restored_closure.local_inputs(),
+            source_closure.local_inputs()
+        );
+        assert_eq!(restored_closure.edges(), &expected_local_edges);
+        assert!(
+            restored_closure
+                .inputs()
+                .iter()
+                .all(|path| !path.to_string_lossy().contains(".carried")),
+            "synthesized carried path leaked into inventory: {:?}",
+            restored_closure.inputs()
+        );
+        assert_ne!(restored_closure, &source_closure);
+
+        let entry_id = restored.entry.clone().expect("entry id");
+        assert_eq!(restored.imports.local_edges(&entry_id).len(), 3);
+    }
+}

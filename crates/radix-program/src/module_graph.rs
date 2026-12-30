@@ -72,26 +72,63 @@ impl SourceClosureEdge {
 ///
 /// # Empty vs. unavailable source information
 ///
-/// An empty inventory produced by [`ModuleGraphBuilder`] reflects a package
-/// graph with zero recorded roots and zero resolved edges. By contrast, a
-/// [`ModuleGraph`] built only through the raw [`ModuleGraph::insert_local`]
-/// and [`ModuleGraph::insert_library`] setters (such as
-/// `ModuleGraph::default()` or carried-package reconstruction prior to
-/// `#4212`) also returns an empty `SourceClosureInventory` because
-/// availability is not yet tracked separately from emptiness. Callers must
-/// not treat an empty inventory from a raw-reconstructed graph as proof that
-/// the package has no source inputs.
+/// An inventory produced by [`ModuleGraphBuilder`] starts complete
+/// ([`Self::is_complete`] returns `true`): if zero roots and zero edges were
+/// recorded, it genuinely represents an empty package graph. By contrast,
+/// [`Self::default`] and any [`ModuleGraph`] touched by the raw
+/// [`ModuleGraph::insert_local`] or [`ModuleGraph::insert_library`] setters
+/// (or by [`ModuleGraphBuilder::insert_local_without_provenance`]) report
+/// `is_complete() == false` because source-path provenance is missing or
+/// incomplete. Callers must not treat an incomplete inventory as proof that
+/// the package has no source inputs, and partial recoverable roots/edges are
+/// exposed without synthesizing unavailable provider paths.
 ///
 /// This inventory is observational: it never feeds cache selection.
-#[derive(Clone, Default, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceClosureInventory {
     roots: BTreeSet<PathBuf>,
     edges: BTreeSet<SourceClosureEdge>,
+    complete: bool,
+}
+
+impl Default for SourceClosureInventory {
+    /// An unbuilt inventory has no recorded provenance and is therefore
+    /// incomplete rather than a known-empty source closure.
+    fn default() -> Self {
+        Self {
+            roots: BTreeSet::new(),
+            edges: BTreeSet::new(),
+            complete: false,
+        }
+    }
 }
 
 impl SourceClosureInventory {
+    pub(crate) fn complete_empty() -> Self {
+        Self {
+            roots: BTreeSet::new(),
+            edges: BTreeSet::new(),
+            complete: true,
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.roots.is_empty() && self.edges.is_empty()
+    }
+
+    /// Whether every root and edge contributing to the graph has recorded
+    /// source-path provenance.
+    ///
+    /// Returns `true` for graphs built solely through [`ModuleGraphBuilder`]
+    /// with full path provenance (including a truly empty package). Returns
+    /// `false` for [`Self::default`], raw `insert_*` graphs, and carried
+    /// reconstructions where some provider source paths are unavailable.
+    pub fn is_complete(&self) -> bool {
+        self.complete
+    }
+
+    fn mark_incomplete(&mut self) {
+        self.complete = false;
     }
 
     fn record_root(&mut self, path: PathBuf) {
@@ -160,9 +197,9 @@ struct LibraryEdges {
 /// Path-aware construction goes through [`ModuleGraphBuilder`], which binds
 /// edge insertion to [`SourceClosureInventory`] recording in one step. The raw
 /// [`Self::insert_local`] and [`Self::insert_library`] setters remain for
-/// reconstruction paths until `#4212`; graphs populated only through those
-/// setters carry no source-closure provenance and must not be mistaken for a
-/// known-empty source closure.
+/// provenance-less reconstruction paths; calling them marks
+/// [`Self::source_closure`] incomplete so an absent or partial inventory is
+/// never mistaken for a known-empty source closure.
 #[derive(Clone, Default)]
 pub struct ModuleGraph {
     /// Local source edges: importer → insertion-ordered `(binding, imported module)` with O(1) dedup.
@@ -170,8 +207,8 @@ pub struct ModuleGraph {
     /// Library edges: importer → insertion-ordered expanded library bindings with O(1) dedup.
     library: BTreeMap<ModuleId, LibraryEdges>,
     /// Deterministic resolved-source inventory recorded by [`ModuleGraphBuilder`];
-    /// empty both for a known-empty graph and when source information is
-    /// unavailable (raw `insert_*` construction).
+    /// marked incomplete when built via [`Self::default`], raw `insert_*`
+    /// setters, or [`ModuleGraphBuilder::insert_local_without_provenance`].
     source_closure: SourceClosureInventory,
 }
 
@@ -182,12 +219,16 @@ impl ModuleGraph {
     /// order. Both IDs should use the enclosing program's identity namespace.
     /// Neither endpoint has to be present in a node map for insertion to succeed.
     ///
-    /// This raw setter does not record source-closure provenance (preserved for
-    /// reconstruction paths until `#4212`). A graph built only via raw setters
-    /// reports an empty [`Self::source_closure`] because source information is
-    /// unavailable, not because the package has zero inputs. Path-aware graph
+    /// This raw setter does not record source-closure provenance and marks
+    /// [`Self::source_closure`] incomplete so callers cannot mistake an absent
+    /// inventory for a known-empty source closure. Path-aware graph
     /// construction should use [`ModuleGraphBuilder`].
     pub fn insert_local(&mut self, from: ModuleId, binding: String, to: ModuleId) {
+        self.source_closure.mark_incomplete();
+        self.insert_local_edge(from, binding, to);
+    }
+
+    fn insert_local_edge(&mut self, from: ModuleId, binding: String, to: ModuleId) {
         let entry = self.local.entry(from).or_default();
         if entry.seen.insert((binding.clone(), to.clone())) {
             entry.edges.push((binding, to));
@@ -202,12 +243,16 @@ impl ModuleGraph {
     /// use the enclosing program's identity namespace, but is not checked against
     /// its nodes. Insertion neither reads nor analyzes the library interface.
     ///
-    /// This raw setter does not record source-closure provenance (preserved for
-    /// reconstruction paths until `#4212`). A graph built only via raw setters
-    /// reports an empty [`Self::source_closure`] because source information is
-    /// unavailable, not because the package has zero inputs. Path-aware graph
+    /// This raw setter does not record source-closure provenance and marks
+    /// [`Self::source_closure`] incomplete so callers cannot mistake an absent
+    /// inventory for a known-empty source closure. Path-aware graph
     /// construction should use [`ModuleGraphBuilder`].
     pub fn insert_library(&mut self, from: ModuleId, binding: LibraryImportBinding) {
+        self.source_closure.mark_incomplete();
+        self.insert_library_edge(from, binding);
+    }
+
+    fn insert_library_edge(&mut self, from: ModuleId, binding: LibraryImportBinding) {
         let entry = self.library.entry(from).or_default();
         if entry
             .seen
@@ -220,9 +265,9 @@ impl ModuleGraph {
     /// Borrow the deterministic resolved source-closure inventory.
     ///
     /// Populated by [`ModuleGraphBuilder`] during package graph construction
-    /// from loaded file paths and resolver results. Direct `insert_*` calls do
-    /// not extend it, so an empty inventory from a raw-reconstructed graph
-    /// means source information is unavailable rather than a known empty set.
+    /// from loaded file paths and resolver results. Direct `insert_*` calls
+    /// and [`ModuleGraphBuilder::insert_local_without_provenance`] mark it
+    /// incomplete ([`SourceClosureInventory::is_complete`] returns `false`).
     pub fn source_closure(&self) -> &SourceClosureInventory {
         &self.source_closure
     }
@@ -312,7 +357,11 @@ pub(crate) struct ModuleGraphBuilder<'a> {
 impl<'a> ModuleGraphBuilder<'a> {
     pub(crate) fn new(path_to_id: &'a BTreeMap<PathBuf, ModuleId>) -> Self {
         Self {
-            graph: ModuleGraph::default(),
+            graph: ModuleGraph {
+                local: BTreeMap::new(),
+                library: BTreeMap::new(),
+                source_closure: SourceClosureInventory::complete_empty(),
+            },
             path_to_id,
         }
     }
@@ -331,7 +380,7 @@ impl<'a> ModuleGraphBuilder<'a> {
     pub(crate) fn insert_local(&mut self, root: &SourceRoot, binding: String, target: PathBuf) {
         if let Some(to) = self.path_to_id.get(&target).cloned() {
             self.graph
-                .insert_local(root.id.clone(), binding.clone(), to);
+                .insert_local_edge(root.id.clone(), binding.clone(), to);
         }
         self.graph
             .source_closure
@@ -349,7 +398,7 @@ impl<'a> ModuleGraphBuilder<'a> {
     ) {
         if let Some(to) = self.path_to_id.get(&target).cloned() {
             self.graph
-                .insert_local(root.id.clone(), binding.clone(), to);
+                .insert_local_edge(root.id.clone(), binding.clone(), to);
         }
         self.graph
             .source_closure
@@ -373,7 +422,7 @@ impl<'a> ModuleGraphBuilder<'a> {
         if let Some(library) = library {
             debug_assert_eq!(library.binding, binding);
             debug_assert_eq!(library.module.interface_path, target);
-            self.graph.insert_library(root.id.clone(), library);
+            self.graph.insert_library_edge(root.id.clone(), library);
         }
         self.graph
             .source_closure
@@ -382,6 +431,20 @@ impl<'a> ModuleGraphBuilder<'a> {
                 binding,
                 target,
             ));
+    }
+
+    /// Insert a local linking edge whose source-path provenance is unavailable
+    /// (for example, a carried external provider snapshot without its original
+    /// interface path), marking [`SourceClosureInventory`] incomplete without
+    /// synthesizing a source path.
+    pub(crate) fn insert_local_without_provenance(
+        &mut self,
+        from: ModuleId,
+        binding: String,
+        to: ModuleId,
+    ) {
+        self.graph.insert_local_edge(from, binding, to);
+        self.graph.source_closure.mark_incomplete();
     }
 
     /// Record and insert an expanded library import binding together.

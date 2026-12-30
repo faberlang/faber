@@ -605,8 +605,20 @@ pub fn reconstruct_local_package_with_manifest_identity(
         info.insert(ev.rel_path.clone(), (id.clone(), path.clone(), surface));
         pending.push((ev, id, path, unit, reader, exports, interface));
     }
+    let local_path_to_id: BTreeMap<PathBuf, ModuleId> = info
+        .values()
+        .map(|(id, path, _)| (path.clone(), id.clone()))
+        .collect();
+    let mut graph_builder = ModuleGraphBuilder::new(&local_path_to_id);
     let mut carried_links = BTreeMap::new();
     for (ev, id, path, unit, reader, exports, interface) in pending {
+        let Some(root) = graph_builder.record_root(&path) else {
+            return Err(pkg_issue_file(
+                "missing_provider_handle",
+                &ev.rel_path,
+                "missing graph mapping for local module",
+            ));
+        };
         let mut links = BTreeMap::new();
         let mut namespace_exports = BTreeMap::new();
         let resolutions = snapshot.resolved_targets.get(&ev.rel_path).ok_or_else(|| {
@@ -675,9 +687,7 @@ pub fn reconstruct_local_package_with_manifest_identity(
                     ));
                 }
                 namespace_exports.insert(binding.clone(), target_exports.clone());
-                graph
-                    .imports
-                    .insert_local(id.clone(), binding, target_id.clone());
+                graph_builder.insert_local(&root, binding, target_path.clone());
             }
         }
         if links.len() != ev.links.len() || used_resolutions.len() != resolutions.len() {
@@ -717,6 +727,7 @@ pub fn reconstruct_local_package_with_manifest_identity(
             ));
         }
     }
+    graph.imports = graph_builder.finish();
     graph.carried_links = Some(carried_links);
     graph.routes = build_package_routes(&graph.nodes, snapshot.package_name.as_ref())?;
     Ok(graph)
