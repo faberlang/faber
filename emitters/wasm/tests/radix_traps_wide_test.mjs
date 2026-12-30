@@ -115,6 +115,7 @@ function makeHost() {
     ["__faber_rt_v1_text_parse_integer_radix", [I32, I32, I32, I32], [I64]],
     ["__faber_rt_v1_f64_to_int", [F64, I32, I32, I32], [I64]],
     ["__faber_rt_v1_wide_int", [I64], [I64]],
+    ["__faber_rt_v1_wide_u64", [I64], [I64]],
     ["__faber_rt_v1_wide_op", [I64, I64, I32, I32], [I64]],
     ["__faber_rt_v1_wide_narrow", [I64, I32], [I64]],
     ["__faber_rt_v1_wide_narrow_store", [I64, I32, I32], [I64]],
@@ -323,6 +324,59 @@ function main() {
     assert.equal(rt.__faber_rt_v1_wide_op(rt.__faber_rt_v1_wide_int(-1n), rt.__faber_rt_v1_wide_int(5000n), 0x87, 0), -1n);
     assert.equal(rt.__faber_rt_v1_wide_op(wOne, rt.__faber_rt_v1_wide_int(5000n), 0x87, 0), 0n);
     assert.equal(rt.__faber_rt_v1_wide_op(rt.__faber_rt_v1_wide_int(256n), rt.__faber_rt_v1_wide_int(4n), 0x87, 0), 16n);
+
+    // 5b. Wide-int arithmetic with width=0 and unsigned-result flag (0x200)
+    // accepts [0, 2^64 - 1] returned as Wasm i64 bit patterns, and rejects < 0 or >= 2^64.
+    const wideUnsigned = (lhs, rhs, op) => rt.__faber_rt_v1_wide_op(lhs, rhs, op | 0x200, 0);
+    const wU64 = (v) => rt.__faber_rt_v1_wide_u64(v);
+    const wU64Max = wU64(18446744073709551615n);
+    const wU64A = rt.__faber_rt_v1_wide_op(wU64(18446744073709551612n), wOne, 0x7c, -128);
+    const wBigModBits = wideUnsigned(wU64A, wU64Max, 0x181);
+    assert.equal(wBigModBits, -3n);
+    assert.equal(BigInt.asUintN(64, wBigModBits), 18446744073709551613n);
+    assert.equal(BigInt.asUintN(64, wideUnsigned(wU64A, wU64Max, 0x81)), 18446744073709551613n);
+    assert.equal(BigInt.asUintN(64, wideUnsigned(wMax, wOne, 0x7c)), 9223372036854775808n);
+    assert.equal(BigInt.asUintN(64, wideUnsigned(wOne, rt.__faber_rt_v1_wide_int(63n), 0x86)), 9223372036854775808n);
+    assert.equal(BigInt.asUintN(64, wideUnsigned(wU64Max, rt.__faber_rt_v1_wide_int(0n), 0x87)), 18446744073709551615n);
+    assert.equal(
+      BigInt.asUintN(
+        64,
+        wideUnsigned(rt.__faber_rt_v1_wide_op(wU64Max, rt.__faber_rt_v1_wide_int(3n), 0x7c, -128), wOne, 0x87),
+      ),
+      9223372036854775809n,
+    );
+    assert.throws(
+      () => wideUnsigned(wU64Max, wOne, 0x7c),
+      (err) =>
+        err.faberExitCode === 70 &&
+        err.faberStderr === "error: 18446744073709551616 does not fit in `u64` (integer overflow)",
+    );
+    assert.throws(
+      () => wideUnsigned(rt.__faber_rt_v1_wide_int(0n), wOne, 0x7d),
+      (err) =>
+        err.faberExitCode === 70 &&
+        err.faberStderr === "error: -1 does not fit in `u64` (integer overflow)",
+    );
+    assert.throws(
+      () => wideUnsigned(wOne, rt.__faber_rt_v1_wide_int(64n), 0x86),
+      (err) =>
+        err.faberExitCode === 70 &&
+        err.faberStderr === "error: 18446744073709551616 does not fit in `u64` (integer overflow)",
+    );
+    assert.throws(
+      () => wideUnsigned(rt.__faber_rt_v1_wide_int(-1n), rt.__faber_rt_v1_wide_int(5000n), 0x87),
+      (err) =>
+        err.faberExitCode === 70 &&
+        err.faberStderr === "error: -1 does not fit in `u64` (integer overflow)",
+    );
+    assert.throws(
+      () => wideUnsigned(wOne, rt.__faber_rt_v1_wide_int(0n), 0x181),
+      (err) => err.faberExitCode === 70 && err.faberStderr === "error[ERR032]: integer division failed",
+    );
+    assert.throws(
+      () => wideUnsigned(wOne, rt.__faber_rt_v1_wide_int(0n), 0x81),
+      (err) => err.faberExitCode === 70 && err.faberStderr === "error[ERR034]: modular division failed",
+    );
 
     // Also verify end-to-end host CLI execution of f64_to_int NaN trap.
     {

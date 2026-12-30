@@ -2513,11 +2513,16 @@ class WasmEmitter {
         }
     }
 
-    fn emit_wide_binary(mut es.FnState st, string op, signed lhs, signed rhs, signed width) → void {
+    fn is_unsigned_i64_result(signed ty_id) → bool {
+        let list<signed> ws ← et.int_target_width_sign(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, ty_id)
+        return ws[0] ≡ 64 and ws[1] ≡ 1
+    }
+
+    fn emit_wide_binary(mut es.FnState st, string op, signed lhs, signed rhs, signed width, bool unsigned_result) → void {
         self.emit_wide_operand(mut st, lhs)
         self.emit_wide_operand(mut st, rhs)
         mut es.EmitErr err ← es.new_emit_err()
-        ed.emit_wide_binary_op_in(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut st, self.mod, mut err, op, width, lhs, rhs)
+        ed.emit_wide_binary_op_in(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut st, self.mod, mut err, op, width, unsigned_result, lhs, rhs)
         self.sync_err(err)
     }
 
@@ -2659,7 +2664,8 @@ class WasmEmitter {
         let signed wide ← et.wide_width_signed(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, res_ty_id)
 
         if wide ≢ 0 or tk ≡ "wide" or (es.is_comparison_op(op) and rtk ≡ "wide") {
-            self.emit_wide_binary(mut st, op, lhs_node, rhs_node, wide)
+            let bool res_u64 ← wide ≡ 0 and self.is_unsigned_i64_result(res_ty_id)
+            self.emit_wide_binary(mut st, op, lhs_node, rhs_node, wide, res_u64)
             return
         }
 
@@ -2697,7 +2703,7 @@ class WasmEmitter {
 
     fn emit_fuzzy_eq_binary(mut es.FnState st, string op, signed lhs_node, signed rhs_node, signed lty, signed rty, string lk, string rk, signed res_ty_id) → void {
         if lk ≡ "wide" or rk ≡ "wide" {
-            self.emit_wide_binary(mut st, op, lhs_node, rhs_node, 0)
+            self.emit_wide_binary(mut st, op, lhs_node, rhs_node, 0, false)
             self.emit_wrap_if_option(mut st, res_ty_id, "bool")
             return
         }

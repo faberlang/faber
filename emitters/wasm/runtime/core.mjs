@@ -2695,14 +2695,18 @@ export function buildFaberHost({
     return (BigInt(handles.alloc({ kind: "wide", value: v })) << 1n) | 1n;
   }
 
-  function finishWide(value, width) {
+  function finishWide(value, width, isUnsigned = false) {
     if (width === 0) {
-      if (BigInt.asIntN(64, value) !== value) {
-        const msg = `${value} does not fit in \`i64\``;
+      const ok = isUnsigned
+        ? BigInt.asUintN(64, value) === value
+        : BigInt.asIntN(64, value) === value;
+      if (!ok) {
+        const tyName = isUnsigned ? "u64" : "i64";
+        const msg = `${value} does not fit in \`${tyName}\``;
         if (raiseHostError(msg)) return 0n;
         throw faberRangeError(msg, `error: ${msg} (integer overflow)`, 70);
       }
-      return value;
+      return isUnsigned ? BigInt.asIntN(64, value) : value;
     }
     return packWide(value, width);
   }
@@ -4097,8 +4101,12 @@ export function buildFaberHost({
     __faber_rt_v1_wide_op(lhs, rhs, op, width) {
       const a = unpackWide(lhs);
       const b = unpackWide(rhs);
+      const isUnsigned = (op & 0x200) !== 0;
+      const baseOp = op & ~0x200;
       // Same operation numbers as the corresponding Wasm i64 instructions.
-      switch (op) {
+      // Bit 0x100 on 0x81 selects ERR032 (integer remainder) over ERR034 (modular).
+      // Bit 0x200 selects unsigned u64 range/bit-pattern handling when width === 0.
+      switch (baseOp) {
         case 0x50: return a < b ? -1n : a > b ? 1n : 0n;
         case 0x51: {
           const diff = a >= b ? a - b : b - a;
@@ -4107,26 +4115,26 @@ export function buildFaberHost({
           const larger = absA >= absB ? absA : absB;
           return diff * 1000000000n <= larger ? 1n : 0n;
         }
-        case 0x7c: return finishWide(a + b, width);
-        case 0x7d: return finishWide(a - b, width);
-        case 0x7e: return finishWide(a * b, width);
+        case 0x7c: return finishWide(a + b, width, isUnsigned);
+        case 0x7d: return finishWide(a - b, width, isUnsigned);
+        case 0x7e: return finishWide(a * b, width, isUnsigned);
         case 0x7f:
         case 0x81:
         case 0x181: {
           if (b === 0n) {
-            const msg = op === 0x81 ? "modular division failed" : "integer division failed";
-            const code = op === 0x81 ? "ERR034" : "ERR032";
+            const msg = baseOp === 0x81 ? "modular division failed" : "integer division failed";
+            const code = baseOp === 0x81 ? "ERR034" : "ERR032";
             if (raiseHostError(msg)) return 0n;
             throw faberRangeError(msg, `error[${code}]: ${msg}`, 70);
           }
           const r = a % b;
           const adjust = r !== 0n && (r < 0n) !== (b < 0n);
           const q = a / b - (adjust ? 1n : 0n);
-          return finishWide(op === 0x7f ? q : a - q * b, width);
+          return finishWide(baseOp === 0x7f ? q : a - q * b, width, isUnsigned);
         }
-        case 0x83: return finishWide(a & b, width);
-        case 0x84: return finishWide(a | b, width);
-        case 0x85: return finishWide(a ^ b, width);
+        case 0x83: return finishWide(a & b, width, isUnsigned);
+        case 0x84: return finishWide(a | b, width, isUnsigned);
+        case 0x85: return finishWide(a ^ b, width, isUnsigned);
         case 0x86: {
           if (b < 0n) {
             if (raiseHostError("negative shift count")) return 0n;
@@ -4134,7 +4142,7 @@ export function buildFaberHost({
           }
           if (width === 0) {
             if (a === 0n) return 0n;
-            return finishWide(a << (b >= 64n ? 64n : b), 0);
+            return finishWide(a << (b >= 64n ? 64n : b), 0, isUnsigned);
           }
           const w = width < 0 ? -width : width;
           return packWide(b >= BigInt(w) ? 0n : a << b, width);
@@ -4145,8 +4153,8 @@ export function buildFaberHost({
             throw faberRangeError("negative shift count", "error[ERR035]: negative shift count", 70);
           }
           if (width === 0) {
-            if (b > 4096n) return a < 0n ? -1n : 0n;
-            return finishWide(a >> b, 0);
+            if (b > 4096n) return finishWide(a < 0n ? -1n : 0n, 0, isUnsigned);
+            return finishWide(a >> b, 0, isUnsigned);
           }
           const w = width < 0 ? -width : width;
           if (b >= BigInt(w)) return packWide(a < 0n ? -1n : 0n, width);
