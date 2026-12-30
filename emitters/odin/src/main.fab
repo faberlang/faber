@@ -4,34 +4,14 @@ locale = "en"
 
 +++ faber
 # =============================================================================
-# faber-emit-odin — the entry point of a pure-Faber external emit plugin.
-#
-# `faber` resolves a non-builtin `--target odin` to an executable named
-# `faber-emit-<target>`, looked up in the emitter directory and then on PATH.
-# It runs that binary with `capabilities` to negotiate protocol version,
-# input tiers, schema versions, and output extension, then with
-# `emit [path|-]`, which streams Odin source on stdout. The `+++ toml`
-# frontmatter above selects the `en` code locale for this file.
-#
-# This file owns the command surface and the artifact shape checks. The
-# modules split the rest:
-#   - protocol.fab  capabilities JSON, stdin intake, refusal record writer
-#   - hir.fab       HIR artifact queries: tagged children, type-id lookup
-#   - emitter.fab   OdinEmitter: walks the module node and writes Odin text
-#   - exact.fab,    scalar int/text lowering helpers used by the emitter
-#     text.fab
-#
-# The only accepted input tier is HIR: a canonical `+++ sexp hir` document
-# whose body is one S-expression HIR artifact,
-# `(artifact (header ...) ... (type-table ...) (module ...))`. The type table
-# holds every type the module can name, addressed by id; the module holds the
-# code. A failure is a structured refusal — a JSON record with kind,
-# category, issue, target, shape, and message — on stderr plus a protocol
-# exit code, never a stack trace.
+# faber-emit-odin — pure-Faber emitter library & CLI targeting Odin
 # =============================================================================
+#
+# The only accepted input is a canonical `+++ sexp hir` document.
+# `emit_document` is the pure library path for the CLI and the Stage-2
+# in-process wrapper: no process/console I/O, refusals returned as JSON.
+# File/stdin intake and exit 66 stay in the thin CLI `main` below.
 
-# Standard library: argv and exit codes, stdin/stdout/stderr, file reads, and
-# the S-expression reader. Local modules carry the plugin's own logic.
 import from "norma:console"
 import from "norma:emitter"
 import from "norma:fs"
@@ -41,14 +21,101 @@ import from "./emitter" let odin_emitter
 import from "./hir"
 import from "./protocol"
 
+@ public
+class DocumentResult {
+    let bool ok
+    let signed status
+    let string output
+    let string refusal_json
+}
+
+@ public
+fn capabilities_json() → string {
+    return protocol.capabilities_json()
+}
+
+@ public
+fn emit_document(string document) → DocumentResult {
+    # A compiler document is several `+++ <name>` sections; only the body
+    # under a single `+++ sexp hir` marker is ours. `select_section` accepts
+    # an optional `sha256:` annotation on that marker and throws when the
+    # marker is missing, duplicated, or malformed. A throwing helper such as
+    # this one returns `⇥ string`, so every call must sit in `do/catch`.
+    mut string section ← ""
+
+    do {
+        section ← emitter.select_section(document, "hir")
+    }
+    catch err {
+        return DocumentResult { ok ← false, status ← 65, output ← "", refusal_json ← protocol.format_refusal("refusal", "section", "odin_section_error", "section", err) }
+    }
+
+    # Parse and validate the HIR section through the shared Norma reader so
+    # schema version, shape hash, and payload structure enforce the same
+    # contract advertised by capabilities.
+    let protocol.HirIntake intake ← protocol.decode_hir_section(section)
+
+    if ¬ intake.ok then return DocumentResult { ok ← false, status ← 65, output ← "", refusal_json ← protocol.format_refusal("refusal", "schema", "odin_schema_error", intake.shape, intake.message) }
+
+    let sexp.Tree tree ← intake.tree
+
+    # Shape check 1: the root must be an `(artifact ...)` list with a child
+    # after the head symbol. A mismatch refuses under the `artifact` shape,
+    # a fixed label consumers can match instead of parsing prose.
+    let list<signed> root_kids ← sexp.kids_of(tree, tree.root)
+
+    if root_kids.length() ≺ 2 or ¬ sexp.is_symbol(tree, root_kids[0]) or sexp.text(tree, root_kids[0]) ≢ "artifact" {
+        return DocumentResult { ok ← false, status ← 65, output ← "", refusal_json ← protocol.format_refusal("refusal", "schema", "odin_schema_error", "artifact", "expected top-level (artifact ...) HIR document") }
+    }
+
+    # Shape check 2: the artifact must carry both a `type-table` and a
+    # `module`. `find_child_by_tag` scans child lists for a head symbol and
+    # returns -1 instead of throwing, so `≺ 0` means "absent".
+    let signed tt_id ← hir.find_child_by_tag(tree, tree.root, "type-table")
+    let signed mod_id ← hir.find_child_by_tag(tree, tree.root, "module")
+
+    if tt_id ≺ 0 or mod_id ≺ 0 {
+        return DocumentResult { ok ← false, status ← 65, output ← "", refusal_json ← protocol.format_refusal("refusal", "schema", "odin_schema_error", "artifact", "missing type-table or module section in HIR artifact") }
+    }
+
+    # Shape check 3: the type table must contain a `(types ...)` list. All
+    # three shape refusals exit 65, "input data was not usable".
+    let signed types_list_id ← hir.find_child_by_tag(tree, tt_id, "types")
+
+    if types_list_id ≺ 0 then return DocumentResult { ok ← false, status ← 65, output ← "", refusal_json ← protocol.format_refusal("refusal", "schema", "odin_schema_error", "type-table", "missing (types ...) list in type-table") }
+
+    # Collect the declared type nodes. The first child of `(types ...)` is
+    # the literal `types` symbol, not a type, so the loop starts after it:
+    # `1 ‥ n` is a half-open range — 1 inclusive, n exclusive — mirroring
+    # the exclusive bound of `for range`. Type ids then index this list,
+    # keeping id N aligned with the N-th declared type.
+    let list<signed> raw_type_kids ← sexp.kids_of(tree, types_list_id)
+    mut list<signed> type_nodes ← []
+
+    for range 1 ‥ raw_type_kids.length() let ti {
+        type_nodes.append(raw_type_kids[ti])
+    }
+
+    # The emitter gets the whole tree plus the type table. It walks the
+    # module node, checking each construct against the supported subset, and
+    # returns Odin source or records an error in its own fields.
+    let odin_emitter.OdinEmitter odin ← odin_emitter.OdinEmitter { tree = tree, type_nodes = type_nodes }
+    let string code ← odin.emit_module(mod_id)
+
+    # The `not_yet` category earns the `_not_yet` issue suffix, separating
+    # "not implemented" from "not representable"; exit 2 marks a refusal
+    # that is a target limitation rather than bad input.
+    if odin.has_err() {
+        let string issue ← when odin.err_category ≡ "not_yet" then "odin_target_unsupported_not_yet" else "odin_target_unsupported"
+        return DocumentResult { ok ← false, status ← 2, output ← "", refusal_json ← protocol.format_refusal("refusal", odin.err_category, issue, odin.err_shape, odin.err_msg) }
+    }
+
+    return DocumentResult { ok ← true, status ← 0, output ← code, refusal_json ← "" }
+}
+
 main {
-    # Faber binds type-first: `let list<string> args` names an immutable
-    # list, and `←` binds the call result. `mut` marks a binding that is
-    # reassigned later in the same scope.
     let list<string> args ← process.argv()
 
-    # `≺` and `≽` are less-than and greater-equal; they never collide with
-    # the equality glyphs `≡` and `≢`.
     if args.length() ≺ 1 {
         console.warn_line("usage: faber-emit-odin <capabilities | emit [path|-]>")
         process.exit_process(64)
@@ -56,16 +123,12 @@ main {
 
     let string cmd ← args[0]
 
-    # `capabilities` and `--capabilities` are the handshake: protocol.fab
+    # `capabilities` and `--capabilities` are the handshake: the library
     # renders the descriptor as JSON on stdout, and exit 0 lets the compiler
     # continue to `emit`.
-    #
-    # Fallible calls sit in `do { ... } catch err { ... }`. `let _ ? ← err`
-    # is a discarded binder: `?` states that the caught value is
-    # intentionally unused, so no diagnostic is raised for the binding.
-    if cmd ≡ "capabilities" or cmd ≡ "--capabilities" {
+    if cmd ∈ ["capabilities", "--capabilities"] {
         do {
-            console.write_line(protocol.capabilities_json())
+            console.write_line(capabilities_json())
         }
         catch err {
             let _ ? ← err
@@ -97,7 +160,8 @@ main {
             let _ ? ← err
 
             # `"text §"(a, b)` interpolates values into the string, keeping
-            # the surrounding message readable.
+            # the surrounding message readable. Exit 66 stays in this CLI
+            # wrapper only; the library path never reads files.
             protocol.write_refusal("refusal", "io", "odin_io_error", "io", "failed to read §"(path))
             process.exit_process(66)
         }
@@ -106,99 +170,53 @@ main {
         document ← protocol.read_all_stdin()
     }
 
-    # A compiler document is several `+++ <name>` sections; only the body
-    # under a single `+++ sexp hir` marker is ours. `select_section` accepts
-    # an optional `sha256:` annotation on that marker and throws when the
-    # marker is missing, duplicated, or malformed. A throwing helper such as
-    # this one returns `⇥ string`, so every call must sit in `do/catch`.
-    mut string section ← ""
+    let DocumentResult result ← emit_document(document)
 
-    do {
-        section ← emitter.select_section(document, "hir")
-    }
-    catch err {
-        protocol.write_refusal("refusal", "section", "odin_section_error", "section", err)
-        process.exit_process(65)
-    }
+    if ¬ result.ok {
+        do {
+            console.warn_line(result.refusal_json)
+        }
+        catch err {
+            let _ ? ← err
+        }
 
-    # Parse and validate the HIR section through the shared Norma reader so
-    # schema version, shape hash, and payload structure enforce the same
-    # contract advertised by capabilities.
-    let protocol.HirIntake intake ← protocol.decode_hir_section(section)
-
-    if ¬ intake.ok {
-        protocol.write_refusal("refusal", "schema", "odin_schema_error", intake.shape, intake.message)
-        process.exit_process(65)
-    }
-
-    let sexp.Tree tree ← intake.tree
-
-    # Shape check 1: the root must be an `(artifact ...)` list with a child
-    # after the head symbol. A mismatch refuses under the `artifact` shape,
-    # a fixed label consumers can match instead of parsing prose.
-    let list<signed> root_kids ← sexp.kids_of(tree, tree.root)
-
-    if root_kids.length() ≺ 2 or ¬ sexp.is_symbol(tree, root_kids[0]) or sexp.text(tree, root_kids[0]) ≢ "artifact" {
-        protocol.write_refusal("refusal", "schema", "odin_schema_error", "artifact", "expected top-level (artifact ...) HIR document")
-        process.exit_process(65)
-    }
-
-    # Shape check 2: the artifact must carry both a `type-table` and a
-    # `module`. `find_child_by_tag` scans child lists for a head symbol and
-    # returns -1 instead of throwing, so `≺ 0` means "absent".
-    let signed tt_id ← hir.find_child_by_tag(tree, tree.root, "type-table")
-    let signed mod_id ← hir.find_child_by_tag(tree, tree.root, "module")
-
-    if tt_id ≺ 0 or mod_id ≺ 0 {
-        protocol.write_refusal("refusal", "schema", "odin_schema_error", "artifact", "missing type-table or module section in HIR artifact")
-        process.exit_process(65)
-    }
-
-    # Shape check 3: the type table must contain a `(types ...)` list. All
-    # three shape refusals exit 65, "input data was not usable".
-    let signed types_list_id ← hir.find_child_by_tag(tree, tt_id, "types")
-
-    if types_list_id ≺ 0 {
-        protocol.write_refusal("refusal", "schema", "odin_schema_error", "type-table", "missing (types ...) list in type-table")
-        process.exit_process(65)
-    }
-
-    # Collect the declared type nodes. The first child of `(types ...)` is
-    # the literal `types` symbol, not a type, so the loop starts after it:
-    # `1 ‥ n` is a half-open range — 1 inclusive, n exclusive — mirroring
-    # the exclusive bound of `for range`. Type ids then index this list,
-    # keeping id N aligned with the N-th declared type.
-    let list<signed> raw_type_kids ← sexp.kids_of(tree, types_list_id)
-    mut list<signed> type_nodes ← []
-
-    for range 1 ‥ raw_type_kids.length() let ti {
-        type_nodes.append(raw_type_kids[ti])
-    }
-
-    # The emitter gets the whole tree plus the type table. It walks the
-    # module node, checking each construct against the supported subset, and
-    # returns Odin source or records an error in its own fields.
-    let odin_emitter.OdinEmitter odin ← odin_emitter.OdinEmitter { tree = tree, type_nodes = type_nodes }
-    let string code ← odin.emit_module(mod_id)
-
-    # `test ✓ a ✗ b` picks a branch by a boolean condition. The `not_yet`
-    # category earns the `_not_yet` issue suffix, separating "not
-    # implemented" from "not representable"; exit 2 marks a refusal that is
-    # a target limitation rather than bad input.
-    if odin.has_err() {
-        let string issue ← when odin.err_category ≡ "not_yet" then "odin_target_unsupported_not_yet" else "odin_target_unsupported"
-        protocol.write_refusal("refusal", odin.err_category, issue, odin.err_shape, odin.err_msg)
-        process.exit_process(2)
+        process.exit_process(result.status)
     }
 
     # Success writes the program to stdout in one call. A closed pipe is an
     # internal I/O fault, not a target refusal, so it exits 1 and writes no
     # refusal record.
     do {
-        console.write_partial(code)
+        console.write_partial(result.output)
     }
     catch err {
         let _ ? ← err
         process.exit_process(1)
     }
+}
+
++++ faber test
+test "capabilities advertise the odin target" {
+    let string caps ← capabilities_json()
+    assert caps.contains(«"target": "odin"»)
+    assert caps.contains(«"input_tiers": ["hir"]»)
+}
+
+test "emit_document refuses duplicate hir sections with status 65" {
+    let DocumentResult res ← emit_document("+++ sexp hir\n(artifact)\n\n+++ sexp hir\n(artifact)\n")
+    assert ¬res.ok
+    assert res.status ≡ 65
+    assert res.output.length() ≡ 0
+    assert res.refusal_json.contains(«"issue":"odin_section_error"»)
+    assert res.refusal_json.contains(«"category":"section"»)
+}
+
+test "emit_document refuses stale schema 169 HIR with status 65" {
+    let string doc ← "+++ toml\nlocale = \"en\"\n\n+++ sexp hir\n(artifact (header 169 8636301201451487047))\n"
+    let DocumentResult res ← emit_document(doc)
+    assert ¬res.ok
+    assert res.status ≡ 65
+    assert res.refusal_json.contains(«"issue":"odin_schema_error"»)
+    assert res.refusal_json.contains(«"shape":"hir"»)
+    assert res.refusal_json.contains("unsupported HIR schema")
 }

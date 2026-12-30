@@ -303,7 +303,7 @@ or `rg`; see `references/source-map.md` for first stops per concern.
 | `emitters-rs/swift` | `faber-emit-swift` | `+++ sexp hir` Swift emitter & builder plugin |
 | `emitters-rs/ts` | `faber-emit-ts` | `+++ sexp hir` TypeScript emitter & Node builder plugin |
 
-### Stage-2 Generated Rust Emitter Libraries (`emitters-gen/`, 7)
+### Stage-2 Generated Rust Emitter Libraries (`emitters-gen/`, 8)
 | Path | Package | Source |
 | ---- | ------- | ------ |
 | `emitters-gen/basic` | `faber-gen-basic` | Stage-2 in-process Rust library generated from `emitters/basic` |
@@ -311,6 +311,7 @@ or `rg`; see `references/source-map.md` for first stops per concern.
 | `emitters-gen/haskell` | `faber-gen-haskell` | Stage-2 in-process Rust library generated from `emitters/haskell` |
 | `emitters-gen/pascal` | `faber-gen-pascal` | Stage-2 in-process Rust library generated from `emitters/pascal` |
 | `emitters-gen/isa` | `faber-gen-isa` | Stage-2 in-process native ISA emitter generated from `emitters/isa` (uses `faber-lir-bridge` for sealed LIR) |
+| `emitters-gen/odin` | `faber-gen-odin` | Stage-2 in-process Rust library generated from `emitters/odin` |
 | `emitters-gen/wasm` | `faber-gen-wasm` | Stage-2 in-process Rust library generated from `emitters/wasm` |
 | `emitters-gen/wgsl` | `faber-gen-wgsl` | Stage-2 in-process Rust library generated from `emitters/wgsl` |
 

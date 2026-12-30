@@ -13,7 +13,7 @@ is cached there for downstream (locked-release) reuse.
 Usage:
   scripta/generate-fab-emitters [--faber <path>] [--out <dir>] [--jobs N] [TARGET ...]
 
-Targets: norma, agent, basic, fortran, haskell, pascal, isa, wasm, wgsl
+Targets: norma, agent, basic, fortran, haskell, pascal, isa, odin, wasm, wgsl
 (default: all).
 """
 
@@ -36,6 +36,7 @@ PACKAGES: dict[str, str] = {
     "haskell": "faber-gen-haskell",
     "pascal": "faber-gen-pascal",
     "isa": "faber-gen-isa",
+    "odin": "faber-gen-odin",
     "wasm": "faber-gen-wasm",
     "wgsl": "faber-gen-wgsl",
 }
