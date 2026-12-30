@@ -95,6 +95,11 @@ rather than on pull-request iterations.
   via `fsh` (`faber shell`, `fsh -c '<stmts>'`, `fsh -e '<program>'`). For
   Faber-native packages (`emitters/`, `native/`, `tools/`), co-locate tests in
   the file being tested using `+++ faber test` (runnable via `faber test`).
+- **Benchmark hardware efficiency.** Before designing benchmarks, optimizing
+  compiler or runtime performance, or reporting results, read the
+  [benchmark standard](../release/faber/BENCHMARKS.md)
+  (`faber skill read faber BENCHMARKS.md`). Report the theoretical ceiling
+  and efficiency grade for production or research. Investigate below yellow.
 - **Inspect generated target code as text:** For performance-sensitive compiler,
   lowering, or emitter work, emit representative programs before and after the
   change and read the target output directly (`faber emit -t rust`, `-t lir`,

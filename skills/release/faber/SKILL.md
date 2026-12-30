@@ -137,6 +137,11 @@ Read `faber-types`, `faber-collections`, `faber-packages`, `faber-errors`,
 
 ## Performance essentials
 
+Before benchmarking, optimizing or reporting performance, read
+`faber skill read faber BENCHMARKS.md`. Choose production or research,
+grade useful throughput against the theoretical hardware ceiling and
+investigate results below yellow.
+
 - **Scope scratch allocations with `arena`:** mark loop-called helpers
   `fn work(...) arena → T` so temporary records, strings, lists, and maps reset
   in a pooled child arena on return and only the returned/thrown graph is
