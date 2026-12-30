@@ -2749,7 +2749,35 @@ fn allocate_baseline(lir.LirFunc f) → AllocPlan {
 }
 
 @ public
+fn is_terminal_trap_call(lir.LirBlock b, signed inst_idx) → bool {
+    if b.term_op ≢ "trap" and b.term_op ≢ "unreachable" {
+        return false
+    }
+
+    if inst_idx ≺ 0 or inst_idx ≽ b.insts.length() {
+        return false
+    }
+
+    let lir.LirInst inst ← b.insts[inst_idx]
+
+    if ¬ lir.is_call_op(inst.op) then return false
+
+    if inst.res_names.length() ≻ 0 then return false
+
+    return inst_idx + 1 ≡ b.insts.length()
+}
+
+@ public
 fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_pool, list<signed> callee_saved, signed min_ssa_regs, map<string, bool> elided_vals, bool alias_promoted_loads) → AllocPlan ⇥ string {
+    return allocate_optimized_impl(f, block_order, reg_pool, callee_saved, min_ssa_regs, elided_vals, alias_promoted_loads, false)
+}
+
+@ public
+fn allocate_optimized_with_terminal_traps(lir.LirFunc f, list<signed> block_order, list<signed> reg_pool, list<signed> callee_saved, signed min_ssa_regs, map<string, bool> elided_vals, bool alias_promoted_loads) → AllocPlan ⇥ string {
+    return allocate_optimized_impl(f, block_order, reg_pool, callee_saved, min_ssa_regs, elided_vals, alias_promoted_loads, true)
+}
+
+fn allocate_optimized_impl(lir.LirFunc f, list<signed> block_order, list<signed> reg_pool, list<signed> callee_saved, signed min_ssa_regs, map<string, bool> elided_vals, bool alias_promoted_loads, bool ignore_terminal_trap_calls) → AllocPlan ⇥ string {
     let map<string, string> val_types ← lir.collect_val_types(f)
     let PromotableInfo pinfo ← find_promotable_slots(f, val_types)
     let map<string, bool> promotable ← pinfo.promotable
@@ -2760,8 +2788,10 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
     mut bool has_call ← false
 
     for from f.blocks let b {
-        for from b.insts let inst {
-            if lir.is_call_op(inst.op) {
+        for range 0 ‥ b.insts.length() let ii {
+            let lir.LirInst inst ← b.insts[ii]
+
+            if lir.is_call_op(inst.op) and (¬ ignore_terminal_trap_calls or ¬ is_terminal_trap_call(b, ii)) {
                 has_call ← true
             }
             elif (inst.op ≡ "load" or inst.op ≡ "store") and inst.a ∈ stack_addr_vals {
@@ -3019,13 +3049,15 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
 
         pos ↑
 
-        for from b.insts let inst {
+        for range 0 ‥ b.insts.length() let ii {
+            let lir.LirInst inst ← b.insts[ii]
+
             if inst.op ≡ "stack.addr" and inst.a ∈ promoted_set {
                 pos ↑
                 continue
             }
 
-            if lir.is_call_op(inst.op) {
+            if lir.is_call_op(inst.op) and (¬ ignore_terminal_trap_calls or ¬ is_terminal_trap_call(b, ii)) {
                 call_positions.append(pos)
             }
 
@@ -3467,6 +3499,50 @@ describe "allocate_optimized register priority" {
             assert "s0" ∈ plan.slot_reg
             assert plan.slot_reg["s0"] ≡ 8
             assert plan.used_callee_saved.length() ≡ 0
+        }
+        catch err { panic err }
+    }
+
+    test "is_terminal_trap_call only matches final void call before trap or unreachable" {
+        let lir.LirInst void_call ← mk_call("trap_helper", [])
+        let lir.LirInst ret_call ← lir.LirInst { res_names ← ["r0"], res_tys ← ["i64"], op ← "call", subop ← "", a ← "helper", b ← "", c ← "", imm ← 0, imm_hi ← 0, disp ← 0, volatile ← false, ty ← "", call_args ← [], call_param_tys ← [], call_ret_tys ← ["i64"] }
+        let lir.LirInst c0 ← mk_const("c0", 1)
+        let lir.LirBlock trap_void ← lir.LirBlock { id ← "bb_trap", is_cold ← true, param_names ← [], param_tys ← [], insts ← [c0, void_call], term_op ← "trap", term_cond ← "", term_t1 ← "", term_a1 ← [], term_t2 ← "", term_a2 ← [], term_cases ← [], term_vals ← [], term_trap_kind ← "store-overflow", term_trap_site ← 0 }
+        let lir.LirBlock unreach_void ← lir.LirBlock { id ← "bb_unreach", is_cold ← true, param_names ← [], param_tys ← [], insts ← [void_call], term_op ← "unreachable", term_cond ← "", term_t1 ← "", term_a1 ← [], term_t2 ← "", term_a2 ← [], term_cases ← [], term_vals ← [], term_trap_kind ← "", term_trap_site ← 0 }
+        let lir.LirBlock ret_blk ← lir.LirBlock { id ← "bb_ret", is_cold ← false, param_names ← [], param_tys ← [], insts ← [void_call], term_op ← "ret", term_cond ← "", term_t1 ← "", term_a1 ← [], term_t2 ← "", term_a2 ← [], term_cases ← [], term_vals ← [], term_trap_kind ← "", term_trap_site ← 0 }
+        let lir.LirBlock trap_ret_call ← lir.LirBlock { id ← "bb_tr", is_cold ← true, param_names ← [], param_tys ← [], insts ← [ret_call], term_op ← "trap", term_cond ← "", term_t1 ← "", term_a1 ← [], term_t2 ← "", term_a2 ← [], term_cases ← [], term_vals ← [], term_trap_kind ← "store-overflow", term_trap_site ← 0 }
+        let lir.LirBlock trap_two_calls ← lir.LirBlock { id ← "bb_t2", is_cold ← true, param_names ← [], param_tys ← [], insts ← [void_call, void_call], term_op ← "trap", term_cond ← "", term_t1 ← "", term_a1 ← [], term_t2 ← "", term_a2 ← [], term_cases ← [], term_vals ← [], term_trap_kind ← "store-overflow", term_trap_site ← 0 }
+        assert opt.is_terminal_trap_call(trap_void, 1)
+        assert ¬ opt.is_terminal_trap_call(trap_void, 0)
+        assert opt.is_terminal_trap_call(unreach_void, 0)
+        assert ¬ opt.is_terminal_trap_call(ret_blk, 0)
+        assert ¬ opt.is_terminal_trap_call(trap_ret_call, 0)
+        assert ¬ opt.is_terminal_trap_call(trap_two_calls, 0)
+        assert opt.is_terminal_trap_call(trap_two_calls, 1)
+    }
+
+    test "allocate_optimized_with_terminal_traps skips terminal trap call clobbers only when opted in" {
+        let lir.LirInst v0 ← mk_const("v0", 1)
+        let lir.LirInst v1 ← mk_const("v1", 2)
+        let lir.LirInst v2 ← mk_add("v2", "v0", "v1")
+        let lir.LirInst trap_call ← mk_call("trap_helper", ["v0", "v1"])
+        let lir.LirBlock bb0 ← lir.LirBlock { id ← "bb0", is_cold ← false, param_names ← [], param_tys ← [], insts ← [v0, v1, v2], term_op ← "br", term_cond ← "v2", term_t1 ← "bb_trap", term_a1 ← [], term_t2 ← "bb_ret", term_a2 ← [], term_cases ← [], term_vals ← [], term_trap_kind ← "", term_trap_site ← 0 }
+        let lir.LirBlock bb_trap ← lir.LirBlock { id ← "bb_trap", is_cold ← true, param_names ← [], param_tys ← [], insts ← [trap_call], term_op ← "trap", term_cond ← "", term_t1 ← "", term_a1 ← [], term_t2 ← "", term_a2 ← [], term_cases ← [], term_vals ← [], term_trap_kind ← "store-overflow", term_trap_site ← 0 }
+        let lir.LirBlock bb_ret ← lir.LirBlock { id ← "bb_ret", is_cold ← false, param_names ← [], param_tys ← [], insts ← [], term_op ← "ret", term_cond ← "", term_t1 ← "", term_a1 ← [], term_t2 ← "", term_a2 ← [], term_cases ← [], term_vals ← ["v2"], term_trap_kind ← "", term_trap_site ← 0 }
+        let lir.LirFunc f ← lir.LirFunc { id ← "f", name ← "f", section ← null, param_tys ← [], ret_tys ← ["i64"], slots ← [], blocks ← [bb0, bb_trap, bb_ret] }
+        let list<signed> caller_saved ← [8, 7, 6, 5]
+        let list<signed> callee_saved ← [19, 20, 21]
+        let list<signed> reg_pool ← [8, 7, 6, 5, 19, 20, 21]
+        do {
+            # Even with bb_trap ordered before bb_ret, terminal trap calls do not force callee-saved saves.
+            let opt.AllocPlan opted_in ← opt.allocate_optimized_with_terminal_traps(f, [0, 1, 2], reg_pool, callee_saved, 2, {}, true)
+            assert opted_in.used_callee_saved.length() ≡ 0
+            assert opted_in.val_reg["v0"] ∈ caller_saved
+            assert opted_in.val_reg["v1"] ∈ caller_saved
+            assert opted_in.val_reg["v2"] ∈ caller_saved
+            # Default allocate_optimized stays conservative for existing callers.
+            let opt.AllocPlan conservative ← opt.allocate_optimized(f, [0, 1, 2], reg_pool, callee_saved, 2, {}, true)
+            assert conservative.used_callee_saved.length() ≻ 0
         }
         catch err { panic err }
     }
