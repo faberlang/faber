@@ -169,6 +169,8 @@ fn generate_function_as(
         } else {
             None
         };
+        let previous_bounded_acc = codegen
+            .replace_bounded_acc_updates(crate::expr::exact_acc::analyze_block(codegen, body));
         let result = write_function_body_scoped(
             codegen,
             func,
@@ -214,6 +216,7 @@ fn generate_function_as(
                 }
             },
         );
+        codegen.replace_bounded_acc_updates(previous_bounded_acc);
         if func.is_kernel {
             codegen.replace_kernel_name(previous_kernel_name);
         }
@@ -1495,8 +1498,7 @@ fn write_stdio_write_shim(name: &str, shim: StdioWriteShim, writer: &mut CodeWri
 }
 
 fn is_compiler_consumed_import(path: &str) -> bool {
-    path.starts_with("norma:")
-        || path.starts_with("faber:")
+    radix_codegen_shared::library_module::strip_stdlib_module_prefix(path).is_some()
         || path.starts_with("norma/")
         || path.starts_with("./")
         || path.starts_with("../")

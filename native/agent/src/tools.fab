@@ -1,7 +1,37 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+\subsection*{Tool Registration and Invocation Boundary}
+\texttt{tools.fab} projects the live host tool catalog into OpenAI
+function-tool definitions and wraps host invocation and inbox routes declared
+in \texttt{./compiler}. It does not define a static tool list; tool schemas
+and execution semantics live behind the installed compiler host.
+
+\subsection*{Contracts}
+\begin{itemize}
+  \item \textbf{Catalog projection:} \texttt{definitions} calls
+        \texttt{compiler.tools\_list()} and converts entries via
+        \texttt{parse\_catalog}, defaulting missing \texttt{inputSchema} to an
+        empty object schema. When \texttt{read\_only} is true, only entries
+        with \texttt{annotations.readOnlyHint == true} are retained.
+  \item \textbf{Execution:} \texttt{execute} performs one synchronous
+        \texttt{compiler.tools\_call} (requiring a JSON object argument map)
+        and truncates output to \texttt{max\_output} characters.
+        \texttt{execute\_batch} submits a batch through
+        \texttt{compiler.submit(wire, hosted)} and converts route or parse
+        failures into one error result per requested call so the agent loop
+        can return them to the model.
+  \item \textbf{Detached-task inbox:} \texttt{wait\_inbox} and
+        \texttt{drain\_for\_agent} pass \texttt{hosted} through to
+        \texttt{./compiler} to select between blocking ordinary receivers and
+        wake-aware hosted receivers; \texttt{drain\_inbox} is always
+        synchronous. Malformed or failing inbox responses fall back to an empty
+        \texttt{InboxEvent}.
+\end{itemize}
+
 +++ faber
+# tools.fab - dynamic tool-catalog projection, invocation wires, and inbox parsing.
 import from "norma:json"
 import from "norma:value"
 import from "./compiler"
@@ -105,6 +135,7 @@ fn definitions(bool read_only) → list<value> ⇥ string {
     return parse_catalog(wire, read_only)
 }
 
+# Call wire construction, batch decoding, and output truncation.
 fn parse_args_map(string raw_args) → map<string, value> ⇥ string {
     if raw_args.trim() ≡ "" {
         let map<string, value> empty_map ← empty
@@ -216,6 +247,7 @@ fn execute_batch(list<gateway.ToolCall> calls, signed max_output, bool hosted) a
     }
 }
 
+# Detached-task inbox decoding and polling.
 fn empty_inbox(bool done) → InboxEvent {
     let list<string> none_msgs ← empty
     return InboxEvent { done ← done, cancelled ← false, pending_notify ← 0, messages ← none_msgs }

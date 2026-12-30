@@ -1,5 +1,6 @@
 //! Bounded in-process completion submissions over owned history capabilities.
 
+use super::children::{BackendHandle, ChildTeardown};
 use crate::catalog::Catalog;
 use crate::history::{Content, ConversationView, HistoryRef, HistorySnapshot};
 use crate::{AgentHandle, HandleKind};
@@ -110,6 +111,7 @@ impl CompletionCancellation {
 struct State {
     queue: VecDeque<Correlation>,
     entries: HashMap<Correlation, Entry>,
+    teardown: Option<ChildTeardown>,
 }
 
 /// Bounded submissions for a single session. The view is the capability to
@@ -149,6 +151,12 @@ impl CompletionSession {
             state: Arc::default(),
             notify: Arc::new(notify),
         })
+    }
+    pub(crate) fn set_teardown(&mut self, teardown: ChildTeardown) {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .teardown = Some(teardown);
     }
     /// Append to this session's owned view without accepting foreign references.
     pub fn append(&mut self, content: Content) -> Result<HistoryRef, String> {
@@ -235,6 +243,9 @@ impl CompletionSession {
             session: self.id,
             call: AgentHandle::allocate(HandleKind::Event)?,
         };
+        if let Some(teardown) = &state.teardown {
+            teardown.track(BackendHandle::Completion(correlation));
+        }
         state.entries.insert(
             correlation,
             Entry {
@@ -259,10 +270,12 @@ impl CompletionSession {
         let correlation = state.queue.pop_front()?;
         let entry = state.entries.get_mut(&correlation)?;
         entry.admitted = true;
+        let teardown = state.teardown.clone();
         Some(AdmittedCompletion {
             correlation,
             state: Arc::downgrade(&self.state),
             notify: Arc::clone(&self.notify),
+            teardown,
         })
     }
     pub fn cancellation(&self, correlation: Correlation) -> CompletionCancellation {
@@ -290,11 +303,16 @@ impl Drop for CompletionSession {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.queue.clear();
+        let teardown = state.teardown.clone();
         let entries: Vec<_> = state.entries.drain().collect();
         drop(state);
         for (correlation, entry) in entries {
+            let was_admitted = entry.admitted;
             deliver(entry, Settlement::Cancelled);
             notify(&self.notify, correlation);
+            if !was_admitted && let Some(teardown) = &teardown {
+                teardown.complete(BackendHandle::Completion(correlation));
+            }
         }
     }
 }
@@ -305,8 +323,19 @@ pub struct AdmittedCompletion {
     correlation: Correlation,
     state: Weak<Mutex<State>>,
     notify: Arc<Notify>,
+    teardown: Option<ChildTeardown>,
 }
 impl AdmittedCompletion {
+    pub(crate) fn backend_teardown(&self) -> Option<ChildTeardown> {
+        self.teardown.clone()
+    }
+    /// Confirm that backend transport work for this completion has terminated.
+    /// Repeated or untracked calls are no-ops.
+    pub fn confirm_backend_complete(&self) -> bool {
+        self.teardown
+            .as_ref()
+            .is_some_and(|teardown| teardown.complete(BackendHandle::Completion(self.correlation)))
+    }
     /// Cancel this admitted call, if it is still live.
     pub fn cancel(&self) -> bool {
         self.state.upgrade().is_some_and(|state| {
@@ -375,10 +404,14 @@ fn settle(
     let Some(entry) = state.entries.remove(&correlation) else {
         return false;
     };
+    let un_admitted_teardown = (!entry.admitted).then(|| state.teardown.clone()).flatten();
     state.queue.retain(|queued| *queued != correlation);
     drop(state);
     deliver(entry, settlement);
     notify(notifier, correlation);
+    if let Some(teardown) = un_admitted_teardown {
+        teardown.complete(BackendHandle::Completion(correlation));
+    }
     true
 }
 

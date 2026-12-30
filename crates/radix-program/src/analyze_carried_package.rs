@@ -39,6 +39,7 @@ use radix_module::semantic::passes::visibility_annotation::VisibilityTier;
 use radix_types::DeviceMode;
 use serde::{Deserialize, Serialize};
 
+use super::module_graph::ModuleGraphBuilder;
 use super::{AnalyzedProgram, AnalyzedProgramNode, ModuleId};
 use crate::discovery::PackageSpec;
 use crate::file_interface::{
@@ -1385,6 +1386,13 @@ pub fn reconstruct_qualified_package(
         ));
     }
 
+    // Only real local module paths belong in the source-closure builder;
+    // synthetic `.carried/...` provider paths must never be recorded as source inputs.
+    let local_path_to_id: BTreeMap<PathBuf, ModuleId> = rel_to_node_info
+        .values()
+        .map(|(id, path, _)| (path.clone(), id.clone()))
+        .collect();
+    let mut graph_builder = ModuleGraphBuilder::new(&local_path_to_id);
     let mut carried_links: BTreeMap<PathBuf, BTreeMap<String, PathBuf>> = BTreeMap::new();
     carried_links.insert(provider_path.clone(), BTreeMap::new());
     let mut entry_id = None;
@@ -1399,6 +1407,16 @@ pub fn reconstruct_qualified_package(
         reader_pack,
     ) in pending_locals
     {
+        let Some(root) = graph_builder.record_root(&module_path) else {
+            return Err(pkg_issue_file(
+                "missing_provider_handle",
+                &module_ev.rel_path,
+                format!(
+                    "missing graph mapping for local module `{}`",
+                    module_ev.rel_path
+                ),
+            ));
+        };
         let mut unit_links = BTreeMap::new();
         let mut namespace_exports = BTreeMap::new();
 
@@ -1480,9 +1498,7 @@ pub fn reconstruct_qualified_package(
                         }
                         unit_links.insert(binding.clone(), target_path.clone());
                         namespace_exports.insert(binding.clone(), target_exports.clone());
-                        graph
-                            .imports
-                            .insert_local(module_id.clone(), binding, target_id.clone());
+                        graph_builder.insert_local(&root, binding, target_path.clone());
                     }
                     VerifiedLinkTarget::ExternalProvider(target_import) => {
                         if target_import != &provider_ev.import_path
@@ -1499,9 +1515,11 @@ pub fn reconstruct_qualified_package(
                         }
                         unit_links.insert(binding.clone(), provider_path.clone());
                         namespace_exports.insert(binding.clone(), provider_export_surface.clone());
-                        graph
-                            .imports
-                            .insert_local(module_id.clone(), binding, provider_id.clone());
+                        graph_builder.insert_local_without_provenance(
+                            module_id.clone(),
+                            binding,
+                            provider_id.clone(),
+                        );
                     }
                 }
             }
@@ -1566,6 +1584,7 @@ pub fn reconstruct_qualified_package(
     };
     graph.entry = Some(entry_id.clone());
     graph.roots.push(entry_id);
+    graph.imports = graph_builder.finish();
     graph.carried_links = Some(carried_links);
     graph.routes = build_package_routes(&graph.nodes, evidence.package_name.as_ref())?;
     Ok(graph)

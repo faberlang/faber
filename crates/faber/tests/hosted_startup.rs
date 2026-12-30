@@ -3,10 +3,11 @@ use faber_compiler_host::history::{Content, Role};
 use faber_compiler_host::{AgentTool, ToolCtx};
 use radix_mcp::protocol::{ToolAnnotations, ToolDefinition};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
     mpsc,
 };
@@ -249,4 +250,617 @@ fn hosted_startup_scripted_scoped_services_and_child() {
         Err("hosted session cancelled".into())
     );
     assert_eq!(stopped.unconfirmed_http, 0);
+}
+
+type AsyncDone = Box<dyn FnOnce(Result<String, String>) + Send>;
+
+struct GateTool {
+    pending: Arc<Mutex<HashMap<String, AsyncDone>>>,
+    started: mpsc::Sender<String>,
+}
+impl AgentTool for GateTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: "gate_async".into(),
+            description: "async gate fixture".into(),
+            input_schema: json!({"type":"object","properties":{"label":{"type":"string"}},"required":["label"]}),
+            annotations: ToolAnnotations::read_only("gate"),
+        }
+    }
+    fn call(&self, _: &ToolCtx, _: &Value) -> Result<String, String> {
+        Err("expected hosted async path".into())
+    }
+    fn supports_hosted_async(&self) -> bool {
+        true
+    }
+    fn start_hosted_async(&self, _: ToolCtx, args: Value, complete: AsyncDone) {
+        let label = args["label"].as_str().unwrap_or_default().to_owned();
+        self.pending.lock().unwrap().insert(label.clone(), complete);
+        let _ = self.started.send(label);
+    }
+}
+
+fn task_id_for_call(body: &Value, call_id: &str) -> Option<String> {
+    body["messages"]
+        .as_array()?
+        .iter()
+        .find(|m| m["role"] == "tool" && m["tool_call_id"] == call_id)
+        .and_then(|m| serde_json::from_str::<Value>(m["content"].as_str()?).ok())
+        .and_then(|v| v["task_id"].as_str().map(str::to_owned))
+}
+
+fn tool_content<'a>(body: &'a Value, call_id: &str) -> Option<&'a str> {
+    body["messages"]
+        .as_array()?
+        .iter()
+        .find(|m| m["role"] == "tool" && m["tool_call_id"] == call_id)
+        .and_then(|m| m["content"].as_str())
+}
+
+fn notification_count(body: &Value, task_id: &str) -> usize {
+    let prefix = format!("[Task {task_id} (");
+    body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| {
+            m["role"] == "user"
+                && m["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(&prefix))
+        })
+        .count()
+}
+
+fn has_tool_result(body: &Value, call_id: &str) -> bool {
+    tool_content(body, call_id).is_some()
+}
+
+#[test]
+fn hosted_reclaims_confirmed_child_slots_and_holds_pending_backend() {
+    const CANCEL_CYCLES: usize = 35;
+    const PARK_COUNT: usize = 31;
+
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+
+    let pending: Arc<Mutex<HashMap<String, AsyncDone>>> = Arc::new(Mutex::new(HashMap::new()));
+    let pending_srv = Arc::clone(&pending);
+    let (started_tx, started_rx) = mpsc::channel::<String>();
+
+    let server = std::thread::spawn(move || {
+        enum Phase {
+            CancelSpawn(usize),
+            CancelWaitId(usize),
+            CancelWaitStarted(usize, String),
+            CancelWaitCancelled(usize, String),
+            CancelWaitSettled(usize, String),
+            FinalWaitId,
+            FinalWaitDone(String),
+            HoldWaitId,
+            HoldWaitStarted(String),
+            HoldWaitCancelled(String),
+            HoldWaitSettled(String),
+            ParkWaitReceipts(String),
+            OverflowCheck(String, Vec<String>),
+            RetryAttempt(String, Vec<String>, usize),
+            DrainWait(Vec<String>),
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut phase = Phase::CancelSpawn(0);
+        let mut started_set = std::collections::HashSet::<String>::new();
+        let mut parked_root: Option<(TcpStream, Value)> = None;
+        let mut tracked_ids = Vec::<String>::new();
+        let mut release_all_parks = false;
+        let mut final_body = Value::Null;
+        let mut overflow_verified = false;
+        let mut retry_verified = false;
+        let mut done = false;
+
+        let release_label = |label: &str| {
+            let done_cb = pending_srv.lock().unwrap().remove(label);
+            if let Some(cb) = done_cb {
+                cb(Ok(format!("gate-ok:{label}")));
+                true
+            } else {
+                false
+            }
+        };
+        let release_parks = || {
+            let mut guard = pending_srv.lock().unwrap();
+            let keys: Vec<String> = guard
+                .keys()
+                .filter(|k| k.starts_with("park-") || k == &"after-release")
+                .cloned()
+                .collect();
+            for k in keys {
+                if let Some(cb) = guard.remove(&k) {
+                    cb(Ok(format!("gate-ok:{k}")));
+                }
+            }
+        };
+
+        while !done {
+            assert!(Instant::now() < deadline, "fixture server timed out");
+            while let Ok(label) = started_rx.try_recv() {
+                started_set.insert(label);
+            }
+            if release_all_parks {
+                release_parks();
+            }
+
+            // Resume parked root request once its target child's async gate started.
+            if let Some((stream, body)) = parked_root.take() {
+                match &phase {
+                    Phase::CancelWaitStarted(i, task_id) => {
+                        let label = format!("cycle-{i}");
+                        if started_set.contains(&label) {
+                            let tid = task_id.clone();
+                            let i = *i;
+                            reply(
+                                stream,
+                                json!({"role":"assistant","content":null,"tool_calls":[
+                                    call(&format!("cancel-{i}"), "task_cancel", json!({"task_id": tid}))
+                                ]}),
+                            );
+                            phase = Phase::CancelWaitCancelled(i, tid);
+                        } else {
+                            parked_root = Some((stream, body));
+                        }
+                    }
+                    Phase::HoldWaitStarted(task_id) => {
+                        if started_set.contains("hold-capacity") {
+                            let tid = task_id.clone();
+                            reply(
+                                stream,
+                                json!({"role":"assistant","content":null,"tool_calls":[
+                                    call("cancel-hold", "task_cancel", json!({"task_id": tid}))
+                                ]}),
+                            );
+                            phase = Phase::HoldWaitCancelled(tid);
+                        } else {
+                            parked_root = Some((stream, body));
+                        }
+                    }
+                    _ => unreachable!("unexpected parked root phase"),
+                }
+            }
+
+            let stream = match listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
+                Err(error) => panic!("gateway accept: {error}"),
+            };
+            let (stream, body) = request(stream);
+            let prompt = body["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m["role"] == "user")
+                .and_then(|m| m["content"].as_str())
+                .unwrap_or_default()
+                .to_owned();
+
+            if prompt != "long-session-root" {
+                let has_tool = body["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|m| m["role"] == "tool");
+                if !has_tool && prompt != "final-child" {
+                    reply(
+                        stream,
+                        json!({"role":"assistant","content":null,"tool_calls":[
+                            call(&format!("gate-{prompt}"), "gate_async", json!({"label": prompt}))
+                        ]}),
+                    );
+                } else {
+                    reply(
+                        stream,
+                        json!({"role":"assistant","content":format!("child-done:{prompt}")}),
+                    );
+                }
+                continue;
+            }
+
+            // Root request state machine.
+            for id in &tracked_ids {
+                let count = notification_count(&body, id);
+                assert!(count <= 1, "duplicate notification for task {id}: {count}");
+            }
+
+            match phase {
+                Phase::CancelSpawn(i) => {
+                    reply(
+                        stream,
+                        json!({"role":"assistant","content":null,"tool_calls":[
+                            call(&format!("spawn-{i}"), "spawn_agent", json!({
+                                "task_instructions": format!("cycle-{i}"),
+                                "allowed_tools": ["gate_async"],
+                                "read_only": true,
+                                "notify_on_completion": true,
+                                "max_agent_turns": 4
+                            }))
+                        ]}),
+                    );
+                    phase = Phase::CancelWaitId(i);
+                }
+                Phase::CancelWaitId(i) => {
+                    let task_id = task_id_for_call(&body, &format!("spawn-{i}"))
+                        .unwrap_or_else(|| panic!("missing task_id for cycle {i}: {body}"));
+                    tracked_ids.push(task_id.clone());
+                    let label = format!("cycle-{i}");
+                    if started_set.contains(&label) {
+                        reply(
+                            stream,
+                            json!({"role":"assistant","content":null,"tool_calls":[
+                                call(&format!("cancel-{i}"), "task_cancel", json!({"task_id": task_id}))
+                            ]}),
+                        );
+                        phase = Phase::CancelWaitCancelled(i, task_id);
+                    } else {
+                        parked_root = Some((stream, body));
+                        phase = Phase::CancelWaitStarted(i, task_id);
+                    }
+                }
+                Phase::CancelWaitStarted(..) => unreachable!("root already parked"),
+                Phase::CancelWaitCancelled(i, task_id) => {
+                    assert!(
+                        has_tool_result(&body, &format!("cancel-{i}")),
+                        "expected cancel-{i} result"
+                    );
+                    let label = format!("cycle-{i}");
+                    assert!(release_label(&label), "gate {label} was not pending");
+                    if notification_count(&body, &task_id) == 1 {
+                        phase = if i + 1 < CANCEL_CYCLES {
+                            reply(
+                                stream,
+                                json!({"role":"assistant","content":null,"tool_calls":[
+                                    call(&format!("spawn-{}", i + 1), "spawn_agent", json!({
+                                        "task_instructions": format!("cycle-{}", i + 1),
+                                        "allowed_tools": ["gate_async"],
+                                        "read_only": true,
+                                        "notify_on_completion": true,
+                                        "max_agent_turns": 4
+                                    }))
+                                ]}),
+                            );
+                            Phase::CancelWaitId(i + 1)
+                        } else {
+                            reply(
+                                stream,
+                                json!({"role":"assistant","content":null,"tool_calls":[
+                                    call("spawn-final", "spawn_agent", json!({
+                                        "task_instructions": "final-child",
+                                        "allowed_tools": ["gate_async"],
+                                        "read_only": true,
+                                        "notify_on_completion": true,
+                                        "max_agent_turns": 4
+                                    }))
+                                ]}),
+                            );
+                            Phase::FinalWaitId
+                        };
+                    } else {
+                        reply(stream, json!({"role":"assistant","content":"waiting"}));
+                        phase = Phase::CancelWaitSettled(i, task_id);
+                    }
+                }
+                Phase::CancelWaitSettled(i, task_id) => {
+                    if notification_count(&body, &task_id) == 1 {
+                        if i + 1 < CANCEL_CYCLES {
+                            let next = i + 1;
+                            reply(
+                                stream,
+                                json!({"role":"assistant","content":null,"tool_calls":[
+                                    call(&format!("spawn-{next}"), "spawn_agent", json!({
+                                        "task_instructions": format!("cycle-{next}"),
+                                        "allowed_tools": ["gate_async"],
+                                        "read_only": true,
+                                        "notify_on_completion": true,
+                                        "max_agent_turns": 4
+                                    }))
+                                ]}),
+                            );
+                            phase = Phase::CancelWaitId(next);
+                        } else {
+                            reply(
+                                stream,
+                                json!({"role":"assistant","content":null,"tool_calls":[
+                                    call("spawn-final", "spawn_agent", json!({
+                                        "task_instructions": "final-child",
+                                        "allowed_tools": ["gate_async"],
+                                        "read_only": true,
+                                        "notify_on_completion": true,
+                                        "max_agent_turns": 4
+                                    }))
+                                ]}),
+                            );
+                            phase = Phase::FinalWaitId;
+                        }
+                    } else {
+                        reply(stream, json!({"role":"assistant","content":"waiting"}));
+                        phase = Phase::CancelWaitSettled(i, task_id);
+                    }
+                }
+                Phase::FinalWaitId => {
+                    let task_id = task_id_for_call(&body, "spawn-final")
+                        .unwrap_or_else(|| panic!("missing task_id for final child: {body}"));
+                    tracked_ids.push(task_id.clone());
+                    if notification_count(&body, &task_id) == 1 {
+                        reply(
+                            stream,
+                            json!({"role":"assistant","content":null,"tool_calls":[
+                                call("spawn-hold", "spawn_agent", json!({
+                                    "task_instructions": "hold-capacity",
+                                    "allowed_tools": ["gate_async"],
+                                    "read_only": true,
+                                    "notify_on_completion": true,
+                                    "max_agent_turns": 4
+                                }))
+                            ]}),
+                        );
+                        phase = Phase::HoldWaitId;
+                    } else {
+                        reply(stream, json!({"role":"assistant","content":"waiting"}));
+                        phase = Phase::FinalWaitDone(task_id);
+                    }
+                }
+                Phase::FinalWaitDone(task_id) => {
+                    if notification_count(&body, &task_id) == 1 {
+                        reply(
+                            stream,
+                            json!({"role":"assistant","content":null,"tool_calls":[
+                                call("spawn-hold", "spawn_agent", json!({
+                                    "task_instructions": "hold-capacity",
+                                    "allowed_tools": ["gate_async"],
+                                    "read_only": true,
+                                    "notify_on_completion": true,
+                                    "max_agent_turns": 4
+                                }))
+                            ]}),
+                        );
+                        phase = Phase::HoldWaitId;
+                    } else {
+                        reply(stream, json!({"role":"assistant","content":"waiting"}));
+                        phase = Phase::FinalWaitDone(task_id);
+                    }
+                }
+                Phase::HoldWaitId => {
+                    let task_id = task_id_for_call(&body, "spawn-hold")
+                        .unwrap_or_else(|| panic!("missing task_id for hold child: {body}"));
+                    tracked_ids.push(task_id.clone());
+                    if started_set.contains("hold-capacity") {
+                        reply(
+                            stream,
+                            json!({"role":"assistant","content":null,"tool_calls":[
+                                call("cancel-hold", "task_cancel", json!({"task_id": task_id}))
+                            ]}),
+                        );
+                        phase = Phase::HoldWaitCancelled(task_id);
+                    } else {
+                        parked_root = Some((stream, body));
+                        phase = Phase::HoldWaitStarted(task_id);
+                    }
+                }
+                Phase::HoldWaitStarted(..) => unreachable!("root already parked"),
+                Phase::HoldWaitCancelled(task_id) => {
+                    assert!(has_tool_result(&body, "cancel-hold"));
+                    if notification_count(&body, &task_id) == 1 {
+                        let calls: Vec<Value> = (0..PARK_COUNT)
+                            .map(|j| {
+                                call(
+                                    &format!("spawn-park-{j}"),
+                                    "spawn_agent",
+                                    json!({
+                                        "task_instructions": format!("park-{j}"),
+                                        "allowed_tools": ["gate_async"],
+                                        "read_only": true,
+                                        "notify_on_completion": true,
+                                        "max_agent_turns": 4
+                                    }),
+                                )
+                            })
+                            .collect();
+                        reply(
+                            stream,
+                            json!({"role":"assistant","content":null,"tool_calls": calls}),
+                        );
+                        phase = Phase::ParkWaitReceipts(task_id);
+                    } else {
+                        reply(stream, json!({"role":"assistant","content":"waiting"}));
+                        phase = Phase::HoldWaitSettled(task_id);
+                    }
+                }
+                Phase::HoldWaitSettled(task_id) => {
+                    if notification_count(&body, &task_id) == 1 {
+                        let calls: Vec<Value> = (0..PARK_COUNT)
+                            .map(|j| {
+                                call(
+                                    &format!("spawn-park-{j}"),
+                                    "spawn_agent",
+                                    json!({
+                                        "task_instructions": format!("park-{j}"),
+                                        "allowed_tools": ["gate_async"],
+                                        "read_only": true,
+                                        "notify_on_completion": true,
+                                        "max_agent_turns": 4
+                                    }),
+                                )
+                            })
+                            .collect();
+                        reply(
+                            stream,
+                            json!({"role":"assistant","content":null,"tool_calls": calls}),
+                        );
+                        phase = Phase::ParkWaitReceipts(task_id);
+                    } else {
+                        reply(stream, json!({"role":"assistant","content":"waiting"}));
+                        phase = Phase::HoldWaitSettled(task_id);
+                    }
+                }
+                Phase::ParkWaitReceipts(hold_id) => {
+                    let mut wait_ids = Vec::with_capacity(PARK_COUNT + 1);
+                    for j in 0..PARK_COUNT {
+                        let tid = task_id_for_call(&body, &format!("spawn-park-{j}"))
+                            .unwrap_or_else(|| panic!("missing park-{j} receipt: {body}"));
+                        tracked_ids.push(tid.clone());
+                        wait_ids.push(tid);
+                    }
+                    reply(
+                        stream,
+                        json!({"role":"assistant","content":null,"tool_calls":[
+                            call("spawn-overflow", "spawn_agent", json!({
+                                "task_instructions": "overflow",
+                                "allowed_tools": ["gate_async"],
+                                "read_only": true,
+                                "notify_on_completion": true,
+                                "max_agent_turns": 4
+                            }))
+                        ]}),
+                    );
+                    phase = Phase::OverflowCheck(hold_id, wait_ids);
+                }
+                Phase::OverflowCheck(hold_id, wait_ids) => {
+                    let overflow = tool_content(&body, "spawn-overflow").unwrap();
+                    assert!(
+                        overflow.contains("hosted child capacity reached"),
+                        "pending backend did not hold capacity: {overflow}"
+                    );
+                    overflow_verified = true;
+                    assert!(
+                        release_label("hold-capacity"),
+                        "hold-capacity gate was not pending"
+                    );
+                    // Wait briefly for the owner loop wakeup to drain and confirm hold-capacity.
+                    std::thread::sleep(Duration::from_millis(20));
+                    reply(
+                        stream,
+                        json!({"role":"assistant","content":null,"tool_calls":[
+                            call("spawn-retry-0", "spawn_agent", json!({
+                                "task_instructions": "after-release",
+                                "allowed_tools": ["gate_async"],
+                                "read_only": true,
+                                "notify_on_completion": true,
+                                "max_agent_turns": 4
+                            }))
+                        ]}),
+                    );
+                    phase = Phase::RetryAttempt(hold_id, wait_ids, 0);
+                }
+                Phase::RetryAttempt(hold_id, mut wait_ids, attempt) => {
+                    let call_id = format!("spawn-retry-{attempt}");
+                    if let Some(tid) = task_id_for_call(&body, &call_id) {
+                        tracked_ids.push(tid.clone());
+                        wait_ids.push(tid);
+                        retry_verified = true;
+                        release_all_parks = true;
+                        release_parks();
+                        if wait_ids.iter().all(|id| notification_count(&body, id) == 1) {
+                            final_body = body;
+                            reply(
+                                stream,
+                                json!({"role":"assistant","content":"reclaim complete"}),
+                            );
+                            done = true;
+                            phase = Phase::DrainWait(wait_ids);
+                        } else {
+                            reply(stream, json!({"role":"assistant","content":"waiting"}));
+                            phase = Phase::DrainWait(wait_ids);
+                        }
+                    } else {
+                        let content = tool_content(&body, &call_id).unwrap_or_default();
+                        assert!(
+                            attempt < 20 && content.contains("capacity"),
+                            "retry failed after releasing held backend (attempt {attempt}): {content}"
+                        );
+                        std::thread::sleep(Duration::from_millis(10));
+                        let next = attempt + 1;
+                        reply(
+                            stream,
+                            json!({"role":"assistant","content":null,"tool_calls":[
+                                call(&format!("spawn-retry-{next}"), "spawn_agent", json!({
+                                    "task_instructions": "after-release",
+                                    "allowed_tools": ["gate_async"],
+                                    "read_only": true,
+                                    "notify_on_completion": true,
+                                    "max_agent_turns": 4
+                                }))
+                            ]}),
+                        );
+                        phase = Phase::RetryAttempt(hold_id, wait_ids, next);
+                    }
+                }
+                Phase::DrainWait(wait_ids) => {
+                    release_parks();
+                    if wait_ids.iter().all(|id| notification_count(&body, id) == 1) {
+                        final_body = body;
+                        reply(
+                            stream,
+                            json!({"role":"assistant","content":"reclaim complete"}),
+                        );
+                        done = true;
+                    } else {
+                        reply(stream, json!({"role":"assistant","content":"waiting"}));
+                    }
+                    phase = Phase::DrainWait(wait_ids);
+                }
+            }
+        }
+        assert!(overflow_verified);
+        assert!(retry_verified);
+        for id in &tracked_ids {
+            assert_eq!(
+                notification_count(&final_body, id),
+                1,
+                "expected exactly one notification for {id}"
+            );
+        }
+        tracked_ids.len()
+    });
+
+    let options = AgentOptions {
+        roots: vec![dir.path().to_path_buf()],
+        argv: vec![
+            format!("--gateway=http://{address}/v1"),
+            "--model=fixture".into(),
+            "--api-key=fixture-secret".into(),
+            "--max-steps=300".into(),
+            "--context-budget-chars=0".into(),
+            "--read-only".into(),
+            "long-session-root".into(),
+        ],
+        ..AgentOptions::default()
+    };
+    let agent = prepare_hosted(options).unwrap();
+    agent.dispatch().register_tool(Arc::new(GateTool {
+        pending: Arc::clone(&pending),
+        started: started_tx,
+    }));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel_after = Arc::clone(&cancel);
+    let (finished, done_rx) = mpsc::channel();
+    let watchdog = std::thread::spawn(move || {
+        if done_rx.recv_timeout(Duration::from_secs(20)).is_err() {
+            cancel_after.store(true, Ordering::Release);
+        }
+    });
+    let output = agent.run_with_cancel(cancel).unwrap();
+    let _ = finished.send(());
+    watchdog.join().unwrap();
+    let total_children = server.join().unwrap();
+    assert_eq!(total_children, CANCEL_CYCLES + 1 + 1 + PARK_COUNT + 1);
+    assert_eq!(output.session.result, Ok(0), "{}", output.session.stderr);
+    assert_eq!(output.session.stdout.trim(), "reclaim complete");
+    assert!(output.unconfirmed_children.is_empty());
+    assert_eq!(output.unconfirmed_plugins, 0);
+    assert_eq!(output.unconfirmed_http, 0);
+    assert!(output.tasks_confirmed);
+    assert!(output.shutdown_errors.is_empty());
 }

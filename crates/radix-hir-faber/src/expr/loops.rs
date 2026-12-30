@@ -303,15 +303,17 @@ impl crate::FaberCodegen<'_> {
             ));
             0
         });
-        let start = if matches!(last.kind, LaneClauseKind::Single { .. }) {
-            prefix
-                + self
-                    .destructure_run(&last.body.statements[prefix..])
-                    .map_or(0, |(binding, _)| binding.stmt_ids.len())
-        } else {
-            prefix
-        };
-        self.write_braced_block_from(last.body, start, true, true, env.names, env.surface, writer);
+        // `lane_clause` rejects synthetic un-converted binders, so a comma-chain
+        // head can never own a destructuring run at the top of the loop body.
+        self.write_braced_block_from(
+            last.body,
+            prefix,
+            true,
+            true,
+            env.names,
+            env.surface,
+            writer,
+        );
     }
 
     /// Emit a single-level `itera` expression with optional coordinates, thread clause, and binder.
@@ -351,8 +353,15 @@ impl crate::FaberCodegen<'_> {
         }
         self.write_thread_clause(thread_clause.map(|f| f.mode), env.surface, writer);
         // A destructuring binder lowers to a synthetic element local
-        // plus a leading run of pattern locals; re-sugar that run.
-        let pattern = self.destructure_run(&block.statements[range_skip..]);
+        // plus a leading run of pattern locals; re-sugar that run only when
+        // the binder is synthetic and the run reads that element directly.
+        let pattern = self
+            .is_synthetic_itera_binder(*binding_name)
+            .then(|| self.destructure_run(&block.statements[range_skip..]))
+            .flatten()
+            .filter(|(_, subject)| {
+                matches!(subject.kind, HirExpressionKind::Path(def_id) if def_id == *binding)
+            });
         let mut start = range_skip + pattern.map_or(0, |(binding, _)| binding.stmt_ids.len());
         let has_conversion = self
             .presentation

@@ -184,9 +184,13 @@ fn signed_i64_leaf(codegen: &GoCodegen<'_>, expr: &HirExpression) -> bool {
     leaf && int_shape(codegen, expr).is_some_and(signed_i64_shape)
 }
 
+pub(super) fn exact_ranged_none(codegen: &GoCodegen<'_>, ty: radix_types::TypeId) -> bool {
+    super::exact_ranged::slot_range(codegen.types, ty).is_none()
+}
+
 /// An operand already representable in signed `i64` without widening or
 /// narrowing an intermediate arithmetic subexpression.
-fn is_native_i64_operand(codegen: &GoCodegen<'_>, expr: &HirExpression) -> bool {
+pub(super) fn is_native_i64_operand(codegen: &GoCodegen<'_>, expr: &HirExpression) -> bool {
     if super::inf::uses_big_int(codegen, expr)
         || wide_origin_tree(codegen, expr)
         || super::reduction::wide_product_tree(codegen, expr)

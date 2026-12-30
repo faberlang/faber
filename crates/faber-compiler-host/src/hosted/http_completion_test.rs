@@ -466,3 +466,128 @@ fn http_completion_close_waits_for_terminal_cancellation() {
     adapter.close_pool().unwrap();
     drop(call("http:stop", &[Arg::Int(server)]));
 }
+
+#[test]
+fn http_completion_teardown_waits_for_terminal_event() {
+    use crate::hosted::HostedSession;
+    use crate::hosted::children::HostedChildren;
+    use crate::hosted::driver::HostedDriver;
+    use crate::subagent::{SubagentConfig, register_hosted_subagent_tool};
+    use std::sync::{Arc, Mutex};
+
+    let server = int(call(
+        "http:server_bind",
+        &[Arg::Map(vec![
+            ("host".into(), Arg::Str("127.0.0.1".into())),
+            ("port".into(), Arg::Int(0)),
+        ])],
+    )
+    .unwrap());
+    let port = int(call("http:port", &[Arg::Int(server)]).unwrap());
+    let mut adapter = HttpCompletionAdapter::open(HttpCompletionConfig {
+        url: format!("http://127.0.0.1:{port}/v1/chat/completions"),
+        headers: vec![],
+        slots: 1,
+        max_queued: 2,
+        max_request_bytes: 4096,
+        max_response_bytes: 4096,
+        timeout_ms: 2000,
+    })
+    .unwrap();
+
+    let (wake_tx, wake_rx) = std::sync::mpsc::channel();
+    let child_wake = wake_tx.clone();
+    let (queue, mut children) = HostedChildren::new(1, move || {
+        let _ = child_wake.send(());
+    });
+    let mut driver = HostedDriver::new(1, move || {
+        let _ = wake_tx.send(());
+    });
+    let parent = CliDispatch::new(Server::new(ServerConfig::default())).with_hosted_inbox();
+    register_hosted_subagent_tool(&parent, SubagentConfig::new(Arc::new(|_| 0)), queue);
+
+    let receipt: Value = serde_json::from_str(
+        &parent.call_tool("spawn_agent", &json!({"task_instructions":"http child"})),
+    )
+    .unwrap();
+    let id = receipt["task_id"].as_str().unwrap();
+    let task: crate::AgentHandle = id.parse().unwrap();
+    wake_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    let captured = Arc::new(Mutex::new(None));
+    let slot = Arc::clone(&captured);
+    assert!(children.admit_next(&mut driver, |start| {
+        start.teardown.attach();
+        *slot.lock().unwrap() = Some(start.teardown);
+        Ok(HostedSession::new(
+            Arc::new(faber::leaf::LeafDispatch),
+            std::future::pending(),
+        ))
+    }));
+    let teardown = captured.lock().unwrap().take().unwrap();
+
+    let history = HistorySession::new(HistoryBudget {
+        max_payload_bytes: 128,
+        max_references: 1,
+    });
+    let mut session =
+        CompletionSession::new(history.view(), parent.tool_catalog(false), 2, |_| {}).unwrap();
+    session.set_teardown(teardown);
+
+    // Queued completion cancelled before client_start confirms immediately.
+    let queued = session.submit(settings()).unwrap();
+    assert!(adapter.enqueue(session.admit_next().unwrap()).is_ok());
+    assert!(adapter.cancel(queued.correlation()));
+    assert_eq!(queued.recv().unwrap(), Settlement::Cancelled);
+    assert_eq!(adapter.queued(), 0);
+    assert_eq!(adapter.in_flight(), 0);
+
+    // Active HTTP flight stays unconfirmed after cancel until terminal event.
+    let active = session.submit(settings()).unwrap();
+    assert!(adapter.enqueue(session.admit_next().unwrap()).is_ok());
+    adapter.pump(0).unwrap();
+    assert_eq!(adapter.in_flight(), 1);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        if server_events(server)
+            .into_iter()
+            .any(|event| matches!(field(&event, "kind"), Reply::Str(kind) if kind == "request"))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+    }
+
+    parent.tasks().cancel_task(id).unwrap();
+    assert!(children.cancel_next(&mut driver));
+    assert!(adapter.cancel(active.correlation()));
+    assert_eq!(active.recv().unwrap(), Settlement::Cancelled);
+    assert_eq!(adapter.in_flight(), 1);
+    assert!(
+        children.drain_confirmed().is_empty(),
+        "child confirmed before HTTP terminal event"
+    );
+    assert!(
+        parent
+            .call_tool("spawn_agent", &json!({"task_instructions":"blocked"}))
+            .contains("capacity")
+    );
+
+    while adapter.in_flight() > 0 {
+        adapter.pump(5).unwrap();
+        assert!(Instant::now() < deadline);
+    }
+    assert_eq!(children.drain_confirmed(), vec![task]);
+    assert!(children.drain_confirmed().is_empty());
+    assert!(children.confirm_teardown(task));
+    assert!(!children.confirm_teardown(task));
+    assert!(
+        serde_json::from_str::<Value>(
+            &parent.call_tool("spawn_agent", &json!({"task_instructions":"after reclaim"}))
+        )
+        .is_ok()
+    );
+
+    adapter.close_pool().unwrap();
+    drop(call("http:stop", &[Arg::Int(server)]));
+}

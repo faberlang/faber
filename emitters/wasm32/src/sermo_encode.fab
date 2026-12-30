@@ -1,7 +1,45 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+\subsection*{Sermo Encoding Boundary}
+\texttt{emitters/wasm32/src/sermo\_encode.fab} encodes a
+\texttt{norma:isa/sermo.VerifiedPlan} into a packed WebAssembly 1.0 binary via
+\texttt{./binary}. It is invoked by \texttt{./pipeline} only when a module
+exports \texttt{\_\_faber\_answer} or imports a
+\texttt{\_\_faber\_rt\_v1\_sermo\_open*} symbol; the general scalar path lives
+in \texttt{./encode} and consumes
+\texttt{norma:isa/stack\_validate.VerifiedModuleStackPlan}.
+
+\subsection*{Binary Mapping Contracts}
+\begin{itemize}
+  \item \textbf{Imports and call indices:} each plan import is emitted under
+        module \texttt{"faber\_rt\_v1"} preserving \texttt{binding.name}, with
+        one sequential type entry per import and function (no type
+        deduplication). Call indices in \texttt{Step.Invoke} are absolute and
+        include host imports.
+  \item \textbf{Function bodies and terminators:} \texttt{write\_step} emits
+        \texttt{BLOCK\_VOID} for \texttt{If} and \texttt{Loop} and forwards
+        the remaining \texttt{plan\_ir.Step} variants to \texttt{./binary}.
+        The loop stops at \texttt{body.steps.length() - 1} because
+        \texttt{binary.write\_code\_section} appends the final \texttt{OP\_END}.
+  \item \textbf{Memory and static data:} \texttt{"memory"} is always exported
+        at index \texttt{0} with no maximum; minimum size is 1 page for empty
+        data and $\lceil \text{len}(\text{data}) / 65536 \rceil$ otherwise,
+        refusing sizes over 65536 pages with \texttt{BinaryError}
+        (\texttt{kind = "memory-limit"}). Non-empty data emits one active
+        segment at \texttt{i32.const 0}; \texttt{binary.write\_data\_section}
+        appends its terminator.
+\end{itemize}
+
+\subsection*{Trust Boundary}
+Unlike \texttt{./encode}, this module performs no plan verification itself; it
+relies on \texttt{./pipeline} running \texttt{sermo\_validate} and
+\texttt{sermo\_lower} to produce the \texttt{VerifiedPlan}.
+
 +++ faber
+# WebAssembly 1.0 encoder for `norma:isa/sermo.VerifiedPlan` host modules.
+# Called by `./pipeline` for Sermo modules; delegates byte framing to `./binary`.
 import from "norma:isa/sermo" let plan_ir
 import from "./binary"
 

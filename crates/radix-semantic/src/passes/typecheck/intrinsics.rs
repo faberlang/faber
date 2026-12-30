@@ -1248,13 +1248,14 @@ pub(super) fn check_intrinsic_method_call(
         ));
     }
 
-    // `Target::HirFhir` is the target-neutral transport posture used by
-    // `faber emit --target rust` and other external emitters; emitters that
-    // cannot lower `TextBytesView` refuse it by name.
+    // Source-preserving targets (`Target::HirFhir`, `Target::HirFaber`) carry
+    // well-formed `TextBytesView` calls for serialization or re-emission;
+    // execution/emission targets that cannot lower `TextBytesView` refuse it
+    // by name.
     if matches!(entry.mir_kind, IntrinsicMirKind::TextBytesView)
         && checker.config.check_backend
         && View::Bytes.refusal(checker.config.target).is_some()
-        && checker.config.target != radix_target::Target::HirFhir
+        && !crate::PassConfig::target_preserves_authored_hir(checker.config.target)
     {
         checker.invalid_operand_types(
             radix_diagnostics::DiagnosticId::TextBytesViewTargetUnsupported,

@@ -1,3 +1,36 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Source of Truth and Stage-0 Boundary}
+\texttt{native/radix-target/src/leaf.fab} is the Faber-authored source for the
+Stage-0 \texttt{radix-target-fab} crate (\texttt{crates/radix-target-fab/}),
+emitted out-of-tree by \texttt{scripta/generate-native radix-target} and
+wrapped by \texttt{crates/radix-target/src/leaf.rs}. Keep all public enum and
+function names aligned with that Rust wrapper.
+
+\subsection*{Delegation Split}
+\begin{itemize}
+  \item \textbf{Delegated to Faber:} \texttt{crates/radix-target/src/leaf.rs}
+        handles \texttt{faber:<family>/<op>} routes directly in Rust and
+        delegates every other route to \texttt{leaf\_from\_route}.
+  \item \textbf{Mirrored in Rust:} \texttt{Leaf::ALL}, \texttt{Leaf::as\_str},
+        and \texttt{Leaf::route\_prefix} live in Rust and are not routed
+        through \texttt{leaf\_all} or \texttt{leaf\_as\_str}; keep the
+        \texttt{Leaf} variant set aligned across both files.
+\end{itemize}
+
+\subsection*{Classification Contract}
+\texttt{leaf\_from\_route} classifies a route strictly by the prefix before its
+first \texttt{:} or \texttt{/} separator, mapping legacy and alias prefixes
+(\texttt{solum}, \texttt{seratura}, \texttt{package\_fs}) to \texttt{Fs}. It
+excludes exact \texttt{"processus:exi"} and any \texttt{"runtime:"} prefix.
+Classification identifies an effect family only; it does not validate that an
+operation exists or that a target permits it.
+
++++ faber
+# Faber-authored effect-family vocabulary and route classifier for Stage-0 `radix-target-fab`.
+# Wrapped by `crates/radix-target/src/leaf.rs`, which handles `faber:` routes first.
 @ public
 enum Leaf {
     Fs,

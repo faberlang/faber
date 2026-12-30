@@ -1,6 +1,7 @@
 //! Opt-in reference-history adapter for generated hosted agents.
 use crate::catalog::Catalog;
 use crate::history::{Content, ConversationView, HistorySnapshot};
+use crate::hosted::children::ChildTeardown;
 use crate::hosted::completion::{
     AdmittedCompletion, CompletionCancellation, CompletionReply, CompletionSession,
     GenerationSettings, Settlement,
@@ -106,6 +107,16 @@ impl ReferenceHost {
             }),
             submit,
         })
+    }
+    /// Attach child teardown tracking to this host's completion session.
+    pub fn with_teardown(self, teardown: ChildTeardown) -> Self {
+        teardown.attach();
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .session
+            .set_teardown(teardown);
+        self
     }
     pub fn snapshot(&self) -> HistorySnapshot {
         self.state
@@ -297,6 +308,7 @@ impl HostDispatch for ReferenceHost {
             };
             if let Err(error) = (self.submit)(admitted.clone()) {
                 admitted.finish(Err(error));
+                admitted.confirm_backend_complete();
             }
             return Ok(());
         }

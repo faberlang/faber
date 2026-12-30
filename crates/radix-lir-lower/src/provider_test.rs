@@ -1523,34 +1523,354 @@ fn async_fs_and_extended_norma_provider_routes_match_leaf_registry() {
     }
 }
 
+fn lower_provider_call(
+    kind: MirProviderKind,
+    module: &[&str],
+    op: &str,
+    ret_ty: TypeId,
+    arg_lit: Option<Symbol>,
+    types: &TypeTable,
+    interner: &mut Interner,
+) -> Result<radix_lir::Program, LowerError> {
+    let void_ty = types.primitive(Primitive::Void);
+    let mod_syms = module.iter().map(|part| interner.intern(part)).collect();
+    let op_sym = interner.intern(op);
+    let dst = (ret_ty != void_ty).then(|| MirPlace::local(MirLocalId(0)));
+    let locals = if dst.is_some() {
+        vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: MirType::semantic(ret_ty),
+            mutable: true,
+            span: span(),
+        }]
+    } else {
+        vec![]
+    };
+    let args = arg_lit
+        .into_iter()
+        .map(|sym| MirOperand::Constant(MirConstant::String(sym)))
+        .collect();
+    let term = if dst.is_some() {
+        MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(0)))))
+    } else {
+        MirTerminatorKind::Return(None)
+    };
+    let mir = MirProgram {
+        functions: vec![make_fn(
+            None,
+            ret_ty,
+            locals,
+            vec![MirBlock {
+                id: MirBlockId(0),
+                span: span(),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: dst,
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Provider(MirProvider {
+                                kind,
+                                module: mod_syms,
+                                name: op_sym,
+                            }),
+                            args,
+                            return_ty: MirType::semantic(ret_ty),
+                        },
+                    },
+                    span: span(),
+                }],
+                terminator: MirTerminator {
+                    kind: term,
+                    span: span(),
+                },
+            }],
+        )],
+    };
+    let ctx = empty_ctx(types, interner);
+    let validated = ValidatedMir::new(mir, ctx).expect("MIR should validate");
+    let lir = lower_program(&validated)?;
+    validate(&lir).expect("LIR should validate");
+    Ok(lir)
+}
+
 #[test]
 fn stdlib_aliases_resolve_to_same_leaf_routes() {
-    for (module, operation) in [
-        ("console", "print"),
-        ("fs", "read_file"),
-        ("process", "argv"),
-        ("random", "random_int"),
-        ("time", "now"),
-        ("net", "connect"),
-        ("http", "get"),
-        ("http/client", "read"),
-        ("http/server", "listen"),
-        ("db", "execute"),
+    let types = TypeTable::new();
+    let void_ty = types.primitive(Primitive::Void);
+    let str_ty = types.primitive(Primitive::String);
+    let int_ty = types.primitive(Primitive::Int);
+    let val_ty = types.primitive(Primitive::Value);
+
+    for (module, operation, ret_ty, with_arg, expected_route, expected_newline) in [
+        ("console", "print", void_ty, true, "consolum:dic", true),
+        ("fs", "read_file", str_ty, true, "solum:lege", false),
+        (
+            "process",
+            "argv",
+            val_ty,
+            false,
+            "processus:argumenta",
+            false,
+        ),
+        (
+            "random",
+            "random_int",
+            int_ty,
+            false,
+            "aleator:sortire",
+            false,
+        ),
+        ("time", "now", int_ty, false, "tempus:nunc", false),
+        ("net", "connect", val_ty, true, "caelum:necte", false),
+        ("http", "get", val_ty, true, "http:get", false),
+        ("http/client", "read", val_ty, false, "http:read", false),
+        ("http/server", "listen", int_ty, false, "http:listen", false),
+        ("db", "execute", int_ty, true, "db:execute", false),
     ] {
         let mut interner = Interner::new();
         let name = interner.intern(operation);
+        let arg_lit = with_arg.then(|| interner.intern("sample"));
+        let norma_mod = format!("norma:{module}");
+        let faber_mod = format!("faber:{module}");
         let norma = MirProvider {
             kind: MirProviderKind::Package,
-            module: vec![interner.intern(&format!("norma:{module}"))],
+            module: vec![interner.intern(&norma_mod)],
             name,
         };
         let faber = MirProvider {
             kind: MirProviderKind::Package,
-            module: vec![interner.intern(&format!("faber:{module}"))],
+            module: vec![interner.intern(&faber_mod)],
             name,
         };
         let a = super::resolve_leaf_route(&norma, &interner).unwrap();
         let b = super::resolve_leaf_route(&faber, &interner).unwrap();
+        assert_eq!(
+            (a.route.as_str(), a.append_newline),
+            (expected_route, expected_newline)
+        );
+        assert_eq!(
+            (b.route.as_str(), b.append_newline),
+            (expected_route, expected_newline)
+        );
+
+        let norma_lir = lower_provider_call(
+            MirProviderKind::Package,
+            &[&norma_mod],
+            operation,
+            ret_ty,
+            arg_lit,
+            &types,
+            &mut interner,
+        )
+        .unwrap_or_else(|err| panic!("{norma_mod}::{operation} failed to lower: {err:?}"));
+        let faber_lir = lower_provider_call(
+            MirProviderKind::Package,
+            &[&faber_mod],
+            operation,
+            ret_ty,
+            arg_lit,
+            &types,
+            &mut interner,
+        )
+        .unwrap_or_else(|err| panic!("{faber_mod}::{operation} failed to lower: {err:?}"));
+        assert_eq!(
+            norma_lir, faber_lir,
+            "{norma_mod}::{operation} and {faber_mod}::{operation} emitted different LIR"
+        );
+    }
+}
+
+#[test]
+fn bare_aliases_preserve_existing_routes_without_new_aliases() {
+    let types = TypeTable::new();
+    let void_ty = types.primitive(Primitive::Void);
+    let fs_latin = radix_lexer::KeywordId::Solum.canonical_key();
+
+    for (bare, canonical, op, expected_route) in [
+        ("console", "norma:console", "print", "consolum:dic"),
+        ("consolum", "norma:console", "print", "consolum:dic"),
+        ("fs", "norma:fs", "exists", "solum:exstat"),
+        (fs_latin, "norma:fs", "exists", "solum:exstat"),
+        ("process", "norma:process", "cwd", "processus:sedes"),
+        ("processus", "norma:process", "cwd", "processus:sedes"),
+        ("random", "norma:random", "uuid", "aleator:uuid"),
+        ("aleator", "norma:random", "uuid", "aleator:uuid"),
+        ("time", "norma:time", "now", "tempus:nunc"),
+        ("tempus", "norma:time", "now", "tempus:nunc"),
+        ("net", "norma:net", "listen", "caelum:ausculta"),
+        ("caelum", "norma:net", "listen", "caelum:ausculta"),
+        ("http", "norma:http", "get", "http:get"),
+        ("db", "norma:db", "execute", "db:execute"),
+    ] {
+        let mut interner = Interner::new();
+        let name = interner.intern(op);
+        let bare_provider = MirProvider {
+            kind: MirProviderKind::Package,
+            module: vec![interner.intern(bare)],
+            name,
+        };
+        let canonical_provider = MirProvider {
+            kind: MirProviderKind::Package,
+            module: vec![interner.intern(canonical)],
+            name,
+        };
+        let a = super::resolve_leaf_route(&bare_provider, &interner)
+            .unwrap_or_else(|| panic!("bare alias {bare}::{op} should resolve"));
+        let b = super::resolve_leaf_route(&canonical_provider, &interner)
+            .unwrap_or_else(|| panic!("canonical provider {canonical}::{op} should resolve"));
+        assert_eq!(a.route, expected_route);
         assert_eq!((a.route, a.append_newline), (b.route, b.append_newline));
+    }
+
+    // Bare nested HTTP paths and prefixed Latin names must remain rejected (no new aliases).
+    for (module, op) in [
+        ("http/client", "read"),
+        ("http/server", "listen"),
+        ("norma:consolum", "print"),
+        ("faber:consolum", "print"),
+        (&format!("norma:{fs_latin}"), "exists"),
+        (&format!("faber:{fs_latin}"), "exists"),
+        ("norma:processus", "cwd"),
+        ("faber:processus", "cwd"),
+        ("norma:aleator", "uuid"),
+        ("faber:aleator", "uuid"),
+        ("norma:tempus", "now"),
+        ("faber:tempus", "now"),
+        ("norma:caelum", "listen"),
+        ("faber:caelum", "listen"),
+    ] {
+        let mut interner = Interner::new();
+        let provider = MirProvider {
+            kind: MirProviderKind::Package,
+            module: vec![interner.intern(module)],
+            name: interner.intern(op),
+        };
+        assert!(
+            super::resolve_leaf_route(&provider, &interner).is_none(),
+            "{module}::{op} must not become a new alias"
+        );
+        let expected_route = format!("package:{module}::{op}");
+        let err = lower_provider_call(
+            MirProviderKind::Package,
+            &[module],
+            op,
+            void_ty,
+            None,
+            &types,
+            &mut interner,
+        )
+        .expect_err(&format!("{module}::{op} must refuse"));
+        assert!(
+            matches!(
+                err,
+                LowerError::Unsupported {
+                    feature: "runtime-call-provider",
+                    ref context,
+                } if context.contains(&expected_route)
+            ),
+            "unexpected error for {module}::{op}: {err:?}"
+        );
+    }
+}
+
+#[test]
+fn provider_rejects_unsupported_submodules_unrelated_packages_and_preserves_kernel_kind() {
+    let types = TypeTable::new();
+    let void_ty = types.primitive(Primitive::Void);
+
+    for (module, op) in [
+        ("norma:http/other", "get"),
+        ("faber:http/other", "get"),
+        ("norma:http/client/extra", "read"),
+        ("faber:http/client/extra", "read"),
+        ("norma:fs/sub", "read_file"),
+        ("faber:fs/sub", "read_file"),
+        ("norma:console/sub", "print"),
+        ("faber:console/sub", "print"),
+        ("norma:", "print"),
+        ("faber:", "print"),
+        ("other:console", "print"),
+        ("acme:fs", "read_file"),
+        ("norma2:process", "cwd"),
+        ("faberx:http", "get"),
+        ("other:http/client", "read"),
+        ("foo:db", "execute"),
+        ("norma:norma:console", "print"),
+        ("faber:norma:console", "print"),
+        ("norma:faber:fs", "read_file"),
+        ("", "print"),
+    ] {
+        let mut interner = Interner::new();
+        let provider = MirProvider {
+            kind: MirProviderKind::Package,
+            module: if module.is_empty() {
+                vec![]
+            } else {
+                vec![interner.intern(module)]
+            },
+            name: interner.intern(op),
+        };
+        assert!(
+            super::resolve_leaf_route(&provider, &interner).is_none(),
+            "{module}::{op} must be rejected"
+        );
+        let mod_slice: &[&str] = if module.is_empty() { &[] } else { &[module] };
+        let expected_route = if module.is_empty() {
+            format!("package:{op}")
+        } else {
+            format!("package:{module}::{op}")
+        };
+        let err = lower_provider_call(
+            MirProviderKind::Package,
+            mod_slice,
+            op,
+            void_ty,
+            None,
+            &types,
+            &mut interner,
+        )
+        .expect_err(&format!("{expected_route} must refuse"));
+        assert!(
+            matches!(
+                err,
+                LowerError::Unsupported {
+                    feature: "runtime-call-provider",
+                    ref context,
+                } if context.contains(&expected_route)
+            ),
+            "unexpected error for {expected_route}: {err:?}"
+        );
+    }
+
+    // Kernel provider kinds bypass package module classification.
+    for (kernel, op, expected_route) in [
+        (KernelModule::Console, "print", "consolum:dic"),
+        (KernelModule::Filesystem, "exists", "solum:exstat"),
+        (KernelModule::Process, "cwd", "processus:sedes"),
+        (KernelModule::Random, "uuid", "aleator:uuid"),
+    ] {
+        let mut interner = Interner::new();
+        let provider = MirProvider {
+            kind: MirProviderKind::Kernel(kernel),
+            module: vec![interner.intern("unrelated:head")],
+            name: interner.intern(op),
+        };
+        let leaf = super::resolve_leaf_route(&provider, &interner)
+            .unwrap_or_else(|| panic!("{kernel:?}::{op} should resolve"));
+        assert_eq!(leaf.route, expected_route);
+    }
+
+    // Non-leaf kernel kinds must not fall through to package matching.
+    for module in ["norma:console", "faber:console", "console"] {
+        let mut interner = Interner::new();
+        let provider = MirProvider {
+            kind: MirProviderKind::Kernel(KernelModule::Json),
+            module: vec![interner.intern(module)],
+            name: interner.intern("print"),
+        };
+        assert!(
+            super::resolve_leaf_route(&provider, &interner).is_none(),
+            "kernel:json with module {module} must be rejected"
+        );
     }
 }
