@@ -7,6 +7,67 @@ const SIZE_NAME: Symbol = Symbol(1);
 const VALUE_NAME: Symbol = Symbol(2);
 
 #[test]
+fn point_typed_closures_cannot_lower_as_ordinary_closures_or_callbacks() {
+    use radix_types::SpaceRef;
+
+    let mut types = TypeTable::new();
+    let named = types.point(SpaceRef::Named(DefId(90)));
+    let inline = types.point(SpaceRef::Mapping {
+        domain: Box::new(SpaceRef::Named(DefId(91))),
+        codomain: Box::new(SpaceRef::Named(DefId(92))),
+    });
+    let alias = types.intern(Type::Alias(DefId(93), inline));
+    let ret = types.primitive(Primitive::Int);
+    let applied = types.intern(Type::Applied(alias, vec![AppliedArg::Type(ret)]));
+    for ty in [named, inline, alias, applied] {
+        let body = HirExpression { id: HirId(2), kind: HirExpressionKind::Empty, ty: Some(ret), span: Span::default() };
+        let closure = HirExpression {
+            id: HirId(1),
+            kind: HirExpressionKind::Closure(Vec::new(), None, None, Box::new(body.clone())),
+            ty: Some(ty),
+            span: Span::default(),
+        };
+        let mut ordinary = FunctionBuilder::new(&types);
+        assert!(
+            ordinary
+                .lower_clausura_expr(&[], None, None, &body, &closure)
+                .is_none()
+        );
+        assert_eq!(
+            ordinary.errors[0].issue,
+            "unsupported_mir_lowering_closure_backed_mapping_points_not_yet"
+        );
+        let mut callback = FunctionBuilder::new(&types);
+        assert!(
+            callback
+                .lower_closure_function(&closure, MirType::semantic(ret))
+                .is_none()
+        );
+        assert_eq!(callback.errors[0].issue, ordinary.errors[0].issue);
+    }
+    let parameter = types.intern(Type::Param(Symbol(3)));
+    let generic_alias = types.intern(Type::Alias(DefId(94), parameter));
+    let unresolved = types.intern(Type::Applied(generic_alias, vec![AppliedArg::Type(inline)]));
+    let body = HirExpression { id: HirId(2), kind: HirExpressionKind::Empty, ty: Some(ret), span: Span::default() };
+    let closure = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Closure(Vec::new(), None, None, Box::new(body.clone())),
+        ty: Some(unresolved),
+        span: Span::default(),
+    };
+    let mut builder = FunctionBuilder::new(&types);
+    assert!(
+        builder
+            .lower_clausura_expr(&[], None, None, &body, &closure)
+            .is_none()
+    );
+    assert_eq!(
+        builder.errors[0].issue,
+        "unsupported_mir_lowering_unresolved_applied_closure_type_not_yet"
+    );
+}
+
+#[test]
 fn closure_environment_captures_runtime_size_carried_by_generic_value() {
     let mut types = TypeTable::new();
     let scalar = types.primitive(Primitive::Int);

@@ -1,5 +1,193 @@
 use super::*;
+use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_stmt};
 use radix_hir::{HirExpressionKind, HirItemKind, HirStatementKind};
+
+fn point_type(
+    mut ty: radix_types::TypeId,
+    checks: &IntegrityChecks<'_>,
+) -> Result<bool, HirArtifactError> {
+    let mut applied = false;
+    for _ in 0..checks.types.len() {
+        checks.check_type(ty)?;
+        match &checks.types[ty.0 as usize] {
+            radix_types::Type::Alias(_, inner) | radix_types::Type::Ref(_, inner) => ty = *inner,
+            radix_types::Type::Applied(base, _) => {
+                applied = true;
+                ty = *base;
+            }
+            radix_types::Type::Point(_) => return Ok(true),
+            // A generic alias may substitute a point here; the wire does not prove otherwise.
+            radix_types::Type::Param(_) if applied => return Ok(true),
+            _ => return Ok(false),
+        }
+    }
+    Err(HirArtifactError::MalformedSnapshot {
+        kind: "types",
+        detail: "cyclic closure type".to_owned(),
+    })
+}
+
+fn underlying_type<'a>(
+    mut ty: radix_types::TypeId,
+    checks: &'a IntegrityChecks<'_>,
+) -> Result<&'a radix_types::Type, HirArtifactError> {
+    for _ in 0..checks.types.len() {
+        checks.check_type(ty)?;
+        match &checks.types[ty.0 as usize] {
+            radix_types::Type::Alias(_, inner) | radix_types::Type::Ref(_, inner) => ty = *inner,
+            other => return Ok(other),
+        }
+    }
+    Err(HirArtifactError::MalformedSnapshot {
+        kind: "types",
+        detail: "cyclic closure type".to_owned(),
+    })
+}
+
+fn struct_fields<'a>(
+    def: radix_types::DefId,
+    checks: &'a IntegrityChecks<'_>,
+) -> Option<&'a [radix_hir::HirField]> {
+    checks.hir.items.iter().find_map(|item| {
+        if item.def_id == def
+            && let HirItemKind::Struct(decl) = &item.kind
+            && decl.type_params.is_empty()
+        {
+            Some(decl.fields.as_slice())
+        } else {
+            None
+        }
+    })
+}
+
+fn validate_call_points(
+    callee: &radix_hir::HirExpression,
+    args: &[radix_hir::HirCallArg],
+    checks: &IntegrityChecks<'_>,
+) -> Result<(), HirArtifactError> {
+    let Some(ty) = callee.ty else { return Ok(()) };
+    let radix_types::Type::Func(sig) = underlying_type(ty, checks)? else {
+        return Ok(());
+    };
+    let named = if let HirExpressionKind::Path(def) = callee.kind {
+        checks.hir.items.iter().find_map(|item| {
+            if item.def_id == def
+                && let HirItemKind::Function(func) = &item.kind
+            {
+                Some(func.params.as_slice())
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
+    for (index, arg) in args.iter().enumerate() {
+        if arg.spread {
+            continue;
+        }
+        let index = match arg.name {
+            Some(name) => named.and_then(|params| params.iter().position(|p| p.name == name)),
+            None => Some(index),
+        };
+        if let Some(param) = index.and_then(|index| sig.params.get(index)) {
+            validate_point_value(Some(param.ty), &arg.expr, checks)?;
+        }
+    }
+    Ok(())
+}
+
+fn closure_admission_error() -> HirArtifactError {
+    HirArtifactError::MalformedSnapshot {
+        kind: "closure admission",
+        detail: "point-typed closure requires revalidated mapping admission".to_owned(),
+    }
+}
+
+fn block_returns_closure(block: &radix_hir::HirBlock) -> bool {
+    block.expr.as_deref().is_some_and(contains_closure)
+}
+
+fn contains_closure(expr: &radix_hir::HirExpression) -> bool {
+    use HirExpressionKind as K;
+    match &expr.kind {
+        K::Closure(..) => true,
+        K::Block(body) => block_returns_closure(body),
+        K::Trap(body) => block_returns_closure(body),
+        K::If {
+            then_block,
+            then_catch,
+            else_block,
+            ..
+        } => {
+            block_returns_closure(then_block)
+                || then_catch
+                    .as_ref()
+                    .is_some_and(|catch| block_returns_closure(&catch.body))
+                || else_block.as_ref().is_some_and(block_returns_closure)
+        }
+        K::Match { arms, .. } => arms.iter().any(|arm| contains_closure(&arm.body)),
+        K::PolicyDispatch { arms, .. } => arms.iter().any(|arm| contains_closure(&arm.body)),
+        K::Marked { expr, .. } | K::Ascribe { source: expr, .. } => contains_closure(expr),
+        K::Handled { body, catch } => {
+            block_returns_closure(body) || block_returns_closure(&catch.body)
+        }
+        K::CallDefault { body, default, .. } => {
+            block_returns_closure(body) || contains_closure(default)
+        }
+        K::Binary(radix_hir::HirBinOp::Coalesce, lhs, rhs) => {
+            contains_closure(lhs) || contains_closure(rhs)
+        }
+        _ => false,
+    }
+}
+
+fn validate_point_value(
+    ty: Option<radix_types::TypeId>,
+    expr: &radix_hir::HirExpression,
+    checks: &IntegrityChecks<'_>,
+) -> Result<(), HirArtifactError> {
+    if let Some(ty) = ty
+        && point_type(ty, checks)?
+        && contains_closure(expr)
+    {
+        return Err(closure_admission_error());
+    }
+    Ok(())
+}
+
+fn validate_point_returns(
+    ty: Option<radix_types::TypeId>,
+    body: &radix_hir::HirBlock,
+    checks: &IntegrityChecks<'_>,
+) -> Result<(), HirArtifactError> {
+    let Some(ty) = ty else { return Ok(()) };
+    if !point_type(ty, checks)? {
+        return Ok(());
+    }
+    struct Returns(bool);
+    impl HirVisitor for Returns {
+        fn visit_stmt(&mut self, stmt: &radix_hir::HirStatement) {
+            if let HirStatementKind::Return(Some(expr)) = &stmt.kind
+                && contains_closure(expr)
+            {
+                self.0 = true;
+            }
+            walk_stmt(self, stmt);
+        }
+        fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
+            if !matches!(expr.kind, HirExpressionKind::Closure(..)) {
+                walk_expr(self, expr);
+            }
+        }
+    }
+    let mut returns = Returns(body.expr.as_deref().is_some_and(contains_closure));
+    walk_block(&mut returns, body);
+    if returns.0 {
+        return Err(closure_admission_error());
+    }
+    Ok(())
+}
 
 /// Check the type witness of a generic default when present.
 ///
@@ -203,6 +391,7 @@ pub(super) fn validate_function(
         checks.check_symbol(param.name)?;
         checks.check_type(param.ty)?;
         if let Some(ref init) = param.default {
+            validate_point_value(Some(param.ty), init, checks)?;
             validate_expr(init, checks)?;
         }
     }
@@ -211,6 +400,7 @@ pub(super) fn validate_function(
         checks.check_symbol(cli_args.name)?;
         checks.check_type(cli_args.ty)?;
         if let Some(ref init) = cli_args.default {
+            validate_point_value(Some(cli_args.ty), init, checks)?;
             validate_expr(init, checks)?;
         }
     }
@@ -219,6 +409,9 @@ pub(super) fn validate_function(
     }
     if let Some(ty) = func.err_ty {
         checks.check_type(ty)?;
+    }
+    if let Some(ref body) = func.body {
+        validate_point_returns(func.ret_ty, body, checks)?;
     }
     if !func.field_walk_template
         && let Some(ref body) = func.body
@@ -300,6 +493,7 @@ pub(super) fn validate_item_kind(
             if let Some(ty) = c.ty {
                 checks.check_type(ty)?;
             }
+            validate_point_value(c.ty, &c.value, checks)?;
             validate_expr(&c.value, checks)?;
         }
         HirItemKind::Import(imp) => {
@@ -469,6 +663,7 @@ pub(super) fn validate_struct_item(
             validate_annotation(ann, checks)?;
         }
         if let Some(ref init) = field.init {
+            validate_point_value(Some(field.ty), init, checks)?;
             validate_expr(init, checks)?;
         }
     }
@@ -548,6 +743,7 @@ pub(super) fn validate_interface_item(
             checks.check_symbol(param.name)?;
             checks.check_type(param.ty)?;
             if let Some(ref init) = param.default {
+                validate_point_value(Some(param.ty), init, checks)?;
                 validate_expr(init, checks)?;
             }
         }
@@ -594,6 +790,7 @@ pub(super) fn validate_stmt(
                 checks.check_type(ty)?;
             }
             if let Some(ref init) = local.init {
+                validate_point_value(local.ty, init, checks)?;
                 validate_expr(init, checks)?;
             }
         }
@@ -805,7 +1002,12 @@ pub(super) fn validate_expr(
             }
             _ => {}
         },
-        HirExpressionKind::Binary(_, lhs, rhs) | HirExpressionKind::Assign(lhs, rhs) => {
+        HirExpressionKind::Binary(_, lhs, rhs) => {
+            validate_expr(lhs, checks)?;
+            validate_expr(rhs, checks)?;
+        }
+        HirExpressionKind::Assign(lhs, rhs) => {
+            validate_point_value(lhs.ty, rhs, checks)?;
             validate_expr(lhs, checks)?;
             validate_expr(rhs, checks)?;
         }
@@ -834,6 +1036,7 @@ pub(super) fn validate_expr(
                     "call target",
                 )?;
             }
+            validate_call_points(callee, args, checks)?;
             validate_expr(callee, checks)?;
             for ty in type_args {
                 checks.check_type(*ty)?;
@@ -1187,11 +1390,26 @@ pub(super) fn validate_expr(
             checks.check_def_with_kinds(*def_id, &[ExternalDefKind::Struct], "struct literal")?;
             for (sym, e) in fields {
                 checks.check_symbol(*sym)?;
+                if let Some(field) = struct_fields(*def_id, checks)
+                    .and_then(|fields| fields.iter().find(|field| field.name == *sym))
+                {
+                    validate_point_value(Some(field.ty), e, checks)?;
+                }
                 validate_expr(e, checks)?;
             }
         }
         HirExpressionKind::Tuple(elements, type_args) => {
-            for e in elements {
+            let tuple = match expr.ty {
+                Some(ty) => match underlying_type(ty, checks)? {
+                    radix_types::Type::Tuple(types) => Some(types.as_slice()),
+                    _ => None,
+                },
+                None => None,
+            };
+            for (index, e) in elements.iter().enumerate() {
+                if let Some(ty) = tuple.and_then(|types| types.get(index)) {
+                    validate_point_value(Some(*ty), e, checks)?;
+                }
                 validate_expr(e, checks)?;
             }
             if let Some(tas) = type_args {
@@ -1239,11 +1457,15 @@ pub(super) fn validate_expr(
             }
         }
         HirExpressionKind::Closure(params, ret_ty, err_ty, body) => {
+            // Serialized types and side tables are not a proof of totality or membership.
+            // Until this reader can re-establish that proof, do not import point closures.
+            validate_point_value(expr.ty, expr, checks)?;
             for param in params {
                 checks.check_def(param.def_id)?;
                 checks.check_symbol(param.name)?;
                 checks.check_type(param.ty)?;
                 if let Some(ref init) = param.default {
+                    validate_point_value(Some(param.ty), init, checks)?;
                     validate_expr(init, checks)?;
                 }
             }
@@ -1260,9 +1482,14 @@ pub(super) fn validate_expr(
             target,
             entries,
         } => {
+            validate_point_value(Some(*target), source, checks)?;
             validate_expr(source, checks)?;
             checks.check_type(*target)?;
             if let Some(entries) = entries {
+                let fields = match underlying_type(*target, checks)? {
+                    radix_types::Type::Struct(def) => struct_fields(*def, checks),
+                    _ => None,
+                };
                 for entry in entries {
                     match &entry.key {
                         radix_hir::HirObjectKey::Ident(s) | radix_hir::HirObjectKey::String(s) => {
@@ -1274,6 +1501,15 @@ pub(super) fn validate_expr(
                         }
                     }
                     if let Some(ref v) = entry.value {
+                        if let (
+                            Some(fields),
+                            radix_hir::HirObjectKey::Ident(name)
+                            | radix_hir::HirObjectKey::String(name),
+                        ) = (fields, &entry.key)
+                            && let Some(field) = fields.iter().find(|field| field.name == *name)
+                        {
+                            validate_point_value(Some(field.ty), v, checks)?;
+                        }
                         validate_expr(v, checks)?;
                     }
                 }

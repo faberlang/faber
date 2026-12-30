@@ -106,6 +106,50 @@ fn function_space_counts_admitted_members() {
 }
 
 #[test]
+fn function_space_numeric_count_queries_respect_budget_and_refusals() {
+    fn analyze_source_en(source: &str) -> AnalyzedFixture {
+        let mut config = crate::PassConfig::for_checking();
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        crate::test_support::analyze_source_with_config(source, config)
+    }
+    fn analyze_ok_en(source: &str) {
+        let fixture = analyze_source_en(source);
+        assert!(fixture.success(), "{:?}", fixture.result.diagnostics);
+    }
+    let prefix = "space A { axis size x ∈ 0 ‥ 1024 }\nspace Bit { axis size y ∈ 0 ‥ 2 }\nspace F = A → Bit\n";
+    analyze_ok_en(&format!(
+        "{prefix} main {{\n let unsigned[1025] n ← F.length()\n let unsigned[1025] c ← F.capacity()\n }}"
+    ));
+    let narrow = analyze_source_en(&format!(
+        "{prefix} main {{ let unsigned[1024] n ← F.length() }}"
+    ));
+    expect_diagnostic(&narrow, DiagnosticId::IntLiteralOutOfRange);
+    let wider = "space A { axis size x ∈ 0 ‥ 65535 }\nspace Bit { axis size y ∈ 0 ‥ 2 }\nspace F = A → Bit\nmain { let inf n ← F.length() }";
+    analyze_ok_en(wider);
+    let huge = "space A { axis size x ∈ 0 ‥ 131072 }\nspace Bit { axis size y ∈ 0 ‥ 2 }\nspace F = A → Bit\n";
+    analyze_ok_en(huge);
+    let refused = analyze_source_en(&format!("{huge} main {{ let inf n ← F.length() }}"));
+    expect_diagnostic(&refused, DiagnosticId::SpaceCountBudgetExceeded);
+    let deferred = analyze_source_en(
+        "space D {\n axis size x ∈ 0 ‥ 65537\n with x ≡ 1\n}\nspace Bit { axis size y ∈ 0 ‥ 2 }\nspace F = D → Bit\nmain { let inf n ← F.length() }",
+    );
+    expect_diagnostic(&deferred, DiagnosticId::SpaceCountPredicateDeferred);
+    let symbolic = analyze_source_en(
+        "space A<size N> { axis size x ∈ 0 ‥ N }\nspace Bit { axis size y ∈ 0 ‥ 2 }\nspace F<size N> = A<size N> → Bit\nmain { let inf n ← F.length() }",
+    );
+    expect_diagnostic(&symbolic, DiagnosticId::SpaceCountUnresolved);
+    let unsupported = analyze_source_en(&format!(
+        "{prefix} main {{ let unsigned[64] n ← F.rank() }}"
+    ));
+    expect_diagnostic(&unsupported, DiagnosticId::SpaceMappingNotImplemented);
+}
+
+#[test]
 fn function_space_rejects_invalid_operands_and_cycles() {
     let unknown = analyze_source_la("spatium A {}\nspatium F = A → Missing\n");
     expect_diagnostic(&unknown, DiagnosticId::SpaceUnknown);

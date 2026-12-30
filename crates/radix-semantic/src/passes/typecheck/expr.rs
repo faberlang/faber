@@ -2666,6 +2666,18 @@ impl TypeChecker<'_> {
         &mut self,
         iter: &HirExpression,
     ) -> Option<TypeId> {
+        self.space_source_type(iter, false)
+    }
+
+    /// Permit mapping receivers for method dispatch; unsupported methods are refused there.
+    pub(in crate::passes::typecheck) fn space_method_source_type(
+        &mut self,
+        iter: &HirExpression,
+    ) -> Option<TypeId> {
+        self.space_source_type(iter, true)
+    }
+
+    fn space_source_type(&mut self, iter: &HirExpression, allow_mapping: bool) -> Option<TypeId> {
         let def_id = match &iter.kind {
             HirExpressionKind::Path(def_id) => *def_id,
             HirExpressionKind::Field(base, member) => {
@@ -2686,7 +2698,7 @@ impl TypeChecker<'_> {
         // through the selective-import index; the qualified arm above already resolved
         // its nominal definition, for which this is the identity.
         let space_def = self.resolver.bare_space_def_id(def_id)?;
-        if self.types.space_mapping(space_def).is_some() {
+        if !allow_mapping && self.types.space_mapping(space_def).is_some() {
             self.error_id(
                 SemanticErrorKind::TypeMismatch,
                 radix_diagnostics::DiagnosticId::SpaceMappingNotImplemented,

@@ -599,6 +599,20 @@ fn cli_parses_debug_hir_subcommand() {
 }
 
 #[test]
+fn cli_parses_debug_spaces_numeric_stdin() {
+    let parsed = Cli::try_parse_from(["faber", "debug", "spaces", "--numeric", "-"])
+        .expect("parse debug spaces");
+    let Some(crate::cli::Command::Debug(crate::cli::DebugArgs {
+        command: crate::cli::DebugCommand::Spaces(args),
+    })) = parsed.command
+    else {
+        panic!("expected debug spaces subcommand");
+    };
+    assert_eq!(args.input, "-");
+    assert!(args.numeric);
+}
+
+#[test]
 fn cli_parses_debug_air_subcommand() {
     let air = Cli::try_parse_from(["faber", "debug", "air", "main.fab"]).expect("parse debug air");
     let Some(crate::cli::Command::Debug(crate::cli::DebugArgs {

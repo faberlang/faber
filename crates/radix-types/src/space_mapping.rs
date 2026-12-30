@@ -15,6 +15,38 @@ use crate::space_count::SpaceCount;
 use crate::space_expr::{SpaceExprArena, SpaceExprId, SpaceExprLimit, SpaceMemberCount};
 use crate::{AppliedArg, DefId, IndexArithmeticError, IndexExpr, IndexId, SpaceRef, TypeTable};
 
+/// Maximum bits materialized for a numeric mapping count query.
+/// Describing and inspecting a larger exact expression remains possible.
+pub const NUMERIC_COUNT_BITS: u64 = 131_072;
+
+/// Why a numeric mapping count cannot be materialized.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MappingNumericError {
+    /// An operand or size-dependent extent remains unresolved.
+    Unresolved,
+    /// The admitted-member predicate has no exact count yet.
+    DeferredPredicate,
+    /// The exact integer exceeds the numeric materialization budget.
+    BudgetExceeded,
+}
+
+/// Materialize an admitted member count within the fixed numeric query budget.
+pub fn numeric_count(
+    space: &SpaceRef,
+    types: &mut TypeTable,
+) -> Result<SpaceCount, MappingNumericError> {
+    let mut arena = SpaceExprArena::default();
+    let count =
+        member_count(space, types, &mut arena).map_err(|_| MappingNumericError::Unresolved)?;
+    match count {
+        Some(SpaceMemberCount::Exact(id)) if arena.is_concrete(id) => arena
+            .materialize(id, NUMERIC_COUNT_BITS)
+            .ok_or(MappingNumericError::BudgetExceeded),
+        Some(SpaceMemberCount::Exact(_)) | None => Err(MappingNumericError::Unresolved),
+        Some(SpaceMemberCount::UnknownPredicate) => Err(MappingNumericError::DeferredPredicate),
+    }
+}
+
 /// Failure to resolve or count a mapping operand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MappingCountError {
