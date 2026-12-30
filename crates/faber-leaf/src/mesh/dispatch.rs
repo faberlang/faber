@@ -663,16 +663,35 @@ fn serve_close(args: &[Arg]) -> Result<Reply, LeafError> {
     }
 }
 
+const REPLY_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(250);
+
+fn recv_reply_ack(
+    route: &'static str,
+    rx: &mpsc::Receiver<Result<(), String>>,
+) -> Result<Reply, LeafError> {
+    match rx.recv_timeout(REPLY_ACK_TIMEOUT) {
+        Ok(Ok(())) => Ok(Reply::Unit),
+        Ok(Err(msg)) => Err(io_err(route, msg)),
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            Err(LeafError::unavailable(route, "mesh node stopped"))
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            Err(LeafError::unavailable(route, "mesh reply unconfirmed"))
+        }
+    }
+}
+
 fn serve_reply(args: &[Arg]) -> Result<Reply, LeafError> {
     const R: &str = "mesh:reply";
     let handle_id = arg_int(R, args, 0, "handle")?;
     let in_id = arg_int(R, args, 1, "in_id")?;
     let payload = args.get(2).map_or(Value::Nil, arg_to_value);
     let node = lookup_node(R, handle_id)?;
-    if !node.send_cmd(NodeCmd::Reply { in_id, payload }) {
+    let (tx, rx) = mpsc::channel();
+    if !node.send_cmd(NodeCmd::Reply { in_id, payload, tx }) {
         return Err(LeafError::unavailable(R, "mesh node stopped"));
     }
-    Ok(Reply::Unit)
+    recv_reply_ack(R, &rx)
 }
 
 fn serve_reply_error(args: &[Arg]) -> Result<Reply, LeafError> {
@@ -681,10 +700,11 @@ fn serve_reply_error(args: &[Arg]) -> Result<Reply, LeafError> {
     let in_id = arg_int(R, args, 1, "in_id")?;
     let message = arg_str(R, args, 2, "message")?.to_owned();
     let node = lookup_node(R, handle_id)?;
-    if !node.send_cmd(NodeCmd::ReplyError { in_id, message }) {
+    let (tx, rx) = mpsc::channel();
+    if !node.send_cmd(NodeCmd::ReplyError { in_id, message, tx }) {
         return Err(LeafError::unavailable(R, "mesh node stopped"));
     }
-    Ok(Reply::Unit)
+    recv_reply_ack(R, &rx)
 }
 
 fn serve_push_item(args: &[Arg]) -> Result<Reply, LeafError> {

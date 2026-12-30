@@ -100,8 +100,12 @@ impl NodeState {
             } => self.cmd_send(stream_id, payload, &tx),
             NodeCmd::FinishSend { stream_id, tx } => self.cmd_finish_send(stream_id, &tx),
             NodeCmd::Close { stream_id, tx } => self.cmd_close(stream_id, &tx),
-            NodeCmd::Reply { in_id, payload } => self.cmd_reply(in_id, payload),
-            NodeCmd::ReplyError { in_id, message } => self.cmd_reply_error(in_id, &message),
+            NodeCmd::Reply { in_id, payload, tx } => {
+                drop(tx.send(self.cmd_reply(in_id, payload)));
+            }
+            NodeCmd::ReplyError { in_id, message, tx } => {
+                drop(tx.send(self.cmd_reply_error(in_id, &message)));
+            }
             NodeCmd::PushItem { in_id, payload, tx } => self.cmd_push_item(in_id, payload, &tx),
             NodeCmd::Finish { in_id, tx } => self.cmd_finish(in_id, &tx),
             NodeCmd::GrantCredit { grants } => self.cmd_grant_credit(grants),
@@ -215,7 +219,12 @@ impl NodeState {
         tx.send(()).ok();
     }
 
-    pub(super) fn deliver_outbound_ok(&self, sink: OutboundReplySink, hops: u8, data: Value) {
+    pub(super) fn deliver_outbound_ok(
+        &self,
+        sink: OutboundReplySink,
+        hops: u8,
+        data: Value,
+    ) -> bool {
         match sink {
             OutboundReplySink::Event { req_id } => {
                 push_node_event(
@@ -228,14 +237,18 @@ impl NodeState {
                         ("data".to_owned(), data),
                     ]),
                 );
+                true
             }
-            OutboundReplySink::Sync { tx } => {
-                drop(tx.send(Ok(data)));
-            }
+            OutboundReplySink::Sync { tx } => tx.send(Ok(data)).is_ok(),
         }
     }
 
-    pub(super) fn deliver_outbound_err(&self, sink: OutboundReplySink, hops: u8, msg: &str) {
+    pub(super) fn deliver_outbound_err(
+        &self,
+        sink: OutboundReplySink,
+        hops: u8,
+        msg: &str,
+    ) -> bool {
         match sink {
             OutboundReplySink::Event { req_id } => {
                 push_node_event(
@@ -248,10 +261,9 @@ impl NodeState {
                         ("error".to_owned(), Value::Str(msg.to_owned())),
                     ]),
                 );
+                true
             }
-            OutboundReplySink::Sync { tx } => {
-                drop(tx.send(Err(msg.to_owned())));
-            }
+            OutboundReplySink::Sync { tx } => tx.send(Err(msg.to_owned())).is_ok(),
         }
     }
 
@@ -323,10 +335,15 @@ impl NodeState {
         }
     }
 
-    fn cmd_reply(&mut self, in_id: i64, payload: Value) {
+    // Ok(()) confirms only local acceptance into the reactor queue/outbound buffer,
+    // not that the remote peer received the reply.
+    fn cmd_reply(&mut self, in_id: i64, payload: Value) -> Result<(), String> {
         if let Some(sink) = self.local_loopback.remove(&in_id) {
-            self.deliver_outbound_ok(sink, 0, payload);
-            return;
+            return if self.deliver_outbound_ok(sink, 0, payload) {
+                Ok(())
+            } else {
+                Err("peer_disconnected".to_owned())
+            };
         }
         if let Some(ls) = self.local_loopback_streams.remove(&in_id) {
             self.stream_to_target.remove(&ls.stream_id);
@@ -351,31 +368,39 @@ impl NodeState {
                     ("hops".to_owned(), Value::Int(0)),
                 ]),
             );
-            return;
+            return Ok(());
         }
-        if let Some(req) = self.inbound_reqs.remove(&in_id) {
-            if let Some(c) = self.conns.get_mut(&req.cid) {
-                c.active_inbound.remove(&req.conv_id);
-            }
-            let frame = RawFrame {
-                kind: FrameKind::Item,
-                flags: FLAG_END_STREAM,
-                ttl: CALL_TTL,
-                hops: req.hops,
-                conv_id: req.conv_id,
-                seq: req.seq.saturating_add(1),
-                deadline_ms: 0,
-                route: String::new(),
-                payload: encode_value_vec(&payload),
-            };
-            self.send_frame_to_cid(req.cid, &frame);
+        let Some(req) = self.inbound_reqs.remove(&in_id) else {
+            return Err(format!("unknown_inbound: {in_id}"));
+        };
+        if let Some(c) = self.conns.get_mut(&req.cid) {
+            c.active_inbound.remove(&req.conv_id);
+        }
+        let frame = RawFrame {
+            kind: FrameKind::Item,
+            flags: FLAG_END_STREAM,
+            ttl: CALL_TTL,
+            hops: req.hops,
+            conv_id: req.conv_id,
+            seq: req.seq.saturating_add(1),
+            deadline_ms: 0,
+            route: String::new(),
+            payload: encode_value_vec(&payload),
+        };
+        if self.try_send_frame_to_cid(req.cid, &frame) {
+            Ok(())
+        } else {
+            Err("peer_disconnected".to_owned())
         }
     }
 
-    fn cmd_reply_error(&mut self, in_id: i64, message: &str) {
+    fn cmd_reply_error(&mut self, in_id: i64, message: &str) -> Result<(), String> {
         if let Some(sink) = self.local_loopback.remove(&in_id) {
-            self.deliver_outbound_err(sink, 0, message);
-            return;
+            return if self.deliver_outbound_err(sink, 0, message) {
+                Ok(())
+            } else {
+                Err("peer_disconnected".to_owned())
+            };
         }
         if let Some(ls) = self.local_loopback_streams.remove(&in_id) {
             self.stream_to_target.remove(&ls.stream_id);
@@ -388,13 +413,18 @@ impl NodeState {
                     ("error".to_owned(), Value::Str(message.to_owned())),
                 ]),
             );
-            return;
+            return Ok(());
         }
-        if let Some(req) = self.inbound_reqs.remove(&in_id) {
-            if let Some(c) = self.conns.get_mut(&req.cid) {
-                c.active_inbound.remove(&req.conv_id);
-            }
-            self.send_error_frame(req.cid, req.conv_id, req.hops, message);
+        let Some(req) = self.inbound_reqs.remove(&in_id) else {
+            return Err(format!("unknown_inbound: {in_id}"));
+        };
+        if let Some(c) = self.conns.get_mut(&req.cid) {
+            c.active_inbound.remove(&req.conv_id);
+        }
+        if self.try_send_error_frame(req.cid, req.conv_id, req.hops, message) {
+            Ok(())
+        } else {
+            Err("peer_disconnected".to_owned())
         }
     }
 }

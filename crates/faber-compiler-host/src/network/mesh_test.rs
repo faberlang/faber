@@ -821,3 +821,298 @@ fn mesh_pending_overflow_pagination_cancel_and_stop() {
     ));
     handle.shutdown_all();
 }
+
+#[cfg(unix)]
+#[test]
+fn mesh_reply_rejects_unknown_duplicate_cancelled_and_races_cleanly() {
+    use std::sync::{Arc, Barrier};
+
+    let (dispatch, handle) = test_dispatch();
+    let server = call_json(
+        &dispatch,
+        "mesh_node_start",
+        json!({
+            "routes": ["@test/ack:ask"],
+            "notify_on_request": false
+        }),
+    );
+    let server_handle = server["handle"].as_i64().unwrap();
+    let server_node_id = server["node_id"].as_u64().unwrap();
+    let server_addr = server["addr"].as_str().unwrap().to_owned();
+
+    // Unknown ID is rejected.
+    let unknown = dispatch.call_tool(
+        "mesh_reply",
+        &json!({
+            "handle": server_handle,
+            "inbound_request_id": 4242,
+            "payload": { "ok": true }
+        }),
+    );
+    assert!(
+        unknown.starts_with("error:"),
+        "expected rejection for unknown ID, got: {unknown}"
+    );
+
+    let raw_client = start_raw_leaf_client(
+        110,
+        server_handle,
+        server_node_id,
+        &server_addr,
+        "@test/ack:ask",
+    );
+
+    // 1. Live success reply, followed by duplicate rejection.
+    faber_leaf::serve(
+        "mesh:call_async",
+        &[
+            Arg::Int(raw_client),
+            Arg::Int(1),
+            Arg::Str("@test/ack:ask".to_owned()),
+            Arg::Str("first".to_owned()),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    let snap = wait_for_events(&dispatch, server_handle, true, |s| {
+        s["node"]["pending_requests"].as_u64() == Some(1)
+    });
+    let in_ok = snap["events"][0]["in_id"].as_i64().unwrap();
+    let replied = call_json(
+        &dispatch,
+        "mesh_reply",
+        json!({
+            "handle": server_handle,
+            "inbound_request_id": in_ok,
+            "payload": { "ok": true }
+        }),
+    );
+    assert_eq!(replied["replied"], true);
+    let dup = dispatch.call_tool(
+        "mesh_reply",
+        &json!({
+            "handle": server_handle,
+            "inbound_request_id": in_ok,
+            "payload": { "dup": true }
+        }),
+    );
+    assert!(
+        dup.starts_with("error:"),
+        "expected rejection for duplicate reply, got: {dup}"
+    );
+
+    // 2. Live error reply, followed by duplicate error rejection.
+    faber_leaf::serve(
+        "mesh:call_async",
+        &[
+            Arg::Int(raw_client),
+            Arg::Int(2),
+            Arg::Str("@test/ack:ask".to_owned()),
+            Arg::Str("second".to_owned()),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    let snap = wait_for_events(&dispatch, server_handle, true, |s| {
+        s["node"]["pending_requests"].as_u64() == Some(1)
+    });
+    let in_err = snap["events"][0]["in_id"].as_i64().unwrap();
+    let replied_err = call_json(
+        &dispatch,
+        "mesh_reply",
+        json!({
+            "handle": server_handle,
+            "inbound_request_id": in_err,
+            "error": "nope"
+        }),
+    );
+    assert_eq!(replied_err["replied"], true);
+    let dup_err = dispatch.call_tool(
+        "mesh_reply",
+        &json!({
+            "handle": server_handle,
+            "inbound_request_id": in_err,
+            "error": "dup"
+        }),
+    );
+    assert!(
+        dup_err.starts_with("error:"),
+        "expected rejection for duplicate error reply, got: {dup_err}"
+    );
+
+    // 3. Race two concurrent mesh_reply calls on one live request: exactly one wins.
+    faber_leaf::serve(
+        "mesh:call_async",
+        &[
+            Arg::Int(raw_client),
+            Arg::Int(3),
+            Arg::Str("@test/ack:ask".to_owned()),
+            Arg::Str("race".to_owned()),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    let snap = wait_for_events(&dispatch, server_handle, true, |s| {
+        s["node"]["pending_requests"].as_u64() == Some(1)
+    });
+    let in_race = snap["events"][0]["in_id"].as_i64().unwrap();
+    let barrier = Arc::new(Barrier::new(2));
+    let d1 = dispatch.clone();
+    let b1 = Arc::clone(&barrier);
+    let t1 = std::thread::spawn(move || {
+        b1.wait();
+        d1.call_tool(
+            "mesh_reply",
+            &json!({
+                "handle": server_handle,
+                "inbound_request_id": in_race,
+                "payload": { "winner": "ok" }
+            }),
+        )
+    });
+    let d2 = dispatch.clone();
+    let b2 = Arc::clone(&barrier);
+    let t2 = std::thread::spawn(move || {
+        b2.wait();
+        d2.call_tool(
+            "mesh_reply",
+            &json!({
+                "handle": server_handle,
+                "inbound_request_id": in_race,
+                "error": "winner-err"
+            }),
+        )
+    });
+    let o1 = t1.join().unwrap();
+    let o2 = t2.join().unwrap();
+    let ok_count = usize::from(!o1.starts_with("error:")) + usize::from(!o2.starts_with("error:"));
+    assert_eq!(ok_count, 1, "race outputs: o1={o1}, o2={o2}");
+
+    // 4. Cancelled request rejects mesh_reply and stays replied=false, cancelled=true.
+    faber_leaf::serve(
+        "mesh:call_async",
+        &[
+            Arg::Int(raw_client),
+            Arg::Int(4),
+            Arg::Str("@test/ack:ask".to_owned()),
+            Arg::Str("cancel-me".to_owned()),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    let snap = wait_for_events(&dispatch, server_handle, true, |s| {
+        s["node"]["pending_requests"].as_u64() == Some(1)
+    });
+    let in_cancel = snap["events"][0]["in_id"].as_i64().unwrap();
+    assert_eq!(
+        faber_leaf::serve("mesh:cancel_call", &[Arg::Int(raw_client), Arg::Int(4)])
+            .unwrap()
+            .unwrap(),
+        Reply::Bool(true)
+    );
+    wait_for_events(&dispatch, server_handle, true, |s| {
+        s["node"]["pending_requests"].as_u64() == Some(0)
+    });
+    let late = dispatch.call_tool(
+        "mesh_reply",
+        &json!({
+            "handle": server_handle,
+            "inbound_request_id": in_cancel,
+            "payload": { "late": true }
+        }),
+    );
+    assert!(
+        late.starts_with("error:"),
+        "expected rejection for cancelled ID, got: {late}"
+    );
+    let history = call_json(
+        &dispatch,
+        "mesh_events",
+        json!({ "handle": server_handle, "pending_only": false, "limit": 50 }),
+    );
+    let cancel_ev = history["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["in_id"].as_i64() == Some(in_cancel))
+        .expect("cancelled event present");
+    assert_eq!(cancel_ev["replied"], false);
+    assert_eq!(cancel_ev["cancelled"], true);
+
+    // 5. Concurrent mesh_reply + mesh_node_stop does not deadlock and never marks rejected reply as replied.
+    faber_leaf::serve(
+        "mesh:call_async",
+        &[
+            Arg::Int(raw_client),
+            Arg::Int(5),
+            Arg::Str("@test/ack:ask".to_owned()),
+            Arg::Str("shutdown-race".to_owned()),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    let snap = wait_for_events(&dispatch, server_handle, true, |s| {
+        s["node"]["pending_requests"].as_u64() == Some(1)
+    });
+    let in_stop = snap["events"][0]["in_id"].as_i64().unwrap();
+    let stop_barrier = Arc::new(Barrier::new(2));
+    let ds = dispatch.clone();
+    let bs = Arc::clone(&stop_barrier);
+    let ts = std::thread::spawn(move || {
+        bs.wait();
+        ds.call_tool("mesh_node_stop", &json!({ "handle": server_handle }))
+    });
+    let dr = dispatch.clone();
+    let br = Arc::clone(&stop_barrier);
+    let tr = std::thread::spawn(move || {
+        br.wait();
+        dr.call_tool(
+            "mesh_reply",
+            &json!({
+                "handle": server_handle,
+                "inbound_request_id": in_stop,
+                "payload": { "during_stop": true }
+            }),
+        )
+    });
+    let stop_res = ts.join().unwrap();
+    let reply_res = tr.join().unwrap();
+    assert!(
+        !stop_res.starts_with("error:"),
+        "expected clean stop without deadlock, got: {stop_res}"
+    );
+    let after_stop = call_json(
+        &dispatch,
+        "mesh_events",
+        json!({ "handle": server_handle, "pending_only": false, "limit": 50 }),
+    );
+    let stop_ev = after_stop["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["in_id"].as_i64() == Some(in_stop))
+        .expect("shutdown-race event present");
+    if reply_res.starts_with("error:") {
+        assert_eq!(stop_ev["replied"], false);
+    } else {
+        assert_eq!(stop_ev["replied"], true);
+        assert_eq!(stop_ev["cancelled"], false);
+    }
+
+    // Explicit post-stop rejection leaves state stopped and never marks replied.
+    let post_stop = dispatch.call_tool(
+        "mesh_reply",
+        &json!({
+            "handle": server_handle,
+            "inbound_request_id": in_stop,
+            "payload": { "after_stop": true }
+        }),
+    );
+    assert!(
+        post_stop.starts_with("error:"),
+        "expected post-stop rejection, got: {post_stop}"
+    );
+
+    drop(faber_leaf::serve("mesh:stop_node", &[Arg::Int(raw_client)]));
+    handle.shutdown_all();
+}
