@@ -329,3 +329,108 @@ fn policy_float_extrema_and_math_methods_check_and_lower() {
     with_check_lowered_package_mir(&config, &entry, &seams, |_| ())
         .unwrap_or_else(|errors| panic!("policy-float cell math checks and lowers: {errors:?}"));
 }
+
+#[test]
+fn wide_space_runtime_lookup_round_trip() {
+    let axes = (0..32)
+        .map(|i| format!("    axis size a{i} ∈ 0 ‥ 4294967296\n"))
+        .collect::<String>();
+    let count = (0..32).fold(handroll::Magnus::from_u128(1), |value, _| {
+        value * handroll::Magnus::from_u128(1_u128 << 32)
+    });
+    let last = (&count - &handroll::Magnus::from_u128(1)).to_string();
+    let source = format!(
+        "space Huge {{\n{axes}}}\n\
+         space Small {{ axis size a ∈ 0 ‥ 8\n axis size b ∈ 0 ‥ 8\n axis size c ∈ 0 ‥ 8\n axis size d ∈ 0 ‥ 8\n }}\n\
+         space Four {{ axis size a ∈ 0 ‥ 4294967296\n axis size b ∈ 0 ‥ 4294967296\n axis size c ∈ 0 ‥ 4294967296\n axis size d ∈ 0 ‥ 4294967296\n }}\n\
+         fn compare(unsigned[129] n) {{\n let _ a ← Small[n]\n let _ b ← Four[n]\n\
+         assert a.a ≡ b.a\n assert a.b ≡ b.b\n assert a.c ≡ b.c\n assert a.d ≡ b.d\n\
+         print Small.ordinal(a)\n print Four.ordinal(b)\n }}\n\
+         fn probe(unsigned[1025] n) {{\n\
+         let _ p ← Huge[n]\n\
+         let unsigned[1024] ord ← Huge.ordinal(p)\n\
+         print p.a27\n print p.a31\n print ord\n print Huge.indices(p)[27]\n }}\n\
+         main {{\n probe(0)\n let unsigned[1025] n ← 340282366920938463463374607431768211461\n probe(n)\n probe({last})\n print Huge.capacity()\n compare(5)\n let _ fixed ← Four[340282366920938463463374607431768211455]\n print Four.ordinal(fixed)\n }}\n"
+    );
+    let (_dir, entry) = package("wide-space-lookup", &source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert_eq!(
+        out.assert_ok(),
+        &[
+            "0",
+            "0",
+            "0",
+            "0",
+            "1",
+            "5",
+            "340282366920938463463374607431768211461",
+            "1",
+            "4294967295",
+            "4294967295",
+            last.as_str(),
+            "4294967295",
+            count.to_string().as_str(),
+            "5",
+            "5",
+            "340282366920938463463374607431768211455"
+        ]
+    );
+    let out_of_bounds = format!(
+        "space Huge {{\n{axes}}}\nfn probe(unsigned[1025] n) {{\n let _ p ← Huge[n]\n print p.a0\n }}\nmain {{ probe(Huge.capacity()) }}\n"
+    );
+    let (_dir, entry) = package("wide-space-one-past", &out_of_bounds);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert!(
+        !out.prepare_failed && out.exit_code == Some(70) && !out.stderr.is_empty(),
+        "one past the end must trap at execution: {out:?}"
+    );
+}
+
+#[test]
+fn empty_space_lookup_traps_at_runtime() {
+    let source = "space Empty { axis size x ∈ 0 ‥ 0 }\n\
+        fn probe(signed i) {\n let _ p ← Empty[i]\n print p.x\n }\n\
+        main { probe(0) }\n";
+    let (_dir, entry) = package("empty-space-lookup", source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert!(
+        !out.prepare_failed && out.exit_code == Some(70) && !out.stderr.is_empty(),
+        "empty lookup must trap during execution: {out:?}"
+    );
+}
+
+#[test]
+fn filtered_space_compact_ordinal_skips_hole() {
+    let source = "space Grid {\n\
+        axis size x ∈ [2, 4, 8]\n\
+        axis size y ∈ [1, 3, 4]\n\
+        without x ≡ 4 and y ≡ 3\n\
+        }\n\
+        fn probe(signed i) {\n\
+        let _ p ← Grid[i]\n\
+        print p.x\n print p.y\n print Grid.ordinal(p)\n\
+        print Grid.indices(p)[0]\n print Grid.indices(p)[1]\n\
+        }\n\
+        main { probe(4) }\n";
+    let (_dir, entry) = package("filtered-space-ordinal", source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert_eq!(out.assert_ok(), &["4", "4", "4", "1", "2"]);
+}
+
+#[test]
+fn wide_space_negative_ordinal_traps() {
+    let axes = (0..4)
+        .map(|i| format!("    axis size a{i} ∈ 0 ‥ 4294967296\n"))
+        .collect::<String>();
+    let source = format!(
+        "space Wide {{\n{axes}}}\n\
+         fn probe(inf n) {{\n let _ p ← Wide[n]\n print p.a0\n }}\n\
+         main {{ probe(-1) }}\n"
+    );
+    let (_dir, entry) = package("wide-space-negative", &source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert!(
+        !out.prepare_failed && out.exit_code == Some(70) && !out.stderr.is_empty(),
+        "a negative ordinal must trap at execution: {out:?}"
+    );
+}

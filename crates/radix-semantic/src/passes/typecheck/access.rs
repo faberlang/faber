@@ -452,6 +452,19 @@ impl TypeChecker<'_> {
                     index_span,
                 );
             }
+            // Host wide space decoding uses an unbounded intermediate even when the
+            // source index has a fixed width. Ensure that carrier is interned for MIR.
+            if self
+                .types
+                .space_domain(def_id)
+                .and_then(|domain| domain.capacity(self.types).ok().flatten())
+                .is_some_and(|capacity| {
+                    capacity > radix_types::space_count::SpaceCount::from(i64::MAX as u128)
+                })
+            {
+                self.types
+                    .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
+            }
             return self.types.point(radix_types::SpaceRef::Named(def_id));
         }
         // Lane reads return the element, not an option, even at parametric
@@ -1550,6 +1563,20 @@ impl TypeChecker<'_> {
         }
         let idx_ty = match self.check_tuple_key_bracket(resolved, index) {
             Some(ty) => ty,
+            None if matches!(self.types.get(payload), Type::Space(_))
+                && matches!(
+                    index.kind,
+                    HirExpressionKind::Literal(HirLiteral::Int(_) | HirLiteral::BigInt(_))
+                )
+                && matches!(self.types.get(payload), Type::Space(id) if self.types.space_domain(*id)
+                    .and_then(|domain| domain.capacity(self.types).ok().flatten())
+                    .is_some_and(|capacity| capacity > radix_types::space_count::SpaceCount::from(i64::MAX as u128))) =>
+            {
+                let inf = self
+                    .types
+                    .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
+                self.check_expr_with_expected(index, Some(inf))
+            }
             None if matches!(self.types.get(payload), Type::Tensor(..))
                 && matches!(
                     index.kind,

@@ -338,6 +338,22 @@ impl FunctionBuilder<'_> {
         let Type::Space(space) = self.normalized_type(object.ty?).clone() else {
             return None;
         };
+        let Some(spec) = self.types.space_domain(space).cloned() else {
+            self.errors
+                .push(MirError::not_yet(expr.span, "space lookup requires a concrete domain"));
+            return None;
+        };
+        let wide_layout = match radix_types::space::SpaceWideDenseLayout::from_spec(&spec, self.types) {
+            Ok(layout) => layout,
+            Err(_) => {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "space lookup requires a concrete domain"));
+                return None;
+            }
+        };
+        if wide_layout.capacity > radix_types::space_count::SpaceCount::from(i64::MAX as u128) {
+            return self.lower_wide_space_lookup(&spec, &wide_layout, index, expr);
+        }
         let descriptor = match SpaceLoweringDescriptor::from_space_def(space, self.types) {
             Some(Ok(value)) => value,
             _ => {
@@ -355,8 +371,8 @@ impl FunctionBuilder<'_> {
             }
         };
         if capacity == 0 {
-            // Evaluate the ordinal before the guaranteed trap, then continue lowering
-            // in a detached block without constructing a point value.
+            // Evaluate the ordinal before the guaranteed trap. Keep subsequent lowering
+            // in the same block: a detached continuation fails MIR reachability validation.
             self.lower_expr_value(index)?;
             let never = MirType::semantic(self.types.primitive(Primitive::Never));
             self.append_stmt(MirStatement {
@@ -372,9 +388,6 @@ impl FunctionBuilder<'_> {
                 },
                 span: expr.span,
             });
-            self.terminate_current(MirTerminatorKind::Unreachable, expr.span);
-            let detached = self.fresh_block(expr.span);
-            self.switch_to(detached);
             let point_ty = self.expr_ty(expr)?;
             let local = self.next_local_id();
             self.storage.locals.push(MirLocalDecl {
@@ -537,6 +550,123 @@ impl FunctionBuilder<'_> {
             self.assign(MirPlace::local(dense), next, index_ty, expr.span);
             self.terminate_current(MirTerminatorKind::Goto(condition), expr.span);
             self.switch_to(found);
+        }
+        let fields = axis_places
+            .into_iter()
+            .map(|place| MirAggregateItem::Operand(MirOperand::Place(place)))
+            .collect();
+        let point_ty = self.expr_ty(expr)?;
+        Some(self.construct_temp(
+            MirAggregateKind::Point,
+            MirAggregateFields::Ordered(fields),
+            point_ty,
+            expr.span,
+        ))
+    }
+
+    fn lower_wide_space_lookup(
+        &mut self,
+        spec: &radix_types::SpaceDomainSpec,
+        layout: &radix_types::space::SpaceWideDenseLayout,
+        index: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        if spec.predicate.constant_bool(Some(self.types)) != Some(true) {
+            self.errors
+                .push(MirError::not_yet(expr.span, "wide filtered space ordinal lookup"));
+            return None;
+        }
+        let inf_id = self
+            .types
+            .find_sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf)?;
+        let inf_ty = MirType::semantic(inf_id);
+        let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let source_ty = self.expr_ty(index)?;
+        let source = self.lower_expr_value(index)?;
+        let ordinal = self.convert_space_operand(source, source_ty.semantic_id(), inf_ty, index.span)?;
+        let ordinal = self.assign_temp(MirValueKind::Operand(ordinal), inf_ty, index.span);
+        let zero = self.assign_temp(
+            MirValueKind::Operand(MirOperand::Constant(crate::lower::inf_literal_constant("0"))),
+            inf_ty,
+            expr.span,
+        );
+        let limit = self.assign_temp(
+            MirValueKind::Operand(MirOperand::Constant(crate::lower::inf_literal_constant(
+                &layout.capacity.to_string(),
+            ))),
+            inf_ty,
+            expr.span,
+        );
+        let nonnegative = self.binary_temp(MirBinOp::GtEq, ordinal.clone(), zero, bool_ty, expr.span);
+        let check_upper = self.fresh_block(expr.span);
+        let decode = self.fresh_block(expr.span);
+        let trap = self.fresh_block(expr.span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: nonnegative, then_block: check_upper, else_block: trap },
+            expr.span,
+        );
+        self.switch_to(check_upper);
+        let in_bounds = self.binary_temp(MirBinOp::Lt, ordinal.clone(), limit, bool_ty, expr.span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: in_bounds, then_block: decode, else_block: trap },
+            expr.span,
+        );
+        self.switch_to(trap);
+        let never = MirType::semantic(self.types.primitive(Primitive::Never));
+        self.append_stmt(MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: None,
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Panic,
+                    args: vec![MirOperand::Constant(MirConstant::String(
+                        self.context.diagnostics.point_membership_failed,
+                    ))],
+                    return_ty: never,
+                },
+            },
+            span: expr.span,
+        });
+        self.terminate_current(MirTerminatorKind::Unreachable, expr.span);
+        self.switch_to(decode);
+        let mut axis_places = Vec::with_capacity(layout.extents.len());
+        for (axis_index, ((axis, &extent), stride)) in spec
+            .axes
+            .iter()
+            .zip(&layout.extents)
+            .zip(&layout.strides)
+            .enumerate()
+        {
+            let Ok(extent) = i64::try_from(extent) else {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "space axis extent exceeds host index range"));
+                return None;
+            };
+            let mut position = ordinal.clone();
+            if *stride != radix_types::space_count::SpaceCount::ONE {
+                let divisor = self.assign_temp(
+                    MirValueKind::Operand(MirOperand::Constant(crate::lower::inf_literal_constant(
+                        &stride.to_string(),
+                    ))),
+                    inf_ty,
+                    expr.span,
+                );
+                position = self.binary_temp(MirBinOp::Div, position, divisor, inf_ty, expr.span);
+            }
+            if axis_index != 0 {
+                let modulus = self.assign_temp(
+                    MirValueKind::Operand(MirOperand::Constant(crate::lower::inf_literal_constant(
+                        &extent.to_string(),
+                    ))),
+                    inf_ty,
+                    expr.span,
+                );
+                position = self.binary_temp(MirBinOp::Mod, position, modulus, inf_ty, expr.span);
+            }
+            let position = self.convert_space_operand(position, inf_id, int_ty, expr.span)?;
+            let value = self.lower_space_axis_from(axis, position, int_ty.semantic_id(), extent, expr.span)?;
+            let local = self.alloc_point_coord_local(MirType::semantic(axis.ty), value, expr.span);
+            axis_places.push(MirPlace::local(local));
         }
         let fields = axis_places
             .into_iter()

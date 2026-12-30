@@ -5,6 +5,77 @@ use crate::lower::space::SpaceLoweringDescriptor;
 use radix_types::{SpaceAxisDomain, SpaceAxisSpec, SpaceAxisValue};
 
 impl FunctionBuilder<'_> {
+    pub(super) fn lower_wide_space_point_query(
+        &mut self,
+        spec: &radix_types::SpaceDomainSpec,
+        layout: &radix_types::space::SpaceWideDenseLayout,
+        point: &HirExpression,
+        expr: &HirExpression,
+        indices: bool,
+    ) -> Option<MirOperand> {
+        if self.is_device_lowering() || (!indices && spec.predicate.constant_bool(Some(self.types)) != Some(true)) {
+            self.errors
+                .push(MirError::not_yet(expr.span, "wide filtered or device space point query"));
+            return None;
+        }
+        let point_ty = self.expr_ty(point)?;
+        let value = self.lower_expr_value(point)?;
+        let place = self.assign_temp_place(MirValueKind::Operand(value), point_ty, point.span);
+        let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
+        let mut positions = Vec::with_capacity(layout.extents.len());
+        for (axis, extent) in spec.axes.iter().zip(&layout.extents) {
+            if i64::try_from(*extent).is_err() {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "space axis extent exceeds host index range"));
+                return None;
+            }
+            let mut coordinate = place.clone();
+            coordinate.projections.push(MirProjection::Field(axis.name));
+            positions.push(self.lower_space_axis_position(axis, MirOperand::Place(coordinate), *extent, expr.span)?);
+        }
+        if indices {
+            let fields = positions
+                .into_iter()
+                .map(MirAggregateItem::Operand)
+                .collect();
+            let ty = self.expr_ty(expr)?;
+            return Some(self.construct_temp(
+                MirAggregateKind::Array,
+                MirAggregateFields::Ordered(fields),
+                ty,
+                expr.span,
+            ));
+        }
+        let inf_id = self
+            .types
+            .find_sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf)?;
+        let inf_ty = MirType::semantic(inf_id);
+        let mut dense = self.assign_temp(
+            MirValueKind::Operand(MirOperand::Constant(crate::lower::inf_literal_constant("0"))),
+            inf_ty,
+            expr.span,
+        );
+        for (position, stride) in positions.into_iter().zip(&layout.strides) {
+            let position = self.convert_space_operand(position, int_ty.semantic_id(), inf_ty, expr.span)?;
+            let position = self.assign_temp(MirValueKind::Operand(position), inf_ty, expr.span);
+            let term = if *stride == radix_types::space_count::SpaceCount::ONE {
+                position
+            } else {
+                let stride = self.assign_temp(
+                    MirValueKind::Operand(MirOperand::Constant(crate::lower::inf_literal_constant(
+                        &stride.to_string(),
+                    ))),
+                    inf_ty,
+                    expr.span,
+                );
+                self.binary_temp(MirBinOp::Mul, position, stride, inf_ty, expr.span)
+            };
+            dense = self.binary_temp(MirBinOp::Add, dense, term, inf_ty, expr.span);
+        }
+        let result = self.expr_ty(expr)?;
+        self.convert_space_operand(dense, inf_id, result, expr.span)
+    }
+
     pub(super) fn lower_space_point_query(
         &mut self,
         descriptor: &SpaceLoweringDescriptor,
@@ -39,9 +110,6 @@ impl FunctionBuilder<'_> {
                 },
                 span: expr.span,
             });
-            self.terminate_current(MirTerminatorKind::Unreachable, expr.span);
-            let detached = self.fresh_block(expr.span);
-            self.switch_to(detached);
             let ty = self.expr_ty(expr)?;
             let local = self.next_local_id();
             self.storage

@@ -3608,7 +3608,7 @@ fn resolve_return_type(
                 return checker.types.sized_numeric(Primitive::Int, width);
             }
             if entry.receiver == IntrinsicReceiver::Space
-                && matches!(entry.faber_name, "capacitas" | "longitudo")
+                && matches!(entry.faber_name, "capacitas" | "longitudo" | "ordinalis")
                 && let Some(Type::Space(def_id)) = ctx.receiver_ty.map(|ty| checker.types.get(ty))
                 && let Some(spec) = checker.types.space_domain(*def_id)
             {
@@ -3621,10 +3621,20 @@ fn resolve_return_type(
                 } else {
                     spec.capacity(checker.types).ok().flatten()
                 };
+                // An ordinal is at most capacity minus one, not the capacity itself.
+                let exact = if entry.faber_name == "ordinalis" {
+                    exact.map(|n| {
+                        n.checked_sub(&radix_types::space_count::SpaceCount::ONE)
+                            .unwrap_or(radix_types::space_count::SpaceCount::ZERO)
+                    })
+                } else {
+                    exact
+                };
                 let count = exact
                     .clone()
                     .or_else(|| spec.capacity(checker.types).ok().flatten());
-                if let Some(exact) = exact
+                if entry.faber_name != "ordinalis"
+                    && let Some(exact) = exact
                     && let Some(width) = ctx.expected_ty.and_then(|ty| checker.plain_int_width(ty))
                     && let Some((_, max)) = width.integer_bounds_magnus()
                     && exact.to_magnus() > max
@@ -3632,6 +3642,11 @@ fn resolve_return_type(
                     checker.number_literal_out_of_range(span);
                 }
                 if let Some(count) = count {
+                    if entry.faber_name == "ordinalis" {
+                        checker
+                            .types
+                            .sized_numeric(Primitive::Int, NumericWidth::Inf);
+                    }
                     if count.to_u128().is_some_and(|n| n <= i64::MAX as u128) {
                         return checker.number_type();
                     }
