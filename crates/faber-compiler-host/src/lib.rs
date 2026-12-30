@@ -34,6 +34,7 @@ mod cli_tool;
 mod handles;
 
 pub mod history;
+pub mod history_lookup;
 
 pub mod hosted;
 pub mod network;
@@ -119,6 +120,10 @@ impl ToolInvocation {
 /// [`CliDispatch::call_tool`] — the same registration shape as
 /// in-process emitters (`faber-emitter-api`).
 pub trait AgentTool: Send + Sync {
+    /// Session-bound tools may refuse automatic inheritance by child dispatches.
+    fn inherit_to_child(&self) -> bool {
+        true
+    }
     /// The tool's catalog definition (name, description, schema,
     /// annotations). The name determines the route via
     /// [`route_for_tool`]. The definition must remain stable after registration.
@@ -476,6 +481,9 @@ impl CliDispatch {
         let effective_read_only = self.inner.read_only || child_read_only;
         let child_registry = Arc::new(ToolRegistry::new());
         for tool in self.inner.registry.all() {
+            if !tool.inherit_to_child() {
+                continue;
+            }
             let def = tool.definition();
             if matches!(
                 def.name.as_str(),
