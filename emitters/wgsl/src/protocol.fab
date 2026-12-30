@@ -5,18 +5,13 @@ locale = "en"
 # External emitter plugin protocol helpers for `faber-emit-wgsl`.
 
 import from "norma:console"
+import from "norma:hir/envelope"
 
 @ public
 const string TARGET = "wgsl"
 
 @ public
 const string OUTPUT_EXT = "wgsl"
-
-@ public
-const signed HIR_SCHEMA = 169
-
-@ public
-const string HIR_SHAPE_HASH = "8636301201451487047"
 
 @ public
 const string ISSUE_UNSUPPORTED = "wgsl_target_unsupported"
@@ -39,9 +34,9 @@ fn capabilities_json() → string {
   "supports_run": false,
   "input_tiers": ["hir"],
   "schema_versions": {
-    "hir": 169
+    "hir": §
   }
-}»
+}»(envelope.schema_version())
 }
 
 @ public

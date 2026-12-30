@@ -4,6 +4,7 @@ locale = "en"
 +++ faber
 # WebGPU Shading Language (.wgsl) source emitter over canonical `+++ sexp hir`.
 
+import from "norma:hir/envelope"
 import from "norma:sexp"
 
 import from "./hir"
@@ -718,8 +719,14 @@ fn emit_stmt_kind(mut Emitter em, string ktag, list<signed> kks, string indent) 
             return ["§return;"(indent)]
         }
         case "expr", "expression" { return emit_expr_stmt(mut em, kks[1], indent) }
-        case "break" { return ["§break;"(indent)] }
-        case "continue" { return ["§continue;"(indent)] }
+        case "break", "continue" {
+            if kks.length() ≻ 1 {
+                em.fail(protocol.ISSUE_NOT_YET, "targeted §"(ktag), "unsupported on target wgsl: targeted `§ at [...]` jump"(ktag))
+                return []
+            }
+
+            return ["§§;"(indent, ktag)]
+        }
         default {
             em.fail(protocol.ISSUE_NOT_YET, "statement §"(ktag), "unsupported on target wgsl: statement `§`"(ktag))
             return []
@@ -959,18 +966,31 @@ fn assemble_module(list<string> type_defs, list<string> const_defs, list<string>
     return out.join("\n") + "\n"
 }
 
+fn validate_header_node(sexp.Tree tree, signed root) → EmitOutput {
+    let signed header ← hir.find_child_by_tag(tree, root, "header")
+
+    if header ≺ 0 then return emit_err("wgsl_schema_error", "hir schema", "missing (header ...) section; expected schema §"(envelope.schema_version()))
+
+    do {
+        envelope.verify_header_version(tree, header)
+    }
+    catch err {
+        match err {
+            case UnsupportedSchema let reason then return emit_err("wgsl_schema_error", "hir schema", "§; expected schema §"(reason, envelope.schema_version()))
+            case UnsupportedShape let reason then return emit_err("wgsl_schema_error", "hir schema", "§; expected shape §"(reason, envelope.shape_hash()))
+            case Malformed let reason, ? then return emit_err("wgsl_schema_error", "hir schema", reason)
+            case _ then return emit_err("wgsl_schema_error", "hir schema", "unsupported HIR schema or wire shape; expected schema §"(envelope.schema_version()))
+        }
+    }
+
+    return EmitOutput { ok ← true, code ← "", err_issue ← "", err_shape ← "", err_msg ← "" }
+}
+
 fn validate_module_node(sexp.Tree tree) → signed {
     let signed root ← tree.root
     let list<signed> rks ← hir.kids_or_empty(tree, root)
 
     if rks.length() ≺ 2 or hir.head_sym(tree, root) ≢ "artifact" then return -1
-
-    let signed header ← hir.find_child_by_tag(tree, root, "header")
-    let list<signed> hks ← hir.kids_or_empty(tree, header)
-
-    if hks.length() ≺ 3 or hir.parse_int_atom(tree, hks[1]) ≢ protocol.HIR_SCHEMA or hir.atom_text(tree, hks[2]) ≢ protocol.HIR_SHAPE_HASH {
-        return -3
-    }
 
     let signed mod_node ← hir.find_child_by_tag(tree, root, "module")
 
@@ -1038,7 +1058,9 @@ fn emit_hir_tree(sexp.Tree tree) → EmitOutput {
 
     if mod_node ≡ -1 then return emit_err("wgsl_schema_error", "artifact", "expected top-level (artifact ...) form")
 
-    if mod_node ≡ -3 then return emit_err("wgsl_schema_error", "hir schema", "unsupported HIR schema or wire shape; expected schema 169")
+    let EmitOutput hdr ← validate_header_node(tree, tree.root)
+
+    if ¬hdr.ok then return hdr
 
     if mod_node ≺ 0 then return emit_err("wgsl_schema_error", "module", "missing (module ...) section in artifact")
 
