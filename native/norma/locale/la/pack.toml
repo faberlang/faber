@@ -3608,3 +3608,18 @@ module_path = ["crypto"]
 kind = "function"
 canonical = "decode_ed25519_public_key_pem"
 surface = "decode_ed25519_public_key_pem"
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "sign_ed25519"
+surface = "sign_ed25519"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "sign_ed25519"
+surface = "sign_ed25519"

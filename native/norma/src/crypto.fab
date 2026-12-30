@@ -16,7 +16,8 @@ locale = "en"
 # - hmac: HMAC (authenticare = to authenticate)
 # - verify_ed25519: RFC 8032 Ed25519 signature verification (public inputs only)
 # - ed25519_public_key: derive a public key from a caller-supplied seed
-# Secret-key encryption, signing, and key generation remain outside core.
+# - sign_ed25519: deterministic RFC 8032 signing from a caller-supplied seed
+# Secret-key encryption and key generation remain outside core.
 #
 # Algorithms (via Alg ∈ DigestAlg):
 # - sha256, sha384, sha512 (shared by digest and hmac)
@@ -838,21 +839,23 @@ fn point_eq(EdPoint p, EdPoint q) → bool {
     return x_ok and y_ok
 }
 
-# Derive an RFC 8032 public key from a 32-byte seed. This pure Faber
-# implementation is not constant-time and must not be used where timing leaks
-# of secret key material are a concern.
-@ public
-fn ed25519_public_key(list<b8> seed) → list<b8> ⇥ string {
-    if seed.length() ≢ 32 then throw "norma:crypto.ed25519_public_key: seed must be 32 bytes"
+@ private
+fn fe_inv(list<signed> z) → list<signed> {
+    # z^(p-2) = (z^(2^252-3))^8 * z^3.
+    return fe_mul(fe_sqn(fe_pow2523(z), 3), fe_mul(fe_sq(z), z))
+}
 
-    let list<b8> hash ← sha512(seed)
-    mut list<signed> scalar ← bytes32_to_limbs(hash, 0)
+@ private
+fn clamp_ed25519_scalar(list<b8> hash64) → list<signed> {
+    mut list<signed> scalar ← bytes32_to_limbs(hash64, 0)
     scalar[0] ← scalar[0] - scalar[0] % 8
     scalar[15] ← scalar[15] % 16384 + 16384
-    let EdPoint point ← point_double_mul(scalar, ed_base(), fe_zero(), ed_identity())
+    return scalar
+}
 
-    # z^(p-2) = (z^(2^252-3))^8 * z^3.
-    let list<signed> inv ← fe_mul(fe_sqn(fe_pow2523(point.z), 3), fe_mul(fe_sq(point.z), point.z))
+@ private
+fn point_encode(EdPoint point) → list<b8> {
+    let list<signed> inv ← fe_inv(point.z)
     let list<signed> x ← fe_canonical(fe_mul(point.x, inv))
     let list<signed> y ← fe_canonical(fe_mul(point.y, inv))
     mut list<b8> out ← []
@@ -869,6 +872,100 @@ fn ed25519_public_key(list<b8> seed) → list<b8> ⇥ string {
     }
 
     return out
+}
+
+@ private
+fn limbs_to_bytes32(list<signed> limbs) → list<b8> {
+    mut list<b8> out ← []
+
+    for exclusive 16 let i {
+        let signed limb ← limbs[i]
+        out.append((limb % 256 ↦ u8 ⊥ 0) ↦ b8)
+        out.append((limb / 256 ↦ u8 ⊥ 0) ↦ b8)
+    }
+
+    return out
+}
+
+@ private
+fn limbs_mod_l(list<signed> limbs512) → list<signed> {
+    let list<signed> l ← ed_l()
+    mut list<signed> acc ← fe_zero()
+
+    for exclusive 512 let step {
+        let signed bit_idx ← 511 - step
+        let signed bit ← limbs_bit(limbs512, bit_idx)
+        acc ← limbs_shl1_add(acc, bit)
+
+        if limbs_gte(acc, l) {
+            acc ← limbs_sub(acc, l)
+        }
+    }
+
+    return acc
+}
+
+@ private
+fn scalar_mul_add_mod_l(list<signed> r, list<signed> k, list<signed> s) → list<signed> {
+    mut list<signed> t ← []
+
+    for exclusive 32 {
+        t.append(0)
+    }
+
+    for exclusive 16 let i {
+        let signed ki ← k[i]
+
+        for exclusive 16 let j {
+            t[i + j] ← t[i + j] + ki * s[j]
+        }
+    }
+
+    for exclusive 16 let i {
+        t[i] ← t[i] + r[i]
+    }
+
+    mut signed carry ← 0
+
+    for exclusive 32 let i {
+        let signed v ← t[i] + carry
+        carry ← v / 65536
+        t[i] ← v - carry * 65536
+    }
+
+    return limbs_mod_l(t)
+}
+
+# Derive an RFC 8032 public key from a 32-byte seed. This pure Faber
+# implementation is not constant-time and must not be used where timing leaks
+# of secret key material are a concern.
+@ public
+fn ed25519_public_key(list<b8> seed) → list<b8> ⇥ string {
+    if seed.length() ≢ 32 then throw "norma:crypto.ed25519_public_key: seed must be 32 bytes"
+
+    let list<b8> hash ← sha512(seed)
+    let list<signed> scalar ← clamp_ed25519_scalar(hash)
+    return point_encode(point_double_mul(scalar, ed_base(), fe_zero(), ed_identity()))
+}
+
+# Produce a deterministic pure Ed25519 signature (RFC 8032 §5.1.6) from a
+# 32-byte seed and message. This pure Faber implementation is not constant-time
+# and must not be used where timing leaks of secret key material are a concern.
+@ public
+fn sign_ed25519(list<b8> seed, list<b8> message) → list<b8> ⇥ string {
+    if seed.length() ≢ 32 then throw "norma:crypto.sign_ed25519: seed must be 32 bytes"
+
+    if message.length() ≻ 67108800 then throw "norma:crypto.sign_ed25519: message exceeds 67108800-byte limit"
+
+    let list<b8> hash ← sha512(seed)
+    let list<signed> s ← clamp_ed25519_scalar(hash)
+    let list<b8> prefix ← hash.slice(32, 64) ⊥ []
+    let list<b8> a_bytes ← point_encode(point_double_mul(s, ed_base(), fe_zero(), ed_identity()))
+    let list<signed> r ← scalar_mod_l(sha512(concat_bytes(prefix, message)))
+    let list<b8> r_bytes ← point_encode(point_double_mul(r, ed_base(), fe_zero(), ed_identity()))
+    let list<signed> k ← scalar_mod_l(sha512(concat_bytes(concat_bytes(r_bytes, a_bytes), message)))
+    let list<signed> sig_s ← scalar_mul_add_mod_l(r, k, s)
+    return concat_bytes(r_bytes, limbs_to_bytes32(sig_s))
 }
 
 # Verify a pure Ed25519 signature (RFC 8032 §5.1.7) over public inputs.
@@ -1028,6 +1125,67 @@ fn pub_pem_err(string pem) → string {
     }
     catch err {
         return err
+    }
+}
+
+fn sign_err(list<b8> seed, list<b8> message) → string {
+    do {
+        let list<b8> ? ← crypto.sign_ed25519(seed, message)
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+describe "Ed25519 signing" {
+    test "matches RFC 8032 §7.1 vectors deterministically and rejects invalid seeds" {
+        let list<b8> empty_msg ← []
+        let list<b8> seed1 ← |9d 61 b1 9d ef fd 5a 60 ba 84 4a f4 92 ec 2c c4 44 49 c5 69 7b 32 69 19 70 3b ac 03 1c ae 7f 60|
+        let list<b8> pk1 ← |d7 5a 98 01 82 b1 0a b7 d5 4b fe d3 c9 64 07 3a 0e e1 72 f3 da a6 23 25 af 02 1a 68 f7 07 51 1a|
+        let list<b8> sig1 ← |e5 56 43 00 c3 60 ac 72 90 86 e2 cc 80 6e 82 8a 84 87 7f 1e b8 e5 d9 74 d8 73 e0 65 22 49 01 55 5f b8 82 15 90 a3 3b ac c6 1e 39 70 1c f9 b4 6b d2 5b f5 f0 59 5b be 24 65 51 41 43 8e 7a 10 0b|
+
+        let list<b8> seed2 ← |4c cd 08 9b 28 ff 96 da 9d b6 c3 46 ec 11 4e 0f 5b 8a 31 9f 35 ab a6 24 da 8c f6 ed 4f b8 a6 fb|
+        let list<b8> pk2 ← |3d 40 17 c3 e8 43 89 5a 92 b7 0a a7 4d 1b 7e bc 9c 98 2c cf 2e c4 96 8c c0 cd 55 f1 2a f4 66 0c|
+        let list<b8> msg2 ← |72|
+        let list<b8> sig2 ← |92 a0 09 a9 f0 d4 ca b8 72 0e 82 0b 5f 64 25 40 a2 b2 7b 54 16 50 3f 8f b3 76 22 23 eb db 69 da 08 5a c1 e4 3e 15 99 6e 45 8f 36 13 d0 f1 1d 8c 38 7b 2e ae b4 30 2a ee b0 0d 29 16 12 bb 0c 00|
+
+        let list<b8> seed3 ← |c5 aa 8d f4 3f 9f 83 7b ed b7 44 2f 31 dc b7 b1 66 d3 85 35 07 6f 09 4b 85 ce 3a 2e 0b 44 58 f7|
+        let list<b8> pk3 ← |fc 51 cd 8e 62 18 a1 a3 8d a4 7e d0 02 30 f0 58 08 16 ed 13 ba 33 03 ac 5d eb 91 15 48 90 80 25|
+        let list<b8> msg3 ← |af 82|
+        let list<b8> sig3 ← |62 91 d6 57 de ec 24 02 48 27 e6 9c 3a be 01 a3 0c e5 48 a2 84 74 3a 44 5e 36 80 d7 db 5a c3 ac 18 ff 9b 53 8d 16 f2 90 ae 67 f7 60 98 4d c6 59 4a 7c 15 e9 71 6e d2 8d c0 27 be ce ea 1e c4 0a|
+
+        let list<b8> got1 ← crypto.sign_ed25519(seed1, empty_msg) ⊥ empty_msg
+        let list<b8> got1_again ← crypto.sign_ed25519(seed1, empty_msg) ⊥ empty_msg
+        let list<b8> got2 ← crypto.sign_ed25519(seed2, msg2) ⊥ empty_msg
+        let list<b8> got3 ← crypto.sign_ed25519(seed3, msg3) ⊥ empty_msg
+
+        assert got1 ≡ sig1
+        assert got1_again ≡ got1
+        assert got2 ≡ sig2
+        assert got3 ≡ sig3
+
+        assert crypto.verify_ed25519(pk1, empty_msg, got1)
+        assert crypto.verify_ed25519(pk2, msg2, got2)
+        assert crypto.verify_ed25519(pk3, msg3, got3)
+
+        let list<b8> msg2_bad ← |73|
+        let list<b8> msg3_bad ← |af 83|
+        assert ¬ crypto.verify_ed25519(pk1, msg2, got1)
+        assert ¬ crypto.verify_ed25519(pk2, msg2_bad, got2)
+        assert ¬ crypto.verify_ed25519(pk3, msg3_bad, got3)
+
+        mut list<b8> flipped ← copy got1
+        flipped[63] ← flipped[63] ⊻ 1 ∷ b8
+        assert ¬ crypto.verify_ed25519(pk1, empty_msg, flipped)
+
+        let string sign_prefix ← "norma:crypto.sign_ed25519: "
+        let list<b8> short_seed ← seed1.slice(0, 31) ⊥ empty_msg
+        mut list<b8> long_seed ← copy seed1
+        long_seed.append(0 ∷ b8)
+        assert sign_err(empty_msg, empty_msg).starts_with(sign_prefix)
+        assert sign_err(short_seed, empty_msg).starts_with(sign_prefix)
+        assert sign_err(long_seed, empty_msg).starts_with(sign_prefix)
     }
 }
 
