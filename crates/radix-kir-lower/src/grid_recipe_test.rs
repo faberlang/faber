@@ -2143,3 +2143,372 @@ fn coordinate_key_recognizes_only_an_exact_copy_of_the_returned_axis() {
     value.kind = MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0)));
     assert_eq!(super::coordinate_key_axis(&key), None);
 }
+
+/// A 2D grouped grid sum whose key helper takes the two coordinate params and
+/// returns the second coordinate through one identity copy into a temp.
+fn grouped_coordinate_key_emission(
+    bucket_extent: u64,
+) -> (
+    KernelEmission,
+    CollectionKernelPlan,
+    TypeTable,
+    MirFunction,
+    MirType,
+) {
+    let mut types = TypeTable::new();
+    let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let i32_id = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let i64_id = types.primitive(Primitive::Int);
+    let f32_ty = MirType::semantic(f32_id);
+    let i32_ty = MirType::semantic(i32_id);
+    let i64 = MirType::semantic(i64_id);
+    let d0 = types.intern_index(IndexExpr::Literal(2));
+    let d1 = types.intern_index(IndexExpr::Literal(3));
+    let input_shape = types.intern_index(IndexExpr::Tuple(vec![d0, d1]));
+    let output_shape = types.intern_index(IndexExpr::Literal(bucket_extent));
+    let input_tensor = MirType::semantic(types.tensor_with_shape(f32_id, input_shape));
+    let output_tensor = MirType::semantic(types.tensor_with_shape(f32_id, output_shape));
+    let span = radix_lexer::Span::default();
+    let param = |local, ty, mode| MirParam {
+        local: MirLocalId(local),
+        name: None,
+        ty,
+        mode,
+        span,
+    };
+    let kernel = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![param(0, input_tensor, MirParamMode::Owned)],
+        locals: vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: input_tensor,
+            mutable: false,
+            span,
+        }],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: output_tensor,
+            span,
+        }],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(temp(0)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+                            virtual_domain: None,
+                            ordered: false,
+                            op: MirReduceOp::Sum,
+                            form: MirFilumForm::Grid,
+                            filum_binder: None,
+                            term_binder: MirLocalId(3),
+                            term_binder_name: None,
+                            coordinates: vec![
+                                MirFilumCoordinate {
+                                    local: MirLocalId(1),
+                                    name: None,
+                                },
+                                MirFilumCoordinate {
+                                    local: MirLocalId(2),
+                                    name: None,
+                                },
+                            ],
+                            lane_width: 256,
+                            term_body: Vec::new(),
+                            term_captures: None,
+                            term_result: MirLocalId(3),
+                            term_ty: f32_ty,
+                            group: Some(MirFilumGroupOp {
+                                dimensions: vec![bucket_extent],
+                                result_element_ty: f32_ty,
+                                keys: vec![radix_mir::MirFilumGroupKey {
+                                    captures: 0,
+                                    key_ty: i64,
+                                }],
+                            }),
+                        }),
+                        args: vec![
+                            MirOperand::Place(local(0)),
+                            MirOperand::Constant(MirConstant::Int(2)),
+                            MirOperand::Constant(MirConstant::Int(3)),
+                            MirOperand::Constant(MirConstant::Function(MirFunctionId(1))),
+                        ],
+                        return_ty: output_tensor,
+                    },
+                },
+                span,
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                span,
+            },
+            span,
+        }],
+        return_ty: output_tensor,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span,
+    };
+    let key = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![
+            param(1, i64, MirParamMode::Owned),
+            param(2, i64, MirParamMode::Owned),
+        ],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: i64,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: i64,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: i64,
+            span,
+        }],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: temp(0),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Place(local(2))),
+                        ty: i64,
+                        span,
+                    },
+                },
+                span,
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                span,
+            },
+            span,
+        }],
+        return_ty: i64,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span,
+    };
+    let resource = |binding, role, access, element_ty, element_count, source_local| {
+        radix_mir::MirKernelResource {
+            group: 0,
+            binding,
+            kind: MirKernelResourceKind::StorageBuffer,
+            role,
+            access,
+            element_ty,
+            element_count,
+            source_local,
+            source_name: Some(format!("b{binding}")),
+            reduced_projection: None,
+            class_origin: None,
+        }
+    };
+    let signature = MirKernelSignature {
+        function: MirFunctionId(0),
+        input: resource(
+            0,
+            MirKernelResourceRole::Input,
+            MirKernelResourceAccess::Read,
+            f32_ty,
+            6,
+            Some(MirLocalId(0)),
+        ),
+        output: resource(
+            1,
+            MirKernelResourceRole::Output,
+            MirKernelResourceAccess::Write,
+            f32_ty,
+            bucket_extent,
+            None,
+        ),
+        extra_inputs: Vec::new(),
+        extra_outputs: Vec::new(),
+        accumulation_buffers: Vec::new(),
+        builtin_inputs: Vec::new(),
+        called_builtins: Vec::new(),
+        workgroup: MirWorkgroupSize { x: 256, y: 1, z: 1 },
+        dispatch_size: MirKernelDispatchSize { x: 1, y: 1, z: 1 },
+    };
+    (
+        KernelEmission {
+            function: kernel,
+            signature,
+            types: None,
+        },
+        CollectionKernelPlan::GridReduce {
+            source_resource: Some(0),
+            virtual_extents: None,
+            result_presence: None,
+            rank: 2,
+            group_shape: Some(vec![bucket_extent]),
+            workgroup: 256,
+            partials_cap: 1024,
+            partial_layout: crate::kernel_plan::GridReducePartialLayout::for_op(
+                MirReduceOp::Sum,
+                4,
+                2,
+            ),
+        },
+        types,
+        key,
+        i32_ty,
+    )
+}
+
+#[test]
+fn grouped_grid_reduction_follows_an_identity_coordinate_copy() {
+    let assert_refused = |label: &str, result: Result<super::GridOperands, crate::LowerError>| {
+        let error = match result {
+            Err(error) => error,
+            Ok(_) => panic!("{label}: expected refusal"),
+        };
+        assert!(
+            matches!(
+                error,
+                crate::LowerError::NotYet {
+                    recipe: "a grouped grid reduction whose key is not proven to land in its bucket",
+                }
+            ),
+            "{label}: {error:?}"
+        );
+    };
+
+    // Concrete axis 1 extent (3) fits bucket extent 3: accepted with coords[1].
+    let (emission, plan, types, key, i32_ty) = grouped_coordinate_key_emission(3);
+    let context = MirValidationContext::new(&types);
+    let operands = super::grid_operands(
+        &emission,
+        &plan,
+        &[emission.function.clone(), key.clone()],
+        &context,
+    )
+    .unwrap_or_else(|error| panic!("fitting bucket extent: {error}"));
+    let group = operands.group.expect("grouped operands");
+    assert_eq!(group.axes.len(), 1);
+    let axis = &group.axes[0];
+    assert_eq!(axis.min, 0);
+    assert_eq!(axis.extent, 3);
+    assert!(axis.block.is_empty());
+    assert_eq!(
+        axis.coords,
+        vec![VarId(KEY_VAR_BASE), VarId(KEY_VAR_BASE + 1)]
+    );
+    assert_eq!(
+        axis.value,
+        radix_kir::build::expr::convert(radix_kir::ir::Expr::Var(axis.coords[1]), ScalarType::I64)
+    );
+
+    // Concrete axis 1 extent (3) exceeds bucket extent 2: refused.
+    let (narrow_emission, narrow_plan, narrow_types, narrow_key, _) =
+        grouped_coordinate_key_emission(2);
+    let narrow_context = MirValidationContext::new(&narrow_types);
+    assert_refused(
+        "bucket narrower than source axis",
+        super::grid_operands(
+            &narrow_emission,
+            &narrow_plan,
+            &[narrow_emission.function.clone(), narrow_key],
+            &narrow_context,
+        ),
+    );
+
+    // Projected destination place: refused.
+    let mut projected = key.clone();
+    let MirStatementKind::Assign { place, .. } = &mut projected.blocks[0].statements[0].kind else {
+        unreachable!()
+    };
+    place
+        .projections
+        .push(MirProjection::Index(MirOperand::Constant(
+            MirConstant::Int(0),
+        )));
+    assert_refused(
+        "projected destination place",
+        super::grid_operands(
+            &emission,
+            &plan,
+            &[emission.function.clone(), projected],
+            &context,
+        ),
+    );
+
+    // Non-temp destination place: refused.
+    let mut non_temp = key.clone();
+    non_temp.locals.push(MirLocal {
+        id: MirLocalId(3),
+        name: None,
+        ty: key.return_ty,
+        mutable: true,
+        span: key.span,
+    });
+    let MirStatementKind::Assign { place, .. } = &mut non_temp.blocks[0].statements[0].kind else {
+        unreachable!()
+    };
+    *place = local(3);
+    assert_refused(
+        "non-temp destination place",
+        super::grid_operands(
+            &emission,
+            &plan,
+            &[emission.function.clone(), non_temp],
+            &context,
+        ),
+    );
+
+    // Value type differs from return_ty (even when temp slot matches value.ty): refused.
+    let mut mismatched_value = key.clone();
+    mismatched_value.temps[0].ty = i32_ty;
+    let MirStatementKind::Assign { value, .. } = &mut mismatched_value.blocks[0].statements[0].kind
+    else {
+        unreachable!()
+    };
+    value.ty = i32_ty;
+    assert_refused(
+        "value.ty != return_ty",
+        super::grid_operands(
+            &emission,
+            &plan,
+            &[emission.function.clone(), mismatched_value],
+            &context,
+        ),
+    );
+
+    // Coordinate param type differs from return_ty (copy/temp/value still match return_ty): refused.
+    let mut mismatched_param = key;
+    mismatched_param.params[1].ty = i32_ty;
+    mismatched_param.locals[1].ty = i32_ty;
+    assert_refused(
+        "coordinate param ty != return_ty",
+        super::grid_operands(
+            &emission,
+            &plan,
+            &[emission.function.clone(), mismatched_param],
+            &context,
+        ),
+    );
+}
