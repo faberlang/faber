@@ -43,6 +43,24 @@ INLINE_REFUSALS = [
         "thread lane",
     ),
     (
+        "space_decl",
+        '+++ toml\nlocale = "en"\n+++ faber\nspace Grid {\n    axis size x ∈ [1, 2]\n}\nmain {\n    print 0\n}\n',
+        "cobol_target_unsupported_not_yet",
+        "space",
+    ),
+    (
+        "targeted_break",
+        '+++ toml\nlocale = "en"\n+++ faber\nmain {\n    for exclusive 3 at [i] {\n        for exclusive 3 at [j] {\n            if j ≡ 1 then break at [i]\n        }\n    }\n}\n',
+        "cobol_target_unsupported_not_yet",
+        "targeted break",
+    ),
+    (
+        "targeted_continue",
+        '+++ toml\nlocale = "en"\n+++ faber\nmain {\n    for exclusive 3 at [i] {\n        for exclusive 3 at [j] {\n            if j ≡ 1 then continue at [i]\n        }\n    }\n}\n',
+        "cobol_target_unsupported_not_yet",
+        "targeted continue",
+    ),
+    (
         "float_local",
         "+++ toml\nlocale = \"en\"\n+++ faber\nmain {\n    let f64 x ← 1.5\n    print x\n}\n",
         "cobol_target_unsupported_not_yet",
@@ -421,7 +439,7 @@ def main() -> int:
         assert caps["target"] == "cobol"
         assert caps["output_extension"] == "cob"
         assert caps["input_tiers"] == ["hir"]
-        assert caps["schema_versions"] == {"hir": 169}
+        assert caps["schema_versions"] == {"hir": 173}
         env = dict(os.environ)
         env["PATH"] = f"{out_dir}{os.pathsep}{env.get('PATH', '')}"
         tgt = subprocess.run([FABER, "targets"], capture_output=True, text=True, env=env)

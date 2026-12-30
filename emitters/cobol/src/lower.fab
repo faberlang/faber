@@ -337,8 +337,8 @@ class Lower {
             case "expr" { self.lower_effect(kks[1]) }
             case "local-statement" { self.lower_local(kks[1]) }
             case "return" { self.lower_return(kks[1]) }
-            case "break" { self.loop_exit("EXIT PERFORM") }
-            case "continue" { self.loop_exit("EXIT PERFORM CYCLE") }
+            case "break" { self.lower_jump(kks, "targeted break", "EXIT PERFORM") }
+            case "continue" { self.lower_jump(kks, "targeted continue", "EXIT PERFORM CYCLE") }
             case "inc-dec" { self.lower_inc_dec(kks[1], sexp.text(self.ctx.tree, kks[2])) }
             default { self.fail_statement_tag(tag) }
         }
@@ -366,6 +366,15 @@ class Lower {
 
         let string sign ← when op ≡ "inc" then "+" else "-"
         self.u.checked_store(nc.name, nc.cell, "§ § 1"(nc.name, sign), false, types.cell_simple(types.CELL_VOID))
+    }
+
+    fn lower_jump(list<signed> kks, string target_shape, string stmt_text) → void {
+        if kks.length() ≻ 1 {
+            self.u.fail_not_yet(target_shape)
+            return
+        }
+
+        self.loop_exit(stmt_text)
     }
 
     fn loop_exit(string stmt_text) → void {
@@ -4642,10 +4651,11 @@ fn emit_hir_tree(sexp.Tree tree) → EmitOutput {
 
     if hir.head_sym(tree, artifact_id) ≢ "artifact" then return err_out(protocol.ISSUE_UNSUPPORTED, "malformed HIR", "expected (artifact ...) root")
 
-    let signed schema ← hir.schema_version(tree, artifact_id)
+    let protocol.Refusal ∪ none header_err ← protocol.verify_hir_header(tree, artifact_id)
 
-    if schema ≢ protocol.HIR_SCHEMA {
-        return err_out(protocol.ISSUE_SCHEMA, "hir-schema", "unsupported HIR schema; expected §"(protocol.HIR_SCHEMA))
+    if header_err ⊭ none {
+        let protocol.Refusal ref ↤ header_err
+        return err_out(ref.issue, ref.shape, ref.message)
     }
 
     let signed mod_node ← hir.find_child_by_tag(tree, artifact_id, "module")
