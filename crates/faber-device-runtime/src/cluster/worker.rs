@@ -847,7 +847,7 @@ impl WorkerState {
     /// Non-blockingly commit all lazily-encoded Metal command buffers across idle partitions
     /// so the GPU executes them concurrently before any per-partition sync/read blocks.
     fn submit_pending_metal_partitions(&mut self) -> Result<(), WorkerError> {
-        if !self.metal_pending_submit {
+        if self.config.device != WorkerDeviceKind::Metal || !self.metal_pending_submit {
             return Ok(());
         }
         self.metal_pending_submit = false;
@@ -939,6 +939,7 @@ impl WorkerState {
         if !self.config.device.is_gpu() {
             return Ok(());
         }
+        self.submit_pending_metal_partitions()?;
         let partitions: Vec<u32> = self
             .gpu_completion_partitions
             .get(&wait_id)
@@ -955,6 +956,8 @@ impl WorkerState {
 
     /// Synchronize and release all remaining tracked GPU events at a global retirement barrier.
     fn sync_all_pending_gpu_events(&mut self) -> Result<(), String> {
+        self.submit_pending_metal_partitions()
+            .map_err(|error| error.message)?;
         let mut partitions: BTreeSet<u32> = self
             .gpu_completion_partitions
             .values()
@@ -1136,6 +1139,7 @@ impl WorkerState {
         let allocation = self.allocation(handle, offset, bytes)?;
         allocation.require_version(offset, bytes, version)?;
         let (partition, native) = (allocation.partition, allocation.native.clone());
+        self.submit_pending_metal_partitions()?;
         let data = self
             .runtime(partition)?
             .read(native, offset, bytes)
@@ -1492,9 +1496,7 @@ impl WorkerState {
         } else {
             let is_gpu = self.config.device.is_gpu();
             let is_metal = self.config.device == WorkerDeviceKind::Metal;
-            if is_metal {
-                self.submit_pending_metal_partitions()?;
-            }
+            self.submit_pending_metal_partitions()?;
             let src_rt = self.runtime(src_part)?;
             if is_gpu && !is_metal {
                 src_rt
@@ -2004,9 +2006,7 @@ fn dispatch(
             completion,
         } => {
             state.check_completion_available(completion)?;
-            if state.config.device == WorkerDeviceKind::Metal {
-                state.submit_pending_metal_partitions()?;
-            }
+            state.submit_pending_metal_partitions()?;
             state
                 .runtime(partition)?
                 .sync()
@@ -2053,9 +2053,6 @@ fn dispatch(
             after,
         } => {
             state.wait_for(&[after])?;
-            if state.config.device == WorkerDeviceKind::Metal {
-                state.submit_pending_metal_partitions()?;
-            }
             state.sync_gpu_dependency(after)?;
             let chunk = u64::from(wire::Limits::default().max_chunk_bytes);
             let mut messages = Vec::new();
