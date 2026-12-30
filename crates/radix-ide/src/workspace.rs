@@ -298,25 +298,25 @@ impl WorkspaceSession {
             })
             .collect();
 
-        // Top-level declarations (unqualified) can be imported by other workspace files
-        // or by the same file's `+++ faber test` section via a package-qualified self-import.
+        // Top-level declarations and qualified members can be imported or referenced
+        // from other workspace files or from this file's `+++ faber test` section.
+        // Local bindings and parameters return an empty target list.
         if let Some(hit) = symbol_hit {
-            let target_name = hit.qualified_name.as_deref().unwrap_or(&hit.name);
-            let target_names = analysis
-                .index
-                .equivalent_reference_names_at_byte(raw_byte, target_name);
-            let candidates = self.candidate_workspace_files(Some(&key));
-            for candidate in candidates {
-                if !self.candidate_may_contain(&candidate, &hit.name) {
-                    continue;
-                }
-                if let Ok((_, other_analysis)) = self.analyze_file(&candidate) {
-                    for name in &target_names {
-                        for span in other_analysis.index.external_refs_to(&key, Some(name)) {
-                            locations.push(WorkspaceLocation {
-                                path: candidate.clone(),
-                                span,
-                            });
+            let target_names = analysis.index.equivalent_reference_names_at_byte(raw_byte);
+            if !target_names.is_empty() {
+                let candidates = self.candidate_workspace_files(Some(&key));
+                for candidate in candidates {
+                    if !self.candidate_may_contain(&candidate, &hit.name) {
+                        continue;
+                    }
+                    if let Ok((_, other_analysis)) = self.analyze_file(&candidate) {
+                        for name in &target_names {
+                            for span in other_analysis.index.external_refs_to(&key, Some(name)) {
+                                locations.push(WorkspaceLocation {
+                                    path: candidate.clone(),
+                                    span,
+                                });
+                            }
                         }
                     }
                 }
@@ -371,13 +371,11 @@ impl WorkspaceSession {
         let mut locations = Vec::new();
         let mut target_names = vec![member_name.to_owned()];
         if let Ok((_, target_analysis)) = self.analyze_file(target_path) {
-            target_names = target_analysis
+            let (local_spans, resolved_names) = target_analysis
                 .index
-                .equivalent_reference_names(member_name);
-            for span in target_analysis
-                .index
-                .references_by_name(member_name, include_declaration)
-            {
+                .external_member_references(member_name, include_declaration);
+            target_names = resolved_names;
+            for span in local_spans {
                 locations.push(WorkspaceLocation {
                     path: target_path.to_path_buf(),
                     span,
