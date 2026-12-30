@@ -822,6 +822,68 @@ impl FnLowerer<'_> {
         self.write_opt_dest(destination, val, cursor, completed)
     }
 
+    fn lower_tensor_index_list(
+        &mut self,
+        idx_op: &MirOperand,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<radix_lir::ValId, LowerError> {
+        match self.lower_typed_operand(idx_op, cursor, completed, None)? {
+            LoweredValue::RuntimeArray { handle } => Ok(handle),
+            LoweredValue::Physical { addr, layout, .. } => {
+                let crate::layout::AggregateLayoutKind::BoundedArray {
+                    elem,
+                    elem_stride,
+                    data_offset,
+                    ..
+                } = layout.kind
+                else {
+                    return Err(refuse("runtime-call-tensor", &self.name));
+                };
+                let ValueRepr::Scalar(info) = *elem else {
+                    return Err(refuse("runtime-call-tensor", &self.name));
+                };
+                let is_int = matches!(
+                    info.policy,
+                    crate::ScalarPolicy::TrappingSigned
+                        | crate::ScalarPolicy::TrappingUnsigned
+                        | crate::ScalarPolicy::WrappingSigned
+                        | crate::ScalarPolicy::WrappingUnsigned
+                        | crate::ScalarPolicy::SaturatingSigned
+                        | crate::ScalarPolicy::SaturatingUnsigned
+                );
+                if !is_int || info.ty.int_bits().is_none() || info.ty == Ty::I128 {
+                    return Err(refuse("runtime-call-tensor", &self.name));
+                }
+                let len = self.load_i64(&mut cursor.insts, addr);
+                let arr_slot = self.slot_addr(&mut cursor.insts, 8, 8);
+                let arr0 = self.emit_array_new(&mut cursor.insts, radix_abi::VALUE_KIND_I64);
+                self.st_ptr(&mut cursor.insts, arr_slot, arr0);
+                let base = self.emit_ptr_offset(&mut cursor.insts, addr, data_offset);
+                let idx_slot = self.i64_slot(&mut cursor.insts, 0);
+                let stride =
+                    self.emit_const(&mut cursor.insts, Constant::I64(i64::from(elem_stride)));
+                let elem_repr = ValueRepr::Scalar(info);
+                self.emit_spread_loop(cursor, completed, idx_slot, len, |this, i, bc, _| {
+                    let off = this.i64_bin(&mut bc.insts, radix_lir::IntBinOp::Mul, i, stride);
+                    let elem_ptr = this.ptr_add(&mut bc.insts, base, off);
+                    let LoweredValue::Scalar(raw, raw_info) =
+                        this.load_from_addr(&mut bc.insts, elem_ptr, &elem_repr)
+                    else {
+                        return Err(refuse("runtime-call-tensor", &this.name));
+                    };
+                    let coord = this.widen_scalar(&mut bc.insts, raw, raw_info, Ty::I64);
+                    let cur_arr = this.emit_load_ptr(&mut bc.insts, arr_slot, 0);
+                    let next_arr = this.emit_array_push(&mut bc.insts, cur_arr, coord);
+                    this.st_ptr(&mut bc.insts, arr_slot, next_arr);
+                    Ok(())
+                })?;
+                Ok(self.emit_load_ptr(&mut cursor.insts, arr_slot, 0))
+            }
+            _ => Err(refuse("runtime-call-tensor", &self.name)),
+        }
+    }
+
     fn lower_tensor_get(
         &mut self,
         destination: &Option<MirPlace>,
@@ -834,11 +896,7 @@ impl FnLowerer<'_> {
             return Err(refuse("runtime-call-tensor", &self.name));
         };
         let h = self.lower_tensor_handle_i64(recv, cursor, completed)?;
-        let LoweredValue::RuntimeArray { handle: index } =
-            self.lower_typed_operand(idx_op, cursor, completed, None)?
-        else {
-            return Err(refuse("runtime-call-tensor", &self.name));
-        };
+        let index = self.lower_tensor_index_list(idx_op, cursor, completed)?;
         let Some(recv_ty) = self.operand_type_id(recv) else {
             return Err(refuse("runtime-call-tensor", &self.name));
         };
@@ -997,11 +1055,7 @@ impl FnLowerer<'_> {
             return Err(refuse("runtime-call-tensor", &self.name));
         };
         let h = self.lower_tensor_handle_i64(recv, cursor, completed)?;
-        let LoweredValue::RuntimeArray { handle: index } =
-            self.lower_typed_operand(idx_op, cursor, completed, None)?
-        else {
-            return Err(refuse("runtime-call-tensor", &self.name));
-        };
+        let index = self.lower_tensor_index_list(idx_op, cursor, completed)?;
         let elem_ty = self
             .operand_type_id(recv)
             .and_then(|t| tensor_element_type(self.types, t));
