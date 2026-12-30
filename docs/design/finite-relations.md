@@ -1,20 +1,8 @@
 # Finite binary relations: point laws and operator surface
 
-This specification satisfies [#4429](https://github.com/faberlang/faber/issues/4429)
-(Part of [#4398](https://github.com/faberlang/faber/issues/4398) under
-[#4374](https://github.com/faberlang/faber/issues/4374)). It defines the semantic
-contract for typed finite binary relations independent of surface spelling,
-records the current compiler boundary, and isolates every unsettled syntax,
-naming, snapshot, and cost-limit choice for operator approval before `#4430`+
-implementation begins.
+This is the approved contract for [#4429](https://github.com/faberlang/faber/issues/4429) and Track 4 ([#4398](https://github.com/faberlang/faber/issues/4398)). The [combined operator ruling](https://github.com/faberlang/faber/issues/4374#operator-ruling-for-tracks-37) sets the first language surface. Relation examples use target syntax and require downstream compiler work.
 
-**No syntax, grammar, parser, type-checker, or runtime changes ship in this PR.**
-Every code example that uses proposed relation syntax is explicitly labeled
-**proposed — not yet parsed/executed**.
-
----
-
-## 1. Status ledger: settled rulings vs. open proposals
+## 1. Authority and support
 
 | Item | Status | Authority |
 | --- | --- | --- |
@@ -24,11 +12,7 @@ Every code example that uses proposed relation syntax is explicitly labeled
 | Applicable intrinsic method names are reserved on spaces, points, relations, and fields; conflicting user-declared methods are rejected with an explanatory diagnostic | **Settled** | Ruling 7 ([#4418](https://github.com/faberlang/faber/issues/4418#issuecomment-8233974172)) |
 | Domain equivalence/containment follows domain definitions and proofs; equal cardinality alone never establishes compatibility | **Settled** | Revised Ruling 8 ([#4418](https://github.com/faberlang/faber/issues/4418#issuecomment-8234092529)) |
 | Mathematical reference oracle `A → (B → Bit)`, canonical right-fastest ordering, counting laws, fiber double-counting, converse involution, empty-side/middle laws, snapshot/equality/cost laws, and preservation of numeric contraction | **Derived** | Follow mathematically from Decision 2, Ruling 8, and existing finite function spaces (`docs/verification/space-conformance.md`) |
-| Relation domain operator spelling, precedence, associativity, and keyword alternative | **Open — operator approval required** | Section 8, Decision D1 |
-| Endpoint names, membership query, fiber queries, converse, Boolean algebra, and relational composition spellings (en & la) | **Open — operator approval required** | Section 8, Decision D2 |
-| True-pair domain view / snapshot formation syntax and lifetime semantics | **Open — operator approval required** | Section 8, Decision D3 |
-| Operational limits for relation equality, closure-backed ordinal inversion, and cross-domain refinement composition | **Open — operator approval required** | Section 8, Decision D4 |
-| Target admission / refusal policy beyond CLIF host execution | **Open — operator approval required** | Section 8, Decision D5 |
+| Domain operator, methods, explicit pair snapshots and initial host limits | **Approved** | [Section 8](#8-approved-relation-surface) |
 
 ### Scope boundary
 
@@ -49,8 +33,8 @@ The following facts describe `main` as verified in this repository (see
 | Grammar (`grammar/sources/source.fg`) | `space_expr` parses postfix `S<...>` / `S { ... }`, `×`, `∩`, `∪` / `∖`, and right-associative `→`. Glyph `↔` (`U+2194`) is recorded only as an unclaimed `corpus-stray` finding (lines 709–715). | Parse and format binary relation domains with preserved endpoint identity (`#4430`). |
 | Types (`crates/radix-types`) | `SpaceRef` has `Named`, `Specialize`, `Refine`, `Mapping`, and `Binary`. No distinct relation variant exists. Domain checks use `space_ref_subset` / `space_ref_relation` (`E2037`). | Distinct relation space & point types retaining ordered endpoint identity (`#4431`). |
 | Mapping execution (`crates/radix-mir-lower/src/lower/space_mapping.rs`) | CLIF host supports compact mapping selection, application, iteration, reduction, and bounded closure inversion. Empty input domain yields cardinality `1` even when codomain is unmaterializable. | Reuse compact mapping representation for relation point selection, membership application, and inversion (`#4432`). |
-| Mapping budgets | Factored inspection display: `4096` bytes (`crates/faber/src/commands/space_inspect.rs`). Numeric count materialization: `131072` bits. Closure inverse guard: `≤ 256` admitted inputs, `≤ 256` dense positions for nonempty input, and `inputs × bit_length(codomain_count) ≤ 4096`. Small-ordinal shortcut for oversized codomains: `< 2^64`. | Explicit relation-specific equality and inversion limits without silent truncation or implicit dense allocation (Section 5.4, Decision D4). |
-| Non-host targets | Rust, C, Go, Python, Swift, and TypeScript source emitters refuse finite function-space values with `E1765`. Metal refuses mapping lookup/application with `E1741`. | Explicit target refusal for unimplemented relation values/queries; no CPU fallback (Decision D5, `#4438`). |
+| Mapping budgets | Factored inspection display: `4096` bytes (`crates/faber/src/commands/space_inspect.rs`). Numeric count materialization: `131072` bits. Closure inverse guard: `≤ 256` admitted inputs, `≤ 256` dense positions for nonempty input, and `inputs × bit_length(codomain_count) ≤ 4096`. Small-ordinal shortcut for oversized codomains: `< 2^64`. | Explicit relation-specific equality and inversion limits without silent truncation or implicit dense allocation (Sections 5.4 and 8). |
+| Non-host targets | Rust, C, Go, Python, Swift, and TypeScript source emitters refuse finite function-space values with `E1765`. Metal refuses mapping lookup/application with `E1741`. | Explicit target refusal for unimplemented relation values/queries; no CPU fallback (Section 8, `#4438`). |
 | Tensor/matrix operators (`grammar/sources/source.fg`, `skills/faber/references/operators.md`) | `⋅` inner product/matmul, `×` cross product (on tensors) / Cartesian product (on spaces), `⊗` outer/Kronecker, `⊙` Hadamard product, `⊘` Hadamard divide, `⊺` (`U+22BA`) postfix rank-2 transpose. | **Completely unchanged.** |
 | Existing space intrinsics (`crates/radix-intrinsics/src/registry.rs`, `locale/en/pack.toml`) | `longitudo` (`length`), `capacitas` (`capacity`), `ordinalis` (`ordinal`), `indices` (`indices`), `rank`, `shape`. | Carried through generic receivers; relation intrinsics added and reserved under Ruling 7. |
 
@@ -282,7 +266,7 @@ There are **two distinct equality questions**:
      enumerating pairs). For closure-backed points whose ordinal inversion
      exceeds the inverse budget (Section 5.4), equality MUST refuse explicitly
      rather than silently falling back to unbounded pair enumeration or
-     reporting an approximate answer (see Decision D4).
+     reporting an approximate answer (Section 8).
 
 ### 5.4 Unaffordable-inverse and cost/budget rules
 
@@ -312,7 +296,7 @@ counting the space, and inverting a closure to a canonical ordinal have
   `Link`'s dense rectangular capacity is `32 × 32 = 1024 > 256`. Under the
   current `descriptor.capacity() <= 256` guard in `space_mapping.rs:531`,
   closure inversion on `Link → Bit` is **also** refused today unless a compact
-  admitted-pair enumerator raises or splits that guard (tracked as Decision D4).
+  admitted-pair enumerator raises or splits that guard.
 
 ---
 
@@ -325,13 +309,13 @@ name collides with an applicable intrinsic MUST be rejected at declaration time
 with an explanatory diagnostic. Unrelated receiver types (ordinary classes,
 records, unrelated spaces without that capability) retain those names freely.
 
-The exact final spelling of relation-specific intrinsic names is pending
-Decision D2. Once approved, the exact approved set enters the Ruling 7
-reservation table. Illustratively (using the proposed D2 names `converse` and
-`ordinal`):
+Apply the existing [receiver-specific reservation rule](https://github.com/faberlang/faber/issues/4418#issuecomment-8233974172)
+to the endpoint queries on relation domains and the applicable point methods
+in [Section 8](#8-approved-relation-surface). [#4480](https://github.com/faberlang/faber/issues/4480)
+implements the corresponding concrete point rule.
 
 ```fab
-# Illustrative only — proposed — not yet parsed/executed
+# Illustrative target syntax
 
 # NEGATIVE (must be rejected under Ruling 7):
 # Conflicting user-defined intrinsic name on a relation space/point receiver.
@@ -358,15 +342,13 @@ mathematical meaning (Ruling 6A/6B).
 
 ## 7. Required worked examples and verification oracles
 
-All proposed-syntax snippets below use the **proposed D1/D2 starting-point
-spellings** (`↔`, `.has(a, b)`, `.left_fiber(a)`, `.right_fiber(b)`,
-`.converse()`, `.pairs()`, `.compose(s)`) solely to illustrate the semantics.
-**Every snippet using relation syntax is proposed — not yet parsed/executed.**
+These examples illustrate the approved contract and serve as implementation
+oracles. Relation syntax still requires downstream compiler changes.
 
 ### Example 1: Directed same-domain relation vs. constrained `Link → Bit` (`#4374`)
 
 ```fab
-# Existing space declarations from #4374 (proposed relation line marked)
+# Existing space declarations from #4374 (target relation line marked)
 space Worker {
     axis unsigned team ∈ exclusive 4
     axis unsigned slot ∈ exclusive 8
@@ -380,7 +362,7 @@ space Link {
 }
 
 space Topology = Link → Bit              # 2^224 members (224 eligible links)
-space WorkerRel = Worker ↔ Worker        # PROPOSED — not yet parsed/executed: 2^1024 members (32 × 32 = 1024 ordered pairs)
+space WorkerRel = Worker ↔ Worker        # Target syntax: 2^1024 members (32 × 32 = 1024 ordered pairs)
 ```
 
 | Property | `Link → Bit` (`Topology`) | `Worker ↔ Worker` (`WorkerRel`) |
@@ -401,7 +383,7 @@ or check (e.g. `r ≡ r.converse()`).
 ### Example 2: Empty endpoint and empty middle
 
 ```fab
-# Proposed — not yet parsed/executed
+# Target syntax
 space Empty {
     axis unsigned id ∈ 0 ‥ 0
 }
@@ -427,7 +409,7 @@ space TagToTag = Tag ↔ Tag         # m = 3, n = 3 → 9 pairs, 2^9 = 512 relat
 ### Example 3: Valid zero association (present zero vs. absent vs. hole)
 
 ```fab
-# Proposed — not yet parsed/executed
+# Target syntax
 space Node {
     axis unsigned id ∈ [0, 2, 5]   # coordinate 0 is an admitted member; id 1 is absent (not in domain)
 }
@@ -454,7 +436,7 @@ endpoint coordinate value on both sides is **`0`**:
 ### Example 4: Two equal-size distinct domains
 
 ```fab
-# Proposed — not yet parsed/executed
+# Target syntax
 space Row {
     axis unsigned i ∈ 0 ‥ 3        # |Row| = 3
 }
@@ -525,128 +507,55 @@ Notice on `ord(r) = 38` (`100110`):
 
 ---
 
-## 8. Open Decisions for Operator Approval
+## 8. Approved relation surface
 
-The items below are **proposed starting points — NOT settled rulings**.
-Operator sign-off is requested before `#4430`+ implementation begins.
+### Domain and precedence
 
-### D1. Relation domain operator spelling, precedence, and associativity
+`A ↔ B` is a domain of directed relations with ordered endpoints. Both locales
+use `↔` in `space_expr`. It binds at the `→` tier below `∪`/`∖` and `×`.
+Require parentheses for chained `↔` or mixtures of `↔` and `→` at that tier.
+`A → B → C` remains right-associative. Multiline continuation follows the
+other space operators.
 
-- **Context:** `↔` (`U+2194`) is currently unclaimed by any EBNF production in
-  `grammar/sources/source.fg` (only a `corpus-stray` finding noting prose use
-  for bidirectional conversions). `space_expr` currently has five tiers:
-  postfix (`S<...>`, `S { ... }`), `×`, `∩`, `∪`/`∖`, and right-associative `→`.
-- **Proposal (recommended):** Claim `↔` (`U+2194`) in `space_expr` **only** (no
-  conflict with prose bitcast notation, which never appears inside a
-  `space_expr`), at the **same tier as `→`** (below `∪`/`∖` and `×`, so
-  `A × B ↔ C` parses as `(A × B) ↔ C`), and make `↔` **non-associative** (so
-  `A ↔ B ↔ C` requires explicit parentheses `(A ↔ B) ↔ C` or `A ↔ (B ↔ C)`).
-  Multiline continuation allowed, matching `×`, `∩`, `∪`, `∖`, `→`.
-  - *Latin locale:* same glyph `↔` (glyphs are untranslated across packs).
-  - *Example:* `space WorkerRel = Worker ↔ Worker` (**proposed — not yet parsed/executed**).
-- **Alternatives:**
-  - *Alt D1a — Keyword / type-constructor form:* `relation<A, B>` (la `relatio<A, B>`)
-    or `rel<A, B>`. Zero new glyph, zero visual overlap with prose `↔` for
-    bitcasts, but breaks visual symmetry with `×` and `→` in space algebra.
-  - *Alt D1b — Right-associative `↔`:* matches `→`, but currying is meaningful
-    for functions (`A → B → C`), not for binary relations (`A ↔ B ↔ C` is
-    ambiguous to human readers).
-  - *Alt D1c — Tighter than `∪`/`∖`, looser than `×`:* lets `R ∪ S` combine
-    relation expressions unparenthesized in `space_expr`, though unioning two
-    relation *spaces* is rarer than relating compound endpoint spaces like
-    `A ∪ B ↔ C`.
-- **Decision needed:** Approve glyph `↔` vs. `relation<A, B>` (la `relatio<A, B>`),
-  exact precedence tier relative to `→` and `∪`/`∖`, and non-associativity.
+### Methods and ordered pairs
 
-### D2. Endpoint names, membership, fibers, converse, algebra, and composition spellings
+Use ordinary calls under [Ruling 6A](https://github.com/faberlang/faber/issues/4418#issuecomment-8233746439).
+The initial vocabulary uses the names below. The implementation wires locale
+keys and verifies round trips in both locales.
 
-Every name below must preserve existing tensor arithmetic (`⋅`, `×`, `⊗`, `⊙`,
-`⊘`, `⊺`) and follow Ruling 6A (ordinary method calls, no new getters) and
-Ruling 7 (reserved on relations once approved).
+| Operation | English | Latin |
+| --- | --- | --- |
+| Endpoint domains | `R.left()`, `R.right()` | `R.dominium()`, `R.codominium()` |
+| Pair membership | `r.has(a, b)` | `r.habet(a, b)` |
+| Fiber with fixed left or right endpoint | `r.left_fiber(a)`, `r.right_fiber(b)` | `r.fibra_sinistra(a)`, `r.fibra_dextra(b)` |
+| True-pair domain | `r.pairs()` | `r.paria()` |
+| Converse | `r.converse()` | `r.conversa()` |
+| Left-to-right composition | `r.compose(s)` | `r.compone(s)` |
 
-| Operation | Proposed spelling (`en` / `la`) | Alternatives | Notes |
-| --- | --- | --- | --- |
-| Endpoint domains (space query) | `R.left()` / `R.right()` (la: `R.sinistra()` / `R.dextra()`) | `R.domain()` / `R.codomain()` (la: `dominium` / `codominium`), `R.source()` / `R.target()` (la: `fons` / `scopus`) | `sinistra`/`dextra` currently exist as bit-shift keys in `locale/en/pack.toml`; choose distinct keys if avoiding reuse (`ad_sinistram`/`ad_dextram` or `dominium`/`codominium`). `domain`/`codomain` echo function-space terminology; `left`/`right` avoid falsely implying totality/directionality in fibers. |
-| Pair membership query | `r(a, b)` **and/or** `r.has(a, b)` (la: `r.habet(a, b)`) | `(a, b) ∈ r` (requires pair-tuple syntax); `r.contains(a, b)` | `r(a, b)` mirrors `f(x)` on mapping points; `r.has(a, b)` mirrors `set`/`map` membership (`habet` already exists in `locale/en/pack.toml`). |
-| Fixed-endpoint fibers (`#4434`) | `r.left_fiber(a)` / `r.right_fiber(b)` (la: `r.fibra_sinistra(a)` / `r.fibra_dextra(b)`) | `r.image(a)` / `r.preimage(b)` (la: `imago` / `praeimago`); `r.from(a)` / `r.to(b)`; unified `r(a, ?)` / `r(?, b)` | `image`/`preimage` align directly with mapping inverse images (`#4434`). Partial-application hole `?` would overload the name-hole glyph (`skills/faber/SKILL.md`), so methods are cleaner. |
-| Converse (`#4435`) | `r.converse()` (la: `r.conversa()`) | Reuse postfix `r⊺` (`U+22BA`, currently tensor rank-2 transpose); `r.flip()` | `r.converse()` avoids conflating relation reversal with floating-point matrix transpose; `r⊺` is concise if desired. |
-| Pointwise Boolean/set algebra (`#4435`) | Reuse existing set/Boolean glyphs on compatible relation points: `∪` / `∩` / `∖` (or `∨` / `∧` / `⊻`), complement `¬r`, inclusion `⊆` / `⊂` / `⊇` / `⊃`, equality `≡` / `≢` | Method-only forms `.union(s)`, `.intersection(s)`, `.difference(s)`, `.complement()` (already exist as `unio`, `intersectio`, `differentia` for `set<T>`) | Do **not** overload `+`, `-`, `*`, `⋅`, `⊗`, `⊙`, `⊘` on relations. Choose between set glyphs (`∪`/`∩`/`∖`) and Boolean glyphs (`∨`/`∧`/`⊻`). |
-| Relational composition (`#4436`) | `r.compose(s)` (la: `r.compone(s)`) | New glyph `r ∘ s` (`U+2218`, unclaimed in `source.fg`) or `r ; s` | `r.compose(s)` needs zero new lexer tokens and keeps `⋅` strictly numeric. If operator glyph `∘` is later added, confirm argument order: relational/diagrammatic `(r ; s)(a, c) ⟺ ∃b. r(a, b) ∧ s(b, c)` vs. functional `(f ∘ g)(x) = f(g(x))`! (That ambiguity is a strong reason to favor explicit `r.compose(s)` initially.) |
+Each fiber returns members of the opposite endpoint. `r.pairs()` explicitly
+forms an immutable domain with named left and right coordinates. Iteration
+visits each true pair once in right-fastest admitted order. Empty support
+yields an empty domain. Naming a relation space or binding a relation does
+not enumerate its pairs. Pointwise algebra follows [#4435](https://github.com/faberlang/faber/issues/4435)
+and preserves tensor arithmetic and contraction.
 
-- **Decision needed:** Approve the `en` and `la` spellings for each row above
-  (and confirm which names enter the Ruling 7 reserved set).
+### Host costs and admission
 
-### D3. True-pair view / snapshot formation syntax and semantics (`#4433`)
+For `r.compose(s)`, require the right domain of `r` and the left domain of `s`
+to be provably equivalent. Membership holds when a middle-domain witness
+satisfies both inputs in that order. Pairs, fibers, and composition use
+explicit bounded traversal.
 
-- **Proposal (recommended):** Explicit method call `r.pairs()` (la: `r.paria()`)
-  returning an ordered finite domain (snapshot) of the true ordered pairs of
-  `r` in canonical right-fastest order (`(a_i, b_j)` sorted by `i * n + j`),
-  with no implicit pair enumeration during space naming, counting, or `r`
-  binding.
-  - Because `#4398` relation points are immutable values, `r.pairs()` behaves
-    as an immutable snapshot; iterations and reductions over `r.pairs()` yield
-    each true pair exactly once in right-fastest order.
-  - An empty relation returns an empty domain of length `0` (not `null` and
-    not a fault).
-- **Alternatives:**
-  - *Alt D3a — Direct iteration `for from r let p`:* convenient, but blurs the
-    distinction between `r` (one point of `A ↔ B`) and its true-pair domain
-    (which `#4429` explicitly requires keeping distinct).
-  - *Alt D3b — Explicit constructor / cast `pairs(r)` or `r ↦ …`:* avoids adding
-    a method name, but departs from Ruling 6A's ordinary method-call convention.
-  - *Alt D3c — Pair element representation:* ordered record/class with named
-    endpoint fields (e.g. `p.left`, `p.right` matching D2) vs. positional 2-tuple
-    `[a, b]`.
-- **Decision needed:** Approve `r.pairs()` (la `r.paria()`), explicit-only
-  formation (no direct `for from r`), and pair element shape (named fields vs.
-  2-tuple).
+For equivalent ordered endpoints, compare canonical ordinals directly when
+both points are ordinal-backed. Closure-backed equality or ordinal queries
+use the mapping-inverse limits of 256 admitted inputs, 256 dense positions
+for nonempty inputs, and 4096 result bits. Excess traps explicitly. Direct
+membership does not require inversion.
 
-### D4. Operational limits of equality, ordinal inversion, and composition
-
-- **Proposal (recommended):**
-  1. **Closure-backed ordinal inversion:** reuse the existing mapping-inverse
-     guard in `crates/radix-mir-lower/src/lower/space_mapping.rs` (`≤ 256`
-     admitted ordered pairs, `≤ 256` dense positions for nonempty input,
-     `inputs × bit_length(2) ≤ 4096`), trapping explicitly on excess.
-  2. **Relation-point equality (`r1 ≡ r2`):**
-     - Ordinal-backed vs. ordinal-backed: exact canonical ordinal compare (O(bit
-       width), **no** `256`-pair limit — works on `Worker ↔ Worker` `1024`-bit
-       ordinals).
-     - Involving a closure-backed point: invert under the inverse guard above;
-       if unaffordable, **refuse explicitly** rather than silently running an
-       unbounded scan or claiming inequality.
-  3. **Composition middle domain:** require exact domain compatibility
-     (`R.right() ≡ S.left()` under domain identity/equivalence); reject
-     equal-size distinct domains AND defer implicit subset-widening across
-     refinement-filtered middle domains until explicitly requested.
-  4. **Sparse / constrained relation inversion (e.g. `Link` with `224` admitted
-     pairs inside `1024` dense positions):** keep the existing `256`
-     dense-position guard initially so `#4432` can reuse `space_mapping.rs`
-     verbatim; track compact admitted-pair inversion as a separate follow-up
-     if needed.
-- **Alternatives:**
-  - *Alt D4a — Raise the inverse guard for `Bit` codomains* (e.g. up to `1024`
-    or `4096` admitted pairs so `Worker ↔ Worker` closures can invert).
-  - *Alt D4b — Allow bounded pair-by-pair equality comparison on two closures*
-    without full ordinal inversion (short-circuiting on first mismatch, same
-    `≤ 256` or higher explicit cap).
-  - *Alt D4c — Permit refinement-subset composition* where `R.right()` is a
-    proven subset of `S.left()` (or vice versa) with explicit witness semantics.
-- **Decision needed:** Confirm whether to reuse the `256` / `256` / `4096`-bit
-  guard unchanged for `#4432`, what equality rule applies to closure-backed
-  points, and whether composition requires strict middle-domain equivalence.
-
-### D5. Non-host target refusal policy
-
-- **Proposal (recommended):** Mirror [`function-space-targets.md`](function-space-targets.md):
-  erased declarations and folded counts remain ordinary compile-time facts on
-  all targets; live relation values and queries execute on CLIF host first
-  (`#4432`–`#4436`), while source emitters (Rust, C, Go, Python, Swift, TS)
-  and device profiles (Metal, WGSL, CUDA, AMD) refuse live relation values by
-  name (reusing or paralleling `E1765` / `E1741`) with no implicit dense table
-  allocation and no CPU fallback. Device lowering belongs to `#4401`/`#4402`.
-- **Decision needed:** Confirm whether relation refusals reuse `E1765` /
-  `E1741` or allocate dedicated diagnostic codes.
+Live relation values and queries start on CLIF host. Erased declarations and
+folded counts remain compile-time facts. Unsupported source emitters and
+device profiles refuse live operations by name, using `E1765` and `E1741`
+where applicable. See [function-space targets](function-space-targets.md).
 
 ---
 
@@ -654,12 +563,12 @@ Ruling 7 (reserved on relations once approved).
 
 | Issue | Deliverable | Depends on |
 | --- | --- | --- |
-| `#4430` | Parse and format binary relation domains with endpoint identity | `#4429` + D1 approval |
+| `#4430` | Parse and format binary relation domains with endpoint identity | `#4429` |
 | `#4431` | Resolve a distinct relation type and count admitted ordered pairs | `#4430` |
-| `#4432` | Select, apply and invert compact relation points on the host | `#4431` + D2/D4 approval |
-| `#4433` | Expose an ordered domain of the true pairs of a relation | `#4432`, `#4408` + D3 approval |
-| `#4434` | Expose fixed-endpoint fibers and mapping inverse images | `#4432`, `#4422` + D2 approval |
-| `#4435` | Implement converse and compatible pointwise relation operations | `#4432` + D2 approval |
-| `#4436` | Compose typed relations through a shared endpoint on the host | `#4432` + D2/D4 approval |
+| `#4432` | Select, apply and invert compact relation points on the host | `#4431` |
+| `#4433` | Expose an ordered domain of the true pairs of a relation | `#4432`, `#4408` |
+| `#4434` | Expose fixed-endpoint fibers and mapping inverse images | `#4432`, `#4422` |
+| `#4435` | Implement converse and compatible pointwise relation operations | `#4432` |
+| `#4436` | Compose typed relations through a shared endpoint on the host | `#4432` |
 | `#4437` | Transport ordered relation endpoints through imports and IR caches | `#4431` |
-| `#4438` | Publish a bounded relation calculus oracle and target matrix (all 64 `3 × 2` relations + `3 × 2` by `2 × 4` composition oracle + equal-size distinct middle rejection) | `#4433`–`#4437` + D5 approval |
+| `#4438` | Publish a bounded relation calculus oracle and target matrix (all 64 `3 × 2` relations + `3 × 2` by `2 × 4` composition oracle + equal-size distinct middle rejection) | `#4433`–`#4437` |
