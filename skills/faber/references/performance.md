@@ -201,6 +201,20 @@ main {
 - **Kernel `W0062` contrast:** Device kernels enforce ranged integer cells in
   device lowering, refuse ranged *float* cells (`E0684`), and warn `W0062` when
   an unproven narrowing annotation inserts a runtime guard instead of helping.
+- **Static fact integrity (`W0074` / `W0075`, all kernel tiers & `thread lane`):**
+  Unlike `W0053`, these `PERF` warnings stay active in `default`, `relaxed`,
+  and `unsafe` kernels as well as `for … thread lane` bodies so static proofs
+  are never silently discarded at the point of fact loss:
+  - **`W0074`:** Fallback (`⊥`) or lossy (`wrapping` / `saturating`) conversion
+    applied to a `size` parameter or proven-bounded integer drops its static
+    range or symbolic axis identity (for example `let i32 c_len ← C ↦ i32 ⊥ 0`).
+    Fix by asserting the bound (`assert C ∈ 1 … max`) and binding directly
+    without `⊥` or a lossy policy (`let i32 c_len ← C`).
+  - **`W0075`:** A `mut` store, `if`-join, or `when` merge degrades a bounded
+    or axis-linked integer local that carried a symbolic axis bound or is read
+    in a loop bound, tensor index, or divisor (ordinary counters and float
+    accumulators stay silent). Fix with `let` and `.maximum()` / `.minimum()`,
+    or store into a ranged integer cell such as `trapping<i32, 0 … C>`.
 - **Floats, decimals, complex & raw bits:** Host `f32` chains (2+ ops) compute
   in `f64` and round once at the store; kernels (including `--device cpu`)
   round per op at declared width (`--deterministic` pins FMA and reductions).

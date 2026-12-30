@@ -395,6 +395,13 @@ pub enum WarningKind {
     /// Repeated equality/inequality comparisons against the same stable operand
     /// can be expressed with collection membership (`∈` / `∉`).
     PreferMembership,
+    /// A fallback or lossy integer conversion inside a kernel or `thread lane`
+    /// body discards a known static range or symbolic axis bound.
+    StaticFactLostConversion,
+    /// A `mut` store, `if`-join, or `when` merge inside a kernel or
+    /// `thread lane` body degrades a known static range or symbolic axis bound
+    /// on an axis-linked or loop-bound/index/divisor integer local.
+    StaticFactDegradedLocal,
 }
 
 /// Semantic diagnostic categories used by passes and command policy.

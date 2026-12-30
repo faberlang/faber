@@ -1011,6 +1011,10 @@ impl TypeChecker<'_> {
         let field_before_branches = self.flow.field_facts.clone();
         let persistent_before_branches = self.flow.persistent_field_facts.clone();
         let has_then_catch = then_catch.is_some();
+        let incoming_bindings: handroll::FxHashSet<DefId> =
+            incoming.bindings.keys().copied().collect();
+        self.fact_warnings
+            .push_if_frame(incoming.ranges.clone(), incoming_bindings);
         let (then_ty, then_state, then_diverges, then_tail_range) = self.with_flow_frame(|tc| {
             if let Some(catch) = then_catch {
                 let slot = tc.fresh_catch_slot();
@@ -1109,12 +1113,26 @@ impl TypeChecker<'_> {
             (true, false) | (true, true) => {}
         }
 
+        let already_recorded_in_if = self.fact_warnings.pop_if_frame();
         self.record_if_expr_symbolic_range(
             expr_id,
             &incoming,
             !has_then_catch && else_block.is_some(),
-            (then_diverges, then_tail_range, &then_state),
-            (else_diverges, else_tail_range, &else_state),
+            (
+                then_diverges,
+                then_block.expr.as_deref(),
+                then_tail_range,
+                &then_state,
+            ),
+            (
+                else_diverges,
+                else_block
+                    .as_deref()
+                    .and_then(|block| block.expr.as_deref()),
+                else_tail_range,
+                &else_state,
+            ),
+            cond.span,
         );
 
         // Apply the normal-edge join to the statement's continuation. The
@@ -1129,8 +1147,19 @@ impl TypeChecker<'_> {
             .into_iter()
             .flatten()
             .collect();
+            let mutated_defs: handroll::FxHashSet<DefId> = normal_states
+                .iter()
+                .flat_map(|state| state.invalidated.iter().copied())
+                .collect();
             let joined = self.join_flow_states(&incoming, &normal_states);
             self.apply_flow_state(&incoming, &joined);
+            self.record_if_join_fact_degradations(
+                &incoming.ranges,
+                &joined.ranges,
+                &mutated_defs,
+                &already_recorded_in_if,
+                cond.span,
+            );
         }
         self.loop_facts.loop_aliases = match (then_diverges, else_diverges) {
             (false, false) => super::loop_shape::join_loop_aliases(
@@ -2227,34 +2256,70 @@ impl TypeChecker<'_> {
         (ty, state, tail_range)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn record_if_expr_symbolic_range(
         &mut self,
         expr_id: radix_hir::HirId,
         incoming: &FlowEdgeState,
         eligible: bool,
-        then_branch: (bool, Option<super::flow_range::IntRange>, &FlowEdgeState),
-        else_branch: (bool, Option<super::flow_range::IntRange>, &FlowEdgeState),
+        then_branch: (
+            bool,
+            Option<&HirExpression>,
+            Option<super::flow_range::IntRange>,
+            &FlowEdgeState,
+        ),
+        else_branch: (
+            bool,
+            Option<&HirExpression>,
+            Option<super::flow_range::IntRange>,
+            &FlowEdgeState,
+        ),
+        span: Span,
     ) {
         self.store_state.flow_symbolic_expr_ranges.remove(&expr_id);
         if !eligible {
+            self.fact_warnings.remove_pending_when(expr_id);
             return;
         }
-        let (then_diverges, then_range, then_state) = then_branch;
-        let (else_diverges, else_range, else_state) = else_branch;
+        let (then_diverges, then_expr, then_range, then_state) = then_branch;
+        let (else_diverges, else_expr, else_range, else_state) = else_branch;
         let joined = match (then_diverges, else_diverges) {
             (false, false) => {
-                let (Some(tr), Some(er)) = (then_range.as_ref(), else_range.as_ref()) else {
-                    return;
-                };
-                RangeSnapshot::hull_with_edges(
-                    &[(tr, &then_state.ranges), (er, &else_state.ranges)],
-                    &|def_id| self.declared_binding_lo(def_id),
-                )
+                if let (Some(tr), Some(er)) = (then_range.as_ref(), else_range.as_ref()) {
+                    RangeSnapshot::hull_with_edges(
+                        &[(tr, &then_state.ranges), (er, &else_state.ranges)],
+                        &|def_id| self.declared_binding_lo(def_id),
+                    )
+                } else {
+                    None
+                }
             }
-            (false, true) => then_range,
-            (true, false) => else_range,
+            (false, true) => then_range.clone(),
+            (true, false) => else_range.clone(),
             (true, true) => None,
         };
+        if !then_diverges && !else_diverges {
+            let sanitized_for_warn = joined.clone().map(|j| {
+                super::flow_range_produce::filter_range_subjects(j, |def_id| {
+                    incoming.bindings.contains_key(&def_id)
+                        || self.fn_scope.size_params.contains_def(def_id)
+                        || self.const_values.consts.contains_key(&def_id)
+                        || self
+                            .resolver
+                            .get_symbol(def_id)
+                            .is_some_and(|sym| sym.kind == crate::SymbolKind::IndexParam)
+                })
+            });
+            self.record_when_merge_fact_degradation(
+                expr_id,
+                then_expr,
+                else_expr,
+                then_range.as_ref(),
+                else_range.as_ref(),
+                sanitized_for_warn.as_ref(),
+                span,
+            );
+        }
         let Some(joined) = joined else {
             return;
         };

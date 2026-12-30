@@ -239,7 +239,10 @@ fn normalized_exact_const(range: &IntRange) -> Option<i128> {
 
 impl TypeChecker<'_> {
     /// Peel `Widen` and value-preserving implicit integer `Conversion` wrappers.
-    fn peel_value_preserving<'a>(&self, mut expr: &'a HirExpression) -> &'a HirExpression {
+    pub(super) fn peel_value_preserving<'a>(
+        &self,
+        mut expr: &'a HirExpression,
+    ) -> &'a HirExpression {
         loop {
             match &expr.kind {
                 HirExpressionKind::Widen { operand, .. } => expr = operand,
@@ -1115,7 +1118,7 @@ impl TypeChecker<'_> {
     /// A read of a ranged cell lies in its declared range, whatever policy the
     /// cell applies at a store. A witness-ended cell keeps its symbolic ends:
     /// a half-open high end is the strict relation against its axis witness.
-    fn declared_cell_range(&self, expr: &HirExpression) -> Option<IntRange> {
+    pub(super) fn declared_cell_range(&self, expr: &HirExpression) -> Option<IntRange> {
         let HirExpressionKind::Path(def_id) = &expr.kind else {
             return None;
         };
@@ -1187,7 +1190,7 @@ impl TypeChecker<'_> {
     /// separately supplies declared-width arithmetic. Value-preserving wrappers may pass facts
     /// through; literal shifts retain a symbolic upper key only when order alone suffices
     /// without an offset-bearing key representation.
-    fn symbolic_range(&self, expr: &HirExpression) -> IntRange {
+    pub(super) fn symbolic_range(&self, expr: &HirExpression) -> IntRange {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.path_range(*def_id),
             HirExpressionKind::Field(object, member) => {

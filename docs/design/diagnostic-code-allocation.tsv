@@ -1917,6 +1917,8 @@ W0070	LargeHeaderComment	Warning	WARN049	large_header_comment	active
 W0071	LicenseComment	Warning	WARN050	license_comment	active
 W0072	UnitStepUnboundedLoop	Warning	WARN051	unit_step_unbounded_loop	active
 W0073	PreferMembership	Warning	WARN052	prefer_membership	active
+W0074	StaticFactLostConversion	Warning	WARN053	static_fact_lost_conversion	active
+W0075	StaticFactDegradedLocal	Warning	WARN054	static_fact_degraded_local	active
 E1834	WrongLocaleAnnotationField	Error	PARSE052	wrong_locale_annotation_field	active
 E1835	ReductionCarryUnboundedTrace	Error	SEM010	reducta_carry_unbounded_trace	active
 E1836	Dot4OperandsUnsupported	Error	SEM010	dot4_operands_unsupported	active

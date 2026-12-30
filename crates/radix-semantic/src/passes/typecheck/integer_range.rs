@@ -307,7 +307,7 @@ impl TypeChecker<'_> {
     /// words, decimals, floats, holes, and non-numerics. Ranged cells contribute their
     /// declared width, not their refined bounds. `NumericWidth::Inf` is recognized but
     /// its `integer_range()` is `None`, so consumers must handle it separately.
-    fn plain_int_width(&self, ty: TypeId) -> Option<NumericWidth> {
+    pub(super) fn plain_int_width(&self, ty: TypeId) -> Option<NumericWidth> {
         let resolved = self.resolve_inferred_type(ty);
         let (_, resolved) = self.types.peel_access_marker(resolved);
         radix_types::numeric_width::numerus_integer_width(self.types, resolved)
