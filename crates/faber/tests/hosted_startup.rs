@@ -121,6 +121,15 @@ fn hosted_startup_scripted_scoped_services_and_child() {
             } else {
                 root_count += 1;
                 if root_count == 1 {
+                    assert_eq!(body["model"], "fixture");
+                    assert_eq!(body["messages"][1]["role"], "user");
+                    assert_eq!(body["messages"][1]["content"], "root task");
+                    assert!(
+                        body["messages"][0]["content"]
+                            .as_str()
+                            .unwrap()
+                            .contains("--model=decoy")
+                    );
                     reply(
                         stream,
                         json!({"role":"assistant","content":null,"tool_calls":[call("compile","faber_check_source",json!({"source":"main { let signed x ← 1 }"})),call("echo","host_echo",json!({})),call("read","read_file",json!({"path":"hello.txt"})),call("spawn","spawn_agent",json!({"task_instructions":"child task","allowed_tools":["host_echo"],"read_only":true}))]}),
@@ -147,12 +156,11 @@ fn hosted_startup_scripted_scoped_services_and_child() {
     let options = AgentOptions {
         roots: vec![dir.path().to_path_buf()],
         argv: vec![
-            "--gateway".into(),
-            format!("http://{address}/v1"),
-            "--model".into(),
-            "fixture".into(),
-            "--api-key".into(),
-            "fixture-secret".into(),
+            format!("--gateway=http://{address}/v1"),
+            "--model=fixture".into(),
+            "--api-key=fixture-secret".into(),
+            "--system".into(),
+            "--model=decoy".into(),
             "--read-only".into(),
             "root task".into(),
         ],

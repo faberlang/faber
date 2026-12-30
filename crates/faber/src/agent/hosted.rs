@@ -159,6 +159,14 @@ fn provider(argv: &[String]) -> (HttpCompletionConfig, Vec<String>, String) {
             index += 1;
             continue;
         }
+        if let Some((flag, value)) = arg.split_once('=')
+            && super::AGENT_VALUE_FLAGS.contains(&flag)
+        {
+            clean.push(flag.to_owned());
+            clean.push(value.to_owned());
+            index += 1;
+            continue;
+        }
         clean.push(arg.clone());
         // Preserve a value that happens to look like an option.
         if super::AGENT_VALUE_FLAGS.contains(&arg.as_str()) && index + 1 < argv.len() {
