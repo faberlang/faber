@@ -226,3 +226,50 @@ fn reducer_rejects_incompatible_seed_and_element() {
         );
     }
 }
+
+#[test]
+fn collection_callbacks_preserve_authored_capture() {
+    // The capturing signature synthesized for collection callbacks admits
+    // both authored forms, but it must not repaint a non-capturing callback
+    // node as capturing: source re-emission reads the qualifier from the
+    // closure node's type and would otherwise invent `captura`.
+    struct Closures(Vec<radix_types::TypeId>);
+
+    impl radix_hir::visit::HirVisitor for Closures {
+        fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
+            if matches!(expr.kind, radix_hir::HirExpressionKind::Closure(..)) {
+                self.0.push(expr.ty.expect("typed closure"));
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+
+    let fixture = crate::test_support::analyze_source_la(
+        r#"
+functio kept(lista<signatus> xs) → lista<signatus> {
+    redde xs.filtrata(functio (signatus v) ∴ v % 3 ≢ 0)
+}
+functio mapped(lista<signatus> xs) → lista<signatus> {
+    redde xs.mappata(functio (signatus v) ∴ v + 1)
+}
+functio folded(lista<signatus> xs) → signatus {
+    redde xs.reducta(functio (signatus acc, signatus v) ∴ acc + v, 0)
+}
+functio scaled(lista<signatus> xs, signatus factor) → lista<signatus> {
+    redde xs.mappata(functio (signatus v) captura ∴ v * factor)
+}
+"#,
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    let mut closures = Closures(Vec::new());
+    radix_hir::visit::walk_program(&mut closures, fixture.hir.as_ref().expect("hir"));
+    let flags: Vec<bool> = closures
+        .0
+        .iter()
+        .map(|id| match fixture.types.get(*id) {
+            crate::Type::Func(sig) => sig.is_capturing,
+            other => panic!("expected closure Func type, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(flags, [false, false, false, true]);
+}

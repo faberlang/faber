@@ -1,6 +1,7 @@
-Route one test case to an explicit Metal session
+Preserve authored closure qualifiers in plain function slots
 
-Add a Metal case session opened only inside the per-case child, decline
-GPU sharing in the pre-fork plan, snapshot dispatch receipts after each
-launch, and prove dispatch over a fake Metal driver in device tests.
-Public test admission and scheduling are unchanged.
+Record a closure node's synthesized signature instead of the slot type
+when it lands in a plain function type, so collection callbacks keep
+their authored capture, pure, readonly, and static marks. The
+store-facing type is unchanged; pure/static promotion still stays on
+the node so downstream lowering sees the settled contract.
