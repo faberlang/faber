@@ -1322,3 +1322,31 @@ main {
         "{out:?}"
     );
 }
+
+#[test]
+fn composite_mapping_corpus_fixtures_execute_and_enforce_limits() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for rel in [
+        "corpus/behavior/composite-mapping-config/main.fab",
+        "corpus/behavior/composite-mapping-config-la/main.fab",
+        "corpus/product/composite-mapping-import/main.fab",
+    ] {
+        let entry = root.join(rel);
+        let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+        assert!(
+            out.assert_ok().is_empty(),
+            "unexpected stdout for {rel}: {out:?}"
+        );
+    }
+    let inverse_entry = root.join("corpus/behavior/composite-mapping-inverse-budget/main.fab");
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&inverse_entry));
+    assert!(
+        !out.prepare_failed && out.exit_code == Some(70),
+        "expected exit 70 for composite-mapping-inverse-budget: {out:?}"
+    );
+    assert!(
+        out.stderr
+            .contains("mapping ordinal: closure evaluation exceeds"),
+        "expected inverse budget stderr for composite-mapping-inverse-budget: {out:?}"
+    );
+}

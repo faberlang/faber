@@ -1,0 +1,55 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "mapping ordinal: closure evaluation exceeds"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+space Worker {
+    axis unsigned team ∈ exclusive 4
+    axis unsigned slot ∈ exclusive 8
+}
+
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+
+    with sender.team ≡ receiver.team
+    without sender.slot ≡ receiver.slot
+}
+
+space Topology = Link → Bit
+
+space Config {
+    axis point<Topology> topology ∈ Topology
+    axis unsigned mode ∈ exclusive 4
+}
+
+main {
+    let point<Topology> const_one ← fn (point<Link> ?) ∴ Bit[1]
+    let point<Config> cfg ← point<Config> { topology ← const_one, mode ← 1 }
+    let inf ? ← Config.ordinal(cfg)
+}

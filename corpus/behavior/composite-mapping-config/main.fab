@@ -1,0 +1,152 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+space Worker {
+    axis unsigned team ∈ exclusive 4
+    axis unsigned slot ∈ exclusive 8
+}
+
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+
+    with sender.team ≡ receiver.team
+    without sender.slot ≡ receiver.slot
+}
+
+space Topology = Link → Bit
+
+space Config {
+    axis point<Topology> topology ∈ Topology
+    axis unsigned mode ∈ exclusive 4
+}
+
+space ConfigRev {
+    axis unsigned mode ∈ exclusive 4
+    axis point<Topology> topology ∈ Topology
+}
+
+fn pow2(signed n) → inf {
+    mut inf acc ← 1
+
+    for exclusive n {
+        acc ← acc * 2
+    }
+
+    return acc
+}
+
+fn apply_topology(point<Config> cfg, point<Link> link) → point<Bit> {
+    return cfg.topology(link)
+}
+
+main {
+    let inf two_128 ← pow2(128)
+    let inf two_223 ← pow2(223)
+    let inf two_224 ← two_223 * 2
+    let inf cap ← two_224 * 4
+
+    assert Link.capacity() ≡ 1024
+    assert Link.length() ≡ 224
+    assert Config.capacity() ≡ cap
+    assert Config.length() ≡ cap
+
+    let point<Link> l0 ← Link[0]
+    let point<Link> l95 ← Link[95]
+    let point<Link> l223 ← Link[223]
+
+    let point<Config> c0 ← Config[0]
+    assert c0.mode ≡ 0
+    assert c0.topology(l0) ≡ Bit[0]
+    assert c0.topology(l95) ≡ Bit[0]
+    assert c0.topology(l223) ≡ Bit[0]
+    assert Config.ordinal(c0) ≡ 0
+    assert c0.ordinal() ≡ 0
+
+    let point<Config> c1 ← Config[1]
+    assert c1.mode ≡ 1
+    assert c1.topology(l0) ≡ Bit[0]
+    assert c1.topology(l223) ≡ Bit[0]
+    assert Config.ordinal(c1) ≡ 1
+    assert c1.ordinal() ≡ 1
+
+    let point<Config> c3 ← Config[3]
+    assert c3.mode ≡ 3
+    assert c3.topology(l0) ≡ Bit[0]
+    assert c3.topology(l223) ≡ Bit[0]
+    assert Config.ordinal(c3) ≡ 3
+    assert c3.ordinal() ≡ 3
+
+    let inf mid_ord ← (two_128 + 1) * 4 + 1
+    let point<Config> cmid ← Config[mid_ord]
+    assert cmid.mode ≡ 1
+    assert cmid.topology(l0) ≡ Bit[0]
+    assert cmid.topology(l95) ≡ Bit[1]
+    assert cmid.topology(l223) ≡ Bit[1]
+    assert apply_topology(cmid, l95) ≡ Bit[1]
+    assert apply_topology(cmid, l223) ≡ Bit[1]
+    assert Config.ordinal(cmid) ≡ mid_ord
+    assert cmid.ordinal() ≡ mid_ord
+
+    let inf hi_ord ← two_223 * 4 + 2
+    let point<Config> chi ← Config[hi_ord]
+    assert chi.mode ≡ 2
+    assert chi.topology(l0) ≡ Bit[1]
+    assert chi.topology(l95) ≡ Bit[0]
+    assert chi.topology(l223) ≡ Bit[0]
+    let point<Topology> chi_topo ← chi.topology
+    assert chi_topo(l0) ≡ Bit[1]
+    assert Config.ordinal(chi) ≡ hi_ord
+    assert chi.ordinal() ≡ hi_ord
+
+    let inf last_ord ← cap - 1
+    let point<Config> clast ← Config[last_ord]
+    assert clast.mode ≡ 3
+    assert clast.topology(l0) ≡ Bit[1]
+    assert clast.topology(l95) ≡ Bit[1]
+    assert clast.topology(l223) ≡ Bit[1]
+    assert Config.ordinal(clast) ≡ last_ord
+    assert clast.ordinal() ≡ last_ord
+
+    let inf rev_ord ← 2 * two_224 + two_223 + 1
+    let point<ConfigRev> crev ← ConfigRev[rev_ord]
+    assert crev.mode ≡ 2
+    assert crev.topology(l0) ≡ Bit[1]
+    assert crev.topology(l95) ≡ Bit[0]
+    assert crev.topology(l223) ≡ Bit[1]
+    assert ConfigRev.ordinal(crev) ≡ rev_ord
+    assert crev.ordinal() ≡ rev_ord
+
+    let point<Topology> const_one ← fn (point<Link> ?) ∴ Bit[1]
+    let point<Config> c_cls ← point<Config> { topology ← const_one, mode ← 2 }
+    assert c_cls.mode ≡ 2
+    assert c_cls.topology(l0) ≡ Bit[1]
+    assert c_cls.topology(l223) ≡ Bit[1]
+    assert apply_topology(c_cls, l95) ≡ Bit[1]
+}
