@@ -1110,17 +1110,23 @@ fn abi_conformance_fixtures_decode_validate_and_run_in_oracle() {
     .expect("run call_with_out_param") else {
         panic!("call_with_out_param trapped");
     };
-    assert_eq!(mixed_vals.len(), 2);
-    assert_eq!(mixed_vals[1], Scalar::I32(7));
-    if let Scalar::I64(sum2) = mixed_vals[0] {
-        assert_eq!(
-            sum2 & 1,
-            0,
-            "sum stored to OutParam and returned is doubled"
-        );
-    } else {
-        panic!("expected i64 first return");
-    }
+    let expected_sum: i64 = 101i64
+        .wrapping_add(202)
+        .wrapping_add(4_660)
+        .wrapping_add(90)
+        .wrapping_add(1.25_f64.to_bits().cast_signed())
+        .wrapping_add(i64::from(2.5_f32.to_bits()))
+        .wrapping_add(i64::from(9.75_f32.to_bits()))
+        .wrapping_add(11_085)
+        .wrapping_add(10.625_f64.to_bits().cast_signed())
+        .wrapping_add(60)
+        .wrapping_add(324_478_056)
+        .wrapping_add(244_837_814_042_640)
+        .wrapping_add(72_623_859_790_382_856);
+    assert_eq!(
+        mixed_vals,
+        vec![Scalar::I64(expected_sum.wrapping_mul(2)), Scalar::I32(7)]
+    );
 
     let large_frames = strip_lir_header(include_str!("../../../fixtures/lir/abi-large-frames.lir"));
     let large_frames_prog = sexp::decode(large_frames).expect("decode abi-large-frames.lir");
