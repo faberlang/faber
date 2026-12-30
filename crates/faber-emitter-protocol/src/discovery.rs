@@ -1,10 +1,13 @@
 //! External emitter plugin discovery (`faber-emit-*`).
 //!
-//! Directory precedence is deterministic and aligns versioned toolchains under
+//! For unrestricted targets, [`discover`] and [`discover_all_with`] prefer a
+//! registered in-process emitter ahead of disk plugins. Directory precedence
+//! for external plugins is deterministic and aligns versioned toolchains under
 //! `~/.faber/toolchains/<version>/`, Homebrew's versioned Cellar layout, local
 //! Cargo development builds, and legacy flat `~/.faber/emitters/` installs:
 //!
-//! 1. `<home>/.faber/development-links` (explicit local development overrides)
+//! 1. `<home>/.faber/development-links` (local development overrides for
+//!    targets without a registered in-process emitter)
 //! 2. Running toolchain's `emitters/` (`$FABER_TOOLCHAIN_DIR/emitters` when set,
 //!    and `<canon_exe_dir>/../emitters`)
 //! 3. `<home>/.faber/current/emitters` (active managed toolchain; also lets
@@ -102,7 +105,7 @@ pub fn canonical_exe_parent_root(exe: &Path) -> Option<PathBuf> {
 
 /// Build emitter search directories in precedence order from explicit inputs.
 ///
-/// Order:
+/// Order (consulted after any registered in-process emitter):
 /// 1. `<home>/.faber/development-links`
 /// 2. `<toolchain_dir>/emitters` (when `FABER_TOOLCHAIN_DIR` is set) and `<canon_exe_dir>/../emitters`
 /// 3. `<home>/.faber/current/emitters`
@@ -235,6 +238,8 @@ pub fn in_process_emitter(path: &Path) -> Option<&'static dyn faber_emitter_api:
 }
 
 /// Return the local development-links override directory (`<home>/.faber/development-links`), if available.
+///
+/// Consulted after registered in-process emitters and before toolchain, `current`, legacy, and `PATH` directories.
 #[must_use]
 pub fn development_links_dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").filter(|value| !value.is_empty());
@@ -247,8 +252,8 @@ pub fn development_links_dir() -> Option<PathBuf> {
 ///
 /// Bare and bootstrap binaries restrict first-party discovery at startup.
 /// For unrestricted targets, precedence is:
-/// 1. `<home>/.faber/development-links` (explicit local dev override always wins)
-/// 2. In-process registered emitter library (`faber_emitter_api::get`)
+/// 1. In-process registered emitter library (`faber_emitter_api::get`)
+/// 2. `<home>/.faber/development-links` (for targets without a registered provider)
 /// 3. Active toolchain `emitters/`, `~/.faber/current/emitters`, `~/.faber/emitters`, and `PATH`
 pub fn discover(name: &str) -> Result<PathBuf, String> {
     let canonical = canonical_external_target(name);
@@ -266,13 +271,13 @@ pub fn discover(name: &str) -> Result<PathBuf, String> {
             "unknown target `{name}`: unavailable in this compiler variant"
         ));
     }
+    if faber_emitter_api::get(canonical).is_some() {
+        return Ok(in_process_path(canonical));
+    }
     if let Some(dev_dir) = development_links_dir()
         && let Ok(override_path) = discover_in(canonical, &[dev_dir])
     {
         return Ok(override_path);
-    }
-    if faber_emitter_api::get(canonical).is_some() {
-        return Ok(in_process_path(canonical));
     }
     discover_in(canonical, &search_dirs())
 }
@@ -313,6 +318,99 @@ pub fn discover_in(name: &str, dirs: &[PathBuf]) -> Result<PathBuf, String> {
 pub struct Discovered {
     pub name: String,
     pub path: PathBuf,
+}
+
+/// Discover all available emitters, keeping the highest-precedence provider per canonical target
+/// name to match [`discover`]:
+///
+/// 1. In-process registered emitter library (`faber_emitter_api::registered_targets`)
+/// 2. `<home>/.faber/development-links` (for targets without a registered provider)
+/// 3. Active toolchain `emitters/`, `~/.faber/current/emitters`, `~/.faber/emitters`, and `PATH`
+#[must_use]
+pub fn discover_all_with(is_builtin: impl Fn(&str) -> bool) -> Vec<Discovered> {
+    let mut found = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for raw_name in faber_emitter_api::registered_targets() {
+        let name = canonical_external_target(raw_name);
+        if !allows_linked_target(name)
+            || !valid_name(name)
+            || is_builtin(raw_name)
+            || is_builtin(name)
+            || !seen.insert(name.to_owned())
+        {
+            continue;
+        }
+        found.push(Discovered {
+            name: name.to_owned(),
+            path: in_process_path(name),
+        });
+    }
+    if let Some(dev_dir) = development_links_dir() {
+        for item in discover_all_in_with(&[dev_dir], &is_builtin) {
+            if seen.insert(item.name.clone()) {
+                found.push(item);
+            }
+        }
+    }
+    for item in discover_all_in_with(&search_dirs(), &is_builtin) {
+        if seen.insert(item.name.clone()) {
+            found.push(item);
+        }
+    }
+    found
+}
+
+/// Discover executable `faber-emit-<name>` plugins across `dirs`, keeping the
+/// highest-precedence executable per canonical target name.
+#[must_use]
+pub fn discover_all_in_with(
+    dirs: &[PathBuf],
+    is_builtin: impl Fn(&str) -> bool,
+) -> Vec<Discovered> {
+    let mut found = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !is_executable(&path) {
+                continue;
+            }
+            let Some(file) = path.file_name().and_then(OsStr::to_str) else {
+                continue;
+            };
+            let Some(raw_name) = file.strip_prefix("faber-emit-") else {
+                continue;
+            };
+            #[cfg(windows)]
+            let raw_name = raw_name
+                .get(..raw_name.len().saturating_sub(4))
+                .filter(|_| {
+                    raw_name
+                        .get(raw_name.len().saturating_sub(4)..)
+                        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".exe"))
+                })
+                .unwrap_or(raw_name);
+            let name = canonical_external_target(raw_name);
+            if !valid_name(name) || is_builtin(raw_name) || is_builtin(name) || seen.contains(name)
+            {
+                continue;
+            }
+            // Use precisely the executable that dispatch would select, including Windows suffix
+            // and directory precedence, regardless of directory enumeration order.
+            let Ok(selected) = discover_in(name, dirs) else {
+                continue;
+            };
+            seen.insert(name.to_owned());
+            found.push(Discovered {
+                name: name.to_owned(),
+                path: selected,
+            });
+        }
+    }
+    found
 }
 
 #[cfg(test)]
