@@ -195,7 +195,8 @@ fn write_at_read(
 }
 
 pub(crate) use exact::{
-    expr_uses_exact_helper, generate_inc_dec, inc_dec_applies, promoted_wrapping_local_swift,
+    expr_uses_exact_helper, expr_uses_magnus_exact, generate_inc_dec, inc_dec_applies,
+    promoted_wrapping_local_swift,
 };
 pub(crate) use intrinsic::is_text_escape;
 pub(crate) use reduction::{is_exact_axis_sum, is_exact_kernel_sum};
@@ -2656,7 +2657,15 @@ pub(super) fn write_scribe_arg_value(
     } else if exact::is_exact_node(codegen, arg) {
         // An exact integer operation prints its exact value, which may lie
         // past its own type (`i64::MAX + 1` is 2^63).
-        if as_string {
+        if exact::is_magnus_exact_operand(codegen, arg) {
+            if as_string {
+                writer.write("String(describing: ");
+                exact::generate_magnus_exact_operand(codegen, arg, writer)?;
+                writer.write(")");
+            } else {
+                exact::generate_magnus_exact_operand(codegen, arg, writer)?;
+            }
+        } else if as_string {
             writer.write("String(");
             exact::generate_exact_operand(codegen, arg, writer)?;
             writer.write(")");

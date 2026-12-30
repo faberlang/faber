@@ -435,6 +435,9 @@ fn generate_interpolated_arg(
         return Ok(());
     }
     if super::exact::is_exact_node(codegen, arg) {
+        if super::exact::is_magnus_exact_operand(codegen, arg) {
+            return super::exact::generate_magnus_exact_operand(codegen, arg, writer);
+        }
         return super::exact::generate_exact_operand(codegen, arg, writer);
     }
     if super::is_ascii_carrier(codegen, arg) {

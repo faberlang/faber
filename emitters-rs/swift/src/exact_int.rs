@@ -218,8 +218,16 @@ func faberXStore<T: FixedWidthInteger>(_ a: Int128, _ ty: T.Type, _ name: String
 }
 
 func faberInfNarrowed<T: FixedWidthInteger>(_ value: Magnus, _ ty: T.Type) -> T? {
-    if T.isSigned { return value.toInt64().flatMap { T(exactly: $0) } }
-    return value.toUInt64().flatMap { T(exactly: $0) }
+    if T.isSigned {
+        if T.bitWidth <= 64 { return value.toInt64().flatMap { T(exactly: $0) } }
+        return value.toInt128Words().flatMap {
+            T(exactly: Int128(bitPattern: (UInt128(UInt64(bitPattern: $0.high)) << 64) | UInt128($0.low)))
+        }
+    }
+    if T.bitWidth <= 64 { return value.toUInt64().flatMap { T(exactly: $0) } }
+    return value.toUInt128Words().flatMap {
+        T(exactly: (UInt128($0.high) << 64) | UInt128($0.low))
+    }
 }
 
 func faberInfNarrow<T: FixedWidthInteger>(_ value: Magnus, _ ty: T.Type, _ name: String) -> T {
