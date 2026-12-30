@@ -6,10 +6,11 @@ use crate::layout::{HandleKind, ValueRepr, classify_repr};
 use crate::{LowerError, ScalarPolicy, lower_program, sexp, validate};
 use radix_abi::{
     SYMBOL_ARENA_ALLOC, SYMBOL_ARRAY_GET, SYMBOL_ARRAY_IS_EMPTY, SYMBOL_ARRAY_LENGTH,
-    SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_OPT_OUT, SYMBOL_ARRAY_PUSH, SYMBOL_INTERVAL_END,
-    SYMBOL_INTERVAL_INCLUSIVE, SYMBOL_INTERVAL_NEW, SYMBOL_INTERVAL_NEW_STEPPED,
-    SYMBOL_INTERVAL_START, SYMBOL_INTERVAL_STEP, SYMBOL_NUMERIC_PARSE_STATUS, SYMBOL_PARSE_STATUS,
-    SYMBOL_TEXT_EQ, SYMBOL_TEXT_FROM_ASCII, SYMBOL_TRAP, SYMBOL_WIDE_LIMBS_FROM_I128,
+    SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_OPT_OUT, SYMBOL_ARRAY_PUSH, SYMBOL_ASCII_FROM_TEXT,
+    SYMBOL_INTERVAL_END, SYMBOL_INTERVAL_INCLUSIVE, SYMBOL_INTERVAL_NEW,
+    SYMBOL_INTERVAL_NEW_STEPPED, SYMBOL_INTERVAL_START, SYMBOL_INTERVAL_STEP,
+    SYMBOL_NUMERIC_PARSE_STATUS, SYMBOL_PARSE_STATUS, SYMBOL_TEXT_EQ, SYMBOL_TEXT_FROM_ASCII,
+    SYMBOL_TEXT_INDEX, SYMBOL_TEXT_INDEX_OPT, SYMBOL_TRAP, SYMBOL_WIDE_LIMBS_FROM_I128,
     SYMBOL_WIDE_LIMBS_STORE, SYMBOL_WIDE_LIMBS_TO_NARROW_STORE, TRAP_KIND_PROGRAM_LOGIC,
 };
 use radix_hir::DefId;
@@ -207,6 +208,10 @@ struct ExtraHost {
     parse_status: i32,
     traps: Vec<(String, i32)>,
     text_from_ascii_calls: usize,
+    text_index_calls: Vec<i64>,
+    text_index_opt_calls: Vec<i64>,
+    text_index_outputs: Vec<String>,
+    ascii_from_text_outputs: Vec<Vec<u8>>,
 }
 
 fn s_i64(s: Scalar) -> i64 {
@@ -411,6 +416,59 @@ impl RuntimeHost for ExtraHost {
                 let dst = mem.alloc_bytes(8 + raw.len(), 8);
                 mem.write(dst, &(raw.len() as u64).to_le_bytes()).unwrap();
                 mem.write(dst + 8, &raw).unwrap();
+                Ok(Some(Scalar::Ptr(dst)))
+            }
+            SYMBOL_ASCII_FROM_TEXT => {
+                let raw = Self::read_bytes(mem, s_ptr(args[1]));
+                self.ascii_from_text_outputs.push(raw.clone());
+                let dst = mem.alloc_bytes(raw.len() + 1, 1);
+                mem.write(dst, &raw).unwrap();
+                mem.write(dst + raw.len() as u64, &[0]).unwrap();
+                Ok(Some(Scalar::Ptr(dst)))
+            }
+            SYMBOL_TEXT_INDEX => {
+                let idx = s_i64(args[2]);
+                self.text_index_calls.push(idx);
+                if idx < 0 {
+                    self.traps.push((
+                        radix_runtime_contract::trap::text::NEGATIVE_INDEX.to_owned(),
+                        TRAP_KIND_PROGRAM_LOGIC,
+                    ));
+                    return Err(TrapKind::ProgramLogic);
+                }
+                let raw = Self::read_bytes(mem, s_ptr(args[1]));
+                let s = std::str::from_utf8(&raw).unwrap();
+                let Some(ch) = usize::try_from(idx).ok().and_then(|i| s.chars().nth(i)) else {
+                    self.traps.push((
+                        radix_runtime_contract::trap::text::TEXT_INDEX_OUT_OF_BOUNDS.to_owned(),
+                        TRAP_KIND_PROGRAM_LOGIC,
+                    ));
+                    return Err(TrapKind::ProgramLogic);
+                };
+                let mut buf = [0_u8; 4];
+                let ch_bytes = ch.encode_utf8(&mut buf).as_bytes();
+                self.text_index_outputs.push(ch.to_string());
+                let dst = mem.alloc_bytes(8 + ch_bytes.len(), 8);
+                mem.write(dst, &(ch_bytes.len() as u64).to_le_bytes())
+                    .unwrap();
+                mem.write(dst + 8, ch_bytes).unwrap();
+                Ok(Some(Scalar::Ptr(dst)))
+            }
+            SYMBOL_TEXT_INDEX_OPT => {
+                let idx = s_i64(args[2]);
+                self.text_index_opt_calls.push(idx);
+                let raw = Self::read_bytes(mem, s_ptr(args[1]));
+                let s = std::str::from_utf8(&raw).unwrap();
+                let Some(ch) = usize::try_from(idx).ok().and_then(|i| s.chars().nth(i)) else {
+                    return Ok(Some(Scalar::Ptr(0)));
+                };
+                let mut buf = [0_u8; 4];
+                let ch_bytes = ch.encode_utf8(&mut buf).as_bytes();
+                self.text_index_outputs.push(ch.to_string());
+                let dst = mem.alloc_bytes(8 + ch_bytes.len(), 8);
+                mem.write(dst, &(ch_bytes.len() as u64).to_le_bytes())
+                    .unwrap();
+                mem.write(dst + 8, ch_bytes).unwrap();
                 Ok(Some(Scalar::Ptr(dst)))
             }
             SYMBOL_TEXT_EQ => {
@@ -1814,6 +1872,417 @@ fn wide_and_i128_indices_check_full_width_on_runtime_and_bounded_arrays() {
             site: 0
         }
     );
+}
+
+#[test]
+fn wide_and_i128_indices_on_text_and_ascii() {
+    use radix_mir::MirProjection;
+    use radix_runtime_contract::trap::text::{
+        INTEGER_INDEX_OUT_OF_RANGE, NEGATIVE_INDEX, TEXT_INDEX_OUT_OF_BOUNDS,
+    };
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let abc = interner.intern("abc");
+    let text_t = MirType::semantic(types.primitive(Primitive::String));
+    let ascii_t = MirType::semantic(types.primitive(Primitive::Ascii));
+    let bool_t = MirType::semantic(types.primitive(Primitive::Bool));
+    let opt_text_t = MirType::semantic(types.intern(Type::Option(text_t.semantic_id())));
+    let opt_ascii_t = MirType::semantic(types.intern(Type::Option(ascii_t.semantic_id())));
+    let i128_t = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        radix_types::NumericWidth::SignedBits(128),
+    )));
+    let u128_t = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        radix_types::NumericWidth::UnsignedBits(128),
+    )));
+    let w129_t = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        radix_types::NumericWidth::SignedBits(129),
+    )));
+
+    let make_proj_prog = |recv_t: MirType, recv_const: MirConstant, idx_t: MirType, wide: bool| {
+        let idx_local = if wide { MirLocalId(1) } else { MirLocalId(0) };
+        let recv_local = MirLocalId(2);
+        let out_local = MirLocalId(3);
+        let mut stmts = Vec::new();
+        if wide {
+            stmts.push(assign(
+                MirPlace::local(MirLocalId(1)),
+                0,
+                MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+                w129_t,
+            ));
+        }
+        stmts.push(assign(
+            MirPlace::local(recv_local),
+            1,
+            MirValueKind::Operand(MirOperand::Constant(recv_const)),
+            recv_t,
+        ));
+        stmts.push(assign(
+            MirPlace::local(out_local),
+            2,
+            MirValueKind::Operand(MirOperand::Place(MirPlace {
+                base: radix_mir::MirPlaceBase::Local(recv_local),
+                projections: vec![MirProjection::Index(MirOperand::Place(MirPlace::local(
+                    idx_local,
+                )))],
+            })),
+            recv_t,
+        ));
+        MirProgram {
+            functions: vec![simple_fn(
+                0,
+                vec![param(0, idx_t, MirParamMode::Owned)],
+                vec![
+                    local(0, idx_t),
+                    local(1, w129_t),
+                    local(2, recv_t),
+                    local(3, recv_t),
+                ],
+                recv_t,
+                vec![blk(
+                    0,
+                    stmts,
+                    ret(MirOperand::Place(MirPlace::local(out_local))),
+                )],
+            )],
+            ..MirProgram::default()
+        }
+    };
+
+    let make_coll_prog = |recv_t: MirType,
+                          recv_const: MirConstant,
+                          idx_t: MirType,
+                          wide: bool,
+                          ret_t: MirType,
+                          is_opt: bool| {
+        let idx_local = if wide { MirLocalId(1) } else { MirLocalId(0) };
+        let mut stmts = Vec::new();
+        if wide {
+            stmts.push(assign(
+                MirPlace::local(MirLocalId(1)),
+                0,
+                MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+                w129_t,
+            ));
+        }
+        stmts.push(assign(
+            MirPlace::local(MirLocalId(2)),
+            1,
+            MirValueKind::Operand(MirOperand::Constant(recv_const)),
+            recv_t,
+        ));
+        stmts.push(coll_stmt(
+            Some(MirPlace::local(MirLocalId(3))),
+            MirCollectionOp::Index,
+            vec![
+                MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                MirOperand::Place(MirPlace::local(idx_local)),
+            ],
+            ret_t,
+        ));
+        let (fn_ret, term) = if is_opt {
+            stmts.push(assign(
+                MirPlace::local(MirLocalId(4)),
+                2,
+                MirValueKind::Option(radix_mir::MirOptionOp::IsNotNil(MirOperand::Place(
+                    MirPlace::local(MirLocalId(3)),
+                ))),
+                bool_t,
+            ));
+            (
+                bool_t,
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(4)))),
+            )
+        } else {
+            (
+                ret_t,
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(3)))),
+            )
+        };
+        MirProgram {
+            functions: vec![simple_fn(
+                0,
+                vec![param(0, idx_t, MirParamMode::Owned)],
+                vec![
+                    local(0, idx_t),
+                    local(1, w129_t),
+                    local(2, recv_t),
+                    local(3, ret_t),
+                    local(4, bool_t),
+                ],
+                fn_ret,
+                vec![blk(0, stmts, term)],
+            )],
+            ..MirProgram::default()
+        }
+    };
+
+    let make_ctx = || {
+        let mut ctx = MirValidationContext::new(&types);
+        ctx.interner = MirInterner::Borrowed(&interner);
+        ctx
+    };
+
+    let run_checked_trap = |prog: MirProgram, idx: i128, expected_msg: &str| {
+        let mut host = ExtraHost::default();
+        let (_, out) = lower_decode_run(prog, make_ctx(), &[Scalar::I128(idx)], &mut host);
+        assert_eq!(
+            out,
+            Outcome::Trapped {
+                kind: TrapKind::ProgramLogic,
+                site: 0
+            }
+        );
+        assert_eq!(
+            host.traps,
+            vec![(expected_msg.to_owned(), TRAP_KIND_PROGRAM_LOGIC)]
+        );
+        host
+    };
+
+    // 1. Text projection indexing: I128 signed, U128 unsigned, and signed[129] WideLimbs
+    let mut host = ExtraHost::default();
+    let (_, ok) = lower_decode_run(
+        make_proj_prog(text_t, MirConstant::String(abc), i128_t, false),
+        make_ctx(),
+        &[Scalar::I128(1)],
+        &mut host,
+    );
+    assert!(matches!(ok, Outcome::Returned(_)));
+    assert_eq!(host.text_index_calls, vec![1]);
+    assert_eq!(host.text_index_outputs, vec!["b"]);
+
+    let host = run_checked_trap(
+        make_proj_prog(text_t, MirConstant::String(abc), i128_t, false),
+        1_i128 << 64,
+        INTEGER_INDEX_OUT_OF_RANGE,
+    );
+    assert!(host.text_index_calls.is_empty());
+
+    let host = run_checked_trap(
+        make_proj_prog(text_t, MirConstant::String(abc), i128_t, false),
+        -(1_i128 << 64),
+        INTEGER_INDEX_OUT_OF_RANGE,
+    );
+    assert!(host.text_index_calls.is_empty());
+
+    let host = run_checked_trap(
+        make_proj_prog(text_t, MirConstant::String(abc), i128_t, false),
+        -1,
+        NEGATIVE_INDEX,
+    );
+    assert_eq!(host.text_index_calls, vec![-1]);
+
+    let mut host = ExtraHost::default();
+    let (_, ok) = lower_decode_run(
+        make_proj_prog(text_t, MirConstant::String(abc), u128_t, false),
+        make_ctx(),
+        &[Scalar::I128(2)],
+        &mut host,
+    );
+    assert!(matches!(ok, Outcome::Returned(_)));
+    assert_eq!(host.text_index_calls, vec![2]);
+    assert_eq!(host.text_index_outputs, vec!["c"]);
+
+    let host = run_checked_trap(
+        make_proj_prog(text_t, MirConstant::String(abc), u128_t, false),
+        1_i128 << 64,
+        INTEGER_INDEX_OUT_OF_RANGE,
+    );
+    assert!(host.text_index_calls.is_empty());
+
+    let mut host = ExtraHost::default();
+    let (_, ok) = lower_decode_run(
+        make_proj_prog(text_t, MirConstant::String(abc), i128_t, true),
+        make_ctx(),
+        &[Scalar::I128(0)],
+        &mut host,
+    );
+    assert!(matches!(ok, Outcome::Returned(_)));
+    assert_eq!(host.text_index_calls, vec![0]);
+    assert_eq!(host.text_index_outputs, vec!["a"]);
+
+    let host = run_checked_trap(
+        make_proj_prog(text_t, MirConstant::String(abc), i128_t, true),
+        1_i128 << 64,
+        INTEGER_INDEX_OUT_OF_RANGE,
+    );
+    assert!(host.text_index_calls.is_empty());
+
+    let host = run_checked_trap(
+        make_proj_prog(text_t, MirConstant::String(abc), i128_t, true),
+        -1,
+        NEGATIVE_INDEX,
+    );
+    assert_eq!(host.text_index_calls, vec![-1]);
+
+    // 2. Ascii projection indexing: I128 and signed[129]
+    let mut host = ExtraHost::default();
+    let (_, ok) = lower_decode_run(
+        make_proj_prog(ascii_t, MirConstant::Ascii(abc), i128_t, false),
+        make_ctx(),
+        &[Scalar::I128(1)],
+        &mut host,
+    );
+    assert!(matches!(ok, Outcome::Returned(_)));
+    assert_eq!(host.text_from_ascii_calls, 1);
+    assert_eq!(host.text_index_calls, vec![1]);
+    assert_eq!(host.ascii_from_text_outputs, vec![b"b".to_vec()]);
+
+    let host = run_checked_trap(
+        make_proj_prog(ascii_t, MirConstant::Ascii(abc), i128_t, false),
+        1_i128 << 64,
+        INTEGER_INDEX_OUT_OF_RANGE,
+    );
+    assert!(host.text_index_calls.is_empty());
+
+    let mut host = ExtraHost::default();
+    let (_, ok) = lower_decode_run(
+        make_proj_prog(ascii_t, MirConstant::Ascii(abc), i128_t, true),
+        make_ctx(),
+        &[Scalar::I128(2)],
+        &mut host,
+    );
+    assert!(matches!(ok, Outcome::Returned(_)));
+    assert_eq!(host.text_from_ascii_calls, 1);
+    assert_eq!(host.text_index_calls, vec![2]);
+    assert_eq!(host.ascii_from_text_outputs, vec![b"c".to_vec()]);
+
+    let host = run_checked_trap(
+        make_proj_prog(ascii_t, MirConstant::Ascii(abc), i128_t, true),
+        1_i128 << 64,
+        INTEGER_INDEX_OUT_OF_RANGE,
+    );
+    assert!(host.text_index_calls.is_empty());
+
+    // 3. Collection indexing returning Text (checked)
+    let mut host = ExtraHost::default();
+    let (_, ok) = lower_decode_run(
+        make_coll_prog(
+            text_t,
+            MirConstant::String(abc),
+            i128_t,
+            true,
+            text_t,
+            false,
+        ),
+        make_ctx(),
+        &[Scalar::I128(2)],
+        &mut host,
+    );
+    assert!(matches!(ok, Outcome::Returned(_)));
+    assert_eq!(host.text_index_calls, vec![2]);
+    assert_eq!(host.text_index_outputs, vec!["c"]);
+
+    let host = run_checked_trap(
+        make_coll_prog(
+            text_t,
+            MirConstant::String(abc),
+            i128_t,
+            true,
+            text_t,
+            false,
+        ),
+        1_i128 << 64,
+        INTEGER_INDEX_OUT_OF_RANGE,
+    );
+    assert!(host.text_index_calls.is_empty());
+
+    let host = run_checked_trap(
+        make_coll_prog(
+            text_t,
+            MirConstant::String(abc),
+            i128_t,
+            true,
+            text_t,
+            false,
+        ),
+        -1,
+        NEGATIVE_INDEX,
+    );
+    assert_eq!(host.text_index_calls, vec![-1]);
+
+    let host = run_checked_trap(
+        make_coll_prog(
+            text_t,
+            MirConstant::String(abc),
+            i128_t,
+            true,
+            text_t,
+            false,
+        ),
+        3,
+        TEXT_INDEX_OUT_OF_BOUNDS,
+    );
+    assert_eq!(host.text_index_calls, vec![3]);
+
+    // 4. Collection indexing returning Option<Text> and Option<Ascii>
+    for (idx_t, wide, idx, expect_some, expect_passed) in [
+        (i128_t, false, 1_i128, 1_i8, 1_i64),
+        (i128_t, false, 1_i128 << 64, 0, -1),
+        (i128_t, false, -1, 0, -1),
+        (u128_t, false, 0, 1, 0),
+        (u128_t, false, 1_i128 << 64, 0, -1),
+        (i128_t, true, 2, 1, 2),
+        (i128_t, true, 1_i128 << 64, 0, -1),
+        (i128_t, true, -1, 0, -1),
+    ] {
+        let mut host = ExtraHost::default();
+        let (_, out) = lower_decode_run(
+            make_coll_prog(
+                text_t,
+                MirConstant::String(abc),
+                idx_t,
+                wide,
+                opt_text_t,
+                true,
+            ),
+            make_ctx(),
+            &[Scalar::I128(idx)],
+            &mut host,
+        );
+        assert_eq!(out, Outcome::Returned(vec![Scalar::I8(expect_some)]));
+        assert_eq!(host.text_index_opt_calls, vec![expect_passed]);
+    }
+
+    let mut host = ExtraHost::default();
+    let (_, some_ascii) = lower_decode_run(
+        make_coll_prog(
+            ascii_t,
+            MirConstant::Ascii(abc),
+            i128_t,
+            true,
+            opt_ascii_t,
+            true,
+        ),
+        make_ctx(),
+        &[Scalar::I128(1)],
+        &mut host,
+    );
+    assert_eq!(some_ascii, Outcome::Returned(vec![Scalar::I8(1)]));
+    assert_eq!(host.ascii_from_text_outputs, vec![b"b".to_vec()]);
+
+    let mut host = ExtraHost::default();
+    let (_, none_ascii) = lower_decode_run(
+        make_coll_prog(
+            ascii_t,
+            MirConstant::Ascii(abc),
+            i128_t,
+            true,
+            opt_ascii_t,
+            true,
+        ),
+        make_ctx(),
+        &[Scalar::I128(1_i128 << 64)],
+        &mut host,
+    );
+    assert_eq!(none_ascii, Outcome::Returned(vec![Scalar::I8(0)]));
+    assert_eq!(host.text_index_opt_calls, vec![-1]);
+    assert!(host.ascii_from_text_outputs.is_empty());
 }
 
 #[test]
