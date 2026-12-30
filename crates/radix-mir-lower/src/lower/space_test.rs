@@ -213,7 +213,10 @@ space TwelveByTen {
     );
 }
 
-fn lower_source_to_mir(source: &str) -> crate::lower::LoweredMirUnit<'static> {
+fn try_lower_source_to_mir(
+    source: &str,
+    options: crate::lower::MirLoweringOptions,
+) -> Result<crate::lower::LoweredMirUnit<'static>, Vec<MirError>> {
     use crate::lower::lower_analyzed_unit;
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("en locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
@@ -255,7 +258,11 @@ fn lower_source_to_mir(source: &str) -> crate::lower::LoweredMirUnit<'static> {
         display_tokens,
         interner: interner_box,
     };
-    lower_analyzed_unit(view, crate::lower::MirLoweringOptions::default()).expect("MIR lowering")
+    lower_analyzed_unit(view, options)
+}
+
+fn lower_source_to_mir(source: &str) -> crate::lower::LoweredMirUnit<'static> {
+    try_lower_source_to_mir(source, crate::lower::MirLoweringOptions::default()).expect("MIR lowering")
 }
 
 #[test]
@@ -1747,6 +1754,58 @@ fn demo() {
         eprintln!("{}", radix_mir::dump_program(lowered.validated.program()));
     }
     assert!(crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id).is_empty());
+}
+
+#[test]
+fn device_space_cardinality_and_lookup_fail_closed() {
+    for (label, source, expected_issue, expected_message) in [
+        (
+            "cardinality",
+            r#"
+space Large {
+    axis size x ∈ 0 ‥ 257
+    axis size y ∈ 0 ‥ 257
+    without x ≡ 0
+}
+@ kernel
+@ public
+fn large_count() → bool {
+    return Large.length() ≡ 0
+}
+"#,
+            "unsupported_mir_lowering_device_space_cardinality_scan_not_yet",
+            "unsupported MIR lowering: device space cardinality scan",
+        ),
+        (
+            "lookup",
+            r#"
+space Values {
+    axis u32 x ∈ [1, 2, 3]
+    without x ≡ 2
+}
+@ kernel
+@ public
+fn lookup_value(i32 i) → u32 {
+    return Values[i].x
+}
+"#,
+            "unsupported_mir_lowering_device_space_ordinal_lookup_not_yet",
+            "unsupported MIR lowering: device space ordinal lookup",
+        ),
+    ] {
+        let options = crate::lower::MirLoweringOptions {
+            kernel_lowering: crate::lower::KernelLowering::Device,
+            ..crate::lower::MirLoweringOptions::default()
+        };
+        let errors = try_lower_source_to_mir(source, options)
+            .expect_err(&format!("{label}: device space lowering must fail closed"));
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.issue == expected_issue && error.message == expected_message),
+            "{label}: expected ({expected_issue}, {expected_message:?}), got {errors:?}"
+        );
+    }
 }
 
 #[test]
