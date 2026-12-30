@@ -3487,6 +3487,7 @@ fn discover_all_deduplicates_registered_and_disk_emitters() {
         let status = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", std::thread::current().name().unwrap()])
             .env(CHILD, "1")
+            .env_remove("FABER_TOOLCHAIN_DIR")
             .status()
             .unwrap();
         assert!(status.success());
@@ -3505,18 +3506,28 @@ fn discover_all_deduplicates_registered_and_disk_emitters() {
         }
     }
     let dir = tempfile::tempdir().unwrap();
+    let dev = dir.path().join(".faber/development-links");
     let disk = dir.path().join(".faber/emitters");
+    let empty_path = dir.path().join("empty-path");
+    let marker = dir.path().join("plugin-ran.marker");
+    std::fs::create_dir_all(&dev).unwrap();
     std::fs::create_dir_all(&disk).unwrap();
-    write_executable(
-        &disk,
-        "faber-emit-discover-all-precedence-fixture",
-        "#!/bin/sh\nexit 0\n",
-    );
+    std::fs::create_dir_all(&empty_path).unwrap();
+    let script = "#!/bin/sh\nprintf 'ran\\n' >> \"$FABER_TEST_MARKER\"\nexit 0\n";
+    write_executable(&dev, "faber-emit-discover-all-precedence-fixture", script);
+    write_executable(&disk, "faber-emit-discover-all-precedence-fixture", script);
+    let ext_dev = write_executable(&dev, "faber-emit-discover-all-external-control", script);
+    write_executable(&disk, "faber-emit-discover-all-external-control", script);
     // The child process isolates its environment and global registry from other tests.
-    unsafe { std::env::set_var("HOME", dir.path()) };
+    unsafe {
+        std::env::set_var("HOME", dir.path());
+        std::env::set_var("PATH", &empty_path);
+        std::env::set_var("FABER_TEST_MARKER", &marker);
+    }
     faber_emitter_api::register(&Fixture);
-    let matches: Vec<_> = discover_all()
-        .into_iter()
+    let listed = discover_all();
+    let matches: Vec<_> = listed
+        .iter()
         .filter(|item| item.name == "discover-all-precedence-fixture")
         .collect();
     assert_eq!(matches.len(), 1);
@@ -3524,4 +3535,11 @@ fn discover_all_deduplicates_registered_and_disk_emitters() {
         matches[0].path,
         in_process_path("discover-all-precedence-fixture")
     );
+    let ext_matches: Vec<_> = listed
+        .iter()
+        .filter(|item| item.name == "discover-all-external-control")
+        .collect();
+    assert_eq!(ext_matches.len(), 1);
+    assert_eq!(ext_matches[0].path, ext_dev);
+    assert!(!marker.exists());
 }

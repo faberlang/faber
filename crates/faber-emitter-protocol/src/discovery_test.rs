@@ -140,23 +140,38 @@ fn canonicalized_symlink_exe_selects_its_own_toolchain_emitters() {
 }
 
 #[cfg(unix)]
+fn write_marker_executable(dir: &Path, name: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(dir).expect("create dir");
+    let path = dir.join(name);
+    std::fs::write(
+        &path,
+        "#!/bin/sh\nprintf 'ran\\n' >> \"$FABER_TEST_MARKER\"\nexit 0\n",
+    )
+    .expect("write marker exe");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    path
+}
+
+#[cfg(unix)]
 #[test]
-fn registered_emitter_precedes_disk_but_not_development_links() {
+fn registered_emitter_precedes_development_links_and_disk_plugins() {
     use faber_emitter_api::{EmitterError, EmitterPayload, EmitterRequest, InProcessEmitter};
     const CHILD: &str = "FABER_DISCOVERY_PRECEDENCE_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", std::thread::current().name().unwrap()])
             .env(CHILD, "1")
+            .env_remove("FABER_TOOLCHAIN_DIR")
             .status()
             .unwrap();
         assert!(status.success());
         return;
     }
-    struct Fixture;
+    struct Fixture(&'static str);
     impl InProcessEmitter for Fixture {
         fn target(&self) -> &'static str {
-            "discovery-precedence-fixture"
+            self.0
         }
         fn capabilities_json(&self) -> Result<String, EmitterError> {
             unreachable!()
@@ -165,19 +180,119 @@ fn registered_emitter_precedes_disk_but_not_development_links() {
             unreachable!()
         }
     }
+    static CUSTOM: Fixture = Fixture("discovery-precedence-fixture");
+    static WASM: Fixture = Fixture("wasm");
+    static WGSL: Fixture = Fixture("wgsl");
+    static STABLEHLO: Fixture = Fixture("stablehlo");
+
     let tmp = TempDir::new("registered-precedence");
-    let name = "faber-emit-discovery-precedence-fixture";
-    write_executable(&tmp.path().join(".faber/emitters"), name);
+    let dev_dir = tmp.path().join(".faber/development-links");
+    let disk_dir = tmp.path().join(".faber/emitters");
+    let empty_path = tmp.path().join("empty-path");
+    let marker = tmp.path().join("plugin-ran.marker");
+    std::fs::create_dir_all(&empty_path).expect("empty path dir");
+
+    for target in [
+        "discovery-precedence-fixture",
+        "wasm",
+        "wat",
+        "wgsl",
+        "wgsl-text",
+        "stablehlo",
+        "xla",
+    ] {
+        let file = format!("faber-emit-{target}");
+        write_marker_executable(&disk_dir, &file);
+        write_marker_executable(&dev_dir, &file);
+    }
+    let ext_dev = write_marker_executable(&dev_dir, "faber-emit-external-dev-control");
+    write_marker_executable(&disk_dir, "faber-emit-external-dev-control");
+    let ext_disk = write_marker_executable(&disk_dir, "faber-emit-external-disk-control");
+
     // The child process isolates its environment and global registry from other tests.
-    unsafe { std::env::set_var("HOME", tmp.path()) };
-    faber_emitter_api::register(&Fixture);
-    let path = super::discover("discovery-precedence-fixture").unwrap();
-    assert_eq!(path, super::in_process_path("discovery-precedence-fixture"));
-    assert!(!path.exists());
-    let dev = write_executable(&tmp.path().join(".faber/development-links"), name);
+    unsafe {
+        std::env::set_var("HOME", tmp.path());
+        std::env::set_var("PATH", &empty_path);
+        std::env::set_var("FABER_TEST_MARKER", &marker);
+    }
+    for emitter in [&CUSTOM, &WASM, &WGSL, &STABLEHLO] {
+        faber_emitter_api::register(emitter);
+    }
+
+    for (spelling, canonical) in [
+        (
+            "discovery-precedence-fixture",
+            "discovery-precedence-fixture",
+        ),
+        ("wasm", "wasm"),
+        ("wat", "wasm"),
+        ("wgsl", "wgsl"),
+        ("wgsl-text", "wgsl"),
+        ("stablehlo", "stablehlo"),
+        ("xla", "stablehlo"),
+    ] {
+        let resolved = super::discover(spelling).expect("registered target resolves");
+        assert_eq!(resolved, super::in_process_path(canonical), "{spelling}");
+        assert!(!resolved.exists(), "{spelling}");
+    }
     assert_eq!(
-        super::discover("discovery-precedence-fixture").unwrap(),
-        dev
+        super::discover("external-dev-control").expect("external dev control"),
+        ext_dev
+    );
+    assert_eq!(
+        super::discover("external-disk-control").expect("external disk control"),
+        ext_disk
+    );
+
+    let listed = super::discover_all_with(|_| false);
+    for canonical in ["discovery-precedence-fixture", "wasm", "wgsl", "stablehlo"] {
+        let matches: Vec<_> = listed
+            .iter()
+            .filter(|item| item.name == canonical)
+            .collect();
+        assert_eq!(matches.len(), 1, "{canonical} must appear once");
+        assert_eq!(
+            matches[0].path,
+            super::in_process_path(canonical),
+            "{canonical}"
+        );
+    }
+    for alias in ["wat", "wgsl-text", "xla"] {
+        assert!(
+            listed.iter().all(|item| item.name != alias),
+            "alias {alias} must de-dupe to canonical target"
+        );
+    }
+    let dev_matches: Vec<_> = listed
+        .iter()
+        .filter(|item| item.name == "external-dev-control")
+        .collect();
+    assert_eq!(dev_matches.len(), 1);
+    assert_eq!(dev_matches[0].path, ext_dev);
+    let disk_matches: Vec<_> = listed
+        .iter()
+        .filter(|item| item.name == "external-disk-control")
+        .collect();
+    assert_eq!(disk_matches.len(), 1);
+    assert_eq!(disk_matches[0].path, ext_disk);
+
+    let filtered = super::discover_all_with(|name| name == "external-disk-control");
+    assert!(
+        filtered
+            .iter()
+            .all(|item| item.name != "external-disk-control")
+    );
+    assert_eq!(
+        filtered
+            .iter()
+            .filter(|item| item.name == "discovery-precedence-fixture")
+            .count(),
+        1
+    );
+
+    assert!(
+        !marker.exists(),
+        "conflicting disk/dev-link binaries must not execute"
     );
 }
 

@@ -307,81 +307,16 @@ pub(super) fn reject_document_rational(
     Ok(())
 }
 
-/// Discover all available emitters (development overrides, in-process registered emitters, and
-/// disk plugins), keeping the highest-precedence provider per target name to match `discover()`.
+/// Discover all available emitters (in-process registered emitters, development overrides, and
+/// disk plugins), keeping the highest-precedence provider per canonical target name to match
+/// `discover()`.
 pub(crate) fn discover_all() -> Vec<Discovered> {
-    let mut found = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    if let Some(dev_dir) = development_links_dir() {
-        for item in discover_all_in(&[dev_dir]) {
-            if seen.insert(item.name.clone()) {
-                found.push(item);
-            }
-        }
-    }
-    for name in faber_emitter_api::registered_targets() {
-        if !allows_linked_target(name)
-            || !valid_name(name)
-            || is_builtin_target(name)
-            || !seen.insert(name.to_owned())
-        {
-            continue;
-        }
-        found.push(Discovered {
-            name: name.to_owned(),
-            path: in_process_path(name),
-        });
-    }
-    for item in discover_all_in(&search_dirs()) {
-        if seen.insert(item.name.clone()) {
-            found.push(item);
-        }
-    }
-    found
+    discover_all_with(is_builtin_target)
 }
 
+#[cfg(test)]
 fn discover_all_in(dirs: &[PathBuf]) -> Vec<Discovered> {
-    let mut found = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !is_executable(&path) {
-                continue;
-            }
-            let Some(file) = path.file_name().and_then(OsStr::to_str) else {
-                continue;
-            };
-            let Some(name) = file.strip_prefix("faber-emit-") else {
-                continue;
-            };
-            #[cfg(windows)]
-            let name = name
-                .get(..name.len().saturating_sub(4))
-                .filter(|_| {
-                    name.get(name.len().saturating_sub(4)..)
-                        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".exe"))
-                })
-                .unwrap_or(name);
-            if !valid_name(name) || is_builtin_target(name) || seen.contains(name) {
-                continue;
-            }
-            // Use precisely the executable that dispatch would select, including Windows suffix
-            // and directory precedence, regardless of directory enumeration order.
-            let Ok(selected) = discover_in(name, dirs) else {
-                continue;
-            };
-            seen.insert(name.to_owned());
-            found.push(Discovered {
-                name: name.to_owned(),
-                path: selected,
-            });
-        }
-    }
-    found
+    discover_all_in_with(dirs, is_builtin_target)
 }
 
 /// One tier-preparation request handed to a [`PrepareTier`] hook.
