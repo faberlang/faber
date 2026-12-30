@@ -1228,8 +1228,20 @@ fn conv_params_round_mode(sexp.Tree htree, signed params) → signed {
 
 @ public
 fn emit_throw_tail(mut es.FnState st, mb.WasmModule mod, string ekind, signed ewty) → void {
-    if ekind ≡ "string" {
+    if ekind ∈ ["string", "cursor-string"] {
         st.call(mod.imp_err_throw_text)
+        es.emit_err_unwind(mut st)
+        return
+    }
+
+    if ekind ≡ "wide" {
+        st.call(mod.imp_err_throw_wide)
+        es.emit_err_unwind(mut st)
+        return
+    }
+
+    if es.host_kind_code(ekind) ≡ 3 {
+        st.call(mod.imp_err_throw_handle)
         es.emit_err_unwind(mut st)
         return
     }

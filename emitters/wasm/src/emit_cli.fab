@@ -338,7 +338,7 @@ fn ensure_cmd_args_param(mut eg.GraphBuilder gb, ref list<sexp.Tree> trees, sign
             }
 
             let signed tidx ← gb.mod.add_type(ptypes, results)
-            gb.fn_decls[fi] ← es.FnDecl { policy_names ← fd.policy_names, policy_values ← fd.policy_values, policy_key ← fd.policy_key, unit_id ← fd.unit_id, def_id ← fd.def_id, name ← fd.name, param_defs ← pdefs, param_types ← ptypes, param_ty_ids ← pty_ids, ret_wasm_type ← fd.ret_wasm_type, ret_ty_id ← fd.ret_ty_id, ret_kind ← fd.ret_kind, is_failable ← fd.is_failable, body_node ← fd.body_node, type_idx ← tidx, wasm_fn_idx ← fd.wasm_fn_idx, is_exported ← fd.is_exported }
+            gb.fn_decls[fi] ← es.FnDecl { policy_names ← fd.policy_names, policy_values ← fd.policy_values, policy_key ← fd.policy_key, unit_id ← fd.unit_id, def_id ← fd.def_id, name ← fd.name, param_defs ← pdefs, param_types ← ptypes, param_ty_ids ← pty_ids, ret_wasm_type ← fd.ret_wasm_type, ret_ty_id ← fd.ret_ty_id, ret_kind ← fd.ret_kind, is_failable ← fd.is_failable, is_arena ← fd.is_arena, body_node ← fd.body_node, type_idx ← tidx, wasm_fn_idx ← fd.wasm_fn_idx, is_exported ← fd.is_exported }
         }
     }
 

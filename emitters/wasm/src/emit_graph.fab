@@ -24,6 +24,30 @@ import from "./module_builder" let mb
 
 import from "./units" let ug
 
+fn fn_meta_has_arena(sexp.Tree tree, signed meta_node) → bool {
+    if hir.head_sym(tree, meta_node) ≢ "meta" then return false
+
+    for range 1 ‥ hir.kid_count(tree, meta_node) let i {
+        let signed item ← hir.kid_at(tree, meta_node, i)
+
+        if hir.head_sym(tree, item) ≢ "is-arena" or hir.kid_count(tree, item) ≺ 2 then continue
+
+        if hir.atom_text(tree, hir.kid_at(tree, item, 1)) ≡ "#true" then return true
+    }
+
+    return false
+}
+
+fn fn_node_is_arena(sexp.Tree tree, list<signed> ks) → bool {
+    if ks.length() ≻ 9 and hir.head_sym(tree, ks[9]) ≡ "flags" and hir.kid_count(tree, ks[9]) ≻ 10 {
+        if hir.atom_text(tree, hir.kid_at(tree, ks[9], 10)) ≡ "#true" then return true
+    }
+
+    if ks.length() ≻ 10 then return fn_meta_has_arena(tree, ks[10])
+
+    return false
+}
+
 @ public
 class GraphBuilder {
     mut list<ug.UnitInfo> units
@@ -305,9 +329,7 @@ class GraphBuilder {
         }
 
         let string name ← hir.atom_text(trees[self.tree_idx], ks[1])
-
-        # Function flags in ks[9] include `is_arena` (index 10 / Rust flags[9]);
-        # managed Wasm targets accept `arena` as a verified scoping no-op.
+        let bool is_arena ← fn_node_is_arena(trees[self.tree_idx], ks)
         let string disc ← hir.atom_text(trees[self.tree_idx], ks[8])
 
         if disc.starts_with("async") {
@@ -370,7 +392,7 @@ class GraphBuilder {
         }
 
         let signed tidx ← self.mod.add_type(ptypes, results)
-        self.fn_decls.append(es.FnDecl { policy_names ← self.policy_names, policy_values ← self.policy_values, policy_key ← self.policy_key, unit_id ← self.cur_unit, def_id ← def_id, name ← name, param_defs ← pdefs, param_types ← ptypes, param_ty_ids ← pty_ids, ret_wasm_type ← ret_wty, ret_ty_id ← ret_ty_id, ret_kind ← ret_kind, is_failable ← is_failable, body_node ← ks[7], type_idx ← tidx, wasm_fn_idx ← -1, is_exported ← is_exported and self.policy_key ≡ "" })
+        self.fn_decls.append(es.FnDecl { policy_names ← self.policy_names, policy_values ← self.policy_values, policy_key ← self.policy_key, unit_id ← self.cur_unit, def_id ← def_id, name ← name, param_defs ← pdefs, param_types ← ptypes, param_ty_ids ← pty_ids, ret_wasm_type ← ret_wty, ret_ty_id ← ret_ty_id, ret_kind ← ret_kind, is_failable ← is_failable, is_arena ← is_arena, body_node ← ks[7], type_idx ← tidx, wasm_fn_idx ← -1, is_exported ← is_exported and self.policy_key ≡ "" })
         self.push_work(trees, self.cur_unit, ks[7], self.policy_names, self.policy_values)
     }
 
@@ -739,8 +761,7 @@ class GraphBuilder {
             return
         }
 
-        # Function flags in ks[9] include `is_arena` (index 10 / Rust flags[9]);
-        # managed Wasm targets accept `arena` as a verified scoping no-op.
+        let bool is_arena ← fn_node_is_arena(trees[self.tree_idx], ks)
         let string disc ← hir.atom_text(trees[self.tree_idx], ks[8])
 
         if disc.starts_with("async") {
@@ -821,7 +842,7 @@ class GraphBuilder {
 
         let signed tidx ← self.mod.add_type(ptypes, results)
         let signed fn_idx ← self.fn_decls.length()
-        self.fn_decls.append(es.FnDecl { policy_names ← [], policy_values ← [], policy_key ← "", unit_id ← sm.unit_id, def_id ← sm.method_def_id, name ← sm.name, param_defs ← pdefs, param_types ← ptypes, param_ty_ids ← pty_ids, ret_wasm_type ← ret_wty, ret_ty_id ← ret_ty_id, ret_kind ← ret_kind, is_failable ← is_failable, body_node ← ks[7], type_idx ← tidx, wasm_fn_idx ← -1, is_exported ← false })
+        self.fn_decls.append(es.FnDecl { policy_names ← [], policy_values ← [], policy_key ← "", unit_id ← sm.unit_id, def_id ← sm.method_def_id, name ← sm.name, param_defs ← pdefs, param_types ← ptypes, param_ty_ids ← pty_ids, ret_wasm_type ← ret_wty, ret_ty_id ← ret_ty_id, ret_kind ← ret_kind, is_failable ← is_failable, is_arena ← is_arena, body_node ← ks[7], type_idx ← tidx, wasm_fn_idx ← -1, is_exported ← false })
         self.struct_methods[sm_idx].fn_decl_idx ← fn_idx
         self.push_work(trees, sm.unit_id, ks[7], [], [])
         self.select_unit(prev_unit)

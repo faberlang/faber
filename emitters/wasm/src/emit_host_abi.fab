@@ -150,7 +150,7 @@ fn assign_final_fn_indices(mb.WasmModule mod, mut list<es.FnDecl> fn_decls) → 
 
     for range 0 ‥ fn_decls.length() let i {
         let es.FnDecl fd ← copy fn_decls[i]
-        fn_decls[i] ← es.FnDecl { policy_names ← fd.policy_names, policy_values ← fd.policy_values, policy_key ← fd.policy_key, unit_id ← fd.unit_id, def_id ← fd.def_id, name ← fd.name, param_defs ← fd.param_defs, param_types ← fd.param_types, param_ty_ids ← fd.param_ty_ids, ret_wasm_type ← fd.ret_wasm_type, ret_ty_id ← fd.ret_ty_id, ret_kind ← fd.ret_kind, is_failable ← fd.is_failable, body_node ← fd.body_node, type_idx ← fd.type_idx, wasm_fn_idx ← base_idx + i, is_exported ← fd.is_exported }
+        fn_decls[i] ← es.FnDecl { policy_names ← fd.policy_names, policy_values ← fd.policy_values, policy_key ← fd.policy_key, unit_id ← fd.unit_id, def_id ← fd.def_id, name ← fd.name, param_defs ← fd.param_defs, param_types ← fd.param_types, param_ty_ids ← fd.param_ty_ids, ret_wasm_type ← fd.ret_wasm_type, ret_ty_id ← fd.ret_ty_id, ret_kind ← fd.ret_kind, is_failable ← fd.is_failable, is_arena ← fd.is_arena, body_node ← fd.body_node, type_idx ← fd.type_idx, wasm_fn_idx ← base_idx + i, is_exported ← fd.is_exported }
     }
 }
 

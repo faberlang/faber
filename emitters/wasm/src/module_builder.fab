@@ -241,9 +241,17 @@ class WasmModule {
     mut signed imp_err_enter
     mut signed imp_err_leave
     mut signed imp_err_throw
+    mut signed imp_err_throw_handle
+    mut signed imp_err_throw_wide
     mut signed imp_err_throw_text
     mut signed imp_err_is_set
     mut signed imp_err_take
+    mut signed imp_arena_enter
+    mut signed imp_arena_exit_void
+    mut signed imp_arena_exit_text
+    mut signed imp_arena_exit_handle
+    mut signed imp_arena_exit_wide
+    mut signed imp_arena_exit_err
     mut signed imp_map_keys
     mut signed imp_map_values
     mut signed imp_aggregate_eq
@@ -555,9 +563,12 @@ class WasmModule {
         self.imp_err_enter ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_enter", [], [])
         self.imp_err_leave ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_leave", [], [])
         self.imp_err_throw ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_throw", [i64], [])
+        self.imp_err_throw_handle ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_throw_handle", [i32], [])
+        self.imp_err_throw_wide ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_throw_wide", [i64], [])
         self.imp_err_throw_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_throw_text", [i32], [])
         self.imp_err_is_set ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_is_set", [], [i32])
         self.imp_err_take ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_take", [], [i64])
+        self.register_arena_imports()
         self.imp_map_keys ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_keys", [i32], [i32])
         self.imp_map_values ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_values", [i32], [i32])
         self.imp_aggregate_eq ← self.add_import("faber_rt_v1", "__faber_rt_v1_aggregate_eq", [i32, i32], [i32])
@@ -569,6 +580,19 @@ class WasmModule {
         self.register_extra_type_imports()
         self.register_vector_imports()
         self.register_tensor_imports()
+    }
+
+    fn register_arena_imports() → void {
+        if self.imp_arena_enter ≽ 0 then return
+
+        let signed i32 ← binary.VAL_I32
+        let signed i64 ← binary.VAL_I64
+        self.imp_arena_enter ← self.add_import("faber_rt_v1", "__faber_rt_v1_arena_enter", [], [])
+        self.imp_arena_exit_void ← self.add_import("faber_rt_v1", "__faber_rt_v1_arena_exit_void", [], [])
+        self.imp_arena_exit_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_arena_exit_text", [i32], [i32])
+        self.imp_arena_exit_handle ← self.add_import("faber_rt_v1", "__faber_rt_v1_arena_exit_handle", [i32], [i32])
+        self.imp_arena_exit_wide ← self.add_import("faber_rt_v1", "__faber_rt_v1_arena_exit_wide", [i64], [i64])
+        self.imp_arena_exit_err ← self.add_import("faber_rt_v1", "__faber_rt_v1_arena_exit_err", [], [])
     }
 
     fn register_tensor_imports() → void {
@@ -1221,9 +1245,17 @@ fn new_module() → WasmModule {
         imp_err_enter ← -1,
         imp_err_leave ← -1,
         imp_err_throw ← -1,
+        imp_err_throw_handle ← -1,
+        imp_err_throw_wide ← -1,
         imp_err_throw_text ← -1,
         imp_err_is_set ← -1,
         imp_err_take ← -1,
+        imp_arena_enter ← -1,
+        imp_arena_exit_void ← -1,
+        imp_arena_exit_text ← -1,
+        imp_arena_exit_handle ← -1,
+        imp_arena_exit_wide ← -1,
+        imp_arena_exit_err ← -1,
         imp_map_keys ← -1,
         imp_map_values ← -1,
         imp_aggregate_eq ← -1,

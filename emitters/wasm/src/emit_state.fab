@@ -28,6 +28,7 @@ class FnDecl {
     let signed ret_ty_id
     let string ret_kind
     let bool is_failable
+    let bool is_arena
     let signed body_node
     let signed type_idx
     let signed wasm_fn_idx
@@ -100,6 +101,9 @@ class FnState {
     mut signed ret_ty_id
     mut signed ret_opt_code
     mut bool is_failable
+    mut bool is_arena
+    mut string ret_kind
+    mut signed arena_exit_err_imp
     mut signed ctrl_depth
     mut list<signed> break_depths
     mut list<signed> cont_depths
@@ -304,7 +308,7 @@ fn new_emit_err() → EmitErr {
 
 @ public
 fn new_fn_state(list<signed> boxed_defs, signed param_count, signed ret_wasm_type, signed ret_ty_id, signed ret_opt_code, bool is_failable, pe.PairAnalysis pair_analysis) → FnState {
-    return FnState { code ← [], extra_locals ← [], local_defs ← [], local_indices ← [], local_types ← [], local_ty_ids ← [], boxed_defs ← boxed_defs, param_count ← param_count, ret_wasm_type ← ret_wasm_type, ret_ty_id ← ret_ty_id, ret_opt_code ← ret_opt_code, is_failable ← is_failable, ctrl_depth ← 0, break_depths ← [], cont_depths ← [], catch_depths ← [], sort_ret_depth ← -1, sort_ret_loc ← -1, sort_ret_ty_id ← -1, sort_ret_opt_code ← 0, map_ret_depths ← [], map_ret_ty_ids ← [], map_ret_opt_codes ← [], pair_analysis ← pair_analysis, elided_pair_defs ← [], elided_pair_loc0 ← [], elided_pair_loc1 ← [], elided_pair_field0 ← [], elided_pair_field1 ← [], carry_acc_locs ← [], carry_ty_ids ← [], carry_stop_depths ← [], carry_cont_depths ← [], carry_rem_levels ← [], carry_saved_idx ← [], carry_saved_rem ← [], carry_saved_cont ← [], reduce_ret_locs ← [], reduce_ret_depths ← [], reduce_ret_ty_ids ← [], reduce_ret_opt_codes ← [], track_str_relocs ← false, uses_indirect_call ← false, str_reloc_pos ← [], str_reloc_len ← [], str_reloc_text ← [] }
+    return FnState { code ← [], extra_locals ← [], local_defs ← [], local_indices ← [], local_types ← [], local_ty_ids ← [], boxed_defs ← boxed_defs, param_count ← param_count, ret_wasm_type ← ret_wasm_type, ret_ty_id ← ret_ty_id, ret_opt_code ← ret_opt_code, is_failable ← is_failable, is_arena ← false, ret_kind ← "", arena_exit_err_imp ← -1, ctrl_depth ← 0, break_depths ← [], cont_depths ← [], catch_depths ← [], sort_ret_depth ← -1, sort_ret_loc ← -1, sort_ret_ty_id ← -1, sort_ret_opt_code ← 0, map_ret_depths ← [], map_ret_ty_ids ← [], map_ret_opt_codes ← [], pair_analysis ← pair_analysis, elided_pair_defs ← [], elided_pair_loc0 ← [], elided_pair_loc1 ← [], elided_pair_field0 ← [], elided_pair_field1 ← [], carry_acc_locs ← [], carry_ty_ids ← [], carry_stop_depths ← [], carry_cont_depths ← [], carry_rem_levels ← [], carry_saved_idx ← [], carry_saved_rem ← [], carry_saved_cont ← [], reduce_ret_locs ← [], reduce_ret_depths ← [], reduce_ret_ty_ids ← [], reduce_ret_opt_codes ← [], track_str_relocs ← false, uses_indirect_call ← false, str_reloc_pos ← [], str_reloc_len ← [], str_reloc_text ← [] }
 }
 
 @ public
@@ -360,9 +364,9 @@ fn is_i32_handle_kind(string k) → bool {
 fn host_kind_code(string k) → signed {
     if k ≡ "float" then return 2
 
-    if k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" {
-        return 4
-    }
+    if k ∈ ["string", "cursor-string"] then return 4
+
+    if k ≡ "bool" then return 6
 
     if k ≡ "wide" then return 5
 
@@ -379,9 +383,9 @@ fn struct_field_eq_char(string k) → string {
 
     if k ≡ "float" then return "f"
 
-    if k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" {
-        return "s"
-    }
+    if k ∈ ["string", "cursor-string"] then return "s"
+
+    if k ≡ "bool" then return "b"
 
     if k ≡ "wide" then return "w"
 
@@ -526,6 +530,33 @@ fn emit_zero_of_wty(mut FnState st, signed wty) → void {
 }
 
 @ public
+fn emit_arena_exit_for_return(mut FnState st, mb.WasmModule mod) → void {
+    if ¬st.is_arena then return
+
+    if st.ret_wasm_type ≡ 0 {
+        st.call(mod.imp_arena_exit_void)
+        return
+    }
+
+    if st.ret_kind ∈ ["string", "cursor-string"] {
+        st.call(mod.imp_arena_exit_text)
+        return
+    }
+
+    if st.ret_kind ≡ "wide" {
+        st.call(mod.imp_arena_exit_wide)
+        return
+    }
+
+    if host_kind_code(st.ret_kind) ≡ 3 {
+        st.call(mod.imp_arena_exit_handle)
+        return
+    }
+
+    st.call(mod.imp_arena_exit_void)
+}
+
+@ public
 fn emit_err_unwind(mut FnState st) → void {
     if st.catch_depths.length() ≻ 0 {
         let signed target ← st.catch_depths[st.catch_depths.length() - 1]
@@ -533,6 +564,10 @@ fn emit_err_unwind(mut FnState st) → void {
         st.op(binary.OP_BR)
         binary.write_u32(mut st.code, rel)
         return
+    }
+
+    if st.arena_exit_err_imp ≽ 0 {
+        st.call(st.arena_exit_err_imp)
     }
 
     let signed rwty ← st.ret_wasm_type

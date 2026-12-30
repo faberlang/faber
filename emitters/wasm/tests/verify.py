@@ -651,6 +651,25 @@ def test_display_tokens():
     print(r.stdout.strip())
 
 
+def test_arena_memory():
+    """Verify Wasm `arena` memory reclamation and return/error promotion."""
+    script = WASM_DIR / "tests" / "arena_memory_test.mjs"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"arena memory test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
 def test_memory_probe_smoke():
     """Smoke-test the 1,024-element list memory probe with deterministic (non-GC) checks (#242)."""
     script = WASM_DIR / "tests" / "memory_probe.mjs"
@@ -2870,8 +2889,8 @@ const descH = host.texts.intern("rec:42");
 const st1 = Number(ex.val_to_desc(mkDoc(1), descH, 1));
 const st2 = Number(ex.val_to_desc(mkDoc(2), descH, 1));
 const st1Copy = Number(ex.val_to_desc(mkDoc(1), descH, 1));
-assert.equal(host.handles.get(st1).fieldKinds, "ifsshh");
-assert.equal(host.handles.get(st2).fieldKinds, "ifsshh");
+assert.equal(host.handles.get(st1).fieldKinds, "ifbshh");
+assert.equal(host.handles.get(st2).fieldKinds, "ifbshh");
 // Without fieldKinds, id=1n and id=2n collide with none1 (slot 1) and none2 (slot 2) -> false positive!
 assert.equal(ex.agg_eq(st1, st2), 0);
 assert.equal(ex.agg_eq(st1, st1Copy), 1);
@@ -4913,6 +4932,7 @@ if __name__ == "__main__":
     test_pair_elision_runtime()
     test_host_counters()
     test_display_tokens()
+    test_arena_memory()
     test_memory_probe_smoke()
     test_checked_i64_arith()
     test_package_and_library_linking()
