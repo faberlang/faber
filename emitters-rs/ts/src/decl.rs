@@ -846,7 +846,7 @@ pub fn generate_import(
     // bind the standalone console operations to the runtime instead.
     if !codegen.provider_imports_carried() && !import.selective && import.items.len() == 1 {
         let binding = codegen.resolve_ident(import.items[0].alias.unwrap_or(import.items[0].name));
-        if path == "norma:fault" {
+        if matches!(path, "norma:fault" | "faber:fault") {
             // IoFault is a type-only runtime export; unsupported fault values still
             // fail type checking rather than becoming fabricated constructors.
             writer.writeln(&format!(
@@ -903,7 +903,7 @@ pub fn generate_import(
             return Ok(());
         }
     }
-    if path == "norma:text"
+    if matches!(path, "norma:text" | "faber:text")
         && !import.selective
         && import.items.len() == 1
         && !codegen.import_binding_is_used(import.items[0].def_id)
@@ -917,7 +917,12 @@ pub fn generate_import(
     // matches `norma:time` / `norma:json`; a slash spelling never reaches here.
     // A built Node project emits the provider module each namespace binding
     // calls into, so those imports are kept there.
-    if !codegen.provider_imports_carried() && matches!(path, "norma:time" | "norma:json") {
+    if !codegen.provider_imports_carried()
+        && matches!(
+            path,
+            "norma:time" | "faber:time" | "norma:json" | "faber:json"
+        )
+    {
         return Ok(());
     }
 
@@ -1081,7 +1086,10 @@ fn module_specifier(path: &str) -> String {
             format!("{path}.js")
         };
     }
-    if let Some(module) = path.strip_prefix("norma:") {
+    if let Some(module) = path
+        .strip_prefix("norma:")
+        .or_else(|| path.strip_prefix("faber:"))
+    {
         return format!("./norma-{}.js", module.replace('/', "-"));
     }
     path.to_owned()
