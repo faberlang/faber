@@ -1711,6 +1711,16 @@ impl FunctionBuilder<'_> {
                 None
             }
             HirExpressionKind::Field(object, name) => {
+                if let HirExpressionKind::Path(binding) = &object.kind
+                    && let Some(local) = self
+                        .device
+                        .lane_point_fields
+                        .get(&(*binding, *name))
+                        .copied()
+                {
+                    let ty = self.expr_ty(expr);
+                    return Some(self.adapt_narrowed_place(MirPlace::local(local), ty, expr));
+                }
                 // A folded imported module constant (`module.NAME`) has no
                 // local base to project from: materialize its value first.
                 if let HirExpressionKind::Path(module) = &object.kind

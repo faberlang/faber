@@ -64,7 +64,8 @@ impl FunctionBuilder<'_> {
         let mut fields = Vec::with_capacity(domain.rank());
         for (index, axis) in domain.spec.axes.iter().enumerate() {
             let extent = i64::try_from(domain.extents()[index]).ok()?;
-            let value = self.lower_space_axis_at(axis, MirOperand::Temp(bucket.coordinates[index]), extent, span)?;
+            let value =
+                self.lower_space_axis_nested_at(axis, MirOperand::Temp(bucket.coordinates[index]), extent, span)?;
             fields.push(MirAggregateItem::Operand(value));
         }
         Some(self.construct_temp(MirAggregateKind::Point, MirAggregateFields::Ordered(fields), point_ty, span))

@@ -8,7 +8,7 @@ use radix_types::{SpaceAxisDomain, SpaceAxisValue, SpaceRef};
 
 #[derive(Clone, Copy)]
 enum AxisDecodeMode {
-    /// Reject nested point axes (keeps loops, reductions, and device lanes declining for #4409).
+    /// Reject nested point axes (keeps device lanes declining).
     FlatOnly,
     /// Decode nested point axes as compact inner member lookups up to `MAX_NESTED_SPACE_DEPTH`.
     AllowNested { depth: usize },
@@ -1369,10 +1369,11 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
-        if spec
-            .axes
-            .iter()
-            .any(|axis| matches!(axis.domain, SpaceAxisDomain::Space(_)))
+        if device
+            && spec
+                .axes
+                .iter()
+                .any(|axis| matches!(axis.domain, SpaceAxisDomain::Space(_)))
         {
             self.errors
                 .push(MirError::not_yet(iter.span, "nested point space traversal"));
@@ -1558,7 +1559,7 @@ impl FunctionBuilder<'_> {
                     index_ty.semantic_id(),
                     extent,
                     expr.span,
-                    AxisDecodeMode::FlatOnly,
+                    AxisDecodeMode::AllowNested { depth: 0 },
                 )?
             };
             let local = self.next_local_id();
@@ -1774,6 +1775,17 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         let index_ty = self.types.primitive(Primitive::Int);
         self.lower_space_axis_from(axis, position, index_ty, extent, span, AxisDecodeMode::FlatOnly)
+    }
+
+    pub(in crate::lower) fn lower_space_axis_nested_at(
+        &mut self,
+        axis: &radix_types::SpaceAxisSpec,
+        position: MirOperand,
+        extent: i64,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let index_ty = self.types.primitive(Primitive::Int);
+        self.lower_space_axis_from(axis, position, index_ty, extent, span, AxisDecodeMode::AllowNested { depth: 0 })
     }
 
     fn lower_space_axis_from(

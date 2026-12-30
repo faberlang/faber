@@ -2846,29 +2846,33 @@ fn missing_space_domain_lookup_reports_error() {
 }
 
 #[test]
-fn nested_point_axis_space_lowers_queries_and_declines_traversal_for_4409() {
+fn nested_point_axis_space_lowers_queries_host_traversal_and_declines_device_lane() {
     for body in [
         "fn query(signed i) → point<Link> { return Link[i] }",
         "fn query(point<Link> p) → signed { return Link.ordinal(p) }",
         "fn query(point<Link> p) → list<signed, [2]> { return Link.indices(p) }",
+        "fn query() → signed { mut signed n ← 0\n for from Link let p { n ← n + 1 }\n return n }",
     ] {
         let source = format!(
             "space Worker {{ axis unsigned id ∈ 0 ‥ 4 }}\nspace Link {{ axis point<Worker> sender ∈ Worker\n axis point<Worker> receiver ∈ Worker }}\n{body}\n"
         );
         try_lower_source_to_mir_with_analysis_edit(&source, crate::lower::MirLoweringOptions::default(), |_, _| {})
             .unwrap_or_else(|errors| {
-                panic!("expected nested point query to lower cleanly for `{body}`, got: {errors:?}")
+                panic!("expected nested point query/host traversal to lower cleanly for `{body}`, got: {errors:?}")
             });
     }
 
-    let loop_source = "space Worker { axis unsigned id ∈ 0 ‥ 4 }\nspace Link { axis point<Worker> sender ∈ Worker\n axis point<Worker> receiver ∈ Worker }\nfn query() → signed { mut signed n ← 0\n for from Link let p { n ← n + 1 }\n return n }\n";
-    let errors =
-        try_lower_source_to_mir_with_analysis_edit(loop_source, crate::lower::MirLoweringOptions::default(), |_, _| {})
-            .expect_err("nested point axis traversal must decline explicitly for #4409");
+    let device_source = "space Worker { axis u32 id ∈ 0 ‥ 4 }\nspace Link { axis point<Worker> sender ∈ Worker\n axis point<Worker> receiver ∈ Worker }\n@ kernel\n@ public\nfn query() → u32 { return reduce via sum from Link at [i, j] thread lane let p ∴ p.sender.id }\n";
+    let errors = try_lower_source_to_mir_with_analysis_edit(
+        device_source,
+        crate::lower::MirLoweringOptions::default(),
+        |_, _| {},
+    )
+    .expect_err("device lane over nested point axis must decline explicitly");
     assert!(
         errors
             .iter()
-            .any(|error| error.issue == "unsupported_mir_lowering_nested_point_space_traversal_not_yet"),
+            .any(|error| error.issue == "unsupported_mir_lowering_space_traversal_axis_domain_not_yet"),
         "{errors:?}"
     );
 }

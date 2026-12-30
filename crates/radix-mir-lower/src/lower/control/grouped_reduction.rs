@@ -786,7 +786,13 @@ impl FunctionBuilder<'_> {
                 .iter()
                 .map(|coordinate| coordinate.local)
                 .collect();
-            nested.lower_virtual_reduction_term(term_body, domain, binding, &coordinate_locals)?
+            match nested.lower_virtual_reduction_term(term_body, domain, binding, &coordinate_locals) {
+                Some(blocks) => blocks,
+                None => {
+                    self.errors.extend(nested.errors);
+                    return None;
+                }
+            }
         } else {
             nested.lower_body(term_body)
         };
