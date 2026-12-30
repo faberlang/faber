@@ -31,7 +31,7 @@ use radix_hir::{
     HirStatementKind,
 };
 use radix_lexer::Symbol;
-use radix_types::{Primitive, Type, TypeId, TypeTable};
+use radix_types::{AppliedArg, GenericPolicyArg, Primitive, SpaceRef, Type, TypeId, TypeTable};
 use std::fmt::Write as _;
 
 /// Identity namespaces whose raw numbers differ between analyses.
@@ -144,8 +144,11 @@ pub(crate) fn meaning_fingerprint(analysis: &AnalyzedModule) -> Vec<MeaningSegme
         .filter(|item| !item.def_id.is_builtin())
         .enumerate()
     {
-        let text =
+        let mut text =
             canon.canonicalize(&format!("{:?}", item.kind)) + &canon.canonicalize(&format!("{:?}", item.annotations));
+        if matches!(item.kind, HirItemKind::Space(_)) {
+            text = sort_space_lookup_entries(&text);
+        }
         segments.push(MeaningSegment { label: format!("item {index} ({})", item_name(&text)), text });
     }
     segments.push(MeaningSegment {
@@ -155,6 +158,127 @@ pub(crate) fn meaning_fingerprint(analysis: &AnalyzedModule) -> Vec<MeaningSegme
     let entry = format!("{:?} args={:?} async={}", hir.entry, hir.entry_args_name, hir.entry_is_async);
     segments.push(MeaningSegment { label: "entry".to_owned(), text: canon.canonicalize(&entry) });
     segments
+}
+
+/// Sort a space declaration's lookup-map entries by their resolved name.
+///
+/// `axis_lookup` and `method_lookup` are hash maps whose Debug iteration
+/// order follows bucket placement for analysis-local symbol handles, so the
+/// same entries can print in opposite orders in the input and reanalysis
+/// fingerprints. After ID canonicalization each entry reads
+/// `Symbol("name"): DefId#n` with no nested braces or commas, so sorting the
+/// entry texts orders them by name while keeping each definition number
+/// attached to its own entry. Only space items reach this helper.
+fn sort_space_lookup_entries(text: &str) -> String {
+    let mut sorted = text.to_owned();
+    for field in ["axis_lookup: {", "method_lookup: {"] {
+        let Some(start) = sorted.find(field) else {
+            continue;
+        };
+        let inner_start = start + field.len();
+        let rest = &sorted[inner_start..];
+        let mut depth = 1usize;
+        let mut in_string = false;
+        let mut escaped = false;
+        let mut close = None;
+        for (offset, ch) in rest.char_indices() {
+            if in_string {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    in_string = false;
+                }
+                continue;
+            }
+            match ch {
+                '"' => in_string = true,
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(offset);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(close) = close else {
+            continue;
+        };
+        let inner = &rest[..close];
+        if inner.trim().is_empty() {
+            continue;
+        }
+        let mut entries: Vec<&str> = inner.split(", ").collect();
+        entries.sort_unstable();
+        sorted = format!(
+            "{}{}{}",
+            &sorted[..inner_start],
+            entries.join(", "),
+            &sorted[inner_start + close..]
+        );
+    }
+    sorted
+}
+
+/// Render a semantic space reference in a Debug-like shape with raw handles
+/// preserved for the caller's canonicalizer, but with source positions erased.
+///
+/// [`SpaceRef::Refine`] carries a byte-range span distinguishing distinct
+/// inline refinements in the source; those offsets shift under re-emission,
+/// so they must not participate in equality. Handles stay in the recognized
+/// `DefId(n)` / `TypeId(n)` / `IndexId(n)` / `Symbol(n)` forms so
+/// [`Canonicalizer::canonicalize_ids`] renumbers and expands them exactly as
+/// it does for directly Debug-rendered types.
+fn space_ref_debug(space: &SpaceRef) -> String {
+    match space {
+        SpaceRef::Named(def_id) => format!("Named(DefId({}))", def_id.0),
+        SpaceRef::Specialize { base, args } => {
+            let args = args
+                .iter()
+                .map(applied_arg_debug)
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("Specialize {{ base: {}, args: [{}] }}", space_ref_debug(base), args)
+        }
+        SpaceRef::Refine { base, .. } => format!("Refine {{ base: {} }}", space_ref_debug(base)),
+        SpaceRef::Mapping { domain, codomain } => {
+            format!(
+                "Mapping {{ domain: {}, codomain: {} }}",
+                space_ref_debug(domain),
+                space_ref_debug(codomain)
+            )
+        }
+        SpaceRef::Binary { left, op, right } => {
+            format!(
+                "Binary {{ left: {}, op: {:?}, right: {} }}",
+                space_ref_debug(left),
+                op,
+                space_ref_debug(right)
+            )
+        }
+    }
+}
+
+/// Render one applied generic argument with raw handles for canonicalization.
+fn applied_arg_debug(arg: &AppliedArg) -> String {
+    match arg {
+        AppliedArg::Type(ty) => format!("Type(TypeId({}))", ty.0),
+        AppliedArg::Size(index) => format!("Size(IndexId({}))", index.0),
+        AppliedArg::Policy(policy) => format!("Policy({})", generic_policy_arg_debug(*policy)),
+    }
+}
+
+/// Render one generic policy argument with raw handles for canonicalization.
+fn generic_policy_arg_debug(policy: GenericPolicyArg) -> String {
+    match policy {
+        GenericPolicyArg::Policy(symbol) => format!("Policy(Symbol({}))", symbol.0),
+        GenericPolicyArg::Param(symbol) => format!("Param(Symbol({}))", symbol.0),
+        GenericPolicyArg::Infer(_) => "Infer(_)".to_owned(),
+    }
 }
 
 /// Reduce each non-selective import item to its effective local binding.
@@ -1032,6 +1156,10 @@ impl<'a> Canonicalizer<'a> {
                         .join(", ");
                     format!("Record {{{rendered}}}")
                 }
+                // Space references keep raw handles for canonicalization but
+                // erase refinement source spans (see `space_ref_debug`).
+                Type::Point(space) => format!("Point({})", space_ref_debug(space)),
+                Type::Space(def_id) => format!("Space(DefId({}))", def_id.0),
                 ty => format!("{ty:?}"),
             }
         } else if !is_type && index < types.index_count() {

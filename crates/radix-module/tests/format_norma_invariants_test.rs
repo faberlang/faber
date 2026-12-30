@@ -207,3 +207,77 @@ fn mixed_imported_variant_spellings_format_idempotently() {
     assert_eq!(once, format(&once));
     assert!(!format_file_with_style(path, FormatStyle::Common).is_empty());
 }
+
+#[test]
+fn parameterized_space_formats_cleanly_under_all_styles() {
+    // Regression for #4149: the parameterized `space Patch<size Side>`
+    // declaration reported E0046 under `format --common` (and E0045 under
+    // Preserve) because the revalidation fingerprints leaked hash-map
+    // iteration order and analysis-local symbol/span identities for space
+    // lookups and point types.
+    let source = r#"space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis size channels ∈ [1, 3, 4]
+    with Side % edge ≡ 0
+    without edge ≡ 4 and channels ≡ 3
+    fn samples() → size ∴ edge * edge * channels
+    fn area() → size ∴ edge * channels
+}
+
+space Patches = Patch<size 16>
+
+fn inspect(point<Patches> p) → unsigned {
+    return p.samples()
+}
+
+fn read(point<Patch<size 8> { with edge ≼ 4 }> p) → unsigned {
+    return (p.edge ↦ unsigned)
+}
+
+fn visit() → void {
+    for from Patches at [i, j] let [e, c] {
+        let unsigned ? ← e * e * c
+    }
+
+    for from Patches let p {
+        let unsigned ? ← inspect(p)
+    }
+}
+
+main {}
+"#;
+    for style in [
+        FormatStyle::Preserve,
+        FormatStyle::Compact,
+        FormatStyle::Common,
+        FormatStyle::Canonical,
+    ] {
+        let once = format_inline(source, style);
+        let twice = format_inline(&once, style);
+        assert_eq!(once, twice, "{} must be idempotent", style.as_str());
+        assert!(
+            once.contains("space Patch<size Side>"),
+            "{} should keep the parameterized space declaration:\n{once}",
+            style.as_str()
+        );
+        assert!(
+            once.contains("space Patches = Patch<size 16>"),
+            "{} should keep the specialized derived space:\n{once}",
+            style.as_str()
+        );
+    }
+}
+
+#[test]
+fn spatium_reference_formats_cleanly_under_common_and_preserve() {
+    for style in [FormatStyle::Preserve, FormatStyle::Common] {
+        let emitted = format_file_with_style("corpus/reference/keyword/spatium/spatium.fab", style);
+        assert!(
+            emitted.contains("space Patch<size Side>"),
+            "{} should keep the parameterized space declaration:\n{emitted}",
+            style.as_str()
+        );
+        let twice = format_inline(&emitted, style);
+        assert_eq!(emitted, twice, "{} must be idempotent", style.as_str());
+    }
+}
