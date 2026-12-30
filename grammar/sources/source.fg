@@ -1794,8 +1794,7 @@ else_arm    := statement_body cape_clause?
 itera_stmt  := 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? (('varia' | 'sit') itera_binding)? (('dum' | 'donec') expression)? ('si' expression)? statement_body cape_clause?
 # Explicit space specialization (`Pixels<magnitudo N>`, en `Pixels<size N>`)
 # is admitted as an `ex` loop source without claiming `{ ... }` as a refinement.
-space_source_expr := qualified_ident type_arguments
-itera_clause := 'ex' (space_source_expr | expression) ('cum' (implied_range | reverse_range | space_source_expr | expression))* | 'ab' expression ('cum' (implied_range | reverse_range | expression))* | (implied_range | reverse_range) ('cum' (implied_range | reverse_range | expression))* | unbounded_range
+itera_clause := 'ex' (qualified_ident type_arguments | expression) ('cum' (implied_range | reverse_range | qualified_ident type_arguments | expression))* | 'ab' expression ('cum' (implied_range | reverse_range | expression))* | (implied_range | reverse_range) ('cum' (implied_range | reverse_range | expression))* | unbounded_range
 implied_range := ('ante' | 'usque') additive_expr ('per' additive_expr)?
 reverse_range := 'retro' additive_expr ('‥' | '…' | 'ante') additive_expr ('per' additive_expr)?
 unbounded_range := '∞' ('per' additive_expr)?
