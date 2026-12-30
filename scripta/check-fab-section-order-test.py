@@ -56,6 +56,17 @@ class SectionOrderCheckTests(unittest.TestCase):
         source = "+++\nkey = 1\n\n+++\nmain {}\n"
         self.assertEqual(CHECK.inspect("legacy.fab", source), [])
 
+    def test_bare_header_rejects_section_marker_and_missing_close(self) -> None:
+        mixed = "+++\nlocale = \"en\"\n\n+++ faber\nmain {}\n"
+        errors = CHECK.inspect("mixed.fab", mixed)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("mixed.fab:4: section marker inside the bare +++ header", errors[0])
+
+        unclosed = "+++\nlocale = \"en\"\n"
+        errors = CHECK.inspect("unclosed.fab", unclosed)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("unclosed.fab:1: unclosed bare +++ header", errors[0])
+
     def test_shebang_before_toml_section_passes(self) -> None:
         source = (
             "#!/usr/bin/env fsh\n"

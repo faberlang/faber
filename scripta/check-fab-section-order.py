@@ -83,6 +83,14 @@ def inspect(path: str, source: str) -> list[str]:
     if markers[0][0] > start_index and "".join(lines[start_index : markers[0][0]]).strip():
         ranks.append((markers[0][0], 0, "implicit +++ faber program"))
 
+    if markers[0][0] == start_index and markers[0][1] == "+++":
+        if len(markers) < 2:
+            errors.append(f"{path}:{markers[0][0] + 1}: unclosed bare +++ header")
+        elif markers[1][1] != "+++":
+            errors.append(
+                f"{path}:{markers[1][0] + 1}: section marker inside the bare +++ header: {markers[1][1]}"
+            )
+
     bare_seen = 0
     for index, marker in markers:
         if marker == "+++":
