@@ -1757,4 +1757,6 @@ mod conversio_test;
 #[cfg(test)]
 mod lane_return_test;
 #[cfg(test)]
+mod tensor_conversion_count_test;
+#[cfg(test)]
 mod test_emission_test;

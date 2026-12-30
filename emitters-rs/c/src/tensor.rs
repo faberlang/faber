@@ -732,14 +732,44 @@ impl Emitter<'_> {
                     )
                 }
                 None => {
-                    let payload = self.text_literal(
-                        radix_runtime_contract::trap::text::TENSOR_CONVERSION_COUNT,
-                    )?;
-                    let route = self.fault_route_kind(
-                        &payload,
-                        radix_runtime_contract::trap::TrapKind::Conversion,
-                    );
-                    format!("(__extension__ ({{ {head}if (!({ok})) {{ {route} }} {build}; }}))")
+                    let reason = format!("faber_reason{n}");
+                    let fault = if self.current_is_static_body() {
+                        self.support.need(Helper::Text);
+                        let rn = format!("faber_rn{n}");
+                        let rl = format!("faber_rl{n}");
+                        let route = self.fault_route_kind(
+                            &format!("{reason}.s"),
+                            radix_runtime_contract::trap::TrapKind::Conversion,
+                        );
+                        format!(
+                            "static _Thread_local struct {{ int64_t bytes; int64_t cps; char s[128]; }} {reason}; \
+                             int {rn} = snprintf({reason}.s, sizeof {reason}.s, \
+                             \"tensor conversion expected %zu elements, got %\" PRId64, \
+                             {count}, (int64_t)({source})->len); \
+                             size_t {rl} = {rn} > 0 ? ((size_t){rn} < sizeof {reason}.s ? (size_t){rn} : sizeof {reason}.s - 1) : 0; \
+                             {reason}.bytes = (int64_t){rl}; \
+                             {reason}.cps = (int64_t){rl}; \
+                             {route}",
+                            source = flat.text,
+                        )
+                    } else {
+                        self.support.need(Helper::Arena);
+                        let payload =
+                            format!("faber_text_copy(faber_a, {reason}, strlen({reason}))");
+                        let route = self.fault_route_kind(
+                            &payload,
+                            radix_runtime_contract::trap::TrapKind::Conversion,
+                        );
+                        format!(
+                            "char {reason}[128]; \
+                             (void)snprintf({reason}, sizeof {reason}, \
+                             \"tensor conversion expected %zu elements, got %\" PRId64, \
+                             {count}, (int64_t)({source})->len); \
+                             {route}",
+                            source = flat.text,
+                        )
+                    };
+                    format!("(__extension__ ({{ {head}if (!({ok})) {{ {fault} }} {build}; }}))")
                 }
             };
             return Ok(Operand::new(text, Value::Tensor(elem)).with_effect(effect));
