@@ -48,6 +48,13 @@ pub const TENSOR_PERMUTE_MISMATCH: &str = "tensor_permute_mismatch";
 pub const APPLIED_STRUCT_FIELD_ARGUMENT_COUNT_MISMATCH: &str =
     "mir_validation_applied_struct_field_projection_type_argument_count_mismatch";
 
+/// Explicit issue identifying a named aggregate missing one or more required fields.
+///
+/// The message names the struct or variant and each missing field; keeping this constant
+/// preserves the machine-readable identity independently of those names.
+pub const NAMED_AGGREGATE_MISSING_REQUIRED_FIELD: &str =
+    "mir_validation_named_aggregate_is_missing_required_field";
+
 /// Explicit issue identifying an `arena` modifier on an async, generator, or kernel MIR function.
 pub const ARENA_FUNCTION_MODIFIER_INVALID: &str = "arena_function_modifier_invalid";
 

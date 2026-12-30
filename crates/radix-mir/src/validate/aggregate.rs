@@ -19,7 +19,10 @@
 //! bindings, even on failure; program/context structure stays read-only. A successful check
 //! does not establish runtime capacity, nonzero interval steps, or closure capture lifetimes.
 
-use super::{FunctionScope, GenericTypeBindings, Validator};
+use super::{
+    FunctionScope, GenericTypeBindings, MirValidationError, NAMED_AGGREGATE_MISSING_REQUIRED_FIELD,
+    Validator,
+};
 use crate::generic::{MirPolicyBindings, MirShapeBindings};
 use crate::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirClosureEnvironmentId,
@@ -1005,11 +1008,62 @@ impl Validator<'_, '_> {
             self.error(span, "named aggregate is missing field metadata");
             return;
         };
-        for field in fields.keys() {
-            if !seen.contains(field) && !self.is_optional_struct_field(target, *field) {
-                self.error(span, "named aggregate is missing required field");
-            }
+        let mut missing: Vec<Symbol> = fields
+            .keys()
+            .copied()
+            .filter(|field| !seen.contains(field) && !self.is_optional_struct_field(target, *field))
+            .collect();
+        if missing.is_empty() {
+            return;
         }
+        let field_order = match target {
+            NamedAggregateTarget::Struct(def_id) => self.context.struct_field_order.get(&def_id),
+            NamedAggregateTarget::Variant(def_id) => self.context.variant_field_order.get(&def_id),
+        };
+        missing.sort_by_key(|field| {
+            let pos = field_order
+                .and_then(|order| order.iter().position(|ordered| ordered == field))
+                .unwrap_or(usize::MAX);
+            (pos, field.0)
+        });
+        let owner = self.format_named_aggregate_target(target);
+        let message = if let [only] = missing.as_slice() {
+            format!(
+                "{owner} is missing required field {}",
+                self.format_field_name(*only)
+            )
+        } else {
+            let names = missing
+                .iter()
+                .map(|field| self.format_field_name(*field))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{owner} is missing required fields: {names}")
+        };
+        self.errors.push(MirValidationError::with_issue(
+            span,
+            NAMED_AGGREGATE_MISSING_REQUIRED_FIELD,
+            message,
+        ));
+    }
+
+    fn format_named_aggregate_target(&self, target: NamedAggregateTarget) -> String {
+        let (kind, def_id) = match target {
+            NamedAggregateTarget::Struct(def_id) => ("struct", def_id),
+            NamedAggregateTarget::Variant(def_id) => ("variant", def_id),
+        };
+        match self.context.display_names.get(&def_id) {
+            Some(name) if !name.is_empty() => format!("{kind} `{name}`"),
+            _ => format!("{kind} def#{}", def_id.0),
+        }
+    }
+
+    fn format_field_name(&self, field: Symbol) -> String {
+        self.context
+            .interner
+            .as_interner()
+            .and_then(|interner| interner.strings().get(field.0 as usize))
+            .map_or_else(|| format!("field#{}", field.0), |name| format!("`{name}`"))
     }
 
     fn instantiate_named_field_ty(
