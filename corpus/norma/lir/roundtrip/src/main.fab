@@ -267,6 +267,18 @@ main {
     assert_decodes_valid(«(lir (schema 1) (name "empty"))»)
     assert_decodes_valid(«(lir (schema 1) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))) (name "reordered"))»)
 
+    # Unicode scalars, not UTF-8 bytes, determine canonical line wrapping.
+    do {
+        let program.Program unicode ← lir.decode(«(lir (schema 1) (name "éééééééééééééééééééééééééééééééééééééééééééééééééé") (data (obj data0 "d" (align 1) (readonly §) (section "漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢") (bytes 0))))»(ht))
+        let string printed ← lir.encode(unicode)
+        assert printed.contains(«(name "éééééééééééééééééééééééééééééééééééééééééééééééééé")»)
+        assert printed.contains(«(section "漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢")»)
+        assert lir.encode(lir.decode(printed)) ≡ printed
+    }
+    catch err {
+        panic "unicode width roundtrip failed"
+    }
+
     # 5. Exercise helper routes across types/ir/program modules.
     assert types.lane_lanes_in_128(types.LaneTy.I8) ≡ 16
     assert types.lane_lanes_in_128(types.LaneTy.F64) ≡ 2

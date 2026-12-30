@@ -278,6 +278,27 @@ fn hir_atom_kind(ref sexp.Tree tree, signed id, signed max_chars) → signed ⇥
         throw variant Invalid { reason = "atom too long", node = id }
     }
 
+    return classify_atom(tree, id, text)
+}
+
+# LIR budgets atoms in Unicode scalars; other wire codecs retain byte limits.
+@ public
+fn lir_atom_kind(ref sexp.Tree tree, signed id, signed max_chars) → signed ⇥ WireError {
+    let string text ← symbol(tree, id)
+    mut signed count ← 0
+
+    if max_chars ≺ 0 then throw variant Invalid { reason = "atom too long", node = id }
+
+    for from text let scalar {
+        count ↑
+
+        if count ≻ max_chars then throw variant Invalid { reason = "atom too long", node = id }
+    }
+
+    return classify_atom(tree, id, text)
+}
+
+fn classify_atom(ref sexp.Tree tree, signed id, string text) → signed ⇥ WireError {
     if tree.quoted_symbols.has(id) then return 0
 
     if text ≡ "#true" or text ≡ "#false" {
