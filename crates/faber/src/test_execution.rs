@@ -171,6 +171,7 @@ pub(crate) fn resolve_parallel_cpu_workers(
 /// Prepare a shared pre-fork [`UnitJitSession`] for the runnable cases in one unit, execute them
 /// (serially or concurrently across `-j` forked children), and release all JIT memory mappings
 /// once every child has been reaped.
+#[cfg(test)]
 pub(crate) fn run_unit_cases_with_shared_jit<F, B, S>(
     unit_path: &Path,
     cases: &[TestCase],

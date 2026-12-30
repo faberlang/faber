@@ -75,27 +75,46 @@ proba "the broken one" {
 fn cmd_test_source_has_no_cargo_or_rust_executor() {
     // Guard: reintroducing Cargo / Target::HirRust as the test executor must fail CI.
     // Inspect only production code (exclude any test module, which names banned APIs).
-    let source = include_str!("test.rs");
-    let production = source
+    let host_source = include_str!("test.rs")
         .split("\n#[cfg(test)]\n#[path")
         .next()
-        .expect("production source");
+        .expect("host production source");
+    let device_source = include_str!("../device_cli/test_cmd.rs")
+        .split("\n#[cfg(test)]\n#[path")
+        .next()
+        .expect("device production source");
+    let command_source = include_str!("../test_command.rs");
+    for (label, source) in [
+        ("commands/test.rs", host_source),
+        ("device_cli/test_cmd.rs", device_source),
+        ("test_command.rs", command_source),
+    ] {
+        assert!(
+            !source.contains("invoke_cargo_test"),
+            "{label} must not call invoke_cargo_test"
+        );
+        assert!(
+            !source.contains("Target::HirRust"),
+            "{label} must not select Target::HirRust for execution"
+        );
+        assert!(
+            !source.contains("emit_generated_crate"),
+            "{label} must not emit a generated test crate"
+        );
+    }
     assert!(
-        !production.contains("invoke_cargo_test"),
-        "cmd_test must not call invoke_cargo_test"
+        command_source.contains("backend.run_package_test_unit"),
+        "test_command.rs must delegate package test units through TestBackend::run_package_test_unit"
     );
     assert!(
-        !production.contains("Target::HirRust"),
-        "cmd_test must not select Target::HirRust for execution"
+        host_source.contains("run_shared_package_test_unit")
+            && host_source.contains("run_test_case"),
+        "commands/test.rs must delegate case execution to test_execution and the JIT case runner"
     );
     assert!(
-        !production.contains("emit_generated_crate"),
-        "cmd_test must not emit a generated test crate"
-    );
-    assert!(
-        production.contains("run_unit_cases_with_shared_jit")
-            && production.contains("run_test_case"),
-        "cmd_test must delegate case execution to test_execution and the JIT case runner"
+        device_source.contains("run_shared_package_test_unit")
+            && device_source.contains("run_test_case"),
+        "device_cli/test_cmd.rs must delegate case execution to test_execution and the JIT case runner"
     );
     let execution_source = include_str!("../test_execution.rs");
     assert!(
@@ -194,21 +213,17 @@ fn package_analysis_repeated_warning_codes_collapse_to_a_count() {
 
 #[test]
 fn cmd_test_routes_through_package_discovery() {
-    let source = include_str!("test.rs");
-    let production = source
-        .split("\n#[cfg(test)]\n#[path")
-        .next()
-        .expect("production source");
+    let source = include_str!("../test_command.rs");
     assert!(
-        production.contains("test_input_route"),
+        source.contains("test_input_route"),
         "cmd_test must select the package vs single-file route via discovery"
     );
     assert!(
-        production.contains("MANIFEST_LESS_TEST_MESSAGE"),
+        source.contains("MANIFEST_LESS_TEST_MESSAGE"),
         "cmd_test must emit the guiding no-faber.toml diagnostic"
     );
     assert!(
-        production.contains("no_package"),
+        source.contains("no_package"),
         "cmd_test must honor --no-package as the bare-file escape"
     );
 }
@@ -483,38 +498,30 @@ targets = ["rust"]
 
 #[test]
 fn cmd_test_applies_empty_run_law_and_does_not_widen_unmatched_include() {
-    let source = include_str!("test.rs");
-    let production = source
-        .split("\n#[cfg(test)]\n#[path")
-        .next()
-        .expect("production source");
+    let source = include_str!("../test_command.rs");
     assert!(
-        production.contains("allow_no_tests"),
+        source.contains("allow_no_tests"),
         "cmd_test must honor --allow-no-tests"
     );
     assert!(
-        production.contains("unmatched_include_filter"),
+        source.contains("unmatched_include_filter"),
         "cmd_test must detect a no-match --include before running leftover .fab cases"
     );
     assert!(
-        production.contains("empty_run_detail"),
+        source.contains("empty_run_detail"),
         "cmd_test must emit a distinct empty-run message"
     );
     assert!(
-        production.contains("report.results.is_empty()"),
+        source.contains("report.results.is_empty()"),
         "cmd_test must fail closed on zero selected cases"
     );
 }
 
 #[test]
 fn cmd_test_json_report_emits_blocked_census() {
-    let command_source = include_str!("test.rs");
-    let command_production = command_source
-        .split("\n#[cfg(test)]\n#[path")
-        .next()
-        .expect("production source");
+    let command_source = include_str!("../test_command.rs");
     assert!(
-        command_production.contains("print_report"),
+        command_source.contains("print_report"),
         "cmd_test must delegate reporting to the shared test_report renderer"
     );
     let report_source = include_str!("../test_report.rs");
@@ -1084,4 +1091,66 @@ test "doubled" {
     )
     .expect("in-memory execute");
     assert_eq!(ran.passed(), 1, "{ran:?}");
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn install_test_ir_cache_bypass_fires_preflight_once_without_creating_store() {
+    use clap::Parser;
+    use radix::program::ir_cache::CacheControlMode;
+
+    struct ResetHook;
+    impl Drop for ResetHook {
+        fn drop(&mut self) {
+            faber_cli::package::set_test_preflight_hook(|_config, _input, _filter, analyze| {
+                analyze()
+            });
+        }
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::create_dir_all(dir.path().join("src")).expect("mkdir src");
+    fs::write(
+        dir.path().join("faber.toml"),
+        "[package]\nname = \"bypass_hook_probe\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n[library]\nprovider = \"bypass_hook_probe\"\n[build]\nkind = \"lib\"\ntargets = [\"fhir\"]\n[paths]\nsource = \"src\"\n",
+    )
+    .expect("manifest");
+    fs::write(
+        dir.path().join("src/sample.proba"),
+        "+++ toml\nlocale = \"en\"\n+++ faber\ntest \"ok\" { assert 1 ≡ 1 }\n",
+    )
+    .expect("sample.proba");
+
+    let pkg_arg = dir.path().to_string_lossy().into_owned();
+    let cli = crate::cli::Cli::try_parse_from(["faber", "test", &pkg_arg, "--no-ir-cache"])
+        .expect("parse args");
+    let Some(crate::cli::Command::Test(args)) = cli.command else {
+        panic!("expected test command");
+    };
+    let _guard = ResetHook;
+    let (result, stats) = crate::commands::phase_counts::capture("test", "clif", || {
+        super::install_test_ir_cache(&args, Some(CacheControlMode::Bypass));
+        super::run_package_with_options(
+            &Config::default(),
+            dir.path(),
+            &super::TestRunOptions {
+                jobs: 1,
+                ..super::TestRunOptions::default()
+            },
+            None,
+            false,
+            false,
+        )
+    });
+    let (report, unmatched, _) = result.expect("cache bypass run succeeds");
+    assert!(!unmatched);
+    assert_eq!(report.passed(), 1, "{report:?}");
+    assert_eq!(stats.preflight.analyses, 1);
+    assert_eq!(stats.ir_cache.exact_hits, 0);
+    assert_eq!(stats.ir_cache.exact_misses, 1);
+    assert_eq!(stats.ir_cache.last_miss_reason.as_deref(), Some("bypassed"));
+    assert!(
+        !dir.path().join("target/faber/ir/v2").exists(),
+        "cache bypass must not create a v2 cache store"
+    );
 }
