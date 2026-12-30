@@ -524,6 +524,19 @@ pub trait DenseElement: Copy + 'static {
     fn read_le(chunk: &[u8]) -> Option<Self>;
 }
 
+/// Built-in numeric scalar whose exact-width little-endian bit patterns are all valid.
+///
+/// # Safety
+///
+/// Implementors must have no padding bytes, must accept every bit pattern of
+/// `size_of::<Self>()` bytes as a valid initialized value, and must satisfy
+/// `size_of::<Self>() == Self::KIND.width()`.
+unsafe trait NumericElement: DenseElement {
+    /// Decode exact-length little-endian bytes on big-endian hosts.
+    #[cfg(not(target_endian = "little"))]
+    fn decode_le_slice(dst: &mut [Self], src: &[u8]);
+}
+
 // Pair the variant match with its endian codec so typed views and byte decoding cannot drift.
 macro_rules! numeric_element {
     ($ty:ty, $variant:ident) => {
@@ -546,6 +559,19 @@ macro_rules! numeric_element {
             }
             fn read_le(chunk: &[u8]) -> Option<Self> {
                 chunk.try_into().ok().map(<$ty>::from_le_bytes)
+            }
+        }
+
+        // SAFETY: `$ty` is one of f32/f64/i32/i64/u8/u32/u64: padding-free, valid for every
+        // `size_of::<$ty>()`-byte bit pattern, and `size_of::<$ty>() == DenseKind::$variant.width()`.
+        unsafe impl NumericElement for $ty {
+            #[cfg(not(target_endian = "little"))]
+            fn decode_le_slice(dst: &mut [Self], src: &[u8]) {
+                let (chunks, remainder) = src.as_chunks::<{ std::mem::size_of::<Self>() }>();
+                debug_assert!(remainder.is_empty());
+                for (slot, chunk) in dst.iter_mut().zip(chunks) {
+                    *slot = Self::from_le_bytes(*chunk);
+                }
             }
         }
     };
@@ -1352,13 +1378,13 @@ impl DenseStorage {
         self.materialized_zeros();
         match self {
             Self::F16(items) | Self::BF16(items) => write_le_u16(items, range, bytes),
-            Self::F32(items) => write_le(items, range, bytes),
-            Self::F64(items) => write_le(items, range, bytes),
-            Self::I32(items) => write_le(items, range, bytes),
-            Self::I64(items) => write_le(items, range, bytes),
-            Self::U8(items) => write_le(items, range, bytes),
-            Self::U32(items) => write_le(items, range, bytes),
-            Self::U64(items) => write_le(items, range, bytes),
+            Self::F32(items) => write_le_numeric(items, range, bytes),
+            Self::F64(items) => write_le_numeric(items, range, bytes),
+            Self::I32(items) => write_le_numeric(items, range, bytes),
+            Self::I64(items) => write_le_numeric(items, range, bytes),
+            Self::U8(items) => write_le_numeric(items, range, bytes),
+            Self::U32(items) => write_le_numeric(items, range, bytes),
+            Self::U64(items) => write_le_numeric(items, range, bytes),
             Self::Bool(items) => write_le(items, range, bytes),
             Self::Record {
                 layout,
@@ -1487,6 +1513,34 @@ fn le_bytes<T: DenseElement, R>(
         }
         Some(f(Cow::Owned(out)))
     }
+}
+
+/// Validate range and byte length once, then write exact-width little-endian numeric bytes.
+fn write_le_numeric<T: NumericElement>(items: &mut [T], range: Range<usize>, bytes: &[u8]) -> bool {
+    let Some(part) = items.get_mut(range) else {
+        return false;
+    };
+    let byte_len = std::mem::size_of_val(part);
+    if bytes.len() != byte_len {
+        return false;
+    }
+    if byte_len == 0 {
+        return true;
+    }
+    #[cfg(target_endian = "little")]
+    {
+        // SAFETY: `T: NumericElement` guarantees no padding bytes and that every bit pattern is
+        // valid; `part` is exclusively borrowed so it cannot alias `bytes`, and
+        // `bytes.len() == byte_len == size_of_val(part)`.
+        let dst =
+            unsafe { std::slice::from_raw_parts_mut(part.as_mut_ptr().cast::<u8>(), byte_len) };
+        dst.copy_from_slice(bytes);
+    }
+    #[cfg(not(target_endian = "little"))]
+    {
+        T::decode_le_slice(part, bytes);
+    }
+    true
 }
 
 /// Validate every chunk before committing, preventing partial writes on a bad boolean byte.
@@ -3025,3 +3079,7 @@ mod register_store_test;
 #[cfg(test)]
 #[path = "dense_record_test.rs"]
 mod dense_record_test;
+
+#[cfg(test)]
+#[path = "dense_write_le_test.rs"]
+mod dense_write_le_test;
