@@ -403,6 +403,7 @@ pub struct GoCodegen<'a> {
     promoted_integer_origins: RefCell<FxHashSet<(u32, u32)>>,
     promoted_integer_bindings: RefCell<FxHashMap<DefId, radix_hir::HirStoreSite>>,
     integer_binding_names: RefCell<FxHashMap<DefId, Symbol>>,
+    bounded_acc_updates: RefCell<FxHashMap<HirId, expr::exact_acc::BoundedAccPlan>>,
 
     /// Caller size witnesses (`let size N ← …`) declared while emitting the
     /// current body, keyed by source name: a call's explicit `size N` operand
@@ -769,6 +770,7 @@ impl<'a> GoCodegen<'a> {
             promoted_integer_origins: RefCell::new(FxHashSet::default()),
             promoted_integer_bindings: RefCell::new(FxHashMap::default()),
             integer_binding_names: RefCell::new(FxHashMap::default()),
+            bounded_acc_updates: RefCell::new(FxHashMap::default()),
             carried_step: RefCell::new(None),
             size_witness_locals: RefCell::new(FxHashMap::default()),
             type_subst: RefCell::new(Vec::new()),
@@ -1838,6 +1840,26 @@ impl<'a> GoCodegen<'a> {
 
     pub(crate) fn replace_in_main_frame(&self, in_main: bool) -> bool {
         self.in_main_frame.replace(in_main)
+    }
+
+    pub(crate) fn replace_bounded_acc_updates(
+        &self,
+        updates: FxHashMap<HirId, expr::exact_acc::BoundedAccPlan>,
+    ) -> FxHashMap<HirId, expr::exact_acc::BoundedAccPlan> {
+        self.bounded_acc_updates.replace(updates)
+    }
+
+    pub(crate) fn bounded_acc_plan(
+        &self,
+        rhs: &HirExpression,
+        acc_def: DefId,
+    ) -> Option<expr::exact_acc::BoundedAccPlan> {
+        let mod_id = expr::exact_acc::unwrap_mod_id(self, rhs);
+        self.bounded_acc_updates
+            .borrow()
+            .get(&mod_id)
+            .copied()
+            .filter(|plan| plan.acc_def == acc_def)
     }
 
     /// Whether `local` is the entry's raw `args` binding, which the runtime
@@ -3344,6 +3366,8 @@ impl GoCodegen<'_> {
             body.writeln("func main() {");
             let mut block_result = Ok(());
             let was_main = self.replace_in_main_frame(true);
+            let previous_bounded_acc =
+                self.replace_bounded_acc_updates(expr::exact_acc::analyze_block(self, entry));
             let previous_temps = self.begin_block_temp_scope(entry);
             body.indented(|writer| {
                 // The trap-exit boundary, resolved once the whole body is
@@ -3353,6 +3377,7 @@ impl GoCodegen<'_> {
                 block_result = stmt::generate_block_stmts(self, entry, writer);
             });
             self.end_temp_scope(previous_temps);
+            self.replace_bounded_acc_updates(previous_bounded_acc);
             self.replace_in_main_frame(was_main);
             block_result?;
             body.writeln("}");

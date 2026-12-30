@@ -57,6 +57,7 @@ pub(crate) mod decimal;
 #[cfg(test)]
 mod edge_shift_emit_test;
 pub(crate) mod exact;
+pub(crate) mod exact_acc;
 mod exact_ranged;
 mod field_map;
 mod format_value;
