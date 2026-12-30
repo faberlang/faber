@@ -80,22 +80,26 @@ pub fn symbolic_int_in_hir(hir: &HirModule, types: &TypeTable) -> Option<&'stati
 /// Traversal is structural HIR order, so the first refusal is reproducible. Method annotations are
 /// not visited (the default method walker skips them), and a constant's authored `static`
 /// initializer is not a root because only the folded value is emitted.
-struct TypeRoots<'a> {
+pub(crate) struct TypeRoots<'a> {
     roots: &'a mut Vec<TypeId>,
 }
 
-impl TypeRoots<'_> {
-    fn push(&mut self, ty: Option<TypeId>) {
+impl<'a> TypeRoots<'a> {
+    pub(crate) fn new(roots: &'a mut Vec<TypeId>) -> Self {
+        Self { roots }
+    }
+
+    pub(crate) fn push(&mut self, ty: Option<TypeId>) {
         if let Some(ty) = ty {
             self.roots.push(ty);
         }
     }
 
-    fn extend(&mut self, tys: impl IntoIterator<Item = TypeId>) {
+    pub(crate) fn extend(&mut self, tys: impl IntoIterator<Item = TypeId>) {
         self.roots.extend(tys);
     }
 
-    fn extend_contracts(&mut self, contracts: &[ContractRef]) {
+    pub(crate) fn extend_contracts(&mut self, contracts: &[ContractRef]) {
         self.extend(
             contracts
                 .iter()
@@ -103,8 +107,51 @@ impl TypeRoots<'_> {
         );
     }
 
-    fn extend_variant_fields(&mut self, fields: &[HirVariantField]) {
+    pub(crate) fn extend_variant_fields(&mut self, fields: &[HirVariantField]) {
         self.extend(fields.iter().map(|field| field.ty));
+    }
+
+    pub(crate) fn visit_function_signature(&mut self, function: &HirFunction) {
+        self.push(function.ret_ty);
+        self.push(function.err_ty);
+    }
+
+    pub(crate) fn visit_pattern_types(&mut self, pattern: &HirPattern) {
+        match pattern {
+            HirPattern::TypeTest { ty, .. } => self.roots.push(*ty),
+            HirPattern::Family { resolved, .. } => self.push(*resolved),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn visit_expr_types(&mut self, expr: &HirExpression) {
+        self.push(expr.ty);
+        match &expr.kind {
+            HirExpressionKind::Call(_, type_args, _, _)
+            | HirExpressionKind::MethodCall(_, _, type_args, _, _) => {
+                self.extend(type_args.iter().copied());
+            }
+            HirExpressionKind::Tuple(_, Some(type_args)) => {
+                self.extend(type_args.iter().copied());
+            }
+            HirExpressionKind::Closure(_, ret_ty, err_ty, _) => {
+                self.push(*ret_ty);
+                self.push(*err_ty);
+            }
+            HirExpressionKind::Ascribe { target, .. } => self.roots.push(*target),
+            HirExpressionKind::Conversion { target, .. } => match target {
+                radix_hir::HirConversionTarget::Type(ty) => self.roots.push(*ty),
+            },
+            HirExpressionKind::Widen { from, to, .. } => {
+                self.roots.push(*from);
+                self.roots.push(*to);
+            }
+            HirExpressionKind::TypeCheck { ty, .. } => self.roots.push(*ty),
+            HirExpressionKind::CarriedReduce { state_ty, .. } => self.push(*state_ty),
+            HirExpressionKind::CallDefault { err_ty, .. } => self.push(*err_ty),
+            HirExpressionKind::For { binding_ty, .. } => self.push(*binding_ty),
+            _ => {}
+        }
     }
 }
 
@@ -140,8 +187,7 @@ impl HirVisitor for TypeRoots<'_> {
     }
 
     fn visit_function(&mut self, function: &HirFunction) {
-        self.push(function.ret_ty);
-        self.push(function.err_ty);
+        self.visit_function_signature(function);
         walk_function(self, function);
     }
 
@@ -184,42 +230,12 @@ impl HirVisitor for TypeRoots<'_> {
     }
 
     fn visit_pattern(&mut self, pattern: &HirPattern) {
-        match pattern {
-            HirPattern::TypeTest { ty, .. } => self.roots.push(*ty),
-            HirPattern::Family { resolved, .. } => self.push(*resolved),
-            _ => {}
-        }
+        self.visit_pattern_types(pattern);
         walk_pattern(self, pattern);
     }
 
     fn visit_expr(&mut self, expr: &HirExpression) {
-        self.push(expr.ty);
-        match &expr.kind {
-            HirExpressionKind::Call(_, type_args, _, _)
-            | HirExpressionKind::MethodCall(_, _, type_args, _, _) => {
-                self.extend(type_args.iter().copied());
-            }
-            HirExpressionKind::Tuple(_, Some(type_args)) => {
-                self.extend(type_args.iter().copied());
-            }
-            HirExpressionKind::Closure(_, ret_ty, err_ty, _) => {
-                self.push(*ret_ty);
-                self.push(*err_ty);
-            }
-            HirExpressionKind::Ascribe { target, .. } => self.roots.push(*target),
-            HirExpressionKind::Conversion { target, .. } => match target {
-                radix_hir::HirConversionTarget::Type(ty) => self.roots.push(*ty),
-            },
-            HirExpressionKind::Widen { from, to, .. } => {
-                self.roots.push(*from);
-                self.roots.push(*to);
-            }
-            HirExpressionKind::TypeCheck { ty, .. } => self.roots.push(*ty),
-            HirExpressionKind::CarriedReduce { state_ty, .. } => self.push(*state_ty),
-            HirExpressionKind::CallDefault { err_ty, .. } => self.push(*err_ty),
-            HirExpressionKind::For { binding_ty, .. } => self.push(*binding_ty),
-            _ => {}
-        }
+        self.visit_expr_types(expr);
         walk_expr(self, expr);
     }
 }
@@ -279,108 +295,110 @@ fn find_type<T>(
         if let Some(found) = predicate(ty) {
             return Some(found);
         }
-        match ty {
-            Type::Array(t)
-            | Type::Queue(t)
-            | Type::Stack(t)
-            | Type::Set(t)
-            | Type::Promise(t)
-            | Type::Cursor(t)
-            | Type::Atomic(t)
-            | Type::Complex(t)
-            | Type::Range(t, _)
-            | Type::Option(t)
-            | Type::Ref(_, t)
-            | Type::Alias(_, t)
-            | Type::BoundedArray { element: t, .. }
-            | Type::RangedArray { element: t, .. }
-            | Type::BoundedQueue { element: t, .. }
-            | Type::BoundedStack { element: t, .. }
-            | Type::Heap { element: t, .. }
-            | Type::Tensor(t, _)
-            | Type::Vector(t, _)
-            | Type::Matrix(t, _)
-            | Type::Sparse(t, _) => pending.push(*t),
-            Type::Map(a, b)
-            | Type::Ledger(a, b)
-            | Type::PromiseFailable(a, b)
-            | Type::AsyncCursor(a, b) => pending.extend([*a, *b]),
-            Type::Record(fields) => pending.extend(fields.values().copied()),
-            Type::Func(sig) => {
-                pending.push(sig.ret);
-                pending.extend(sig.err);
-                pending.extend(sig.params.iter().map(|p| p.ty));
-                pending.extend(sig.type_params.iter().filter_map(|p| match &p.default {
-                    Some(SemanticGenericParamDefault::Type(t)) => Some(*t),
-                    _ => None,
-                }));
-            }
-            Type::Applied(base, args) => {
-                pending.push(*base);
-                pending.extend(args.iter().filter_map(|arg| match arg {
-                    AppliedArg::Type(t) => Some(*t),
-                    _ => None,
-                }));
-            }
-            Type::Union(members) | Type::Intersection(members) | Type::Tuple(members) => {
-                pending.extend(members.iter().copied())
-            }
-            Type::Point(space) => {
-                fn push_space_types(space: &radix_types::SpaceRef, pending: &mut Vec<TypeId>) {
-                    match space {
-                        radix_types::SpaceRef::Named(_) => {}
-                        radix_types::SpaceRef::Specialize { base, args } => {
-                            push_space_types(base, pending);
-                            for arg in args {
-                                if let radix_types::AppliedArg::Type(ty) = arg {
-                                    pending.push(*ty);
-                                }
-                            }
-                        }
-                        radix_types::SpaceRef::Refine { base, .. } => {
-                            push_space_types(base, pending)
-                        }
-                        radix_types::SpaceRef::Binary { left, right, .. } => {
-                            push_space_types(left, pending);
-                            push_space_types(right, pending);
-                        }
-                    }
-                }
-                push_space_types(space, &mut pending);
-            }
-            Type::SymbolicSigned { .. }
-            | Type::SymbolicUnsigned { .. }
-            | Type::SymbolicBits { .. }
-            | Type::Rational
-            | Type::Primitive(_)
-            | Type::TensorEdgePolicy(_)
-            | Type::BoundedString { .. }
-            | Type::BoundedAscii { .. }
-            | Type::BoundedBytes { .. }
-            | Type::SizedNumeric(_, _)
-            | Type::Bits(_)
-            | Type::Pages { .. }
-            | Type::ModularWord(_)
-            | Type::SaturatingWord(_)
-            | Type::RangedInt { .. }
-            | Type::WitnessRangedInt { .. }
-            | Type::PolicyFloat(_, _)
-            | Type::RangedFloat { .. }
-            | Type::SymbolicFloat { .. }
-            | Type::SymbolicDecimal { .. }
-            | Type::SizedInstant(_)
-            | Type::Struct(_)
-            | Type::Enum(_)
-            | Type::Interface(_)
-            | Type::Space(_)
-            | Type::Param(_)
-            | Type::Infer(_)
-            | Type::InferUnion(_)
-            | Type::MarkerHole { .. }
-            | Type::Error => {}
-        }
+        push_child_types(ty, &mut pending);
     }
     None
+}
+
+pub(crate) fn push_child_types(ty: &Type, pending: &mut Vec<TypeId>) {
+    match ty {
+        Type::Array(t)
+        | Type::Queue(t)
+        | Type::Stack(t)
+        | Type::Set(t)
+        | Type::Promise(t)
+        | Type::Cursor(t)
+        | Type::Atomic(t)
+        | Type::Complex(t)
+        | Type::Range(t, _)
+        | Type::Option(t)
+        | Type::Ref(_, t)
+        | Type::Alias(_, t)
+        | Type::BoundedArray { element: t, .. }
+        | Type::RangedArray { element: t, .. }
+        | Type::BoundedQueue { element: t, .. }
+        | Type::BoundedStack { element: t, .. }
+        | Type::Heap { element: t, .. }
+        | Type::Tensor(t, _)
+        | Type::Vector(t, _)
+        | Type::Matrix(t, _)
+        | Type::Sparse(t, _) => pending.push(*t),
+        Type::Map(a, b)
+        | Type::Ledger(a, b)
+        | Type::PromiseFailable(a, b)
+        | Type::AsyncCursor(a, b) => pending.extend([*a, *b]),
+        Type::Record(fields) => pending.extend(fields.values().copied()),
+        Type::Func(sig) => {
+            pending.push(sig.ret);
+            pending.extend(sig.err);
+            pending.extend(sig.params.iter().map(|p| p.ty));
+            pending.extend(sig.type_params.iter().filter_map(|p| match &p.default {
+                Some(SemanticGenericParamDefault::Type(t)) => Some(*t),
+                _ => None,
+            }));
+        }
+        Type::Applied(base, args) => {
+            pending.push(*base);
+            pending.extend(args.iter().filter_map(|arg| match arg {
+                AppliedArg::Type(t) => Some(*t),
+                _ => None,
+            }));
+        }
+        Type::Union(members) | Type::Intersection(members) | Type::Tuple(members) => {
+            pending.extend(members.iter().copied());
+        }
+        Type::Point(space) => {
+            fn push_space_types(space: &radix_types::SpaceRef, pending: &mut Vec<TypeId>) {
+                match space {
+                    radix_types::SpaceRef::Named(_) => {}
+                    radix_types::SpaceRef::Specialize { base, args } => {
+                        push_space_types(base, pending);
+                        for arg in args {
+                            if let radix_types::AppliedArg::Type(ty) = arg {
+                                pending.push(*ty);
+                            }
+                        }
+                    }
+                    radix_types::SpaceRef::Refine { base, .. } => push_space_types(base, pending),
+                    radix_types::SpaceRef::Binary { left, right, .. } => {
+                        push_space_types(left, pending);
+                        push_space_types(right, pending);
+                    }
+                }
+            }
+            push_space_types(space, pending);
+        }
+        Type::SymbolicSigned { .. }
+        | Type::SymbolicUnsigned { .. }
+        | Type::SymbolicBits { .. }
+        | Type::Rational
+        | Type::Primitive(_)
+        | Type::TensorEdgePolicy(_)
+        | Type::BoundedString { .. }
+        | Type::BoundedAscii { .. }
+        | Type::BoundedBytes { .. }
+        | Type::SizedNumeric(_, _)
+        | Type::Bits(_)
+        | Type::Pages { .. }
+        | Type::ModularWord(_)
+        | Type::SaturatingWord(_)
+        | Type::RangedInt { .. }
+        | Type::WitnessRangedInt { .. }
+        | Type::PolicyFloat(_, _)
+        | Type::RangedFloat { .. }
+        | Type::SymbolicFloat { .. }
+        | Type::SymbolicDecimal { .. }
+        | Type::SizedInstant(_)
+        | Type::Struct(_)
+        | Type::Enum(_)
+        | Type::Interface(_)
+        | Type::Space(_)
+        | Type::Param(_)
+        | Type::Infer(_)
+        | Type::InferUnion(_)
+        | Type::MarkerHole { .. }
+        | Type::Error => {}
+    }
 }
 
 #[cfg(test)]
