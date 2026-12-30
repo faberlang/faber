@@ -982,6 +982,33 @@ impl FunctionLower<'_, '_> {
         let word_remainder = matches!(op, MirBinOp::ModWord(_));
         let op = op.without_word_route();
         let constant_divisor = positive_divisor(rhs);
+        // Two 64-bit unsigned operands have exact native `udiv`/`urem`/`umulhi`
+        // lowerings without routing through the `i128` wide_arithmetic fallback.
+        if !word_remainder
+            && matches!(op, MirBinOp::Div | MirBinOp::Mod | MirBinOp::Mul)
+            && self.u64_sized_operand(lhs)
+            && self.u64_sized_operand(rhs)
+            && (cap || matches!(op, MirBinOp::Div | MirBinOp::Mod))
+        {
+            let (a, a_rep) = self.scalar_pattern(lhs)?;
+            let (b, b_rep) = self.scalar_pattern(rhs)?;
+            if a_rep == Rep::Int && b_rep == Rep::Int && !self.is_wide(a) && !self.is_wide(b) {
+                let value = match op {
+                    MirBinOp::Div | MirBinOp::Mod => {
+                        self.unsigned_div_with_message(a, b, op == MirBinOp::Mod, division_failure)?
+                    }
+                    MirBinOp::Mul => {
+                        let hi = self.builder.ins().umulhi(a, b);
+                        let zero = self.builder.ins().iconst(types::I64, 0);
+                        let overflow = self.builder.ins().icmp(IntCC::NotEqual, hi, zero);
+                        self.trap_if(overflow, trap_text::NUMERUS_OVERFLOW)?;
+                        self.builder.ins().imul(a, b)
+                    }
+                    _ => unreachable!(),
+                };
+                return Ok((self.builder.ins().uextend(types::I128, value), Rep::Int));
+            }
+        }
         let (mut a, a_rep) = self.scalar_wide(lhs)?;
         let (mut b, b_rep) = self.scalar_wide(rhs)?;
         let modular_operand = [lhs, rhs].into_iter().any(|operand| {
