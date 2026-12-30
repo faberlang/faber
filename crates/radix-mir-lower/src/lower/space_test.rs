@@ -214,6 +214,10 @@ space TwelveByTen {
 }
 
 fn lower_source_to_mir(source: &str) -> crate::lower::LoweredMirUnit<'static> {
+    try_lower_source_to_mir(source).expect("MIR lowering")
+}
+
+fn try_lower_source_to_mir(source: &str) -> Result<crate::lower::LoweredMirUnit<'static>, Vec<MirError>> {
     use crate::lower::lower_analyzed_unit;
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("en locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
@@ -255,7 +259,7 @@ fn lower_source_to_mir(source: &str) -> crate::lower::LoweredMirUnit<'static> {
         display_tokens,
         interner: interner_box,
     };
-    lower_analyzed_unit(view, crate::lower::MirLoweringOptions::default()).expect("MIR lowering")
+    lower_analyzed_unit(view, crate::lower::MirLoweringOptions::default())
 }
 
 #[test]
@@ -1747,6 +1751,49 @@ fn demo() {
         eprintln!("{}", radix_mir::dump_program(lowered.validated.program()));
     }
     assert!(crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id).is_empty());
+}
+
+#[test]
+fn device_space_lookup_and_cardinality_are_refused_not_yet() {
+    // Device lowering must fail closed for space ordinal lookup and
+    // cardinality instead of emitting the host scan/lookup loop blocks
+    // (and their `MirIntrinsic::Panic` trap) into a device body. The
+    // `without` clause keeps the cardinality non-exact, so `length()`
+    // reaches the scan guard rather than a folded constant.
+    let cases = [
+        (
+            "device space ordinal lookup",
+            r#"
+space Values { axis u32 x ∈ [1, 2, 3] without x ≡ 2 }
+@ kernel
+@ public
+fn probe() → u32 {
+    return Values[0].x
+}
+"#,
+        ),
+        (
+            "device space cardinality scan",
+            r#"
+space Values { axis u32 x ∈ [1, 2, 3] without x ≡ 2 }
+@ kernel
+@ public
+fn probe() → i64 {
+    return Values.length()
+}
+"#,
+        ),
+    ];
+    for (diagnostic, source) in cases {
+        let errors = try_lower_source_to_mir(source)
+            .expect_err("device space lookup/cardinality must fail closed, not emit host loop blocks");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains(diagnostic) && error.issue.ends_with("_not_yet")),
+            "{diagnostic}: {errors:?}"
+        );
+    }
 }
 
 #[test]
