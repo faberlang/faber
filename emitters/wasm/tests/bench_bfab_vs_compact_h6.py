@@ -57,6 +57,8 @@ import bench_package_hir_scale as base  # noqa: E402
 SCHEMA_VERSION = 1
 EXPERIMENTAL_BFAB_ENV = "FABER_EXPERIMENTAL_BFAB"
 PHASE_COUNTS_ENV = "FABER_PHASE_COUNTS_PATH"
+NO_IR_CACHE_FLAG = "--no-ir-cache"
+_VALUE_FLAGS = frozenset({"--target", "--library-home", "--out-dir", "-o"})
 WALL_WIN_RATIO = 0.95
 RSS_WIN_RATIO = 0.95
 WALL_MAX_REGRESSION_FOR_RSS_WIN = 1.05
@@ -143,6 +145,61 @@ def setup_plugin_home(
     )
     shim.chmod(shim.stat().st_mode | stat.S_IXUSR)
     return shim
+
+
+def build_cold_faber_command(
+    faber_path: str,
+    subcommand: str,
+    consumer_dir: pathlib.Path,
+    *,
+    vendor_home: pathlib.Path | None = None,
+    out_path: pathlib.Path | None = None,
+    out_dir: pathlib.Path | None = None,
+    disable_ir_cache: bool = True,
+) -> list[str]:
+    """Build a cold `faber emit` or `faber build` CLI command."""
+    if subcommand not in ("emit", "build"):
+        raise ValueError(f"unsupported cold faber subcommand: {subcommand!r}")
+    if subcommand == "emit" and (out_path is None or out_dir is not None):
+        raise ValueError("cold emit requires out_path and does not accept out_dir")
+    if subcommand == "build" and (out_dir is None or out_path is not None):
+        raise ValueError("cold build requires out_dir and does not accept out_path")
+    cmd = [faber_path, subcommand, "--target", "wasm"]
+    if disable_ir_cache:
+        cmd.append(NO_IR_CACHE_FLAG)
+    if out_dir is not None:
+        cmd.extend(["--out-dir", str(out_dir)])
+    if vendor_home is not None:
+        cmd.extend(["--library-home", str(vendor_home)])
+    if out_path is not None:
+        cmd.extend(["-o", str(out_path)])
+    cmd.append(str(consumer_dir))
+    return cmd
+
+
+def _has_no_ir_cache_flag(cmd: list[str]) -> bool:
+    tokens = iter(cmd[1:])
+    for token in tokens:
+        if token == "--":
+            return False
+        if token in _VALUE_FLAGS:
+            next(tokens, None)
+            continue
+        if token == NO_IR_CACHE_FLAG:
+            return True
+    return False
+
+
+def derive_cold_ir_cache_mode(commands: list[list[str]]) -> str:
+    """Derive the reported IR-cache mode directly from executed cold CLI commands."""
+    if not commands:
+        raise ValueError("at least one cold command is required to derive IR-cache mode")
+    disabled_flags = [_has_no_ir_cache_flag(cmd) for cmd in commands]
+    if all(disabled_flags):
+        return "disabled"
+    if any(disabled_flags):
+        return "mixed"
+    return "enabled"
 
 
 def make_mode_env(
@@ -342,6 +399,7 @@ def _capture_transport_dir(
     max_rss_bytes: int,
     sample_ms: int,
     max_swap_delta_mib: float,
+    cold_commands: list[list[str]] | None = None,
 ) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix=f"faber-h6-cap-{mode.name}-") as tmp:
         root = pathlib.Path(tmp)
@@ -349,10 +407,15 @@ def _capture_transport_dir(
         setup_plugin_home(home_dir, plugin_path, raw_caps, mode="capture", capture_dir=capture_dir)
         env = make_mode_env(home_dir, mode, None)
         out_wasm = root / "cap.wasm"
-        cmd = [faber_path, "emit", "--target", "wasm", "--no-ir-cache"]
-        if vendor_home is not None:
-            cmd.extend(["--library-home", str(vendor_home)])
-        cmd.extend(["-o", str(out_wasm), str(consumer_dir)])
+        cmd = build_cold_faber_command(
+            faber_path,
+            "emit",
+            consumer_dir,
+            vendor_home=vendor_home,
+            out_path=out_wasm,
+        )
+        if cold_commands is not None:
+            cold_commands.append(list(cmd))
         metrics = base._run_with_pgid_sampling(
             cmd,
             env,
@@ -409,6 +472,7 @@ def _run_target(
     expected_checksum: int | None = None,
     expected_answers: dict[str, str] | None = None,
     expected_stdout: str | None = None,
+    cold_commands: list[list[str]] | None = None,
 ) -> dict[str, Any]:
     print(
         f"\n=== TARGET {target_name} ({target_kind}, {expected_modules} modules, "
@@ -444,6 +508,7 @@ def _run_target(
                 max_rss_bytes=max_rss_bytes,
                 sample_ms=sample_ms,
                 max_swap_delta_mib=max_swap_delta_mib,
+                cold_commands=cold_commands,
             )
             entry["transport"][mode.name] = tinfo
             print(
@@ -479,10 +544,15 @@ def _run_target(
             out_dir.mkdir(parents=True)
             pc_path = work / f"pc-{mode.name}-r{rep}.json"
             env = make_mode_env(e2e_homes[mode.name], mode, pc_path)
-            cmd = [faber_path, "build", "--target", "wasm", "--no-ir-cache", "--out-dir", str(out_dir)]
-            if vendor_home is not None:
-                cmd.extend(["--library-home", str(vendor_home)])
-            cmd.append(str(consumer_dir))
+            cmd = build_cold_faber_command(
+                faber_path,
+                "build",
+                consumer_dir,
+                vendor_home=vendor_home,
+                out_dir=out_dir,
+            )
+            if cold_commands is not None:
+                cold_commands.append(list(cmd))
 
             metrics = base._run_with_pgid_sampling(
                 cmd,
@@ -557,10 +627,15 @@ def _run_target(
             w_out.mkdir(parents=True)
             w_pc = work / f"pc-writer-{mode.name}-r{rep}.json"
             w_env = make_mode_env(writer_homes[mode.name], mode, w_pc)
-            w_cmd = [faber_path, "build", "--target", "wasm", "--no-ir-cache", "--out-dir", str(w_out)]
-            if vendor_home is not None:
-                w_cmd.extend(["--library-home", str(vendor_home)])
-            w_cmd.append(str(consumer_dir))
+            w_cmd = build_cold_faber_command(
+                faber_path,
+                "build",
+                consumer_dir,
+                vendor_home=vendor_home,
+                out_dir=w_out,
+            )
+            if cold_commands is not None:
+                cold_commands.append(list(w_cmd))
             w_metrics = base._run_with_pgid_sampling(
                 w_cmd,
                 w_env,
@@ -867,8 +942,9 @@ def _run_cache_lifecycle(
 
 def evaluate_decision(report: dict[str, Any]) -> dict[str, Any]:
     """Compute a strictly evidence-backed SHIP / REVISE / STOP verdict from measured data."""
-    if report.get("cold_ir_cache_mode") != "disabled":
-        raise ValueError("cold measurements must have IR cache disabled")
+    cold_mode = report.get("cold_ir_cache_mode")
+    if cold_mode != "disabled":
+        raise ValueError(f"cold measurements must have IR cache disabled; got {cold_mode!r}")
     targets = report["targets"]
     all_parity_ok = all(
         t["parity"]["all_modes_byte_identical"] and t["parity"]["runtime_all_ok"]
@@ -1030,6 +1106,7 @@ def main(argv: list[str] | None = None) -> int:
     validate_capabilities(raw_caps)
     max_rss_bytes = int(args.max_rss_gib * base.GIB)
 
+    cold_commands: list[list[str]] = []
     report: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -1044,7 +1121,7 @@ def main(argv: list[str] | None = None) -> int:
         "sample_ms": args.sample_ms,
         "max_rss_gib": args.max_rss_gib,
         "max_swap_delta_mib": args.max_swap_delta_mib,
-        "cold_ir_cache_mode": "disabled",
+        "cold_ir_cache_mode": None,
         "targets": [],
         "cache_lifecycle": None,
         "decision": None,
@@ -1074,6 +1151,7 @@ def main(argv: list[str] | None = None) -> int:
                 skip_runtime=args.skip_runtime,
                 expected_checksum=fstats.expected_checksum,
                 expected_answers=fstats.expected_answers,
+                cold_commands=cold_commands,
             )
             entry["fixture"] = {
                 "source_lines": fstats.source_lines,
@@ -1105,8 +1183,11 @@ def main(argv: list[str] | None = None) -> int:
             timeout_s=args.timeout_s,
             skip_runtime=args.skip_runtime,
             expected_stdout=REAL_PACKAGE_EXPECTED_STDOUT.get(label),
+            cold_commands=cold_commands,
         )
         report["targets"].append(entry)
+
+    report["cold_ir_cache_mode"] = derive_cold_ir_cache_mode(cold_commands) if cold_commands else None
 
     if not args.skip_cache:
         report["cache_lifecycle"] = _run_cache_lifecycle(
