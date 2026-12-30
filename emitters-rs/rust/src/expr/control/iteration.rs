@@ -34,10 +34,14 @@ fn with_thread_return_scope(
 ) -> Result<(), CodegenError> {
     let entered = emitter.codegen.enter_thread_return_body(block);
     let has_label = entered.label.is_some();
+    let break_flag = entered.break_flag.clone();
     if let Some(label) = &entered.label {
         if outer_braces {
             emitter.writer.writeln("{");
             emitter.writer.indent();
+        }
+        if let Some(flag) = &break_flag {
+            emitter.writer.writeln(&format!("let mut {flag} = false;"));
         }
         emitter.writer.writeln(&format!("'{label}: {{"));
         emitter.writer.indent();
@@ -47,6 +51,9 @@ fn with_thread_return_scope(
         emitter.writer.ensure_line_start();
         emitter.writer.dedent();
         emitter.writer.writeln("}");
+        if let Some(flag) = &break_flag {
+            emitter.writer.writeln(&format!("if {flag} {{ break; }}"));
+        }
         if outer_braces {
             emitter.writer.dedent();
             emitter.writer.write("}");
@@ -147,7 +154,7 @@ pub(in crate::expr) fn generate_for_expr_with_emitter(
         emitter.codegen.push_range_index_fact(fact);
     }
     let saved_thread_return =
-        thread_lane.then(|| emitter.codegen.prepare_thread_return_body(view.body, catch));
+        thread_lane.then(|| emitter.codegen.prepare_thread_return_body(view, catch));
     let result = generate_for_expr_with_emitter_inner(
         emitter,
         loop_expr,
@@ -3510,7 +3517,12 @@ fn generate_borrowed_array_for_expr_with_emitter(
         codegen.mutable_item_binders.borrow_mut().insert(binding);
     }
     emitter.writer.indented(|writer| {
-        let mut inner_emitter = ExprEmitter::new(codegen, types, writer, policy);
+        let mut inner_emitter = ExprEmitter::new(
+            codegen,
+            types,
+            writer,
+            policy.with_loop_break_label(loop_label),
+        );
         if rebind {
             inner_emitter
                 .writer

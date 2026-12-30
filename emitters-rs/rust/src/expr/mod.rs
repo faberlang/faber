@@ -3791,13 +3791,15 @@ fn write_handled_body_result(
             radix_codegen_shared::breakable::BreakableLoopStyle::Rust,
             label.as_deref(),
             |writer| {
+                let entered_breakable = codegen.enter_breakable_scope();
                 for stmt in &body.statements {
                     if result.is_err() {
-                        return;
+                        break;
                     }
                     result =
                         super::stmt::generate_handled_stmt(codegen, stmt, types, writer, policy);
                 }
+                codegen.leave_breakable_scope(entered_breakable);
             },
         );
         result?;

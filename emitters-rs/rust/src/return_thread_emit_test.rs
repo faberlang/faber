@@ -484,18 +484,40 @@ fn return_thread_lowers_to_scoped_lane_exit_label() {
         "lane without return thread must not emit exit label:\n{plain_lane_rs}"
     );
 
-    // 6. Handled (`cape`) thread lane wraps the handled match in the lane-exit label.
+    // 6. Handled (`cape`) thread lane with non-divergent catch body wraps the handled match
+    //    in the lane-exit label and uses `break 'fac_loop` for the automatic catch exit.
+    let i_eq_1_cape = {
+        let lhs = b.path(i, b.int_ty);
+        let rhs = b.int(1);
+        b.eq(lhs, rhs)
+    };
     let cape_ret = b.stmt(HirStatementKind::ReturnThread(None));
-    let cape_body = HirBlock::simple(vec![cape_ret], None, b.span);
-    let cape_handler_ret = b.stmt(HirStatementKind::ReturnThread(None));
+    let if_cape_ret = b.if_then(i_eq_1_cape, vec![cape_ret]);
+    let i_eq_2_throw = {
+        let lhs = b.path(i, b.int_ty);
+        let rhs = b.int(2);
+        b.eq(lhs, rhs)
+    };
+    let boom_sym = b.sym("boom");
+    let throw_msg = b.expr(E::Literal(HirLiteral::String(boom_sym)), Some(b.str_ty));
+    let throw_expr = b.expr(E::Throw(Box::new(throw_msg)), Some(b.void_ty));
+    let throw_stmt = b.stmt(HirStatementKind::Expr(throw_expr));
+    let if_cape_throw = b.if_then(i_eq_2_throw, vec![throw_stmt]);
+    let cape_push_i = {
+        let i_path = b.path(i, b.int_ty);
+        b.record_call(out, i_path)
+    };
+    let cape_body = HirBlock::simple(vec![if_cape_ret, if_cape_throw, cape_push_i], None, b.span);
+    let cape_handler_marker = b.int(99);
+    let cape_handler_push = b.record_call(out, cape_handler_marker);
     let catch = HirCatch {
         binding_def_id: err_def,
         binding_name: err_sym,
         binding_ty: Some(b.str_ty),
-        body: HirBlock::simple(vec![cape_handler_ret], None, b.span),
+        body: HirBlock::simple(vec![cape_handler_push], None, b.span),
         span: b.span,
     };
-    let cape_iter = b.range(0, 3);
+    let cape_iter = b.range(0, 4);
     let inner_cape_for = b.expr(
         E::For {
             mode: HirForMode::Range,
@@ -536,6 +558,204 @@ fn return_thread_lowers_to_scoped_lane_exit_label() {
     assert!(
         label_pos < match_pos,
         "lane exit label must wrap handled match:\n{handled_rs}"
+    );
+    assert!(
+        handled_rs.contains("break 'fac_loop"),
+        "handled catch exit must break the labeled loop header:\n{handled_rs}"
+    );
+
+    // 6b. Top-level `break` inside a lane with `return thread` sets `__lane_break_0`
+    //     and breaks outside the labeled lane block (no E0695).
+    let i_eq_1_top_ret = {
+        let lhs = b.path(i, b.int_ty);
+        let rhs = b.int(1);
+        b.eq(lhs, rhs)
+    };
+    let top_ret_stmt = b.stmt(HirStatementKind::ReturnThread(None));
+    let if_top_ret = b.if_then(i_eq_1_top_ret, vec![top_ret_stmt]);
+    let i_eq_3_top_brk = {
+        let lhs = b.path(i, b.int_ty);
+        let rhs = b.int(3);
+        b.eq(lhs, rhs)
+    };
+    let top_brk_stmt = b.stmt(HirStatementKind::Break(None));
+    let if_top_brk = b.if_then(i_eq_3_top_brk, vec![top_brk_stmt]);
+    let top_brk_push = {
+        let i_path = b.path(i, b.int_ty);
+        b.record_call(out, i_path)
+    };
+    let top_break_lane = b.for_range(
+        i,
+        i_sym,
+        0,
+        5,
+        true,
+        vec![if_top_ret, if_top_brk, top_brk_push],
+    );
+    let top_break_rs = b
+        .emit_with_out(out, out_sym, &top_break_lane)
+        .expect("top-level break lane emits");
+    assert!(
+        top_break_rs.contains("__lane_break_0 = true;")
+            && top_break_rs.contains("if __lane_break_0 { break; }"),
+        "expected break flag outside lane exit block:\n{top_break_rs}"
+    );
+
+    // 6c. Guarded `while` lane with `return thread` lowers synthetic guard break via flag (no E0695).
+    let guard_lt_3 = {
+        let lhs = b.path(i, b.int_ty);
+        let rhs = b.int(3);
+        b.expr(
+            E::Binary(HirBinOp::Lt, Box::new(lhs), Box::new(rhs)),
+            Some(b.bool_ty),
+        )
+    };
+    let i_eq_1_guard_ret = {
+        let lhs = b.path(i, b.int_ty);
+        let rhs = b.int(1);
+        b.eq(lhs, rhs)
+    };
+    let guard_ret_stmt = b.stmt(HirStatementKind::ReturnThread(None));
+    let if_guard_ret = b.if_then(i_eq_1_guard_ret, vec![guard_ret_stmt]);
+    let guard_push = {
+        let i_path = b.path(i, b.int_ty);
+        b.record_call(out, i_path)
+    };
+    let guarded_iter = b.range(0, 5);
+    let guarded_lane = b.expr(
+        E::For {
+            mode: HirForMode::Range,
+            coordinates: Vec::new(),
+            binding: i,
+            binding_name: i_sym,
+            binding_ty: Some(b.int_ty),
+            mutable: false,
+            filum: Some(HirFilum {
+                mode: HirFilumMode::Lane,
+                domain: 1,
+            }),
+            iter: Box::new(guarded_iter),
+            guard_prelude_len: 0,
+            guard: Some(radix_hir::HirLoopGuard {
+                polarity: radix_hir::HirLoopGuardPolarity::While,
+                cond: Box::new(guard_lt_3),
+            }),
+            filter: None,
+            body: HirBlock::simple(vec![if_guard_ret, guard_push], None, b.span),
+        },
+        Some(b.void_ty),
+    );
+    let guarded_rs = b
+        .emit_with_out(out, out_sym, &guarded_lane)
+        .expect("guarded lane emits");
+    assert!(
+        guarded_rs.contains("__lane_break_0 = true;")
+            && guarded_rs.contains("if __lane_break_0 { break; }"),
+        "expected synthetic guard break flag outside lane exit block:\n{guarded_rs}"
+    );
+
+    // 6d. Routed `fac` (`try`) `perge` at lane top level re-issues `break '__lane_exit_0;`
+    //     alongside `return thread`, and a breakable `fac` block keeps inner `break;` bare.
+    let i_eq_1_routed_ret = {
+        let lhs = b.path(i, b.int_ty);
+        let rhs = b.int(1);
+        b.eq(lhs, rhs)
+    };
+    let routed_ret = b.stmt(HirStatementKind::ReturnThread(None));
+    let if_routed_ret = b.if_then(i_eq_1_routed_ret, vec![routed_ret]);
+    let i_eq_2_routed_cont = {
+        let lhs = b.path(i, b.int_ty);
+        let rhs = b.int(2);
+        b.eq(lhs, rhs)
+    };
+    let routed_cont = b.stmt(HirStatementKind::Continue(None));
+    let if_routed_cont = b.if_then(i_eq_2_routed_cont, vec![routed_cont]);
+    let mut fac_body = HirBlock::simple(vec![if_routed_cont], None, b.span);
+    fac_body.breakable = Some(radix_hir::HirBreakableKind::Do);
+    let fac_catch = HirCatch {
+        binding_def_id: err_def,
+        binding_name: err_sym,
+        binding_ty: Some(b.str_ty),
+        body: HirBlock::simple(Vec::new(), None, b.span),
+        span: b.span,
+    };
+    let fac_expr = b.expr(
+        E::Handled {
+            body: fac_body,
+            catch: Box::new(fac_catch),
+        },
+        Some(b.void_ty),
+    );
+    let fac_stmt = b.stmt(HirStatementKind::Expr(fac_expr));
+    let routed_push = {
+        let i_path = b.path(i, b.int_ty);
+        b.record_call(out, i_path)
+    };
+    let routed_lane = b.for_range(
+        i,
+        i_sym,
+        0,
+        5,
+        true,
+        vec![if_routed_ret, fac_stmt, routed_push],
+    );
+    let routed_rs = b
+        .emit_with_out(out, out_sym, &routed_lane)
+        .expect("routed fac perge lane emits");
+    assert!(
+        !routed_rs.contains("continue;"),
+        "routed fac perge reissue must break lane exit label (no E0695):\n{routed_rs}"
+    );
+    assert_eq!(
+        routed_rs.matches("break '__lane_exit_0;").count(),
+        2,
+        "expected both return thread and routed fac perge reissue to target lane label:\n{routed_rs}"
+    );
+
+    // 6e. Breakable `fac` block with `break` inside a lane keeps inner `break;` bare (no flag).
+    let brk_in_fac = b.stmt(HirStatementKind::Break(None));
+    let mut brk_fac_body = HirBlock::simple(vec![brk_in_fac], None, b.span);
+    brk_fac_body.breakable = Some(radix_hir::HirBreakableKind::Do);
+    let brk_fac_catch = HirCatch {
+        binding_def_id: err_def,
+        binding_name: err_sym,
+        binding_ty: Some(b.str_ty),
+        body: HirBlock::simple(Vec::new(), None, b.span),
+        span: b.span,
+    };
+    let brk_fac_expr = b.expr(
+        E::Handled {
+            body: brk_fac_body,
+            catch: Box::new(brk_fac_catch),
+        },
+        Some(b.void_ty),
+    );
+    let brk_fac_stmt = b.stmt(HirStatementKind::Expr(brk_fac_expr));
+    let i_eq_1_brk_fac = {
+        let lhs = b.path(i, b.int_ty);
+        let rhs = b.int(1);
+        b.eq(lhs, rhs)
+    };
+    let brk_fac_ret = b.stmt(HirStatementKind::ReturnThread(None));
+    let if_brk_fac_ret = b.if_then(i_eq_1_brk_fac, vec![brk_fac_ret]);
+    let brk_fac_push = {
+        let i_path = b.path(i, b.int_ty);
+        b.record_call(out, i_path)
+    };
+    let brk_fac_lane = b.for_range(
+        i,
+        i_sym,
+        0,
+        3,
+        true,
+        vec![brk_fac_stmt, if_brk_fac_ret, brk_fac_push],
+    );
+    let brk_fac_rs = b
+        .emit_with_out(out, out_sym, &brk_fac_lane)
+        .expect("breakable fac lane emits");
+    assert!(
+        !brk_fac_rs.contains("__lane_break_"),
+        "break inside breakable fac must target its wrapper, not a lane break flag:\n{brk_fac_rs}"
     );
 
     // 7. Defensive refusals: outside a lane, with a value, and inside a nested closure.
@@ -622,6 +842,44 @@ fn main() {{
         {nested_lanes_rs};
     }}
     assert_eq!(nested_lanes_out, vec![0, 2, 100, 10, 12, 20, 22, 102]);
+
+    let mut handled_out: Vec<i64> = Vec::new();
+    {{
+        let mut l_out = |v: i64| handled_out.push(v);
+        #[allow(unused_variables)]
+        {handled_rs};
+    }}
+    assert_eq!(handled_out, vec![0, 99]);
+
+    let mut top_break_out: Vec<i64> = Vec::new();
+    {{
+        let mut l_out = |v: i64| top_break_out.push(v);
+        {top_break_rs};
+    }}
+    assert_eq!(top_break_out, vec![0, 2]);
+
+    let mut guarded_out: Vec<i64> = Vec::new();
+    {{
+        let mut l_out = |v: i64| guarded_out.push(v);
+        {guarded_rs};
+    }}
+    assert_eq!(guarded_out, vec![0, 2]);
+
+    let mut routed_out: Vec<i64> = Vec::new();
+    {{
+        let mut l_out = |v: i64| routed_out.push(v);
+        #[allow(unused_labels, unused_variables)]
+        {routed_rs};
+    }}
+    assert_eq!(routed_out, vec![0, 3, 4]);
+
+    let mut brk_fac_out: Vec<i64> = Vec::new();
+    {{
+        let mut l_out = |v: i64| brk_fac_out.push(v);
+        #[allow(unused_labels, unused_variables)]
+        {brk_fac_rs};
+    }}
+    assert_eq!(brk_fac_out, vec![0, 2]);
 }}
 "#
     );
