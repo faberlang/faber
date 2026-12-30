@@ -73,6 +73,18 @@ impl FunctionBuilder<'_> {
         body: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        if let Some(ty) = expr.ty
+            && let Type::Point(space) = self.normalized_type(ty).clone()
+        {
+            let mut scratch = self.types.clone();
+            if radix_types::space_mapping::mapping_operands(&space, &mut scratch)
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                return self.lower_mapping_closure(params, ret_ty, err_ty, body, expr, &space);
+            }
+        }
         if self.reject_point_closure(expr) {
             return None;
         }

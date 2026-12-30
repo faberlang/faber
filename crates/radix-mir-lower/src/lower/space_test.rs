@@ -2841,3 +2841,23 @@ fn missing_space_domain_lookup_reports_error() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn mapping_closure_subset_identity_lowers() {
+    let source = r#"
+space Bit { axis bool value ∈ [false, true] }
+space TrueBit = Bit { with value ≡ true }
+space Logic = TrueBit → Bit
+@ public
+fn nested() → point<Logic> {
+    return fn (point<TrueBit> x) ∴ x
+}
+@ public
+fn apply() → bool {
+    let point<Logic> f ← nested()
+    return f(TrueBit[0]).value
+}
+"#;
+    try_lower_source_to_mir(source, crate::lower::MirLoweringOptions::default())
+        .expect("subset identity has a coordinate-preserving mapping");
+}
