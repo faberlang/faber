@@ -18,14 +18,17 @@
 //! Connected streams have 60-second read/write timeouts, not an end-to-end deadline. DNS/connect
 //! and listener accept have no explicit deadline. TLS clients verify servers against bundled
 //! Web PKI roots and send no client certificate; listeners read PEM credentials and request no
-//! client certificate either. There is no application framing, half-close route, or async
-//! scheduler. See [`crate::serve`] for registration and [`crate::reset_execution_state`] for
+//! client certificate either. There is no application framing or async scheduler; half-close
+//! (`caelum:claude_scribe`) and full-duplex stream relay routes live in `tcp_relay.rs`. See [`crate::serve`] for registration and [`crate::reset_execution_state`] for
 //! cleanup. Norma's `native/norma/src/net/connection.fab` wrapper maps empty bytes to EOF; HTTP and
 //! WebSocket own separate tables and framing. TLS setup can install a process-wide crypto provider.
 
 #[cfg(test)]
 #[path = "tcp_test.rs"]
 mod tests;
+
+#[path = "tcp_relay.rs"]
+mod relay;
 
 #[path = "tcp_udp.rs"]
 mod udp;
@@ -85,9 +88,14 @@ fn with_handles<T>(f: impl FnOnce(&mut HashMap<i64, Handle>) -> T) -> T {
     f(guard.get_or_insert_with(HashMap::new))
 }
 
+/// Allocate a unique handle id shared across sockets, listeners, and background relays.
+fn next_id() -> i64 {
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Publish an owned resource under a new id; ids have meaning only in this module.
 fn insert_handle(handle: Handle) -> i64 {
-    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let id = next_id();
     with_handles(|map| {
         map.insert(id, handle);
     });
@@ -104,6 +112,7 @@ fn insert_handle(handle: Handle) -> i64 {
 /// an explicit TLS close-notify or restores an execution's prior network effects.
 pub fn reset_handles() {
     with_handles(HashMap::clear);
+    relay::reset_state();
 }
 
 /// Route names this leaf serves. Must match the `serve` match arms below.
@@ -121,6 +130,10 @@ pub(crate) const ROUTES: &[&str] = &[
     "caelum:funde",
     "caelum:fundet",
     "caelum:claude",
+    "caelum:claude_scribe",
+    "caelum:relay",
+    "caelum:relay_start",
+    "caelum:relay_wait",
     "caelum:portus",
     "caelum:remotus",
     "caelum:locus",
@@ -195,6 +208,10 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
         "caelum:hauri" | "caelum:hauriet" => read_bytes(args),
         "caelum:funde" | "caelum:fundet" => write_bytes(args),
         "caelum:claude" => close(args),
+        "caelum:claude_scribe" => relay::shutdown_write(args),
+        "caelum:relay" => relay::relay(args),
+        "caelum:relay_start" => relay::relay_start(args),
+        "caelum:relay_wait" => relay::relay_wait(args),
         "caelum:portus" => port(args),
         "caelum:remotus" => remote(args),
         "caelum:locus" => local(args),
@@ -601,19 +618,28 @@ fn close(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "caelum:claude";
     let id = expect_int(ROUTE, args, 0, "id")?;
     let handle = with_handles(|map| map.remove(&id));
+    relay::clear_id(id);
+    if let Some(handle) = handle {
+        close_handle(handle);
+    }
+    Ok(Reply::Unit)
+}
+
+/// Perform best-effort teardown on an owned handle removed from the table.
+fn close_handle(handle: Handle) {
     match handle {
         #[cfg(unix)]
-        Some(Handle::UnixStream(stream)) => {
+        Handle::UnixStream(stream) => {
             drop(stream.shutdown(Shutdown::Both));
         }
         #[cfg(unix)]
-        Some(Handle::UnixListener(_)) => {}
-        Some(Handle::Stream(stream)) => {
+        Handle::UnixListener(_) => {}
+        Handle::Stream(stream) => {
             // WHY: close is best-effort teardown; the stream is discarded and
             // a shutdown error is not actionable.
             drop(stream.shutdown(Shutdown::Both));
         }
-        Some(Handle::TlsClient(mut stream)) => {
+        Handle::TlsClient(mut stream) => {
             // WHY: close is best-effort teardown; do not drive a pending or
             // failed TLS handshake during close or block other handles on the
             // table lock.
@@ -623,7 +649,7 @@ fn close(args: &[Arg]) -> Result<Reply, LeafError> {
                 drop(stream.flush());
             }
         }
-        Some(Handle::TlsServer(mut stream)) => {
+        Handle::TlsServer(mut stream) => {
             // WHY: close is best-effort teardown; do not drive a pending or
             // failed TLS handshake during close or block other handles on the
             // table lock.
@@ -633,9 +659,8 @@ fn close(args: &[Arg]) -> Result<Reply, LeafError> {
                 drop(stream.flush());
             }
         }
-        Some(Handle::Listener(_) | Handle::TlsListener { .. } | Handle::Udp(_)) | None => {}
+        Handle::Listener(_) | Handle::TlsListener { .. } | Handle::Udp(_) => {}
     }
-    Ok(Reply::Unit)
 }
 
 /// Query a listener's or UDP socket's local port, including an ephemeral port selected at bind.

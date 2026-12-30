@@ -19,6 +19,10 @@ import from "faber:net/listener"
 
 import from "faber:net/udp"
 
+import from "faber:net/unix"
+
+import from "faber:value"
+
 # Boundary row: a leaf failure crosses as the `{kind, path}` record and this
 # `@ conversion` row turns it into the typed `IoFault` at the `⇥` edge.
 @ conversion
@@ -84,4 +88,51 @@ fn connect_async(string host, signed port, bool secure coalesce false, string se
 @ public
 fn bind_udp(signed port, string host coalesce "0.0.0.0") → udp.Socket ⇥ fault.IoFault {
     return udp.bind(port, host)
+}
+
+@ public
+class RelayStats {
+    mut signed a_to_b = 0
+    mut signed b_to_a = 0
+}
+
+@ public
+class Relay {
+    mut signed id = 0
+
+    fn wait() → RelayStats ⇥ fault.IoFault {
+        return relay_wait(self)
+    }
+}
+
+@ public
+fn relay(connection.Socket ∪ unix.Socket a, connection.Socket ∪ unix.Socket b) → RelayStats ⇥ fault.IoFault {
+    let signed a_id ← socket_id(a)
+    let signed b_id ← socket_id(b)
+    let value raw ↤ call 'faber:tcp/relay' ([a_id ↦ value, b_id ↦ value])
+    return relay_stats_from(raw)
+}
+
+@ public
+fn relay_start(connection.Socket ∪ unix.Socket a, connection.Socket ∪ unix.Socket b) → Relay ⇥ fault.IoFault {
+    let signed a_id ← socket_id(a)
+    let signed b_id ← socket_id(b)
+    let signed id ↤ call 'faber:tcp/relay_start' ([a_id ↦ value, b_id ↦ value])
+    return Relay { id ← id }
+}
+
+fn relay_wait(Relay handle) → RelayStats ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:tcp/relay_wait' (handle.id)
+    return relay_stats_from(raw)
+}
+
+fn socket_id(connection.Socket ∪ unix.Socket socket) → signed {
+    match socket {
+        case connection.Socket let sock then return sock.id
+        case unix.Socket let sock then return sock.id
+    }
+}
+
+fn relay_stats_from(value raw) → RelayStats {
+    return RelayStats { a_to_b ↤ (value.get(raw, "a_to_b")) ⊥ 0, b_to_a ↤ (value.get(raw, "b_to_a")) ⊥ 0 }
 }
