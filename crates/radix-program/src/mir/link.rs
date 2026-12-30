@@ -1413,8 +1413,8 @@ fn link_library_method_targets(
         /// ineligible.
         identity: Option<radix_module::file_interface::InterfaceLibraryIdentity>,
         /// Struct export name, source method name, source method definition, and optional/default
-        /// parameter metadata (when the struct is nongeneric and at least one parameter is optional
-        /// or defaulted), in discovery order.
+        /// parameter metadata (when at least one parameter is optional or defaulted), in discovery
+        /// order.
         methods: Vec<(String, String, DefId, Option<Vec<ImportedParamMeta>>)>,
     }
     let collect_methods =
@@ -1440,19 +1440,20 @@ fn link_library_method_targets(
                 };
                 let self_ty = analysis.types.find_struct(strukt_def_id);
                 for method in &strukt.methods {
-                    // Only carry metadata for nongeneric structs whose methods actually declare an
-                    // optional or defaulted parameter so plain-method imports keep empty param maps
-                    // and existing host MIR cache eligibility.
+                    // Only carry metadata for methods that actually declare an optional or
+                    // defaulted parameter so plain-method imports keep empty param maps and
+                    // existing host MIR cache eligibility.
                     // Reserve slot 0 for the receiver to match `function_param_map` and rewritten
-                    // `Call(Path(method), [self, ...])` call sites.
+                    // `Call(Path(method), [self, ...])` call sites. `self_ty` is the bare nominal
+                    // `Type::Struct`, and `imported_function_params_for_caller` remaps any
+                    // `Type::Param` / `IndexExpr::Param` symbols into the caller's interner.
                     let optional_params = self_ty
                         .filter(|_| {
-                            strukt.type_params.is_empty()
-                                && method
-                                    .func
-                                    .params
-                                    .iter()
-                                    .any(|param| param.optional || param.default.is_some())
+                            method
+                                .func
+                                .params
+                                .iter()
+                                .any(|param| param.optional || param.default.is_some())
                         })
                         .map(|self_ty| {
                             std::iter::once(ImportedParamMeta {

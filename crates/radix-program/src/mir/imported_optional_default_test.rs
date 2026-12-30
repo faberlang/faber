@@ -175,6 +175,80 @@ main {
 }
 
 #[test]
+fn imported_generic_class_method_coalesce_defaults_run() {
+    let dir = crate::test_support::test_temp_dir("imported-generic-method-coalesce-default");
+    let util = r#"@ public
+class Box<T> {
+    let T value
+
+    fn with_fallback(T ∪ none alt coalesce null) → T {
+        if alt ⊭ none {
+            return alt
+        }
+        return self.value
+    }
+
+    fn bump(signed x, signed bonus coalesce 10) → signed {
+        return x + bonus
+    }
+
+    fn self_bump(signed x) → signed {
+        return self.bump(x)
+    }
+
+    fn with_ref_default(ref T other, T ∪ none alt coalesce null) → T {
+        if alt ⊭ none {
+            return alt
+        }
+        return other
+    }
+}
+
+@ public
+fn make_box<T>(T value) → Box<T> {
+    return Box<T> { value ← value }
+}
+"#;
+    let main = r#"import from "./util" util
+
+main {
+    let util.Box<signed> bi ← util.make_box<signed>(100)
+    print bi.with_fallback()
+    print bi.with_fallback(7)
+    print bi.bump(2)
+    print bi.bump(2, 5)
+    print bi.self_bump(3)
+    print bi.with_ref_default(11)
+    print bi.with_ref_default(11, 20)
+
+    let util.Box<string> bs ← util.make_box<string>("base")
+    print bs.with_fallback()
+    print bs.with_fallback("override")
+    print bs.with_ref_default("ref-base")
+    print bs.with_ref_default("ref-base", "ref-override")
+}
+"#;
+    let entry = write_package(dir.as_ref(), util, main);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert_eq!(
+        out.assert_ok(),
+        &[
+            "100",
+            "7",
+            "12",
+            "7",
+            "13",
+            "11",
+            "20",
+            "base",
+            "override",
+            "ref-base",
+            "ref-override"
+        ]
+    );
+}
+
+#[test]
 fn imported_generic_optional_tensor_links_and_validates() {
     let dir = crate::test_support::test_temp_dir("imported-optional-tensor-generic");
     let lib = r#"+++

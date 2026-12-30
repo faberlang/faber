@@ -18,7 +18,7 @@ impl FunctionBuilder<'_> {
         span: Span,
     ) -> Option<Vec<MirOperand>> {
         self.begin_witness_call_frame();
-        let lowered = self.lower_direct_call_args_in_frame(callee, args, span, 0);
+        let lowered = self.lower_direct_call_args_in_frame(callee, None, args, span, 0);
         self.end_witness_call_frame();
         lowered
     }
@@ -31,11 +31,12 @@ impl FunctionBuilder<'_> {
     pub(in crate::lower) fn lower_method_call_args(
         &mut self,
         callee: DefId,
+        receiver: &HirExpression,
         args: &[HirCallArg],
         span: Span,
     ) -> Option<Vec<MirOperand>> {
         self.begin_witness_call_frame();
-        let lowered = self.lower_direct_call_args_in_frame(callee, args, span, 1);
+        let lowered = self.lower_direct_call_args_in_frame(callee, Some(receiver), args, span, 1);
         self.end_witness_call_frame();
         lowered
     }
@@ -44,6 +45,7 @@ impl FunctionBuilder<'_> {
     fn lower_direct_call_args_in_frame(
         &mut self,
         callee: DefId,
+        receiver: Option<&HirExpression>,
         args: &[HirCallArg],
         span: Span,
         skip_receiver: usize,
@@ -67,7 +69,7 @@ impl FunctionBuilder<'_> {
             .callable_param_lower_meta(callee)
             .and_then(|params| (skip_receiver <= params.len()).then(|| params[skip_receiver..].to_vec()))
         {
-            return self.lower_callable_meta_args(&params, args, span);
+            return self.lower_callable_meta_args(&params, receiver, args, span);
         }
 
         // Short imported metadata must not silently drop trailing actual arguments.
@@ -88,7 +90,7 @@ impl FunctionBuilder<'_> {
                     default: param.default.as_ref(),
                 })
                 .collect();
-            return self.lower_callable_meta_args(&meta, args, span);
+            return self.lower_callable_meta_args(&meta, receiver, args, span);
         }
 
         let mut lowered = Vec::with_capacity(args.len());
@@ -104,6 +106,7 @@ impl FunctionBuilder<'_> {
     fn lower_callable_meta_args(
         &mut self,
         params: &[CallableParamLowerMeta<'_>],
+        receiver: Option<&HirExpression>,
         args: &[HirCallArg],
         span: Span,
     ) -> Option<Vec<MirOperand>> {
@@ -117,7 +120,7 @@ impl FunctionBuilder<'_> {
                 let value = self.lower_call_arg_value(default)?;
                 lowered.push(self.widen_device_call_argument(value, param.ty, default.span));
             } else if param.optional {
-                let instantiated = self.instantiate_omitted_optional_param_ty(param.ty, params, args, span);
+                let instantiated = self.instantiate_omitted_optional_param_ty(param.ty, params, receiver, args, span);
                 lowered.push(self.omitted_optional_operand(instantiated, span));
             } else {
                 self.errors.push(MirError::unsupported(
@@ -154,13 +157,34 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Resolve the effective semantic receiver type for a struct method call, falling back from
+    /// bare nominal `ego`/`self` HIR types to the local binding's applied generic type.
+    fn effective_method_receiver_ty(&self, receiver_expr: Option<&HirExpression>) -> Option<TypeId> {
+        receiver_expr.and_then(|receiver| {
+            let semantic = receiver.ty?;
+            if matches!(self.types.get(self.method_receiver_payload_id(semantic)), Type::Applied(..)) {
+                return Some(semantic);
+            }
+            // `ego` can carry a bare nominal HIR type; its MIR parameter retains
+            // the enclosing class's applied generic arguments.
+            let HirExpressionKind::Path(def) = receiver.kind else {
+                return Some(semantic);
+            };
+            self.bindings
+                .get(&def)
+                .map(|binding| binding.ty.semantic_id())
+                .or(Some(semantic))
+        })
+    }
+
     /// Instantiate a generic or size-parameterized omitted optional parameter type against the
-    /// call's provided arguments so the caller's nil placeholder does not retain callee-local
-    /// `Type::Param` or `IndexExpr::Param` nodes.
+    /// call's receiver and provided arguments so the caller's nil placeholder does not retain
+    /// callee-local `Type::Param` or `IndexExpr::Param` nodes.
     fn instantiate_omitted_optional_param_ty(
         &mut self,
         param_ty: Option<TypeId>,
         params: &[CallableParamLowerMeta<'_>],
+        receiver: Option<&HirExpression>,
         args: &[HirCallArg],
         span: Span,
     ) -> Option<TypeId> {
@@ -170,6 +194,36 @@ impl FunctionBuilder<'_> {
         }
         let mut generic_bindings = radix_mir::MirGenericBindings::default();
         let mut shape_bindings = radix_mir::generic::MirShapeBindings::default();
+        if let Some(receiver_ty) = self.effective_method_receiver_ty(receiver) {
+            let mut payload_ty = self.method_receiver_payload_id(receiver_ty);
+            if let Some(inner) = self.types.nullable_inner(payload_ty) {
+                payload_ty = self.method_receiver_payload_id(inner);
+            }
+            if let Type::Applied(base, type_args) = self.types.get(payload_ty)
+                && let Type::Struct(owner) = self.types.get(*base)
+                && let Some(owner_params) = self.context.frozen.dispatch.struct_type_params.get(owner)
+                && owner_params.len() == type_args.len()
+            {
+                for (name, arg) in owner_params.iter().zip(type_args) {
+                    match arg {
+                        radix_types::AppliedArg::Type(ty)
+                            if !matches!(
+                                self.types.get(*ty),
+                                Type::Infer(_) | Type::InferUnion(_) | Type::MarkerHole { .. }
+                            ) =>
+                        {
+                            generic_bindings
+                                .entry(*name)
+                                .or_insert(MirType::semantic(*ty));
+                        }
+                        radix_types::AppliedArg::Size(size) => {
+                            shape_bindings.entry(*name).or_insert(*size);
+                        }
+                        radix_types::AppliedArg::Type(_) | radix_types::AppliedArg::Policy(_) => {}
+                    }
+                }
+            }
+        }
         for (index, arg) in args.iter().enumerate() {
             let Some(expected_ty) = params.get(index).and_then(|param| param.ty) else {
                 continue;
@@ -736,21 +790,7 @@ impl FunctionBuilder<'_> {
         let row = self.call_resolved_generic_row(Some(def_id), expr.id);
         // Method rows omit owner parameters, which precede them in the MIR
         // template. Prefix the checked method witnesses with receiver witnesses.
-        let receiver_ty = receiver_expr.and_then(|receiver| {
-            let semantic = receiver.ty?;
-            if matches!(self.types.get(self.method_receiver_payload_id(semantic)), Type::Applied(..)) {
-                return Some(semantic);
-            }
-            // `ego` can carry a bare nominal HIR type; its MIR parameter retains
-            // the enclosing class's applied generic arguments.
-            let HirExpressionKind::Path(def) = receiver.kind else {
-                return Some(semantic);
-            };
-            self.bindings
-                .get(&def)
-                .map(|binding| binding.ty.semantic_id())
-                .or(Some(semantic))
-        });
+        let receiver_ty = self.effective_method_receiver_ty(receiver_expr);
         if let (Some(receiver_ty), Some(row)) = (receiver_ty, row)
             && callee_parameter_offset == 1
             && let Type::Applied(base, args) = self.types.get(self.method_receiver_payload_id(receiver_ty))
