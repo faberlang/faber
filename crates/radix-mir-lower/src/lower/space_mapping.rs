@@ -755,6 +755,22 @@ impl FunctionBuilder<'_> {
             return None;
         }
         let callee_ty = self.expr_ty(callee)?;
+        let function = self.lower_expr_value(callee)?;
+        self.lower_mapping_application_operand(function, callee_ty, args, expr)
+    }
+
+    pub(super) fn lower_mapping_application_operand(
+        &mut self,
+        function: MirOperand,
+        callee_ty: MirType,
+        args: &[HirCallArg],
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        if self.is_device_lowering() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "device mapping application"));
+            return None;
+        }
         let Type::Point(space) = self.normalized_type(callee_ty.semantic_id()).clone() else {
             return None;
         };
@@ -764,7 +780,6 @@ impl FunctionBuilder<'_> {
                 .push(MirError::validation(expr.span, "mapping application arity mismatch"));
             return None;
         };
-        let function = self.lower_expr_value(callee)?;
         let function = self.assign_temp_place(MirValueKind::Operand(function), callee_ty, expr.span);
         let mut tag = function.clone();
         tag.projections

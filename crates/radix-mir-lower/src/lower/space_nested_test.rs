@@ -812,3 +812,273 @@ fn demo() → u32 {
         "expected clean not_yet decline for device lane over nested point space, got: {rendered}"
     );
 }
+
+#[test]
+fn mapping_coordinates_round_trip_and_apply_through_host_points() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+space Rule = Bit → Bit
+
+space Worker {
+    axis unsigned team ∈ 0 ‥ 4
+    axis unsigned slot ∈ 0 ‥ 8
+}
+
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+    with sender.team ≡ receiver.team
+    without sender.slot ≡ receiver.slot
+}
+
+space Topology = Link → Bit
+
+space Config {
+    axis point<Rule> rule ∈ Rule
+    axis point<Topology> topology ∈ Topology
+}
+
+fn apply_rule_via_helper(point<Config> c, point<Bit> b) → point<Bit> {
+    return c.rule(b)
+}
+
+fn apply_rule_bound_via_helper(point<Config> c, point<Bit> b) → point<Bit> {
+    let point<Rule> r ← c.rule
+    return r(b)
+}
+
+fn apply_topo_via_helper(point<Config> c, point<Link> l) → point<Bit> {
+    return c.topology(l)
+}
+
+fn apply_topo_bound_via_helper(point<Config> c, point<Link> l) → point<Bit> {
+    let point<Topology> t ← c.topology
+    return t(l)
+}
+
+fn demo() {
+    let point<Rule> r ← Rule[2]
+    let inf p64 ← 18446744073709551615 + 1
+    let inf wide_ord ← p64 * p64 + 1
+    let point<Topology> wide_idx ← Topology[wide_ord]
+    let point<Topology> const_one ← fn (point<Link> l) ∴ Bit[1]
+
+    let point<Config> cfg_idx ← point<Config> { rule ← r, topology ← wide_idx }
+    let point<Config> cfg_cls ← point<Config> { rule ← r, topology ← const_one }
+
+    let point<Bit> b0 ← Bit[0]
+    let point<Bit> b1 ← Bit[1]
+    assert cfg_idx.rule(b0) ≡ r(b0)
+    assert cfg_idx.rule(b1) ≡ r(b1)
+    assert cfg_idx.rule(b0) ≡ Bit[1]
+    assert cfg_idx.rule(b1) ≡ Bit[0]
+
+    let point<Rule> projected_r ← cfg_idx.rule
+    assert projected_r(b0) ≡ r(b0)
+    assert projected_r(b1) ≡ r(b1)
+    assert apply_rule_via_helper(cfg_idx, b0) ≡ r(b0)
+    assert apply_rule_via_helper(cfg_idx, b1) ≡ r(b1)
+    assert apply_rule_bound_via_helper(cfg_idx, b0) ≡ r(b0)
+    assert apply_rule_bound_via_helper(cfg_idx, b1) ≡ r(b1)
+
+    let point<Link> l0 ← Link[0]
+    let point<Link> l95 ← Link[95]
+    let point<Link> l223 ← Link[223]
+
+    assert cfg_idx.topology(l0) ≡ wide_idx(l0)
+    assert cfg_idx.topology(l95) ≡ wide_idx(l95)
+    assert cfg_idx.topology(l223) ≡ wide_idx(l223)
+    assert cfg_idx.topology(l0) ≡ Bit[0]
+    assert cfg_idx.topology(l95) ≡ Bit[1]
+    assert cfg_idx.topology(l223) ≡ Bit[1]
+    assert apply_topo_via_helper(cfg_idx, l95) ≡ Bit[1]
+    assert apply_topo_bound_via_helper(cfg_idx, l223) ≡ Bit[1]
+
+    assert cfg_cls.topology(l0) ≡ const_one(l0)
+    assert cfg_cls.topology(l95) ≡ const_one(l95)
+    assert cfg_cls.topology(l223) ≡ const_one(l223)
+    assert cfg_cls.topology(l0) ≡ Bit[1]
+    let point<Topology> projected_t ← cfg_cls.topology
+    assert projected_t(l0) ≡ const_one(l0)
+    assert apply_topo_via_helper(cfg_cls, l95) ≡ const_one(l95)
+    assert apply_topo_bound_via_helper(cfg_cls, l223) ≡ const_one(l223)
+}
+"#,
+    );
+
+    let demo = find_mir_function(&lowered, "demo");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
+}
+
+#[test]
+fn mapping_coordinate_closure_beyond_inverse_limit_applies_without_inversion() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+space Rule = Bit → Bit
+
+space BigBool {
+    axis unsigned id ∈ 0 ‥ 200
+    axis bool flag ∈ [false, true]
+}
+
+space BigMap = BigBool → Bit
+
+space BigConfig {
+    axis point<Rule> rule ∈ Rule
+    axis point<BigMap> big_map ∈ BigMap
+}
+
+fn apply_big(point<BigConfig> c, point<BigBool> p) → point<Bit> {
+    return c.big_map(p)
+}
+
+fn apply_big_bound(point<BigConfig> c, point<BigBool> p) → point<Bit> {
+    let point<BigMap> m ← c.big_map
+    return m(p)
+}
+
+fn demo() {
+    assert BigBool.length() ≡ 400
+    let point<Rule> r ← Rule[2]
+    let point<BigMap> cls ← fn (point<BigBool> p) ∴ when p.flag then Bit[1] else Bit[0]
+    let point<BigConfig> cfg ← point<BigConfig> { rule ← r, big_map ← cls }
+
+    let point<BigBool> p0 ← BigBool[0]
+    let point<BigBool> p1 ← BigBool[1]
+    let point<BigBool> p398 ← BigBool[398]
+    let point<BigBool> p399 ← BigBool[399]
+
+    assert cfg.rule(Bit[0]) ≡ r(Bit[0])
+    assert cfg.rule(Bit[1]) ≡ r(Bit[1])
+
+    assert cfg.big_map(p0) ≡ cls(p0)
+    assert cfg.big_map(p1) ≡ cls(p1)
+    assert cfg.big_map(p398) ≡ cls(p398)
+    assert cfg.big_map(p399) ≡ cls(p399)
+    assert cfg.big_map(p0) ≡ Bit[0]
+    assert cfg.big_map(p1) ≡ Bit[1]
+    assert cfg.big_map(p398) ≡ Bit[0]
+    assert cfg.big_map(p399) ≡ Bit[1]
+
+    let point<BigMap> m ← cfg.big_map
+    assert m(p0) ≡ cls(p0)
+    assert m(p399) ≡ cls(p399)
+
+    assert apply_big(cfg, p0) ≡ Bit[0]
+    assert apply_big(cfg, p399) ≡ Bit[1]
+    assert apply_big_bound(cfg, p1) ≡ Bit[1]
+    assert apply_big_bound(cfg, p398) ≡ Bit[0]
+}
+
+fn inverse_exceeds_budget() {
+    let point<BigMap> cls ← fn (point<BigBool> p) ∴ when p.flag then Bit[1] else Bit[0]
+    let point<BigConfig> cfg ← point<BigConfig> { rule ← Rule[2], big_map ← cls }
+    let inf ord ← BigMap.ordinal(cfg.big_map)
+    assert ord ≽ 0
+}
+"#,
+    );
+
+    let apply_big = find_mir_function(&lowered, "apply_big");
+    let has_inverse_panic = apply_big
+        .blocks
+        .iter()
+        .flat_map(|b| &b.statements)
+        .any(|stmt| {
+            let MirStatementKind::RuntimeCall { call, .. } = &stmt.kind else {
+                return false;
+            };
+            call.args.iter().any(|arg| {
+                matches!(
+                    arg,
+                    MirOperand::Constant(MirConstant::String(sym))
+                        if lowered.interner.resolve(*sym).contains("inverse")
+                )
+            })
+        });
+    assert!(
+        !has_inverse_panic,
+        "direct mapping coordinate application must not lower closure inversion"
+    );
+
+    let demo = find_mir_function(&lowered, "demo");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
+
+    let inverse_exceeds_budget = find_mir_function(&lowered, "inverse_exceeds_budget");
+    let err = crate::clif_jit_test::run_clif_jit_function_catch_abort(
+        &lowered.validated,
+        &lowered.interner,
+        inverse_exceeds_budget.id,
+    )
+    .expect_err("BigMap.ordinal on a 400-input closure must trap at the inverse budget");
+    assert!(
+        err.contains("closure evaluation exceeds"),
+        "expected inverse budget trap, got: {err}"
+    );
+}
+
+#[test]
+fn mapping_coordinate_wide_ordinal_lookup_and_position_decline_cleanly() {
+    let lookup_err = try_lower_source_to_mir(
+        r#"
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+space Rule = Bit → Bit
+
+space Config {
+    axis point<Rule> rule ∈ Rule
+}
+
+fn demo() {
+    let point<Config> cfg ← Config[0]
+    assert cfg.rule(Bit[0]) ≡ Bit[0]
+}
+"#,
+        crate::lower::MirLoweringOptions::default(),
+    )
+    .expect_err("Config[0] with mapping coordinate axis must decline for #4415");
+    assert!(
+        format!("{lookup_err:?}").contains("mapping coordinate axis lookup")
+            || format!("{lookup_err:?}").contains("space lookup requires a concrete domain"),
+        "unexpected lookup error: {lookup_err:?}"
+    );
+
+    let ordinal_err = try_lower_source_to_mir(
+        r#"
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+space Rule = Bit → Bit
+
+space Config {
+    axis point<Rule> rule ∈ Rule
+}
+
+fn demo() {
+    let point<Config> cfg ← point<Config> { rule ← Rule[0] }
+    let unsigned ord ← Config.ordinal(cfg)
+    assert ord ≡ 0
+}
+"#,
+        crate::lower::MirLoweringOptions::default(),
+    )
+    .expect_err("Config.ordinal(cfg) with mapping coordinate axis must decline for #4415");
+    assert!(
+        format!("{ordinal_err:?}").contains("mapping coordinate axis position")
+            || format!("{ordinal_err:?}").contains("space point query requires a concrete dense layout"),
+        "unexpected ordinal error: {ordinal_err:?}"
+    );
+}

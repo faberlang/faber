@@ -89,7 +89,12 @@ fn contains_mapping_point(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet<Ty
     }
     let contains = |id, seen: &mut FxHashSet<TypeId>| contains_mapping_point(types, id, seen);
     match types.get(ty) {
-        Type::Point(space) => crate::lower::is_mapping_space_ref(types, space),
+        Type::Point(space) => {
+            crate::lower::is_mapping_space_ref(types, space)
+                || types
+                    .space_ref_base_domain(space)
+                    .is_some_and(|domain| domain.axes.iter().any(|axis| contains(axis.ty, seen)))
+        }
         Type::Alias(_, inner)
         | Type::Ref(_, inner)
         | Type::Option(inner)
