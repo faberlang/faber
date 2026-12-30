@@ -509,6 +509,47 @@ main {
 }
 "#;
 
+/// A rank-1 lane kernel over a literal `[4]` extent reading
+/// `src.shift([-1]).edge<via clamp|wrap>()` at the lane's own coordinate.
+/// The literal extent presents the coordinate as a ranged view, which the
+/// device shape fold once minted extent/clamp arithmetic at verbatim,
+/// failing revalidation (`tensor extent result is not numerus` / numeric
+/// clamp receiver) and leaving the kernel unplaced on the device.
+const RANK1_LITERAL_LANE_SHIFT: &str = r#"
+@ public
+kernel stencil_clamp(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
+    let tensor<f32, [4]> left ← src.shift([-1]).edge<via clamp>()
+    for from src at [i] thread lane let center {
+        dst[[i]] ← left[[i]] + center
+    }
+}
+
+@ public
+kernel stencil_wrap(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
+    let tensor<f32, [4]> left ← src.shift([-1]).edge<via wrap>()
+    for from src at [i] thread lane let center {
+        dst[[i]] ← left[[i]] + center
+    }
+}
+
+main {
+    mut tensor<f32, [4]> a ← tf32[4] {}
+    mut tensor<f32, [4]> clamped ← tf32[4] {}
+    mut tensor<f32, [4]> wrapped ← tf32[4] {}
+    for range 0 ‥ 4 let i {
+        a[[i]] ← ((i + 1) * 10) ↦ f32
+    }
+    stencil_clamp(a, mut clamped)
+    stencil_wrap(a, mut wrapped)
+    for range 0 ‥ 4 let i {
+        print clamped[[i]]
+    }
+    for range 0 ‥ 4 let i {
+        print wrapped[[i]]
+    }
+}
+"#;
+
 fn entry_for(name: &str, source: &str) -> PathBuf {
     let root =
         std::env::temp_dir().join(format!("faber-native-lanes-{name}-{}", std::process::id()));
@@ -634,6 +675,37 @@ fn float_transcendentals_run_natively_within_the_kernel_tolerance() {
 #[test]
 fn grid_reductions_and_dead_aggregate_locals_compile_natively() {
     assert_all_lanes_native("reductions", REDUCTIONS);
+}
+
+#[test]
+fn rank1_literal_lane_shift_clamp_and_wrap_compile_natively_on_cpu() {
+    let entry = entry_for("rank1-literal-lane-shift", RANK1_LITERAL_LANE_SHIFT);
+    let expected = [
+        "20.0", "30.0", "50.0", "70.0", "50.0", "30.0", "50.0", "70.0",
+    ];
+    for workers in [1u32, 3] {
+        let mut req = request(&entry, ClifTestTarget::Cpu, &[]);
+        req.cpu_workers = Some(workers);
+        let run = run_package(req);
+        assert_eq!(
+            run.exit_status, 0,
+            "literal lane shift/{workers}: device run failed: {}",
+            run.stderr
+        );
+        assert_eq!(run.stdout_lines, expected, "{workers} CPU workers");
+        let receipt = run
+            .runtime_receipt
+            .as_ref()
+            .expect("CPU execution records partition coverage");
+        assert_eq!(
+            receipt.cpu_native_evaluations, receipt.cpu_evaluator_invocations,
+            "every literal lane-shift lane must execute in its compiled CPU chunk"
+        );
+        assert!(
+            receipt.cpu_native_evaluations > 0,
+            "the literal lane-shift lanes ran natively"
+        );
+    }
 }
 
 #[test]
