@@ -1,12 +1,14 @@
 //! Shared byte-materialization helpers for [`super`] (`sermo`).
 
 use super::{
-    CONVERSATIONS, Fault, LeafErrorKind, Reply, clear_fault, drain_generator,
-    leaf_reply_from_tagged, list_elements, record_invalid_argument, slot,
+    CONVERSATIONS, Fault, LeafErrorKind, clear_fault, drain_generator, list_elements,
+    record_invalid_argument, slot,
 };
-use crate::arena::{Arena, ArenaPointer};
+use crate::arena::{Arena, ArenaBuf, ArenaPointer, out_of_memory};
 use crate::packed_byte_list::{PackedByteList, packed_bytes, packed_new_from};
-use crate::{TAG_BITS, TAG_CHAR, TAG_LIST, TAG_PACKED_BYTES, TAG_TEXT, TAG_UNIT};
+use crate::text::{text_bytes, text_str};
+use crate::values::Present;
+use crate::{TAG_BITS, TAG_CHAR, TAG_LIST, TAG_OPT, TAG_PACKED_BYTES, TAG_TEXT, TAG_UNIT};
 
 /// Whether `handle` holds a single-turn text/char handler reply (keeps UTF-8 conversion).
 pub(super) fn single_text_handler(handle: i64) -> bool {
@@ -18,6 +20,55 @@ pub(super) fn single_text_handler(handle: i64) -> bool {
     })
 }
 
+/// Unwrap nested `TAG_OPT` boxes; returns `None` for `nihil` (null pointer).
+fn unwrap_opt(mut tag: i32, mut bits: i64) -> Option<(i32, i64)> {
+    while tag == TAG_OPT {
+        let present = unsafe { (bits as *const Present).as_ref() }?;
+        tag = present.tag;
+        bits = present.bits;
+    }
+    Some((tag, bits))
+}
+
+/// Validate generator items and return their exact materialized byte length.
+fn validated_generator_byte_len(handle: i64, items: &[(i32, i64)]) -> Result<usize, ()> {
+    let mut total = 0usize;
+    for &(raw_tag, raw_bits) in items {
+        let Some((tag, bits)) = unwrap_opt(raw_tag, raw_bits) else {
+            record_invalid_argument(handle);
+            return Err(());
+        };
+        let len = match tag {
+            TAG_PACKED_BYTES => unsafe { packed_bytes(bits as *const PackedByteList) }.len(),
+            TAG_TEXT | TAG_CHAR => text_str(unsafe { text_bytes(bits as *const u8) }).len(),
+            TAG_BITS if u8::try_from(bits).is_ok() => 1,
+            _ => {
+                record_invalid_argument(handle);
+                return Err(());
+            }
+        };
+        total = total.checked_add(len).unwrap_or_else(|| out_of_memory());
+    }
+    Ok(total)
+}
+
+/// Copy validated generator items into `sink` without intermediate heap copies.
+fn write_generator_bytes(items: &[(i32, i64)], mut sink: impl FnMut(&[u8])) {
+    for &(raw_tag, raw_bits) in items {
+        let Some((tag, bits)) = unwrap_opt(raw_tag, raw_bits) else {
+            unreachable!("validated by validated_generator_byte_len");
+        };
+        match tag {
+            TAG_PACKED_BYTES => sink(unsafe { packed_bytes(bits as *const PackedByteList) }),
+            TAG_TEXT | TAG_CHAR => {
+                sink(text_str(unsafe { text_bytes(bits as *const u8) }).as_bytes())
+            }
+            TAG_BITS => sink(&[bits as u8]),
+            _ => unreachable!("validated by validated_generator_byte_len"),
+        }
+    }
+}
+
 /// Drain a generator conversation into a contiguous byte buffer, recording faults on mismatch.
 pub(super) fn drain_generator_bytes(
     arena: *const Arena,
@@ -27,34 +78,54 @@ pub(super) fn drain_generator_bytes(
     let Ok(items) = drained else {
         return Some(Err(()));
     };
-    let mut bytes = Vec::new();
-    for (tag, bits) in items {
-        match leaf_reply_from_tagged(tag, bits) {
-            Some(Reply::Bytes(chunk)) => bytes.extend_from_slice(&chunk),
-            Some(Reply::Str(text)) => bytes.extend_from_slice(text.as_bytes()),
-            Some(Reply::Strs(parts)) => {
-                for part in parts {
-                    bytes.extend_from_slice(part.as_bytes());
-                }
-            }
-            _ if tag == TAG_PACKED_BYTES => {
-                bytes.extend_from_slice(unsafe { packed_bytes(bits as *const PackedByteList) });
-            }
-            _ if tag == TAG_BITS => {
-                let Ok(byte) = u8::try_from(bits) else {
-                    record_invalid_argument(handle);
-                    return Some(Err(()));
-                };
-                bytes.push(byte);
-            }
-            _ => {
-                record_invalid_argument(handle);
-                return Some(Err(()));
-            }
-        }
-    }
+    let Ok(total) = validated_generator_byte_len(handle, &items) else {
+        return Some(Err(()));
+    };
+    let mut bytes = Vec::with_capacity(total);
+    write_generator_bytes(&items, |chunk| bytes.extend_from_slice(chunk));
     clear_fault(handle);
     Some(Ok(bytes))
+}
+
+/// Drain a generator conversation directly into an exact-sized [`PackedByteList`].
+pub(super) fn drain_generator_packed_bytes(
+    arena: *const Arena,
+    handle: i64,
+) -> Option<Result<*mut PackedByteList, ()>> {
+    let drained = drain_generator(arena, handle)?;
+    let Ok(items) = drained else {
+        return Some(Err(()));
+    };
+    let Ok(total) = validated_generator_byte_len(handle, &items) else {
+        return Some(Err(()));
+    };
+    let mut out = ArenaBuf::<u8>::with_capacity(arena, total);
+    write_generator_bytes(&items, |chunk| out.extend_from_slice(arena, chunk));
+    clear_fault(handle);
+    Some(Ok(arena.put(PackedByteList { items: out })))
+}
+
+/// Copy `Reply::Strs` parts directly into an exact-sized [`PackedByteList`] without `concat()`.
+pub(super) fn packed_from_strs(arena: *const Arena, parts: &[String]) -> *mut PackedByteList {
+    let total = parts.iter().fold(0usize, |acc, part| {
+        acc.checked_add(part.len())
+            .unwrap_or_else(|| out_of_memory())
+    });
+    let mut out = ArenaBuf::<u8>::with_capacity(arena, total);
+    for part in parts {
+        out.extend_from_slice(arena, part.as_bytes());
+    }
+    arena.put(PackedByteList { items: out })
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_strs_reply(handle: i64, parts: Vec<String>) {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(open) = slot(&mut table, handle) {
+        open.conversation.served = Some(Ok(super::Reply::Strs(parts)));
+    }
 }
 
 /// Materialize a single-turn handler reply directly into a [`PackedByteList`].

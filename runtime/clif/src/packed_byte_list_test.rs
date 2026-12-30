@@ -59,12 +59,14 @@ use crate::pages::{
     __faber_clif_v1_pages_eq, __faber_clif_v1_pages_from_packed_b8,
     __faber_clif_v1_pages_to_packed_b8, __faber_clif_v1_pages_zero,
 };
+use crate::producer::__faber_clif_v1_producer_yield;
 use crate::promote::promote_to_arena;
 use crate::sermo::{
-    __faber_clif_v1_sermo_close, __faber_clif_v1_sermo_failed,
-    __faber_clif_v1_sermo_materialize_bytes, __faber_clif_v1_sermo_materialize_packed_bytes,
-    __faber_clif_v1_sermo_open, __faber_clif_v1_sermo_open_handler,
-    __faber_clif_v1_sermo_set_handler_reply, __faber_clif_v1_sermo_set_opener_bytes,
+    __faber_clif_v1_conversation_set_handler_producer, __faber_clif_v1_sermo_close,
+    __faber_clif_v1_sermo_failed, __faber_clif_v1_sermo_materialize_bytes,
+    __faber_clif_v1_sermo_materialize_packed_bytes, __faber_clif_v1_sermo_open,
+    __faber_clif_v1_sermo_open_handler, __faber_clif_v1_sermo_set_handler_reply,
+    __faber_clif_v1_sermo_set_opener_bytes, sermo_bytes::set_test_strs_reply,
 };
 use crate::text::{__faber_clif_v1_text_encode_packed, text_bytes, text_new, text_str};
 use crate::values::{
@@ -745,6 +747,168 @@ fn sermo_materialize_packed_bytes_roundtrip_and_memory_ratio() {
             __faber_clif_v1_sermo_materialize_packed_bytes(a, 999_999, packed),
             packed
         );
+    }
+}
+
+#[test]
+fn sermo_materialize_packed_bytes_generator_and_strs_single_alloc() {
+    #[repr(C, align(16))]
+    struct ChunkEnv {
+        arena: *const Arena,
+        first: usize,
+        second: usize,
+        _pad: usize,
+    }
+
+    extern "C" fn yield_two_chunks(env: *mut std::ffi::c_void) -> i64 {
+        let state = unsafe { &*(env as *const ChunkEnv) };
+        if unsafe { __faber_clif_v1_producer_yield(state.arena, state.first as i64) } != 1 {
+            return 0;
+        }
+        unsafe { __faber_clif_v1_producer_yield(state.arena, state.second as i64) };
+        0
+    }
+
+    extern "C" fn yield_byte_and_invalid(env: *mut std::ffi::c_void) -> i64 {
+        let arena = unsafe { *(env as *const *const Arena) };
+        if unsafe { __faber_clif_v1_producer_yield(arena, 0x41) } != 1 {
+            return 0;
+        }
+        unsafe { __faber_clif_v1_producer_yield(arena, 300) };
+        0
+    }
+
+    let arena = Arena::new();
+    let a = std::ptr::from_ref(&arena);
+    let chunk_a: Vec<u8> = (0..1024).map(|i| (i % 251) as u8).collect();
+    let chunk_b: Vec<u8> = (0..2048).map(|i| ((i * 3) % 253) as u8).collect();
+    let expected_packed: Vec<u8> = chunk_a.iter().chain(&chunk_b).copied().collect();
+    let packed_a = make_bytes(a, &chunk_a);
+    let packed_b = make_bytes(a, &chunk_b);
+
+    unsafe {
+        // Multi-chunk TAG_PACKED_BYTES generator allocates one exact-sized ArenaBuf<u8>.
+        let h_gen = __faber_clif_v1_sermo_open_handler(a, "gen:packed".as_ptr(), 10);
+        let env = ChunkEnv {
+            arena: a,
+            first: packed_a as usize,
+            second: packed_b as usize,
+            _pad: 0,
+        };
+        assert_eq!(
+            __faber_clif_v1_conversation_set_handler_producer(
+                a,
+                h_gen,
+                Some(yield_two_chunks),
+                std::ptr::from_ref(&env).cast::<u128>(),
+                std::mem::size_of::<ChunkEnv>() as i64,
+                -1,
+                TAG_PACKED_BYTES,
+            ),
+            1
+        );
+        let before = arena.alloc_stats();
+        let out = __faber_clif_v1_sermo_materialize_packed_bytes(a, h_gen, std::ptr::null_mut());
+        let stats = arena.alloc_stats().delta_since(before);
+        assert_eq!(__faber_clif_v1_sermo_failed(a, h_gen), 0);
+        assert_eq!(read_bytes(out), expected_packed);
+        // generator_next deep-copies each yielded PackedByteList snapshot (1x),
+        // then drain_generator_packed_bytes writes one exact-sized ArenaBuf<u8> (1x)
+        // with zero Vec staging and zero buffer growth/superseded bytes.
+        assert_eq!(stats.buf_allocated_bytes(), expected_packed.len() * 2);
+        assert_eq!(stats.buf_live_bytes(), expected_packed.len() * 2);
+        assert_eq!(stats.buf_superseded_bytes, 0);
+        assert_eq!(stats.buf_reallocations, 0);
+        // Re-materializing the cached generator writes strictly 1x into ArenaBuf<u8>.
+        let before_cached = arena.alloc_stats();
+        let out_cached =
+            __faber_clif_v1_sermo_materialize_packed_bytes(a, h_gen, std::ptr::null_mut());
+        let stats_cached = arena.alloc_stats().delta_since(before_cached);
+        assert_eq!(read_bytes(out_cached), expected_packed);
+        assert_eq!(stats_cached.buf_allocated_bytes(), expected_packed.len());
+        assert_eq!(stats_cached.buf_live_bytes(), expected_packed.len());
+        assert_eq!(stats_cached.buf_superseded_bytes, 0);
+        assert_eq!(stats_cached.buf_reallocations, 0);
+        __faber_clif_v1_sermo_close(a, h_gen);
+
+        // Multi-chunk TAG_TEXT generator borrows UTF-8 directly into one exact-sized ArenaBuf<u8>.
+        let t_a = text_new(a, b"hello, ");
+        let t_b = text_new(a, b"world!");
+        let h_text_gen = __faber_clif_v1_sermo_open_handler(a, "gen:text".as_ptr(), 8);
+        let text_env = ChunkEnv {
+            arena: a,
+            first: t_a as usize,
+            second: t_b as usize,
+            _pad: 0,
+        };
+        assert_eq!(
+            __faber_clif_v1_conversation_set_handler_producer(
+                a,
+                h_text_gen,
+                Some(yield_two_chunks),
+                std::ptr::from_ref(&text_env).cast::<u128>(),
+                std::mem::size_of::<ChunkEnv>() as i64,
+                -1,
+                TAG_TEXT,
+            ),
+            1
+        );
+        let before_text = arena.alloc_stats();
+        let out_text =
+            __faber_clif_v1_sermo_materialize_packed_bytes(a, h_text_gen, std::ptr::null_mut());
+        let stats_text = arena.alloc_stats().delta_since(before_text);
+        assert_eq!(__faber_clif_v1_sermo_failed(a, h_text_gen), 0);
+        assert_eq!(read_bytes(out_text), b"hello, world!");
+        assert_eq!(stats_text.buf_allocated_bytes(), b"hello, world!".len());
+        assert_eq!(stats_text.buf_superseded_bytes, 0);
+        __faber_clif_v1_sermo_close(a, h_text_gen);
+
+        // Invalid byte in generator fails before allocating an ArenaBuf<u8>.
+        let h_bad = __faber_clif_v1_sermo_open_handler(a, "gen:bad".as_ptr(), 7);
+        let bad_env = [a as usize as u128, 0];
+        assert_eq!(
+            __faber_clif_v1_conversation_set_handler_producer(
+                a,
+                h_bad,
+                Some(yield_byte_and_invalid),
+                bad_env.as_ptr(),
+                32,
+                -1,
+                TAG_BITS,
+            ),
+            1
+        );
+        let before_bad = arena.alloc_stats();
+        assert_eq!(
+            __faber_clif_v1_sermo_materialize_packed_bytes(a, h_bad, packed_a),
+            packed_a
+        );
+        let stats_bad = arena.alloc_stats().delta_since(before_bad);
+        assert_ne!(__faber_clif_v1_sermo_failed(a, h_bad), 0);
+        assert_eq!(stats_bad.buf_allocated_bytes(), 0);
+        __faber_clif_v1_sermo_close(a, h_bad);
+
+        // Multi-part, single-part, and empty Reply::Strs copy directly into one exact-sized ArenaBuf<u8>.
+        for parts in [
+            vec!["alpha".to_owned(), "-".to_owned(), "omega".to_owned()],
+            vec!["solo".to_owned()],
+            vec![],
+        ] {
+            let expected: Vec<u8> = parts.iter().flat_map(|p| p.as_bytes()).copied().collect();
+            let h_strs = __faber_clif_v1_sermo_open(a, "runtime:echo".as_ptr(), 12);
+            set_test_strs_reply(h_strs, parts);
+            let before_strs = arena.alloc_stats();
+            let out_strs =
+                __faber_clif_v1_sermo_materialize_packed_bytes(a, h_strs, std::ptr::null_mut());
+            let stats_strs = arena.alloc_stats().delta_since(before_strs);
+            assert_eq!(__faber_clif_v1_sermo_failed(a, h_strs), 0);
+            assert_eq!(read_bytes(out_strs), expected);
+            assert_eq!(stats_strs.buf_allocated_bytes(), expected.len());
+            assert_eq!(stats_strs.buf_live_bytes(), expected.len());
+            assert_eq!(stats_strs.buf_superseded_bytes, 0);
+            assert_eq!(stats_strs.buf_reallocations, 0);
+            __faber_clif_v1_sermo_close(a, h_strs);
+        }
     }
 }
 
