@@ -51,7 +51,10 @@ fn new_exact_runtime() → ExactRuntime {
 @ public
 class ExactRuntime {
     mut bool used = false
-    mut signed num_limbs = DEFAULT_LIMBS
+
+    # Literal keeps the exported field default definition-free across module
+    # boundaries (E1754); keep in sync with `DEFAULT_LIMBS`.
+    mut signed num_limbs = 16
     mut signed slot_count = 0
     mut map<string, signed> slot_map = {}
 
