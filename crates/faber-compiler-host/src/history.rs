@@ -172,3 +172,146 @@ impl HistoryStore {
 #[cfg(test)]
 #[path = "history_test.rs"]
 mod tests;
+
+/// Shared accounting scope for views belonging to one session.
+/// Keeping this scope alive does not retain any history entries.
+pub struct HistorySession {
+    store: Arc<std::sync::Mutex<HistoryStore>>,
+}
+
+impl HistorySession {
+    #[must_use]
+    pub fn new(budget: HistoryBudget) -> Self {
+        Self {
+            store: Arc::new(std::sync::Mutex::new(HistoryStore::new(budget))),
+        }
+    }
+
+    /// Start an empty view. Existing entries can only be inherited from a view.
+    #[must_use]
+    pub fn view(&self) -> ConversationView {
+        ConversationView {
+            store: Arc::clone(&self.store),
+            entries: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn stats(&self) -> HistoryStats {
+        let store = self
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        HistoryStats {
+            entries: store.payloads.len(),
+            payload_bytes: store.bytes,
+            references: store.references.len(),
+        }
+    }
+}
+
+/// Counts unique payloads, their bytes, and live admitted references.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HistoryStats {
+    pub entries: usize,
+    pub payload_bytes: usize,
+    pub references: usize,
+}
+
+struct OwnedEntry {
+    store: Arc<std::sync::Mutex<HistoryStore>>,
+    reference: HistoryRef,
+    content: Arc<Content>,
+}
+
+impl Drop for OwnedEntry {
+    fn drop(&mut self) {
+        let mut store = self
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Only this lease owns removal; shared views hold clones of the lease.
+        let _ = store.remove(self.reference);
+    }
+}
+
+/// Ordered capability to read and extend the entries admitted to this view.
+pub struct ConversationView {
+    store: Arc<std::sync::Mutex<HistoryStore>>,
+    entries: Vec<Arc<OwnedEntry>>,
+}
+
+impl ConversationView {
+    /// Append a new entry, subject to the session budget.
+    pub fn append(&mut self, content: Content) -> Result<HistoryRef, String> {
+        let mut store = self
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let reference = store.append(content)?;
+        let payload = Arc::clone(&store.references[&reference]);
+        drop(store);
+        self.entries.push(Arc::new(OwnedEntry {
+            store: Arc::clone(&self.store),
+            reference,
+            content: payload,
+        }));
+        Ok(reference)
+    }
+
+    /// Fork exactly the first `len` entries already owned by this view.
+    pub fn fork_prefix(&self, len: usize) -> Result<Self, String> {
+        let prefix = self
+            .entries
+            .get(..len)
+            .ok_or("history prefix exceeds view")?;
+        Ok(Self {
+            store: Arc::clone(&self.store),
+            entries: prefix.to_vec(),
+        })
+    }
+
+    /// Freeze the current ordering and retain its entries for a request.
+    #[must_use]
+    pub fn snapshot(&self) -> HistorySnapshot {
+        HistorySnapshot {
+            entries: self.entries.clone(),
+        }
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+    /// Iterate in conversation order; references alone do not authorize access.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = (HistoryRef, &Content)> {
+        self.entries
+            .iter()
+            .map(|entry| (entry.reference, entry.content.as_ref()))
+    }
+}
+
+/// Immutable request-owned ordering. It remains valid after its view closes.
+pub struct HistorySnapshot {
+    entries: Vec<Arc<OwnedEntry>>,
+}
+
+impl HistorySnapshot {
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = (HistoryRef, &Content)> {
+        self.entries
+            .iter()
+            .map(|entry| (entry.reference, entry.content.as_ref()))
+    }
+}
