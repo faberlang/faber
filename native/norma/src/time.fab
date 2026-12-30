@@ -121,6 +121,8 @@ fn now() → instant<ns> {
 # =========================================================================
 # MONOTONIC CLOCK (never decreases)
 # =========================================================================
+
+# Monotonic clock in nanoseconds (lazy process-relative origin; never decreases).
 @ public
 fn monotonic() → signed {
     return call 'faber:clock/monotonicum' ↦ signed
@@ -132,6 +134,7 @@ fn monotonic_ms() → signed {
     return monotonic() / 1000000
 }
 
+# Process CPU time in nanoseconds (zero when unavailable or unsupported).
 @ public
 fn active() → signed {
     return call 'faber:clock/activum' ↦ signed
