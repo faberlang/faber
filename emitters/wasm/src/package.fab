@@ -7,6 +7,8 @@ locale = "en"
 
 import from "norma:fs"
 
+import from "norma:hir/envelope"
+
 import from "norma:json"
 
 import from "norma:sexp"
@@ -16,8 +18,6 @@ import from "norma:value"
 import from "./bfab"
 
 import from "./bfab_hir"
-
-import from "./hir"
 
 import from "./hir_parse"
 
@@ -50,35 +50,9 @@ fn is_safe_document_name(string doc) → bool {
     return true
 }
 
-fn validate_hir_artifact_tree(sexp.Tree htree) → sexp.Tree ⇥ string {
-    let signed root_n ← sexp.kid_count(htree, htree.root)
-
-    if root_n ≡ 0 or hir.head_sym(htree, htree.root) ≢ "artifact" {
-        throw "expected top-level (artifact ...) form"
-    }
-
-    if root_n ≺ 2 {
-        throw "missing HIR artifact header"
-    }
-
-    let signed header ← sexp.kid_at(htree, htree.root, 1)
-
-    if hir.head_sym(htree, header) ≢ "header" or sexp.kid_count(htree, header) ≺ 2 {
-        throw "missing HIR artifact header"
-    }
-
-    let signed schema ← hir.parse_int_atom(htree, sexp.kid_at(htree, header, 1))
-
-    if schema ≢ 169 {
-        throw "unsupported HIR schema version: §"(schema)
-    }
-
-    return htree
-}
-
 @ public
 fn parse_hir_document(string document) → sexp.Tree ⇥ string {
-    return validate_hir_artifact_tree(hir_parse.parse_hir_tree(document))
+    return hir_parse.parse_single_hir_document(document)
 }
 
 @ public
@@ -100,9 +74,10 @@ fn parse_hir_bfab_document(list<b8> raw) → sexp.Tree ⇥ string {
     }
 
     let bfab.TocEntry entry ← container.toc[sec_idx]
+    let signed expected_schema ← envelope.schema_version()
 
-    if entry.tier_schema_version ≢ 169 {
-        throw "unsupported HIR schema version: §"(entry.tier_schema_version)
+    if entry.tier_schema_version ≢ expected_schema {
+        throw "unsupported HIR schema version: § (expected §)"(entry.tier_schema_version, expected_schema)
     }
 
     mut bfab.BfabSection sec ← bfab.BfabSection {
@@ -124,7 +99,7 @@ fn parse_hir_bfab_document(list<b8> raw) → sexp.Tree ⇥ string {
         throw "invalid BFAB hir section (§): §"(err.kind, err.message)
     }
 
-    return validate_hir_artifact_tree(bfab_hir.decode_hir_tree(container.bytes, sec, limits))
+    return hir_parse.validate_hir_header(bfab_hir.decode_hir_tree(container.bytes, sec, limits))
 }
 
 @ public
@@ -340,4 +315,29 @@ fn load_package_dir(string dir, mut list<sexp.Tree> trees) → LoadedPackage ⇥
     if entry_idx ≺ 0 then throw "entry module not found in package.json modules"
 
     return LoadedPackage { units ← units, entry_idx ← entry_idx }
+}
+
++++ faber test
+import from "norma:hir/envelope"
+
+fn check_pkg_doc(string doc) → string {
+    do {
+        let _ ? ← parse_hir_document(doc)
+        return "ok"
+    }
+    catch err {
+        return err
+    }
+}
+
+test "parse_hir_document delegates to shared schema and shape validation" {
+    let signed ver ← envelope.schema_version()
+    let string shape ← envelope.shape_hash()
+    assert check_pkg_doc("+++ sexp hir\n(artifact (header § §))"(ver, shape)) ≡ "ok"
+    assert check_pkg_doc("+++ sexp hir\n(artifact (header 169 8636301201451487047))").contains("unsupported HIR schema version: 169")
+    assert check_pkg_doc("+++ sexp hir\n(artifact (header 174 §))"(shape)).contains("unsupported HIR schema version: 174")
+    assert check_pkg_doc("+++ sexp hir\n(artifact (header § 8636301201451487047))"(ver)).contains("unsupported HIR shape hash")
+    assert check_pkg_doc("+++ sexp hir\n(artifact (header §))"(ver)) ≡ "missing or invalid HIR artifact header"
+    assert check_pkg_doc(«+++ sexp hir
+(artifact (header "173" 12096131061528053179))») ≡ "invalid HIR schema version"
 }
