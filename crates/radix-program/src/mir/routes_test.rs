@@ -619,3 +619,123 @@ main {
         ]
     );
 }
+
+#[test]
+fn mapping_iteration_visits_ordinals_in_order() {
+    let source = r#"
+space Bit { axis bool value ∈ [false, true] }
+space Pixel { axis size x ∈ 0 ‥ 3 }
+space Image = Pixel → Bit
+main {
+    for from Image let image {
+        print Image.ordinal(image)
+        print image(Pixel[0]).value
+        print image(Pixel[1]).value
+        print image(Pixel[2]).value
+    }
+    let signed lit ← reduce via sum from Image let image {
+        return (image(Pixel[0]).value ✓ 1 ✗ 0) + (image(Pixel[1]).value ✓ 1 ✗ 0) + (image(Pixel[2]).value ✓ 1 ✗ 0)
+    }
+    print lit
+}
+
+"#;
+    let (_dir, entry) = package("mapping-iteration", source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert_eq!(
+        out.assert_ok(),
+        &[
+            "0", "false", "false", "false", "1", "false", "false", "true", "2", "false", "true",
+            "false", "3", "false", "true", "true", "4", "true", "false", "false", "5", "true",
+            "false", "true", "6", "true", "true", "false", "7", "true", "true", "true", "12",
+        ]
+    );
+}
+
+#[test]
+fn mapping_iteration_empty_filtered_product_and_nested() {
+    let source = r#"
+space Bit { axis bool value ∈ [false, true] }
+space Empty { axis size x ∈ 0 ‥ 1 with x ≻ 0 }
+space Input { axis size x ∈ 0 ‥ 3 with x ≢ 1 }
+space NoMaps = Bit → Empty
+space EmptyMap = Empty → Bit
+space Filtered = Input → Bit
+space OtherBit { axis bool other ∈ [false, true] }
+space Pair = Bit × OtherBit
+space Product = Pair → Bit
+space Logic = Bit → Bit
+space Nested = Bit → Logic
+main {
+    mut signed count ← 0
+    for from NoMaps let f { count ← count + 1 }
+    print count
+    let signed zero_count ← reduce via count from NoMaps let f { return true }
+    print zero_count
+    for from EmptyMap let f { count ← count + 1 }
+    print count
+    let signed one_count ← reduce via count from EmptyMap let f { return true }
+    print one_count
+    for from Filtered let f { count ← count + 1 }
+    print count
+    for from Product let f { count ← count + 1 }
+    print count
+    for from Nested let f { count ← count + 1 }
+    print count
+}
+"#;
+    let (_dir, entry) = package("mapping-iteration-boundaries", source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert_eq!(out.assert_ok(), &["0", "0", "1", "1", "5", "21", "37"]);
+}
+
+#[test]
+fn mapping_iteration_rejects_host_counter_overflow() {
+    let source = r#"
+space Bit { axis bool value ∈ [false, true] }
+space Input { axis size x ∈ 0 ‥ 64 }
+space Huge = Input → Bit
+main {
+    for from Huge let f { print 1 }
+}
+"#;
+    let (_dir, entry) = package("mapping-iteration-limit", source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert!(
+        out.prepare_failed,
+        "oversized traversal must be refused: {out:?}"
+    );
+    assert!(
+        out.stderr
+            .contains("mapping traversal requires an exact count within the host index limit"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn mapping_iteration_refuses_coordinate_and_destructuring_binders() {
+    for (label, head) in [
+        ("mapping-iteration-coordinate", "at [i] let f"),
+        ("mapping-iteration-pattern", "let [f]"),
+    ] {
+        let source = format!(
+            r#"
+space Bit {{ axis bool value ∈ [false, true] }}
+space Logic = Bit → Bit
+main {{
+    for from Logic {head} {{ print 1 }}
+}}
+"#
+        );
+        let (_dir, entry) = package(label, &source);
+        let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+        assert!(
+            out.prepare_failed,
+            "unsupported mapping binder must be refused: {out:?}"
+        );
+        assert!(
+            !out.stderr.is_empty(),
+            "refusal must carry a diagnostic: {out:?}"
+        );
+    }
+}
