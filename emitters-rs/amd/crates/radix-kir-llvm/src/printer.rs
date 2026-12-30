@@ -192,6 +192,109 @@ impl LlvmPrinter {
             _ => GpuTarget::Nvptx,
         }
     }
+
+    /// Print zero or more independent KIR programs as one LLVM IR module,
+    /// sharing the module preamble, declarations, helpers, kernel attribute
+    /// group, and a single unique entry namespace. Launch metadata remains per
+    /// program and is omitted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PrintError`] if any program is refused by admission or
+    /// printing, or if unlowered private memory remains in the assembled
+    /// module.
+    pub fn print_programs(
+        &self,
+        programs: &[&Program],
+        target: &Target,
+    ) -> Result<String, PrintError> {
+        self.print_module(programs, target).map(|(text, _)| text)
+    }
+
+    fn print_module(
+        &self,
+        programs: &[&Program],
+        target: &Target,
+    ) -> Result<(String, Vec<PrintedStage>), PrintError> {
+        let gpu = self.gpu();
+        let mut module = Module::default();
+        let mut stages = Vec::new();
+        let mut entries = BTreeSet::new();
+        let mut bodies = Vec::new();
+        for program in programs {
+            admit(program, target, self.kind(), PRINTER)?;
+            radix_kir::printer::kernel_stages_only(program, PRINTER)?;
+            for stage in &program.stages {
+                let Some(kernel) = stage.kernel() else {
+                    return Err(PrintError::not_implemented("kernel stage body", PRINTER));
+                };
+                let entry = unique_entry(stage.name(), &mut entries);
+                let mut printer = KernelPrinter::new(
+                    &program.scratch,
+                    gpu,
+                    target.subgroup_width,
+                    program.tier,
+                    program.determinism,
+                    kernel,
+                    &stage.launch,
+                    &entry,
+                    &mut module,
+                )?;
+                printer.lane_window = stage.lane_window().map(str::to_owned);
+                let body = printer.print()?;
+                stages.push(PrintedStage {
+                    entry: entry.clone(),
+                    launch: stage.launch.clone(),
+                    bindings: printer.bindings,
+                });
+                bodies.push(body);
+            }
+        }
+        let mut text = String::from("; Generated from KIR by the LLVM printer. Do not edit.\n");
+        match gpu {
+            GpuTarget::Nvptx => text.push_str(
+                "target datalayout = \"e-i64:64-i128:128-v16:16-v32:32-n16:32:64\"\ntarget triple = \"nvptx64-nvidia-cuda\"\n",
+            ),
+            GpuTarget::Amdgcn(_) => {
+                if let Some(preamble) = gpu.module_preamble() {
+                    text.push_str(&preamble);
+                }
+            }
+        }
+        text.push('\n');
+        for line in gpu.register_declarations() {
+            text.push_str(&line);
+            text.push('\n');
+        }
+        for declaration in &module.declarations {
+            text.push_str(declaration);
+            text.push('\n');
+        }
+        for global in &module.globals {
+            text.push_str(global);
+            text.push('\n');
+        }
+        for helper in &module.helpers {
+            text.push('\n');
+            text.push_str(&helper.text(gpu)?);
+        }
+        for body in &bodies {
+            text.push('\n');
+            text.push_str(body);
+        }
+        let kernels = stages
+            .iter()
+            .map(|s| Ok((s.entry.clone(), literal_workgroup(&s.launch)?)))
+            .collect::<Result<Vec<_>, PrintError>>()?;
+        if let Some(marking) = gpu.kernel_marking(&kernels) {
+            text.push('\n');
+            text.push_str(&marking);
+        }
+        if let Some(line) = gpu.unlowered_private_memory(&text) {
+            return Err(internal(format!("private memory left unlowered: {line}")));
+        }
+        Ok((text, stages))
+    }
 }
 
 /// A feature this crate will never support (language rule, target or ABI limit,
@@ -238,81 +341,7 @@ impl Printer for LlvmPrinter {
     }
 
     fn print(&self, program: &Program, target: &Target) -> Result<Printed, PrintError> {
-        admit(program, target, self.kind(), PRINTER)?;
-        radix_kir::printer::kernel_stages_only(program, PRINTER)?;
-        let gpu = self.gpu();
-        let mut module = Module::default();
-        let mut stages = Vec::new();
-        let mut entries = BTreeSet::new();
-        let mut bodies = Vec::new();
-        for stage in &program.stages {
-            let Some(kernel) = stage.kernel() else {
-                return Err(PrintError::not_implemented("kernel stage body", PRINTER));
-            };
-            let entry = unique_entry(stage.name(), &mut entries);
-            let mut printer = KernelPrinter::new(
-                &program.scratch,
-                gpu,
-                target.subgroup_width,
-                program.tier,
-                program.determinism,
-                kernel,
-                &stage.launch,
-                &entry,
-                &mut module,
-            )?;
-            printer.lane_window = stage.lane_window().map(str::to_owned);
-            let body = printer.print()?;
-            stages.push(PrintedStage {
-                entry: entry.clone(),
-                launch: stage.launch.clone(),
-                bindings: printer.bindings,
-            });
-            bodies.push(body);
-        }
-        let mut text = String::from("; Generated from KIR by the LLVM printer. Do not edit.\n");
-        match gpu {
-            GpuTarget::Nvptx => text.push_str(
-                "target datalayout = \"e-i64:64-i128:128-v16:16-v32:32-n16:32:64\"\ntarget triple = \"nvptx64-nvidia-cuda\"\n",
-            ),
-            GpuTarget::Amdgcn(_) => {
-                if let Some(preamble) = gpu.module_preamble() {
-                    text.push_str(&preamble);
-                }
-            }
-        }
-        text.push('\n');
-        for line in gpu.register_declarations() {
-            text.push_str(&line);
-            text.push('\n');
-        }
-        for declaration in &module.declarations {
-            text.push_str(declaration);
-            text.push('\n');
-        }
-        for global in &module.globals {
-            text.push_str(global);
-            text.push('\n');
-        }
-        for helper in &module.helpers {
-            text.push('\n');
-            text.push_str(&helper.text(gpu)?);
-        }
-        for body in &bodies {
-            text.push('\n');
-            text.push_str(body);
-        }
-        let kernels = stages
-            .iter()
-            .map(|s| Ok((s.entry.clone(), literal_workgroup(&s.launch)?)))
-            .collect::<Result<Vec<_>, PrintError>>()?;
-        if let Some(marking) = gpu.kernel_marking(&kernels) {
-            text.push('\n');
-            text.push_str(&marking);
-        }
-        if let Some(line) = gpu.unlowered_private_memory(&text) {
-            return Err(internal(format!("private memory left unlowered: {line}")));
-        }
+        let (text, stages) = self.print_module(&[program], target)?;
         Ok(Printed {
             artifact: Artifact::Text(text),
             stages,
