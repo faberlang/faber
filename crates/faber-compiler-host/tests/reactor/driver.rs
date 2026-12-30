@@ -2,17 +2,14 @@
 //! Queue only wakeups, never scan the suspended population.
 use faber::frame::{Cancellation, DispatchError, HostDispatch, ResponseSender, SermoRequest};
 use faber::{FaberZero, Valor};
+use faber_compiler_host::hosted::driver::{HostedDriver, SessionHandle, SessionPoll};
 use faber_compiler_host::hosted::{COMPLETE_ROUTE, HostedSession};
 use faber_compiler_host::{
     INBOX_DRAIN_ROUTE, INBOX_WAIT_ROUTE, TASKS_SUBMIT_ROUTE, TOOLS_LIST_ROUTE,
 };
 use faber_gen_agent::{agent, config::Config};
 use std::collections::HashMap;
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
-use std::task::{Context, Poll, Wake, Waker};
 
 pub struct Ticket {
     pub session: usize,
@@ -26,7 +23,7 @@ impl Ticket {
     }
 }
 pub enum Event {
-    Poll(usize),
+    Poll,
     Post(Ticket, String),
     Batch(Ticket, String),
     Wait(Ticket),
@@ -34,18 +31,7 @@ pub enum Event {
 struct Host {
     id: usize,
     events: mpsc::Sender<Event>,
-    queued: AtomicBool,
     catalog: Arc<str>,
-}
-impl Wake for Host {
-    fn wake(self: Arc<Self>) {
-        self.wake_by_ref();
-    }
-    fn wake_by_ref(self: &Arc<Self>) {
-        if !self.queued.swap(true, Ordering::AcqRel) {
-            drop(self.events.send(Event::Poll(self.id)));
-        }
-    }
 }
 impl HostDispatch for Host {
     fn start(
@@ -78,14 +64,12 @@ impl HostDispatch for Host {
         Ok(())
     }
 }
-struct Session {
-    host: Arc<Host>,
-    body: HostedSession,
-}
 pub struct Driver {
     tx: mpsc::Sender<Event>,
     pub events: mpsc::Receiver<Event>,
-    sessions: HashMap<usize, Session>,
+    sessions: HashMap<usize, SessionHandle>,
+    ids: HashMap<SessionHandle, usize>,
+    driver: HostedDriver,
     pub polls: usize,
     pub peak: usize,
     pub frame_bytes: usize,
@@ -93,10 +77,16 @@ pub struct Driver {
 impl Driver {
     pub fn new() -> Self {
         let (tx, events) = mpsc::channel();
+        let wake_tx = tx.clone();
+        let driver = HostedDriver::new(200_000, move || {
+            drop(wake_tx.send(Event::Poll));
+        });
         Self {
             tx,
             events,
             sessions: HashMap::new(),
+            ids: HashMap::new(),
+            driver,
             polls: 0,
             peak: 0,
             frame_bytes: 0,
@@ -118,42 +108,33 @@ impl Driver {
         let host = Arc::new(Host {
             id,
             events: self.tx.clone(),
-            queued: AtomicBool::new(false),
             catalog,
         });
-        host.wake_by_ref();
         let body = agent::run(cfg);
         self.frame_bytes = std::mem::size_of_val(&body);
-        let session = Session {
-            body: HostedSession::new(host.clone(), body),
-            host,
-        };
-        assert!(self.sessions.insert(id, session).is_none());
+        let handle = self.driver.admit(HostedSession::new(host, body)).unwrap();
+        assert!(self.sessions.insert(id, handle).is_none());
+        assert!(self.ids.insert(handle, id).is_none());
         self.peak = self.peak.max(self.sessions.len());
     }
     pub fn cancel(&mut self, ticket: Ticket) {
-        let session = self.sessions.remove(&ticket.session).unwrap();
-        drop(session);
+        let handle = self.sessions.remove(&ticket.session).unwrap();
+        self.ids.remove(&handle);
+        assert!(self.driver.cancel(handle));
         assert!(ticket.cancellation.is_cancelled());
         assert!(ticket.sender.item(Valor::Textus("late".into())).is_err());
     }
-    pub fn step(&mut self, id: usize) -> bool {
-        let Some(session) = self.sessions.get_mut(&id) else {
-            return false;
-        };
+    pub fn step(&mut self) -> Option<usize> {
         self.polls += 1;
-        session.host.queued.store(false, Ordering::Release);
-        let waker = Waker::from(session.host.clone());
-        let Poll::Ready(outcome) =
-            Pin::new(&mut session.body).poll(&mut Context::from_waker(&waker))
-        else {
-            return false;
+        let (handle, SessionPoll::Complete(outcome)) = self.driver.poll_next()? else {
+            return None;
         };
+        let id = self.ids.remove(&handle).unwrap();
         assert_eq!(outcome.result, Ok(0), "session {id}");
         assert_eq!(outcome.stdout.trim(), format!("done-{id}"));
         assert!(outcome.stderr.is_empty());
         self.sessions.remove(&id);
-        true
+        Some(id)
     }
     pub fn len(&self) -> usize {
         self.sessions.len()

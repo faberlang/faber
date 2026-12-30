@@ -5,6 +5,8 @@
 mod driver;
 #[path = "reactor/history.rs"]
 mod history;
+#[path = "reactor/scheduler.rs"]
+mod scheduler;
 #[path = "reactor/transport.rs"]
 mod transport;
 use driver::{Driver, Event, Ticket};
@@ -172,8 +174,8 @@ fn run(tree: &Tree, width: usize, cancel_every: usize, hold_ms: usize) {
             };
             progress = true;
             match event {
-                Event::Poll(id) => {
-                    if driver.step(id) {
+                Event::Poll => {
+                    if let Some(id) = driver.step() {
                         completed += 1;
                         if id >= tree.parents {
                             finish_child(&mut parents, tree, id);
@@ -301,7 +303,14 @@ fn run(tree: &Tree, width: usize, cancel_every: usize, hold_ms: usize) {
         tree.parents * 3 + (children.len() - cancelled) * 2
     );
     assert_eq!(http.received, http.sent);
-    assert!(http.idle() && driver.events.try_recv().is_err());
+    while let Ok(event) = driver.events.try_recv() {
+        assert!(
+            matches!(event, Event::Poll),
+            "unexpected event after completion"
+        );
+        assert!(driver.step().is_none());
+    }
+    assert!(http.idle());
     eprintln!(
         "completed={completed} cancelled={cancelled} peak={} http={} max_inflight={} polls={} shared_bytes={} elapsed_ms={}",
         driver.peak,
@@ -314,6 +323,7 @@ fn run(tree: &Tree, width: usize, cancel_every: usize, hold_ms: usize) {
 }
 #[test]
 fn generated_sessions_share_reactors() {
+    scheduler::exercise();
     let tree = Tree {
         parents: setting("AGENT_PARENTS", 3),
         fanout: setting("AGENT_FANOUT", 4),
