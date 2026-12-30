@@ -626,6 +626,7 @@ fn scalar_carriers_reject_access_markers() {
     let ranged = types.ranged_int(IntPolicy::Trapping, NumericWidth::I8, -4, 4);
     let policy_float = types.intern(Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32));
     let sized_instans = types.sized_instans(InstansPrecision::Millis);
+    let rational = types.rational();
     let alias_i32 = types.intern(Type::Alias(DefId(77), i32));
     for scalar in [
         i32,
@@ -636,6 +637,7 @@ fn scalar_carriers_reject_access_markers() {
         ranged,
         policy_float,
         sized_instans,
+        rational,
         alias_i32,
     ] {
         assert!(types.is_scalar_for_access_marker(scalar), "{scalar:?}");

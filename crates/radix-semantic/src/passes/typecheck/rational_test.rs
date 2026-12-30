@@ -353,3 +353,125 @@ fn rational_conversions_and_explicit_rounding() {
         DiagnosticId::FailableConversionRequiresHandler,
     );
 }
+
+#[test]
+fn rational_one_arg_methods_match_scalar_argument_marker_contract() {
+    fn error_diags(source: &str) -> Vec<(Option<DiagnosticId>, &str)> {
+        let fixture = analyze_source_la(source);
+        fixture
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .map(|d| {
+                (
+                    d.diagnostic_id,
+                    &source[d.span.start as usize..d.span.end as usize],
+                )
+            })
+            .collect()
+    }
+
+    // Baseline scalar intrinsic contract on `i64.minimus(...)`.
+    assert_eq!(
+        error_diags("functio f(i64 a, i64 b) → i64 { redde a.minimus(varia b) }"),
+        vec![(Some(DiagnosticId::CallMarkerOnReadOnly), "varia b")]
+    );
+    assert_eq!(
+        error_diags("functio f(i64 a, i64 b) → i64 { redde a.minimus(copy b) }"),
+        vec![(Some(DiagnosticId::ScalarAccessMarker), "b")]
+    );
+    assert_eq!(
+        error_diags("functio f(i64 a, i64 b) → i64 { redde a.minimus(own b) }"),
+        vec![(Some(DiagnosticId::OwnArgumentUnmarkedParameter), "b")]
+    );
+
+    // Ordinary rational peers (arithmetic and extrema).
+    for method in [
+        "addita",
+        "subtracta",
+        "multiplicata",
+        "divisa",
+        "minimus",
+        "maximus",
+    ] {
+        let mut_src = format!(
+            "functio f(rationalis a, rationalis b) → rationalis {{ redde a.{method}(varia b) }}"
+        );
+        assert_eq!(
+            error_diags(&mut_src),
+            vec![(Some(DiagnosticId::CallMarkerOnReadOnly), "varia b")],
+            "{mut_src}"
+        );
+        let copy_src = format!(
+            "functio f(rationalis a, rationalis b) → rationalis {{ redde a.{method}(copy b) }}"
+        );
+        assert_eq!(
+            error_diags(&copy_src),
+            vec![(Some(DiagnosticId::ScalarAccessMarker), "b")],
+            "{copy_src}"
+        );
+        let own_src = format!(
+            "functio f(rationalis a, rationalis b) → rationalis {{ redde a.{method}(own b) }}"
+        );
+        assert_eq!(
+            error_diags(&own_src),
+            vec![(Some(DiagnosticId::OwnArgumentUnmarkedParameter), "b")],
+            "{own_src}"
+        );
+    }
+
+    // Integer-widened rational peer arguments.
+    assert_eq!(
+        error_diags("functio f(rationalis a, i64 n) → rationalis { redde a.addita(varia n) }"),
+        vec![(Some(DiagnosticId::CallMarkerOnReadOnly), "varia n")]
+    );
+    assert_eq!(
+        error_diags("functio f(rationalis a, i64 n) → rationalis { redde a.addita(copy n) }"),
+        vec![(Some(DiagnosticId::ScalarAccessMarker), "n")]
+    );
+    assert_eq!(
+        error_diags("functio f(rationalis a, i64 n) → rationalis { redde a.addita(own n) }"),
+        vec![(Some(DiagnosticId::OwnArgumentUnmarkedParameter), "n")]
+    );
+
+    // Integer exponent on `power` (parameter and constant literal).
+    assert_eq!(
+        error_diags("functio f(rationalis a, i64 n) → rationalis { redde a.power(varia n) }"),
+        vec![(Some(DiagnosticId::CallMarkerOnReadOnly), "varia n")]
+    );
+    assert_eq!(
+        error_diags("functio f(rationalis a, i64 n) → rationalis { redde a.power(copy n) }"),
+        vec![(Some(DiagnosticId::ScalarAccessMarker), "n")]
+    );
+    assert_eq!(
+        error_diags("functio f(rationalis a) → rationalis { redde a.power(copy 2) }"),
+        vec![(Some(DiagnosticId::ScalarAccessMarker), "2")]
+    );
+    assert_eq!(
+        error_diags("functio f(rationalis a, i64 n) → rationalis { redde a.power(own n) }"),
+        vec![(Some(DiagnosticId::OwnArgumentUnmarkedParameter), "n")]
+    );
+    assert_eq!(
+        error_diags(
+            "functio f(rationalis a) → rationalis { varia i64 n ← 2\n sit rationalis c ← a.power(own n)\n redde c + n }"
+        ),
+        vec![(Some(DiagnosticId::UseAfterOwn), "n")]
+    );
+
+    // Optional `ref` read marker remains accepted on peers and exponents.
+    for source in [
+        "functio f(rationalis a, rationalis b) → rationalis { redde a.addita(de b) }",
+        "functio f(rationalis a, i64 n) → rationalis { redde a.power(de n) }",
+    ] {
+        assert_accepts_la(source);
+    }
+
+    // Wrong arity on one-argument methods keeps `WrongNumberOfArguments`.
+    for source in [
+        "functio f(rationalis a) → rationalis { redde a.addita() }",
+        "functio f(rationalis a, rationalis b) → rationalis { redde a.minimus(b, b) }",
+        "functio f(rationalis a, i64 n) → rationalis { redde a.power(n, n) }",
+    ] {
+        assert_rejects_with_id_la(source, DiagnosticId::WrongNumberOfArguments);
+    }
+}

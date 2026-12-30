@@ -344,6 +344,7 @@ impl TypeChecker<'_> {
                     self.invalid_operand_types(DiagnosticId::WrongNumberOfArguments, span);
                     return Some(self.error_type);
                 }
+                super::intrinsic_arg_markers::normalize_intrinsic_call_arg_markers(self, args);
                 let arg_ty = self.check_expr_with_expected(&mut args[0].expr, Some(rational_ty));
                 if !self.types.equals(arg_ty, self.error_type) {
                     if self.is_rational_type(arg_ty) {
@@ -371,6 +372,7 @@ impl TypeChecker<'_> {
                 }
                 let inf_ty = self.inf_type();
                 let hint = super::integer_range::is_const_int(&args[0].expr).then_some(inf_ty);
+                super::intrinsic_arg_markers::normalize_intrinsic_call_arg_markers(self, args);
                 let arg_ty = self.check_expr_with_expected(&mut args[0].expr, hint);
                 if !self.types.equals(arg_ty, self.error_type) {
                     if !self.is_rational_integer_component(arg_ty) {
