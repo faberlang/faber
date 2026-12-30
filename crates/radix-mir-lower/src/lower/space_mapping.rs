@@ -4,6 +4,7 @@ use radix_hir::HirCallArg;
 
 use radix_types::space_count::SpaceCount;
 use radix_types::space_mapping::{SpaceMappingOperands, count_at_least, mapping_operands, numeric_count};
+use radix_types::space_mapping_device::{MappingSource, classify_mapping};
 
 // Indexed ordinals below this bound have only one possibly nonzero digit
 // whenever the exact output radix is known to be at least this large.
@@ -15,6 +16,19 @@ enum MappingOutputs {
 }
 
 impl FunctionBuilder<'_> {
+    fn refuse_device_mapping(
+        &mut self,
+        space: &radix_types::SpaceRef,
+        source: MappingSource,
+        span: Span,
+        operation: &'static str,
+    ) {
+        let class = classify_mapping(space, source, self.types);
+        let mut error = MirError::not_yet(span, operation);
+        error.message = format!("unsupported MIR lowering: {operation} ({})", class.label());
+        self.errors.push(error);
+    }
+
     fn mapping_info(
         &mut self,
         space: &radix_types::SpaceRef,
@@ -116,8 +130,7 @@ impl FunctionBuilder<'_> {
         space: &radix_types::SpaceRef,
     ) -> Option<MirOperand> {
         if self.is_device_lowering() {
-            self.errors
-                .push(MirError::not_yet(expr.span, "device closure-backed mapping"));
+            self.refuse_device_mapping(space, MappingSource::Closure, expr.span, "device closure-backed mapping");
             return None;
         }
         let Some((domain, codomain)) = radix_hir::mapping_closure::mapping_operands(space, self.types) else {
@@ -337,8 +350,7 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         if self.is_device_lowering() {
-            self.errors
-                .push(MirError::not_yet(expr.span, "device mapping point lookup"));
+            self.refuse_device_mapping(space, MappingSource::OrdinalTable, expr.span, "device mapping point lookup");
             return None;
         }
         let (_, inputs, outputs) = self.mapping_info(space, expr.span)?;
@@ -360,8 +372,19 @@ impl FunctionBuilder<'_> {
 
     pub(super) fn lower_mapping_inverse(&mut self, point: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
         if self.is_device_lowering() {
-            self.errors
-                .push(MirError::not_yet(expr.span, "device mapping point ordinal"));
+            if let Some(ty) = point.ty
+                && let Type::Point(space) = self.normalized_type(ty).clone()
+            {
+                self.refuse_device_mapping(
+                    &space,
+                    MappingSource::OrdinalTable,
+                    expr.span,
+                    "device mapping point ordinal",
+                );
+            } else {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "device mapping point ordinal"));
+            }
             return None;
         }
         let point_ty = self.expr_ty(point)?;
@@ -750,8 +773,19 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         if self.is_device_lowering() {
-            self.errors
-                .push(MirError::not_yet(expr.span, "device mapping application"));
+            if let Some(ty) = callee.ty
+                && let Type::Point(space) = self.normalized_type(ty).clone()
+            {
+                self.refuse_device_mapping(
+                    &space,
+                    MappingSource::OrdinalTable,
+                    expr.span,
+                    "device mapping application",
+                );
+            } else {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "device mapping application"));
+            }
             return None;
         }
         let callee_ty = self.expr_ty(callee)?;
@@ -767,8 +801,17 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         if self.is_device_lowering() {
-            self.errors
-                .push(MirError::not_yet(expr.span, "device mapping application"));
+            if let Type::Point(space) = self.normalized_type(callee_ty.semantic_id()).clone() {
+                self.refuse_device_mapping(
+                    &space,
+                    MappingSource::OrdinalTable,
+                    expr.span,
+                    "device mapping application",
+                );
+            } else {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "device mapping application"));
+            }
             return None;
         }
         let Type::Point(space) = self.normalized_type(callee_ty.semantic_id()).clone() else {

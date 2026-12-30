@@ -458,7 +458,11 @@ fn mapping_space(space: &radix_types::SpaceRef, types: &radix_types::TypeTable) 
     }
 }
 
-fn mapping_point_type(ty: radix_types::TypeId, types: &radix_types::TypeTable) -> bool {
+fn visit_mapping_refs(
+    ty: radix_types::TypeId,
+    types: &radix_types::TypeTable,
+    visit: &mut impl FnMut(&radix_types::SpaceRef) -> bool,
+) -> bool {
     let mut pending = vec![ty];
     let mut seen = std::collections::HashSet::new();
     while let Some(id) = pending.pop() {
@@ -466,8 +470,16 @@ fn mapping_point_type(ty: radix_types::TypeId, types: &radix_types::TypeTable) -
             continue;
         }
         match types.get(id) {
-            radix_types::Type::Space(def) if types.space_mapping(*def).is_some() => return true,
-            radix_types::Type::Point(space) if mapping_space(space, types) => return true,
+            radix_types::Type::Space(def) if types.space_mapping(*def).is_some() => {
+                if !visit(&radix_types::SpaceRef::Named(*def)) {
+                    return true;
+                }
+            }
+            radix_types::Type::Point(space) if mapping_space(space, types) => {
+                if !visit(space) {
+                    return true;
+                }
+            }
             radix_types::Type::Alias(_, inner)
             | radix_types::Type::Array(inner)
             | radix_types::Type::Queue(inner)
@@ -504,6 +516,41 @@ fn mapping_point_type(ty: radix_types::TypeId, types: &radix_types::TypeTable) -
         }
     }
     false
+}
+
+fn mapping_point_type(ty: radix_types::TypeId, types: &radix_types::TypeTable) -> bool {
+    visit_mapping_refs(ty, types, &mut |_| false)
+}
+
+/// Classify all mapping types reachable from a MIR function's signature,
+/// locals, and temporaries using the shared bounded-table classifier.
+///
+/// This inspects the type-level ordinal-table layout only; it does not prove
+/// that a runtime point value is not closure-backed and does not relax
+/// [`reject_mapping_values`].
+#[must_use]
+pub fn classify_function_mappings(
+    function: &radix_mir::MirFunction,
+    types: &radix_types::TypeTable,
+) -> Vec<radix_types::space_mapping_device::MappingDeviceClass> {
+    let mut classes = Vec::new();
+    let mut record = |space: &radix_types::SpaceRef| {
+        classes.push(radix_types::space_mapping_device::classify_mapping(
+            space,
+            radix_types::space_mapping_device::MappingSource::OrdinalTable,
+            types,
+        ));
+        true
+    };
+    for ty in std::iter::once(function.return_ty)
+        .chain(function.error_ty)
+        .chain(function.params.iter().map(|param| param.ty))
+        .chain(function.locals.iter().map(|local| local.ty))
+        .chain(function.temps.iter().map(|temp| temp.ty))
+    {
+        visit_mapping_refs(ty.semantic_id(), types, &mut record);
+    }
+    classes
 }
 
 fn function_has_mapping_value(

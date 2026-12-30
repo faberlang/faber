@@ -82,6 +82,8 @@ pub mod space_count;
 pub mod space_expr;
 /// Finite mapping member-count resolution.
 pub mod space_mapping;
+/// Pre-lowering device classification for bounded finite mappings.
+pub mod space_mapping_device;
 pub mod space_mapping_point;
 
 /// Strongly connected components of declaration graphs keyed by definition identity.
