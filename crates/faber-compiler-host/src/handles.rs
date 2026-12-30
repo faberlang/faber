@@ -75,13 +75,18 @@ impl AgentHandle {
 }
 
 fn allocate_from(counter: &AtomicU32, kind: HandleKind) -> Result<AgentHandle, String> {
+    allocate_with_limit(counter, kind, INDEX_MASK)
+}
+
+fn allocate_with_limit(
+    counter: &AtomicU32,
+    kind: HandleKind,
+    limit: u32,
+) -> Result<AgentHandle, String> {
+    debug_assert!(limit <= INDEX_MASK);
     let index = counter
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
-            if next <= INDEX_MASK {
-                Some(next + 1)
-            } else {
-                None
-            }
+            if next <= limit { Some(next + 1) } else { None }
         })
         .map_err(|_| "handle indices exhausted".to_owned())?;
     AgentHandle::try_from((u32::from(kind.tag()) << 24) | index)
