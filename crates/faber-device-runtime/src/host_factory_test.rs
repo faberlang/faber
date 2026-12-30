@@ -718,3 +718,62 @@ fn capability_provider_preserves_discovery_and_admission_facts() {
         CapabilityBackend::Unavailable("cuda runtime not registered".into())
     );
 }
+
+#[test]
+fn admit_opened_retains_capability_provider_from_opened_session() {
+    use faber_leaf::machine_capability::CapabilityBackend;
+
+    let snapshot = metal_snapshot_with_health(
+        Some("admitted-metal"),
+        DeviceHealth::Healthy,
+        4096,
+        true,
+        Some(2048),
+    );
+    let mut registry = registry_with_fake_metal(snapshot);
+    let opened = open_device_selection(
+        &mut registry,
+        DeviceSelection::Metal,
+        true,
+        BudgetRequest::Derived,
+        CpuDeviceShape::default(),
+    )
+    .expect("open succeeds")
+    .expect("metal device admitted");
+    let receipt = discovery_receipt(&opened).render();
+
+    let admitted = crate::session::AdmittedDeviceSession::admit_opened(
+        std::path::Path::new("admit-cap.fab"),
+        opened,
+        receipt,
+        std::time::Instant::now(),
+    )
+    .expect("admit_opened succeeds");
+    let provider = admitted
+        .capability_provider
+        .expect("admit_opened retains capability provider");
+    let report = provider();
+
+    let CapabilityBackend::Devices(metal) = report.metal else {
+        panic!("expected admitted metal device row");
+    };
+    assert_eq!(metal.len(), 1);
+    assert_eq!(metal[0].device_model.as_deref(), Some("admitted-metal"));
+    assert_eq!(metal[0].active, Some(true));
+    assert_eq!(metal[0].api_total_bytes, 4096);
+    assert_eq!(metal[0].available_bytes, Some(2048));
+    assert!(metal[0].unified_memory);
+
+    assert_eq!(
+        report.cpu,
+        CapabilityBackend::Unavailable("cpu not sampled by admitted session".into())
+    );
+    assert_eq!(
+        report.cuda,
+        CapabilityBackend::Unavailable("cuda not sampled by admitted session".into())
+    );
+    assert_eq!(
+        report.amd,
+        CapabilityBackend::Unavailable("amd not sampled by admitted session".into())
+    );
+}

@@ -80,6 +80,8 @@ pub struct AdmittedDeviceSession {
     pub providers_none: bool,
     /// Configured stream backing limit; `None` keeps streaming admission off.
     pub stream_chunk_bytes: Option<std::num::NonZeroU64>,
+    /// Point-in-time capability provider captured from the opened session without re-probing.
+    pub capability_provider: Option<faber_leaf::machine_capability::CapabilityProvider>,
 }
 
 impl AdmittedDeviceSession {
@@ -150,6 +152,10 @@ impl AdmittedDeviceSession {
         };
         let device = (class, *opened.device.capabilities());
         let min_budget_bytes = opened.min_budget_bytes();
+        let capability_sample = crate::capability_provider::from_opened(&opened);
+        let capability_provider = Some(crate::capability_provider::provider(move || {
+            capability_sample.clone()
+        }));
         let session = DeviceSession::from_opened(opened)
             .map_err(|error| vec![host_error_diagnostic(&error)])?;
         let admit_ns = elapsed_nanoseconds(admit_start.elapsed())
@@ -166,6 +172,7 @@ impl AdmittedDeviceSession {
             stream_chunk_bytes: None,
             min_budget_bytes,
             partition_count,
+            capability_provider,
         })
     }
 }
