@@ -316,7 +316,7 @@ fn fake_faber(dir: &Path, behavior: &str) -> PathBuf {
         "run" => "#!/bin/sh\necho hello\nexit 0\n",
         // `faber test` answers with a JSON report (one passed, one blocked); `run` prints hello.
         "run-and-test" => {
-            "#!/bin/sh\nif [ \"$1\" = test ]; then printf '%s\\n' \"$*\" > \"$PWD/test-argv\"; echo '{\"passed\":1,\"failed\":0,\"skipped\":0,\"blocked\":1,\"cases\":[{\"name\":\"draws\",\"status\":\"blocked\",\"reason\":\"refused by name\"}]}'; exit 1; fi\necho hello\nexit 0\n"
+            "#!/bin/sh\nif [ \"$1\" = test ]; then printf '%s\\n' \"$*\" > \"$PWD/test-argv\"; echo '{\"passed\":1,\"failed\":0,\"skipped\":0,\"blocked\":1,\"cases\":[{\"name\":\"ok\",\"status\":\"passed\"},{\"name\":\"draws\",\"status\":\"blocked\",\"reason\":\"refused by name\"}]}'; exit 1; fi\necho hello\nexit 0\n"
         }
         "runtime-exit-with-code" => {
             "#!/bin/sh\necho E0555\necho 'error: signatus index outside the list' >&2\nexit 70\n"

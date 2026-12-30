@@ -8,8 +8,10 @@
 //!
 //! The run uses `--forbid-only`, so an `only` (`solum`) test fails instead of silently hiding the
 //! others, and `faber test` itself refuses `flaky` and `bench`. A skipped test is counted as
-//! skipped, never as a pass. Any failed or blocked test, or a test section that does not run at
-//! all, fails the case; the program's own judgement is kept beside it.
+//! skipped, never as a pass; a report with only skipped tests records `status: "skipped"` and
+//! `executed: 0` without treating them as executed coverage. Any failed or blocked test,
+//! contradictory subprocess status, malformed report, or a test section that does not run at all
+//! fails the case; the program's own judgement is kept beside it.
 
 use super::Case;
 use super::shared::run_bounded;
@@ -26,6 +28,25 @@ pub(super) struct TestRun {
     /// The first failed or blocked test, as `test "<name>": <reason>`.
     first_failure: Option<String>,
     argv: Vec<String>,
+}
+
+impl TestRun {
+    fn status(&self) -> &'static str {
+        if self.failed > 0 {
+            "failed"
+        } else if self.blocked > 0 {
+            "blocked"
+        } else if self.passed > 0 {
+            "passed"
+        } else {
+            "skipped"
+        }
+    }
+
+    /// Completed executions (`passed + failed`), excluding skipped and blocked entries.
+    fn executed(&self) -> u64 {
+        self.passed + self.failed
+    }
 }
 
 /// Arguments after the `faber` executable for a case's test step.
@@ -71,11 +92,7 @@ pub(super) fn run_input(
     command.args(&args).current_dir(dir);
     let output = run_bounded(&mut command, Stdio::null(), timeout)
         .map_err(|error| error.describe("faber test"))?;
-    let status = output
-        .status
-        .code()
-        .map_or_else(|| "a signal".to_owned(), |code| format!("exit {code}"));
-    parse_report(&output.stdout, &output.stderr, &status, argv)
+    parse_report(&output.stdout, &output.stderr, output.status.code(), argv)
 }
 
 /// Run a unified test step with the same bounded streams and process controls as program runs.
@@ -112,29 +129,16 @@ pub(super) fn run_isolated_input(
         super::isolation::RunOutcome::Exited { code } => code,
         other => return Err(format!("faber test: {other:?}")),
     };
-    let report = parse_report(
-        &output.stdout,
-        &output.stderr,
-        &format!("exit {code}"),
-        argv,
-    )?;
-    if code != 0 && report.failed + report.blocked == 0 {
-        return Err(format!(
-            "faber test exited {code} without reporting a failure"
-        ));
-    }
-    if report.passed + report.failed + report.skipped + report.blocked == 0 {
-        return Err("faber test reported no tests".to_owned());
-    }
-    Ok(report)
+    parse_report(&output.stdout, &output.stderr, Some(code), argv)
 }
 
 fn parse_report(
     stdout: &[u8],
     stderr: &[u8],
-    status: &str,
+    exit_code: Option<i32>,
     argv: Vec<String>,
 ) -> Result<TestRun, String> {
+    let status = exit_code.map_or_else(|| "a signal".to_owned(), |code| format!("exit {code}"));
     let report: Value = serde_json::from_slice(stdout).map_err(|_| {
         let stderr = String::from_utf8_lossy(stderr);
         let first = stderr
@@ -143,27 +147,123 @@ fn parse_report(
             .unwrap_or("");
         format!("tests did not run ({status}): {first}")
     })?;
-    let count = |key: &str| report[key].as_u64().unwrap_or(0);
-    let first_failure = report["cases"].as_array().and_then(|cases| {
-        cases.iter().find_map(|test| {
-            let status = test["status"].as_str()?;
-            (status == "failed" || status == "blocked").then(|| {
-                format!(
-                    "test \"{}\": {}",
-                    test["name"].as_str().unwrap_or("?"),
-                    test["reason"].as_str().unwrap_or(status)
-                )
-            })
-        })
-    });
+    let malformed = |detail: String| format!("malformed faber test report ({status}): {detail}");
+    let object = report
+        .as_object()
+        .ok_or_else(|| malformed("expected JSON object".to_owned()))?;
+    let count = |key: &str| {
+        object
+            .get(key)
+            .and_then(Value::as_u64)
+            .ok_or_else(|| malformed(format!("missing or invalid \"{key}\" count")))
+    };
+    let passed = count("passed")?;
+    let failed = count("failed")?;
+    let skipped = count("skipped")?;
+    let blocked = count("blocked")?;
+    let total = passed
+        .checked_add(failed)
+        .and_then(|sum| sum.checked_add(skipped))
+        .and_then(|sum| sum.checked_add(blocked))
+        .ok_or_else(|| malformed("test count overflow".to_owned()))?;
+    let (case_counts, first_failure) = parse_cases(object, &malformed)?;
+    if case_counts != (passed, failed, skipped, blocked) {
+        let (case_passed, case_failed, case_skipped, case_blocked) = case_counts;
+        return Err(malformed(format!(
+            "case status counts ({case_passed} passed, {case_failed} failed, {case_skipped} skipped, {case_blocked} blocked) do not match summary ({passed} passed, {failed} failed, {skipped} skipped, {blocked} blocked)"
+        )));
+    }
+    if let Some(success_value) = object.get("success") {
+        let success = success_value
+            .as_bool()
+            .ok_or_else(|| malformed("invalid \"success\" flag".to_owned()))?;
+        let expected_success = total > 0 && failed + blocked == 0;
+        if success != expected_success {
+            return Err(malformed(format!(
+                "\"success\" is {success} but counts imply {expected_success}"
+            )));
+        }
+    }
+    let Some(code) = exit_code else {
+        return Err("faber test terminated by a signal".to_owned());
+    };
+    let unsuccessful = failed + blocked;
+    if code != 0 && unsuccessful == 0 {
+        return Err(format!(
+            "faber test exited {code} without reporting a failure"
+        ));
+    }
+    if code == 0 && unsuccessful > 0 {
+        return Err(format!(
+            "faber test exited 0 despite reporting {failed} failed, {blocked} blocked"
+        ));
+    }
+    if total == 0 {
+        return Err("faber test reported no tests".to_owned());
+    }
     Ok(TestRun {
-        passed: count("passed"),
-        failed: count("failed"),
-        skipped: count("skipped"),
-        blocked: count("blocked"),
+        passed,
+        failed,
+        skipped,
+        blocked,
         first_failure,
         argv,
     })
+}
+
+fn parse_cases(
+    object: &serde_json::Map<String, Value>,
+    malformed: &impl Fn(String) -> String,
+) -> Result<((u64, u64, u64, u64), Option<String>), String> {
+    let cases = object
+        .get("cases")
+        .and_then(Value::as_array)
+        .ok_or_else(|| malformed("missing or invalid \"cases\" array".to_owned()))?;
+    let mut passed = 0_u64;
+    let mut failed = 0_u64;
+    let mut skipped = 0_u64;
+    let mut blocked = 0_u64;
+    let mut first_failure = None;
+    for test in cases {
+        let case_obj = test
+            .as_object()
+            .ok_or_else(|| malformed("case entry must be a JSON object".to_owned()))?;
+        let case_status = case_obj
+            .get("status")
+            .and_then(Value::as_str)
+            .ok_or_else(|| malformed("case entry missing string \"status\"".to_owned()))?;
+        match case_status {
+            "passed" => passed += 1,
+            "failed" => {
+                failed += 1;
+                if first_failure.is_none() {
+                    first_failure = Some(format_case_failure(case_obj, case_status));
+                }
+            }
+            "skipped" => skipped += 1,
+            "blocked" => {
+                blocked += 1;
+                if first_failure.is_none() {
+                    first_failure = Some(format_case_failure(case_obj, case_status));
+                }
+            }
+            other => {
+                return Err(malformed(format!("invalid case status \"{other}\"")));
+            }
+        }
+    }
+    Ok(((passed, failed, skipped, blocked), first_failure))
+}
+
+fn format_case_failure(case_obj: &serde_json::Map<String, Value>, status: &str) -> String {
+    format!(
+        "test \"{}\": {}",
+        case_obj.get("name").and_then(Value::as_str).unwrap_or("?"),
+        case_obj
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or(status)
+    )
 }
 
 /// Record the test step on the case row, and fail the case when a test failed or the tests did
@@ -172,6 +272,8 @@ pub(super) fn fold(row: &mut Value, run: Result<TestRun, String>) {
     let failure = match run {
         Ok(run) => {
             row["tests"] = json!({
+                "status": run.status(),
+                "executed": run.executed(),
                 "passed": run.passed,
                 "failed": run.failed,
                 "skipped": run.skipped,
@@ -187,7 +289,7 @@ pub(super) fn fold(row: &mut Value, run: Result<TestRun, String>) {
             })
         }
         Err(reason) => {
-            row["tests"] = json!({"error": reason});
+            row["tests"] = json!({"status": "error", "error": reason});
             Some(reason)
         }
     };
