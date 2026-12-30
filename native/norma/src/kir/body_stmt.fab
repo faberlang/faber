@@ -67,7 +67,9 @@ fn decode_store(sexp.Tree tree, signed p, body.Pending item, mut list<body.Pendi
         wu.fields(tree, p, ["target", "value", "width", "policy", "align"])
         d.align_bytes ← wu.alignment(tree, wu.field(tree, p, "align", 5))
 
-        if d.align_bytes ≽ 0 then d.align ← "Bytes"
+        if d.align_bytes ≽ 0 {
+            d.align ← "Bytes"
+        }
     }
 
     d.width ← wu.choice(tree, wu.field(tree, p, "width", count), ["W1", "W2", "W4"])

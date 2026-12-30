@@ -83,8 +83,8 @@ fn slot_kind_name(SlotKind kind) → string {
 @ public
 fn parse_slot_kind(string name) → SlotKind ∪ none {
     switch name {
-        case "local" then return SlotKind.Local
-        case "out-param" then return SlotKind.OutParam
+        case "local" then return Local
+        case "out-param" then return OutParam
         default then return null
     }
 }
@@ -101,9 +101,9 @@ fn entry_kind_name(EntryKind kind) → string {
 @ public
 fn parse_entry_kind(string name) → EntryKind ∪ none {
     switch name {
-        case "main" then return EntryKind.Main
-        case "test" then return EntryKind.Test
-        case "export" then return EntryKind.Export
+        case "main" then return Main
+        case "test" then return Test
+        case "export" then return Export
         default then return null
     }
 }
