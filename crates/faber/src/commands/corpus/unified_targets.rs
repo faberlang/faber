@@ -1342,7 +1342,10 @@ fn prepare_clif_jit_inner(
         )
     };
     #[cfg(not(all(feature = "run", feature = "device-runtime")))]
-    let (jit_result, capability_provider) = {
+    let (jit_result, capability_provider): (
+        _,
+        Option<faber_leaf::machine_capability::CapabilityProvider>,
+    ) = {
         let _ = (entry_path, device);
         (
             radix_mir_clif::emit_jit(validated, interner, &symbols),
