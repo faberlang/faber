@@ -14,7 +14,17 @@
 #[path = "engine_test.rs"]
 mod engine_test;
 
+#[cfg(test)]
+#[path = "readiness_test.rs"]
+mod readiness_test;
+
 use crate::deadline_heap::DeadlineHeap;
+#[cfg(test)]
+use crate::readiness::HubStats;
+use crate::readiness::{
+    ReadinessHub, RearmStatus, RegisterStatus, SubscriptionLease, SubscriptionMode, WakeBatch,
+    WakeTarget,
+};
 use crate::value::Reply;
 use faber_channel_wire::reactor::{Event, Reactor};
 use faber_channel_wire::sys::{close_fd, drain_wake, ignore_sigpipe, set_nonblocking};
@@ -178,6 +188,7 @@ pub(super) enum PoolCmd {
 pub(super) struct EventQueue {
     items: VecDeque<(Reply, usize)>,
     queued_bytes: usize,
+    readiness: ReadinessHub<()>,
 }
 
 impl EventQueue {
@@ -185,6 +196,7 @@ impl EventQueue {
         Self {
             items: VecDeque::new(),
             queued_bytes: 0,
+            readiness: ReadinessHub::new(),
         }
     }
 
@@ -219,6 +231,47 @@ impl EventQueue {
     pub(super) fn clear(&mut self) {
         self.items.clear();
         self.queued_bytes = 0;
+    }
+
+    /// Subscribe to queue readiness while holding the `EventQueue` mutex.
+    pub(super) fn subscribe(
+        &mut self,
+        mode: SubscriptionMode,
+        target: WakeTarget,
+    ) -> RegisterStatus {
+        let is_ready_now = !self.items.is_empty();
+        self.readiness
+            .register_and_recheck((), mode, target, is_ready_now)
+    }
+
+    /// Re-arm a persistent subscription while holding the `EventQueue` mutex.
+    pub(super) fn rearm(&mut self, lease: SubscriptionLease) -> RearmStatus {
+        let is_ready_now = !self.items.is_empty();
+        self.readiness.rearm(lease, is_ready_now)
+    }
+
+    /// Cancel a live readiness subscription while holding the `EventQueue` mutex.
+    pub(super) fn cancel(&mut self, lease: SubscriptionLease) -> bool {
+        self.readiness.cancel(lease)
+    }
+
+    /// Collect wake tickets for armed subscribers; flush strictly after unlocking.
+    pub(super) fn collect_ready(&mut self, batch: &mut WakeBatch) -> usize {
+        self.readiness.collect_key(&(), batch)
+    }
+
+    /// Close the current readiness hub epoch and rotate to a fresh hub so the
+    /// persistent singleton pool stays usable across shutdown/reset boundaries
+    /// while stale leases from the prior epoch are rejected by `hub_id`.
+    /// Flush `batch` strictly after unlocking.
+    pub(super) fn close_and_reset_readiness(&mut self, batch: &mut WakeBatch) -> usize {
+        let mut old_hub = std::mem::replace(&mut self.readiness, ReadinessHub::new());
+        old_hub.close(batch)
+    }
+
+    #[cfg(test)]
+    pub(super) const fn readiness_stats(&self) -> HubStats {
+        self.readiness.stats()
     }
 }
 
@@ -347,6 +400,7 @@ impl ManagedProc {
 struct PoolEngine {
     reactor: Reactor,
     events: Arc<(Mutex<EventQueue>, Condvar)>,
+    wake_batch: WakeBatch,
     procs: HashMap<u64, ManagedProc>,
     id_to_slot: HashMap<String, u64>,
     pending_reap: HashSet<u64>,
@@ -366,6 +420,7 @@ impl PoolEngine {
         Ok(Self {
             reactor,
             events,
+            wake_batch: WakeBatch::new(),
             procs: HashMap::new(),
             id_to_slot: HashMap::new(),
             pending_reap: HashSet::new(),
@@ -435,14 +490,20 @@ impl PoolEngine {
             .map(|deadline| duration_to_wait_ms(deadline.saturating_duration_since(now)))
     }
 
-    fn push_control_event(&self, item: Reply) {
+    fn push_control_events(&mut self, lagged: Option<Reply>, exit: Reply) {
         let (lock, cvar) = &*self.events;
         let mut guard = match lock.lock() {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
         };
-        guard.push(item, 128);
+        if let Some(lag) = lagged {
+            guard.push(lag, 128);
+        }
+        guard.push(exit, 128);
+        guard.collect_ready(&mut self.wake_batch);
         cvar.notify_all();
+        drop(guard);
+        self.wake_batch.flush();
     }
 
     fn emit_stream_chunk(&mut self, slot: u64, stream_name: &'static str, data: Vec<u8>) {
@@ -489,7 +550,10 @@ impl PoolEngine {
             ("data".to_owned(), Reply::Bytes(data)),
         ]);
         guard.push(item, data_bytes.saturating_add(128));
+        guard.collect_ready(&mut self.wake_batch);
         cvar.notify_all();
+        drop(guard);
+        self.wake_batch.flush();
     }
 
     fn spawn_proc(&mut self, spec: SpawnSpec) -> Result<Reply, String> {
@@ -911,8 +975,8 @@ impl PoolEngine {
             (proc.id.clone(), proc.pid, proc.seq_hi, lb, lc)
         };
 
-        if lagged_bytes > 0 {
-            self.push_control_event(Reply::Map(vec![
+        let lagged = (lagged_bytes > 0).then(|| {
+            Reply::Map(vec![
                 ("id".to_owned(), Reply::Str(id.clone())),
                 ("stream".to_owned(), Reply::Str("lagged".to_owned())),
                 ("seq".to_owned(), Reply::Int(i64::from(seq))),
@@ -924,16 +988,17 @@ impl PoolEngine {
                     "dropped_chunks".to_owned(),
                     Reply::Int(i64::try_from(lagged_chunks).unwrap_or(i64::MAX)),
                 ),
-            ]));
-        }
-        self.push_control_event(Reply::Map(vec![
+            ])
+        });
+        let exit = Reply::Map(vec![
             ("id".to_owned(), Reply::Str(id)),
             ("stream".to_owned(), Reply::Str("exit".to_owned())),
             ("seq".to_owned(), Reply::Int(i64::from(seq))),
             ("exit_code".to_owned(), Reply::Int(exit_code)),
             ("signal".to_owned(), Reply::Int(signal)),
             ("pid".to_owned(), Reply::Int(i64::from(pid))),
-        ]));
+        ]);
+        self.push_control_events(lagged, exit);
     }
 
     fn process_timers(&mut self, now: Instant) -> usize {
@@ -1114,7 +1179,10 @@ impl PoolEngine {
             Err(poisoned) => poisoned.into_inner(),
         };
         guard.clear();
+        guard.close_and_reset_readiness(&mut self.wake_batch);
         cvar.notify_all();
+        drop(guard);
+        self.wake_batch.flush();
     }
 
     fn handle_cmd(&mut self, cmd: PoolCmd) {

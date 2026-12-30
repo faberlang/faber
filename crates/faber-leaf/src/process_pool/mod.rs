@@ -13,6 +13,9 @@ mod engine;
 mod tests;
 
 use crate::error::LeafError;
+use crate::readiness::{
+    RearmStatus, RegisterStatus, SubscriptionLease, SubscriptionMode, WakeTarget,
+};
 use crate::value::{Arg, Reply};
 
 /// Route suffixes owned by the process pool under the `processus:` namespace.
@@ -33,6 +36,11 @@ pub(crate) const ROUTES: &[&str] = &[
 mod unix_client {
     use super::engine::{EventQueue, PoolCmd, SpawnSpec, run_pool_thread};
     use crate::error::LeafError;
+    #[cfg(test)]
+    use crate::readiness::HubStats;
+    use crate::readiness::{
+        RearmStatus, RegisterStatus, SubscriptionLease, SubscriptionMode, WakeTarget,
+    };
     use crate::value::{Arg, Reply};
     use faber_channel_wire::sys::{make_wake_pipe, trigger_wake};
     use std::os::unix::io::RawFd;
@@ -495,6 +503,62 @@ mod unix_client {
             }
         }
     }
+
+    const READINESS_ROUTE: &str = "processus:pool_next_events";
+
+    pub(super) fn subscribe_readiness(
+        mode: SubscriptionMode,
+        target: WakeTarget,
+    ) -> Result<RegisterStatus, LeafError> {
+        let pool = client(READINESS_ROUTE)?;
+        let (lock, _) = &*pool.events;
+        let mut guard = match lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        Ok(guard.subscribe(mode, target))
+    }
+
+    pub(super) fn rearm_readiness(lease: SubscriptionLease) -> Result<RearmStatus, LeafError> {
+        let pool = match POOL.get() {
+            Some(Ok(pool)) => pool,
+            Some(Err(msg)) => return Err(LeafError::unavailable(READINESS_ROUTE, msg.clone())),
+            None => return Ok(RearmStatus::Rejected),
+        };
+        let (lock, _) = &*pool.events;
+        let mut guard = match lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        Ok(guard.rearm(lease))
+    }
+
+    pub(super) fn cancel_readiness(lease: SubscriptionLease) -> Result<bool, LeafError> {
+        let pool = match POOL.get() {
+            Some(Ok(pool)) => pool,
+            Some(Err(msg)) => return Err(LeafError::unavailable(READINESS_ROUTE, msg.clone())),
+            None => return Ok(false),
+        };
+        let (lock, _) = &*pool.events;
+        let mut guard = match lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        Ok(guard.cancel(lease))
+    }
+
+    #[cfg(test)]
+    pub(super) fn readiness_stats() -> Option<HubStats> {
+        let Some(Ok(pool)) = POOL.get() else {
+            return None;
+        };
+        let (lock, _) = &*pool.events;
+        let guard = match lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        Some(guard.readiness_stats())
+    }
 }
 
 /// Look up the static route name owned by the process pool leaf.
@@ -527,3 +591,59 @@ pub(crate) fn reset_pool() {
 /// Non-Unix no-op reset stub.
 #[cfg(not(unix))]
 pub(crate) fn reset_pool() {}
+
+/// Subscribe to supervised process pool event-queue readiness.
+#[cfg(unix)]
+pub(crate) fn subscribe_readiness(
+    mode: SubscriptionMode,
+    target: WakeTarget,
+) -> Result<RegisterStatus, LeafError> {
+    unix_client::subscribe_readiness(mode, target)
+}
+
+/// Non-Unix stub rejecting pool readiness subscriptions with `Unavailable`.
+#[cfg(not(unix))]
+pub(crate) fn subscribe_readiness(
+    _mode: SubscriptionMode,
+    _target: WakeTarget,
+) -> Result<RegisterStatus, LeafError> {
+    Err(LeafError::unavailable(
+        "processus:pool_next_events",
+        "non-blocking process pool requires Unix",
+    ))
+}
+
+/// Re-arm a persistent supervised process pool readiness subscription.
+#[cfg(unix)]
+pub(crate) fn rearm_readiness(lease: SubscriptionLease) -> Result<RearmStatus, LeafError> {
+    unix_client::rearm_readiness(lease)
+}
+
+/// Non-Unix stub rejecting pool readiness re-arm with `Unavailable`.
+#[cfg(not(unix))]
+pub(crate) fn rearm_readiness(_lease: SubscriptionLease) -> Result<RearmStatus, LeafError> {
+    Err(LeafError::unavailable(
+        "processus:pool_next_events",
+        "non-blocking process pool requires Unix",
+    ))
+}
+
+/// Cancel a live supervised process pool readiness subscription.
+#[cfg(unix)]
+pub(crate) fn cancel_readiness(lease: SubscriptionLease) -> Result<bool, LeafError> {
+    unix_client::cancel_readiness(lease)
+}
+
+/// Non-Unix stub rejecting pool readiness cancellation with `Unavailable`.
+#[cfg(not(unix))]
+pub(crate) fn cancel_readiness(_lease: SubscriptionLease) -> Result<bool, LeafError> {
+    Err(LeafError::unavailable(
+        "processus:pool_next_events",
+        "non-blocking process pool requires Unix",
+    ))
+}
+
+#[cfg(all(test, unix))]
+pub(super) fn readiness_stats() -> Option<crate::readiness::HubStats> {
+    unix_client::readiness_stats()
+}
