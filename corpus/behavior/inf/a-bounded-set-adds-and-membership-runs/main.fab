@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-# A bounded `copia<numerus>` adds and answers membership from a `[1]`
+# A bounded `copia<signatus>` adds and answers membership from a `[1]`
 # literal initialization.
 
 incipit {

@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # A named function passed as an argument is a callable value the callee invokes:
-# a plain `(int) → int` parameter, and a failable `(int) → int ⇥ string`
+# a plain `(signed) → signed` parameter, and a failable `(signed) → signed ⇥ string`
 # parameter whose error the callee catches.
 fn twice(signed x) → signed {
     return x * 2

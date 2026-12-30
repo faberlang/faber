@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 # Extrema, abs and sign over mixed bounded and `inf` carriers: a bounded
-# `numerus` argument widens into an `inf` receiver method exactly.
+# `signatus` argument widens into an `inf` receiver method exactly.
 
 incipit {
     sit inf big ← 18446744073709551616

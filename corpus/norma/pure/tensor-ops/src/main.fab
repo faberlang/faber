@@ -10,9 +10,9 @@ import from "norma:console"
 # Pure-module proof for norma:tensor. The tensors are built with the language's
 # own conversion, then each wrapper is called with inferred type arguments.
 # `construct` takes its shape from the annotation of the store it feeds, with
-# the element type inferred or written (`construct<int>`). Where no annotation
+# the element type inferred or written (`construct<signed>`). Where no annotation
 # supplies the shape (an argument position), an explicit call writes the whole
-# shape behind the `size` marker (`construct<int, size [4]>`, or shape-only
+# shape behind the `size` marker (`construct<signed, size [4]>`, or shape-only
 # `construct<size [2, 2]>`).
 # Output must match under `faber run` and a `faber build` Rust binary.
 

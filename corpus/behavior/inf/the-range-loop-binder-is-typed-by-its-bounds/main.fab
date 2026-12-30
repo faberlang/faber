@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 # An `inf` bound gives an `inf` binder whose `+ step` is exact; bounded
-# bounds keep the `numerus` binder.
+# bounds keep the `signatus` binder.
 
 +++ faber test
 probandum "the range loop binder is typed by its bounds" {

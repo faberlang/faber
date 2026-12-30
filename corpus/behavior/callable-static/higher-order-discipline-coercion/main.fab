@@ -53,7 +53,7 @@ main {
     console.out ⇇ "§\n"(picked_fn(10))
     console.out ⇇ "§\n"(picked_closure(10))
 
-    # Unannotated mut keeps the plain (int) -> int function type so reassignment
+    # Unannotated mut keeps the plain (signed) -> signed function type so reassignment
     # to an impure callable stays valid.
     mut _ plain ← fn (signed x) → signed ∴ x + 1
     console.out ⇇ "§\n"(plain(10))

@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # A dynamic lockstep head computes its endpoints, so `limit - 1` is exact
-# `signed[128]` arithmetic narrowed into each walk's `int` counter carrier.
+# `signed[128]` arithmetic narrowed into each walk's `signed` counter carrier.
 fn walk(signed limit) → signed {
     mut signed out ← 0
 

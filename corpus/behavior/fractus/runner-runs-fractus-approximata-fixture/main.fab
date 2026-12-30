@@ -50,7 +50,7 @@ main {
     console.out ⇇ "§\n"(exact_promo)
 
     # Own-precision pin: both values round to 1.0 as f32 before isclose.
-    # Cross-width int≈ comparisons that need i128 smax stay off this clif path.
+    # Cross-width integer≈ comparisons that need i128 smax stay off this clif path.
     let f32 f32a ← 1.00000001 ∷ f32
     let f32 f32b ← 1.0 ∷ f32
     let bool fuzzy_f32 ← f32a ≈ f32b

@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # `text.split_n` walks `for exclusive limit - 1`, whose bound is `signed[128]`
-# exact arithmetic stored into the walk's `int` carrier. The clif backend used
+# exact arithmetic stored into the walk's `signed` carrier. The clif backend used
 # to refuse the whole imported module with `representation mismatch
 # WideInt(SignedBits(128)) to Int` before any of it ran.
 import from "norma:text"

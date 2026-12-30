@@ -11,7 +11,7 @@ diagnostics = ["E1765"]
 
 +++ faber
 importa ex "norma:console"
-# The exact total above i64::MAX is a cap-typed value; storing it into `int`
+# The exact total above i64::MAX is a cap-typed value; storing it into `signatus`
 # is the checked store.
 incipit {
     sit lista<signatus> a ← [9223372036854775807, 9223372036854775807]
