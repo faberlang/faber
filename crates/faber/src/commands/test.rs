@@ -30,6 +30,10 @@
 //! linking/validation, `proba` for per-attempt planning, and `package::clif_cases` for execution.
 
 use crate::cli::TestArgs;
+pub(super) use crate::test_selection::TestRunOptions;
+#[cfg(test)]
+use crate::test_selection::case_query_matches;
+use crate::test_selection::{case_matches_options, focused_cases};
 use faber_cli::exit_status;
 use faber_cli::input_shape::locale_without_package_error;
 use faber_cli::package;
@@ -48,46 +52,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::time::Instant;
 
-/// Normalized selection and execution policy shared by file and package routes.
-///
-/// Empty positive filter groups admit all cases; nonempty groups combine with AND, with OR inside
-/// each group. Focus selection is applied separately before these predicates. The CLI supplies
-/// validated timeouts and device settings; a plain `Default` is mainly useful to focused tests.
-#[derive(Debug, Clone, Default)]
-pub(super) struct TestRunOptions {
-    /// Positional and repeated positive queries combined with OR; empty imposes no query limit.
-    filters: Vec<String>,
-    /// Negative queries; any match excludes a case after the positive filters.
-    skips: Vec<String>,
-    /// Exact suite paths combined with OR; empty permits every suite.
-    suites: Vec<String>,
-    /// Exact source tags combined with OR; empty requires no tag.
-    tags: Vec<String>,
-    /// Optional exact source title restriction, independent of suite and query matching.
-    name: Option<String>,
-    /// Require whole title/display-path matches for unscoped queries instead of substrings.
-    exact: bool,
-    /// Inventory and report selection without MIR lowering or execution.
-    list: bool,
-    /// Force package-wide discovery (`--package`) even when `input` is a single source file.
-    package_wide: bool,
-    /// Stop execution after a failed or blocked case; unit failures produce a whole blocked report.
-    fail_fast: bool,
-    /// CLI `--test-timeout` wall-clock default (seconds) for cases without a
-    /// per-test `temporis` modifier. `None` supplies no wall deadline. The deadline is per
-    /// repetition, not per whole command, and an overrun case's process is killed.
-    default_timeout_secs: Option<u64>,
-    /// Maximum concurrent forked child processes per test unit (`>= 1`).
-    jobs: usize,
-    /// Expanded diagnostics by default, or the compact renderer requested by the CLI.
-    diagnostic_mode: radix::services::DiagnosticMode,
-    /// Optional diagnostic-language pack; `None` uses the renderer's default, not source locale.
-    diagnostics_locale_pack: Option<radix::module::locale::LocalePack>,
-}
-
 /// Wall observations kept outside proba's execution report for both reporting formats and stats.
 #[derive(Debug, Default)]
-pub(super) struct RunMetadata {
+pub(crate) struct RunMetadata {
     /// Case-batch milliseconds keyed by `result_key`; missing entries render as zero. Listing and
     /// synthesized unit-block reports have no entries. Equal display keys overwrite earlier times.
     durations_ms: HashMap<String, u128>,
@@ -1076,22 +1043,6 @@ fn record_case_results(
     stop
 }
 
-/// Recognize the resolved focus modifier without consulting names or diagnostic locale.
-fn is_solum_case(case: &TestCase) -> bool {
-    case.modifiers
-        .iter()
-        .any(|modifier| matches!(modifier, proba::ProbaModifierView::Only))
-}
-
-/// Retain only source-focused cases in inventory order; a requested focus with no marks is empty.
-fn focused_cases(cases: &[TestCase]) -> Vec<TestCase> {
-    cases
-        .iter()
-        .filter(|case| is_solum_case(case))
-        .cloned()
-        .collect()
-}
-
 /// Analyze the package once, establish package-wide focus, then list or run its test units.
 ///
 /// Source filters restrict loaded proba files; ordinary product sources remain available for
@@ -1183,7 +1134,7 @@ fn collect_listed_inventory_report(
     (report, false, RunMetadata::default())
 }
 
-pub(super) fn run_package_with_options(
+pub(crate) fn run_package_with_options(
     config: &Config,
     input: &Path,
     options: &TestRunOptions,
@@ -1499,83 +1450,6 @@ fn blocked_unit_report_with_options(
     report
 }
 
-/// Apply exact name/suite/tag constraints, then positive query OR and negative query exclusion.
-///
-/// Nonempty groups must all match; empty groups impose no restriction. Focus, source skips,
-/// timeouts, and file-loading patterns are deliberately outside this predicate.
-fn case_matches_options(unit_path: &Path, case: &TestCase, options: &TestRunOptions) -> bool {
-    if let Some(name) = options.name.as_deref()
-        && case.name != name
-    {
-        return false;
-    }
-    if !options.suites.is_empty() && !options.suites.iter().any(|suite| suite == &case.suite_path) {
-        return false;
-    }
-    if !options.tags.is_empty()
-        && !options.tags.iter().any(|tag| {
-            case.modifiers.iter().any(
-                |modifier| matches!(modifier, proba::ProbaModifierView::Tag(value) if value == tag),
-            )
-        })
-    {
-        return false;
-    }
-
-    let filters_match = options.filters.is_empty()
-        || options
-            .filters
-            .iter()
-            .any(|filter| case_query_matches(filter, unit_path, case, options.exact));
-    if !filters_match {
-        return false;
-    }
-    !options
-        .skips
-        .iter()
-        .any(|skip| case_query_matches(skip, unit_path, case, options.exact))
-}
-
-/// Match a query against title or `suite/name`, optionally restricted by a file prefix.
-///
-/// A `file::case` query requires nonempty components and an exact case title or display path,
-/// regardless of `exact`. Unscoped queries use equality with `exact`, substring matching without
-/// it. File matching accepts a normalized full path or path-component suffix, not a glob.
-fn case_query_matches(query: &str, unit_path: &Path, case: &TestCase, exact: bool) -> bool {
-    if let Some((file, case_query)) = query.split_once("::") {
-        if file.is_empty() || case_query.is_empty() {
-            return false;
-        }
-        return path_query_matches(file, unit_path)
-            && (case_display_path(case) == case_query || case.name == case_query);
-    }
-    let display = case_display_path(case);
-    if exact {
-        display == query || case.name == query
-    } else {
-        display.contains(query) || case.name.contains(query)
-    }
-}
-
-/// Source case label used by queries: bare title for a root case, otherwise `suite/name`.
-fn case_display_path(case: &TestCase) -> String {
-    if case.suite_path.is_empty() {
-        case.name.clone()
-    } else {
-        format!("{}/{}", case.suite_path, case.name)
-    }
-}
-
-/// Match `/`-normalized full paths or a suffix beginning at a path-component boundary.
-///
-/// This is lexical matching with lossy UTF-8, not canonicalization: `..`, symlinks, and letter
-/// case are not resolved. An input basename can therefore match more than one package unit.
-fn path_query_matches(query: &str, path: &Path) -> bool {
-    let query = query.replace('\\', "/");
-    let path = path.to_string_lossy().replace('\\', "/");
-    path == query || path.ends_with(&format!("/{query}"))
-}
-
 /// Display key shared by duration lookup, report paths, and statistics construction.
 ///
 /// The unit path disambiguates equal titles in different sources; no escaping or uniqueness
@@ -1878,7 +1752,7 @@ fn replay_output(result: &CaseResult) {
 ///
 /// The exit status follows diagnostic classification, not a hard-coded source-error status.
 #[derive(Debug)]
-pub(super) struct PackageAnalysisFailure {
+pub(crate) struct PackageAnalysisFailure {
     /// Diagnostics (if any) followed by the package-analysis summary, ready for stderr.
     rendered: String,
     /// Shared compile-failure status derived from the original diagnostic list.
