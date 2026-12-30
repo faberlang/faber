@@ -113,8 +113,15 @@ fn column_bias_type(types: &radix_types::TypeTable, bias_ty: MirType, output_ty:
     if types.get(bias_elem) != types.get(out_elem) {
         return false;
     }
+    let bias_dim = match bias_shape {
+        radix_types::IndexExpr::Tuple(dims) => match dims.as_slice() {
+            [only] => types.get_index(*only),
+            _ => return false,
+        },
+        other => other,
+    };
     if matches!(
-        bias_shape,
+        bias_dim,
         radix_types::IndexExpr::Tuple(_)
             | radix_types::IndexExpr::Unspecified
             | radix_types::IndexExpr::LengthRange { .. }
@@ -128,7 +135,7 @@ fn column_bias_type(types: &radix_types::TypeTable, bias_ty: MirType, output_ty:
     let Some(last_dim) = out_dims.last() else {
         return false;
     };
-    out_dims.len() >= 2 && types.get_index(*last_dim) == bias_shape
+    out_dims.len() >= 2 && types.get_index(*last_dim) == bias_dim
 }
 
 fn classify_bias_type(

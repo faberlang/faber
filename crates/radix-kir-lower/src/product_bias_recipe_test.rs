@@ -659,10 +659,21 @@ fn same_shape_bias_operands_and_spec_accept_both_orders_and_refuse_invalid_forms
         ));
     }
 
-    // Concrete linear_channel<16, 128, 128> shape lowers to BiasKind::Column.
+    // Canonical `Tuple([N])` rank-one shapes from parser/semantic lowering.
     let mut lc_table = TypeTable::new();
+    let lc_f32 = lc_table.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32));
     let lc_out_ty = tensor_ty(&mut lc_table, NumericWidth::F32, &[16, 128]);
-    let lc_bias_ty = tensor_ty(&mut lc_table, NumericWidth::F32, &[128]);
+    let lc_128 = lc_table.intern_index(IndexExpr::Literal(128));
+    let lc_127 = lc_table.intern_index(IndexExpr::Literal(127));
+    let lc_tuple_128 = lc_table.intern_index(IndexExpr::Tuple(vec![lc_128]));
+    let lc_tuple_127 = lc_table.intern_index(IndexExpr::Tuple(vec![lc_127]));
+    let lc_tuple_nested = lc_table.intern_index(IndexExpr::Tuple(vec![lc_tuple_128]));
+    let lc_tuple_empty = lc_table.intern_index(IndexExpr::Tuple(vec![]));
+    let lc_bias_ty = MirType::semantic(lc_table.intern(Type::Tensor(lc_f32, lc_tuple_128)));
+    let lc_bad_len_ty = MirType::semantic(lc_table.intern(Type::Tensor(lc_f32, lc_tuple_127)));
+    let lc_nested_ty = MirType::semantic(lc_table.intern(Type::Tensor(lc_f32, lc_tuple_nested)));
+    let lc_empty_ty = MirType::semantic(lc_table.intern(Type::Tensor(lc_f32, lc_tuple_empty)));
+    let lc_snapshot = lc_table.snapshot();
     let lc_plan = literal_plan(16, 128, 128, false);
     let lc_emission = bias_emission(
         16,
@@ -671,14 +682,58 @@ fn same_shape_bias_operands_and_spec_accept_both_orders_and_refuse_invalid_forms
         128,
         BiasOrder::ProductFirst,
         MirCollectionOp::TensorAdd,
-        Some(lc_table.snapshot()),
+        Some(lc_snapshot.clone()),
         lc_bias_ty,
         lc_out_ty,
     );
-    let lc_operands =
-        product_operands(&lc_emission, &lc_plan).expect("linear_channel<16,128,128> bias lowers");
+    let lc_operands = product_operands(&lc_emission, &lc_plan)
+        .expect("linear_channel<16,128,128> Tuple([128]) bias lowers");
     assert_eq!(
         lc_operands.bias.map(|b| (b.buffer, b.kind, b.order)),
+        Some((2, BiasKind::Column, BiasOrder::ProductFirst))
+    );
+    for (bad_count, bad_ty) in [(127, lc_bad_len_ty), (128, lc_nested_ty), (0, lc_empty_ty)] {
+        let bad = bias_emission(
+            16,
+            128,
+            128,
+            bad_count,
+            BiasOrder::ProductFirst,
+            MirCollectionOp::TensorAdd,
+            Some(lc_snapshot.clone()),
+            bad_ty,
+            lc_out_ty,
+        );
+        assert!(matches!(
+            product_operands(&bad, &lc_plan),
+            Err(LowerError::NotYet { recipe }) if recipe == NON_SAME_SHAPE_BIAS_REFUSAL
+        ));
+    }
+
+    // Symbolic runtime `Tuple([N])` column bias is also admitted.
+    let mut sym_tuple_table = TypeTable::new();
+    let st_f32 = sym_tuple_table.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32));
+    let st_m = sym_tuple_table.intern_index(IndexExpr::Param(radix_lexer::Symbol(2)));
+    let st_n = sym_tuple_table.intern_index(IndexExpr::Param(radix_lexer::Symbol(3)));
+    let st_out_shape = sym_tuple_table.intern_index(IndexExpr::Tuple(vec![st_m, st_n]));
+    let st_bias_shape = sym_tuple_table.intern_index(IndexExpr::Tuple(vec![st_n]));
+    let st_out_ty = MirType::semantic(sym_tuple_table.intern(Type::Tensor(st_f32, st_out_shape)));
+    let st_bias_ty = MirType::semantic(sym_tuple_table.intern(Type::Tensor(st_f32, st_bias_shape)));
+    let st_emission = bias_emission(
+        m,
+        k,
+        n,
+        n,
+        BiasOrder::ProductFirst,
+        MirCollectionOp::TensorAdd,
+        Some(sym_tuple_table.snapshot()),
+        st_bias_ty,
+        st_out_ty,
+    );
+    let st_operands =
+        product_operands(&st_emission, &runtime_plan).expect("symbolic Tuple([N]) bias lowers");
+    assert_eq!(
+        st_operands.bias.map(|b| (b.buffer, b.kind, b.order)),
         Some((2, BiasKind::Column, BiasOrder::ProductFirst))
     );
 }
