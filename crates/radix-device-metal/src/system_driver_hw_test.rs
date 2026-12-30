@@ -1048,8 +1048,9 @@ fn system_driver_separates_library_and_pipeline_compilation() {
     );
 }
 
-/// Multi-partition Metal workers share one command queue and compiled pipeline cache
-/// while preserving private per-partition buffers and concurrent batch submission.
+/// Multi-partition Metal workers share one window command queue, one separate
+/// counter-resolve queue, and one compiled pipeline cache while preserving
+/// private per-partition buffers and concurrent batch submission.
 #[test]
 fn shared_metal_context_shares_compiled_pipelines_and_keeps_buffers_isolated() {
     let devices = crate::system_devices();
@@ -1059,9 +1060,31 @@ fn shared_metal_context_shares_compiled_pipelines_and_keeps_buffers_isolated() {
     };
     let shared =
         crate::SharedMetalContext::open_for_partitions(device.registry_id, 4).expect("shared ctx");
+    assert_ne!(
+        shared.queue.as_ptr(),
+        shared.resolve_queue.as_ptr(),
+        "SharedMetalContext must keep resolve_queue distinct from the shared window queue"
+    );
     let mut drivers: Vec<SystemMetalDriver> = (0..4)
         .map(|slot| SystemMetalDriver::open_shared(&shared, slot))
         .collect();
+    for (idx, driver) in drivers.iter().enumerate() {
+        assert_eq!(
+            driver.queue.as_ptr(),
+            shared.queue.as_ptr(),
+            "partition {idx} must share the window command queue"
+        );
+        assert_eq!(
+            driver.resolve_queue.as_ptr(),
+            shared.resolve_queue.as_ptr(),
+            "partition {idx} must share the dedicated resolve queue"
+        );
+        assert_ne!(
+            driver.queue.as_ptr(),
+            driver.resolve_queue.as_ptr(),
+            "partition {idx} resolve_queue must differ from its window queue"
+        );
+    }
 
     let mut modules = Vec::with_capacity(4);
     let mut buffers = Vec::with_capacity(4);
@@ -1106,6 +1129,84 @@ fn shared_metal_context_shares_compiled_pipelines_and_keeps_buffers_isolated() {
     for (driver, module) in drivers.iter_mut().zip(modules) {
         driver.release(module).expect("release module");
     }
+}
+
+/// A timed resolve on one shared-context driver completes without waiting behind
+/// a blocked command buffer queued on the shared window queue.
+#[test]
+fn shared_metal_context_resolves_timed_windows_off_window_queue() {
+    let devices = crate::system_devices();
+    let Some(device) = devices.first() else {
+        eprintln!("skipping: no Metal device enumerated");
+        return;
+    };
+    let shared =
+        crate::SharedMetalContext::open_for_partitions(device.registry_id, 2).expect("shared ctx");
+    assert_ne!(shared.queue.as_ptr(), shared.resolve_queue.as_ptr());
+
+    let mut driver = SystemMetalDriver::open_shared(&shared, 0);
+    driver.set_gpu_timing(true);
+    let module = driver
+        .load_module(BUMP_MSL.as_bytes())
+        .expect("module loads");
+    let buf = driver.alloc(4).expect("alloc private buffer");
+    driver.write(buf, 0, &1.0f32.to_ne_bytes()).expect("write");
+    let args = [DriverArg::Buffer(BufferBinding {
+        handle: buf,
+        offset: 0,
+        span: 4,
+    })];
+    driver
+        .launch(module, b"bump", &args, [1, 1, 1], [1, 1, 1])
+        .expect("timed launch");
+    driver.submit().expect("submit timed window");
+
+    // Hold the shared window queue behind an unsignaled Metal shared event after
+    // committing the timed launch command buffer. On a shared queue this stalls
+    // the counter-resolve blit until the event is signaled.
+    let (event, blocker) = autoreleasepool(|| {
+        let event = shared.device.new_shared_event();
+        let blocker = shared.queue.new_command_buffer().to_owned();
+        blocker.encode_wait_for_event(&event, 1);
+        blocker.commit();
+        (event, blocker)
+    });
+
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let sync_result = driver.sync();
+        let _ = done_tx.send((driver, sync_result));
+    });
+
+    let wait_result = done_rx.recv_timeout(std::time::Duration::from_secs(2));
+    let blocker_still_blocked = blocker.status() != metal::MTLCommandBufferStatus::Completed;
+    // Always signal the event so the blocker command buffer drains cleanly.
+    event.set_signaled_value(1);
+    blocker.wait_until_completed();
+
+    let (mut driver, sync_result) = match wait_result {
+        Ok(pair) => pair,
+        Err(_) => {
+            worker.join().expect("sync worker joins after unblocking");
+            panic!("timed resolve stalled behind a command buffer on the shared window queue");
+        }
+    };
+    worker.join().expect("sync worker joins");
+    assert!(
+        blocker_still_blocked,
+        "blocker command buffer must still be waiting on the event when timed resolve returns"
+    );
+    sync_result.expect("timed resolve succeeds");
+
+    let raw = driver.read(buf, 0, 4).expect("read bumped float");
+    assert_eq!(f32::from_ne_bytes(raw.try_into().expect("4 bytes")), 2.0);
+    if driver.counter_samples_enabled() {
+        assert_eq!(driver.last_step_gpu_times().len(), 1);
+    } else {
+        eprintln!("skipping timestamp assertion: no counter sampling on this device");
+    }
+    driver.release(buf).expect("release buffer");
+    driver.release(module).expect("release module");
 }
 
 /// Query current resident memory (`resident_size`) in bytes via Mach `task_info`.
