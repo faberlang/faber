@@ -25,7 +25,7 @@ import from "./msl_decimal"
 import from "./msl_coop"
 import from "./msl_tile"
 
-@ public {}
+@ public
 class PrintedStage {
     let string entry
     let string msl_body
@@ -46,26 +46,16 @@ class StoreOp {
 
 fn lane_suffix(signed idx) → string {
     switch idx {
-        case 0 {
-            return "x"
-        }
-        case 1 {
-            return "y"
-        }
-        case 2 {
-            return "z"
-        }
-        default {
-            return "w"
-        }
+        case 0 then return "x"
+        case 1 then return "y"
+        case 2 then return "z"
+        default then return "w"
     }
 }
 
 fn emit_private_const(program.Constant c, string target_sc) → string ⇥ protocol.EmitError {
     switch c.kind {
-        case "Bool" {
-            return c.value
-        }
+        case "Bool" then return c.value
         case "Int" {
             let string ty ← when target_sc ≢ "" then target_sc else c.scalar
             return msl_types.int_literal(ty, c.value)
@@ -76,15 +66,11 @@ fn emit_private_const(program.Constant c, string target_sc) → string ⇥ proto
                 return "half(§)"(f32)
             }
 
-            if target_sc ≡ "Bf16" {
-                return msl_types.bf16_literal(c.value)
-            }
+            if target_sc ≡ "Bf16" then return msl_types.bf16_literal(c.value)
 
             return msl_types.float_literal(c.scalar, c.value)
         }
-        default {
-            throw protocol.not_yet(c.kind, "metal printer: private initializer constant `§` is not implemented"(c.kind))
-        }
+        default then throw protocol.not_yet(c.kind, "metal printer: private initializer constant `§` is not implemented"(c.kind))
     }
 }
 
@@ -99,13 +85,9 @@ fn resolve_private_length(sexp.Tree tree, program.ArrayMetadata arr) → string 
         throw protocol.refusal("kir", "metal_invalid_private", arr.name, "failed to decode private array length")
     }
 
-    if len.kind ≡ "Literal" {
-        return len.literal
-    }
+    if len.kind ≡ "Literal" then return len.literal
 
-    if arr.max_len ≢ "" {
-        return arr.max_len
-    }
+    if arr.max_len ≢ "" then return arr.max_len
 
     throw protocol.not_yet(arr.name, "metal printer: dynamic private array length without max_len is not supported")
 }
@@ -186,9 +168,7 @@ fn is_pure_entry_expr(body.Body decoded, signed expr_id) → bool {
     }
 
     for from node.children let cid {
-        if ¬ is_pure_entry_expr(decoded, cid) {
-            return false
-        }
+        if ¬ is_pure_entry_expr(decoded, cid) then return false
     }
 
     return true
@@ -197,9 +177,7 @@ fn is_pure_entry_expr(body.Body decoded, signed expr_id) → bool {
 fn is_pure_entry_early_return(body.Body decoded, signed stmt_id) → bool {
     let body.Node stmt ← decoded.nodes[stmt_id]
 
-    if stmt.kind ≢ "If" {
-        return false
-    }
+    if stmt.kind ≢ "If" then return false
 
     let body.Node then_blk ← decoded.nodes[stmt.children[1]]
     let body.Node else_blk ← decoded.nodes[stmt.children[2]]
@@ -208,9 +186,7 @@ fn is_pure_entry_early_return(body.Body decoded, signed stmt_id) → bool {
         return false
     }
 
-    if decoded.nodes[then_blk.children[0]].kind ≢ "Return" {
-        return false
-    }
+    if decoded.nodes[then_blk.children[0]].kind ≢ "Return" then return false
 
     return is_pure_entry_expr(decoded, stmt.children[0])
 }
@@ -219,9 +195,7 @@ fn count_leading_guards(body.Body decoded) → signed {
     mut signed n ← 0
 
     for from decoded.roots let stmt_id {
-        if ¬ is_pure_entry_early_return(decoded, stmt_id) {
-            return n
-        }
+        if ¬ is_pure_entry_early_return(decoded, stmt_id) then return n
 
         n ← n + 1
     }
@@ -230,13 +204,9 @@ fn count_leading_guards(body.Body decoded) → signed {
 }
 
 fn place_mut_addr_space(string kind) → string {
-    if kind ≡ "Private" {
-        return "thread "
-    }
+    if kind ≡ "Private" then return "thread "
 
-    if kind ≡ "Shared" {
-        return "threadgroup "
-    }
+    if kind ≡ "Shared" then return "threadgroup "
 
     return "device "
 }
@@ -337,9 +307,7 @@ fn strip_outer_parens(string expr) → string {
     let list<b8> bytes ↤ expr
     let signed n ← bytes.length()
 
-    if n ≺ 2 {
-        return expr
-    }
+    if n ≺ 2 then return expr
 
     let signed first ↤ bytes[0] ↦ u8
     let signed last ↤ bytes[n - 1] ↦ u8
@@ -360,9 +328,7 @@ fn strip_outer_parens(string expr) → string {
             depth ← depth - 1
         }
 
-        if depth ≡ 0 {
-            return expr
-        }
+        if depth ≡ 0 then return expr
     }
 
     return bytes[1 ‥ n - 1] ↦ string ⊥ expr
@@ -379,9 +345,7 @@ class SincosPair {
 fn trig_var_f32(msl_writer.Emitter em, signed stmt_id, string want_op) → signed {
     let body.Node s ← em.node(stmt_id)
 
-    if s.kind ≢ "Let" {
-        return -1
-    }
+    if s.kind ≢ "Let" then return -1
 
     let body.Node e ← em.node(s.children[0])
 
@@ -416,15 +380,11 @@ fn match_adjacent_sincos(msl_writer.Emitter em, signed first_id, signed second_i
 }
 
 fn try_emit_adjacent_sincos(mut msl_writer.Emitter em, signed first_id, signed second_id) → bool {
-    if em.ctx.tier ≢ "Default" {
-        return false
-    }
+    if em.ctx.tier ≢ "Default" then return false
 
     let SincosPair pair ← match_adjacent_sincos(em, first_id, second_id)
 
-    if ¬ pair.matched {
-        return false
-    }
+    if ¬ pair.matched then return false
 
     let bool det ← em.ctx.determinism ≡ "Deterministic"
     let string fn_name ← when det then "kir_math_sincos" else "kir_math_sincos_precise"
@@ -457,15 +417,9 @@ fn update_facts_if(mut msl_writer.Emitter em, body.Node stmt, mut list<signed> m
 
 fn update_facts_after_stmt(mut msl_writer.Emitter em, body.Node stmt, mut list<signed> marks) → void {
     switch stmt.kind {
-        case "Let" {
-            em.facts.pin_let(stmt.var, stmt.children[0])
-        }
-        case "Var" {
-            em.facts.invalidate(stmt.var)
-        }
-        case "Assign" {
-            em.facts.invalidate(stmt.var)
-        }
+        case "Let" then em.facts.pin_let(stmt.var, stmt.children[0])
+        case "Var" then em.facts.invalidate(stmt.var)
+        case "Assign" then em.facts.invalidate(stmt.var)
         case "Atomic" {
             let body.AtomicMeta meta ← em.decoded.atomics[stmt.meta]
 
@@ -473,19 +427,13 @@ fn update_facts_after_stmt(mut msl_writer.Emitter em, body.Node stmt, mut list<s
                 em.facts.invalidate(meta.result)
             }
         }
-        case "If" {
-            update_facts_if(mut em, stmt, mut marks)
-        }
+        case "If" then update_facts_if(mut em, stmt, mut marks)
         case "For" {
             em.facts.invalidate(stmt.var)
             em.facts.invalidate_assigned_in(stmt.children[2])
         }
-        case "Loop" {
-            em.facts.invalidate_assigned_in(stmt.children[0])
-        }
-        default {
-            pass
-        }
+        case "Loop" then em.facts.invalidate_assigned_in(stmt.children[0])
+        default {}
     }
 }
 
@@ -573,47 +521,23 @@ fn emit_fault_stmt(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ proto
 
 fn emit_tile_stmt(mut msl_writer.Emitter em, body.Node stmt, signed stmt_id) → void ⇥ protocol.EmitError {
     switch stmt.kind {
-        case "FragFill" {
-            msl_tile.emit_frag_fill(mut em, stmt)
-        }
-        case "FragLoad" {
-            msl_tile.emit_frag_load(mut em, stmt)
-        }
-        case "TileMma" {
-            msl_tile.emit_tile_mma(mut em, stmt)
-        }
-        case "FragStore" {
-            msl_tile.emit_frag_store(mut em, stmt, stmt_id)
-        }
-        case "Matmul2d" {
-            msl_tile.emit_matmul2d(mut em, stmt, stmt_id)
-        }
-        default {
-            throw protocol.not_yet(stmt.kind, "metal printer: statement `§` is not implemented yet"(stmt.kind))
-        }
+        case "FragFill" then msl_tile.emit_frag_fill(mut em, stmt)
+        case "FragLoad" then msl_tile.emit_frag_load(mut em, stmt)
+        case "TileMma" then msl_tile.emit_tile_mma(mut em, stmt)
+        case "FragStore" then msl_tile.emit_frag_store(mut em, stmt, stmt_id)
+        case "Matmul2d" then msl_tile.emit_matmul2d(mut em, stmt, stmt_id)
+        default then throw protocol.not_yet(stmt.kind, "metal printer: statement `§` is not implemented yet"(stmt.kind))
     }
 }
 
 fn emit_coop_stmt(mut msl_writer.Emitter em, body.Node stmt, signed stmt_id) → void ⇥ protocol.EmitError {
     switch stmt.kind {
-        case "Barrier" {
-            msl_coop.emit_barrier(mut em)
-        }
-        case "Fence" {
-            msl_coop.emit_fence(mut em, stmt)
-        }
-        case "Atomic" {
-            msl_coop.emit_atomic(mut em, stmt)
-        }
-        case "Fold" {
-            msl_coop.emit_fold(mut em, stmt, stmt_id)
-        }
-        case "Scan" {
-            msl_coop.emit_scan(mut em, stmt, stmt_id)
-        }
-        default {
-            emit_tile_stmt(mut em, stmt, stmt_id)
-        }
+        case "Barrier" then msl_coop.emit_barrier(mut em)
+        case "Fence" then msl_coop.emit_fence(mut em, stmt)
+        case "Atomic" then msl_coop.emit_atomic(mut em, stmt)
+        case "Fold" then msl_coop.emit_fold(mut em, stmt, stmt_id)
+        case "Scan" then msl_coop.emit_scan(mut em, stmt, stmt_id)
+        default then emit_tile_stmt(mut em, stmt, stmt_id)
     }
 }
 
@@ -637,32 +561,18 @@ fn emit_stmt(mut msl_writer.Emitter em, signed stmt_id) → void ⇥ protocol.Em
             em.flush_pre()
             em.line("v§{id} = §{val};"(id: stmt.var, val: val))
         }
-        case "Store" {
-            emit_store(mut em, stmt)
-        }
-        case "If" {
-            emit_if(mut em, stmt)
-        }
-        case "For" {
-            emit_for(mut em, stmt)
-        }
+        case "Store" then emit_store(mut em, stmt)
+        case "If" then emit_if(mut em, stmt)
+        case "For" then emit_for(mut em, stmt)
         case "Loop" {
             em.line("while (true) {")
             emit_block(mut em, stmt.children[0])
             em.line("}")
         }
-        case "Break" {
-            em.line("break;")
-        }
-        case "Return" {
-            em.line("return;")
-        }
-        case "Fault" {
-            emit_fault_stmt(mut em, stmt)
-        }
-        default {
-            emit_coop_stmt(mut em, stmt, stmt_id)
-        }
+        case "Break" then em.line("break;")
+        case "Return" then em.line("return;")
+        case "Fault" then emit_fault_stmt(mut em, stmt)
+        default then emit_coop_stmt(mut em, stmt, stmt_id)
     }
 }
 
@@ -702,9 +612,7 @@ fn kernel_signature(string entry_name, list<string> kernel_params, bool needs_sg
 }
 
 fn splice_hoisted_lines(list<string> lines, list<string> hoisted, signed insert_pos) → list<string> {
-    if hoisted.length() ≡ 0 {
-        return lines
-    }
+    if hoisted.length() ≡ 0 then return lines
 
     mut list<string> out ← empty
 
@@ -723,11 +631,9 @@ fn splice_hoisted_lines(list<string> lines, list<string> hoisted, signed insert_
     return out
 }
 
-@ public {}
+@ public
 fn emit_stage(program.Program prog, program.Stage stage, string entry_name, signed max_nodes, signed max_depth) → PrintedStage ⇥ protocol.EmitError {
-    if stage.work.kind ≡ "Routine" {
-        throw protocol.refusal("unsupported_routine", "metal_unsupported_routine", stage.work.routine_op.kind, "metal printer: routine stage `§{name}` (§{op}) is not supported on Metal"(name: stage.work.name, op: stage.work.routine_op.kind))
-    }
+    if stage.work.kind ≡ "Routine" then throw protocol.refusal("unsupported_routine", "metal_unsupported_routine", stage.work.routine_op.kind, "metal printer: routine stage `§{name}` (§{op}) is not supported on Metal"(name: stage.work.name, op: stage.work.routine_op.kind))
 
     let body.Body decoded ← decode_stage_body(prog.tree, stage, max_nodes, max_depth)
     let msl_bindings.StageSchema schema ← msl_bindings.decode_stage_schema(prog, stage)

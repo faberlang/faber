@@ -6,105 +6,105 @@
 # Each helper is emitted once per isolated unit or combined `--module` unit
 # using `#ifndef KIR_HELPER_*` guards and a stable deduplication key.
 
-@ public {}
+@ public
 class HelperBlock {
     let string key
     let string code
 }
 
-@ public {}
+@ public
 fn record_helper(string struct_name, string code) → HelperBlock {
     let string guard ← "KIR_RECORD_§"(struct_name)
     let string wrapped ← "#ifndef §{g}\n#define §{g}\n§{c}\n#endif\n"(g: guard, c: code)
     return HelperBlock { key ← guard, code ← wrapped }
 }
 
-@ public {}
+@ public
 fn fault_write_helper() → HelperBlock {
     return HelperBlock { key ← "KIR_HELPER_FAULT_WRITE", code ← «#ifndef KIR_HELPER_FAULT_WRITE↵#define KIR_HELPER_FAULT_WRITE↵static __attribute__((noinline)) void kir_fault_write(device atomic_uint* kir_fault, uint kir_f_want, uint code, ulong detail) {↵    uint kir_f_old = atomic_load_explicit(&kir_fault[2], memory_order_relaxed);↵    while (true) {↵        const uint kir_f_low = kir_f_old & 0x7fffffffu;↵        if (kir_f_low != 0u && kir_f_low <= kir_f_want) { break; }↵        if ((kir_f_old & 0x80000000u) != 0u) {↵            kir_f_old = atomic_load_explicit(&kir_fault[2], memory_order_relaxed);↵            continue;↵        }↵        if (atomic_compare_exchange_weak_explicit(&kir_fault[2], &kir_f_old, kir_f_want | 0x80000000u, memory_order_relaxed, memory_order_relaxed)) {↵            atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);↵            atomic_store_explicit(&kir_fault[0], code, memory_order_relaxed);↵            atomic_store_explicit(&kir_fault[4], uint(detail), memory_order_relaxed);↵            atomic_store_explicit(&kir_fault[5], uint(detail >> 32), memory_order_relaxed);↵            atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);↵            atomic_store_explicit(&kir_fault[2], kir_f_want, memory_order_relaxed);↵            break;↵        }↵    }↵}↵#endif» }
 }
 
-@ public {}
+@ public
 fn checked_arithmetic_helper() → HelperBlock {
     return HelperBlock { key ← "KIR_HELPER_CHECKED_ARITHMETIC", code ← «#ifndef KIR_HELPER_CHECKED_ARITHMETIC↵#define KIR_HELPER_CHECKED_ARITHMETIC↵static inline bool kir_add_overflows(long a, long b) {↵    return (b > 0l && a > 9223372036854775807l - b) ||↵           (b < 0l && a < (-9223372036854775807l - 1l) - b);↵}↵static inline bool kir_sub_overflows(long a, long b) {↵    return (b > 0l && a < (-9223372036854775807l - 1l) + b) ||↵           (b < 0l && a > 9223372036854775807l + b);↵}↵static inline bool kir_mul_overflows(long a, long b) {↵    long lo = as_type<long>(as_type<ulong>(a) * as_type<ulong>(b));↵    return mulhi(a, b) != (lo >> 63);↵}↵static inline bool kir_add_overflows(ulong a, ulong b) { return a > (~0ul - b); }↵static inline bool kir_sub_overflows(ulong a, ulong b) { return a < b; }↵static inline bool kir_mul_overflows(ulong a, ulong b) { return mulhi(a, b) != 0ul; }↵static inline bool kir_shl_overflows(long a, long b) {↵    if (b < 0l) { return true; }↵    if (a == 0l) { return false; }↵    if (b >= 64l) { return true; }↵    if (b == 63l) { return a != -1l; }↵    long factor = 1l << b;↵    return a > 0l ? a > 9223372036854775807l / factor : a < (-9223372036854775807l - 1l) / factor;↵}↵static inline bool kir_shl_overflows(ulong a, ulong b) {↵    if (a == 0ul) { return false; }↵    if (b >= 64ul) { return true; }↵    return a > (~0ul >> b);↵}↵#endif» }
 }
 
-@ public {}
+@ public
 fn floor_div_helper() → HelperBlock {
     return HelperBlock { key ← "KIR_HELPER_FLOOR_DIV", code ← «#ifndef KIR_HELPER_FLOOR_DIV↵#define KIR_HELPER_FLOOR_DIV↵static inline long kir_floor_div(long a, long b) {↵    if (b == 0l || (a == (-9223372036854775807l - 1l) && b == -1l)) { return 0l; }↵    long q = a / b;↵    long r = a - q * b;↵    return (r != 0l && ((r < 0l) != (b < 0l))) ? q - 1l : q;↵}↵#endif» }
 }
 
-@ public {}
+@ public
 fn floor_rem_helper() → HelperBlock {
     return HelperBlock { key ← "KIR_HELPER_FLOOR_REM", code ← «#ifndef KIR_HELPER_FLOOR_REM↵#define KIR_HELPER_FLOOR_REM↵static inline long kir_floor_rem(long a, long b) {↵    if (b == 0l || b == -1l) { return 0l; }↵    long r = a % b;↵    return (r != 0l && ((r < 0l) != (b < 0l))) ? r + b : r;↵}↵#endif» }
 }
 
-@ public {}
+@ public
 fn floor_div32_helper() → HelperBlock {
     return HelperBlock { key ← "KIR_HELPER_FLOOR_DIV32", code ← «#ifndef KIR_HELPER_FLOOR_DIV32↵#define KIR_HELPER_FLOOR_DIV32↵static inline int kir_floor_div32(int a, int b) {↵    if (b == 0 || (a == (-2147483647 - 1) && b == -1)) { return 0; }↵    int q = a / b;↵    int r = a - q * b;↵    return (r != 0 && ((r < 0) != (b < 0))) ? q - 1 : q;↵}↵#endif» }
 }
 
-@ public {}
+@ public
 fn floor_rem32_helper() → HelperBlock {
     return HelperBlock { key ← "KIR_HELPER_FLOOR_REM32", code ← «#ifndef KIR_HELPER_FLOOR_REM32↵#define KIR_HELPER_FLOOR_REM32↵static inline int kir_floor_rem32(int a, int b) {↵    if (b == 0 || b == -1) { return 0; }↵    int r = a % b;↵    return (r != 0 && ((r < 0) != (b < 0))) ? r + b : r;↵}↵#endif» }
 }
 
-@ public {}
+@ public
 fn udiv_helper() → HelperBlock {
     return HelperBlock { key ← "KIR_HELPER_UDIV", code ← «#ifndef KIR_HELPER_UDIV↵#define KIR_HELPER_UDIV↵static inline ulong kir_udiv(ulong a, ulong b) { return b == 0ul ? 0ul : a / b; }↵static inline uint kir_udiv32(uint a, uint b) { return b == 0u ? 0u : a / b; }↵#endif» }
 }
 
-@ public {}
+@ public
 fn urem_helper() → HelperBlock {
     return HelperBlock { key ← "KIR_HELPER_UREM", code ← «#ifndef KIR_HELPER_UREM↵#define KIR_HELPER_UREM↵static inline ulong kir_urem(ulong a, ulong b) { return b == 0ul ? 0ul : a % b; }↵static inline uint kir_urem32(uint a, uint b) { return b == 0u ? 0u : a % b; }↵#endif» }
 }
 
-@ public {}
+@ public
 fn int_clamp_helper() → HelperBlock {
     return HelperBlock { key ← "KIR_HELPER_INT_CLAMP", code ← «#ifndef KIR_HELPER_INT_CLAMP↵#define KIR_HELPER_INT_CLAMP↵static inline long kir_sat_i64(long v, long lo, long hi) { return v < lo ? lo : (v > hi ? hi : v); }↵static inline ulong kir_sat_u64(ulong v, ulong lo, ulong hi) { return v < lo ? lo : (v > hi ? hi : v); }↵static inline ulong kir_sat_s2u(long v, ulong lo, ulong hi) {↵    if (v < 0l) { return lo; }↵    return kir_sat_u64(static_cast<ulong>(v), lo, hi);↵}↵static inline long kir_sat_u2s(ulong v, long lo, long hi) {↵    if (hi < 0l || v > static_cast<ulong>(hi)) { return hi; }↵    return kir_sat_i64(static_cast<long>(v), lo, hi);↵}↵static inline bool kir_fits_i64(long v, long lo, long hi) { return v >= lo && v <= hi; }↵static inline bool kir_fits_u64(ulong v, ulong lo, ulong hi) { return v >= lo && v <= hi; }↵static inline bool kir_fits_s2u(long v, ulong lo, ulong hi) {↵    return v >= 0l && kir_fits_u64(static_cast<ulong>(v), lo, hi);↵}↵static inline bool kir_fits_u2s(ulong v, long lo, long hi) {↵    return hi >= 0l && v <= static_cast<ulong>(hi) && static_cast<long>(v) >= lo;↵}↵#endif» }
 }
 
-@ public {}
+@ public
 fn ranged_wrap_helper() → HelperBlock {
     return HelperBlock { key ← "KIR_HELPER_RANGED_WRAP", code ← «#ifndef KIR_HELPER_RANGED_WRAP↵#define KIR_HELPER_RANGED_WRAP↵static inline long kir_wrap_range_i64(long v, long lo, long hi) {↵    ulong span = (as_type<ulong>(hi) - as_type<ulong>(lo)) + 1ul;↵    if (span == 0ul) { return v; }↵    if (v >= lo) { return as_type<long>(as_type<ulong>(lo) + ((as_type<ulong>(v) - as_type<ulong>(lo)) % span)); }↵    ulong rem = (as_type<ulong>(lo) - as_type<ulong>(v)) % span;↵    return rem == 0ul ? lo : as_type<long>(as_type<ulong>(lo) + (span - rem));↵}↵static inline ulong kir_wrap_range_u64(ulong v, ulong lo, ulong hi) {↵    ulong span = (hi - lo) + 1ul;↵    if (span == 0ul) { return v; }↵    if (v >= lo) { return lo + ((v - lo) % span); }↵    ulong rem = (lo - v) % span;↵    return rem == 0ul ? lo : lo + (span - rem);↵}↵#endif» }
 }
 
-@ public {}
+@ public
 fn div_ceil_helper() → HelperBlock {
     return HelperBlock { key ← "KIR_HELPER_DIV_CEIL", code ← «#ifndef KIR_HELPER_DIV_CEIL↵#define KIR_HELPER_DIV_CEIL↵static inline uint kir_div_ceil(uint a, uint b) {↵    uint q = a / b; return q + (q * b != a ? 1u : 0u);↵}↵#endif» }
 }
 
-@ public {}
+@ public
 fn float_to_int_helper() → HelperBlock {
     return HelperBlock { key ← "KIR_HELPER_FLOAT_TO_INT", code ← «#ifndef KIR_HELPER_FLOAT_TO_INT↵#define KIR_HELPER_FLOAT_TO_INT↵static inline long kir_f32_to_i64_sat(float x, long lo, long hi) {↵    if (isnan(x)) { return (lo <= 0l && 0l <= hi) ? 0l : (lo > 0l ? lo : hi); }↵    float t = trunc(x);↵    if (t >= 9223372036854775808.0f) { return hi; }↵    if (t < -9223372036854775808.0f) { return lo; }↵    long v = static_cast<long>(t);↵    return v < lo ? lo : (v > hi ? hi : v);↵}↵static inline ulong kir_f32_to_u64_sat(float x, ulong lo, ulong hi) {↵    if (isnan(x)) { return lo; }↵    float t = trunc(x);↵    if (t >= 18446744073709551616.0f) { return hi; }↵    if (t <= 0.0f) { return lo; }↵    ulong v = static_cast<ulong>(t);↵    return v < lo ? lo : (v > hi ? hi : v);↵}↵static inline bool kir_f32_fits_i64(float x, long lo, long hi) {↵    if (!isfinite(x)) { return false; }↵    float t = trunc(x);↵    if (t >= 9223372036854775808.0f || t < -9223372036854775808.0f) { return false; }↵    long v = static_cast<long>(t);↵    return v >= lo && v <= hi;↵}↵static inline bool kir_f32_fits_u64(float x, ulong lo, ulong hi) {↵    if (!isfinite(x)) { return false; }↵    float t = trunc(x);↵    if (t >= 18446744073709551616.0f || t < 0.0f) { return false; }↵    ulong v = static_cast<ulong>(t);↵    return v >= lo && v <= hi;↵}↵#endif» }
 }
 
-@ public {}
+@ public
 fn int_to_float_rtz_helper() → HelperBlock {
     return HelperBlock { key ← "KIR_HELPER_INT_TO_FLOAT_RTZ", code ← «#ifndef KIR_HELPER_INT_TO_FLOAT_RTZ↵#define KIR_HELPER_INT_TO_FLOAT_RTZ↵static inline float kir_u64_to_f32_rtz(ulong x) {↵    float f = static_cast<float>(x);↵    if (f == 18446744073709551616.0f || static_cast<ulong>(f) > x) {↵        return as_type<float>(as_type<uint>(f) - 1u);↵    }↵    return f;↵}↵static inline float kir_i64_to_f32_rtz(long x) {↵    if (x >= 0l) { return kir_u64_to_f32_rtz(static_cast<ulong>(x)); }↵    ulong mag = (x == (-9223372036854775807l - 1l)) ? 9223372036854775808ul : static_cast<ulong>(-x);↵    return -kir_u64_to_f32_rtz(mag);↵}↵#endif» }
 }
 
-@ public {}
+@ public
 fn sat_f2i32_helper() → HelperBlock {
     return HelperBlock { key ← "KIR_HELPER_SAT_F2I32", code ← «#ifndef KIR_HELPER_SAT_F2I32↵#define KIR_HELPER_SAT_F2I32↵static inline int kir_sat_f2i32(float x) {↵    bool fits = x >= -2147483648.0f && x < 2147483648.0f;↵    int value = int(select(0.0f, x, fits));↵    value = select(value, (-2147483647 - 1), x < -2147483648.0f);↵    return select(value, 2147483647, x >= 2147483648.0f);↵}↵#endif» }
 }
 
-@ public {}
+@ public
 fn float16_helper() → HelperBlock {
     return HelperBlock { key ← "KIR_HELPER_FLOAT16", code ← «#ifndef KIR_HELPER_FLOAT16↵#define KIR_HELPER_FLOAT16↵static inline ushort kir_f32_to_f16_rtz(float x) {↵    uint bits = as_type<uint>(x);↵    ushort sign = static_cast<ushort>((bits >> 16u) & 0x8000u);↵    if (isnan(x)) {↵        uint payload = (bits >> 13u) & 0x03ffu;↵        return static_cast<ushort>(sign | 0x7c00u | (payload > 0x0200u ? payload : 0x0200u));↵    }↵    int exponent = static_cast<int>((bits >> 23u) & 0xffu);↵    uint mantissa = bits & 0x7fffffu;↵    if (exponent == 0xff) { return static_cast<ushort>(sign | 0x7c00u); }↵    int biased = exponent - 127 + 15;↵    if (biased >= 0x1f) { return static_cast<ushort>(sign | 0x7bffu); }↵    if (biased <= 0) {↵        if (biased < -10) { return sign; }↵        uint shift = static_cast<uint>(14 - biased);↵        uint half_m = mantissa | 0x800000u;↵        return static_cast<ushort>(sign | static_cast<ushort>(half_m >> shift));↵    }↵    return static_cast<ushort>(sign | static_cast<ushort>(biased << 10) | static_cast<ushort>(mantissa >> 13u));↵}↵#endif» }
 }
 
-@ public {}
+@ public
 fn bfloat16_helper() → HelperBlock {
     return HelperBlock { key ← "KIR_HELPER_BFLOAT16", code ← «#ifndef KIR_HELPER_BFLOAT16↵#define KIR_HELPER_BFLOAT16↵static inline float kir_bf16_to_f32(bfloat x) {↵    return as_type<float>(static_cast<uint>(as_type<ushort>(x)) << 16u);↵}↵static inline float2 kir_bf16x2_to_f32(ushort2 bits) {↵    return as_type<float2>(uint2(bits) << 16u);↵}↵static inline float4 kir_bf16x4_to_f32(ushort4 bits) {↵    return as_type<float4>(uint4(bits) << 16u);↵}↵static inline ushort kir_f32_to_bf16_rne(float x) {↵    uint bits = as_type<uint>(x);↵    if ((bits & 0x7fffffffu) > 0x7f800000u) { return static_cast<ushort>((bits >> 16u) | 0x0040u); }↵    uint rounding_bias = 0x7fffu + ((bits >> 16u) & 1u);↵    return static_cast<ushort>((bits + rounding_bias) >> 16u);↵}↵static inline ushort kir_f32_to_bf16_rtz(float x) {↵    uint bits = as_type<uint>(x);↵    if ((bits & 0x7fffffffu) > 0x7f800000u) { return static_cast<ushort>((bits >> 16u) | 0x0040u); }↵    return static_cast<ushort>(bits >> 16u);↵}↵static inline ushort2 kir_f32x2_to_bf16_rne(float2 x) {↵    return ushort2(kir_f32_to_bf16_rne(x.x), kir_f32_to_bf16_rne(x.y));↵}↵static inline ushort4 kir_f32x4_to_bf16_rne(float4 x) {↵    return ushort4(kir_f32_to_bf16_rne(x.x), kir_f32_to_bf16_rne(x.y), kir_f32_to_bf16_rne(x.z), kir_f32_to_bf16_rne(x.w));↵}↵#endif» }
 }
 
-@ public {}
+@ public
 fn packed_load_helper() → HelperBlock {
     return HelperBlock { key ← "KIR_HELPER_PACKED_LOAD", code ← «#ifndef KIR_HELPER_PACKED_LOAD↵#define KIR_HELPER_PACKED_LOAD↵static inline uint kir_packed_load_u16(device const uchar* base, ulong off) {↵    return uint(as_type<ushort>(uchar2(*(device const packed_uchar2*)(base + off))));↵}↵static inline uint kir_packed_load_u32(device const uchar* base, ulong off) {↵    return as_type<uint>(uchar4(*(device const packed_uchar4*)(base + off)));↵}↵#endif» }
 }
 
-@ public {}
+@ public
 fn int_dot_helper() → HelperBlock {
     return HelperBlock { key ← "KIR_HELPER_INT_DOT", code ← «#ifndef KIR_HELPER_INT_DOT↵#define KIR_HELPER_INT_DOT↵static inline int kir_int_dot_ss(uint a, uint b, int acc) {↵    char4 x = as_type<char4>(a); char4 y = as_type<char4>(b);↵    return acc + (int(x.x) * int(y.x) + int(x.y) * int(y.y) + int(x.z) * int(y.z) + int(x.w) * int(y.w));↵}↵static inline int kir_int_dot_su(uint a, uint b, int acc) {↵    char4 x = as_type<char4>(a); uchar4 y = as_type<uchar4>(b);↵    return acc + (int(x.x) * int(y.x) + int(x.y) * int(y.y) + int(x.z) * int(y.z) + int(x.w) * int(y.w));↵}↵static inline int kir_int_dot_us(uint a, uint b, int acc) {↵    uchar4 x = as_type<uchar4>(a); char4 y = as_type<char4>(b);↵    return acc + (int(x.x) * int(y.x) + int(x.y) * int(y.y) + int(x.z) * int(y.z) + int(x.w) * int(y.w));↵}↵static inline int kir_int_dot_uu(uint a, uint b, int acc) {↵    uchar4 x = as_type<uchar4>(a); uchar4 y = as_type<uchar4>(b);↵    return acc + (int(x.x) * int(y.x) + int(x.y) * int(y.y) + int(x.z) * int(y.z) + int(x.w) * int(y.w));↵}↵#endif» }
 }
@@ -185,7 +185,7 @@ fn collect_conversion_helpers(map<string, bool> flags, mut list<HelperBlock> out
     }
 }
 
-@ public {}
+@ public
 fn collect_standard_helpers(list<HelperBlock> record_helpers, map<string, bool> flags) → list<HelperBlock> {
     mut list<HelperBlock> out ← empty
 
