@@ -167,3 +167,7 @@ pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_from_packed_bytes(
     unsafe { host(arena) }.collect_if_due(&[]);
     unsafe { host(arena) }.register(TensorSlot::Packed(packed))
 }
+
+#[cfg(test)]
+#[path = "tensor_bytes_test.rs"]
+mod tensor_bytes_test;
