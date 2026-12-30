@@ -29,6 +29,8 @@ pub mod json;
 pub mod lane_launch;
 #[cfg(feature = "leaf")]
 pub mod leaf;
+#[cfg(feature = "leaf")]
+mod leaf_wait;
 pub mod lista_bounded;
 pub mod lista_range;
 pub mod lista_window;

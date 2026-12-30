@@ -314,6 +314,8 @@ pub struct Cancellation {
     abandoned_receive: Arc<Mutex<AbandonedReceive>>,
     #[cfg(feature = "leaf")]
     pub(crate) timer: Arc<std::sync::Mutex<Option<crate::timer::Registration>>>,
+    #[cfg(feature = "leaf")]
+    pub(crate) wait_cancel: Arc<std::sync::Mutex<Option<crate::leaf_wait::CancelRegistration>>>,
 }
 
 #[derive(Default)]
@@ -366,6 +368,8 @@ impl Cancellation {
         self.cancelled.store(true, Ordering::SeqCst);
         #[cfg(feature = "leaf")]
         crate::timer::notify_cancellation(self);
+        #[cfg(feature = "leaf")]
+        crate::leaf_wait::notify_cancellation(self);
     }
 
     #[must_use]
@@ -1138,6 +1142,8 @@ pub fn test_response_sender(route: &str) -> (Sermo, ResponseSender, Cancellation
         abandoned_receive: Arc::new(Mutex::new(AbandonedReceive::default())),
         #[cfg(feature = "leaf")]
         timer: Arc::new(std::sync::Mutex::new(None)),
+        #[cfg(feature = "leaf")]
+        wait_cancel: Arc::new(std::sync::Mutex::new(None)),
     };
     let sender = ResponseSender::new(Arc::clone(&sermo.inner), cancellation.clone());
     (sermo, sender, cancellation)
@@ -1717,6 +1723,8 @@ fn start_runtime_response(
         abandoned_receive: Arc::new(Mutex::new(AbandonedReceive::default())),
         #[cfg(feature = "leaf")]
         timer: Arc::new(std::sync::Mutex::new(None)),
+        #[cfg(feature = "leaf")]
+        wait_cancel: Arc::new(std::sync::Mutex::new(None)),
     };
     inner.runtime_cancellation = Some(cancellation.clone());
     let responses = ResponseSender::new(Arc::clone(shared), cancellation.clone());
