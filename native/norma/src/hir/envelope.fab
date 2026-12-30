@@ -2364,6 +2364,7 @@ fn space_expr_kind_shape(sexp.Tree tree, signed kind, bool folded, signed depth)
     elif ktag ≡ "refine" {
         wire.expect_arity(tree, kind, 3)
         space_expr_shape(tree, wire.child(tree, kind, 1), folded, depth + 1)
+        tagged(tree, kind, 2, "constraints", -1)
         rows(tree, kind, 2, "constraint", 5)
         let signed constraints ← wire.child(tree, kind, 2)
 
@@ -5197,5 +5198,6 @@ describe "schema 170-173 shape validation with schema-169 gate intact" {
         assert result(fixture.replace("(authored-types)", "(authored-types (authored (site (def hir-synthetic 0) (parameter 0)) (form 1)))")) ≡ "wrong arity"
         assert result(fixture.replace("(authored-types)", "(authored-types (authored (site (def hir-synthetic 0) (parameter 0)) (form 1 (semantic 0) (args (bogus 0)) ~nil)))".replace("~", "#"))) ≡ "invalid type form arg"
         assert result(fixture.replace("(authored-types)", valid_authored.replace("(space-expr 15", "(bad-expr 15"))) ≡ "wrong tag"
+        assert result(fixture.replace("(authored-types)", valid_authored.replace("(constraints", "(wrong-constraints"))) ≡ "wrong tag"
     }
 }
