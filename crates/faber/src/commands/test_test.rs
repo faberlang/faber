@@ -75,27 +75,46 @@ proba "the broken one" {
 fn cmd_test_source_has_no_cargo_or_rust_executor() {
     // Guard: reintroducing Cargo / Target::HirRust as the test executor must fail CI.
     // Inspect only production code (exclude any test module, which names banned APIs).
-    let source = include_str!("test.rs");
-    let production = source
+    let host_source = include_str!("test.rs")
         .split("\n#[cfg(test)]\n#[path")
         .next()
-        .expect("production source");
+        .expect("host production source");
+    let device_source = include_str!("../device_cli/test_cmd.rs")
+        .split("\n#[cfg(test)]\n#[path")
+        .next()
+        .expect("device production source");
+    let command_source = include_str!("../test_command.rs");
+    for (label, source) in [
+        ("commands/test.rs", host_source),
+        ("device_cli/test_cmd.rs", device_source),
+        ("test_command.rs", command_source),
+    ] {
+        assert!(
+            !source.contains("invoke_cargo_test"),
+            "{label} must not call invoke_cargo_test"
+        );
+        assert!(
+            !source.contains("Target::HirRust"),
+            "{label} must not select Target::HirRust for execution"
+        );
+        assert!(
+            !source.contains("emit_generated_crate"),
+            "{label} must not emit a generated test crate"
+        );
+    }
     assert!(
-        !production.contains("invoke_cargo_test"),
-        "cmd_test must not call invoke_cargo_test"
+        command_source.contains("backend.run_package_test_unit"),
+        "test_command.rs must delegate package test units through TestBackend::run_package_test_unit"
     );
     assert!(
-        !production.contains("Target::HirRust"),
-        "cmd_test must not select Target::HirRust for execution"
+        host_source.contains("run_shared_package_test_unit")
+            && host_source.contains("run_test_case"),
+        "commands/test.rs must delegate case execution to test_execution and the JIT case runner"
     );
     assert!(
-        !production.contains("emit_generated_crate"),
-        "cmd_test must not emit a generated test crate"
-    );
-    assert!(
-        production.contains("run_unit_cases_with_shared_jit")
-            && production.contains("run_test_case"),
-        "cmd_test must delegate case execution to test_execution and the JIT case runner"
+        device_source.contains("run_shared_package_test_unit")
+            && device_source.contains("run_test_case"),
+        "device_cli/test_cmd.rs must delegate case execution to test_execution and the JIT case runner"
     );
     let execution_source = include_str!("../test_execution.rs");
     assert!(
