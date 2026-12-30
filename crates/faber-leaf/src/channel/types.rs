@@ -3,6 +3,10 @@
 use super::conn::WireConn;
 use super::tls::{TlsClientBundle, TlsServerBundle};
 use super::transport::{ResolvedEndpoint, TransportListener, TransportStream};
+use crate::readiness::{
+    ReadinessHub, RearmStatus, RegisterStatus, SubscriptionLease, SubscriptionMode, WakeBatch,
+    WakeTarget,
+};
 use crate::ready_queue::ReadyToken;
 use faber_channel_wire::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -256,26 +260,100 @@ pub(super) struct QueuedEvent {
     pub credit_stream_id: Option<(i64, u32)>,
 }
 
-/// Condvar-backed event inbox shared between the reactor thread and callers.
+/// Predicate selecting which queued channel events satisfy a readiness subscription.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ChannelReadinessFilter {
+    /// Ready when at least one `"inbound_open"` event for the named listener is queued.
+    Listener(String),
+    /// Ready when at least one event not owned by a managed listener is queued.
+    Unmanaged,
+}
+
+/// Condvar- and readiness-hub-backed event inbox shared between the reactor thread and callers.
 #[derive(Default)]
 pub(super) struct EventInbox {
     items: VecDeque<QueuedEvent>,
     managed_listeners: HashSet<String>,
+    unmanaged_readiness: ReadinessHub<()>,
+    listener_readiness: HashMap<String, ReadinessHub<()>>,
 }
 
 impl EventInbox {
+    #[cfg(test)]
     pub(super) fn push(&mut self, value: Value, credit_stream_id: Option<(i64, u32)>) {
+        let mut batch = WakeBatch::new();
+        self.push_with_wakes(value, credit_stream_id, &mut batch);
+        batch.flush();
+    }
+
+    pub(super) fn push_with_wakes(
+        &mut self,
+        value: Value,
+        credit_stream_id: Option<(i64, u32)>,
+        batch: &mut WakeBatch,
+    ) {
+        let (listener_hub_present, managed) = if value.get_str("kind") == Some("inbound_open") {
+            if let Some(name) = value.get_str("listener") {
+                (
+                    self.listener_readiness.contains_key(name),
+                    self.managed_listeners.contains(name),
+                )
+            } else {
+                (false, false)
+            }
+        } else {
+            (false, false)
+        };
+
         self.items.push_back(QueuedEvent {
             value,
             credit_stream_id,
         });
+
+        if listener_hub_present
+            && let Some(name) = self
+                .items
+                .back()
+                .and_then(|ev| ev.value.get_str("listener"))
+        {
+            let empty_after = if let Some(hub) = self.listener_readiness.get_mut(name) {
+                hub.collect_key(&(), batch);
+                hub.stats().active == 0
+            } else {
+                false
+            };
+            if empty_after {
+                self.listener_readiness.remove(name);
+            }
+        }
+        if !managed {
+            self.unmanaged_readiness.collect_key(&(), batch);
+        }
     }
 
+    #[cfg(test)]
     pub(super) fn set_managed_listener(&mut self, name: String, managed: bool) {
+        let mut batch = WakeBatch::new();
+        self.set_managed_listener_with_wakes(name, managed, &mut batch);
+        batch.flush();
+    }
+
+    pub(super) fn set_managed_listener_with_wakes(
+        &mut self,
+        name: String,
+        managed: bool,
+        batch: &mut WakeBatch,
+    ) {
         if managed {
             self.managed_listeners.insert(name);
-        } else {
-            self.managed_listeners.remove(&name);
+            return;
+        }
+        let was_managed = self.managed_listeners.remove(&name);
+        if let Some(mut hub) = self.listener_readiness.remove(&name) {
+            hub.close(batch);
+        }
+        if was_managed && self.has_listener_open(&name) {
+            self.unmanaged_readiness.collect_key(&(), batch);
         }
     }
 
@@ -287,15 +365,90 @@ impl EventInbox {
                 .is_some_and(|name| self.managed_listeners.contains(name))
     }
 
+    pub(super) fn is_ready(&self, filter: &ChannelReadinessFilter) -> bool {
+        match filter {
+            ChannelReadinessFilter::Listener(name) => self.has_listener_open(name),
+            ChannelReadinessFilter::Unmanaged => self.has_unmanaged_events(),
+        }
+    }
+
+    pub(super) fn subscribe_readiness(
+        &mut self,
+        filter: &ChannelReadinessFilter,
+        mode: SubscriptionMode,
+        target: WakeTarget,
+    ) -> RegisterStatus {
+        let ready = self.is_ready(filter);
+        match filter {
+            ChannelReadinessFilter::Unmanaged => {
+                self.unmanaged_readiness
+                    .register_and_recheck((), mode, target, ready)
+            }
+            ChannelReadinessFilter::Listener(name) => {
+                if ready && mode == SubscriptionMode::OneShot {
+                    return RegisterStatus::Ready(None);
+                }
+                let hub = self.listener_readiness.entry(name.clone()).or_default();
+                let status = hub.register_and_recheck((), mode, target, ready);
+                if hub.stats().active == 0 {
+                    self.listener_readiness.remove(name);
+                }
+                status
+            }
+        }
+    }
+
+    pub(super) fn rearm_readiness(
+        &mut self,
+        lease: SubscriptionLease,
+        filter: &ChannelReadinessFilter,
+    ) -> RearmStatus {
+        let ready = self.is_ready(filter);
+        match filter {
+            ChannelReadinessFilter::Unmanaged => self.unmanaged_readiness.rearm(lease, ready),
+            ChannelReadinessFilter::Listener(name) => {
+                let Some(hub) = self.listener_readiness.get_mut(name) else {
+                    return RearmStatus::Rejected;
+                };
+                hub.rearm(lease, ready)
+            }
+        }
+    }
+
+    pub(super) fn cancel_readiness(
+        &mut self,
+        lease: SubscriptionLease,
+        filter: &ChannelReadinessFilter,
+    ) -> bool {
+        match filter {
+            ChannelReadinessFilter::Unmanaged => self.unmanaged_readiness.cancel(lease),
+            ChannelReadinessFilter::Listener(name) => {
+                let Some(hub) = self.listener_readiness.get_mut(name) else {
+                    return false;
+                };
+                let removed = hub.cancel(lease);
+                if hub.stats().active == 0 {
+                    self.listener_readiness.remove(name);
+                }
+                removed
+            }
+        }
+    }
+
     pub(super) fn has_unmanaged_events(&self) -> bool {
         self.items
             .iter()
             .any(|ev| !self.is_managed_listener_open(ev))
     }
 
-    pub(super) fn clear(&mut self) {
+    pub(super) fn clear_with_wakes(&mut self, batch: &mut WakeBatch) {
         self.items.clear();
         self.managed_listeners.clear();
+        self.unmanaged_readiness.close(batch);
+        self.unmanaged_readiness = ReadinessHub::new();
+        for (_, mut hub) in self.listener_readiness.drain() {
+            hub.close(batch);
+        }
     }
 
     pub(super) fn has_listener_open(&self, listener_name: &str) -> bool {

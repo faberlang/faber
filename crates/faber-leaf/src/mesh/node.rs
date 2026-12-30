@@ -2,8 +2,8 @@
 
 use super::types::{
     BestRoute, CALL_TTL, DesiredPeer, FIRST_CONN_TOKEN, InboundReq, LocalLoopbackStream, LsaEntry,
-    NodeCmd, NodeConn, NodeConnRole, NodeHandle, NodeStats, OutboundCall, OutboundReplySink,
-    OutboundStream, QueuedNodeEvent, SplicePeer, StreamTarget, TOKEN_LISTENER, TOKEN_WAKE,
+    NodeCmd, NodeConn, NodeConnRole, NodeEventQueue, NodeHandle, NodeStats, OutboundCall,
+    OutboundReplySink, OutboundStream, SplicePeer, StreamTarget, TOKEN_LISTENER, TOKEN_WAKE,
     push_node_event,
 };
 use crate::channel::tls::{TlsClientBundle, TlsServerBundle};
@@ -80,7 +80,7 @@ pub(super) struct NodeState {
     pub(super) next_stream_id: i64,
 
     pub(super) stats: NodeStats,
-    pub(super) events: Arc<(Mutex<VecDeque<QueuedNodeEvent>>, Condvar)>,
+    pub(super) events: Arc<(Mutex<NodeEventQueue>, Condvar)>,
     pub(super) pending_drops: Vec<u64>,
     pub(super) buffered_reads: ReadyQueue<u64>,
     buffered_batch: Vec<ReadyToken>,
@@ -99,7 +99,7 @@ struct NodeBindOptions {
 impl NodeState {
     #[cfg(test)]
     pub(super) fn new_for_test(my_id: u16, target: &ResolvedEndpoint) -> io::Result<Self> {
-        let events = Arc::new((Mutex::new(VecDeque::new()), Condvar::new()));
+        let events = Arc::new((Mutex::new(NodeEventQueue::default()), Condvar::new()));
         Self::new(
             my_id,
             target,
@@ -120,7 +120,7 @@ impl NodeState {
         target: &ResolvedEndpoint,
         local_routes_list: Vec<String>,
         opts: NodeBindOptions,
-        events: Arc<(Mutex<VecDeque<QueuedNodeEvent>>, Condvar)>,
+        events: Arc<(Mutex<NodeEventQueue>, Condvar)>,
     ) -> io::Result<Self> {
         let mut listener = TransportListener::bind(target, opts.tls_server, opts.ws_headers)?;
         let mut reactor = match Reactor::new() {
@@ -559,7 +559,7 @@ pub(super) fn spawn_node_instance_with_options(
 ) -> io::Result<Arc<NodeHandle>> {
     ignore_sigpipe();
     let (cmd_sender, mut cmd_rx) = wake_channel::<NodeCmd>()?;
-    let events = Arc::new((Mutex::new(VecDeque::new()), Condvar::new()));
+    let events = Arc::new((Mutex::new(NodeEventQueue::default()), Condvar::new()));
     let (ready_tx, ready_rx) = mpsc::channel::<io::Result<String>>();
     let ev_clone = Arc::clone(&events);
     let has_tls_client = tls_client.is_some();

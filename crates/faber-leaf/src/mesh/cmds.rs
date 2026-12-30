@@ -4,6 +4,7 @@
 use super::node::NodeState;
 use super::types::{
     BestRoute, CALL_TTL, DesiredPeer, NodeCmd, OutboundCall, OutboundReplySink, push_node_event,
+    push_shutdown_and_close_events,
 };
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
 use faber_channel_wire::routing::fnv1a_64;
@@ -141,7 +142,7 @@ impl NodeState {
                 .0
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            events.retain(|event| {
+            events.retain_items(|event| {
                 !(event.value.get_str("kind") == Some("request")
                     && event.value.get_i64("in_id") == Some(id))
             });
@@ -205,7 +206,7 @@ impl NodeState {
                 ]),
             );
         }
-        push_node_event(
+        push_shutdown_and_close_events(
             &self.events,
             Value::Map(vec![("kind".to_owned(), Value::Str("shutdown".to_owned()))]),
         );
