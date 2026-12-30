@@ -67,13 +67,9 @@ fn conversion_check(signed index, signed fid, signed column) → string {
 fn abi_check(signed index, signed mode, signed iterations) → string {
     let signed v ← 1 + index * 20
 
-    if mode ≡ 43 {
-        return «(block bb§ (inst (res (v§ i128)) (call fn43))↵          (inst (res (v§ i128)) (const (i128 332041393326771929092)))↵          (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb999)))»(index + 1, v, v + 1, v + 2, v, v + 1, v + 2, index + 2)
-    }
+    if mode ≡ 43 then return «(block bb§ (inst (res (v§ i128)) (call fn43))↵          (inst (res (v§ i128)) (const (i128 332041393326771929092)))↵          (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb999)))»(index + 1, v, v + 1, v + 2, v, v + 1, v + 2, index + 2)
 
-    if mode ≡ 42 {
-        return «(block bb§ (inst (res (v§ i64)) (const (i64 11)))↵          (inst (res (v§ i128)) (const (i128 18446744073709551617)))↵          (inst (res (v§ i128)) (const (i128 -36893488147419103230)))↵          (inst (res (v§ i128)) (const (i128 55340232221128654851)))↵          (inst (res (v§ i128)) (const (i128 -73786976294838206460)))↵          (inst (res (v§ i128)) (const (i128 92233720368547758085)))↵          (inst (res (v§ i64)) (const (i64 -77)))↵          (inst (res (v§ i128)) (call fn46 v§ v§ v§ v§ v§ v§ v§))↵          (inst (res (v§ i128)) (const (i128 332041393326771929092)))↵          (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb999)))»(index + 1, v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 7, v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 8, v + 9, v + 7, v + 8, v + 9, index + 2)
-    }
+    if mode ≡ 42 then return «(block bb§ (inst (res (v§ i64)) (const (i64 11)))↵          (inst (res (v§ i128)) (const (i128 18446744073709551617)))↵          (inst (res (v§ i128)) (const (i128 -36893488147419103230)))↵          (inst (res (v§ i128)) (const (i128 55340232221128654851)))↵          (inst (res (v§ i128)) (const (i128 -73786976294838206460)))↵          (inst (res (v§ i128)) (const (i128 92233720368547758085)))↵          (inst (res (v§ i64)) (const (i64 -77)))↵          (inst (res (v§ i128)) (call fn46 v§ v§ v§ v§ v§ v§ v§))↵          (inst (res (v§ i128)) (const (i128 332041393326771929092)))↵          (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb999)))»(index + 1, v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 7, v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 8, v + 9, v + 7, v + 8, v + 9, index + 2)
 
     let string expected ← when iterations ∈ [0, 6] then "18446744073709551617" else "55340232221128654851"
     return «(block bb§ (inst (res (v§ i128)) (const (i128 18446744073709551617)))↵      (inst (res (v§ i128)) (const (i128 55340232221128654851)))↵      (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i128)) (call fn44 v§ v§ v§))↵      (inst (res (v§ i128)) (const (i128 §))) (inst (res (v§ i8)) (cmp eq v§ v§))↵      (br v§ (bb§) (bb999)))»(index + 1, v, v + 1, v + 2, iterations, v + 3, v, v + 1, v + 2, v + 4, expected, v + 5, v + 3, v + 4, v + 5, index + 2)
