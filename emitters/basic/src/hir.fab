@@ -212,7 +212,7 @@ fn is_plain_int(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → bool
     }
 
     let list<signed> ks ← sexp.kids_of(htree, nid)
-    return ks.length() ≽ 2 and sexp.text(htree, ks[1]) ≡ "int"
+    return ks.length() ≽ 2 and sexp.text(htree, ks[1]) ∈ ["int", "signed"]
 }
 
 @ public
@@ -347,12 +347,16 @@ fn classify_scalar_opts(sexp.Tree htree, list<signed> type_nodes, signed ty_id, 
         let string p ← sexp.text(htree, ks[1])
 
         switch p {
-            case "int" then return scalar_class(SCALAR_INT)
+            case "int", "signed" then return scalar_class(SCALAR_INT)
             case "float" then return scalar_class(SCALAR_FLOAT)
             case "bool" then return scalar_class(SCALAR_BOOL)
             case "string" then return scalar_class(SCALAR_TEXT)
             case "void" then return scalar_class(SCALAR_UNIT)
         }
+    }
+
+    if tag ≡ "bounded-string" and ks.length() ≽ 2 {
+        return scalar_class(SCALAR_TEXT)
     }
 
     if tag ≡ "sized-numeric" and ks.length() ≽ 3 {
@@ -568,5 +572,60 @@ class TypeTable {
 
     fn classify_kind(signed ty_id) → TypeClass {
         return classify_kind(self.htree, self.type_nodes, self.index_nodes, ty_id)
+    }
+}
+
++++ faber test
+import from "./hir"
+import from "norma:sexp"
+
+fn make_types(string src) → hir.TypeTable {
+    let sexp.Tree tree ← sexp.parse(src) ⊥ sexp.Tree { nodes = [], kids = [], root = 0 }
+    let list<signed> type_nodes ← hir.extract_list_tail(tree, tree.root)
+    return hir.TypeTable { htree = tree, type_nodes = type_nodes, index_nodes = [] }
+}
+
+describe "hir type classification" {
+    test "classifies bounded-string as scalar text" {
+        let hir.TypeTable tt ← make_types("(types (primitive string) (bounded-string 4) (primitive signed))")
+        let hir.TypeClass sc ← tt.classify_scalar(1)
+        let hir.TypeClass kc ← tt.classify_kind(1)
+        assert sc.kind ≡ hir.KIND_SCALAR
+        assert sc.scalar ≡ hir.SCALAR_TEXT
+        assert kc.kind ≡ hir.KIND_SCALAR
+        assert kc.scalar ≡ hir.SCALAR_TEXT
+        assert ¬ tt.is_bounded_buffer_type(1)
+
+        let hir.TypeClass sig_sc ← tt.classify_scalar(2)
+        let hir.TypeClass sig_kc ← tt.classify_kind(2)
+        assert sig_sc.kind ≡ hir.KIND_SCALAR
+        assert sig_sc.scalar ≡ hir.SCALAR_INT
+        assert sig_kc.kind ≡ hir.KIND_SCALAR
+        assert sig_kc.scalar ≡ hir.SCALAR_INT
+        assert tt.is_plain_int(2)
+    }
+
+    test "keeps refusals for malformed bounded-string, bounded-ascii, option, and invalid ids" {
+        let hir.TypeTable tt ← make_types("(types (bounded-string) (bounded-string 4) (option 1) (bounded-ascii 4))")
+
+        let hir.TypeClass malformed ← tt.classify_kind(0)
+        assert malformed.kind ≡ hir.KIND_ERR
+        assert malformed.err_category ≡ "not_yet"
+        assert malformed.err_shape ≡ "type value of this kind"
+
+        let hir.TypeClass opt_text ← tt.classify_kind(2)
+        assert opt_text.kind ≡ hir.KIND_ERR
+        assert opt_text.err_category ≡ "not_yet"
+        assert opt_text.err_shape ≡ "type union or optional value"
+
+        let hir.TypeClass bascii ← tt.classify_kind(3)
+        assert bascii.kind ≡ hir.KIND_ERR
+        assert bascii.err_category ≡ "not_yet"
+        assert bascii.err_shape ≡ "type value of this kind"
+
+        let hir.TypeClass oob ← tt.classify_kind(99)
+        assert oob.kind ≡ hir.KIND_ERR
+        assert oob.err_category ≡ "not_yet"
+        assert oob.err_shape ≡ "type value of this kind"
     }
 }
