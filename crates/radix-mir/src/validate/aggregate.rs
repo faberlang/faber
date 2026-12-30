@@ -10,7 +10,7 @@
 //! Producers must keep arena IDs and schemas coherent, positional payloads in declared order,
 //! and value operands within the scope established by the current block. Most aggregate-kind
 //! checks inspect the outer semantic type directly, without peeling aliases or references;
-//! enum parent lookup is an exception. These methods append errors rather than repairing MIR
+//! enum parent lookup and point aggregates are exceptions. These methods append errors rather than repairing MIR
 //! or returning a proof; only `validator` decides whether the complete program passed.
 //!
 //! Independent checks usually continue, but an unusable shape/schema can stop a subcheck, and
@@ -240,7 +240,11 @@ impl Validator<'_, '_> {
         items: &[MirAggregateItem],
         span: Span,
     ) {
-        let Type::Point(space_ref) = self.type_kind(aggregate_ty).clone() else {
+        let Some(peeled) = self.peel_aliases(aggregate_ty.semantic_id()) else {
+            self.error(span, "point aggregate type contains a cyclic type alias");
+            return;
+        };
+        let Type::Point(space_ref) = self.context.types.get(peeled).clone() else {
             self.error(span, "point aggregate type is not point");
             return;
         };

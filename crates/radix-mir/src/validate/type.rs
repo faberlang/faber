@@ -66,8 +66,10 @@ impl Validator<'_, '_> {
     /// every variant, and handler-message/unknown bases have special treatment.
     /// Applied fields substitute both type and size arguments in declaration order.
     /// A key mismatch can still return a value type.
-    /// Unlike variant-parent lookup, this dispatch does not peel aliases or
-    /// references. Producer normalization must supply a supported base directly.
+    /// Unlike variant-parent lookup, this dispatch does not peel references or
+    /// non-point aliases; `Type::Alias` chains wrapping `Type::Point` are
+    /// peeled cycle-safely. Producer normalization must supply other supported
+    /// bases directly.
     pub(crate) fn project_field(
         &mut self,
         base_ty: MirType,
@@ -185,25 +187,45 @@ impl Validator<'_, '_> {
                 }
                 Some(self.primitive(Primitive::String))
             }
-            Type::Point(space_ref) => {
-                let Some(domain) = self.context.types.space_ref_base_domain(&space_ref) else {
-                    self.error(
-                        span,
-                        "point field projection is missing space domain metadata",
-                    );
+            Type::Point(space_ref) => self.project_point_field(&space_ref, field, span),
+            Type::Alias(_, _) => {
+                let Some(peeled) = self.peel_aliases(base_ty.semantic_id()) else {
+                    self.error(span, "field projection base contains a cyclic type alias");
                     return None;
                 };
-                let Some(axis) = domain.axis(field) else {
-                    self.error(span, "point field projection references unknown axis");
-                    return None;
-                };
-                Some(MirType::semantic(axis.ty))
+                if let Type::Point(space_ref) = self.context.types.get(peeled) {
+                    let space_ref = space_ref.clone();
+                    self.project_point_field(&space_ref, field, span)
+                } else {
+                    self.error(span, "field projection base is not a struct or record");
+                    None
+                }
             }
             _ => {
                 self.error(span, "field projection base is not a struct or record");
                 None
             }
         }
+    }
+
+    fn project_point_field(
+        &mut self,
+        space_ref: &radix_types::SpaceRef,
+        field: Symbol,
+        span: Span,
+    ) -> Option<MirType> {
+        let Some(domain) = self.context.types.space_ref_base_domain(space_ref) else {
+            self.error(
+                span,
+                "point field projection is missing space domain metadata",
+            );
+            return None;
+        };
+        let Some(axis) = domain.axis(field) else {
+            self.error(span, "point field projection references unknown axis");
+            return None;
+        };
+        Some(MirType::semantic(axis.ty))
     }
 
     /// Resolve a common enum field only when every listed variant carries it.
@@ -1686,6 +1708,24 @@ impl Validator<'_, '_> {
     /// The semantic ID must be in range; `TypeTable::get` indexes directly.
     pub(crate) fn type_kind(&self, ty: MirType) -> &Type {
         self.context.types.get(ty.semantic_id())
+    }
+
+    /// Resolve a `Type::Alias` chain to its underlying semantic type.
+    /// Returns `None` if the chain contains a cycle.
+    pub(crate) fn peel_aliases(&self, mut ty: TypeId) -> Option<TypeId> {
+        let Type::Alias(_, inner) = self.context.types.get(ty) else {
+            return Some(ty);
+        };
+        let mut seen = FxHashSet::default();
+        seen.insert(ty);
+        ty = *inner;
+        while let Type::Alias(_, next) = self.context.types.get(ty) {
+            if !seen.insert(ty) {
+                return None;
+            }
+            ty = *next;
+        }
+        Some(ty)
     }
 
     /// Unwrap applied bases, aliases, and references to find an enum definition.

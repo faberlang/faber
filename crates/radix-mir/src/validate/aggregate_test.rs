@@ -1081,6 +1081,213 @@ fn enum_variant_payload_instantiation_requires_recorded_type_params() {
     assert!(issues_with_context(&build(), &bare).is_empty());
 }
 
+#[test]
+fn aliased_point_construct_and_projection_peel_aliases_cycle_safely() {
+    use crate::{MirPlaceBase, MirProjection, MirValue, MirValueId, MirValueKind};
+    use radix_types::{
+        SpaceAxisDomain, SpaceAxisSpec, SpaceAxisValue, SpaceDomainSpec, SpacePredicateExpr,
+        SpaceRef, TypeId,
+    };
+
+    let mut types = TypeTable::new();
+    let sym_x = Symbol(1);
+    let sym_y = Symbol(2);
+    let sym_z = Symbol(3);
+    let i64_id = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+    let i64_ty = MirType::semantic(i64_id);
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+
+    let space_def = DefId(9200);
+    let domain_x = SpaceAxisDomain::IntRange {
+        start: SpaceAxisValue::Int(0),
+        end: SpaceAxisValue::Int(100),
+        inclusive: true,
+        step: 1,
+    };
+    let domain_y = SpaceAxisDomain::IntRange {
+        start: SpaceAxisValue::Int(0),
+        end: SpaceAxisValue::Int(100),
+        inclusive: true,
+        step: 1,
+    };
+    let extent_x = types.intern_index(IndexExpr::Literal(101));
+    let extent_y = types.intern_index(IndexExpr::Literal(101));
+    types.register_space_domain(
+        space_def,
+        SpaceDomainSpec {
+            space_def_id: space_def,
+            type_param_names: Vec::new(),
+            axes: vec![
+                SpaceAxisSpec {
+                    def_id: DefId(9201),
+                    origin: None,
+                    name: sym_x,
+                    order: 0,
+                    ty: i64_id,
+                    domain: domain_x,
+                    extent: extent_x,
+                    requires_runtime_uniqueness_check: false,
+                },
+                SpaceAxisSpec {
+                    def_id: DefId(9202),
+                    origin: None,
+                    name: sym_y,
+                    order: 1,
+                    ty: i64_id,
+                    domain: domain_y,
+                    extent: extent_y,
+                    requires_runtime_uniqueness_check: false,
+                },
+            ],
+            methods: Vec::new(),
+            predicate: SpacePredicateExpr::bool(true),
+        },
+    );
+
+    let point_ty = types.point(SpaceRef::Named(space_def));
+    let inner_alias = types.intern(Type::Alias(DefId(9203), point_ty));
+    let outer_alias = MirType::semantic(types.intern(Type::Alias(DefId(9204), inner_alias)));
+    let non_point_alias = MirType::semantic(types.intern(Type::Alias(DefId(9205), i64_id)));
+
+    let cycle_a_id = TypeId(types.type_count() as u32);
+    let cycle_b_id = TypeId(cycle_a_id.0 + 1);
+    let inserted_a = types.intern(Type::Alias(DefId(9206), cycle_b_id));
+    let inserted_b = types.intern(Type::Alias(DefId(9207), cycle_a_id));
+    assert_eq!(inserted_a, cycle_a_id);
+    assert_eq!(inserted_b, cycle_b_id);
+    let cycle_a = MirType::semantic(cycle_a_id);
+
+    let project_program = |point_local_ty: MirType, field: Symbol| MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![local(0, point_local_ty), local(1, i64_ty), local(2, i64_ty)],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(0)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Point,
+                                ty: point_local_ty,
+                                fields: MirAggregateFields::Ordered(vec![
+                                    MirAggregateItem::Operand(place(1)),
+                                    MirAggregateItem::Operand(place(2)),
+                                ]),
+                            },
+                        },
+                        span: Span::default(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(1)),
+                            value: MirValue {
+                                id: MirValueId(0),
+                                kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                                    base: MirPlaceBase::Local(MirLocalId(0)),
+                                    projections: vec![MirProjection::Field(field)],
+                                })),
+                                ty: i64_ty,
+                                span: Span::default(),
+                            },
+                        },
+                        span: Span::default(),
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    };
+
+    assert!(issues(&project_program(outer_alias, sym_x), &types).is_empty());
+    assert!(issues(&project_program(outer_alias, sym_y), &types).is_empty());
+    assert_eq!(
+        issues(&project_program(outer_alias, sym_z), &types),
+        ["mir_validation_point_field_projection_references_unknown_axis"]
+    );
+
+    // Call `validate_aggregate` and `project_field` directly for cyclic aliases:
+    // `stmt`'s `require_assignable` destination check goes through
+    // `TypeTable::peel_access_marker`, which does not guard alias cycles.
+    let cyclic_program = project_program(cycle_a, sym_x);
+    let cyclic_ctx = MirValidationContext::new(&types);
+    let functions_by_id = FxHashMap::from_iter([(MirFunctionId(0), &cyclic_program.functions[0])]);
+    let scope = FunctionScope {
+        function: &cyclic_program.functions[0],
+        functions_by_id: &functions_by_id,
+        locals: FxHashMap::from_iter([
+            (MirLocalId(0), cycle_a),
+            (MirLocalId(1), i64_ty),
+            (MirLocalId(2), i64_ty),
+        ]),
+        temps: FxHashMap::default(),
+        blocks: FxHashSet::from_iter([MirBlockId(0)]),
+        values: FxHashMap::default(),
+    };
+    let mut validator = Validator {
+        program: &cyclic_program,
+        context: &cyclic_ctx,
+        errors: Vec::new(),
+        existing_type_index: std::cell::OnceCell::new(),
+    };
+    assert_eq!(validator.peel_aliases(cycle_a_id), None);
+    validator.validate_aggregate(
+        &scope,
+        &MirAggregate {
+            kind: MirAggregateKind::Point,
+            ty: cycle_a,
+            fields: MirAggregateFields::Ordered(vec![
+                MirAggregateItem::Operand(place(1)),
+                MirAggregateItem::Operand(place(2)),
+            ]),
+        },
+        Span::default(),
+    );
+    assert_eq!(
+        validator.project_field(cycle_a, sym_x, Span::default()),
+        None
+    );
+    let cyclic_found: Vec<String> = validator.errors.into_iter().map(|e| e.issue).collect();
+    assert!(
+        cyclic_found.contains(
+            &"mir_validation_point_aggregate_type_contains_a_cyclic_type_alias".to_owned()
+        ),
+        "got {cyclic_found:?}"
+    );
+    assert!(
+        cyclic_found.contains(
+            &"mir_validation_field_projection_base_contains_a_cyclic_type_alias".to_owned()
+        ),
+        "got {cyclic_found:?}"
+    );
+
+    let non_point_found = issues(&project_program(non_point_alias, sym_x), &types);
+    assert!(
+        non_point_found.contains(&"mir_validation_point_aggregate_type_is_not_point".to_owned()),
+        "got {non_point_found:?}"
+    );
+    assert!(
+        non_point_found
+            .contains(&"mir_validation_field_projection_base_is_not_a_struct_or_record".to_owned()),
+        "got {non_point_found:?}"
+    );
+}
+
 fn place(id: u32) -> MirOperand {
     MirOperand::Place(MirPlace::local(MirLocalId(id)))
 }
