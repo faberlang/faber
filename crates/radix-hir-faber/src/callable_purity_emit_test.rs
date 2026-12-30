@@ -497,3 +497,71 @@ fn function_declaration_emits_arena_after_purity_modifiers() {
     );
     assert_eq!(writer.finish(), "functio scratch() pure arena → signed\n");
 }
+
+struct PipelineEnSurface<'a>(radix_semantic::locale::KeywordSurface<'a>);
+
+impl KeywordSurface for PipelineEnSurface<'_> {
+    fn keyword(&self, kind: TokenKind) -> &str {
+        self.0.keyword(kind)
+    }
+
+    fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &str {
+        self.0.contextual_keyword(id)
+    }
+
+    fn preserve_template_application_sugar(&self) -> bool {
+        self.0.preserve_template_application_sugar()
+    }
+
+    fn intrinsic_surface(&self, canonical: &str) -> Option<String> {
+        self.0.intrinsic_surface(canonical).map(str::to_owned)
+    }
+
+    fn type_surface(&self, kind: TypeBindingKind) -> &str {
+        self.0.type_surface(kind)
+    }
+}
+
+#[test]
+fn collection_callbacks_reemit_without_spurious_capture() {
+    // `faber format --common` invented `capture` on non-capturing callbacks
+    // handed to filter/map/reduce, because the capturing signature
+    // synthesized for those slots repainted the closure node's type.
+    // Authored `capture` must still re-emit.
+    let source = "fn kept(list<signed> xs) → list<signed> {\n    return xs.filter(fn (signed v) ∴ v % 3 ≢ 0)\n}\nfn mapped(list<signed> xs) → list<signed> {\n    return xs.map(fn (signed v) ∴ v + 1)\n}\nfn folded(list<signed> xs) → signed {\n    return xs.reduce(fn (signed acc, signed v) ∴ acc + v, 0)\n}\nfn scaled(list<signed> xs, signed factor) → list<signed> {\n    return xs.map(fn (signed v) capture ∴ v * factor)\n}\n";
+    let pack = radix_semantic::locale::LocalePack::from_toml_path(
+        radix_semantic::locale::workspace_locale_pack_path("en"),
+    )
+    .expect("load en pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let program = parsed.program.take().expect("program");
+    let mut interner = parsed.interner;
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(&program, &config, &mut interner);
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let surface = PipelineEnSurface(radix_semantic::locale::KeywordSurface::locale(
+        config.locale_pack.as_ref().unwrap(),
+    ));
+    let emitted = crate::FaberCodegen::new(&analysis.types, &interner)
+        .with_format_style(radix_codegen_shared::FormatStyle::Common)
+        .generate(
+            analysis.hir.as_ref().unwrap(),
+            &analysis.presentation,
+            &surface,
+        )
+        .expect("emit")
+        .code;
+    assert!(emitted.contains("fn (signed v) ∴ v % 3 ≢ 0"), "{emitted}");
+    assert!(emitted.contains("fn (signed v) ∴ v + 1"), "{emitted}");
+    assert!(
+        emitted.contains("fn (signed acc, signed v) ∴ acc + v"),
+        "{emitted}"
+    );
+    assert!(
+        emitted.contains("fn (signed v) capture ∴ v * factor"),
+        "{emitted}"
+    );
+    assert_eq!(emitted.matches(" capture").count(), 1, "{emitted}");
+}

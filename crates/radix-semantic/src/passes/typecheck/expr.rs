@@ -1580,6 +1580,46 @@ impl TypeChecker<'_> {
         {
             resolved = synthesized_resolved;
         }
+        // A closure landing in a plain function slot likewise records its
+        // authored signature, not the slot type unification returns.
+        // Collection callbacks synthesize a capturing expected signature so
+        // both authored forms are admitted; repainting the node with that
+        // slot type would make source re-emission invent `capture` (and
+        // drop any authored `pure`/`readonly`/`static`). The store-facing
+        // type returned above keeps the slot type. Pure/static promotion is
+        // the exception: when the slot requires a discipline the closure did
+        // not author, the promoted type stays on the node so downstream
+        // lowering sees the settled contract; the callable-discipline pass
+        // validates the body against the resolver's authored marks, not
+        // this annotation. (`capture`/`readonly` are never promoted, so
+        // authored marks for them always survive.) A slot whose shape —
+        // arity, async, generator — differs from the authored signature is
+        // an already-diagnosed mismatch and keeps the slot repaint.
+        if matches!(expr.kind, HirExpressionKind::Closure(..))
+            && ty != self.error_type
+            && resolved != synthesized_resolved
+        {
+            let slot_sig = match self.types.get(self.peel_nominal_aliases(resolved)) {
+                Type::Func(sig) => Some(sig.clone()),
+                _ => None,
+            };
+            let synth_sig = match self
+                .types
+                .get(self.peel_nominal_aliases(synthesized_resolved))
+            {
+                Type::Func(sig) => Some(sig.clone()),
+                _ => None,
+            };
+            if let (Some(slot_sig), Some(synth_sig)) = (slot_sig, synth_sig)
+                && slot_sig.params.len() == synth_sig.params.len()
+                && slot_sig.is_async == synth_sig.is_async
+                && slot_sig.is_generator == synth_sig.is_generator
+                && !(slot_sig.is_pure && !synth_sig.is_pure)
+                && !(slot_sig.is_static && !synth_sig.is_static)
+            {
+                resolved = synthesized_resolved;
+            }
+        }
         // A same-width optional integer store (`saturating<u8> ∪ none` into
         // `u8 ∪ none`) keeps the source expression's own optional type so
         // calls, method calls, and paths retain their callee/storage type for
