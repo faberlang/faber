@@ -308,7 +308,37 @@ impl TypeChecker<'_> {
         body: &mut HirExpression,
         expected: Option<TypeId>,
     ) -> TypeId {
-        let expected_sig = expected.and_then(|ty| self.signature_from_type(ty));
+        let mapping = expected.and_then(|ty| {
+            let ty = self.peel_nominal_aliases(self.resolve_inferred_type(ty));
+            let Type::Point(space) = self.types.get(ty) else {
+                return None;
+            };
+            radix_hir::mapping_closure::mapping_operands(space, self.types)
+                .map(|(domain, codomain)| (ty, domain, codomain))
+        });
+        let expected_sig = if let Some((_, domain, codomain)) = &mapping {
+            let arg = self.types.point(domain.clone());
+            let result = self.types.point(codomain.clone());
+            Some(FuncSig {
+                type_params: Vec::new(),
+                params: vec![ParamType {
+                    ty: arg,
+                    mode: radix_types::SemanticParamMode::Owned,
+                    optional: false,
+                    sponte: false,
+                }],
+                ret: result,
+                err: None,
+                is_async: false,
+                is_generator: false,
+                is_capturing: false,
+                is_pure: false,
+                is_readonly: false,
+                is_static: false,
+            })
+        } else {
+            expected.and_then(|ty| self.signature_from_type(ty))
+        };
 
         // The body runs when the closure is called, so mutable-source facts and list-length
         // facts may already be stale. Keep only facts that the range invalidation policy treats
@@ -349,6 +379,16 @@ impl TypeChecker<'_> {
 
         let explicit_ret = ret.as_ref().map(|ty| **ty);
         let explicit_err = err.as_ref().map(|ty| **ty);
+        if let (Some(actual), Some(sig)) = (explicit_ret, expected_sig.as_ref())
+            && mapping.is_some()
+        {
+            self.unify_assign_issue(
+                actual,
+                sig.ret,
+                body.span,
+                radix_diagnostics::DiagnosticId::ClosureReturnTypeMismatch,
+            );
+        }
         // A sibling argument (or a closure parameter above) may already have
         // solved this generic result. Body stores need the resolved slot, not
         // the original inference handle, for type-directed arithmetic.
@@ -402,6 +442,23 @@ impl TypeChecker<'_> {
         self.flow.range_flow.restore(&ranges_outside);
         self.flow.field_facts = field_outside;
         self.flow.persistent_field_facts = persistent_outside;
+
+        if let Some((mapping_ty, domain, codomain)) = mapping {
+            // `capture` opts into an environment even when the current body
+            // happens not to reference one. Admission is intentionally closed.
+            if self.resolver.clausura_qualifiers(hir_id).is_capturing
+                || explicit_err.is_some()
+                || !radix_hir::mapping_closure::admits(params, body, &domain, &codomain, self.types)
+            {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::SpaceMappingClosureUnproven,
+                    body.span,
+                );
+                return self.error_type;
+            }
+            return mapping_ty;
+        }
 
         let qualifiers = self.resolver.clausura_qualifiers(hir_id);
         let sig = FuncSig {
