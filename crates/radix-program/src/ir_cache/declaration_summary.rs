@@ -1046,6 +1046,11 @@ pub enum SummarySpaceAxisDomain {
         /// Positive integer stride.
         step: u64,
     },
+    /// Named ordinary space domain supplying finite point coordinates.
+    Space {
+        /// Referenced source space.
+        source: SummarySpaceRef,
+    },
 }
 
 /// Summarized normalized space membership predicate expression.
@@ -2439,6 +2444,9 @@ impl BuildContext<'_> {
                 end: self.build_space_axis_value(owner_name, end),
                 inclusive: *inclusive,
                 step: *step,
+            },
+            InterfaceSpaceAxisDomain::Space(source) => SummarySpaceAxisDomain::Space {
+                source: self.build_space_ref(owner_name, source),
             },
         }
     }
@@ -4075,6 +4083,9 @@ fn rebuild_space_axis_domain(domain: &SummarySpaceAxisDomain) -> InterfaceSpaceA
             inclusive: *inclusive,
             step: *step,
         },
+        SummarySpaceAxisDomain::Space { source } => {
+            InterfaceSpaceAxisDomain::Space(rebuild_space_ref(source))
+        }
     }
 }
 

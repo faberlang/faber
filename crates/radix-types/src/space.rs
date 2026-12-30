@@ -192,6 +192,12 @@ pub enum SpaceAxisDomain {
         /// Positive integer stride (defaults to `1`).
         step: u64,
     },
+    /// Named ordinary space domain supplying finite point coordinates (`axis point<D> a ∈ S`).
+    ///
+    /// Under Ruling 3, the outer axis extent is the admitted member count `S.length()`
+    /// rather than `S.capacity()`. Under Ruling 5, every admitted member of the source
+    /// must satisfy the axis's declared coordinate type.
+    Space(SpaceRef),
 }
 
 impl SpaceAxisDomain {
@@ -203,7 +209,7 @@ impl SpaceAxisDomain {
             Self::Values(values) => values
                 .iter()
                 .any(|value| matches!(value, SpaceAxisValue::SizeExpr(_))),
-            Self::IntRange { .. } => false,
+            Self::IntRange { .. } | Self::Space(_) => false,
         }
     }
 
@@ -321,6 +327,29 @@ impl SpaceAxisDomain {
                 }
                 Ok(types.unspecified_shape())
             }
+            Self::Space(source_ref) => {
+                // Ruling 3: a nested point axis has extent equal to the inner space's
+                // admitted member count (`Inner.length()`), computed without expanding
+                // any coordinate list.
+                let Some(inner) = types
+                    .resolve_space_ref_domain_readonly(source_ref)
+                    .ok()
+                    .flatten()
+                else {
+                    return Ok(types.unspecified_shape());
+                };
+                let metrics = match inner.metrics(types) {
+                    Ok(metrics) => metrics,
+                    Err(SpaceCapacityError::Arithmetic(err)) => return Err(err),
+                };
+                let Some(count) = metrics.cardinality.exact() else {
+                    return Ok(types.unspecified_shape());
+                };
+                match count.to_u128().and_then(|v| u64::try_from(v).ok()) {
+                    Some(extent) => Ok(types.intern_index(IndexExpr::Literal(extent))),
+                    None => Ok(types.unspecified_shape()),
+                }
+            }
         }
     }
 
@@ -332,6 +361,29 @@ impl SpaceAxisDomain {
             Self::IntRange { start, end, .. } => {
                 start.refs_in_bounds(indices_len) && end.refs_in_bounds(indices_len)
             }
+            Self::Space(source) => space_ref_index_refs_in_bounds(source, indices_len),
+        }
+    }
+}
+
+fn space_ref_index_refs_in_bounds(space: &SpaceRef, indices_len: usize) -> bool {
+    match space {
+        SpaceRef::Named(_) => true,
+        SpaceRef::Specialize { base, args } => {
+            space_ref_index_refs_in_bounds(base, indices_len)
+                && args.iter().all(|arg| match arg {
+                    AppliedArg::Size(id) => (id.0 as usize) < indices_len,
+                    AppliedArg::Type(_) | AppliedArg::Policy(_) => true,
+                })
+        }
+        SpaceRef::Refine { base, .. } => space_ref_index_refs_in_bounds(base, indices_len),
+        SpaceRef::Mapping {
+            domain: left,
+            codomain: right,
+        }
+        | SpaceRef::Binary { left, right, .. } => {
+            space_ref_index_refs_in_bounds(left, indices_len)
+                && space_ref_index_refs_in_bounds(right, indices_len)
         }
     }
 }
@@ -962,6 +1014,8 @@ pub enum SpacePredicateEvalError {
     TypeMismatch,
     /// Root predicate did not evaluate to a Boolean value.
     NonBooleanResult,
+    /// Predicate evaluation encountered a nested point-axis domain not yet supported here.
+    UnsupportedDomain,
 }
 
 /// Typed axis-domain signature of a `spatium` (declaration or specialized domain).
@@ -1399,6 +1453,7 @@ impl SpaceDomainSpec {
                         step: *step,
                     }
                 }
+                SpaceAxisDomain::Space(source) => SpaceAxisDomain::Space(source.clone()),
             };
 
             if let Some((_, dup_value)) = specialized_domain.find_static_duplicate(types) {
@@ -1552,6 +1607,7 @@ impl SpaceDomainSpec {
                         step: *step,
                     }
                 }
+                SpaceAxisDomain::Space(source) => SpaceAxisDomain::Space(source.clone()),
             };
 
             if let Some((_, dup_value)) = specialized_domain.find_static_duplicate(types) {
@@ -2226,6 +2282,9 @@ pub enum SpaceDecodeError {
     },
     /// Evaluating the space's normalized membership predicate failed.
     PredicateError(SpacePredicateEvalError),
+    /// An axis draws coordinates from a nested named space domain whose element encoding,
+    /// decoding, or concrete lowering is not yet implemented.
+    UnsupportedNestedDomain,
 }
 
 impl From<SpaceCapacityError> for SpaceDecodeError {
@@ -2737,6 +2796,7 @@ impl SpaceAxisDomain {
                     step: *step,
                 })
             }
+            Self::Space(_) => Err(SpaceDecodeError::UnsupportedNestedDomain),
         }
     }
 
@@ -2796,6 +2856,7 @@ impl SpaceAxisDomain {
                     .ok_or(SpaceDecodeError::Overflow)?;
                 Ok(SpaceAxisValue::Int(coord))
             }
+            Self::Space(_) => Err(SpaceDecodeError::UnsupportedNestedDomain),
         }
     }
 
@@ -2890,6 +2951,7 @@ impl SpaceAxisDomain {
                     .map_err(|_| SpaceDecodeError::Overflow)?;
                 Ok(Some(idx < extent))
             }
+            Self::Space(_) => Ok(None),
         }
     }
 
@@ -2976,6 +3038,7 @@ impl SpaceAxisDomain {
                 }
                 Ok(idx)
             }
+            Self::Space(_) => Err(SpaceDecodeError::UnsupportedNestedDomain),
         }
     }
 }
@@ -3257,6 +3320,7 @@ fn compatible_axis_domains(
                 && compatible_axis_values(a, c, types)
                 && compatible_axis_values(b, d, types)
         }
+        (SpaceAxisDomain::Space(a), SpaceAxisDomain::Space(b)) => types.space_refs_equal(a, b),
         _ => false,
     }
 }
@@ -3294,6 +3358,7 @@ fn ensure_all_axis_values_concrete(
                 let _ = resolve_concrete_int(start, types)?;
                 let _ = resolve_concrete_int(end, types)?;
             }
+            SpaceAxisDomain::Space(_) => return Err(SpaceDecodeError::UnsupportedNestedDomain),
         }
     }
     Ok(())
@@ -3596,6 +3661,7 @@ fn axis_value_at(
                 .ok_or(SpacePredicateEvalError::ArithmeticOverflow)?;
             Ok(SpaceAxisValue::Int(coord))
         }
+        SpaceAxisDomain::Space(_) => Err(SpacePredicateEvalError::UnsupportedDomain),
     }
 }
 
@@ -4507,6 +4573,7 @@ impl TypeTable {
                         value(start, &mut remap);
                         value(end, &mut remap);
                     }
+                    SpaceAxisDomain::Space(_) => {}
                 }
             }
             for method in &mut domain.methods {

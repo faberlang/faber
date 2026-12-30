@@ -1401,36 +1401,32 @@ impl<'a> TypeChecker<'a> {
         self.reject_json_annotations_on_site(&hir.entry_annotations, "incipit");
         self.collect_ad_route_types(hir);
         field_walk_specialize::mark_field_walk_templates(hir, self.types);
-        for item in &mut hir.items {
-            if let HirItemKind::Space(space) = &mut item.kind
-                && space.derived.is_none()
-            {
-                self.check_base_space_decl(item.def_id, item.span, space);
-            }
-        }
-        let mut derived_indices: Vec<usize> = hir
+        let local_spaces: FxHashSet<DefId> = hir
+            .items
+            .iter()
+            .filter_map(|item| matches!(&item.kind, HirItemKind::Space(_)).then_some(item.def_id))
+            .collect();
+        let mut space_indices: Vec<usize> = hir
             .items
             .iter()
             .enumerate()
-            .filter_map(|(idx, item)| {
-                matches!(&item.kind, HirItemKind::Space(space) if space.derived.is_some())
-                    .then_some(idx)
-            })
+            .filter_map(|(idx, item)| matches!(&item.kind, HirItemKind::Space(_)).then_some(idx))
             .collect();
-        let max_rounds = derived_indices.len();
+        let max_rounds = space_indices.len();
         for round in 0..=max_rounds {
             let final_pass = round == max_rounds;
             let mut remaining = Vec::new();
-            for idx in derived_indices {
+            for idx in space_indices {
                 let def_id = hir.items[idx].def_id;
+                let span = hir.items[idx].span;
                 if let HirItemKind::Space(space) = &mut hir.items[idx].kind
-                    && !self.try_check_derived_space_decl(def_id, space, final_pass)
+                    && !self.try_check_space_decl(def_id, span, space, &local_spaces, final_pass)
                 {
                     remaining.push(idx);
                 }
             }
-            derived_indices = remaining;
-            if derived_indices.is_empty() {
+            space_indices = remaining;
+            if space_indices.is_empty() {
                 break;
             }
         }

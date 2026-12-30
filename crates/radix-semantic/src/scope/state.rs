@@ -947,6 +947,9 @@ pub struct SpaceMetadata {
     pub is_derived: bool,
     /// Direct space `DefId`s referenced by a derived space definition (for cycle detection and axis lookup).
     pub derived_deps: Vec<DefId>,
+    /// Direct space `DefId`s referenced by named point-axis domains (`axis point<D> a ∈ S`).
+    /// Kept separate from `derived_deps` so nested point axes are never flattened.
+    pub axis_domain_deps: Vec<DefId>,
 }
 
 /// Declaration-level semantic metadata stored alongside the symbol table.

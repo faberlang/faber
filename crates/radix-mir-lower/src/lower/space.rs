@@ -684,6 +684,11 @@ impl FunctionBuilder<'_> {
                 }
                 Some(())
             }
+            SpaceAxisDomain::Space(_) => {
+                self.errors
+                    .push(MirError::not_yet(span, "nested point axis domain membership check"));
+                None
+            }
         }
     }
 

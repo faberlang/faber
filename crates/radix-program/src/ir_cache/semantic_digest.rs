@@ -1364,6 +1364,10 @@ fn write_space_axis_domain<S: SemanticFrameSink>(
             write_bool(sink, *inclusive)?;
             write_u64(sink, *step)
         }
+        SummarySpaceAxisDomain::Space { source } => {
+            write_u8(sink, 2)?;
+            write_space_ref(sink, source)
+        }
     }
 }
 

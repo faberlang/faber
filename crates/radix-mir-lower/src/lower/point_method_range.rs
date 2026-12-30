@@ -35,6 +35,7 @@ fn axis_bounds(axis: &radix_types::SpaceAxisSpec, types: &TypeTable) -> Option<(
             let end = if *inclusive { end } else { end.checked_sub(1)? };
             (start <= end).then_some((start, end))
         }
+        SpaceAxisDomain::Space(_) => None,
     }
 }
 

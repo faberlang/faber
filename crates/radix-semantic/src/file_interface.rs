@@ -466,6 +466,8 @@ pub enum InterfaceSpaceAxisDomain {
         /// Positive integer stride.
         step: u64,
     },
+    /// Named ordinary space domain supplying finite point coordinates.
+    Space(InterfaceSpaceRef),
 }
 
 /// Portable normalized membership predicate expression for an exported `spatium`.
@@ -3263,6 +3265,10 @@ fn snapshot_space_axis_domain(
             inclusive: *inclusive,
             step: *step,
         }),
+        SpaceAxisDomain::Space(source) => {
+            snapshot_space_ref(source, types, interner, Some(resolver), module_identity)
+                .map(InterfaceSpaceAxisDomain::Space)
+        }
     }
 }
 
@@ -3503,6 +3509,9 @@ fn import_space_axis_domain(
             inclusive: *inclusive,
             step: *step,
         }),
+        InterfaceSpaceAxisDomain::Space(source) => {
+            import_space_ref(source, types, interner, Some(resolver)).map(SpaceAxisDomain::Space)
+        }
     }
 }
 

@@ -830,3 +830,27 @@ fn wide_space_empty_order_and_filtered_holes() {
         }
     }
 }
+
+#[test]
+fn nested_space_axis_domain_declines_decode_and_encode_explicitly() {
+    let types = TypeTable::new();
+    let domain = SpaceAxisDomain::Space(crate::SpaceRef::Named(DefId(7)));
+    assert!(!domain.has_symbolic_list_values());
+    assert_eq!(domain.find_static_duplicate(&types), None);
+    assert_eq!(
+        domain.resolve_concrete(&types),
+        Err(SpaceDecodeError::UnsupportedNestedDomain)
+    );
+    assert_eq!(
+        domain.decode_index(0, 0, Some(&types)),
+        Err(SpaceDecodeError::UnsupportedNestedDomain)
+    );
+    assert_eq!(
+        domain.contains_value_static(&SpaceAxisValue::Int(0), Some(&types)),
+        Ok(None)
+    );
+    assert_eq!(
+        domain.encode_value(0, &SpaceAxisValue::Int(0), Some(&types)),
+        Err(SpaceDecodeError::UnsupportedNestedDomain)
+    );
+}
