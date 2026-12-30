@@ -379,11 +379,31 @@ fn compile_c_with_optional_pch(
     Ok(retry)
 }
 
+/// Open a directory handle with the minimal access needed for `File::set_times`.
+/// On Windows, `CreateFileW` needs `FILE_FLAG_BACKUP_SEMANTICS` for directories
+/// and `SetFileInformationByHandle` needs `FILE_WRITE_ATTRIBUTES`.
+fn open_dir_for_touch(path: &Path) -> io::Result<fs::File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x0000_0100;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+    }
+    #[cfg(not(windows))]
+    {
+        fs::File::open(path)
+    }
+}
+
 // Best-effort retention: refresh the active slot before considering old siblings.
 fn prune_runtime_cache(root: &std::path::Path, active: &std::path::Path) {
     use std::time::{Duration, SystemTime};
     const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-    if let Ok(dir) = fs::File::open(active) {
+    if let Ok(dir) = open_dir_for_touch(active) {
         let _ = dir.set_times(fs::FileTimes::new().set_modified(SystemTime::now()));
     }
     let Ok(entries) = fs::read_dir(root) else {
