@@ -14,6 +14,7 @@ const INPUTS: &[&str] = &[
     "emitters-gen/validate_generated.rs",
     "crates/faber-gen-norma/build.rs",
     "crates/faber-lir-bridge/build.rs",
+    "emitters-gen/basic/build.rs",
     "emitters-gen/fortran/build.rs",
     "emitters-gen/haskell/build.rs",
     "emitters-gen/pascal/build.rs",

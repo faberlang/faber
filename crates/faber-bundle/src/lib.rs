@@ -20,7 +20,8 @@ pub fn register() {
     // development stubs, but linking a partial distribution fails.
     const {
         assert!(
-            faber_gen_fortran::is_available()
+            faber_gen_basic::is_available()
+                && faber_gen_fortran::is_available()
                 && faber_gen_haskell::is_available()
                 && faber_gen_pascal::is_available()
                 && faber_gen_isa::is_available()
@@ -51,6 +52,7 @@ fn install() {
     faber_emitter_api::register(&faber_emit_rust::PLUGIN);
     faber_emitter_api::register(&faber_emit_swift::PLUGIN);
     faber_emitter_api::register(&faber_emit_ts::PLUGIN);
+    faber_emitter_api::register(&faber_gen_basic::PLUGIN);
     faber_emitter_api::register(&faber_gen_fortran::PLUGIN);
     faber_emitter_api::register(&faber_gen_haskell::PLUGIN);
     faber_emitter_api::register(&faber_gen_pascal::PLUGIN);

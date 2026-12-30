@@ -733,6 +733,7 @@ dependencies = [
  "faber-emit-ts",
  "faber-emitter-api",
  "faber-gen-agent",
+ "faber-gen-basic",
  "faber-gen-fortran",
  "faber-gen-haskell",
  "faber-gen-isa",
@@ -1040,6 +1041,15 @@ dependencies = [
 name = "faber-gen-agent"
 version = "0.1.0"
 dependencies = [
+ "faber-gen-norma",
+ "faber-rt-rust",
+]
+
+[[package]]
+name = "faber-gen-basic"
+version = "1.42.0"
+dependencies = [
+ "faber-emitter-api",
  "faber-gen-norma",
  "faber-rt-rust",
 ]

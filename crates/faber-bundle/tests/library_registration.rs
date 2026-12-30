@@ -18,7 +18,7 @@ fn consumer_matches_full_binary_and_repeated_registration() -> Result<(), Box<dy
     });
     let consumer = faber_emitter_api::registered_targets();
     assert_eq!(consumer, stock);
-    assert_eq!(consumer.len(), 15);
+    assert_eq!(consumer.len(), 16);
     let cache = faber_cli::runtime_cache::provider().expect("bundle cache providers");
     let expected = faber_cli::runtime_cache::RuntimeCache {
         c: faber_emit_c::build::corpus_cached_runtime,

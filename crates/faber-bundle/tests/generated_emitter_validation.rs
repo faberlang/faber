@@ -17,8 +17,8 @@ fn full_bundle_registers_every_emitter_in_process() -> Result<(), Box<dyn std::e
     let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     let emitters: Vec<String> = serde_json::from_value(report["in_process_emitters"].clone())?;
     for target in [
-        "amd", "c", "cuda", "fortran", "go", "haskell", "isa", "metal", "pascal", "python", "rust",
-        "swift", "ts", "wasm", "wgsl",
+        "amd", "basic", "c", "cuda", "fortran", "go", "haskell", "isa", "metal", "pascal",
+        "python", "rust", "swift", "ts", "wasm", "wgsl",
     ] {
         assert!(
             emitters.iter().any(|name| name == target),

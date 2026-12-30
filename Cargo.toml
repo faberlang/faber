@@ -98,6 +98,7 @@ members = [
     # `emitters-gen/agent` is the same pattern applied to `native/agent`
     # (spike; stub fallback until Stage-1 generation is wired).
     "emitters-gen/agent",
+    "emitters-gen/basic",
     "emitters-gen/fortran",
     "emitters-gen/haskell",
     "emitters-gen/pascal",
