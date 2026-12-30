@@ -253,7 +253,7 @@ pub(super) fn space_ref_debug(space: &SpaceRef, types: &TypeTable) -> String {
         SpaceRef::Refine { base, span } => {
             let predicate = types
                 .space_refinement(*span)
-                .map_or_else(|| "<missing>".to_owned(), space_predicate_debug);
+                .map_or_else(|| "<missing>".to_owned(), |p| space_predicate_debug(p, types));
             format!("Refine {{ base: {}, predicate: {predicate} }}", space_ref_debug(base, types))
         }
         SpaceRef::Mapping { domain, codomain } => {
@@ -276,9 +276,11 @@ pub(super) fn space_ref_debug(space: &SpaceRef, types: &TypeTable) -> String {
 
 /// Render a normalized space refinement predicate with raw handles preserved
 /// for [`Canonicalizer::canonicalize_ids`].
-fn space_predicate_debug(predicate: &SpacePredicateExpr) -> String {
+fn space_predicate_debug(predicate: &SpacePredicateExpr, types: &TypeTable) -> String {
     match predicate {
-        SpacePredicateExpr::Value(value) => format!("Value({})", space_axis_value_debug(value)),
+        SpacePredicateExpr::Value(value) => {
+            format!("Value({})", space_axis_value_debug(value, types))
+        }
         SpacePredicateExpr::Axis(order) => format!("Axis({order})"),
         SpacePredicateExpr::Projection { axis, steps, ty } => {
             let steps = steps
@@ -296,37 +298,37 @@ fn space_predicate_debug(predicate: &SpacePredicateExpr) -> String {
             format!("Projection {{ axis: {axis}, steps: [{steps}], ty: TypeId({}) }}", ty.0)
         }
         SpacePredicateExpr::Unary { op, operand } => {
-            format!("Unary {{ op: {op:?}, operand: {} }}", space_predicate_debug(operand))
+            format!("Unary {{ op: {op:?}, operand: {} }}", space_predicate_debug(operand, types))
         }
         SpacePredicateExpr::Binary { op, lhs, rhs } => {
             format!(
                 "Binary {{ op: {op:?}, lhs: {}, rhs: {} }}",
-                space_predicate_debug(lhs),
-                space_predicate_debug(rhs)
+                space_predicate_debug(lhs, types),
+                space_predicate_debug(rhs, types)
             )
         }
         SpacePredicateExpr::InRange { value, start, end, inclusive, step, negated } => format!(
             "InRange {{ value: {}, start: {}, end: {}, inclusive: {inclusive}, step: {step}, negated: {negated} }}",
-            space_predicate_debug(value),
-            space_predicate_debug(start),
-            space_predicate_debug(end)
+            space_predicate_debug(value, types),
+            space_predicate_debug(start, types),
+            space_predicate_debug(end, types)
         ),
         SpacePredicateExpr::InList { value, elements, negated } => {
             let elements = elements
                 .iter()
-                .map(space_predicate_debug)
+                .map(|e| space_predicate_debug(e, types))
                 .collect::<Vec<_>>()
                 .join(", ");
             format!(
                 "InList {{ value: {}, elements: [{elements}], negated: {negated} }}",
-                space_predicate_debug(value)
+                space_predicate_debug(value, types)
             )
         }
     }
 }
 
 /// Render a static space axis value with raw handles preserved for canonicalization.
-fn space_axis_value_debug(value: &SpaceAxisValue) -> String {
+fn space_axis_value_debug(value: &SpaceAxisValue, types: &TypeTable) -> String {
     match value {
         SpaceAxisValue::Int(n) => format!("Int({n})"),
         SpaceAxisValue::SizeExpr(index) => format!("SizeExpr(IndexId({}))", index.0),
@@ -335,6 +337,15 @@ fn space_axis_value_debug(value: &SpaceAxisValue) -> String {
         SpaceAxisValue::Text(symbol) => format!("Text(Symbol({}))", symbol.0),
         SpaceAxisValue::EnumVariant(def_id) => format!("EnumVariant(DefId({}))", def_id.0),
         SpaceAxisValue::Nil => "Nil".to_owned(),
+        SpaceAxisValue::Point(point) => {
+            let coords = point
+                .coordinates
+                .iter()
+                .map(|coord| space_axis_value_debug(coord, types))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("Point({}, [{coords}])", space_ref_debug(&point.space, types))
+        }
     }
 }
 

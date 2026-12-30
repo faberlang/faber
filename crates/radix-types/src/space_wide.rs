@@ -69,7 +69,27 @@ impl SpaceWideDenseLayout {
     /// # Errors
     /// Returns an error for symbolic or invalid extents.
     pub fn from_spec(spec: &SpaceDomainSpec, types: &TypeTable) -> Result<Self, SpaceDecodeError> {
-        let shape = spec.shape(types).map_err(SpaceDecodeError::from)?;
+        let mut visited = FxHashSet::default();
+        let mut memo = FxHashMap::default();
+        Self::from_spec_with_budget_visited(
+            spec,
+            types,
+            EXACT_COUNT_BUDGET,
+            &mut visited,
+            &mut memo,
+        )
+    }
+
+    pub(super) fn from_spec_with_budget_visited(
+        spec: &SpaceDomainSpec,
+        types: &TypeTable,
+        budget: u128,
+        visited: &mut FxHashSet<SpaceRef>,
+        memo: &mut FxHashMap<SpaceRef, AxisExtentResult>,
+    ) -> Result<Self, SpaceDecodeError> {
+        let shape = spec
+            .shape_with_budget_visited(types, budget, visited, memo)
+            .map_err(SpaceDecodeError::from)?;
         let extents = shape
             .into_iter()
             .collect::<Option<Vec<_>>>()
@@ -168,10 +188,23 @@ impl<'a> SpaceWideCoordinateCodec<'a> {
     /// # Errors
     /// Returns an error if extents are symbolic or invalid.
     pub fn new(spec: &'a SpaceDomainSpec, types: &'a TypeTable) -> Result<Self, SpaceDecodeError> {
+        let mut visited = FxHashSet::default();
+        Self::new_with_budget_visited(spec, types, EXACT_COUNT_BUDGET, &mut visited)
+    }
+
+    pub(super) fn new_with_budget_visited(
+        spec: &'a SpaceDomainSpec,
+        types: &'a TypeTable,
+        budget: u128,
+        visited: &mut FxHashSet<SpaceRef>,
+    ) -> Result<Self, SpaceDecodeError> {
+        let mut memo = FxHashMap::default();
         Ok(Self {
             spec,
             types,
-            layout: SpaceWideDenseLayout::from_spec(spec, types)?,
+            layout: SpaceWideDenseLayout::from_spec_with_budget_visited(
+                spec, types, budget, visited, &mut memo,
+            )?,
         })
     }
 
@@ -183,9 +216,24 @@ impl<'a> SpaceWideCoordinateCodec<'a> {
         &self,
         pos: &WideDensePosition,
     ) -> Result<WideDecodedSpacePoint, WideSpaceDecodeError> {
+        let mut visited = FxHashSet::default();
+        self.decode_position_with_visited(pos, EXACT_COUNT_BUDGET, &mut visited)
+    }
+
+    pub(super) fn decode_position_with_visited(
+        &self,
+        pos: &WideDensePosition,
+        budget: u128,
+        visited: &mut FxHashSet<SpaceRef>,
+    ) -> Result<WideDecodedSpacePoint, WideSpaceDecodeError> {
         let axis_indices = self.layout.decode_indices(pos)?;
-        let coordinates =
-            decode_axis_indices_impl(&self.spec.axes, &axis_indices, Some(self.types))?;
+        let coordinates = decode_axis_indices_impl_with_budget_visited(
+            &self.spec.axes,
+            &axis_indices,
+            Some(self.types),
+            budget,
+            visited,
+        )?;
         let is_member = self
             .spec
             .eval_predicate_with_types(&coordinates, self.types)
@@ -206,7 +254,23 @@ impl<'a> SpaceWideCoordinateCodec<'a> {
         &self,
         coords: &[SpaceAxisValue],
     ) -> Result<WideDensePosition, SpaceDecodeError> {
-        let indices = encode_coordinates_impl(&self.spec.axes, coords, Some(self.types))?;
+        let mut visited = FxHashSet::default();
+        self.encode_coordinates_with_visited(coords, EXACT_COUNT_BUDGET, &mut visited)
+    }
+
+    pub(super) fn encode_coordinates_with_visited(
+        &self,
+        coords: &[SpaceAxisValue],
+        budget: u128,
+        visited: &mut FxHashSet<SpaceRef>,
+    ) -> Result<WideDensePosition, SpaceDecodeError> {
+        let indices = encode_coordinates_impl_with_budget_visited(
+            &self.spec.axes,
+            coords,
+            Some(self.types),
+            budget,
+            visited,
+        )?;
         self.layout.encode_indices(&indices)
     }
 
@@ -219,6 +283,16 @@ impl<'a> SpaceWideCoordinateCodec<'a> {
         pos: &WideDensePosition,
         budget: u128,
     ) -> Result<Option<WideMemberOrdinal>, WideSpaceDecodeError> {
+        let mut visited = FxHashSet::default();
+        self.dense_position_to_member_ordinal_with_visited(pos, budget, &mut visited)
+    }
+
+    pub(super) fn dense_position_to_member_ordinal_with_visited(
+        &self,
+        pos: &WideDensePosition,
+        budget: u128,
+        visited: &mut FxHashSet<SpaceRef>,
+    ) -> Result<Option<WideMemberOrdinal>, WideSpaceDecodeError> {
         if self.layout.capacity == SpaceCount::ZERO {
             return Err(SpaceDecodeError::EmptyDomain.into());
         }
@@ -228,7 +302,7 @@ impl<'a> SpaceWideCoordinateCodec<'a> {
                 capacity: self.layout.capacity.clone(),
             });
         }
-        ensure_all_axis_values_concrete(&self.spec.axes, Some(self.types))?;
+        ensure_all_axis_values_concrete_visited(&self.spec.axes, Some(self.types), visited)?;
         match self.spec.predicate.constant_bool(Some(self.types)) {
             Some(true) => return Ok(Some(WideMemberOrdinal(pos.0.clone()))),
             Some(false) => return Ok(None),
@@ -245,12 +319,13 @@ impl<'a> SpaceWideCoordinateCodec<'a> {
         }
         let narrow = SpaceDenseLayout::from_extents(self.layout.extents.clone())?;
         let raw = pos.0.to_u128().ok_or(SpaceDecodeError::Overflow)?;
-        Ok(dense_position_to_member_ordinal_impl(
+        Ok(dense_position_to_member_ordinal_impl_visited(
             self.spec,
             &narrow,
             DensePosition(raw),
             Some(self.types),
             budget,
+            visited,
         )?
         .map(|n| WideMemberOrdinal(SpaceCount::from(n.0))))
     }
@@ -264,10 +339,20 @@ impl<'a> SpaceWideCoordinateCodec<'a> {
         ordinal: &WideMemberOrdinal,
         budget: u128,
     ) -> Result<WideDensePosition, WideSpaceDecodeError> {
+        let mut visited = FxHashSet::default();
+        self.member_ordinal_to_dense_position_with_visited(ordinal, budget, &mut visited)
+    }
+
+    pub(super) fn member_ordinal_to_dense_position_with_visited(
+        &self,
+        ordinal: &WideMemberOrdinal,
+        budget: u128,
+        visited: &mut FxHashSet<SpaceRef>,
+    ) -> Result<WideDensePosition, WideSpaceDecodeError> {
         if self.layout.capacity == SpaceCount::ZERO {
             return Err(SpaceDecodeError::EmptyDomain.into());
         }
-        ensure_all_axis_values_concrete(&self.spec.axes, Some(self.types))?;
+        ensure_all_axis_values_concrete_visited(&self.spec.axes, Some(self.types), visited)?;
         match self.spec.predicate.constant_bool(Some(self.types)) {
             Some(true) if ordinal.0 < self.layout.capacity => {
                 return Ok(WideDensePosition(ordinal.0.clone()));
@@ -299,12 +384,13 @@ impl<'a> SpaceWideCoordinateCodec<'a> {
         // Any ordinal above the rectangle is certainly out of range; calculate the exact
         // cardinality via the existing bounded path to report it precisely.
         let raw = ordinal.0.to_u128().unwrap_or(u128::MAX);
-        match member_ordinal_to_dense_position_impl(
+        match member_ordinal_to_dense_position_impl_visited(
             self.spec,
             &narrow,
             MemberOrdinal(raw),
             Some(self.types),
             budget,
+            visited,
         ) {
             Ok(pos) => Ok(WideDensePosition(SpaceCount::from(pos.0))),
             Err(SpaceDecodeError::MemberOrdinalOutOfRange { cardinality, .. }) => {

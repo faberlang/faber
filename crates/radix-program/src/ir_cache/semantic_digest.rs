@@ -1341,6 +1341,15 @@ fn write_space_axis_value<S: SemanticFrameSink>(
             write_str(sink, variant_name)
         }
         SummarySpaceAxisValue::Nil => write_u8(sink, 6),
+        SummarySpaceAxisValue::Point { space, coordinates } => {
+            write_u8(sink, 7)?;
+            write_space_ref(sink, space)?;
+            write_usize(sink, coordinates.len())?;
+            for coord in coordinates {
+                write_space_axis_value(sink, coord)?;
+            }
+            Ok(())
+        }
     }
 }
 

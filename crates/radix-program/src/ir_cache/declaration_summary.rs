@@ -1025,6 +1025,13 @@ pub enum SummarySpaceAxisValue {
     EnumVariant(SummarySpaceEnumVariant),
     /// Explicit `nil` literal.
     Nil,
+    /// Structured point coordinate belonging to a nested space domain.
+    Point {
+        /// Space domain identity.
+        space: SummarySpaceRef,
+        /// Inner coordinate values in declaration order.
+        coordinates: Vec<SummarySpaceAxisValue>,
+    },
 }
 
 /// Summarized finite domain of one space axis.
@@ -2449,6 +2456,13 @@ impl BuildContext<'_> {
                 })
             }
             InterfaceSpaceAxisValue::Nil => SummarySpaceAxisValue::Nil,
+            InterfaceSpaceAxisValue::Point { space, coordinates } => SummarySpaceAxisValue::Point {
+                space: self.build_space_ref(owner_name, space),
+                coordinates: coordinates
+                    .iter()
+                    .map(|coord| self.build_space_axis_value(owner_name, coord))
+                    .collect(),
+            },
         }
     }
 
@@ -4117,6 +4131,10 @@ fn rebuild_space_axis_value(value: &SummarySpaceAxisValue) -> InterfaceSpaceAxis
             })
         }
         SummarySpaceAxisValue::Nil => InterfaceSpaceAxisValue::Nil,
+        SummarySpaceAxisValue::Point { space, coordinates } => InterfaceSpaceAxisValue::Point {
+            space: rebuild_space_ref(space),
+            coordinates: coordinates.iter().map(rebuild_space_axis_value).collect(),
+        },
     }
 }
 

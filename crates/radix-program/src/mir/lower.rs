@@ -1775,6 +1775,11 @@ fn rehome_space_metadata(
             | SpaceAxisValue::FloatBits(_)
             | SpaceAxisValue::Bool(_)
             | SpaceAxisValue::Nil => {}
+            SpaceAxisValue::Point(_) => {
+                return Err(
+                    "structured point coordinate value lowering is not yet supported".to_owned(),
+                );
+            }
         }
         Ok(())
     }

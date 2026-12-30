@@ -50,6 +50,16 @@ pub struct ImportedSpaceRefinementKey {
     pub predicate: SpacePredicateExpr,
 }
 
+/// Structured point coordinate value produced by decoding a nested ordinary space axis.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SpacePointValue {
+    /// Domain identity of the coordinate value (the axis's declared point type under
+    /// Ruling 5, or the source domain when decoded directly from [`SpaceAxisDomain::Space`]).
+    pub space: SpaceRef,
+    /// Inner coordinate values in declaration order of `space`.
+    pub coordinates: Vec<SpaceAxisValue>,
+}
+
 /// Static compile-time value of a coordinate or bound in a finite space axis domain.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SpaceAxisValue {
@@ -67,6 +77,8 @@ pub enum SpaceAxisValue {
     EnumVariant(DefId),
     /// Explicit `nihil` / `null` literal.
     Nil,
+    /// Structured coordinate value belonging to a nested ordinary space domain.
+    Point(SpacePointValue),
 }
 
 impl SpaceAxisValue {
@@ -93,7 +105,8 @@ impl SpaceAxisValue {
             | Self::Bool(_)
             | Self::Text(_)
             | Self::EnumVariant(_)
-            | Self::Nil => None,
+            | Self::Nil
+            | Self::Point(_) => None,
         }
     }
 
@@ -116,6 +129,16 @@ impl SpaceAxisValue {
                         .map_err(|_| IndexArithmeticError::Overflow),
                     None => Ok(Self::SizeExpr(substituted)),
                 }
+            }
+            Self::Point(point) => {
+                let mut coordinates = Vec::with_capacity(point.coordinates.len());
+                for coord in &point.coordinates {
+                    coordinates.push(coord.substitute(subst, types)?);
+                }
+                Ok(Self::Point(SpacePointValue {
+                    space: point.space.clone(),
+                    coordinates,
+                }))
             }
             other => Ok(other.clone()),
         }
@@ -153,6 +176,16 @@ impl SpaceAxisValue {
                     }
                 }
             }
+            Self::Point(point) => {
+                let mut coordinates = Vec::with_capacity(point.coordinates.len());
+                for coord in &point.coordinates {
+                    coordinates.push(coord.substitute_readonly(subst, types)?);
+                }
+                Ok(Self::Point(SpacePointValue {
+                    space: point.space.clone(),
+                    coordinates,
+                }))
+            }
             other => Ok(other.clone()),
         }
     }
@@ -171,6 +204,14 @@ impl SpaceAxisValue {
             Self::Text(sym) => format!("{:?}", interner.resolve(*sym)),
             Self::EnumVariant(def_id) => format!("variant#{}", def_id.0),
             Self::Nil => "nil".to_owned(),
+            Self::Point(point) => {
+                let parts: Vec<String> = point
+                    .coordinates
+                    .iter()
+                    .map(|coord| coord.display_key(interner, types))
+                    .collect();
+                format!("point({})", parts.join(", "))
+            }
         }
     }
 
@@ -179,6 +220,13 @@ impl SpaceAxisValue {
     pub fn refs_in_bounds(&self, indices_len: usize) -> bool {
         match self {
             Self::SizeExpr(index_id) => (index_id.0 as usize) < indices_len,
+            Self::Point(point) => {
+                space_ref_index_refs_in_bounds(&point.space, indices_len)
+                    && point
+                        .coordinates
+                        .iter()
+                        .all(|coord| coord.refs_in_bounds(indices_len))
+            }
             Self::Int(_)
             | Self::FloatBits(_)
             | Self::Bool(_)
@@ -295,6 +343,7 @@ impl SpaceAxisDomain {
                     }
                     seen_nil = true;
                 }
+                SpaceAxisValue::Point(_) => {}
             }
         }
         None
@@ -1840,9 +1889,27 @@ impl SpaceDomainSpec {
     /// # Errors
     /// Returns [`SpaceCapacityError::Arithmetic`] if evaluating any concrete axis extent fails.
     pub fn shape(&self, types: &TypeTable) -> Result<Vec<Option<u64>>, SpaceCapacityError> {
+        let mut visited = FxHashSet::default();
+        let mut memo = FxHashMap::default();
+        self.shape_with_budget_visited(types, EXACT_COUNT_BUDGET, &mut visited, &mut memo)
+    }
+
+    fn shape_with_budget_visited(
+        &self,
+        types: &TypeTable,
+        budget: u128,
+        visited: &mut FxHashSet<SpaceRef>,
+        memo: &mut FxHashMap<SpaceRef, AxisExtentResult>,
+    ) -> Result<Vec<Option<u64>>, SpaceCapacityError> {
         let mut out = Vec::with_capacity(self.axes.len());
         for axis in &self.axes {
-            out.push(axis_concrete_extent(axis, types)?);
+            match axis_extent_with_budget(axis, types, budget, visited, memo) {
+                AxisExtentResult::Concrete(n) => out.push(Some(n)),
+                AxisExtentResult::Deferred(_) => out.push(None),
+                AxisExtentResult::Arithmetic(err) => {
+                    return Err(SpaceCapacityError::Arithmetic(err));
+                }
+            }
         }
         Ok(out)
     }
@@ -1913,12 +1980,46 @@ impl SpaceDomainSpec {
         types: &TypeTable,
         budget: u128,
     ) -> Result<SpaceDomainMetrics, SpaceCapacityError> {
+        let mut visited = FxHashSet::default();
+        let mut memo = FxHashMap::default();
+        self.metrics_with_budget_visited(types, budget, &mut visited, &mut memo)
+    }
+
+    fn metrics_with_budget_visited(
+        &self,
+        types: &TypeTable,
+        budget: u128,
+        visited: &mut FxHashSet<SpaceRef>,
+        memo: &mut FxHashMap<SpaceRef, AxisExtentResult>,
+    ) -> Result<SpaceDomainMetrics, SpaceCapacityError> {
         let rank = self.rank();
         let extents = self.extents();
-        let shape = self.shape(types)?;
+        let mut shape = Vec::with_capacity(rank);
+        let mut deferred_reason: Option<SpaceCardinalityUnknownReason> = None;
+        for axis in &self.axes {
+            match axis_extent_with_budget(axis, types, budget, visited, memo) {
+                AxisExtentResult::Concrete(n) => shape.push(Some(n)),
+                AxisExtentResult::Deferred(reason) => {
+                    if deferred_reason.is_none() {
+                        deferred_reason = Some(reason);
+                    }
+                    shape.push(None);
+                }
+                AxisExtentResult::Arithmetic(err) => {
+                    return Err(SpaceCapacityError::Arithmetic(err));
+                }
+            }
+        }
         let capacity = compute_capacity_from_shape(&shape)?;
-        let cardinality =
-            self.compute_cardinality_from_parts(&shape, capacity.as_ref(), types, budget);
+        let cardinality = self.compute_cardinality_from_parts(
+            &shape,
+            capacity.as_ref(),
+            deferred_reason,
+            types,
+            budget,
+            visited,
+            memo,
+        );
         Ok(SpaceDomainMetrics {
             rank,
             extents,
@@ -1928,12 +2029,16 @@ impl SpaceDomainSpec {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn compute_cardinality_from_parts(
         &self,
         shape: &[Option<u64>],
         capacity: Option<&SpaceCount>,
+        deferred_reason: Option<SpaceCardinalityUnknownReason>,
         types: &TypeTable,
         budget: u128,
+        visited: &mut FxHashSet<SpaceRef>,
+        memo: &mut FxHashMap<SpaceRef, AxisExtentResult>,
     ) -> SpaceCardinality {
         match self.predicate.constant_bool(Some(types)) {
             Some(false) => return SpaceCardinality::Exact(SpaceCount::ZERO),
@@ -1941,7 +2046,7 @@ impl SpaceDomainSpec {
                 return match capacity {
                     Some(cap) => SpaceCardinality::Exact(cap.clone()),
                     None => SpaceCardinality::Unknown {
-                        reason: SpaceCardinalityUnknownReason::Symbolic,
+                        reason: deferred_reason.unwrap_or(SpaceCardinalityUnknownReason::Symbolic),
                     },
                 };
             }
@@ -1950,9 +2055,13 @@ impl SpaceDomainSpec {
 
         let Some(cap) = capacity else {
             return SpaceCardinality::Unknown {
-                reason: SpaceCardinalityUnknownReason::Symbolic,
+                reason: deferred_reason.unwrap_or(SpaceCardinalityUnknownReason::Symbolic),
             };
         };
+
+        if cap == &SpaceCount::ZERO {
+            return SpaceCardinality::Exact(SpaceCount::ZERO);
+        }
 
         if self.predicate.has_unbound_size_param(Some(types)) {
             return SpaceCardinality::Unknown {
@@ -1969,40 +2078,72 @@ impl SpaceDomainSpec {
             };
         }
 
-        if cap == &SpaceCount::ZERO {
-            return SpaceCardinality::Exact(SpaceCount::ZERO);
-        }
-
         let concrete_extents: Vec<u64> = shape
             .iter()
             .map(|e| e.expect("capacity is Some so every axis extent is concrete"))
             .collect();
-        self.count_constrained_streaming(&concrete_extents, types)
+        self.count_constrained_streaming(&concrete_extents, types, budget, visited, memo)
     }
 
     /// Stream over the concrete rectangular product using a single O(rank) odometer buffer
-    /// (zero point-table allocation) and count points satisfying `self.predicate`.
+    /// (zero cross-product allocation) and count points satisfying `self.predicate`.
     fn count_constrained_streaming(
         &self,
         concrete_extents: &[u64],
         types: &TypeTable,
+        budget: u128,
+        visited: &mut FxHashSet<SpaceRef>,
+        memo: &mut FxHashMap<SpaceRef, AxisExtentResult>,
     ) -> SpaceCardinality {
         let rank = self.axes.len();
-        let mut indices = vec![0_u64; rank];
-        let mut coords = Vec::with_capacity(rank);
-        for axis in &self.axes {
-            match axis_value_at(&axis.domain, 0, types) {
-                Ok(val) => coords.push(val),
-                Err(SpacePredicateEvalError::UnboundSizeParam) => {
+        let mut cursors =
+            match build_axis_cursors(&self.axes, concrete_extents, types, budget, visited, memo) {
+                Ok(cursors) => cursors,
+                Err(SpaceDecodeError::SymbolicDomain) => {
                     return SpaceCardinality::Unknown {
                         reason: SpaceCardinalityUnknownReason::Symbolic,
                     };
                 }
-                Err(err) => {
+                Err(SpaceDecodeError::BudgetExceeded { bound, limit }) => {
+                    return SpaceCardinality::Unknown {
+                        reason: SpaceCardinalityUnknownReason::BudgetExceeded {
+                            bound: SpaceCount::from(bound),
+                            limit,
+                        },
+                    };
+                }
+                Err(SpaceDecodeError::PredicateError(err)) => {
                     return SpaceCardinality::Unknown {
                         reason: SpaceCardinalityUnknownReason::PredicateError(err),
                     };
                 }
+                Err(SpaceDecodeError::UnsupportedNestedDomain) => {
+                    return SpaceCardinality::Unknown {
+                        reason: SpaceCardinalityUnknownReason::PredicateError(
+                            SpacePredicateEvalError::UnsupportedDomain,
+                        ),
+                    };
+                }
+                Err(SpaceDecodeError::Overflow | SpaceDecodeError::Arithmetic(_)) => {
+                    return SpaceCardinality::Unknown {
+                        reason: SpaceCardinalityUnknownReason::PredicateError(
+                            SpacePredicateEvalError::ArithmeticOverflow,
+                        ),
+                    };
+                }
+                Err(_) => {
+                    return SpaceCardinality::Unknown {
+                        reason: SpaceCardinalityUnknownReason::Symbolic,
+                    };
+                }
+            };
+
+        let mut indices = vec![0_u64; rank];
+        let mut coords = Vec::with_capacity(rank);
+        for (dim, axis) in self.axes.iter().enumerate() {
+            match cursors[dim].value_at(0, axis, Some(types), budget, visited) {
+                Ok(val) => coords.push(val),
+                Err(err) => return decode_error_to_cardinality(err),
             }
         }
 
@@ -2030,35 +2171,23 @@ impl SpaceDomainSpec {
             for dim in (0..rank).rev() {
                 indices[dim] += 1;
                 if indices[dim] < concrete_extents[dim] {
-                    match axis_value_at(&self.axes[dim].domain, indices[dim], types) {
+                    match cursors[dim].value_at(
+                        indices[dim],
+                        &self.axes[dim],
+                        Some(types),
+                        budget,
+                        visited,
+                    ) {
                         Ok(val) => coords[dim] = val,
-                        Err(SpacePredicateEvalError::UnboundSizeParam) => {
-                            return SpaceCardinality::Unknown {
-                                reason: SpaceCardinalityUnknownReason::Symbolic,
-                            };
-                        }
-                        Err(err) => {
-                            return SpaceCardinality::Unknown {
-                                reason: SpaceCardinalityUnknownReason::PredicateError(err),
-                            };
-                        }
+                        Err(err) => return decode_error_to_cardinality(err),
                     }
                     advanced = true;
                     break;
                 }
                 indices[dim] = 0;
-                match axis_value_at(&self.axes[dim].domain, 0, types) {
+                match cursors[dim].value_at(0, &self.axes[dim], Some(types), budget, visited) {
                     Ok(val) => coords[dim] = val,
-                    Err(SpacePredicateEvalError::UnboundSizeParam) => {
-                        return SpaceCardinality::Unknown {
-                            reason: SpaceCardinalityUnknownReason::Symbolic,
-                        };
-                    }
-                    Err(err) => {
-                        return SpaceCardinality::Unknown {
-                            reason: SpaceCardinalityUnknownReason::PredicateError(err),
-                        };
-                    }
+                    Err(err) => return decode_error_to_cardinality(err),
                 }
             }
             if !advanced {
@@ -2077,14 +2206,38 @@ impl SpaceDomainSpec {
     /// Returns [`SpaceDecodeError`] if any axis or predicate expression remains symbolic or
     /// fails concrete arithmetic.
     pub fn resolve_concrete(&self, types: &TypeTable) -> Result<Self, SpaceDecodeError> {
+        let mut visited = FxHashSet::default();
+        let mut memo = FxHashMap::default();
         let mut resolved_axes = Vec::with_capacity(self.axes.len());
         for axis in &self.axes {
-            let Some(_) = axis
-                .concrete_extent(types)
-                .map_err(SpaceDecodeError::from)?
-            else {
-                return Err(SpaceDecodeError::SymbolicDomain);
+            let ext = match axis_extent_with_budget(
+                axis,
+                types,
+                EXACT_COUNT_BUDGET,
+                &mut visited,
+                &mut memo,
+            ) {
+                AxisExtentResult::Concrete(ext) => ext,
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::BudgetExceeded {
+                    bound,
+                    limit,
+                }) => {
+                    return Err(SpaceDecodeError::BudgetExceeded {
+                        bound: bound.to_u128().unwrap_or(u128::MAX),
+                        limit,
+                    });
+                }
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::PredicateError(err)) => {
+                    return Err(SpaceDecodeError::from_predicate_error(err));
+                }
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::Symbolic) => {
+                    return Err(SpaceDecodeError::SymbolicDomain);
+                }
+                AxisExtentResult::Arithmetic(err) => {
+                    return Err(map_index_error(err));
+                }
             };
+            let _ = ext;
             let resolved_domain = axis.domain.resolve_concrete(types)?;
             resolved_axes.push(SpaceAxisSpec {
                 def_id: axis.def_id,
@@ -2512,7 +2665,27 @@ impl SpaceDenseLayout {
     /// [`SpaceDecodeError::Overflow`] / [`SpaceDecodeError::Arithmetic`] if computing extents
     /// or dense strides overflows `u128`.
     pub fn from_spec(spec: &SpaceDomainSpec, types: &TypeTable) -> Result<Self, SpaceDecodeError> {
-        let shape = spec.shape(types).map_err(SpaceDecodeError::from)?;
+        let mut visited = FxHashSet::default();
+        let mut memo = FxHashMap::default();
+        Self::from_spec_with_budget_visited(
+            spec,
+            types,
+            EXACT_COUNT_BUDGET,
+            &mut visited,
+            &mut memo,
+        )
+    }
+
+    fn from_spec_with_budget_visited(
+        spec: &SpaceDomainSpec,
+        types: &TypeTable,
+        budget: u128,
+        visited: &mut FxHashSet<SpaceRef>,
+        memo: &mut FxHashMap<SpaceRef, AxisExtentResult>,
+    ) -> Result<Self, SpaceDecodeError> {
+        let shape = spec
+            .shape_with_budget_visited(types, budget, visited, memo)
+            .map_err(SpaceDecodeError::from)?;
         let mut extents = Vec::with_capacity(shape.len());
         for ext in shape {
             let Some(concrete) = ext else {
@@ -2926,7 +3099,11 @@ impl SpaceAxisDomain {
                     step: *step,
                 })
             }
-            Self::Space(_) => Err(SpaceDecodeError::UnsupportedNestedDomain),
+            Self::Space(source_ref) => {
+                let mut visited = FxHashSet::default();
+                resolve_concrete_nested_space(source_ref, types, &mut visited)?;
+                Ok(Self::Space(source_ref.clone()))
+            }
         }
     }
 
@@ -2942,6 +3119,26 @@ impl SpaceAxisDomain {
         axis_order: u32,
         idx: u64,
         types: Option<&TypeTable>,
+    ) -> Result<SpaceAxisValue, SpaceDecodeError> {
+        let mut visited = FxHashSet::default();
+        self.decode_index_for_axis(
+            axis_order,
+            idx,
+            None,
+            types,
+            EXACT_COUNT_BUDGET,
+            &mut visited,
+        )
+    }
+
+    fn decode_index_for_axis(
+        &self,
+        axis_order: u32,
+        idx: u64,
+        declared_space: Option<&SpaceRef>,
+        types: Option<&TypeTable>,
+        budget: u128,
+        visited: &mut FxHashSet<SpaceRef>,
     ) -> Result<SpaceAxisValue, SpaceDecodeError> {
         match self {
             Self::Values(values) => {
@@ -2986,7 +3183,20 @@ impl SpaceAxisDomain {
                     .ok_or(SpaceDecodeError::Overflow)?;
                 Ok(SpaceAxisValue::Int(coord))
             }
-            Self::Space(_) => Err(SpaceDecodeError::UnsupportedNestedDomain),
+            Self::Space(source_ref) => {
+                let Some(types) = types else {
+                    return Err(SpaceDecodeError::UnsupportedNestedDomain);
+                };
+                decode_nested_index(
+                    source_ref,
+                    declared_space,
+                    axis_order,
+                    idx,
+                    types,
+                    budget,
+                    visited,
+                )
+            }
         }
     }
 
@@ -3081,7 +3291,36 @@ impl SpaceAxisDomain {
                     .map_err(|_| SpaceDecodeError::Overflow)?;
                 Ok(Some(idx < extent))
             }
-            Self::Space(_) => Ok(None),
+            Self::Space(source_ref) => {
+                let Some(types) = types else {
+                    return Ok(None);
+                };
+                let SpaceAxisValue::Point(point) = &candidate else {
+                    return match types.resolve_space_ref_domain_readonly(source_ref) {
+                        Ok(Some(_)) => Ok(Some(false)),
+                        Ok(None) | Err(_) => Ok(None),
+                    };
+                };
+                let mut visited = FxHashSet::default();
+                match encode_nested_value(
+                    source_ref,
+                    None,
+                    0,
+                    &SpaceAxisValue::Point(point.clone()),
+                    types,
+                    EXACT_COUNT_BUDGET,
+                    &mut visited,
+                ) {
+                    Ok(_) => Ok(Some(true)),
+                    Err(SpaceDecodeError::CoordinateNotInDomain { .. }) => Ok(Some(false)),
+                    Err(
+                        SpaceDecodeError::SymbolicDomain
+                        | SpaceDecodeError::BudgetExceeded { .. }
+                        | SpaceDecodeError::UnsupportedNestedDomain,
+                    ) => Ok(None),
+                    Err(err) => Err(err),
+                }
+            }
         }
     }
 
@@ -3095,6 +3334,26 @@ impl SpaceAxisDomain {
         axis_order: u32,
         val: &SpaceAxisValue,
         types: Option<&TypeTable>,
+    ) -> Result<u64, SpaceDecodeError> {
+        let mut visited = FxHashSet::default();
+        self.encode_value_for_axis(
+            axis_order,
+            val,
+            None,
+            types,
+            EXACT_COUNT_BUDGET,
+            &mut visited,
+        )
+    }
+
+    fn encode_value_for_axis(
+        &self,
+        axis_order: u32,
+        val: &SpaceAxisValue,
+        declared_space: Option<&SpaceRef>,
+        types: Option<&TypeTable>,
+        budget: u128,
+        visited: &mut FxHashSet<SpaceRef>,
     ) -> Result<u64, SpaceDecodeError> {
         let candidate = resolve_concrete_axis_value(val, types)?;
         match self {
@@ -3168,7 +3427,20 @@ impl SpaceAxisDomain {
                 }
                 Ok(idx)
             }
-            Self::Space(_) => Err(SpaceDecodeError::UnsupportedNestedDomain),
+            Self::Space(source_ref) => {
+                let Some(types) = types else {
+                    return Err(SpaceDecodeError::UnsupportedNestedDomain);
+                };
+                encode_nested_value(
+                    source_ref,
+                    declared_space,
+                    axis_order,
+                    &candidate,
+                    types,
+                    budget,
+                    visited,
+                )
+            }
         }
     }
 }
@@ -3193,12 +3465,31 @@ impl SpaceAxisSpec {
         idx: u64,
         types: &TypeTable,
     ) -> Result<SpaceAxisValue, SpaceDecodeError> {
-        let Some(extent) = self
-            .concrete_extent(types)
-            .map_err(SpaceDecodeError::from)?
-        else {
-            return Err(SpaceDecodeError::SymbolicDomain);
-        };
+        let mut visited = FxHashSet::default();
+        let mut memo = FxHashMap::default();
+        let extent =
+            match axis_extent_with_budget(self, types, EXACT_COUNT_BUDGET, &mut visited, &mut memo)
+            {
+                AxisExtentResult::Concrete(extent) => extent,
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::BudgetExceeded {
+                    bound,
+                    limit,
+                }) => {
+                    return Err(SpaceDecodeError::BudgetExceeded {
+                        bound: bound.to_u128().unwrap_or(u128::MAX),
+                        limit,
+                    });
+                }
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::PredicateError(err)) => {
+                    return Err(SpaceDecodeError::from_predicate_error(err));
+                }
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::Symbolic) => {
+                    return Err(SpaceDecodeError::SymbolicDomain);
+                }
+                AxisExtentResult::Arithmetic(err) => {
+                    return Err(map_index_error(err));
+                }
+            };
         if idx >= extent {
             return Err(SpaceDecodeError::AxisIndexOutOfRange {
                 axis_order: self.order,
@@ -3206,7 +3497,15 @@ impl SpaceAxisSpec {
                 extent,
             });
         }
-        self.domain.decode_index(self.order, idx, Some(types))
+        let declared_space = axis_ty_space_ref(self.ty, types);
+        self.domain.decode_index_for_axis(
+            self.order,
+            idx,
+            declared_space.as_ref(),
+            Some(types),
+            EXACT_COUNT_BUDGET,
+            &mut visited,
+        )
     }
 
     /// Encode typed coordinate `val` into its zero-based axis index (`0..extent`).
@@ -3219,13 +3518,40 @@ impl SpaceAxisSpec {
         val: &SpaceAxisValue,
         types: &TypeTable,
     ) -> Result<u64, SpaceDecodeError> {
-        let Some(_) = self
-            .concrete_extent(types)
-            .map_err(SpaceDecodeError::from)?
-        else {
-            return Err(SpaceDecodeError::SymbolicDomain);
-        };
-        self.domain.encode_value(self.order, val, Some(types))
+        let mut visited = FxHashSet::default();
+        let mut memo = FxHashMap::default();
+        let _ =
+            match axis_extent_with_budget(self, types, EXACT_COUNT_BUDGET, &mut visited, &mut memo)
+            {
+                AxisExtentResult::Concrete(extent) => extent,
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::BudgetExceeded {
+                    bound,
+                    limit,
+                }) => {
+                    return Err(SpaceDecodeError::BudgetExceeded {
+                        bound: bound.to_u128().unwrap_or(u128::MAX),
+                        limit,
+                    });
+                }
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::PredicateError(err)) => {
+                    return Err(SpaceDecodeError::from_predicate_error(err));
+                }
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::Symbolic) => {
+                    return Err(SpaceDecodeError::SymbolicDomain);
+                }
+                AxisExtentResult::Arithmetic(err) => {
+                    return Err(map_index_error(err));
+                }
+            };
+        let declared_space = axis_ty_space_ref(self.ty, types);
+        self.domain.encode_value_for_axis(
+            self.order,
+            val,
+            declared_space.as_ref(),
+            Some(types),
+            EXACT_COUNT_BUDGET,
+            &mut visited,
+        )
     }
 }
 
@@ -3474,13 +3800,546 @@ fn axis_values_strictly_equal(lhs: &SpaceAxisValue, rhs: &SpaceAxisValue) -> boo
         (SpaceAxisValue::Text(a), SpaceAxisValue::Text(b)) => a == b,
         (SpaceAxisValue::EnumVariant(a), SpaceAxisValue::EnumVariant(b)) => a == b,
         (SpaceAxisValue::Nil, SpaceAxisValue::Nil) => true,
+        (SpaceAxisValue::Point(a), SpaceAxisValue::Point(b)) => {
+            a.space == b.space
+                && a.coordinates.len() == b.coordinates.len()
+                && a.coordinates
+                    .iter()
+                    .zip(&b.coordinates)
+                    .all(|(x, y)| axis_values_strictly_equal(x, y))
+        }
         _ => false,
     }
 }
 
-fn ensure_all_axis_values_concrete(
+/// Maximum nesting depth for recursive ordinary space-axis resolution and metrics evaluation.
+const MAX_NESTED_SPACE_DEPTH: usize = 64;
+
+#[derive(Clone)]
+enum AxisExtentResult {
+    Concrete(u64),
+    Deferred(SpaceCardinalityUnknownReason),
+    Arithmetic(IndexArithmeticError),
+}
+
+fn axis_ty_space_ref(ty: TypeId, types: &TypeTable) -> Option<SpaceRef> {
+    let (_, mut current) = types.peel_access_marker(ty);
+    let mut depth = 0;
+    while let Type::Alias(_, inner) = types.get(current) {
+        if depth > 64 {
+            return None;
+        }
+        depth += 1;
+        current = types.peel_access_marker(*inner).1;
+    }
+    match types.get(current) {
+        Type::Point(space_ref) => Some(space_ref.clone()),
+        _ => None,
+    }
+}
+
+fn axis_extent_with_budget(
+    axis: &SpaceAxisSpec,
+    types: &TypeTable,
+    budget: u128,
+    visited: &mut FxHashSet<SpaceRef>,
+    memo: &mut FxHashMap<SpaceRef, AxisExtentResult>,
+) -> AxisExtentResult {
+    if let SpaceAxisDomain::Space(source_ref) = &axis.domain {
+        if let Some(cached) = memo.get(source_ref) {
+            return cached.clone();
+        }
+        if visited.len() >= MAX_NESTED_SPACE_DEPTH || !visited.insert(source_ref.clone()) {
+            return AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::PredicateError(
+                SpacePredicateEvalError::UnsupportedDomain,
+            ));
+        }
+        let inner_result = match types.resolve_space_ref_domain_readonly(source_ref) {
+            Ok(Some(inner)) if inner.type_param_names.is_empty() => {
+                match inner.metrics_with_budget_visited(types, budget, visited, memo) {
+                    Ok(metrics) => match metrics.cardinality {
+                        SpaceCardinality::Exact(count) => {
+                            match count.to_u128().and_then(|v| u64::try_from(v).ok()) {
+                                Some(extent) => Some(AxisExtentResult::Concrete(extent)),
+                                None => Some(AxisExtentResult::Deferred(
+                                    SpaceCardinalityUnknownReason::Symbolic,
+                                )),
+                            }
+                        }
+                        SpaceCardinality::Unknown { reason } => {
+                            Some(AxisExtentResult::Deferred(reason))
+                        }
+                    },
+                    Err(SpaceCapacityError::Arithmetic(err)) => {
+                        Some(AxisExtentResult::Arithmetic(err))
+                    }
+                }
+            }
+            _ => None,
+        };
+        visited.remove(source_ref);
+        if let Some(result) = inner_result {
+            if !matches!(
+                result,
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::PredicateError(
+                    SpacePredicateEvalError::UnsupportedDomain
+                ))
+            ) {
+                memo.insert(source_ref.clone(), result.clone());
+            }
+            return result;
+        }
+    }
+    match axis_concrete_extent(axis, types) {
+        Ok(Some(extent)) => AxisExtentResult::Concrete(extent),
+        Ok(None) => AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::Symbolic),
+        Err(SpaceCapacityError::Arithmetic(err)) => AxisExtentResult::Arithmetic(err),
+    }
+}
+
+fn resolve_concrete_nested_space(
+    source_ref: &SpaceRef,
+    types: &TypeTable,
+    visited: &mut FxHashSet<SpaceRef>,
+) -> Result<SpaceDomainSpec, SpaceDecodeError> {
+    if visited.len() >= MAX_NESTED_SPACE_DEPTH || !visited.insert(source_ref.clone()) {
+        return Err(SpaceDecodeError::UnsupportedNestedDomain);
+    }
+    let result = (|| {
+        let inner = match types.resolve_space_ref_domain_readonly(source_ref) {
+            Ok(Some(spec)) => spec,
+            Ok(None) => return Err(SpaceDecodeError::UnsupportedNestedDomain),
+            Err(
+                SpaceSpecializeError::Arithmetic { error, .. }
+                | SpaceSpecializeError::PredicateArithmetic(error),
+            ) => return Err(map_index_error(error)),
+            Err(_) => return Err(SpaceDecodeError::SymbolicDomain),
+        };
+        if !inner.type_param_names.is_empty() {
+            return Err(SpaceDecodeError::SymbolicDomain);
+        }
+        ensure_all_axis_values_concrete_visited(&inner.axes, Some(types), visited)?;
+        if inner.predicate.constant_bool(Some(types)).is_none()
+            && inner.predicate.has_unbound_size_param(Some(types))
+        {
+            return Err(SpaceDecodeError::SymbolicDomain);
+        }
+        Ok(inner)
+    })();
+    visited.remove(source_ref);
+    result
+}
+
+fn map_wide_decode_error(err: WideSpaceDecodeError) -> SpaceDecodeError {
+    match err {
+        WideSpaceDecodeError::Decode(err) => err,
+        WideSpaceDecodeError::BudgetExceeded { bound, limit } => SpaceDecodeError::BudgetExceeded {
+            bound: bound.to_u128().unwrap_or(u128::MAX),
+            limit,
+        },
+        WideSpaceDecodeError::PositionOutOfRange { .. }
+        | WideSpaceDecodeError::OrdinalOutOfRange { .. } => SpaceDecodeError::Overflow,
+    }
+}
+
+fn decode_error_to_cardinality(err: SpaceDecodeError) -> SpaceCardinality {
+    match err {
+        SpaceDecodeError::SymbolicDomain => SpaceCardinality::Unknown {
+            reason: SpaceCardinalityUnknownReason::Symbolic,
+        },
+        SpaceDecodeError::BudgetExceeded { bound, limit } => SpaceCardinality::Unknown {
+            reason: SpaceCardinalityUnknownReason::BudgetExceeded {
+                bound: SpaceCount::from(bound),
+                limit,
+            },
+        },
+        SpaceDecodeError::PredicateError(err) => SpaceCardinality::Unknown {
+            reason: SpaceCardinalityUnknownReason::PredicateError(err),
+        },
+        SpaceDecodeError::UnsupportedNestedDomain => SpaceCardinality::Unknown {
+            reason: SpaceCardinalityUnknownReason::PredicateError(
+                SpacePredicateEvalError::UnsupportedDomain,
+            ),
+        },
+        SpaceDecodeError::Overflow | SpaceDecodeError::Arithmetic(_) => SpaceCardinality::Unknown {
+            reason: SpaceCardinalityUnknownReason::PredicateError(
+                SpacePredicateEvalError::ArithmeticOverflow,
+            ),
+        },
+        _ => SpaceCardinality::Unknown {
+            reason: SpaceCardinalityUnknownReason::Symbolic,
+        },
+    }
+}
+
+fn decode_nested_index(
+    source_ref: &SpaceRef,
+    declared_space: Option<&SpaceRef>,
+    axis_order: u32,
+    idx: u64,
+    types: &TypeTable,
+    budget: u128,
+    visited: &mut FxHashSet<SpaceRef>,
+) -> Result<SpaceAxisValue, SpaceDecodeError> {
+    if visited.len() >= MAX_NESTED_SPACE_DEPTH || !visited.insert(source_ref.clone()) {
+        return Err(SpaceDecodeError::UnsupportedNestedDomain);
+    }
+    let result = (|| {
+        let inner_spec = match types.resolve_space_ref_domain_readonly(source_ref) {
+            Ok(Some(spec)) => spec,
+            Ok(None) => return Err(SpaceDecodeError::UnsupportedNestedDomain),
+            Err(
+                SpaceSpecializeError::Arithmetic { error, .. }
+                | SpaceSpecializeError::PredicateArithmetic(error),
+            ) => return Err(map_index_error(error)),
+            Err(_) => return Err(SpaceDecodeError::SymbolicDomain),
+        };
+        if !inner_spec.type_param_names.is_empty() {
+            return Err(SpaceDecodeError::SymbolicDomain);
+        }
+        let inner_codec =
+            SpaceWideCoordinateCodec::new_with_budget_visited(&inner_spec, types, budget, visited)?;
+        if inner_codec.layout.capacity == SpaceCount::ZERO {
+            return Err(SpaceDecodeError::AxisIndexOutOfRange {
+                axis_order,
+                index: idx,
+                extent: 0,
+            });
+        }
+        let inner_ord = WideMemberOrdinal(SpaceCount::from(u128::from(idx)));
+        let inner_dense = inner_codec
+            .member_ordinal_to_dense_position_with_visited(&inner_ord, budget, visited)
+            .map_err(|err| match err {
+                WideSpaceDecodeError::OrdinalOutOfRange { cardinality, .. } => {
+                    SpaceDecodeError::AxisIndexOutOfRange {
+                        axis_order,
+                        index: idx,
+                        extent: cardinality
+                            .to_u128()
+                            .and_then(|v| u64::try_from(v).ok())
+                            .unwrap_or(u64::MAX),
+                    }
+                }
+                other => map_wide_decode_error(other),
+            })?;
+        let inner_point = inner_codec
+            .decode_position_with_visited(&inner_dense, budget, visited)
+            .map_err(map_wide_decode_error)?;
+        Ok(SpaceAxisValue::Point(SpacePointValue {
+            space: declared_space.unwrap_or(source_ref).clone(),
+            coordinates: inner_point.coordinates,
+        }))
+    })();
+    visited.remove(source_ref);
+    result
+}
+
+fn encode_nested_value(
+    source_ref: &SpaceRef,
+    declared_space: Option<&SpaceRef>,
+    axis_order: u32,
+    val: &SpaceAxisValue,
+    types: &TypeTable,
+    budget: u128,
+    visited: &mut FxHashSet<SpaceRef>,
+) -> Result<u64, SpaceDecodeError> {
+    if visited.len() >= MAX_NESTED_SPACE_DEPTH || !visited.insert(source_ref.clone()) {
+        return Err(SpaceDecodeError::UnsupportedNestedDomain);
+    }
+    let result = (|| {
+        let inner_spec = match types.resolve_space_ref_domain_readonly(source_ref) {
+            Ok(Some(spec)) => spec,
+            Ok(None) => return Err(SpaceDecodeError::UnsupportedNestedDomain),
+            Err(
+                SpaceSpecializeError::Arithmetic { error, .. }
+                | SpaceSpecializeError::PredicateArithmetic(error),
+            ) => return Err(map_index_error(error)),
+            Err(_) => return Err(SpaceDecodeError::SymbolicDomain),
+        };
+        if !inner_spec.type_param_names.is_empty() {
+            return Err(SpaceDecodeError::SymbolicDomain);
+        }
+        let SpaceAxisValue::Point(point) = val else {
+            return Err(SpaceDecodeError::CoordinateNotInDomain {
+                axis_order,
+                value: val.clone(),
+            });
+        };
+        let expected_dest = declared_space.unwrap_or(source_ref);
+        let domain_compatible = types.space_refs_equal(&point.space, expected_dest)
+            || types.space_refs_equal(&point.space, source_ref)
+            || (declared_space.is_some()
+                && types.space_ref_subset(&point.space, expected_dest) == Some(true));
+        if !domain_compatible {
+            return Err(SpaceDecodeError::CoordinateNotInDomain {
+                axis_order,
+                value: val.clone(),
+            });
+        }
+        let inner_codec =
+            SpaceWideCoordinateCodec::new_with_budget_visited(&inner_spec, types, budget, visited)?;
+        if inner_codec.layout.capacity == SpaceCount::ZERO {
+            return Err(SpaceDecodeError::CoordinateNotInDomain {
+                axis_order,
+                value: val.clone(),
+            });
+        }
+        let inner_dense = inner_codec
+            .encode_coordinates_with_visited(&point.coordinates, budget, visited)
+            .map_err(|err| match err {
+                SpaceDecodeError::CoordinateNotInDomain { .. }
+                | SpaceDecodeError::RankMismatch { .. }
+                | SpaceDecodeError::AxisIndexOutOfRange { .. } => {
+                    SpaceDecodeError::CoordinateNotInDomain {
+                        axis_order,
+                        value: val.clone(),
+                    }
+                }
+                other => other,
+            })?;
+        let inner_ord = inner_codec
+            .dense_position_to_member_ordinal_with_visited(&inner_dense, budget, visited)
+            .map_err(map_wide_decode_error)?;
+        let Some(WideMemberOrdinal(count)) = inner_ord else {
+            return Err(SpaceDecodeError::CoordinateNotInDomain {
+                axis_order,
+                value: val.clone(),
+            });
+        };
+        count
+            .to_u128()
+            .and_then(|v| u64::try_from(v).ok())
+            .ok_or(SpaceDecodeError::Overflow)
+    })();
+    visited.remove(source_ref);
+    result
+}
+
+enum AxisCursor {
+    Direct,
+    UnconstrainedSpace {
+        source_space: SpaceRef,
+        dest_space: SpaceRef,
+        inner_spec: SpaceDomainSpec,
+        inner_layout: SpaceWideDenseLayout,
+    },
+    ConstrainedSpace {
+        source_space: SpaceRef,
+        dest_space: SpaceRef,
+        inner_spec: SpaceDomainSpec,
+        inner_layout: SpaceWideDenseLayout,
+        next_dense: SpaceCount,
+        next_ordinal: u64,
+        cached: Option<Vec<SpaceAxisValue>>,
+        cache_enabled: bool,
+    },
+}
+
+impl AxisCursor {
+    fn value_at(
+        &mut self,
+        index: u64,
+        axis: &SpaceAxisSpec,
+        types: Option<&TypeTable>,
+        budget: u128,
+        visited: &mut FxHashSet<SpaceRef>,
+    ) -> Result<SpaceAxisValue, SpaceDecodeError> {
+        match self {
+            Self::Direct => axis
+                .domain
+                .decode_index_for_axis(axis.order, index, None, types, budget, visited),
+            Self::UnconstrainedSpace {
+                source_space,
+                dest_space,
+                inner_spec,
+                inner_layout,
+            } => {
+                let Some(types) = types else {
+                    return Err(SpaceDecodeError::UnsupportedNestedDomain);
+                };
+                if !visited.insert(source_space.clone()) {
+                    return Err(SpaceDecodeError::UnsupportedNestedDomain);
+                }
+                let res = (|| {
+                    let pos = WideDensePosition(SpaceCount::from(u128::from(index)));
+                    let inner_indices = inner_layout
+                        .decode_indices(&pos)
+                        .map_err(map_wide_decode_error)?;
+                    let coordinates = decode_axis_indices_impl_with_budget_visited(
+                        &inner_spec.axes,
+                        &inner_indices,
+                        Some(types),
+                        budget,
+                        visited,
+                    )?;
+                    Ok(SpaceAxisValue::Point(SpacePointValue {
+                        space: dest_space.clone(),
+                        coordinates,
+                    }))
+                })();
+                visited.remove(source_space);
+                res
+            }
+            Self::ConstrainedSpace {
+                source_space,
+                dest_space,
+                inner_spec,
+                inner_layout,
+                next_dense,
+                next_ordinal,
+                cached,
+                cache_enabled,
+            } => {
+                if let Some(cache) = cached.as_ref()
+                    && let Some(val) = cache.get(index as usize)
+                {
+                    return Ok(val.clone());
+                }
+                let Some(types) = types else {
+                    return Err(SpaceDecodeError::UnsupportedNestedDomain);
+                };
+                if index < *next_ordinal {
+                    *next_dense = SpaceCount::ZERO;
+                    *next_ordinal = 0;
+                }
+                if !visited.insert(source_space.clone()) {
+                    return Err(SpaceDecodeError::UnsupportedNestedDomain);
+                }
+                let res = (|| {
+                    while *next_dense < inner_layout.capacity {
+                        let cur_dense = WideDensePosition(next_dense.clone());
+                        *next_dense = &*next_dense + &SpaceCount::ONE;
+                        let inner_indices = inner_layout
+                            .decode_indices(&cur_dense)
+                            .map_err(map_wide_decode_error)?;
+                        let coordinates = decode_axis_indices_impl_with_budget_visited(
+                            &inner_spec.axes,
+                            &inner_indices,
+                            Some(types),
+                            budget,
+                            visited,
+                        )?;
+                        let is_member = inner_spec
+                            .eval_predicate_with_types(&coordinates, types)
+                            .map_err(SpaceDecodeError::from_predicate_error)?;
+                        if is_member {
+                            let val = SpaceAxisValue::Point(SpacePointValue {
+                                space: dest_space.clone(),
+                                coordinates,
+                            });
+                            let found_ord = *next_ordinal;
+                            *next_ordinal += 1;
+                            if *cache_enabled {
+                                let cache = cached.get_or_insert_with(Vec::new);
+                                if cache.len() == found_ord as usize {
+                                    cache.push(val.clone());
+                                }
+                            }
+                            if found_ord == index {
+                                return Ok(val);
+                            }
+                        }
+                    }
+                    Err(SpaceDecodeError::AxisIndexOutOfRange {
+                        axis_order: axis.order,
+                        index,
+                        extent: *next_ordinal,
+                    })
+                })();
+                visited.remove(source_space);
+                res
+            }
+        }
+    }
+}
+
+fn build_axis_cursors(
+    axes: &[SpaceAxisSpec],
+    extents: &[u64],
+    types: &TypeTable,
+    budget: u128,
+    visited: &mut FxHashSet<SpaceRef>,
+    memo: &mut FxHashMap<SpaceRef, AxisExtentResult>,
+) -> Result<Vec<AxisCursor>, SpaceDecodeError> {
+    let mut cursors = Vec::with_capacity(axes.len());
+    let mut prior_product = 1_u128;
+    for (axis, &extent) in axes.iter().zip(extents.iter()) {
+        let cursor = match &axis.domain {
+            SpaceAxisDomain::Values(_) | SpaceAxisDomain::IntRange { .. } => AxisCursor::Direct,
+            SpaceAxisDomain::Space(source_ref) => {
+                if visited.len() >= MAX_NESTED_SPACE_DEPTH || !visited.insert(source_ref.clone()) {
+                    return Err(SpaceDecodeError::UnsupportedNestedDomain);
+                }
+                let built = (|| {
+                    let inner_spec = match types.resolve_space_ref_domain_readonly(source_ref) {
+                        Ok(Some(spec)) => spec,
+                        Ok(None) => return Err(SpaceDecodeError::UnsupportedNestedDomain),
+                        Err(
+                            SpaceSpecializeError::Arithmetic { error, .. }
+                            | SpaceSpecializeError::PredicateArithmetic(error),
+                        ) => return Err(map_index_error(error)),
+                        Err(_) => return Err(SpaceDecodeError::SymbolicDomain),
+                    };
+                    if !inner_spec.type_param_names.is_empty() {
+                        return Err(SpaceDecodeError::SymbolicDomain);
+                    }
+                    let inner_layout = SpaceWideDenseLayout::from_spec_with_budget_visited(
+                        &inner_spec,
+                        types,
+                        budget,
+                        visited,
+                        memo,
+                    )?;
+                    let dest_space =
+                        axis_ty_space_ref(axis.ty, types).unwrap_or_else(|| source_ref.clone());
+                    match inner_spec.predicate.constant_bool(Some(types)) {
+                        Some(true) => Ok(AxisCursor::UnconstrainedSpace {
+                            source_space: source_ref.clone(),
+                            dest_space,
+                            inner_spec,
+                            inner_layout,
+                        }),
+                        Some(false) => Err(SpaceDecodeError::EmptyDomain),
+                        None => {
+                            if inner_spec.predicate.has_unbound_size_param(Some(types)) {
+                                return Err(SpaceDecodeError::SymbolicDomain);
+                            }
+                            if inner_layout.capacity > SpaceCount::from(budget) {
+                                return Err(SpaceDecodeError::BudgetExceeded {
+                                    bound: inner_layout.capacity.to_u128().unwrap_or(u128::MAX),
+                                    limit: budget,
+                                });
+                            }
+                            // Only cache compact inner points when an outer dimension repeats this
+                            // axis (`prior_product > 1`). The cached length is `extent <= budget`,
+                            // never the cross product.
+                            Ok(AxisCursor::ConstrainedSpace {
+                                source_space: source_ref.clone(),
+                                dest_space,
+                                inner_spec,
+                                inner_layout,
+                                next_dense: SpaceCount::ZERO,
+                                next_ordinal: 0,
+                                cached: None,
+                                cache_enabled: prior_product > 1,
+                            })
+                        }
+                    }
+                })();
+                visited.remove(source_ref);
+                built?
+            }
+        };
+        cursors.push(cursor);
+        prior_product = prior_product.saturating_mul(u128::from(extent));
+    }
+    Ok(cursors)
+}
+
+fn ensure_all_axis_values_concrete_visited(
     axes: &[SpaceAxisSpec],
     types: Option<&TypeTable>,
+    visited: &mut FxHashSet<SpaceRef>,
 ) -> Result<(), SpaceDecodeError> {
     for axis in axes {
         match &axis.domain {
@@ -3493,7 +4352,12 @@ fn ensure_all_axis_values_concrete(
                 let _ = resolve_concrete_int(start, types)?;
                 let _ = resolve_concrete_int(end, types)?;
             }
-            SpaceAxisDomain::Space(_) => return Err(SpaceDecodeError::UnsupportedNestedDomain),
+            SpaceAxisDomain::Space(source_ref) => {
+                let Some(types) = types else {
+                    return Err(SpaceDecodeError::UnsupportedNestedDomain);
+                };
+                resolve_concrete_nested_space(source_ref, types, visited)?;
+            }
         }
     }
     Ok(())
@@ -3504,23 +4368,66 @@ fn decode_axis_indices_impl(
     indices: &[u64],
     types: Option<&TypeTable>,
 ) -> Result<Vec<SpaceAxisValue>, SpaceDecodeError> {
+    let mut visited = FxHashSet::default();
+    decode_axis_indices_impl_with_budget_visited(
+        axes,
+        indices,
+        types,
+        EXACT_COUNT_BUDGET,
+        &mut visited,
+    )
+}
+
+fn decode_axis_indices_impl_with_budget_visited(
+    axes: &[SpaceAxisSpec],
+    indices: &[u64],
+    types: Option<&TypeTable>,
+    budget: u128,
+    visited: &mut FxHashSet<SpaceRef>,
+) -> Result<Vec<SpaceAxisValue>, SpaceDecodeError> {
     if indices.len() != axes.len() {
         return Err(SpaceDecodeError::RankMismatch {
             expected: axes.len(),
             actual: indices.len(),
         });
     }
+    let mut memo = FxHashMap::default();
     let mut coords = Vec::with_capacity(axes.len());
     for (axis, &idx) in axes.iter().zip(indices.iter()) {
-        if let Some(types) = types
-            && axis
-                .concrete_extent(types)
-                .map_err(SpaceDecodeError::from)?
-                .is_none()
-        {
-            return Err(SpaceDecodeError::SymbolicDomain);
-        }
-        coords.push(axis.domain.decode_index(axis.order, idx, types)?);
+        let declared_space = if let Some(types) = types {
+            match axis_extent_with_budget(axis, types, budget, visited, &mut memo) {
+                AxisExtentResult::Concrete(_) => {}
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::BudgetExceeded {
+                    bound,
+                    limit,
+                }) => {
+                    return Err(SpaceDecodeError::BudgetExceeded {
+                        bound: bound.to_u128().unwrap_or(u128::MAX),
+                        limit,
+                    });
+                }
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::PredicateError(err)) => {
+                    return Err(SpaceDecodeError::from_predicate_error(err));
+                }
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::Symbolic) => {
+                    return Err(SpaceDecodeError::SymbolicDomain);
+                }
+                AxisExtentResult::Arithmetic(err) => {
+                    return Err(map_index_error(err));
+                }
+            }
+            axis_ty_space_ref(axis.ty, types)
+        } else {
+            None
+        };
+        coords.push(axis.domain.decode_index_for_axis(
+            axis.order,
+            idx,
+            declared_space.as_ref(),
+            types,
+            budget,
+            visited,
+        )?);
     }
     Ok(coords)
 }
@@ -3530,23 +4437,66 @@ fn encode_coordinates_impl(
     coords: &[SpaceAxisValue],
     types: Option<&TypeTable>,
 ) -> Result<Vec<u64>, SpaceDecodeError> {
+    let mut visited = FxHashSet::default();
+    encode_coordinates_impl_with_budget_visited(
+        axes,
+        coords,
+        types,
+        EXACT_COUNT_BUDGET,
+        &mut visited,
+    )
+}
+
+fn encode_coordinates_impl_with_budget_visited(
+    axes: &[SpaceAxisSpec],
+    coords: &[SpaceAxisValue],
+    types: Option<&TypeTable>,
+    budget: u128,
+    visited: &mut FxHashSet<SpaceRef>,
+) -> Result<Vec<u64>, SpaceDecodeError> {
     if coords.len() != axes.len() {
         return Err(SpaceDecodeError::RankMismatch {
             expected: axes.len(),
             actual: coords.len(),
         });
     }
+    let mut memo = FxHashMap::default();
     let mut indices = Vec::with_capacity(axes.len());
     for (axis, val) in axes.iter().zip(coords.iter()) {
-        if let Some(types) = types
-            && axis
-                .concrete_extent(types)
-                .map_err(SpaceDecodeError::from)?
-                .is_none()
-        {
-            return Err(SpaceDecodeError::SymbolicDomain);
-        }
-        indices.push(axis.domain.encode_value(axis.order, val, types)?);
+        let declared_space = if let Some(types) = types {
+            match axis_extent_with_budget(axis, types, budget, visited, &mut memo) {
+                AxisExtentResult::Concrete(_) => {}
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::BudgetExceeded {
+                    bound,
+                    limit,
+                }) => {
+                    return Err(SpaceDecodeError::BudgetExceeded {
+                        bound: bound.to_u128().unwrap_or(u128::MAX),
+                        limit,
+                    });
+                }
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::PredicateError(err)) => {
+                    return Err(SpaceDecodeError::from_predicate_error(err));
+                }
+                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::Symbolic) => {
+                    return Err(SpaceDecodeError::SymbolicDomain);
+                }
+                AxisExtentResult::Arithmetic(err) => {
+                    return Err(map_index_error(err));
+                }
+            }
+            axis_ty_space_ref(axis.ty, types)
+        } else {
+            None
+        };
+        indices.push(axis.domain.encode_value_for_axis(
+            axis.order,
+            val,
+            declared_space.as_ref(),
+            types,
+            budget,
+            visited,
+        )?);
     }
     Ok(indices)
 }
@@ -3558,6 +4508,18 @@ fn dense_position_to_member_ordinal_impl(
     types: Option<&TypeTable>,
     budget: u128,
 ) -> Result<Option<MemberOrdinal>, SpaceDecodeError> {
+    let mut visited = FxHashSet::default();
+    dense_position_to_member_ordinal_impl_visited(spec, layout, pos, types, budget, &mut visited)
+}
+
+fn dense_position_to_member_ordinal_impl_visited(
+    spec: &SpaceDomainSpec,
+    layout: &SpaceDenseLayout,
+    pos: DensePosition,
+    types: Option<&TypeTable>,
+    budget: u128,
+    visited: &mut FxHashSet<SpaceRef>,
+) -> Result<Option<MemberOrdinal>, SpaceDecodeError> {
     if layout.capacity == 0 {
         return Err(SpaceDecodeError::EmptyDomain);
     }
@@ -3567,7 +4529,7 @@ fn dense_position_to_member_ordinal_impl(
             capacity: layout.capacity,
         });
     }
-    ensure_all_axis_values_concrete(&spec.axes, types)?;
+    ensure_all_axis_values_concrete_visited(&spec.axes, types, visited)?;
 
     match spec.predicate.constant_bool(types) {
         Some(true) => return Ok(Some(MemberOrdinal(pos.0))),
@@ -3586,10 +4548,22 @@ fn dense_position_to_member_ordinal_impl(
     }
 
     let rank = spec.axes.len();
+    let mut memo = FxHashMap::default();
+    let mut cursors = match types {
+        Some(types) => build_axis_cursors(
+            &spec.axes,
+            &layout.extents,
+            types,
+            budget,
+            visited,
+            &mut memo,
+        )?,
+        None => (0..rank).map(|_| AxisCursor::Direct).collect(),
+    };
     let mut indices = vec![0_u64; rank];
     let mut coords = Vec::with_capacity(rank);
-    for axis in &spec.axes {
-        coords.push(axis.domain.decode_index(axis.order, 0, types)?);
+    for (dim, axis) in spec.axes.iter().enumerate() {
+        coords.push(cursors[dim].value_at(0, axis, types, budget, visited)?);
     }
 
     let mut cur_dense = 0_u128;
@@ -3610,12 +4584,15 @@ fn dense_position_to_member_ordinal_impl(
         }
         cur_dense += 1;
 
-        if !advance_odometer(
+        if !advance_odometer_with_cursors(
             &spec.axes,
             &layout.extents,
+            &mut cursors,
             &mut indices,
             &mut coords,
             types,
+            budget,
+            visited,
         )? {
             break;
         }
@@ -3634,10 +4611,29 @@ fn member_ordinal_to_dense_position_impl(
     types: Option<&TypeTable>,
     budget: u128,
 ) -> Result<DensePosition, SpaceDecodeError> {
+    let mut visited = FxHashSet::default();
+    member_ordinal_to_dense_position_impl_visited(
+        spec,
+        layout,
+        ordinal,
+        types,
+        budget,
+        &mut visited,
+    )
+}
+
+fn member_ordinal_to_dense_position_impl_visited(
+    spec: &SpaceDomainSpec,
+    layout: &SpaceDenseLayout,
+    ordinal: MemberOrdinal,
+    types: Option<&TypeTable>,
+    budget: u128,
+    visited: &mut FxHashSet<SpaceRef>,
+) -> Result<DensePosition, SpaceDecodeError> {
     if layout.capacity == 0 {
         return Err(SpaceDecodeError::EmptyDomain);
     }
-    ensure_all_axis_values_concrete(&spec.axes, types)?;
+    ensure_all_axis_values_concrete_visited(&spec.axes, types, visited)?;
 
     match spec.predicate.constant_bool(types) {
         Some(true) => {
@@ -3669,10 +4665,22 @@ fn member_ordinal_to_dense_position_impl(
     }
 
     let rank = spec.axes.len();
+    let mut memo = FxHashMap::default();
+    let mut cursors = match types {
+        Some(types) => build_axis_cursors(
+            &spec.axes,
+            &layout.extents,
+            types,
+            budget,
+            visited,
+            &mut memo,
+        )?,
+        None => (0..rank).map(|_| AxisCursor::Direct).collect(),
+    };
     let mut indices = vec![0_u64; rank];
     let mut coords = Vec::with_capacity(rank);
-    for axis in &spec.axes {
-        coords.push(axis.domain.decode_index(axis.order, 0, types)?);
+    for (dim, axis) in spec.axes.iter().enumerate() {
+        coords.push(cursors[dim].value_at(0, axis, types, budget, visited)?);
     }
 
     let mut cur_dense = 0_u128;
@@ -3689,12 +4697,15 @@ fn member_ordinal_to_dense_position_impl(
         }
         cur_dense += 1;
 
-        if !advance_odometer(
+        if !advance_odometer_with_cursors(
             &spec.axes,
             &layout.extents,
+            &mut cursors,
             &mut indices,
             &mut coords,
             types,
+            budget,
+            visited,
         )? {
             break;
         }
@@ -3706,12 +4717,16 @@ fn member_ordinal_to_dense_position_impl(
     })
 }
 
-fn advance_odometer(
+#[allow(clippy::too_many_arguments)]
+fn advance_odometer_with_cursors(
     axes: &[SpaceAxisSpec],
     extents: &[u64],
+    cursors: &mut [AxisCursor],
     indices: &mut [u64],
     coords: &mut [SpaceAxisValue],
     types: Option<&TypeTable>,
+    budget: u128,
+    visited: &mut FxHashSet<SpaceRef>,
 ) -> Result<bool, SpaceDecodeError> {
     let rank = axes.len();
     if rank == 0 {
@@ -3720,13 +4735,12 @@ fn advance_odometer(
     for dim in (0..rank).rev() {
         indices[dim] += 1;
         if indices[dim] < extents[dim] {
-            coords[dim] = axes[dim]
-                .domain
-                .decode_index(axes[dim].order, indices[dim], types)?;
+            coords[dim] =
+                cursors[dim].value_at(indices[dim], &axes[dim], types, budget, visited)?;
             return Ok(true);
         }
         indices[dim] = 0;
-        coords[dim] = axes[dim].domain.decode_index(axes[dim].order, 0, types)?;
+        coords[dim] = cursors[dim].value_at(0, &axes[dim], types, budget, visited)?;
     }
     Ok(false)
 }
@@ -3770,36 +4784,6 @@ fn compute_capacity_from_shape(
     Ok(Some(product))
 }
 
-fn axis_value_at(
-    domain: &SpaceAxisDomain,
-    index: u64,
-    types: &TypeTable,
-) -> Result<SpaceAxisValue, SpacePredicateEvalError> {
-    match domain {
-        SpaceAxisDomain::Values(values) => {
-            let idx =
-                usize::try_from(index).map_err(|_| SpacePredicateEvalError::ArithmeticOverflow)?;
-            values
-                .get(idx)
-                .cloned()
-                .ok_or(SpacePredicateEvalError::ArithmeticOverflow)
-        }
-        SpaceAxisDomain::IntRange { start, step, .. } => {
-            let Some(lo) = start.as_i128(types) else {
-                return Err(SpacePredicateEvalError::UnboundSizeParam);
-            };
-            let offset = u128::from(index)
-                .checked_mul(u128::from(*step))
-                .ok_or(SpacePredicateEvalError::ArithmeticOverflow)?;
-            let coord = lo
-                .checked_add_unsigned(offset)
-                .ok_or(SpacePredicateEvalError::ArithmeticOverflow)?;
-            Ok(SpaceAxisValue::Int(coord))
-        }
-        SpaceAxisDomain::Space(_) => Err(SpacePredicateEvalError::UnsupportedDomain),
-    }
-}
-
 fn resolve_predicate_value(
     value: &SpaceAxisValue,
     types: Option<&TypeTable>,
@@ -3837,7 +4821,28 @@ fn eval_predicate_expr(
                 .ok_or(SpacePredicateEvalError::InvalidAxis(*order))?;
             resolve_predicate_value(coord, types)
         }
-        SpacePredicateExpr::Projection { .. } => Err(SpacePredicateEvalError::UnsupportedDomain),
+        SpacePredicateExpr::Projection { axis, steps, .. } => {
+            let mut current = coords
+                .get(*axis as usize)
+                .ok_or(SpacePredicateEvalError::InvalidAxis(*axis))?;
+            for step in steps {
+                match step {
+                    SpacePredicateProjectionStep::Axis { order, .. } => {
+                        let SpaceAxisValue::Point(point) = current else {
+                            return Err(SpacePredicateEvalError::TypeMismatch);
+                        };
+                        current = point
+                            .coordinates
+                            .get(*order as usize)
+                            .ok_or(SpacePredicateEvalError::InvalidAxis(*order))?;
+                    }
+                    SpacePredicateProjectionStep::Method { .. } => {
+                        return Err(SpacePredicateEvalError::UnsupportedDomain);
+                    }
+                }
+            }
+            resolve_predicate_value(current, types)
+        }
         SpacePredicateExpr::Unary { op, operand } => {
             let val = eval_predicate_expr(operand, coords, types)?;
             match (op, val) {
@@ -3888,7 +4893,7 @@ fn eval_predicate_expr(
             _ => {
                 let lval = eval_predicate_expr(lhs, coords, types)?;
                 let rval = eval_predicate_expr(rhs, coords, types)?;
-                eval_predicate_binary(*op, &lval, &rval)
+                eval_predicate_binary(*op, &lval, &rval, types)
             }
         },
         SpacePredicateExpr::InRange {
@@ -3932,7 +4937,7 @@ fn eval_predicate_expr(
             let mut found = false;
             for elem in elements {
                 let elem_val = eval_predicate_expr(elem, coords, types)?;
-                if values_equal(&candidate, &elem_val)? {
+                if values_equal(&candidate, &elem_val, types)? {
                     found = true;
                     break;
                 }
@@ -3953,7 +4958,23 @@ fn eval_predicate_expr_partial(
             let coord = coords.get(*order as usize)?.as_ref()?;
             resolve_predicate_value(coord, types).ok()
         }
-        SpacePredicateExpr::Projection { .. } => None,
+        SpacePredicateExpr::Projection { axis, steps, .. } => {
+            let mut current = coords.get(*axis as usize)?.as_ref()?;
+            for step in steps {
+                match step {
+                    SpacePredicateProjectionStep::Axis { order, .. } => {
+                        let SpaceAxisValue::Point(point) = current else {
+                            return None;
+                        };
+                        current = point.coordinates.get(*order as usize)?;
+                    }
+                    SpacePredicateProjectionStep::Method { .. } => {
+                        return None;
+                    }
+                }
+            }
+            resolve_predicate_value(current, types).ok()
+        }
         SpacePredicateExpr::Unary { op, operand } => {
             let val = eval_predicate_expr_partial(operand, coords, types)?;
             match (op, val) {
@@ -4003,7 +5024,7 @@ fn eval_predicate_expr_partial(
             _ => {
                 let lval = eval_predicate_expr_partial(lhs, coords, types)?;
                 let rval = eval_predicate_expr_partial(rhs, coords, types)?;
-                eval_predicate_binary(*op, &lval, &rval).ok()
+                eval_predicate_binary(*op, &lval, &rval, types).ok()
             }
         },
         SpacePredicateExpr::InRange {
@@ -4047,7 +5068,7 @@ fn eval_predicate_expr_partial(
             let mut found = false;
             for elem in elements {
                 let elem_val = eval_predicate_expr_partial(elem, coords, types)?;
-                if values_equal(&candidate, &elem_val).ok()? {
+                if values_equal(&candidate, &elem_val, types).ok()? {
                     found = true;
                     break;
                 }
@@ -4061,10 +5082,13 @@ fn eval_predicate_binary(
     op: SpacePredicateBinOp,
     lhs: &SpaceAxisValue,
     rhs: &SpaceAxisValue,
+    types: Option<&TypeTable>,
 ) -> Result<SpaceAxisValue, SpacePredicateEvalError> {
     match op {
-        SpacePredicateBinOp::Eq => values_equal(lhs, rhs).map(SpaceAxisValue::Bool),
-        SpacePredicateBinOp::NotEq => values_equal(lhs, rhs).map(|eq| SpaceAxisValue::Bool(!eq)),
+        SpacePredicateBinOp::Eq => values_equal(lhs, rhs, types).map(SpaceAxisValue::Bool),
+        SpacePredicateBinOp::NotEq => {
+            values_equal(lhs, rhs, types).map(|eq| SpaceAxisValue::Bool(!eq))
+        }
         SpacePredicateBinOp::Lt
         | SpacePredicateBinOp::LtEq
         | SpacePredicateBinOp::Gt
@@ -4234,6 +5258,7 @@ fn eval_predicate_order(
 fn values_equal(
     lhs: &SpaceAxisValue,
     rhs: &SpaceAxisValue,
+    types: Option<&TypeTable>,
 ) -> Result<bool, SpacePredicateEvalError> {
     match (lhs, rhs) {
         (SpaceAxisValue::Int(a), SpaceAxisValue::Int(b)) => Ok(a == b),
@@ -4251,6 +5276,21 @@ fn values_equal(
         (SpaceAxisValue::EnumVariant(a), SpaceAxisValue::EnumVariant(b)) => Ok(a == b),
         (SpaceAxisValue::Nil, SpaceAxisValue::Nil) => Ok(true),
         (SpaceAxisValue::Nil, _) | (_, SpaceAxisValue::Nil) => Ok(false),
+        (SpaceAxisValue::Point(a), SpaceAxisValue::Point(b)) => {
+            let same_domain = match types {
+                Some(types) => types.space_refs_equal(&a.space, &b.space),
+                None => a.space == b.space,
+            };
+            if !same_domain || a.coordinates.len() != b.coordinates.len() {
+                return Ok(false);
+            }
+            for (lhs_coord, rhs_coord) in a.coordinates.iter().zip(&b.coordinates) {
+                if !values_equal(lhs_coord, rhs_coord, types)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
         _ => Err(SpacePredicateEvalError::TypeMismatch),
     }
 }
@@ -4663,8 +5703,25 @@ impl TypeTable {
     /// The caller must also remap symbols in the matching type and index arenas.
     pub fn remap_space_metadata_symbols(&mut self, mut remap: impl FnMut(LexSymbol) -> LexSymbol) {
         fn value(value: &mut SpaceAxisValue, remap: &mut impl FnMut(LexSymbol) -> LexSymbol) {
-            if let SpaceAxisValue::Text(symbol) = value {
-                *symbol = remap(*symbol);
+            match value {
+                SpaceAxisValue::Text(symbol) => *symbol = remap(*symbol),
+                SpaceAxisValue::Point(point) => {
+                    for coord in &mut point.coordinates {
+                        value_inner(coord, remap);
+                    }
+                }
+                _ => {}
+            }
+        }
+        fn value_inner(value: &mut SpaceAxisValue, remap: &mut impl FnMut(LexSymbol) -> LexSymbol) {
+            match value {
+                SpaceAxisValue::Text(symbol) => *symbol = remap(*symbol),
+                SpaceAxisValue::Point(point) => {
+                    for coord in &mut point.coordinates {
+                        value_inner(coord, remap);
+                    }
+                }
+                _ => {}
             }
         }
         fn predicate(

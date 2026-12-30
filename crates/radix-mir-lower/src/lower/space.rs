@@ -1330,6 +1330,11 @@ impl FunctionBuilder<'_> {
                 span,
             )),
             SpaceAxisValue::Nil => Some(MirOperand::Constant(MirConstant::Nil)),
+            SpaceAxisValue::Point(_) => {
+                self.errors
+                    .push(MirError::not_yet(span, "structured point coordinate value"));
+                None
+            }
         }
     }
 

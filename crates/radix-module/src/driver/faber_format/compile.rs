@@ -1950,6 +1950,18 @@ fn space_axis_value_shape(analysis: &AnalyzedModule, value: &SpaceAxisValue) -> 
         }
         SpaceAxisValue::EnumVariant(def_id) => format!("variant:{}", declaration_name(analysis, *def_id)),
         SpaceAxisValue::Nil => "nil".to_owned(),
+        SpaceAxisValue::Point(point) => {
+            let coords = point
+                .coordinates
+                .iter()
+                .map(|coord| space_axis_value_shape(analysis, coord))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!(
+                "point({};[{coords}])",
+                space_ref_shape(analysis, &point.space, &mut BTreeSet::new())
+            )
+        }
     }
 }
 
