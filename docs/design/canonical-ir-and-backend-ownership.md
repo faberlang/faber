@@ -147,7 +147,7 @@ defines it consistently.
 | HIR | Resolved declarations, types, contracts, library identities, authored requirements | Replace serialized Rust runtime module, method and type mappings with consumer lookup. Derive Metal and AMD reports from requirements. Move emitter-requested host float widening to a semantics-preserving consumer pass. |
 | AIR | Pure operations, mathematical domains, exact values, transformation provenance and derivative relationships | Audit admission and materialization against mathematical semantics. Keep StableHLO, Lean and hardware constraints in consumers. Preserve the identity of the transformed graph used for a proof. |
 | MIR | Operational control flow, evaluation order, value and storage semantics, traps and recovery | Specify the behavior of integer range edges once. Retire consumer-selectable guard omission from canonical lowering. Audit kernel preparation and imported module policy for the same issue. |
-| LIR | Typed SSA, block arguments, explicit runtime imports, widths and low-level semantics | Use the target-independence ruling as precedent. Reconcile the schema description, encoder and freshness stamp. Audit linker-section hints and calling conventions for authored constraints versus implementation choices. |
+| LIR | Typed SSA, block arguments, explicit runtime imports, widths and low-level semantics | Use the target-independence ruling as precedent. The schema description and encoder are now reconciled (target-free schema 1); reconcile the freshness stamp. Audit linker-section hints and calling conventions for authored constraints versus implementation choices. |
 | KIR | Parallel computation, data dependencies, access and ownership facts, numerical policy and required synchronization | Separate logical kernels from target planning, validation and physical scheduling. Introduce a versioned transition for current profile-bearing documents. |
 | Executable images | Compiled artifacts and concrete dispatch data | Identify target-specific sections explicitly. A container such as FMIR may package both portable computation and specialized images. Give them distinct identities and compatibility rules. |
 
@@ -156,16 +156,19 @@ Concrete starting points at the recorded revision:
 - HIR [library mappings](../../crates/radix-hir-fhir/src/sexp/libraries.rs),
   [kernel reports](../../crates/radix-hir-fhir/src/sexp/envelope/kernel.rs) and
   [host float adaptation](../../crates/radix-module/src/services/portable_hir.rs).
-- [Emitter preparation options](../../crates/faber/src/commands/emitter_protocol.inc.rs),
+- [Emitter protocol descriptors](../../crates/faber-emitter-protocol/src/lib.rs) and
+  [emitter options](../../crates/faber-emitter-api/src/lib.rs),
   [MIR guard policy](../../crates/radix-module/src/services/inspect.rs) and
   [MIR cache inputs](../../crates/radix-module/src/driver/portable_mir_input.rs).
 - [AIR graph validation](air-wire-v1-graph-validation.md) and
   [numeric materialization](air-wire-v1-numeric-materialization.md).
-- [LIR wire notes](lir-wire-v1.md) describe a required target, the
-  [encoder](../../crates/radix-lir/src/sexp.rs) omits it, and the
-  [stamp](../../crates/radix-module/src/services/portable_lir.rs) includes
-  `clif-host`. A fixed string in a cache key and a target-dependent program
-  are different problems. Both deserve an explicit specification.
+- [LIR wire notes](lir-wire-v1.md) describe target-free schema 1: the
+  [encoder](../../crates/radix-lir/src/sexp.rs) writes no target and legacy
+  `(target ...)` envelopes are refused with `CodecError::LegacyTargetField`,
+  while the [stamp](../../crates/radix-module/src/services/portable_lir.rs)
+  still keys on a fixed `clif-host` profile (`target_id`). A fixed string in a
+  cache key and a target-dependent program are different problems. Both deserve
+  an explicit specification.
 - [KIR codec](../../crates/radix-kir/src/program_codec.rs),
   [target validation](../../crates/radix-kir/src/validate.rs),
   [profile-dependent document preparation](../../crates/faber/src/package/kir_document.rs)
