@@ -33,6 +33,9 @@ union HirError {
     },
     UnsupportedConstruct {
         string reason
+    },
+    UnsupportedFeature {
+        string reason
     }
 }
 
@@ -128,6 +131,11 @@ fn format_version(Envelope artifact) → signed {
 @ public
 fn requires(Envelope artifact) → list<string> {
     return artifact.requires
+}
+
+@ public
+fn supported_features() → list<string> {
+    return ["rational-v1"]
 }
 
 # Validate a canonical IR feature tag against `^[a-z][a-z0-9-]*-v[1-9][0-9]*$`.
@@ -4290,8 +4298,25 @@ fn eq_literal(list<b8> bs, signed start, signed end, string lit) → bool {
     return true
 }
 
+fn check_requires(list<string> required) → void ⇥ HirError {
+    let list<string> supported ← supported_features()
+    mut list<string> unsupported ← []
+
+    for from required let tag {
+        if tag ∉ supported {
+            unsupported.append(tag)
+        }
+    }
+
+    if unsupported.length() ≡ 0 then return
+
+    let list<string> sorted ← unsupported.sorted()
+    throw variant UnsupportedFeature { reason = "unsupported HIR feature(s): " + sorted.join(", ") }
+}
+
 fn validate_tree(sexp.Tree tree, OwnerId owner, Limits limits, bool folded) → Envelope ⇥ HirError {
     let HeaderInfo info ← header(tree)
+    check_requires(info.requires)
     let bool canonical ← info.wire_family ≡ "canonical"
     mut set<signed> skipped ← empty
 
