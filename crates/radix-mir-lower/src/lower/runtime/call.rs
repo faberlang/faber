@@ -231,13 +231,14 @@ impl FunctionBuilder<'_> {
 
     /// Lower an argument while preserving a contextual integer/decimal/word/range constant type.
     ///
-    /// A bare MIR integer has no sized slot identity, so admitted scalar constants are materialized
-    /// in a HIR-typed temp. Other operands and untyped constants pass through. Infinite-width
-    /// integers are not fixed scalar slots. An admitted lane coordinate keeps the device form's
-    /// `Numerus` storage, so a call into an i32 parameter takes the same typed coordinate view the
-    /// conversion and intrinsic seams materialize; without it the callee's specialized signature
-    /// and fragment instantiation would see an unsized `Numerus` argument. Child failure returns
-    /// `None`; names/spread/access markers are outside this contract.
+    /// A bare MIR integer has no sized slot identity, and a bare `MirConstant::UInt` falls back
+    /// to `Primitive::Int` when `u64` is absent from the type table, so admitted scalar constants
+    /// are materialized in a HIR-typed temp. Other operands and untyped constants pass through.
+    /// Infinite-width integers are not fixed scalar slots. An admitted lane coordinate keeps the
+    /// device form's `Numerus` storage, so a call into an i32 parameter takes the same typed
+    /// coordinate view the conversion and intrinsic seams materialize; without it the callee's
+    /// specialized signature and fragment instantiation would see an unsized `Numerus` argument.
+    /// Child failure returns `None`; names/spread/access markers are outside this contract.
     pub(in crate::lower) fn lower_call_arg_value(&mut self, arg: &HirExpression) -> Option<MirOperand> {
         if let Some(value) = self.active_async_args.get(&arg.id) {
             return Some(value.clone());
@@ -262,9 +263,11 @@ impl FunctionBuilder<'_> {
         };
         let sized = match self.normalized_type(self.types.peel_access_marker(ty).1) {
             Type::SizedNumeric(Primitive::Int, width) => width.integer_range().is_some() || width.is_decimal(),
-            Type::ModularWord(_) | Type::SaturatingWord(_) | Type::RangedInt { .. } | Type::WitnessRangedInt { .. } => {
-                true
-            }
+            Type::Primitive(Primitive::Unsigned)
+            | Type::ModularWord(_)
+            | Type::SaturatingWord(_)
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. } => true,
             _ => false,
         };
         Some(if sized {
