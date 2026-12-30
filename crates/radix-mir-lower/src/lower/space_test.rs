@@ -225,6 +225,27 @@ fn try_lower_source_to_mir_with_mapping(
     options: crate::lower::MirLoweringOptions,
     mapping_name: Option<&str>,
 ) -> Result<crate::lower::LoweredMirUnit<'static>, Vec<MirError>> {
+    try_lower_source_to_mir_with_analysis_edit(source, options, |analysis, interner| {
+        if let Some(name) = mapping_name {
+            let id = space_def_id(analysis, interner, name);
+            analysis.types.register_space_mapping(
+                id,
+                radix_types::space::SpaceMappingSpec {
+                    type_param_names: vec![],
+                    domain: radix_types::SpaceRef::Named(id),
+                    codomain: radix_types::SpaceRef::Named(id),
+                    alias: None,
+                },
+            );
+        }
+    })
+}
+
+fn try_lower_source_to_mir_with_analysis_edit(
+    source: &str,
+    options: crate::lower::MirLoweringOptions,
+    edit: impl FnOnce(&mut SemanticResult, &radix_lexer::Interner),
+) -> Result<crate::lower::LoweredMirUnit<'static>, Vec<MirError>> {
     use crate::lower::lower_analyzed_unit;
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("en locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
@@ -235,18 +256,7 @@ fn try_lower_source_to_mir_with_mapping(
     let mut analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
     assert!(analysis.success(), "semantic analysis failed: {:?}", analysis.diagnostics);
 
-    if let Some(name) = mapping_name {
-        let id = space_def_id(&analysis, &parsed.interner, name);
-        analysis.types.register_space_mapping(
-            id,
-            radix_types::space::SpaceMappingSpec {
-                type_param_names: vec![],
-                domain: radix_types::SpaceRef::Named(id),
-                codomain: radix_types::SpaceRef::Named(id),
-                alias: None,
-            },
-        );
-    }
+    edit(&mut analysis, &parsed.interner);
 
     let analysis_box = Box::leak(Box::new(analysis));
     let interner_box = Box::leak(Box::new(parsed.interner));
@@ -1783,6 +1793,7 @@ space Large {
     axis size y ∈ 0 ‥ 257
     without x ≡ 0
 }
+
 @ kernel
 @ public
 fn large_count() → bool {
@@ -2766,6 +2777,67 @@ fn lookup_value(i32 i) → u32 { return Values[i].x }
         errors
             .iter()
             .any(|error| error.issue == "function_space_device_lookup_not_yet" && error.message.contains("device")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn symbolic_space_lookup_and_point_queries_report_errors() {
+    for (body, expected_issue) in [
+        (
+            "fn query(signed i) → point<Grid> { return Grid[i] }",
+            "unsupported_mir_lowering_space_lookup_requires_a_concrete_domain_not_yet",
+        ),
+        (
+            "fn query(point<Grid> p) → signed { return Grid.ordinal(p) }",
+            "unsupported_mir_lowering_space_point_query_requires_a_concrete_dense_layout_not_yet",
+        ),
+        (
+            "fn query(point<Grid> p) → list<signed, [1]> { return Grid.indices(p) }",
+            "unsupported_mir_lowering_space_point_query_requires_a_concrete_dense_layout_not_yet",
+        ),
+    ] {
+        let source = format!("space Grid {{ axis size x ∈ 0 ‥ 4 }}\n{body}\n");
+        let errors = try_lower_source_to_mir_with_analysis_edit(
+            &source,
+            crate::lower::MirLoweringOptions::default(),
+            |analysis, interner| {
+                let id = space_def_id(analysis, interner, "Grid");
+                let mut domain = analysis
+                    .types
+                    .space_domain(id)
+                    .expect("Grid domain")
+                    .clone();
+                // Model an unspecialized size extent after semantic analysis so this test
+                // reaches the exact MIR lowering boundary for each query independently.
+                let extent = analysis
+                    .types
+                    .intern_index(IndexExpr::Param(interner.lookup("Grid").unwrap()));
+                domain.axes[0].extent = extent;
+                analysis.types.register_space_domain(id, domain);
+            },
+        )
+        .expect_err("symbolic space query must fail lowering");
+        assert!(errors.iter().any(|error| error.issue == expected_issue), "{body}: {errors:?}");
+    }
+}
+
+#[test]
+fn missing_space_domain_lookup_reports_error() {
+    let source = "space Grid { axis size x ∈ 0 ‥ 4 }\nfn query(signed i) → point<Grid> { return Grid[i] }\n";
+    let errors = try_lower_source_to_mir_with_analysis_edit(
+        source,
+        crate::lower::MirLoweringOptions::default(),
+        |analysis, interner| {
+            let id = space_def_id(analysis, interner, "Grid");
+            analysis.types.remove_space_domain(id);
+        },
+    )
+    .expect_err("missing space domain must fail lowering");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue == "unsupported_mir_lowering_space_lookup_requires_a_concrete_domain_not_yet"),
         "{errors:?}"
     );
 }

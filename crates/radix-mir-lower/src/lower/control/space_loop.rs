@@ -338,8 +338,19 @@ impl FunctionBuilder<'_> {
         let Type::Space(space) = self.normalized_type(object.ty?).clone() else {
             return None;
         };
-        let spec = self.types.space_domain(space).cloned()?;
-        let wide_layout = radix_types::space::SpaceWideDenseLayout::from_spec(&spec, self.types).ok()?;
+        let Some(spec) = self.types.space_domain(space).cloned() else {
+            self.errors
+                .push(MirError::not_yet(expr.span, "space lookup requires a concrete domain"));
+            return None;
+        };
+        let wide_layout = match radix_types::space::SpaceWideDenseLayout::from_spec(&spec, self.types) {
+            Ok(layout) => layout,
+            Err(_) => {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "space lookup requires a concrete domain"));
+                return None;
+            }
+        };
         if wide_layout.capacity > radix_types::space_count::SpaceCount::from(i64::MAX as u128) {
             return self.lower_wide_space_lookup(&spec, &wide_layout, index, expr);
         }
