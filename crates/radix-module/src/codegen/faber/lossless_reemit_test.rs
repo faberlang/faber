@@ -9,7 +9,7 @@
 
 use crate::codegen::Target;
 use crate::driver::reemit_faber;
-use crate::driver::{Config, Session};
+use crate::driver::{Config, FormatStyle, Session};
 use crate::locale::LocalePack;
 
 const EN: &str = "+++\nlocale = \"en\"\n+++\n";
@@ -328,4 +328,70 @@ fn record_annotation_keeps_authored_field_order() {
     );
     let emitted = reemit(&source, "en");
     assert!(emitted.contains("record<w: signed, g: _> hole"), "{emitted}");
+}
+
+// ── deprecated output forms on real files ───────────────────────────────────
+//
+// A real path installs the hidden deprecated-I/O console, and the lowered
+// sink must re-emit as the authored deprecated keywords. Before the fix the
+// sink receiver had no writable spelling, emission fell back to a synthetic
+// `def_N` path, and revalidation refused the file with E0049.
+
+#[test]
+fn deprecated_io_forms_reemit_on_real_files_without_e0049() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_dev_locale_root()
+            .with_format_style(FormatStyle::Common),
+    );
+    let ids = |result: &crate::driver::FaberReemitResult| {
+        result
+            .diagnostics
+            .iter()
+            .map(|d| d.diagnostic_id)
+            .collect::<Vec<_>>()
+    };
+
+    let en_path = dir.path().join("repro.fab");
+    let en_source = "+++\nlocale = \"en\"\n+++\nmain {\n    print 1\n}\n";
+    std::fs::write(&en_path, en_source).expect("write en repro");
+    let en_name = en_path.display().to_string();
+    let result = reemit_faber(&session, &pack("en"), &en_name, en_source);
+    assert!(
+        result.success(),
+        "deprecated print on a real file must re-emit under Common: {:?}",
+        ids(&result)
+    );
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(crate::diagnostics::DiagnosticId::IoFormDeprecated)),
+        "the W0064 advisory stays: {:?}",
+        ids(&result)
+    );
+    let emitted = result.output.expect("en output").code;
+    assert!(emitted.contains("print 1"), "{emitted}");
+    let again = reemit_faber(&session, &pack("en"), &en_name, &emitted);
+    assert!(again.success(), "emitted print must re-emit: {:?}", ids(&again));
+    assert_eq!(again.output.expect("second en output").code, emitted);
+
+    let la_path = dir.path().join("latina.fab");
+    let la_source = "+++\nlocale = \"la\"\n+++\nincipit {\n    nota 1\n    scribe 2\n    mone 3\n    vide 4\n    sit _ line ← lege lineam\n}\n";
+    std::fs::write(&la_path, la_source).expect("write la repro");
+    let result = reemit_faber(&session, &pack("la"), &la_path.display().to_string(), la_source);
+    assert!(
+        result.success(),
+        "latin deprecated forms must re-emit under Common: {:?}",
+        ids(&result)
+    );
+    let emitted = result.output.expect("la output").code;
+    for fragment in ["nota 1", "scribe 2", "mone 3", "vide 4", "lege lineam"] {
+        assert!(
+            emitted.contains(fragment),
+            "missing {fragment:?} in re-emitted source:\n{emitted}"
+        );
+    }
 }

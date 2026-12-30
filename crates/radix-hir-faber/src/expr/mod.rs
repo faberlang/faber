@@ -303,7 +303,11 @@ impl super::FaberCodegen<'_> {
             HirExpressionKind::Call(callee, type_args, args, _) => {
                 self.write_call_expr(callee, type_args, args, env, writer);
             }
-            HirExpressionKind::MethodCall(..) => self.write_method_call_expr(expr, env, writer),
+            HirExpressionKind::MethodCall(..) => {
+                if !self.write_deprecated_read_line(expr, env, writer) {
+                    self.write_method_call_expr(expr, env, writer);
+                }
+            }
             HirExpressionKind::Field(object, name) => {
                 self.write_field_expr(object, *name, env, writer);
             }
@@ -597,10 +601,12 @@ impl super::FaberCodegen<'_> {
             HirExpressionKind::Scan { .. } => self.write_scan_expr(expr, env, writer),
             HirExpressionKind::Sort { .. } => self.write_sort_expr(expr, env, writer),
             HirExpressionKind::CopyInto { target, value } => {
-                // `target ⇇ value` — locale-invariant operator between assignment and ternary.
-                self.write_expr_prec_env(target, 2, env, writer);
-                writer.write(" ⇇ ");
-                self.write_expr_prec_env(value, 3, env, writer);
+                if !self.write_deprecated_output(expr, target, value, env, writer) {
+                    // `target ⇇ value` — locale-invariant operator between assignment and ternary.
+                    self.write_expr_prec_env(target, 2, env, writer);
+                    writer.write(" ⇇ ");
+                    self.write_expr_prec_env(value, 3, env, writer);
+                }
             }
             HirExpressionKind::Format { value, spec } => {
                 // `value ¶ "spec"`: the glyph is locale-invariant, and its
@@ -610,11 +616,13 @@ impl super::FaberCodegen<'_> {
                 self.write_text_literal(*spec, writer);
             }
             HirExpressionKind::SinkInto { sink, item } => {
-                // `sink ⇇ item` — the one into-operator, written with the same
-                // glyph as copy-into; both operands are complete ternaries.
-                self.write_expr_prec_env(sink, 2, env, writer);
-                writer.write(" ⇇ ");
-                self.write_expr_prec_env(item, 3, env, writer);
+                if !self.write_deprecated_output(expr, sink, item, env, writer) {
+                    // `sink ⇇ item` — the one into-operator, written with the same
+                    // glyph as copy-into; both operands are complete ternaries.
+                    self.write_expr_prec_env(sink, 2, env, writer);
+                    writer.write(" ⇇ ");
+                    self.write_expr_prec_env(item, 3, env, writer);
+                }
             }
             HirExpressionKind::CarriedReduction { .. } => {
                 self.record_type_emission_error(
@@ -732,6 +740,129 @@ impl super::FaberCodegen<'_> {
             return;
         }
         writer.write(&self.name_for_def_imported(def_id, env.names));
+    }
+
+    /// Whether `def_id` is the hidden deprecated-I/O console namespace.
+    ///
+    /// Deprecated output forms lower through this compiler-only module, which
+    /// has no authored binding a reader could write; an authored console
+    /// import binds its own name instead, so its sinks keep the sink spelling.
+    fn is_deprecated_console_def(&self, def_id: DefId) -> bool {
+        self.imported_library
+            .module_bindings
+            .get(&def_id)
+            .is_some_and(|sym| {
+                self.interner.resolve(*sym) == radix_semantic::deprecated_io::CONSOLE_NAMESPACE
+            })
+    }
+
+    /// Spell a deprecated output sink with its authored keyword (`print`/`write`/
+    /// `warn`/`debug` and their localizations) instead of the hidden console sink.
+    ///
+    /// Lowering rewrites each output statement to a sink write whose item is a
+    /// format call with one `§` slot per argument; the channel and trailing
+    /// newline select the keyword, and the debug witness mark separates the
+    /// two stderr forms. Returns `false` (writing nothing) for any shape that
+    /// is not exactly that rewrite, so authored console sinks print normally.
+    fn write_deprecated_output<S: KeywordSurface>(
+        &self,
+        expr: &HirExpression,
+        sink: &HirExpression,
+        item: &HirExpression,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) -> bool {
+        let HirExpressionKind::Field(receiver, member) = &sink.kind else {
+            return false;
+        };
+        let HirExpressionKind::Path(def_id) = &receiver.kind else {
+            return false;
+        };
+        if !self.is_deprecated_console_def(*def_id) {
+            return false;
+        }
+        let HirExpressionKind::FormatCall(template, args) = &item.kind else {
+            return false;
+        };
+        let template_text = self.interner.resolve(*template);
+        let (slots, newline) = match template_text.strip_suffix('\n') {
+            Some(head) => (head, true),
+            None => (template_text, false),
+        };
+        let slot_count = if slots.is_empty() {
+            0
+        } else {
+            let parts: Vec<&str> = slots.split(' ').collect();
+            if parts.iter().any(|part| *part != "§") {
+                return false;
+            }
+            parts.len()
+        };
+        if slot_count != args.len() {
+            return false;
+        }
+        let keyword = match (self.interner.resolve(*member), newline) {
+            ("out", true) => TokenKind::Nota,
+            ("out", false) => TokenKind::Scribe,
+            ("err", true)
+                if self
+                    .presentation
+                    .expr_surface
+                    .has_flag(expr.id, ExprWitnessFlags::DEPRECATED_DEBUG_OUTPUT) =>
+            {
+                TokenKind::Vide
+            }
+            ("err", true) => TokenKind::Mone,
+            _ => return false,
+        };
+        writer.write(env.surface.keyword(keyword));
+        for (index, arg) in args.iter().enumerate() {
+            writer.write(if index == 0 { " " } else { ", " });
+            // Grouped multi-argument output wraps each argument in its own
+            // one-slot format call at checking time; the keyword form takes
+            // the arguments themselves.
+            let mut arg = arg;
+            while let HirExpressionKind::FormatCall(wrapped_template, wrapped_args) = &arg.kind
+                && wrapped_args.len() == 1
+                && self.interner.resolve(*wrapped_template) == "§"
+            {
+                arg = &wrapped_args[0];
+            }
+            self.write_expr_env(arg, env, writer);
+        }
+        true
+    }
+
+    /// Spell a deprecated `read line` call with its authored keywords.
+    ///
+    /// The unshadowed line read lowers to a `read_line` method call on the
+    /// hidden console namespace, which has no writable spelling; the keyword
+    /// pair is. Returns `false` (writing nothing) for any other method call.
+    fn write_deprecated_read_line<S: KeywordSurface>(
+        &self,
+        expr: &HirExpression,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) -> bool {
+        let HirExpressionKind::MethodCall(receiver, name, type_args, args, conversion) = &expr.kind
+        else {
+            return false;
+        };
+        let HirExpressionKind::Path(def_id) = &receiver.kind else {
+            return false;
+        };
+        if !self.is_deprecated_console_def(*def_id)
+            || self.interner.resolve(*name) != "read_line"
+            || !type_args.is_empty()
+            || !args.is_empty()
+            || conversion.is_some()
+        {
+            return false;
+        }
+        writer.write(env.surface.keyword(TokenKind::Lege));
+        writer.write(" ");
+        writer.write(env.surface.keyword(TokenKind::Lineam));
+        true
     }
 
     /// Emit a literal expression, recovering folded `insere` embeds, authored `π`,

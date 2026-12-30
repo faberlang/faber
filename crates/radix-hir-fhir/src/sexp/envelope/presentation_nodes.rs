@@ -279,6 +279,7 @@ pub(super) fn expr_mark(v: HirExprMark) -> Sexp {
         HirExprMark::ClosureThen(id) => ("closure-then", id),
         HirExprMark::ParenthesizedCall(id) => ("parenthesized-call", id),
         HirExprMark::MatchDefault(id) => ("match-default", id),
+        HirExprMark::DeprecatedDebugOutput(id) => ("deprecated-debug-output", id),
     };
     node("mark", [Sexp::Symbol(kind.into()), hir_id(id)])
 }
@@ -303,6 +304,7 @@ pub(super) fn read_expr_mark(v: &Sexp) -> Result<HirExprMark, HirArtifactError> 
         "closure-then" => HirExprMark::ClosureThen(id),
         "parenthesized-call" => HirExprMark::ParenthesizedCall(id),
         "match-default" => HirExprMark::MatchDefault(id),
+        "deprecated-debug-output" => HirExprMark::DeprecatedDebugOutput(id),
         _ => return Err(invalid("unknown mark kind")),
     })
 }

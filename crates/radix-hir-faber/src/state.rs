@@ -100,6 +100,9 @@ impl ExprWitnessFlags {
     pub(crate) const MATCH_DEFAULT: Self = Self(1 << 11);
     /// Math prefix whose operand was explicitly parenthesized.
     pub(crate) const PARENTHESIZED_CALL: Self = Self(1 << 12);
+    /// Statement lowered from the deprecated `debug` output form; restores the
+    /// `debug`/`vide` keyword over the shared stderr sink spelling.
+    pub(crate) const DEPRECATED_DEBUG_OUTPUT: Self = Self(1 << 13);
 
     /// Record a flag bit in this mask.
     pub(crate) fn insert(&mut self, flag: Self) {
@@ -313,6 +316,9 @@ impl PresentationIndex {
                     (id, ExprWitnessFlags::FIELD_CONVERSION_ASSIGN)
                 }
                 HirExprMark::MatchDefault(id) => (id, ExprWitnessFlags::MATCH_DEFAULT),
+                HirExprMark::DeprecatedDebugOutput(id) => {
+                    (id, ExprWitnessFlags::DEPRECATED_DEBUG_OUTPUT)
+                }
             };
             expr_surface.insert_flag(id, flag);
         }

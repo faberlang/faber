@@ -198,7 +198,7 @@ def check_hir_plugin():
     assert meta["target"] == "wgsl"
     assert meta["output_extension"] == "wgsl"
     assert meta["input_tiers"] == ["hir"]
-    assert meta["schema_versions"] == {"hir": 175}
+    assert meta["schema_versions"] == {"hir": 176}
     assert "kir" not in meta["input_tiers"]
     assert "kir_target" not in meta
     print("PASS capabilities handshake")

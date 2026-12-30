@@ -443,6 +443,11 @@ pub enum HirExprMarkKind {
     ParenthesizedCall,
     /// `Discerne` (`match`) expression carrying an authored `ceterum` (`default`) fallback arm.
     MatchDefault,
+    /// Statement expression lowered from the deprecated `vide`/`debug` output
+    /// form. Both stderr forms (`mone`/`warn` and `vide`/`debug`) lower to the
+    /// same console sink, so this mark is the only record of which keyword was
+    /// authored; unmarked deprecated stderr output is `warn`.
+    DeprecatedDebugOutput,
 }
 
 /// One boolean authored-surface mark attached to an expression [`HirId`].
@@ -477,6 +482,8 @@ pub enum HirExprMark {
     ParenthesizedCall(HirId),
     /// `Discerne` (`match`) expression carrying an authored `ceterum` (`default`) fallback arm.
     MatchDefault(HirId),
+    /// Statement expression lowered from the deprecated `vide`/`debug` output form.
+    DeprecatedDebugOutput(HirId),
 }
 
 impl HirExprMark {
@@ -497,6 +504,7 @@ impl HirExprMark {
             HirExprMarkKind::ClosureThen => Self::ClosureThen(id),
             HirExprMarkKind::ParenthesizedCall => Self::ParenthesizedCall(id),
             HirExprMarkKind::MatchDefault => Self::MatchDefault(id),
+            HirExprMarkKind::DeprecatedDebugOutput => Self::DeprecatedDebugOutput(id),
         }
     }
 
@@ -516,7 +524,8 @@ impl HirExprMark {
             | Self::FieldEquals(id)
             | Self::ClosureThen(id)
             | Self::ParenthesizedCall(id)
-            | Self::MatchDefault(id) => id,
+            | Self::MatchDefault(id)
+            | Self::DeprecatedDebugOutput(id) => id,
         }
     }
 
@@ -537,6 +546,7 @@ impl HirExprMark {
             Self::ClosureThen(_) => HirExprMarkKind::ClosureThen,
             Self::ParenthesizedCall(_) => HirExprMarkKind::ParenthesizedCall,
             Self::MatchDefault(_) => HirExprMarkKind::MatchDefault,
+            Self::DeprecatedDebugOutput(_) => HirExprMarkKind::DeprecatedDebugOutput,
         }
     }
 }

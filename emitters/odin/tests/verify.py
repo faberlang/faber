@@ -63,7 +63,7 @@ def main() -> int:
     assert cap["protocol_version"] == 1
     assert cap["target"] == "odin"
     assert cap["input_tiers"] == ["hir"]
-    assert cap["schema_versions"] == {"hir": 175}
+    assert cap["schema_versions"] == {"hir": 176}
     print("PASS capabilities handshake")
 
     with tempfile.TemporaryDirectory() as tmp_str:
@@ -101,12 +101,12 @@ def main() -> int:
             assert rec["shape"] == expected_rejects[fab.name], rec
             print(f"PASS reject fixture: {fab.name} -> {rec['shape']}")
 
-        # 3b. Schema-175 contract refusals (stale 169, bad shape, targeted jumps, space)
+        # 3b. Schema-176 contract refusals (stale 169, bad shape, targeted jumps, space)
         range_hir = emit_hir(FIXTURES / "run" / "range_bindings.fab")
         stale_hir = range_hir.replace(
-            "(header 175 12096131061528053179)", "(header 169 8636301201451487047)", 1
+            "(header 176 13998333498519506865)", "(header 169 8636301201451487047)", 1
         )
-        assert stale_hir != range_hir, "expected active schema 175 header in emitted HIR"
+        assert stale_hir != range_hir, "expected active schema 176 header in emitted HIR"
         rc, out, err = run_emitter(["emit"], stale_hir)
         assert rc == 65 and out == "", f"stale 169 unexpectedly accepted: rc={rc} err={err}"
         rec = json.loads([line for line in err.splitlines() if line.strip().startswith("{")][-1])
@@ -114,7 +114,7 @@ def main() -> int:
         print("PASS reject stale schema 169 header")
 
         bad_shape_hir = range_hir.replace(
-            "(header 175 12096131061528053179)", "(header 175 9999999999999999999)", 1
+            "(header 176 13998333498519506865)", "(header 176 9999999999999999999)", 1
         )
         rc, out, err = run_emitter(["emit"], bad_shape_hir)
         assert rc == 65 and out == "", f"bad shape unexpectedly accepted: rc={rc} err={err}"

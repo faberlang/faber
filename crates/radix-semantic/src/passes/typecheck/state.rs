@@ -1858,6 +1858,15 @@ pub(crate) struct PresentationOutputs {
     /// Node ids of direct `call '<route>'` conversions synthesized by typecheck
     /// so `radix-hir-faber` re-emits `call '<route>' [⊥ fallback]` without `↦ T`.
     pub(crate) direct_route_call_ids: Vec<HirId>,
+    /// Statement ids lowered from the deprecated `debug` output form, seeded
+    /// from the presentation marks before checking. The checker cannot
+    /// distinguish `warn` from `debug` sinks itself, so this set is how the
+    /// sink split knows which keyword to preserve.
+    pub(crate) deprecated_debug_ids: FxHashSet<HirId>,
+    /// Node ids of per-argument statements synthesized by splitting a marked
+    /// deprecated `debug` output, handed to the presentation sidecar when the
+    /// check finishes so each split statement keeps the authored keyword.
+    pub(crate) split_deprecated_debug_ids: Vec<HirId>,
     /// Authored axis and method of each `t.sum(axis n)` / `t.mean(axis n)`
     /// expansion, keyed by the expanded node id; handed to
     /// the presentation sidecar so emission can restore the authored call.
