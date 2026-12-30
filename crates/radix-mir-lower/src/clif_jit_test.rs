@@ -599,6 +599,35 @@ unsafe extern "C" fn list_len(_: *mut ClifJitHost, list: *const c_void) -> i64 {
     i64::try_from(list.backing.len()).unwrap_or(i64::MAX)
 }
 
+unsafe extern "C" fn list_eq(_: *mut ClifJitHost, left: *const c_void, right: *const c_void) -> u8 {
+    if left == right {
+        return 1;
+    }
+    if left.is_null() || right.is_null() {
+        return 0;
+    }
+    // SAFETY: both pointers came from `list_new`.
+    let (left, right) = unsafe { (&*left.cast::<JitList>(), &*right.cast::<JitList>()) };
+    if left.backing.len() != right.backing.len() {
+        return 0;
+    }
+    for (a, b) in left.backing.iter().zip(&right.backing) {
+        if a.tag != b.tag {
+            return 0;
+        }
+        let tag = i64::from(a.tag);
+        if tag == abi::TAG_LIST || tag == abi::TAG_TUPLE {
+            // SAFETY: nested list/tuple payloads are live `JitList` pointers.
+            if unsafe { list_eq(std::ptr::null_mut(), a.bits as *const c_void, b.bits as *const c_void) } == 0 {
+                return 0;
+            }
+        } else if a.bits != b.bits {
+            return 0;
+        }
+    }
+    1
+}
+
 extern "C" fn f16_to_bits(_: *mut ClifJitHost, value: f64) -> i64 {
     FloatFormat::new(true, 5, 10)
         .unwrap()
@@ -1038,6 +1067,14 @@ unsafe extern "C" fn wide_div(_: *mut ClifJitHost, a_lo: i64, a_hi: i64, b_lo: i
     out as i64
 }
 
+unsafe extern "C" fn wide_mul(_: *mut ClifJitHost, a_lo: i64, a_hi: i64, b_lo: i64, b_hi: i64) -> i64 {
+    let a = (i128::from(a_hi) << 64) | i128::from(a_lo.cast_unsigned());
+    let b = (i128::from(b_hi) << 64) | i128::from(b_lo.cast_unsigned());
+    let out = a.checked_mul(b).expect("wide_mul overflow");
+    WIDE_HI_SLOT.with(|slot| slot.set((out >> 64) as i64));
+    out as i64
+}
+
 thread_local! {
     static WIDE_HI_SLOT: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
 }
@@ -1298,6 +1335,7 @@ pub(crate) fn clif_jit_symbols() -> Vec<(&'static str, *const u8)> {
         (abi::LIST_PUSH.name, list_push as *const u8),
         (abi::LIST_GET.name, list_get as *const u8),
         (abi::LIST_LEN.name, list_len as *const u8),
+        (abi::LIST_EQ.name, list_eq as *const u8),
         (abi::F16_TO_BITS.name, f16_to_bits as *const u8),
         (abi::F16_FROM_BITS.name, f16_from_bits as *const u8),
         (abi::PARAM_FLOAT_ROUND.name, param_float_round as *const u8),
@@ -1329,6 +1367,7 @@ pub(crate) fn clif_jit_symbols() -> Vec<(&'static str, *const u8)> {
         (abi::PRODUCER_YIELD.name, producer_yield as *const u8),
         (abi::PRODUCER_FINISH.name, producer_finish as *const u8),
         (abi::WIDE_DIV.name, wide_div as *const u8),
+        (abi::WIDE_MUL.name, wide_mul as *const u8),
         (abi::WIDE_HI.name, wide_hi as *const u8),
         (abi::WIDE_LIMBS_FROM_I64.name, wide_limbs_from_i64 as *const u8),
         (abi::WIDE_LIMBS_FROM_U64.name, wide_limbs_from_u64 as *const u8),

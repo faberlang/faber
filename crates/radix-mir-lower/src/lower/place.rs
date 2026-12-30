@@ -1786,6 +1786,14 @@ impl FunctionBuilder<'_> {
                 Some(self.adapt_narrowed_place(place, storage_ty, expr))
             }
             HirExpressionKind::Index(object, index) => {
+                if object
+                    .ty
+                    .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
+                {
+                    let ty = self.expr_ty(expr)?;
+                    let value = self.lower_space_lookup(object, index, expr)?;
+                    return Some(self.materialize_operand_place(value, ty, expr.span));
+                }
                 if self.is_tensor_window(expr) {
                     let value = self.lower_index(object, index, expr)?;
                     return match value {

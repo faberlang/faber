@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::lower::space::SpaceLoweringDescriptor;
-use radix_types::{SpaceAxisDomain, SpaceAxisSpec, SpaceAxisValue};
+use radix_types::space::MAX_NESTED_SPACE_DEPTH;
+use radix_types::{SpaceAxisDomain, SpaceAxisSpec, SpaceAxisValue, SpaceRef};
 
 impl FunctionBuilder<'_> {
     /// Obtain the compact member ordinal from an already evaluated point.
@@ -119,7 +120,8 @@ impl FunctionBuilder<'_> {
             let mut coordinate = place.clone();
             coordinate.projections.push(MirProjection::Field(axis.name));
             if i64::try_from(*extent).is_ok() {
-                let position = self.lower_space_axis_position(axis, MirOperand::Place(coordinate), *extent, span)?;
+                let position =
+                    self.lower_space_axis_position_at_depth(axis, MirOperand::Place(coordinate), *extent, span, 0)?;
                 positions.push((position, int_ty.semantic_id()));
             } else {
                 let (inf_id, inf_ty) = inf_pair?;
@@ -250,6 +252,19 @@ impl FunctionBuilder<'_> {
         span: Span,
         indices: bool,
     ) -> Option<MirOperand> {
+        self.lower_space_point_query_operand_at_depth(descriptor, value, point_ty, result_ty, span, indices, 0)
+    }
+
+    fn lower_space_point_query_operand_at_depth(
+        &mut self,
+        descriptor: &SpaceLoweringDescriptor,
+        value: MirOperand,
+        point_ty: MirType,
+        result_ty: MirType,
+        span: Span,
+        indices: bool,
+        depth: usize,
+    ) -> Option<MirOperand> {
         if self.is_device_lowering() {
             self.errors
                 .push(MirError::not_yet(span, "device space point query"));
@@ -283,13 +298,22 @@ impl FunctionBuilder<'_> {
                 .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span });
             return Some(MirOperand::Place(MirPlace::local(local)));
         }
-        let place = self.assign_temp_place(MirValueKind::Operand(value), point_ty, span);
+        let place = match value {
+            MirOperand::Place(place) => place,
+            other => self.assign_temp_place(MirValueKind::Operand(other), point_ty, span),
+        };
         let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
         let mut positions = Vec::with_capacity(descriptor.rank());
         for (axis, extent) in descriptor.spec.axes.iter().zip(descriptor.extents()) {
             let mut coordinate = place.clone();
             coordinate.projections.push(MirProjection::Field(axis.name));
-            positions.push(self.lower_space_axis_position(axis, MirOperand::Place(coordinate), *extent, span)?);
+            positions.push(self.lower_space_axis_position_at_depth(
+                axis,
+                MirOperand::Place(coordinate),
+                *extent,
+                span,
+                depth,
+            )?);
         }
         if indices {
             let fields = positions
@@ -318,16 +342,17 @@ impl FunctionBuilder<'_> {
         if descriptor.is_unconstrained {
             Some(dense)
         } else {
-            self.lower_space_count_before(descriptor, dense, span)
+            self.lower_space_count_before_at_depth(descriptor, dense, span, depth)
         }
     }
 
-    fn lower_space_axis_position(
+    fn lower_space_axis_position_at_depth(
         &mut self,
         axis: &SpaceAxisSpec,
         coordinate: MirOperand,
         extent: u64,
         span: Span,
+        depth: usize,
     ) -> Option<MirOperand> {
         let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
         match &axis.domain {
@@ -457,11 +482,77 @@ impl FunctionBuilder<'_> {
                     })
                 }
             }
+            SpaceAxisDomain::Space(source_ref) => {
+                self.lower_space_axis_position_space(source_ref, coordinate, axis.ty, span, depth + 1)
+            }
             _ => {
                 self.errors
                     .push(MirError::not_yet(span, "space axis position domain"));
                 None
             }
         }
+    }
+
+    fn lower_space_axis_position_space(
+        &mut self,
+        source_ref: &SpaceRef,
+        coordinate: MirOperand,
+        coord_ty: TypeId,
+        span: Span,
+        depth: usize,
+    ) -> Option<MirOperand> {
+        if depth >= MAX_NESTED_SPACE_DEPTH {
+            self.errors
+                .push(MirError::not_yet(span, "nested point axis depth limit"));
+            return None;
+        }
+        if let SpaceRef::Named(def) = source_ref
+            && self.types.space_mapping(*def).is_some()
+        {
+            self.errors
+                .push(MirError::not_yet(span, "mapping coordinate axis position"));
+            return None;
+        }
+        let inner_spec = match self.types.resolve_space_ref_domain_readonly(source_ref) {
+            Ok(Some(spec)) => spec,
+            _ => {
+                self.errors
+                    .push(MirError::not_yet(span, "nested point axis requires a concrete domain"));
+                return None;
+            }
+        };
+        let Ok(inner_layout) = radix_types::space::SpaceWideDenseLayout::from_spec(&inner_spec, self.types) else {
+            self.errors
+                .push(MirError::not_yet(span, "nested point axis requires a concrete dense layout"));
+            return None;
+        };
+        if inner_layout.capacity > radix_types::space_count::SpaceCount::from(i64::MAX as u128) {
+            self.errors
+                .push(MirError::not_yet(span, "nested point axis ordinal exceeds host index range"));
+            return None;
+        }
+        let Ok(inner_desc) = SpaceLoweringDescriptor::from_spec(&inner_spec, self.types) else {
+            self.errors
+                .push(MirError::not_yet(span, "nested point axis requires a concrete dense layout"));
+            return None;
+        };
+        let coord_mir_ty = MirType::semantic(coord_ty);
+        let coord_place = match coordinate {
+            MirOperand::Place(place) => place,
+            other => self.assign_temp_place(MirValueKind::Operand(other), coord_mir_ty, span),
+        };
+        if !inner_desc.is_unconstrained && !inner_desc.is_empty() {
+            self.emit_space_membership_check_with_trap(&inner_desc.spec, &coord_place, span, depth)?;
+        }
+        let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
+        self.lower_space_point_query_operand_at_depth(
+            &inner_desc,
+            MirOperand::Place(coord_place),
+            coord_mir_ty,
+            int_ty,
+            span,
+            false,
+            depth,
+        )
     }
 }

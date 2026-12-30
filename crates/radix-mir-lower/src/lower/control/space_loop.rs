@@ -3,7 +3,16 @@
 use super::*;
 use crate::lower::aggregate::NamedAggregateKind;
 use crate::lower::space::SpaceLoweringDescriptor;
-use radix_types::{SpaceAxisDomain, SpaceAxisValue};
+use radix_types::space::MAX_NESTED_SPACE_DEPTH;
+use radix_types::{SpaceAxisDomain, SpaceAxisValue, SpaceRef};
+
+#[derive(Clone, Copy)]
+enum AxisDecodeMode {
+    /// Reject nested point axes (keeps loops, reductions, and device lanes declining for #4409).
+    FlatOnly,
+    /// Decode nested point axes as compact inner member lookups up to `MAX_NESTED_SPACE_DEPTH`.
+    AllowNested { depth: usize },
+}
 
 pub(super) struct SpaceMapOutput {
     values: MirOperand,
@@ -330,6 +339,16 @@ impl FunctionBuilder<'_> {
         end: MirOperand,
         span: Span,
     ) -> Option<MirOperand> {
+        self.lower_space_count_before_at_depth(descriptor, end, span, 0)
+    }
+
+    pub(in crate::lower) fn lower_space_count_before_at_depth(
+        &mut self,
+        descriptor: &SpaceLoweringDescriptor,
+        end: MirOperand,
+        span: Span,
+        depth: usize,
+    ) -> Option<MirOperand> {
         self.emit_space_axis_uniqueness_checks(&descriptor.spec.axes, span)?;
         let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
         let unsigned_dense = self.space_prefers_unsigned_index(descriptor);
@@ -398,7 +417,14 @@ impl FunctionBuilder<'_> {
                     span,
                 );
             }
-            let value = self.lower_space_axis_from(axis, position, index_ty.semantic_id(), extent, span)?;
+            let value = self.lower_space_axis_from(
+                axis,
+                position,
+                index_ty.semantic_id(),
+                extent,
+                span,
+                AxisDecodeMode::AllowNested { depth },
+            )?;
             let local = self.alloc_point_coord_local(MirType::semantic(axis.ty), value, span);
             axis_places.push(MirPlace::local(local));
         }
@@ -480,13 +506,25 @@ impl FunctionBuilder<'_> {
         point_ty: MirType,
         span: Span,
     ) -> Option<MirOperand> {
+        self.lower_space_lookup_operand_at_depth(spec, value, source_ty, point_ty, span, 0)
+    }
+
+    fn lower_space_lookup_operand_at_depth(
+        &mut self,
+        spec: &radix_types::SpaceDomainSpec,
+        value: MirOperand,
+        source_ty: MirType,
+        point_ty: MirType,
+        span: Span,
+        depth: usize,
+    ) -> Option<MirOperand> {
         let Ok(wide_layout) = radix_types::space::SpaceWideDenseLayout::from_spec(spec, self.types) else {
             self.errors
                 .push(MirError::not_yet(span, "space lookup requires a concrete domain"));
             return None;
         };
         if wide_layout.capacity > radix_types::space_count::SpaceCount::from(i64::MAX as u128) {
-            return self.lower_wide_space_lookup(spec, &wide_layout, value, source_ty, point_ty, span);
+            return self.lower_wide_space_lookup(spec, &wide_layout, value, source_ty, point_ty, span, depth);
         }
         self.emit_space_axis_uniqueness_checks(&spec.axes, span)?;
         let descriptor = match SpaceLoweringDescriptor::from_spec(spec, self.types) {
@@ -624,7 +662,14 @@ impl FunctionBuilder<'_> {
                     span,
                 );
             }
-            let value = self.lower_space_axis_from(axis, position, index_ty.semantic_id(), extent, span)?;
+            let value = self.lower_space_axis_from(
+                axis,
+                position,
+                index_ty.semantic_id(),
+                extent,
+                span,
+                AxisDecodeMode::AllowNested { depth },
+            )?;
             let local = self.alloc_point_coord_local(MirType::semantic(axis.ty), value, span);
             axis_places.push(MirPlace::local(local));
         }
@@ -748,6 +793,7 @@ impl FunctionBuilder<'_> {
         int_ty: MirType,
         inf_id: TypeId,
         span: Span,
+        depth: usize,
     ) -> Option<Vec<MirPlace>> {
         // Callers guarantee `0 <= dense <= EXACT_COUNT_BUDGET <= i64::MAX`.
         // Any stride or extent above `i64::MAX` therefore yields quotient `0` or
@@ -786,7 +832,14 @@ impl FunctionBuilder<'_> {
                 );
             }
             let value = if let Ok(extent_i64) = i64::try_from(extent) {
-                self.lower_space_axis_from(axis, position, int_ty.semantic_id(), extent_i64, span)?
+                self.lower_space_axis_from(
+                    axis,
+                    position,
+                    int_ty.semantic_id(),
+                    extent_i64,
+                    span,
+                    AxisDecodeMode::AllowNested { depth },
+                )?
             } else {
                 let pos_inf = self.convert_space_operand(position, int_ty.semantic_id(), inf_ty, span)?;
                 let pos_inf = self.assign_temp(MirValueKind::Operand(pos_inf), inf_ty, span);
@@ -871,6 +924,7 @@ impl FunctionBuilder<'_> {
             int_ty,
             inf_id,
             span,
+            0,
         )?;
         let member = self.lower_space_predicate_bool(&resolved.predicate, &resolved, &axis_places, span)?;
         self.terminate_current(
@@ -909,6 +963,7 @@ impl FunctionBuilder<'_> {
         source_ty: MirType,
         point_ty: MirType,
         span: Span,
+        depth: usize,
     ) -> Option<MirOperand> {
         let predicate_const = spec.predicate.constant_bool(Some(self.types));
         if predicate_const == Some(false) {
@@ -1022,6 +1077,7 @@ impl FunctionBuilder<'_> {
                 int_ty,
                 inf_id,
                 span,
+                depth,
             )?;
             let member = self.lower_space_predicate_bool(&resolved.predicate, &resolved, &axis_places, span)?;
             self.terminate_current(
@@ -1103,7 +1159,14 @@ impl FunctionBuilder<'_> {
             }
             let value = if let Ok(extent_i64) = i64::try_from(extent) {
                 let position = self.convert_space_operand(position, inf_id, int_ty, span)?;
-                self.lower_space_axis_from(axis, position, int_ty.semantic_id(), extent_i64, span)?
+                self.lower_space_axis_from(
+                    axis,
+                    position,
+                    int_ty.semantic_id(),
+                    extent_i64,
+                    span,
+                    AxisDecodeMode::AllowNested { depth },
+                )?
             } else {
                 self.lower_space_axis_from_wide(axis, position, inf_id, span)?
             };
@@ -1306,6 +1369,15 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
+        if spec
+            .axes
+            .iter()
+            .any(|axis| matches!(axis.domain, SpaceAxisDomain::Space(_)))
+        {
+            self.errors
+                .push(MirError::not_yet(iter.span, "nested point space traversal"));
+            return None;
+        }
         if spec.predicate.constant_bool(None) == Some(false) {
             return Some(());
         }
@@ -1486,6 +1558,7 @@ impl FunctionBuilder<'_> {
                     index_ty.semantic_id(),
                     extent,
                     expr.span,
+                    AxisDecodeMode::FlatOnly,
                 )?
             };
             let local = self.next_local_id();
@@ -1700,7 +1773,7 @@ impl FunctionBuilder<'_> {
         span: Span,
     ) -> Option<MirOperand> {
         let index_ty = self.types.primitive(Primitive::Int);
-        self.lower_space_axis_from(axis, position, index_ty, extent, span)
+        self.lower_space_axis_from(axis, position, index_ty, extent, span, AxisDecodeMode::FlatOnly)
     }
 
     fn lower_space_axis_from(
@@ -1710,6 +1783,7 @@ impl FunctionBuilder<'_> {
         position_ty: TypeId,
         extent: i64,
         span: Span,
+        mode: AxisDecodeMode,
     ) -> Option<MirOperand> {
         let ty = MirType::semantic(axis.ty);
         let int_id = self.types.primitive(Primitive::Int);
@@ -1850,6 +1924,43 @@ impl FunctionBuilder<'_> {
                 };
                 self.convert_space_operand(value, int_id, ty, span)
             }
+            SpaceAxisDomain::Space(source_ref) => match mode {
+                AxisDecodeMode::FlatOnly => {
+                    self.errors
+                        .push(MirError::not_yet(span, "space traversal axis domain"));
+                    None
+                }
+                AxisDecodeMode::AllowNested { depth } => {
+                    if depth >= MAX_NESTED_SPACE_DEPTH {
+                        self.errors
+                            .push(MirError::not_yet(span, "nested point axis depth limit"));
+                        return None;
+                    }
+                    if let SpaceRef::Named(def) = source_ref
+                        && self.types.space_mapping(*def).is_some()
+                    {
+                        self.errors
+                            .push(MirError::not_yet(span, "mapping coordinate axis lookup"));
+                        return None;
+                    }
+                    let inner_spec = match self.types.resolve_space_ref_domain_readonly(source_ref) {
+                        Ok(Some(spec)) => spec,
+                        _ => {
+                            self.errors
+                                .push(MirError::not_yet(span, "nested point axis requires a concrete domain"));
+                            return None;
+                        }
+                    };
+                    self.lower_space_lookup_operand_at_depth(
+                        &inner_spec,
+                        position,
+                        MirType::semantic(position_ty),
+                        ty,
+                        span,
+                        depth + 1,
+                    )
+                }
+            },
             _ => {
                 self.errors
                     .push(MirError::not_yet(span, "space traversal axis domain"));
