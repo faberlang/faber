@@ -1,0 +1,126 @@
++++ toml
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+import from "faber:console"
+
+class Frame {
+    let signed id
+    mut list<b8> body
+}
+
+fn build_range(u8 start, unsigned count) → list<b8> {
+    mut list<b8> out ← []
+
+    for exclusive count let i {
+        let u8 b ↤ start + i ⊥ 0
+        out.append(b ↦ b8)
+    }
+
+    return out
+}
+
+fn byte_sum(list<b8> data) → unsigned {
+    mut unsigned total ← 0
+
+    for from data let b {
+        total ← total + (b ↦ u8)
+    }
+
+    return total
+}
+
+fn append_byte(list<b8> data, u8 extra) → list<b8> {
+    mut list<b8> out ← copy data
+    out.append(extra ↦ b8)
+    return out
+}
+
+fn maybe_bytes(bool present, list<b8> data) → list<b8> ∪ none {
+    if present then return data
+
+    return null
+}
+
+fn describe_signed_union(signed ∪ list<b8> item) → string {
+    match item {
+        case list<b8> let raw then return "bytes len=§ sum=§"(raw.length(), byte_sum(raw))
+        case signed let n then return "signed=§"(n)
+    }
+}
+
+fn describe_string_union(string ∪ list<b8> item) → string {
+    match item {
+        case list<b8> let raw then return "bytes len=§ text=§"(raw.length(), raw ↦ string ⊥ "bad")
+        case string let text then return "string=§"(text)
+    }
+}
+
+main {
+    # Owned call argument and return paths.
+    let list<b8> seq ← build_range(1, 8)
+    let list<b8> extended ← append_byte(seq, 9)
+    console.out ⇇ "arg_ret=§:§:§:§\n"(seq.length(), byte_sum(seq), extended.length(), byte_sum(extended))
+
+    # Struct field holding owned packed bytes.
+    let Frame frame ← Frame { id ← 42, body ← extended }
+    console.out ⇇ "struct=§:§:§:§\n"(frame.id, frame.body.length(), frame.body[0] ↦ u8, frame.body[8] ↦ u8)
+
+    # Optional union: present and absent arms.
+    let list<b8> ∪ none opt_some ← maybe_bytes(true, seq)
+    let list<b8> ∪ none opt_none ← maybe_bytes(false, seq)
+    assert opt_none ⊨ none
+
+    if opt_some ≢ null {
+        console.out ⇇ "opt_some=§:§\n"(opt_some.length(), byte_sum(opt_some))
+    }
+
+    console.out ⇇ "opt_none=§\n"(opt_none ⊨ none)
+
+    # Union with a distinct scalar member (both arms).
+    let signed ∪ list<b8> u_bytes ← seq
+    let signed neg ← -17
+    let signed ∪ list<b8> u_num ← neg
+    console.out ⇇ "u_signed_a=§\n"(describe_signed_union(u_bytes))
+    console.out ⇇ "u_signed_b=§\n"(describe_signed_union(u_num))
+
+    # Union with a distinct heap member (both arms).
+    let list<b8> hello ← |48 65 6c 6c 6f|
+    let string ∪ list<b8> h_bytes ← hello
+    let string ∪ list<b8> h_str ← "world"
+    console.out ⇇ "u_string_a=§\n"(describe_string_union(h_bytes))
+    console.out ⇇ "u_string_b=§\n"(describe_string_union(h_str))
+
+    # Conversions: list<b8> ↦ list<u8>, valid and invalid list<b8> ↦ string ⊥.
+    let list<u8> nums ↤ seq
+    console.out ⇇ "to_u8=§:§:§\n"(nums.length(), nums[0], nums[7])
+    let list<b8> invalid_utf8 ← |ff 80|
+    console.out ⇇ "to_str_ok=§\n"(hello ↦ string ⊥ "bad")
+    console.out ⇇ "to_str_bad=§\n"(invalid_utf8 ↦ string ⊥ "bad")
+
+    # Tensor <-> bytes round trips (little-endian and big-endian).
+    let tensor<u32, [2]> t_le ↤ seq via le
+    let list<b8> back_le ↤ t_le via le
+    let tensor<u32, [2]> t_be ↤ seq via be
+    let list<b8> back_be ↤ t_be via be
+    console.out ⇇ "tensor_le=§,§ eq=§\n"(t_le[0], t_le[1], back_le ≡ seq)
+    console.out ⇇ "tensor_be=§,§ eq=§\n"(t_be[0], t_be[1], back_be ≡ seq)
+}
+
++++ text stdout
+arg_ret=8:36:9:45
+struct=42:9:1:9
+opt_some=8:36
+opt_none=true
+u_signed_a=bytes len=8 sum=36
+u_signed_b=signed=-17
+u_string_a=bytes len=5 text=Hello
+u_string_b=string=world
+to_u8=8:1:8
+to_str_ok=Hello
+to_str_bad=bad
+tensor_le=67305985,134678021 eq=true
+tensor_be=16909060,84281096 eq=true
