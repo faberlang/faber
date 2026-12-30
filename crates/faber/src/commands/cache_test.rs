@@ -339,3 +339,201 @@ fn doctor_flags_missing_lockfiles_and_symlinked_ancestor_dirs() {
         sym_report.findings
     );
 }
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn doctor_reports_intact_legacy_raw_outputs_as_info_with_clean_hint() {
+    use radix::program::ir_cache::{BlobStore, PackageRouteKind};
+
+    use super::super::ir_cache_output::{
+        EMITTED_OUTPUT_SCHEMA_VERSION, EmittedOutputFile, EmittedOutputKey, EmittedOutputRecord,
+        OutputTargetOptions, outputs_store_root,
+    };
+    use super::OUTPUT_INDEX_DIR_NAME;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let store = seed_valid_v2_store(tmp.path());
+    let outputs_root = outputs_store_root(store.root());
+    let raw_store = BlobStore::new(&outputs_root);
+
+    let (wasm_digest, _) = raw_store
+        .publish_bytes(
+            b"\0asm\x01\0\0\0legacy-raw-emitted-output-bytes",
+            PayloadEncoding::Bfab,
+        )
+        .unwrap();
+    let (tiny_digest, _) = raw_store
+        .publish_bytes(b"tiny", PayloadEncoding::Text)
+        .unwrap();
+    let key = EmittedOutputKey::compute(
+        Sha256Hex::of_bytes(b"exact-key"),
+        Sha256Hex::of_bytes(b"emitter-bin"),
+        OutputTargetOptions {
+            target: "wasm".to_owned(),
+            route: PackageRouteKind::Build,
+            verb: "build".to_owned(),
+            files_bundle: false,
+            runnable: true,
+            output_extension: "wasm".to_owned(),
+            emit_library: false,
+            browser_glue: false,
+            entry_file_name: Some("app.wasm".to_owned()),
+            experimental_bfab: false,
+            with_tests: false,
+        },
+    )
+    .unwrap();
+    let record = EmittedOutputRecord::build(
+        key.clone(),
+        vec![
+            EmittedOutputFile {
+                rel_path: "app.wasm".to_owned(),
+                digest: wasm_digest,
+                unix_mode: None,
+            },
+            EmittedOutputFile {
+                rel_path: "note.txt".to_owned(),
+                digest: tiny_digest,
+                unix_mode: None,
+            },
+        ],
+        None,
+        Some("app.wasm".to_owned()),
+    )
+    .unwrap();
+    let record_json = serde_json::to_vec(&record).unwrap();
+    let (record_digest, _) = raw_store
+        .publish_bytes(&record_json, PayloadEncoding::Text)
+        .unwrap();
+
+    let index_dir = outputs_root.join(OUTPUT_INDEX_DIR_NAME);
+    fs::create_dir_all(&index_dir).unwrap();
+    let pointer = serde_json::json!({
+        "schema_version": EMITTED_OUTPUT_SCHEMA_VERSION,
+        "output_key_digest": key.digest.as_str(),
+        "record_blob_digest": record_digest,
+    });
+    fs::write(
+        index_dir.join(format!("{}.json", key.digest.as_str())),
+        serde_json::to_vec(&pointer).unwrap(),
+    )
+    .unwrap();
+
+    let report = audit_cache(tmp.path());
+    assert!(report.healthy, "findings: {:?}", report.findings);
+    assert_eq!(report.error_count, 0);
+    assert_eq!(report.checked_output_blobs, 3);
+    assert_eq!(report.checked_output_indexes, 1);
+
+    let blob_infos: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.area == "outputs_blobs" && f.severity == DoctorSeverity::Info)
+        .collect();
+    assert_eq!(blob_infos.len(), 1, "findings: {:?}", report.findings);
+    assert!(
+        blob_infos[0].message.contains("faber cache clean"),
+        "missing clean hint: {:?}",
+        blob_infos[0]
+    );
+
+    let index_infos: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.area == "outputs_index" && f.severity == DoctorSeverity::Info)
+        .collect();
+    assert_eq!(index_infos.len(), 1, "findings: {:?}", report.findings);
+    assert!(
+        index_infos[0].message.contains("faber cache clean"),
+        "missing clean hint: {:?}",
+        index_infos[0]
+    );
+}
+
+#[test]
+fn doctor_reports_corrupt_or_mismatched_non_fbrb_output_blob_as_error() {
+    use radix::program::ir_cache::BLOB_EXTENSION;
+
+    use super::OUTPUTS_DIR_NAME;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let store = seed_valid_v2_store(tmp.path());
+    let outputs_blobs = store.root().join(OUTPUTS_DIR_NAME).join("blobs");
+
+    // 1. Digest-mismatched non-FBRB garbage (>= 24 bytes).
+    let mismatch_sha = Sha256Hex::of_bytes(b"expected-content-for-mismatch");
+    let mismatch_path = outputs_blobs
+        .join(&mismatch_sha.as_str()[..2])
+        .join(format!("{}.{BLOB_EXTENSION}", mismatch_sha.as_str()));
+    fs::create_dir_all(mismatch_path.parent().unwrap()).unwrap();
+    fs::write(&mismatch_path, b"corrupt-non-fbrb-garbage-bytes-1234567890").unwrap();
+
+    // 2. Digest-mismatched short non-FBRB garbage (< 24 bytes).
+    let short_sha = Sha256Hex::of_bytes(b"expected-content-for-short");
+    let short_path = outputs_blobs
+        .join(&short_sha.as_str()[..2])
+        .join(format!("{}.{BLOB_EXTENSION}", short_sha.as_str()));
+    fs::create_dir_all(short_path.parent().unwrap()).unwrap();
+    fs::write(&short_path, b"short-bad").unwrap();
+
+    // 3. Truncated FBRB envelope header (< 24 bytes starting with magic).
+    let fbrb_bytes = b"FBRB\x01\x00\x00\x00xx";
+    let fbrb_sha = Sha256Hex::of_bytes(fbrb_bytes);
+    let fbrb_path = outputs_blobs
+        .join(&fbrb_sha.as_str()[..2])
+        .join(format!("{}.{BLOB_EXTENSION}", fbrb_sha.as_str()));
+    fs::create_dir_all(fbrb_path.parent().unwrap()).unwrap();
+    fs::write(&fbrb_path, fbrb_bytes).unwrap();
+
+    // 4. Intact raw file placed in non-output `v2/blobs/` must remain an Error.
+    let raw_ir_bytes = b"intact-raw-bytes-in-non-output-blobs-area";
+    let raw_ir_sha = Sha256Hex::of_bytes(raw_ir_bytes);
+    let raw_ir_path = store
+        .root()
+        .join("blobs")
+        .join(&raw_ir_sha.as_str()[..2])
+        .join(format!("{}.{BLOB_EXTENSION}", raw_ir_sha.as_str()));
+    fs::create_dir_all(raw_ir_path.parent().unwrap()).unwrap();
+    fs::write(&raw_ir_path, raw_ir_bytes).unwrap();
+
+    let report = audit_cache(tmp.path());
+    assert!(!report.healthy);
+    assert!(
+        report.error_count >= 4,
+        "expected >= 4 errors: {:?}",
+        report.findings
+    );
+
+    for bad_path in [&mismatch_path, &short_path, &fbrb_path] {
+        let expected_path = bad_path.display().to_string();
+        assert!(
+            report.findings.iter().any(|f| {
+                f.area == "outputs_blobs"
+                    && f.severity == DoctorSeverity::Error
+                    && f.path.as_deref() == Some(expected_path.as_str())
+                    && f.message.contains("invalid v2 blob envelope")
+            }),
+            "missing invalid v2 blob envelope error for {expected_path}: {:?}",
+            report.findings
+        );
+    }
+    assert!(
+        !report
+            .findings
+            .iter()
+            .any(|f| f.area == "outputs_blobs" && f.severity == DoctorSeverity::Info),
+        "unexpected outputs_blobs info finding: {:?}",
+        report.findings
+    );
+    let raw_ir_display = raw_ir_path.display().to_string();
+    assert!(
+        report.findings.iter().any(|f| {
+            f.area == "blobs"
+                && f.severity == DoctorSeverity::Error
+                && f.path.as_deref() == Some(raw_ir_display.as_str())
+                && f.message.contains("invalid v2 blob envelope")
+        }),
+        "non-output raw blob must remain an error: {:?}",
+        report.findings
+    );
+}
