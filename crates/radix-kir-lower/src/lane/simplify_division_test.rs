@@ -117,3 +117,210 @@ fn signed_division_asserts_prune_only_dead_zero_faults() {
         }
     }
 }
+
+fn const_division_program(op: ArithOp, divisor: i128) -> radix_kir::Program {
+    let target = Target::metal();
+    let mut k = KernelBuilder::new("const_division");
+    let x = k.scalar("x", ScalarType::I64);
+    let out = k.buffer("out", ScalarType::I64, Access::Write);
+    k.store(
+        out.at(expr::lit_u32(0)),
+        Expr::arith(op, x, expr::lit_int(ScalarType::I64, divisor)),
+    );
+    let mut kernel = k.finish();
+    kernel.body = simplify(kernel.body, &kernel.params, None);
+    let mut p = ProgramBuilder::new("const_division", &target, KernelTier::Default);
+    p.stage(kernel, Launch::linear(Size::lit(1), Size::lit(1)));
+    p.build()
+}
+
+fn stored_expr(program: &radix_kir::Program) -> &Expr {
+    program.stages[0]
+        .kernel()
+        .unwrap()
+        .body
+        .iter()
+        .find_map(|stmt| match stmt {
+            Stmt::Store { value, .. } => Some(value),
+            _ => None,
+        })
+        .expect("kernel stores result")
+}
+
+#[test]
+fn signed_i64_rem_power_of_two_reduces_to_bitand() {
+    for divisor in [1_i64, 2, 1_i64 << 49, 1_i64 << 62] {
+        let program = const_division_program(ArithOp::Rem, i128::from(divisor));
+        let value = stored_expr(&program);
+        if divisor == 1 {
+            // Pure scalar `x % 1` folds directly to `0`; see
+            // `signed_i64_rem_by_one_preserves_dividend_fault` for faulting
+            // dividends, which lower to `BitAnd(dividend, 0)`.
+            assert!(
+                matches!(
+                    value,
+                    Expr::Const(Constant::Int {
+                        ty: ScalarType::I64,
+                        value: 0,
+                    })
+                ),
+                "divisor 1: expected Const(I64, 0), got {value:#?}"
+            );
+        } else {
+            assert!(
+                matches!(
+                    value,
+                    Expr::Arith(
+                        ArithOp::BitAnd,
+                        lhs,
+                        rhs,
+                    ) if matches!(lhs.as_ref(), Expr::ScalarOf(name) if name == "x")
+                        && matches!(
+                            rhs.as_ref(),
+                            Expr::Const(Constant::Int {
+                                ty: ScalarType::I64,
+                                value,
+                            }) if *value == i128::from(divisor - 1)
+                        )
+                ),
+                "divisor {divisor}: expected BitAnd(x, {}), got {value:#?}",
+                divisor - 1
+            );
+        }
+
+        let mut dividends = vec![i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX];
+        for candidate in [
+            i128::from(-divisor) - 1,
+            i128::from(-divisor),
+            i128::from(-divisor) + 1,
+            i128::from(divisor) - 1,
+            i128::from(divisor),
+            i128::from(divisor) + 1,
+        ] {
+            if let Ok(x) = i64::try_from(candidate) {
+                dividends.push(x);
+            }
+        }
+        for x in dividends {
+            let mut mem = Memory::new()
+                .with_scalar("x", Value::Int(i128::from(x)))
+                .with_buffer("out", Buffer::zeroed(ScalarType::I64, 1));
+            let execution = radix_kir_oracle::run(&program, &mut mem).unwrap();
+            assert!(
+                execution.fault.is_none(),
+                "divisor {divisor}, x {x}: {:?}",
+                execution.fault
+            );
+            assert_eq!(
+                mem.buffer("out").unwrap().read(0).unwrap(),
+                Value::Int(i128::from(x.rem_euclid(divisor))),
+                "divisor {divisor}, x {x}"
+            );
+        }
+    }
+}
+
+#[test]
+fn signed_i64_rem_by_one_preserves_dividend_fault() {
+    let target = Target::metal();
+    let mut k = KernelBuilder::new("rem_one_fault");
+    let src = k.buffer("src", ScalarType::I64, Access::Read);
+    let idx = k.scalar("idx", ScalarType::U32);
+    let out = k.buffer("out", ScalarType::I64, Access::Write);
+    let loaded = src.load(idx);
+    k.store(
+        out.at(expr::lit_u32(0)),
+        Expr::arith(ArithOp::Rem, loaded, expr::lit_int(ScalarType::I64, 1)),
+    );
+    let mut kernel = k.finish();
+    kernel.body = simplify(kernel.body, &kernel.params, None);
+    let mut p = ProgramBuilder::new("rem_one_fault", &target, KernelTier::Default);
+    p.stage(kernel, Launch::linear(Size::lit(1), Size::lit(1)));
+    let program = p.build();
+    let value = stored_expr(&program);
+    assert!(
+        matches!(
+            value,
+            Expr::Arith(
+                ArithOp::BitAnd,
+                lhs,
+                rhs,
+            ) if matches!(lhs.as_ref(), Expr::Load { .. })
+                && matches!(
+                    rhs.as_ref(),
+                    Expr::Const(Constant::Int {
+                        ty: ScalarType::I64,
+                        value: 0,
+                    })
+                )
+        ),
+        "expected BitAnd(load, 0), got {value:#?}"
+    );
+
+    let mut ok_mem = Memory::new()
+        .with_buffer(
+            "src",
+            Buffer::from_bytes(ScalarType::I64, (-1_i64).to_le_bytes().to_vec()),
+        )
+        .with_scalar("idx", Value::Int(0))
+        .with_buffer("out", Buffer::zeroed(ScalarType::I64, 1));
+    let ok_exec = radix_kir_oracle::run(&program, &mut ok_mem).unwrap();
+    assert!(ok_exec.fault.is_none());
+    assert_eq!(
+        ok_mem.buffer("out").unwrap().read(0).unwrap(),
+        Value::Int(0)
+    );
+
+    let mut fault_mem = Memory::new()
+        .with_buffer(
+            "src",
+            Buffer::from_bytes(ScalarType::I64, (-1_i64).to_le_bytes().to_vec()),
+        )
+        .with_scalar("idx", Value::Int(1))
+        .with_buffer("out", Buffer::zeroed(ScalarType::I64, 1));
+    let fault_exec = radix_kir_oracle::run(&program, &mut fault_mem);
+    assert!(
+        matches!(
+            fault_exec,
+            Err(radix_kir_oracle::OracleError::OutOfBounds {
+                ref buffer,
+                index: 1,
+                len: 1,
+            }) if buffer == "src"
+        ),
+        "expected out-of-bounds load error to be preserved, got {fault_exec:?}"
+    );
+}
+
+#[test]
+fn signed_i64_rem_non_power_and_controls_stay_unmasked() {
+    for divisor in [
+        3_i128,
+        (1_i128 << 49) + 1,
+        0,
+        -2,
+        -(1_i128 << 49),
+        i128::from(i64::MIN),
+    ] {
+        let program = const_division_program(ArithOp::Rem, divisor);
+        let value = stored_expr(&program);
+        assert!(
+            matches!(value, Expr::Arith(ArithOp::Rem, _, _)),
+            "divisor {divisor}: expected Rem to stay, got {value:#?}"
+        );
+    }
+
+    let div_program = const_division_program(ArithOp::Div, 1_i128 << 49);
+    let div_value = stored_expr(&div_program);
+    assert!(
+        matches!(div_value, Expr::Arith(ArithOp::Div, _, _)),
+        "expected Div to stay, got {div_value:#?}"
+    );
+
+    let dynamic_program = division_program(ScalarType::I64, ArithOp::Rem, false);
+    let dynamic_value = stored_expr(&dynamic_program);
+    assert!(
+        matches!(dynamic_value, Expr::Arith(ArithOp::Rem, _, _)),
+        "expected dynamic Rem to stay, got {dynamic_value:#?}"
+    );
+}
