@@ -341,7 +341,8 @@ pub(super) fn classify_static_expr<'a>(
         | HirExpressionKind::ShapedConversion(_)
         | HirExpressionKind::ShapedConversionAssign(_)
         | HirExpressionKind::ShapedCompare { .. }
-        | HirExpressionKind::PointConstruct { .. } => StaticExprAction::None,
+        | HirExpressionKind::PointConstruct { .. }
+        | HirExpressionKind::SpaceSpecialize { .. } => StaticExprAction::None,
     }
 }
 

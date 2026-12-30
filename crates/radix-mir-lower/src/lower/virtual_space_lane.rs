@@ -228,35 +228,115 @@ impl FunctionBuilder<'_> {
         let Type::Space(space) = self.normalized_type(iter.ty?).clone() else {
             return None;
         };
-        self.check_space_execution_capacity(
-            space,
+        let spec = match Self::resolve_loop_space_spec(iter, space, self.types) {
+            Ok(Some(spec)) => spec,
+            Ok(None) => {
+                self.errors.push(MirError::not_yet(
+                    iter.span,
+                    "virtual space lane requires a concrete or witness-backed rectangular domain",
+                ));
+                return None;
+            }
+            Err(_) => {
+                self.errors
+                    .push(MirError::not_yet(iter.span, "virtual space lane specialization failed"));
+                return None;
+            }
+        };
+        self.check_space_spec_execution_capacity(
+            &spec,
             iter.span,
             "space_lane_device_grid_limit",
             "space lane traversal",
             "device grid",
             u128::from(u32::MAX),
         )?;
-        let descriptor = match SpaceLoweringDescriptor::from_space_def(space, self.types) {
-            Some(Ok(value)) => value,
-            _ => {
-                self.errors.push(MirError::not_yet(
-                    iter.span,
-                    "virtual space lane requires a concrete rectangular domain",
-                ));
+        enum VirtualAxisExtent {
+            Concrete(i64),
+            SymbolicParam {
+                name: Symbol,
+                start: i128,
+                inclusive_add_one: bool,
+            },
+        }
+        let concrete_descriptor = SpaceLoweringDescriptor::from_spec(&spec, self.types).ok();
+        let (spec, axis_plans, is_empty, is_constantly_false, requires_membership_guard) = if let Some(descriptor) =
+            concrete_descriptor
+        {
+            if u32::try_from(descriptor.capacity()).is_err() {
+                self.errors
+                    .push(MirError::not_yet(iter.span, "virtual space lane capacity"));
                 return None;
             }
+            let plans: Vec<VirtualAxisExtent> = descriptor
+                .extents()
+                .iter()
+                .map(|&n| i64::try_from(n).ok().map(VirtualAxisExtent::Concrete))
+                .collect::<Option<_>>()?;
+            let is_empty = descriptor.is_empty();
+            let is_constantly_false = descriptor.is_constantly_false;
+            let requires_guard = !descriptor.is_unconstrained;
+            (descriptor.spec, plans, is_empty, is_constantly_false, requires_guard)
+        } else {
+            let mut plans = Vec::with_capacity(spec.axes.len());
+            let mut any_zero = false;
+            let mut concrete_product: u128 = 1;
+            for axis in &spec.axes {
+                match &axis.domain {
+                    radix_types::SpaceAxisDomain::Values(values) => {
+                        let len = u64::try_from(values.len()).ok()?;
+                        any_zero |= len == 0;
+                        concrete_product = concrete_product.saturating_mul(u128::from(len));
+                        plans.push(VirtualAxisExtent::Concrete(i64::try_from(len).ok()?));
+                    }
+                    radix_types::SpaceAxisDomain::IntRange { start, end, inclusive, step } => {
+                        if let (Some(lo), Some(hi)) = (start.as_i128(self.types), end.as_i128(self.types)) {
+                            let count = radix_types::space::compute_int_range_count(lo, hi, *inclusive, *step).ok()?;
+                            any_zero |= count == 0;
+                            concrete_product = concrete_product.saturating_mul(u128::from(count));
+                            plans.push(VirtualAxisExtent::Concrete(i64::try_from(count).ok()?));
+                        } else if *step == 1
+                            && let Some(lo) = start.as_i128(self.types)
+                            && let radix_types::SpaceAxisValue::SizeExpr(end_idx) = end
+                            && let radix_types::IndexExpr::Param(name) = self.types.get_index(*end_idx)
+                            && ((lo == 0 && !*inclusive) || (lo == 0 && *inclusive) || (lo == 1 && *inclusive))
+                        {
+                            plans.push(VirtualAxisExtent::SymbolicParam {
+                                name: *name,
+                                start: lo,
+                                inclusive_add_one: lo == 0 && *inclusive,
+                            });
+                        } else {
+                            self.errors.push(MirError::not_yet(
+                                iter.span,
+                                "virtual space lane requires a concrete or witness-backed rectangular domain",
+                            ));
+                            return None;
+                        }
+                    }
+                    radix_types::SpaceAxisDomain::Space(_) => {
+                        self.errors.push(MirError::not_yet(
+                            iter.span,
+                            "virtual space lane requires a concrete or witness-backed rectangular domain",
+                        ));
+                        return None;
+                    }
+                }
+            }
+            if u32::try_from(concrete_product).is_err() {
+                self.errors
+                    .push(MirError::not_yet(iter.span, "virtual space lane capacity"));
+                return None;
+            }
+            let const_pred = spec.predicate.constant_bool(Some(self.types));
+            (spec, plans, any_zero, const_pred == Some(false), const_pred != Some(true))
         };
-        if !coordinates.is_empty() && coordinates.len() != descriptor.rank() {
+        if !coordinates.is_empty() && coordinates.len() != spec.axes.len() {
             self.errors
                 .push(MirError::not_yet(iter.span, "virtual space lane coordinate rank"));
             return None;
         }
-        let extents: Vec<i64> = descriptor
-            .extents()
-            .iter()
-            .map(|&n| i64::try_from(n).ok())
-            .collect::<Option<_>>()?;
-        if extents.is_empty() || u32::try_from(descriptor.capacity()).is_err() {
+        if axis_plans.is_empty() {
             self.errors
                 .push(MirError::not_yet(iter.span, "virtual space lane capacity"));
             return None;
@@ -272,16 +352,29 @@ impl FunctionBuilder<'_> {
         let word = MirType::semantic(lane_word(self.types)?);
         let integer = MirType::semantic(self.types.primitive(Primitive::Int));
         let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let mut ext_operands = Vec::with_capacity(axis_plans.len());
+        for plan in &axis_plans {
+            match plan {
+                VirtualAxisExtent::Concrete(extent) => {
+                    ext_operands.push(MirOperand::Constant(MirConstant::Int(*extent)));
+                }
+                VirtualAxisExtent::SymbolicParam { name, inclusive_add_one, .. } => {
+                    let Some(extent) = self.product_size_extent_with_offset(*name, *inclusive_add_one, word, span)
+                    else {
+                        self.errors.push(MirError::not_yet(
+                            iter.span,
+                            "symbolic space lane extent requires a matching tensor shape witness",
+                        ));
+                        return None;
+                    };
+                    ext_operands.push(extent);
+                }
+            }
+        }
         let lane = MirOperand::Place(MirPlace::local(region.lane));
-        let mut total = MirOperand::Constant(MirConstant::Int(extents[0]));
-        for extent in &extents[1..] {
-            total = self.binary_temp(
-                MirBinOp::Mul,
-                total,
-                MirOperand::Constant(MirConstant::Int(*extent)),
-                word,
-                span,
-            );
+        let mut total = ext_operands[0].clone();
+        for extent in &ext_operands[1..] {
+            total = self.binary_temp(MirBinOp::Mul, total, extent.clone(), word, span);
         }
         let active = self.binary_temp(MirBinOp::Lt, lane.clone(), total, boolean, span);
         let entry = self.fresh_block(span);
@@ -294,17 +387,17 @@ impl FunctionBuilder<'_> {
         self.switch_to(exit);
         self.terminate_current(MirTerminatorKind::Return(None), span);
         self.switch_to(entry);
-        if descriptor.is_empty() || descriptor.is_constantly_false {
+        if is_empty || is_constantly_false {
             self.terminate_current(MirTerminatorKind::Return(None), span);
             self.switch_to(done);
             return Some(MirOperand::Constant(MirConstant::Unit));
         }
-        let mut positions = vec![lane.clone(); extents.len()];
+        let mut positions = vec![lane.clone(); ext_operands.len()];
         let mut remaining = lane;
-        for axis in (1..extents.len()).rev() {
-            let extent = MirOperand::Constant(MirConstant::Int(extents[axis]));
+        for axis in (1..ext_operands.len()).rev() {
+            let extent = &ext_operands[axis];
             positions[axis] = self.binary_temp(MirBinOp::Mod, remaining.clone(), extent.clone(), word, span);
-            remaining = self.binary_temp(MirBinOp::Div, remaining, extent, word, span);
+            remaining = self.binary_temp(MirBinOp::Div, remaining, extent.clone(), word, span);
         }
         positions[0] = remaining;
         let start = self.next_local_id();
@@ -312,19 +405,37 @@ impl FunctionBuilder<'_> {
             self.bind_head_value((def, name), integer, positions[index].clone(), span);
         }
         self.device.lane.as_mut()?.coordinate_locals = Some((start, self.next_local_id()));
-        self.emit_space_axis_uniqueness_checks(&descriptor.spec.axes, span)?;
-        let mut values = Vec::with_capacity(extents.len());
-        for (index, (axis, position)) in descriptor.spec.axes.iter().zip(&positions).enumerate() {
-            values.push(self.lower_virtual_axis_at(axis, position.clone(), extents[index], span)?);
+        self.emit_space_axis_uniqueness_checks(&spec.axes, span)?;
+        let mut values = Vec::with_capacity(ext_operands.len());
+        for ((axis, plan), position) in spec.axes.iter().zip(&axis_plans).zip(&positions) {
+            let value = match plan {
+                VirtualAxisExtent::Concrete(extent) => {
+                    self.lower_virtual_axis_at(axis, position.clone(), *extent, span)?
+                }
+                VirtualAxisExtent::SymbolicParam { start, .. } => {
+                    let raw = if *start == 0 {
+                        position.clone()
+                    } else {
+                        self.binary_temp(
+                            MirBinOp::Add,
+                            position.clone(),
+                            MirOperand::Constant(MirConstant::Int(i64::try_from(*start).ok()?)),
+                            word,
+                            span,
+                        )
+                    };
+                    self.convert_space_operand(raw, word.semantic_id(), MirType::semantic(axis.ty), span)?
+                }
+            };
+            values.push(value);
         }
         let mut axis_places = Vec::with_capacity(values.len());
-        for (axis, value) in descriptor.spec.axes.iter().zip(&values) {
+        for (axis, value) in spec.axes.iter().zip(&values) {
             let local = self.alloc_point_coord_local(MirType::semantic(axis.ty), value.clone(), span);
             axis_places.push(MirPlace::local(local));
         }
-        if descriptor.requires_membership_guard() {
-            let member =
-                self.lower_space_predicate_bool(&descriptor.spec.predicate, &descriptor.spec, &axis_places, span)?;
+        if requires_membership_guard {
+            let member = self.lower_space_predicate_bool(&spec.predicate, &spec, &axis_places, span)?;
             let admitted = self.fresh_block(span);
             let excluded = self.fresh_block(span);
             self.terminate_current(
@@ -352,11 +463,7 @@ impl FunctionBuilder<'_> {
                     .push(MirError::not_yet(statement.span, "virtual space point binding"));
                 return None;
             }
-            let axis = descriptor
-                .spec
-                .axes
-                .iter()
-                .position(|axis| axis.name == *field)?;
+            let axis = spec.axes.iter().position(|axis| axis.name == *field)?;
             self.bind_head_value(
                 (local.def_id, local.name),
                 MirType::semantic(local.ty?),
@@ -403,7 +510,7 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(expr.span, "virtual space point binder"));
             return None;
         }
-        for (axis, place) in descriptor.spec.axes.iter().zip(&axis_places) {
+        for (axis, place) in spec.axes.iter().zip(&axis_places) {
             let MirPlaceBase::Local(local) = place.base else {
                 return None;
             };
@@ -422,7 +529,7 @@ impl FunctionBuilder<'_> {
                 })
                 .0
         });
-        for axis in &descriptor.spec.axes {
+        for axis in &spec.axes {
             self.device.lane_point_fields.remove(&(binding, axis.name));
         }
         lowered?;

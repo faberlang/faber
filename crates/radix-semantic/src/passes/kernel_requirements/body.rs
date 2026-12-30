@@ -651,17 +651,30 @@ impl BodyFacts<'_> {
         coordinates: &[(DefId, Symbol)],
         span: Span,
     ) {
-        let dims = iter.ty.map_or_else(Vec::new, |ty| {
-            let ty = self.env.types.peel_access_marker(ty).1;
-            match self.env.types.get(ty) {
-                crate::Type::Space(def) => self
-                    .env
-                    .types
-                    .space_domain(*def)
-                    .map_or_else(Vec::new, |space| space.extents()),
-                _ => shape_dimensions(ty, self.env.types),
-            }
-        });
+        let dims = if let HirExpressionKind::SpaceSpecialize { space } = &iter.kind {
+            space
+                .to_space_ref()
+                .and_then(|space_ref| {
+                    self.env
+                        .types
+                        .resolve_space_ref_domain_readonly(&space_ref)
+                        .ok()
+                        .flatten()
+                })
+                .map_or_else(Vec::new, |domain| domain.extents())
+        } else {
+            iter.ty.map_or_else(Vec::new, |ty| {
+                let ty = self.env.types.peel_access_marker(ty).1;
+                match self.env.types.get(ty) {
+                    crate::Type::Space(def) => self
+                        .env
+                        .types
+                        .space_domain(*def)
+                        .map_or_else(Vec::new, |space| space.extents()),
+                    _ => shape_dimensions(ty, self.env.types),
+                }
+            })
+        };
         for (axis, (def_id, _)) in coordinates.iter().enumerate() {
             let range = dims
                 .get(axis)

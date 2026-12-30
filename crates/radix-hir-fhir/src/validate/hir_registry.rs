@@ -407,6 +407,9 @@ pub(crate) fn collect_hir_registry_for_hir<'a>(
                     }
                 }
             }
+            HirExpressionKind::SpaceSpecialize { space } => {
+                collect_space_expr_ids(space, registry);
+            }
             HirExpressionKind::Conversion {
                 source, recovery, ..
             }

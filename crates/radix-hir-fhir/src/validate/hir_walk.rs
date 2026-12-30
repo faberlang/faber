@@ -1536,6 +1536,9 @@ pub(super) fn validate_expr(
                 }
             }
         }
+        HirExpressionKind::SpaceSpecialize { space } => {
+            validate_space_expr(space, checks)?;
+        }
         HirExpressionKind::Conversion {
             route,
             source,

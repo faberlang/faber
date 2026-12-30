@@ -1632,6 +1632,46 @@ impl SpaceDomainSpec {
             }
 
             let requires_runtime_uniqueness_check = specialized_domain.has_symbolic_list_values();
+            let extent = match &specialized_domain {
+                SpaceAxisDomain::IntRange {
+                    start: SpaceAxisValue::Int(0),
+                    end: SpaceAxisValue::SizeExpr(end_idx),
+                    inclusive: false,
+                    step: 1,
+                }
+                | SpaceAxisDomain::IntRange {
+                    start: SpaceAxisValue::Int(1),
+                    end: SpaceAxisValue::SizeExpr(end_idx),
+                    inclusive: true,
+                    step: 1,
+                } => *end_idx,
+                SpaceAxisDomain::IntRange {
+                    start: SpaceAxisValue::Int(0),
+                    end: SpaceAxisValue::SizeExpr(end_idx),
+                    inclusive: true,
+                    step: 1,
+                } => types
+                    .find_affine_index(*end_idx, 1)
+                    .or_else(|| types.find_unspecified_index())
+                    .unwrap_or(axis.extent),
+                _ => match types.get_index(axis.extent) {
+                    IndexExpr::Param(name) => subst.get(name).copied().unwrap_or(axis.extent),
+                    IndexExpr::Affine { base, offset } => {
+                        let next_base = match types.get_index(*base) {
+                            IndexExpr::Param(name) => subst.get(name).copied(),
+                            _ => None,
+                        };
+                        match next_base {
+                            Some(new_base) => types
+                                .find_affine_index(new_base, *offset)
+                                .or_else(|| types.find_unspecified_index())
+                                .unwrap_or(axis.extent),
+                            None => axis.extent,
+                        }
+                    }
+                    _ => axis.extent,
+                },
+            };
 
             specialized_axes.push(SpaceAxisSpec {
                 def_id: axis.def_id,
@@ -1640,7 +1680,7 @@ impl SpaceDomainSpec {
                 order: axis.order,
                 ty: axis.ty,
                 domain: specialized_domain,
-                extent: axis.extent,
+                extent,
                 requires_runtime_uniqueness_check,
             });
         }

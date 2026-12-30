@@ -1566,6 +1566,42 @@ pub enum HirSpaceExprKind {
     },
 }
 
+impl HirSpaceExpr {
+    /// Convert this lowered space expression into a semantic [`radix_types::SpaceRef`],
+    /// returning `None` when any nested named reference failed to resolve.
+    #[must_use]
+    pub fn to_space_ref(&self) -> Option<radix_types::SpaceRef> {
+        match &self.kind {
+            HirSpaceExprKind::Named {
+                def_id: Some(id), ..
+            } => Some(radix_types::SpaceRef::Named(*id)),
+            HirSpaceExprKind::Named { def_id: None, .. } => None,
+            HirSpaceExprKind::Paren(inner) => inner.to_space_ref(),
+            HirSpaceExprKind::Specialize { base, args } => {
+                Some(radix_types::SpaceRef::Specialize {
+                    base: Box::new(base.to_space_ref()?),
+                    args: args.clone(),
+                })
+            }
+            HirSpaceExprKind::Refine { base, .. } => Some(radix_types::SpaceRef::Refine {
+                base: Box::new(base.to_space_ref()?),
+                span: (self.span.start, self.span.end),
+            }),
+            HirSpaceExprKind::Binary { left, op, right } => Some(radix_types::SpaceRef::Binary {
+                left: Box::new(left.to_space_ref()?),
+                op: *op,
+                right: Box::new(right.to_space_ref()?),
+            }),
+            HirSpaceExprKind::Mapping { domain, codomain } => {
+                Some(radix_types::SpaceRef::Mapping {
+                    domain: Box::new(domain.to_space_ref()?),
+                    codomain: Box::new(codomain.to_space_ref()?),
+                })
+            }
+        }
+    }
+}
+
 /// Top-level constant declaration.
 ///
 /// The value remains an expression because constant evaluation and type
@@ -3279,6 +3315,16 @@ pub enum HirExpressionKind {
         target: TypeId,
         /// Coordinate field assignments and optional `from p` spread entries.
         fields: Vec<HirObjectField>,
+    },
+    /// Explicitly specialized computational space source in an `ex` loop head
+    /// (`Pixels<size N>`, `pkg.Pixels<size 2, size 3>`).
+    ///
+    /// Preserves the exact applied generic arguments so typechecking, flow range,
+    /// thread independence, and MIR/KIR lowering resolve the specialized domain
+    /// instead of a bare unspecialized `Type::Space(DefId)`.
+    SpaceSpecialize {
+        /// Resolved space expression carrying its base `DefId` and applied arguments.
+        space: HirSpaceExpr,
     },
 }
 

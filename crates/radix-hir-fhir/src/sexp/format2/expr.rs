@@ -142,6 +142,7 @@ fn expression_kind_name(kind: &HirExpressionKind) -> &'static str {
         K::ShapedConversion(_) => "shaped-conversion",
         K::ShapedConversionAssign(_) => "shaped-conversion-assign",
         K::PointConstruct { .. } => "point-construct",
+        K::SpaceSpecialize { .. } => "space-specialize",
     }
 }
 
@@ -214,6 +215,14 @@ fn encode_expression_kind(
             target,
             fields,
         } => encode_point_construct(space, *target, fields, interner, path),
+        K::SpaceSpecialize { space } => Ok(crate::sexp::node(
+            "space-specialize",
+            [super::hir::encode_space_expr(
+                space,
+                interner,
+                &child(path, "space"),
+            )?],
+        )),
         K::Array(elements) => encode_array(elements, interner, path),
         K::Range {
             start,

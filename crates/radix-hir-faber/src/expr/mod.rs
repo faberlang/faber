@@ -695,6 +695,9 @@ impl super::FaberCodegen<'_> {
                 }
                 self.write_braced_constructor_entries(fields, env, writer);
             }
+            HirExpressionKind::SpaceSpecialize { space } => {
+                self.write_space_expr(space, env.names, env.surface, writer);
+            }
             HirExpressionKind::Error => writer.write(
                 env.surface
                     .contextual_keyword(radix_lexer::KeywordId::Nulla),

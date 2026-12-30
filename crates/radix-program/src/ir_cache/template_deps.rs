@@ -4391,6 +4391,9 @@ impl HirVisitor for BodyHashCtx<'_> {
                 self.ty(*target);
                 self.usize(fields.len());
             }
+            HirExpressionKind::SpaceSpecialize { .. } => {
+                self.str("space_specialize");
+            }
         }
         walk_expr(self, expr);
         self.tag("expr_exit");

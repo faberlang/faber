@@ -549,7 +549,7 @@ impl Parser {
                 } else if reverse_range_clause {
                     self.with_block_brace_barred(|p| p.parse_reverse_range(false))?
                 } else {
-                    self.parse_for_source()?
+                    self.parse_for_source_for_mode(mode)?
                 };
                 let mut sources = vec![first_source];
                 while self.eat_identifier_text(radix_lexer::KeywordId::Cum) {
@@ -560,7 +560,7 @@ impl Parser {
                     } else if self.starts_reverse_range() {
                         self.with_block_brace_barred(|p| p.parse_reverse_range(false))?
                     } else {
-                        self.parse_for_source()?
+                        self.parse_for_source_for_mode(mode)?
                     };
                     sources.push(source);
                 }
@@ -751,6 +751,111 @@ impl Parser {
         let result = self.parse_expression_before_block();
         self.sort_body_barred_at = previous_sort_bar;
         result
+    }
+
+    /// Parse one loop source for `mode`, recognizing explicitly specialized
+    /// computational space references (`Pixels<size N>`, `pkg.Pixels<size 2>`)
+    /// in `ForMode::From` heads without claiming a trailing `{ ... }` body or
+    /// generic calls (`foo<T>(x)`).
+    fn parse_for_source_for_mode(&mut self, mode: ForMode) -> Result<Expr, ParseError> {
+        if matches!(mode, ForMode::From)
+            && let Some(expr) = self.try_parse_space_specialize_source()
+        {
+            return Ok(expr);
+        }
+        self.parse_for_source()
+    }
+
+    fn try_parse_space_specialize_source(&mut self) -> Option<Expr> {
+        if !matches!(self.peek().kind, TokenKind::Ident(_) | TokenKind::Tag) {
+            return None;
+        }
+        let checkpoint = self.checkpoint();
+        let error_count = self.errors.len();
+        let start = self.current_span();
+        let first = match self.parse_ident() {
+            Ok(seg) => seg,
+            Err(_) => {
+                self.restore(checkpoint);
+                return None;
+            }
+        };
+        let mut path = vec![first];
+        while self.eat(&TokenKind::Dot) {
+            match self.parse_ident() {
+                Ok(seg) => path.push(seg),
+                Err(_) => {
+                    self.restore(checkpoint);
+                    return None;
+                }
+            }
+        }
+        // Keep `point<S>` and builtin constructor heads on their existing
+        // disambiguation/error paths instead of claiming them as space sources.
+        if path.len() == 1 {
+            let head = path[0].name;
+            let name = self.interner.resolve(head);
+            let latin = self
+                .reader_type_latin_keys
+                .get(name)
+                .map_or(name, String::as_str);
+            if self.is_point_constructor_surface(head)
+                || radix_types::BuiltinTypeHead::from_canonical_name(latin).is_some()
+            {
+                self.restore(checkpoint);
+                return None;
+            }
+        }
+        if !self.check(&TokenKind::LtAscii) {
+            self.restore(checkpoint);
+            return None;
+        }
+        let base_span = start.merge(self.previous_span());
+        let args = match self.parse_space_type_arguments() {
+            Ok(args) if self.errors.len() == error_count && self.at_for_source_terminator() => args,
+            _ => {
+                self.restore(checkpoint);
+                return None;
+            }
+        };
+        let span = start.merge(self.previous_span());
+        let base = SpaceExpr {
+            kind: SpaceExprKind::Named(path),
+            span: base_span,
+        };
+        let space = SpaceExpr {
+            kind: SpaceExprKind::Specialize {
+                base: Box::new(base),
+                args,
+            },
+            span,
+        };
+        Some(Expr {
+            id: self.next_id(),
+            kind: ExprKind::SpaceSpecialize(Box::new(space)),
+            span,
+        })
+    }
+
+    fn at_for_source_terminator(&self) -> bool {
+        matches!(
+            self.peek().kind,
+            TokenKind::Comma
+                | TokenKind::LBrace
+                | TokenKind::Therefore
+                | TokenKind::Eof
+                | TokenKind::Fixum
+                | TokenKind::De
+        ) || self.check_keyword_ident(TokenKind::Apud)
+            || self.is_keyword_key(radix_lexer::KeywordId::Filum)
+            || self.check_keyword_ident(TokenKind::Sit)
+            || self.check_keyword_ident(TokenKind::Varia)
+            || self.check_keyword_ident(TokenKind::Ergo)
+            || self.is_keyword_key(radix_lexer::KeywordId::Dum)
+            || self.is_keyword_key(radix_lexer::KeywordId::Donec)
+            || self.check_keyword_ident(TokenKind::Si)
+            || self.is_keyword_key(radix_lexer::KeywordId::Cum)
+            || self.is_keyword_key(radix_lexer::KeywordId::Fer)
     }
 
     /// Parse a nonempty bracketed coordinate list after `apud` has been consumed.

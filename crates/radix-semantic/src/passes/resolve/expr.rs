@@ -355,6 +355,9 @@ pub(super) fn resolve_expr(
             }
         }
         ExprKind::Format(format) => resolve_expr(resolver, interner, &format.value, errors),
+        ExprKind::SpaceSpecialize(space) => {
+            super::type_expr::resolve_space_expr(resolver, interner, space, errors);
+        }
         // A constructor's claimed surface is a type expression, not a value
         // name; extents therefore use the same lookup rules as annotations.
         ExprKind::Construct(ty) => resolve_type_expr(resolver, interner, ty, errors),

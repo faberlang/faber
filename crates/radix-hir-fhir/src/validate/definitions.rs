@@ -999,6 +999,9 @@ pub(super) fn collect_expr_defs(
                 }
             }
         }
+        HirExpressionKind::SpaceSpecialize { space } => {
+            collect_space_expr_defs(space, registry);
+        }
         HirExpressionKind::Conversion {
             source, recovery, ..
         }

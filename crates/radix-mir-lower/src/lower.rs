@@ -4487,7 +4487,8 @@ fn unsupported_expr_kind_name(kind: &HirExpressionKind) -> &'static str {
         | HirExpressionKind::ShapedConversion(_)
         | HirExpressionKind::ShapedConversionAssign(_)
         | HirExpressionKind::TypeCheck { .. }
-        | HirExpressionKind::PointConstruct { .. } => "primitive expression",
+        | HirExpressionKind::PointConstruct { .. }
+        | HirExpressionKind::SpaceSpecialize { .. } => "primitive expression",
     }
 }
 

@@ -326,8 +326,29 @@ impl FunctionBuilder<'_> {
 
     /// A range may be driven by a size parameter carried by a tensor that
     /// the head does not itself walk (for example the output's second axis).
-    fn product_size_extent(&mut self, name: Symbol, word: MirType, span: Span) -> Option<MirOperand> {
-        let (local, axis) = self.storage.params.iter().find_map(|param| {
+    pub(in crate::lower) fn product_size_extent(
+        &mut self,
+        name: Symbol,
+        word: MirType,
+        span: Span,
+    ) -> Option<MirOperand> {
+        self.product_size_extent_with_offset(name, false, word, span)
+    }
+
+    /// Resolve a symbolic size parameter `name` (or `name + 1` when `plus_one` is
+    /// `true`) against any declared tensor parameter shape.
+    ///
+    /// When `plus_one` is `true`, an existing `Affine(name, 1)` tensor axis is
+    /// read directly without adding a second `+ 1`; otherwise a bare `name` axis
+    /// is read and incremented by `1`.
+    pub(in crate::lower) fn product_size_extent_with_offset(
+        &mut self,
+        name: Symbol,
+        plus_one: bool,
+        word: MirType,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let (local, axis, add_one) = self.storage.params.iter().find_map(|param| {
             let (_, ty) = self.types.peel_access_marker(param.ty.semantic_id());
             let Type::Tensor(_, shape) = self.normalized_type(ty) else {
                 return None;
@@ -336,16 +357,37 @@ impl FunctionBuilder<'_> {
                 IndexExpr::Tuple(dims) => dims.as_slice(),
                 _ => std::slice::from_ref(shape),
             };
-            let axis = dims
+            if let Some(axis) = dims
                 .iter()
-                .position(|dim| matches!(self.types.get_index(*dim), IndexExpr::Param(size) if *size == name))?;
-            Some((param.local, u32::try_from(axis).ok()?))
+                .position(|dim| match self.types.get_index(*dim) {
+                    IndexExpr::Param(size) => !plus_one && *size == name,
+                    IndexExpr::Affine { base, offset: 1 } => {
+                        plus_one && matches!(self.types.get_index(*base), IndexExpr::Param(size) if *size == name)
+                    }
+                    _ => false,
+                })
+            {
+                return Some((param.local, u32::try_from(axis).ok()?, false));
+            }
+            if plus_one
+                && let Some(axis) = dims
+                    .iter()
+                    .position(|dim| matches!(self.types.get_index(*dim), IndexExpr::Param(size) if *size == name))
+            {
+                return Some((param.local, u32::try_from(axis).ok()?, true));
+            }
+            None
         })?;
-        Some(self.assign_temp(
+        let base = self.assign_temp(
             MirValueKind::TensorExtent { tensor: MirOperand::Place(MirPlace::local(local)), axis },
             word,
             span,
-        ))
+        );
+        if add_one {
+            Some(self.binary_temp(MirBinOp::Add, base, MirOperand::Constant(MirConstant::Int(1)), word, span))
+        } else {
+            Some(base)
+        }
     }
 
     pub(in crate::lower) fn bind_head_value(

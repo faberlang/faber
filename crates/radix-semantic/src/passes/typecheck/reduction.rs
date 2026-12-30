@@ -3364,6 +3364,7 @@ impl ReductionBodyState {
                 effect(checker, expr.span, "unapproved_effect");
                 self.walk_expr(checker, inner);
             }
+            HirExpressionKind::SpaceSpecialize { .. } => {}
         }
     }
 

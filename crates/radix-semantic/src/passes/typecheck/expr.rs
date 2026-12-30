@@ -419,6 +419,15 @@ impl TypeChecker<'_> {
         dispatch_ty: TypeId,
         coordinate_types: &mut [TypeId],
     ) {
+        self.kernel_apud_coordinates_for_source(dispatch_ty, None, coordinate_types);
+    }
+
+    pub(super) fn kernel_apud_coordinates_for_source(
+        &mut self,
+        dispatch_ty: TypeId,
+        source: Option<&HirExpression>,
+        coordinate_types: &mut [TypeId],
+    ) {
         if self.config.erase_coordinate_ranges {
             let coordinate = self.width_type(radix_types::NumericWidth::I32);
             self.types.array(coordinate);
@@ -440,7 +449,20 @@ impl TypeChecker<'_> {
         let peeled = self.types.peel_access_marker(dispatch_ty).1;
         let dims: Vec<IndexId> = match self.types.get(peeled) {
             Type::Space(def_id) => {
-                let Some(domain) = self.types.space_domain(*def_id) else {
+                let specialized = source.and_then(|expr| match &expr.kind {
+                    HirExpressionKind::SpaceSpecialize { space } => {
+                        let space_ref = space.to_space_ref()?;
+                        self.types
+                            .resolve_space_ref_domain_readonly(&space_ref)
+                            .ok()
+                            .flatten()
+                    }
+                    _ => None,
+                });
+                let domain_ref = specialized
+                    .as_ref()
+                    .or_else(|| self.types.space_domain(*def_id));
+                let Some(domain) = domain_ref else {
                     return;
                 };
                 domain.axes.iter().map(|axis| axis.extent).collect()
@@ -2124,7 +2146,9 @@ impl TypeChecker<'_> {
         // member series, which the ordinary expression checker rejects as a
         // type-kind name. Use the enum type as the source type; every other
         // expression still checks normally.
-        let enum_source_ty = if matches!(mode, radix_hir::HirForMode::Range) {
+        let enum_source_ty = if matches!(mode, radix_hir::HirForMode::Range)
+            || matches!(iter.kind, HirExpressionKind::SpaceSpecialize { .. })
+        {
             None
         } else {
             self.enum_iteration_source_type(iter)
@@ -2132,6 +2156,10 @@ impl TypeChecker<'_> {
         };
         let iter_ty = if matches!(mode, radix_hir::HirForMode::Range) {
             self.check_expr_allowing_unbounded_intervallum(iter)
+        } else if let HirExpressionKind::SpaceSpecialize { space } = &mut iter.kind {
+            let ty = self.check_space_specialize_expr(space, iter.span);
+            iter.ty = Some(ty);
+            ty
         } else if let Some(ty) = enum_source_ty {
             iter.ty = Some(ty);
             ty
@@ -2387,7 +2415,7 @@ impl TypeChecker<'_> {
         if check_ex_coordinates
             && (self.body.posture.is_air_function() || self.body.posture.is_nucleum_entry())
         {
-            self.kernel_apud_coordinates(dispatch_ty, &mut coordinate_types);
+            self.kernel_apud_coordinates_for_source(dispatch_ty, Some(iter), &mut coordinate_types);
         } else if check_ex_coordinates
             && has_coordinates
             && let Some(types) = super::tensor_index::host_coordinate_types(
@@ -2415,6 +2443,12 @@ impl TypeChecker<'_> {
                 );
                 self.number_type()
             }
+        } else if matches!(mode, radix_hir::HirForMode::From)
+            && let HirExpressionKind::SpaceSpecialize { space } = &iter.kind
+            && let Some(space_ref) = space.to_space_ref()
+            && !matches!(self.types.get(dispatch_ty), Type::Error)
+        {
+            self.types.point(space_ref)
         } else {
             self.itera_element_type(dispatch_ty, mode, iter.span)
         };

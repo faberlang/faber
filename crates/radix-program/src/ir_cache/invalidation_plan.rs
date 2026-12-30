@@ -2348,6 +2348,9 @@ fn compute_space_bodies_digest(
                 HirExpressionKind::PointConstruct { target, .. } => {
                     self.hash_type(*target);
                 }
+                HirExpressionKind::SpaceSpecialize { .. } => {
+                    self.hash_str("space_specialize");
+                }
                 _ => {}
             }
             walk_expr(self, expr);
