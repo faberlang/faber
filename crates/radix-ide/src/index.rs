@@ -2891,16 +2891,17 @@ impl HirVisitor for HirIndexer<'_> {
                                 start: expr.span.start,
                                 end: type_span.start,
                             };
-                            for (ns_name, target_path) in self.imported_namespaces_by_name.clone() {
-                                if let Some(ns_span) = self.tokens.last_ident_in(prefix, &ns_name) {
-                                    self.register_external_ref(ns_span, target_path.clone(), None);
-                                    self.register_external_ref(
-                                        type_span,
-                                        target_path,
-                                        Some(def_name.clone()),
-                                    );
-                                    break;
-                                }
+                            if let Some((ns_span, target_path)) = self
+                                .imported_namespaces_by_name
+                                .iter()
+                                .find_map(|(ns_name, target_path)| {
+                                    self.tokens
+                                        .last_ident_in(prefix, ns_name)
+                                        .map(|ns_span| (ns_span, target_path.clone()))
+                                })
+                            {
+                                self.register_external_ref(ns_span, target_path.clone(), None);
+                                self.register_external_ref(type_span, target_path, Some(def_name));
                             }
                         }
                     }
