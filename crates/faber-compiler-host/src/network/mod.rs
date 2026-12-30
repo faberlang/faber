@@ -51,6 +51,39 @@ pub(super) const MAX_RECORDED_EVENTS: usize = 256;
 /// Maximum concurrent connection handler threads per HTTP/TCP listener.
 pub(super) const MAX_CONCURRENT_CONNS: usize = 32;
 
+/// Only the listener owns this list. A handler holds its shutdown socket
+/// until it finishes, so cancellation can interrupt blocked reads and wait
+/// for handlers without keeping a completed connection open.
+#[derive(Default)]
+struct Connections(Vec<std::sync::Weak<std::net::TcpStream>>);
+
+impl Connections {
+    fn active(&mut self) -> usize {
+        self.0.retain(|conn| conn.strong_count() != 0);
+        self.0.len()
+    }
+
+    fn track(&mut self, stream: &std::net::TcpStream) -> std::io::Result<Arc<std::net::TcpStream>> {
+        let socket = Arc::new(stream.try_clone()?);
+        self.0.push(Arc::downgrade(&socket));
+        Ok(socket)
+    }
+
+    fn interrupt_and_drain(&mut self, timeout: Duration) -> bool {
+        for socket in self.0.iter().filter_map(std::sync::Weak::upgrade) {
+            drop(socket.shutdown(std::net::Shutdown::Both));
+        }
+        let deadline = std::time::Instant::now() + timeout;
+        while self.active() != 0 {
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        true
+    }
+}
+
 /// Host configuration for [`register_network_tools`].
 #[derive(Clone, Debug)]
 pub struct NetworkConfig {
@@ -155,26 +188,27 @@ pub(super) fn wait_timeout_unpoisoned<'a, T>(
     }
 }
 
-/// Completion waiter handle shared with [`crate::tasks::TaskSupervisor`].
-pub(super) type DoneSignal = Arc<(Mutex<bool>, Condvar)>;
-
 /// Slot holding a listener/node task's completion waiter handle once spawned.
-pub(super) type DoneSignalSlot = Mutex<Option<DoneSignal>>;
+pub(super) type DoneSignalSlot = Mutex<Option<crate::tasks::DoneSignal>>;
 
-pub(super) fn wait_done_signal(slot: &DoneSignalSlot, timeout: Duration) {
+pub(super) fn wait_done_signal(slot: &DoneSignalSlot, timeout: Duration) -> bool {
     let signal = lock_unpoisoned(slot).clone();
     let Some(signal) = signal else {
-        return;
+        return false;
     };
     let deadline = std::time::Instant::now() + timeout;
     let mut done = lock_unpoisoned(&signal.0);
-    while !*done {
+    while done.is_none() {
         let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) else {
             break;
         };
         let (next, _) = wait_timeout_unpoisoned(&signal.1, done, rem);
         done = next;
     }
+    matches!(
+        *done,
+        Some(crate::TaskStatus::Completed | crate::TaskStatus::Cancelled)
+    )
 }
 
 pub(super) fn require_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {

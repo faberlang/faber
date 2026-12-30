@@ -24,6 +24,57 @@ fn call_json(dispatch: &CliDispatch, tool: &str, args: Value) -> Value {
 }
 
 #[test]
+fn cancellation_interrupts_a_blocked_connection_before_confirmation() {
+    use std::io::Read;
+    use std::time::Duration;
+    let (dispatch, handle) = test_dispatch();
+    let listener = call_json(
+        &dispatch,
+        "tcp_listen",
+        json!({"read_timeout_ms": 60000, "notify_on_connection":true}),
+    );
+    let child = dispatch.fork_child(
+        false,
+        None,
+        crate::TaskControl::new(),
+        Default::default(),
+        Default::default(),
+    );
+    assert_eq!(
+        call_json(&child, "tcp_events", json!({}))["listeners"],
+        json!([])
+    );
+    for tool in ["tcp_events", "tcp_stop"] {
+        let error = child.call_tool(tool, &json!({"listener_id":listener["listener_id"]}));
+        assert!(error.contains("unknown TCP listener"), "{tool}: {error}");
+    }
+    let addr = listener["addr"].as_str().unwrap();
+    let mut client = std::net::TcpStream::connect(addr).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .unwrap();
+    // A second connection completes after the first has been accepted.
+    let reply = call_json(
+        &dispatch,
+        "tcp_request",
+        json!({"address":addr, "data":"ok", "shutdown_write":true}),
+    );
+    assert_eq!(reply["eof"], true);
+    let id = listener["task_id"].as_str().unwrap();
+    assert_eq!(
+        dispatch.tasks().cancel_task(id).unwrap()["status"],
+        "cancelling"
+    );
+    assert!(dispatch.tasks().wait_for_idle(Duration::from_secs(2)));
+    assert_eq!(
+        dispatch.tasks().status_json(Some(id)).unwrap()["status"],
+        "cancelled"
+    );
+    assert_eq!(client.read(&mut [0; 1]).unwrap(), 0);
+    handle.shutdown_all();
+}
+
+#[test]
 fn tcp_echo_listener_roundtrip_and_notify() {
     let (dispatch, handle) = test_dispatch();
 

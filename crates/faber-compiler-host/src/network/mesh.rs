@@ -6,16 +6,15 @@ use super::{
     DoneSignalSlot, MAX_RECORDED_EVENTS, NetworkManager, json_to_leaf_arg, leaf_reply_to_json,
     lock_unpoisoned, network_annotations, optional_bool, optional_str, optional_u64,
     parse_headers_object, require_i64, require_str, truncate_utf8_preview, wait_done_signal,
-    wait_timeout_unpoisoned,
 };
 use crate::tasks::{TaskControl, TaskSupervisor};
-use crate::{AgentTool, CliDispatch, ToolCtx};
+use crate::{AgentHandle, AgentTool, CliDispatch, TaskOutcome, ToolCtx};
 use faber_leaf::{Arg, Reply};
 use radix_mcp::protocol::ToolDefinition;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU16, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -79,16 +78,16 @@ impl RecordedMeshEvent {
 }
 
 struct MeshNodeEntry {
+    owner: AgentHandle,
     handle: i64,
     node_id: u16,
     addr: String,
-    task_id: Mutex<String>,
+    task_id: Mutex<Option<AgentHandle>>,
     notify: bool,
     echo: bool,
     auto_replies: HashMap<String, Value>,
     stop_flag: AtomicBool,
     running: AtomicBool,
-    exited: (Mutex<bool>, Condvar),
     done_signal: DoneSignalSlot,
     pending_calls: Mutex<HashMap<i64, mpsc::Sender<MeshCallOutcome>>>,
     events: Mutex<VecDeque<RecordedMeshEvent>>,
@@ -98,9 +97,10 @@ impl MeshNodeEntry {
     fn summary(&self) -> Value {
         let events = lock_unpoisoned(&self.events);
         let pending = events.iter().filter(|e| e.pending).count();
-        let task_id = lock_unpoisoned(&self.task_id).clone();
+        let task_id = lock_unpoisoned(&self.task_id).map(|id| id.to_string());
         json!({
             "handle": self.handle,
+            "owner_id": self.owner.to_string(),
             "node_id": self.node_id,
             "addr": self.addr,
             "task_id": task_id,
@@ -150,25 +150,6 @@ impl MeshNodeEntry {
             }));
         }
     }
-
-    fn mark_exited(&self) {
-        self.running.store(false, Ordering::Release);
-        let mut done = lock_unpoisoned(&self.exited.0);
-        *done = true;
-        self.exited.1.notify_all();
-    }
-
-    fn wait_exited(&self, timeout: Duration) {
-        let deadline = Instant::now() + timeout;
-        let mut done = lock_unpoisoned(&self.exited.0);
-        while !*done {
-            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
-                break;
-            };
-            let (next, _) = wait_timeout_unpoisoned(&self.exited.1, done, rem);
-            done = next;
-        }
-    }
 }
 
 pub(super) struct MeshRegistry {
@@ -205,15 +186,10 @@ impl MeshRegistry {
         self.next_node_id.fetch_add(1, Ordering::Relaxed)
     }
 
-    fn stop_entry(entry: &MeshNodeEntry) {
+    fn stop_entry(entry: &MeshNodeEntry) -> bool {
         entry.stop_flag.store(true, Ordering::Release);
-        drop(faber_leaf::serve(
-            "mesh:stop_node",
-            &[Arg::Int(entry.handle)],
-        ));
         entry.fail_pending_calls("mesh node stopped");
-        entry.wait_exited(STOP_WAIT_TIMEOUT);
-        wait_done_signal(&entry.done_signal, STOP_WAIT_TIMEOUT);
+        wait_done_signal(&entry.done_signal, STOP_WAIT_TIMEOUT * 2)
     }
 
     pub(super) fn stop_all(&self) {
@@ -255,6 +231,7 @@ impl AgentTool for MeshNodeStartTool {
     }
 
     fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+        let owner = ctx.tasks.agent_id()?;
         let node_id = match arguments.get("node_id") {
             None | Some(Value::Null) => self.manager.mesh.alloc_node_id(),
             Some(_) => {
@@ -305,16 +282,16 @@ impl AgentTool for MeshNodeStartTool {
         };
 
         let entry = Arc::new(MeshNodeEntry {
+            owner,
             handle,
             node_id,
             addr: addr_reply.clone(),
-            task_id: Mutex::new(String::new()),
+            task_id: Mutex::new(None),
             notify,
             echo,
             auto_replies,
             stop_flag: AtomicBool::new(false),
             running: AtomicBool::new(true),
-            exited: (Mutex::new(false), Condvar::new()),
             done_signal: Mutex::new(None),
             pending_calls: Mutex::new(HashMap::new()),
             events: Mutex::new(VecDeque::new()),
@@ -324,25 +301,25 @@ impl AgentTool for MeshNodeStartTool {
         let manager = Arc::clone(&self.manager);
         let entry_for_pump = Arc::clone(&entry);
         let tasks = ctx.tasks.clone();
-        let (task_id, done_signal) =
-            ctx.tasks
-                .spawn_tracked_with_id("mesh_node_start", notify, move |tid, control| {
-                    Ok(run_mesh_pump(
-                        &manager,
-                        &entry_for_pump,
-                        &tasks,
-                        &tid,
-                        &control,
-                    ))
-                });
-        lock_unpoisoned(&entry.task_id).clone_from(&task_id);
+        let (task_id, done_signal) = ctx
+            .tasks
+            .spawn_tracked_with_id("mesh_node_start", notify, move |tid, control| {
+                run_mesh_pump(&manager, &entry_for_pump, &tasks, tid, &control)
+            })
+            .map_err(|err| {
+                lock_unpoisoned(&self.manager.mesh.nodes).remove(&handle);
+                drop(faber_leaf::serve("mesh:stop_node", &[Arg::Int(handle)]));
+                err
+            })?;
+        *lock_unpoisoned(&entry.task_id) = Some(task_id);
         *lock_unpoisoned(&entry.done_signal) = Some(done_signal);
 
         let payload = json!({
             "handle": handle,
+            "owner_id": owner.to_string(),
             "node_id": node_id,
             "addr": addr_reply,
-            "task_id": task_id,
+            "task_id": task_id.to_string(),
             "routes": routes,
             "notify": notify,
         });
@@ -378,10 +355,12 @@ impl AgentTool for MeshLinkTool {
         }
     }
 
-    fn call(&self, _ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+    fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+        let owner = ctx.tasks.agent_id()?;
         let handle = require_i64(arguments, "handle")?;
         let entry = lock_unpoisoned(&self.manager.mesh.nodes)
             .get(&handle)
+            .filter(|entry| entry.owner == owner)
             .cloned()
             .ok_or_else(|| format!("unknown mesh node handle {handle}"))?;
         if !entry.running.load(Ordering::Acquire) {
@@ -429,7 +408,8 @@ impl AgentTool for MeshLinkTool {
                 let local_peer = lock_unpoisoned(&self.manager.mesh.nodes)
                     .values()
                     .find(|other| {
-                        other.handle != handle
+                        other.owner == owner
+                            && other.handle != handle
                             && other.running.load(Ordering::Acquire)
                             && other.node_id == peer_id
                             && other.addr == ep
@@ -518,7 +498,8 @@ impl AgentTool for MeshCallTool {
         }
     }
 
-    fn call(&self, _ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+    fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+        let owner = ctx.tasks.agent_id()?;
         let handle = require_i64(arguments, "handle")?;
         let route = require_str(arguments, "route")?;
         let payload_val = arguments.get("payload").cloned().unwrap_or(Value::Null);
@@ -539,6 +520,7 @@ impl AgentTool for MeshCallTool {
 
         let entry = lock_unpoisoned(&self.manager.mesh.nodes)
             .get(&handle)
+            .filter(|entry| entry.owner == owner)
             .cloned()
             .ok_or_else(|| format!("unknown mesh node handle {handle}"))?;
         if !entry.running.load(Ordering::Acquire) {
@@ -630,10 +612,12 @@ impl AgentTool for MeshReplyTool {
         }
     }
 
-    fn call(&self, _ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+    fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+        let owner = ctx.tasks.agent_id()?;
         let handle = require_i64(arguments, "handle")?;
         let entry = lock_unpoisoned(&self.manager.mesh.nodes)
             .get(&handle)
+            .filter(|entry| entry.owner == owner)
             .cloned()
             .ok_or_else(|| format!("unknown mesh node handle {handle}"))?;
         if !entry.running.load(Ordering::Acquire) {
@@ -702,7 +686,8 @@ impl AgentTool for MeshEventsTool {
         }
     }
 
-    fn call(&self, _ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+    fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+        let owner = ctx.tasks.agent_id()?;
         let handle = match arguments.get("handle") {
             None | Some(Value::Null) => None,
             Some(_) => Some(require_i64(arguments, "handle")?),
@@ -710,6 +695,7 @@ impl AgentTool for MeshEventsTool {
         let Some(handle) = handle else {
             let nodes: Vec<Value> = lock_unpoisoned(&self.manager.mesh.nodes)
                 .values()
+                .filter(|entry| entry.owner == owner)
                 .map(|entry| entry.summary())
                 .collect();
             return serde_json::to_string_pretty(&json!({ "nodes": nodes }))
@@ -717,6 +703,7 @@ impl AgentTool for MeshEventsTool {
         };
         let entry = lock_unpoisoned(&self.manager.mesh.nodes)
             .get(&handle)
+            .filter(|entry| entry.owner == owner)
             .cloned()
             .ok_or_else(|| format!("unknown mesh node handle {handle}"))?;
         let since_seq = optional_u64(arguments, "since_seq", 0, 0, u64::MAX)?;
@@ -761,13 +748,17 @@ impl AgentTool for MeshNodeStopTool {
         }
     }
 
-    fn call(&self, _ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+    fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+        let owner = ctx.tasks.agent_id()?;
         let handle = require_i64(arguments, "handle")?;
         let entry = lock_unpoisoned(&self.manager.mesh.nodes)
             .get(&handle)
+            .filter(|entry| entry.owner == owner)
             .cloned()
             .ok_or_else(|| format!("unknown mesh node handle {handle}"))?;
-        MeshRegistry::stop_entry(&entry);
+        if !MeshRegistry::stop_entry(&entry) {
+            return Err("shutdown unconfirmed".to_owned());
+        }
         let payload = json!({
             "handle": handle,
             "stopped": true,
@@ -843,16 +834,12 @@ fn run_mesh_pump(
     manager: &NetworkManager,
     entry: &Arc<MeshNodeEntry>,
     tasks: &TaskSupervisor,
-    task_id: &str,
+    task_id: AgentHandle,
     control: &TaskControl,
-) -> String {
+) -> TaskOutcome {
     let cancel_entry = Arc::clone(entry);
     control.on_cancel(move || {
         cancel_entry.stop_flag.store(true, Ordering::Release);
-        drop(faber_leaf::serve(
-            "mesh:stop_node",
-            &[Arg::Int(cancel_entry.handle)],
-        ));
         cancel_entry.fail_pending_calls("mesh node cancelled");
     });
 
@@ -895,16 +882,22 @@ fn run_mesh_pump(
         }
     }
 
-    drop(faber_leaf::serve(
-        "mesh:stop_node",
-        &[Arg::Int(entry.handle)],
-    ));
+    // The pump owns the single stop operation. A second concurrent call can
+    // observe a removed handle before the first call has finished teardown.
+    let stopped = faber_leaf::serve("mesh:stop_node", &[Arg::Int(entry.handle)]);
     entry.fail_pending_calls("mesh node stopped");
-    entry.mark_exited();
-    format!(
-        "mesh node {} (handle {}) stopped",
-        entry.node_id, entry.handle
-    )
+    entry.running.store(false, Ordering::Release);
+    if !matches!(stopped, Some(Ok(Reply::Bool(true)))) {
+        return TaskOutcome::ShutdownUnconfirmed("mesh node shutdown unconfirmed".to_owned());
+    }
+    if control.is_cancelled() {
+        TaskOutcome::Cancelled
+    } else {
+        TaskOutcome::Completed(format!(
+            "mesh node {} (handle {}) stopped",
+            entry.node_id, entry.handle
+        ))
+    }
 }
 
 fn handle_mesh_reply_event(entry: &MeshNodeEntry, ev: &Value) {
@@ -933,7 +926,7 @@ fn handle_mesh_request_event(
     manager: &NetworkManager,
     entry: &MeshNodeEntry,
     tasks: &TaskSupervisor,
-    task_id: &str,
+    task_id: AgentHandle,
     ev: &Value,
 ) {
     let in_id = ev.get("in_id").and_then(Value::as_i64).unwrap_or(0);
@@ -993,6 +986,6 @@ fn handle_mesh_request_event(
                 entry.node_id, entry.handle, in_id, route, snippet
             )
         };
-        tasks.push_event(task_id, note);
+        drop(tasks.push_event(task_id, note));
     }
 }

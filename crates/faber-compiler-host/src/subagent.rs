@@ -5,7 +5,7 @@
 //! worker, partitioned [`ToolRegistry`] subset, captured console output, and
 //! cooperative pause/resume/cancel via [`TaskControl`].
 
-use crate::tasks::{TaskControl, register_task_tools_filtered};
+use crate::tasks::{TaskControl, TaskOutcome, TaskSupervisor, register_task_tools_filtered};
 use crate::{AgentTool, CliDispatch, ToolCtx};
 use radix_mcp::protocol::{ToolAnnotations, ToolDefinition};
 use serde_json::{Value, json};
@@ -150,11 +150,15 @@ impl AgentTool for SpawnAgentTool {
             inner: self.parent.upgrade().ok_or("parent session closed")?,
         };
         let config = self.config.clone();
+        let child_tasks = TaskSupervisor::new();
+        let child_id = child_tasks.agent_id()?;
+        let owner_id = ctx.tasks.agent_id()?;
         let task_id =
             ctx.tasks
                 .spawn_detached("spawn_agent", notify, move |control: TaskControl| {
                     run_child_agent(
                         &parent,
+                        child_tasks,
                         &config,
                         control,
                         child_read_only,
@@ -162,10 +166,12 @@ impl AgentTool for SpawnAgentTool {
                         max_steps,
                         prompt,
                     )
-                });
+                })?;
 
         Ok(json!({
-            "task_id": task_id,
+            "task_id": task_id.to_string(),
+            "owner_id": owner_id.to_string(),
+            "agent_id": child_id.to_string(),
             "status": "running",
             "notify": notify,
             "read_only": child_read_only,
@@ -204,21 +210,26 @@ fn build_child_argv(
 
 fn run_child_agent(
     parent: &CliDispatch,
+    child_tasks: TaskSupervisor,
     config: &SubagentConfig,
     control: TaskControl,
     child_read_only: bool,
     allowed_tools: Option<&[String]>,
     max_steps: i64,
     prompt: String,
-) -> Result<String, String> {
+) -> TaskOutcome {
+    if control.is_cancelled() {
+        return TaskOutcome::Cancelled;
+    }
     let stdout_buf = Arc::new(Mutex::new(String::new()));
     let stderr_buf = Arc::new(Mutex::new(String::new()));
-    let child = parent.fork_child(
+    let child = parent.fork_with_tasks(
         child_read_only,
         allowed_tools,
         control.clone(),
         Arc::clone(&stdout_buf),
         Arc::clone(&stderr_buf),
+        child_tasks,
     );
     register_task_tools_filtered(&child, allowed_tools);
     let next_config = config.next_depth();
@@ -235,10 +246,12 @@ fn run_child_agent(
         Arc::clone(&stderr_buf),
         || faber::with_thread_host_dispatch(Arc::new(child.clone()), || runner(argv)),
     );
-    child.tasks().cancel_all();
+    if !child.tasks().shutdown(std::time::Duration::from_secs(5)) {
+        return TaskOutcome::ShutdownUnconfirmed("sub-agent shutdown unconfirmed".to_owned());
+    }
 
-    if control.is_cancelled() {
-        return Ok("sub-agent cancelled".to_owned());
+    if control.cancellation_observed() && exit_code == 0 {
+        return TaskOutcome::Cancelled;
     }
     let stdout = match stdout_buf.lock() {
         Ok(guard) => guard.trim().to_owned(),
@@ -249,12 +262,12 @@ fn run_child_agent(
         Err(poisoned) => poisoned.into_inner().trim().to_owned(),
     };
     if exit_code == 0 {
-        Ok(stdout)
+        TaskOutcome::Completed(stdout)
     } else if !stderr.is_empty() {
-        Err(format!(
+        TaskOutcome::Failed(format!(
             "sub-agent exited with status {exit_code}: {stderr}"
         ))
     } else {
-        Err(format!("sub-agent exited with status {exit_code}"))
+        TaskOutcome::Failed(format!("sub-agent exited with status {exit_code}"))
     }
 }

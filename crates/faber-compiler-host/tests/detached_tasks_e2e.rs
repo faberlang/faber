@@ -2,8 +2,8 @@
 //! in-process partitioned sub-agents with pause/resume/steering and auto-notify.
 
 use faber_compiler_host::{
-    AgentTool, CliDispatch, SubagentConfig, ToolCtx, WorkspaceToolConfig, register_subagent_tool,
-    register_task_tools, register_workspace_tools,
+    AgentHandle, AgentTool, CliDispatch, HandleKind, SubagentConfig, ToolCtx, WorkspaceToolConfig,
+    register_subagent_tool, register_task_tools, register_workspace_tools,
 };
 use radix_mcp::protocol::{ToolAnnotations, ToolDefinition};
 use radix_mcp::{Server, ServerConfig, WorkspaceRoots};
@@ -139,6 +139,7 @@ fn parallel_tools_poll_tasks_and_partitioned_subagents_work_end_to_end() {
     sub_cfg.gateway = Some(gateway_url.clone());
     sub_cfg.model = Some("test/model".to_owned());
     register_subagent_tool(&dispatch, sub_cfg);
+    let owner = dispatch.tasks().agent_id().unwrap();
     dispatch.install().expect("install host dispatch");
 
     let child_a_tools: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -282,6 +283,31 @@ fn parallel_tools_poll_tasks_and_partitioned_subagents_work_end_to_end() {
                         }]
                     })
                 } else if parent_turn == 2 {
+                    // Inspect the actual replies forwarded by the generated agent,
+                    // including the provider's original call IDs.
+                    let receipt = |id: &str| -> Value {
+                        let msg = req["messages"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|m| m["tool_call_id"] == id)
+                            .unwrap();
+                        serde_json::from_str(msg["content"].as_str().unwrap()).unwrap()
+                    };
+                    let mut seen = std::collections::HashSet::from([owner.index()]);
+                    for id in ["p_poll", "p_sub_a", "p_sub_b"] {
+                        let entry = receipt(id);
+                        assert_eq!(entry["owner_id"], owner.to_string());
+                        let task: AgentHandle = entry["task_id"].as_str().unwrap().parse().unwrap();
+                        assert!(task.is_kind(HandleKind::Task));
+                        assert!(seen.insert(task.index()));
+                        if id != "p_poll" {
+                            let child: AgentHandle =
+                                entry["agent_id"].as_str().unwrap().parse().unwrap();
+                            assert!(child.is_kind(HandleKind::Agent));
+                            assert!(seen.insert(child.index()));
+                        }
+                    }
                     // Turn 2: yield with no tool calls — inbox_wait must park until notify sub-agents complete!
                     json!({
                         "choices": [{

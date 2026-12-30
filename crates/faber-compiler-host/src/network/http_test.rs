@@ -173,6 +173,26 @@ fn http_server_manual_mode_with_detached_client_and_inbox_notify() {
     let req_id = reqs[0]["request_id"].as_str().unwrap().to_owned();
     assert_eq!(reqs[0]["body"], "please-approve");
 
+    let child = dispatch.fork_child(
+        false,
+        None,
+        crate::TaskControl::new(),
+        Default::default(),
+        Default::default(),
+    );
+    assert_eq!(
+        call_json(&child, "http_server_requests", json!({}))["servers"],
+        json!([])
+    );
+    for (tool, args) in [
+        ("http_server_requests", json!({"server_id":server_id})),
+        ("http_server_stop", json!({"server_id":server_id})),
+        ("http_server_respond", json!({"request_id":req_id})),
+    ] {
+        let error = child.call_tool(tool, &args);
+        assert!(error.starts_with("error:"), "{tool}: {error}");
+    }
+
     let responded = call_json(
         &dispatch,
         "http_server_respond",
@@ -244,7 +264,21 @@ fn http_server_max_requests_and_task_cancel_cleanup() {
     let task_id = second["task_id"].as_str().unwrap().to_owned();
     let second_url = second["url"].as_str().unwrap().to_owned();
     let cancelled = call_json(&dispatch, "task_cancel", json!({ "task_id": task_id }));
-    assert_eq!(cancelled["status"], "cancelled");
+    assert_eq!(cancelled["status"], "cancelling");
+    let parsed = task_id.parse::<crate::AgentHandle>().expect("tagged task");
+    assert!(parsed.is_kind(crate::HandleKind::Task));
+    assert_eq!(parsed.to_string(), task_id);
+
+    let mut confirmed = false;
+    for _ in 0..40 {
+        let status = call_json(&dispatch, "task_status", json!({ "task_id": task_id }));
+        if status["status"] == "cancelled" {
+            confirmed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    assert!(confirmed, "server task did not confirm cancellation");
 
     let mut closed = false;
     for _ in 0..30 {
