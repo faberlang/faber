@@ -234,6 +234,14 @@ impl FunctionBuilder<'_> {
         let Type::Space(space) = self.normalized_type(source.ty?).clone() else {
             return None;
         };
+        self.check_space_execution_capacity(
+            space,
+            source.span,
+            "space_reduction_device_grid_limit",
+            "space reduction",
+            "device grid",
+            i32::MAX as u128,
+        )?;
         let descriptor = match SpaceLoweringDescriptor::from_space_def(space, self.types) {
             Some(Ok(domain)) => domain,
             _ => {
@@ -315,6 +323,14 @@ impl FunctionBuilder<'_> {
         let Type::Space(space) = self.normalized_type(source.ty?).clone() else {
             return None;
         };
+        self.check_space_execution_capacity(
+            space,
+            source.span,
+            "space_reduction_host_index_limit",
+            "space reduction",
+            "host",
+            i64::MAX as u128,
+        )?;
         let descriptor = match SpaceLoweringDescriptor::from_space_def(space, self.types) {
             Some(Ok(domain)) => domain,
             _ => {

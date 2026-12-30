@@ -2116,6 +2116,7 @@ space Grid {
     axis size y ∈ [1, 3, 4]
     without x ≡ 4 and y ≡ 3
 }
+
 fn observe() → record<values: tensor<signed, [3, 3]>, valid: tensor<bool, [3, 3]>> {
     return map from Grid at [i, j] let p → signed { return p.x * p.x * p.y }
 }
@@ -2579,4 +2580,147 @@ fn demo() {
 
     let demo = find_mir_function(&lowered, "demo");
     assert!(crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id).is_empty());
+}
+
+#[test]
+fn space_execution_limits_allow_wide_declaration_with_small_consumer() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Wide {
+    axis size a ∈ 0 ‥ 4294967296
+    axis size b ∈ 0 ‥ 4294967296
+    axis size c ∈ 0 ‥ 4294967296
+    axis size d ∈ 0 ‥ 4294967296
+}
+space Small { axis size x ∈ [1, 2] }
+fn observe() → unsigned {
+    mut unsigned count ← 0
+    for from Small let p { count ← count + 1 }
+    return count
+}
+"#,
+    );
+    let _ = find_mir_function(&lowered, "observe");
+}
+
+fn assert_space_execution_limit(source: &str, issue: &str, target: &str, limit: &str) {
+    let errors = match try_lower_source_to_mir(source, crate::lower::MirLoweringOptions::default()) {
+        Ok(_) => panic!("expected {issue}"),
+        Err(errors) => errors,
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue == issue && error.message.contains(target) && error.message.contains(limit)),
+        "errors: {errors:?}"
+    );
+}
+
+#[test]
+fn space_execution_limits_refuse_host_traversal_before_narrow_layout() {
+    assert_space_execution_limit(
+        r#"
+space Wide {
+    axis size a ∈ 0 ‥ 4294967296
+    axis size b ∈ 0 ‥ 4294967296
+    axis size c ∈ 0 ‥ 4294967296
+    axis size d ∈ 0 ‥ 4294967296
+}
+fn observe() { for from Wide let p { } }
+"#,
+        "space_traversal_host_index_limit",
+        "host",
+        "9223372036854775807",
+    );
+}
+
+#[test]
+fn space_execution_limits_refuse_map_before_allocation() {
+    assert_space_execution_limit(
+        r#"
+space Wide {
+    axis size a ∈ 0 ‥ 4294967296
+    axis size b ∈ 0 ‥ 4294967296
+}
+
+fn observe() → record<values: tensor<signed, [4294967296, 4294967296]>, valid: tensor<bool, [4294967296, 4294967296]>> {
+    return map from Wide let p → signed { return 1 }
+}
+"#,
+        "space_map_allocation_limit",
+        "host",
+        &isize::MAX.to_string(),
+    );
+}
+
+#[test]
+fn space_execution_limits_refuse_device_grid() {
+    assert_space_execution_limit(
+        r#"
+space Wide {
+    axis u32 x ∈ 0 ‥ 65536
+    axis u32 y ∈ 0 ‥ 32768
+}
+@ kernel
+@ public
+fn total() → u32 {
+    return reduce via sum from Wide at [i, j] thread lane let p { return p.x }
+}
+"#,
+        "space_reduction_device_grid_limit",
+        "device grid",
+        "2147483647",
+    );
+}
+
+#[test]
+fn space_execution_limits_refuse_eight_byte_map_values() {
+    assert_space_execution_limit(
+        r#"
+space Wide {
+    axis size a ∈ 0 ‥ 1073741824
+    axis size b ∈ 0 ‥ 1073741824
+}
+fn observe() → record<values: tensor<signed, [1073741824, 1073741824]>, valid: tensor<bool, [1073741824, 1073741824]>> {
+    return map from Wide let p → signed { return 1 }
+}
+"#,
+        "space_map_value_allocation_limit",
+        "host",
+        &(isize::MAX / 8).to_string(),
+    );
+}
+
+#[test]
+fn space_execution_limits_refuse_host_reduction() {
+    assert_space_execution_limit(
+        r#"
+space Wide {
+    axis size a ∈ 0 ‥ 4294967296
+    axis size b ∈ 0 ‥ 4294967296
+}
+fn total() → unsigned { return reduce via sum from Wide let p { return p.a } }
+"#,
+        "space_reduction_host_index_limit",
+        "host",
+        "9223372036854775807",
+    );
+}
+
+#[test]
+fn space_execution_limits_refuse_four_byte_map_values() {
+    assert_space_execution_limit(
+        r#"
+space Wide {
+    axis size a ∈ 0 ‥ 2147483648
+    axis size b ∈ 0 ‥ 1073741824
+}
+fn observe() → record<values: tensor<f32, [2147483648, 1073741824]>, valid: tensor<bool, [2147483648, 1073741824]>> {
+    return map from Wide let p → f32 { return 1.0 }
+}
+"#,
+        "space_map_value_allocation_limit",
+        "host",
+        &(isize::MAX / 4).to_string(),
+    );
 }

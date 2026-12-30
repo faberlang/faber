@@ -552,6 +552,15 @@ impl FunctionBuilder<'_> {
         let Type::Space(space) = self.normalized_type(source.ty?).clone() else {
             return None;
         };
+        // The validity tensor alone needs one addressable byte per dense position.
+        self.check_space_execution_capacity(
+            space,
+            source.span,
+            "space_map_allocation_limit",
+            "space map allocation",
+            "host",
+            isize::MAX as u128,
+        )?;
         let descriptor = SpaceLoweringDescriptor::from_space_def(space, self.types)?.ok()?;
         let result_ty = self.expr_ty(expr)?;
         let Type::Record(fields) = self.normalized_type(result_ty.semantic_id()).clone() else {
@@ -566,6 +575,61 @@ impl FunctionBuilder<'_> {
             return None;
         };
         let element = MirType::semantic(*element);
+        // Match CLIF's TensorCreate carriers: tensor_kind.rs selects the bridge code,
+        // tensor_registry_helpers.rs widens narrow codes, and tensor.rs allocates Cells.
+        // Vector lanes and unsupported element kinds retain the validity-buffer check.
+        let bytes_per_value = match self.normalized_type(element.semantic_id()) {
+            Type::Primitive(
+                Primitive::Int
+                | Primitive::Signed
+                | Primitive::Unsigned
+                | Primitive::Float
+                | Primitive::Decimal
+                | Primitive::String,
+            )
+            | Type::SizedNumeric(
+                Primitive::Int,
+                radix_types::NumericWidth::I8
+                | radix_types::NumericWidth::I16
+                | radix_types::NumericWidth::U16
+                | radix_types::NumericWidth::I64
+                | radix_types::NumericWidth::U64
+                | radix_types::NumericWidth::D64
+                | radix_types::NumericWidth::DecimalBits(_),
+            )
+            | Type::SizedNumeric(
+                Primitive::Float,
+                radix_types::NumericWidth::F16 | radix_types::NumericWidth::BF16 | radix_types::NumericWidth::F64,
+            )
+            | Type::Bits(radix_types::BitsWidth::B16 | radix_types::BitsWidth::B64)
+            | Type::Complex(_) => 8,
+            Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::SignedBits(bits))
+                if (2..=63).contains(bits) =>
+            {
+                8
+            }
+            Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::UnsignedBits(bits))
+                if (1..=63).contains(bits) =>
+            {
+                8
+            }
+            Type::Bits(radix_types::BitsWidth::Width(bits)) if (1..=63).contains(bits) => 8,
+            Type::SizedNumeric(Primitive::Float, radix_types::NumericWidth::FloatBits(_)) => 8,
+            Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::I32 | radix_types::NumericWidth::U32)
+            | Type::SizedNumeric(Primitive::Float, radix_types::NumericWidth::F32)
+            | Type::Bits(radix_types::BitsWidth::B32) => 4,
+            _ => 1,
+        };
+        if bytes_per_value > 1 {
+            self.check_space_execution_capacity(
+                space,
+                source.span,
+                "space_map_value_allocation_limit",
+                "space map value allocation",
+                "host",
+                (isize::MAX as u128) / bytes_per_value,
+            )?;
+        }
         let zero = match self.normalized_type(element.semantic_id()) {
             Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => MirConstant::Float(0.0),
             _ => MirConstant::Int(0),
@@ -654,6 +718,19 @@ impl FunctionBuilder<'_> {
         let Type::Space(space) = self.normalized_type(iter.ty?).clone() else {
             return None;
         };
+        if self
+            .types
+            .space_domain(space)
+            .is_some_and(|domain| domain.predicate.constant_bool(None) == Some(false))
+        {
+            return Some(());
+        }
+        let (issue, target, limit) = if device {
+            ("space_traversal_device_index_limit", "device", u128::from(u32::MAX))
+        } else {
+            ("space_traversal_host_index_limit", "host", i64::MAX as u128)
+        };
+        self.check_space_execution_capacity(space, iter.span, issue, "space traversal", target, limit)?;
         let descriptor = match SpaceLoweringDescriptor::from_space_def(space, self.types) {
             Some(Ok(descriptor)) => descriptor,
             _ => {
