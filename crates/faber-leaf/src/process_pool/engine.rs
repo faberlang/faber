@@ -10,6 +10,11 @@
 //! strictly on pool-owned PIDs so unrelated `std::process::Child` handles in the
 //! same host process are never reaped prematurely.
 
+#[cfg(test)]
+#[path = "engine_test.rs"]
+mod engine_test;
+
+use crate::deadline_heap::DeadlineHeap;
 use crate::value::Reply;
 use faber_channel_wire::reactor::{Event, Reactor};
 use faber_channel_wire::sys::{close_fd, drain_wake, ignore_sigpipe, set_nonblocking};
@@ -33,8 +38,70 @@ const KIND_PROC_EXIT: u64 = 4;
 
 const EVENT_QUEUE_HIGH_WATER: usize = 1024 * 1024;
 const STDERR_TAIL_CAP: usize = 1024;
-const TIMER_SWEEP_INTERVAL_MS: u64 = 25;
+const DEFAULT_TIMEOUT_GRACE_MS: u64 = 150;
 const PENDING_REAP_POLL_MS: u64 = 5;
+const MAX_REAP_RETRY_MS: u64 = 25;
+const SLOT_MASK: u64 = (1u64 << KIND_SHIFT) - 1;
+
+const fn reap_retry_delay(attempts: u8) -> Duration {
+    let shift = if attempts > 3 { 3 } else { attempts };
+    let ms = PENDING_REAP_POLL_MS.saturating_mul(1u64 << shift);
+    let capped = if ms > MAX_REAP_RETRY_MS {
+        MAX_REAP_RETRY_MS
+    } else {
+        ms
+    };
+    Duration::from_millis(capped)
+}
+
+fn duration_to_wait_ms(rem: Duration) -> u64 {
+    if rem.is_zero() {
+        return 0;
+    }
+    let ms = rem.as_millis();
+    let rounded = if rem.subsec_nanos() % 1_000_000 != 0 {
+        ms.saturating_add(1)
+    } else {
+        ms
+    };
+    u64::try_from(rounded).unwrap_or(u64::MAX)
+}
+
+/// Unique monotonic key identifying one spawned child instance.
+///
+/// Pairing `slot` with `generation` ensures timers scheduled for a retired or
+/// replaced child cannot affect a later occupant of the same ID or slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct ProcTimerKey {
+    slot: u64,
+    generation: u64,
+}
+
+/// Distinct monotonic timer categories managed by [`PoolEngine`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum ProcTimerKind {
+    /// Initial run timeout that initiates graceful cancellation.
+    Timeout,
+    /// Post-cancel grace deadline that escalates to `-pgid` `SIGKILL`.
+    Escalation,
+    /// Post-exit retention deadline that removes an unacknowledged tombstone.
+    Tombstone,
+    /// Bounded fallback retry for `waitpid(pid, WNOHANG)` when OS exit
+    /// notifications cannot reap immediately.
+    ReapRetry,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct TimerMetrics {
+    deadline_visits: u64,
+    dispatched: u64,
+    stale_ignored: u64,
+    timeout_fires: u64,
+    escalation_fires: u64,
+    tombstone_fires: u64,
+    reap_retry_fires: u64,
+}
 
 const fn make_token(kind: u64, id: u64) -> u64 {
     (kind << KIND_SHIFT) | (id & ((1u64 << KIND_SHIFT) - 1))
@@ -164,19 +231,19 @@ struct RingChunk {
 enum ProcState {
     Running,
     Cancelling {
-        kill_at: Instant,
+        kill_at: Option<Instant>,
     },
     Exited {
         exit_code: i64,
         signal: i64,
         exited_ms: i64,
-        tombstone_at: Instant,
     },
 }
 
 struct ManagedProc {
     id: String,
     spec_hash: String,
+    generation: u64,
     pid: i32,
     pgid: i32,
     stdin: Option<ChildStdin>,
@@ -187,7 +254,8 @@ struct ManagedProc {
     stderr: Option<ChildStderr>,
     state: ProcState,
     was_cancelled: bool,
-    timeout_at: Option<Instant>,
+    reap_retry_armed: bool,
+    reap_retry_attempts: u8,
     tombstone_ms: u64,
     started_ms: i64,
     seq_lo: u32,
@@ -203,6 +271,13 @@ struct ManagedProc {
 }
 
 impl ManagedProc {
+    const fn timer_key(&self, slot: u64) -> ProcTimerKey {
+        ProcTimerKey {
+            slot,
+            generation: self.generation,
+        }
+    }
+
     const fn is_exited(&self) -> bool {
         matches!(self.state, ProcState::Exited { .. })
     }
@@ -275,9 +350,11 @@ struct PoolEngine {
     procs: HashMap<u64, ManagedProc>,
     id_to_slot: HashMap<String, u64>,
     pending_reap: HashSet<u64>,
+    deadlines: DeadlineHeap<ProcTimerKey, ProcTimerKind>,
     next_slot: u64,
-    cancelling_count: usize,
-    next_sweep_at: Instant,
+    next_generation: u64,
+    #[cfg(test)]
+    timer_metrics: TimerMetrics,
 }
 
 impl PoolEngine {
@@ -292,10 +369,70 @@ impl PoolEngine {
             procs: HashMap::new(),
             id_to_slot: HashMap::new(),
             pending_reap: HashSet::new(),
+            deadlines: DeadlineHeap::new(),
             next_slot: 1,
-            cancelling_count: 0,
-            next_sweep_at: Instant::now() + Duration::from_millis(TIMER_SWEEP_INTERVAL_MS),
+            next_generation: 1,
+            #[cfg(test)]
+            timer_metrics: TimerMetrics::default(),
         })
+    }
+
+    const fn alloc_slot(&mut self) -> u64 {
+        let slot = self.next_slot;
+        let next = self.next_slot.wrapping_add(1) & SLOT_MASK;
+        self.next_slot = if next == 0 { 1 } else { next };
+        slot
+    }
+
+    const fn alloc_generation(&mut self) -> u64 {
+        let generation = self.next_generation;
+        self.next_generation = self.next_generation.wrapping_add(1);
+        if self.next_generation == 0 {
+            self.next_generation = 1;
+        }
+        generation
+    }
+
+    fn cancel_all_timers(&mut self, key: ProcTimerKey) {
+        self.deadlines.cancel(key, ProcTimerKind::Timeout);
+        self.deadlines.cancel(key, ProcTimerKind::Escalation);
+        self.deadlines.cancel(key, ProcTimerKind::Tombstone);
+        self.deadlines.cancel(key, ProcTimerKind::ReapRetry);
+    }
+
+    fn retire_slot(&mut self, slot: u64) -> Option<ManagedProc> {
+        self.pending_reap.remove(&slot);
+        let mut proc = self.procs.remove(&slot)?;
+        if self.id_to_slot.get(&proc.id).copied() == Some(slot) {
+            self.id_to_slot.remove(&proc.id);
+        }
+        self.cancel_all_timers(proc.timer_key(slot));
+        proc.reap_retry_armed = false;
+        if let Some(f) = proc.stdin.take()
+            && proc.stdin_write_armed
+        {
+            drop(
+                self.reactor
+                    .set_write(f.as_raw_fd(), make_token(KIND_STDIN, slot), false),
+            );
+            proc.stdin_write_armed = false;
+        }
+        if let Some(f) = proc.stdout.take() {
+            self.reactor.del_read(f.as_raw_fd());
+        }
+        if let Some(f) = proc.stderr.take() {
+            self.reactor.del_read(f.as_raw_fd());
+        }
+        if !proc.is_exited() && proc.pid > 0 {
+            self.reactor.del_proc_exit(proc.pid);
+        }
+        Some(proc)
+    }
+
+    fn next_wait_timeout_ms(&mut self, now: Instant) -> Option<u64> {
+        self.deadlines
+            .next_deadline()
+            .map(|deadline| duration_to_wait_ms(deadline.saturating_duration_since(now)))
     }
 
     fn push_control_event(&self, item: Reply) {
@@ -371,8 +508,7 @@ impl PoolEngine {
                     return Err(format!("tombstone_unacked: {}", spec.id));
                 }
             }
-            self.procs.remove(&existing_slot);
-            self.id_to_slot.remove(&spec.id);
+            drop(self.retire_slot(existing_slot));
         }
 
         let log_file = match &spec.log_path {
@@ -417,8 +553,8 @@ impl PoolEngine {
             .map_err(|err| format!("spawn {program}: {err}"))?;
         let pid = i32::try_from(child.id()).map_err(|_| "pid out of i32 range".to_owned())?;
         let pgid = pid;
-        let slot = self.next_slot;
-        self.next_slot = self.next_slot.saturating_add(1);
+        let slot = self.alloc_slot();
+        let generation = self.alloc_generation();
 
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
@@ -444,13 +580,15 @@ impl PoolEngine {
             );
         }
 
+        let now = Instant::now();
         let timeout_at = u64::try_from(spec.timeout_ms)
             .ok()
-            .map(|ms| Instant::now() + Duration::from_millis(ms));
+            .map(|ms| now + Duration::from_millis(ms));
 
         let proc = ManagedProc {
             id: spec.id.clone(),
             spec_hash: spec.spec_hash,
+            generation,
             pid,
             pgid,
             stdin,
@@ -461,7 +599,8 @@ impl PoolEngine {
             stderr,
             state: ProcState::Running,
             was_cancelled: false,
-            timeout_at,
+            reap_retry_armed: false,
+            reap_retry_attempts: 0,
             tombstone_ms: spec.tombstone_ms,
             started_ms: now_epoch_ms(),
             seq_lo: 0,
@@ -475,44 +614,63 @@ impl PoolEngine {
             lagged_bytes: 0,
             lagged_chunks: 0,
         };
+        let key = proc.timer_key(slot);
         let reply = proc.summary_reply();
         self.id_to_slot.insert(spec.id, slot);
         self.procs.insert(slot, proc);
+        if let Some(deadline) = timeout_at {
+            self.deadlines
+                .schedule(key, ProcTimerKind::Timeout, deadline);
+        }
 
         if self
             .reactor
             .add_proc_exit(pid, make_token(KIND_PROC_EXIT, slot))
             .is_err()
         {
-            // Child already exited before registration completed; reap immediately.
-            self.pending_reap.insert(slot);
-            self.reap_pending();
+            // Either the child exited before registration completed or OS exit
+            // notifications are unavailable: try reaping immediately, and fall
+            // back to bounded per-PID retry only if it is still running.
+            self.reap_slot(slot, now);
         }
         Ok(reply)
     }
 
-    fn begin_cancel(&mut self, slot: u64, grace_ms: u64) -> Result<Reply, String> {
+    fn begin_cancel(&mut self, slot: u64, grace_ms: u64, now: Instant) -> Result<Reply, String> {
         let Some(proc) = self.procs.get_mut(&slot) else {
             return Err("unknown process".to_owned());
         };
         match proc.state {
             ProcState::Exited { .. } => Ok(proc.summary_reply()),
-            ProcState::Running | ProcState::Cancelling { .. } => {
-                let was_running = matches!(proc.state, ProcState::Running);
+            ProcState::Cancelling { kill_at: None } => {
                 proc.was_cancelled = true;
-                let sig = if grace_ms == 0 {
-                    libc::SIGKILL
+                let summary = proc.summary_reply();
+                self.mark_pending_reap(slot, now);
+                Ok(summary)
+            }
+            ProcState::Running | ProcState::Cancelling { kill_at: Some(_) } => {
+                let key = proc.timer_key(slot);
+                let pgid = proc.pgid;
+                let pid = proc.pid;
+                proc.was_cancelled = true;
+                self.deadlines.cancel(key, ProcTimerKind::Timeout);
+                if grace_ms == 0 {
+                    send_pgid_signal(pgid, pid, libc::SIGKILL);
+                    self.deadlines.cancel(key, ProcTimerKind::Escalation);
+                    proc.state = ProcState::Cancelling { kill_at: None };
+                    let summary = proc.summary_reply();
+                    self.mark_pending_reap(slot, now);
+                    Ok(summary)
                 } else {
-                    libc::SIGTERM
-                };
-                send_pgid_signal(proc.pgid, proc.pid, sig);
-                proc.state = ProcState::Cancelling {
-                    kill_at: Instant::now() + Duration::from_millis(grace_ms),
-                };
-                if was_running {
-                    self.cancelling_count = self.cancelling_count.saturating_add(1);
+                    send_pgid_signal(pgid, pid, libc::SIGTERM);
+                    let kill_at = now + Duration::from_millis(grace_ms);
+                    proc.state = ProcState::Cancelling {
+                        kill_at: Some(kill_at),
+                    };
+                    self.deadlines
+                        .schedule(key, ProcTimerKind::Escalation, kill_at);
+                    Ok(proc.summary_reply())
                 }
-                Ok(proc.summary_reply())
             }
         }
     }
@@ -621,49 +779,87 @@ impl PoolEngine {
         }
     }
 
-    fn reap_pending(&mut self) {
+    fn mark_pending_reap(&mut self, slot: u64, now: Instant) {
+        let Some(proc) = self.procs.get_mut(&slot) else {
+            return;
+        };
+        if proc.is_exited() {
+            return;
+        }
+        self.pending_reap.insert(slot);
+        if !proc.reap_retry_armed {
+            let key = proc.timer_key(slot);
+            let delay = reap_retry_delay(proc.reap_retry_attempts);
+            self.deadlines
+                .schedule(key, ProcTimerKind::ReapRetry, now + delay);
+            proc.reap_retry_armed = true;
+        }
+    }
+
+    fn try_reap_without_retry(&mut self, slot: u64, now: Instant) -> bool {
+        let Some(pid) = self
+            .procs
+            .get(&slot)
+            .and_then(|p| if p.is_exited() { None } else { Some(p.pid) })
+        else {
+            self.pending_reap.remove(&slot);
+            return true;
+        };
+        if pid <= 0 {
+            return false;
+        }
+        let mut raw_status: libc::c_int = 0;
+        // SAFETY: `waitpid` targets the exact pool-owned `pid` with `WNOHANG`.
+        let rc = unsafe { libc::waitpid(pid, &raw mut raw_status, libc::WNOHANG) };
+        if rc == pid {
+            self.pending_reap.remove(&slot);
+            self.reactor.del_proc_exit(pid);
+            let (exit_code, signal) = if libc::WIFEXITED(raw_status) {
+                (i64::from(libc::WEXITSTATUS(raw_status)), 0)
+            } else if libc::WIFSIGNALED(raw_status) {
+                (-1, i64::from(libc::WTERMSIG(raw_status)))
+            } else {
+                (-1, 0)
+            };
+            self.finish_reaped_slot(slot, exit_code, signal, now);
+            true
+        } else if rc < 0 {
+            let err = io::Error::last_os_error();
+            if err.raw_os_error() == Some(libc::ECHILD) {
+                self.pending_reap.remove(&slot);
+                self.reactor.del_proc_exit(pid);
+                self.finish_reaped_slot(slot, -1, 0, now);
+                return true;
+            }
+            false
+        } else {
+            false
+        }
+    }
+
+    fn reap_slot(&mut self, slot: u64, now: Instant) -> bool {
+        if self.try_reap_without_retry(slot, now) {
+            return true;
+        }
+        // If `rc == 0`, XNU may have delivered `NOTE_EXIT` before `SZOMB`, or
+        // `add_proc_exit` could not attach; keep only this slot pending with a
+        // bounded fallback timer.
+        self.mark_pending_reap(slot, now);
+        false
+    }
+
+    fn reap_pending(&mut self, now: Instant) {
         self.reactor.drain_sigchld();
         if self.pending_reap.is_empty() {
             return;
         }
         let candidates: Vec<u64> = self.pending_reap.iter().copied().collect();
         for slot in candidates {
-            let Some(pid) = self
-                .procs
-                .get(&slot)
-                .and_then(|p| if p.is_exited() { None } else { Some(p.pid) })
-            else {
-                self.pending_reap.remove(&slot);
-                continue;
-            };
-            let mut raw_status: libc::c_int = 0;
-            // SAFETY: `waitpid` targets the exact pool-owned `pid` with `WNOHANG`.
-            let rc = unsafe { libc::waitpid(pid, &raw mut raw_status, libc::WNOHANG) };
-            if rc == pid {
-                self.pending_reap.remove(&slot);
-                self.reactor.del_proc_exit(pid);
-                let (exit_code, signal) = if libc::WIFEXITED(raw_status) {
-                    (i64::from(libc::WEXITSTATUS(raw_status)), 0)
-                } else if libc::WIFSIGNALED(raw_status) {
-                    (-1, i64::from(libc::WTERMSIG(raw_status)))
-                } else {
-                    (-1, 0)
-                };
-                self.finish_reaped_slot(slot, exit_code, signal);
-            } else if rc < 0 {
-                let err = io::Error::last_os_error();
-                if err.raw_os_error() == Some(libc::ECHILD) {
-                    self.pending_reap.remove(&slot);
-                    self.reactor.del_proc_exit(pid);
-                    self.finish_reaped_slot(slot, -1, 0);
-                }
-            }
-            // If `rc == 0`, XNU delivered NOTE_EXIT before SZOMB: keep in `pending_reap`
-            // so the next SIGCHLD or 5 ms tick reaps it immediately.
+            self.reap_slot(slot, now);
         }
     }
 
-    fn finish_reaped_slot(&mut self, slot: u64, exit_code: i64, signal: i64) {
+    fn finish_reaped_slot(&mut self, slot: u64, exit_code: i64, signal: i64, now: Instant) {
         if self.procs.get(&slot).is_none_or(ManagedProc::is_exited) {
             return;
         }
@@ -674,6 +870,7 @@ impl PoolEngine {
             let Some(proc) = self.procs.get_mut(&slot) else {
                 return;
             };
+            let key = proc.timer_key(slot);
             if proc.was_cancelled {
                 send_pgid_signal(proc.pgid, proc.pid, libc::SIGKILL);
             }
@@ -693,16 +890,19 @@ impl PoolEngine {
                 self.reactor.del_read(f.as_raw_fd());
             }
             let exited_ms = now_epoch_ms();
-            let tombstone_at = Instant::now() + Duration::from_millis(proc.tombstone_ms);
-            if matches!(proc.state, ProcState::Cancelling { .. }) {
-                self.cancelling_count = self.cancelling_count.saturating_sub(1);
-            }
+            let tombstone_at = now + Duration::from_millis(proc.tombstone_ms);
             proc.state = ProcState::Exited {
                 exit_code,
                 signal,
                 exited_ms,
-                tombstone_at,
             };
+            proc.reap_retry_armed = false;
+            self.pending_reap.remove(&slot);
+            self.deadlines.cancel(key, ProcTimerKind::Timeout);
+            self.deadlines.cancel(key, ProcTimerKind::Escalation);
+            self.deadlines.cancel(key, ProcTimerKind::ReapRetry);
+            self.deadlines
+                .schedule(key, ProcTimerKind::Tombstone, tombstone_at);
             proc.seq_hi = proc.seq_hi.wrapping_add(1);
             let lb = proc.lagged_bytes;
             let lc = proc.lagged_chunks;
@@ -736,70 +936,178 @@ impl PoolEngine {
         ]));
     }
 
-    fn sweep_timers(&mut self) {
-        let now = Instant::now();
-        if now < self.next_sweep_at && self.cancelling_count == 0 {
+    fn process_timers(&mut self, now: Instant) -> usize {
+        let expired = self.deadlines.pop_expired(now);
+        let visited = expired.len();
+        #[cfg(test)]
+        {
+            self.timer_metrics.deadline_visits = self
+                .timer_metrics
+                .deadline_visits
+                .saturating_add(u64::try_from(visited).unwrap_or(u64::MAX));
+        }
+        for (key, kind) in expired {
+            self.handle_timer(key, kind, now);
+        }
+        visited
+    }
+
+    fn handle_timer(&mut self, key: ProcTimerKey, kind: ProcTimerKind, now: Instant) {
+        let matches_generation = self
+            .procs
+            .get(&key.slot)
+            .is_some_and(|proc| proc.generation == key.generation);
+        if !matches_generation {
+            #[cfg(test)]
+            {
+                self.timer_metrics.stale_ignored =
+                    self.timer_metrics.stale_ignored.saturating_add(1);
+            }
             return;
         }
-        self.next_sweep_at = now + Duration::from_millis(TIMER_SWEEP_INTERVAL_MS);
-
-        let mut to_timeout = Vec::new();
-        let mut to_sigkill = Vec::new();
-        let mut expired_tombstones = Vec::new();
-
-        for (&slot, proc) in &self.procs {
-            match proc.state {
-                ProcState::Running => {
-                    if proc.timeout_at.is_some_and(|t| now >= t) {
-                        to_timeout.push(slot);
+        #[cfg(test)]
+        {
+            self.timer_metrics.dispatched = self.timer_metrics.dispatched.saturating_add(1);
+        }
+        match kind {
+            ProcTimerKind::Timeout => {
+                let is_running = self
+                    .procs
+                    .get(&key.slot)
+                    .is_some_and(|proc| matches!(proc.state, ProcState::Running));
+                if !is_running {
+                    #[cfg(test)]
+                    {
+                        self.timer_metrics.stale_ignored =
+                            self.timer_metrics.stale_ignored.saturating_add(1);
                     }
+                    return;
                 }
-                ProcState::Cancelling { kill_at } => {
-                    if now >= kill_at {
-                        to_sigkill.push((slot, proc.pgid, proc.pid));
-                    }
+                #[cfg(test)]
+                {
+                    self.timer_metrics.timeout_fires =
+                        self.timer_metrics.timeout_fires.saturating_add(1);
                 }
-                ProcState::Exited { tombstone_at, .. } => {
-                    if now >= tombstone_at {
-                        expired_tombstones.push((slot, proc.id.clone()));
+                // Check whether the child already exited at its deadline before signalling.
+                if self.try_reap_without_retry(key.slot, now) {
+                    return;
+                }
+                drop(self.begin_cancel(key.slot, DEFAULT_TIMEOUT_GRACE_MS, now));
+            }
+            ProcTimerKind::Escalation => {
+                let target = self.procs.get(&key.slot).and_then(|proc| match proc.state {
+                    ProcState::Cancelling { kill_at: Some(at) } if now >= at => {
+                        Some((proc.pgid, proc.pid))
                     }
+                    _ => None,
+                });
+                let Some((pgid, pid)) = target else {
+                    #[cfg(test)]
+                    {
+                        self.timer_metrics.stale_ignored =
+                            self.timer_metrics.stale_ignored.saturating_add(1);
+                    }
+                    return;
+                };
+                #[cfg(test)]
+                {
+                    self.timer_metrics.escalation_fires =
+                        self.timer_metrics.escalation_fires.saturating_add(1);
+                }
+                if self.try_reap_without_retry(key.slot, now) {
+                    return;
+                }
+                if let Some(proc) = self.procs.get_mut(&key.slot) {
+                    proc.state = ProcState::Cancelling { kill_at: None };
+                }
+                send_pgid_signal(pgid, pid, libc::SIGKILL);
+                self.mark_pending_reap(key.slot, now);
+            }
+            ProcTimerKind::Tombstone => {
+                let is_exited = self
+                    .procs
+                    .get(&key.slot)
+                    .is_some_and(ManagedProc::is_exited);
+                if !is_exited {
+                    #[cfg(test)]
+                    {
+                        self.timer_metrics.stale_ignored =
+                            self.timer_metrics.stale_ignored.saturating_add(1);
+                    }
+                    return;
+                }
+                #[cfg(test)]
+                {
+                    self.timer_metrics.tombstone_fires =
+                        self.timer_metrics.tombstone_fires.saturating_add(1);
+                }
+                drop(self.retire_slot(key.slot));
+            }
+            ProcTimerKind::ReapRetry => {
+                let should_retry = self.procs.get_mut(&key.slot).is_some_and(|proc| {
+                    proc.reap_retry_armed = false;
+                    !proc.is_exited() && self.pending_reap.contains(&key.slot)
+                });
+                if !should_retry {
+                    #[cfg(test)]
+                    {
+                        self.timer_metrics.stale_ignored =
+                            self.timer_metrics.stale_ignored.saturating_add(1);
+                    }
+                    return;
+                }
+                #[cfg(test)]
+                {
+                    self.timer_metrics.reap_retry_fires =
+                        self.timer_metrics.reap_retry_fires.saturating_add(1);
+                }
+                if self.try_reap_without_retry(key.slot, now) {
+                    return;
+                }
+                if let Some(proc) = self.procs.get_mut(&key.slot) {
+                    proc.reap_retry_attempts = proc.reap_retry_attempts.saturating_add(1);
+                    let delay = reap_retry_delay(proc.reap_retry_attempts);
+                    self.deadlines
+                        .schedule(key, ProcTimerKind::ReapRetry, now + delay);
+                    proc.reap_retry_armed = true;
                 }
             }
-        }
-
-        for slot in to_timeout {
-            drop(self.begin_cancel(slot, 150));
-        }
-        for (slot, pgid, pid) in to_sigkill {
-            send_pgid_signal(pgid, pid, libc::SIGKILL);
-            self.pending_reap.insert(slot);
-        }
-        for (slot, id) in expired_tombstones {
-            if self.id_to_slot.get(&id).copied() == Some(slot) {
-                self.id_to_slot.remove(&id);
-            }
-            self.procs.remove(&slot);
         }
     }
 
     fn shutdown_all(&mut self, kill_children: bool) {
-        let slots: Vec<u64> = self.procs.keys().copied().collect();
-        for slot in slots {
-            if let Some(proc) = self.procs.remove(&slot) {
+        let procs = std::mem::take(&mut self.procs);
+        for (slot, mut proc) in procs {
+            if let Some(f) = proc.stdin.take()
+                && proc.stdin_write_armed
+            {
+                drop(
+                    self.reactor
+                        .set_write(f.as_raw_fd(), make_token(KIND_STDIN, slot), false),
+                );
+                proc.stdin_write_armed = false;
+            }
+            if let Some(f) = proc.stdout.take() {
+                self.reactor.del_read(f.as_raw_fd());
+            }
+            if let Some(f) = proc.stderr.take() {
+                self.reactor.del_read(f.as_raw_fd());
+            }
+            if proc.pid > 0 {
                 self.reactor.del_proc_exit(proc.pid);
-                if kill_children && !proc.is_exited() {
-                    send_pgid_signal(proc.pgid, proc.pid, libc::SIGKILL);
-                    let mut status: libc::c_int = 0;
-                    // SAFETY: reap our own freshly killed pool child synchronously during reset.
-                    unsafe {
-                        libc::waitpid(proc.pid, &raw mut status, 0);
-                    }
+            }
+            if kill_children && !proc.is_exited() && proc.pid > 0 {
+                send_pgid_signal(proc.pgid, proc.pid, libc::SIGKILL);
+                let mut status: libc::c_int = 0;
+                // SAFETY: reap our own freshly killed pool child synchronously during reset.
+                unsafe {
+                    libc::waitpid(proc.pid, &raw mut status, 0);
                 }
             }
         }
         self.id_to_slot.clear();
         self.pending_reap.clear();
-        self.cancelling_count = 0;
+        self.deadlines = DeadlineHeap::new();
         let (lock, cvar) = &*self.events;
         let mut guard = match lock.lock() {
             Ok(g) => g,
@@ -890,7 +1198,7 @@ impl PoolEngine {
                     drop(tx.send(Err(format!("unknown process: {id}"))));
                     return;
                 };
-                drop(tx.send(self.begin_cancel(slot, grace_ms)));
+                drop(tx.send(self.begin_cancel(slot, grace_ms, Instant::now())));
             }
             PoolCmd::Ack { id, tx } => {
                 let res = self.id_to_slot.get(&id).copied().map_or_else(
@@ -901,8 +1209,7 @@ impl PoolEngine {
                             Some(_) => return Err(format!("still_running: {id}")),
                             None => return Err(format!("unknown process: {id}")),
                         };
-                        self.procs.remove(&slot);
-                        self.id_to_slot.remove(&id);
+                        drop(self.retire_slot(slot));
                         Ok(exit_code)
                     },
                 );
@@ -922,16 +1229,8 @@ impl PoolEngine {
             while let Ok(cmd) = cmd_rx.try_recv() {
                 self.handle_cmd(cmd);
             }
-            self.reap_pending();
-            self.sweep_timers();
-
-            let timeout_ms = if !self.pending_reap.is_empty() {
-                Some(PENDING_REAP_POLL_MS)
-            } else if self.cancelling_count > 0 || !self.procs.is_empty() {
-                Some(TIMER_SWEEP_INTERVAL_MS)
-            } else {
-                Some(250)
-            };
+            self.process_timers(Instant::now());
+            let timeout_ms = self.next_wait_timeout_ms(Instant::now());
 
             if self.reactor.wait(&mut os_events, timeout_ms).is_err() {
                 continue;
@@ -959,7 +1258,7 @@ impl PoolEngine {
                 }
             }
             if saw_sigchld {
-                self.reap_pending();
+                self.reap_pending(Instant::now());
             }
         }
     }
