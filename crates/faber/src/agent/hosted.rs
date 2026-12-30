@@ -16,7 +16,9 @@ use faber_compiler_host::{CliDispatch, SubagentConfig};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const SHUTDOWN_GRACE: Duration = Duration::from_millis(350);
 
 /// An opt-in hosted session; add plugins before calling `run`.
 pub struct PreparedHostedAgent {
@@ -56,6 +58,8 @@ pub struct HostedOutput {
     pub unconfirmed_plugins: usize,
     pub unconfirmed_http: usize,
     pub tasks_confirmed: bool,
+    /// Reactor cleanup failures, separate from the agent's own result.
+    pub shutdown_errors: Vec<String>,
 }
 
 struct Cleanup {
@@ -244,8 +248,13 @@ fn run(
     let mut http = HttpCompletionAdapter::open(http_config)?;
     let (wake_tx, wake_rx) = mpsc::sync_channel::<()>(1);
     let (requests_tx, requests_rx) = mpsc::sync_channel::<AdmittedCompletion>(128);
+    let admission_open = Arc::new(AtomicBool::new(true));
+    let submit_open = Arc::clone(&admission_open);
     let submit_wake = wake_tx.clone();
     let submit: Arc<Submit> = Arc::new(move |request| {
+        if !submit_open.load(Ordering::Acquire) {
+            return Err("hosted HTTP admission is closed".into());
+        }
         requests_tx
             .try_send(request)
             .map_err(|_| "hosted HTTP queue capacity exceeded".to_owned())?;
@@ -331,11 +340,39 @@ fn run(
         }
         let _ = wake_rx.recv_timeout(Duration::from_millis(5));
     };
+    admission_open.store(false, Ordering::Release);
     let unconfirmed_children = children.close(&mut driver);
-    let unconfirmed_plugins = pool.close();
-    let tasks_confirmed = dispatch.tasks().shutdown(Duration::ZERO);
+    pool.close();
+    while let Ok(request) = requests_rx.try_recv() {
+        request.cancel();
+    }
+    drop(requests_rx);
+    http.close();
+    let deadline = Instant::now() + SHUTDOWN_GRACE;
+    let mut tasks_confirmed = dispatch.tasks().shutdown(Duration::ZERO);
     prepared.network.shutdown_all();
+    let mut shutdown_errors = Vec::new();
+    let mut reactor_failed = false;
+    while http.in_flight() > 0 || pool.outstanding() > 0 || !tasks_confirmed {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let wait = remaining.min(Duration::from_millis(5)).as_millis() as i64;
+        if reactor_failed {
+            let _ = wake_rx.recv_timeout(remaining.min(Duration::from_millis(5)));
+        } else if let Err(error) = http.pump(wait.max(1)) {
+            shutdown_errors.push(error);
+            reactor_failed = true;
+        }
+        tasks_confirmed = dispatch.tasks().shutdown(Duration::ZERO);
+    }
+    shutdown_errors.extend(http.take_cleanup_errors());
+    let unconfirmed_plugins = pool.outstanding();
     let unconfirmed_http = http.in_flight();
+    if let Err(error) = http.close_pool() {
+        shutdown_errors.push(error);
+    }
     drop(http);
     Ok(HostedOutput {
         session: output,
@@ -343,5 +380,6 @@ fn run(
         unconfirmed_plugins,
         unconfirmed_http,
         tasks_confirmed,
+        shutdown_errors,
     })
 }

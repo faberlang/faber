@@ -69,6 +69,9 @@ pub fn cmd_agent(args: &AgentArgs) {
                             output.tasks_confirmed
                         );
                     }
+                    for error in &output.shutdown_errors {
+                        eprintln!("warning: hosted shutdown: {error}");
+                    }
                     let code = match output.session.result {
                         Ok(code) => i32::try_from(code).unwrap_or(1),
                         Err(error) => {

@@ -64,6 +64,11 @@ impl HostedPluginPool {
     /// Stop admission and return operations still queued, running or awaiting cleanup.
     pub fn close(&self) -> usize {
         self.closed.store(true, Ordering::SeqCst);
+        self.outstanding()
+    }
+    /// Work whose terminal cleanup has not been confirmed.
+    #[must_use]
+    pub fn outstanding(&self) -> usize {
         self.admitted.load(Ordering::SeqCst)
     }
 }
