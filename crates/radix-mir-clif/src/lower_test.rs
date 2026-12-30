@@ -7111,8 +7111,16 @@ fn dense_i32_u32_and_f32_tensor_bytes_lower_directly_without_flatten_or_list_enc
         for hint in [le, be] {
             let object = emit_tensor_to_bytes(element, hint);
             assert!(
-                names(&object, crate::abi::device::TENSOR_TO_BYTES.name),
-                "expected direct TENSOR_TO_BYTES call"
+                names(&object, crate::abi::device::TENSOR_TO_PACKED_BYTES.name),
+                "expected direct TENSOR_TO_PACKED_BYTES call"
+            );
+            assert!(
+                !names(&object, crate::abi::device::TENSOR_TO_BYTES.name),
+                "dense i32/u32/f32 byte conversion must not emit legacy TENSOR_TO_BYTES"
+            );
+            assert!(
+                !names(&object, crate::abi::PACKED_BYTE_LIST_FROM_LIST.name),
+                "dense i32/u32/f32 byte conversion must not repack via PACKED_BYTE_LIST_FROM_LIST"
             );
             assert!(
                 !names(&object, crate::abi::device::TENSOR_FLATTEN.name),
@@ -7136,8 +7144,16 @@ fn dense_i32_u32_and_f32_tensor_bytes_lower_directly_without_flatten_or_list_enc
             "other dense conversion keeps LIST_ENCODE_BYTES"
         );
         assert!(
+            names(&object, crate::abi::PACKED_BYTE_LIST_FROM_LIST.name),
+            "other dense conversion keeps PACKED_BYTE_LIST_FROM_LIST"
+        );
+        assert!(
             !names(&object, crate::abi::device::TENSOR_TO_BYTES.name),
             "other dense conversion must not emit TENSOR_TO_BYTES"
+        );
+        assert!(
+            !names(&object, crate::abi::device::TENSOR_TO_PACKED_BYTES.name),
+            "other dense conversion must not emit TENSOR_TO_PACKED_BYTES"
         );
     }
 }

@@ -959,3 +959,53 @@ fn packed_byte_list_unused_tag_constant_matches_contract() {
     assert_eq!(TAG_OPT, 10);
     assert_eq!(TAG_PACKED_BYTES, 33);
 }
+
+#[test]
+fn packed_byte_list_four_byte_helpers_reject_overflow_and_preserve_order() {
+    let arena = Arena::new();
+    let mul_overflow = usize::MAX / 4 + 1;
+    let isize_overflow = (isize::MAX as usize) / 4 + 1;
+    for bad in [mul_overflow, isize_overflow] {
+        assert!(
+            super::packed_byte_list_from_four_byte_words(&arena, bad, false, std::iter::empty())
+                .is_none()
+        );
+        assert!(super::packed_byte_list_zeroed_four_byte(&arena, bad).is_none());
+    }
+
+    // Short iterator must clamp length to written bytes rather than exposing uninitialized memory.
+    let short = super::packed_byte_list_from_four_byte_words(
+        &arena,
+        4,
+        false,
+        [0x0403_0201_u32].into_iter(),
+    )
+    .expect("short iter");
+    assert_eq!(read_bytes(short), vec![1, 2, 3, 4]);
+
+    let words = [0x0102_0304_u32, 0xdead_beef_u32];
+    let le = super::packed_byte_list_from_u32_bytes(&arena, &words, false).expect("u32 le");
+    let be = super::packed_byte_list_from_u32_bytes(&arena, &words, true).expect("u32 be");
+    assert_eq!(read_bytes(le), vec![4, 3, 2, 1, 0xef, 0xbe, 0xad, 0xde]);
+    assert_eq!(read_bytes(be), vec![1, 2, 3, 4, 0xde, 0xad, 0xbe, 0xef]);
+
+    let signed = [i32::MIN, -1];
+    let i_le = super::packed_byte_list_from_i32_bytes(&arena, &signed, false).expect("i32 le");
+    let i_be = super::packed_byte_list_from_i32_bytes(&arena, &signed, true).expect("i32 be");
+    assert_eq!(
+        read_bytes(i_le),
+        vec![0, 0, 0, 0x80, 0xff, 0xff, 0xff, 0xff]
+    );
+    assert_eq!(
+        read_bytes(i_be),
+        vec![0x80, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]
+    );
+
+    let zeros = super::packed_byte_list_zeroed_four_byte(&arena, 3).expect("zeroed");
+    assert_eq!(read_bytes(zeros), vec![0; 12]);
+    assert_eq!(unsafe { (*zeros).items.capacity }, 12);
+
+    let empty = super::packed_byte_list_zeroed_four_byte(&arena, 0).expect("empty zeroed");
+    assert!(read_bytes(empty).is_empty());
+    assert_eq!(unsafe { (*empty).items.capacity }, 0);
+}

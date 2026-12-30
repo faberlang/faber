@@ -2147,10 +2147,13 @@ impl FunctionLower<'_, '_> {
                 float,
                 wide,
             } => {
-                let raw = self
-                    .dense_tensor_bytes_call(conversion, tensor, element, bytes, float, wide)?
-                    .ok_or_else(|| Decline::new("tensor byte encoding result"))?;
-                self.call_runtime(&abi::PACKED_BYTE_LIST_FROM_LIST, &[raw])?
+                let (encoded, rep) =
+                    self.dense_tensor_bytes_call(conversion, tensor, element, bytes, float, wide)?;
+                if rep == Rep::PackedBytes {
+                    Some(encoded)
+                } else {
+                    self.call_runtime(&abi::PACKED_BYTE_LIST_FROM_LIST, &[encoded])?
+                }
             }
         }
         .ok_or_else(|| Decline::new("tensor byte encoding result"))?;
