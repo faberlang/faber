@@ -224,7 +224,6 @@ fn verify_proofs_base(ir.Func func, reg_validate.VerifiedRegPlan regs, frame.Ver
     require frame.is_verified_frame_plan_current(frame_plan, func, p, prof_rev) throw "x86_64 select_int: stale or mismatched verified frame plan for fn `§`"(func.name)
     let list<frame.FrameError> ferrs ← frame.verify_frame_plan(frame_plan.plan, func, regs.plan, null, p, prof_rev)
     require ferrs.is_empty() throw "x86_64 select_int: invalid frame plan: §"(frame.format_frame_error(ferrs[0]))
-    check_no_fp_callee_saved(regs.plan, frame_plan.plan)
 }
 
 fn verify_full_proofs(validate.VerifiedFunc vf, legalize.LegalizedFunc lf, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
@@ -237,6 +236,7 @@ fn verify_full_proofs(validate.VerifiedFunc vf, legalize.LegalizedFunc lf, reg_v
     let list<legalize.LegalizeError> lerrs ← legalize.check_encoding_ready(lf)
     require lerrs.is_empty() throw "x86_64 select_int: function not ready for encoding: §"(legalize.format_legalize_error(lerrs[0]))
     verify_proofs_base(vf.func, regs, frame_plan, p)
+    check_no_fp_callee_saved(regs.plan, frame_plan.plan)
 }
 
 fn compute_body_alloc_bytes(frame.FramePlan fp, signed saved_count, signed saved_fp_count) → signed ⇥ string {
@@ -2505,7 +2505,8 @@ fn make_ctx(ir.Func func, reg_validate.VerifiedRegPlan regs, frame.VerifiedFrame
 @ public
 fn prepare_int_ctx(ir.Func func, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → SelectCtx ⇥ string {
     verify_proofs_base(func, regs, frame_plan, p)
-    return make_ctx(func, regs, frame_plan, empty, analyze_peepholes(func), p)
+    let map<signed, ValLoc> locs ← build_val_locs(regs.plan, frame_plan.plan)
+    return SelectCtx { func ← func, target ← p, regs ← regs, frame_plan ← frame_plan, locs ← locs, edge_copies ← empty, peep ← analyze_peepholes(func), body_alloc_bytes ← 0 }
 }
 
 @ public
@@ -2567,6 +2568,7 @@ fn select_int_inst(mut encode.CodeBuf buf, ir.Func func, ir.Inst inst, reg_valid
 @ public
 fn select_int_term(mut encode.CodeBuf buf, ir.Func func, ir.Block block, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, list<copies.EdgeCopyPlan> edge_copies, profile.TargetProfile p) → void ⇥ string {
     verify_proofs_base(func, regs, frame_plan, p)
+    check_no_fp_callee_saved(regs.plan, frame_plan.plan)
     let ir.Block ∪ none found ← ir.find_block(func, block.id)
     require found ⊭ none throw "x86_64 select_int: block bb§ absent from fn `§`"(block.id, func.name)
     let map<signed, ValLoc> locs ← build_val_locs(regs.plan, frame_plan.plan)
@@ -2816,7 +2818,7 @@ describe "x86_64 select_int support predicate and proof gates" {
         assert buf.bytes.is_empty()
     }
 
-    test "fails closed with zero bytes when frame or reg plan has FP callee-saved registers" {
+    test "accepts FP callee-saved plans in prepare_int_ctx and rejects them in standalone selectors" {
         let profile.TargetProfile win64 ← profile.x86_64_pc_windows_msvc()
         let list<ir.FuncParam> fp_params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o(0) }, ir.FuncParam { val ← 1, ty ← ir.ScalarTy.F64, origin ← o(0) }]
         let list<ir.Inst> fp_insts ← [
@@ -2830,18 +2832,22 @@ describe "x86_64 select_int support predicate and proof gates" {
         assert ¬ vrp_fp.plan.callee_saved_fp_used.is_empty()
         assert vfp_fp.plan.saved_fp_regs_bytes ≻ 0
 
-        mut encode.CodeBuf buf ← encode.new_code_buf()
+        mut bool ctx_ok ← false
         mut string err_ctx ← ""
 
         do {
-            let select_int.SelectCtx ? ← select_int.prepare_int_ctx(fp_fn, vrp_fp, vfp_fp, win64)
+            let select_int.SelectCtx ctx ← select_int.prepare_int_ctx(fp_fn, vrp_fp, vfp_fp, win64)
+            assert ctx.body_alloc_bytes ≡ 0
+            ctx_ok ← true
         }
         catch msg {
             err_ctx ← msg
         }
 
-        assert err_ctx.contains("FP callee-saved")
+        assert err_ctx.is_empty()
+        assert ctx_ok
 
+        mut encode.CodeBuf buf ← encode.new_code_buf()
         mut string err_func ← ""
 
         do {
@@ -2882,6 +2888,51 @@ describe "x86_64 select_int support predicate and proof gates" {
         }
 
         assert err_shared.contains("FP callee-saved")
+        assert buf.bytes.is_empty()
+    }
+
+    test "rejects FP callee-saved slot-only frame plan in standalone selector and allows prepare_int_ctx" {
+        let profile.TargetProfile win64 ← profile.x86_64_pc_windows_msvc()
+        let ir.Inst c_int ← ir.make_scalar_inst(0, 0, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 7 } }, o(0))
+        let ir.Block bb_int ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [c_int], term ← variant ir.Term.Return { values ← [0] }, term_origin ← o(1) }
+        let ir.Func f_int ← ir.Func { id ← 9, name ← "fp_slot_only", revision ← 1, params ← empty, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb_int] }
+        let [vf_int, lf_int, vrp_int, vfp_int] ← compile_plan(f_int, win64, reg_plan.AllocMode.Baseline, false)
+        assert vrp_int.plan.callee_saved_fp_used.is_empty()
+        assert vfp_int.plan.saved_fp_regs_bytes ≡ 0
+
+        let list<frame.FrameSlot> slot_only_slots ← vfp_int.plan.slots.map(fn (frame.FrameSlot s) capture ∴ when s.kind ≡ frame.FrameSlotKind.FrameRecord then frame.FrameSlot { is_fp_callee_saved ← true } from s else s)
+        let frame.FramePlan slot_only_plan ← frame.FramePlan { slots ← slot_only_slots } from vfp_int.plan
+        assert slot_only_plan.slots.any(fn (frame.FrameSlot s) capture ∴ s.is_fp_callee_saved)
+        assert slot_only_plan.saved_fp_regs_bytes ≡ 0
+        assert frame.verify_frame_plan(slot_only_plan, f_int, vrp_int.plan, null, win64, vfp_int.verified_profile_revision).is_empty()
+
+        let frame.VerifiedFramePlan slot_only_vfp ← frame.VerifiedFramePlan { plan ← slot_only_plan } from vfp_int
+        mut bool ctx_ok ← false
+        mut string err_ctx ← ""
+
+        do {
+            let select_int.SelectCtx ctx ← select_int.prepare_int_ctx(f_int, vrp_int, slot_only_vfp, win64)
+            assert ctx.body_alloc_bytes ≡ 0
+            ctx_ok ← true
+        }
+        catch msg {
+            err_ctx ← msg
+        }
+
+        assert err_ctx.is_empty()
+        assert ctx_ok
+
+        mut encode.CodeBuf buf ← encode.new_code_buf()
+        mut string err_func ← ""
+
+        do {
+            select_int.select_int_func(mut buf, vf_int, lf_int, vrp_int, slot_only_vfp, empty, win64)
+        }
+        catch msg {
+            err_func ← msg
+        }
+
+        assert err_func.contains("FP callee-saved frame slot is unsupported")
         assert buf.bytes.is_empty()
     }
 }
