@@ -57,6 +57,8 @@ pub mod process;
 pub(crate) mod process_pool;
 /// Shared Unix command-queue wakeup, drain/recheck, and shutdown coordination over reactors.
 pub(crate) mod reactor_wake;
+/// Cancellable source readiness subscriptions, wait sets, and lock-safe wake batches.
+pub mod readiness;
 /// Owner-local generational registration table with an intrusive deduplicated FIFO ready queue.
 pub(crate) mod ready_queue;
 /// Console byte/text I/O, terminal size/raw/key controls, and terminal/EOF probes for
