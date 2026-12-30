@@ -156,6 +156,8 @@ pub(super) struct DispatchDeclarationMaps {
     pub(super) conversion_rows: FxHashMap<ConversionPair, DefId>,
     /// (Owner definition, method name) → direct method target, including imported aliases.
     pub(super) method_targets: FxHashMap<(DefId, Symbol), MethodTarget>,
+    /// Method definitions (local and linked imported) whose declared return type is optional.
+    pub(super) optional_return_methods: FxHashSet<DefId>,
     /// Struct definition → its local post-construction `creo` method, when declared.
     pub(super) creo_hooks: FxHashMap<DefId, DefId>,
     /// Contract definition → ordered, reachable (struct definition, receiver type) cases.
@@ -1122,10 +1124,11 @@ impl<'a> LoweringContextCollector<'a> {
     /// Register the package linker’s synthetic targets for imported nominal methods.
     ///
     /// Ordinary calls are rewritten into synthetic definition calls before MIR lowering. A
-    /// `SinkInto` node remains an operator so lowering can make its error channel fatal; it needs
-    /// the same direct target in order to avoid reverting to an unavailable provider call. The
-    /// optional identity metadata is absent for plain single-file analysis, and generic imported
-    /// methods remain on the existing provider/instantiation path.
+    /// `SinkInto` node remains an operator so lowering can make its error channel fatal, and an
+    /// optional-chain call (`maybe?method(...)`) stays a guarded call until lowering; both need
+    /// the direct method target in order to avoid reverting to an unavailable provider call or a
+    /// non-callable member value. The optional identity metadata is absent for plain single-file
+    /// analysis.
     fn record_imported_linked_method_targets(&mut self, unit: AnalyzedModuleApplicationView<'_>) {
         let Some(package_identities) = unit.package_import_identities else {
             return;
@@ -1156,12 +1159,9 @@ impl<'a> LoweringContextCollector<'a> {
                     .and_then(|def| unit.resolver.get_symbol(def))
                     .map(|symbol| symbol.name),
             );
-        for (owner_def, _, methods, type_params) in
+        for (owner_def, _, methods, _type_params) in
             bindings.flat_map(|binding| unit.resolver.imported_file_structs_for_namespace(binding))
         {
-            if !type_params.is_empty() {
-                continue;
-            }
             let Some(receiver_ty) = self.validation.types.find_struct(owner_def) else {
                 continue;
             };
@@ -1183,6 +1183,15 @@ impl<'a> LoweringContextCollector<'a> {
                     .insert((owner_def, method.surface_name), target);
                 let (return_ty, error_ty) =
                     imported_method_call_signature(self.validation.types.as_table(), &method.sig);
+                if self
+                    .validation
+                    .types
+                    .as_table()
+                    .nullable_inner(return_ty)
+                    .is_some()
+                {
+                    self.dispatch.optional_return_methods.insert(target_def);
+                }
                 self.callables
                     .function_async
                     .insert(target_def, method.sig.is_async);
@@ -1473,6 +1482,15 @@ impl<'a> LoweringContextCollector<'a> {
         if let Some(return_ty) = method.func.ret_ty {
             // Method signatures use the same storage law as assembled MIR functions.
             let return_ty = super::return_storage_ty(self.validation.types.as_table(), return_ty);
+            if self
+                .validation
+                .types
+                .as_table()
+                .nullable_inner(return_ty)
+                .is_some()
+            {
+                self.dispatch.optional_return_methods.insert(method.def_id);
+            }
             let params = std::iter::once(HirParamSignatureProxy { ty: receiver_ty, optional: false }).chain(
                 method
                     .func

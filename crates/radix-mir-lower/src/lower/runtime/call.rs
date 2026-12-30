@@ -1193,6 +1193,105 @@ impl FunctionBuilder<'_> {
         self.terminate_current(MirTerminatorKind::Unreachable, span);
         self.finish_call_success(ok_block, destination, ty, span)
     }
+    /// Lower an optional-chain struct method call (`maybe?method(args...)`) by branching on nil,
+    /// unwrapping the receiver to its concrete nominal type on the present arm, and emitting a
+    /// normal definition call so validation, generic instantiation, error propagation, and
+    /// backend lowering all see the real receiver type and call statement.
+    pub(super) fn lower_option_chain_method_call(
+        &mut self,
+        object: &HirExpression,
+        method: Symbol,
+        target: MethodTarget,
+        args: &[HirCallArg],
+        conversion: Option<DefId>,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let object_ty = object.ty?;
+        let object_payload_ty = self.method_receiver_payload_id(object_ty);
+        let Type::Option(inner) = *self.types.get(object_payload_ty) else {
+            return None;
+        };
+        let result_ty = self.expr_ty(expr)?;
+        let (call_ret_ty, wrap_some) = if self
+            .context
+            .frozen
+            .dispatch
+            .optional_return_methods
+            .contains(&target.def_id)
+        {
+            (result_ty, false)
+        } else if let Some(inner_ret) = self.types.nullable_inner(result_ty.semantic_id()) {
+            (MirType::semantic(inner_ret), true)
+        } else {
+            (result_ty, false)
+        };
+        let base_val = self.lower_expr_value(object)?;
+        let base_ty = MirType::semantic(object_payload_ty);
+        let base = self.assign_temp(MirValueKind::Operand(base_val), base_ty, expr.span);
+        let result = self.push_temp(result_ty, expr.span);
+        let result_place = MirPlace::temp(result);
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let is_nil = self.assign_temp(
+            MirValueKind::Unary { op: MirUnOp::IsNil, operand: base.clone() },
+            bool_ty,
+            object.span,
+        );
+        let absent_id = self.fresh_block(expr.span);
+        let present_id = self.fresh_block(expr.span);
+        let join_id = self.fresh_block(expr.span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_nil, then_block: absent_id, else_block: present_id },
+            expr.span,
+        );
+
+        self.switch_to(absent_id);
+        let none = self.assign_temp(MirValueKind::Option(MirOptionOp::None), result_ty, expr.span);
+        self.assign(result_place.clone(), none, result_ty, expr.span);
+        let absent_reaches = self.terminate_open_current(MirTerminatorKind::Goto(join_id), expr.span);
+
+        self.switch_to(present_id);
+        let unwrapped = self.assign_temp(
+            MirValueKind::Option(MirOptionOp::Unwrap { value: base, mode: MirOptionUnwrapMode::Assume }),
+            MirType::semantic(inner),
+            object.span,
+        );
+        let mut object_inner = object.clone();
+        object_inner.ty = Some(inner);
+        let mut present_reaches = false;
+        if let Some(rest_args) = self.lower_method_call_args(target.def_id, &object_inner, args, expr.span) {
+            let mut call_args = Vec::with_capacity(rest_args.len() + 1);
+            call_args.push(unwrapped);
+            call_args.extend(rest_args);
+            let call_expr = HirExpression {
+                id: expr.id,
+                kind: HirExpressionKind::MethodCall(Box::new(object_inner), method, Vec::new(), args.to_vec(), None),
+                ty: Some(call_ret_ty.semantic_id()),
+                span: expr.span,
+            };
+            if let Some(call_result) =
+                self.lower_definition_call(target.def_id, Vec::new(), call_args, conversion, 1, &call_expr)
+            {
+                let value = if wrap_some {
+                    self.assign_temp(MirValueKind::Option(MirOptionOp::Some(call_result)), result_ty, expr.span)
+                } else {
+                    call_result
+                };
+                self.assign(result_place, value, result_ty, expr.span);
+                present_reaches = self.terminate_open_current(MirTerminatorKind::Goto(join_id), expr.span);
+            } else if self.current_is_open() {
+                return None;
+            }
+        } else if self.current_is_open() {
+            return None;
+        }
+
+        if absent_reaches || present_reaches {
+            self.switch_to(join_id);
+        } else {
+            self.seal_unreachable(join_id, expr.span);
+        }
+        Some(MirOperand::Temp(result))
+    }
 }
 
 #[cfg(all(test, feature = "private-tests"))]
