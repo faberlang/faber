@@ -206,7 +206,7 @@ fn align_up(signed value, signed align) → signed {
 
 fn all_bytes_zero(list<signed> bytes) → bool {
     for from bytes let b {
-        if (b ∧ 0xFF) ≢ 0 ∴ false
+        if b ∧ 0xFF ≢ 0 then return false
     }
 
     return true
@@ -277,7 +277,9 @@ fn compute_body_alloc_bytes(frame.FramePlan fp, signed saved_count) → signed �
         if slot.kind ∈ [frame.FrameSlotKind.OutgoingArgs, frame.FrameSlotKind.LocalStorage, frame.FrameSlotKind.Spill] {
             let signed slot_end ← slot.offset_bytes + slot.size_bytes
 
-            if slot_end ≻ body_end then body_end ← slot_end
+            if slot_end ≻ body_end {
+                body_end ← slot_end
+            }
         }
     }
 
@@ -366,7 +368,7 @@ fn index_call_abis(call_abi.NativeCallAbiPlan ap) → map<signed, call_abi.Nativ
 
 fn find_import_decl(list<calls.RuntimeImportDecl> imports, signed symbol_id) → calls.RuntimeImportDecl ∪ none {
     for from imports let d {
-        if d.symbol.id ≡ symbol_id ∴ d
+        if d.symbol.id ≡ symbol_id then return d
     }
 
     return null
@@ -504,7 +506,7 @@ fn place_one_data_def(DataObjectDef def, storage.DataSymbolDecl decl, set<string
     let list<signed> payload ← when def.bytes.is_empty() then zero_bytes(decl.size_bytes) else def.bytes
 
     if def.readonly {
-        reject ¬ def.relocs.is_empty() throw "readonly data symbol `§` cannot carry writable data relocations"(def.sym_name)
+        require def.relocs.is_empty() throw "readonly data symbol `§` cannot carry writable data relocations"(def.sym_name)
         b.rodata_align ← b.rodata_align ⊔ align
         let signed off ← append_padded(mut b.rodata, payload, align)
         b.defined.append(elf.DefinedSym { name ← def.sym_name, section ← elf.SectionKind.Rodata, offset ← off, size ← decl.size_bytes, global ← def.global })
@@ -559,7 +561,9 @@ fn check_call_abi_supported(call_abi.NativeCallSiteAbi site) → void ⇥ string
         match loc {
             case call_abi.AbiLocation.Fp let ?, name then throw "x86-64 verified call ABI slice does not support FP/vector arg `§`"(name)
             case call_abi.AbiLocation.HiddenOutPtr let reg then throw "x86-64 verified call ABI slice does not support hidden out-pointer in `§`"(reg.name)
-            case call_abi.AbiLocation.Stack let ?, byte_size, ? then require byte_size ≽ 8 throw "x86-64 outgoing stack arg slot (§ bytes) is narrower than the 8-byte SysV stack store"(byte_size)
+            case call_abi.AbiLocation.Stack let ?, byte_size, ? {
+                require byte_size ≽ 8 throw "x86-64 outgoing stack arg slot (§ bytes) is narrower than the 8-byte SysV stack store"(byte_size)
+            }
             case _ {}
         }
     }
@@ -703,7 +707,9 @@ fn val_to_copy_loc(IsaAbiLoc loc) → isa_copies.Location {
 fn transfer_uses_reg(list<isa_copies.ParallelCopy> transfers, signed reg_id) → bool {
     for from transfers let t {
         if ¬ isa_copies.loc_eq(t.src, t.dst) {
-            if (t.src.kind ≡ isa_copies.LocationKind.Register and t.src.index ≡ reg_id) or (t.dst.kind ≡ isa_copies.LocationKind.Register and t.dst.index ≡ reg_id) ∴ true
+            if (t.src.kind ≡ isa_copies.LocationKind.Register and t.src.index ≡ reg_id) or (t.dst.kind ≡ isa_copies.LocationKind.Register and t.dst.index ≡ reg_id) {
+                return true
+            }
         }
     }
 

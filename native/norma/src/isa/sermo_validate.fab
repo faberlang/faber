@@ -29,7 +29,9 @@ fn base_height(State st) → signed {
 fn clear_frame(mut State st) → void {
     let signed base ← base_height(st)
 
-    for ∞ while st.stack.length() ≻ base { let _ ? ← st.stack.remove_last() }
+    for ∞ while st.stack.length() ≻ base {
+        let _ ? ← st.stack.remove_last()
+    }
 }
 
 fn pop(mut State st, plan_ir.Width want) → void ⇥ string {
@@ -66,7 +68,9 @@ fn check_call(mut State st, signed index) → void ⇥ string {
         pop(mut st, sig.params[i])
     }
 
-    for from sig.results let ty { st.stack.append(ty) }
+    for from sig.results let ty {
+        st.stack.append(ty)
+    }
 }
 
 fn check_return(mut State st) → void ⇥ string {
@@ -81,7 +85,9 @@ fn check_return(mut State st) → void ⇥ string {
 }
 
 fn open_frame(mut State st, bool is_loop) → void ⇥ string {
-    if ¬ is_loop then pop(mut st, plan_ir.Width.I32)
+    if ¬ is_loop {
+        pop(mut st, plan_ir.Width.I32)
+    }
 
     st.frames.append(Frame { is_loop ← is_loop, base ← st.stack.length(), seen_else ← false })
 }
@@ -145,42 +151,44 @@ fn instruction(mut State st, plan_ir.Step step) → void ⇥ string {
 
     if st.terminated {
         match step {
-            case Else { }
-            case End { }
+            case Else {}
+            case End {}
             case _ then throw "instruction after terminating instruction"
         }
     }
 
     match step {
-        case Get let index { st.stack.append(local_type(st.body, index)) }
+        case Get let index then st.stack.append(local_type(st.body, index))
         case Set let index {
             let plan_ir.Width ty ← local_type(st.body, index)
             pop(mut st, ty)
         }
-        case ConstI32 let ? { st.stack.append(plan_ir.Width.I32) }
-        case ConstI64 let ? { st.stack.append(plan_ir.Width.I64) }
-        case Invoke let index { check_call(mut st, index) }
-        case If { open_frame(mut st, false) }
-        case Loop { open_frame(mut st, true) }
-        case Else { check_else(mut st) }
-        case End { check_end(mut st) }
-        case Finish { check_return(mut st) }
+        case ConstI32 let ? then st.stack.append(plan_ir.Width.I32)
+        case ConstI64 let ? then st.stack.append(plan_ir.Width.I64)
+        case Invoke let index then check_call(mut st, index)
+        case If then open_frame(mut st, false)
+        case Loop then open_frame(mut st, true)
+        case Else then check_else(mut st)
+        case End then check_end(mut st)
+        case Finish then check_return(mut st)
         case Abort {
             clear_frame(mut st)
             st.terminated ← true
         }
-        case Br let depth { check_br(mut st, depth) }
-        case EqualI32 { numeric(mut st, step) }
-        case NotEqualI32 { numeric(mut st, step) }
-        case Wrap { numeric(mut st, step) }
-        case Extend { numeric(mut st, step) }
+        case Br let depth then check_br(mut st, depth)
+        case EqualI32 then numeric(mut st, step)
+        case NotEqualI32 then numeric(mut st, step)
+        case Wrap then numeric(mut st, step)
+        case Extend then numeric(mut st, step)
     }
 }
 
 fn check_body(plan_ir.VerifiedPlan plan, plan_ir.Body body) → void ⇥ string {
     mut State st ← State { plan ← plan, body ← body }
 
-    for from body.steps let step { instruction(mut st, step) }
+    for from body.steps let step {
+        instruction(mut st, step)
+    }
 
     require st.finished throw "missing final end"
 }
@@ -196,7 +204,9 @@ fn check(plan_ir.VerifiedPlan plan) → void ⇥ string {
         names.add(item.name)
     }
 
-    for from plan.functions let body { check_body(plan, body) }
+    for from plan.functions let body {
+        check_body(plan, body)
+    }
 }
 
 +++ faber test

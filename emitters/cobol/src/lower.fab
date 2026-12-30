@@ -152,7 +152,6 @@ class Lower {
     }
 
     # ----- Units ----------------------------------------------------------
-
     fn lower_function(signed fn_node, state.FnInfo info) → string {
         let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, fn_node)
         let list<signed> pnodes ← hir.kids_or_empty(self.ctx.tree, ks[3])
@@ -193,7 +192,7 @@ class Lower {
             self.u.emit("MOVE 0 TO R-PRESENT")
         }
 
-        if ¬hir.is_nil(self.ctx.tree, ks[7]) {
+        if ¬ hir.is_nil(self.ctx.tree, ks[7]) {
             self.lower_block(ks[7])
         }
 
@@ -266,7 +265,7 @@ class Lower {
             if self.has_err() then return
         }
 
-        if ¬hir.is_nil(self.ctx.tree, ks[2]) {
+        if ¬ hir.is_nil(self.ctx.tree, ks[2]) {
             let signed tail ← ks[2]
             self.u.begin_statement()
             let signed tail_ty ← hir.expr_ty(self.ctx.tree, tail)
@@ -289,7 +288,7 @@ class Lower {
         self.u.indent ← self.u.indent + 1
         self.lower_block(block_node)
 
-        if ¬self.has_err() and self.u.lines.length() ≡ mark {
+        if ¬ self.has_err() and self.u.lines.length() ≡ mark {
             self.u.emit("CONTINUE")
         }
 
@@ -314,14 +313,13 @@ class Lower {
             if self.has_err() then return
         }
 
-        if ¬hir.is_nil(self.ctx.tree, ks[2]) {
+        if ¬ hir.is_nil(self.ctx.tree, ks[2]) {
             self.u.begin_statement()
             self.lower_effect(ks[2])
         }
     }
 
     # ----- Statements -----------------------------------------------------
-
     fn lower_statement(signed stmt_node) → void {
         self.u.begin_statement()
         let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, stmt_node)
@@ -333,14 +331,14 @@ class Lower {
         let list<signed> kks ← hir.kids_or_empty(self.ctx.tree, kind)
 
         switch tag {
-            case "pass" { return }
-            case "expr" { self.lower_effect(kks[1]) }
-            case "local-statement" { self.lower_local(kks[1]) }
-            case "return" { self.lower_return(kks[1]) }
-            case "break" { self.lower_jump(kks, "targeted break", "EXIT PERFORM") }
-            case "continue" { self.lower_jump(kks, "targeted continue", "EXIT PERFORM CYCLE") }
-            case "inc-dec" { self.lower_inc_dec(kks[1], sexp.text(self.ctx.tree, kks[2])) }
-            default { self.fail_statement_tag(tag) }
+            case "pass" then return
+            case "expr" then self.lower_effect(kks[1])
+            case "local-statement" then self.lower_local(kks[1])
+            case "return" then self.lower_return(kks[1])
+            case "break" then self.lower_jump(kks, "targeted break", "EXIT PERFORM")
+            case "continue" then self.lower_jump(kks, "targeted continue", "EXIT PERFORM CYCLE")
+            case "inc-dec" then self.lower_inc_dec(kks[1], sexp.text(self.ctx.tree, kks[2]))
+            default then self.fail_statement_tag(tag)
         }
     }
 
@@ -415,7 +413,7 @@ class Lower {
         let string raw ← hir.unquote_string(self.ctx.tree, ks[2])
         let signed init_expr ← ks[4]
         let bool is_mut ← hir.parse_bool_atom(self.ctx.tree, ks[5])
-        let signed ty_id ← when ¬hir.is_nil(self.ctx.tree, ks[3]) then hir.parse_int_atom(self.ctx.tree, ks[3]) else hir.expr_ty(self.ctx.tree, init_expr)
+        let signed ty_id ← when ¬ hir.is_nil(self.ctx.tree, ks[3]) then hir.parse_int_atom(self.ctx.tree, ks[3]) else hir.expr_ty(self.ctx.tree, init_expr)
 
         if ty_id ≺ 0 {
             self.u.fail_unsupported("untyped local")
@@ -457,7 +455,7 @@ class Lower {
 
         if self.has_err() then return
 
-        self.u.options["§"(def_id)] ← state.OptionVar { payload ← name, presence ← presence, cell ← cell, read_only ← ¬is_mut }
+        self.u.options["§"(def_id)] ← state.OptionVar { payload ← name, presence ← presence, cell ← cell, read_only ← ¬ is_mut }
     }
 
     fn lower_scalar_local(signed def_id, string raw, bool is_mut, signed ty_id, signed init_expr) → void {
@@ -512,7 +510,7 @@ class Lower {
             return
         }
 
-        if ¬hir.is_nil(self.ctx.tree, val_node) {
+        if ¬ hir.is_nil(self.ctx.tree, val_node) {
             if self.u.ret.kind ≡ types.CELL_VOID {
                 self.u.fail_not_yet("return value from a vacuum function")
                 return
@@ -532,9 +530,8 @@ class Lower {
     }
 
     # ----- Effects & Control Flow ----------------------------------------
-
     fn lower_if_effect(list<signed> ks) → void {
-        if ¬hir.is_nil(self.ctx.tree, ks[3]) {
+        if ¬ hir.is_nil(self.ctx.tree, ks[3]) {
             self.u.fail_not_yet("conditional with a catch clause")
             return
         }
@@ -551,17 +548,19 @@ class Lower {
         let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
 
         switch tag {
-            case "assign" { self.lower_assign(ks[1], ks[2]) }
-            case "if" { self.lower_if_effect(ks) }
-            case "while" { self.while_loop(ks[1], ks[2]) }
-            case "for" { self.range_loop(expr_node) }
-            case "for-lockstep" { self.range_lockstep_loop(expr_node) }
-            case "match" { self.lower_switch(ks[1], ks[2]) }
-            case "assert" { self.lower_assert(ks[1], ks[2]) }
-            case "sink-into" { self.lower_sink(ks) }
-            case "call" { let state.CallResult ? ← self.lower_call(expr_node) }
-            case "block-expr" { self.lower_block(ks[1]) }
-            default { self.u.fail_not_yet(tag) }
+            case "assign" then self.lower_assign(ks[1], ks[2])
+            case "if" then self.lower_if_effect(ks)
+            case "while" then self.while_loop(ks[1], ks[2])
+            case "for" then self.range_loop(expr_node)
+            case "for-lockstep" then self.range_lockstep_loop(expr_node)
+            case "match" then self.lower_switch(ks[1], ks[2])
+            case "assert" then self.lower_assert(ks[1], ks[2])
+            case "sink-into" then self.lower_sink(ks)
+            case "call" {
+                let state.CallResult ? ← self.lower_call(expr_node)
+            }
+            case "block-expr" then self.lower_block(ks[1])
+            default then self.u.fail_not_yet(tag)
         }
     }
 
@@ -639,7 +638,7 @@ class Lower {
 
         if ks.length() ≺ 3 then return false
 
-        return hir.kids_or_empty(self.ctx.tree, ks[1]).length() ≻ 1 or ¬hir.is_nil(self.ctx.tree, ks[2])
+        return hir.kids_or_empty(self.ctx.tree, ks[1]).length() ≻ 1 or ¬ hir.is_nil(self.ctx.tree, ks[2])
     }
 
     fn if_statement(signed cond_expr, signed then_block, signed else_block) → void {
@@ -705,7 +704,7 @@ class Lower {
 
         mut string msg_piece ← ""
 
-        if ¬hir.is_nil(self.ctx.tree, msg_node) {
+        if ¬ hir.is_nil(self.ctx.tree, msg_node) {
             msg_piece ← self.text_piece(hir.strip(self.ctx.tree, msg_node))
 
             if self.has_err() then return
@@ -725,7 +724,6 @@ class Lower {
     }
 
     # ----- Switch / Match -------------------------------------------------
-
     fn lower_switch(signed subjects_node, signed arms_node) → void {
         let list<signed> sks ← hir.kids_or_empty(self.ctx.tree, subjects_node)
 
@@ -770,14 +768,14 @@ class Lower {
 
         let list<signed> aks ← hir.kids_or_empty(self.ctx.tree, arms_node)
 
-        if ¬self.check_switch_duplicates(aks) then return
+        if ¬ self.check_switch_duplicates(aks) then return
 
         self.u.emit("EVALUATE §"(operand))
         self.u.indent ← self.u.indent + 1
         self.emit_switch_arms(aks)
         self.u.indent ← self.u.indent - 1
 
-        if ¬self.has_err() {
+        if ¬ self.has_err() {
             self.u.emit("END-EVALUATE")
         }
     }
@@ -854,13 +852,15 @@ class Lower {
             self.u.begin_statement()
             self.lower_effect(arm_ks[2])
 
-            if ¬self.has_err() and self.u.lines.length() ≡ mark {
+            if ¬ self.has_err() and self.u.lines.length() ≡ mark {
                 self.u.emit("CONTINUE")
             }
 
             self.u.indent ← self.u.indent - 1
 
-            if self.has_err() or catch_all then return
+            if self.has_err() or catch_all {
+                return
+            }
         }
     }
 
@@ -872,7 +872,9 @@ class Lower {
 
         let string digits ← sexp.text(self.ctx.tree, sexp.kids_of(self.ctx.tree, lnode)[1])
 
-        if ¬negated or digits ≡ "0" then return digits
+        if ¬ negated or digits ≡ "0" {
+            return digits
+        }
 
         return "-§"(digits)
     }
@@ -900,10 +902,10 @@ class Lower {
         let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, pat_node)
 
         switch tag {
-            case "wildcard" { return "OTHER" }
-            case "literal" { return self.arm_literal_test(ks[1], false) }
-            case "negated-literal" { return self.arm_literal_test(ks[1], true) }
-            case "variant" { return self.arm_variant_test(ks) }
+            case "wildcard" then return "OTHER"
+            case "literal" then return self.arm_literal_test(ks[1], false)
+            case "negated-literal" then return self.arm_literal_test(ks[1], true)
+            case "variant" then return self.arm_variant_test(ks)
             case "or" {
                 self.u.fail_not_yet("match alternatives")
                 return ""
@@ -916,12 +918,11 @@ class Lower {
     }
 
     # ----- Ternary --------------------------------------------------------
-
     fn ternary(signed expr_node, bool is_bool) → string {
         let signed k ← hir.expr_kind(self.ctx.tree, expr_node)
         let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, k)
 
-        if ks.length() ≺ 5 or ¬hir.is_nil(self.ctx.tree, ks[3]) or hir.is_nil(self.ctx.tree, ks[4]) {
+        if ks.length() ≺ 5 or ¬ hir.is_nil(self.ctx.tree, ks[3]) or hir.is_nil(self.ctx.tree, ks[4]) {
             self.u.fail_not_yet("conditional expression without both branches")
             return ""
         }
@@ -971,21 +972,21 @@ class Lower {
         if is_bool {
             let string test ← self.cond(tail)
 
-            if ¬self.has_err() {
+            if ¬ self.has_err() {
                 self.u.emit("IF § MOVE 1 TO § ELSE MOVE 0 TO § END-IF"(test, result, result))
             }
         }
         elif exact {
             let string val ← self.exact_value(tail)
 
-            if ¬self.has_err() {
+            if ¬ self.has_err() {
                 self.u.emit("MOVE § TO §"(val, result))
             }
         }
         else {
             let string val ← self.arith(tail)
 
-            if ¬self.has_err() {
+            if ¬ self.has_err() {
                 self.u.compute_into(result, val)
             }
         }
@@ -994,7 +995,6 @@ class Lower {
     }
 
     # ----- Stores & Expressions ------------------------------------------
-
     fn store(string dest, types.Cell cell, signed expr_node) → void {
         let signed expr ← hir.strip(self.ctx.tree, expr_node)
 
@@ -1010,7 +1010,7 @@ class Lower {
         elif cell.kind ≡ types.CELL_ENUM {
             let string val ← self.enum_operand(expr)
 
-            if ¬self.has_err() {
+            if ¬ self.has_err() {
                 self.u.emit("MOVE § TO §"(val, dest))
             }
         }
@@ -1026,7 +1026,7 @@ class Lower {
 
         let string fitted ← self.u.exact_fit(cell, val)
 
-        if ¬self.has_err() {
+        if ¬ self.has_err() {
             self.u.emit("MOVE § TO §"(fitted, dest))
         }
     }
@@ -1039,15 +1039,15 @@ class Lower {
 
         let string val ← self.ring(expr, wrap_w)
 
-        if ¬self.has_err() {
+        if ¬ self.has_err() {
             self.u.emit("MOVE § TO §"(val, dest))
         }
     }
 
     fn store_int(string dest, types.Cell cell, signed expr) → void {
-        let bool fused ← cell.policy ≡ types.POL_TRAP and ¬cell.is_wide() and types.can_fuse_trapping_int_store(self.ctx.tree, self.ctx.type_nodes, expr)
+        let bool fused ← cell.policy ≡ types.POL_TRAP and ¬ cell.is_wide() and types.can_fuse_trapping_int_store(self.ctx.tree, self.ctx.type_nodes, expr)
 
-        if cell.is_wide() or (self.exact_expr(expr) and ¬fused) {
+        if cell.is_wide() or (self.exact_expr(expr) and ¬ fused) {
             self.store_exact_int(dest, cell, expr)
             return
         }
@@ -1235,19 +1235,19 @@ class Lower {
         let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
 
         switch tag {
-            case "literal" { return self.arith_literal(ks[1]) }
-            case "path" { return self.arith_path(hir.decode_def_id(self.ctx.tree, ks[1])) }
-            case "unary" { return self.arith_unary(expr, sexp.text(self.ctx.tree, ks[1]), ks[2]) }
+            case "literal" then return self.arith_literal(ks[1])
+            case "path" then return self.arith_path(hir.decode_def_id(self.ctx.tree, ks[1]))
+            case "unary" then return self.arith_unary(expr, sexp.text(self.ctx.tree, ks[1]), ks[2])
             case "binary" {
-                if ¬self.refuse_wrapping_intermediate(expr) then return ""
+                if ¬ self.refuse_wrapping_intermediate(expr) then return ""
 
                 return self.binary(sexp.text(self.ctx.tree, ks[1]), ks[2], ks[3])
             }
-            case "conversion" { return self.lower_convert(expr) }
-            case "field" { return self.arith_field(expr) }
-            case "if" { return self.ternary(expr, false) }
-            case "reduction" { return self.range_reduction(expr) }
-            case "call" { return self.arith_call(expr) }
+            case "conversion" then return self.lower_convert(expr)
+            case "field" then return self.arith_field(expr)
+            case "if" then return self.ternary(expr, false)
+            case "reduction" then return self.range_reduction(expr)
+            case "call" then return self.arith_call(expr)
             default {
                 self.u.fail_not_yet(tag)
                 return ""
@@ -1288,7 +1288,7 @@ class Lower {
 
     fn arith_unary(signed expr, string op, signed inner) → string {
         if op ≡ "neg" {
-            if ¬self.refuse_wrapping_intermediate(expr) then return ""
+            if ¬ self.refuse_wrapping_intermediate(expr) then return ""
 
             let string val ← self.arith(inner)
 
@@ -1322,7 +1322,9 @@ class Lower {
 
         if self.has_err() then return ""
 
-        if cr.cell.kind ≡ types.CELL_INT and ¬cr.has_presence then return cr.temp
+        if cr.cell.kind ≡ types.CELL_INT and ¬ cr.has_presence {
+            return cr.temp
+        }
 
         self.u.fail_unsupported("non-integer call result in arithmetic")
         return ""
@@ -1332,7 +1334,7 @@ class Lower {
         if to_cell.policy ≡ types.POL_TRAP {
             let bool lossless ← from_cell.has_range() and to_cell.has_range() and types.range_low(from_cell.width) ≽ types.range_low(to_cell.width) and types.range_high(from_cell.width) ≼ types.range_high(to_cell.width)
 
-            if ¬lossless {
+            if ¬ lossless {
                 self.u.fail_not_yet("narrowing conversion into a trapping integer")
                 return ""
             }
@@ -1346,7 +1348,7 @@ class Lower {
     fn lower_convert(signed expr) → string {
         let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, hir.expr_kind(self.ctx.tree, expr))
 
-        if ks.length() ≺ 7 or ¬hir.is_nil(self.ctx.tree, ks[4]) or ¬hir.is_nil(self.ctx.tree, ks[5]) or ¬hir.is_nil(self.ctx.tree, ks[6]) {
+        if ks.length() ≺ 7 or ¬ hir.is_nil(self.ctx.tree, ks[4]) or ¬ hir.is_nil(self.ctx.tree, ks[5]) or ¬ hir.is_nil(self.ctx.tree, ks[6]) {
             self.u.fail_not_yet("conversion other than integer to integer")
             return ""
         }
@@ -1372,7 +1374,7 @@ class Lower {
             return ""
         }
 
-        if ¬to_cell.is_int() or ¬from_cell.is_int() {
+        if ¬ to_cell.is_int() or ¬ from_cell.is_int() {
             self.u.fail_not_yet("conversion other than integer to integer")
             return ""
         }
@@ -1388,7 +1390,9 @@ class Lower {
         let signed k ← hir.expr_kind(self.ctx.tree, expr)
         let string tag ← hir.head_sym(self.ctx.tree, k)
 
-        if tag ≢ "binary" and tag ≢ "unary" then return 0
+        if tag ≢ "binary" and tag ≢ "unary" {
+            return 0
+        }
 
         let signed ty ← hir.expr_ty(self.ctx.tree, expr)
 
@@ -1396,7 +1400,9 @@ class Lower {
 
         let types.Cell c ← self.cell_of_ty(ty)
 
-        if c.kind ≡ types.CELL_INT and c.policy ≡ types.POL_WRAP then return c.width
+        if c.kind ≡ types.CELL_INT and c.policy ≡ types.POL_WRAP {
+            return c.width
+        }
 
         return 0
     }
@@ -1414,7 +1420,7 @@ class Lower {
         let string op ← sexp.text(self.ctx.tree, ks[1])
 
         if op ≢ "add" and op ≢ "sub" and op ≢ "mul" {
-            if ¬self.refuse_wrapping_intermediate(expr) then return ""
+            if ¬ self.refuse_wrapping_intermediate(expr) then return ""
 
             return self.arith(expr)
         }
@@ -1436,14 +1442,16 @@ class Lower {
         let string tag ← hir.head_sym(self.ctx.tree, k)
         let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, k)
 
-        if tag ≡ "unary" and ks.length() ≽ 3 and (sexp.text(self.ctx.tree, ks[1])) ≡ "neg" {
+        if tag ≡ "unary" and ks.length() ≽ 3 and sexp.text(self.ctx.tree, ks[1]) ≡ "neg" {
             let string inner ← self.ring_operand(ks[2], width)
             return when self.has_err() then "" else self.u.reduce("(0 - §)"(inner), width)
         }
 
-        if tag ≡ "binary" and ks.length() ≽ 4 then return self.ring_binary(expr, ks, width)
+        if tag ≡ "binary" and ks.length() ≽ 4 {
+            return self.ring_binary(expr, ks, width)
+        }
 
-        if ¬self.refuse_wrapping_intermediate(expr) then return ""
+        if ¬ self.refuse_wrapping_intermediate(expr) then return ""
 
         return self.arith(expr)
     }
@@ -1503,7 +1511,7 @@ class Lower {
         self.u.indent ← self.u.indent + 1
         let string fb ← self.arith(right)
 
-        if ¬self.has_err() {
+        if ¬ self.has_err() {
             self.u.compute_into(value, fb)
         }
 
@@ -1524,10 +1532,10 @@ class Lower {
         if lit ⊭ none {
             let i128 lv ↤ lit
 
-            if lv ≻ (0 ↦ i128) {
+            if lv ≻ 0 ↦ i128 {
                 wrong_sign ← "§ < 0"(rem)
             }
-            elif lv ≺ (0 ↦ i128) {
+            elif lv ≺ 0 ↦ i128 {
                 wrong_sign ← "§ > 0"(rem)
             }
         }
@@ -1542,11 +1550,12 @@ class Lower {
     }
 
     # ----- Optional Integers ---------------------------------------------
-
     fn is_nil_literal(signed expr_node) → bool {
         let signed k ← hir.expr_kind(self.ctx.tree, hir.strip(self.ctx.tree, expr_node))
 
-        if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "literal" then return false
+        if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "literal" {
+            return false
+        }
 
         let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
 
@@ -1556,7 +1565,9 @@ class Lower {
     fn is_int_literal(signed expr_node) → bool {
         let signed k ← hir.expr_kind(self.ctx.tree, expr_node)
 
-        if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "literal" then return false
+        if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "literal" {
+            return false
+        }
 
         let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
 
@@ -1571,7 +1582,7 @@ class Lower {
         if src_is_trap_int {
             self.store(dest, cell, src)
 
-            if ¬self.has_err() {
+            if ¬ self.has_err() {
                 self.u.emit("MOVE 1 TO §"(presence))
             }
         }
@@ -1586,7 +1597,7 @@ class Lower {
             self.u.indent ← self.u.indent - 1
             self.u.emit("END-IF")
 
-            if ¬self.has_err() {
+            if ¬ self.has_err() {
                 self.u.emit("MOVE § TO §"(opt.tag, presence))
             }
         }
@@ -1628,7 +1639,9 @@ class Lower {
 
         if tag ≡ "reduction" then return self.optional_range_reduction(expr)
 
-        if tag ≡ "path" and ks.length() ≽ 2 then return self.optional_path(hir.decode_def_id(self.ctx.tree, ks[1]))
+        if tag ≡ "path" and ks.length() ≽ 2 {
+            return self.optional_path(hir.decode_def_id(self.ctx.tree, ks[1]))
+        }
 
         if tag ≡ "call" then return self.optional_call(expr)
 
@@ -1663,9 +1676,11 @@ class Lower {
     fn optional_call(signed expr) → state.OptPair {
         let state.CallResult cr ← self.lower_call(expr)
 
-        if ¬self.has_err() and cr.has_presence then return state.OptPair { value ← cr.temp, tag ← cr.presence }
+        if ¬ self.has_err() and cr.has_presence {
+            return state.OptPair { value ← cr.temp, tag ← cr.presence }
+        }
 
-        if ¬self.has_err() {
+        if ¬ self.has_err() {
             self.u.fail_not_yet("optional value")
         }
 
@@ -1673,13 +1688,12 @@ class Lower {
     }
 
     # ----- Conditions -----------------------------------------------------
-
     fn cond_type_check(list<signed> ks) → string ∪ none {
         if ks.length() ≺ 4 then return null
 
         let signed chk_ty ← hir.parse_int_atom(self.ctx.tree, ks[3])
 
-        if ¬types.is_primitive_none(self.ctx.tree, self.ctx.type_nodes, chk_ty) then return null
+        if ¬ types.is_primitive_none(self.ctx.tree, self.ctx.type_nodes, chk_ty) then return null
 
         let state.OptPair opt ← self.optional_integer(ks[2])
 
@@ -1690,14 +1704,18 @@ class Lower {
     }
 
     fn cond_literal(list<signed> ks) → string ∪ none {
-        if ks.length() ≺ 2 or hir.head_sym(self.ctx.tree, ks[1]) ≢ "bool" then return null
+        if ks.length() ≺ 2 or hir.head_sym(self.ctx.tree, ks[1]) ≢ "bool" {
+            return null
+        }
 
         let list<signed> bks ← sexp.kids_of(self.ctx.tree, ks[1])
         return when hir.parse_bool_atom(self.ctx.tree, bks[1]) then "1 = 1" else "1 = 0"
     }
 
     fn cond_unary(list<signed> ks) → string ∪ none {
-        if ks.length() ≺ 3 or (sexp.text(self.ctx.tree, ks[1])) ≢ "not" then return null
+        if ks.length() ≺ 3 or sexp.text(self.ctx.tree, ks[1]) ≢ "not" {
+            return null
+        }
 
         let string inner ← self.cond(ks[2])
         return when self.has_err() then "" else state.negate(inner)
@@ -1721,7 +1739,7 @@ class Lower {
                     return s
                 }
             }
-            case "path" { return self.cond_path(hir.decode_def_id(self.ctx.tree, ks[1])) }
+            case "path" then return self.cond_path(hir.decode_def_id(self.ctx.tree, ks[1]))
             case "type-check" {
                 let string ∪ none tc ← self.cond_type_check(ks)
 
@@ -1738,7 +1756,7 @@ class Lower {
                     return s
                 }
             }
-            case "binary" { return self.cond_binary(sexp.text(self.ctx.tree, ks[1]), ks[2], ks[3]) }
+            case "binary" then return self.cond_binary(sexp.text(self.ctx.tree, ks[1]), ks[2], ks[3])
             default {}
         }
 
@@ -1791,7 +1809,9 @@ class Lower {
 
             if self.has_err() then return ""
 
-            if cr.cell.kind ≡ types.CELL_BOOL and ¬cr.has_presence then return "§ = 1"(cr.temp)
+            if cr.cell.kind ≡ types.CELL_BOOL and ¬ cr.has_presence {
+                return "§ = 1"(cr.temp)
+            }
 
             self.u.fail_unsupported("non-boolean call result in a condition")
             return ""
@@ -1803,18 +1823,20 @@ class Lower {
 
     fn is_nil_cmp_op(string op) → bool {
         switch op {
-            case "is" { return true }
-            case "is-not" { return true }
-            case "eq" { return true }
-            case "not-eq" { return true }
-            case "strict-eq" { return true }
-            case "strict-not-eq" { return true }
-            default { return false }
+            case "is" then return true
+            case "is-not" then return true
+            case "eq" then return true
+            case "not-eq" then return true
+            case "strict-eq" then return true
+            case "strict-not-eq" then return true
+            default then return false
         }
     }
 
     fn cond_binary(string op, signed left, signed right) → string {
-        if op ≡ "and" or op ≡ "or" then return self.cond_short_circuit(op, left, right)
+        if op ≡ "and" or op ≡ "or" {
+            return self.cond_short_circuit(op, left, right)
+        }
 
         if self.is_nil_cmp_op(op) and (self.is_nil_literal(left) or self.is_nil_literal(right)) {
             let signed operand ← when self.is_nil_literal(right) then left else right
@@ -1869,9 +1891,13 @@ class Lower {
     }
 
     fn relation_symbol(string op) → string {
-        if op ≡ "eq" or op ≡ "strict-eq" then return "="
+        if op ≡ "eq" or op ≡ "strict-eq" {
+            return "="
+        }
 
-        if op ≡ "not-eq" or op ≡ "strict-not-eq" then return "NOT ="
+        if op ≡ "not-eq" or op ≡ "strict-not-eq" {
+            return "NOT ="
+        }
 
         if op ≡ "lt" then return "<"
 
@@ -1910,7 +1936,7 @@ class Lower {
 
         if lc.kind ≡ types.CELL_ENUM then return self.cond_enum_relation(rel, left, right)
 
-        if ¬lc.is_int() or ¬rc.is_int() {
+        if ¬ lc.is_int() or ¬ rc.is_int() {
             self.u.fail_not_yet("comparison of non-integer values")
             return ""
         }
@@ -1972,14 +1998,13 @@ class Lower {
     }
 
     # ----- Calls ----------------------------------------------------------
-
     fn resolve_callee_info(list<signed> ks) → state.FnInfo ∪ none {
         if ks.length() ≺ 5 {
             self.u.fail_not_yet("call")
             return null
         }
 
-        if ¬hir.is_nil(self.ctx.tree, ks[4]) or hir.kids_or_empty(self.ctx.tree, ks[2]).length() ≻ 1 {
+        if ¬ hir.is_nil(self.ctx.tree, ks[4]) or hir.kids_or_empty(self.ctx.tree, ks[2]).length() ≻ 1 {
             self.u.fail_not_yet("generic or error-converting call")
             return null
         }
@@ -2053,7 +2078,7 @@ class Lower {
 
         if aks.length() ≺ 5 then return
 
-        if ¬hir.is_nil(self.ctx.tree, aks[1]) or hir.parse_bool_atom(self.ctx.tree, aks[2]) {
+        if ¬ hir.is_nil(self.ctx.tree, aks[1]) or hir.parse_bool_atom(self.ctx.tree, aks[2]) {
             self.u.fail_not_yet("spread or named argument")
             return
         }
@@ -2091,7 +2116,7 @@ class Lower {
         else {
             let string g ← self.record_argument(aexpr, slot.record_def)
 
-            if ¬self.has_err() {
+            if ¬ self.has_err() {
                 passed.append(g)
             }
         }
@@ -2100,7 +2125,9 @@ class Lower {
     fn is_extremum_reduction(signed expr) → bool {
         let signed k ← hir.expr_kind(self.ctx.tree, expr)
 
-        if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "reduction" then return false
+        if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "reduction" {
+            return false
+        }
 
         let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
         let string op ← hir.head_sym(self.ctx.tree, ks[1])
@@ -2139,7 +2166,6 @@ class Lower {
     }
 
     # ----- Decimal (`d64`) ------------------------------------------------
-
     fn dec_field_or_call(signed expr, string tag) → string {
         if tag ≡ "field" {
             let state.NameCell nc ← self.lower_field(expr)
@@ -2153,7 +2179,7 @@ class Lower {
 
         if self.has_err() then return ""
 
-        return when cr.cell.kind ≡ types.CELL_DEC and ¬cr.has_presence then cr.temp else self.dec_operand(expr)
+        return when cr.cell.kind ≡ types.CELL_DEC and ¬ cr.has_presence then cr.temp else self.dec_operand(expr)
     }
 
     fn dec(signed expr_node) → string {
@@ -2166,9 +2192,9 @@ class Lower {
         let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
 
         switch tag {
-            case "literal" { return self.dec_literal(ks[1]) }
+            case "literal" then return self.dec_literal(ks[1])
             case "unary" {
-                if (sexp.text(self.ctx.tree, ks[1])) ≡ "neg" {
+                if sexp.text(self.ctx.tree, ks[1]) ≡ "neg" {
                     let string inner ← self.dec(ks[2])
                     return when self.has_err() then "" else "(0 - §)"(inner)
                 }
@@ -2176,10 +2202,10 @@ class Lower {
                 self.u.fail_not_yet("decimal operator")
                 return ""
             }
-            case "binary" { return self.dec_binary(sexp.text(self.ctx.tree, ks[1]), ks[2], ks[3]) }
-            case "path" { return self.dec_path(expr, hir.decode_def_id(self.ctx.tree, ks[1])) }
-            case "field" { return self.dec_field_or_call(expr, tag) }
-            case "call" { return self.dec_field_or_call(expr, tag) }
+            case "binary" then return self.dec_binary(sexp.text(self.ctx.tree, ks[1]), ks[2], ks[3])
+            case "path" then return self.dec_path(expr, hir.decode_def_id(self.ctx.tree, ks[1]))
+            case "field" then return self.dec_field_or_call(expr, tag)
+            case "call" then return self.dec_field_or_call(expr, tag)
             default {
                 self.u.fail_not_yet(tag)
                 return ""
@@ -2251,7 +2277,9 @@ class Lower {
     fn dec_operand(signed expr) → string {
         let signed ty ← hir.expr_ty(self.ctx.tree, expr)
 
-        if ty ≽ 0 and self.cell_of_ty(ty).is_int() then return self.arith(expr)
+        if ty ≽ 0 and self.cell_of_ty(ty).is_int() {
+            return self.arith(expr)
+        }
 
         self.u.fail_unsupported("non-decimal value in decimal arithmetic")
         return ""
@@ -2273,7 +2301,7 @@ class Lower {
     }
 
     fn dec_display(signed expr) → string {
-        if ¬state.shows_exactly(self.ctx.tree, expr) {
+        if ¬ state.shows_exactly(self.ctx.tree, expr) {
             self.u.fail_not_yet("print of an unrounded decimal product")
             return ""
         }
@@ -2307,7 +2335,6 @@ class Lower {
     }
 
     # ----- Enums ----------------------------------------------------------
-
     fn enum_path_operand(signed def_id) → string {
         let signed ∪ none idx ← self.ctx.enum_variants.get("§"(def_id))
 
@@ -2332,14 +2359,18 @@ class Lower {
         let string tag ← hir.head_sym(self.ctx.tree, k)
         let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, k)
 
-        if tag ≡ "path" and ks.length() ≽ 2 then return self.enum_path_operand(hir.decode_def_id(self.ctx.tree, ks[1]))
+        if tag ≡ "path" and ks.length() ≽ 2 {
+            return self.enum_path_operand(hir.decode_def_id(self.ctx.tree, ks[1]))
+        }
 
         if tag ≡ "call" {
             let state.CallResult cr ← self.lower_call(expr)
 
             if self.has_err() then return ""
 
-            if cr.cell.kind ≡ types.CELL_ENUM and ¬cr.has_presence then return cr.temp
+            if cr.cell.kind ≡ types.CELL_ENUM and ¬ cr.has_presence {
+                return cr.temp
+            }
 
             self.u.fail_unsupported("non-enum call result as an enum value")
             return ""
@@ -2411,7 +2442,6 @@ class Lower {
     }
 
     # ----- Records --------------------------------------------------------
-
     fn group_items(string group, signed def_id) → GroupDeclResult {
         let list<state.RecordFieldDef> ∪ none dopt ← self.ctx.records.get("§"(def_id))
 
@@ -2499,14 +2529,16 @@ class Lower {
     fn try_record_copy_init(signed local_def, string raw, signed struct_def, bool is_copy, signed stripped) → bool {
         let signed k ← hir.expr_kind(self.ctx.tree, stripped)
 
-        if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "path" then return false
+        if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "path" {
+            return false
+        }
 
         let signed sdef ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, k)[1])
         let state.RecordInstance ∪ none sopt ← self.u.records.get("§"(sdef))
 
         if sopt ⊨ none then return false
 
-        if ¬is_copy {
+        if ¬ is_copy {
             self.u.fail_not_yet(state.SHARED_BINDING)
             return true
         }
@@ -2520,7 +2552,7 @@ class Lower {
 
         let string to_g ← self.declare_record(local_def, raw, struct_def)
 
-        if ¬self.has_err() {
+        if ¬ self.has_err() {
             self.u.begin_statement()
             self.u.emit("MOVE § TO §"(src_inst.group, to_g))
         }
@@ -2634,7 +2666,7 @@ class Lower {
             return RecordConstruction { def_id ← def_id, entries ← entries }
         }
 
-        if tag ≡ "ascribe" and ks.length() ≽ 4 and ¬hir.is_nil(self.ctx.tree, ks[3]) {
+        if tag ≡ "ascribe" and ks.length() ≽ 4 and ¬ hir.is_nil(self.ctx.tree, ks[3]) {
             return self.ascribe_construction(hir.parse_int_atom(self.ctx.tree, ks[2]), ks[3])
         }
 
@@ -2688,13 +2720,17 @@ class Lower {
         let signed expr ← hir.strip(self.ctx.tree, expr_node)
         let signed k ← hir.expr_kind(self.ctx.tree, expr)
 
-        if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "field" then return null
+        if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "field" {
+            return null
+        }
 
         let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
         let signed base ← hir.strip(self.ctx.tree, ks[1])
         let signed bk ← hir.expr_kind(self.ctx.tree, base)
 
-        if bk ≺ 0 or hir.head_sym(self.ctx.tree, bk) ≢ "path" then return null
+        if bk ≺ 0 or hir.head_sym(self.ctx.tree, bk) ≢ "path" {
+            return null
+        }
 
         let signed def_id ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, bk)[1])
         let state.RecordInstance ∪ none ropt ← self.u.records.get("§"(def_id))
@@ -2752,7 +2788,6 @@ class Lower {
     }
 
     # ----- Text & Print ---------------------------------------------------
-
     fn sink_target_kind(signed target) → string {
         let signed tk ← hir.expr_kind(self.ctx.tree, target)
 
@@ -2763,23 +2798,29 @@ class Lower {
 
         let list<signed> tks ← sexp.kids_of(self.ctx.tree, tk)
 
-        if tks.length() ≺ 3 then {
-            self.u.fail_not_yet("malformed console sink")
-            return ""
+        if tks.length() ≺ 3 {
+            {
+                self.u.fail_not_yet("malformed console sink")
+                return ""
+            }
         }
 
         let string field ← hir.unquote_string(self.ctx.tree, tks[2])
 
-        if field ≡ "out" or field ≡ "err" then return field
+        if field ≡ "out" or field ≡ "err" {
+            return field
+        }
 
         self.u.fail_not_yet("console sink other than out or err")
         return ""
     }
 
     fn lower_sink(list<signed> ks) → void {
-        if ks.length() ≺ 3 then {
-            self.u.fail_not_yet("malformed console sink")
-            return
+        if ks.length() ≺ 3 {
+            {
+                self.u.fail_not_yet("malformed console sink")
+                return
+            }
         }
 
         let string route ← self.sink_target_kind(ks[1])
@@ -2872,7 +2913,9 @@ class Lower {
     fn is_text_literal(signed expr_node) → bool {
         let signed k ← hir.expr_kind(self.ctx.tree, hir.strip(self.ctx.tree, expr_node))
 
-        if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "literal" then return false
+        if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "literal" {
+            return false
+        }
 
         let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
         return ks.length() ≽ 2 and hir.head_sym(self.ctx.tree, ks[1]) ≡ "string"
@@ -2898,7 +2941,7 @@ class Lower {
 
             let signed aty ← hir.expr_ty(self.ctx.tree, arg)
 
-            if aty ≺ 0 or ¬types.shares_a_line(self.ctx.tree, self.ctx.type_nodes, aty) {
+            if aty ≺ 0 or ¬ types.shares_a_line(self.ctx.tree, self.ctx.type_nodes, aty) {
                 self.u.fail_not_yet("print of a sized integer or enum beside other values")
                 return false
             }
@@ -2919,7 +2962,7 @@ class Lower {
             return
         }
 
-        if ¬self.check_print_line_sharing(aks) then return
+        if ¬ self.check_print_line_sharing(aks) then return
 
         mut list<string> pieces ← []
         mut signed idx ← 0
@@ -2969,7 +3012,7 @@ class Lower {
         if self.exact_expr(arg) and ty ≽ 0 and self.cell_of_ty(ty).is_int() {
             let string disp ← self.exact_display(arg)
 
-            if ¬self.has_err() {
+            if ¬ self.has_err() {
                 out.append(disp)
             }
 
@@ -3045,7 +3088,7 @@ class Lower {
 
         let string tp ← self.text_piece(arg)
 
-        if ¬self.has_err() {
+        if ¬ self.has_err() {
             out.append(tp)
         }
     }
@@ -3082,14 +3125,14 @@ class Lower {
         elif cell.kind ≡ types.CELL_DEC {
             let string dd ← self.dec_display(arg)
 
-            if ¬self.has_err() {
+            if ¬ self.has_err() {
                 out.append(dd)
             }
         }
         elif cell.kind ≡ types.CELL_ENUM {
             let string ed ← self.enum_display(arg, cell.enum_def)
 
-            if ¬self.has_err() {
+            if ¬ self.has_err() {
                 out.append(ed)
             }
         }
@@ -3121,16 +3164,18 @@ class Lower {
         for ∞ {
             if pos ≽ n then break
 
-            let signed d ← (bytes[pos] ↦ u8) ↦ signed
+            let signed d ↤ bytes[pos] ↦ u8
 
-            if d ≺ 48 or d ≻ 57 then break
+            if d ≺ 48 or d ≻ 57 {
+                break
+            }
 
             has_digits ← true
             slot_idx ← slot_idx * 10 + (d - 48)
             pos ← pos + 1
         }
 
-        if ¬has_digits {
+        if ¬ has_digits {
             slot_idx ← next_slot
             next_slot ← next_slot + 1
         }
@@ -3156,9 +3201,9 @@ class Lower {
         for ∞ {
             if pos ≽ n then break
 
-            let signed b ← (bytes[pos] ↦ u8) ↦ signed
+            let signed b ↤ bytes[pos] ↦ u8
 
-            if b ≡ 0xC2 and pos + 1 ≺ n and ((bytes[pos + 1] ↦ u8) ↦ signed) ≡ 0xA7 {
+            if b ≡ 0xC2 and pos + 1 ≺ n and (bytes[pos + 1] ↦ u8) ↦ signed ≡ 0xA7 {
                 self.emit_literal_chunk(lit, mut out)
 
                 if self.has_err() then return
@@ -3265,9 +3310,8 @@ class Lower {
     }
 
     # ----- Wide Exact 128-bit Values & Ranges -----------------------------
-
     fn exact_unary(signed expr, list<signed> ks) → string {
-        if ks.length() ≽ 3 and (sexp.text(self.ctx.tree, ks[1])) ≡ "neg" {
+        if ks.length() ≽ 3 and sexp.text(self.ctx.tree, ks[1]) ≡ "neg" {
             let string zero ← self.u.exact_literal(0 ↦ i128)
             let string operand ← self.exact_value(ks[2])
             return when self.has_err() then "" else self.u.exact_op(wide.WIDE_OP_SUB, zero, operand)
@@ -3280,7 +3324,7 @@ class Lower {
     fn exact_value(signed expr_node) → string {
         let signed expr ← hir.strip(self.ctx.tree, expr_node)
 
-        if ¬self.exact_expr(expr) {
+        if ¬ self.exact_expr(expr) {
             let string val ← self.arith(expr)
             return when self.has_err() then "" else self.u.exact_import(val)
         }
@@ -3290,12 +3334,12 @@ class Lower {
         let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, k)
 
         switch tag {
-            case "reduction" { return self.range_reduction(expr) }
-            case "path" { return self.exact_path(expr, hir.decode_def_id(self.ctx.tree, ks[1])) }
-            case "literal" { return self.exact_literal_expr(expr, ks[1]) }
-            case "unary" { return self.exact_unary(expr, ks) }
-            case "binary" { return self.exact_binary(expr, sexp.text(self.ctx.tree, ks[1]), ks[2], ks[3]) }
-            case "if" { return self.ternary(expr, false) }
+            case "reduction" then return self.range_reduction(expr)
+            case "path" then return self.exact_path(expr, hir.decode_def_id(self.ctx.tree, ks[1]))
+            case "literal" then return self.exact_literal_expr(expr, ks[1])
+            case "unary" then return self.exact_unary(expr, ks)
+            case "binary" then return self.exact_binary(expr, sexp.text(self.ctx.tree, ks[1]), ks[2], ks[3])
+            case "if" then return self.ternary(expr, false)
             default {
                 self.fail_wide(expr, -1, tag)
                 return ""
@@ -3308,7 +3352,7 @@ class Lower {
 
         if self.has_err() then return ""
 
-        if ¬nc.cell.is_wide() {
+        if ¬ nc.cell.is_wide() {
             self.fail_wide(expr, -1, "non-wide binding read")
             return ""
         }
@@ -3406,7 +3450,7 @@ class Lower {
 
         if self.has_err() then return blank
 
-        let string step ← when ¬hir.is_nil(self.ctx.tree, step_e) then self.exact_value(step_e) else self.u.exact_literal(1 ↦ i128)
+        let string step ← when ¬ hir.is_nil(self.ctx.tree, step_e) then self.exact_value(step_e) else self.u.exact_literal(1 ↦ i128)
 
         if self.has_err() then return blank
 
@@ -3423,7 +3467,7 @@ class Lower {
             let string stride ← self.u.exact_op(wide.WIDE_OP_SUB, zero, step)
             mut string high ← end_v
 
-            if ¬inclusive {
+            if ¬ inclusive {
                 let string one ← self.u.exact_literal(-1 ↦ i128)
                 high ← self.u.exact_op(wide.WIDE_OP_ADVANCE, end_v, one)
             }
@@ -3452,7 +3496,6 @@ class Lower {
     }
 
     # ----- Range Loops & Guards -------------------------------------------
-
     fn emit_guarded_loop_stmts(list<signed> sks, signed pend, signed stmt_count, signed guard_node, signed filter_node, signed tail_expr) → void {
         for exclusive pend let idx {
             self.lower_statement(sks[idx + 1])
@@ -3460,13 +3503,13 @@ class Lower {
             if self.has_err() then return
         }
 
-        if ¬hir.is_nil(self.ctx.tree, guard_node) {
+        if ¬ hir.is_nil(self.ctx.tree, guard_node) {
             self.emit_loop_guard(guard_node)
 
             if self.has_err() then return
         }
 
-        if ¬hir.is_nil(self.ctx.tree, filter_node) {
+        if ¬ hir.is_nil(self.ctx.tree, filter_node) {
             self.emit_loop_filter(filter_node, sks, pend, stmt_count, tail_expr)
         }
         else {
@@ -3488,7 +3531,7 @@ class Lower {
         self.u.indent ← self.u.indent + 1
         self.emit_guarded_loop_stmts(sks, pend, stmt_count, guard_node, filter_node, bks[2])
 
-        if ¬self.has_err() and self.u.lines.length() ≡ mark {
+        if ¬ self.has_err() and self.u.lines.length() ≡ mark {
             self.u.emit("CONTINUE")
         }
 
@@ -3522,7 +3565,7 @@ class Lower {
         self.u.indent ← self.u.indent + 1
         self.emit_loop_tail(sks, pend, stmt_count, tail_expr)
 
-        if ¬self.has_err() and self.u.lines.length() ≡ fmark {
+        if ¬ self.has_err() and self.u.lines.length() ≡ fmark {
             self.u.emit("CONTINUE")
         }
 
@@ -3537,7 +3580,7 @@ class Lower {
             if self.has_err() then return
         }
 
-        if ¬hir.is_nil(self.ctx.tree, tail_expr) {
+        if ¬ hir.is_nil(self.ctx.tree, tail_expr) {
             self.u.begin_statement()
             self.lower_effect(tail_expr)
         }
@@ -3565,7 +3608,7 @@ class Lower {
             return c
         }
 
-        if ¬c.is_int() {
+        if ¬ c.is_int() {
             self.u.fail_not_yet("range over non-integer bounds")
             return types.cell_simple(types.CELL_VOID)
         }
@@ -3574,18 +3617,22 @@ class Lower {
     }
 
     fn range_descending(list<signed> rks) → bool {
-        if rks.length() ≺ 7 then {
-            self.u.fail_not_yet("malformed range expression")
-            return false
+        if rks.length() ≺ 7 {
+            {
+                self.u.fail_not_yet("malformed range expression")
+                return false
+            }
         }
 
         return hir.parse_bool_atom(self.ctx.tree, rks[5])
     }
 
     fn range_inclusive(list<signed> rks) → bool {
-        if rks.length() ≺ 7 then {
-            self.u.fail_not_yet("malformed range expression")
-            return false
+        if rks.length() ≺ 7 {
+            {
+                self.u.fail_not_yet("malformed range expression")
+                return false
+            }
         }
 
         return sexp.text(self.ctx.tree, rks[6]) ≡ "inclusive"
@@ -3597,12 +3644,12 @@ class Lower {
             return -1
         }
 
-        if ¬hir.is_nil(self.ctx.tree, ks[3]) {
+        if ¬ hir.is_nil(self.ctx.tree, ks[3]) {
             self.u.fail_not_yet("thread lane on a range loop")
             return -1
         }
 
-        if (sexp.text(self.ctx.tree, ks[1])) ≢ "range" {
+        if sexp.text(self.ctx.tree, ks[1]) ≢ "range" {
             self.u.fail_not_yet("iteration over a collection")
             return -1
         }
@@ -3621,9 +3668,11 @@ class Lower {
 
         let list<signed> rks ← hir.kids_or_empty(self.ctx.tree, ik)
 
-        if rks.length() ≺ 8 then {
-            self.u.fail_not_yet("malformed range expression")
-            return -1
+        if rks.length() ≺ 8 {
+            {
+                self.u.fail_not_yet("malformed range expression")
+                return -1
+            }
         }
 
         return ik
@@ -3648,7 +3697,7 @@ class Lower {
         if exact {
             let string op ← self.u.exact_fit(cell, counter)
 
-            if ¬self.has_err() {
+            if ¬ self.has_err() {
                 self.u.emit("MOVE § TO §"(op, bname))
             }
         }
@@ -3726,7 +3775,7 @@ class Lower {
 
         if self.has_err() then return
 
-        let bool exact ← self.exact_expr(rks[1]) or self.exact_expr(rks[2]) or (¬hir.is_nil(self.ctx.tree, rks[3]) and self.exact_expr(rks[3]))
+        let bool exact ← self.exact_expr(rks[1]) or self.exact_expr(rks[2]) or (¬ hir.is_nil(self.ctx.tree, rks[3]) and self.exact_expr(rks[3]))
         mut string counter ← ""
         let bool has_nonneg ← self.open_range_counter(rks, cell, ks, exact, implied, descending, inclusive, mut counter)
 
@@ -3786,7 +3835,7 @@ class Lower {
         if self.has_err() then return blank
 
         self.u.compute_into(high, ev)
-        let bool has_step ← ¬hir.is_nil(self.ctx.tree, step_e)
+        let bool has_step ← ¬ hir.is_nil(self.ctx.tree, step_e)
 
         if has_step {
             self.emit_range_step(step, step_e)
@@ -3826,7 +3875,7 @@ class Lower {
             return
         }
 
-        if ¬sc.is_int() {
+        if ¬ sc.is_int() {
             self.u.fail_not_yet("range step over a non-integer")
             return
         }
@@ -3849,7 +3898,6 @@ class Lower {
     }
 
     # ----- Lockstep Range Loops -------------------------------------------
-
     fn range_lockstep_loop(signed expr_node) → void {
         let signed k ← hir.expr_kind(self.ctx.tree, expr_node)
         let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, k)
@@ -3859,7 +3907,7 @@ class Lower {
             return
         }
 
-        if ¬hir.is_nil(self.ctx.tree, ks[9]) {
+        if ¬ hir.is_nil(self.ctx.tree, ks[9]) {
             self.u.fail_unsupported("thread lane on a lockstep walk")
             return
         }
@@ -3918,17 +3966,7 @@ class Lower {
 
             lengths.append(state.RangeLenSpec { from_v ← rh.from_v, end_v ← rh.length_end, by_v ← rh.by_v, inclusive ← inclusive, implied ← implied })
             let list<signed> bks ← hir.kids_or_empty(self.ctx.tree, bind_kids[idx])
-            axes.append(state.LockstepAxis {
-                counter ← counter,
-                from_v ← rh.from_v,
-                until_v ← rh.until_v,
-                by_v ← rh.by_v,
-                has_guard ← rh.has_guard,
-                guard_end ← rh.guard_end,
-                cell ← cell,
-                def_id ← hir.decode_def_id(self.ctx.tree, bks[1]),
-                name ← hir.unquote_string(self.ctx.tree, bks[2])
-            })
+            axes.append(state.LockstepAxis { counter ← counter, from_v ← rh.from_v, until_v ← rh.until_v, by_v ← rh.by_v, has_guard ← rh.has_guard, guard_end ← rh.guard_end, cell ← cell, def_id ← hir.decode_def_id(self.ctx.tree, bks[1]), name ← hir.unquote_string(self.ctx.tree, bks[2]) })
         }
     }
 
@@ -4019,7 +4057,6 @@ class Lower {
     }
 
     # ----- Range Reductions -----------------------------------------------
-
     fn range_reduction(signed expr_node) → string {
         let ReductionParts rp ← self.range_reduction_parts(expr_node, false)
         return rp.value
@@ -4030,7 +4067,7 @@ class Lower {
 
         if self.has_err() then return state.OptPair { value ← "", tag ← "" }
 
-        if ¬rp.has_tag {
+        if ¬ rp.has_tag {
             self.u.fail_unsupported("missing extremum tag")
             return state.OptPair { value ← "", tag ← "" }
         }
@@ -4042,7 +4079,9 @@ class Lower {
         let list<signed> bks ← hir.kids_or_empty(self.ctx.tree, block_node)
         let list<signed> sks ← hir.kids_or_empty(self.ctx.tree, bks[1])
 
-        if sks.length() ≡ 1 and ¬hir.is_nil(self.ctx.tree, bks[2]) then return bks[2]
+        if sks.length() ≡ 1 and ¬ hir.is_nil(self.ctx.tree, bks[2]) {
+            return bks[2]
+        }
 
         if sks.length() ≡ 2 and hir.is_nil(self.ctx.tree, bks[2]) {
             let list<signed> stks ← hir.kids_or_empty(self.ctx.tree, sks[1])
@@ -4050,7 +4089,9 @@ class Lower {
             if stks.length() ≽ 4 and hir.head_sym(self.ctx.tree, stks[3]) ≡ "return" {
                 let list<signed> rks ← sexp.kids_of(self.ctx.tree, stks[3])
 
-                if rks.length() ≽ 2 and ¬hir.is_nil(self.ctx.tree, rks[1]) then return rks[1]
+                if rks.length() ≽ 2 and ¬ hir.is_nil(self.ctx.tree, rks[1]) {
+                    return rks[1]
+                }
             }
         }
 
@@ -4059,15 +4100,15 @@ class Lower {
 
     fn is_supported_reduction_op(string op) → bool {
         switch op {
-            case "sum" { return true }
-            case "product" { return true }
-            case "count" { return true }
-            case "all" { return true }
-            case "any" { return true }
-            case "max" { return true }
-            case "min" { return true }
-            case "first" { return true }
-            default { return false }
+            case "sum" then return true
+            case "product" then return true
+            case "count" then return true
+            case "all" then return true
+            case "any" then return true
+            case "max" then return true
+            case "min" then return true
+            case "first" then return true
+            default then return false
         }
     }
 
@@ -4077,7 +4118,7 @@ class Lower {
             return false
         }
 
-        if ¬self.is_supported_reduction_op(op) {
+        if ¬ self.is_supported_reduction_op(op) {
             self.u.fail_not_yet("optional reduction result")
             return false
         }
@@ -4129,7 +4170,7 @@ class Lower {
 
         let types.Cell rcell ← when optional then self.resolve_opt_reduction_cell(rty, op) else self.cell_of_ty(rty)
 
-        if ¬optional and rcell.is_err() {
+        if ¬ optional and rcell.is_err() {
             self.u.fail_cell(rcell)
             return rcell
         }
@@ -4149,11 +4190,15 @@ class Lower {
     }
 
     fn has_unsupported_reduction_clauses(list<signed> ks) → bool {
-        if hir.kids_or_empty(self.ctx.tree, ks[4]).length() ≻ 1 or hir.kids_or_empty(self.ctx.tree, ks[5]).length() ≻ 1 then return true
+        if hir.kids_or_empty(self.ctx.tree, ks[4]).length() ≻ 1 or hir.kids_or_empty(self.ctx.tree, ks[5]).length() ≻ 1 {
+            return true
+        }
 
-        if ¬hir.is_nil(self.ctx.tree, ks[6]) or hir.parse_bool_atom(self.ctx.tree, ks[7]) then return true
+        if ¬ hir.is_nil(self.ctx.tree, ks[6]) or hir.parse_bool_atom(self.ctx.tree, ks[7]) {
+            return true
+        }
 
-        return ¬hir.is_nil(self.ctx.tree, ks[9]) or hir.parse_bool_atom(self.ctx.tree, ks[12])
+        return ¬ hir.is_nil(self.ctx.tree, ks[9]) or hir.parse_bool_atom(self.ctx.tree, ks[12])
     }
 
     fn range_reduction_parts(signed expr_node, bool optional) → ReductionParts {
@@ -4179,7 +4224,7 @@ class Lower {
 
         let string op ← hir.head_sym(self.ctx.tree, ks[1])
 
-        if ¬self.validate_reduction_op(op, ¬hir.is_nil(self.ctx.tree, ks[11])) then return blank
+        if ¬ self.validate_reduction_op(op, ¬ hir.is_nil(self.ctx.tree, ks[11])) then return blank
 
         let signed term ← self.resolve_reduction_term(ks[8], ks[10])
 
@@ -4197,8 +4242,8 @@ class Lower {
     }
 
     fn resolve_reduction_term(signed bind_node, signed body_node) → signed {
-        let bool has_b ← ¬hir.is_nil(self.ctx.tree, bind_node)
-        let bool has_body ← ¬hir.is_nil(self.ctx.tree, body_node)
+        let bool has_b ← ¬ hir.is_nil(self.ctx.tree, bind_node)
+        let bool has_body ← ¬ hir.is_nil(self.ctx.tree, body_node)
 
         if has_b and has_body {
             let signed t ← self.reduction_term(body_node)
@@ -4211,38 +4256,40 @@ class Lower {
             return t
         }
 
-        if ¬has_b and ¬has_body then return -1
+        if ¬ has_b and ¬ has_body {
+            return -1
+        }
 
         self.u.fail_not_yet("reduction body metadata")
         return -1
     }
 
     fn init_reduction_accum(string op, types.Cell rcell, signed id_node, string accum) → void {
-        if ¬hir.is_nil(self.ctx.tree, id_node) {
+        if ¬ hir.is_nil(self.ctx.tree, id_node) {
             if rcell.kind ≡ types.CELL_BOOL {
                 let string test ← self.cond(id_node)
 
-                if ¬self.has_err() {
+                if ¬ self.has_err() {
                     self.u.emit("IF § MOVE 1 TO § ELSE MOVE 0 TO § END-IF"(test, accum, accum))
                 }
             }
             elif rcell.is_wide() {
                 let string val ← self.exact_value(id_node)
 
-                if ¬self.has_err() {
+                if ¬ self.has_err() {
                     self.u.emit("MOVE § TO §"(val, accum))
                 }
             }
             else {
                 let string val ← self.arith(id_node)
 
-                if ¬self.has_err() {
+                if ¬ self.has_err() {
                     self.u.compute_into(accum, val)
                 }
             }
         }
         elif rcell.is_wide() {
-            let string lit ← self.u.exact_literal(when op ≡ "product" then (1 ↦ i128) else (0 ↦ i128))
+            let string lit ← self.u.exact_literal(when op ≡ "product" then 1 ↦ i128 else 0 ↦ i128)
             self.u.emit("MOVE § TO §"(lit, accum))
         }
         else {
@@ -4289,17 +4336,7 @@ class Lower {
 
             lengths.append(state.RangeLenSpec { from_v ← mrh.from_v, end_v ← mrh.length_end, by_v ← mrh.by_v, inclusive ← minc, implied ← mimp })
             let list<signed> bks ← hir.kids_or_empty(self.ctx.tree, mks[2])
-            comps.append(state.LockstepAxis {
-                counter ← other,
-                from_v ← mrh.from_v,
-                until_v ← mrh.until_v,
-                by_v ← mrh.by_v,
-                has_guard ← mrh.has_guard,
-                guard_end ← mrh.guard_end,
-                cell ← mcell,
-                def_id ← hir.decode_def_id(self.ctx.tree, bks[1]),
-                name ← hir.unquote_string(self.ctx.tree, bks[2])
-            })
+            comps.append(state.LockstepAxis { counter ← other, from_v ← mrh.from_v, until_v ← mrh.until_v, by_v ← mrh.by_v, has_guard ← mrh.has_guard, guard_end ← mrh.guard_end, cell ← mcell, def_id ← hir.decode_def_id(self.ctx.tree, bks[1]), name ← hir.unquote_string(self.ctx.tree, bks[2]) })
         }
     }
 
@@ -4340,7 +4377,7 @@ class Lower {
         mut list<state.LockstepAxis> comps ← []
 
         if hir.kids_or_empty(self.ctx.tree, ks[3]).length() ≻ 1 {
-            if ¬exact {
+            if ¬ exact {
                 lengths.append(state.RangeLenSpec { from_v ← rh.from_v, end_v ← rh.length_end, by_v ← rh.by_v, inclusive ← inclusive, implied ← implied })
             }
 
@@ -4369,7 +4406,7 @@ class Lower {
         let string counter ← "R-§"(self.u.ranges_n)
         self.u.declare(counter, "PIC S9(20)")
         let string accum ← self.alloc_reduction_accum(rcell)
-        let bool exact ← self.exact_expr(rks[1]) or self.exact_expr(rks[2]) or (¬hir.is_nil(self.ctx.tree, rks[3]) and self.exact_expr(rks[3]))
+        let bool exact ← self.exact_expr(rks[1]) or self.exact_expr(rks[2]) or (¬ hir.is_nil(self.ctx.tree, rks[3]) and self.exact_expr(rks[3]))
         mut state.RangeHeader rh ← state.RangeHeader { from_v ← "", until_v ← "", by_v ← "", has_guard ← false, guard_end ← "", length_end ← "" }
         mut state.ExactRange er ← state.ExactRange { cursor ← "", end_var ← "", step ← "", past ← "", first ← "" }
 
@@ -4405,7 +4442,7 @@ class Lower {
         let ReductionParts blank ← ReductionParts { value ← "", has_tag ← false, tag ← "" }
         mut bool has_nonneg ← false
 
-        if ¬exact {
+        if ¬ exact {
             has_nonneg ← self.open_native_reduction_loop(counter, rh, comps)
         }
         else {
@@ -4417,7 +4454,7 @@ class Lower {
             self.u.emit("PERFORM UNTIL 1 = 2")
             self.exact_range_next(er)
 
-            if ¬cell.is_wide() {
+            if ¬ cell.is_wide() {
                 let string nat ← self.u.exact_fit(cell, er.cursor)
 
                 if self.has_err() then return blank
@@ -4507,7 +4544,7 @@ class Lower {
 
         self.emit_reduction_step(op, term, counter, cell.is_wide(), rcell.is_wide(), accum, init_flag)
 
-        if ¬self.has_err() {
+        if ¬ self.has_err() {
             for from comps let c {
                 self.u.emit("COMPUTE § = § + §"(c.counter, c.counter, c.by_v))
             }
@@ -4553,7 +4590,7 @@ class Lower {
             if term ≽ 0 {
                 let string test ← self.cond(term)
 
-                if ¬self.has_err() {
+                if ¬ self.has_err() {
                     self.u.emit("IF § = 0 AND (§) MOVE § TO § MOVE 1 TO § END-IF"(init_flag, test, counter, accum, init_flag))
                 }
             }
@@ -4568,7 +4605,7 @@ class Lower {
             if term ≽ 0 {
                 let string test ← self.cond(term)
 
-                if ¬self.has_err() {
+                if ¬ self.has_err() {
                     self.u.emit("IF § ADD 1 TO § END-IF"(test, accum))
                 }
             }
@@ -4618,29 +4655,21 @@ fn err_out(string issue, string shape, string msg) → EmitOutput {
 }
 
 fn check_module_preconditions(sexp.Tree tree, signed artifact_id, signed mod_node, list<signed> type_nodes) → EmitOutput ∪ none {
-    if hir.has_family_pattern(tree, mod_node) {
-        return err_out(protocol.ISSUE_NOT_YET, "family pattern", "unsupported on target cobol: family pattern")
-    }
+    if hir.has_family_pattern(tree, mod_node) then return err_out(protocol.ISSUE_NOT_YET, "family pattern", "unsupported on target cobol: family pattern")
 
     let types.GateResult gate ← types.check_int_width_gate(tree, artifact_id, type_nodes)
 
-    if ¬gate.ok then return err_out(gate.issue, gate.shape, gate.message)
+    if ¬ gate.ok then return err_out(gate.issue, gate.shape, gate.message)
 
     let list<signed> mks ← hir.kids_or_empty(tree, mod_node)
 
     if mks.length() ≺ 6 then return err_out(protocol.ISSUE_UNSUPPORTED, "malformed module", "malformed HIR module")
 
-    if hir.parse_bool_atom(tree, mks[5]) {
-        return err_out(protocol.ISSUE_NOT_YET, "async entry", "unsupported on target cobol: async entry")
-    }
+    if hir.parse_bool_atom(tree, mks[5]) then return err_out(protocol.ISSUE_NOT_YET, "async entry", "unsupported on target cobol: async entry")
 
-    if ¬hir.is_nil(tree, mks[4]) {
-        return err_out(protocol.ISSUE_NOT_YET, "command-line arguments", "unsupported on target cobol: command-line arguments")
-    }
+    if ¬ hir.is_nil(tree, mks[4]) then return err_out(protocol.ISSUE_NOT_YET, "command-line arguments", "unsupported on target cobol: command-line arguments")
 
-    if hir.is_nil(tree, mks[2]) {
-        return err_out(protocol.ISSUE_NOT_YET, "module without an entry block", "unsupported on target cobol: module without an entry block")
-    }
+    if hir.is_nil(tree, mks[2]) then return err_out(protocol.ISSUE_NOT_YET, "module without an entry block", "unsupported on target cobol: module without an entry block")
 
     return null
 }

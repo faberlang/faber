@@ -182,7 +182,9 @@ fn find_sel_import_idx(list<ug.UnitInfo> units, signed uid, signed def_id) → s
 @ public
 fn find_const(list<es.ConstDecl> const_decls, signed uid, signed def_id) → signed {
     for range 0 ‥ const_decls.length() let i {
-        if const_decls[i].unit_id ≡ uid and const_decls[i].def_id ≡ def_id then return i
+        if const_decls[i].unit_id ≡ uid and const_decls[i].def_id ≡ def_id {
+            return i
+        }
     }
 
     return -1
@@ -191,7 +193,9 @@ fn find_const(list<es.ConstDecl> const_decls, signed uid, signed def_id) → sig
 @ public
 fn find_const_by_name(list<es.ConstDecl> const_decls, signed uid, string name) → signed {
     for range 0 ‥ const_decls.length() let i {
-        if const_decls[i].unit_id ≡ uid and const_decls[i].name ≡ name then return i
+        if const_decls[i].unit_id ≡ uid and const_decls[i].name ≡ name {
+            return i
+        }
     }
 
     return -1
@@ -200,7 +204,9 @@ fn find_const_by_name(list<es.ConstDecl> const_decls, signed uid, string name) �
 @ public
 fn find_fn_key(list<es.FnDecl> fn_decls, signed uid, signed def_id, string pkey) → signed {
     for range 0 ‥ fn_decls.length() let i {
-        if fn_decls[i].policy_key ≡ pkey and fn_decls[i].unit_id ≡ uid and fn_decls[i].def_id ≡ def_id then return i
+        if fn_decls[i].policy_key ≡ pkey and fn_decls[i].unit_id ≡ uid and fn_decls[i].def_id ≡ def_id {
+            return i
+        }
     }
 
     return -1
@@ -209,7 +215,9 @@ fn find_fn_key(list<es.FnDecl> fn_decls, signed uid, signed def_id, string pkey)
 @ public
 fn find_fn_by_name_key(list<es.FnDecl> fn_decls, signed uid, string name, string pkey) → signed {
     for range 0 ‥ fn_decls.length() let i {
-        if fn_decls[i].policy_key ≡ pkey and fn_decls[i].unit_id ≡ uid and fn_decls[i].name ≡ name then return i
+        if fn_decls[i].policy_key ≡ pkey and fn_decls[i].unit_id ≡ uid and fn_decls[i].name ≡ name {
+            return i
+        }
     }
 
     return -1
@@ -244,7 +252,9 @@ fn find_fn_payload_by_name(list<ug.UnitInfo> units, signed target_uid, string na
 @ public
 fn find_struct_method_idx(list<es.StructMethod> struct_methods, signed sidx, string mname) → signed {
     for range 0 ‥ struct_methods.length() let i {
-        if struct_methods[i].sidx ≡ sidx and struct_methods[i].name ≡ mname then return i
+        if struct_methods[i].sidx ≡ sidx and struct_methods[i].name ≡ mname {
+            return i
+        }
     }
 
     return -1
@@ -253,7 +263,9 @@ fn find_struct_method_idx(list<es.StructMethod> struct_methods, signed sidx, str
 @ public
 fn find_struct_fn_ty_id(list<signed> sidxs, list<signed> slots, list<signed> ty_ids, signed sidx, signed slot) → signed {
     for range 0 ‥ sidxs.length() let i {
-        if sidxs[i] ≡ sidx and slots[i] ≡ slot then return ty_ids[i]
+        if sidxs[i] ≡ sidx and slots[i] ≡ slot {
+            return ty_ids[i]
+        }
     }
 
     return -1
@@ -276,7 +288,9 @@ fn find_local_name(list<signed> defs, list<string> names, signed def_id) → str
 
 @ public
 fn nth_for_binding_def(sexp.Tree htree, signed bindings_node, signed index) → signed {
-    if bindings_node ≺ 0 or hir.is_nil(htree, bindings_node) then return -1
+    if bindings_node ≺ 0 or hir.is_nil(htree, bindings_node) {
+        return -1
+    }
 
     let list<signed> bks ← hir.kids_or_empty(htree, bindings_node)
     let signed slot ← index + 1
@@ -294,35 +308,28 @@ fn nth_for_binding_def(sexp.Tree htree, signed bindings_node, signed index) → 
 fn is_infinity_literal_expr(sexp.Tree htree, signed expr_node) → bool {
     let list<signed> eks ← hir.kids_or_empty(htree, expr_node)
 
-    if eks.length() ≺ 5 or hir.head_sym(htree, eks[4]) ≢ "literal" then return false
+    if eks.length() ≺ 5 or hir.head_sym(htree, eks[4]) ≢ "literal" {
+        return false
+    }
 
     let list<signed> lks ← hir.kids_or_empty(htree, eks[4])
     return lks.length() ≽ 2 and hir.head_sym(htree, lks[1]) ≡ "infinity"
 }
 
 @ public
-fn iface_def_of_type(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    signed ty_id
-) → signed {
+fn iface_def_of_type(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, signed ty_id) → signed {
     let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "interface" or hir.kid_count(htree, nid) ≺ 2 then return -1
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "interface" or hir.kid_count(htree, nid) ≺ 2 {
+        return -1
+    }
 
     return hir.decode_def_id(htree, hir.kid_at(htree, nid, 1))
 }
 
 @ public
-fn emit_f32_round_once_if_needed(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut es.FnState st,
-    signed ty_id
-) → void {
+fn emit_f32_round_once_if_needed(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut es.FnState st, signed ty_id) → void {
     if ty_id ≺ 0 then return
 
     if et.is_f32_type(htree, type_nodes, mut resolved_types, ty_id) {
@@ -350,16 +357,7 @@ fn find_complex_spread_expr(sexp.Tree htree, signed entries_node) → signed {
 }
 
 @ public
-fn emit_map_key_pack(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed key_ty,
-    string kkind
-) → void {
+fn emit_map_key_pack(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, signed key_ty, string kkind) → void {
     if kkind ≡ "inf" {
         let string actual ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, key_ty)
 
@@ -381,13 +379,7 @@ fn emit_map_key_pack(
 }
 
 @ public
-fn is_range_expr(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    signed expr_node
-) → bool {
+fn is_range_expr(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, signed expr_node) → bool {
     let signed kn ← hir.kid_count(htree, expr_node)
 
     if kn ≽ 4 and et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, hir.parse_int_atom(htree, hir.kid_at(htree, expr_node, 3))) ≡ "range" {
@@ -408,15 +400,15 @@ fn template_needs_indexed(string tpl) → bool {
     for ∞ {
         if i ≽ n then break
 
-        let signed b ← (bs[i] ↦ u8) ↦ signed
+        let signed b ↤ bs[i] ↦ u8
 
         if b ≡ 0xC2 and i + 1 ≺ n {
             let signed i1 ← i + 1
 
-            if ((bs[i1] ↦ u8) ↦ signed) ≡ 0xA7 {
+            if (bs[i1] ↦ u8) ↦ signed ≡ 0xA7 {
                 if i + 2 ≺ n {
                     let signed i2 ← i + 2
-                    let signed nxt ← (bs[i2] ↦ u8) ↦ signed
+                    let signed nxt ↤ bs[i2] ↦ u8
 
                     if nxt ≽ 0x30 and nxt ≼ 0x39 {
                         return true
@@ -447,18 +439,18 @@ fn parse_template_plan(string tpl) → TemplatePlan {
     for ∞ {
         if i ≽ n then break
 
-        let signed b ← (bs[i] ↦ u8) ↦ signed
+        let signed b ↤ bs[i] ↦ u8
 
         if b ≡ 0xC2 and i + 1 ≺ n {
             let signed i1 ← i + 1
 
-            if ((bs[i1] ↦ u8) ↦ signed) ≡ 0xA7 {
+            if (bs[i1] ↦ u8) ↦ signed ≡ 0xA7 {
                 lits.append(cur ↦ string ⊥ "")
                 cur ← []
                 i ← i + 2
 
                 if i ≺ n {
-                    let signed d0 ← (bs[i] ↦ u8) ↦ signed
+                    let signed d0 ↤ bs[i] ↦ u8
 
                     if d0 ≽ 0x30 and d0 ≼ 0x39 {
                         mut signed idx_val ← 0
@@ -466,9 +458,11 @@ fn parse_template_plan(string tpl) → TemplatePlan {
                         for ∞ {
                             if i ≽ n then break
 
-                            let signed dc ← (bs[i] ↦ u8) ↦ signed
+                            let signed dc ↤ bs[i] ↦ u8
 
-                            if dc ≺ 0x30 or dc ≻ 0x39 then break
+                            if dc ≺ 0x30 or dc ≻ 0x39 {
+                                break
+                            }
 
                             idx_val ← idx_val * 10 + (dc - 0x30)
                             i ← i + 1
@@ -494,18 +488,7 @@ fn parse_template_plan(string tpl) → TemplatePlan {
 }
 
 @ public
-fn emit_literal_typed_in(
-    sexp.Tree htree,
-    signed root_node,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    signed lit_node,
-    signed ty_id
-) → void {
+fn emit_literal_typed_in(sexp.Tree htree, signed root_node, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, signed lit_node, signed ty_id) → void {
     if hir.kid_count(htree, lit_node) ≺ 2 then return
 
     let signed inner ← hir.kid_at(htree, lit_node, 1)
@@ -574,22 +557,7 @@ fn emit_literal_typed_in(
 }
 
 @ public
-fn emit_conversion_cast_mode_in(
-    list<sexp.Tree> trees,
-    sexp.Tree htree,
-    mut list<ug.UnitInfo> units,
-    signed cur_unit,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    signed src_ty,
-    signed target_ty,
-    signed conv_node,
-    string dst_opt_ek
-) → void {
+fn emit_conversion_cast_mode_in(list<sexp.Tree> trees, sexp.Tree htree, mut list<ug.UnitInfo> units, signed cur_unit, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, signed src_ty, signed target_ty, signed conv_node, string dst_opt_ek) → void {
     let string sk_raw ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, src_ty)
     let string tk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, target_ty)
 
@@ -611,17 +579,7 @@ fn emit_conversion_cast_mode_in(
 }
 
 @ public
-fn emit_field_load_in(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed fty,
-    signed field_opt_code,
-    signed res_ty_id
-) → void {
+fn emit_field_load_in(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, signed fty, signed field_opt_code, signed res_ty_id) → void {
     let string pkind ← eso.emit_field_load_op(mut st, mod, fty)
 
     if field_opt_code ≡ 0 {
@@ -637,13 +595,7 @@ fn emit_field_load_in(
 }
 
 @ public
-fn emit_reduce_stop_in(
-    list<ug.UnitInfo> units,
-    signed cur_unit,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mut es.EmitErr err
-) → void {
+fn emit_reduce_stop_in(list<ug.UnitInfo> units, signed cur_unit, mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err) → void {
     let signed n ← st.carry_stop_depths.length()
 
     if n ≡ 0 {
@@ -668,61 +620,17 @@ fn emit_reduce_stop_in(
 }
 
 @ public
-fn emit_pattern_cond_in(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut mb.WasmModule mod,
-    list<ug.UnitInfo> units,
-    signed cur_unit,
-    mut es.FnState st,
-    mut es.EmitErr err,
-    signed pat,
-    signed subj_loc,
-    signed subj_ty,
-    string subj_kind
-) → void {
+fn emit_pattern_cond_in(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut mb.WasmModule mod, list<ug.UnitInfo> units, signed cur_unit, mut es.FnState st, mut es.EmitErr err, signed pat, signed subj_loc, signed subj_ty, string subj_kind) → void {
     epat.emit_pattern_cond(htree, type_nodes, mut resolved_types, mut type_kinds, mut mod, units, cur_unit, mut st, mut err, pat, subj_loc, subj_ty, subj_kind)
 }
 
 @ public
-fn emit_pattern_bindings_in(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut mb.WasmModule mod,
-    list<ug.UnitInfo> units,
-    signed cur_unit,
-    mut es.FnState st,
-    mut es.EmitErr err,
-    signed pat,
-    signed subj_loc,
-    signed subj_ty
-) → void {
+fn emit_pattern_bindings_in(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut mb.WasmModule mod, list<ug.UnitInfo> units, signed cur_unit, mut es.FnState st, mut es.EmitErr err, signed pat, signed subj_loc, signed subj_ty) → void {
     epat.emit_pattern_bindings(htree, type_nodes, mut resolved_types, mut type_kinds, mut mod, units, cur_unit, mut st, mut err, pat, subj_loc, subj_ty)
 }
 
 @ public
-fn emit_ho_method_dispatch_in(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    list<ug.UnitInfo> units,
-    signed cur_unit,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    ec.ClosureSig sig,
-    string mname,
-    signed recv_ty,
-    signed res_ty,
-    signed arr_loc,
-    signed fn_loc,
-    signed acc_loc
-) → void {
+fn emit_ho_method_dispatch_in(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, list<ug.UnitInfo> units, signed cur_unit, mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, ec.ClosureSig sig, string mname, signed recv_ty, signed res_ty, signed arr_loc, signed fn_loc, signed acc_loc) → void {
     let signed elem_ty ← et.array_elem_type(htree, type_nodes, mut resolved_types, recv_ty)
     let string ekind ← when elem_ty ≺ 0 then "int" else et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, elem_ty)
     let signed elem_wty ← et.wasm_val_type_of_kind(ekind)
@@ -733,7 +641,7 @@ fn emit_ho_method_dispatch_in(
         let string pk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, pty)
 
         if pk ≡ "unsupported" {
-            err.set_err("wasm_unsupported_type_not_yet", «list ho param ty §»(pty), «unsupported type kind for faber-emit-wasm: list ho param ty §»(pty))
+            err.set_err("wasm_unsupported_type_not_yet", "list ho param ty §"(pty), "unsupported type kind for faber-emit-wasm: list ho param ty §"(pty))
             return
         }
 
@@ -743,7 +651,7 @@ fn emit_ho_method_dispatch_in(
     let string ret_kind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, sig.ret_ty_id)
 
     if ret_kind ≡ "unsupported" {
-        err.set_err("wasm_unsupported_type_not_yet", «list ho ret ty §»(sig.ret_ty_id), «unsupported type kind for faber-emit-wasm: list ho ret ty §»(sig.ret_ty_id))
+        err.set_err("wasm_unsupported_type_not_yet", "list ho ret ty §"(sig.ret_ty_id), "unsupported type kind for faber-emit-wasm: list ho ret ty §"(sig.ret_ty_id))
         return
     }
 
@@ -760,7 +668,7 @@ fn emit_ho_method_dispatch_in(
         let string out_ekind ← when out_elem_ty ≺ 0 then ret_kind else et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, out_elem_ty)
 
         if out_ekind ≡ "unsupported" {
-            err.set_err("wasm_unsupported_type_not_yet", «list map out ty §»(out_elem_ty), «unsupported type kind for faber-emit-wasm: list map out ty §»(out_elem_ty))
+            err.set_err("wasm_unsupported_type_not_yet", "list map out ty §"(out_elem_ty), "unsupported type kind for faber-emit-wasm: list map out ty §"(out_elem_ty))
             return
         }
 
@@ -805,20 +713,7 @@ fn emit_ho_method_dispatch_in(
 }
 
 @ public
-fn emit_reduction_loop_shell(
-    sexp.Tree htree,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    bool is_inf_end,
-    bool descending,
-    bool inclusive,
-    bool wide_var,
-    signed lower_loc,
-    signed end_loc,
-    signed idx_loc,
-    signed var_loc,
-    signed done_loc
-) → signed {
+fn emit_reduction_loop_shell(sexp.Tree htree, mut es.FnState st, mb.WasmModule mod, bool is_inf_end, bool descending, bool inclusive, bool wide_var, signed lower_loc, signed end_loc, signed idx_loc, signed var_loc, signed done_loc) → signed {
     if is_inf_end {
         el.emit_for_range_init_idx(mut st, descending, inclusive, lower_loc, end_loc, idx_loc)
     }
@@ -834,7 +729,7 @@ fn emit_reduction_loop_shell(
     st.op(binary.BLOCK_VOID)
     st.ctrl_depth ← st.ctrl_depth + 1
 
-    if ¬is_inf_end {
+    if ¬ is_inf_end {
         el.emit_range_done_exit_check(mut st, done_loc)
     }
 
@@ -852,30 +747,8 @@ fn emit_reduction_loop_shell(
 }
 
 @ public
-fn emit_reduction_body_close(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    string op,
-    string rkind,
-    bool is_wide,
-    bool is_inf_end,
-    bool inclusive,
-    bool has_body,
-    bool wrap_opt,
-    signed acc_loc,
-    signed has_loc,
-    signed term_loc,
-    signed idx_loc,
-    signed lower_loc,
-    signed end_loc,
-    signed step_loc,
-    signed asc_loc,
-    signed done_loc,
-    signed wide_w,
-    signed opt_kcode,
-    signed break_d
-) → void {
-    if ¬has_body and op ≢ "count" and op ≢ "first" {
+fn emit_reduction_body_close(mut es.FnState st, mb.WasmModule mod, string op, string rkind, bool is_wide, bool is_inf_end, bool inclusive, bool has_body, bool wrap_opt, signed acc_loc, signed has_loc, signed term_loc, signed idx_loc, signed lower_loc, signed end_loc, signed step_loc, signed asc_loc, signed done_loc, signed wide_w, signed opt_kcode, signed break_d) → void {
+    if ¬ has_body and op ≢ "count" and op ≢ "first" {
         st.local_get(idx_loc)
 
         if is_wide {
@@ -924,17 +797,7 @@ fn emit_route_value_array_elem_tail(mut es.FnState st, mb.WasmModule mod, string
 }
 
 @ public
-fn emit_indirect_sig_prep(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    signed fn_loc,
-    signed fn_ty_id
-) → signed {
+fn emit_indirect_sig_prep(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, signed fn_loc, signed fn_ty_id) → signed {
     let signed fn_nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, fn_ty_id)
     let ec.ClosureSig sig ← ec.parse_func_type_sig(htree, fn_nid)
     let signed tidx ← eso.build_indirect_sig_type(htree, type_nodes, mut resolved_types, mut type_kinds, mut mod, mut err, fn_nid, sig)
@@ -947,18 +810,14 @@ fn emit_indirect_sig_prep(
 }
 
 @ public
-fn emit_sync_console_validate(
-    sexp.Tree htree,
-    mut es.EmitErr err,
-    string mname
-) → bool {
+fn emit_sync_console_validate(sexp.Tree htree, mut es.EmitErr err, string mname) → bool {
     if ecr.is_async_console_method(mname) {
-        err.set_err("wasm_unsupported_async_not_yet", mname, «async console method '§' is not supported by faber-emit-wasm»(mname))
+        err.set_err("wasm_unsupported_async_not_yet", mname, "async console method '§' is not supported by faber-emit-wasm"(mname))
         return false
     }
 
-    if ¬ecr.is_supported_sync_console_method(mname) {
-        err.set_err("wasm_unsupported_console_not_yet", mname, «unsupported console method: §»(mname))
+    if ¬ ecr.is_supported_sync_console_method(mname) {
+        err.set_err("wasm_unsupported_console_not_yet", mname, "unsupported console method: §"(mname))
         return false
     }
 
@@ -966,51 +825,20 @@ fn emit_sync_console_validate(
 }
 
 @ public
-fn emit_format_arg_text_local(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    list<ug.UnitInfo> units,
-    signed cur_unit,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed loc,
-    signed ty_id,
-    string akind
-) → void {
+fn emit_format_arg_text_local(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, list<ug.UnitInfo> units, signed cur_unit, mut es.FnState st, mut mb.WasmModule mod, signed loc, signed ty_id, string akind) → void {
     st.local_get(loc)
     ed.emit_format_arg_text_tail_in(htree, type_nodes, mut resolved_types, mut type_kinds, units, cur_unit, mut st, mut mod, ty_id, akind)
 }
 
 @ public
-fn emit_for_from_seq(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    string ikind,
-    list<signed> ks
-) → list<signed> {
-    if eten.is_tensor_kind(ikind) {
-        return emit_for_from_tensor(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, ks)
-    }
+fn emit_for_from_seq(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut mb.WasmModule mod, string ikind, list<signed> ks) → list<signed> {
+    if eten.is_tensor_kind(ikind) then return emit_for_from_tensor(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, ks)
 
     return emit_for_from_vec(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, ikind, ks)
 }
 
 @ public
-fn emit_for_from_tensor(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    list<signed> ks
-) → list<signed> {
+fn emit_for_from_tensor(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut mb.WasmModule mod, list<signed> ks) → list<signed> {
     let signed var_def ← hir.decode_def_id(htree, ks[4])
     let signed elem_ty ← hir.parse_int_atom(htree, ks[6])
     let string ekind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, elem_ty)
@@ -1028,16 +856,7 @@ fn emit_for_from_tensor(
 }
 
 @ public
-fn emit_for_from_vec(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    string ikind,
-    list<signed> ks
-) → list<signed> {
+fn emit_for_from_vec(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut mb.WasmModule mod, string ikind, list<signed> ks) → list<signed> {
     let signed r_def ← nth_for_binding_def(htree, ks[2], 0)
     let signed c_def ← nth_for_binding_def(htree, ks[2], 1)
     let signed var_def ← hir.decode_def_id(htree, ks[4])
@@ -1060,20 +879,12 @@ fn emit_for_from_vec(
 }
 
 @ public
-fn emit_local_copy_if_copyable(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed ty_id,
-    signed lidx,
-    bool take_self
-) → void {
+fn emit_local_copy_if_copyable(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, signed ty_id, signed lidx, bool take_self) → void {
     let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, ty_id)
 
-    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "ref" then return
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "ref" {
+        return
+    }
 
     if hir.kid_count(htree, nid) ≽ 3 and hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "copy" {
         let signed inner_ty ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2))
@@ -1085,18 +896,7 @@ fn emit_local_copy_if_copyable(
 }
 
 @ public
-fn emit_assign_local_in(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed def_id,
-    signed lidx,
-    signed lty,
-    bool keep_val
-) → void {
+fn emit_assign_local_in(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, signed def_id, signed lidx, signed lty, bool keep_val) → void {
     emit_f32_round_once_if_needed(htree, type_nodes, mut resolved_types, mut st, lty)
 
     if eten.is_mut_ref_tensor(htree, type_nodes, mut resolved_types, mut type_kinds, lty) {
@@ -1104,7 +904,9 @@ fn emit_assign_local_in(
         st.local_set(src_loc)
         eten.emit_copy_into(mut st, mod, lidx, src_loc)
 
-        if keep_val then st.local_get(lidx)
+        if keep_val {
+            st.local_get(lidx)
+        }
 
         return
     }
@@ -1114,14 +916,7 @@ fn emit_assign_local_in(
 }
 
 @ public
-fn emit_ascribe_set_or_expr(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    signed asc_node,
-    signed ty_id
-) → signed {
+fn emit_ascribe_set_or_expr(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, signed asc_node, signed ty_id) → signed {
     let signed inner ← hir.kid_at(htree, asc_node, 1)
 
     if et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ty_id) ≡ "set" and hir.kid_count(htree, inner) ≽ 5 and hir.head_sym(htree, hir.kid_at(htree, inner, 4)) ≡ "array" {
@@ -1132,27 +927,12 @@ fn emit_ascribe_set_or_expr(
 }
 
 @ public
-fn emit_vec_bin_op_check(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    signed ty_id
-) → bool {
+fn emit_vec_bin_op_check(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, signed ty_id) → bool {
     return ev.is_vec_kind(et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ty_id))
 }
 
 @ public
-fn emit_array_append_vec_copy(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed recv_ty,
-    string mname
-) → void {
+fn emit_array_append_vec_copy(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, signed recv_ty, string mname) → void {
     if mname ≡ "append" or mname ≡ "appende" or mname ≡ "push" or mname ≡ "add" or mname ≡ "adde" {
         let signed aet ← et.array_elem_type(htree, type_nodes, mut resolved_types, recv_ty)
         let string ek ← when aet ≺ 0 then "int" else et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, aet)
@@ -1161,18 +941,7 @@ fn emit_array_append_vec_copy(
 }
 
 @ public
-fn emit_range_slice_dispatch(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed cty,
-    string ckind,
-    signed recv_loc,
-    signed range_loc
-) → void {
+fn emit_range_slice_dispatch(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut mb.WasmModule mod, signed cty, string ckind, signed recv_loc, signed range_loc) → void {
     if ckind ≡ "string" {
         ecol.emit_range_slice_string(mut st, mut mod, recv_loc, range_loc)
         return
@@ -1195,16 +964,7 @@ fn emit_range_slice_dispatch(
 }
 
 @ public
-fn emit_int_method_dispatch(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mut es.EmitErr err,
-    signed recv_ty,
-    string mname
-) → void {
+fn emit_int_method_dispatch(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, signed recv_ty, string mname) → void {
     let list<signed> mw ← et.modular_word_spec(htree, type_nodes, mut resolved_types, recv_ty)
 
     if mw[0] ≻ 0 and (mname ≡ "power" or mname ≡ "potentia") {
@@ -1218,13 +978,7 @@ fn emit_int_method_dispatch(
 }
 
 @ public
-fn emit_map_index_put_finish(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    string vkind,
-    signed vwty,
-    bool keep_val
-) → void {
+fn emit_map_index_put_finish(mut es.FnState st, mb.WasmModule mod, string vkind, signed vwty, bool keep_val) → void {
     mut signed vtmp ← -1
 
     if keep_val and vwty ≢ 0 {
@@ -1241,13 +995,7 @@ fn emit_map_index_put_finish(
 }
 
 @ public
-fn emit_array_index_set_finish(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    string ekind,
-    signed ewty,
-    bool keep_val
-) → void {
+fn emit_array_index_set_finish(mut es.FnState st, mb.WasmModule mod, string ekind, signed ewty, bool keep_val) → void {
     ev.emit_vec_copy_if_needed(mut st, mod, ekind)
     mut signed etmp ← -1
 
@@ -1265,17 +1013,7 @@ fn emit_array_index_set_finish(
 }
 
 @ public
-fn emit_set_method_check(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed arg_expr,
-    string ekind,
-    bool set_arg
-) → void {
+fn emit_set_method_check(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, signed arg_expr, string ekind, bool set_arg) → void {
     if set_arg then return
 
     if ekind ≡ "inf" {
@@ -1288,15 +1026,10 @@ fn emit_set_method_check(
 }
 
 @ public
-fn prepare_frag_slots(
-    mut fc.FragmentCache cache,
-    list<ug.UnitInfo> units,
-    list<es.FnDecl> fn_decls,
-    string sym_ctx_digest
-) → list<fc.UnitFragSlot> {
+fn prepare_frag_slots(mut fc.FragmentCache cache, list<ug.UnitInfo> units, list<es.FnDecl> fn_decls, string sym_ctx_digest) → list<fc.UnitFragSlot> {
     mut list<fc.UnitFragSlot> slots ← []
 
-    for range 0 ‥ units.length() let ? {
+    for range 0 ‥ units.length() {
         slots.append(fc.new_unit_frag_slot())
     }
 
@@ -1309,16 +1042,11 @@ fn prepare_frag_slots(
         let ug.UnitInfo u ← units[uid]
         let list<signed> decls ← copy slots[uid].decl_idxs
 
-        if decls.length() ≡ 0 or ¬pkg.is_sha256_hex(u.module_digest) then continue
+        if decls.length() ≡ 0 or ¬ pkg.is_sha256_hex(u.module_digest) {
+            continue
+        }
 
-        let fc.ModuleFragment ∪ none loaded ← fc.try_load_module_fragment(
-            mut cache,
-            u.module_digest,
-            u.canonical_key,
-            sym_ctx_digest,
-            decls,
-            fn_decls
-        )
+        let fc.ModuleFragment ∪ none loaded ← fc.try_load_module_fragment(mut cache, u.module_digest, u.canonical_key, sym_ctx_digest, decls, fn_decls)
 
         if loaded ⊭ none {
             let fc.ModuleFragment frag ↤ loaded
@@ -1334,30 +1062,19 @@ fn prepare_frag_slots(
 }
 
 @ public
-fn save_frag_slots(
-    mut fc.FragmentCache cache,
-    list<ug.UnitInfo> units,
-    list<fc.UnitFragSlot> slots,
-    string sym_ctx_digest
-) → void {
+fn save_frag_slots(mut fc.FragmentCache cache, list<ug.UnitInfo> units, list<fc.UnitFragSlot> slots, string sym_ctx_digest) → void {
     for range 0 ‥ units.length() let uid {
         if slots[uid].hit then continue
 
         let ug.UnitInfo u ← units[uid]
         let signed need ← slots[uid].decl_idxs.length()
 
-        if need ≡ 0 or ¬pkg.is_sha256_hex(u.module_digest) then continue
+        if need ≡ 0 or ¬ pkg.is_sha256_hex(u.module_digest) {
+            continue
+        }
 
         if slots[uid].cacheable and slots[uid].built.length() ≡ need {
-            fc.save_module_fragment(
-                mut cache,
-                fc.ModuleFragment {
-                    module_digest ← u.module_digest,
-                    unit_key ← u.canonical_key,
-                    sym_ctx_digest ← sym_ctx_digest,
-                    funcs ← slots[uid].built
-                }
-            )
+            fc.save_module_fragment(mut cache, fc.ModuleFragment { module_digest ← u.module_digest, unit_key ← u.canonical_key, sym_ctx_digest ← sym_ctx_digest, funcs ← slots[uid].built })
         }
         else {
             cache.stats.uncacheable ← cache.stats.uncacheable + 1
@@ -1366,12 +1083,7 @@ fn save_frag_slots(
 }
 
 @ public
-fn replay_cached_fn(
-    mut fc.FragmentCache cache,
-    mut list<fc.UnitFragSlot> slots,
-    mut mb.WasmModule mod,
-    signed uid
-) → void {
+fn replay_cached_fn(mut fc.FragmentCache cache, mut list<fc.UnitFragSlot> slots, mut mb.WasmModule mod, signed uid) → void {
     let signed fi ← slots[uid].cursor
     slots[uid].cursor ← fi + 1
     let fc.CachedFnBody fb ← slots[uid].frag.funcs[fi]
@@ -1382,43 +1094,30 @@ fn replay_cached_fn(
 
 @ public
 fn route_array_elem_desc(string ekind) → string {
-    if ekind ≡ "int" then return "{\"k\":\"int\"}"
+    if ekind ≡ "int" then return «{"k":"int"}»
 
-    if ekind ≡ "float" then return "{\"k\":\"float\"}"
+    if ekind ≡ "float" then return «{"k":"float"}»
 
-    if ekind ≡ "bool" then return "{\"k\":\"bool\"}"
+    if ekind ≡ "bool" then return «{"k":"bool"}»
 
-    return "{\"k\":\"str\"}"
+    return «{"k":"str"}»
 }
 
 @ public
 fn route_literal_desc_and_kind(string lkind) → list<string> {
-    if lkind ≡ "integer" then return ["{\"k\":\"int\"}", "int"]
+    if lkind ≡ "integer" then return [«{"k":"int"}», "int"]
 
-    if lkind ≡ "float" then return ["{\"k\":\"float\"}", "float"]
+    if lkind ≡ "float" then return [«{"k":"float"}», "float"]
 
-    if lkind ≡ "boolean" then return ["{\"k\":\"bool\"}", "bool"]
+    if lkind ≡ "boolean" then return [«{"k":"bool"}», "bool"]
 
-    if lkind ≡ "none" then return ["{\"k\":\"none\"}", "none"]
+    if lkind ≡ "none" then return [«{"k":"none"}», "none"]
 
-    return ["{\"k\":\"str\"}", lkind]
+    return [«{"k":"str"}», lkind]
 }
 
 @ public
-fn format_stitch_indexed(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    list<ug.UnitInfo> units,
-    signed cur_unit,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    TemplatePlan plan,
-    list<signed> arg_locs,
-    list<signed> arg_tys,
-    list<string> kinds
-) → void {
+fn format_stitch_indexed(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, list<ug.UnitInfo> units, signed cur_unit, mut es.FnState st, mut mb.WasmModule mod, TemplatePlan plan, list<signed> arg_locs, list<signed> arg_tys, list<string> kinds) → void {
     es.emit_text_const(mut st, mut mod, when plan.lits.length() ≻ 0 then plan.lits[0] else "")
 
     for range 0 ‥ plan.holes.length() let h {
@@ -1437,11 +1136,7 @@ fn format_stitch_indexed(
 }
 
 @ public
-fn validate_sort_expr_header(
-    sexp.Tree htree,
-    mut es.EmitErr err,
-    signed sort_node
-) → signed {
+fn validate_sort_expr_header(sexp.Tree htree, mut es.EmitErr err, signed sort_node) → signed {
     let signed kn ← hir.kid_count(htree, sort_node)
 
     if kn ≺ 4 {
@@ -1453,7 +1148,7 @@ fn validate_sort_expr_header(
     let signed desc ← esort.parse_sort_dir(dir_tag)
 
     if desc ≺ 0 {
-        err.set_err("wasm_unsupported_sort_dir_not_yet", dir_tag, «unsupported sort direction: §»(dir_tag))
+        err.set_err("wasm_unsupported_sort_dir_not_yet", dir_tag, "unsupported sort direction: §"(dir_tag))
         return -1
     }
 
@@ -1461,19 +1156,11 @@ fn validate_sort_expr_header(
 }
 
 @ public
-fn emit_sort_unkeyed_or_check(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mut es.EmitErr err,
-    string elem_kind,
-    signed arr_loc,
-    signed desc,
-    signed in_place
-) → void {
+fn emit_sort_unkeyed_or_check(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string elem_kind, signed arr_loc, signed desc, signed in_place) → void {
     let signed key_code ← esort.sort_key_kind_code(elem_kind)
 
     if key_code ≺ 0 {
-        err.set_err("wasm_unsupported_sort_key_not_yet", elem_kind, «unsupported sort element kind: §»(elem_kind))
+        err.set_err("wasm_unsupported_sort_key_not_yet", elem_kind, "unsupported sort element kind: §"(elem_kind))
         return
     }
 
@@ -1481,22 +1168,7 @@ fn emit_sort_unkeyed_or_check(
 }
 
 @ public
-fn emit_sort_key_block_open(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed arr_loc,
-    signed keys_loc,
-    signed len_loc,
-    signed i_loc,
-    signed bind_loc,
-    signed key_loc,
-    signed key_ty,
-    signed key_opt,
-    signed elem_wty,
-    string elem_kind,
-    string key_kind,
-    bool bind_boxed
-) → list<signed> {
+fn emit_sort_key_block_open(mut es.FnState st, mb.WasmModule mod, signed arr_loc, signed keys_loc, signed len_loc, signed i_loc, signed bind_loc, signed key_loc, signed key_ty, signed key_opt, signed elem_wty, string elem_kind, string key_kind, bool bind_boxed) → list<signed> {
     esort.emit_sort_key_loop_open(mut st, mod, arr_loc, keys_loc, len_loc, i_loc, key_kind)
     esort.emit_sort_bind_elem(mut st, mod, arr_loc, i_loc, bind_loc, elem_kind, elem_wty, bind_boxed)
     let list<signed> saved ← [st.sort_ret_depth, st.sort_ret_loc, st.sort_ret_ty_id, st.sort_ret_opt_code]
@@ -1511,20 +1183,7 @@ fn emit_sort_key_block_open(
 }
 
 @ public
-fn emit_sort_key_block_close(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    list<signed> saved,
-    signed arr_loc,
-    signed keys_loc,
-    signed key_loc,
-    signed i_loc,
-    string key_kind,
-    signed key_wty,
-    signed desc,
-    signed key_code,
-    signed in_place
-) → void {
+fn emit_sort_key_block_close(mut es.FnState st, mb.WasmModule mod, list<signed> saved, signed arr_loc, signed keys_loc, signed key_loc, signed i_loc, string key_kind, signed key_wty, signed desc, signed key_code, signed in_place) → void {
     st.sort_ret_depth ← saved[0]
     st.sort_ret_loc ← saved[1]
     st.sort_ret_ty_id ← saved[2]
@@ -1535,21 +1194,7 @@ fn emit_sort_key_block_close(
 }
 
 @ public
-fn emit_optchain_member_dispatch(
-    sexp.Tree htree,
-    list<ug.UnitInfo> units,
-    signed cur_unit,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mut es.EmitErr err,
-    signed inner_ty,
-    signed member_node,
-    signed opt_loc,
-    bool recv_is_opt,
-    signed kcode
-) → void {
+fn emit_optchain_member_dispatch(sexp.Tree htree, list<ug.UnitInfo> units, signed cur_unit, list<signed> type_nodes, mut list<signed> resolved_types, mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, signed inner_ty, signed member_node, signed opt_loc, bool recv_is_opt, signed kcode) → void {
     let list<signed> ss ← ed.emit_optional_chain_member_slot(htree, mod, units, cur_unit, type_nodes, mut resolved_types, mut err, inner_ty, member_node)
 
     if ss[0] ≺ 0 then return
@@ -1558,7 +1203,7 @@ fn emit_optchain_member_dispatch(
     let signed slot ← ss[1]
     let bool field_is_opt ← slot ≺ sm.field_opt_codes.length() and sm.field_opt_codes[slot] ≻ 0
 
-    if recv_is_opt and ¬field_is_opt {
+    if recv_is_opt and ¬ field_is_opt {
         eso.emit_optional_chain_tail(mut st, mod, opt_loc, slot, sm.field_types[slot], kcode)
     }
     else {
@@ -1568,15 +1213,8 @@ fn emit_optchain_member_dispatch(
 }
 
 @ public
-fn emit_complex_ctor_tail(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed sp_loc,
-    bool has_re,
-    bool has_im,
-    bool is_f32
-) → void {
-    if ¬has_re {
+fn emit_complex_ctor_tail(mut es.FnState st, mb.WasmModule mod, signed sp_loc, bool has_re, bool has_im, bool is_f32) → void {
+    if ¬ has_re {
         if sp_loc ≽ 0 {
             st.local_get(sp_loc)
             st.i32_const(0)
@@ -1587,7 +1225,7 @@ fn emit_complex_ctor_tail(
         }
     }
 
-    if ¬has_im {
+    if ¬ has_im {
         if sp_loc ≽ 0 {
             st.local_get(sp_loc)
             st.i32_const(1)
@@ -1603,12 +1241,7 @@ fn emit_complex_ctor_tail(
 }
 
 @ public
-fn emit_complex_part_from_spread(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed sp_loc,
-    signed part
-) → void {
+fn emit_complex_part_from_spread(mut es.FnState st, mb.WasmModule mod, signed sp_loc, signed part) → void {
     if sp_loc ≽ 0 {
         st.local_get(sp_loc)
         st.i32_const(part)
@@ -1620,23 +1253,7 @@ fn emit_complex_part_from_spread(
 }
 
 @ public
-fn emit_inc_dec_local_tail(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    list<signed> defs,
-    list<string> names,
-    signed def_id,
-    signed ty_id,
-    string pol,
-    signed w0,
-    signed w1,
-    signed ww,
-    string op
-) → void {
+fn emit_inc_dec_local_tail(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, list<signed> defs, list<string> names, signed def_id, signed ty_id, string pol, signed w0, signed w1, signed ww, string op) → void {
     let signed lidx ← st.find_local(def_id)
 
     if lidx ≺ 0 {
@@ -1645,7 +1262,7 @@ fn emit_inc_dec_local_tail(
     }
 
     let string lname ← find_local_name(defs, names, def_id)
-    let string site ← when lname.length() ≻ 0 then «assignment to `§`»(lname) else "assignment"
+    let string site ← when lname.length() ≻ 0 then "assignment to `§`"(lname) else "assignment"
 
     if ed.try_emit_ranged_inc_dec_local(htree, type_nodes, mut resolved_types, mut st, mut mod, def_id, lidx, ty_id, op, site) then return
 
@@ -1653,12 +1270,7 @@ fn emit_inc_dec_local_tail(
 }
 
 @ public
-fn emit_conv_assign_field_prep(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    bool recv_is_opt,
-    signed obj_loc
-) → void {
+fn emit_conv_assign_field_prep(mut es.FnState st, mb.WasmModule mod, bool recv_is_opt, signed obj_loc) → void {
     if recv_is_opt {
         st.call(mod.imp_option_get)
         st.op(binary.OP_I32_WRAP_I64)
@@ -1668,11 +1280,7 @@ fn emit_conv_assign_field_prep(
 }
 
 @ public
-fn emit_lockstep_validate(
-    sexp.Tree htree,
-    mut es.EmitErr err,
-    signed node
-) → signed {
+fn emit_lockstep_validate(sexp.Tree htree, mut es.EmitErr err, signed node) → signed {
     let list<signed> ks ← hir.kids_or_empty(htree, node)
 
     if ks.length() ≺ 8 {
@@ -1680,7 +1288,7 @@ fn emit_lockstep_validate(
         return -1
     }
 
-    if ks.length() ≽ 10 and ¬hir.is_nil(htree, ks[9]) {
+    if ks.length() ≽ 10 and ¬ hir.is_nil(htree, ks[9]) {
         err.set_err("wasm_unsupported_kernel", "for-lockstep-thread", "threaded lockstep loops are not supported by faber-emit-wasm")
         return -1
     }
@@ -1706,12 +1314,7 @@ fn lockstep_bind_def(sexp.Tree htree, list<signed> binds, signed i) → signed {
 }
 
 @ public
-fn emit_lockstep_array_tail(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed a_loc,
-    signed cur_len_loc
-) → void {
+fn emit_lockstep_array_tail(mut es.FnState st, mb.WasmModule mod, signed a_loc, signed cur_len_loc) → void {
     st.local_set(a_loc)
     st.local_get(a_loc)
     st.call(mod.imp_array_length)
@@ -1719,31 +1322,13 @@ fn emit_lockstep_array_tail(
 }
 
 @ public
-fn emit_lockstep_range_tail(
-    mut es.FnState st,
-    signed lower_loc,
-    signed end_loc,
-    signed s_loc,
-    signed c_loc,
-    signed cur_len_loc,
-    bool descending,
-    bool inclusive
-) → void {
+fn emit_lockstep_range_tail(mut es.FnState st, signed lower_loc, signed end_loc, signed s_loc, signed c_loc, signed cur_len_loc, bool descending, bool inclusive) → void {
     el.emit_range_count(mut st, lower_loc, end_loc, s_loc, inclusive, cur_len_loc)
     el.emit_init_range_cur(mut st, lower_loc, end_loc, descending, inclusive, c_loc)
 }
 
 @ public
-fn emit_path_tail(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed ty_id,
-    signed vsidx,
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds
-) → bool {
+fn emit_path_tail(mut es.FnState st, mb.WasmModule mod, signed ty_id, signed vsidx, sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds) → bool {
     if vsidx ≺ 0 then return false
 
     let mb.StructMeta sm ← mod.structs[vsidx]
@@ -1759,17 +1344,7 @@ fn emit_path_tail(
 }
 
 @ public
-fn emit_path_local_in(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed def_id,
-    signed lidx,
-    signed ty_id
-) → void {
+fn emit_path_local_in(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, signed def_id, signed lidx, signed ty_id) → void {
     eso.emit_path_local_value(mut st, mod, def_id, lidx)
     let signed lty ← st.find_local_ty_id(def_id)
 
@@ -1794,16 +1369,7 @@ fn emit_local_decl_box_open(mut es.FnState st, mb.WasmModule mod, signed def_id,
 }
 
 @ public
-fn emit_local_decl_empty_array(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed ty_id,
-    signed lidx
-) → void {
+fn emit_local_decl_empty_array(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, signed ty_id, signed lidx) → void {
     let signed aet ← et.array_elem_type(htree, type_nodes, mut resolved_types, ty_id)
     let string ek ← when aet ≺ 0 then "int" else et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, aet)
     st.i32_const(ed.host_kind_code(ek))
@@ -1838,37 +1404,14 @@ fn emit_br_leave_catches(mut es.FnState st, mb.WasmModule mod, signed target_dep
 }
 
 @ public
-fn emit_optchain_index_map(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed recv_loc,
-    signed key_loc,
-    signed key_ty,
-    string kkind,
-    string vkind,
-    signed kcode
-) → void {
+fn emit_optchain_index_map(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, signed recv_loc, signed key_loc, signed key_ty, string kkind, string vkind, signed kcode) → void {
     emit_map_key_pack(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mod, key_ty, kkind)
     st.local_set(key_loc)
     eoc.emit_optchain_map_get(mut st, mod, recv_loc, key_loc, vkind, kcode)
 }
 
 @ public
-fn emit_for_from_array_tail(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    string ikind,
-    string ekind,
-    signed item_wty,
-    signed arr_loc,
-    signed len_loc,
-    signed idx_loc,
-    signed item_loc
-) → signed {
+fn emit_for_from_array_tail(mut es.FnState st, mb.WasmModule mod, string ikind, string ekind, signed item_wty, signed arr_loc, signed len_loc, signed idx_loc, signed item_loc) → signed {
     el.emit_for_from_iter_prep(mut st, mod, ikind, arr_loc, len_loc, idx_loc)
     let signed break_d ← el.emit_block_loop_open(mut st)
     el.emit_idx_exit_check(mut st, idx_loc, len_loc)
@@ -1877,42 +1420,24 @@ fn emit_for_from_array_tail(
 }
 
 @ public
-fn emit_for_from_map_tail(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    string kkind,
-    string vkind,
-    signed map_loc,
-    signed keys_loc,
-    signed vals_loc,
-    signed len_loc,
-    signed idx_loc,
-    signed k_loc,
-    signed v_loc
-) → signed {
+fn emit_for_from_map_tail(mut es.FnState st, mb.WasmModule mod, string kkind, string vkind, signed map_loc, signed keys_loc, signed vals_loc, signed len_loc, signed idx_loc, signed k_loc, signed v_loc) → signed {
     el.emit_for_map_iter_prep(mut st, mod, map_loc, keys_loc, vals_loc, len_loc, idx_loc)
     let signed break_d ← el.emit_block_loop_open(mut st)
     el.emit_idx_exit_check(mut st, idx_loc, len_loc)
 
-    if k_loc ≽ 0 then eso.emit_array_elem_into(mut st, mod, keys_loc, idx_loc, k_loc, kkind)
+    if k_loc ≽ 0 {
+        eso.emit_array_elem_into(mut st, mod, keys_loc, idx_loc, k_loc, kkind)
+    }
 
-    if v_loc ≽ 0 then eso.emit_array_elem_into(mut st, mod, vals_loc, idx_loc, v_loc, vkind)
+    if v_loc ≽ 0 {
+        eso.emit_array_elem_into(mut st, mod, vals_loc, idx_loc, v_loc, vkind)
+    }
 
     return break_d
 }
 
 @ public
-fn emit_sort_key_method_prep(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    signed fn_ty_id,
-    signed elem_wty,
-    string mname
-) → list<signed> {
+fn emit_sort_key_method_prep(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut mb.WasmModule mod, mut es.EmitErr err, signed fn_ty_id, signed elem_wty, string mname) → list<signed> {
     let signed fn_nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, fn_ty_id)
     let ec.ClosureSig sig ← ec.parse_func_type_sig(htree, fn_nid)
 
@@ -1925,7 +1450,7 @@ fn emit_sort_key_method_prep(
     let signed key_code ← esort.sort_key_kind_code(key_kind)
 
     if key_code ≺ 0 {
-        err.set_err("wasm_unsupported_sort_key_not_yet", key_kind, «unsupported sort key kind: §»(key_kind))
+        err.set_err("wasm_unsupported_sort_key_not_yet", key_kind, "unsupported sort key kind: §"(key_kind))
         return [-1, -1, 0]
     }
 
@@ -1936,18 +1461,7 @@ fn emit_sort_key_method_prep(
 }
 
 @ public
-fn emit_binary_cmp_or_logic(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mut es.EmitErr err,
-    string op,
-    string lk,
-    signed res_ty_id
-) → bool {
+fn emit_binary_cmp_or_logic(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string op, string lk, signed res_ty_id) → bool {
     if lk ≡ "string" or lk ≡ "cursor-string" {
         eso.emit_string_binop(mut st, mod, mut err, op)
         ed.emit_wrap_if_option_in(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mod, res_ty_id, "bool")
@@ -1970,12 +1484,7 @@ fn emit_binary_cmp_or_logic(
 }
 
 @ public
-fn emit_option_some_if_needed(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed opt_kcode,
-    string sk
-) → void {
+fn emit_option_some_if_needed(mut es.FnState st, mb.WasmModule mod, signed opt_kcode, string sk) → void {
     if sk ≡ "float" {
         st.i32_const(opt_kcode)
         st.call(mod.imp_option_some_f64)
@@ -1991,13 +1500,7 @@ fn emit_option_some_if_needed(
 }
 
 @ public
-fn emit_call_decl_and_check(
-    list<ug.UnitInfo> units,
-    signed cur_unit,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    es.FnDecl fd
-) → void {
+fn emit_call_decl_and_check(list<ug.UnitInfo> units, signed cur_unit, mut es.FnState st, mut mb.WasmModule mod, es.FnDecl fd) → void {
     eha.emit_call_fn_decl(units, cur_unit, mut st, mut mod, fd)
 
     if fd.is_failable {
@@ -2006,14 +1509,9 @@ fn emit_call_decl_and_check(
 }
 
 @ public
-fn emit_array_ho_check_args(
-    sexp.Tree htree,
-    mut es.EmitErr err,
-    list<signed> aks,
-    string mname
-) → bool {
+fn emit_array_ho_check_args(sexp.Tree htree, mut es.EmitErr err, list<signed> aks, string mname) → bool {
     if aks.length() ≺ 2 or hir.kid_count(htree, aks[1]) ≺ 5 {
-        err.set_err("wasm_unsupported_array_method_not_yet", mname, «malformed higher-order list method: §»(mname))
+        err.set_err("wasm_unsupported_array_method_not_yet", mname, "malformed higher-order list method: §"(mname))
         return false
     }
 
@@ -2022,21 +1520,11 @@ fn emit_array_ho_check_args(
 
 @ public
 fn emit_is_ho_fold(string mname) → bool {
-    return ¬eho.is_ho_filter(mname) and ¬eho.is_ho_map(mname) and ¬eho.is_ho_all(mname) and ¬eho.is_ho_any(mname) and ¬eho.is_ho_find(mname) and ¬eho.is_ho_position(mname)
+    return ¬ eho.is_ho_filter(mname) and ¬ eho.is_ho_map(mname) and ¬ eho.is_ho_all(mname) and ¬ eho.is_ho_any(mname) and ¬ eho.is_ho_find(mname) and ¬ eho.is_ho_position(mname)
 }
 
 @ public
-fn emit_for_range_finish(
-    mut es.FnState st,
-    bool is_inf_end,
-    bool inclusive,
-    signed idx_loc,
-    signed lower_loc,
-    signed end_loc,
-    signed step_loc,
-    signed asc_loc,
-    signed done_loc
-) → void {
+fn emit_for_range_finish(mut es.FnState st, bool is_inf_end, bool inclusive, signed idx_loc, signed lower_loc, signed end_loc, signed step_loc, signed asc_loc, signed done_loc) → void {
     st.carry_leave_loop()
     el.emit_cont_close(mut st)
 
@@ -2051,19 +1539,7 @@ fn emit_for_range_finish(
 }
 
 @ public
-fn emit_for_range_enter(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    bool is_inf_end,
-    bool descending,
-    bool inclusive,
-    bool wide_var,
-    signed lower_loc,
-    signed end_loc,
-    signed idx_loc,
-    signed var_loc,
-    signed done_loc
-) → signed {
+fn emit_for_range_enter(mut es.FnState st, mb.WasmModule mod, bool is_inf_end, bool descending, bool inclusive, bool wide_var, signed lower_loc, signed end_loc, signed idx_loc, signed var_loc, signed done_loc) → signed {
     if is_inf_end {
         el.emit_for_range_init_idx(mut st, descending, inclusive, lower_loc, end_loc, idx_loc)
     }
@@ -2073,7 +1549,7 @@ fn emit_for_range_enter(
 
     let signed break_d ← el.emit_block_loop_open(mut st)
 
-    if ¬is_inf_end {
+    if ¬ is_inf_end {
         el.emit_range_done_exit_check(mut st, done_loc)
     }
 
@@ -2088,25 +1564,13 @@ fn emit_for_range_enter(
 }
 
 @ public
-fn emit_for_inf_enter(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    bool is_inf_end,
-    bool descending,
-    bool inclusive,
-    signed lower_loc,
-    signed end_loc,
-    signed step_loc,
-    signed asc_loc,
-    signed idx_loc,
-    signed var_loc
-) → signed {
+fn emit_for_inf_enter(mut es.FnState st, mut mb.WasmModule mod, bool is_inf_end, bool descending, bool inclusive, signed lower_loc, signed end_loc, signed step_loc, signed asc_loc, signed idx_loc, signed var_loc) → signed {
     st.local_set(step_loc)
     el.emit_inf_range_step_trap(mut st, mut mod, step_loc, descending, asc_loc)
     el.emit_inf_range_init_idx(mut st, mod, descending, inclusive, lower_loc, end_loc, idx_loc)
     let signed break_d ← el.emit_block_loop_open(mut st)
 
-    if ¬is_inf_end {
+    if ¬ is_inf_end {
         el.emit_inf_range_exit_check(mut st, mod, inclusive, idx_loc, lower_loc, end_loc, asc_loc)
     }
 
@@ -2133,13 +1597,7 @@ fn emit_for_from_check_kind(mut es.EmitErr err, string ikind) → bool {
 }
 
 @ public
-fn find_iface_impl_pair(
-    list<es.StructIfaceImpl> iface_impls,
-    list<es.StructMethod> struct_methods,
-    signed cur_unit,
-    signed iface_def,
-    string mname
-) → list<list<signed>> {
+fn find_iface_impl_pair(list<es.StructIfaceImpl> iface_impls, list<es.StructMethod> struct_methods, signed cur_unit, signed iface_def, string mname) → list<list<signed>> {
     mut list<signed> impl_sidxs ← []
     mut list<signed> impl_fdis ← []
 
@@ -2160,24 +1618,10 @@ fn find_iface_impl_pair(
 }
 
 @ public
-fn emit_optchain_call_finish(
-    list<ug.UnitInfo> units,
-    signed cur_unit,
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    es.FnDecl callee,
-    bool res_is_void,
-    bool recv_is_opt,
-    signed res_ty_id,
-    signed kcode
-) → void {
+fn emit_optchain_call_finish(list<ug.UnitInfo> units, signed cur_unit, sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut mb.WasmModule mod, es.FnDecl callee, bool res_is_void, bool recv_is_opt, signed res_ty_id, signed kcode) → void {
     emit_call_decl_and_check(units, cur_unit, mut st, mut mod, callee)
 
-    if ¬res_is_void {
+    if ¬ res_is_void {
         if callee.ret_kind ≡ "void" {
             st.i32_const(kcode)
             st.call(mod.imp_option_none)
@@ -2187,16 +1631,13 @@ fn emit_optchain_call_finish(
         }
     }
 
-    if recv_is_opt then eoc.emit_optchain_call_else(mut st, mod, res_is_void, kcode)
+    if recv_is_opt {
+        eoc.emit_optchain_call_else(mut st, mod, res_is_void, kcode)
+    }
 }
 
 @ public
-fn emit_missing_default_arg(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed p_opt,
-    signed wty
-) → void {
+fn emit_missing_default_arg(mut es.FnState st, mb.WasmModule mod, signed p_opt, signed wty) → void {
     if p_opt ≻ 0 {
         st.i32_const(p_opt)
         st.call(mod.imp_option_none)
@@ -2207,45 +1648,25 @@ fn emit_missing_default_arg(
 }
 
 @ public
-fn emit_vec_call_args_pack(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    signed arg
-) → signed {
+fn emit_vec_call_args_pack(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, signed arg) → signed {
     let signed ty ← ev.arg_expr_ty(htree, arg)
     let string k ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ty)
     return ev.emit_pack_arg(htree, type_nodes, mut resolved_types, mut st, k, ty)
 }
 
 @ public
-fn emit_copy_arg_clone(
-    list<sexp.Tree> trees,
-    list<ug.UnitInfo> units,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    es.FnDecl callee,
-    signed emitted,
-    bool arg_has_copy
-) → void {
+fn emit_copy_arg_clone(list<sexp.Tree> trees, list<ug.UnitInfo> units, mut es.FnState st, mb.WasmModule mod, es.FnDecl callee, signed emitted, bool arg_has_copy) → void {
     if ecol.param_needs_copy_clone(trees, units, callee, emitted, arg_has_copy) {
         st.call(mod.imp_collection_copy)
     }
 }
 
 @ public
-fn emit_check_struct_method(
-    list<es.StructMethod> struct_methods,
-    mut es.EmitErr err,
-    signed sidx,
-    string mname
-) → signed {
+fn emit_check_struct_method(list<es.StructMethod> struct_methods, mut es.EmitErr err, signed sidx, string mname) → signed {
     let signed sm_idx ← find_struct_method_idx(struct_methods, sidx, mname)
 
     if sm_idx ≺ 0 or struct_methods[sm_idx].fn_decl_idx ≺ 0 {
-        err.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on struct»(mname))
+        err.set_err("wasm_unsupported_method_not_yet", mname, "unsupported method '§' on struct"(mname))
         return -1
     }
 
@@ -2253,40 +1674,17 @@ fn emit_check_struct_method(
 }
 
 @ public
-fn emit_matrix_slot_slice_call(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed mat_loc,
-    signed r_loc,
-    signed c_loc,
-    bool r_is_rng,
-    bool c_is_rng
-) → void {
+fn emit_matrix_slot_slice_call(mut es.FnState st, mut mb.WasmModule mod, signed mat_loc, signed r_loc, signed c_loc, bool r_is_rng, bool c_is_rng) → void {
     ev.emit_matrix_slot_slice_tail(mut st, mut mod, mat_loc, r_loc, when r_is_rng then 0 else 1, c_loc, when c_is_rng then 0 else 1)
 }
 
 @ public
-fn emit_reduce_ret_finish(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed r_depth
-) → void {
+fn emit_reduce_ret_finish(mut es.FnState st, mb.WasmModule mod, signed r_depth) → void {
     emit_br_leave_catches(mut st, mod, r_depth)
 }
 
 @ public
-fn emit_optchain_index_array(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed inner_ty,
-    signed recv_loc,
-    signed idx_loc,
-    signed kcode
-) → void {
+fn emit_optchain_index_array(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, signed inner_ty, signed recv_loc, signed idx_loc, signed kcode) → void {
     let signed aet ← et.array_elem_type(htree, type_nodes, mut resolved_types, inner_ty)
     let string ae_kind ← when aet ≺ 0 then "int" else et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, aet)
     st.local_set(idx_loc)
@@ -2294,13 +1692,7 @@ fn emit_optchain_index_array(
 }
 
 @ public
-fn emit_pending_closure_header(
-    list<es.FnDecl> fn_decls,
-    mut list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    signed i
-) → bool {
+fn emit_pending_closure_header(list<es.FnDecl> fn_decls, mut list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, signed i) → bool {
     return i ≺ fn_decls.length()
 }
 
@@ -2310,19 +1702,7 @@ fn emit_method_arg_check_len(list<signed> aks, signed min_len) → bool {
 }
 
 @ public
-fn emit_binary_num_or_float(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mut es.EmitErr err,
-    string op,
-    string lk,
-    string rk,
-    signed res_ty_id
-) → bool {
+fn emit_binary_num_or_float(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string op, string lk, string rk, signed res_ty_id) → bool {
     if lk ≡ "float" or rk ≡ "float" {
         eso.emit_f64_binop(mut st, mut err, op)
         let string pkind ← when es.is_comparison_op(op) then "bool" else "float"
@@ -2334,30 +1714,13 @@ fn emit_binary_num_or_float(
 }
 
 @ public
-fn emit_vec_method_call_dispatch(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed rl,
-    signed b,
-    string mname,
-    signed recv_ty,
-    signed res_ty
-) → void {
+fn emit_vec_method_call_dispatch(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut mb.WasmModule mod, signed rl, signed b, string mname, signed recv_ty, signed res_ty) → void {
     ev.emit_method_binary_from_locs(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, rl, b / 16, b % 16, mname, recv_ty, res_ty)
 }
 
 @ public
-fn emit_range_header_setup(
-    mut es.FnState st,
-    signed lower_loc,
-    signed end_loc,
-    bool is_inf_end
-) → void {
-    if ¬is_inf_end {
+fn emit_range_header_setup(mut es.FnState st, signed lower_loc, signed end_loc, bool is_inf_end) → void {
+    if ¬ is_inf_end {
         st.local_set(end_loc)
     }
     else {
@@ -2366,13 +1729,7 @@ fn emit_range_header_setup(
 }
 
 @ public
-fn emit_for_ref_prep(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed arr_loc,
-    signed len_loc,
-    signed idx_loc
-) → signed {
+fn emit_for_ref_prep(mut es.FnState st, mb.WasmModule mod, signed arr_loc, signed len_loc, signed idx_loc) → signed {
     st.local_set(arr_loc)
     st.local_get(arr_loc)
     st.call(mod.imp_array_length)
@@ -2385,20 +1742,7 @@ fn emit_for_ref_prep(
 }
 
 @ public
-fn emit_for_lockstep_finish(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    list<signed> src_kind_codes,
-    list<signed> arr_locs,
-    list<string> elem_kinds,
-    list<signed> cur_locs,
-    list<signed> step_locs,
-    list<signed> asc_locs,
-    list<signed> item_locs,
-    list<bool> is_wide_item,
-    signed idx_loc,
-    signed len_loc
-) → void {
+fn emit_for_lockstep_finish(mut es.FnState st, mb.WasmModule mod, list<signed> src_kind_codes, list<signed> arr_locs, list<string> elem_kinds, list<signed> cur_locs, list<signed> step_locs, list<signed> asc_locs, list<signed> item_locs, list<bool> is_wide_item, signed idx_loc, signed len_loc) → void {
     for range 0 ‥ src_kind_codes.length() let i {
         if src_kind_codes[i] ≡ 1 {
             eso.emit_range_advance(mut st, cur_locs[i], step_locs[i], asc_locs[i])
@@ -2409,16 +1753,7 @@ fn emit_for_lockstep_finish(
 }
 
 @ public
-fn emit_for_range_value_prep(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed range_loc,
-    signed idx_loc,
-    signed end_loc,
-    signed step_loc,
-    signed asc_loc,
-    signed incl_loc
-) → signed {
+fn emit_for_range_value_prep(mut es.FnState st, mb.WasmModule mod, signed range_loc, signed idx_loc, signed end_loc, signed step_loc, signed asc_loc, signed incl_loc) → signed {
     st.local_set(range_loc)
     el.emit_range_header_from_handle(mut st, mod, range_loc, idx_loc, end_loc, step_loc, asc_loc, incl_loc)
     let signed break_d ← el.emit_block_loop_open(mut st)
@@ -2427,12 +1762,7 @@ fn emit_for_range_value_prep(
 }
 
 @ public
-fn emit_for_range_value_finish(
-    mut es.FnState st,
-    signed idx_loc,
-    signed step_loc,
-    signed asc_loc
-) → void {
+fn emit_for_range_value_finish(mut es.FnState st, signed idx_loc, signed step_loc, signed asc_loc) → void {
     st.carry_leave_loop()
     el.emit_cont_close(mut st)
     eso.emit_range_advance(mut st, idx_loc, step_loc, asc_loc)
@@ -2440,70 +1770,37 @@ fn emit_for_range_value_finish(
 }
 
 @ public
-fn emit_map_fields_step_open(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mb.StructMeta src_sm,
-    signed src_loc,
-    signed src_slot,
-    signed val_def,
-    signed name_def,
-    string fname
-) → void {
+fn emit_map_fields_step_open(mut es.FnState st, mut mb.WasmModule mod, mb.StructMeta src_sm, signed src_loc, signed src_slot, signed val_def, signed name_def, string fname) → void {
     el.emit_bind_field_name(mut st, mut mod, name_def, fname)
     el.emit_bind_field_val(mut st, mod, src_sm, src_loc, src_slot, val_def)
 }
 
 @ public
-fn emit_inc_dec_field_dispatch(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    mb.StructMeta sm,
-    string fname,
-    string pol,
-    signed w0,
-    signed w1,
-    signed ww,
-    string op
-) → signed {
+fn emit_inc_dec_field_dispatch(mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, mb.StructMeta sm, string fname, string pol, signed w0, signed w1, signed ww, string op) → signed {
     let signed slot ← es.find_string_idx(sm.field_names, fname)
 
     if slot ≺ 0 {
-        err.set_err("wasm_unknown_field", fname, «unknown struct field: §»(fname))
+        err.set_err("wasm_unknown_field", fname, "unknown struct field: §"(fname))
         return -1
     }
 
     if sm.field_types[slot] ≢ binary.VAL_I64 {
-        err.set_err("wasm_unsupported_stmt_not_yet", "inc-dec", «unsupported non-integer field inc-dec: §»(fname))
+        err.set_err("wasm_unsupported_stmt_not_yet", "inc-dec", "unsupported non-integer field inc-dec: §"(fname))
         return -1
     }
 
     let signed obj_tmp ← st.alloc_local(-1, binary.VAL_I32)
-    el.emit_inc_dec_field_tail_policy(mut st, mut mod, obj_tmp, slot, pol, w0, w1, ww, op, «assignment to `§`»(fname))
+    el.emit_inc_dec_field_tail_policy(mut st, mut mod, obj_tmp, slot, pol, w0, w1, ww, op, "assignment to `§`"(fname))
     return slot
 }
 
 @ public
-fn emit_sort_finish_checks(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed arr_loc,
-    signed keys_loc,
-    signed len_loc,
-    signed i_loc,
-    string key_kind
-) → void {
+fn emit_sort_finish_checks(mut es.FnState st, mb.WasmModule mod, signed arr_loc, signed keys_loc, signed len_loc, signed i_loc, string key_kind) → void {
     esort.emit_sort_key_loop_open(mut st, mod, arr_loc, keys_loc, len_loc, i_loc, key_kind)
 }
 
 @ public
-fn emit_struct_ctor_default_field(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed fty,
-    signed f_opt
-) → void {
+fn emit_struct_ctor_default_field(mut es.FnState st, mb.WasmModule mod, signed fty, signed f_opt) → void {
     if f_opt ≻ 0 {
         st.i32_const(f_opt)
         st.call(mod.imp_option_none)
@@ -2514,12 +1811,7 @@ fn emit_struct_ctor_default_field(
 }
 
 @ public
-fn emit_fn_body_post_check(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    bool is_failable,
-    signed ret_wty
-) → void {
+fn emit_fn_body_post_check(mut es.FnState st, mb.WasmModule mod, bool is_failable, signed ret_wty) → void {
     if is_failable {
         es.emit_post_failable_check(mut st, mod, ret_wty)
     }
@@ -2534,10 +1826,7 @@ fn emit_handle_store_unwrap(mut es.FnState st, mb.WasmModule mod, bool is_opt) �
 }
 
 @ public
-fn emit_match_header(
-    mut es.FnState st,
-    signed res_wty
-) → signed {
+fn emit_match_header(mut es.FnState st, signed res_wty) → signed {
     st.op(binary.OP_BLOCK)
     st.op(when res_wty ≢ 0 then res_wty else binary.BLOCK_VOID)
     st.ctrl_depth ← st.ctrl_depth + 1
@@ -2546,20 +1835,16 @@ fn emit_match_header(
 
 @ public
 fn emit_match_footer(mut es.FnState st, signed res_wty) → void {
-    if res_wty ≢ 0 then es.emit_zero_of_wty(mut st, res_wty)
+    if res_wty ≢ 0 {
+        es.emit_zero_of_wty(mut st, res_wty)
+    }
 
     st.ctrl_depth ← st.ctrl_depth - 1
     st.op(binary.OP_END)
 }
 
 @ public
-fn emit_if_expr_branch_check(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    signed ty_id
-) → bool {
+fn emit_if_expr_branch_check(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, signed ty_id) → bool {
     return ev.is_vec_kind(et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ty_id))
 }
 
@@ -2569,11 +1854,7 @@ fn emit_guard_tail(mut es.FnState st, mb.WasmModule mod, signed depth) → void 
 }
 
 @ public
-fn emit_array_new_local_with_kind(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    string ekind
-) → signed {
+fn emit_array_new_local_with_kind(mut es.FnState st, mb.WasmModule mod, string ekind) → signed {
     return ecol.emit_array_new_local(mut st, mod, ekind)
 }
 
@@ -2584,47 +1865,23 @@ fn emit_set_from_array_tail(mut es.FnState st, mb.WasmModule mod, signed a_loc) 
 }
 
 @ public
-fn emit_vec_unary_op(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed rl,
-    string mname,
-    string rk
-) → void {
+fn emit_vec_unary_op(mut es.FnState st, mut mb.WasmModule mod, signed rl, string mname, string rk) → void {
     ev.emit_method_unary_tail(mut st, mut mod, rl, mname, rk)
 }
 
 @ public
-fn emit_vec_ternary_op(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed rl,
-    signed a1,
-    signed a2,
-    string mname,
-    string rk
-) → void {
+fn emit_vec_ternary_op(mut es.FnState st, mut mb.WasmModule mod, signed rl, signed a1, signed a2, string mname, string rk) → void {
     ev.emit_method_ternary_tail(mut st, mut mod, rl, a1 / 16, a1 % 16, a2 / 16, a2 % 16, mname, rk)
 }
 
 @ public
-fn emit_for_range_value_step_check(
-    mut es.FnState st,
-    signed idx_loc,
-    signed var_loc
-) → void {
+fn emit_for_range_value_step_check(mut es.FnState st, signed idx_loc, signed var_loc) → void {
     st.local_get(idx_loc)
     st.local_set(var_loc)
 }
 
 @ public
-fn emit_binary_check_wide(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    signed ty_id
-) → signed {
+fn emit_binary_check_wide(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, signed ty_id) → signed {
     if et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ty_id) ≢ "wide" then return 0
 
     return et.wide_width(htree, type_nodes, mut resolved_types, ty_id)
@@ -2637,18 +1894,7 @@ fn emit_inf_binop_tail(mut es.FnState st, mb.WasmModule mod, signed op_code) →
 }
 
 @ public
-fn emit_format_spec_check(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    signed subj_ty,
-    signed ty_id,
-    string spec
-) → void {
+fn emit_format_spec_check(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, signed subj_ty, signed ty_id, string spec) → void {
     let string sk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, subj_ty)
     let list<signed> ws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, subj_ty)
 
@@ -2663,67 +1909,24 @@ fn emit_format_spec_check(
 }
 
 @ public
-fn finalize_cached_fn_body(
-    es.FnState st,
-    es.FnDecl fd,
-    mb.WasmModule mod,
-    signed decl_idx,
-    signed types_before,
-    signed imports_before,
-    signed table_before,
-    signed closures_before,
-    signed tramps_before,
-    signed structs_before,
-    signed closures_after,
-    signed tramps_after,
-    bool track_relocs
-) → fc.CachedFnBody ∪ none {
-    if ¬track_relocs then return null
+fn finalize_cached_fn_body(es.FnState st, es.FnDecl fd, mb.WasmModule mod, signed decl_idx, signed types_before, signed imports_before, signed table_before, signed closures_before, signed tramps_before, signed structs_before, signed closures_after, signed tramps_after, bool track_relocs) → fc.CachedFnBody ∪ none {
+    if ¬ track_relocs then return null
 
-    let bool uncacheable ← st.uses_indirect_call
-        or mod.types.length() ≢ types_before
-        or mod.imports.length() ≢ imports_before
-        or mod.table_funcs.length() ≢ table_before
-        or closures_after ≢ closures_before
-        or tramps_after ≢ tramps_before
-        or mod.structs.length() ≢ structs_before
+    let bool uncacheable ← st.uses_indirect_call or mod.types.length() ≢ types_before or mod.imports.length() ≢ imports_before or mod.table_funcs.length() ≢ table_before or closures_after ≢ closures_before or tramps_after ≢ tramps_before or mod.structs.length() ≢ structs_before
 
     if uncacheable then return null
 
     mut list<fc.StrReloc> relocs ← []
 
     for range 0 ‥ st.str_reloc_pos.length() let ri {
-        relocs.append(fc.StrReloc {
-            code_pos ← st.str_reloc_pos[ri],
-            old_leb_len ← st.str_reloc_len[ri],
-            text ← st.str_reloc_text[ri]
-        })
+        relocs.append(fc.StrReloc { code_pos ← st.str_reloc_pos[ri], old_leb_len ← st.str_reloc_len[ri], text ← st.str_reloc_text[ri] })
     }
 
-    return fc.CachedFnBody {
-        decl_idx ← decl_idx,
-        def_id ← fd.def_id,
-        policy_key ← fd.policy_key,
-        type_idx ← fd.type_idx,
-        extra_locals ← st.extra_locals,
-        code ← st.code,
-        relocs ← relocs
-    }
+    return fc.CachedFnBody { decl_idx ← decl_idx, def_id ← fd.def_id, policy_key ← fd.policy_key, type_idx ← fd.type_idx, extra_locals ← st.extra_locals, code ← st.code, relocs ← relocs }
 }
 
 @ public
-fn build_pending_closure_state(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    list<ug.UnitInfo> units,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    ec.PendingClosure pc,
-    signed ret_ty_id,
-    bool is_failable
-) → ClosureBuild {
+fn build_pending_closure_state(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, list<ug.UnitInfo> units, mut mb.WasmModule mod, mut es.EmitErr err, ec.PendingClosure pc, signed ret_ty_id, bool is_failable) → ClosureBuild {
     let list<signed> ks ← hir.kids_or_empty(htree, pc.closure_node)
     let list<signed> pks ← hir.kids_or_empty(htree, ks[1])
     mut list<signed> pdefs ← []
@@ -2739,7 +1942,7 @@ fn build_pending_closure_state(
         let string pk_kind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, pty_id)
 
         if pk_kind ≡ "unsupported" {
-            err.set_err("wasm_unsupported_type_not_yet", «closure param ty §»(pty_id), «unsupported type kind for faber-emit-wasm: closure param ty §»(pty_id))
+            err.set_err("wasm_unsupported_type_not_yet", "closure param ty §"(pty_id), "unsupported type kind for faber-emit-wasm: closure param ty §"(pty_id))
             return ClosureBuild { state ← es.new_fn_state([], 0, 0, -1, 0, false, es.empty_pair_analysis()), type_idx ← -1, ret_wty ← 0 }
         }
 
@@ -2751,7 +1954,7 @@ fn build_pending_closure_state(
     let string ret_kind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ret_ty_id)
 
     if ret_kind ≡ "unsupported" {
-        err.set_err("wasm_unsupported_type_not_yet", «closure return ty §»(ret_ty_id), «unsupported type kind for faber-emit-wasm: closure return ty §»(ret_ty_id))
+        err.set_err("wasm_unsupported_type_not_yet", "closure return ty §"(ret_ty_id), "unsupported type kind for faber-emit-wasm: closure return ty §"(ret_ty_id))
         return ClosureBuild { state ← es.new_fn_state([], 0, 0, -1, 0, false, es.empty_pair_analysis()), type_idx ← -1, ret_wty ← 0 }
     }
 
@@ -2761,20 +1964,12 @@ fn build_pending_closure_state(
     mut list<signed> boxed ← ec.collect_boxed_defs(htree, body_expr)
 
     for range 0 ‥ pc.capture_defs.length() let i {
-        if pc.capture_boxed[i] and ¬ec.list_contains_int(boxed, pc.capture_defs[i]) {
+        if pc.capture_boxed[i] and ¬ ec.list_contains_int(boxed, pc.capture_defs[i]) {
             boxed.append(pc.capture_defs[i])
         }
     }
 
-    mut es.FnState cst ← es.new_fn_state(
-        boxed,
-        ptypes.length(),
-        ret_wty,
-        ret_ty_id,
-        when ret_opt ≻ 0 then ret_opt else 0,
-        is_failable,
-        es.empty_pair_analysis()
-    )
+    mut es.FnState cst ← es.new_fn_state(boxed, ptypes.length(), ret_wty, ret_ty_id, when ret_opt ≻ 0 then ret_opt else 0, is_failable, es.empty_pair_analysis())
 
     if eha.has_mixed_display_tokens(units) {
         eha.emit_unit_display_tokens_init(units, mut cst, mut mod, pc.unit_id)
@@ -2784,30 +1979,19 @@ fn build_pending_closure_state(
     eso.emit_closure_capture_loads(mut cst, mod, pc)
     mut list<signed> results ← []
 
-    if ret_wty ≢ 0 then results.append(ret_wty)
+    if ret_wty ≢ 0 {
+        results.append(ret_wty)
+    }
 
     return ClosureBuild { state ← cst, type_idx ← mod.add_type(ptypes, results), ret_wty ← ret_wty }
 }
 
 @ public
-fn emit_binary_scalar_switch(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    string tk,
-    string op,
-    signed lty,
-    signed rty,
-    signed res_ty_id
-) → void {
+fn emit_binary_scalar_switch(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, string tk, string op, signed lty, signed rty, signed res_ty_id) → void {
     switch tk {
-        case "string" { eso.emit_string_binop(mut st, mod, mut err, op) }
-        case "float" { eso.emit_f64_binop(mut st, mut err, op) }
-        case "bool" { eso.emit_bool_binop(mut st, mut err, op) }
+        case "string" then eso.emit_string_binop(mut st, mod, mut err, op)
+        case "float" then eso.emit_f64_binop(mut st, mut err, op)
+        case "bool" then eso.emit_bool_binop(mut st, mut err, op)
         case "int" {
             let signed width ← et.word_width(htree, type_nodes, mut resolved_types, lty)
 
@@ -2819,15 +2003,13 @@ fn emit_binary_scalar_switch(
                 eso.emit_i64_binop_ex(mut st, mut mod, mut err, op, width ≡ 64)
             }
 
-            if ¬es.is_comparison_op(op) {
+            if ¬ es.is_comparison_op(op) {
                 es.mask_word(mut st, et.word_width(htree, type_nodes, mut resolved_types, res_ty_id))
             }
         }
-        case "enum", "option", "regex", "match", "struct", "array", "map", "set", "range", "json", "value", "instant", "tuple", "complex", "queue", "stack" {
-            eso.emit_enum_binop(mut st, mod, mut err, op)
-        }
+        case "enum", "option", "regex", "match", "struct", "array", "map", "set", "range", "json", "value", "instant", "tuple", "complex", "queue", "stack" then eso.emit_enum_binop(mut st, mod, mut err, op)
         default {
-            err.set_err("wasm_unsupported_binop_not_yet", «§ §»(tk, op), «unsupported binary op `§` on type kind `§`»(op, tk))
+            err.set_err("wasm_unsupported_binop_not_yet", "§ §"(tk, op), "unsupported binary op `§` on type kind `§`"(op, tk))
             return
         }
     }
@@ -2837,32 +2019,14 @@ fn emit_binary_scalar_switch(
 }
 
 @ public
-fn emit_binary_d64_or_inf_finish(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mut es.EmitErr err,
-    string op,
-    signed res_ty_id,
-    string non_cmp_kind
-) → void {
+fn emit_binary_d64_or_inf_finish(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string op, signed res_ty_id, string non_cmp_kind) → void {
     ed.emit_d64_binary_tail(mut st, mod, mut err, op)
     let string pkind ← when es.is_comparison_op(op) then "bool" else non_cmp_kind
     ed.emit_wrap_if_option_in(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mod, res_ty_id, pkind)
 }
 
 @ public
-fn resolve_direct_call_fn(
-    list<sexp.Tree> trees,
-    list<ug.UnitInfo> units,
-    signed cur_unit,
-    list<es.FnDecl> fn_decls,
-    signed def_id,
-    list<string> call_args
-) → signed {
+fn resolve_direct_call_fn(list<sexp.Tree> trees, list<ug.UnitInfo> units, signed cur_unit, list<es.FnDecl> fn_decls, signed def_id, list<string> call_args) → signed {
     let signed local_payload ← find_fn_payload(units, cur_unit, def_id)
     let string local_pkey ← ed.resolve_callee_policy_key_in(trees, units, cur_unit, local_payload, call_args)
     let signed fi ← find_fn_key(fn_decls, cur_unit, def_id, local_pkey)
@@ -2880,54 +2044,28 @@ fn resolve_direct_call_fn(
 }
 
 @ public
-fn emit_call_finish(
-    list<ug.UnitInfo> units,
-    signed cur_unit,
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    es.FnDecl fd,
-    signed res_ty_id
-) → void {
+fn emit_call_finish(list<ug.UnitInfo> units, signed cur_unit, sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut mb.WasmModule mod, es.FnDecl fd, signed res_ty_id) → void {
     emit_call_decl_and_check(units, cur_unit, mut st, mut mod, fd)
     ed.emit_wrap_if_option_in(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mod, res_ty_id, fd.ret_kind)
 }
 
 @ public
-fn emit_closure_finalize(
-    mut es.FnState cst,
-    mut mb.WasmModule mod,
-    ec.PendingClosure pc,
-    signed tidx
-) → void {
+fn emit_closure_finalize(mut es.FnState cst, mut mb.WasmModule mod, ec.PendingClosure pc, signed tidx) → void {
     let signed fidx ← mod.add_func(tidx, cst.extra_locals, cst.code)
     mod.set_table_slot(pc.table_idx, fidx)
 }
 
 @ public
-fn emit_pair_elision_init(
-    mut es.FnState st,
-    pe.ElidedPair ep,
-    signed loc0,
-    signed loc1,
-    signed which
-) → void {
+fn emit_pair_elision_init(mut es.FnState st, pe.ElidedPair ep, signed loc0, signed loc1, signed which) → void {
     let signed slot ← when which ≡ 0 then ep.init_slot_0 else ep.init_slot_1
     st.local_set(when slot ≡ 0 then loc0 else loc1)
 }
 
 @ public
-fn order_variant_call_args(
-    sexp.Tree htree,
-    mb.StructMeta sm,
-    list<signed> aks
-) → list<signed> {
+fn order_variant_call_args(sexp.Tree htree, mb.StructMeta sm, list<signed> aks) → list<signed> {
     mut list<signed> ordered ← []
 
-    for range 0 ‥ sm.field_names.length() let ? {
+    for range 0 ‥ sm.field_names.length() {
         ordered.append(-1)
     }
 
@@ -2938,10 +2076,12 @@ fn order_variant_call_args(
 
         mut signed slot ← i - 1
 
-        if ¬hir.is_nil(htree, arg[1]) {
+        if ¬ hir.is_nil(htree, arg[1]) {
             let signed hit ← es.find_string_idx(sm.field_names, hir.string_atom_text(htree, arg[1]))
 
-            if hit ≽ 0 then slot ← hit
+            if hit ≽ 0 {
+                slot ← hit
+            }
         }
 
         if slot ≽ 0 and slot ≺ ordered.length() {
@@ -2958,27 +2098,14 @@ fn emit_variant_ctor_header(mut es.FnState st, mb.StructMeta sm) → void {
 }
 
 @ public
-fn emit_for_fields_open(
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mb.StructMeta sm,
-    signed obj_loc,
-    signed slot,
-    signed name_def,
-    signed val_def
-) → void {
+fn emit_for_fields_open(mut es.FnState st, mut mb.WasmModule mod, mb.StructMeta sm, signed obj_loc, signed slot, signed name_def, signed val_def) → void {
     let string fname ← sm.field_names[slot]
     el.emit_bind_field_name(mut st, mut mod, name_def, fname)
     el.emit_bind_field_val(mut st, mod, sm, obj_loc, slot, val_def)
 }
 
 @ public
-fn emit_field_struct_lookup(
-    mb.WasmModule mod,
-    mut es.EmitErr err,
-    signed sidx,
-    string fname
-) → signed {
+fn emit_field_struct_lookup(mb.WasmModule mod, mut es.EmitErr err, signed sidx, string fname) → signed {
     if sidx ≺ 0 {
         err.set_err("wasm_unknown_struct", "field", "field access on unknown struct")
         return -1
@@ -2988,7 +2115,7 @@ fn emit_field_struct_lookup(
     let signed slot ← es.find_string_idx(sm.field_names, fname)
 
     if slot ≺ 0 {
-        err.set_err("wasm_unknown_field", fname, «unknown struct field: §»(fname))
+        err.set_err("wasm_unknown_field", fname, "unknown struct field: §"(fname))
         return -1
     }
 
@@ -2996,15 +2123,10 @@ fn emit_field_struct_lookup(
 }
 
 @ public
-fn resolve_ns_const_field_expr(
-    list<sexp.Tree> trees,
-    list<ug.UnitInfo> units,
-    signed cur_unit,
-    sexp.Tree htree,
-    signed obj_body,
-    string fname
-) → list<signed> {
-    if hir.head_sym(htree, obj_body) ≢ "field" or hir.kid_count(htree, obj_body) ≺ 3 then return [-1, -1]
+fn resolve_ns_const_field_expr(list<sexp.Tree> trees, list<ug.UnitInfo> units, signed cur_unit, sexp.Tree htree, signed obj_body, string fname) → list<signed> {
+    if hir.head_sym(htree, obj_body) ≢ "field" or hir.kid_count(htree, obj_body) ≺ 3 {
+        return [-1, -1]
+    }
 
     let signed ns_expr ← hir.kid_at(htree, obj_body, 1)
     let string sname ← hir.atom_text(htree, hir.kid_at(htree, obj_body, 2))
@@ -3013,7 +2135,9 @@ fn resolve_ns_const_field_expr(
 
     let signed ns_body ← hir.kid_at(htree, ns_expr, 4)
 
-    if hir.head_sym(htree, ns_body) ≢ "path" or hir.kid_count(htree, ns_body) ≺ 2 then return [-1, -1]
+    if hir.head_sym(htree, ns_body) ≢ "path" or hir.kid_count(htree, ns_body) ≺ 2 {
+        return [-1, -1]
+    }
 
     let signed ns_def ← hir.decode_def_id(htree, hir.kid_at(htree, ns_body, 1))
     let signed target_uid ← find_ns_target(units, cur_unit, ns_def)
@@ -3022,7 +2146,9 @@ fn resolve_ns_const_field_expr(
 
     let signed sdef ← ea.find_struct_def_by_name(units, target_uid, sname)
 
-    if sdef ≺ 0 or ¬ea.struct_field_is_const(trees, units, target_uid, sdef, fname) then return [-1, -1]
+    if sdef ≺ 0 or ¬ ea.struct_field_is_const(trees, units, target_uid, sdef, fname) {
+        return [-1, -1]
+    }
 
     let signed def_expr ← ea.struct_field_default_expr(trees, units, target_uid, sdef, fname)
 
@@ -3032,76 +2158,33 @@ fn resolve_ns_const_field_expr(
 }
 
 @ public
-fn emit_array_method_sum_check(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    signed recv_ty
-) → void {
+fn emit_array_method_sum_check(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut es.FnState st, mut mb.WasmModule mod, signed recv_ty) → void {
     let signed ety ← et.array_elem_type(htree, type_nodes, mut resolved_types, recv_ty)
     ed.emit_array_sum_checked_call(htree, type_nodes, mut resolved_types, mut st, mut mod, ety, -1)
 }
 
 @ public
-fn emit_method_d64_tail(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mut es.EmitErr err,
-    string mname,
-    signed argc
-) → void {
+fn emit_method_d64_tail(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string mname, signed argc) → void {
     ed.emit_d64_method_tail(mut st, mod, mut err, mname, argc)
 }
 
 @ public
-fn emit_index_tuple_tail(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed res_ty
-) → void {
+fn emit_index_tuple_tail(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, signed res_ty) → void {
     eet.emit_tuple_index_tail(mut st, mod, et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, res_ty))
 }
 
 @ public
-fn emit_index_vec_tail(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed res_ty
-) → void {
+fn emit_index_vec_tail(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, signed res_ty) → void {
     ev.emit_index_get_tail(mut st, mod, et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, res_ty))
 }
 
 @ public
-fn emit_index_array_tail(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed res_ty
-) → void {
+fn emit_index_array_tail(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, signed res_ty) → void {
     ecol.emit_index_array_get_tail(mut st, mod, et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, res_ty))
 }
 
 @ public
-fn emit_optchain_step_info(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    signed ty_id
-) → list<signed> {
+fn emit_optchain_step_info(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, signed ty_id) → list<signed> {
     let bool is_void ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ty_id) ≡ "void"
 
     if is_void then return [1, 0]
@@ -3112,26 +2195,14 @@ fn emit_optchain_step_info(
 }
 
 @ public
-fn emit_vec_arg_pack(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    signed arg
-) → signed {
+fn emit_vec_arg_pack(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, signed arg) → signed {
     let signed ty ← ev.arg_expr_ty(htree, arg)
     let string k ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ty)
     return ev.emit_pack_arg(htree, type_nodes, mut resolved_types, mut st, k, ty)
 }
 
 @ public
-fn emit_optional_call_fn_field(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed recv_loc,
-    signed fslot
-) → signed {
+fn emit_optional_call_fn_field(mut es.FnState st, mb.WasmModule mod, signed recv_loc, signed fslot) → signed {
     let signed fn_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.local_get(recv_loc)
     st.i32_const(fslot)
@@ -3141,31 +2212,17 @@ fn emit_optional_call_fn_field(
 }
 
 @ public
-fn emit_method_regex_check(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mut es.EmitErr err,
-    string mname
-) → void {
+fn emit_method_regex_check(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string mname) → void {
     er.emit_regex_method_tail(mut st, mod, mut err, mname)
 }
 
 @ public
-fn emit_method_match_check(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mut es.EmitErr err,
-    string mname
-) → void {
+fn emit_method_match_check(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string mname) → void {
     er.emit_match_method_tail(mut st, mod, mut err, mname)
 }
 
 @ public
-fn emit_method_sink_write(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    string target_name
-) → void {
+fn emit_method_sink_write(mut es.FnState st, mb.WasmModule mod, string target_name) → void {
     if target_name ≡ "err" {
         st.call(mod.imp_console_write_stderr)
     }
@@ -3175,14 +2232,10 @@ fn emit_method_sink_write(
 }
 
 @ public
-fn emit_struct_ctor_check(
-    sexp.Tree htree,
-    mb.StructMeta sm,
-    signed fields_node
-) → list<signed> {
+fn emit_struct_ctor_check(sexp.Tree htree, mb.StructMeta sm, signed fields_node) → list<signed> {
     mut list<signed> ordered ← []
 
-    for range 0 ‥ sm.field_names.length() let ? {
+    for range 0 ‥ sm.field_names.length() {
         ordered.append(-1)
     }
 
@@ -3197,7 +2250,9 @@ fn emit_struct_ctor_check(
         let string key ← when hir.kid_count(htree, k_node) ≽ 2 then hir.string_atom_text(htree, hir.kid_at(htree, k_node, 1)) else hir.string_atom_text(htree, k_node)
         let signed slot ← es.find_string_idx(sm.field_names, key)
 
-        if slot ≽ 0 then ordered[slot] ← entry[2]
+        if slot ≽ 0 {
+            ordered[slot] ← entry[2]
+        }
     }
 
     return ordered
@@ -3209,12 +2264,7 @@ fn emit_binary_check_d64_or_inf(string op, string lk, string rk) → bool {
 }
 
 @ public
-fn check_jump_payload(
-    sexp.Tree htree,
-    mut es.EmitErr err,
-    signed payload,
-    bool is_break
-) → bool {
+fn check_jump_payload(sexp.Tree htree, mut es.EmitErr err, signed payload, bool is_break) → bool {
     let signed pn ← hir.kid_count(htree, payload)
     let string kw ← when is_break then "break" else "continue"
 
@@ -3237,11 +2287,7 @@ fn check_jump_payload(
     return false
 }
 
-fn validate_map_fields_marker(
-    sexp.Tree htree,
-    mut es.EmitErr err,
-    signed marker
-) → bool {
+fn validate_map_fields_marker(sexp.Tree htree, mut es.EmitErr err, signed marker) → bool {
     if hir.head_sym(htree, marker) ≡ "space-map" and hir.kid_count(htree, marker) ≡ 1 {
         err.set_err("wasm_unsupported_space_map_not_yet", "space-map", "space-map expressions are not supported by faber-emit-wasm")
         return false
@@ -3256,11 +2302,7 @@ fn validate_map_fields_marker(
 }
 
 @ public
-fn emit_map_fields_validate(
-    sexp.Tree htree,
-    mut es.EmitErr err,
-    signed node
-) → bool {
+fn emit_map_fields_validate(sexp.Tree htree, mut es.EmitErr err, signed node) → bool {
     let signed kn ← hir.kid_count(htree, node)
 
     if kn ≺ 8 or kn ≻ 11 {
@@ -3291,7 +2333,9 @@ fn emit_map_fields_validate(
 
 @ public
 fn emit_map_fields_name_def(sexp.Tree htree, list<signed> ks) → signed {
-    if ks.length() ≺ 9 or hir.is_nil(htree, ks[8]) then return -1
+    if ks.length() ≺ 9 or hir.is_nil(htree, ks[8]) {
+        return -1
+    }
 
     let list<signed> nbks ← hir.kids_or_empty(htree, ks[8])
     return when nbks.length() ≽ 2 then hir.decode_def_id(htree, nbks[1]) else -1
@@ -3301,7 +2345,7 @@ fn emit_map_fields_name_def(sexp.Tree htree, list<signed> ks) → signed {
 fn emit_map_fields_empty_slots(signed n) → list<signed> {
     mut list<signed> slot_locs ← []
 
-    for range 0 ‥ n let ? {
+    for range 0 ‥ n {
         slot_locs.append(-1)
     }
 
@@ -3329,11 +2373,8 @@ fn emit_non_null_check_open(mut es.FnState st, mb.WasmModule mod, signed opt_loc
 }
 
 @ public
-fn emit_optional_chain_index_check(
-    mut es.EmitErr err,
-    string ikind
-) → void {
-    err.set_err("wasm_unsupported_expr_not_yet", "optional-chain-index", «unsupported optional-chain index on §»(ikind))
+fn emit_optional_chain_index_check(mut es.EmitErr err, string ikind) → void {
+    err.set_err("wasm_unsupported_expr_not_yet", "optional-chain-index", "unsupported optional-chain index on §"(ikind))
 }
 
 @ public
@@ -3342,49 +2383,18 @@ fn emit_unary_check_f64_or_inf(string k) → bool {
 }
 
 @ public
-fn emit_scalar_eq_finish(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed lty,
-    signed rty,
-    string lk,
-    string rk,
-    string op,
-    signed res_ty_id
-) → void {
+fn emit_scalar_eq_finish(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, signed lty, signed rty, string lk, string rk, string op, signed res_ty_id) → void {
     ed.emit_scalar_eq_tail_in(htree, type_nodes, mut resolved_types, mut st, mod, lty, rty, lk, rk, op)
     ed.emit_wrap_if_option_in(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mod, res_ty_id, "bool")
 }
 
 @ public
-fn emit_fuzzy_wide_finish(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    signed res_ty_id
-) → void {
+fn emit_fuzzy_wide_finish(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, signed res_ty_id) → void {
     ed.emit_wrap_if_option_in(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mod, res_ty_id, "bool")
 }
 
 @ public
-fn emit_route_legacy_check(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    signed opener_node,
-    signed target_ty,
-    signed oty,
-    string tk,
-    string ok
-) → bool {
+fn emit_route_legacy_check(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, signed opener_node, signed target_ty, signed oty, string tk, string ok) → bool {
     let signed aet1 ← et.array_elem_type(htree, type_nodes, mut resolved_types, target_ty)
     let string tek ← when tk ≡ "array" and aet1 ≽ 0 then et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, aet1) else ""
     let signed aet2 ← et.array_elem_type(htree, type_nodes, mut resolved_types, oty)
@@ -3393,53 +2403,17 @@ fn emit_route_legacy_check(
 }
 
 fn empty_reduction_plan() → ReductionPlan {
-    return ReductionPlan {
-        ok ← false,
-        rks ← [],
-        is_opt_op ← false,
-        wrap_opt ← false,
-        is_wide ← false,
-        descending ← false,
-        inclusive ← false,
-        is_inf_end ← false,
-        wide_var ← false,
-        elem_ty ← -1,
-        wide_w ← 0,
-        opt_kcode ← 0,
-        term_ty ← -1,
-        acc_loc ← -1,
-        has_loc ← -1,
-        term_loc ← -1,
-        idx_loc ← -1,
-        var_loc ← -1,
-        lower_loc ← -1,
-        end_loc ← -1,
-        step_loc ← -1,
-        asc_loc ← -1,
-        done_loc ← -1,
-        rkind ← ""
-    }
+    return ReductionPlan { ok ← false, rks ← [], is_opt_op ← false, wrap_opt ← false, is_wide ← false, descending ← false, inclusive ← false, is_inf_end ← false, wide_var ← false, elem_ty ← -1, wide_w ← 0, opt_kcode ← 0, term_ty ← -1, acc_loc ← -1, has_loc ← -1, term_loc ← -1, idx_loc ← -1, var_loc ← -1, lower_loc ← -1, end_loc ← -1, step_loc ← -1, asc_loc ← -1, done_loc ← -1, rkind ← "" }
 }
 
 @ public
-fn prepare_reduction_plan(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut mb.WasmModule mod,
-    mut es.EmitErr err,
-    list<signed> ks,
-    string op,
-    signed res_ty
-) → ReductionPlan {
-    if ¬eho.is_supported_reduction_op(op) {
-        err.set_err("wasm_unsupported_reduction_not_yet", op, «unsupported reduction op: §»(op))
+fn prepare_reduction_plan(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut mb.WasmModule mod, mut es.EmitErr err, list<signed> ks, string op, signed res_ty) → ReductionPlan {
+    if ¬ eho.is_supported_reduction_op(op) {
+        err.set_err("wasm_unsupported_reduction_not_yet", op, "unsupported reduction op: §"(op))
         return empty_reduction_plan()
     }
 
-    if ¬hir.is_nil(htree, ks[6]) or hir.kid_count(htree, ks[3]) ≻ 1 or hir.kid_count(htree, ks[13]) ≻ 1 {
+    if ¬ hir.is_nil(htree, ks[6]) or hir.kid_count(htree, ks[3]) ≻ 1 or hir.kid_count(htree, ks[13]) ≻ 1 {
         err.set_err("wasm_unsupported_reduction_not_yet", op, "grouped, lockstep, or prelude reductions are not yet supported by faber-emit-wasm")
         return empty_reduction_plan()
     }
@@ -3457,8 +2431,8 @@ fn prepare_reduction_plan(
     let string rkind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, elem_ty)
 
     if rkind ≡ "unsupported" {
-        let string shp ← «reduction elem ty §»(elem_ty)
-        err.set_err("wasm_unsupported_type_not_yet", shp, «unsupported type kind for faber-emit-wasm: §»(shp))
+        let string shp ← "reduction elem ty §"(elem_ty)
+        err.set_err("wasm_unsupported_type_not_yet", shp, "unsupported type kind for faber-emit-wasm: §"(shp))
         return empty_reduction_plan()
     }
 
@@ -3478,14 +2452,14 @@ fn prepare_reduction_plan(
     let signed has_loc ← when is_opt_op then st.alloc_local(-1, binary.VAL_I32) else -1
     let signed term_loc ← st.alloc_local(-1, term_wty)
     let signed binding ← ks[8]
-    let signed var_def ← when ¬hir.is_nil(htree, binding) and hir.kid_count(htree, binding) ≽ 2 then hir.decode_def_id(htree, hir.kid_at(htree, binding, 1)) else -1
+    let signed var_def ← when ¬ hir.is_nil(htree, binding) and hir.kid_count(htree, binding) ≽ 2 then hir.decode_def_id(htree, hir.kid_at(htree, binding, 1)) else -1
     let list<signed> rks ← hir.kids_or_empty(htree, seks[4])
     let bool descending ← rks.length() ≽ 6 and hir.parse_bool_atom(htree, rks[5])
     let bool inclusive ← rks.length() ≽ 7 and hir.atom_text(htree, rks[6]) ≡ "inclusive"
     let bool is_inf_end ← is_infinity_literal_expr(htree, rks[2])
     let signed r1_ty ← when hir.kid_count(htree, rks[1]) ≽ 4 then hir.parse_int_atom(htree, hir.kid_at(htree, rks[1], 3)) else -1
-    let signed r2_ty ← when ¬is_inf_end and hir.kid_count(htree, rks[2]) ≽ 4 then hir.parse_int_atom(htree, hir.kid_at(htree, rks[2], 3)) else -1
-    let bool wide_var ← var_def ≽ 0 and (et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, r1_ty) ≡ "wide" or (¬is_inf_end and et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, r2_ty) ≡ "wide"))
+    let signed r2_ty ← when ¬ is_inf_end and hir.kid_count(htree, rks[2]) ≽ 4 then hir.parse_int_atom(htree, hir.kid_at(htree, rks[2], 3)) else -1
+    let bool wide_var ← var_def ≽ 0 and (et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, r1_ty) ≡ "wide" or (¬ is_inf_end and et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, r2_ty) ≡ "wide"))
     let signed idx_loc ← st.alloc_local(-1, binary.VAL_I64)
     let signed var_loc ← st.alloc_local(var_def, binary.VAL_I64)
     let signed lower_loc ← st.alloc_local(-1, binary.VAL_I64)
@@ -3494,39 +2468,16 @@ fn prepare_reduction_plan(
     let signed asc_loc ← st.alloc_local(-1, binary.VAL_I32)
     let signed done_loc ← st.alloc_local(-1, binary.VAL_I32)
 
-    if wide_var then mod.register_word_imports()
+    if wide_var {
+        mod.register_word_imports()
+    }
 
     if descending and is_inf_end {
         err.set_err("wasm_unsupported_range", "reverse-infinity", "descending ranges require a finite upper bound")
         return empty_reduction_plan()
     }
 
-    return ReductionPlan {
-        ok ← true,
-        rks ← rks,
-        is_opt_op ← is_opt_op,
-        wrap_opt ← wrap_opt,
-        is_wide ← is_wide,
-        descending ← descending,
-        inclusive ← inclusive,
-        is_inf_end ← is_inf_end,
-        wide_var ← wide_var,
-        elem_ty ← elem_ty,
-        wide_w ← wide_w,
-        opt_kcode ← opt_kcode,
-        term_ty ← term_ty,
-        acc_loc ← acc_loc,
-        has_loc ← has_loc,
-        term_loc ← term_loc,
-        idx_loc ← idx_loc,
-        var_loc ← var_loc,
-        lower_loc ← lower_loc,
-        end_loc ← end_loc,
-        step_loc ← step_loc,
-        asc_loc ← asc_loc,
-        done_loc ← done_loc,
-        rkind ← rkind
-    }
+    return ReductionPlan { ok ← true, rks ← rks, is_opt_op ← is_opt_op, wrap_opt ← wrap_opt, is_wide ← is_wide, descending ← descending, inclusive ← inclusive, is_inf_end ← is_inf_end, wide_var ← wide_var, elem_ty ← elem_ty, wide_w ← wide_w, opt_kcode ← opt_kcode, term_ty ← term_ty, acc_loc ← acc_loc, has_loc ← has_loc, term_loc ← term_loc, idx_loc ← idx_loc, var_loc ← var_loc, lower_loc ← lower_loc, end_loc ← end_loc, step_loc ← step_loc, asc_loc ← asc_loc, done_loc ← done_loc, rkind ← rkind }
 }
 
 @ public
@@ -3552,20 +2503,7 @@ fn emit_reduction_body_pop(mut es.FnState st) → void {
 }
 
 @ public
-fn prepare_sort_expr_keyed(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mut es.EmitErr err,
-    signed sort_node,
-    signed arr_loc,
-    signed elem_ty,
-    signed elem_wty,
-    string elem_kind
-) → SortKeyPrep {
+fn prepare_sort_expr_keyed(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, signed sort_node, signed arr_loc, signed elem_ty, signed elem_wty, string elem_kind) → SortKeyPrep {
     let signed bind_node ← hir.kid_at(htree, sort_node, 4)
     let signed body_node ← hir.kid_at(htree, sort_node, 5)
     let signed bind_def ← hir.decode_def_id(htree, hir.kid_at(htree, bind_node, 1))
@@ -3574,7 +2512,7 @@ fn prepare_sort_expr_keyed(
     let signed key_code ← esort.sort_key_kind_code(key_kind)
 
     if key_code ≺ 0 {
-        err.set_err("wasm_unsupported_sort_key_not_yet", key_kind, «unsupported sort key kind: §»(key_kind))
+        err.set_err("wasm_unsupported_sort_key_not_yet", key_kind, "unsupported sort key kind: §"(key_kind))
         return SortKeyPrep { ok ← false, body_node ← -1, key_ty ← -1, key_code ← -1, key_wty ← 0, keys_loc ← -1, key_loc ← -1, i_loc ← -1, saved ← [], key_kind ← "" }
     }
 
@@ -3589,57 +2527,20 @@ fn prepare_sort_expr_keyed(
     let signed i_loc ← st.alloc_local(-1, binary.VAL_I64)
     let signed key_loc ← st.alloc_local(-1, key_wty)
     let list<signed> saved ← emit_sort_key_block_open(mut st, mod, arr_loc, keys_loc, len_loc, i_loc, bind_loc, key_loc, key_ty, key_opt, elem_wty, elem_kind, key_kind, bind_boxed)
-    return SortKeyPrep {
-        ok ← true,
-        body_node ← body_node,
-        key_ty ← key_ty,
-        key_code ← key_code,
-        key_wty ← key_wty,
-        keys_loc ← keys_loc,
-        key_loc ← key_loc,
-        i_loc ← i_loc,
-        saved ← saved,
-        key_kind ← key_kind
-    }
+    return SortKeyPrep { ok ← true, body_node ← body_node, key_ty ← key_ty, key_code ← key_code, key_wty ← key_wty, keys_loc ← keys_loc, key_loc ← key_loc, i_loc ← i_loc, saved ← saved, key_kind ← key_kind }
 }
 
 @ public
-fn prepare_for_range_state(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut es.EmitErr err,
-    signed var_def,
-    signed var_ty,
-    signed range_body
-) → ForRangePrep {
+fn prepare_for_range_state(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut es.EmitErr err, signed var_def, signed var_ty, signed range_body) → ForRangePrep {
     let list<signed> rks ← hir.kids_or_empty(htree, range_body)
     let bool descending ← rks.length() ≽ 6 and hir.parse_bool_atom(htree, rks[5])
     let bool inclusive ← rks.length() ≽ 7 and hir.atom_text(htree, rks[6]) ≡ "inclusive"
     let bool is_inf_end ← is_infinity_literal_expr(htree, rks[2])
     let signed r1_ty ← when hir.kid_count(htree, rks[1]) ≽ 4 then hir.parse_int_atom(htree, hir.kid_at(htree, rks[1], 3)) else -1
-    let signed r2_ty ← when ¬is_inf_end and hir.kid_count(htree, rks[2]) ≽ 4 then hir.parse_int_atom(htree, hir.kid_at(htree, rks[2], 3)) else -1
-    let bool is_inf_range ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, var_ty) ≡ "inf" or et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, r1_ty) ≡ "inf" or (¬is_inf_end and et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, r2_ty) ≡ "inf")
+    let signed r2_ty ← when ¬ is_inf_end and hir.kid_count(htree, rks[2]) ≽ 4 then hir.parse_int_atom(htree, hir.kid_at(htree, rks[2], 3)) else -1
+    let bool is_inf_range ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, var_ty) ≡ "inf" or et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, r1_ty) ≡ "inf" or (¬ is_inf_end and et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, r2_ty) ≡ "inf")
 
-    if is_inf_range {
-        return ForRangePrep {
-            ok ← true,
-            is_inf_range ← true,
-            descending ← descending,
-            inclusive ← inclusive,
-            is_inf_end ← is_inf_end,
-            rks ← rks,
-            idx_loc ← -1,
-            var_loc ← -1,
-            lower_loc ← -1,
-            end_loc ← -1,
-            step_loc ← -1,
-            asc_loc ← -1,
-            done_loc ← -1
-        }
-    }
+    if is_inf_range then return ForRangePrep { ok ← true, is_inf_range ← true, descending ← descending, inclusive ← inclusive, is_inf_end ← is_inf_end, rks ← rks, idx_loc ← -1, var_loc ← -1, lower_loc ← -1, end_loc ← -1, step_loc ← -1, asc_loc ← -1, done_loc ← -1 }
 
     let signed idx_loc ← st.alloc_local(-1, binary.VAL_I64)
     let signed var_loc ← st.alloc_local(var_def, binary.VAL_I64)
@@ -3654,21 +2555,7 @@ fn prepare_for_range_state(
         return ForRangePrep { ok ← false, is_inf_range ← false, descending ← false, inclusive ← false, is_inf_end ← false, rks ← [], idx_loc ← -1, var_loc ← -1, lower_loc ← -1, end_loc ← -1, step_loc ← -1, asc_loc ← -1, done_loc ← -1 }
     }
 
-    return ForRangePrep {
-        ok ← true,
-        is_inf_range ← false,
-        descending ← descending,
-        inclusive ← inclusive,
-        is_inf_end ← is_inf_end,
-        rks ← rks,
-        idx_loc ← idx_loc,
-        var_loc ← var_loc,
-        lower_loc ← lower_loc,
-        end_loc ← end_loc,
-        step_loc ← step_loc,
-        asc_loc ← asc_loc,
-        done_loc ← done_loc
-    }
+    return ForRangePrep { ok ← true, is_inf_range ← false, descending ← descending, inclusive ← inclusive, is_inf_end ← is_inf_end, rks ← rks, idx_loc ← idx_loc, var_loc ← var_loc, lower_loc ← lower_loc, end_loc ← end_loc, step_loc ← step_loc, asc_loc ← asc_loc, done_loc ← done_loc }
 }
 
 @ public
@@ -3693,15 +2580,7 @@ fn emit_for_inf_finish(mut es.FnState st, mb.WasmModule mod, signed idx_loc, sig
 
 @ public
 fn new_lockstep_state() → LockstepState {
-    return LockstepState {
-        src_kind_codes ← [],
-        arr_locs ← [],
-        elem_kinds ← [],
-        cur_locs ← [],
-        step_locs ← [],
-        asc_locs ← [],
-        item_locs ← []
-    }
+    return LockstepState { src_kind_codes ← [], arr_locs ← [], elem_kinds ← [], cur_locs ← [], step_locs ← [], asc_locs ← [], item_locs ← [] }
 }
 
 @ public
@@ -3716,14 +2595,7 @@ fn lockstep_alloc_range_locs(mut es.FnState st, signed b_def) → list<signed> {
 }
 
 @ public
-fn lockstep_finish_range(
-    mut es.FnState st,
-    mut LockstepState ls,
-    list<signed> locs,
-    signed cur_len_loc,
-    bool descending,
-    bool inclusive
-) → void {
+fn lockstep_finish_range(mut es.FnState st, mut LockstepState ls, list<signed> locs, signed cur_len_loc, bool descending, bool inclusive) → void {
     emit_lockstep_range_tail(mut st, locs[0], locs[1], locs[2], locs[4], cur_len_loc, descending, inclusive)
     ls.src_kind_codes.append(1)
     ls.arr_locs.append(-1)
@@ -3735,15 +2607,7 @@ fn lockstep_finish_range(
 }
 
 @ public
-fn lockstep_finish_array(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    mut LockstepState ls,
-    signed a_loc,
-    signed i_loc,
-    signed cur_len_loc,
-    string ekind
-) → void {
+fn lockstep_finish_array(mut es.FnState st, mb.WasmModule mod, mut LockstepState ls, signed a_loc, signed i_loc, signed cur_len_loc, string ekind) → void {
     emit_lockstep_array_tail(mut st, mod, a_loc, cur_len_loc)
     ls.src_kind_codes.append(0)
     ls.arr_locs.append(a_loc)
@@ -3755,14 +2619,7 @@ fn lockstep_finish_array(
 }
 
 @ public
-fn emit_lockstep_loop_open(
-    mut es.FnState st,
-    mb.WasmModule mod,
-    LockstepState ls,
-    signed src_count,
-    signed idx_loc,
-    signed len_loc
-) → signed {
+fn emit_lockstep_loop_open(mut es.FnState st, mb.WasmModule mod, LockstepState ls, signed src_count, signed idx_loc, signed len_loc) → signed {
     st.i64_const(0)
     st.local_set(idx_loc)
     let signed break_d ← el.emit_block_loop_open(mut st)
@@ -3776,12 +2633,7 @@ fn emit_lockstep_loop_open(
 }
 
 @ public
-fn emit_lockstep_loop_close(
-    mut es.FnState st,
-    LockstepState ls,
-    signed src_count,
-    signed idx_loc
-) → void {
+fn emit_lockstep_loop_close(mut es.FnState st, LockstepState ls, signed src_count, signed idx_loc) → void {
     st.carry_leave_loop()
     el.emit_cont_close(mut st)
 
@@ -3795,16 +2647,7 @@ fn emit_lockstep_loop_close(
 }
 
 @ public
-fn prepare_carried_reduce(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    mut es.FnState st,
-    mut es.EmitErr err,
-    list<signed> ks,
-    signed res_ty
-) → list<signed> {
+fn prepare_carried_reduce(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, mut es.FnState st, mut es.EmitErr err, list<signed> ks, signed res_ty) → list<signed> {
     if ks.length() ≺ 6 {
         err.set_err("wasm_unsupported_reduction_not_yet", "carried-reduce", "malformed carried-reduce node in HIR")
         return [-1]
@@ -3817,8 +2660,8 @@ fn prepare_carried_reduce(
     let string ckind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, carry_ty)
 
     if ckind ≡ "unsupported" {
-        let string shp ← «carried-reduce ty §»(carry_ty)
-        err.set_err("wasm_unsupported_type_not_yet", shp, «unsupported type kind for faber-emit-wasm: §»(shp))
+        let string shp ← "carried-reduce ty §"(carry_ty)
+        err.set_err("wasm_unsupported_type_not_yet", shp, "unsupported type kind for faber-emit-wasm: §"(shp))
         return [-1]
     }
 
@@ -3849,14 +2692,7 @@ fn emit_carried_reduce_close(mut es.FnState st, signed acc_loc) → void {
 }
 
 @ public
-fn resolve_reduce_next(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    mut list<signed> resolved_types,
-    mut list<string> type_kinds,
-    es.FnState st,
-    mut es.EmitErr err
-) → list<signed> {
+fn resolve_reduce_next(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut list<string> type_kinds, es.FnState st, mut es.EmitErr err) → list<signed> {
     let signed n ← st.carry_acc_locs.length()
 
     if n ≡ 0 {
@@ -3880,17 +2716,7 @@ fn resolve_reduce_next(
 }
 
 @ public
-fn resolve_const_field_target(
-    list<sexp.Tree> trees,
-    list<ug.UnitInfo> units,
-    signed cur_unit,
-    sexp.Tree htree,
-    mb.WasmModule mod,
-    list<es.ConstDecl> const_decls,
-    signed obj_body,
-    string fname,
-    mut es.EmitErr err
-) → list<signed> {
+fn resolve_const_field_target(list<sexp.Tree> trees, list<ug.UnitInfo> units, signed cur_unit, sexp.Tree htree, mb.WasmModule mod, list<es.ConstDecl> const_decls, signed obj_body, string fname, mut es.EmitErr err) → list<signed> {
     if hir.head_sym(htree, obj_body) ≡ "path" and hir.kid_count(htree, obj_body) ≽ 2 {
         let signed rdef ← hir.decode_def_id(htree, hir.kid_at(htree, obj_body, 1))
         let signed target_uid ← find_ns_target(units, cur_unit, rdef)
@@ -3900,7 +2726,7 @@ fn resolve_const_field_target(
 
             if cidx ≽ 0 then return [1, cidx, 0]
 
-            err.set_err("wasm_unknown_path", fname, «unresolved imported constant: §»(fname))
+            err.set_err("wasm_unknown_path", fname, "unresolved imported constant: §"(fname))
             return [-1, 0, 0]
         }
 
@@ -3925,4 +2751,3 @@ fn resolve_const_field_target(
 
     return [0, 0, 0]
 }
-

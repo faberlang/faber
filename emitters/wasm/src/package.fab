@@ -45,7 +45,9 @@ class LoadedPackage {
 fn is_safe_document_name(string doc) → bool {
     if doc.length() ≡ 0 then return false
 
-    if doc.contains("/") or doc.contains("\\") or doc.contains("..") then return false
+    if doc.contains("/") or doc.contains("\\") or doc.contains("..") {
+        return false
+    }
 
     return true
 }
@@ -57,9 +59,7 @@ fn validate_hir_artifact_tree(sexp.Tree htree) → sexp.Tree ⇥ string {
         throw "expected top-level (artifact ...) form"
     }
 
-    if root_n ≺ 2 {
-        throw "missing HIR artifact header"
-    }
+    if root_n ≺ 2 then throw "missing HIR artifact header"
 
     let signed header ← sexp.kid_at(htree, htree.root, 1)
 
@@ -69,9 +69,7 @@ fn validate_hir_artifact_tree(sexp.Tree htree) → sexp.Tree ⇥ string {
 
     let signed schema ← hir.parse_int_atom(htree, sexp.kid_at(htree, header, 1))
 
-    if schema ≢ 169 {
-        throw "unsupported HIR schema version: §"(schema)
-    }
+    if schema ≢ 169 then throw "unsupported HIR schema version: §"(schema)
 
     return htree
 }
@@ -95,27 +93,13 @@ fn parse_hir_bfab_document(list<b8> raw) → sexp.Tree ⇥ string {
 
     let signed sec_idx ← bfab.find_section(container, "hir")
 
-    if sec_idx ≺ 0 {
-        throw "missing hir section in BFAB container"
-    }
+    if sec_idx ≺ 0 then throw "missing hir section in BFAB container"
 
     let bfab.TocEntry entry ← container.toc[sec_idx]
 
-    if entry.tier_schema_version ≢ 169 {
-        throw "unsupported HIR schema version: §"(entry.tier_schema_version)
-    }
+    if entry.tier_schema_version ≢ 169 then throw "unsupported HIR schema version: §"(entry.tier_schema_version)
 
-    mut bfab.BfabSection sec ← bfab.BfabSection {
-        entry ← entry,
-        string_count ← 0,
-        string_bytes_len ← 0,
-        str_offsets_pos ← 0,
-        str_data_pos ← 0,
-        stream_pos ← 0,
-        stream_len ← 0,
-        item_index_count ← 0,
-        item_index_pos ← 0
-    }
+    mut bfab.BfabSection sec ← bfab.BfabSection { entry ← entry, string_count ← 0, string_bytes_len ← 0, str_offsets_pos ← 0, str_data_pos ← 0, stream_pos ← 0, stream_len ← 0, item_index_count ← 0, item_index_pos ← 0 }
 
     do {
         sec ← bfab.open_section(container, sec_idx, limits)
@@ -163,11 +147,13 @@ fn is_sha256_hex(string digest) → bool {
     if bs.length() ≢ 64 then return false
 
     for from bs let b {
-        let signed v ← (b ↦ u8) ↦ signed
+        let signed v ↤ b ↦ u8
         let bool is_digit ← v ≽ 48 and v ≼ 57
         let bool is_lower_hex ← v ≽ 97 and v ≼ 102
 
-        if ¬ is_digit and ¬ is_lower_hex then return false
+        if ¬ is_digit and ¬ is_lower_hex {
+            return false
+        }
     }
 
     return true
@@ -220,40 +206,28 @@ fn parse_hir_encoding(value data) → bool ⇥ string {
     let value ver_val ← value.get(data, "hir_bfab_version")
 
     if value.is_null(enc_val) {
-        if ¬ value.is_null(ver_val) {
-            throw "hir_bfab_version requires hir_encoding = \"bfab\""
-        }
+        if ¬ value.is_null(ver_val) then throw «hir_bfab_version requires hir_encoding = "bfab"»
 
         return false
     }
 
-    if ¬ value.is_string(enc_val) {
-        throw "malformed hir_encoding in package.json"
-    }
+    if ¬ value.is_string(enc_val) then throw "malformed hir_encoding in package.json"
 
     let string enc ↤ enc_val ⊥ ""
 
     if enc ≡ "text" {
-        if ¬ value.is_null(ver_val) {
-            throw "hir_bfab_version is invalid when hir_encoding = \"text\""
-        }
+        if ¬ value.is_null(ver_val) then throw «hir_bfab_version is invalid when hir_encoding = "text"»
 
         return false
     }
 
-    if enc ≢ "bfab" {
-        throw "unsupported hir_encoding in package.json: §"(enc)
-    }
+    if enc ≢ "bfab" then throw "unsupported hir_encoding in package.json: §"(enc)
 
-    if ¬ value.is_int(ver_val) {
-        throw "missing or invalid hir_bfab_version in package.json"
-    }
+    if ¬ value.is_int(ver_val) then throw "missing or invalid hir_bfab_version in package.json"
 
     let signed version ↤ ver_val ⊥ 0
 
-    if version ≢ 1 {
-        throw "unsupported BFAB version in package.json: §"(version)
-    }
+    if version ≢ 1 then throw "unsupported BFAB version in package.json: §"(version)
 
     return true
 }
@@ -269,9 +243,7 @@ fn load_module_row(string dir, value row, string entry, bool use_bfab, mut list<
     let string source ↤ src_val ⊥ ""
     let string doc_name ↤ doc_val ⊥ ""
 
-    if ¬ is_safe_document_name(doc_name) {
-        throw "invalid transport document path: §"(doc_name)
-    }
+    if ¬ is_safe_document_name(doc_name) then throw "invalid transport document path: §"(doc_name)
 
     let string doc_path ← fs.join([dir, doc_name])
 

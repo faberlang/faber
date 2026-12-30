@@ -45,22 +45,7 @@ class ByteSexpParser {
 }
 
 fn make_common_syms() → list<list<string>> {
-    return [
-        [],
-        ["1", "0", "2", "3"],
-        ["fn", "if", "id", "#t", "#f"],
-        ["def", "int", "arg", "add", "end", "use", "f64"],
-        ["#nil", "path", "args", "user", "expr", "call", "diag", "bool", "void", "none", "span"],
-        ["local", "owned", "block", "store", "types", "field"],
-        ["#false", "binary", "string", "fields", "assign", "return"],
-        ["outside", "literal"],
-        ["legality", "argument", "bindings"],
-        ["statement", "arguments", "parameter"],
-        ["expression", "parameters", "conversion", "statements", "discipline"],
-        ["method-call"],
-        [],
-        ["hir-synthetic"]
-    ]
+    return [[], ["1", "0", "2", "3"], ["fn", "if", "id", "#t", "#f"], ["def", "int", "arg", "add", "end", "use", "f64"], ["#nil", "path", "args", "user", "expr", "call", "diag", "bool", "void", "none", "span"], ["local", "owned", "block", "store", "types", "field"], ["#false", "binary", "string", "fields", "assign", "return"], ["outside", "literal"], ["legality", "argument", "bindings"], ["statement", "arguments", "parameter"], ["expression", "parameters", "conversion", "statements", "discipline"], ["method-call"], [], ["hir-synthetic"]]
 }
 
 fn is_delim(signed c) → bool {
@@ -68,23 +53,29 @@ fn is_delim(signed c) → bool {
 }
 
 fn hex_nibble(signed c) → signed ⇥ string {
-    if c ≽ 48 and c ≼ 57 then return c - 48
+    if c ≽ 48 and c ≼ 57 {
+        return c - 48
+    }
 
-    if c ≽ 65 and c ≼ 70 then return c - 55
+    if c ≽ 65 and c ≼ 70 {
+        return c - 55
+    }
 
-    if c ≽ 97 and c ≼ 102 then return c - 87
+    if c ≽ 97 and c ≼ 102 {
+        return c - 87
+    }
 
     throw "invalid hex escape"
 }
 
 fn decode_sexp_escape(signed e) → signed ⇥ string {
     switch e {
-        case 110 { return 10 }
-        case 114 { return 13 }
-        case 116 { return 9 }
-        case 34 { return 34 }
-        case 92 { return 92 }
-        default { throw "unknown string escape" }
+        case 110 then return 10
+        case 114 then return 13
+        case 116 then return 9
+        case 34 then return 34
+        case 92 then return 92
+        default then throw "unknown string escape"
     }
 }
 
@@ -139,15 +130,19 @@ fn ref_eq_str(ref list<b8> bs, signed start, signed n, string lit) → bool {
 fn match_common_symbol(list<list<string>> buckets, ref list<b8> bs, signed start, signed end) → string {
     let signed n ← end - start
 
-    if n ≼ 0 or n ≽ buckets.length() then return ""
+    if n ≼ 0 or n ≽ buckets.length() {
+        return ""
+    }
 
     let list<string> cands ← buckets[n]
-    let signed c0 ← (bs[start] ↦ u8) ↦ signed
+    let signed c0 ↤ bs[start] ↦ u8
 
     for from cands let lit {
         let ref list<b8> lb ← lit.bytes()
 
-        if (lb[0] ↦ u8) ↦ signed ≡ c0 and ref_eq_str(bs, start, n, lit) then return lit
+        if (lb[0] ↦ u8) ↦ signed ≡ c0 and ref_eq_str(bs, start, n, lit) {
+            return lit
+        }
     }
 
     return ""
@@ -166,16 +161,18 @@ fn skip_space(mut ByteSexpParser p, ref list<b8> bs) → void {
     let signed end ← p.end
 
     for ∞ while pos ≺ end {
-        let signed c ← (bs[pos] ↦ u8) ↦ signed
+        let signed c ↤ bs[pos] ↦ u8
 
         if c ≡ 32 or c ≡ 9 or c ≡ 10 or c ≡ 13 {
             pos ↑
         }
         elif c ≡ 59 {
             for ∞ while pos ≺ end {
-                let signed b ← (bs[pos] ↦ u8) ↦ signed
+                let signed b ↤ bs[pos] ↦ u8
 
-                if b ≡ 10 or b ≡ 13 then break
+                if b ≡ 10 or b ≡ 13 {
+                    break
+                }
 
                 pos ↑
             }
@@ -197,7 +194,9 @@ fn starts_with_span_head(ref list<b8> bs, signed pos, signed end) → bool {
     let signed i2 ← pos + 2
     let signed i3 ← pos + 3
 
-    if (bs[i1] ↦ u8) ↦ signed ≢ 112 or (bs[i2] ↦ u8) ↦ signed ≢ 97 or (bs[i3] ↦ u8) ↦ signed ≢ 110 then return false
+    if (bs[i1] ↦ u8) ↦ signed ≢ 112 or (bs[i2] ↦ u8) ↦ signed ≢ 97 or (bs[i3] ↦ u8) ↦ signed ≢ 110 {
+        return false
+    }
 
     if pos + 4 ≡ end then return true
 
@@ -209,7 +208,7 @@ fn skip_quoted_bytes(ref list<b8> bs, signed start, signed end) → signed {
     mut signed pos ← start
 
     for ∞ while pos ≺ end {
-        let signed sc ← (bs[pos] ↦ u8) ↦ signed
+        let signed sc ↤ bs[pos] ↦ u8
 
         if sc ≡ 92 {
             pos ← pos + 2
@@ -231,7 +230,7 @@ fn skip_balanced_rest(mut ByteSexpParser p, ref list<b8> bs) → void ⇥ string
     mut signed depth ← 1
 
     for ∞ while pos ≺ end and depth ≻ 0 {
-        let signed c ← (bs[pos] ↦ u8) ↦ signed
+        let signed c ↤ bs[pos] ↦ u8
 
         if c ≡ 40 {
             depth ↑
@@ -283,7 +282,7 @@ fn parse_string(mut ByteSexpParser p, ref list<b8> bs) → signed ⇥ string {
     for ∞ while true {
         if pos ≽ end then throw "unterminated string"
 
-        let signed c ← (bs[pos] ↦ u8) ↦ signed
+        let signed c ↤ bs[pos] ↦ u8
 
         if c ≡ 34 {
             if has_escape {
@@ -303,7 +302,7 @@ fn parse_string(mut ByteSexpParser p, ref list<b8> bs) → signed ⇥ string {
 
             if next_pos ≽ end then throw "escape at end of input"
 
-            let signed ec ← (bs[next_pos] ↦ u8) ↦ signed
+            let signed ec ↤ bs[next_pos] ↦ u8
             mut signed rep ← 0
             mut signed step ← 2
 
@@ -351,7 +350,7 @@ fn parse_symbol(mut ByteSexpParser p, ref list<b8> bs) → signed ⇥ string {
     let signed end ← p.end
 
     for ∞ while pos ≺ end {
-        let signed c ← (bs[pos] ↦ u8) ↦ signed
+        let signed c ↤ bs[pos] ↦ u8
 
         if is_delim(c) then break
 
@@ -434,7 +433,7 @@ fn parse_form(mut ByteSexpParser p, ref list<b8> bs, signed depth) → signed �
     if p.pos ≽ p.end then throw "expected a form at end of input"
 
     let signed cur ← p.pos
-    let signed c ← (bs[cur] ↦ u8) ↦ signed
+    let signed c ↤ bs[cur] ↦ u8
 
     if c ≡ 40 {
         if depth ≻ sexp.max_depth() then throw "nesting deeper than 1024"
@@ -457,9 +456,11 @@ fn is_blank_range(ref list<b8> bs, signed start, signed end) → bool {
     mut signed i ← start
 
     for ∞ while i ≺ end {
-        let signed b ← (bs[i] ↦ u8) ↦ signed
+        let signed b ↤ bs[i] ↦ u8
 
-        if b ≢ 32 and b ≢ 9 and b ≢ 10 and b ≢ 13 and b ≢ 11 and b ≢ 12 then return false
+        if b ≢ 32 and b ≢ 9 and b ≢ 10 and b ≢ 13 and b ≢ 11 and b ≢ 12 {
+            return false
+        }
 
         i ↑
     }
@@ -470,11 +471,13 @@ fn is_blank_range(ref list<b8> bs, signed start, signed end) → bool {
 fn check_no_bom(ref list<b8> bs) → void ⇥ string {
     if bs.length() ≺ 3 then return
 
-    let signed b0 ← (bs[0] ↦ u8) ↦ signed
-    let signed b1 ← (bs[1] ↦ u8) ↦ signed
-    let signed b2 ← (bs[2] ↦ u8) ↦ signed
+    let signed b0 ↤ bs[0] ↦ u8
+    let signed b1 ↤ bs[1] ↦ u8
+    let signed b2 ↤ bs[2] ↦ u8
 
-    if b0 ≡ 239 and b1 ≡ 187 and b2 ≡ 191 then throw "byte order mark"
+    if b0 ≡ 239 and b1 ≡ 187 and b2 ≡ 191 {
+        throw "byte order mark"
+    }
 }
 
 fn handle_marker_line(mut SectionScanState st, string line, signed line_start, signed next_pos) → void ⇥ string {
@@ -482,7 +485,9 @@ fn handle_marker_line(mut SectionScanState st, string line, signed line_start, s
 
     mut signed section_end ← line_start
 
-    if st.count ≻ 1 and st.prev_empty and st.prev_start ≽ st.section_start then section_end ← st.prev_start
+    if st.count ≻ 1 and st.prev_empty and st.prev_start ≽ st.section_start {
+        section_end ← st.prev_start
+    }
 
     if st.active {
         st.end ← section_end
@@ -523,7 +528,9 @@ fn finish_section_scan(SectionScanState st, ref list<b8> bs, signed n) → Secti
 
     let signed final_end ← when st.active then n else st.end
 
-    if st.start ≽ final_end or is_blank_range(bs, st.start, final_end) then throw "empty IR section"
+    if st.start ≽ final_end or is_blank_range(bs, st.start, final_end) {
+        throw "empty IR section"
+    }
 
     return SectionSpan { start ← st.start, end ← final_end, fallback ← false }
 }
@@ -543,12 +550,16 @@ fn scan_hir_section(ref list<b8> bs) → SectionSpan ⇥ string {
 
         mut signed line_end ← pos
 
-        if pos ≺ n then pos ↑
+        if pos ≺ n {
+            pos ↑
+        }
 
         if line_end ≻ line_start {
             let signed last_i ← line_end - 1
 
-            if (bs[last_i] ↦ u8) ↦ signed ≡ 13 then line_end ↓
+            if (bs[last_i] ↦ u8) ↦ signed ≡ 13 {
+                line_end ↓
+            }
         }
 
         if line_end - line_start ≽ 3 and (bs[line_start] ↦ u8) ↦ signed ≡ 43 and starts_with_plus3(bs, line_start, line_end) {
@@ -576,7 +587,9 @@ fn parse_sexp_range(ref list<b8> bs, signed start, signed end) → sexp.Tree ⇥
 }
 
 fn is_bare_symbol(sexp.Tree htree, signed id) → bool {
-    if id ≺ 0 or id ≽ htree.nodes.length() then return false
+    if id ≺ 0 or id ≽ htree.nodes.length() {
+        return false
+    }
 
     let sexp.SexpNode current ← htree.nodes[id]
 
@@ -592,18 +605,18 @@ fn is_decimal_digits(string raw) → bool {
     let ref list<b8> bs ← raw.bytes()
 
     for from bs let b {
-        let signed c ← (b ↦ u8) ↦ signed
+        let signed c ↤ b ↦ u8
 
-        if c ≺ 48 or c ≻ 57 then return false
+        if c ≺ 48 or c ≻ 57 {
+            return false
+        }
     }
 
     return true
 }
 
 fn parse_u32_decimal(string raw, string label) → signed ⇥ string {
-    if ¬ is_decimal_digits(raw) {
-        throw "invalid §"(label)
-    }
+    if ¬ is_decimal_digits(raw) then throw "invalid §"(label)
 
     mut signed value ← 0
 
@@ -615,23 +628,17 @@ fn parse_u32_decimal(string raw, string label) → signed ⇥ string {
         throw "§ overflow"(label)
     }
 
-    if value ≻ 4294967295 {
-        throw "§ overflow"(label)
-    }
+    if value ≻ 4294967295 then throw "§ overflow"(label)
 
     return value
 }
 
 fn validate_hir_shape(sexp.Tree htree, signed shape_node) → void ⇥ string {
-    if ¬ is_bare_symbol(htree, shape_node) {
-        throw "invalid HIR shape hash"
-    }
+    if ¬ is_bare_symbol(htree, shape_node) then throw "invalid HIR shape hash"
 
     let string shape_raw ← sexp.text(htree, shape_node)
 
-    if ¬ is_decimal_digits(shape_raw) {
-        throw "invalid HIR shape hash"
-    }
+    if ¬ is_decimal_digits(shape_raw) then throw "invalid HIR shape hash"
 
     let string expected_shape ← envelope.shape_hash()
     mut u64 shape_value ← 0
@@ -646,9 +653,7 @@ fn validate_hir_shape(sexp.Tree htree, signed shape_node) → void ⇥ string {
         throw "invalid HIR shape hash"
     }
 
-    if shape_value ≢ expected_value {
-        throw "unsupported HIR shape hash: § (expected §)"(shape_raw, expected_shape)
-    }
+    if shape_value ≢ expected_value then throw "unsupported HIR shape hash: § (expected §)"(shape_raw, expected_shape)
 }
 
 @ public
@@ -659,9 +664,7 @@ fn validate_hir_header(sexp.Tree htree) → sexp.Tree ⇥ string {
         throw "expected top-level (artifact ...) form"
     }
 
-    if root_n ≺ 2 {
-        throw "missing HIR artifact header"
-    }
+    if root_n ≺ 2 then throw "missing HIR artifact header"
 
     let signed header ← sexp.kid_at(htree, htree.root, 1)
 
@@ -671,16 +674,12 @@ fn validate_hir_header(sexp.Tree htree) → sexp.Tree ⇥ string {
 
     let signed schema_node ← sexp.kid_at(htree, header, 1)
 
-    if ¬ is_bare_symbol(htree, schema_node) {
-        throw "invalid HIR schema version"
-    }
+    if ¬ is_bare_symbol(htree, schema_node) then throw "invalid HIR schema version"
 
     let signed schema ← parse_u32_decimal(sexp.text(htree, schema_node), "HIR schema version")
     let signed expected_schema ← envelope.schema_version()
 
-    if schema ≢ expected_schema {
-        throw "unsupported HIR schema version: § (expected §)"(schema, expected_schema)
-    }
+    if schema ≢ expected_schema then throw "unsupported HIR schema version: § (expected §)"(schema, expected_schema)
 
     validate_hir_shape(htree, sexp.kid_at(htree, header, 2))
     return htree
