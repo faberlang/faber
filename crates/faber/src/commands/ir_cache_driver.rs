@@ -1124,11 +1124,14 @@ fn replay_diagnostics_from_pinned(
 #[cfg(all(test, feature = "hir-fhir"))]
 pub(super) fn replay_cached_diagnostics_under_policy(
     package_root: &Path,
+    route: PackageRouteKind,
     config: &radix::Config,
     locale_pack: Option<&radix::module::locale::LocalePack>,
 ) -> Result<Option<ReplayedDiagnosticsBundle>, String> {
-    let store =
-        GenerationStore::for_v2_route(cache_store_root(package_root), V2HeadRoute::wasm_build());
+    let store = GenerationStore::for_v2_route(
+        cache_store_root(package_root),
+        v2_head_route_for_package_route(route),
+    );
     let managed = ManagedCache::new(
         store,
         CacheControlMode::Enabled,
