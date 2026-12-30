@@ -1,5 +1,7 @@
 # Space conformance evidence
 
+> **Current evidence vs. target specification:** This page records **measured** conformance on implemented ordinary spaces and finite function spaces (`#3064`, `#4278`). The operator-approved target specification for named point axes, compact inner membership, destination membership traps, and axis-type/domain separation (`#4404`, Rulings 2–5) lives in [`docs/design/structured-point-axes.md`](../design/structured-point-axes.md) and is **not yet implemented**.
+
 ## Finite functions and wide counts (#4278)
 
 The following host validation used an integrated local `faber 1.46.0` debug
