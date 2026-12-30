@@ -89,7 +89,7 @@ mod unix_ws {
                 );
             }
             if let Some(addr) = parse_numeric_addr(&url.host, url.port) {
-                self.begin_connect(key, addr);
+                self.begin_connect_addrs(key, vec![addr]);
             } else if let Err(err) = self.dns.submit(token, url.host.clone(), url.port) {
                 self.fail_conn(key, classify_io_error(&err), err.to_string(), false);
             }

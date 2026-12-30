@@ -9,41 +9,94 @@ mod unix_fsm {
     use super::super::client_state::ReactorState;
     use super::super::client_types::{ClientEvent, ConnPhase};
     use super::super::slab::{SlabKey, TimerKind};
-    use super::super::sys::{AsyncTlsStream, check_connect_complete, connect_tcp_nonblocking};
+    use super::super::sys::{
+        AsyncTlsStream, check_connect_complete, connect_tcp_nonblocking, is_fd_limit_error,
+    };
     use faber_channel_wire::reactor::Event;
+    use std::collections::VecDeque;
+    use std::io;
     use std::net::SocketAddr;
     use std::sync::atomic::Ordering;
 
     impl ReactorState {
-        /// Open a non-blocking TCP socket to `addr` and register it with the reactor.
-        pub(in crate::http_reactor) fn begin_connect(&mut self, key: SlabKey, addr: SocketAddr) {
-            let token = key.pack_token();
-            let (fd, connected_now) = match connect_tcp_nonblocking(addr) {
-                Ok(pair) => pair,
-                Err(err) => {
+        /// Store the ordered candidate addresses and initiate non-blocking TCP connects.
+        pub(in crate::http_reactor) fn begin_connect_addrs(
+            &mut self,
+            key: SlabKey,
+            addrs: Vec<SocketAddr>,
+        ) {
+            let Some(conn) = self.conns.get_mut(key) else {
+                return;
+            };
+            conn.connect_addrs = VecDeque::from(addrs);
+            self.try_next_connect(key, None);
+        }
+
+        fn try_next_connect(&mut self, key: SlabKey, mut last_err: Option<io::Error>) {
+            loop {
+                let next_addr = self
+                    .conns
+                    .get_mut(key)
+                    .and_then(|c| c.connect_addrs.pop_front());
+                let Some(addr) = next_addr else {
+                    let err = last_err.unwrap_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::AddrNotAvailable,
+                            "could not resolve host addresses",
+                        )
+                    });
+                    self.fail_conn(key, classify_io_error(&err), err.to_string(), false);
+                    return;
+                };
+                let (fd, connected_now) = match connect_tcp_nonblocking(addr) {
+                    Ok(pair) => pair,
+                    Err(err) => {
+                        if is_fd_limit_error(&err) {
+                            self.fail_conn(key, classify_io_error(&err), err.to_string(), false);
+                            return;
+                        }
+                        last_err = Some(err);
+                        continue;
+                    }
+                };
+                let fd_token = self.alloc_sock_token();
+                if let Err(err) = self.reactor.add_read(fd, fd_token) {
+                    faber_channel_wire::sys::close_fd(fd);
                     self.fail_conn(key, classify_io_error(&err), err.to_string(), false);
                     return;
                 }
-            };
-            if let Err(err) = self.reactor.add_read(fd, token) {
-                faber_channel_wire::sys::close_fd(fd);
-                self.fail_conn(key, classify_io_error(&err), err.to_string(), false);
-                return;
-            }
-            if let Some(conn) = self.conns.get_mut(key) {
-                conn.fd = Some(fd);
-                conn.phase = ConnPhase::Connecting;
-            }
-            if connected_now {
-                self.drive_connect(key);
-            } else {
+                self.sock_tokens.insert(fd_token, key);
+                if let Some(conn) = self.conns.get_mut(key) {
+                    conn.fd = Some(fd);
+                    conn.fd_token = Some(fd_token);
+                    conn.phase = ConnPhase::Connecting;
+                }
+                if connected_now {
+                    if let Some(err) = self.attempt_connect_complete(key) {
+                        last_err = Some(err);
+                        continue;
+                    }
+                    return;
+                }
                 self.sync_write_interest(key, true);
+                return;
             }
         }
 
-        /// Dispatch one `kqueue`/`epoll` readiness notification for `key`.
-        pub(in crate::http_reactor) fn on_conn_event(&mut self, key: SlabKey, ev: Event) {
-            let Some(phase) = self.conns.get(key).map(|c| c.phase) else {
+        /// Dispatch one `kqueue`/`epoll` readiness notification for `key` if `ev_token` matches
+        /// the currently attached socket attempt.
+        pub(in crate::http_reactor) fn on_conn_event(
+            &mut self,
+            key: SlabKey,
+            ev_token: u64,
+            ev: Event,
+        ) {
+            let Some(phase) = self
+                .conns
+                .get(key)
+                .filter(|c| c.fd_token == Some(ev_token))
+                .map(|c| c.phase)
+            else {
                 return;
             };
             match phase {
@@ -54,8 +107,10 @@ mod unix_fsm {
                     }
                 }
                 ConnPhase::Connecting => {
-                    if ev.is_writable() || ev.is_readable() || ev.is_hup() {
-                        self.drive_connect(key);
+                    if (ev.is_writable() || ev.is_readable() || ev.is_hup())
+                        && let Some(err) = self.attempt_connect_complete(key)
+                    {
+                        self.try_next_connect(key, Some(err));
                     }
                 }
                 ConnPhase::TlsHandshake => {
@@ -76,7 +131,10 @@ mod unix_fsm {
             }
         }
 
-        fn drive_connect(&mut self, key: SlabKey) {
+        /// Verify TCP connect completion. Returns `Some(err)` after retiring the failed socket
+        /// when the TCP connect itself failed (before any TLS or application bytes were sent),
+        /// signaling the caller to try the next candidate address.
+        fn attempt_connect_complete(&mut self, key: SlabKey) -> Option<io::Error> {
             let Some((fd, secure, host, is_ws)) = self.conns.get(key).and_then(|c| {
                 Some((
                     c.fd?,
@@ -85,25 +143,28 @@ mod unix_fsm {
                     c.req.as_ref().is_some_and(|r| r.flags.is_ws),
                 ))
             }) else {
-                return;
+                return None;
             };
             if let Err(err) = check_connect_complete(fd) {
-                self.fail_conn(key, classify_io_error(&err), err.to_string(), false);
-                return;
+                self.retire_conn_socket(key);
+                return Some(err);
+            }
+            if let Some(conn) = self.conns.get_mut(key) {
+                conn.connect_addrs.clear();
             }
             if secure {
                 let tls_cfg = match self.ensure_tls_config() {
                     Ok(c) => c,
                     Err(err) => {
                         self.fail_conn(key, classify_io_error(&err), err.to_string(), false);
-                        return;
+                        return None;
                     }
                 };
                 let tls = match AsyncTlsStream::new_client(fd, tls_cfg, &host) {
                     Ok(stream) => stream,
                     Err(err) => {
                         self.fail_conn(key, classify_io_error(&err), err.to_string(), false);
-                        return;
+                        return None;
                     }
                 };
                 if let Some(conn) = self.conns.get_mut(key) {
@@ -123,6 +184,7 @@ mod unix_fsm {
                 }
                 self.drive_write_stage(key);
             }
+            None
         }
 
         fn drive_tls_handshake(&mut self, key: SlabKey) {
@@ -303,15 +365,14 @@ mod unix_fsm {
         }
 
         fn sync_write_interest(&mut self, key: SlabKey, want: bool) {
-            let token = key.pack_token();
             let Some(conn) = self.conns.get_mut(key) else {
                 return;
             };
             if conn.write_interest == want {
                 return;
             }
-            if let Some(fd) = conn.fd {
-                drop(self.reactor.set_write(fd, token, want));
+            if let (Some(fd), Some(fd_token)) = (conn.fd, conn.fd_token) {
+                drop(self.reactor.set_write(fd, fd_token, want));
                 conn.write_interest = want;
             }
         }

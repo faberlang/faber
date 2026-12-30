@@ -1184,4 +1184,775 @@ mod unix_tests {
             .unwrap_err();
         assert_eq!(err.kind(), crate::error::LeafErrorKind::Closed);
     }
+
+    fn closed_loopback_addr() -> std::net::SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        addr
+    }
+
+    fn header_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+        headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn dns_fallback_http_preserves_host_and_pool_key() {
+        use crate::http_reactor::client_pool::ClientPool;
+        use crate::http_reactor::client_types::{
+            ClientCmd, ClientEvent, ClientPoolConfig, parse_client_url,
+        };
+
+        let dead_addr = closed_loopback_addr();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let live_addr = listener.local_addr().unwrap();
+        let expected_host = format!("service.test:{}", live_addr.port());
+        let expected_host_srv = expected_host.clone();
+        let (done_tx, done_rx) = std::sync::mpsc::sync_channel::<()>(1);
+
+        let srv = thread::spawn(move || {
+            let (mut sock, peer) = listener.accept().unwrap();
+            let mut ports = Vec::new();
+            for i in 0..2 {
+                let (_line, headers, _left) = read_http_head(&mut sock).unwrap();
+                assert_eq!(
+                    header_value(&headers, "host"),
+                    Some(expected_host_srv.as_str())
+                );
+                ports.push(peer.port());
+                let body = format!("ok-{i}");
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{body}",
+                    body.len()
+                );
+                sock.write_all(resp.as_bytes()).unwrap();
+                sock.flush().unwrap();
+            }
+            let _wait = done_rx.recv();
+            ports
+        });
+
+        let lookup_calls = Arc::new(AtomicUsize::new(0));
+        let calls_ref = Arc::clone(&lookup_calls);
+        let pool = ClientPool::open_with_lookup(
+            ClientPoolConfig::default(),
+            Arc::new(move |host, port| {
+                assert_eq!(host, "service.test");
+                assert_eq!(port, live_addr.port());
+                calls_ref.fetch_add(1, Ordering::Relaxed);
+                Ok(vec![dead_addr, live_addr])
+            }),
+        )
+        .unwrap();
+
+        let url = parse_client_url(
+            "http:client_start",
+            &format!("http://{expected_host}/hello"),
+            false,
+        )
+        .unwrap();
+        for (req_id, expected_body) in [(1_i64, b"ok-0".as_slice()), (2_i64, b"ok-1".as_slice())] {
+            assert!(pool.send_cmd(ClientCmd::StartHttp {
+                req_id,
+                url: url.clone(),
+                method: "GET".to_owned(),
+                headers: Vec::new(),
+                body: Vec::new(),
+                streaming_req: false,
+                stream_response: false,
+                timeout_ms: Some(3_000),
+            }));
+            let evs = pool.next_events(3_000, 8);
+            assert_eq!(evs.len(), 1, "{evs:?}");
+            match &evs[0] {
+                ClientEvent::Response {
+                    req_id: got_id,
+                    status,
+                    body,
+                    ..
+                } => {
+                    assert_eq!(*got_id, req_id);
+                    assert_eq!(*status, 200);
+                    assert_eq!(body.as_slice(), expected_body);
+                }
+                other => panic!("expected Response, got {other:?}"),
+            }
+        }
+
+        let snap = pool.stats();
+        assert_eq!(lookup_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(snap.pool_misses, 1);
+        assert_eq!(snap.pool_hits, 1);
+        assert_eq!(snap.idle_conns, 1);
+        assert_eq!(snap.in_flight_reqs, 0);
+        assert_eq!(snap.errors, 0);
+
+        let _ = done_tx.send(());
+        pool.close();
+        let ports = srv.join().unwrap();
+        assert_eq!(ports.len(), 2);
+        assert_eq!(ports[0], ports[1]);
+    }
+
+    #[test]
+    fn dns_fallback_https_preserves_tls_identity() {
+        use crate::http_reactor::client_pool::ClientPool;
+        use crate::http_reactor::client_types::{
+            ClientCmd, ClientEvent, ClientPoolConfig, parse_client_url,
+        };
+
+        let cert = rcgen::generate_simple_self_signed(vec!["service.test".to_owned()]).unwrap();
+        let cert_pem = cert.cert.pem();
+        let key_pem = cert.key_pair.serialize_pem();
+        let server_cfg: Arc<ServerConfig> =
+            build_http_server_tls(&cert_pem, &key_pem, None).unwrap();
+
+        let dead_addr = closed_loopback_addr();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let live_addr = listener.local_addr().unwrap();
+        let expected_host = format!("service.test:{}", live_addr.port());
+        let expected_host_srv = expected_host.clone();
+
+        let (done_tx, done_rx) = std::sync::mpsc::sync_channel::<()>(1);
+        let srv = thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let conn = ServerConnection::new(server_cfg).unwrap();
+            let mut tls = StreamOwned::new(conn, tcp);
+            let (_line, headers, _left) = read_http_head(&mut tls).unwrap();
+            assert_eq!(tls.conn.server_name(), Some("service.test"));
+            assert_eq!(
+                header_value(&headers, "host"),
+                Some(expected_host_srv.as_str())
+            );
+            tls.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\ntls-second")
+                .unwrap();
+            tls.flush().unwrap();
+            let _wait = done_rx.recv();
+            tls.conn.send_close_notify();
+            let _ = tls.flush();
+        });
+
+        let cfg = ClientPoolConfig {
+            ca_pem: Some(cert_pem),
+            ..ClientPoolConfig::default()
+        };
+        let pool = ClientPool::open_with_lookup(
+            cfg,
+            Arc::new(move |host, port| {
+                assert_eq!(host, "service.test");
+                assert_eq!(port, live_addr.port());
+                Ok(vec![dead_addr, live_addr])
+            }),
+        )
+        .unwrap();
+
+        let url = parse_client_url(
+            "http:client_start",
+            &format!("https://{expected_host}/secure"),
+            false,
+        )
+        .unwrap();
+        assert!(pool.send_cmd(ClientCmd::StartHttp {
+            req_id: 10,
+            url,
+            method: "GET".to_owned(),
+            headers: Vec::new(),
+            body: Vec::new(),
+            streaming_req: false,
+            stream_response: false,
+            timeout_ms: Some(3_000),
+        }));
+        let evs = pool.next_events(3_000, 8);
+        assert_eq!(evs.len(), 1, "{evs:?}");
+        match &evs[0] {
+            ClientEvent::Response {
+                req_id,
+                status,
+                body,
+                ..
+            } => {
+                assert_eq!(*req_id, 10);
+                assert_eq!(*status, 200);
+                assert_eq!(body.as_slice(), b"tls-second");
+            }
+            other => panic!("expected Response, got {other:?}"),
+        }
+
+        let _ = done_tx.send(());
+        pool.close();
+        srv.join().unwrap();
+    }
+
+    #[test]
+    fn dns_fallback_ws_preserves_host_and_echoes() {
+        use crate::http_reactor::client_pool::ClientPool;
+        use crate::http_reactor::client_types::{
+            ClientCmd, ClientEvent, ClientPoolConfig, parse_client_url,
+        };
+
+        let dead_addr = closed_loopback_addr();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let live_addr = listener.local_addr().unwrap();
+        let expected_host = format!("ws-service.test:{}", live_addr.port());
+        let expected_host_srv = expected_host.clone();
+
+        let srv = thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let (_line, headers, _left) = read_http_head(&mut sock).unwrap();
+            assert_eq!(
+                header_value(&headers, "host"),
+                Some(expected_host_srv.as_str())
+            );
+            let accept = validate_server_upgrade_headers(&headers).unwrap();
+            let mut resp = Vec::new();
+            serialize_server_upgrade_response(&mut resp, &accept, &[]).unwrap();
+            sock.write_all(&resp).unwrap();
+            sock.flush().unwrap();
+
+            let mut dec = WsDecoder::new(Role::Server, 64 * 1024);
+            let mut buf = [0u8; 4096];
+            loop {
+                let n = sock.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                let mut off = 0;
+                while let Some(msg) = dec.feed(&buf[..n], &mut off).unwrap() {
+                    match msg {
+                        WsMessage::Text(text) => {
+                            let mut out = Vec::new();
+                            encode_text(&mut out, Role::Server, &format!("echo:{text}")).unwrap();
+                            sock.write_all(&out).unwrap();
+                            sock.flush().unwrap();
+                        }
+                        WsMessage::Close { code, reason } => {
+                            let mut out = Vec::new();
+                            encode_close(&mut out, Role::Server, code, &reason).unwrap();
+                            sock.write_all(&out).unwrap();
+                            sock.flush().unwrap();
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        });
+
+        let pool = ClientPool::open_with_lookup(
+            ClientPoolConfig::default(),
+            Arc::new(move |host, port| {
+                assert_eq!(host, "ws-service.test");
+                assert_eq!(port, live_addr.port());
+                Ok(vec![dead_addr, live_addr])
+            }),
+        )
+        .unwrap();
+
+        let url = parse_client_url(
+            "http:client_ws_connect",
+            &format!("ws://{expected_host}/chat"),
+            true,
+        )
+        .unwrap();
+        assert!(pool.send_cmd(ClientCmd::WsConnect {
+            ws_id: 21,
+            url,
+            headers: Vec::new(),
+            timeout_ms: Some(3_000),
+        }));
+        let open = pool.next_events(3_000, 8);
+        assert!(
+            matches!(open.as_slice(), [ClientEvent::WsOpen { ws_id: 21, .. }]),
+            "{open:?}"
+        );
+
+        let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
+        assert!(pool.send_cmd(ClientCmd::WsSend {
+            ws_id: 21,
+            is_binary: false,
+            data: b"ping".to_vec(),
+            shed_on_backpressure: false,
+            reply_tx,
+        }));
+        assert!(reply_rx.recv_timeout(Duration::from_secs(2)).unwrap());
+
+        let msg = pool.next_events(3_000, 8);
+        assert!(
+            matches!(msg.as_slice(), [ClientEvent::WsText { ws_id: 21, text }] if text == "echo:ping"),
+            "{msg:?}"
+        );
+
+        assert!(pool.send_cmd(ClientCmd::WsClose {
+            ws_id: 21,
+            code: Some(1000),
+            reason: "done".to_owned(),
+        }));
+        let closed = pool.next_events(3_000, 8);
+        assert!(
+            matches!(
+                closed.as_slice(),
+                [ClientEvent::WsClose {
+                    ws_id: 21,
+                    code: 1000,
+                    ..
+                }]
+            ),
+            "{closed:?}"
+        );
+
+        let snap = pool.stats();
+        assert_eq!(snap.active_conns, 0);
+        assert_eq!(snap.ws_conns, 0);
+        assert_eq!(snap.errors, 0);
+
+        pool.close();
+        srv.join().unwrap();
+    }
+
+    #[test]
+    fn dns_fallback_exhaustion_emits_single_terminal_error_and_releases_state() {
+        use crate::http_reactor::client_pool::ClientPool;
+        use crate::http_reactor::client_types::{
+            ClientCmd, ClientEvent, ClientPoolConfig, parse_client_url,
+        };
+
+        let dead1 = closed_loopback_addr();
+        let dead2 = closed_loopback_addr();
+        let pool = ClientPool::open_with_lookup(
+            ClientPoolConfig::default(),
+            Arc::new(move |_host, _port| Ok(vec![dead1, dead2])),
+        )
+        .unwrap();
+
+        let http_url =
+            parse_client_url("http:client_start", "http://dead.test:80/fail", false).unwrap();
+        assert!(pool.send_cmd(ClientCmd::StartHttp {
+            req_id: 31,
+            url: http_url,
+            method: "GET".to_owned(),
+            headers: Vec::new(),
+            body: Vec::new(),
+            streaming_req: false,
+            stream_response: false,
+            timeout_ms: Some(3_000),
+        }));
+        let evs = pool.next_events(3_000, 8);
+        assert_eq!(evs.len(), 1, "{evs:?}");
+        assert!(
+            matches!(
+                &evs[0],
+                ClientEvent::Error {
+                    req_id: 31,
+                    ws_id: 0,
+                    ..
+                }
+            ),
+            "{evs:?}"
+        );
+        assert!(pool.next_events(50, 8).is_empty());
+
+        let ws_url =
+            parse_client_url("http:client_ws_connect", "ws://dead.test:80/fail", true).unwrap();
+        assert!(pool.send_cmd(ClientCmd::WsConnect {
+            ws_id: 32,
+            url: ws_url,
+            headers: Vec::new(),
+            timeout_ms: Some(3_000),
+        }));
+        let ws_evs = pool.next_events(3_000, 8);
+        assert_eq!(ws_evs.len(), 1, "{ws_evs:?}");
+        assert!(
+            matches!(
+                &ws_evs[0],
+                ClientEvent::Error {
+                    req_id: 0,
+                    ws_id: 32,
+                    ..
+                }
+            ),
+            "{ws_evs:?}"
+        );
+        assert!(pool.next_events(50, 8).is_empty());
+
+        let snap = pool.stats();
+        assert_eq!(snap.active_conns, 0);
+        assert_eq!(snap.in_flight_reqs, 0);
+        assert_eq!(snap.ws_conns, 0);
+        assert_eq!(snap.errors, 2);
+
+        pool.close();
+    }
+
+    #[test]
+    fn dns_cancel_during_lookup_retains_no_socket_and_ignores_late_addrs() {
+        use crate::http_reactor::client_pool::ClientPool;
+        use crate::http_reactor::client_types::{
+            ClientCmd, ClientEvent, ClientPoolConfig, parse_client_url,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let live_addr = listener.local_addr().unwrap();
+
+        let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel::<()>(1);
+        let (release_tx, release_rx) = std::sync::mpsc::sync_channel::<()>(1);
+        let release_rx = std::sync::Mutex::new(release_rx);
+
+        let pool = ClientPool::open_with_lookup(
+            ClientPoolConfig::default(),
+            Arc::new(move |_host, _port| {
+                let _ = entered_tx.send(());
+                let _ = release_rx.lock().unwrap().recv();
+                Ok(vec![live_addr])
+            }),
+        )
+        .unwrap();
+
+        let url = parse_client_url(
+            "http:client_start",
+            &format!("http://slow.test:{}/x", live_addr.port()),
+            false,
+        )
+        .unwrap();
+        assert!(pool.send_cmd(ClientCmd::StartHttp {
+            req_id: 41,
+            url,
+            method: "GET".to_owned(),
+            headers: Vec::new(),
+            body: Vec::new(),
+            streaming_req: false,
+            stream_response: false,
+            timeout_ms: Some(3_000),
+        }));
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        assert!(pool.send_cmd(ClientCmd::Cancel { req_id: 41 }));
+        let evs = pool.next_events(2_000, 8);
+        assert_eq!(evs.len(), 1, "{evs:?}");
+        assert!(
+            matches!(
+                &evs[0],
+                ClientEvent::Error {
+                    req_id: 41,
+                    ws_id: 0,
+                    error_kind,
+                    ..
+                } if error_kind == "Cancelled"
+            ),
+            "{evs:?}"
+        );
+
+        let _ = release_tx.send(());
+        assert!(pool.next_events(100, 8).is_empty());
+        assert!(
+            matches!(listener.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "late DNS result must not open a socket after cancel"
+        );
+        let snap = pool.stats();
+        assert_eq!(snap.active_conns, 0);
+        assert_eq!(snap.in_flight_reqs, 0);
+
+        pool.close();
+    }
+
+    #[test]
+    fn dns_numeric_address_bypasses_lookup_and_reports_single_error() {
+        use crate::http_reactor::client_pool::ClientPool;
+        use crate::http_reactor::client_types::{
+            ClientCmd, ClientEvent, ClientPoolConfig, parse_client_url,
+        };
+
+        let dead_addr = closed_loopback_addr();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let live_addr = listener.local_addr().unwrap();
+
+        let srv = thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let (_line, _headers, _left) = read_http_head(&mut sock).unwrap();
+            sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nnum")
+                .unwrap();
+            sock.flush().unwrap();
+        });
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_ref = Arc::clone(&calls);
+        let pool = ClientPool::open_with_lookup(
+            ClientPoolConfig::default(),
+            Arc::new(move |_host, _port| {
+                calls_ref.fetch_add(1, Ordering::Relaxed);
+                panic!("numeric IP must not invoke DNS lookup");
+            }),
+        )
+        .unwrap();
+
+        let ok_url = parse_client_url(
+            "http:client_start",
+            &format!("http://{live_addr}/ok"),
+            false,
+        )
+        .unwrap();
+        assert!(pool.send_cmd(ClientCmd::StartHttp {
+            req_id: 51,
+            url: ok_url,
+            method: "GET".to_owned(),
+            headers: Vec::new(),
+            body: Vec::new(),
+            streaming_req: false,
+            stream_response: false,
+            timeout_ms: Some(3_000),
+        }));
+        let ok_evs = pool.next_events(3_000, 8);
+        assert!(
+            matches!(
+                ok_evs.as_slice(),
+                [ClientEvent::Response {
+                    req_id: 51,
+                    status: 200,
+                    ..
+                }]
+            ),
+            "{ok_evs:?}"
+        );
+
+        let fail_url = parse_client_url(
+            "http:client_start",
+            &format!("http://{dead_addr}/bad"),
+            false,
+        )
+        .unwrap();
+        assert!(pool.send_cmd(ClientCmd::StartHttp {
+            req_id: 52,
+            url: fail_url,
+            method: "GET".to_owned(),
+            headers: Vec::new(),
+            body: Vec::new(),
+            streaming_req: false,
+            stream_response: false,
+            timeout_ms: Some(3_000),
+        }));
+        let fail_evs = pool.next_events(3_000, 8);
+        assert_eq!(fail_evs.len(), 1, "{fail_evs:?}");
+        assert!(
+            matches!(
+                &fail_evs[0],
+                ClientEvent::Error {
+                    req_id: 52,
+                    ws_id: 0,
+                    ..
+                }
+            ),
+            "{fail_evs:?}"
+        );
+        assert!(pool.next_events(50, 8).is_empty());
+
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        let snap = pool.stats();
+        assert_eq!(snap.active_conns, 0);
+        assert_eq!(snap.in_flight_reqs, 0);
+        assert_eq!(snap.errors, 1);
+
+        pool.close();
+        srv.join().unwrap();
+    }
+
+    #[test]
+    fn dns_fallback_never_replays_after_request_bytes_sent() {
+        use crate::http_reactor::client_pool::ClientPool;
+        use crate::http_reactor::client_types::{
+            ClientCmd, ClientEvent, ClientPoolConfig, parse_client_url,
+        };
+
+        let first = TcpListener::bind("127.0.0.1:0").unwrap();
+        let first_addr = first.local_addr().unwrap();
+        let second = TcpListener::bind("127.0.0.1:0").unwrap();
+        second.set_nonblocking(true).unwrap();
+        let second_addr = second.local_addr().unwrap();
+
+        let srv = thread::spawn(move || {
+            let (mut sock, _) = first.accept().unwrap();
+            let (_line, _headers, _left) = read_http_head(&mut sock).unwrap();
+            // Close after receiving application bytes without replying.
+            drop(sock);
+        });
+
+        let pool = ClientPool::open_with_lookup(
+            ClientPoolConfig::default(),
+            Arc::new(move |_host, _port| Ok(vec![first_addr, second_addr])),
+        )
+        .unwrap();
+
+        let url = parse_client_url(
+            "http:client_start",
+            &format!("http://noreplay.test:{}/post", first_addr.port()),
+            false,
+        )
+        .unwrap();
+        assert!(pool.send_cmd(ClientCmd::StartHttp {
+            req_id: 61,
+            url,
+            method: "POST".to_owned(),
+            headers: Vec::new(),
+            body: b"payload".to_vec(),
+            streaming_req: false,
+            stream_response: false,
+            timeout_ms: Some(3_000),
+        }));
+        let evs = pool.next_events(3_000, 8);
+        assert_eq!(evs.len(), 1, "{evs:?}");
+        assert!(
+            matches!(
+                &evs[0],
+                ClientEvent::Error {
+                    req_id: 61,
+                    ws_id: 0,
+                    error_kind,
+                    ..
+                } if error_kind == "ConnectionReset"
+            ),
+            "{evs:?}"
+        );
+        assert!(pool.next_events(50, 8).is_empty());
+        assert!(
+            matches!(second.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "second listener must never receive a replayed request"
+        );
+        let snap = pool.stats();
+        assert_eq!(snap.active_conns, 0);
+        assert_eq!(snap.in_flight_reqs, 0);
+        assert_eq!(snap.errors, 1);
+
+        pool.close();
+        srv.join().unwrap();
+    }
+
+    #[test]
+    fn dns_fallback_retires_socket_ignores_stale_readiness_and_preserves_deadline() {
+        use crate::http_reactor::client_dns::DnsResolver;
+        use crate::http_reactor::client_pool::ClientEventQueue;
+        use crate::http_reactor::client_state::{ActiveReq, ClientConn, ReactorState};
+        use crate::http_reactor::client_types::{
+            ClientPoolConfig, ClientStats, ConnPhase, HostKey, ResponseDelivery,
+        };
+        use crate::http_reactor::slab::{DeadlineHeap, Slab, TimerKind};
+        use faber_channel_wire::reactor::{Event, Reactor};
+        use faber_channel_wire::sys::{close_fd, make_wake_pipe};
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+
+        let dead_addr = closed_loopback_addr();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let live_addr = listener.local_addr().unwrap();
+
+        let (wake_r, wake_w) = make_wake_pipe().unwrap();
+        let dns = DnsResolver::new(wake_w).unwrap();
+        let reactor = Reactor::new().unwrap();
+        let mut state = ReactorState {
+            reactor,
+            conns: Slab::with_capacity(4),
+            timers: DeadlineHeap::new(),
+            idle_pools: HashMap::new(),
+            req_index: HashMap::new(),
+            ws_index: HashMap::new(),
+            sock_tokens: HashMap::new(),
+            next_sock_token: 1,
+            dns,
+            tls_config: None,
+            config: ClientPoolConfig::default(),
+            stats: Arc::new(ClientStats::default()),
+            event_queue: Arc::new((
+                Mutex::new(ClientEventQueue::default()),
+                std::sync::Condvar::new(),
+            )),
+            pending_events: Vec::new(),
+        };
+
+        let host_key = HostKey {
+            secure: true,
+            host: "deadline.test".to_owned(),
+            port: live_addr.port(),
+        };
+        let parser_cfg = ClientConn::parser_config(&state.config);
+        let conn = ClientConn::new(
+            host_key,
+            parser_cfg,
+            ActiveReq::new_http(71, "GET".to_owned(), ResponseDelivery::Buffered, false),
+        );
+        let key = state.conns.insert(conn).unwrap();
+        state.req_index.insert(71, key);
+        state.stats.active_conns.fetch_add(1, Ordering::Relaxed);
+        state.stats.in_flight_reqs.fetch_add(1, Ordering::Relaxed);
+
+        let initial_deadline = Instant::now() + Duration::from_secs(5);
+        state
+            .timers
+            .schedule(key.pack_token(), TimerKind::Handshake, initial_deadline);
+
+        state.begin_connect_addrs(key, vec![dead_addr, live_addr]);
+        let mut seen_tokens = vec![state.conns.get(key).unwrap().fd_token.unwrap()];
+
+        // Drive reactor until the failed first attempt retires and advances to `live_addr`.
+        let mut events = Vec::new();
+        let start = Instant::now();
+        while state
+            .conns
+            .get(key)
+            .is_some_and(|c| c.phase == ConnPhase::Connecting)
+            && state.conns.get(key).and_then(|c| c.fd_token) == seen_tokens.first().copied()
+            && start.elapsed() < Duration::from_secs(2)
+        {
+            if state.reactor.wait(&mut events, Some(100)).is_ok() {
+                for ev in &events {
+                    if let Some(&ev_key) = state.sock_tokens.get(&ev.token) {
+                        state.on_conn_event(ev_key, ev.token, *ev);
+                    }
+                }
+            }
+            if let Some(tok) = state.conns.get(key).and_then(|c| c.fd_token)
+                && !seen_tokens.contains(&tok)
+            {
+                seen_tokens.push(tok);
+            }
+        }
+
+        // If `dead_addr` failed synchronously inside `begin_connect_addrs`, token 1 was already
+        // retired and the live attempt started on token 1 (with `next_sock_token == 2`).
+        let current_token = state.conns.get(key).unwrap().fd_token.unwrap();
+        let stale_token = if seen_tokens.len() >= 2 {
+            seen_tokens[0]
+        } else {
+            current_token.wrapping_add(1)
+        };
+        assert_ne!(stale_token, current_token);
+        assert!(!state.sock_tokens.contains_key(&stale_token));
+        assert_eq!(state.sock_tokens.get(&current_token), Some(&key));
+        assert_eq!(state.timers.next_deadline(), Some(initial_deadline));
+
+        // Stale readiness from the retired socket must be ignored cleanly.
+        let phase_before = state.conns.get(key).unwrap().phase;
+        state.on_conn_event(key, stale_token, Event::writable(stale_token, true));
+        assert_eq!(state.conns.get(key).unwrap().phase, phase_before);
+        assert_eq!(state.conns.get(key).unwrap().fd_token, Some(current_token));
+        assert!(state.pending_events.is_empty());
+
+        // Retiring the active socket evicts its token so subsequent readiness is ignored.
+        state.retire_conn_socket(key);
+        assert!(!state.sock_tokens.contains_key(&current_token));
+        state.on_conn_event(key, current_token, Event::writable(current_token, true));
+        assert!(state.pending_events.is_empty());
+        assert_eq!(state.timers.next_deadline(), Some(initial_deadline));
+
+        state.close_conn(key);
+        assert!(state.conns.is_empty());
+        assert!(state.sock_tokens.is_empty());
+        assert!(state.req_index.is_empty());
+        assert_eq!(state.stats.active_conns.load(Ordering::Relaxed), 0);
+        assert_eq!(state.stats.in_flight_reqs.load(Ordering::Relaxed), 0);
+
+        drop(state);
+        close_fd(wake_r);
+        close_fd(wake_w);
+    }
 }

@@ -4,6 +4,8 @@
 #[cfg(unix)]
 mod unix_pool {
     use super::super::client_dns::DnsResolver;
+    #[cfg(test)]
+    use super::super::client_dns::LookupFn;
     use super::super::client_engine::WAKE_TOKEN;
     use super::super::client_state::ReactorState;
     use super::super::client_types::{
@@ -90,6 +92,23 @@ mod unix_pool {
     impl ClientPool {
         /// Spawn a new dedicated reactor thread for this connection pool.
         pub(crate) fn open(config: ClientPoolConfig) -> io::Result<Self> {
+            Self::open_inner(config, None)
+        }
+
+        /// Spawn a new reactor pool using a deterministic DNS lookup callback.
+        #[cfg(test)]
+        pub(crate) fn open_with_lookup(
+            config: ClientPoolConfig,
+            lookup: LookupFn,
+        ) -> io::Result<Self> {
+            Self::open_inner(config, Some(lookup))
+        }
+
+        fn open_inner(
+            config: ClientPoolConfig,
+            #[cfg(test)] lookup: Option<LookupFn>,
+            #[cfg(not(test))] _lookup: Option<()>,
+        ) -> io::Result<Self> {
             ignore_sigpipe();
             let tls_config = if config.ca_pem.is_some() {
                 Some(build_http_client_tls(config.ca_pem.as_deref())?)
@@ -97,7 +116,14 @@ mod unix_pool {
                 None
             };
             let (wake_read_fd, wake_write_fd) = make_wake_pipe()?;
-            let dns = match DnsResolver::new(wake_write_fd) {
+            #[cfg(test)]
+            let dns_res = match lookup {
+                Some(f) => DnsResolver::with_lookup(wake_write_fd, f),
+                None => DnsResolver::new(wake_write_fd),
+            };
+            #[cfg(not(test))]
+            let dns_res = DnsResolver::new(wake_write_fd);
+            let dns = match dns_res {
                 Ok(d) => d,
                 Err(err) => {
                     close_fd(wake_read_fd);
@@ -141,6 +167,8 @@ mod unix_pool {
                         idle_pools: HashMap::new(),
                         req_index: HashMap::new(),
                         ws_index: HashMap::new(),
+                        sock_tokens: HashMap::new(),
+                        next_sock_token: 1,
                         dns,
                         tls_config,
                         config,
@@ -285,6 +313,8 @@ mod unix_pool {
     }
 }
 
+#[cfg(all(test, unix))]
+pub(crate) use unix_pool::ClientEventQueue;
 #[cfg(unix)]
 pub(crate) use unix_pool::{
     ClientPool, SharedClientEvents, close_client_events, next_client_id, push_client_events,

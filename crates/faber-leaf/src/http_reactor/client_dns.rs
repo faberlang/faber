@@ -11,6 +11,10 @@ mod unix_dns {
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::thread::{self, JoinHandle};
 
+    #[cfg(test)]
+    pub(crate) type LookupFn =
+        std::sync::Arc<dyn Fn(&str, u16) -> io::Result<Vec<SocketAddr>> + Send + Sync>;
+
     /// One DNS lookup request dispatched to the background worker thread.
     pub(crate) struct DnsQuery {
         pub token: u64,
@@ -21,7 +25,7 @@ mod unix_dns {
     /// Completed DNS lookup result returned to the reactor thread.
     pub(crate) struct DnsResult {
         pub token: u64,
-        pub result: io::Result<SocketAddr>,
+        pub result: io::Result<Vec<SocketAddr>>,
     }
 
     /// Parse a numeric IPv4 or IPv6 literal (with optional `[...]` brackets) inline.
@@ -42,13 +46,26 @@ mod unix_dns {
     impl DnsResolver {
         /// Spawn a DNS lookup worker thread wired to `wake_write_fd`.
         pub(crate) fn new(wake_write_fd: RawFd) -> io::Result<Self> {
+            Self::spawn_worker(wake_write_fd, resolve_host)
+        }
+
+        /// Spawn a DNS worker backed by a caller-supplied deterministic lookup function.
+        #[cfg(test)]
+        pub(crate) fn with_lookup(wake_write_fd: RawFd, lookup: LookupFn) -> io::Result<Self> {
+            Self::spawn_worker(wake_write_fd, move |host, port| lookup(host, port))
+        }
+
+        fn spawn_worker<F>(wake_write_fd: RawFd, lookup: F) -> io::Result<Self>
+        where
+            F: Fn(&str, u16) -> io::Result<Vec<SocketAddr>> + Send + 'static,
+        {
             let (query_tx, query_rx) = mpsc::channel::<DnsQuery>();
             let (result_tx, result_rx) = mpsc::channel::<DnsResult>();
             let worker = thread::Builder::new()
                 .name("faber-http-dns".to_owned())
                 .spawn(move || {
                     while let Ok(query) = query_rx.recv() {
-                        let resolved = resolve_host(&query.host, query.port);
+                        let resolved = lookup(&query.host, query.port);
                         if result_tx
                             .send(DnsResult {
                                 token: query.token,
@@ -97,19 +114,23 @@ mod unix_dns {
         }
     }
 
-    fn resolve_host(host: &str, port: u16) -> io::Result<SocketAddr> {
+    fn resolve_host(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
         let bare = host.trim_start_matches('[').trim_end_matches(']');
         if let Ok(ip) = bare.parse::<IpAddr>() {
-            return Ok(SocketAddr::new(ip, port));
+            return Ok(vec![SocketAddr::new(ip, port)]);
         }
-        (bare, port).to_socket_addrs()?.next().ok_or_else(|| {
-            io::Error::new(
+        let addrs: Vec<SocketAddr> = (bare, port).to_socket_addrs()?.collect();
+        if addrs.is_empty() {
+            return Err(io::Error::new(
                 io::ErrorKind::AddrNotAvailable,
                 format!("could not resolve host `{host}`"),
-            )
-        })
+            ));
+        }
+        Ok(addrs)
     }
 }
 
+#[cfg(all(test, unix))]
+pub(crate) use unix_dns::LookupFn;
 #[cfg(unix)]
 pub(crate) use unix_dns::{DnsResolver, DnsResult, parse_numeric_addr};
