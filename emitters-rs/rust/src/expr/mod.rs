@@ -439,22 +439,60 @@ impl<'a, 'cg> ExprEmitter<'a, 'cg> {
     /// Read uses unwrap via `.clone().unwrap()` (owned `T`); the `*_mut`
     /// variant below uses `.as_mut().unwrap()` so in-place mutation methods
     /// (`push`, `pone`, …) mutate the stored value instead of a temporary
-    /// clone.
+    /// clone; `*_borrowed` borrows narrowed `Option` storage in place for
+    /// view-returning methods.
     pub(super) fn generate_narrowed_use(
         &mut self,
         expr: &HirExpression,
+    ) -> Result<(), CodegenError> {
+        self.generate_narrowed_use_with_mode(expr, false)
+    }
+
+    /// Emit a borrowed read receiver without cloning narrowed `Option<T>`
+    /// storage (for view-returning methods such as `TextBytesView` where
+    /// `.clone().unwrap()` would borrow from a dropped temporary).
+    pub(super) fn generate_narrowed_use_borrowed(
+        &mut self,
+        expr: &HirExpression,
+    ) -> Result<(), CodegenError> {
+        self.generate_narrowed_use_with_mode(expr, true)
+    }
+
+    fn generate_narrowed_use_with_mode(
+        &mut self,
+        expr: &HirExpression,
+        borrow_narrowed: bool,
     ) -> Result<(), CodegenError> {
         if let Some((_, replacement)) = self.expr_overrides.iter().find(|(id, _)| *id == expr.id) {
             self.writer.write(replacement);
             return Ok(());
         }
         if expr_requires_narrowed_option_unwrap(self.codegen, self.types, expr) {
-            if write_shadowed_read(self.codegen, self.types, expr, self.writer) {
+            let shadowed = if borrow_narrowed {
+                narrow_shadow::write_shadowed_ref(self.codegen, self.types, expr, self.writer)
+            } else {
+                write_shadowed_read(self.codegen, self.types, expr, self.writer)
+            };
+            if shadowed {
                 return Ok(());
             }
             generate_expr_unwrapped(self, expr)?;
             if let HirExpressionKind::Path(def_id) = &expr.kind {
-                write_narrowed_option_unwrap_suffix(self.codegen, self.types, *def_id, self.writer);
+                if borrow_narrowed {
+                    write_narrowed_option_borrowed_unwrap_suffix(
+                        self.codegen,
+                        self.types,
+                        *def_id,
+                        self.writer,
+                    );
+                } else {
+                    write_narrowed_option_unwrap_suffix(
+                        self.codegen,
+                        self.types,
+                        *def_id,
+                        self.writer,
+                    );
+                }
             }
             return Ok(());
         }
@@ -911,6 +949,32 @@ pub(super) fn write_narrowed_option_unwrap_suffix(
         writer.write(".as_deref_mut().unwrap()");
     } else {
         writer.write(".clone().unwrap()");
+    }
+}
+
+/// Write the borrowed unwrap suffix for a null-check-narrowed Option-storing
+/// binding used as a view receiver without cloning a temporary.
+/// - `Option<&T>` copies the reference via `.unwrap()`, preserving the
+///   referent's lifetime across returns (unlike `.as_deref()`, which borrows
+///   the local `Option` slot and fails E0515 in return position).
+/// - `Option<&mut T>` borrows via `.as_deref().unwrap()` without moving the
+///   mutable parameter.
+/// - `Option<T>`, `&Option<T>`, and `&mut Option<T>` borrow in place via
+///   `.as_ref().unwrap()`.
+pub(super) fn write_narrowed_option_borrowed_unwrap_suffix(
+    codegen: &RustCodegen<'_>,
+    types: &TypeTable,
+    def_id: DefId,
+    writer: &mut CodeWriter,
+) {
+    if stores_optional_reference(codegen, types, def_id) {
+        if binding_stores_option_in_mut_position(codegen, types, def_id) {
+            writer.write(".as_deref().unwrap()");
+        } else {
+            writer.write(".unwrap()");
+        }
+    } else {
+        writer.write(".as_ref().unwrap()");
     }
 }
 
