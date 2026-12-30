@@ -2955,12 +2955,20 @@ impl<'a> MirLowerer<'a> {
                 for param in &function.params {
                     builder.add_param(param.def_id, param.name, param.ty, prelaunch_mode(param.mode), param.span);
                 }
+                builder.add_missing_size_carrier_params(
+                    &function.type_params.iter().collect::<Vec<_>>(),
+                    function
+                        .body
+                        .as_ref()
+                        .map_or(Span::default(), |body| body.span),
+                );
             }
             CallableLoweringTarget::Method { struct_item, strukt, method, receiver_ty } => {
                 builder.add_param(struct_item.def_id, strukt.name, *receiver_ty, HirParamMode::Owned, method.span);
                 for param in &method.func.params {
                     builder.add_param(param.def_id, param.name, param.ty, prelaunch_mode(param.mode), param.span);
                 }
+                add_method_size_carrier_params(&mut builder, strukt, method);
             }
         }
         let prelaunch_block = HirBlock {
@@ -3108,15 +3116,13 @@ impl<'a> MirLowerer<'a> {
                 for param in &function.params {
                     builder.add_param(param.def_id, param.name, param.ty, param.mode, param.span);
                 }
-                if !function.is_kernel {
-                    builder.add_missing_size_carrier_params(
-                        &function.type_params.iter().collect::<Vec<_>>(),
-                        function
-                            .body
-                            .as_ref()
-                            .map_or(Span::default(), |body| body.span),
-                    );
-                }
+                builder.add_missing_size_carrier_params(
+                    &function.type_params.iter().collect::<Vec<_>>(),
+                    function
+                        .body
+                        .as_ref()
+                        .map_or(Span::default(), |body| body.span),
+                );
                 if let Some(body) = function.body.as_ref() {
                     let errors_before = builder.errors.len();
                     builder.prepare_lane_region(body, config.lane_role);
@@ -3129,24 +3135,7 @@ impl<'a> MirLowerer<'a> {
                 for param in &method.func.params {
                     builder.add_param(param.def_id, param.name, param.ty, param.mode, param.span);
                 }
-                let mut carrier_params: Vec<_> = strukt
-                    .type_params
-                    .iter()
-                    .filter(|owner| {
-                        !method
-                            .func
-                            .type_params
-                            .iter()
-                            .any(|param| param.name == owner.name)
-                    })
-                    .collect();
-                carrier_params.extend(method.func.type_params.iter());
-                builder.add_missing_size_carrier_params(&carrier_params, method.span);
-                let shadowed_owners: Vec<_> = shadowed_owner_size_params(strukt, method)
-                    .into_iter()
-                    .map(|(_, owner)| owner)
-                    .collect();
-                builder.add_missing_size_carrier_params(&shadowed_owners, method.span);
+                add_method_size_carrier_params(&mut builder, strukt, method);
                 if let Some(body) = method.func.body.as_ref() {
                     let errors_before = builder.errors.len();
                     builder.prepare_lane_region(body, lane_form::LaneFormRole::Call);
@@ -4593,6 +4582,28 @@ mod assoc_size_test;
 #[cfg(test)]
 #[path = "lower/ref_view_return_pipeline_test.rs"]
 mod ref_view_return_pipeline_test;
+
+/// Append hidden scalar carriers for a method's owner, local, and shadowed-owner size params.
+fn add_method_size_carrier_params(builder: &mut FunctionBuilder<'_>, strukt: &HirStruct, method: &HirMethod) {
+    let mut carrier_params: Vec<_> = strukt
+        .type_params
+        .iter()
+        .filter(|owner| {
+            !method
+                .func
+                .type_params
+                .iter()
+                .any(|param| param.name == owner.name)
+        })
+        .collect();
+    carrier_params.extend(method.func.type_params.iter());
+    builder.add_missing_size_carrier_params(&carrier_params, method.span);
+    let shadowed_owners: Vec<_> = shadowed_owner_size_params(strukt, method)
+        .into_iter()
+        .map(|(_, owner)| owner)
+        .collect();
+    builder.add_missing_size_carrier_params(&shadowed_owners, method.span);
+}
 
 /// Owner sizes forwarded by a class constant and shadowed by a method parameter.
 fn shadowed_owner_size_params<'a>(strukt: &'a HirStruct, method: &HirMethod) -> Vec<(usize, &'a HirTypeParam)> {
