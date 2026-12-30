@@ -78,3 +78,19 @@ fn ranged_saturating_round_keeps_signed_infinite_endpoints() {
     assert_eq!(saturating_round(-0.0, e4m3).to_bits(), (-0.0_f64).to_bits());
     assert!(saturating_round(f64::NAN, e4m3).is_nan());
 }
+
+#[test]
+fn bf16_bitcast_roundtrip_preserves_all_patterns() {
+    let bf16 = pack(true, 8, 7);
+    assert_eq!(from_bits(0x3F80, bf16), 1.0);
+    assert_eq!(from_bits(0x4000, bf16), 2.0);
+    assert_eq!(from_bits(0x7F80, bf16), f64::INFINITY);
+    assert_eq!(from_bits(0xFF80, bf16), f64::NEG_INFINITY);
+    for raw in 0_i64..=0xFFFF {
+        let decoded = from_bits(raw, bf16);
+        let reencoded = to_bits(decoded, bf16);
+        assert_eq!(reencoded, raw, "bf16 bit pattern 0x{raw:04x}");
+    }
+    // A NaN payload confined to the low bits becomes canonical quiet NaN, never infinity.
+    assert_eq!(to_bits(f64::from_bits(0x7FF0_0000_0000_0001), bf16), 0x7FC0);
+}
