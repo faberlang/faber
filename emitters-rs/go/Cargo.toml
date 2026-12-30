@@ -2,7 +2,7 @@
 name = "faber-emit-go"
 version = "1.42.0"
 edition = "2024"
-description = "Standalone Go HIR emitter and builder plugin for Faber (+++ sexp hir)"
+description = "In-process Go HIR emitter and builder library for Faber (+++ sexp hir)"
 license = "MIT OR Apache-2.0"
 publish = false
 

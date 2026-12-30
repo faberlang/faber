@@ -2,12 +2,11 @@
 name = "faber-emit-python"
 version = "1.0.0"
 edition = "balbus"
-description = "Python HIR external emitter and package builder plugin for Faber"
+description = "In-process Python HIR emitter and package builder library for Faber"
 license = "MIT OR Apache-2.0"
 
 [emitter]
 target = "python"
-binary = "faber-emit-python"
 protocol_version = 1
 input_tiers = ["hir"]
 output_extension = "py"

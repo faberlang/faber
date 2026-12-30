@@ -2,7 +2,7 @@
 name = "faber-emit-amd"
 version = "1.42.0"
 edition = "2024"
-description = "Faber KIR external emitter plugin for AMD gfx942 (LLVM IR and direct HSACO)"
+description = "Faber KIR in-process emitter library for AMD gfx942 (LLVM IR and direct HSACO)"
 license = "MIT OR Apache-2.0"
 publish = false
 

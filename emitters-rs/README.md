@@ -1,12 +1,12 @@
 # Rust emitters (`emitters-rs/`)
 
-In-tree Rust emitter plugins (`faber-emit-<target>`) for the Faber compiler, living beside the pure-Faber emitters in [`../emitters/`](../emitters/).
+In-tree Rust emitter libraries (`faber-emit-<target>`) for the Faber compiler, living beside the pure-Faber emitters in [`../emitters/`](../emitters/).
 
-Each `<target>/` directory builds a standalone `faber-emit-<target>` plugin over the versioned `+++ sexp hir`, `+++ sexp kir`, or `+++ sexp lir` contract, keeping a strict IR-only dependency boundary (no parser, semantic frontend, or device runtime in `[dependencies]`).
+Each `<target>/` directory is a library-only crate (no `[[bin]]` target or `src/main.rs`) exporting `pub static PLUGIN: in_process::Emitter` over the versioned `+++ sexp hir` or `+++ sexp kir` contract, keeping a strict IR-only dependency boundary (no parser, semantic frontend, or device runtime in `[dependencies]`).
 
 ## Layout
 
-| Directory | Binary | IR Tier |
+| Directory | Crate | IR Tier |
 | --- | --- | --- |
 | `amd/` | `faber-emit-amd` | `+++ sexp kir` (LLVM IR + direct gfx942 HSACO) |
 | `c/` | `faber-emit-c` | `+++ sexp hir` |
@@ -14,21 +14,29 @@ Each `<target>/` directory builds a standalone `faber-emit-<target>` plugin over
 | `go/` | `faber-emit-go` | `+++ sexp hir` |
 | `metal/` | `faber-emit-metal` | `+++ sexp kir` (Apple Metal MSL) |
 | `python/` | `faber-emit-python` | `+++ sexp hir` |
-| `rust/` | in-process only (no standalone binary) | `+++ sexp hir` (+ embedded `runtime/rust`) |
+| `rust/` | `faber-emit-rust` | `+++ sexp hir` (+ embedded `runtime/rust`) |
 | `swift/` | `faber-emit-swift` | `+++ sexp hir` |
 | `ts/` | `faber-emit-ts` | `+++ sexp hir` |
 
-## Building and staging locally
+## Building and testing
 
-The full bundle (`faber-full`) links these emitters in-process; that is the
-supported distribution form. For isolated testing of the standalone plugin
-binaries with a bare CLI, build and stage them yourself:
+All nine crates are linked in-process via `faber_bundle::register()` in [`../crates/faber-bundle/src/lib.rs`](../crates/faber-bundle/src/lib.rs):
+
+- `faber-full` (`crates/faber-bundle`, feature `all-emitters`) registers every Rust emitter (`all-rs-emitters`) and generated Faber emitter (`all-fab-emitters`).
+- `faber-thin` (`crates/faber-bundle`, feature `emit-rust`) links `faber-emit-rust` (plus `faber-emit-metal` when `emit-metal` is enabled) for Stage-1 code generation.
+
+Use the bundled CLI directly rather than standalone `faber-emit-*` binaries:
 
 ```sh
-cargo build -p faber-emit-c -p faber-emit-metal   # subset as needed
-mkdir -p target/emitters
-cp target/debug/faber-emit-c target/debug/faber-emit-metal target/emitters/
-FABER_BARE_PLUGIN_DIR="$PWD/target/emitters" target/debug/faber-bare targets
+faber emit --target <target> path/to/file.fab
+faber build --target <target> path/to/file.fab -o ./out
 ```
 
-Bare ignores installed first-party plugins unless a directory is explicitly selected.
+Run targeted crate checks and tests with Cargo:
+
+```sh
+cargo check --locked -p faber-emit-<target> --all-targets
+cargo test --locked -p faber-emit-<target> <test_filter>
+```
+
+The external emitter plugin protocol and discovery mechanism remain available for third-party plugins and the pure-Faber emitters under [`../emitters/`](../emitters/).

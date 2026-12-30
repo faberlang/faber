@@ -5,4 +5,3 @@ version = "1.0.0"
 [emitter]
 target = "go"
 protocol_version = 1
-binary = "faber-emit-go"

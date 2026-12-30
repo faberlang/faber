@@ -2,7 +2,7 @@
 name = "faber-emit-cuda"
 version = "1.42.0"
 edition = "2024"
-description = "Faber KIR printer and standalone external emitter plugin for NVIDIA PTX: direct text the driver compiles itself, no LLVM"
+description = "Faber KIR printer and in-process emitter library for NVIDIA PTX: direct text the driver compiles itself, no LLVM"
 license = "MIT OR Apache-2.0"
 publish = false
 # Integration suites are declared explicitly below.

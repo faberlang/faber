@@ -5,4 +5,3 @@ edition = "balbus"
 
 [emitter]
 target = "metal"
-binary = "faber-emit-metal"

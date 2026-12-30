@@ -2,7 +2,7 @@
 name = "faber-emit-python"
 version = "1.42.0"
 edition = "2024"
-description = "Standalone Python HIR external emitter and package builder plugin for Faber over +++ sexp hir"
+description = "In-process Python HIR emitter and package builder library for Faber over +++ sexp hir"
 license = "MIT OR Apache-2.0"
 publish = false
 

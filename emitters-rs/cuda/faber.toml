@@ -5,4 +5,3 @@ edition = "balbus"
 
 [emitter]
 target = "cuda"
-binary = "faber-emit-cuda"
