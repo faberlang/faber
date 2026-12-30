@@ -1306,9 +1306,16 @@ pub fn device_image_for_lowered_in(
                     radix_mir::MirReduceOp::ArgMax | radix_mir::MirReduceOp::ArgMin
                 )
             {
-                let payload = types
+                let mut payload = types
                     .nullable_inner(item.return_ty.semantic_id())
                     .unwrap_or(item.return_ty.semantic_id());
+                let mut seen_aliases = std::collections::HashSet::new();
+                while let Type::Alias(_, inner) = types.get(payload) {
+                    if !seen_aliases.insert(payload) {
+                        break;
+                    }
+                    payload = *inner;
+                }
                 if let Type::Point(space) = types.get(payload) {
                     let domain = types
                         .resolve_space_ref_domain_readonly(space)
@@ -1317,9 +1324,10 @@ pub fn device_image_for_lowered_in(
                             image_failure("virtual point domain is unavailable".to_owned())
                         })?;
                     let mapping =
-                        super::VirtualPointResult::new(&domain, types).map_err(|error| {
-                            image_failure(format!("virtual point result: {error:?}"))
-                        })?;
+                        super::VirtualPointResult::new_for_space(&domain, space.clone(), types)
+                            .map_err(|error| {
+                                image_failure(format!("virtual point result: {error:?}"))
+                            })?;
                     if !mapping.matches_extents(&virtual_domain.extents) {
                         return Err(image_failure(
                             "virtual point result domain differs from reduction extents".to_owned(),
