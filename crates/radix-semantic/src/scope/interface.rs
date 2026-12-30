@@ -1104,6 +1104,7 @@ impl Resolver {
         reader_for: &impl Fn(&str) -> Option<&'a LocalePack>,
         skipped: &mut Vec<FileInterfaceSkippedExport>,
     ) {
+        let mut entries = Vec::new();
         for &(namespace_name, interface) in snapshots {
             let Some(namespace) = interner.lookup(namespace_name) else {
                 continue;
@@ -1116,7 +1117,7 @@ impl Resolver {
                 let FileExportKind::Space(space) = &export.kind else {
                     continue;
                 };
-                if space.domain.is_none() {
+                if space.domain.is_none() && space.mapping.is_none() {
                     continue;
                 }
                 let Ok(projected) = project_top_level_member(
@@ -1138,15 +1139,65 @@ impl Resolver {
                 let Some(space_def_id) = ty.def_id else {
                     continue;
                 };
-                let Some(domain) = types.space_domain(space_def_id) else {
+                entries.push((
+                    namespace_name,
+                    member,
+                    projected,
+                    space_def_id,
+                    space.mapping.is_some(),
+                    space.domain.is_some(),
+                ));
+            }
+        }
+
+        // Fixed-point mapping validation: removing a dangling/cyclic mapping may expose
+        // dependent mappings whose operands now fail to resolve.
+        let mut removed_mapping = true;
+        while removed_mapping {
+            removed_mapping = false;
+            for &(namespace_name, member, ref projected, space_def_id, has_mapping, _) in &entries {
+                if !has_mapping || types.space_mapping(space_def_id).is_none() {
+                    continue;
+                }
+                if !crate::file_interface::validate_space_mapping_ref(space_def_id, types, false) {
+                    types.remove_space_mapping(space_def_id);
+                    removed_mapping = true;
+                    skipped.push(FileInterfaceSkippedExport::from_error(
+                        namespace_name,
+                        projected.export_identity.as_ref(),
+                        None,
+                        projected.member_kind,
+                        member,
+                        projected.projected_members.clone(),
+                        &crate::file_interface::FileInterfaceError::SpaceRefinementInvalid,
+                    ));
+                }
+            }
+        }
+
+        // Fixed-point domain validation: check both projection predicates and nested
+        // space/mapping axis operand references now that all namespaces are installed.
+        let mut removed_domain = true;
+        while removed_domain {
+            removed_domain = false;
+            for &(namespace_name, member, ref projected, space_def_id, _, has_domain) in &entries {
+                if !has_domain {
+                    continue;
+                }
+                let Some(domain_snapshot) = types.space_domain(space_def_id).cloned() else {
                     continue;
                 };
-                if !crate::file_interface::validate_space_predicate_for_domain(
-                    &domain.predicate,
-                    domain,
+                if !crate::file_interface::validate_space_domain_references(
+                    &domain_snapshot,
+                    types,
+                    false,
+                ) || !crate::file_interface::validate_space_predicate_for_domain(
+                    &domain_snapshot.predicate,
+                    &domain_snapshot,
                     types,
                 ) {
                     types.remove_space_domain(space_def_id);
+                    removed_domain = true;
                     skipped.push(FileInterfaceSkippedExport::from_error(
                         namespace_name,
                         projected.export_identity.as_ref(),

@@ -1295,3 +1295,144 @@ fn persisted_mapping_and_wide_space_reconstruct_from_provider() {
         161
     );
 }
+
+#[test]
+fn persisted_mapping_valued_axis_reconstructs_and_refuses_corrupt_provider() {
+    use radix_types::{
+        SpaceAxisDomain, SpaceRef,
+        space_count::SpaceCount,
+        space_expr::{SpaceExprArena, SpaceMemberCount},
+        space_mapping::member_count,
+    };
+    let provider_src = "@ public\nspace Bit { axis bool x ∈ [false, true] }\n@ public\nspace Rule = Bit → Bit\n@ public\nspace Config { axis point<Rule> r ∈ Rule }\n";
+    let main_src = "import from \"./provider\" prov\n@ public\nspace LocalCfg = prov.Config\nfn apply_twice(point<prov.Config> cfg, point<prov.Bit> x) → point<prov.Bit> {\n    let point<prov.Rule> r1 ← cfg.r\n    let point<prov.Rule> r2 ← cfg.r\n    let point<prov.Bit> mid ← r1(x)\n    return r2(mid)\n}\n";
+    let dir = TempDir::new().expect("tempdir");
+    let root = dir.path().join("pkg");
+    write_file(&root.join("src/provider.fab"), provider_src.as_bytes());
+    write_file(&root.join("src/main.fab"), main_src.as_bytes());
+    let session = Session::new(Config::default().with_target(Target::HirFhir));
+    let fresh = analyze_package(&session.config, &root.join("src/main.fab"), &test_seams())
+        .expect("analyze");
+    let main = &fresh.entry_node().expect("entry").analysis;
+    let provider_node = fresh
+        .node_by_path(&root.join("src/provider.fab"))
+        .expect("provider")
+        .1;
+    let provider = &provider_node.analysis;
+    let fixture = persist_package(
+        main_src,
+        provider_src,
+        serialize_reduced_module(main, "main", "src/main.fab"),
+        serialize_reduced_module(provider, "provider", "src/provider.fab"),
+    );
+    let mut providers = ProviderUnitView::default();
+    providers.insert(
+        "./provider",
+        provider_unit_for_target(
+            &session,
+            &fixture.root.join("src/provider.fab"),
+            provider_src,
+        ),
+    );
+    let table = empty_relocation_table(&fixture.pkg, "src/main.fab");
+    let request = AnalyzeRequest::default();
+    let admissions = PackageKernelTemplateAdmissions::default();
+    let provider_exports = ProviderExportMap::new();
+    let ctx = UnitReconstructContext {
+        session: &session,
+        request: &request,
+        admissions: &admissions,
+        expected_derivation_digest: &fixture.loaded.admission_record.exact_key.derivation_digest,
+        expected_policy_digest: &fixture.loaded.admission_record.policy.digest,
+        expected_target: WASM_TARGET_NAME,
+        expected_route: PackageRouteKind::Build,
+        source_text: Some(main_src),
+        provider_exports: &provider_exports,
+        current_providers: &providers,
+    };
+    let UnitReconstructOutcome::Reconstructed(restored) =
+        reconstruct_package_unit(&fixture.loaded, "src/main.fab", &table, &ctx)
+    else {
+        panic!("expected persisted cache hit")
+    };
+    let unit = restored.unit;
+    let local_cfg = unit
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Space(space) if unit.interner.resolve(space.name) == "LocalCfg" => {
+                Some(item.def_id)
+            }
+            _ => None,
+        })
+        .expect("LocalCfg def_id");
+    let mut types = unit.types.clone();
+    let domain = types.space_domain(local_cfg).expect("LocalCfg domain");
+    assert_eq!(domain.rank(), 1);
+    assert!(matches!(domain.axes[0].domain, SpaceAxisDomain::Space(_)));
+    let mut arena = SpaceExprArena::default();
+    let Some(SpaceMemberCount::Exact(count)) =
+        member_count(&SpaceRef::Named(local_cfg), &mut types, &mut arena).expect("count")
+    else {
+        panic!("exact mapping-axis count")
+    };
+    assert_eq!(
+        arena.materialize(count, 128),
+        Some(SpaceCount::from(4_u128))
+    );
+
+    // Tampering with the provider's FileInterface so `Rule` references a missing codomain
+    // causes post-reload fixed-point validation to remove both `Rule` and `Config`.
+    let mut bad_iface = provider_node.file_interface.clone();
+    if let Some(radix_module::file_interface::FileExportKind::Space(space)) = bad_iface
+        .exports
+        .get_mut("Rule")
+        .map(|export| &mut export.kind)
+        && let Some(mapping) = space.mapping.as_mut()
+    {
+        mapping.codomain = radix_module::file_interface::InterfaceSpaceRef::Named(
+            radix_module::file_interface::InterfaceNominalType {
+                kind: radix_module::file_interface::InterfaceNominalKind::Space,
+                name: "Missing".into(),
+                identity: bad_iface.identity.clone(),
+                kind_guessed: false,
+            },
+        );
+    }
+    let mut fresh_types = unit.types.clone();
+    for surface in unit.resolver.imported_space_surfaces() {
+        fresh_types.remove_space_domain(surface.space_def_id);
+        fresh_types.remove_space_mapping(surface.space_def_id);
+    }
+    fresh_types.remove_space_domain(local_cfg);
+    let mut fresh_resolver = unit.resolver.clone();
+    let mut fresh_interner = unit.interner.clone();
+    let extra = std::collections::BTreeMap::from([("./provider".into(), bad_iface)]);
+    radix_module::hir::artifact::reconstruct_unit_space_domains_with_providers(
+        &unit.hir,
+        &mut fresh_types,
+        &mut fresh_resolver,
+        &mut fresh_interner,
+        &radix_module::driver::ProviderUnitView::default(),
+        &extra,
+    );
+    assert!(
+        fresh_types.space_domain(local_cfg).is_none(),
+        "corrupt provider mapping codomain must prevent LocalCfg domain reconstruction"
+    );
+    for surface in fresh_resolver.imported_space_surfaces() {
+        let name = fresh_interner.resolve(surface.canonical_name);
+        if name == "Rule" {
+            assert!(
+                fresh_types.space_mapping(surface.space_def_id).is_none(),
+                "corrupt Rule mapping must be removed after reload validation"
+            );
+        } else if name == "Config" {
+            assert!(
+                fresh_types.space_domain(surface.space_def_id).is_none(),
+                "Config domain referencing corrupt Rule must be removed after reload validation"
+            );
+        }
+    }
+}
