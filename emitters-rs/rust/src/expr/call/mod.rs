@@ -3523,3 +3523,7 @@ mod directional_view_tests;
 #[cfg(test)]
 #[path = "direct_byte_sink_test.rs"]
 mod direct_byte_sink_test;
+
+#[cfg(test)]
+#[path = "text_find_test.rs"]
+mod text_find_test;
