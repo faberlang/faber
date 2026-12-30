@@ -140,11 +140,20 @@ impl FunctionLower<'_, '_> {
         let MirAggregateFields::Ordered(items) = &aggregate.fields else {
             return Err(Decline::new("tuple fields"));
         };
+        self.construct_tuple_fields(destination, items, &elements)
+    }
+
+    fn construct_tuple_fields(
+        &mut self,
+        destination: &MirPlace,
+        items: &[MirAggregateItem],
+        elements: &[radix_types::TypeId],
+    ) -> Lowered<()> {
         if items.len() != elements.len() {
             return Err(Decline::new("tuple arity"));
         }
         let mut wide_words = 0_i64;
-        for &element in &elements {
+        for &element in elements {
             if let Ok(rep) = rep_of(self.state.input.types, MirType::semantic(element))
                 && let Some(bits) = crate::lower::wide_limbs::wide_rep_bits(rep)
             {
@@ -164,7 +173,7 @@ impl FunctionLower<'_, '_> {
             self.call_runtime(&abi::LIST_NEW, &[])?
                 .ok_or_else(|| Decline::new("list new result"))?
         };
-        for (item, element) in items.iter().zip(elements) {
+        for (item, &element) in items.iter().zip(elements) {
             let MirAggregateItem::Operand(operand) = item else {
                 return Err(crate::lower::decline_not_yet!(
                     "tuple_spread",
@@ -193,6 +202,14 @@ impl FunctionLower<'_, '_> {
         else {
             return Err(crate::lower::decline_not_yet!("point_type", "point type"));
         };
+        if super::super::is_mapping_space_ref(self.state.input.types, space_ref) {
+            let fields = super::super::mapping_point_fields(self.state.input.types)
+                .ok_or_else(|| Decline::new("mapping point payload type"))?;
+            let MirAggregateFields::Ordered(items) = &aggregate.fields else {
+                return Err(Decline::new("mapping point fields"));
+            };
+            return self.construct_tuple_fields(destination, items, &fields);
+        }
         let Some(domain) = self
             .state
             .input

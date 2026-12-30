@@ -465,6 +465,10 @@ impl TypeChecker<'_> {
                 self.types
                     .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
             }
+            if self.types.space_mapping(def_id).is_some() {
+                self.types
+                    .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
+            }
             return self.types.point(radix_types::SpaceRef::Named(def_id));
         }
         // Lane reads return the element, not an option, even at parametric
@@ -1487,20 +1491,17 @@ impl TypeChecker<'_> {
             &object.kind,
             HirExpressionKind::Path(def_id) if self.access_state.kernel_slice_bindings.contains(def_id)
         );
-        let obj_ty = if let Some(ty) = self.space_iteration_source_type(object) {
+        let obj_ty = if let Some(ty) = self.space_method_source_type(object) {
             object.ty = Some(ty);
             ty
         } else {
             self.with_kernel_slice_receiver(slice_receiver, |tc| tc.check_expr(object))
         };
-        if matches!(self.types.get(obj_ty), Type::Space(id) if self.types.space_mapping(*id).is_some())
+        if let Type::Space(id) = self.types.get(obj_ty).clone()
+            && self.types.space_mapping(id).is_some()
+            && !self.require_mapping_operation(id, object.span)
         {
             self.check_expr(index);
-            self.error_id(
-                SemanticErrorKind::TypeMismatch,
-                radix_diagnostics::DiagnosticId::SpaceMappingNotImplemented,
-                object.span,
-            );
             return self.error_type;
         }
         if self

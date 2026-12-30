@@ -33,6 +33,92 @@ fn analyze_ok_en(source: &str) -> AnalyzedFixture {
 }
 
 #[test]
+fn mapping_point_application_types_and_inverse() {
+    analyze_ok_en(
+        r#"
+space Bit { axis bool value ∈ [false, true] }
+space Logic = Bit → Bit
+space Nested = Bit → Logic
+space Empty { axis size i ∈ 0 ‥ 0 }
+space EmptyMap = Empty → Bit
+space Inputs { axis size x ∈ [0, 1, 2] }
+space Valid = Inputs { without x ≡ 1 }
+space Mask = Valid → Bit
+space Address { axis size i ∈ 0 ‥ 1024 }
+space Register = Address → Bit
+space HugeAddress { axis size i ∈ 0 ‥ 131072 }
+space Huge = HugeAddress → Bit
+fn select() → point<Logic> { return Logic[2] }
+fn apply(point<Logic> f, point<Bit> x) → point<Bit> { return f(x) }
+fn apply_inline(point<Bit → Bit> f, point<Bit> x) → point<Bit> { return f(x) }
+fn nested(point<Nested> f, point<Bit> x) → point<Bit> { return f(x)(x) }
+fn nested_inline(point<Bit → Bit → Bit> f, point<Bit> x) → point<Bit> { return f(x)(x) }
+fn inverse(point<Logic> f) → inf { return Logic.ordinal(f) }
+fn small_inverse(point<Logic> f) → signed { return Logic.ordinal(f) }
+fn empty_map() → point<EmptyMap> { return EmptyMap[0] }
+fn masked(point<Mask> f, point<Valid> x) → point<Bit> { return f(x) }
+fn wide(unsigned[1024] n) → point<Register> { return Register[n] }
+fn wide_inverse(point<Register> f) → unsigned[1024] { return Register.ordinal(f) }
+fn huge() → point<Huge> { return Huge[1] }
+fn huge_inverse(point<Huge> f) → inf { return Huge.ordinal(f) }
+"#,
+    );
+}
+
+#[test]
+fn mapping_point_application_rejects_wrong_keys_and_operations() {
+    let prefix = r#"
+space Bit { axis bool value ∈ [false, true] }
+space Other { axis bool value ∈ [false, true] }
+space Logic = Bit → Bit
+"#;
+    for body in [
+        "fn wrong(point<Logic> f, point<Other> x) → point<Bit> { return f(x) }",
+        "fn wrong(point<Logic> f) → point<Bit> { return f() }",
+        "fn wrong(point<Logic> f, point<Bit> x) → point<Bit> { return f(x, x) }",
+        "fn wrong(point<Other> x) → inf { return Logic.ordinal(x) }",
+        "fn wrong() → point<Logic> { return Logic[true] }",
+        "fn wrong() → list<int> { return Logic.shape() }",
+    ] {
+        let unit = analyze_source_en(&format!("{prefix}\n{body}"));
+        assert!(!unit.success(), "accepted {body}");
+    }
+}
+
+#[test]
+fn mapping_point_specialized_refinement_operations_fail_closed() {
+    let prefix = r#"
+space Axis<size N> { axis size x ∈ 0 ‥ 3 }
+space Bit { axis bool value ∈ [false, true] }
+space Map<size N> = (Axis<size N> { with x ≺ N }) → Bit
+space Bound = Map<size 2>
+"#;
+    for body in [
+        "fn select() → point<Bound> { return Bound[0] }",
+        "fn apply(point<Bound> f, point<Axis<size 2>> x) → point<Bit> { return f(x) }",
+        "fn ordinal(point<Bound> f) → inf { return Bound.ordinal(f) }",
+    ] {
+        let unit = analyze_source_en(&format!("{prefix}\n{body}"));
+        expect_error_diag(&unit, DiagnosticId::SpaceMappingNotImplemented);
+    }
+}
+
+#[test]
+fn mapping_point_parameter_interns_ordinal_carrier() {
+    let fixture = analyze_ok_en(
+        r#"
+space Bit { axis bool value ∈ [false, true] }
+space Logic = Bit → Bit
+fn identity(point<Logic> f) → point<Logic> { return f }
+"#,
+    );
+    assert!(fixture.result.types.types().iter().any(|ty| matches!(
+        ty,
+        Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::Inf)
+    )));
+}
+
+#[test]
 fn point_widening_requires_proven_containment() {
     let prefix = r#"
 space Grid { axis size x ∈ [1, 2, 3, 4] }

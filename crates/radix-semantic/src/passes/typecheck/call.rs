@@ -102,6 +102,74 @@ fn capture_free_slot_refusal(tc: &TypeChecker<'_>, slot: TypeId) -> bool {
 }
 
 impl TypeChecker<'_> {
+    /// Type a finite mapping point as an application, without changing its HIR call form.
+    fn check_mapping_point_call(
+        &mut self,
+        callee_ty: TypeId,
+        explicit_type_args: &[TypeId],
+        args: &mut [HirCallArg],
+        span: radix_lexer::Span,
+        expected: Option<TypeId>,
+    ) -> Option<TypeId> {
+        let carrier = self.value_carrier_type(callee_ty);
+        let payload = self.types.peel_access_marker(carrier).1;
+        let Type::Point(space) = self.types.get(payload).clone() else {
+            return None;
+        };
+        let operands = match radix_types::space_mapping::mapping_operands(&space, self.types) {
+            Ok(Some(operands)) => operands,
+            Ok(None) => return None,
+            Err(_) => {
+                self.typecheck_call_arg_exprs(args);
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::SpaceMappingNotImplemented,
+                    span,
+                );
+                return Some(self.error_type);
+            }
+        };
+        if !operands.refinements.is_empty() {
+            self.typecheck_call_arg_exprs(args);
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SpaceMappingNotImplemented,
+                span,
+            );
+            return Some(self.error_type);
+        }
+        self.types
+            .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
+        if self.reject_explicit_type_args_on_dynamic_callee(
+            explicit_type_args,
+            args,
+            span,
+            radix_diagnostics::DiagnosticId::CalleeTypeArgsUnsupported,
+        ) {
+            return Some(self.error_type);
+        }
+        let domain = self.types.point(operands.domain);
+        let codomain = self.types.point(operands.codomain);
+        let sig = FuncSig {
+            type_params: Vec::new(),
+            params: vec![ParamType {
+                ty: domain,
+                mode: SemanticParamMode::Owned,
+                optional: false,
+                sponte: false,
+            }],
+            ret: codomain,
+            err: None,
+            is_async: false,
+            is_generator: false,
+            is_capturing: false,
+            is_pure: true,
+            is_readonly: true,
+            is_static: false,
+        };
+        Some(self.check_instantiated_call_marked(&sig, &[], args, span, expected, None))
+    }
+
     /// Reject explicit type arguments when no declaration can supply generic parameter bindings.
     ///
     /// Returns `true` after appending the supplied issue and checking all argument expressions for
@@ -435,6 +503,11 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) -> TypeId {
         let resolved = self.resolve_inferred_type(callee_ty);
+        if let Some(result) =
+            self.check_mapping_point_call(resolved, explicit_type_args, args, span, None)
+        {
+            return result;
+        }
         if let Some(sig) = self.signature_from_type(resolved) {
             return self.check_instantiated_call_marked(
                 &sig,
@@ -2206,6 +2279,11 @@ impl TypeChecker<'_> {
 
         let callee_ty = self.check_expr(callee);
         let resolved = self.resolve_inferred_type(callee_ty);
+        if let Some(result) =
+            self.check_mapping_point_call(resolved, explicit_type_args, args, callee.span, expected)
+        {
+            return result;
+        }
         if let Some(sig) = self.signature_from_type(resolved) {
             return self.check_instantiated_call_marked(
                 &sig,

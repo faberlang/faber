@@ -506,6 +506,14 @@ impl FunctionBuilder<'_> {
         {
             let name = self.resolve_method_name(method)?.to_owned();
             if self.types.space_mapping(def_id).is_some() {
+                if name == "ordinalis" {
+                    let [arg] = args else {
+                        self.errors
+                            .push(MirError::validation(expr.span, "mapping point ordinal arity mismatch"));
+                        return None;
+                    };
+                    return self.lower_mapping_inverse(&arg.expr, expr);
+                }
                 if !matches!(name.as_str(), "capacitas" | "longitudo") {
                     self.errors
                         .push(MirError::not_yet(expr.span, "unsupported mapping-space operation"));
@@ -1993,6 +2001,15 @@ impl FunctionBuilder<'_> {
         conversion: Option<DefId>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        if let Some(callee_ty) = callee.ty
+            && let Type::Point(space) = self.normalized_type(callee_ty).clone()
+            && radix_types::space_mapping::mapping_operands(&space, &mut self.types.clone())
+                .ok()
+                .flatten()
+                .is_some()
+        {
+            return self.lower_mapping_application(callee, args, expr);
+        }
         if let HirExpressionKind::Path(def) = callee.kind {
             let frozen = Arc::clone(&self.context.frozen);
             if let Some(method) = frozen.space_method(def) {
