@@ -2,10 +2,11 @@ use std::ffi::CStr;
 
 use crate::arena::{Arena, ArenaPointer};
 use crate::list::{list_new_from, list_ref};
+use crate::map::map_new_from_entries;
 use crate::packed_byte_list::packed_new_from;
 use crate::rt_v1::{
     __faber_rt_v1_array_length, __faber_rt_v1_array_new, __faber_rt_v1_valor_octeti, RtArray,
-    length_prefixed_bytes,
+    RtMap, length_prefixed_bytes,
 };
 use crate::rt_v1_instans::*;
 use crate::rt_v1_lifecycle::{
@@ -14,7 +15,9 @@ use crate::rt_v1_lifecycle::{
 };
 use crate::text::{text_bytes, text_new, text_str};
 use crate::values::{
-    Present, TAG_BITS, TAG_INS, TAG_INT, TAG_LIST, TAG_OPT, TAG_PACKED_BYTES, TAG_TEXT,
+    __faber_clif_v1_record_new, __faber_clif_v1_record_set, Present, TAG_BITS, TAG_FLOAT,
+    TAG_FLOAT32, TAG_INS, TAG_INT, TAG_LEDGER, TAG_LIST, TAG_MAP, TAG_OPT, TAG_PACKED_BYTES,
+    TAG_STRUCT, TAG_TEXT,
 };
 use crate::with_run_arena;
 
@@ -411,6 +414,411 @@ fn genus_field_extraction_is_atomic_and_bare_getters_reject_invalid_values() {
             assert!(__faber_rt_v1_valor_get_ascii(arena, &value).is_null());
             assert!(__faber_rt_v1_valor_get_octeti(arena, &value).is_null());
             assert!(__faber_rt_v1_valor_get_array(arena, &value).is_null());
+        });
+    }
+}
+
+#[test]
+fn valor_get_genus_rejects_variant_struct_and_accepts_map_and_ledger() {
+    unsafe {
+        with_run_arena(Vec::new(), |raw| {
+            let arena = raw.cast::<Arena>();
+            let x_name = text_new(arena, b"x");
+            let fb_map = map_new_from_entries(arena, false, false, &[]);
+            let fallback = arena.put(RtMap {
+                key_tag: TAG_TEXT,
+                val_tag: TAG_OPT,
+                map: fb_map,
+                key_desc: std::ptr::null(),
+                key_desc_required: false,
+            });
+
+            let variant_rec = __faber_clif_v1_record_new(arena, text_new(arena, b"Sum"), 1);
+            __faber_clif_v1_record_set(arena, variant_rec, 0, x_name, TAG_INT, 42);
+            let variant_val = Present {
+                tag: TAG_STRUCT,
+                bits: variant_rec as i64,
+            };
+            let names = [x_name];
+            let kinds = [4];
+            let policies = [0];
+            let mut outs = [7];
+            assert_eq!(
+                __faber_rt_v1_valor_get_genus_or(arena, &variant_val, fallback),
+                fallback
+            );
+            assert_eq!(
+                __faber_rt_v1_valor_get_genus(
+                    arena,
+                    &variant_val,
+                    1,
+                    names.as_ptr(),
+                    kinds.as_ptr(),
+                    policies.as_ptr(),
+                    outs.as_mut_ptr()
+                ),
+                0
+            );
+            assert_eq!(outs, [7]);
+
+            let map_ptr = map_new_from_entries(
+                arena,
+                false,
+                false,
+                &[(TAG_TEXT, x_name as i64, TAG_INT, 11)],
+            );
+            let map_val = Present {
+                tag: TAG_MAP,
+                bits: map_ptr as i64,
+            };
+            let got_map = __faber_rt_v1_valor_get_genus_or(arena, &map_val, fallback);
+            assert!(!got_map.is_null());
+            assert_ne!(got_map, fallback);
+            assert!(!(*(*got_map).map).ledger);
+            let map_entries = (*(*got_map).map).entries.as_slice();
+            assert_eq!(map_entries.len(), 1);
+            assert_eq!(map_entries[0].0, TAG_TEXT);
+            assert_eq!(text_bytes(map_entries[0].1 as *const u8), b"x");
+            assert_eq!(map_entries[0].2, TAG_OPT);
+            let boxed_map_val = &*(map_entries[0].3 as *const Present);
+            assert_eq!((boxed_map_val.tag, boxed_map_val.bits), (TAG_INT, 11));
+            assert_eq!(
+                __faber_rt_v1_valor_get_genus(
+                    arena,
+                    &map_val,
+                    1,
+                    names.as_ptr(),
+                    kinds.as_ptr(),
+                    policies.as_ptr(),
+                    outs.as_mut_ptr()
+                ),
+                1
+            );
+            assert_eq!(outs, [11]);
+
+            let ledger_ptr = map_new_from_entries(
+                arena,
+                false,
+                true,
+                &[(TAG_TEXT, x_name as i64, TAG_INT, 22)],
+            );
+            let ledger_val = Present {
+                tag: TAG_LEDGER,
+                bits: ledger_ptr as i64,
+            };
+            let got_ledger = __faber_rt_v1_valor_get_genus_or(arena, &ledger_val, fallback);
+            assert!(!got_ledger.is_null());
+            assert_ne!(got_ledger, fallback);
+            assert!((*(*got_ledger).map).ledger);
+            let ledger_entries = (*(*got_ledger).map).entries.as_slice();
+            assert_eq!(ledger_entries.len(), 1);
+            assert_eq!(ledger_entries[0].0, TAG_TEXT);
+            assert_eq!(text_bytes(ledger_entries[0].1 as *const u8), b"x");
+            assert_eq!(ledger_entries[0].2, TAG_OPT);
+            let boxed_ledger_val = &*(ledger_entries[0].3 as *const Present);
+            assert_eq!((boxed_ledger_val.tag, boxed_ledger_val.bits), (TAG_INT, 22));
+            assert_eq!(
+                __faber_rt_v1_valor_get_genus(
+                    arena,
+                    &ledger_val,
+                    1,
+                    names.as_ptr(),
+                    kinds.as_ptr(),
+                    policies.as_ptr(),
+                    outs.as_mut_ptr()
+                ),
+                1
+            );
+            assert_eq!(outs, [22]);
+        });
+    }
+}
+
+#[test]
+fn valor_get_genus_handles_zero_and_negative_field_count() {
+    unsafe {
+        with_run_arena(Vec::new(), |raw| {
+            let arena = raw.cast::<Arena>();
+            let rec = __faber_clif_v1_record_new(arena, std::ptr::null(), 0);
+            let struct_val = Present {
+                tag: TAG_STRUCT,
+                bits: rec as i64,
+            };
+            let map_val = Present {
+                tag: TAG_MAP,
+                bits: map_new_from_entries(arena, false, false, &[]) as i64,
+            };
+            let ledger_val = Present {
+                tag: TAG_LEDGER,
+                bits: map_new_from_entries(arena, false, true, &[]) as i64,
+            };
+            for valid in [&struct_val, &map_val, &ledger_val] {
+                assert_eq!(
+                    __faber_rt_v1_valor_get_genus(
+                        arena,
+                        valid,
+                        0,
+                        std::ptr::null(),
+                        std::ptr::null(),
+                        std::ptr::null(),
+                        std::ptr::null_mut(),
+                    ),
+                    1
+                );
+            }
+
+            let variant_rec = __faber_clif_v1_record_new(arena, text_new(arena, b"V"), 1);
+            let variant_val = Present {
+                tag: TAG_STRUCT,
+                bits: variant_rec as i64,
+            };
+            let int_val = Present {
+                tag: TAG_INT,
+                bits: 5,
+            };
+            for invalid in [
+                std::ptr::null(),
+                &variant_val as *const Present,
+                &int_val as *const Present,
+            ] {
+                assert_eq!(
+                    __faber_rt_v1_valor_get_genus(
+                        arena,
+                        invalid,
+                        0,
+                        std::ptr::null(),
+                        std::ptr::null(),
+                        std::ptr::null(),
+                        std::ptr::null_mut(),
+                    ),
+                    0
+                );
+            }
+
+            let name = text_new(arena, b"x");
+            let names = [name];
+            let kinds = [4];
+            let policies = [0];
+            let mut outs = [13];
+            for bad_count in [-1_i64, i64::MIN] {
+                assert_eq!(
+                    __faber_rt_v1_valor_get_genus(
+                        arena,
+                        &struct_val,
+                        bad_count,
+                        names.as_ptr(),
+                        kinds.as_ptr(),
+                        policies.as_ptr(),
+                        outs.as_mut_ptr(),
+                    ),
+                    0
+                );
+                assert_eq!(outs, [13]);
+            }
+        });
+    }
+}
+
+#[test]
+fn valor_get_genus_fails_atomically_on_nonconvertible_defaultable_and_null_opt() {
+    unsafe {
+        with_run_arena(Vec::new(), |raw| {
+            let arena = raw.cast::<Arena>();
+            let ok_name = text_new(arena, b"ok");
+            let bad_name = text_new(arena, b"bad");
+            let bad_text = text_new(arena, b"not-an-int");
+            let rec = __faber_clif_v1_record_new(arena, std::ptr::null(), 0);
+            __faber_clif_v1_record_set(arena, rec, 0, ok_name, TAG_INT, 42);
+            __faber_clif_v1_record_set(arena, rec, 1, bad_name, TAG_TEXT, bad_text as i64);
+            let value = Present {
+                tag: TAG_STRUCT,
+                bits: rec as i64,
+            };
+            let names = [ok_name, bad_name];
+            let kinds = [4, 4];
+            let policies = [0, 1];
+            let mut outs = [7, 9];
+            assert_eq!(
+                __faber_rt_v1_valor_get_genus(
+                    arena,
+                    &value,
+                    2,
+                    names.as_ptr(),
+                    kinds.as_ptr(),
+                    policies.as_ptr(),
+                    outs.as_mut_ptr(),
+                ),
+                0
+            );
+            assert_eq!(outs, [7, 9]);
+
+            let opt_name = text_new(arena, b"opt");
+            let opt_rec = __faber_clif_v1_record_new(arena, std::ptr::null(), 0);
+            __faber_clif_v1_record_set(arena, opt_rec, 0, ok_name, TAG_INT, 42);
+            __faber_clif_v1_record_set(arena, opt_rec, 1, opt_name, TAG_OPT, 0);
+            let opt_val = Present {
+                tag: TAG_STRUCT,
+                bits: opt_rec as i64,
+            };
+            let opt_names = [ok_name, opt_name];
+            let mut opt_policies = [0, 0];
+            assert_eq!(
+                __faber_rt_v1_valor_get_genus(
+                    arena,
+                    &opt_val,
+                    2,
+                    opt_names.as_ptr(),
+                    kinds.as_ptr(),
+                    opt_policies.as_ptr(),
+                    outs.as_mut_ptr(),
+                ),
+                0
+            );
+            assert_eq!(outs, [7, 9]);
+            opt_policies[1] = 1;
+            assert_eq!(
+                __faber_rt_v1_valor_get_genus(
+                    arena,
+                    &opt_val,
+                    2,
+                    opt_names.as_ptr(),
+                    kinds.as_ptr(),
+                    opt_policies.as_ptr(),
+                    outs.as_mut_ptr(),
+                ),
+                1
+            );
+            assert_eq!(outs, [42, 9]);
+        });
+    }
+}
+
+#[test]
+fn valor_get_genus_valor_kind_reuses_tag_opt_and_boxes_raw_cell() {
+    unsafe {
+        with_run_arena(Vec::new(), |raw| {
+            let arena = raw.cast::<Arena>();
+            let boxed_name = text_new(arena, b"boxed");
+            let raw_name = text_new(arena, b"raw");
+            let existing = arena.put(Present {
+                tag: TAG_INT,
+                bits: 55,
+            });
+            let rec = __faber_clif_v1_record_new(arena, std::ptr::null(), 0);
+            __faber_clif_v1_record_set(arena, rec, 0, boxed_name, TAG_OPT, existing as i64);
+            __faber_clif_v1_record_set(arena, rec, 1, raw_name, TAG_INT, 66);
+            let value = Present {
+                tag: TAG_STRUCT,
+                bits: rec as i64,
+            };
+            let names = [boxed_name, raw_name];
+            let kinds = [15, 15];
+            let policies = [0, 0];
+            let mut outs = [0, 0];
+            assert_eq!(
+                __faber_rt_v1_valor_get_genus(
+                    arena,
+                    &value,
+                    2,
+                    names.as_ptr(),
+                    kinds.as_ptr(),
+                    policies.as_ptr(),
+                    outs.as_mut_ptr(),
+                ),
+                1
+            );
+            assert_eq!(outs[0], existing.addr() as i64);
+            assert_ne!(outs[1], 0);
+            let newly_boxed = &*(outs[1] as *const Present);
+            assert_eq!((newly_boxed.tag, newly_boxed.bits), (TAG_INT, 66));
+        });
+    }
+}
+
+#[test]
+fn valor_get_genus_converts_numeric_widenings_and_rejects_negative_u64() {
+    unsafe {
+        with_run_arena(Vec::new(), |raw| {
+            let arena = raw.cast::<Arena>();
+            let k_int_f64 = text_new(arena, b"i_f64");
+            let k_int_f32 = text_new(arena, b"i_f32");
+            let k_f32_f64 = text_new(arena, b"f32_f64");
+            let k_int_u64 = text_new(arena, b"i_u64");
+            let k_f64_f32 = text_new(arena, b"f64_f32");
+            let k_neg_u64 = text_new(arena, b"neg_u64");
+
+            let map_ptr = map_new_from_entries(
+                arena,
+                false,
+                false,
+                &[
+                    (TAG_TEXT, k_int_f64 as i64, TAG_INT, 9_007_199_254_740_993),
+                    (TAG_TEXT, k_int_f32 as i64, TAG_INT, 16_777_217),
+                    (
+                        TAG_TEXT,
+                        k_f32_f64 as i64,
+                        TAG_FLOAT32,
+                        1.5_f64.to_bits().cast_signed(),
+                    ),
+                    (TAG_TEXT, k_int_u64 as i64, TAG_INT, 0),
+                    (
+                        TAG_TEXT,
+                        k_f64_f32 as i64,
+                        TAG_FLOAT,
+                        16_777_217.0_f64.to_bits().cast_signed(),
+                    ),
+                    (TAG_TEXT, k_neg_u64 as i64, TAG_INT, -1),
+                ],
+            );
+            let value = Present {
+                tag: TAG_MAP,
+                bits: map_ptr as i64,
+            };
+
+            let names = [k_int_f64, k_int_f32, k_f32_f64, k_int_u64, k_f64_f32];
+            let kinds = [6, 5, 6, 12, 5];
+            let policies = [0, 0, 0, 0, 0];
+            let mut outs = [0; 5];
+            assert_eq!(
+                __faber_rt_v1_valor_get_genus(
+                    arena,
+                    &value,
+                    5,
+                    names.as_ptr(),
+                    kinds.as_ptr(),
+                    policies.as_ptr(),
+                    outs.as_mut_ptr(),
+                ),
+                1
+            );
+            assert_eq!(
+                outs,
+                [
+                    9_007_199_254_740_992.0_f64.to_bits().cast_signed(),
+                    16_777_216.0_f64.to_bits().cast_signed(),
+                    1.5_f64.to_bits().cast_signed(),
+                    0,
+                    16_777_216.0_f64.to_bits().cast_signed(),
+                ]
+            );
+
+            let neg_names = [k_int_f64, k_neg_u64];
+            let neg_kinds = [6, 12];
+            let neg_policies = [0, 1];
+            let mut neg_outs = [99, 88];
+            assert_eq!(
+                __faber_rt_v1_valor_get_genus(
+                    arena,
+                    &value,
+                    2,
+                    neg_names.as_ptr(),
+                    neg_kinds.as_ptr(),
+                    neg_policies.as_ptr(),
+                    neg_outs.as_mut_ptr(),
+                ),
+                0
+            );
+            assert_eq!(neg_outs, [99, 88]);
         });
     }
 }
