@@ -1066,15 +1066,6 @@ pub(super) fn check_intrinsic_method_call(
     let receiver_resolved = checker.value_carrier_type(receiver_ty);
     let (_, payload_ty) = checker.types.peel_access_marker(receiver_resolved);
     let payload_ty = checker.value_carrier_type(payload_ty);
-    if matches!(checker.types.get(payload_ty), Type::Space(id) if checker.types.space_mapping(*id).is_some())
-    {
-        checker.error_id(
-            SemanticErrorKind::TypeMismatch,
-            radix_diagnostics::DiagnosticId::SpaceMappingNotImplemented,
-            span,
-        );
-        return Some(checker.error_type);
-    }
     let method_name = checker.interner.map_or_else(
         || "method".to_owned(),
         |interner| interner.resolve(*name).to_owned(),
@@ -1108,6 +1099,16 @@ pub(super) fn check_intrinsic_method_call(
             deprecated,
         } => (entry, canonical, deprecated),
     };
+    if matches!(checker.types.get(payload_ty), Type::Space(id) if checker.types.space_mapping(*id).is_some())
+        && !matches!(entry.faber_name, "capacitas" | "longitudo")
+    {
+        checker.error_id(
+            SemanticErrorKind::TypeMismatch,
+            radix_diagnostics::DiagnosticId::SpaceMappingNotImplemented,
+            span,
+        );
+        return Some(checker.error_type);
+    }
     if let Some((alias, replacement, retired)) = deprecated_match {
         let method_span = checker.current_member_name_span(span);
         checker.emit_deprecated_spelling(
@@ -3565,6 +3566,47 @@ fn resolve_return_type(
             }
         }
         IntrinsicReturnKind::Int => {
+            if entry.receiver == IntrinsicReceiver::Space
+                && matches!(entry.faber_name, "capacitas" | "longitudo")
+                && let Some(Type::Space(id)) = ctx.receiver_ty.map(|ty| checker.types.get(ty))
+                && checker.types.space_mapping(*id).is_some()
+            {
+                let id = *id;
+                use radix_types::space_mapping::{MappingNumericError, numeric_count};
+                let count = match numeric_count(&radix_types::SpaceRef::Named(id), checker.types) {
+                    Ok(count) => count,
+                    Err(reason) => {
+                        let diagnostic = match reason {
+                            MappingNumericError::BudgetExceeded => {
+                                radix_diagnostics::DiagnosticId::SpaceCountBudgetExceeded
+                            }
+                            MappingNumericError::Unresolved => {
+                                radix_diagnostics::DiagnosticId::SpaceCountUnresolved
+                            }
+                            MappingNumericError::DeferredPredicate => {
+                                radix_diagnostics::DiagnosticId::SpaceCountPredicateDeferred
+                            }
+                        };
+                        checker.error_id(SemanticErrorKind::TypeMismatch, diagnostic, span);
+                        return checker.error_type;
+                    }
+                };
+                if let Some(width) = ctx.expected_ty.and_then(|ty| checker.plain_int_width(ty))
+                    && let Some((_, max)) = width.integer_bounds_magnus()
+                    && count.to_magnus() > max
+                {
+                    checker.number_literal_out_of_range(span);
+                }
+                if count.to_u128().is_some_and(|n| n <= i64::MAX as u128) {
+                    return checker.number_type();
+                }
+                let width = match u16::try_from(count.bit_len()) {
+                    Ok(64) => NumericWidth::U64,
+                    Ok(bits) => NumericWidth::UnsignedBits(bits),
+                    Err(_) => NumericWidth::Inf,
+                };
+                return checker.types.sized_numeric(Primitive::Int, width);
+            }
             if entry.receiver == IntrinsicReceiver::Space
                 && matches!(entry.faber_name, "capacitas" | "longitudo" | "ordinalis")
                 && let Some(Type::Space(def_id)) = ctx.receiver_ty.map(|ty| checker.types.get(ty))

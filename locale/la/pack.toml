@@ -8839,6 +8839,22 @@ help = "praebe argumenta `{magnitudo}` quae omnem expressionem dominii axis vali
 message = "haec operatio in spatio functionum finitarum nondum sustinetur"
 help = "utere operatione pro spatiis functionum finitarum sustentata"
 
+[diagnostics.E2040]
+message = "clausura functio totalis determinata in spatium destinatum probari non potest"
+help = "utere identitate sine capturis, puncto certo intra fines, vel condicione super axe bivalente cum resultatis probatis"
+
+[diagnostics.E2041]
+message = "numerus spatii limitem computationis numericae 131072 bit excedit"
+help = "expressionem factorum inspice vel spatio minore utere"
+
+[diagnostics.E2042]
+message = "numerus spatii ex magnitudine nondum resoluta pendet"
+help = "parametros magnitudinis specializa antequam numerum petas"
+
+[diagnostics.E2043]
+message = "numerus membrorum spatii differtur quia praedicatum numerari non potuit"
+help = "utere condicione numerabili vel numerum dilatum inspice"
+
 [diagnostics.E2008]
 message = "typus exitus invalidus `{ty}` pro methodo `{spatium}` `{method}`"
 help = "redde typum valoris concretum ut `{magnitudo}`, integrum, fractum, bivalens, aut textum"

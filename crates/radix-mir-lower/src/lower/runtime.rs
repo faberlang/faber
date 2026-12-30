@@ -505,6 +505,31 @@ impl FunctionBuilder<'_> {
                 .clone()
         {
             let name = self.resolve_method_name(method)?.to_owned();
+            if self.types.space_mapping(def_id).is_some() {
+                if !matches!(name.as_str(), "capacitas" | "longitudo") {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "unsupported mapping-space operation"));
+                    return None;
+                }
+                // Generic specialization can append index terms; keep this lowering's
+                // immutable type table intact while resolving the count.
+                let mut scratch = self.types.clone();
+                let count = match radix_types::space_mapping::numeric_count(
+                    &radix_types::SpaceRef::Named(def_id),
+                    &mut scratch,
+                ) {
+                    Ok(count) => count,
+                    Err(_) => {
+                        self.errors.push(MirError::not_yet(
+                            expr.span,
+                            "mapping-space count is unavailable for numeric materialization",
+                        ));
+                        return None;
+                    }
+                };
+                let ty = self.expr_ty(expr)?;
+                return Some(self.lower_space_count_constant(&count, ty, expr.span));
+            }
             let Some(spec) = self.types.space_domain(def_id).cloned() else {
                 self.errors
                     .push(MirError::not_yet(expr.span, "space introspection requires a concrete domain"));

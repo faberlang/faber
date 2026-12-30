@@ -55,6 +55,31 @@ fn wide_space_queries_execute_exact_counts() {
 }
 
 #[test]
+fn mapping_space_queries_execute_exact_counts() {
+    let source = r#"
+space A { axis size x ∈ 0 ‥ 1024 }
+space Small { axis size x ∈ 0 ‥ 3 }
+space Bit { axis size x ∈ 0 ‥ 2 }
+space Big = A → Bit
+space Tiny = Small → Bit
+main {
+    let unsigned[1025] count ← Big.length()
+    print count
+    print Tiny.length()
+    print Tiny.capacity()
+}
+"#;
+    let (_dir, entry) = package("mapping-space-queries", source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    let expected = (0..1024)
+        .fold(handroll::Magnus::from_u128(1), |value, _| {
+            value * handroll::Magnus::from_u128(2)
+        })
+        .to_string();
+    assert_eq!(out.assert_ok(), &[expected.as_str(), "8", "8"]);
+}
+
+#[test]
 fn unbounded_space_query_executes_beyond_static_width_limit() {
     let axes = (0..2048)
         .map(|i| format!("    axis size a{i} ∈ 0 ‥ 4294967296\n"))

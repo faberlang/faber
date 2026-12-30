@@ -234,6 +234,8 @@ pub enum DebugCommand {
     /// Source output is a canonical S-expression with `hir-fhir`, otherwise JSON.
     /// `--load` outputs JSON and requires `hir-fhir`.
     Hir(HirInputArgs),
+    /// Inspect exact, symbolic or deferred space member counts
+    Spaces(SpaceInspectArgs),
     /// Lower checked HIR to AIR primal graphs and synthesized backward companions
     Air(AirInputArgs),
     /// Lower checked HIR to a canonical MIR S-expression section
@@ -308,6 +310,16 @@ pub struct HirInputArgs {
     /// Input file path, or `-` to read one source document from stdin
     #[arg(required_unless_present = "load", value_name = "PATH")]
     pub input: Vec<String>,
+}
+
+/// Inspect declarations in one checked source file or stdin.
+#[derive(clap::Args, Debug)]
+pub struct SpaceInspectArgs {
+    /// Source file path, or `-` for stdin.
+    pub input: String,
+    /// Request numeric materialization within the compiler's count budget.
+    #[arg(long)]
+    pub numeric: bool,
 }
 
 /// Source inspection inputs and library lookup override for AIR dumps.

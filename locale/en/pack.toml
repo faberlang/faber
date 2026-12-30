@@ -9155,6 +9155,22 @@ help = "supply `{magnitudo}` arguments that keep every axis domain expression va
 message = "this operation on a finite function space is not yet supported"
 help = "use an operation supported for finite function spaces"
 
+[diagnostics.E2040]
+message = "cannot prove this closure is a total deterministic mapping into the target space"
+help = "use a capture-free identity, an in-bounds constant point lookup, or a conditional over a Boolean input axis with proven results"
+
+[diagnostics.E2041]
+message = "the space count exceeds the 131072-bit numeric evaluation budget"
+help = "inspect the factored count or use a smaller space"
+
+[diagnostics.E2042]
+message = "the space count depends on unresolved size information"
+help = "specialize its size parameters before requesting a numeric count"
+
+[diagnostics.E2043]
+message = "the space member count is deferred because its predicate could not be counted"
+help = "use a countable constraint or inspect the deferred count"
+
 [diagnostics.E2008]
 message = "invalid result type `{ty}` for `{spatium}` method `{method}`"
 help = "return a concrete value type such as `{magnitudo}`, an integer, float, boolean, or text type"

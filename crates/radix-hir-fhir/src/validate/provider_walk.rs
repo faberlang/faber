@@ -82,6 +82,7 @@ pub(super) fn validate_nested_providers(
         let hir_registry = collect_hir_registry_for_hir(&provider.hir, std::iter::empty(), &[]);
         let variant_registry = collect_variant_registry(&provider.hir, &provider.resolver);
         let checks = IntegrityChecks {
+            hir: &provider.hir,
             types: provider.types.types(),
             def_registry: &def_registry,
             variant_registry: &variant_registry,
