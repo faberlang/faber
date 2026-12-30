@@ -13,7 +13,7 @@ use crate::recipes::buffer_name;
 use crate::{KernelEmission, LowerError};
 use radix_kir::build::{KernelBuilder, ProgramBuilder, expr};
 use radix_kir::ir::CompareOp;
-use radix_kir::param::Access;
+use radix_kir::param::{Access, Param};
 use radix_kir::program::{ScratchInit, StageWork};
 use radix_kir::{
     Expr, FAULT_FATAL_BOUNDS, Launch, Program, ScalarType, Size, SpanReason, StageSpan, Stmt,
@@ -741,6 +741,15 @@ pub(crate) fn prepend_preconditions(
     }
     let mut builder = ProgramBuilder::new(&program.name, target, program.tier);
     builder.determinism(program.determinism);
+    if let Some(selection) = program.selection.clone() {
+        builder.select(selection);
+    }
+    for entry in &program.extent_map.entries {
+        builder.extent_remapped(
+            (&entry.logical.0, entry.logical.1),
+            (&entry.physical.0, entry.physical.1),
+        );
+    }
     for scratch in &program.scratch {
         builder.scratch(
             &scratch.name,
@@ -788,6 +797,25 @@ pub(crate) fn prepend_preconditions(
     builder.span(StageSpan::First {
         reason: SpanReason::Staged,
     });
+    for buffer_id in &buffers {
+        let name = buffer_name(*buffer_id);
+        let mut saw_decl = false;
+        let all_wide = program.stages.iter().all(|existing| {
+            let declares = existing
+                .params()
+                .iter()
+                .any(|param| matches!(param, Param::Buffer { name: b, .. } if b == &name));
+            if declares {
+                saw_decl = true;
+                existing.wide_buffers.contains(&name)
+            } else {
+                true
+            }
+        });
+        if saw_decl && all_wide {
+            builder.wide_buffer(&name);
+        }
+    }
 
     // Gate every subsequent stage on `precond_ok[0]`: KIR stages continue to
     // launch after a fault record is written, so each downstream stage returns
@@ -806,6 +834,9 @@ pub(crate) fn prepend_preconditions(
         kernel.body.insert(0, gate.clone());
         builder.stage(kernel, existing.launch);
         builder.span(existing.span);
+        for buffer in existing.wide_buffers {
+            builder.wide_buffer(&buffer);
+        }
     }
     let program = builder.build();
     radix_kir::validate(&program, target).map_err(|_| {
