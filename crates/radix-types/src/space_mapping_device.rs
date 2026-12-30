@@ -119,6 +119,77 @@ pub struct BoundedMappingLayout {
     pub digit_order: MappingDigitOrder,
 }
 
+/// Fixed-width arithmetic strategy for extracting one digit from a bounded ordinal.
+///
+/// Follows [`MappingDigitOrder::LastInputFastest`]: input `k` in `0..input_count`
+/// extracts positional digit `exponent = input_count - 1 - k`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MappingDigitStrategy {
+    /// `input_count == 1`: the only valid input is `0` and the digit is the ordinal itself
+    /// (avoids shifting or dividing by `2^64` when `output_radix == 2^64`).
+    Direct,
+    /// `output_radix == 2^bits_per_digit` (`1 <= bits_per_digit <= 32`, `input_count >= 2`):
+    /// `shift = (input_count - 1 - input) * bits_per_digit` (always in `0..=63`),
+    /// `digit = (ordinal >> shift) & mask`.
+    PowerOfTwo {
+        /// Base-2 width of one output digit, in `1..=32`.
+        bits_per_digit: u32,
+        /// Exact digit bitmask (`output_radix - 1`).
+        mask: u64,
+    },
+    /// General radix `2 <= radix <= u64::MAX` (`input_count >= 2`):
+    /// divide `ordinal` by `radix` for `input_count - 1 - input` steps, then take `% radix`.
+    RadixDivMod {
+        /// Exact output radix fitting `u64`.
+        radix: u64,
+    },
+}
+
+impl BoundedMappingLayout {
+    /// Exclusive upper bound on valid ordinals when `cardinality <= u64::MAX`.
+    ///
+    /// Returns `None` when `cardinality == 2^64`, where every `u64` value is valid.
+    #[must_use]
+    pub const fn cardinality_limit_u64(&self) -> Option<u64> {
+        if self.cardinality <= u64::MAX as u128 {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "guarded by cardinality <= u64::MAX as u128"
+            )]
+            Some(self.cardinality as u64)
+        } else {
+            None
+        }
+    }
+
+    /// Checked fixed-width digit extraction strategy for this layout.
+    #[must_use]
+    pub const fn digit_strategy(&self) -> MappingDigitStrategy {
+        if self.input_count == 1 {
+            return MappingDigitStrategy::Direct;
+        }
+        if self.output_radix.is_power_of_two() && self.output_radix <= u64::MAX as u128 {
+            let bits_per_digit = self.output_radix.trailing_zeros();
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "guarded by output_radix <= u64::MAX as u128"
+            )]
+            let mask = (self.output_radix as u64) - 1;
+            MappingDigitStrategy::PowerOfTwo {
+                bits_per_digit,
+                mask,
+            }
+        } else {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "input_count >= 2 and output_radix^input_count <= 2^64 implies output_radix <= 2^32"
+            )]
+            let radix = self.output_radix as u64;
+            MappingDigitStrategy::RadixDivMod { radix }
+        }
+    }
+}
+
 /// Pre-lowering device classification for a finite mapping operation.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum MappingDeviceClass {
@@ -160,6 +231,13 @@ impl MappingDeviceClass {
     #[must_use]
     pub const fn is_bounded_ordinal_table(&self) -> bool {
         matches!(self, Self::BoundedOrdinalTable(_))
+    }
+
+    /// Whether this operation is admitted for fixed-width in-kernel ordinal-table lowering
+    /// (bounded `u8`/`u16`/`u32`/`u64` tables and singleton ordinal `0` tables).
+    #[must_use]
+    pub const fn is_admitted_device_ordinal_table(&self) -> bool {
+        matches!(self, Self::BoundedOrdinalTable(_) | Self::Singleton { .. })
     }
 
     /// Selected single-integer carrier width, if bounded.

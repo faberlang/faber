@@ -4,7 +4,9 @@ use radix_hir::HirCallArg;
 
 use radix_types::space_count::SpaceCount;
 use radix_types::space_mapping::{SpaceMappingOperands, count_at_least, mapping_operands, numeric_count};
-use radix_types::space_mapping_device::{MappingSource, classify_mapping};
+use radix_types::space_mapping_device::{
+    BoundedMappingLayout, MappingDeviceClass, MappingDigitStrategy, MappingSource, classify_mapping,
+};
 
 // Indexed ordinals below this bound have only one possibly nonzero digit
 // whenever the exact output radix is known to be at least this large.
@@ -27,6 +29,621 @@ impl FunctionBuilder<'_> {
         let mut error = MirError::not_yet(span, operation);
         error.message = format!("unsupported MIR lowering: {operation} ({})", class.label());
         self.errors.push(error);
+    }
+
+    pub(in crate::lower) fn refuse_device_mapping_with_issue(
+        &mut self,
+        space: &radix_types::SpaceRef,
+        source: MappingSource,
+        span: Span,
+        operation: &'static str,
+        issue: &'static str,
+    ) {
+        let class = classify_mapping(space, source, self.types);
+        self.errors.push(MirError {
+            message: format!("unsupported MIR lowering: {operation} ({})", class.label()),
+            issue: issue.to_owned(),
+            span,
+            definition_span: None,
+        });
+    }
+
+    pub(in crate::lower) fn refuse_device_mapping_return(&mut self, space: &radix_types::SpaceRef, span: Span) {
+        self.refuse_device_mapping_with_issue(
+            space,
+            MappingSource::OrdinalTable,
+            span,
+            "device mapping point return",
+            "function_space_device_value_not_yet",
+        );
+    }
+
+    /// Return the fixed-width unsigned carrier type (`u64`) for an admitted in-kernel
+    /// bounded ordinal-table mapping point when lowering a device kernel.
+    pub(in crate::lower) fn device_mapping_carrier_ty(&self, ty: TypeId) -> Option<TypeId> {
+        if !self.is_device_lowering() {
+            return None;
+        }
+        let Type::Point(space) = self.normalized_type(ty) else {
+            return None;
+        };
+        let class = classify_mapping(space, MappingSource::OrdinalTable, self.types);
+        (class.is_admitted_device_ordinal_table() || matches!(class, MappingDeviceClass::Empty { .. }))
+            .then(|| self.types.primitive(Primitive::Unsigned))
+    }
+
+    fn device_mapping_u64(&self) -> MirType {
+        MirType::semantic(self.types.primitive(Primitive::Unsigned))
+    }
+
+    fn device_mapping_operand_is_param(&self, operand: &MirOperand) -> bool {
+        matches!(
+            operand,
+            MirOperand::Place(place)
+                if place.projections.is_empty()
+                    && matches!(
+                        place.base,
+                        MirPlaceBase::Local(local)
+                            if self.storage.params.iter().any(|param| param.local == local)
+                    )
+        )
+    }
+
+    fn device_mapping_operand_ty(&self, operand: &MirOperand) -> Option<MirType> {
+        match operand {
+            MirOperand::Temp(temp) => self
+                .temps
+                .iter()
+                .rev()
+                .find(|candidate| candidate.id == *temp)
+                .map(|temp| temp.ty),
+            MirOperand::Place(place) if place.projections.is_empty() => match place.base {
+                MirPlaceBase::Temp(temp) => self
+                    .temps
+                    .iter()
+                    .rev()
+                    .find(|candidate| candidate.id == temp)
+                    .map(|temp| temp.ty),
+                MirPlaceBase::Local(local) => self
+                    .storage
+                    .locals
+                    .iter()
+                    .find(|decl| decl.id == local)
+                    .map(|decl| decl.ty)
+                    .or_else(|| {
+                        self.storage
+                            .params
+                            .iter()
+                            .find(|param| param.local == local)
+                            .map(|param| param.ty)
+                    }),
+            },
+            MirOperand::Constant(MirConstant::UInt(_)) => Some(self.device_mapping_u64()),
+            MirOperand::Constant(MirConstant::Int(_)) => Some(MirType::semantic(self.types.primitive(Primitive::Int))),
+            _ => None,
+        }
+    }
+
+    /// Convert an index or coordinate operand to a checked unsigned 64-bit carrier.
+    /// Negative signed values trap explicitly before widening/converting.
+    fn device_mapping_check_and_to_u64(
+        &mut self,
+        value: MirOperand,
+        source_ty: MirType,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let u64_ty = self.device_mapping_u64();
+        let norm = self.normalized_type(source_ty.semantic_id()).clone();
+        match norm {
+            Type::Primitive(Primitive::Unsigned)
+            | Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::U64)
+            | Type::RangedInt { width: radix_types::NumericWidth::U64, .. }
+            | Type::WitnessRangedInt { width: radix_types::NumericWidth::U64, .. } => {
+                Some(self.assign_temp(MirValueKind::Operand(value), u64_ty, span))
+            }
+            Type::SizedNumeric(
+                Primitive::Int,
+                radix_types::NumericWidth::U8 | radix_types::NumericWidth::U16 | radix_types::NumericWidth::U32,
+            ) => {
+                let converted = self.convert_space_operand(value, source_ty.semantic_id(), u64_ty, span)?;
+                Some(self.assign_temp(MirValueKind::Operand(converted), u64_ty, span))
+            }
+            Type::Primitive(Primitive::Int | Primitive::Signed)
+            | Type::SizedNumeric(
+                Primitive::Int,
+                radix_types::NumericWidth::I8
+                | radix_types::NumericWidth::I16
+                | radix_types::NumericWidth::I32
+                | radix_types::NumericWidth::I64,
+            ) => {
+                let value = self.assign_temp(MirValueKind::Operand(value), source_ty, span);
+                let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+                let ok_block = self.fresh_block(span);
+                let trap_block = self.fresh_block(span);
+                let zero = MirOperand::Constant(MirConstant::Int(0));
+                let nonneg = self.binary_temp(MirBinOp::GtEq, value.clone(), zero, bool_ty, span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: nonneg, then_block: ok_block, else_block: trap_block },
+                    span,
+                );
+                self.switch_to(trap_block);
+                self.mapping_trap(span);
+                self.switch_to(ok_block);
+                let converted = self.convert_space_operand(value, source_ty.semantic_id(), u64_ty, span)?;
+                Some(self.assign_temp(MirValueKind::Operand(converted), u64_ty, span))
+            }
+            _ => {
+                self.errors.push(MirError::not_yet(
+                    span,
+                    "device mapping ordinal requires fixed-width integer index",
+                ));
+                None
+            }
+        }
+    }
+
+    fn device_mapping_check_ordinal(&mut self, ord_u64: MirOperand, class: &MappingDeviceClass, span: Span) {
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+        match class {
+            MappingDeviceClass::BoundedOrdinalTable(layout) => {
+                let Some(limit) = layout.cardinality_limit_u64() else {
+                    // Cardinality is exactly 2^64; every u64 ordinal is in bounds.
+                    return;
+                };
+                let ok_block = self.fresh_block(span);
+                let trap_block = self.fresh_block(span);
+                let in_bounds = self.binary_temp(
+                    MirBinOp::Lt,
+                    ord_u64,
+                    MirOperand::Constant(MirConstant::UInt(limit)),
+                    bool_ty,
+                    span,
+                );
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: in_bounds, then_block: ok_block, else_block: trap_block },
+                    span,
+                );
+                self.switch_to(trap_block);
+                self.mapping_trap(span);
+                self.switch_to(ok_block);
+            }
+            MappingDeviceClass::Singleton { .. } => {
+                let ok_block = self.fresh_block(span);
+                let trap_block = self.fresh_block(span);
+                let is_zero =
+                    self.binary_temp(MirBinOp::Eq, ord_u64, MirOperand::Constant(MirConstant::UInt(0)), bool_ty, span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: is_zero, then_block: ok_block, else_block: trap_block },
+                    span,
+                );
+                self.switch_to(trap_block);
+                self.mapping_trap(span);
+                self.switch_to(ok_block);
+            }
+            MappingDeviceClass::Empty { .. } => {
+                self.mapping_trap(span);
+            }
+            MappingDeviceClass::OversizedCarrier { .. }
+            | MappingDeviceClass::UnknownExtent
+            | MappingDeviceClass::ClosureBacked
+            | MappingDeviceClass::UnresolvedOperands => {
+                self.mapping_trap(span);
+            }
+        }
+    }
+
+    fn device_mapping_check_input(&mut self, key_u64: MirOperand, input_count: u64, span: Span) {
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let ok_block = self.fresh_block(span);
+        let trap_block = self.fresh_block(span);
+        let in_bounds = self.binary_temp(
+            MirBinOp::Lt,
+            key_u64,
+            MirOperand::Constant(MirConstant::UInt(input_count)),
+            bool_ty,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: in_bounds, then_block: ok_block, else_block: trap_block },
+            span,
+        );
+        self.switch_to(trap_block);
+        self.mapping_trap(span);
+        self.switch_to(ok_block);
+    }
+
+    /// Extract the output digit at `key_u64` from a validated bounded `ord_u64`
+    /// using fixed-width `u64` arithmetic only (no `inf`, no shift overflow).
+    fn device_mapping_digit(
+        &mut self,
+        ord_u64: MirOperand,
+        key_u64: MirOperand,
+        layout: &BoundedMappingLayout,
+        span: Span,
+    ) -> MirOperand {
+        let u64_ty = self.device_mapping_u64();
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+        self.device_mapping_check_input(key_u64.clone(), layout.input_count, span);
+        match layout.digit_strategy() {
+            MappingDigitStrategy::Direct => ord_u64,
+            MappingDigitStrategy::PowerOfTwo { bits_per_digit, mask } => {
+                let last = MirOperand::Constant(MirConstant::UInt(layout.input_count - 1));
+                let exponent = self.binary_temp(MirBinOp::Sub, last, key_u64, u64_ty, span);
+                let shift = if bits_per_digit == 1 {
+                    exponent
+                } else {
+                    self.binary_temp(
+                        MirBinOp::Mul,
+                        exponent,
+                        MirOperand::Constant(MirConstant::UInt(u64::from(bits_per_digit))),
+                        u64_ty,
+                        span,
+                    )
+                };
+                // Guarded by key_u64 < input_count and b * input_count <= 64, so shift <= 63.
+                let shifted = self.binary_temp(MirBinOp::Shr, ord_u64, shift, u64_ty, span);
+                self.binary_temp(
+                    MirBinOp::BitAnd,
+                    shifted,
+                    MirOperand::Constant(MirConstant::UInt(mask)),
+                    u64_ty,
+                    span,
+                )
+            }
+            MappingDigitStrategy::RadixDivMod { radix } => {
+                let last = MirOperand::Constant(MirConstant::UInt(layout.input_count - 1));
+                let exponent = self.binary_temp(MirBinOp::Sub, last, key_u64, u64_ty, span);
+                let remaining = self.next_local_id();
+                self.storage
+                    .locals
+                    .push(MirLocalDecl { id: remaining, name: None, ty: u64_ty, mutable: true, span });
+                self.assign(MirPlace::local(remaining), exponent, u64_ty, span);
+                let quotient = self.next_local_id();
+                self.storage
+                    .locals
+                    .push(MirLocalDecl { id: quotient, name: None, ty: u64_ty, mutable: true, span });
+                self.assign(MirPlace::local(quotient), ord_u64, u64_ty, span);
+                let zero = MirOperand::Constant(MirConstant::UInt(0));
+                let one = MirOperand::Constant(MirConstant::UInt(1));
+                let base = MirOperand::Constant(MirConstant::UInt(radix));
+                let condition = self.fresh_block(span);
+                let check_zero = self.fresh_block(span);
+                let step = self.fresh_block(span);
+                let done = self.fresh_block(span);
+                self.terminate_current(MirTerminatorKind::Goto(condition), span);
+                self.switch_to(condition);
+                let rem_done = self.binary_temp(
+                    MirBinOp::Eq,
+                    MirOperand::Place(MirPlace::local(remaining)),
+                    zero.clone(),
+                    bool_ty,
+                    span,
+                );
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: rem_done, then_block: done, else_block: check_zero },
+                    span,
+                );
+                self.switch_to(check_zero);
+                let q_done =
+                    self.binary_temp(MirBinOp::Eq, MirOperand::Place(MirPlace::local(quotient)), zero, bool_ty, span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: q_done, then_block: done, else_block: step },
+                    span,
+                );
+                self.switch_to(step);
+                let next_q = self.binary_temp(
+                    MirBinOp::Div,
+                    MirOperand::Place(MirPlace::local(quotient)),
+                    base.clone(),
+                    u64_ty,
+                    span,
+                );
+                self.assign(MirPlace::local(quotient), next_q, u64_ty, span);
+                let next_rem =
+                    self.binary_temp(MirBinOp::Sub, MirOperand::Place(MirPlace::local(remaining)), one, u64_ty, span);
+                self.assign(MirPlace::local(remaining), next_rem, u64_ty, span);
+                self.terminate_current(MirTerminatorKind::Goto(condition), span);
+                self.switch_to(done);
+                self.binary_temp(MirBinOp::Mod, MirOperand::Place(MirPlace::local(quotient)), base, u64_ty, span)
+            }
+        }
+    }
+
+    fn lower_device_mapping_lookup(
+        &mut self,
+        class: &MappingDeviceClass,
+        index: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let u64_ty = self.device_mapping_u64();
+        let source_ty = self.expr_ty(index)?;
+        let value = self.lower_expr_value(index)?;
+        let ord_u64 = self.device_mapping_check_and_to_u64(value, source_ty, index.span)?;
+        if matches!(class, MappingDeviceClass::Empty { .. }) {
+            let cont = self.fresh_block(expr.span);
+            let trap = self.fresh_block(expr.span);
+            // Keep `cont` syntactically reachable for MIR CFG validation while always trapping.
+            self.terminate_current(
+                MirTerminatorKind::Branch {
+                    condition: MirOperand::Constant(MirConstant::Bool(true)),
+                    then_block: trap,
+                    else_block: cont,
+                },
+                expr.span,
+            );
+            self.switch_to(trap);
+            self.mapping_trap(expr.span);
+            self.switch_to(cont);
+            return Some(self.assign_temp(
+                MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(0))),
+                u64_ty,
+                expr.span,
+            ));
+        }
+        self.device_mapping_check_ordinal(ord_u64.clone(), class, expr.span);
+        if matches!(class, MappingDeviceClass::Singleton { .. }) {
+            return Some(self.assign_temp(
+                MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(0))),
+                u64_ty,
+                expr.span,
+            ));
+        }
+        Some(ord_u64)
+    }
+
+    fn lower_device_mapping_inverse(
+        &mut self,
+        space: &radix_types::SpaceRef,
+        class: &MappingDeviceClass,
+        point: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let value = self.lower_expr_value(point)?;
+        if self.device_mapping_operand_is_param(&value) {
+            self.refuse_device_mapping_with_issue(
+                space,
+                MappingSource::OrdinalTable,
+                expr.span,
+                "device mapping point ordinal",
+                "function_space_device_value_not_yet",
+            );
+            return None;
+        }
+        let u64_ty = self.device_mapping_u64();
+        if self.device_mapping_operand_ty(&value) != Some(u64_ty) {
+            self.refuse_device_mapping(space, MappingSource::OrdinalTable, expr.span, "device mapping point ordinal");
+            return None;
+        }
+        let ord_u64 = if matches!(class, MappingDeviceClass::Singleton { .. }) {
+            self.assign_temp(
+                MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(0))),
+                u64_ty,
+                expr.span,
+            )
+        } else {
+            self.assign_temp(MirValueKind::Operand(value), u64_ty, expr.span)
+        };
+        let result_ty = self.expr_ty(expr)?;
+        self.convert_space_operand(ord_u64, u64_ty.semantic_id(), result_ty, expr.span)
+    }
+
+    fn lower_device_mapping_key_u64(
+        &mut self,
+        domain: &radix_types::SpaceRef,
+        key: &HirExpression,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let mut scratch = self.types.clone();
+        let key_mapping = match mapping_operands(domain, &mut scratch) {
+            Ok(value) => value.is_some(),
+            Err(_) => {
+                self.errors
+                    .push(MirError::not_yet(span, "device mapping key requires resolved operands"));
+                return None;
+            }
+        };
+        // Direct `Dom[idx]` key on an unconstrained concrete domain avoids
+        // constructing and immediately projecting a temporary `point<Dom>`.
+        if !key_mapping
+            && let HirExpressionKind::Index(object, index) = &key.kind
+            && let Some(obj_ty) = object.ty
+            && let Type::Space(obj_id) = self.normalized_type(obj_ty).clone()
+            && self
+                .types
+                .space_refs_equal(&radix_types::SpaceRef::Named(obj_id), domain)
+            && let Ok(Some(spec)) = self.types.resolve_space_ref_domain_readonly(domain)
+            && spec.predicate.constant_bool(Some(self.types)) == Some(true)
+        {
+            let idx_ty = self.expr_ty(index)?;
+            let idx_val = self.lower_expr_value(index)?;
+            return self.device_mapping_check_and_to_u64(idx_val, idx_ty, index.span);
+        }
+        let key_ty = self.expr_ty(key)?;
+        let key_value = self.lower_expr_value(key)?;
+        if key_mapping {
+            let key_class = classify_mapping(domain, MappingSource::OrdinalTable, self.types);
+            if !key_class.is_admitted_device_ordinal_table() || self.device_mapping_operand_is_param(&key_value) {
+                self.refuse_device_mapping(domain, MappingSource::OrdinalTable, span, "device mapping application key");
+                return None;
+            }
+            let u64_ty = self.device_mapping_u64();
+            if self.device_mapping_operand_ty(&key_value) != Some(u64_ty) {
+                self.refuse_device_mapping(domain, MappingSource::OrdinalTable, span, "device mapping application key");
+                return None;
+            }
+            if matches!(key_class, MappingDeviceClass::Singleton { .. }) {
+                return Some(self.assign_temp(
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(0))),
+                    u64_ty,
+                    span,
+                ));
+            }
+            return Some(self.assign_temp(MirValueKind::Operand(key_value), u64_ty, span));
+        }
+        let Ok(Some(spec)) = self.types.resolve_space_ref_domain_readonly(domain) else {
+            self.errors
+                .push(MirError::not_yet(span, "device mapping key requires a resolved space domain"));
+            return None;
+        };
+        let Ok(descriptor) = super::space::SpaceLoweringDescriptor::from_spec(&spec, self.types) else {
+            self.errors
+                .push(MirError::not_yet(span, "device mapping key requires a concrete dense layout"));
+            return None;
+        };
+        let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
+        let key_ord = self.lower_device_mapping_key_point_ordinal(&descriptor, key_value, key_ty, int_ty, key.span)?;
+        self.device_mapping_check_and_to_u64(key_ord, int_ty, key.span)
+    }
+
+    fn lower_device_mapping_output(
+        &mut self,
+        codomain: &radix_types::SpaceRef,
+        digit_u64: MirOperand,
+        result_ty: MirType,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let mut scratch = self.types.clone();
+        let output_mapping = match mapping_operands(codomain, &mut scratch) {
+            Ok(value) => value.is_some(),
+            Err(_) => {
+                self.errors.push(MirError::not_yet(
+                    span,
+                    "device mapping application requires resolved output domain",
+                ));
+                return None;
+            }
+        };
+        let u64_ty = self.device_mapping_u64();
+        if output_mapping {
+            let class = classify_mapping(codomain, MappingSource::OrdinalTable, self.types);
+            if !class.is_admitted_device_ordinal_table() {
+                self.refuse_device_mapping(
+                    codomain,
+                    MappingSource::OrdinalTable,
+                    span,
+                    "device mapping application output",
+                );
+                return None;
+            }
+            return Some(digit_u64);
+        }
+        let Ok(Some(spec)) = self.types.resolve_space_ref_domain_readonly(codomain) else {
+            self.errors.push(MirError::not_yet(
+                span,
+                "device mapping application requires a concrete output domain",
+            ));
+            return None;
+        };
+        // Avoid `lower_wide_space_lookup` (which uses `inf`) for a single-axis
+        // unconstrained 0-based unit-step unsigned range such as `0 .. 2^64`.
+        if let [axis] = spec.axes.as_slice()
+            && spec.predicate.constant_bool(Some(self.types)) == Some(true)
+            && matches!(
+                axis.domain,
+                radix_types::SpaceAxisDomain::IntRange { start: radix_types::SpaceAxisValue::Int(0), step: 1, .. }
+            )
+            && matches!(
+                self.normalized_type(axis.ty),
+                Type::Primitive(Primitive::Unsigned)
+                    | Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::U64)
+            )
+        {
+            let axis_ty = MirType::semantic(axis.ty);
+            let coord = self.assign_temp(MirValueKind::Operand(digit_u64), axis_ty, span);
+            return Some(self.construct_temp(
+                MirAggregateKind::Point,
+                MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(coord)]),
+                result_ty,
+                span,
+            ));
+        }
+        self.lower_space_lookup_operand(&spec, digit_u64, u64_ty, result_ty, span)
+    }
+
+    fn lower_device_mapping_application_operand(
+        &mut self,
+        space: &radix_types::SpaceRef,
+        class: &MappingDeviceClass,
+        function: MirOperand,
+        args: &[HirCallArg],
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let [key] = args else {
+            self.errors
+                .push(MirError::validation(expr.span, "mapping application arity mismatch"));
+            return None;
+        };
+        if self.device_mapping_operand_is_param(&function) {
+            self.refuse_device_mapping_with_issue(
+                space,
+                MappingSource::OrdinalTable,
+                expr.span,
+                "device mapping application",
+                "function_space_device_value_not_yet",
+            );
+            return None;
+        }
+        let u64_ty = self.device_mapping_u64();
+        if self.device_mapping_operand_ty(&function) != Some(u64_ty) {
+            self.refuse_device_mapping(space, MappingSource::OrdinalTable, expr.span, "device mapping application");
+            return None;
+        }
+        let mut scratch = self.types.clone();
+        let Ok(Some(info)) = mapping_operands(space, &mut scratch) else {
+            self.refuse_device_mapping(space, MappingSource::OrdinalTable, expr.span, "device mapping application");
+            return None;
+        };
+        let result_ty = self.expr_ty(expr)?;
+        match class {
+            MappingDeviceClass::BoundedOrdinalTable(layout) => {
+                let ord_u64 = self.assign_temp(MirValueKind::Operand(function), u64_ty, expr.span);
+                self.device_mapping_check_ordinal(ord_u64.clone(), class, expr.span);
+                let key_u64 = self.lower_device_mapping_key_u64(&info.domain, &key.expr, expr.span)?;
+                let digit_u64 = self.device_mapping_digit(ord_u64, key_u64, layout, expr.span);
+                self.lower_device_mapping_output(&info.codomain, digit_u64, result_ty, expr.span)
+            }
+            MappingDeviceClass::Singleton { input_count, output_radix, .. } => {
+                if input_count.as_ref() == Some(&SpaceCount::ZERO) {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "application of empty mapping domain"));
+                    return None;
+                }
+                if output_radix.as_ref() != Some(&SpaceCount::ONE) {
+                    self.refuse_device_mapping(
+                        space,
+                        MappingSource::OrdinalTable,
+                        expr.span,
+                        "device mapping application",
+                    );
+                    return None;
+                }
+                let ord_u64 = self.assign_temp(MirValueKind::Operand(function), u64_ty, expr.span);
+                self.device_mapping_check_ordinal(ord_u64, class, expr.span);
+                let key_u64 = self.lower_device_mapping_key_u64(&info.domain, &key.expr, expr.span)?;
+                if let Some(limit) = input_count
+                    .as_ref()
+                    .and_then(SpaceCount::to_u128)
+                    .and_then(|v| u64::try_from(v).ok())
+                {
+                    self.device_mapping_check_input(key_u64, limit, expr.span);
+                }
+                let zero = self.assign_temp(
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(0))),
+                    u64_ty,
+                    expr.span,
+                );
+                self.lower_device_mapping_output(&info.codomain, zero, result_ty, expr.span)
+            }
+            MappingDeviceClass::Empty { .. } => {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "application of empty mapping domain"));
+                None
+            }
+            _ => {
+                self.refuse_device_mapping(space, MappingSource::OrdinalTable, expr.span, "device mapping application");
+                None
+            }
+        }
     }
 
     fn mapping_info(
@@ -371,8 +988,22 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         if self.is_device_lowering() {
-            self.refuse_device_mapping(space, MappingSource::OrdinalTable, expr.span, "device mapping point lookup");
-            return None;
+            let class = classify_mapping(space, MappingSource::OrdinalTable, self.types);
+            return match class {
+                MappingDeviceClass::BoundedOrdinalTable(_)
+                | MappingDeviceClass::Singleton { .. }
+                | MappingDeviceClass::Empty { .. } => self.lower_device_mapping_lookup(&class, index, expr),
+                _ => {
+                    self.refuse_device_mapping_with_issue(
+                        space,
+                        MappingSource::OrdinalTable,
+                        expr.span,
+                        "device mapping point lookup",
+                        "function_space_device_lookup_not_yet",
+                    );
+                    None
+                }
+            };
         }
         let (_, inputs, outputs) = self.mapping_info(space, expr.span)?;
         let inf = self.mapping_inf()?;
@@ -396,6 +1027,10 @@ impl FunctionBuilder<'_> {
             if let Some(ty) = point.ty
                 && let Type::Point(space) = self.normalized_type(ty).clone()
             {
+                let class = classify_mapping(&space, MappingSource::OrdinalTable, self.types);
+                if class.is_admitted_device_ordinal_table() {
+                    return self.lower_device_mapping_inverse(&space, &class, point, expr);
+                }
                 self.refuse_device_mapping(
                     &space,
                     MappingSource::OrdinalTable,
@@ -791,6 +1426,16 @@ impl FunctionBuilder<'_> {
             if let Some(ty) = callee.ty
                 && let Type::Point(space) = self.normalized_type(ty).clone()
             {
+                let class = classify_mapping(&space, MappingSource::OrdinalTable, self.types);
+                if class.is_admitted_device_ordinal_table() {
+                    let function = self.lower_expr_value(callee)?;
+                    return self.lower_device_mapping_application_operand(&space, &class, function, args, expr);
+                }
+                if matches!(class, MappingDeviceClass::Empty { .. }) {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "application of empty mapping domain"));
+                    return None;
+                }
                 self.refuse_device_mapping(
                     &space,
                     MappingSource::OrdinalTable,
@@ -817,6 +1462,15 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         if self.is_device_lowering() {
             if let Type::Point(space) = self.normalized_type(callee_ty.semantic_id()).clone() {
+                let class = classify_mapping(&space, MappingSource::OrdinalTable, self.types);
+                if class.is_admitted_device_ordinal_table() {
+                    return self.lower_device_mapping_application_operand(&space, &class, function, args, expr);
+                }
+                if matches!(class, MappingDeviceClass::Empty { .. }) {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "application of empty mapping domain"));
+                    return None;
+                }
                 self.refuse_device_mapping(
                     &space,
                     MappingSource::OrdinalTable,

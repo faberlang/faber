@@ -516,3 +516,105 @@ fn named_specialized_and_unresolved_mappings_classify_cleanly() {
         MappingDeviceClass::UnresolvedOperands
     );
 }
+
+#[test]
+fn digit_strategy_and_cardinality_limit_cover_all_carriers_without_overflow() {
+    // Bit -> Bit (2^2 = 4, u8)
+    let bit_bit = classify_mapping_counts(&SpaceCount::from(2), &SpaceCount::from(2));
+    assert!(bit_bit.is_admitted_device_ordinal_table());
+    let MappingDeviceClass::BoundedOrdinalTable(layout) = bit_bit else {
+        panic!("expected bounded table");
+    };
+    assert_eq!(layout.cardinality_limit_u64(), Some(4));
+    assert_eq!(
+        layout.digit_strategy(),
+        MappingDigitStrategy::PowerOfTwo {
+            bits_per_digit: 1,
+            mask: 1
+        }
+    );
+
+    // Cell8 -> Bit (2^8 = 256, u8)
+    let MappingDeviceClass::BoundedOrdinalTable(layout) =
+        classify_mapping_counts(&SpaceCount::from(8), &SpaceCount::from(2))
+    else {
+        panic!("expected bounded table");
+    };
+    assert_eq!(layout.cardinality_limit_u64(), Some(256));
+    assert_eq!(
+        layout.digit_strategy(),
+        MappingDigitStrategy::PowerOfTwo {
+            bits_per_digit: 1,
+            mask: 1
+        }
+    );
+
+    // 4-input base-4 (4^4 = 256, u8)
+    let MappingDeviceClass::BoundedOrdinalTable(layout) =
+        classify_mapping_counts(&SpaceCount::from(4), &SpaceCount::from(4))
+    else {
+        panic!("expected bounded table");
+    };
+    assert_eq!(layout.cardinality_limit_u64(), Some(256));
+    assert_eq!(
+        layout.digit_strategy(),
+        MappingDigitStrategy::PowerOfTwo {
+            bits_per_digit: 2,
+            mask: 3
+        }
+    );
+
+    // 64-input binary (2^64, u64): every u64 fits; max shift = 63
+    let MappingDeviceClass::BoundedOrdinalTable(layout) =
+        classify_mapping_counts(&SpaceCount::from(64), &SpaceCount::from(2))
+    else {
+        panic!("expected bounded table");
+    };
+    assert_eq!(layout.cardinality_limit_u64(), None);
+    assert_eq!(
+        layout.digit_strategy(),
+        MappingDigitStrategy::PowerOfTwo {
+            bits_per_digit: 1,
+            mask: 1
+        }
+    );
+
+    // Single-input 2^64 codomain (Direct avoids shift/div by 2^64)
+    let MappingDeviceClass::BoundedOrdinalTable(layout) =
+        classify_mapping_counts(&SpaceCount::from(1), &SpaceCount::from(1_u128 << 64))
+    else {
+        panic!("expected bounded table");
+    };
+    assert_eq!(layout.cardinality_limit_u64(), None);
+    assert_eq!(layout.digit_strategy(), MappingDigitStrategy::Direct);
+
+    // Non-power-of-two radix: 3^40 fits u64
+    let MappingDeviceClass::BoundedOrdinalTable(layout) =
+        classify_mapping_counts(&SpaceCount::from(40), &SpaceCount::from(3))
+    else {
+        panic!("expected bounded table");
+    };
+    assert_eq!(layout.cardinality_limit_u64(), Some(3_u64.pow(40)));
+    assert_eq!(
+        layout.digit_strategy(),
+        MappingDigitStrategy::RadixDivMod { radix: 3 }
+    );
+
+    // Singleton is admitted; empty and oversized are not.
+    assert!(
+        classify_mapping_counts(&SpaceCount::ZERO, &SpaceCount::from(2))
+            .is_admitted_device_ordinal_table()
+    );
+    assert!(
+        classify_mapping_counts(&SpaceCount::from(8), &SpaceCount::ONE)
+            .is_admitted_device_ordinal_table()
+    );
+    assert!(
+        !classify_mapping_counts(&SpaceCount::from(8), &SpaceCount::ZERO)
+            .is_admitted_device_ordinal_table()
+    );
+    assert!(
+        !classify_mapping_counts(&SpaceCount::from(224), &SpaceCount::from(2))
+            .is_admitted_device_ordinal_table()
+    );
+}

@@ -205,30 +205,60 @@ impl Body<'_> {
         Ok(())
     }
 
-    /// Whether `ty` is a record (a nominal struct).
+    /// Resolve a non-mapping concrete space domain for a `Type::Point(space_ref)`.
+    fn point_domain(&self, ty: MirType) -> Option<radix_types::SpaceDomainSpec> {
+        let types = self.types();
+        let id = super::super::types::resolve(types, ty);
+        let radix_types::Type::Point(space_ref) = types.get(id) else {
+            return None;
+        };
+        if radix_types::space_mapping::is_mapping_ref(space_ref, types) {
+            return None;
+        }
+        types
+            .resolve_space_ref_domain_readonly(space_ref)
+            .ok()
+            .flatten()
+    }
+
+    /// Whether `ty` is a record (a nominal struct or a concrete non-mapping space point).
     pub(super) fn is_record(&self, ty: MirType) -> bool {
         radix_mir::class_param::struct_def_of_type(ty, self.kernel().context).is_some()
+            || self.point_domain(ty).is_some()
     }
 
     /// The type of field `name` of record type `record`.
     fn field_type(&self, record: MirType, name: Symbol) -> Result<MirType, LowerError> {
         let context = self.kernel().context;
-        let applied = radix_mir::class_param::applied_class_of_type(record, context)
-            .ok_or_else(|| internal("a field of a value that is not a record"))?;
-        radix_mir::class_param::applied_class_field_type(applied, name, context)
-            .ok_or_else(|| internal("a field the record does not declare"))
+        if let Some(applied) = radix_mir::class_param::applied_class_of_type(record, context) {
+            return radix_mir::class_param::applied_class_field_type(applied, name, context)
+                .ok_or_else(|| internal("a field the record does not declare"));
+        }
+        if let Some(domain) = self.point_domain(record) {
+            return domain
+                .axis(name)
+                .map(|axis| MirType::semantic(axis.ty))
+                .ok_or_else(|| internal("a coordinate axis the point space does not declare"));
+        }
+        Err(internal("a field of a value that is not a record"))
     }
 
     /// The field names of record type `record`, in declaration order.
     fn field_names(&self, record: MirType) -> Result<Vec<Symbol>, LowerError> {
-        let def = radix_mir::class_param::struct_def_of_type(record, self.kernel().context)
-            .ok_or_else(|| internal("a value that is not a record"))?;
-        self.kernel()
-            .context
-            .struct_field_order
-            .get(&def)
-            .cloned()
-            .ok_or_else(|| internal("a record with no declared field order"))
+        if let Some(def) = radix_mir::class_param::struct_def_of_type(record, self.kernel().context)
+        {
+            return self
+                .kernel()
+                .context
+                .struct_field_order
+                .get(&def)
+                .cloned()
+                .ok_or_else(|| internal("a record with no declared field order"));
+        }
+        if let Some(domain) = self.point_domain(record) {
+            return Ok(domain.axes.iter().map(|axis| axis.name).collect());
+        }
+        Err(internal("a value that is not a record"))
     }
 
     /// The scalar leaves of record type `record`, in declaration order, with
@@ -591,17 +621,40 @@ impl Body<'_> {
         }
     }
 
-    /// A construction statement. Only a nominal record with named fields is
-    /// taken: each field is assigned to its leaf, a record field is copied.
+    /// A construction statement. Nominal records with named fields and concrete
+    /// non-mapping space points with ordered axis coordinates are scalarized:
+    /// each field is assigned to its leaf, a nested record field is copied.
     pub(super) fn construct(
         &mut self,
         destination: &MirPlace,
         aggregate: &MirAggregate,
     ) -> Result<(), LowerError> {
-        let (MirAggregateKind::Struct(_), MirAggregateFields::Named(fields)) =
-            (&aggregate.kind, &aggregate.fields)
-        else {
-            return Err(not_yet("an aggregate construction"));
+        let declared = self.field_names(aggregate.ty)?;
+        let owned_fields: Vec<radix_mir::MirNamedOperand>;
+        let fields: &[radix_mir::MirNamedOperand] = match (&aggregate.kind, &aggregate.fields) {
+            (MirAggregateKind::Struct(_), MirAggregateFields::Named(fields)) => fields,
+            (MirAggregateKind::Point, MirAggregateFields::Ordered(items))
+                if self.point_domain(aggregate.ty).is_some() =>
+            {
+                if items.len() != declared.len() {
+                    return Err(internal(
+                        "a point construction whose coordinate count does not match its space",
+                    ));
+                }
+                let mut mapped = Vec::with_capacity(items.len());
+                for (name, item) in declared.iter().copied().zip(items) {
+                    let radix_mir::MirAggregateItem::Operand(value) = item else {
+                        return Err(not_yet("a spread coordinate in a point construction"));
+                    };
+                    mapped.push(radix_mir::MirNamedOperand {
+                        name,
+                        value: value.clone(),
+                    });
+                }
+                owned_fields = mapped;
+                &owned_fields
+            }
+            _ => return Err(not_yet("an aggregate construction")),
         };
         let destination = self
             .record_place(destination)?
@@ -609,7 +662,6 @@ impl Body<'_> {
         if !self.is_record(destination.ty) {
             return Err(internal("a record constructed into a scalar"));
         }
-        let declared = self.field_names(aggregate.ty)?;
         if declared
             .iter()
             .any(|name| !fields.iter().any(|field| field.name == *name))

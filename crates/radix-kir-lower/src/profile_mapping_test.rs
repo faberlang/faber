@@ -218,7 +218,7 @@ fn function_space_device_profile_classifies_while_keeping_refusal_intact() {
             },
         ]
     );
-    // Bounded mappings remain refused on device targets until KIR lowering lands.
+    // Mapping ABI returns and parameters remain refused even when bounded.
     function.params.clear();
     for target in [radix_kir::Target::metal(), radix_kir::Target::wgsl()] {
         let error = super::reject_mapping_values(&function, &types, &target).unwrap_err();
@@ -228,4 +228,91 @@ fn function_space_device_profile_classifies_while_keeping_refusal_intact() {
                 .contains("function_space_device_value_not_yet")
         );
     }
+    let int_ty = types.primitive(Primitive::Int);
+    let mut bounded_param = function.clone();
+    bounded_param.return_ty = radix_mir::MirType::semantic(int_ty);
+    bounded_param.params.push(radix_mir::MirParam {
+        local: radix_mir::MirLocalId(0),
+        name: None,
+        ty: radix_mir::MirType::semantic(board_ty),
+        mode: radix_mir::MirParamMode::Owned,
+        span: radix_lexer::Span::default(),
+    });
+    assert!(
+        super::reject_mapping_values(&bounded_param, &types, &radix_kir::Target::metal())
+            .unwrap_err()
+            .to_string()
+            .contains("function_space_device_value_not_yet")
+    );
+
+    // A direct in-kernel bounded ordinal-table local with no ABI mapping or tagged
+    // closure construction is admitted by the live mapping gate.
+    let mut bounded_local = function.clone();
+    bounded_local.return_ty = radix_mir::MirType::semantic(int_ty);
+    bounded_local.locals.push(radix_mir::MirLocal {
+        id: radix_mir::MirLocalId(0),
+        name: None,
+        ty: radix_mir::MirType::semantic(board_ty),
+        mutable: false,
+        span: radix_lexer::Span::default(),
+    });
+    assert!(
+        super::reject_mapping_values(&bounded_local, &types, &radix_kir::Target::metal()).is_ok()
+    );
+
+    // Oversized (2^224) in-kernel local remains explicitly refused.
+    let mut oversized_local = bounded_local.clone();
+    oversized_local.locals[0].ty = radix_mir::MirType::semantic(oversized_ty);
+    assert!(
+        super::reject_mapping_values(&oversized_local, &types, &radix_kir::Target::metal())
+            .unwrap_err()
+            .to_string()
+            .contains("function_space_device_value_not_yet")
+    );
+
+    // Nested mapping local remains explicitly refused even when bounded.
+    let nested_board = types.intern(Type::Array(board_ty));
+    let mut nested_local = bounded_local.clone();
+    nested_local.locals[0].ty = radix_mir::MirType::semantic(nested_board);
+    assert!(
+        super::reject_mapping_values(&nested_local, &types, &radix_kir::Target::metal())
+            .unwrap_err()
+            .to_string()
+            .contains("function_space_device_value_not_yet")
+    );
+
+    // A tagged/closure-backed 2-field point construction of bounded type remains refused.
+    let mut closure_local = bounded_local;
+    closure_local.blocks.push(radix_mir::MirBlock {
+        id: radix_mir::MirBlockId(0),
+        statements: vec![radix_mir::MirStatement {
+            kind: radix_mir::MirStatementKind::Construct {
+                destination: radix_mir::MirPlace::local(radix_mir::MirLocalId(0)),
+                aggregate: radix_mir::MirAggregate {
+                    kind: radix_mir::MirAggregateKind::Point,
+                    ty: radix_mir::MirType::semantic(board_ty),
+                    fields: radix_mir::MirAggregateFields::Ordered(vec![
+                        radix_mir::MirAggregateItem::Operand(radix_mir::MirOperand::Constant(
+                            radix_mir::MirConstant::Int(1),
+                        )),
+                        radix_mir::MirAggregateItem::Operand(radix_mir::MirOperand::Constant(
+                            radix_mir::MirConstant::Int(0),
+                        )),
+                    ]),
+                },
+            },
+            span: radix_lexer::Span::default(),
+        }],
+        terminator: radix_mir::MirTerminator {
+            kind: radix_mir::MirTerminatorKind::Return(None),
+            span: radix_lexer::Span::default(),
+        },
+        span: radix_lexer::Span::default(),
+    });
+    assert!(
+        super::reject_mapping_values(&closure_local, &types, &radix_kir::Target::metal())
+            .unwrap_err()
+            .to_string()
+            .contains("function_space_device_value_not_yet")
+    );
 }

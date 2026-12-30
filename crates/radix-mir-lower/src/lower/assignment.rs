@@ -431,6 +431,14 @@ impl FunctionBuilder<'_> {
     /// applications, and promise payloads share one value representation. Genuine mismatches
     /// pass through untouched for validation to report.
     pub(super) fn lower_return_expr(&mut self, expr: &HirExpression) -> Option<MirOperand> {
+        if self.is_device_lowering()
+            && let Some(expected) = self.signature.declared_return
+            && let Type::Point(space) = self.normalized_type(expected.semantic_id()).clone()
+            && radix_types::space_mapping::is_mapping_ref(&space, self.types)
+        {
+            self.refuse_device_mapping_return(&space, expr.span);
+            return None;
+        }
         let operand = self.lower_transfer_expr(expr)?;
         let Some(expected) = self.signature.declared_return else {
             return Some(operand);
