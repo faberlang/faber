@@ -867,6 +867,16 @@ fn generate_conversion_routes_unrounded(
             let exact_range = width
                 .and_then(|width| width.is_non_native_int().then_some(width))
                 .and_then(|width| width.integer_range());
+            let widen_to = parse_result_widening_type(
+                emitter.codegen,
+                emitter.types,
+                *target_id,
+                text,
+                result_ty,
+            );
+            if widen_to.is_some() {
+                emitter.writer.write("(");
+            }
             if let Some(radix) = radix_hint(emitter.codegen, params) {
                 generate_radix_parse_expr(
                     emitter,
@@ -876,10 +886,15 @@ fn generate_conversion_routes_unrounded(
                     recovery,
                     text,
                     exact_range,
-                )
+                )?;
             } else {
-                generate_parse_expr(emitter, source, text, *target_id, recovery, exact_range)
+                generate_parse_expr(emitter, source, text, *target_id, recovery, exact_range)?;
             }
+            if let Some(widen) = widen_to {
+                emitter.writer.write(") as ");
+                emitter.writer.write(&widen);
+            }
+            Ok(())
         }
         (
             Some(Type::Primitive(Primitive::String)),
@@ -3371,6 +3386,38 @@ fn generate_words_packed_tensor_conversion(
         PACKED_WORDS_MISMATCH_MSG,
         ResultAbort::OkStatic,
     )
+}
+
+/// Widening target Rust type when a text-to-integer parse targets a narrower
+/// integer width than the surrounding HIR expression type (e.g. `raw ↦ u32` in
+/// a `signed` / `i64` binding or return).
+fn parse_result_widening_type(
+    codegen: &RustCodegen<'_>,
+    types: &radix_types::TypeTable,
+    target_id: TypeId,
+    target_rust: &str,
+    result_ty: Option<TypeId>,
+) -> Option<String> {
+    let result_id = result_ty?;
+    if types.equals(target_id, result_id) || !types.is_assignable(target_id, result_id) {
+        return None;
+    }
+    if !matches!(
+        type_from_id(types.peel_access_marker(result_id).1, types),
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
+            | Type::SizedNumeric(Primitive::Int, _)
+    ) {
+        return None;
+    }
+    let target_w = effective_width(types, target_id);
+    let result_w = effective_width(types, result_id);
+    if target_w.is_some_and(|w| w.is_decimal() || w.is_unbounded() || w.is_over_128_int())
+        || result_w.is_some_and(|w| w.is_decimal() || w.is_unbounded() || w.is_over_128_int())
+    {
+        return None;
+    }
+    let result_rust = type_to_rust(codegen, result_id, types);
+    (result_rust != target_rust).then_some(result_rust)
 }
 
 /// The failure text of a words list whose length is not the shape's padded

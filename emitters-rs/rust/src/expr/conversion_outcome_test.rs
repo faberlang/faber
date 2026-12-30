@@ -482,3 +482,331 @@ fn conversio_fault_direct_and_union_channels_lower_without_refusal() {
         "{emitted}"
     );
 }
+
+#[test]
+fn handled_native_width_text_parse_matches_result_type() {
+    use super::super::{
+        ExprEmitPolicy, ExprEmitter, convert::generate_conversion_expr_with_emitter, generate_expr,
+    };
+    use crate::module::RustCodegen;
+    use radix_codegen_shared::CodeWriter;
+    use radix_hir::{
+        DefId, HirBlock, HirCatch, HirConversionTarget, HirExpression, HirExpressionKind, HirId,
+        HirItem, HirItemKind, HirLiteral, HirModule, HirStruct,
+    };
+    use radix_lexer::{Interner, Span};
+    use radix_types::{NumericWidth, Primitive, TypeTable};
+
+    let mut types = TypeTable::new();
+    let text = types.primitive(Primitive::String);
+    let signed = types.primitive(Primitive::Signed);
+    let unsigned = types.primitive(Primitive::Unsigned);
+    let u8_ty = types.sized_numeric(Primitive::Int, NumericWidth::U8);
+    let i8_ty = types.sized_numeric(Primitive::Int, NumericWidth::I8);
+    let u16_ty = types.sized_numeric(Primitive::Int, NumericWidth::U16);
+    let i16_ty = types.sized_numeric(Primitive::Int, NumericWidth::I16);
+    let u32_ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let u64_ty = types.sized_numeric(Primitive::Int, NumericWidth::U64);
+    let i64_ty = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+
+    let mut interner = Interner::new();
+    let raw_sym = interner.intern("raw");
+    let err_sym = interner.intern("err");
+    let hex_sym = interner.intern("hex");
+    let span = Span::new(0, 0);
+    let make_dummy_item = |id, def_id, name| HirItem {
+        id: HirId(id),
+        def_id: DefId(def_id),
+        annotations: vec![],
+        kind: HirItemKind::Struct(HirStruct {
+            name,
+            type_params: vec![],
+            fields: vec![],
+            methods: vec![],
+            implements: vec![],
+        }),
+        span,
+    };
+    let module = HirModule {
+        items: vec![
+            make_dummy_item(1, 1, raw_sym),
+            make_dummy_item(2, 2, err_sym),
+        ],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let codegen = RustCodegen::new_with_types(&module, &interner, &types);
+    let raw_source = HirExpression {
+        id: HirId(10),
+        kind: HirExpressionKind::Path(DefId(1)),
+        ty: Some(text),
+        span,
+    };
+
+    let make_handled = |conv_ty, handled_ty, fallback: u64| HirExpression {
+        id: HirId(30),
+        kind: HirExpressionKind::Handled {
+            body: HirBlock::simple(
+                vec![],
+                Some(Box::new(HirExpression {
+                    id: HirId(20),
+                    kind: HirExpressionKind::Conversion {
+                        source: Box::new(raw_source.clone()),
+                        target: HirConversionTarget::Type(conv_ty),
+                        params: vec![],
+                        recovery: None,
+                        route: None,
+                        implicit: None,
+                    },
+                    ty: Some(handled_ty),
+                    span,
+                })),
+                span,
+            ),
+            catch: Box::new(HirCatch {
+                binding_def_id: DefId(2),
+                binding_name: err_sym,
+                binding_ty: Some(text),
+                body: HirBlock::simple(
+                    vec![],
+                    Some(Box::new(HirExpression {
+                        id: HirId(21),
+                        kind: HirExpressionKind::Literal(HirLiteral::Int(fallback)),
+                        ty: Some(handled_ty),
+                        span,
+                    })),
+                    span,
+                ),
+                span,
+            }),
+        },
+        ty: Some(handled_ty),
+        span,
+    };
+
+    let mut functions = String::new();
+    let mut fn_index = 0;
+
+    // 1. Same-width handled parses keep Ok::<W, _> with parse::<W>() and no redundant cast.
+    for (target_ty, rust_ty, valid_input, bad_input) in [
+        (u8_ty, "u8", "255", "256"),
+        (i8_ty, "i8", "-128", "128"),
+        (u16_ty, "u16", "65535", "65536"),
+        (i16_ty, "i16", "-32768", "32768"),
+        (u32_ty, "u32", "4294967295", "4294967296"),
+        (i32_ty, "i32", "-2147483648", "2147483648"),
+        (u64_ty, "u64", "42", "bad"),
+        (i64_ty, "i64", "-42", "bad"),
+    ] {
+        let handled = make_handled(target_ty, target_ty, 0);
+        let mut writer = CodeWriter::new();
+        generate_expr(&codegen, &handled, &types, &mut writer, false, false, false)
+            .expect("same-width handled parse should emit");
+        let emitted = writer.finish();
+        assert!(
+            emitted.contains(&format!("Ok::<{rust_ty}, _>(")),
+            "expected Ok::<{rust_ty}, _>( in {emitted}"
+        );
+        assert!(
+            emitted.contains(&format!(".parse::<{rust_ty}>()")),
+            "expected .parse::<{rust_ty}>() in {emitted}"
+        );
+        assert!(
+            !emitted.contains(&format!(") as {rust_ty}")),
+            "unexpected self-cast in {emitted}"
+        );
+        let body = emitted.replace("l_raw", "raw");
+        functions.push_str(&format!(
+            "fn f{fn_index}(raw: String) -> {rust_ty} {{ {body} }}\n"
+        ));
+        functions.push_str(&format!(
+            "fn check_{fn_index}() {{ assert_eq!(f{fn_index}(\"{valid_input}\".into()), {valid_input}_{rust_ty}); assert_eq!(f{fn_index}(\"{bad_input}\".into()), 0_{rust_ty}); }}\n"
+        ));
+        fn_index += 1;
+    }
+
+    // 2. Widened handled parses (both retyped conversion expr.ty and unretyped
+    //    body.expr.ty in write_handled_success) emit matching Ok::<wider, _>(...)
+    //    without i64/u32 mismatches.
+    for (target_ty, parse_rust, result_ty, result_rust, valid_input, expected_val, bad_input) in [
+        (
+            u32_ty,
+            "u32",
+            signed,
+            "i64",
+            "4294967295",
+            "4294967295_i64",
+            "4294967296",
+        ),
+        (
+            i32_ty,
+            "i32",
+            signed,
+            "i64",
+            "-2147483648",
+            "-2147483648_i64",
+            "2147483648",
+        ),
+        (u8_ty, "u8", signed, "i64", "255", "255_i64", "256"),
+        (i8_ty, "i8", i32_ty, "i32", "-128", "-128_i32", "128"),
+        (
+            u16_ty,
+            "u16",
+            unsigned,
+            "u64",
+            "65535",
+            "65535_u64",
+            "65536",
+        ),
+        (
+            u32_ty,
+            "u32",
+            unsigned,
+            "u64",
+            "4294967295",
+            "4294967295_u64",
+            "-1",
+        ),
+    ] {
+        for retyped in [true, false] {
+            let mut handled = make_handled(target_ty, result_ty, 0);
+            if !retyped
+                && let HirExpressionKind::Handled { body, .. } = &mut handled.kind
+                && let Some(tail) = body.expr.as_deref_mut()
+            {
+                tail.ty = Some(target_ty);
+            }
+            let mut writer = CodeWriter::new();
+            generate_expr(&codegen, &handled, &types, &mut writer, false, false, false)
+                .expect("widened handled parse should emit");
+            let emitted = writer.finish();
+            assert!(
+                emitted.contains(&format!("Ok::<{result_rust}, _>(")),
+                "expected Ok::<{result_rust}, _>( in {emitted}"
+            );
+            assert!(
+                emitted.contains(&format!(".parse::<{parse_rust}>()")),
+                "expected .parse::<{parse_rust}>() in {emitted}"
+            );
+            assert!(
+                emitted.contains(&format!(" as {result_rust}")),
+                "expected widening cast to {result_rust} in {emitted}"
+            );
+            let body = emitted.replace("l_raw", "raw");
+            functions.push_str(&format!(
+                "fn f{fn_index}(raw: String) -> {result_rust} {{ {body} }}\n"
+            ));
+            functions.push_str(&format!(
+                "fn check_{fn_index}() {{ assert_eq!(f{fn_index}(\"{valid_input}\".into()), {expected_val}); assert_eq!(f{fn_index}(\"{bad_input}\".into()), 0_{result_rust}); }}\n"
+            ));
+            fn_index += 1;
+        }
+    }
+
+    // 3. Radix parse and recovery fallback also widen to result_ty.
+    let mut writer = CodeWriter::new();
+    let policy = ExprEmitPolicy::new(false, false, false)
+        .with_handled_result_label("fac_result", Some(text));
+    let mut emitter = ExprEmitter::new(&codegen, &types, &mut writer, policy);
+    generate_conversion_expr_with_emitter(
+        &mut emitter,
+        &raw_source,
+        &HirConversionTarget::Type(u32_ty),
+        &[hex_sym],
+        None,
+        Some(signed),
+    )
+    .expect("widened radix parse should emit");
+    let radix_emitted = writer.finish();
+    assert!(
+        radix_emitted.contains("u32::from_str_radix(") && radix_emitted.contains(") as i64"),
+        "{radix_emitted}"
+    );
+    let radix_body = radix_emitted.replace("l_raw", "raw");
+    functions.push_str(&format!(
+        "fn f{fn_index}(raw: String) -> i64 {{ match 'fac_result: {{ Ok::<i64, String>({radix_body}) }} {{ Ok(v) => v, Err(_) => -1 }} }}\n"
+    ));
+    functions.push_str(&format!(
+        "fn check_{fn_index}() {{ assert_eq!(f{fn_index}(\"ff\".into()), 255_i64); assert_eq!(f{fn_index}(\"100000000\".into()), -1_i64); }}\n"
+    ));
+    fn_index += 1;
+
+    let zero = HirExpression {
+        id: HirId(22),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
+        ty: Some(u32_ty),
+        span,
+    };
+    let mut writer = CodeWriter::new();
+    let mut emitter = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut writer,
+        ExprEmitPolicy::new(false, false, false),
+    );
+    generate_conversion_expr_with_emitter(
+        &mut emitter,
+        &raw_source,
+        &HirConversionTarget::Type(u32_ty),
+        &[],
+        Some(&zero),
+        Some(signed),
+    )
+    .expect("widened recovery parse should emit");
+    let recovery_emitted = writer.finish();
+    assert!(
+        recovery_emitted.contains(".parse::<u32>()") && recovery_emitted.contains(") as i64"),
+        "{recovery_emitted}"
+    );
+
+    // 4. Non-assignable u64 -> i64 does not emit a lossy cast.
+    let mut writer = CodeWriter::new();
+    let mut emitter = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut writer,
+        ExprEmitPolicy::new(false, false, false),
+    );
+    generate_conversion_expr_with_emitter(
+        &mut emitter,
+        &raw_source,
+        &HirConversionTarget::Type(u64_ty),
+        &[],
+        Some(&zero),
+        Some(signed),
+    )
+    .expect("u64 parse should emit");
+    let u64_emitted = writer.finish();
+    assert!(!u64_emitted.contains(") as i64"), "{u64_emitted}");
+
+    let calls = (0..fn_index)
+        .map(|i| format!("check_{i}();"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let dir = std::env::temp_dir().join(format!("faber-parse-widen-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("probe.rs");
+    let binary = dir.join("probe");
+    std::fs::write(&source, format!("{functions}\nfn main() {{ {calls} }}\n")).unwrap();
+    let compile = std::process::Command::new("rustc")
+        .args(["--edition=2024", "-o"])
+        .arg(&binary)
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "{}\n{functions}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let run = std::process::Command::new(&binary).output().unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

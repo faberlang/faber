@@ -3083,6 +3083,7 @@ fn generate_handled_expr_core(
     let body_result = write_handled_body_result(
         emitter,
         body,
+        success_ty,
         if ok_dead {
             "std::convert::Infallible"
         } else {
@@ -3239,6 +3240,7 @@ pub(super) fn generate_trap_expr_with_emitter(
     let body_result = write_handled_body_result(
         emitter,
         body,
+        success_ty,
         &success_rust,
         &err_rust,
         Some(error_ty),
@@ -3333,6 +3335,7 @@ fn generate_call_default_expr_with_emitter(
     let body_result = write_handled_body_result(
         emitter,
         body,
+        success_ty,
         if null_default && success_is_optional {
             "_"
         } else {
@@ -3713,6 +3716,7 @@ fn handled_block_writes_success_tail(body: &HirBlock, success_is_unit: bool) -> 
 fn write_handled_body_result(
     emitter: &mut ExprEmitter<'_, '_>,
     body: &HirBlock,
+    success_ty: TypeId,
     success_rust: &str,
     err_rust: &str,
     handled_err_ty: Option<TypeId>,
@@ -3812,6 +3816,7 @@ fn write_handled_body_result(
             write_handled_success(
                 emitter.writer,
                 body,
+                success_ty,
                 success_is_unit,
                 codegen,
                 types,
@@ -3845,6 +3850,7 @@ fn write_handled_body_result(
                 write_handled_success(
                     writer,
                     body,
+                    success_ty,
                     success_is_unit,
                     codegen,
                     types,
@@ -3947,6 +3953,7 @@ fn write_handled_fall_through(writer: &mut CodeWriter) {
 fn write_handled_success(
     writer: &mut CodeWriter,
     body: &HirBlock,
+    success_ty: TypeId,
     success_is_unit: bool,
     codegen: &crate::RustCodegen<'_>,
     types: &TypeTable,
@@ -3960,7 +3967,11 @@ fn write_handled_success(
     }
     if let Some(expr) = &body.expr {
         let mut emitter = ExprEmitter::new(codegen, types, writer, policy);
-        *result = generate_expr_with_emitter(&mut emitter, expr);
+        if let Some(cast_ty) = numeric_widening_cast_ty(&emitter, expr, success_ty) {
+            *result = generate_parenthesized_as_cast(&mut emitter, expr, &cast_ty);
+        } else {
+            *result = generate_expr_with_emitter(&mut emitter, expr);
+        }
     } else if success_is_unit {
         writer.write("()");
     } else {
