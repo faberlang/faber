@@ -64,6 +64,7 @@ class SweepEnv {
     mut bool dry_run = false
 }
 
+@ public
 class PrItem {
     mut signed number = 0
     mut string title = ""
@@ -654,8 +655,20 @@ fn fetch_open_issues_index(GhCfg cfg, string out_path) async → void ⇥ string
     }
 }
 
+@ public
+fn pr_draft_flag(value pr) → bool {
+    return value.get(pr, "draft") ↦ bool ⊥ false
+}
+
+@ public
+fn sample_pr_value(string json_text) → value ⇥ string {
+    let json doc ← json.parse(json_text)
+    return doc ↦ value
+}
+
+@ public
 fn maybe_append_candidate(value pr, string repo, signed now_s, signed min_age_s, mut list<PrItem> all) → void {
-    if (value.get(pr, "draft") ↦ string ⊥ "").trim().lowercase() ≡ "true" then return
+    if pr_draft_flag(pr) then return
 
     if has_label(pr, IGNORE_LABEL) then return
 
@@ -732,11 +745,11 @@ fn find_stuck_prs(GhCfg cfg, signed now_s, signed min_age_s) async → list<PrIt
     return all
 }
 
-fn fetch_pr_comments_text(GhCfg cfg, signed pr_num) async → string ⇥ string {
+fn fetch_pr_comments_text(GhCfg cfg, signed pr_num, string head_sha) async → string ⇥ string {
     mut list<string> bodies ← empty
 
-    for range 1 ‥ 3 let page {
-        let value arr ↢ gh_json(cfg, "GET", "/repos/§/issues/§/comments?per_page=§&page=§"(cfg.repo, pr_num, COMMENT_PAGE_SIZE, page), "")
+    for range 1 ‥ 7 let page {
+        let value arr ↢ gh_json(cfg, "GET", "/repos/§/issues/§/comments?per_page=§&page=§&sort=created&direction=desc"(cfg.repo, pr_num, COMMENT_PAGE_SIZE, page), "")
 
         if ¬ value.is_list(arr) then break
 
@@ -748,10 +761,17 @@ fn fetch_pr_comments_text(GhCfg cfg, signed pr_num) async → string ⇥ string 
             bodies.append(value.get(c, "body") ↦ string ⊥ "")
         }
 
+        if has_sweep_marker(bodies.join("\n"), head_sha) then break
+
         if items.length() ≺ COMMENT_PAGE_SIZE then break
     }
 
     return bodies.join("\n")
+}
+
+@ public
+fn is_still_sweepable(string now_sha, string item_sha, string state, bool draft) → bool {
+    return now_sha ≡ item_sha and state.trim().lowercase() ≡ "open" and ¬ draft
 }
 
 fn append_issue_comments(GhCfg cfg, signed inum, mut list<string> lines) async → void {
@@ -1182,23 +1202,23 @@ fn verdict_comment(PrItem item, SweepVerdict v, string extra_line) async → str
 fn apply_verdict(GhCfg cfg, SweepEnv env, PrItem item, SweepVerdict v) async → string ⇥ string {
     if v.verdict ≡ "rescue" {
         let string comment ↢ verdict_comment(item, v, "")
-        let void ? ↢ post_comment(cfg, item.number, comment)
         let void ? ↢ remove_label(cfg, item.number, STUCK_LABEL)
+        let void ? ↢ post_comment(cfg, item.number, comment)
         return "rescued"
     }
 
     if v.verdict ≡ "needs-human" {
-        let string comment ↢ verdict_comment(item, v, "Labeling `§` for an operator decision; not closing."(NEEDS_HUMAN_LABEL))
-        let void ? ↢ post_comment(cfg, item.number, comment)
         let void ? ↢ ensure_label(cfg, NEEDS_HUMAN_LABEL, "d93f0b", "Airmada stuck sweep needs an operator decision")
         let void ? ↢ add_labels(cfg, item.number, [NEEDS_HUMAN_LABEL])
+        let string comment ↢ verdict_comment(item, v, "Labeling `§` for an operator decision; not closing."(NEEDS_HUMAN_LABEL))
+        let void ? ↢ post_comment(cfg, item.number, comment)
         return "needs-human"
     }
 
     let signed fu ↢ create_followup_issue(cfg, item, v, env.job_id)
+    let void ? ↢ close_pr(cfg, item.number)
     let string comment ↢ verdict_comment(item, v, "Closing in favor of follow-up #§, which preserves the salvage refs above."(fu))
     let void ? ↢ post_comment(cfg, item.number, comment)
-    let void ? ↢ close_pr(cfg, item.number)
     return "closed → #§"(fu)
 }
 
@@ -1210,7 +1230,7 @@ fn sweep_one_pr(GhCfg cfg, SweepEnv env, PrItem item, string open_issues_path) a
         throw "PR #§ detail unavailable"(item.number)
     }
 
-    let string comments_text ↢ fetch_pr_comments_text(cfg, item.number)
+    let string comments_text ↢ fetch_pr_comments_text(cfg, item.number, item.head_sha)
 
     if has_sweep_marker(comments_text, item.head_sha) then return PrResult { number ← item.number, label ← "skipped (already swept at head)", summary ← "marker present" }
 
@@ -1254,6 +1274,18 @@ fn sweep_one_pr(GhCfg cfg, SweepEnv env, PrItem item, string open_issues_path) a
     let string verdict ← parse_verdict(out, mut v)
 
     if verdict ∉ ["rescue", "close", "needs-human"] then throw "unexpected verdict §"(verdict)
+
+    let value fresh ↢ gh_json(cfg, "GET", pr_path, "")
+
+    if fresh ≡ null or ¬ value.is_map(fresh) {
+        throw "PR #§ detail unavailable on revalidation"(item.number)
+    }
+
+    let string fresh_sha ← (value.find(fresh, "head.sha") ↦ string ⊥ "").trim()
+    let string fresh_state ← (value.get(fresh, "state") ↦ string ⊥ "").trim()
+    let bool fresh_draft ↤ (value.get(fresh, "draft")) ⊥ false
+
+    if ¬ is_still_sweepable(fresh_sha, item.head_sha, fresh_state, fresh_draft) then return PrResult { number ← item.number, label ← "skipped (changed during evaluation)", summary ← "head/state/draft changed; no mutation" }
 
     let string applied ↢ apply_verdict(cfg, env, item, v)
     return PrResult { number ← item.number, label ← "§ (§)"(applied, verdict), summary ← v.summary }
@@ -1432,5 +1464,34 @@ describe "verdict validation fails closed" {
         assert nums.length() ≡ 2
         assert nums[0] ≡ 100
         assert nums[1] ≡ 200
+    }
+}
+
+describe "candidate selection excludes drafts" {
+    test "maybe_append_candidate skips draft:true and admits draft:false" {
+        do {
+            let value pr_draft ← sample_pr_value(«{"number":5,"title":"Draft PR","draft":true,"created_at":"2020-01-01T00:00:00Z","labels":[],"head":{"sha":"93ae9b44364bcad6eec50a7590ec869546167440","ref":"peer/x","repo":{"full_name":"faberlang/faber"}}}»)
+            assert pr_draft_flag(pr_draft)
+            mut list<PrItem> found ← empty
+            maybe_append_candidate(pr_draft, "faberlang/faber", 2000000000, 7200, mut found)
+            assert found.length() ≡ 0
+            let value pr_live ← sample_pr_value(«{"number":6,"title":"Live PR","draft":false,"created_at":"2020-01-01T00:00:00Z","labels":[],"head":{"sha":"93ae9b44364bcad6eec50a7590ec869546167440","ref":"peer/y","repo":{"full_name":"faberlang/faber"}}}»)
+            assert ¬ pr_draft_flag(pr_live)
+            maybe_append_candidate(pr_live, "faberlang/faber", 2000000000, 7200, mut found)
+            assert found.length() ≡ 1
+            assert found[0].number ≡ 6
+        }
+        catch err {
+            let string ? ← "§"(err)
+            assert false
+        }
+    }
+
+    test "is_still_sweepable requires same head, open state, and non-draft" {
+        let string sha ← "93ae9b44364bcad6eec50a7590ec869546167440"
+        assert is_still_sweepable(sha, sha, "open", false)
+        assert ¬ is_still_sweepable("0000000000000000000000000000000000000000", sha, "open", false)
+        assert ¬ is_still_sweepable(sha, sha, "closed", false)
+        assert ¬ is_still_sweepable(sha, sha, "open", true)
     }
 }
