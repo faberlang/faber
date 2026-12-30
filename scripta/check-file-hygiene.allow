@@ -128,7 +128,7 @@
 3848 crates/radix-program/src/library.rs
 2331 crates/radix-program/src/mir/cli_plan.rs
 4202 crates/radix-program/src/mir/link.rs
-4033 crates/radix-program/src/mir/lower.rs
+3368 crates/radix-program/src/mir/lower.rs
 3160 crates/radix-program/src/mir/lower_package.rs
 2239 crates/radix-semantic/src/catalog_semantic.rs
 2538 crates/radix-semantic/src/file_interface.rs
