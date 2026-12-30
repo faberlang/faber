@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 
+pub mod catalog;
 mod cli_tool;
 mod handles;
 pub mod history;
@@ -104,7 +105,7 @@ impl std::fmt::Debug for ToolCtx {
 pub trait AgentTool: Send + Sync {
     /// The tool's catalog definition (name, description, schema,
     /// annotations). The name determines the route via
-    /// [`route_for_tool`].
+    /// [`route_for_tool`]. The definition must remain stable after registration.
     fn definition(&self) -> ToolDefinition;
 
     /// Whether this tool spawns its own detached background task and consumes
@@ -126,7 +127,14 @@ pub trait AgentTool: Send + Sync {
 /// `tools_list` order (after the auto-registered compiler tools).
 #[derive(Default)]
 pub struct ToolRegistry {
-    tools: Mutex<Vec<Arc<dyn AgentTool>>>,
+    state: Mutex<RegistryState>,
+}
+
+#[derive(Default)]
+struct RegistryState {
+    tools: Vec<Arc<dyn AgentTool>>,
+    generation: usize,
+    catalogs: [Option<(usize, Arc<catalog::Catalog>)>; 2],
 }
 
 impl ToolRegistry {
@@ -141,27 +149,31 @@ impl ToolRegistry {
     /// and `get()` never diverge.
     pub fn register(&self, tool: Arc<dyn AgentTool>) {
         let name = tool.definition().name;
-        let mut tools = match self.tools.lock() {
+        let mut state = match self.state.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
-        if tools
+        if state
+            .tools
             .iter()
             .any(|existing| existing.definition().name == name)
         {
             return;
         }
-        tools.push(tool);
+        state.tools.push(tool);
+        state.generation = state.tools.len();
+        state.catalogs = [None, None];
     }
 
     /// Look up a tool by exact name.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<Arc<dyn AgentTool>> {
-        let tools = match self.tools.lock() {
+        let state = match self.state.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
-        tools
+        state
+            .tools
             .iter()
             .find(|tool| tool.definition().name == name)
             .cloned()
@@ -176,21 +188,21 @@ impl ToolRegistry {
     /// All registered definitions, in registration order.
     #[must_use]
     pub fn definitions(&self) -> Vec<ToolDefinition> {
-        let tools = match self.tools.lock() {
+        let state = match self.state.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
-        tools.iter().map(|tool| tool.definition()).collect()
+        state.tools.iter().map(|tool| tool.definition()).collect()
     }
 
     /// Snapshot all registered tool plugins, in registration order.
     #[must_use]
     pub fn all(&self) -> Vec<Arc<dyn AgentTool>> {
-        let tools = match self.tools.lock() {
+        let state = match self.state.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
-        tools.clone()
+        state.tools.clone()
     }
 }
 
@@ -493,12 +505,36 @@ impl CliDispatch {
     /// mode, tools without `read_only_hint: true` are omitted.
     #[must_use]
     pub fn tools_list(&self) -> Value {
-        let tools: Vec<Value> = self
+        self.catalog().value.clone()
+    }
+
+    fn catalog(&self) -> Arc<catalog::Catalog> {
+        self.tool_catalog(false)
+    }
+
+    /// Snapshot the registered tools for model use. `read_only` applies an
+    /// additional restriction; it cannot widen this dispatch's permissions.
+    /// A snapshot remains unchanged after later registrations.
+    #[must_use]
+    pub fn tool_catalog(&self, read_only: bool) -> Arc<catalog::Catalog> {
+        let read_only = self.inner.read_only || read_only;
+        let mut state = self
             .inner
             .registry
-            .definitions()
-            .into_iter()
-            .filter(|def| !self.inner.read_only || def.annotations.read_only_hint == Some(true))
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let index = usize::from(read_only);
+        if let Some((generation, catalog)) = &state.catalogs[index]
+            && *generation == state.generation
+        {
+            return Arc::clone(catalog);
+        }
+        let tools: Vec<Value> = state
+            .tools
+            .iter()
+            .map(|tool| tool.definition())
+            .filter(|def| !read_only || def.annotations.read_only_hint == Some(true))
             .filter_map(|def| {
                 let route = route_for_tool(&def.name);
                 let mut value = serde_json::to_value(def).ok()?;
@@ -508,7 +544,9 @@ impl CliDispatch {
                 Some(value)
             })
             .collect();
-        json!({ "tools": tools })
+        let catalog = catalog::intern(json!({ "tools": tools }));
+        state.catalogs[index] = Some((state.generation, Arc::clone(&catalog)));
+        catalog
     }
 
     /// Dispatch one tool by name and unwrap its result to the
@@ -819,7 +857,7 @@ impl CliDispatch {
         request: &SermoRequest,
     ) -> Result<String, (&'static str, String)> {
         if route == TOOLS_LIST_ROUTE {
-            return Ok(self.tools_list().to_string());
+            return Ok(self.catalog().wire.to_string());
         }
         if route == TOOLS_CALL_ROUTE {
             let Valor::Textus(wire) = &request.opener else {
