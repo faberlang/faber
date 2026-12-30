@@ -495,18 +495,19 @@ fn space_traversal_host_index_registry_and_envelope_refinement() {
         (
             "unsupported_mir_lowering_space_traversal_capacity_exceeds_host_index_range_not_yet",
             DiagnosticId::SpaceTraversalCapacityExceedsHostIndex,
-            "E2038",
+            "E2039",
         ),
         (
             "unsupported_mir_lowering_space_axis_range_exceeds_host_index_arithmetic_not_yet",
             DiagnosticId::SpaceAxisRangeExceedsHostIndex,
-            "E2039",
+            "E2040",
         ),
     ] {
         assert_eq!(id.code(), code);
         assert_eq!(lookup_by_code(code).map(|entry| entry.id), Some(id));
         assert_ne!(id, DiagnosticId::CodegenUnsupportedNotYet);
         assert_ne!(id, DiagnosticId::SpaceCapacityOverflow);
+        assert_ne!(id, DiagnosticId::RationalOperatorRefused);
         for envelope in [
             DiagnosticId::PackageBuildFailed,
             DiagnosticId::CodegenSourceReemissionFailed,
