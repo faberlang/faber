@@ -1189,6 +1189,7 @@ pub fn finalize_layernorm_contract(
     bindings: &[AirBinding],
     seed: AirTensorOp,
     method_args: &[AirValueId],
+    resolved_epsilon: Option<f64>,
 ) -> Result<(AirTensorOp, Vec<AirValueId>), String> {
     let AirTensorOp::LayerNorm {
         axis: seed_axis,
@@ -1205,14 +1206,13 @@ pub fn finalize_layernorm_contract(
         None => seed_axis,
     };
     let epsilon_bits = match method_args.get(1) {
-        Some(eps_id) => {
-            let epsilon = resolve_binding_float(bindings, *eps_id).ok_or_else(|| {
+        Some(eps_id) => resolved_epsilon
+            .or_else(|| resolve_binding_float(bindings, *eps_id))
+            .ok_or_else(|| {
                 "epsilon must be a float literal (fail-closed; no silent default)".to_owned()
-            })?;
-            // The literal's own bits: the AIR node does not know the program's
-            // precision, and the kernel plan rounds the epsilon once, to it.
-            epsilon.to_bits()
-        }
+            })?
+            // The literal's own bits; the kernel plan rounds it once, to the program's precision.
+            .to_bits(),
         None => seed_epsilon_bits,
     };
     let has_gamma = method_args
@@ -1330,6 +1330,7 @@ pub fn finalize_rms_norm_contract(
     bindings: &[AirBinding],
     seed: AirTensorOp,
     method_args: &[AirValueId],
+    resolved_epsilon: Option<f64>,
 ) -> Result<(AirTensorOp, Vec<AirValueId>), String> {
     let AirTensorOp::RmsNorm {
         axis: seed_axis,
@@ -1345,20 +1346,16 @@ pub fn finalize_rms_norm_contract(
         })?,
         None => seed_axis,
     };
+    // The literal's own bits; the kernel plan rounds it once, to the program's precision.
     let epsilon_bits = match method_args.get(1) {
-        Some(eps_id) => {
-            // The literal's own bits; the kernel plan rounds it once, to the
-            // program's precision.
-            resolve_binding_float(bindings, *eps_id).map(f64::to_bits)
-        }
+        Some(eps_id) => match resolved_epsilon.or_else(|| resolve_binding_float(bindings, *eps_id))
+        {
+            Some(epsilon) => Some(epsilon.to_bits()),
+            None if bindings.iter().any(|binding| binding.value == *eps_id) => None,
+            None => return Err("epsilon operand is not bound".to_owned()),
+        },
         None => seed_epsilon_bits,
     };
-    if method_args.get(1).is_some_and(|id| {
-        resolve_binding_float(bindings, *id).is_none()
-            && !bindings.iter().any(|binding| binding.value == *id)
-    }) {
-        return Err("epsilon operand is not bound".to_owned());
-    }
     // Canonical AIR args retain a dynamic epsilon; literal epsilon is
     // specialized into the node payload and removed from the operand list.
     let mut rest = method_args.to_vec();

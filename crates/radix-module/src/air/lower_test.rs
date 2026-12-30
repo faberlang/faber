@@ -1,6 +1,8 @@
 //! HIR to AIR lowering: lane filtering, expression translation, and error diagnostics.
 
-use super::{AirLowerError, concrete_generic_integer, lower_program, lower_program_with_origins};
+use super::{
+    AirLowerError, concrete_generic_integer, lower_program, lower_program_with_origins, resolved_norm_epsilon,
+};
 use crate::air::{AirExpr, AirLiteral, AirOriginRole, AirTensorOp, AirValueId};
 use crate::codegen::Target;
 use crate::diagnostics::DiagnosticId;
@@ -3015,4 +3017,141 @@ incipit { }
             function.params[0].value
         ]
     );
+}
+
+#[test]
+fn resolved_norm_epsilon_handles_exact_materialize_duplicates_and_repeated_norms() {
+    use crate::air::{AirBinding, AirOriginRole};
+    use crate::semantic::{NumericWidth, Primitive, TypeTable};
+
+    let mut interner = crate::lexer::Interner::new();
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let f64_ty = types.sized_numeric(Primitive::Float, NumericWidth::F64);
+    let span = crate::lexer::Span::default();
+    let eps_sym = interner.intern("1e-5");
+    let dup_sym = interner.intern("1e-6");
+    let bad_sym = interner.intern("not-a-float");
+    let make = |id: u32, expr, ty| AirBinding { value: AirValueId(id), expr, ty, span, role: AirOriginRole::Primal };
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "intentional f64 -> f32 rounding check for f32 norm epsilon bits"
+    )]
+    let expected_f32 = f64::from(1e-5_f64 as f32);
+    let bindings = vec![
+        make(1, AirExpr::Literal(AirLiteral::ExactDec(eps_sym)), f32_ty),
+        make(2, AirExpr::Literal(AirLiteral::ExactDec(eps_sym)), f64_ty),
+        make(
+            3,
+            AirExpr::Materialize { width: NumericWidth::F32, value: AirValueId(1) },
+            f32_ty,
+        ),
+        make(
+            4,
+            AirExpr::Materialize { width: NumericWidth::F64, value: AirValueId(2) },
+            f64_ty,
+        ),
+        make(5, AirExpr::Literal(AirLiteral::ExactDec(bad_sym)), f64_ty),
+        make(6, AirExpr::Literal(AirLiteral::Float(1e-3)), f64_ty),
+        make(6, AirExpr::Literal(AirLiteral::ExactDec(dup_sym)), f64_ty),
+        make(7, AirExpr::Copy(AirValueId(2)), f64_ty),
+        make(
+            8,
+            AirExpr::Materialize { width: NumericWidth::F32, value: AirValueId(7) },
+            f32_ty,
+        ),
+        make(
+            9,
+            AirExpr::Materialize { width: NumericWidth::F32, value: AirValueId(999) },
+            f32_ty,
+        ),
+    ];
+    let snapshot = bindings.clone();
+
+    assert_eq!(resolved_norm_epsilon(&bindings, None, &interner, &types), None);
+    assert_eq!(
+        resolved_norm_epsilon(&bindings, Some(&AirValueId(999)), &interner, &types),
+        None
+    );
+    assert_eq!(
+        resolved_norm_epsilon(&bindings, Some(&AirValueId(1)), &interner, &types).map(f64::to_bits),
+        Some(expected_f32.to_bits())
+    );
+    assert_eq!(
+        resolved_norm_epsilon(&bindings, Some(&AirValueId(2)), &interner, &types).map(f64::to_bits),
+        Some(1e-5_f64.to_bits())
+    );
+    assert_eq!(
+        resolved_norm_epsilon(&bindings, Some(&AirValueId(3)), &interner, &types).map(f64::to_bits),
+        Some(expected_f32.to_bits())
+    );
+    assert_eq!(
+        resolved_norm_epsilon(&bindings, Some(&AirValueId(4)), &interner, &types).map(f64::to_bits),
+        Some(1e-5_f64.to_bits())
+    );
+    assert_eq!(resolved_norm_epsilon(&bindings, Some(&AirValueId(5)), &interner, &types), None);
+    // Duplicate AirValueId: forward-find reads id 6's first Float(1e-3), so override stays None.
+    assert_eq!(resolved_norm_epsilon(&bindings, Some(&AirValueId(6)), &interner, &types), None);
+    assert_eq!(resolved_norm_epsilon(&bindings, Some(&AirValueId(7)), &interner, &types), None);
+    assert_eq!(resolved_norm_epsilon(&bindings, Some(&AirValueId(8)), &interner, &types), None);
+    assert_eq!(resolved_norm_epsilon(&bindings, Some(&AirValueId(9)), &interner, &types), None);
+    assert_eq!(bindings, snapshot, "epsilon resolution must leave bindings untouched");
+
+    // Repeated layer_norm + rms_norm lowering at N and 2N keeps identical epsilon contracts.
+    for count in [4_usize, 8_usize] {
+        let mut body = String::from("    sit tf32[2, 3] h0 ← x\n");
+        for i in 0..count {
+            let prev = format!("h{i}");
+            let next = format!("h{}", i + 1);
+            let eps = if i % 2 == 0 { "1e-4" } else { "1e-5" };
+            body.push_str(&format!(
+                "    sit tf32[2, 3] {next} ← {prev}.layer_norm(axis 1, {eps}, gamma, beta)\n"
+            ));
+        }
+        body.push_str(&format!("    redde h{count}.rms_norm(axis 1, 1e-4, gamma)\n"));
+        let source = format!(
+            "@ radix lane \"air\"\nfunctio stack(tf32[2, 3] x, tf32[3] gamma, tf32[3] beta) → tf32[2, 3] {{\n{body}}}\n"
+        );
+        let air = lower(&source);
+        let ops: Vec<&AirTensorOp> = air.functions[0]
+            .body
+            .bindings
+            .iter()
+            .filter_map(|binding| match &binding.expr {
+                AirExpr::TensorOp { op, .. }
+                    if matches!(op, AirTensorOp::LayerNorm { .. } | AirTensorOp::RmsNorm { .. }) =>
+                {
+                    Some(op)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ops.len(), count + 1);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "tf32 norm epsilons preserve binary32 rounding in f64 bits"
+        )]
+        for (i, op) in ops[..count].iter().enumerate() {
+            let raw = if i % 2 == 0 { 1e-4_f64 } else { 1e-5_f64 };
+            let expected = f64::from(raw as f32);
+            let AirTensorOp::LayerNorm { axis, epsilon_bits, has_gamma, has_beta } = op else {
+                unreachable!()
+            };
+            assert_eq!(*axis, 1);
+            assert_eq!(*epsilon_bits, expected.to_bits());
+            assert!(*has_gamma);
+            assert!(*has_beta);
+        }
+        let AirTensorOp::RmsNorm { axis, epsilon_bits } = ops[count] else {
+            unreachable!()
+        };
+        assert_eq!(*axis, 1);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "tf32 norm epsilons preserve binary32 rounding in f64 bits"
+        )]
+        let expected_rms = f64::from(1e-4_f64 as f32);
+        assert_eq!(*epsilon_bits, Some(expected_rms.to_bits()));
+    }
 }
