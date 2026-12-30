@@ -1,0 +1,11 @@
+//! FCH1 mesh-reactor corpus runner foundations: wire protocol, routing, and oracle judge.
+//!
+//! Because `faber-leaf/src/mesh/router.rs` uses deterministic single-winner anycast
+//! `(hops, origin_id)` with no ECMP, workers advertise worker-unique routes
+//! (`corpus:w/<worker_id>` and `corpus:compile/<worker_id>`) and register capabilities
+//! on `corpus:coord/register`.
+
+#[allow(dead_code)]
+pub(super) mod judge;
+#[allow(dead_code)]
+pub(super) mod protocol;
