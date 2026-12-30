@@ -4,6 +4,7 @@ locale = "en"
 +++ faber
 # Haskell 2010 (.hs) source emitter over canonical `+++ sexp hir`.
 
+import from "norma:hir/envelope"
 import from "norma:sexp"
 import from "norma:text"
 
@@ -84,7 +85,7 @@ fn def_key(signed def_id) → string {
 }
 
 fn to_b8(signed x) → b8 {
-    let u8 u ← x ↦ u8 ⊥ 0
+    let u8 u ↤ x ⊥ 0
     return u ↦ b8
 }
 
@@ -93,7 +94,7 @@ fn lower_first(string s) → string {
 
     if bytes.length() ≡ 0 then return "fab_id"
 
-    let signed c ← (bytes[0] ↦ u8) ↦ signed
+    let signed c ↤ bytes[0] ↦ u8
 
     if c ≽ 65 and c ≼ 90 {
         mut list<b8> out ← [to_b8(c + 32)]
@@ -113,7 +114,7 @@ fn upper_first(string s) → string {
 
     if bytes.length() ≡ 0 then return "FabType"
 
-    let signed c ← (bytes[0] ↦ u8) ↦ signed
+    let signed c ↤ bytes[0] ↦ u8
 
     if c ≽ 97 and c ≼ 122 {
         mut list<b8> out ← [to_b8(c - 32)]
@@ -132,13 +133,8 @@ fn sanitize_value_ident(string raw) → string {
     let string base ← lower_first(raw.replace("-", "_").replace(".", "_").replace(":", "_"))
 
     switch base {
-        case "case", "class", "data", "default", "deriving", "do", "else", "foreign",
-             "if", "import", "in", "infix", "infixl", "infixr", "instance", "let",
-             "module", "newtype", "of", "then", "type", "where", "main", "id", "map",
-             "div", "mod", "not", "and", "or", "show", "print", "putStrLn", "when" {
-            return "fab_§"(base)
-        }
-        default { return base }
+        case "case", "class", "data", "default", "deriving", "do", "else", "foreign", "if", "import", "in", "infix", "infixl", "infixr", "instance", "let", "module", "newtype", "of", "then", "type", "where", "main", "id", "map", "div", "mod", "not", "and", "or", "show", "print", "putStrLn", "when" then return "fab_§"(base)
+        default then return base
     }
 }
 
@@ -146,20 +142,18 @@ fn sanitize_type_ident(string raw) → string {
     let string base ← upper_first(raw.replace("-", "_").replace(".", "_").replace(":", "_"))
 
     switch base {
-        case "Int", "Int8", "Int16", "Int32", "Int64", "Double", "Float", "Bool", "String", "IO", "Maybe", "Either" {
-            return "Fab_§"(base)
-        }
-        default { return base }
+        case "Int", "Int8", "Int16", "Int32", "Int64", "Double", "Float", "Bool", "String", "IO", "Maybe", "Either" then return "Fab_§"(base)
+        default then return base
     }
 }
 
 fn hs_primitive_type(mut Emitter em, string p) → string {
     switch p {
-        case "int" { return "Int64" }
-        case "float" { return "Double" }
-        case "bool" { return "Bool" }
-        case "string", "text" { return "String" }
-        case "void", "unit", "never" { return "()" }
+        case "int", "signed" then return "Int64"
+        case "float" then return "Double"
+        case "bool" then return "Bool"
+        case "string", "text" then return "String"
+        case "void", "unit", "never" then return "()"
         default {
             em.fail(protocol.ISSUE_NOT_YET, "primitive type §"(p), "unsupported on target haskell: primitive type §"(p))
             return ""
@@ -170,10 +164,10 @@ fn hs_primitive_type(mut Emitter em, string p) → string {
 fn hs_sized_numeric(mut Emitter em, string fam, string wtxt) → string {
     if fam ≡ "int" {
         switch wtxt {
-            case "i8" { return "Int8" }
-            case "i16" { return "Int16" }
-            case "i32" { return "Int32" }
-            case "i64" { return "Int64" }
+            case "i8" then return "Int8"
+            case "i16" then return "Int16"
+            case "i32" then return "Int32"
+            case "i64" then return "Int64"
             default {
                 em.fail(protocol.ISSUE_WIDE_INT, "integer width §"(wtxt), "unsupported on target haskell: integer width has no native carrier")
                 return ""
@@ -183,8 +177,8 @@ fn hs_sized_numeric(mut Emitter em, string fam, string wtxt) → string {
 
     if fam ≡ "float" {
         switch wtxt {
-            case "f32" { return "Float" }
-            case "f64" { return "Double" }
+            case "f32" then return "Float"
+            case "f64" then return "Double"
             default {
                 em.fail(protocol.ISSUE_NOT_YET, "float width §"(wtxt), "unsupported on target haskell: float width §"(wtxt))
                 return ""
@@ -284,9 +278,13 @@ fn is_float_type(sexp.Tree tree, list<signed> type_nodes, signed ty_id) → bool
     let list<signed> ks ← hir.kids_or_empty(tree, nid)
     let string tag ← hir.head_sym(tree, nid)
 
-    if tag ≡ "primitive" and ks.length() ≽ 2 then return hir.atom_text(tree, ks[1]) ≡ "float"
+    if tag ≡ "primitive" and ks.length() ≽ 2 {
+        return hir.atom_text(tree, ks[1]) ≡ "float"
+    }
 
-    if tag ≡ "sized-numeric" and ks.length() ≽ 2 then return hir.atom_text(tree, ks[1]) ≡ "float"
+    if tag ≡ "sized-numeric" and ks.length() ≽ 2 {
+        return hir.atom_text(tree, ks[1]) ≡ "float"
+    }
 
     return false
 }
@@ -340,7 +338,7 @@ fn emit_literal_expr(mut Emitter em, signed lit) → string {
         case "string", "text" {
             if n ≽ 2 then return escape_hs_string(hir.atom_text(em.tree, lks[1]))
         }
-        default { }
+        default {}
     }
 
     em.fail(protocol.ISSUE_NOT_YET, "literal §"(ltag), "unsupported on target haskell: literal `§`"(ltag))
@@ -374,9 +372,9 @@ fn emit_unary_expr(mut Emitter em, list<signed> kks, mut list<string> pre_io, st
     if em.has_err() then return ""
 
     switch op {
-        case "neg" { return "(negate (§))"(inner) }
-        case "not" { return "(not (§))"(inner) }
-        case "bit-not", "bitnot" { return "(complement (§))"(inner) }
+        case "neg" then return "(negate (§))"(inner)
+        case "not" then return "(not (§))"(inner)
+        case "bit-not", "bitnot" then return "(complement (§))"(inner)
         default {
             em.fail(protocol.ISSUE_NOT_YET, "unary op §"(op), "unsupported on target haskell: unary op `§`"(op))
             return ""
@@ -398,24 +396,24 @@ fn emit_binary_expr(mut Emitter em, list<signed> kks, signed ty_id, mut list<str
     let bool float_op ← is_float_type(em.tree, em.type_nodes, expr_ty_id(em.tree, kks[2]))
 
     switch op {
-        case "add" { return "(§ + §)"(lhs, rhs) }
-        case "sub" { return "(§ - §)"(lhs, rhs) }
-        case "mul" { return "(§ * §)"(lhs, rhs) }
-        case "div", "floor-div" { return when float_op then "(§ / §)"(lhs, rhs) else "(div (§) (§))"(lhs, rhs) }
-        case "rem", "mod" { return "(mod (§) (§))"(lhs, rhs) }
-        case "eq" { return "(§ == §)"(lhs, rhs) }
-        case "ne", "neq", "not-eq" { return "(§ /= §)"(lhs, rhs) }
-        case "lt" { return "(§ < §)"(lhs, rhs) }
-        case "le", "lte", "lt-eq" { return "(§ <= §)"(lhs, rhs) }
-        case "gt" { return "(§ > §)"(lhs, rhs) }
-        case "ge", "gte", "gt-eq" { return "(§ >= §)"(lhs, rhs) }
-        case "and" { return "(§ && §)"(lhs, rhs) }
-        case "or" { return "(§ || §)"(lhs, rhs) }
-        case "bit-and", "bitand" { return "(§ .&. §)"(lhs, rhs) }
-        case "bit-or", "bitor" { return "(§ .|. §)"(lhs, rhs) }
-        case "bit-xor", "bitxor" { return "(xor (§) (§))"(lhs, rhs) }
-        case "shl" { return "(shiftL (§) (fromIntegral (§)))"(lhs, rhs) }
-        case "shr" { return "(shiftR (§) (fromIntegral (§)))"(lhs, rhs) }
+        case "add" then return "(§ + §)"(lhs, rhs)
+        case "sub" then return "(§ - §)"(lhs, rhs)
+        case "mul" then return "(§ * §)"(lhs, rhs)
+        case "div", "floor-div" then return when float_op then "(§ / §)"(lhs, rhs) else "(div (§) (§))"(lhs, rhs)
+        case "rem", "mod" then return "(mod (§) (§))"(lhs, rhs)
+        case "eq" then return "(§ == §)"(lhs, rhs)
+        case "ne", "neq", "not-eq" then return "(§ /= §)"(lhs, rhs)
+        case "lt" then return "(§ < §)"(lhs, rhs)
+        case "le", "lte", "lt-eq" then return "(§ <= §)"(lhs, rhs)
+        case "gt" then return "(§ > §)"(lhs, rhs)
+        case "ge", "gte", "gt-eq" then return "(§ >= §)"(lhs, rhs)
+        case "and" then return "(§ && §)"(lhs, rhs)
+        case "or" then return "(§ || §)"(lhs, rhs)
+        case "bit-and", "bitand" then return "(§ .&. §)"(lhs, rhs)
+        case "bit-or", "bitor" then return "(§ .|. §)"(lhs, rhs)
+        case "bit-xor", "bitxor" then return "(xor (§) (§))"(lhs, rhs)
+        case "shl" then return "(shiftL (§) (fromIntegral (§)))"(lhs, rhs)
+        case "shr" then return "(shiftR (§) (fromIntegral (§)))"(lhs, rhs)
         default {
             em.fail(protocol.ISSUE_NOT_YET, "binary op §"(op), "unsupported on target haskell: binary op `§`"(op))
             return ""
@@ -456,7 +454,7 @@ fn emit_ascribe_expr(mut Emitter em, list<signed> kks, mut list<string> pre_io, 
     let signed did ← struct_def_from_type(em.tree, em.type_nodes, ty_id)
     let string dk ← def_key(did)
 
-    if ¬(dk ∈ em.structs) then return emit_expr_io(mut em, kks[1], mut pre_io, indent)
+    if ¬ (dk ∈ em.structs) then return emit_expr_io(mut em, kks[1], mut pre_io, indent)
 
     let StructInfo si ↤ em.structs[dk]
     let list<signed> eks ← hir.kids_or_empty(em.tree, kks[3])
@@ -502,19 +500,21 @@ fn emit_conversion_expr(mut Emitter em, list<signed> kks, mut list<string> pre_i
 
     if is_float_type(em.tree, em.type_nodes, target_ty) then return "(realToFrac (§))"(inner)
 
-    if is_bool_type(em.tree, em.type_nodes, target_ty) or is_string_type(em.tree, em.type_nodes, target_ty) then return inner
+    if is_bool_type(em.tree, em.type_nodes, target_ty) or is_string_type(em.tree, em.type_nodes, target_ty) {
+        return inner
+    }
 
     return "(fromIntegral (§))"(inner)
 }
 
 fn emit_expr_kind(mut Emitter em, string ktag, list<signed> kks, signed ty_id, mut list<string> pre_io, string indent) → string {
     switch ktag {
-        case "literal" { return emit_literal_expr(mut em, kks[1]) }
-        case "path" { return emit_path_expr(mut em, kks, mut pre_io, indent) }
-        case "unary" { return emit_unary_expr(mut em, kks, mut pre_io, indent) }
-        case "binary" { return emit_binary_expr(mut em, kks, ty_id, mut pre_io, indent) }
-        case "conversion" { return emit_conversion_expr(mut em, kks, mut pre_io, indent) }
-        case "call" { return emit_call_expr(mut em, kks, mut pre_io, indent) }
+        case "literal" then return emit_literal_expr(mut em, kks[1])
+        case "path" then return emit_path_expr(mut em, kks, mut pre_io, indent)
+        case "unary" then return emit_unary_expr(mut em, kks, mut pre_io, indent)
+        case "binary" then return emit_binary_expr(mut em, kks, ty_id, mut pre_io, indent)
+        case "conversion" then return emit_conversion_expr(mut em, kks, mut pre_io, indent)
+        case "call" then return emit_call_expr(mut em, kks, mut pre_io, indent)
         case "field" {
             let string base ← emit_expr_io(mut em, kks[1], mut pre_io, indent)
 
@@ -522,7 +522,7 @@ fn emit_expr_kind(mut Emitter em, string ktag, list<signed> kks, signed ty_id, m
 
             return "(§ (§))"(sanitize_value_ident(hir.atom_text(em.tree, kks[2])), base)
         }
-        case "ascribe" { return emit_ascribe_expr(mut em, kks, mut pre_io, indent) }
+        case "ascribe" then return emit_ascribe_expr(mut em, kks, mut pre_io, indent)
         case "conditional" {
             let string c ← emit_expr_io(mut em, kks[1], mut pre_io, indent)
             let string t ← emit_expr_io(mut em, kks[2], mut pre_io, indent)
@@ -584,12 +584,14 @@ fn emit_pure_if(mut Emitter em, list<signed> eks, list<signed> sks, signed idx) 
     let list<signed> iks ← hir.kids_or_empty(em.tree, eks[4])
     let string cond ← emit_pure_expr(mut em, iks[1])
     let string then_e ← emit_pure_block_expr(mut em, iks[2])
-    let string else_e ← when ¬hir.is_nil(em.tree, iks[3]) then emit_pure_block_expr(mut em, iks[3]) else emit_pure_stmts(mut em, sks, idx + 1)
+    let string else_e ← when ¬ hir.is_nil(em.tree, iks[3]) then emit_pure_block_expr(mut em, iks[3]) else emit_pure_stmts(mut em, sks, idx + 1)
     return "(if § then § else §)"(cond, then_e, else_e)
 }
 
 fn emit_pure_stmts(mut Emitter em, list<signed> sks, signed idx) → string {
-    if em.has_err() or idx ≽ sks.length() then return "()"
+    if em.has_err() or idx ≽ sks.length() {
+        return "()"
+    }
 
     let list<signed> st ← hir.kids_or_empty(em.tree, sks[idx])
 
@@ -600,8 +602,8 @@ fn emit_pure_stmts(mut Emitter em, list<signed> sks, signed idx) → string {
     let list<signed> kks ← hir.kids_or_empty(em.tree, kn)
 
     switch ktag {
-        case "return" { return emit_pure_expr(mut em, kks[1]) }
-        case "local-statement" { return emit_pure_local(mut em, kks, sks, idx) }
+        case "return" then return emit_pure_expr(mut em, kks[1])
+        case "local-statement" then return emit_pure_local(mut em, kks, sks, idx)
         case "expr" {
             let list<signed> eks ← hir.kids_or_empty(em.tree, kks[1])
 
@@ -609,7 +611,7 @@ fn emit_pure_stmts(mut Emitter em, list<signed> sks, signed idx) → string {
                 return emit_pure_if(mut em, eks, sks, idx)
             }
         }
-        default { }
+        default {}
     }
 
     em.fail(protocol.ISSUE_NOT_YET, "function statement §"(ktag), "unsupported on target haskell: function statement `§`"(ktag))
@@ -674,7 +676,7 @@ fn emit_sink_io(mut Emitter em, list<signed> ekks, string indent) → list<strin
 fn emit_hs_range_expr(mut Emitter em, list<signed> rks, mut list<string> lines, string indent) → string {
     let string sv ← emit_expr_io(mut em, rks[1], mut lines, indent)
     let string ev ← emit_expr_io(mut em, rks[2], mut lines, indent)
-    let string stv ← when ¬hir.is_nil(em.tree, rks[3]) then emit_expr_io(mut em, rks[3], mut lines, indent) else "1"
+    let string stv ← when ¬ hir.is_nil(em.tree, rks[3]) then emit_expr_io(mut em, rks[3], mut lines, indent) else "1"
 
     if rks.length() ≺ 7 {
         em.fail(protocol.ISSUE_UNSUPPORTED, "range", "malformed range expression in HIR")
@@ -682,7 +684,7 @@ fn emit_hs_range_expr(mut Emitter em, list<signed> rks, mut list<string> lines, 
     }
 
     let string descending_s ← when hir.parse_bool_atom(em.tree, rks[5]) then "True" else "False"
-    let string incl_s ← when (hir.atom_text(em.tree, rks[6]) ≡ "inclusive") then "True" else "False"
+    let string incl_s ← when hir.atom_text(em.tree, rks[6]) ≡ "inclusive" then "True" else "False"
     return "(faberRange (§ :: Int64) (§) (§) § §)"(sv, ev, stv, descending_s, incl_s)
 }
 
@@ -782,7 +784,7 @@ fn emit_assign_io(mut Emitter em, list<signed> ekks, string indent) → list<str
     let signed did ← hir.decode_def_id(em.tree, pks[1])
     let string dk ← def_key(did)
 
-    if ¬(dk ∈ em.def_names) {
+    if ¬ (dk ∈ em.def_names) {
         em.fail(protocol.ISSUE_UNSUPPORTED, "assign target", "unresolved assignment target in Haskell emitter")
         return lines
     }
@@ -805,11 +807,11 @@ fn emit_expr_stmt_io(mut Emitter em, signed inner, string indent) → list<strin
         let list<signed> ekks ← hir.kids_or_empty(em.tree, ekind)
 
         switch ektag {
-            case "assign" { return emit_assign_io(mut em, ekks, indent) }
-            case "if" { return emit_if_io(mut em, ekks, indent) }
-            case "for" { return emit_for_io(mut em, ekks, indent) }
-            case "sink-into" { return emit_sink_io(mut em, ekks, indent) }
-            default { }
+            case "assign" then return emit_assign_io(mut em, ekks, indent)
+            case "if" then return emit_if_io(mut em, ekks, indent)
+            case "for" then return emit_for_io(mut em, ekks, indent)
+            case "sink-into" then return emit_sink_io(mut em, ekks, indent)
+            default {}
         }
     }
 
@@ -863,7 +865,9 @@ fn emit_io_stmt(mut Emitter em, signed stmt_node, string indent) → list<string
         return emit_local_io(mut em, lks, indent)
     }
 
-    if ktag ≡ "expr" and kks.length() ≽ 2 then return emit_expr_stmt_io(mut em, kks[1], indent)
+    if ktag ≡ "expr" and kks.length() ≽ 2 {
+        return emit_expr_stmt_io(mut em, kks[1], indent)
+    }
 
     em.fail(protocol.ISSUE_NOT_YET, "statement §"(ktag), "unsupported on target haskell: statement `§`"(ktag))
     return []
@@ -887,7 +891,9 @@ fn emit_io_block(mut Emitter em, signed block_node, string indent) → list<stri
         }
     }
 
-    if lines.length() ≡ 0 then lines.append("§pure ()"(indent))
+    if lines.length() ≡ 0 {
+        lines.append("§pure ()"(indent))
+    }
 
     return lines
 }
@@ -1016,21 +1022,7 @@ fn emit_function_def(mut Emitter em, signed fnode, signed fdid) → string {
 }
 
 fn assemble_module(list<string> type_defs, list<string> const_defs, list<string> emitted_fns, list<string> main_body) → string {
-    mut list<string> out ← [
-        "module Main (main) where",
-        "",
-        "import Control.Monad (when)",
-        "import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR, xor)",
-        "import Data.IORef (newIORef, readIORef, writeIORef)",
-        "import Data.Int (Int8, Int16, Int32, Int64)",
-        "",
-        "faberRange :: Int64 -> Int64 -> Int64 -> Bool -> Bool -> [Int64]",
-        "faberRange s e st descending incl",
-        «    | st <= 0 = error "range step must be positive"»,
-        "    | descending = let first = if incl then e else e - 1 in if first >= s then [first, first - st .. s] else []",
-        "    | otherwise = let lim = if incl then e else e - 1 in if s <= lim then [s, s + st .. lim] else []",
-        ""
-    ]
+    mut list<string> out ← ["module Main (main) where", "", "import Control.Monad (when)", "import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR, xor)", "import Data.IORef (newIORef, readIORef, writeIORef)", "import Data.Int (Int8, Int16, Int32, Int64)", "", "faberRange :: Int64 -> Int64 -> Int64 -> Bool -> Bool -> [Int64]", "faberRange s e st descending incl", «    | st <= 0 = error "range step must be positive"», "    | descending = let first = if incl then e else e - 1 in if first >= s then [first, first - st .. s] else []", "    | otherwise = let lim = if incl then e else e - 1 in if s <= lim then [s, s + st .. lim] else []", ""]
 
     for from type_defs let td {
         out.append(td)
@@ -1061,7 +1053,9 @@ fn validate_module_node(sexp.Tree tree) → signed {
     let signed root ← tree.root
     let list<signed> rks ← hir.kids_or_empty(tree, root)
 
-    if rks.length() ≺ 2 or hir.head_sym(tree, root) ≢ "artifact" then return -1
+    if rks.length() ≺ 2 or hir.head_sym(tree, root) ≢ "artifact" {
+        return -1
+    }
 
     let signed mod_node ← hir.find_child_by_tag(tree, root, "module")
 
@@ -1070,44 +1064,40 @@ fn validate_module_node(sexp.Tree tree) → signed {
     return mod_node
 }
 
+fn header_error_output(envelope.HirError err) → EmitOutput {
+    match err {
+        case UnsupportedSchema let reason then return emit_err(protocol.ISSUE_SCHEMA, "hir-header", "§; expected §"(reason, envelope.schema_version()))
+        case UnsupportedShape let reason then return emit_err(protocol.ISSUE_SCHEMA, "hir-header", "§; expected §"(reason, envelope.shape_hash()))
+        case Malformed let reason, ? then return emit_err(protocol.ISSUE_SCHEMA, "hir-header", reason)
+        case _ then return emit_err(protocol.ISSUE_SCHEMA, "hir-header", "unsupported HIR header")
+    }
+}
+
 fn validate_hir_schema(sexp.Tree tree) → EmitOutput {
     let signed header ← hir.find_child_by_tag(tree, tree.root, "header")
 
-    if header ≺ 0 {
-        return emit_err("haskell_schema_error", "hir-header", "missing HIR header")
+    if header ≺ 0 then return emit_err(protocol.ISSUE_SCHEMA, "hir-header", "missing HIR header")
+
+    do {
+        envelope.verify_header_version(tree, header)
     }
-
-    let list<signed> hks ← hir.kids_or_empty(tree, header)
-
-    if hks.length() ≺ 2 {
-        return emit_err("haskell_schema_error", "hir-header", "malformed HIR header")
-    }
-
-    let signed found ← hir.parse_int_atom(tree, hks[1])
-
-    if found ≢ protocol.HIR_SCHEMA {
-        return emit_err("haskell_schema_error", "hir-header", "unsupported HIR schema §; expected §"(found, protocol.HIR_SCHEMA))
+    catch err {
+        return header_error_output(err)
     }
 
     return EmitOutput { ok ← true, code ← "", err_issue ← "", err_shape ← "", err_msg ← "" }
 }
 
 fn check_preconditions(sexp.Tree tree, signed mod_node) → EmitOutput {
-    if hir.tree_contains_tag(tree, mod_node, "error") {
-        return emit_err(protocol.ISSUE_UNSUPPORTED, "error placeholder", "unsupported on target haskell: error placeholder")
-    }
+    if hir.tree_contains_tag(tree, mod_node, "error") then return emit_err(protocol.ISSUE_UNSUPPORTED, "error placeholder", "unsupported on target haskell: error placeholder")
 
-    if hir.tree_contains_tag(tree, mod_node, "family-pattern") {
-        return emit_err(protocol.ISSUE_NOT_YET, "family pattern", "unsupported on target haskell: family pattern")
-    }
+    if hir.tree_contains_tag(tree, mod_node, "family-pattern") then return emit_err(protocol.ISSUE_NOT_YET, "family pattern", "unsupported on target haskell: family pattern")
 
     let list<signed> mks ← hir.kids_or_empty(tree, mod_node)
 
-    if mks.length() ≺ 6 {
-        return emit_err("haskell_schema_error", "module", "malformed (module ...) section in HIR artifact")
-    }
+    if mks.length() ≺ 6 then return emit_err("haskell_schema_error", "module", "malformed (module ...) section in HIR artifact")
 
-    if ¬hir.is_nil(tree, mks[4]) or hir.parse_bool_atom(tree, mks[5]) {
+    if ¬ hir.is_nil(tree, mks[4]) or hir.parse_bool_atom(tree, mks[5]) {
         return emit_err(protocol.ISSUE_NOT_YET, "entry with arguments or async", "unsupported on target haskell: entry with arguments or async")
     }
 
@@ -1149,7 +1139,7 @@ fn run_emitter(mut Emitter em, signed items_node, signed entry_node, bool has_en
 fn emit_hir_tree(sexp.Tree tree) → EmitOutput {
     let EmitOutput schema ← validate_hir_schema(tree)
 
-    if ¬schema.ok then return schema
+    if ¬ schema.ok then return schema
 
     let signed mod_node ← validate_module_node(tree)
 
@@ -1159,24 +1149,13 @@ fn emit_hir_tree(sexp.Tree tree) → EmitOutput {
 
     let EmitOutput pre ← check_preconditions(tree, mod_node)
 
-    if ¬pre.ok then return pre
+    if ¬ pre.ok then return pre
 
     let list<signed> mks ← hir.kids_or_empty(tree, mod_node)
     let list<signed> type_nodes ← hir.extract_type_nodes(tree, tree.root)
     let signed items_node ← mks[1]
     let signed entry_node ← mks[2]
-    let bool has_entry ← ¬hir.is_nil(tree, entry_node)
-    mut Emitter em ← Emitter {
-        tree ← tree,
-        type_nodes ← type_nodes,
-        def_names ← {},
-        mut_defs ← {},
-        fns ← {},
-        structs ← {},
-        tmp_counter ← 0,
-        err_issue ← "",
-        err_shape ← "",
-        err_msg ← ""
-    }
+    let bool has_entry ← ¬ hir.is_nil(tree, entry_node)
+    mut Emitter em ← Emitter { tree ← tree, type_nodes ← type_nodes, def_names ← {}, mut_defs ← {}, fns ← {}, structs ← {}, tmp_counter ← 0, err_issue ← "", err_shape ← "", err_msg ← "" }
     return run_emitter(mut em, items_node, entry_node, has_entry)
 }
