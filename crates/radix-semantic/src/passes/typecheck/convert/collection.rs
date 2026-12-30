@@ -91,7 +91,7 @@ impl TypeChecker<'_> {
     /// the extent and element refusals reuse the tensor issues. Pairs outside
     /// these four (non-static extents, another rank, every other family
     /// pairing) are not this bridge and keep their existing refusal.
-    pub(super) fn check_collection_family_bridge_conversion(
+    pub(in crate::passes::typecheck) fn check_collection_family_bridge_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,

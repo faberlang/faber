@@ -981,6 +981,8 @@ pub(crate) fn collection_op(op: MirCollectionOp) -> &'static str {
         MirCollectionOp::TensorSsmConv1d => "tensor-ssm-conv1d",
         MirCollectionOp::TensorSsmScan => "tensor-ssm-scan",
         MirCollectionOp::TensorSliceView => "tensor_slice_view",
+        MirCollectionOp::TensorSliceVectorLoad => "tensor_slice_vector_load",
+        MirCollectionOp::TensorSliceVectorStore => "tensor_slice_vector_store",
         MirCollectionOp::TensorTopk => "tensor-topk",
         MirCollectionOp::TensorDiv => "tensor_div",
         MirCollectionOp::TensorNeg => "tensor_neg",

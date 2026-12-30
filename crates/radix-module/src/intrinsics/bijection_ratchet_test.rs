@@ -1037,6 +1037,9 @@ fn every_mir_collection_op_variant_is_reachable_or_permanently_allowed() {
         MirCollectionOp::TensorCopyInto,
         // A contiguous window `⇇` target: the same statement surface, fused.
         MirCollectionOp::TensorSliceView,
+        // Kernel-only rank-1 contiguous slice ↔ vector load/store bridges.
+        MirCollectionOp::TensorSliceVectorLoad,
+        MirCollectionOp::TensorSliceVectorStore,
         MirCollectionOp::TensorTopk,
         MirCollectionOp::TensorAdd,
         MirCollectionOp::TensorSub,
@@ -1118,6 +1121,9 @@ fn every_mir_collection_op_variant_is_reachable_or_permanently_allowed() {
         MirCollectionOp::TensorCopyInto,
         // Statement surface: a contiguous window `⇇` target, fused with its window.
         MirCollectionOp::TensorSliceView,
+        // Kernel-only rank-1 contiguous slice ↔ vector load/store bridges.
+        MirCollectionOp::TensorSliceVectorLoad,
+        MirCollectionOp::TensorSliceVectorStore,
         // Bracket-range syntax surface (t[1..2, 0..3]): lowers from HIR slice
         // expressions, not a method row.
         MirCollectionOp::TensorSliceNd,

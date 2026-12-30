@@ -77,6 +77,34 @@ impl FunctionBuilder<'_> {
             | HirExpressionKind::ShapedConversionAssign(radix_hir::HirShapedConversionAssign { params, .. }) => params,
             _ => &[],
         };
+        if recovery.is_none()
+            && params.is_empty()
+            && let Some((base, offset_expr, extent)) = self.direct_kernel_slice_vector_parts(source)
+            && let Type::Vector(vec_elem, vec_width) = self
+                .normalized_type(self.types.peel_access_marker(ty.semantic_id()).1)
+                .clone()
+            && radix_semantic::literal_vector_width(vec_width, self.types) == Some(extent)
+            && let Some(source_ty) = source.ty
+            && let Type::Tensor(base_elem, _) = self
+                .normalized_type(self.types.peel_access_marker(source_ty).1)
+                .clone()
+            && self.types.equals(base_elem, vec_elem)
+        {
+            let base_operand = self.lower_expr_value(base)?;
+            let offset_operand = self.lower_expr_value(offset_expr)?;
+            let loaded = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::TensorSliceVectorLoad),
+                vec![
+                    base_operand,
+                    offset_operand,
+                    MirOperand::Constant(MirConstant::Int(i64::from(extent))),
+                ],
+                ty,
+                expr.span,
+            );
+            self.assign(destination, loaded, ty, span);
+            return Some(());
+        }
         let converted = self.lower_conversio(source, ty.semantic_id(), params, recovery, None, expr)?;
         self.assign(destination, converted, ty, span);
         Some(())

@@ -117,6 +117,72 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Match a kernel-only direct rank-1 contiguous `base.slice<size N>(off)`
+    /// window with `N ∈ {2, 3, 4}` for zero-copy vector load/store lowering.
+    pub(super) fn direct_kernel_slice_vector_parts<'a>(
+        &self,
+        expr: &'a HirExpression,
+    ) -> Option<(&'a HirExpression, &'a HirExpression, u8)> {
+        if !(self.device.role == Some(MirDeviceRole::Kernel) || self.is_device_lowering()) {
+            return None;
+        }
+        let HirExpressionKind::MethodCall(base, method, generic_args, args, _) = &expr.kind else {
+            return None;
+        };
+        if args.len() != 1 || generic_args.len() != 1 {
+            return None;
+        }
+        let HirExpressionKind::Path(def_id) = &base.kind else {
+            return None;
+        };
+        if self.device.slice_views.contains_key(def_id) {
+            return None;
+        }
+        let base_ty = base.ty?;
+        let base_payload = self.types.peel_access_marker(base_ty).1;
+        let Type::Tensor(base_elem, base_shape) = self.normalized_type(base_payload) else {
+            return None;
+        };
+        let rank_one = match self.types.get_index(*base_shape) {
+            IndexExpr::Tuple(dims) => dims.len() == 1,
+            IndexExpr::Literal(_)
+            | IndexExpr::Param(_)
+            | IndexExpr::Runtime(_)
+            | IndexExpr::LengthRange { .. }
+            | IndexExpr::Affine { .. }
+            | IndexExpr::Divide { .. }
+            | IndexExpr::Add { .. }
+            | IndexExpr::Subtract { .. }
+            | IndexExpr::Scale { .. } => true,
+            IndexExpr::Infer(_) | IndexExpr::Unspecified => false,
+        };
+        if !rank_one {
+            return None;
+        }
+        let name = self.resolve_method_name(*method)?;
+        let entry = radix_intrinsics::lookup_method_for_type(
+            self.types.get(self.method_receiver_payload_id(base_ty)),
+            name,
+            args.len(),
+        )?;
+        if !matches!(entry.mir_kind, radix_intrinsics::IntrinsicMirKind::TensorSliceView) {
+            return None;
+        }
+        let res_payload = self.types.peel_access_marker(expr.ty?).1;
+        let Type::Tensor(res_elem, _) = self.normalized_type(res_payload) else {
+            return None;
+        };
+        if !self.types.equals(*base_elem, *res_elem) {
+            return None;
+        }
+        let extents = self.tensor_literal_extents(expr.ty)?;
+        let [extent] = extents.as_slice() else {
+            return None;
+        };
+        let extent = u8::try_from(*extent).ok()?;
+        matches!(extent, 2 | 3 | 4).then_some((base.as_ref(), &args[0].expr, extent))
+    }
+
     /// Lower `window ⇇ value` for a contiguous host window as the fused
     /// `TensorSliceView(base, leading index, leading extent, value)` call.
     ///
@@ -125,7 +191,8 @@ impl FunctionBuilder<'_> {
     /// a zero-argument `view` spans the whole base from index 0, so its leading extent is the
     /// base's literal leading axis, or zero when that axis is not literal (the runtime then
     /// bounds the source by the base's length alone). The base, the index and the value are
-    /// evaluated in that order, once each. Kernel bodies keep the window refusal.
+    /// evaluated in that order, once each. Kernel bodies keep the window refusal except for
+    /// an admitted direct rank-1 `slice<size N>(off) ⇇ vector<T, [N]>` bridge (`N ∈ {2, 3, 4}`).
     pub(super) fn lower_tensor_window_copy_into(
         &mut self,
         target: &HirExpression,
@@ -133,6 +200,34 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         if self.device.role == Some(MirDeviceRole::Kernel) || self.is_device_lowering() {
+            if let Some((base, offset_expr, extent)) = self.direct_kernel_slice_vector_parts(target)
+                && let Some(val_ty) = value.ty
+                && let Type::Vector(vec_elem, vec_width) = self
+                    .normalized_type(self.types.peel_access_marker(val_ty).1)
+                    .clone()
+                && radix_semantic::literal_vector_width(vec_width, self.types) == Some(extent)
+                && let Some(target_ty) = target.ty
+                && let Type::Tensor(base_elem, _) = self
+                    .normalized_type(self.types.peel_access_marker(target_ty).1)
+                    .clone()
+                && self.types.equals(base_elem, vec_elem)
+            {
+                let base_operand = self.lower_expr_value(base)?;
+                let offset_operand = self.lower_expr_value(offset_expr)?;
+                let value_operand = self.lower_expr_value(value)?;
+                let vacuum = self.expr_ty(expr)?;
+                return Some(self.runtime_call_value(
+                    MirIntrinsic::Collection(MirCollectionOp::TensorSliceVectorStore),
+                    vec![
+                        base_operand,
+                        offset_operand,
+                        MirOperand::Constant(MirConstant::Int(i64::from(extent))),
+                        value_operand,
+                    ],
+                    vacuum,
+                    expr.span,
+                ));
+            }
             self.refuse_tensor_window(target.span, true);
             return None;
         }
@@ -2150,3 +2245,7 @@ fn tensor_bracket_index_has_range(index: &HirExpression) -> bool {
 #[cfg(test)]
 #[path = "window_guard_test.rs"]
 mod window_guard_test;
+
+#[cfg(test)]
+#[path = "kernel_vector_slice_test.rs"]
+mod kernel_vector_slice_test;

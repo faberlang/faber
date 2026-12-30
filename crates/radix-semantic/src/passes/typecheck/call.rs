@@ -3072,24 +3072,42 @@ impl TypeChecker<'_> {
         // inference-shaped target, the source is checked first, as a plain read,
         // and becomes the window's expected tensor type.
         let mut source_ty = None;
+        let mut expected_target_from_source = None;
+        let mut kernel_vector_slice_candidate = false;
         if let Some(receiver_ty) = self.check_open_window_receiver(target) {
             let receiver_ty = self.value_carrier_type(receiver_ty);
             if crate::tensor_bracket::is_tensor_type(self.types, receiver_ty)
                 && self.is_open_view_window(target)
             {
-                source_ty = Some(self.check_expr(value));
+                let checked = self.check_expr(value);
+                source_ty = Some(checked);
+                expected_target_from_source = Some(checked);
             }
+        } else if self.body.posture.is_nucleum_entry()
+            && self.is_kernel_vector_slice_target_candidate(target)
+        {
+            source_ty = Some(self.check_expr(value));
+            kernel_vector_slice_candidate = source_ty.is_some_and(|ty| {
+                let resolved_val = self.value_carrier_type(ty);
+                let (_, payload_val) = self.types.peel_access_marker(resolved_val);
+                matches!(self.types.get(payload_val), Type::Vector(_, _))
+            });
         }
 
         // A field target goes through the lvalue rules (privacy and `fixum`
         // field modifiers); every other target is typed as a plain read.
+        let saved_admit = self.expr_handoff.admit_kernel_vector_slice_expr;
+        if kernel_vector_slice_candidate {
+            self.expr_handoff.admit_kernel_vector_slice_expr = Some(target.id);
+        }
         let target_ty = if matches!(target.kind, HirExpressionKind::Field(..)) {
             self.check_lvalue(target)
-        } else if let Some(source_ty) = source_ty {
-            self.check_expr_with_expected(target, Some(source_ty))
+        } else if let Some(expected_ty) = expected_target_from_source {
+            self.check_expr_with_expected(target, Some(expected_ty))
         } else {
             self.check_expr(target)
         };
+        self.expr_handoff.admit_kernel_vector_slice_expr = saved_admit;
         let resolved = self.value_carrier_type(target_ty);
 
         if self.is_unresolved(resolved) {
@@ -3169,6 +3187,24 @@ impl TypeChecker<'_> {
         if resolved_value == self.error_type {
             return CopyIntoDecision::Checked(self.error_type);
         }
+        if kernel_vector_slice_candidate
+            && matches!(
+                self.types
+                    .get(self.types.peel_access_marker(resolved_value).1),
+                Type::Vector(_, _)
+            )
+            && let Some(bridge_ty) = self.check_collection_family_bridge_conversion(
+                self.types.peel_access_marker(resolved_value).1,
+                self.types.peel_access_marker(resolved).1,
+                None,
+                value.span,
+            )
+        {
+            if bridge_ty == self.error_type {
+                return CopyIntoDecision::Checked(self.error_type);
+            }
+            return CopyIntoDecision::Checked(vacuum);
+        }
         if !self.is_unresolved(resolved_value)
             && !self.is_infer(resolved_value)
             && !crate::tensor_bracket::is_tensor_type(self.types, resolved_value)
@@ -3236,6 +3272,33 @@ impl TypeChecker<'_> {
             .map_or(surface, str::to_owned);
         radix_intrinsics::IntrinsicId::from_canonical_key(&canonical)
             == Some(radix_intrinsics::IntrinsicId::View)
+    }
+
+    /// Whether `target` is a direct rank-1 `slice<size N>(off)` candidate whose
+    /// source value should be checked first so kernel slice↔vector bridges avoid
+    /// eager `E1847`.
+    fn is_kernel_vector_slice_target_candidate(&self, target: &HirExpression) -> bool {
+        let HirExpressionKind::MethodCall(receiver, _, type_args, args, _) = &target.kind else {
+            return false;
+        };
+        if args.len() != 1 || type_args.len() != 1 {
+            return false;
+        }
+        let HirExpressionKind::Path(def_id) = &receiver.kind else {
+            return false;
+        };
+        if self.access_state.kernel_slice_bindings.contains(def_id) {
+            return false;
+        }
+        let Some(info) = self.lookup_binding(*def_id) else {
+            return false;
+        };
+        let resolved = self.resolve_inferred_type(info.ty);
+        let (_, payload) = self.types.peel_access_marker(resolved);
+        let Type::Tensor(_, shape) = self.types.get(payload) else {
+            return false;
+        };
+        super::expr::tensor_shape_rank(self.types, *shape) == Some(1)
     }
 
     /// The source type of `target ⇇ value`, checking the value only when an open
