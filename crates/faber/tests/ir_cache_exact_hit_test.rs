@@ -1132,10 +1132,10 @@ fn w0046_warning_bearing_exact_hit_incremental_skip_and_corrupt_replay_recovery(
     fs::create_dir_all(&src).unwrap();
     fs::write(
         pkg.join("faber.toml"),
-        "[package]\nname = \"w0046pkg\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[check]\ncomplexity-budget = 0\n",
+        "[package]\nname = \"w0046pkg\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[check]\ncomplexity-budget = 1\n",
     )
     .unwrap();
-    let shared_src = "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base(signed n) → signed {\n  if n ≻ 0 { return n + 1 }\n  if n ≺ 0 { return n - 1 }\n  return 2\n}\n";
+    let shared_src = "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base(signed n) → signed {\n  mut signed out ← 2\n  if n ≻ 0 { out ← n + 1 }\n  if n ≺ 0 { out ← n - 1 }\n  return out\n}\n";
     let left_src = "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn left_val() → signed { return shared.base(2) + 1 }\n";
     let right_src = "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn right_val() → signed { return shared.base(3) + 3 }\n";
     let main_src = "+++\nlocale = \"en\"\n+++\n\nimport from \"./left\" let left\nimport from \"./right\" let right\nimport from \"norma:console\" let console\nmain {\n  let signed total ← left.left_val() + right.right_val()\n  console.print(\"§\"(total))\n}\n";

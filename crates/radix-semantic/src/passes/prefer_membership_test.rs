@@ -547,10 +547,11 @@ fn prefer_membership_respects_import_target_aliases() {
 #[test]
 fn prefer_membership_is_independent_of_complexity_budget_w0046() {
     let source = r#"fn small(string s) → bool {
+    mut bool out ← false
     if s ≡ "true" or s ≡ "1" {
-        return true
+        out ← true
     }
-    return false
+    return out
 }
 "#;
     let mut high_budget = PassConfig::for_checking();
@@ -565,7 +566,7 @@ fn prefer_membership_is_independent_of_complexity_budget_w0046() {
     );
 
     let mut low_budget = PassConfig::for_checking();
-    low_budget.complexity_budget = Some(0);
+    low_budget.complexity_budget = Some(1);
     let low_fixture = analyze_en_with_config(source, low_budget);
     assert_eq!(membership_warnings(&low_fixture).len(), 1);
     assert!(

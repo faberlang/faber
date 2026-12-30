@@ -934,7 +934,7 @@ plus `--width N` (`[format] width = N`; unwrapped when omitted):
 | Code | Scope / Trigger |
 | --- | --- |
 | `W0039` | Unbounded `string` scalar indexing (walks UTF-8, traps on non-ASCII) |
-| `W0046` | Nesting-weighted cognitive complexity above budget (default `12`, `[check] complexity-budget`) |
+| `W0046` | Nesting-weighted cognitive complexity above budget (default `12`, `[check] complexity-budget`, `0` disables) |
 | `W0055` | Escaped `\"` inside `"…"` (use `«…»`) |
 | `W0059` | Retired import binding syntax |
 | `W0064` | Deprecated I/O keyword (`print`/`write`/`warn`/`debug`/`read line`) |

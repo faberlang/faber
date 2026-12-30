@@ -387,13 +387,15 @@ pub struct ManifestDispatch {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct ManifestCheck {
-    /// Cyclomatic-complexity warning budget for `faber check`; `None`
-    /// leaves the baked driver default in place.
+    /// Cognitive-complexity warning budget (`W0046`) for `faber check`; `None`
+    /// leaves the baked driver default in place, and `0` disables `W0046` for
+    /// non-kernel functions.
     pub complexity_budget: Option<u32>,
 
-    /// Advisory kernel-entry complexity warning budget for `faber check`
-    /// (kernel functions); `None` leaves the baked kernel default in
-    /// place. Warns only; never gates kernel admission.
+    /// Advisory kernel-entry complexity warning budget (`W0046`) for
+    /// `faber check` (kernel functions); `None` leaves the baked kernel
+    /// default in place, and `0` disables `W0046` for kernel functions.
+    /// Warns only; never gates kernel admission.
     pub kernel_complexity_budget: Option<u32>,
 
     /// Advisory line budget for top-of-file header comments (`W0070`); `None`

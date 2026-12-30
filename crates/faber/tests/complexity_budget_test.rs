@@ -134,22 +134,29 @@ fn check_complexity_budget_silent_at_higher_budget() {
 }
 
 #[test]
+fn check_complexity_budget_zero_disables_w0046() {
+    let package = budget_fixture_package("zero");
+    let (_, stderr, code) = run_faber_check(&["check", "--complexity-budget", "0"], &package);
+    assert_eq!(code, Some(0), "check must stay green:\n{stderr}");
+    // Budget 0 disables W0046 for regular functions (branchy 13 and steady 12).
+    assert_eq!(warn_count(&stderr), 0, "stderr:\n{stderr}");
+}
+
+#[test]
 fn check_complexity_budget_invalid_values_fail_with_clap_standard_error() {
     let package = budget_fixture_package("invalid");
-    for invalid in ["0", "abc"] {
-        let (_, stderr, code) =
-            run_faber_check(&["check", "--complexity-budget", invalid], &package);
-        assert_ne!(code, Some(0), "budget {invalid} must be rejected");
-        assert_eq!(
-            code,
-            Some(64),
-            "clap usage error exit for {invalid}:\n{stderr}"
-        );
-        assert!(
-            stderr.contains("invalid value") && stderr.contains("--complexity-budget"),
-            "clap standard error text expected for {invalid}:\n{stderr}"
-        );
-    }
+    let invalid = "abc";
+    let (_, stderr, code) = run_faber_check(&["check", "--complexity-budget", invalid], &package);
+    assert_ne!(code, Some(0), "budget {invalid} must be rejected");
+    assert_eq!(
+        code,
+        Some(64),
+        "clap usage error exit for {invalid}:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("invalid value") && stderr.contains("--complexity-budget"),
+        "clap standard error text expected for {invalid}:\n{stderr}"
+    );
 }
 
 /// Two standalone assigning `if`s: score 2.
@@ -291,7 +298,7 @@ fn check_kernel_complexity_budget_is_independent_on_the_stdin_route() {
         "the ordinary budget reached only the host function:\n{stderr}"
     );
 
-    // Both layers at 1 warn once per over-budget function.
+    // Both layers at tight budgets warn once per over-budget function.
     let (_, stderr, code) = run_faber_check_stdin(
         &[
             "check",
@@ -307,6 +314,49 @@ fn check_kernel_complexity_budget_is_independent_on_the_stdin_route() {
         warn_count(&stderr),
         2,
         "both budgets warn their own function:\n{stderr}"
+    );
+
+    // Zero disables only its own tier.
+    let (_, stderr, code) = run_faber_check_stdin(
+        &[
+            "check",
+            "--kernel-complexity-budget",
+            "0",
+            "--complexity-budget",
+            "1",
+        ],
+        STDIN_KERNEL_FAB,
+    );
+    assert_eq!(code, Some(0), "check must stay green:\n{stderr}");
+    assert_eq!(
+        warn_count(&stderr),
+        1,
+        "kernel budget 0 disables W0046 on the kernel only:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("`host_helper`") && !stderr.contains("`bump`"),
+        "only the host function should warn:\n{stderr}"
+    );
+
+    let (_, stderr, code) = run_faber_check_stdin(
+        &[
+            "check",
+            "--kernel-complexity-budget",
+            "2",
+            "--complexity-budget",
+            "0",
+        ],
+        STDIN_KERNEL_FAB,
+    );
+    assert_eq!(code, Some(0), "check must stay green:\n{stderr}");
+    assert_eq!(
+        warn_count(&stderr),
+        1,
+        "ordinary budget 0 disables W0046 on the host only:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("`bump`") && !stderr.contains("`host_helper`"),
+        "only the kernel function should warn:\n{stderr}"
     );
 }
 

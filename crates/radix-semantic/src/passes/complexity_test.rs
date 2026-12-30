@@ -828,17 +828,55 @@ fn over_budget_top_arg_ranks_category_contributors() {
 }
 
 #[test]
-fn zero_budget_finding_attributes_none_for_a_decision_free_body() {
-    // A zero budget warns for every considered body; a score-0 body has no
-    // decision point to attribute, and the arg still renders.
-    let (module, interner) = module_with_function("plain", block(vec![lit()]));
-    let findings = complexity(&module, &interner, 0, DEFAULT_KERNEL_COMPLEXITY_BUDGET);
-    assert_eq!(findings.len(), 1);
-    let finding = find_complexity_warning(&findings);
-    for (locale, expected) in [("en", "none"), ("fr", "aucune"), ("la", "nullae")] {
-        let message = render_finding(finding, locale);
-        assert!(message.contains(expected), "{locale}: {message}");
-    }
+fn zero_budget_disables_w0046_for_regular_and_kernel_tiers_independently() {
+    // A zero budget disables W0046 for its tier without affecting the other.
+    let (plain_module, plain_interner) = module_with_function("plain", block(vec![lit()]));
+    assert!(
+        complexity(
+            &plain_module,
+            &plain_interner,
+            0,
+            DEFAULT_KERNEL_COMPLEXITY_BUDGET
+        )
+        .is_empty(),
+        "zero regular budget disables W0046 on decision-free body"
+    );
+
+    let (branchy_module, branchy_interner) =
+        module_with_function("branchy", block(if_branches(13)));
+    assert!(
+        complexity(
+            &branchy_module,
+            &branchy_interner,
+            0,
+            DEFAULT_KERNEL_COMPLEXITY_BUDGET
+        )
+        .is_empty(),
+        "zero regular budget disables W0046 on over-budget regular body"
+    );
+    assert_eq!(
+        complexity(&branchy_module, &branchy_interner, 1, 0).len(),
+        1,
+        "zero kernel budget must not disable regular W0046"
+    );
+
+    let (kernel_module, kernel_interner) =
+        module_with_function_selected("dense_kernel", kernel_body(3), true);
+    assert!(
+        complexity(
+            &kernel_module,
+            &kernel_interner,
+            DEFAULT_COMPLEXITY_BUDGET,
+            0
+        )
+        .is_empty(),
+        "zero kernel budget disables W0046 on over-budget kernel body"
+    );
+    assert_eq!(
+        complexity(&kernel_module, &kernel_interner, 0, 1).len(),
+        1,
+        "zero regular budget must not disable kernel W0046"
+    );
 }
 
 #[test]

@@ -560,10 +560,12 @@ pub struct PassConfig {
     /// `None` supplies no configured templates; analysis does not resolve files.
     pub import_path_templates: Option<BTreeMap<String, String>>,
     /// Advisory cognitive-complexity budget per non-kernel function; `None`
-    /// selects `passes::complexity::DEFAULT_COMPLEXITY_BUDGET`. Used only with lint.
+    /// selects `passes::complexity::DEFAULT_COMPLEXITY_BUDGET`, and `Some(0)`
+    /// disables `W0046` for non-kernel functions. Used only with lint.
     pub complexity_budget: Option<u32>,
     /// Separate advisory budget for kernel entries; `None` selects
-    /// `passes::complexity::DEFAULT_KERNEL_COMPLEXITY_BUDGET`. Used only with lint,
+    /// `passes::complexity::DEFAULT_KERNEL_COMPLEXITY_BUDGET`, and `Some(0)`
+    /// disables `W0046` for kernel functions. Used only with lint,
     /// warns without gating kernel admission.
     pub kernel_complexity_budget: Option<u32>,
     /// Advisory line budget for top-of-file header comments (`W0070`); `None`
