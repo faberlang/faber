@@ -625,3 +625,92 @@ fn hosted_plugins_teardown_tracks_lifecycle_and_isolates_sessions() {
             .contains("capacity")
     );
 }
+
+#[test]
+fn pool_close_reports_active_tool_and_denies_post_close_admission() {
+    let dispatch = CliDispatch::new(Server::new(ServerConfig::default()));
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let (finished_tx, finished_rx) = mpsc::channel();
+    let runs = Arc::new(AtomicUsize::new(0));
+    dispatch.register_tool(Arc::new(Blocking {
+        entered: entered_tx,
+        released: Mutex::new(release_rx),
+        finished: finished_tx,
+        runs: Arc::clone(&runs),
+    }));
+    dispatch.register_tool(Arc::new(Echo));
+    let pool = HostedPluginPool::new(1, 2, 4, 2048);
+    let host = Arc::new(HostedPlugins::new(
+        dispatch,
+        Arc::new(faber::leaf::LeafDispatch),
+        pool.clone(),
+    ));
+
+    let active_host = Arc::clone(&host);
+    let active = std::thread::spawn(move || {
+        request(
+            active_host,
+            TASKS_SUBMIT_ROUTE,
+            json!({"calls":[{"id":"active","name":"blocking"}]}),
+        )
+    });
+    entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    assert_eq!(pool.close(), 1);
+    assert_eq!(pool.outstanding(), 1);
+
+    let batch_denied = request(
+        Arc::clone(&host) as Arc<dyn HostDispatch>,
+        TASKS_SUBMIT_ROUTE,
+        json!({"calls":[{"id":"post-close","name":"echo","arguments":{"text":"no"}}]}),
+    );
+    assert_eq!(batch_denied["results"][0]["is_error"], true);
+    assert!(
+        batch_denied["results"][0]["output"]
+            .as_str()
+            .unwrap()
+            .contains("closed"),
+        "expected closed error on batch submit, got: {batch_denied}"
+    );
+
+    let mut direct = faber::frame::sermo_open_with_dispatch(
+        TOOLS_CALL_ROUTE,
+        Arc::clone(&host) as Arc<dyn HostDispatch>,
+    );
+    faber::frame::sermo_set_opener(
+        &mut direct,
+        Valor::Textus(json!({"name":"echo","arguments":{"text":"no"}}).to_string()),
+    );
+    let direct_text = faber::frame::sermo_materialize_textus(&mut direct);
+    assert!(
+        direct_text.contains("closed"),
+        "expected closed error on tools/call, got: {direct_text}"
+    );
+
+    release_tx.send(()).unwrap();
+    finished_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    let active_result = active.join().unwrap();
+    assert_eq!(active_result["results"][0]["output"], "finished");
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while pool.outstanding() != 0 && std::time::Instant::now() < deadline {
+        std::thread::yield_now();
+    }
+    assert_eq!(pool.outstanding(), 0);
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+    let still_denied = request(
+        host as Arc<dyn HostDispatch>,
+        TASKS_SUBMIT_ROUTE,
+        json!({"calls":[{"id":"after-release","name":"blocking"}]}),
+    );
+    assert_eq!(still_denied["results"][0]["is_error"], true);
+    assert!(
+        still_denied["results"][0]["output"]
+            .as_str()
+            .unwrap()
+            .contains("closed")
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+}
