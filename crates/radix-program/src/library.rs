@@ -55,7 +55,7 @@ pub struct LockedLibraryPackage {
 /// a nonempty provider and module path and an existing `.fab` path; existence alone does not
 /// prove that the path is a regular file, is readable, or contains valid source. Public fields
 /// and [`Self::new`] allow unchecked records. The cache keys by provider and segments, not path.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ResolvedLibraryModule {
     /// Provider key from the import, such as `norma`; not necessarily the manifest package name.
     pub package: String,
