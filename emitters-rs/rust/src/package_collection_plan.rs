@@ -228,6 +228,7 @@ fn register_provider_tree<'a>(
     provider: &'a LoadedProvider,
     segments: Vec<String>,
     identity: Option<ProviderId>,
+    relocations: &crate::package::NormaModuleRelocations,
     local_module_segments: &FxHashSet<Vec<String>>,
     external_plan: &BTreeMap<Vec<String>, Vec<String>>,
     seen_segments: &mut BTreeSet<Vec<String>>,
@@ -251,12 +252,14 @@ fn register_provider_tree<'a>(
         let LoadedProviderEntry::Unit(nested) = entry else {
             continue;
         };
-        let nested_segments = crate::package::nested_provider_module_segments(nested_key);
+        let nested_segments =
+            crate::package::nested_provider_module_segments(nested_key, relocations);
         let nested_identity = provider_identity_from_key(nested_key);
         register_provider_tree(
             nested,
             nested_segments,
             nested_identity,
+            relocations,
             local_module_segments,
             external_plan,
             seen_segments,
@@ -352,7 +355,7 @@ pub(crate) fn plan(
     package: &EmitterPackage,
     units: &[LoadedUnit],
     by_source: &FxHashMap<&str, usize>,
-    console_module: Option<&str>,
+    relocations: &crate::package::NormaModuleRelocations,
     external_plan: &BTreeMap<Vec<String>, Vec<String>>,
 ) -> Result<CollectionCarrierPlan, CodegenError> {
     let mut shared: Vec<bool> = units
@@ -374,7 +377,7 @@ pub(crate) fn plan(
     let mut providers: BTreeMap<Vec<String>, ProviderNode<'_>> = BTreeMap::new();
     for (module, unit) in package.modules.iter().zip(units) {
         for spec in &module.providers {
-            let segments = crate::package::provider_module_segments(spec, console_module);
+            let segments = crate::package::provider_module_segments(spec, relocations);
             if segments.is_empty() {
                 continue;
             }
@@ -398,6 +401,7 @@ pub(crate) fn plan(
                 carried,
                 segments,
                 identity,
+                relocations,
                 &local_module_segments,
                 external_plan,
                 &mut seen_segments,
@@ -462,7 +466,7 @@ pub(crate) fn plan(
                         continue;
                     }
                     let target_segments =
-                        crate::package::provider_module_segments(spec, console_module);
+                        crate::package::provider_module_segments(spec, relocations);
                     let target_identity = canonical_provider_identity(&spec.provider, &spec.module);
                     resolve_provider_target(
                         idx,
@@ -551,7 +555,8 @@ pub(crate) fn plan(
                 });
                 continue;
             };
-            let target_segments = crate::package::nested_provider_module_segments(path);
+            let target_segments =
+                crate::package::nested_provider_module_segments(path, relocations);
             let target_identity = provider_identity_from_key(path);
             resolve_provider_target(
                 caller_idx,

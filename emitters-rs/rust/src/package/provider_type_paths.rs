@@ -18,6 +18,7 @@ fn record_mount(mounts: &mut Mounts, identity: ProviderId, path: Vec<String>) {
 
 fn collect_nested_mounts(
     provider: &LoadedProvider,
+    relocations: &NormaModuleRelocations,
     mounts: &mut Mounts,
     external_plan: &external_norma::Plan,
     visited: &mut FxHashSet<*const LoadedProvider>,
@@ -40,18 +41,18 @@ fn collect_nested_mounts(
                 .map(str::to_owned)
                 .collect(),
         );
-        let path = nested_provider_module_segments(key);
+        let path = nested_provider_module_segments(key, relocations);
         if provider_generates_rust_module(nested) || external_plan.contains_key(&path) {
             record_mount(mounts, identity, path);
         }
-        collect_nested_mounts(nested, mounts, external_plan, visited);
+        collect_nested_mounts(nested, relocations, mounts, external_plan, visited);
     }
 }
 
 pub(super) fn package_provider_mounts(
     package: &EmitterPackage,
     units: &[LoadedUnit],
-    console_module: Option<&str>,
+    relocations: &NormaModuleRelocations,
     external_plan: &external_norma::Plan,
 ) -> Mounts {
     let mut mounts = Mounts::new();
@@ -61,7 +62,7 @@ pub(super) fn package_provider_mounts(
             let Some(provider) = find_carried_provider(&unit.provider_units, spec) else {
                 continue;
             };
-            let path = provider_module_segments(spec, console_module);
+            let path = provider_module_segments(spec, relocations);
             if provider_generates_rust_module(provider) || external_plan.contains_key(&path) {
                 record_mount(
                     &mut mounts,
@@ -69,7 +70,13 @@ pub(super) fn package_provider_mounts(
                     path,
                 );
             }
-            collect_nested_mounts(provider, &mut mounts, external_plan, &mut visited);
+            collect_nested_mounts(
+                provider,
+                relocations,
+                &mut mounts,
+                external_plan,
+                &mut visited,
+            );
         }
     }
     mounts

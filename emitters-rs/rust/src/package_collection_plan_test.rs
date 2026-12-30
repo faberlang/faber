@@ -934,7 +934,7 @@ fn shared_alias_mutation_across_provider_call_and_return_executes() {
     );
     let by_source = source_index(&pkg);
     let units = vec![main_unit];
-    let planned = plan(&pkg, &units, &by_source, None, &BTreeMap::new()).expect("plan");
+    let planned = plan(&pkg, &units, &by_source, &BTreeMap::new(), &BTreeMap::new()).expect("plan");
     assert_eq!(planned.modules, vec![true]);
     assert_eq!(planned.providers.get(&vec!["lib".to_owned()]), Some(&true));
 
@@ -1059,7 +1059,7 @@ fn multiple_consumers_of_one_provider_share_single_decision() {
         ],
     );
     let by_source = source_index(&pkg);
-    let planned = plan(&pkg, &units, &by_source, None, &BTreeMap::new()).expect("plan");
+    let planned = plan(&pkg, &units, &by_source, &BTreeMap::new(), &BTreeMap::new()).expect("plan");
     assert_eq!(planned.modules, vec![true, true]);
     assert_eq!(planned.providers.get(&vec!["lib".to_owned()]), Some(&true));
 
@@ -1111,7 +1111,7 @@ fn transitive_provider_propagation_forward_and_reverse() {
         &fwd_pkg,
         &fwd_units,
         &source_index(&fwd_pkg),
-        None,
+        &BTreeMap::new(),
         &BTreeMap::new(),
     )
     .expect("forward plan");
@@ -1161,7 +1161,7 @@ fn transitive_provider_propagation_forward_and_reverse() {
         &rev_pkg,
         &rev_units,
         &source_index(&rev_pkg),
-        None,
+        &BTreeMap::new(),
         &BTreeMap::new(),
     )
     .expect("reverse plan");
@@ -1213,7 +1213,7 @@ fn matching_plain_shared_and_disconnected_plain_cases() {
         &plain_pkg,
         &plain_units,
         &source_index(&plain_pkg),
-        None,
+        &BTreeMap::new(),
         &BTreeMap::new(),
     )
     .expect("plain plan");
@@ -1259,7 +1259,7 @@ fn matching_plain_shared_and_disconnected_plain_cases() {
         &shared_pkg,
         &shared_units,
         &source_index(&shared_pkg),
-        None,
+        &BTreeMap::new(),
         &BTreeMap::new(),
     )
     .expect("shared plan");
@@ -1295,7 +1295,7 @@ fn retains_refusal_for_unprovable_and_external_norma_boundaries() {
         &missing_pkg,
         &missing_units,
         &source_index(&missing_pkg),
-        None,
+        &BTreeMap::new(),
         &BTreeMap::new(),
     )
     .err()
@@ -1341,7 +1341,7 @@ fn retains_refusal_for_unprovable_and_external_norma_boundaries() {
         &failed_pkg,
         &failed_units,
         &source_index(&failed_pkg),
-        None,
+        &BTreeMap::new(),
         &BTreeMap::new(),
     )
     .err()
@@ -1408,7 +1408,7 @@ fn retains_refusal_for_unprovable_and_external_norma_boundaries() {
         &colliding_pkg,
         &colliding_units,
         &source_index(&colliding_pkg),
-        None,
+        &BTreeMap::new(),
         &BTreeMap::new(),
     )
     .err()
@@ -1453,7 +1453,7 @@ fn retains_refusal_for_unprovable_and_external_norma_boundaries() {
         &local_collision_pkg,
         &local_collision_units,
         &source_index(&local_collision_pkg),
-        None,
+        &BTreeMap::new(),
         &BTreeMap::new(),
     )
     .err()
@@ -1494,7 +1494,7 @@ fn retains_refusal_for_unprovable_and_external_norma_boundaries() {
         &ext_pkg,
         &ext_shared_units,
         &source_index(&ext_pkg),
-        None,
+        &BTreeMap::new(),
         &external_plan,
     )
     .err()
@@ -1524,7 +1524,7 @@ fn retains_refusal_for_unprovable_and_external_norma_boundaries() {
         &ext_pkg,
         &ext_plain_units,
         &source_index(&ext_pkg),
-        None,
+        &BTreeMap::new(),
         &external_plan,
     )
     .expect("external Norma matching plain carrier succeeds");
