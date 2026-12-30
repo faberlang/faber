@@ -750,7 +750,15 @@ fn emit_array_extremum_opt(mut es.FnState st, mb.WasmModule mod, string ekind, b
     st.op(binary.OP_END)
 }
 
-fn emit_array_contains_aggregate(mut es.FnState st, mb.WasmModule mod) → void {
+fn emit_array_contains_elem_eq(mut es.FnState st, mb.WasmModule mod, string ekind) → void {
+    switch ekind {
+        case "string", "cursor-string" { st.call(mod.imp_text_eq) }
+        case "bool" { st.op(binary.OP_I32_EQ) }
+        default { st.call(mod.imp_aggregate_eq) }
+    }
+}
+
+fn emit_array_contains_aggregate(mut es.FnState st, mb.WasmModule mod, string ekind) → void {
     let signed needle_loc ← st.alloc_local(-1, binary.VAL_I32)
     let signed arr_loc ← st.alloc_local(-1, binary.VAL_I32)
     let signed len_loc ← st.alloc_local(-1, binary.VAL_I64)
@@ -780,7 +788,7 @@ fn emit_array_contains_aggregate(mut es.FnState st, mb.WasmModule mod) → void 
     st.call(mod.imp_array_get)
     st.op(binary.OP_I32_WRAP_I64)
     st.local_get(needle_loc)
-    st.call(mod.imp_aggregate_eq)
+    emit_array_contains_elem_eq(mut st, mod, ekind)
     st.op(binary.OP_IF)
     st.op(binary.BLOCK_VOID)
     st.i32_const(1)
@@ -894,7 +902,7 @@ fn emit_array_method_call(
             case "inanis", "vacua", "is_empty" { st.call(mod.imp_array_is_empty) }
             case "continet", "contains" {
                 if et.is_handle_kind(ekind) {
-                    emit_array_contains_aggregate(mut st, mod)
+                    emit_array_contains_aggregate(mut st, mod, ekind)
                 }
                 else {
                     st.call(when is_f64 then mod.imp_array_contains_f64 else mod.imp_array_contains)
