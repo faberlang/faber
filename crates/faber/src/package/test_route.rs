@@ -215,6 +215,91 @@ pub fn discover_package_tests_parse_only(
     )
 }
 
+/// Construct manifest-less analysis seams that never probe or validate `faber.toml`.
+fn no_package_analysis_seams() -> radix::program::analyze::AnalysisSeams {
+    radix::program::analyze::AnalysisSeams {
+        locale_loader: no_package_locale_loader,
+        manifest_validator: |_| Ok(()),
+        resolver_for_package: |config, _| Ok(super::library_resolver_from_config(config)),
+    }
+}
+
+fn no_package_locale_loader(
+    _path: &Path,
+    locale: Option<&str>,
+) -> Result<Option<radix::module::locale::LocalePack>, Box<Diagnostic>> {
+    match locale.map(str::trim).filter(|locale| !locale.is_empty()) {
+        Some(locale) => super::embedded_conversion_locale_pack(locale).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Discover and parse test-bearing units for one standalone `--no-package` file without
+/// discovering or reading any manifest.
+///
+/// # Errors
+/// Returns I/O, frontmatter, locale, or lex/parse diagnostics.
+pub fn discover_no_package_tests_parse_only(
+    config: &Config,
+    input: &Path,
+) -> Result<ParsedTestInventory, Vec<Diagnostic>> {
+    let input = super::absolutize_path(input);
+    let spec = radix::program::discovery::standalone_spec_for_file(&input);
+    radix::program::test_list::discover_package_tests_parse_only_for_spec(
+        config,
+        spec,
+        None,
+        TestDiscoveryScope::SingleFile,
+        &no_package_analysis_seams(),
+    )
+}
+
+/// Analyze one standalone `--no-package` file and its `+++ faber test` section without
+/// discovering or reading any manifest.
+///
+/// # Errors
+/// Returns loading, frontmatter, locale, semantic, or deadline diagnostics.
+pub fn analyze_no_package_for_tests(
+    config: &Config,
+    input: &Path,
+) -> Result<AnalyzedProgram, Vec<Diagnostic>> {
+    let input = super::absolutize_path(input);
+    let spec = radix::program::discovery::standalone_spec_for_file(&input);
+    let resolver = super::library_resolver_from_config(config);
+    let config = config.clone();
+    let descent_input = input.clone();
+    let result = run_with_analyze_budget(PACKAGE_TEST_ANALYZE_BUDGET, move || {
+        radix::program::analyze::analyze_package_spec_for_tests_with_scope(
+            &config,
+            spec,
+            &resolver,
+            None,
+            TestDiscoveryScope::SingleFile,
+            &no_package_analysis_seams(),
+        )
+    });
+    match result {
+        Ok(value) => value,
+        Err(()) => {
+            let paths = if is_proba_source_path(&descent_input) {
+                vec![descent_input.display().to_string()]
+            } else {
+                Vec::new()
+            };
+            let descent = TestRouteDescent {
+                input: descent_input.display().to_string(),
+                include: Vec::new(),
+                selected: paths.clone(),
+                discovered: paths,
+            };
+            Err(vec![bounded_analyze_diagnostic(
+                PACKAGE_TEST_ANALYZE_BUDGET,
+                &descent,
+            )])
+        }
+    }
+}
+
 fn analyze_package_for_tests_with_budget_and_scope(
     config: &Config,
     input: &Path,

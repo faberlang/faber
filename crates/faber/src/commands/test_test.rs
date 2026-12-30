@@ -865,3 +865,212 @@ test "unselected" { assert unknown_value ≡ 3 }
     );
     assert!(matches!(result, Err(super::SourceRunError::Frontend(_))));
 }
+
+fn no_package_test_config() -> Config {
+    let (config, _) = faber_cli::package::no_package_config_with_locale(
+        radix::module::codegen::Target::MirClif,
+        None,
+        None,
+    )
+    .expect("no-package config");
+    config
+}
+
+#[test]
+fn no_package_co_located_test_section_lists_runs_fails_filters_and_ignores_manifest() {
+    let dir = standalone_temp_dir("no-package-test-section");
+    // Place an invalid faber.toml right beside the standalone files to prove --no-package never reads it.
+    fs::write(dir.path().join("faber.toml"), "invalid = [[[\n").expect("broken manifest");
+    // Also place a broken sibling file to prove --no-package never walks siblings.
+    fs::write(dir.path().join("sibling_broken.fab"), "fn broken( {\n").expect("broken sibling");
+
+    let smoke = dir.path().join("smoke.fab");
+    fs::write(
+        &smoke,
+        r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+fn twice(i32 n) → i32 {
+    return n + n
+}
+
++++ faber test
+test "doubled" {
+    assert twice(3) ≡ 6
+}
+"#,
+    )
+    .expect("smoke.fab");
+
+    let config = no_package_test_config();
+    let list_opts = super::TestRunOptions {
+        list: true,
+        jobs: 1,
+        ..super::TestRunOptions::default()
+    };
+    let (listed, _) =
+        super::run_no_package_file_with_options(&config, &smoke, &list_opts, false, false)
+            .expect("no-package --list succeeds");
+    assert_eq!(listed.results.len(), 1, "{listed:?}");
+    assert_eq!(listed.results[0].name, "doubled");
+    assert_eq!(
+        listed.results[0].unit_path,
+        dir.path().join("smoke.fab::test")
+    );
+
+    let run_opts = super::TestRunOptions {
+        jobs: 1,
+        ..super::TestRunOptions::default()
+    };
+    let (passed, _) =
+        super::run_no_package_file_with_options(&config, &smoke, &run_opts, false, false)
+            .expect("no-package run succeeds");
+    assert_eq!(passed.passed(), 1, "{passed:?}");
+    assert_eq!(passed.failed(), 0, "{passed:?}");
+    assert_eq!(
+        passed.results[0].unit_path,
+        dir.path().join("smoke.fab::test")
+    );
+
+    // Filtered-out case preserves empty-run semantics.
+    let filter_opts = super::TestRunOptions {
+        filters: vec!["nomatch".to_owned()],
+        jobs: 1,
+        ..super::TestRunOptions::default()
+    };
+    let (filtered, _) =
+        super::run_no_package_file_with_options(&config, &smoke, &filter_opts, false, false)
+            .expect("no-package filtered run succeeds");
+    assert!(filtered.results.is_empty(), "{filtered:?}");
+
+    // Failing assertion variant reports an actual failure on the test-section unit.
+    let failing_smoke = dir.path().join("smoke_fail.fab");
+    fs::write(
+        &failing_smoke,
+        r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+fn twice(i32 n) → i32 {
+    return n + n
+}
+
++++ faber test
+test "doubled" {
+    assert twice(3) ≡ 7
+}
+"#,
+    )
+    .expect("smoke_fail.fab");
+    let (failed, _) =
+        super::run_no_package_file_with_options(&config, &failing_smoke, &run_opts, false, false)
+            .expect("no-package failing run returns report");
+    assert_eq!(failed.passed(), 0, "{failed:?}");
+    assert_eq!(failed.failed(), 1, "{failed:?}");
+    assert_eq!(
+        failed.results[0].unit_path,
+        dir.path().join("smoke_fail.fab::test")
+    );
+    assert!(
+        matches!(
+            &failed.results[0].outcome,
+            proba::CaseOutcome::Failed { message } if message.contains("assertion failed")
+        ),
+        "{failed:?}"
+    );
+
+    // Compile-time error in +++ faber test preserves the physical line in the .fab file.
+    let bad_section = dir.path().join("bad_section.fab");
+    fs::write(
+        &bad_section,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn twice(i32 n) → i32 {\n    return n + n\n}\n\n+++ faber test\ntest \"bad\" {\n    let i32 x ←\n}\n",
+    )
+    .expect("bad_section.fab");
+    let err =
+        super::run_no_package_file_with_options(&config, &bad_section, &list_opts, false, false)
+            .expect_err("syntax error in test section must fail closed");
+    assert!(err.rendered.contains("bad_section.fab"), "{}", err.rendered);
+    assert!(
+        err.rendered.contains(":13"),
+        "expected physical line 13: {}",
+        err.rendered
+    );
+
+    // Testless standalone .fab keeps empty-run semantics.
+    let testless = dir.path().join("testless.fab");
+    fs::write(
+        &testless,
+        "+++ toml\nlocale = \"en\"\n+++ faber\nfn f() → i32 { return 1 }\n",
+    )
+    .expect("testless.fab");
+    let (empty, _) =
+        super::run_no_package_file_with_options(&config, &testless, &run_opts, false, false)
+            .expect("testless run returns empty report");
+    assert!(empty.results.is_empty(), "{empty:?}");
+
+    // Ordinary standalone .proba continues to list and run under --no-package.
+    let proba = dir.path().join("plain.proba");
+    fs::write(
+        &proba,
+        "+++ toml\nlocale = \"en\"\n+++ faber\ntest \"ordinary\" { assert 1 ≡ 1 }\n",
+    )
+    .expect("plain.proba");
+    let (proba_listed, _) =
+        super::run_no_package_file_with_options(&config, &proba, &list_opts, false, false)
+            .expect("proba --list succeeds");
+    assert_eq!(proba_listed.results.len(), 1, "{proba_listed:?}");
+    let (proba_run, _) =
+        super::run_no_package_file_with_options(&config, &proba, &run_opts, false, false)
+            .expect("proba run succeeds");
+    assert_eq!(proba_run.passed(), 1, "{proba_run:?}");
+}
+
+#[test]
+fn in_memory_run_source_supports_co_located_test_section() {
+    let source = r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+fn twice(i32 n) → i32 {
+    return n + n
+}
+
++++ faber test
+test "doubled" {
+    assert twice(3) ≡ 6
+}
+"#;
+    let session = Session::new(Config::default());
+    let (listed, _) = super::run_source_with_options(
+        &session,
+        "memory_smoke.fab",
+        source,
+        &super::TestRunOptions {
+            list: true,
+            ..super::TestRunOptions::default()
+        },
+        false,
+        false,
+    )
+    .expect("in-memory --list");
+    assert_eq!(listed.results.len(), 1, "{listed:?}");
+    assert_eq!(listed.results[0].name, "doubled");
+
+    let (ran, _) = super::run_source_with_options(
+        &session,
+        "memory_smoke.fab",
+        source,
+        &super::TestRunOptions {
+            jobs: 1,
+            ..super::TestRunOptions::default()
+        },
+        false,
+        false,
+    )
+    .expect("in-memory execute");
+    assert_eq!(ran.passed(), 1, "{ran:?}");
+}

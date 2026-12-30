@@ -802,6 +802,36 @@ pub fn analyze_package_spec(
     .map(|(package, _)| package)
 }
 
+/// Analyze a prepared [`PackageSpec`] for tests using the requested [`TestDiscoveryScope`].
+///
+/// Unlike [`analyze_package_for_tests_with_scope`], this skips `discover_package`,
+/// `effective_package_config`, and `seams.resolver_for_package`, allowing manifest-less
+/// `--no-package` callers to reuse package test-section synthesis and implicit self-imports
+/// without touching any nearby or ancestor `faber.toml`.
+///
+/// # Errors
+/// Returns the same analysis/setup failures as [`analyze_package_spec`].
+pub fn analyze_package_spec_for_tests_with_scope(
+    config: &Config,
+    spec: PackageSpec,
+    library_resolver: &LibraryResolver,
+    proba_filter: Option<&TestSourceFilter>,
+    test_scope: TestDiscoveryScope,
+    seams: &AnalysisSeams,
+) -> Result<AnalyzedProgram, Vec<Diagnostic>> {
+    analyze_package_spec_retaining_library_cache_with_scope(
+        config,
+        spec,
+        library_resolver,
+        true,
+        proba_filter,
+        test_scope,
+        seams,
+        SourceSelection::Automatic,
+    )
+    .map(|(package, _)| package)
+}
+
 /// Preserve analyzed library interfaces for a downstream phase using the same
 /// target, device mode, and locale policy. Only test-inclusive calls start a
 /// deadline; setup in the path-based wrappers has already completed before this
@@ -1152,7 +1182,8 @@ fn analyze_package_spec_with_captures(
     // Driver import validation must see the same template roots as package
     // resolution; otherwise a package-resolved §name/… import can be rejected.
     let mut config = config.clone();
-    if let Some(manifest_path) = manifest_path_for_spec(&spec)
+    if spec.manifest_backed
+        && let Some(manifest_path) = manifest_path_for_spec(&spec)
         && let Ok(manifest) = read_manifest(&manifest_path)
     {
         let mut merged_routes = crate::manifest::manifest_route_aliases(&manifest);
@@ -1192,7 +1223,11 @@ fn analyze_package_spec_with_captures(
     // Native-binding crates are derived from the package root and lockfile at
     // the compiler-owned consumer; no product seam or analyzed-package shell
     // is needed to carry this artifact-plan fact.
-    let linked_library_crates = crate::artifact_plan::linked_library_crate_map(&spec.package_root);
+    let linked_library_crates = if spec.manifest_backed {
+        crate::artifact_plan::linked_library_crate_map(&spec.package_root)
+    } else {
+        BTreeMap::new()
+    };
     let path_to_id = files
         .iter()
         .map(|file| {
@@ -1231,9 +1266,13 @@ fn analyze_package_spec_with_captures(
             )
         })
         .collect::<BTreeMap<_, _>>();
-    let package_name = manifest_path_for_spec(&spec)
-        .and_then(|path| read_manifest(&path).ok())
-        .map(|manifest| manifest.package.name);
+    let package_name = if spec.manifest_backed {
+        manifest_path_for_spec(&spec)
+            .and_then(|path| read_manifest(&path).ok())
+            .map(|manifest| manifest.package.name)
+    } else {
+        None
+    };
     // Keep dependency edges even when a later module fails: deferred evaluation
     // needs the complete loaded graph while successful dependency nodes accrue.
     // Error-bearing graphs are still discarded at the package boundary.
@@ -2467,9 +2506,13 @@ fn load_package_with_session_and_scope(
     }
     // Source preparation needs the compiler view independently of product
     // validation, including frontmatter policy and bodyless library parsing.
-    let compiler_manifest = match manifest_path_for_spec(spec) {
-        Some(manifest_path) => Some(read_manifest(&manifest_path).map_err(|diag| vec![*diag])?),
-        None => None,
+    let compiler_manifest = if spec.manifest_backed {
+        match manifest_path_for_spec(spec) {
+            Some(manifest_path) => Some(read_manifest(&manifest_path).map_err(|diag| vec![*diag])?),
+            None => None,
+        }
+    } else {
+        None
     };
     let source_root_for_filter = if spec.source_root.is_dir() {
         spec.source_root.clone()

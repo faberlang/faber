@@ -555,31 +555,64 @@ fn run_single_file_with_options(
     include_ignored: bool,
     focused: bool,
 ) -> (ProbaReport, RunMetadata) {
-    let source = match std::fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(err) => {
-            eprintln!("error: could not read {}: {err}", path.display());
-            exit_status::exit_no_input();
-        }
-    };
-    let session = Session::new(config.clone());
-    let name = path.display().to_string();
-    match run_source_with_options(&session, &name, &source, options, include_ignored, focused) {
+    if let Err(err) = std::fs::read_to_string(path) {
+        eprintln!("error: could not read {}: {err}", path.display());
+        exit_status::exit_no_input();
+    }
+    match run_no_package_file_with_options(config, path, options, include_ignored, focused) {
         Ok(result) => result,
-        Err(error) => {
-            print_run_error(
-                &error,
-                options.diagnostic_mode,
-                options.diagnostics_locale_pack.as_ref(),
-            );
-            std::process::exit(match &error {
-                SourceRunError::Frontend(diagnostics) => {
-                    faber_cli::exit_status::status_for_diagnostics(diagnostics)
-                }
-                SourceRunError::Mir(_) => faber_cli::exit_status::FAILURE,
-            });
+        Err(failure) => {
+            eprintln!("{failure}");
+            std::process::exit(failure.status);
         }
     }
+}
+
+/// List or execute one standalone `--no-package` file (including any `+++ faber test` section)
+/// via a manifest-less single-file spec without discovering or reading any `faber.toml`.
+pub(super) fn run_no_package_file_with_options(
+    config: &Config,
+    input: &Path,
+    options: &TestRunOptions,
+    include_ignored: bool,
+    focused: bool,
+) -> Result<(ProbaReport, RunMetadata), PackageAnalysisFailure> {
+    if options.list {
+        let inventory = match package::discover_no_package_tests_parse_only(config, input) {
+            Ok(inventory) => inventory,
+            Err(diagnostics) => {
+                return Err(package_analysis_failure(
+                    &diagnostics,
+                    options.diagnostic_mode,
+                    options.diagnostics_locale_pack.as_ref(),
+                ));
+            }
+        };
+        let (report, _, metadata) =
+            collect_listed_inventory_report(&inventory, options, None, focused);
+        return Ok((report, metadata));
+    }
+    let package = match package::analyze_no_package_for_tests(config, input) {
+        Ok(package) => package,
+        Err(diagnostics) => {
+            return Err(package_analysis_failure(
+                &diagnostics,
+                options.diagnostic_mode,
+                options.diagnostics_locale_pack.as_ref(),
+            ));
+        }
+    };
+    let (report, _, metadata) = run_analyzed_package_with_options(
+        config,
+        input,
+        package,
+        radix::program::analyze::TestDiscoveryScope::SingleFile,
+        options,
+        None,
+        include_ignored,
+        focused,
+    )?;
+    Ok((report, metadata))
 }
 
 /// Analyze prepared source with coherent HIR/arenas, select cases, then list or lower and run.
@@ -608,6 +641,34 @@ fn single_source_list_locale_loader(
     }
 }
 
+/// Merge a non-file in-memory document's program body and `+++ faber test` section into one source.
+/// Real files never use this fallback; they go through `run_no_package_file_with_options`.
+fn merge_in_memory_test_section(source: &str) -> Option<String> {
+    let split = radix::module::driver::split_frontmatter(source).ok()?;
+    let test = split.test?;
+    let mut merged = String::new();
+    if let Some(toml) = split.frontmatter_text {
+        merged.push_str("+++ toml\n");
+        merged.push_str(toml);
+        if !toml.ends_with('\n') {
+            merged.push('\n');
+        }
+        merged.push_str("\n+++ faber\n");
+    }
+    if !split.body.is_empty() {
+        merged.push_str(split.body);
+        if !split.body.ends_with('\n') {
+            merged.push('\n');
+        }
+        merged.push('\n');
+    }
+    merged.push_str(test.content);
+    if !test.content.ends_with('\n') {
+        merged.push('\n');
+    }
+    Some(merged)
+}
+
 fn run_source_with_options(
     session: &Session,
     name: &str,
@@ -617,30 +678,88 @@ fn run_source_with_options(
     focused: bool,
 ) -> Result<(ProbaReport, RunMetadata), SourceRunError> {
     if options.list {
-        let loaded = radix::program::test_list::parse_single_source_for_test_list(
-            &session.config,
-            name,
-            source,
-            single_source_list_locale_loader,
-        )
-        .map_err(SourceRunError::Frontend)?;
-        let all_cases = inventory_parsed_cases(&loaded.program, &loaded.interner);
-        let focused = focused || (!proba::forbid_solum() && has_solum_cases(&all_cases));
-        let available = if focused {
-            focused_cases(&all_cases)
+        let path = Path::new(name);
+        let mut units = Vec::new();
+        if let Ok(peeled) = radix::module::driver::peel_raw_source(name, source)
+            && peeled.test.is_some()
+        {
+            let mut diagnostics = Vec::new();
+            let unit_path = radix::program::test_sections::test_section_unit_path(path);
+            if let Some(unit) = radix::program::source_files::load_package_test_section(
+                &unit_path,
+                path,
+                source,
+                None,
+                &session.config,
+                single_source_list_locale_loader,
+                &mut diagnostics,
+            ) {
+                units.push((unit_path, unit));
+            }
+            radix::program::analyze::apply_remaining_diagnostic_policy(
+                &mut diagnostics,
+                &session.config.diagnostic_policy,
+            );
+            if diagnostics
+                .iter()
+                .any(radix::module::diagnostics::Diagnostic::is_error)
+            {
+                return Err(SourceRunError::Frontend(diagnostics));
+            }
+            if peeled.has_program {
+                let loaded = radix::program::test_list::parse_single_source_for_test_list(
+                    &session.config,
+                    name,
+                    source,
+                    single_source_list_locale_loader,
+                )
+                .map_err(SourceRunError::Frontend)?;
+                units.push((path.to_path_buf(), loaded));
+            }
         } else {
-            all_cases
-        };
-        let cases: Vec<_> = available
-            .iter()
-            .filter(|case| case_matches_options(Path::new(name), case, options))
-            .cloned()
-            .collect();
-        return Ok((list_report(Path::new(name), &cases), RunMetadata::default()));
+            let loaded = radix::program::test_list::parse_single_source_for_test_list(
+                &session.config,
+                name,
+                source,
+                single_source_list_locale_loader,
+            )
+            .map_err(SourceRunError::Frontend)?;
+            units.push((path.to_path_buf(), loaded));
+        }
+        let mut test_units = Vec::new();
+        for (unit_path, loaded) in &units {
+            let cases = inventory_parsed_cases(&loaded.program, &loaded.interner);
+            if !cases.is_empty() {
+                test_units.push((unit_path.clone(), cases));
+            }
+        }
+        let focused = focused
+            || (!proba::forbid_solum()
+                && test_units.iter().any(|(_, cases)| has_solum_cases(cases)));
+        let mut report = ProbaReport::default();
+        for (unit_path, all_cases) in test_units {
+            let available = if focused {
+                focused_cases(&all_cases)
+            } else {
+                all_cases
+            };
+            let selected: Vec<_> = available
+                .iter()
+                .filter(|case| case_matches_options(&unit_path, case, options))
+                .cloned()
+                .collect();
+            report
+                .results
+                .extend(list_report(&unit_path, &selected).results);
+        }
+        return Ok((report, RunMetadata::default()));
     }
 
-    let mut analysis = radix::program::analyze_prepared_program_name(session, name, source)
-        .map_err(SourceRunError::Frontend)?;
+    let merged_source = merge_in_memory_test_section(source);
+    let effective_source = merged_source.as_deref().unwrap_or(source);
+    let mut analysis =
+        radix::program::analyze_prepared_program_name(session, name, effective_source)
+            .map_err(SourceRunError::Frontend)?;
     let all_cases = inventory_cases(&analysis.hir, &analysis.interner);
     // Focus must see the full inventory: filtering away a marked case must not reactivate
     // unmarked cases. Proba later sees singleton batches and cannot recover this scope.
@@ -1016,11 +1135,25 @@ fn list_package_with_options(
                 ));
             }
         };
+    Ok(collect_listed_inventory_report(
+        &inventory,
+        options,
+        proba_filter,
+        focused,
+    ))
+}
+
+fn collect_listed_inventory_report(
+    inventory: &radix::program::test_list::ParsedTestInventory,
+    options: &TestRunOptions,
+    proba_filter: Option<&TestSourceFilter>,
+    focused: bool,
+) -> (ProbaReport, bool, RunMetadata) {
     let unmatched_include = proba_filter.is_some_and(|filter| {
         unmatched_include_filter(&filter.include, inventory.loaded_unit_paths.iter())
     });
     if unmatched_include {
-        return Ok((ProbaReport::default(), true, RunMetadata::default()));
+        return (ProbaReport::default(), true, RunMetadata::default());
     }
     let mut test_units = Vec::new();
     for unit in &inventory.units {
@@ -1047,7 +1180,7 @@ fn list_package_with_options(
             .results
             .extend(list_report(&unit_path, &selected).results);
     }
-    Ok((report, false, RunMetadata::default()))
+    (report, false, RunMetadata::default())
 }
 
 pub(super) fn run_package_with_options(
@@ -1073,6 +1206,29 @@ pub(super) fn run_package_with_options(
                 ));
             }
         };
+    run_analyzed_package_with_options(
+        config,
+        input,
+        package,
+        scope,
+        options,
+        proba_filter,
+        include_ignored,
+        focused,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_analyzed_package_with_options(
+    config: &Config,
+    input: &Path,
+    package: radix::program::analyze::AnalyzedProgram,
+    scope: radix::program::analyze::TestDiscoveryScope,
+    options: &TestRunOptions,
+    proba_filter: Option<&TestSourceFilter>,
+    include_ignored: bool,
+    focused: bool,
+) -> Result<(ProbaReport, bool, RunMetadata), PackageAnalysisFailure> {
     if package
         .diagnostics
         .iter()

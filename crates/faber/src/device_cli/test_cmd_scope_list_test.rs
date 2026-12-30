@@ -445,3 +445,85 @@ fn list_mode_fails_closed_on_syntax_errors_and_bypasses_semantics_in_no_package_
     );
     assert!(matches!(syntax_err, Err(SourceRunError::Frontend(_))));
 }
+
+#[test]
+fn no_package_file_route_discovers_co_located_test_section_without_manifest() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("faber.toml"), "invalid = [[[\n").expect("broken manifest");
+    fs::write(dir.path().join("sibling_broken.fab"), "fn broken( {\n").expect("broken sibling");
+
+    let smoke = dir.path().join("smoke.fab");
+    fs::write(
+        &smoke,
+        r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+fn twice(i32 n) → i32 {
+    return n + n
+}
+
++++ faber test
+test "doubled" {
+    assert twice(3) ≡ 6
+}
+"#,
+    )
+    .expect("smoke.fab");
+
+    let (config, _) =
+        package::no_package_config_with_locale(radix::module::codegen::Target::MirClif, None, None)
+            .expect("no-package config");
+    let (listed, _) = run_no_package_file_with_options(
+        &config,
+        &smoke,
+        &TestRunOptions {
+            list: true,
+            jobs: 1,
+            ..TestRunOptions::default()
+        },
+        false,
+        false,
+    )
+    .expect("no-package --list succeeds");
+    assert_eq!(listed.results.len(), 1, "{listed:?}");
+    assert_eq!(listed.results[0].name, "doubled");
+    assert_eq!(
+        listed.results[0].unit_path,
+        dir.path().join("smoke.fab::test")
+    );
+
+    let (passed, _) = run_no_package_file_with_options(
+        &config,
+        &smoke,
+        &TestRunOptions {
+            jobs: 1,
+            ..TestRunOptions::default()
+        },
+        false,
+        false,
+    )
+    .expect("no-package execute succeeds");
+    assert_eq!(passed.passed(), 1, "{passed:?}");
+    assert_eq!(passed.failed(), 0, "{passed:?}");
+
+    let testless = dir.path().join("testless.fab");
+    fs::write(
+        &testless,
+        "+++ toml\nlocale = \"en\"\n+++ faber\nfn f() → i32 { return 1 }\n",
+    )
+    .expect("testless.fab");
+    let (empty, _) = run_no_package_file_with_options(
+        &config,
+        &testless,
+        &TestRunOptions {
+            jobs: 1,
+            ..TestRunOptions::default()
+        },
+        false,
+        false,
+    )
+    .expect("testless returns empty");
+    assert!(empty.results.is_empty(), "{empty:?}");
+}

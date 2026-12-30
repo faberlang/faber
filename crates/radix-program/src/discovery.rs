@@ -322,11 +322,22 @@ pub fn discover_package_with_base(input: &Path, base: &Path) -> PackageDiscovery
     if let Some(manifest) = nearest_manifest_for_file(&entry) {
         return parse_manifest_with_entry(&manifest, entry);
     }
+    Ok(standalone_spec_for_file(&entry))
+}
+
+/// Construct a manifest-less single-file [`PackageSpec`] without probing for `faber.toml`.
+///
+/// Used by `--no-package` routes so nearby or ancestor manifests never alter source loading,
+/// templates, locale policy, or test-section synthesis.
+#[must_use]
+pub fn standalone_spec_for_file(input: &Path) -> PackageSpec {
+    let entry = normalize_path(input);
     let root = entry
         .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."))
         .to_path_buf();
-    Ok(PackageSpec {
+    PackageSpec {
         package_root: root.clone(),
         source_root: root,
         entry,
@@ -334,7 +345,7 @@ pub fn discover_package_with_base(input: &Path, base: &Path) -> PackageDiscovery
         manifest_backed: false,
         explicit_file_input: true,
         entry_import_dir: None,
-    })
+    }
 }
 
 /// Use a manifest's declared entry, or its source root for an entryless library.
