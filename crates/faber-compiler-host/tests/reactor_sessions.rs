@@ -372,7 +372,7 @@ fn reference_hosted_turns_preserve_raw_history_and_usage() {
                 INBOX_WAIT_ROUTE => {
                     r#"{"done":true,"cancelled":false,"pending_notify":0,"messages":[]}"#
                 }
-                "solum:appone" => {
+                route if faber_leaf::normalize_route(route) == "solum:appone" => {
                     return faber::leaf::LeafDispatch.start(request, sender, cancellation);
                 }
                 route => panic!("unexpected route {route}"),
