@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod hosted;
+
 /// Inputs for preparing an agent session.
 #[derive(Debug, Default)]
 pub struct AgentOptions {
@@ -26,6 +28,7 @@ pub struct PreparedAgent {
     library_home: Option<PathBuf>,
     diagnostics_locale: Option<String>,
     api_key_env: Option<String>,
+    hosted: bool,
 }
 
 impl PreparedAgent {
@@ -51,6 +54,10 @@ impl PreparedAgent {
         cfg.diagnostics_locale = self.diagnostics_locale.clone();
         if let Some(env_name) = &self.api_key_env {
             cfg.scrub_env_var(env_name.clone());
+        }
+        if self.hosted {
+            cfg.scrub_env_var("LEGATUS_API_KEY");
+            cfg.scrub_env_var("OPENAI_API_KEY");
         }
         cfg
     }
@@ -95,6 +102,10 @@ impl InstalledAgent {
 /// user configuration. The host enforces `--read-only` and workspace root restrictions.
 /// Returns an error if the roots or diagnostic locale cannot be resolved.
 pub fn prepare(options: AgentOptions) -> Result<PreparedAgent, String> {
+    prepare_internal(options, true)
+}
+
+fn prepare_internal(options: AgentOptions, legacy_spawn: bool) -> Result<PreparedAgent, String> {
     let diagnostics_locale = options.diagnostics_locale.clone();
     let config = crate::mcp_service::build_server_config(crate::mcp_service::ServiceOptions {
         roots: options.roots,
@@ -118,6 +129,10 @@ pub fn prepare(options: AgentOptions) -> Result<PreparedAgent, String> {
     if let Some(env_name) = &section.api_key_env {
         workspace_tools.scrub_env_var(env_name.clone());
     }
+    if !legacy_spawn {
+        workspace_tools.scrub_env_var("LEGATUS_API_KEY");
+        workspace_tools.scrub_env_var("OPENAI_API_KEY");
+    }
     let dispatch =
         faber_compiler_host::CliDispatch::with_options(radix_mcp::Server::new(config), read_only);
     faber_compiler_host::register_workspace_tools(&dispatch, workspace_tools);
@@ -126,14 +141,16 @@ pub fn prepare(options: AgentOptions) -> Result<PreparedAgent, String> {
         &dispatch,
         faber_compiler_host::NetworkConfig::default(),
     );
-    let mut subagent_cfg =
-        faber_compiler_host::SubagentConfig::new(std::sync::Arc::new(|child_argv| {
-            faber_compiler_host::block_on(faber_gen_agent::run_from_argv(child_argv))
-        }));
-    subagent_cfg.gateway = argv_flag_value(&argv, &["--gateway", "--base-url"]);
-    subagent_cfg.model = argv_flag_value(&argv, &["--model", "-m"]);
-    subagent_cfg.api_key = argv_flag_value(&argv, &["--api-key"]);
-    faber_compiler_host::register_subagent_tool(&dispatch, subagent_cfg);
+    if legacy_spawn {
+        let mut subagent_cfg =
+            faber_compiler_host::SubagentConfig::new(std::sync::Arc::new(|child_argv| {
+                faber_compiler_host::block_on(faber_gen_agent::run_from_argv(child_argv))
+            }));
+        subagent_cfg.gateway = argv_flag_value(&argv, &["--gateway", "--base-url"]);
+        subagent_cfg.model = argv_flag_value(&argv, &["--model", "-m"]);
+        subagent_cfg.api_key = argv_flag_value(&argv, &["--api-key"]);
+        faber_compiler_host::register_subagent_tool(&dispatch, subagent_cfg);
+    }
     Ok(PreparedAgent {
         dispatch,
         network,
@@ -142,6 +159,7 @@ pub fn prepare(options: AgentOptions) -> Result<PreparedAgent, String> {
         library_home,
         diagnostics_locale,
         api_key_env: section.api_key_env,
+        hosted: !legacy_spawn,
     })
 }
 

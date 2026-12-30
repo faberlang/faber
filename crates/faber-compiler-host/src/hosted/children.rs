@@ -54,6 +54,8 @@ pub struct HostedChildren {
 pub struct HostedChildStart {
     pub dispatch: CliDispatch,
     pub argv: Vec<String>,
+    /// Parent-approved child tool names; `None` permits the filtered defaults.
+    pub allowed_tools: Option<Vec<String>>,
 }
 struct Running {
     spec: ChildSpec,
@@ -62,6 +64,42 @@ struct Running {
     stderr: Arc<Mutex<String>>,
 }
 impl HostedChildren {
+    /// Close admission and cancel all remaining work. Returned task IDs have
+    /// unconfirmed backend teardown and must be reported by the owner.
+    pub fn close(&mut self, driver: &mut HostedDriver) -> Vec<AgentHandle> {
+        let queued = {
+            let mut state = self
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.closed = true;
+            state.live.clear();
+            state.cancellations.clear();
+            std::mem::take(&mut state.queue)
+        };
+        for spec in queued {
+            self.finish_spec(spec, TaskOutcome::Cancelled, false);
+        }
+        for (handle, running) in std::mem::take(&mut self.active) {
+            running.spec.control.cancel();
+            driver.cancel(handle);
+            let _ = running.dispatch.tasks().shutdown(Duration::ZERO);
+            self.finish_spec(
+                running.spec,
+                TaskOutcome::ShutdownUnconfirmed("hosted child shutdown unconfirmed".into()),
+                true,
+            );
+        }
+        self.shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unconfirmed
+            .iter()
+            .copied()
+            .collect()
+    }
     pub fn new(
         capacity: usize,
         notify: impl Fn() + Send + Sync + 'static,
@@ -140,6 +178,7 @@ impl HostedChildren {
         let session = factory(HostedChildStart {
             dispatch: child.clone(),
             argv,
+            allowed_tools: spec.allowed_tools.clone(),
         });
         let session = match session {
             Ok(session) => session,

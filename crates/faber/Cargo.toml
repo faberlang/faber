@@ -31,6 +31,11 @@ path = "tests/main.rs"
 name = "corpus_cli"
 path = "tests/corpus_cli.rs"
 
+[[test]]
+name = "hosted_startup"
+path = "tests/hosted_startup.rs"
+required-features = ["agent"]
+
 [dependencies]
 # Private compiler workspace (local org layout). Not published with this crate.
 radix = { path = "../radix", default-features = false }

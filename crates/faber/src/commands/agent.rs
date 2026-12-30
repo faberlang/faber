@@ -14,6 +14,9 @@ pub struct AgentArgs {
     /// Override the locale pack used to render diagnostic messages.
     #[arg(long, value_name = "LOCALE")]
     pub diagnostics_locale: Option<String>,
+    /// Run with the scoped hosted runtime.
+    #[arg(long)]
+    pub hosted: bool,
     /// Agent argv, passed through verbatim (e.g.
     /// `faber agent --model <model> "prompt"`). Missing
     /// `--gateway`/`--model`/`--api-key` fall back to the
@@ -32,6 +35,55 @@ pub fn cmd_agent(args: &AgentArgs) {
     }
     #[cfg(feature = "agent")]
     {
+        if args.hosted {
+            let prepared = match crate::agent::hosted::prepare_hosted(crate::agent::AgentOptions {
+                roots: args.root.clone(),
+                library_home: None,
+                diagnostics_locale: args.diagnostics_locale.clone(),
+                argv: args.argv.clone(),
+            }) {
+                Ok(prepared) => prepared,
+                Err(err) => {
+                    eprintln!("error: faber agent failed to initialize: {err}");
+                    std::process::exit(1);
+                }
+            };
+            if let Ok(exe) = std::env::current_exe() {
+                prepared.register_test_tool(exe.clone());
+                prepared.register_run_tool(exe);
+            }
+            match prepared.run() {
+                Ok(output) => {
+                    print!("{}", output.session.stdout);
+                    eprint!("{}", output.session.stderr);
+                    if !output.unconfirmed_children.is_empty()
+                        || output.unconfirmed_plugins > 0
+                        || output.unconfirmed_http > 0
+                        || !output.tasks_confirmed
+                    {
+                        eprintln!(
+                            "warning: hosted shutdown has unconfirmed operations (children: {}, tools: {}, HTTP: {}, tasks confirmed: {})",
+                            output.unconfirmed_children.len(),
+                            output.unconfirmed_plugins,
+                            output.unconfirmed_http,
+                            output.tasks_confirmed
+                        );
+                    }
+                    let code = match output.session.result {
+                        Ok(code) => i32::try_from(code).unwrap_or(1),
+                        Err(error) => {
+                            eprintln!("error: hosted agent failed: {error}");
+                            1
+                        }
+                    };
+                    std::process::exit(code);
+                }
+                Err(err) => {
+                    eprintln!("error: hosted agent failed: {err}");
+                    std::process::exit(1);
+                }
+            }
+        }
         let prepared = match crate::agent::prepare(crate::agent::AgentOptions {
             roots: args.root.clone(),
             library_home: None,
@@ -65,3 +117,7 @@ pub fn cmd_agent(args: &AgentArgs) {
         std::process::exit(installed.run());
     }
 }
+
+#[cfg(test)]
+#[path = "agent_test.rs"]
+mod tests;
