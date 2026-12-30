@@ -4625,6 +4625,31 @@ fn try_generate_checked_integer_conversio(
         )
         .is_some()
     }) {
+        // A `ConversioFault` channel (and no `⊥` recovery) takes the typed
+        // out-of-range member through the same `exactly:` guard as the
+        // checked branch below, instead of the native trapping initializer.
+        // Every other channel keeps the native initializer spelling.
+        if recovery.is_none()
+            && codegen.can_throw()
+            && let Some(fault_target) =
+                super::conversio_fault::enclosing_conversio_fault_target(codegen)
+        {
+            let swift_ty = crate::types::type_to_swift(codegen, target_ty)?;
+            writer.write(&format!(
+                "try ({{ guard let {CONVERSIO_TEMP} = {swift_ty}(exactly: "
+            ));
+            generate_expr(codegen, source, writer)?;
+            writer.write(") else { ");
+            super::conversio_fault::write_throw(
+                writer,
+                &fault_target,
+                super::conversio_fault::FaultVariant::OutOfRange,
+                "integer",
+                super::conversio_fault::fault_target_name(codegen, target_ty),
+            );
+            writer.write(&format!(" }}; return {CONVERSIO_TEMP} }})()"));
+            return Ok(true);
+        }
         let swift_ty = crate::types::type_to_swift(codegen, target_ty)?;
         writer.write("(");
         writer.write(&swift_ty);
@@ -4665,14 +4690,28 @@ fn try_generate_checked_integer_conversio(
             return Ok(true);
         } else if codegen.can_throw() {
             let swift_ty = crate::types::type_to_swift(codegen, target_ty)?;
-            codegen.uses_runtime_error.set(true);
             writer.write(&format!(
                 "try ({{ guard let {CONVERSIO_TEMP} = {swift_ty}(exactly: "
             ));
             generate_expr(codegen, source, writer)?;
-            writer.write(&format!(
-                ") else {{ throw FaberRuntimeError.error(\"integer conversion out of range\") }}; return {CONVERSIO_TEMP} }})()"
-            ));
+            if let Some(fault_target) =
+                super::conversio_fault::enclosing_conversio_fault_target(codegen)
+            {
+                writer.write(") else { ");
+                super::conversio_fault::write_throw(
+                    writer,
+                    &fault_target,
+                    super::conversio_fault::FaultVariant::OutOfRange,
+                    "integer",
+                    super::conversio_fault::fault_target_name(codegen, target_ty),
+                );
+                writer.write(&format!(" }}; return {CONVERSIO_TEMP} }})()"));
+            } else {
+                codegen.uses_runtime_error.set(true);
+                writer.write(&format!(
+                    ") else {{ throw FaberRuntimeError.error(\"integer conversion out of range\") }}; return {CONVERSIO_TEMP} }})()"
+                ));
+            }
             return Ok(true);
         } else {
             let swift_ty = crate::types::type_to_swift(codegen, target_ty)?;
@@ -4742,8 +4781,18 @@ fn try_generate_float_integer_conversio(
         );
         let rule = rule.map_or(".towardZero", Rounding::rule);
         let can_throw = recovery.is_none() && codegen.can_throw();
+        // A `ConversioFault` channel takes the typed out-of-range member
+        // (`from` `float`) through the closure's existing `throws`; every
+        // other throwing channel keeps the text payload.
+        let fault_target = if can_throw {
+            super::conversio_fault::enclosing_conversio_fault_target(codegen)
+        } else {
+            None
+        };
         if can_throw {
-            codegen.uses_runtime_error.set(true);
+            if fault_target.is_none() {
+                codegen.uses_runtime_error.set(true);
+            }
             writer.write(&format!(
                 "try ({{ (v: Double) throws -> {swift_ty} in let t = v.rounded({rule}); guard t.isFinite, t >= {lo}.0, t < {hi}.0 else {{ "
             ));
@@ -4755,6 +4804,14 @@ fn try_generate_float_integer_conversio(
         if let Some(rec) = recovery {
             writer.write("return ");
             generate_expr(codegen, rec, writer)?;
+        } else if let Some(fault_target) = &fault_target {
+            super::conversio_fault::write_throw(
+                writer,
+                fault_target,
+                super::conversio_fault::FaultVariant::OutOfRange,
+                "float",
+                super::conversio_fault::fault_target_name(codegen, target_ty),
+            );
         } else if can_throw {
             writer.write(&format!(
                 "throw FaberRuntimeError.error({:?})",
@@ -4992,8 +5049,18 @@ fn write_textus_numerus_parse(
     writer: &mut CodeWriter,
 ) -> Result<(), CodegenError> {
     let can_throw = codegen.can_throw();
+    // A `ConversioFault` channel takes the typed member instead of the text
+    // payload; both callers parse into an integer target, so the fault's
+    // `to` is `integer` here. Off that channel the words below are unchanged.
+    let fault_target = if can_throw {
+        super::conversio_fault::enclosing_conversio_fault_target(codegen)
+    } else {
+        None
+    };
     if can_throw {
-        codegen.uses_runtime_error.set(true);
+        if fault_target.is_none() {
+            codegen.uses_runtime_error.set(true);
+        }
         writer.write("try ");
     } else {
         codegen.uses_trap_helpers.set(true);
@@ -5008,7 +5075,17 @@ fn write_textus_numerus_parse(
     writer.write(wide);
     writer.write(" = Int128(");
     writer.write(text);
-    if can_throw {
+    if let Some(fault_target) = &fault_target {
+        writer.write(") else { ");
+        super::conversio_fault::write_throw(
+            writer,
+            fault_target,
+            super::conversio_fault::FaultVariant::Failed,
+            "text",
+            "integer",
+        );
+        writer.write(" }; guard ");
+    } else if can_throw {
         writer.write(") else { throw FaberRuntimeError.error(\"text to integer conversion failed\") }; guard ");
     } else {
         writer.write(") else { faberFail(\"text to integer conversion failed\", 65) }; guard ");
@@ -5020,7 +5097,17 @@ fn write_textus_numerus_parse(
     writer.write(wide);
     writer.write(" <= ");
     writer.write(upper);
-    if can_throw {
+    if let Some(fault_target) = &fault_target {
+        writer.write(" else { ");
+        super::conversio_fault::write_throw(
+            writer,
+            fault_target,
+            super::conversio_fault::FaultVariant::OutOfRange,
+            "text",
+            "integer",
+        );
+        writer.write(" }; return ");
+    } else if can_throw {
         writer.write(" else { throw FaberRuntimeError.error(\"text to integer conversion out of range\") }; return ");
     } else {
         writer

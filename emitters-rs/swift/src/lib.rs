@@ -66,8 +66,8 @@ use radix_codegen_shared::{CodeWriter, Codegen, CodegenError};
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
-    DefId, HirEnum, HirExpression, HirExpressionKind, HirFunction, HirId, HirItem, HirItemKind,
-    HirLocal, HirModule, HirStatementKind,
+    DefId, HirCatch, HirEnum, HirExpression, HirExpressionKind, HirFunction, HirId, HirItem,
+    HirItemKind, HirLocal, HirModule, HirStatementKind,
 };
 use radix_lexer::{Interner, Symbol};
 use radix_runtime_contract::fault_codes::FAULT_CODES;
@@ -3612,20 +3612,74 @@ impl<'a> SwiftCodegen<'a> {
     }
 
     /// Collect `DefId`s of error types that need `: Error` protocol conformance.
-    pub(crate) fn collect_error_type_defs(&self) {
-        let mut defs = FxHashSet::default();
-        for &err_ty in self.function_err_types.values() {
-            match self.types.get(err_ty) {
-                Type::Struct(def_id)
-                | Type::Enum(def_id)
-                | Type::Interface(def_id)
-                | Type::Alias(def_id, _) => {
+    ///
+    /// Failable functions contribute their declared error types; handler
+    /// (`cape`) bindings contribute theirs as well, because a handler-only
+    /// channel — a `ConversioFault` caught in a plain function or in `main`,
+    /// never named by a `⇥` signature — still throws that type, and the throw
+    /// only compiles when its declaration conforms to `Error`. Alias and
+    /// reference wrappers peel to the nominal they name; a union channel
+    /// contributes its validated `ConversioFault` member, the one member a
+    /// conversion site throws directly (the catch reconstruction re-wraps it
+    /// into the union carrier).
+    pub(crate) fn collect_error_type_defs(&self, hir: &HirModule) {
+        fn insert_error_type(
+            codegen: &SwiftCodegen<'_>,
+            defs: &mut FxHashSet<DefId>,
+            ty: TypeId,
+            seen: &mut FxHashSet<TypeId>,
+        ) {
+            if !seen.insert(ty) {
+                return;
+            }
+            match codegen.types.get(ty) {
+                Type::Struct(def_id) | Type::Enum(def_id) | Type::Interface(def_id) => {
                     defs.insert(*def_id);
+                }
+                Type::Alias(def_id, inner) => {
+                    defs.insert(*def_id);
+                    insert_error_type(codegen, defs, *inner, seen);
+                }
+                Type::Ref(_, inner) => insert_error_type(codegen, defs, *inner, seen),
+                Type::Union(members) => {
+                    for member in members.clone() {
+                        if crate::expr::conversio_fault::fault_target_for_enum(codegen, member)
+                            .is_some()
+                        {
+                            insert_error_type(codegen, defs, member, seen);
+                        }
+                    }
                 }
                 _ => {}
             }
         }
-        *self.error_type_defs.borrow_mut() = defs;
+
+        let mut defs = FxHashSet::default();
+        let mut seen = FxHashSet::default();
+        for &err_ty in self.function_err_types.values() {
+            insert_error_type(self, &mut defs, err_ty, &mut seen);
+        }
+
+        struct HandlerCollector<'a> {
+            codegen: &'a SwiftCodegen<'a>,
+            defs: FxHashSet<DefId>,
+            seen: FxHashSet<TypeId>,
+        }
+        impl HirVisitor for HandlerCollector<'_> {
+            fn visit_cape(&mut self, cape: &HirCatch) {
+                if let Some(binding_ty) = cape.binding_ty {
+                    insert_error_type(self.codegen, &mut self.defs, binding_ty, &mut self.seen);
+                }
+                radix_hir::visit::walk_cape(self, cape);
+            }
+        }
+        let mut collector = HandlerCollector {
+            codegen: self,
+            defs,
+            seen,
+        };
+        collector.visit_program(hir);
+        *self.error_type_defs.borrow_mut() = collector.defs;
     }
 
     /// Record the initializer expressions of positional `?` name-hole
@@ -4545,7 +4599,7 @@ impl SwiftCodegen<'_> {
         )?;
         expr::inf::reject_unlowered_inf(self, hir)?;
 
-        self.collect_error_type_defs();
+        self.collect_error_type_defs(hir);
         self.scan_primitive_throws(hir);
         if let Some(program) = cli {
             self.prepare_cli_records(hir, program);

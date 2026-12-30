@@ -12,6 +12,7 @@ pub mod call;
 pub mod call_args;
 pub mod collection;
 pub mod control;
+pub(crate) mod conversio_fault;
 mod conversion_route;
 mod decimal;
 mod exact;
