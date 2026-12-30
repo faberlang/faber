@@ -59,7 +59,9 @@ fn format_package_error(pkg.PackageError err) → string {
 }
 
 fn slice_selection(list<b8> raw, document.Selection sel) → list<b8> ⇥ string {
-    if sel.start ≺ 0 or sel.end ≺ sel.start or sel.end ≻ raw.length() then throw "invalid document selection range"
+    if sel.start ≺ 0 or sel.end ≺ sel.start or sel.end ≻ raw.length() {
+        throw "invalid document selection range"
+    }
 
     return raw[sel.start ‥ sel.end]
 }
@@ -187,7 +189,9 @@ fn compose_entry(pkg.Package package, map<string, list<b8>> supplied, signed max
     mut string entry_doc ← ""
 
     for from mods let mod {
-        if mod.source ≡ entry_source then entry_doc ← mod.document
+        if mod.source ≡ entry_source {
+            entry_doc ← mod.document
+        }
     }
 
     if entry_doc ≡ "" then throw "entry module document not found"

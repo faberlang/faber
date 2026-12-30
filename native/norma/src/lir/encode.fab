@@ -149,9 +149,13 @@ fn is_ascii_digit(signed b) → bool {
 }
 
 fn is_special_float(string text) → bool {
-    if text ≡ "+nan.0" or text ≡ "+inf.0" or text ≡ "-inf.0" then return true
+    if text ≡ "+nan.0" or text ≡ "+inf.0" or text ≡ "-inf.0" {
+        return true
+    }
 
-    if text.starts_with("+nan.0x") and text.length() ≡ 23 then return true
+    if text.starts_with("+nan.0x") and text.length() ≡ 23 {
+        return true
+    }
 
     return false
 }
@@ -171,20 +175,28 @@ fn is_numeric_shape(string text) → bool {
 }
 
 fn is_bare_symbol(string text) → bool {
-    if text.length() ≡ 0 or text.starts_with("+++") then return false
+    if text.length() ≡ 0 or text.starts_with("+++") {
+        return false
+    }
 
     let list<b8> bytes ↤ text
     let signed first ↤ bytes[0] ↦ u8
 
-    if is_ascii_digit(first) or first ≡ 35 or first ≡ 124 then return false
+    if is_ascii_digit(first) or first ≡ 35 or first ≡ 124 {
+        return false
+    }
 
     for from bytes let raw {
         let signed b ↤ raw ↦ u8
 
-        if b ≼ 32 or b ≡ 127 or b ≡ 40 or b ≡ 41 or b ≡ 34 or b ≡ 59 or b ≡ 124 then return false
+        if b ≼ 32 or b ≡ 127 or b ≡ 40 or b ≡ 41 or b ≡ 34 or b ≡ 59 or b ≡ 124 {
+            return false
+        }
     }
 
-    if (first ≡ 43 or first ≡ 45 or first ≡ 46) and (is_numeric_shape(text) or is_special_float(text)) then return false
+    if (first ≡ 43 or first ≡ 45 or first ≡ 46) and (is_numeric_shape(text) or is_special_float(text)) {
+        return false
+    }
 
     return true
 }
@@ -201,15 +213,13 @@ fn spaces(signed count) → string {
 
 fn write_compact(Node node) → string {
     match node {
-        case List let items {
-            return "(§)"(items.map(fn (Node item) → string ∴ write_compact(item)).join(" "))
-        }
+        case List let items then return "(§)"(items.map(fn (Node item) capture → string ∴ write_compact(item)).join(" "))
         case Symbol let text {
             if is_bare_symbol(text) then return text
 
-            return "|" + escape_text(text, 124) + "|"
+            return "|§|"(escape_text(text, 124))
         }
-        case Str let text then return "\"" + escape_text(text, 34) + "\""
+        case Str let text then return «"§"»(escape_text(text, 34))
         case Int let text then return text
         case Uint let value then return "§"(value)
         case Float let raw then return raw
@@ -245,10 +255,10 @@ fn write_pretty(Node node, signed depth) → string {
             let string inner_pad ← spaces((depth + 1) * INDENT)
 
             for from items let item {
-                out ← out + "\n" + inner_pad + write_pretty(item, depth + 1)
+                out ← "§\n§§"(out, inner_pad, write_pretty(item, depth + 1))
             }
 
-            return out + "\n" + spaces(depth * INDENT) + ")"
+            return "§\n§)"(out, spaces(depth * INDENT))
         }
         case _ then return write_compact(node)
     }
@@ -332,7 +342,7 @@ fn parse_float_raw(string raw) → f64 ∪ none {
         case "+nan.0" then return f64_from_bits(F64_NAN_BITS)
         case "+inf.0" then return f64_from_bits(F64_POS_INF_BITS)
         case "-inf.0" then return f64_from_bits(F64_NEG_INF_BITS)
-        default then pass
+        default {}
     }
 
     if raw.starts_with("+nan.0x") then return parse_nan_hex_bits(raw)
@@ -386,7 +396,7 @@ fn format_fixed_from_sci(string sign, string digits, signed exp) → string {
 
 fn format_finite_float(f64 value) → string {
     if value ≡ 0.0 {
-        let u64 bits ← (value ↦ b64) ↦ u64
+        let u64 bits ↤ value ↦ b64
 
         if bits ≢ 0 then return "-0.0"
 
@@ -404,9 +414,11 @@ fn format_finite_float(f64 value) → string {
 
     if exp ≡ null then return sci
 
-    if exp ≺ -4 or exp ≽ 16 then return sci
+    if exp ≺ -4 or exp ≽ 16 {
+        return sci
+    }
 
-    let bool neg ← (bytes[0] ↦ u8) ≡ 45
+    let bool neg ← bytes[0] ↦ u8 ≡ 45
     let signed start ← when neg then 1 else 0
     let string sign ← when neg then "-" else ""
     let string mant ↤ bytes[start ‥ e_pos] ⊥ ""
@@ -415,7 +427,7 @@ fn format_finite_float(f64 value) → string {
 
 fn print_float(f64 value) → string {
     if value.nan() {
-        let u64 bits ← (value ↦ b64) ↦ u64
+        let u64 bits ↤ value ↦ b64
         return "+nan.0x§"(bits ¶ "016x")
     }
 
@@ -434,7 +446,7 @@ fn canonical_float(string raw, bool narrow_f32) → string {
     if parsed ≡ null then return raw
 
     if narrow_f32 {
-        let f32 narrowed ← parsed ↦ f32
+        let f32 narrowed ↤ parsed
         return print_float(narrowed ↦ f64)
     }
 
@@ -447,9 +459,9 @@ fn encode_constant(ir.Constant c) → Node {
         case ir.Constant.I16 let v then return list_node([sym("i16"), int_node(v)])
         case ir.Constant.I32 let v then return list_node([sym("i32"), int_node(v)])
         case ir.Constant.I64 let v then return list_node([sym("i64"), int_node(v)])
-        case ir.Constant.I128 let v then return list_node([sym("i128"), variant Node.Int { text ← v }])
-        case ir.Constant.F32 let raw then return list_node([sym("f32"), variant Node.Float { raw ← canonical_float(raw, true) }])
-        case ir.Constant.F64 let raw then return list_node([sym("f64"), variant Node.Float { raw ← canonical_float(raw, false) }])
+        case ir.Constant.I128 let v then return list_node([sym("i128"), variant Int { text ← v }])
+        case ir.Constant.F32 let raw then return list_node([sym("f32"), variant Float { raw ← canonical_float(raw, true) }])
+        case ir.Constant.F64 let raw then return list_node([sym("f64"), variant Float { raw ← canonical_float(raw, false) }])
         case ir.Constant.NullPtr then return list_node([sym("null-ptr")])
     }
 }
@@ -570,7 +582,9 @@ fn encode_inst(ir.Inst inst) → Node {
 fn encode_block(ir.Block block) → Node {
     mut list<Node> items ← [sym("block"), bb_sym(block.id)]
 
-    if block.hint ≢ ir.BlockHint.Normal then items.append(list_node([sym("hint"), sym(ir.block_hint_name(block.hint))]))
+    if block.hint ≢ ir.BlockHint.Normal {
+        items.append(list_node([sym("hint"), sym(ir.block_hint_name(block.hint))]))
+    }
 
     if block.params.length() ≻ 0 {
         mut list<Node> params ← [sym("params")]
@@ -593,7 +607,9 @@ fn encode_block(ir.Block block) → Node {
 fn encode_function(program.Function func) → Node {
     mut list<Node> items ← [sym("fn"), fn_sym(func.id), str_node(func.name), encode_sig(func.sig)]
 
-    if func.section ≢ null then items.append(list_node([sym("section"), str_node(func.section)]))
+    if func.section ≢ null {
+        items.append(list_node([sym("section"), str_node(func.section)]))
+    }
 
     if func.slots.length() ≻ 0 {
         mut list<Node> slots ← [sym("slots")]
@@ -634,7 +650,7 @@ fn note_ty_feature(types.Ty ty, mut FeatureFlags flags) → void {
         case types.Ty.F32 then flags.f32 ← true
         case types.Ty.F64 then flags.f64 ← true
         case types.Ty.V128 let ? then flags.v128 ← true
-        case _ then pass
+        case _ {}
     }
 }
 
@@ -649,7 +665,9 @@ fn note_signature_features(types.Sig sig, mut FeatureFlags flags) → void {
 }
 
 fn note_call_feature(types.Sig sig, mut FeatureFlags flags) → void {
-    if sig.rets.length() ≻ 1 then flags.multi_return ← true
+    if sig.rets.length() ≻ 1 {
+        flags.multi_return ← true
+    }
 
     note_signature_features(sig, mut flags)
 }
@@ -663,7 +681,7 @@ fn note_overflow_feature(ir.IntOvfOp op, ir.Inst inst, mut FeatureFlags flags) �
         match rty {
             case types.Ty.I64 then flags.mul_ovf_64 ← true
             case types.Ty.I128 then flags.mul_ovf_64 ← true
-            case _ then pass
+            case _ {}
         }
     }
 }
@@ -680,7 +698,7 @@ fn note_inst_features(ir.Inst inst, mut FeatureFlags flags) → void {
                 case SRemFloor then flags.int_div ← true
                 case UDiv then flags.int_div ← true
                 case URem then flags.int_div ← true
-                case _ then pass
+                case _ {}
             }
         }
         case Fma let ?, ?, ? then flags.fma ← true
@@ -691,7 +709,7 @@ fn note_inst_features(ir.Inst inst, mut FeatureFlags flags) → void {
         case FuncAddr let ? then flags.func_addr ← true
         case ir.Op.Load let ?, ?, ty, ? then note_ty_feature(ty, mut flags)
         case Convert let ?, ?, dst then note_ty_feature(dst, mut flags)
-        case _ then pass
+        case _ {}
     }
 }
 
@@ -706,7 +724,9 @@ fn note_block_features(ir.Block block, mut FeatureFlags flags) → void {
 }
 
 fn note_function_features(program.Function func, mut FeatureFlags flags) → void {
-    if func.sig.rets.length() ≻ 1 then flags.multi_return ← true
+    if func.sig.rets.length() ≻ 1 {
+        flags.multi_return ← true
+    }
 
     note_signature_features(func.sig, mut flags)
 
@@ -716,31 +736,55 @@ fn note_function_features(program.Function func, mut FeatureFlags flags) → voi
 }
 
 fn append_first_feature_tags(FeatureFlags flags, mut list<string> tags) → void {
-    if flags.atomics then tags.append("atomics-v1")
+    if flags.atomics {
+        tags.append("atomics-v1")
+    }
 
-    if flags.f32 then tags.append("float-32-v1")
+    if flags.f32 {
+        tags.append("float-32-v1")
+    }
 
-    if flags.f64 then tags.append("float-64-v1")
+    if flags.f64 {
+        tags.append("float-64-v1")
+    }
 
-    if flags.fma then tags.append("fma-v1")
+    if flags.fma {
+        tags.append("fma-v1")
+    }
 
-    if flags.func_addr then tags.append("func-addr-v1")
+    if flags.func_addr {
+        tags.append("func-addr-v1")
+    }
 
-    if flags.i128 then tags.append("i128-arith-v1")
+    if flags.i128 {
+        tags.append("i128-arith-v1")
+    }
 }
 
 fn append_last_feature_tags(FeatureFlags flags, mut list<string> tags) → void {
-    if flags.i64 then tags.append("int-64-v1")
+    if flags.i64 {
+        tags.append("int-64-v1")
+    }
 
-    if flags.int_div then tags.append("int-div-v1")
+    if flags.int_div {
+        tags.append("int-div-v1")
+    }
 
-    if flags.mul_ovf_64 then tags.append("mul-ovf-64-v1")
+    if flags.mul_ovf_64 {
+        tags.append("mul-ovf-64-v1")
+    }
 
-    if flags.multi_return then tags.append("multi-return-v1")
+    if flags.multi_return {
+        tags.append("multi-return-v1")
+    }
 
-    if flags.sat then tags.append("saturating-arith-v1")
+    if flags.sat {
+        tags.append("saturating-arith-v1")
+    }
 
-    if flags.v128 then tags.append("simd-128-v1")
+    if flags.v128 {
+        tags.append("simd-128-v1")
+    }
 }
 
 @ public
@@ -769,7 +813,9 @@ fn append_program_data(program.Program prog, mut list<Node> top) → void {
         for from prog.data let d {
             mut list<Node> obj ← [sym("obj"), data_sym(d.id), str_node(d.name), list_node([sym("align"), uint_node(d.align)]), list_node([sym("readonly"), variant Bool { value ← d.readonly }])]
 
-            if d.section ≢ null then obj.append(list_node([sym("section"), str_node(d.section)]))
+            if d.section ≢ null {
+                obj.append(list_node([sym("section"), str_node(d.section)]))
+            }
 
             mut list<Node> by ← [sym("bytes")]
 
@@ -864,12 +910,12 @@ fn encode_canonical_compact(program.Program prog) → string {
 
 @ public
 fn format_section(program.Program prog) → string {
-    return "+++ sexp lir\n" + encode(prog) + "\n"
+    return "+++ sexp lir\n§\n"(encode(prog))
 }
 
 @ public
 fn format_section_canonical(program.Program prog) → string {
-    return "+++ sexp lir\n" + encode_canonical(prog) + "\n"
+    return "+++ sexp lir\n§\n"(encode_canonical(prog))
 }
 
 +++ faber test

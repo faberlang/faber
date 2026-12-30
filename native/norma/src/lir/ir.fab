@@ -322,8 +322,8 @@ fn block_hint_name(BlockHint hint) → string {
 @ public
 fn parse_block_hint(string name) → BlockHint ∪ none {
     switch name {
-        case "normal" then return BlockHint.Normal
-        case "cold" then return BlockHint.Cold
+        case "normal" then return Normal
+        case "cold" then return Cold
         default then return null
     }
 }
@@ -384,12 +384,12 @@ fn int_ovf_name(IntOvfOp op) → string {
 @ public
 fn parse_int_ovf(string name) → IntOvfOp ∪ none {
     switch name {
-        case "sadd.ovf" then return IntOvfOp.SAddOvf
-        case "ssub.ovf" then return IntOvfOp.SSubOvf
-        case "smul.ovf" then return IntOvfOp.SMulOvf
-        case "uadd.ovf" then return IntOvfOp.UAddOvf
-        case "usub.ovf" then return IntOvfOp.USubOvf
-        case "umul.ovf" then return IntOvfOp.UMulOvf
+        case "sadd.ovf" then return SAddOvf
+        case "ssub.ovf" then return SSubOvf
+        case "smul.ovf" then return SMulOvf
+        case "uadd.ovf" then return UAddOvf
+        case "usub.ovf" then return USubOvf
+        case "umul.ovf" then return UMulOvf
         default then return null
     }
 }
@@ -407,10 +407,10 @@ fn int_sat_name(IntSatOp op) → string {
 @ public
 fn parse_int_sat(string name) → IntSatOp ∪ none {
     switch name {
-        case "sadd.sat" then return IntSatOp.SAddSat
-        case "ssub.sat" then return IntSatOp.SSubSat
-        case "uadd.sat" then return IntSatOp.UAddSat
-        case "usub.sat" then return IntSatOp.USubSat
+        case "sadd.sat" then return SAddSat
+        case "ssub.sat" then return SSubSat
+        case "uadd.sat" then return UAddSat
+        case "usub.sat" then return USubSat
         default then return null
     }
 }
@@ -451,12 +451,12 @@ fn bit_name(BitOp op) → string {
 @ public
 fn parse_bit(string name) → BitOp ∪ none {
     switch name {
-        case "and" then return BitOp.And
-        case "or" then return BitOp.Or
-        case "xor" then return BitOp.Xor
-        case "shl" then return BitOp.Shl
-        case "lshr" then return BitOp.LShr
-        case "ashr" then return BitOp.AShr
+        case "and" then return And
+        case "or" then return Or
+        case "xor" then return Xor
+        case "shl" then return Shl
+        case "lshr" then return LShr
+        case "ashr" then return AShr
         default then return null
     }
 }
@@ -499,22 +499,22 @@ fn cmp_name(CmpOp op) → string {
 @ public
 fn parse_cmp(string name) → CmpOp ∪ none {
     switch name {
-        case "eq" then return CmpOp.Eq
-        case "ne" then return CmpOp.Ne
-        case "slt" then return CmpOp.SLt
-        case "sle" then return CmpOp.SLe
-        case "sgt" then return CmpOp.SGt
-        case "sge" then return CmpOp.SGe
-        case "ult" then return CmpOp.ULt
-        case "ule" then return CmpOp.ULe
-        case "ugt" then return CmpOp.UGt
-        case "uge" then return CmpOp.UGe
-        case "feq" then return CmpOp.FEq
-        case "fne" then return CmpOp.FNe
-        case "flt" then return CmpOp.FLt
-        case "fle" then return CmpOp.FLe
-        case "fgt" then return CmpOp.FGt
-        case "fge" then return CmpOp.FGe
+        case "eq" then return Eq
+        case "ne" then return Ne
+        case "slt" then return SLt
+        case "sle" then return SLe
+        case "sgt" then return SGt
+        case "sge" then return SGe
+        case "ult" then return ULt
+        case "ule" then return ULe
+        case "ugt" then return UGt
+        case "uge" then return UGe
+        case "feq" then return FEq
+        case "fne" then return FNe
+        case "flt" then return FLt
+        case "fle" then return FLe
+        case "fgt" then return FGt
+        case "fge" then return FGe
         default then return null
     }
 }
@@ -533,11 +533,11 @@ fn ordering_name(Ordering ordering) → string {
 @ public
 fn parse_ordering(string name) → Ordering ∪ none {
     switch name {
-        case "relaxed" then return Ordering.Relaxed
-        case "acquire" then return Ordering.Acquire
-        case "release" then return Ordering.Release
-        case "acq-rel" then return Ordering.AcqRel
-        case "seq-cst" then return Ordering.SeqCst
+        case "relaxed" then return Relaxed
+        case "acquire" then return Acquire
+        case "release" then return Release
+        case "acq-rel" then return AcqRel
+        case "seq-cst" then return SeqCst
         default then return null
     }
 }

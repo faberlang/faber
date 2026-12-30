@@ -23,7 +23,9 @@ class CodeWriter {
     }
 
     fn dedent() → void {
-        if self.depth ≻ 0 then self.depth ↓
+        if self.depth ≻ 0 {
+            self.depth ↓
+        }
     }
 
     fn indent_line() → void {
@@ -88,7 +90,9 @@ class CodeWriter {
     }
 
     fn ensure_line_start() → void {
-        if ¬ self.at_line_start then self.newline()
+        if ¬ self.at_line_start {
+            self.newline()
+        }
     }
 
     fn finish() → string {
@@ -106,11 +110,11 @@ class Reply {
 }
 
 fn quoted(string s) → string {
-    return «"» + s.replace("\\", "\\\\").replace(«"», «\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + «"»
+    return «"§"»(s.replace("\\", "\\\\").replace(«"», «\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t"))
 }
 
 fn refusal(string code, string detail) → Reply {
-    return Reply { status = 1, stdout = "", stderr = "(error (code " + code + ") (detail " + quoted(detail) + "))\n" }
+    return Reply { status = 1, stdout = "", stderr = "(error (code §) (detail §))\n"(code, quoted(detail)) }
 }
 
 # Count UTF-8 leading bytes in a half-open range.
@@ -120,7 +124,9 @@ fn character_count(list<b8> bytes, signed start, signed end) → signed {
     for range start ‥ end let i {
         let signed b ↤ bytes[i] ↦ u8
 
-        if b ≺ 128 or b ≽ 192 then count ↑
+        if b ≺ 128 or b ≽ 192 {
+            count ↑
+        }
     }
 
     return count
@@ -187,7 +193,9 @@ fn kir_schema(sexp.Tree tree, signed id) → string ⇥ string {
 
             if number.length() ≢ 2 then throw "invalid schema"
 
-            if ¬ symbol_is(tree, number[0], "number") or ¬ sexp.is_symbol(tree, number[1]) then throw "invalid schema"
+            if ¬ symbol_is(tree, number[0], "number") or ¬ sexp.is_symbol(tree, number[1]) {
+                throw "invalid schema"
+            }
 
             version ← sexp.text(tree, number[1])
         }
@@ -208,7 +216,9 @@ fn kir_collection_schema(sexp.Tree tree, list<signed> root) → string ⇥ strin
     for from root[1 ‥ root.length()] let program {
         let string found ← kir_schema(tree, program)
 
-        if version ≢ "" and version ≢ found then throw "mixed KIR schemas"
+        if version ≢ "" and version ≢ found {
+            throw "mixed KIR schemas"
+        }
 
         version ← found
     }
@@ -221,7 +231,9 @@ fn hir_artifact_schema(sexp.Tree tree, signed id) → string ⇥ string {
 
     if header.length() ≢ 3 then throw "invalid HIR header"
 
-    if ¬ symbol_is(tree, header[0], "header") or ¬ sexp.is_symbol(tree, header[1]) or ¬ sexp.is_symbol(tree, header[2]) then throw "invalid HIR header"
+    if ¬ symbol_is(tree, header[0], "header") or ¬ sexp.is_symbol(tree, header[1]) or ¬ sexp.is_symbol(tree, header[2]) {
+        throw "invalid HIR header"
+    }
 
     return sexp.text(tree, header[1])
 }
@@ -233,7 +245,9 @@ fn schema_of(sexp.Tree tree, string tier) → string ⇥ string {
 
     if tier ≡ "kir" then return kir_collection_schema(tree, root)
 
-    if tier ≡ "hir" and symbol_is(tree, root[0], "artifact") then return hir_artifact_schema(tree, root[1])
+    if tier ≡ "hir" and symbol_is(tree, root[0], "artifact") {
+        return hir_artifact_schema(tree, root[1])
+    }
 
     if ¬ symbol_is(tree, root[0], tier) then throw "wrong envelope tier"
 
@@ -241,7 +255,9 @@ fn schema_of(sexp.Tree tree, string tier) → string ⇥ string {
 
     if header.length() ≢ 2 then throw "invalid schema header"
 
-    if ¬ symbol_is(tree, header[0], "schema") or ¬ sexp.is_symbol(tree, header[1]) then throw "invalid schema header"
+    if ¬ symbol_is(tree, header[0], "schema") or ¬ sexp.is_symbol(tree, header[1]) {
+        throw "invalid schema header"
+    }
 
     for from root[2 ‥ root.length()] let field {
         let list<signed> parts ← sexp.kids_of(tree, field)

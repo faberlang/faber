@@ -559,7 +559,9 @@ fn stage(sexp.Tree tree, signed id) → Stage ⇥ wire.WireError {
     let Work work_item ← work(tree, wu.field(tree, id, "work", count - 1))
     mut list<string> wide_buffers ← empty
 
-    if count ≡ 5 then wide_buffers ← string_list(tree, wu.field(tree, id, "wide_buffers", 4))
+    if count ≡ 5 {
+        wide_buffers ← string_list(tree, wu.field(tree, id, "wide_buffers", 4))
+    }
 
     return Stage { launch ← launch, span ← span_item, work ← work_item, wide_buffers ← wide_buffers }
 }
@@ -723,7 +725,9 @@ fn optional_unsigned(sexp.Tree tree, signed id, signed max_digits) → string �
     wire.expect_arity(tree, id, 2)
     let string digits ← wire.unsigned_bits(tree, wire.child(tree, id, 1))
 
-    if max_digits ≡ 32 then wu.number(tree, id, 4294967295)
+    if max_digits ≡ 32 {
+        wu.number(tree, id, 4294967295)
+    }
 
     return digits
 }
@@ -921,7 +925,9 @@ fn span_split_lanes(sexp.Tree tree, signed p, signed count) → Span ⇥ wire.Wi
     let list<OwnedWrite> owned ← owned_writes(tree, wu.field(tree, p, "owned", count))
     mut list<ReadWindow> reads ← empty
 
-    if count ≡ 4 then reads ← read_windows(tree, wu.field(tree, p, "reads", count))
+    if count ≡ 4 {
+        reads ← read_windows(tree, wu.field(tree, p, "reads", count))
+    }
 
     return Span { kind ← "SplitLanes", range_name ← range_name, reason ← "", lanes ← lanes, workgroups_per_unit ← 0, tile ← empty_tile(), owned ← owned, reads ← reads }
 }
@@ -939,7 +945,9 @@ fn span_split_workgroups(sexp.Tree tree, signed p, signed count) → Span ⇥ wi
     let list<OwnedWrite> owned ← owned_writes(tree, wu.field(tree, p, "owned", count))
     mut list<ReadWindow> reads ← empty
 
-    if count ≡ 4 then reads ← read_windows(tree, wu.field(tree, p, "reads", count))
+    if count ≡ 4 {
+        reads ← read_windows(tree, wu.field(tree, p, "reads", count))
+    }
 
     return Span { kind ← "SplitWorkgroups", range_name ← range_name, reason ← "", lanes ← -1, workgroups_per_unit ← units, tile ← empty_tile(), owned ← owned, reads ← reads }
 }
@@ -964,7 +972,9 @@ fn span_split_workgroups_tiled(sexp.Tree tree, signed p, signed count) → Span 
     let list<OwnedWrite> owned ← owned_writes(tree, wu.field(tree, p, "owned", count))
     mut list<ReadWindow> reads ← empty
 
-    if count ≡ 5 then reads ← read_windows(tree, wu.field(tree, p, "reads", count))
+    if count ≡ 5 {
+        reads ← read_windows(tree, wu.field(tree, p, "reads", count))
+    }
 
     return Span { kind ← "SplitWorkgroupsTiled", range_name ← range_name, reason ← "", lanes ← -1, workgroups_per_unit ← units, tile ← tile, owned ← owned, reads ← reads }
 }

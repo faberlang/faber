@@ -121,19 +121,25 @@ fn arena_bounds(arena.ArenaDocument doc) → ArenaBounds {
 fn check_type_ref(ArenaBounds bounds, types.MirTypeRef ty, string ctx, mut list<ValidationError> errs) → void {
     if ¬ bounds.active then return
 
-    if ty.semantic ∉ 0 … (bounds.type_count - 1) then errs.append(variant ValidationError.InvalidTypeRef { kind ← ctx, id ← ty.semantic, count ← bounds.type_count })
+    if ty.semantic ∉ 0 … bounds.type_count - 1 {
+        errs.append(variant InvalidTypeRef { kind ← ctx, id ← ty.semantic, count ← bounds.type_count })
+    }
 
     if ty.layout ≢ null {
         let signed lay ← ty.layout
 
-        if lay ∉ 0 … (bounds.layout_count - 1) then errs.append(variant ValidationError.InvalidLayoutRef { kind ← ctx, id ← lay, count ← bounds.layout_count })
+        if lay ∉ 0 … bounds.layout_count - 1 {
+            errs.append(variant InvalidLayoutRef { kind ← ctx, id ← lay, count ← bounds.layout_count })
+        }
     }
 }
 
 fn check_index_id(ArenaBounds bounds, signed id, string ctx, mut list<ValidationError> errs) → void {
     if ¬ bounds.active then return
 
-    if id ∉ 0 … (bounds.index_count - 1) then errs.append(variant ValidationError.InvalidIndexRef { kind ← ctx, id ← id, count ← bounds.index_count })
+    if id ∉ 0 … bounds.index_count - 1 {
+        errs.append(variant InvalidIndexRef { kind ← ctx, id ← id, count ← bounds.index_count })
+    }
 }
 
 fn check_symbol_id(ArenaBounds bounds, signed id, string ctx, mut list<ValidationError> errs) → void {
@@ -143,7 +149,9 @@ fn check_symbol_id(ArenaBounds bounds, signed id, string ctx, mut list<Validatio
 
     let signed count ← bounds.symbol_count
 
-    if id ∉ 0 … (count - 1) then errs.append(variant ValidationError.InvalidSymbolRef { kind ← ctx, id ← id, count ← count })
+    if id ∉ 0 … count - 1 {
+        errs.append(variant InvalidSymbolRef { kind ← ctx, id ← id, count ← count })
+    }
 }
 
 fn check_constant(signed func_id, ir.MirConstant c, set<signed> func_ids, ArenaBounds bounds, mut list<ValidationError> errs) → void {
@@ -153,25 +161,31 @@ fn check_constant(signed func_id, ir.MirConstant c, set<signed> func_ids, ArenaB
         case Regex let pattern, flags {
             check_symbol_id(bounds, pattern, "regex pattern", mut errs)
 
-            if flags ≢ null then check_symbol_id(bounds, flags, "regex flags", mut errs)
+            if flags ≢ null {
+                check_symbol_id(bounds, flags, "regex flags", mut errs)
+            }
         }
         case ir.MirConstant.Function let target {
-            if ¬ func_ids.has(target) then errs.append(variant ValidationError.DanglingFunction { func ← func_id, target ← target })
+            if ¬ func_ids.has(target) {
+                errs.append(variant DanglingFunction { func ← func_id, target ← target })
+            }
         }
-        case ShapeSize let shape, ? {
-            check_index_id(bounds, shape, "shape size", mut errs)
-        }
-        case _ then pass
+        case ShapeSize let shape, ? then check_index_id(bounds, shape, "shape size", mut errs)
+        case _ {}
     }
 }
 
 fn check_place(signed func_id, ir.MirPlace place, set<signed> local_ids, set<signed> temp_ids, set<signed> visible_values, set<signed> func_ids, ArenaBounds bounds, mut list<ValidationError> errs) → void {
     match place.base {
         case ir.MirPlaceBase.Local let id {
-            if ¬ local_ids.has(id) then errs.append(variant ValidationError.DanglingLocal { func ← func_id, local ← id })
+            if ¬ local_ids.has(id) {
+                errs.append(variant DanglingLocal { func ← func_id, local ← id })
+            }
         }
         case ir.MirPlaceBase.Temp let id {
-            if ¬ temp_ids.has(id) then errs.append(variant ValidationError.DanglingTemp { func ← func_id, temp ← id })
+            if ¬ temp_ids.has(id) {
+                errs.append(variant DanglingTemp { func ← func_id, temp ← id })
+            }
         }
     }
 
@@ -181,7 +195,7 @@ fn check_place(signed func_id, ir.MirPlace place, set<signed> local_ids, set<sig
             case ir.MirProjection.VariantField let ?, field then check_symbol_id(bounds, field, "variant field projection", mut errs)
             case ir.MirProjection.Index let op then check_operand(func_id, op, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
             case ir.MirProjection.ProvenIndex let op then check_operand(func_id, op, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
-            case _ then pass
+            case _ {}
         }
     }
 }
@@ -190,10 +204,14 @@ fn check_operand(signed func_id, ir.MirOperand op, set<signed> local_ids, set<si
     match op {
         case Place let place then check_place(func_id, place, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
         case ir.MirOperand.Temp let id {
-            if ¬ temp_ids.has(id) then errs.append(variant ValidationError.DanglingTemp { func ← func_id, temp ← id })
+            if ¬ temp_ids.has(id) {
+                errs.append(variant DanglingTemp { func ← func_id, temp ← id })
+            }
         }
         case ir.MirOperand.Value let id {
-            if ¬ visible_values.has(id) then errs.append(variant ValidationError.DanglingValue { func ← func_id, value ← id })
+            if ¬ visible_values.has(id) {
+                errs.append(variant DanglingValue { func ← func_id, value ← id })
+            }
         }
         case Constant let c then check_constant(func_id, c, func_ids, bounds, mut errs)
     }
@@ -202,7 +220,9 @@ fn check_operand(signed func_id, ir.MirOperand op, set<signed> local_ids, set<si
 fn check_callee(signed func_id, ir.MirCallee callee, set<signed> local_ids, set<signed> temp_ids, set<signed> visible_values, set<signed> func_ids, ArenaBounds bounds, mut list<ValidationError> errs) → void {
     match callee {
         case ir.MirCallee.Function let target {
-            if ¬ func_ids.has(target) then errs.append(variant ValidationError.DanglingFunction { func ← func_id, target ← target })
+            if ¬ func_ids.has(target) {
+                errs.append(variant DanglingFunction { func ← func_id, target ← target })
+            }
         }
         case Definition let ?, type_args {
             for from type_args let ty {
@@ -210,7 +230,9 @@ fn check_callee(signed func_id, ir.MirCallee callee, set<signed> local_ids, set<
             }
         }
         case ir.MirCallee.Closure let target, env, ? {
-            if ¬ func_ids.has(target) then errs.append(variant ValidationError.DanglingFunction { func ← func_id, target ← target })
+            if ¬ func_ids.has(target) {
+                errs.append(variant DanglingFunction { func ← func_id, target ← target })
+            }
 
             check_operand(func_id, env, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
         }
@@ -220,7 +242,7 @@ fn check_callee(signed func_id, ir.MirCallee callee, set<signed> local_ids, set<
 
 fn check_option_op(signed func_id, ir.MirOptionOp op, set<signed> local_ids, set<signed> temp_ids, set<signed> visible_values, set<signed> func_ids, ArenaBounds bounds, mut list<ValidationError> errs) → void {
     match op {
-        case None then pass
+        case None {}
         case Some let val then check_operand(func_id, val, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
         case IsNil let val then check_operand(func_id, val, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
         case IsNotNil let val then check_operand(func_id, val, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
@@ -249,7 +271,9 @@ fn check_option_op(signed func_id, ir.MirOptionOp op, set<signed> local_ids, set
 }
 
 fn check_block_target(signed func_id, signed target, set<signed> block_ids, mut list<ValidationError> errs) → void {
-    if ¬ block_ids.has(target) then errs.append(variant ValidationError.DanglingBlock { func ← func_id, block ← target })
+    if ¬ block_ids.has(target) {
+        errs.append(variant DanglingBlock { func ← func_id, block ← target })
+    }
 }
 
 fn check_function_header(ir.MirFunction func, ArenaBounds bounds, mut list<ValidationError> errs) → void {
@@ -764,7 +788,7 @@ fn validate_program_inner(ir.MirProgram program, ArenaBounds bounds, mut list<Va
 
     for from program.functions let func {
         if func_ids.has(func.id) {
-            errs.append(variant ValidationError.DuplicateFunction { id ← func.id })
+            errs.append(variant DuplicateFunction { id ← func.id })
         }
         else {
             func_ids.add(func.id)

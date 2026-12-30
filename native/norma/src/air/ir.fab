@@ -453,12 +453,12 @@ fn sym_const_name(SymConst sym) → string {
 @ public
 fn parse_sym_const(string name) → SymConst ∪ none {
     switch name {
-        case "pi" then return SymConst.Pi
-        case "tau" then return SymConst.Tau
-        case "e" then return SymConst.E
-        case "pos_inf" then return SymConst.PosInf
-        case "neg_inf" then return SymConst.NegInf
-        case "nan" then return SymConst.Nan
+        case "pi" then return Pi
+        case "tau" then return Tau
+        case "e" then return E
+        case "pos_inf" then return PosInf
+        case "neg_inf" then return NegInf
+        case "nan" then return Nan
         default then return null
     }
 }
@@ -643,9 +643,13 @@ fn tensor_op_fixed_arity(TensorOp op) → signed ∪ none {
         case TensorOp.LayerNorm let ?, ?, has_gamma, has_beta {
             mut signed count ← 1
 
-            if has_gamma then count ↑
+            if has_gamma {
+                count ↑
+            }
 
-            if has_beta then count ↑
+            if has_beta {
+                count ↑
+            }
 
             return count
         }
