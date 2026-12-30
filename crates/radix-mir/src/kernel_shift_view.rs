@@ -57,7 +57,7 @@ use crate::{
     MirValidationContext, MirValue, MirValueId, MirValueKind, visit::MirVisitor,
 };
 use radix_lexer::Span;
-use radix_types::{IndexExpr, Primitive, Type};
+use radix_types::{IndexExpr, NumericWidth, Primitive, Type};
 use std::collections::BTreeSet;
 
 /// `edge<P>` boundary that the device lowering cannot express faithfully:
@@ -1030,6 +1030,30 @@ impl Rewriter<'_> {
         span: Span,
     ) -> MirOperand {
         let rank = view.offsets.len();
+        // A read whose coordinates the proof recovered uses them directly:
+        // they are already in range, and a division per axis per read is the
+        // costliest part of a stencil's index arithmetic on a GPU. The proof
+        // keys coordinates by the read's original index operand, so recover
+        // them before the index is normalized below.
+        let known = self
+            .coordinates
+            .iter()
+            .find(|(base, read, axes)| *base == view.base && read == index && axes.len() == rank)
+            .map(|(_, _, axes)| axes.clone());
+        // A lane coordinate over a literal extent arrives as a ranged view of
+        // its plain carrier, but a `TensorExtent` result and a
+        // `Minimum`/`Maximum` clamp accept only a bare or sized `numerus`, so
+        // arithmetic minted at the ranged type fails revalidation. Normalize
+        // the index to its plain carrier once (a typed copy, as coordinates
+        // are narrowed below) and mint every extent, extremum, and binary op
+        // at that type.
+        let plain_ty = self.plain_index_ty(ty);
+        let index = if plain_ty.semantic_id() == ty.semantic_id() {
+            index.clone()
+        } else {
+            self.assign(out, plain_ty, MirValueKind::Operand(index.clone()), span)
+        };
+        let ty = plain_ty;
         let extents: Vec<MirOperand> = (0..rank)
             .map(|axis| {
                 self.assign(
@@ -1044,14 +1068,6 @@ impl Rewriter<'_> {
             })
             .collect();
         // Coordinates, last axis first: c_k = rest % e_k, rest = rest / e_k.
-        // A read whose coordinates the proof recovered uses them directly:
-        // they are already in range, and a division per axis per read is the
-        // costliest part of a stencil's index arithmetic on a GPU.
-        let known = self
-            .coordinates
-            .iter()
-            .find(|(base, read, axes)| *base == view.base && read == index && axes.len() == rank)
-            .map(|(_, _, axes)| axes.clone());
         let mut coordinates = vec![MirOperand::Constant(MirConstant::Int(0)); rank];
         let mut rest = index.clone();
         for axis in (0..rank).rev() {
@@ -1097,6 +1113,34 @@ impl Rewriter<'_> {
             });
         }
         flat.unwrap_or_else(|| index.clone())
+    }
+
+    /// The plain integer carrier of a ranged index type, or `ty` itself.
+    ///
+    /// A ranged (or witness-ranged) index unwraps to the sized carrier of
+    /// its width — the bare `numerus` for a 64-bit width, or when no sized
+    /// carrier is interned in the validated arena — mirroring mir-lower's
+    /// `unwrap_ranged_int_carrier` for row-major linear index arithmetic.
+    /// Every other index type passes through untouched, so reads already
+    /// minted at a validator-accepted type are rewritten exactly as before.
+    fn plain_index_ty(&self, ty: MirType) -> MirType {
+        let table = self.validation.types.as_table();
+        let mut kind = table.get(ty.semantic_id());
+        while let Type::Alias(_, target) = kind {
+            kind = table.get(*target);
+        }
+        let width = match kind {
+            Type::RangedInt { width, .. } | Type::WitnessRangedInt { width, .. } => *width,
+            _ => return ty,
+        };
+        if width == NumericWidth::I64 {
+            return MirType::semantic(table.primitive(Primitive::Int));
+        }
+        MirType::semantic(
+            table
+                .find_sized_numeric(Primitive::Int, width)
+                .unwrap_or_else(|| table.primitive(Primitive::Int)),
+        )
     }
 
     /// The largest integer constant the index arithmetic type admits, capped

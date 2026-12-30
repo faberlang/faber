@@ -8,16 +8,16 @@ use crate::kernel_shift_view::{
 };
 use crate::shape_fold_error::{ShapeFoldError, ShapeFoldKind};
 use crate::{
-    MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBlock, MirBlockId,
-    MirBuiltinEdgePolicy, MirCollectionOp, MirConstant, MirDeviceContext, MirDeviceRole,
-    MirEdgePolicy, MirFunction, MirFunctionId, MirIntrinsic, MirKernelShaderStage, MirLiftOp,
-    MirLocal, MirLocalId, MirOperand, MirParam, MirParamMode, MirPlace, MirPlaceBase, MirProgram,
-    MirRuntimeCall, MirStatement, MirStatementKind, MirTemp, MirTempId, MirTerminator,
-    MirTerminatorKind, MirType, MirUnOp, MirValidationContext, MirValue, MirValueId, MirValueKind,
-    ValidatedMir, classify_device_safe_for_target_entry,
+    MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlock,
+    MirBlockId, MirBuiltinEdgePolicy, MirCollectionOp, MirConstant, MirDeviceContext,
+    MirDeviceRole, MirEdgePolicy, MirFunction, MirFunctionId, MirIntrinsic, MirKernelShaderStage,
+    MirLiftOp, MirLocal, MirLocalId, MirOperand, MirParam, MirParamMode, MirPlace, MirPlaceBase,
+    MirProgram, MirProjection, MirRuntimeCall, MirStatement, MirStatementKind, MirTemp, MirTempId,
+    MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValidationContext, MirValue, MirValueId,
+    MirValueKind, ValidatedMir, classify_device_safe_for_target_entry,
 };
 use radix_lexer::Span;
-use radix_types::{IndexExpr, Lowerability, NumericWidth, Primitive, TypeTable};
+use radix_types::{IndexExpr, IntPolicy, Lowerability, NumericWidth, Primitive, TypeTable};
 
 fn tensor_f32(types: &mut TypeTable, dims: &[u64]) -> MirType {
     let elem = types.sized_numeric(Primitive::Float, NumericWidth::F32);
@@ -772,4 +772,205 @@ fn clamp_offset_magnitude_survives_to_the_index_arithmetic_constant() {
         Span::default(),
     );
     assert!(minted_constants(&out).contains(&i64::from(i32::MAX)));
+}
+
+/// Build the lane-kernel form of the rank-1 literal-extent repro:
+/// `for from src at [i] thread lane let center { dst[[i]] ← left[[i]] + center }`
+/// with `left ← src.shift([-1]).edge<via policy>()` over `tensor<f32, [4]>`.
+/// The lane coordinate `i` is presented as a ranged `i32` view
+/// (`trapping<i32, 0…3>`), as lowering presents a coordinate over a literal
+/// extent; the entry block carries the canonical `lane >= 4` guard whose
+/// total covers the grid, so the lane index proof admits the view read.
+fn rank1_literal_lane_shift_fixture(policy: MirEdgePolicy) -> (MirFunction, TypeTable) {
+    let mut types = TypeTable::new();
+    let tensor = tensor_f32(&mut types, &[4]);
+    let shifted_tensor = shifted_tensor_f32(&mut types, &[4]);
+    let list_ty = int_list(&mut types);
+    let f32_ty = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F32));
+    let u32_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U32));
+    let ranged_ty =
+        MirType::semantic(types.ranged_int(IntPolicy::Trapping, NumericWidth::I32, 0, 3));
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+
+    let indexed = |base: MirPlaceBase| MirPlace {
+        base,
+        projections: vec![MirProjection::Index(MirOperand::Temp(MirTempId(3)))],
+    };
+    let guard = MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::temp(MirTempId(6)),
+            value: MirValue {
+                id: MirValueId(0),
+                kind: MirValueKind::Binary {
+                    op: MirBinOp::GtEq,
+                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    rhs: MirOperand::Constant(MirConstant::Int(4)),
+                },
+                ty: bool_ty,
+                span: Span::default(),
+            },
+        },
+        span: Span::default(),
+    };
+    let entry = MirBlock {
+        id: MirBlockId(0),
+        statements: vec![guard],
+        terminator: MirTerminator {
+            kind: MirTerminatorKind::Branch {
+                condition: MirOperand::Temp(MirTempId(6)),
+                then_block: MirBlockId(1),
+                else_block: MirBlockId(2),
+            },
+            span: Span::default(),
+        },
+        span: Span::default(),
+    };
+    let exit = MirBlock {
+        id: MirBlockId(1),
+        statements: Vec::new(),
+        terminator: MirTerminator {
+            kind: MirTerminatorKind::Return(None),
+            span: Span::default(),
+        },
+        span: Span::default(),
+    };
+    let body = MirBlock {
+        id: MirBlockId(2),
+        statements: vec![
+            construct_offsets(0, list_ty, &[MirOperand::Constant(MirConstant::Int(-1))]),
+            shift_call(
+                1,
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                MirOperand::Temp(MirTempId(0)),
+                shifted_tensor,
+            ),
+            edge_call(2, MirOperand::Temp(MirTempId(1)), policy, tensor),
+            // The typed lane-coordinate view the read indexes with.
+            assign_operand(
+                MirPlace::temp(MirTempId(3)),
+                MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                ranged_ty,
+                1,
+            ),
+            assign_operand(
+                MirPlace::temp(MirTempId(4)),
+                MirOperand::Place(indexed(MirPlaceBase::Local(MirLocalId(0)))),
+                f32_ty,
+                2,
+            ),
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::temp(MirTempId(5)),
+                    value: MirValue {
+                        id: MirValueId(3),
+                        kind: MirValueKind::Binary {
+                            op: MirBinOp::Add,
+                            lhs: MirOperand::Place(indexed(MirPlaceBase::Temp(MirTempId(2)))),
+                            rhs: MirOperand::Temp(MirTempId(4)),
+                        },
+                        ty: f32_ty,
+                        span: Span::default(),
+                    },
+                },
+                span: Span::default(),
+            },
+            assign_operand(
+                indexed(MirPlaceBase::Local(MirLocalId(1))),
+                MirOperand::Temp(MirTempId(5)),
+                f32_ty,
+                4,
+            ),
+        ],
+        terminator: MirTerminator {
+            kind: MirTerminatorKind::Return(None),
+            span: Span::default(),
+        },
+        span: Span::default(),
+    };
+
+    let function = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![
+            make_param(0, tensor, MirParamMode::Owned),
+            make_param(1, tensor, MirParamMode::MutRef),
+            make_param(2, u32_ty, MirParamMode::Lane),
+        ],
+        locals: vec![
+            make_local(0, tensor),
+            make_local(1, tensor),
+            make_local(2, u32_ty),
+        ],
+        temps: vec![
+            make_temp(0, list_ty),
+            make_temp(1, shifted_tensor),
+            make_temp(2, tensor),
+            make_temp(3, ranged_ty),
+            make_temp(4, f32_ty),
+            make_temp(5, f32_ty),
+            make_temp(6, bool_ty),
+        ],
+        blocks: vec![entry, exit, body],
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: Some(MirKernelShaderStage::Compute),
+        span: Span::default(),
+    };
+    (function, types)
+}
+
+#[test]
+fn rank1_literal_lane_shift_clamp_and_wrap_revalidate_after_rewrite() {
+    for policy in [
+        MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Clamp),
+        MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Wrap),
+    ] {
+        let (function, types) = rank1_literal_lane_shift_fixture(policy);
+        let validation = MirValidationContext::new(&types);
+        ValidatedMir::new(
+            MirProgram {
+                functions: vec![function.clone()],
+            },
+            validation.clone(),
+        )
+        .expect("the lowered literal-extent lane kernel validates before the rewrite");
+
+        let resolved = resolve_kernel_shift_views(&function, &validation)
+            .expect("rank-1 literal lane shift view resolves")
+            .expect("the view read is rewritten onto the base parameter");
+        ValidatedMir::new(
+            MirProgram {
+                functions: vec![resolved.clone()],
+            },
+            validation,
+        )
+        .expect("rewritten rank-1 literal lane shift revalidates clean");
+
+        // The view read now reads the base parameter at a proven index.
+        let retargeted = resolved.blocks.iter().any(|block| {
+            block.statements.iter().any(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::Assign { value, .. }
+                        if matches!(
+                            &value.kind,
+                            MirValueKind::Binary {
+                                lhs: MirOperand::Place(place),
+                                ..
+                            } if place.base == MirPlaceBase::Local(MirLocalId(0))
+                                && matches!(
+                                    place.projections.first(),
+                                    Some(MirProjection::ProvenIndex(_))
+                                )
+                        )
+                )
+            })
+        });
+        assert!(retargeted, "view read must be retargeted onto the base");
+    }
 }
