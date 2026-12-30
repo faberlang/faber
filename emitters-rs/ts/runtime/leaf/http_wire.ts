@@ -106,6 +106,16 @@ export function buildRequest(method: string, urlText: string, headers: HttpHeade
   return request;
 }
 
+export function encodeChunk(data: Uint8Array): Uint8Array {
+  const prefix = new TextEncoder().encode(`${data.length.toString(16)}\r\n`);
+  const frame = new Uint8Array(prefix.length + data.length + 2);
+  frame.set(prefix);
+  frame.set(data, prefix.length);
+  frame[frame.length - 2] = 13;
+  frame[frame.length - 1] = 10;
+  return frame;
+}
+
 function append(a: Uint8Array, b: Uint8Array): Uint8Array {
   if (a.length === 0) return b.slice();
   if (b.length === 0) return a;

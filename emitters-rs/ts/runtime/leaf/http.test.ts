@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { Worker } from "node:worker_threads";
 import { test } from "node:test";
 import { routeHandler } from "./index.ts";
+import { resetHttpHandles } from "./http.ts";
 
 type Outcome = { ok: true; value: unknown } | { ok: false; error: { kind: string; path: string } };
 type Peer = { worker: Worker; port: number; stop: () => Promise<unknown> };
@@ -69,8 +70,8 @@ async function peer(silent = false): Promise<Peer> {
   };
 }
 
-test("all eleven HTTP client routes are registered without server routes", () => {
-  for (const route of ["http:agent", "http:get", "http:delete", "http:post", "http:put", "http:patch", "http:request", "http:request_open", "http:read", "http:request_send", "http:request_head"]) {
+test("all fourteen HTTP client routes are registered without server routes", () => {
+  for (const route of ["http:agent", "http:get", "http:delete", "http:post", "http:put", "http:patch", "http:request", "http:request_open", "http:read", "http:request_send", "http:upload_open", "http:upload_chunk", "http:upload_finish", "http:request_head"]) {
     assert.ok(routeHandler(route) !== undefined, route);
   }
   for (const route of ["http:listen", "http:accept", "http:respond", "http:stop", "http:port"]) assert.equal(routeHandler(route), undefined);
@@ -123,5 +124,171 @@ test("an HTTP agent timeout applies while waiting for a loopback response", asyn
     assert.equal(timedOut.kind, "TimedOut");
   } finally {
     await server.stop();
+  }
+});
+
+async function chunkedPeer(): Promise<Peer> {
+  const source = `
+    const { parentPort } = require('node:worker_threads');
+    const net = require('node:net');
+    const sockets = new Set();
+    const uploads = [];
+    const server = net.createServer(socket => {
+      sockets.add(socket);
+      let raw = Buffer.alloc(0);
+      let head = '';
+      let parsed = false;
+      let recorded = false;
+      let body = Buffer.alloc(0);
+      let cursor = 0;
+      let done = false;
+      const drainChunks = () => {
+        if (!parsed) {
+          const end = raw.indexOf('\\r\\n\\r\\n');
+          if (end < 0) return;
+          head = raw.subarray(0, end + 4).toString();
+          parsed = true;
+          cursor = end + 4;
+        }
+        while (!done) {
+          const nl = raw.indexOf('\\r\\n', cursor);
+          if (nl < 0) return;
+          const size = parseInt(raw.subarray(cursor, nl).toString().trim(), 16);
+          if (size === 0) {
+            if (raw.length < nl + 4) return;
+            done = true;
+            if (!recorded) {
+              recorded = true;
+              uploads.push({ head, body: body.toString(), complete: true });
+            }
+            socket.end('HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\nConnection: close\\r\\n\\r\\nok');
+            return;
+          }
+          if (raw.length < nl + 2 + size + 2) return;
+          body = Buffer.concat([body, raw.subarray(nl + 2, nl + 2 + size)]);
+          cursor = nl + 2 + size + 2;
+        }
+      };
+      const recordIncomplete = () => {
+        if (recorded || !parsed) return;
+        recorded = true;
+        uploads.push({ head, body: body.toString(), complete: false });
+      };
+      socket.on('data', chunk => {
+        raw = Buffer.concat([raw, chunk]);
+        drainChunks();
+        if (head.includes('/abort') && body.toString() === 'onetwothree') {
+          parentPort.postMessage({ ready: true });
+        }
+      });
+      socket.on('end', () => { drainChunks(); recordIncomplete(); });
+      socket.on('error', () => { recordIncomplete(); });
+      socket.on('close', () => { recordIncomplete(); sockets.delete(socket); });
+    });
+    server.listen(0, '127.0.0.1', () => parentPort.postMessage(server.address().port));
+    parentPort.on('message', msg => {
+      if (msg === 'stop') {
+        for (const socket of sockets) socket.destroy();
+        server.close(() => parentPort.postMessage({ stopped: true, uploads }));
+      }
+    });
+  `;
+  const worker = new Worker(source, { eval: true });
+  const [port] = await once(worker, "message");
+  return {
+    worker,
+    port: port as number,
+    stop: async () => {
+      worker.postMessage("stop");
+      let message: unknown;
+      do {
+        [message] = await once(worker, "message");
+      } while (!(message !== null && typeof message === "object" && "stopped" in message));
+      await worker.terminate();
+      return message;
+    },
+  };
+}
+
+test("streamed and aborted chunked uploads match byte-for-byte against a loopback peer", async () => {
+  const server = await chunkedPeer();
+  try {
+    const base = `http://127.0.0.1:${server.port}`;
+    const upload = value("http:upload_open", ["POST", `${base}/stream`, { "X-Up": "yes" }]);
+    value("http:upload_chunk", [upload, new Uint8Array()]);
+    value("http:upload_chunk", [upload, new TextEncoder().encode("one")]);
+    value("http:upload_chunk", [upload, ""]);
+    value("http:upload_chunk", [upload, new TextEncoder().encode("two")]);
+    value("http:upload_chunk", [upload, new TextEncoder().encode("three")]);
+    const pending = value("http:upload_finish", upload);
+    assert.equal(fault("http:upload_chunk", [upload, "late"]).kind, "Closed");
+    assert.equal(fault("http:upload_finish", upload).kind, "Closed");
+    const head = value("http:request_head", pending) as { reader: unknown; status: number };
+    assert.equal(head.status, 200);
+    assert.deepEqual(value("http:read", head.reader), { bytes: new TextEncoder().encode("ok"), done: true });
+
+    const ready = once(server.worker, "message");
+    const aborted = value("http:upload_open", ["POST", `${base}/abort`]);
+    for (const part of ["one", "two", "three"]) {
+      value("http:upload_chunk", [aborted, new TextEncoder().encode(part)]);
+    }
+    await ready;
+    resetHttpHandles();
+    assert.equal(fault("http:upload_chunk", [aborted, "late"]).kind, "Closed");
+    assert.equal(fault("http:upload_finish", aborted).kind, "Closed");
+
+    const result = await server.stop() as { uploads: Array<{ head: string; body: string; complete: boolean }> };
+    assert.equal(result.uploads.length, 2);
+    assert.match(result.uploads[0].head, /Transfer-Encoding: chunked\r\n/);
+    assert.doesNotMatch(result.uploads[0].head, /content-length:/i);
+    assert.match(result.uploads[0].head, /X-Up: yes\r\n/);
+    assert.equal(result.uploads[0].body, "onetwothree");
+    assert.equal(result.uploads[0].complete, true);
+    assert.equal(result.uploads[1].body, "onetwothree");
+    assert.equal(result.uploads[1].complete, false);
+  } finally {
+    resetHttpHandles();
+    await server.worker.terminate();
+  }
+});
+
+test("upload_open rejects bodies and framing headers, and upload routes validate handles and chunk limits", async () => {
+  const url = "http://127.0.0.1:1/";
+  for (const body of ["hello", new Uint8Array([1, 2, 3])]) {
+    assert.equal(fault("http:upload_open", ["POST", url, null, body]).kind, "InvalidArgument");
+  }
+  for (const [name, headerValue] of [
+    ["Content-Length", "0"],
+    ["content-length", "5"],
+    ["CoNtEnT-lEnGtH", "1"],
+    ["Transfer-Encoding", "chunked"],
+    ["transfer-encoding", "gzip"],
+    ["TRANSFER-ENCODING", "chunked"],
+  ]) {
+    assert.equal(fault("http:upload_open", ["POST", url, { [name]: headerValue }]).kind, "InvalidArgument");
+    assert.equal(fault("http:upload_open", ["POST", url, [{ name, value: headerValue }]]).kind, "InvalidArgument");
+  }
+  const agent = value("http:agent", [100]);
+  assert.equal(fault("http:upload_chunk", [agent, "x"]).kind, "InvalidArgument");
+  assert.equal(fault("http:upload_finish", agent).kind, "InvalidArgument");
+  assert.equal(fault("http:upload_chunk", [987654321, "x"]).kind, "Closed");
+  assert.equal(fault("http:upload_finish", 987654321).kind, "Closed");
+
+  const server = await chunkedPeer();
+  try {
+    const id = value("http:upload_open", ["POST", `http://127.0.0.1:${server.port}/big`]);
+    value("http:upload_chunk", [id, new TextEncoder().encode("before")]);
+    assert.equal(fault("http:upload_chunk", [id, new Uint8Array(1_048_577)]).kind, "InvalidArgument");
+    value("http:upload_chunk", [id, new TextEncoder().encode("-after")]);
+    const pending = value("http:upload_finish", id);
+    const head = value("http:request_head", pending) as { status: number };
+    assert.equal(head.status, 200);
+    const result = await server.stop() as { uploads: Array<{ body: string; complete: boolean }> };
+    assert.equal(result.uploads.length, 1);
+    assert.equal(result.uploads[0].body, "before-after");
+    assert.equal(result.uploads[0].complete, true);
+  } finally {
+    resetHttpHandles();
+    await server.worker.terminate();
   }
 });
