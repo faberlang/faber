@@ -36,6 +36,9 @@ pub(crate) mod ws;
 #[path = "channel_backpressure_test.rs"]
 mod backpressure_tests;
 #[cfg(test)]
+#[path = "ready_read_test.rs"]
+mod ready_read_tests;
+#[cfg(test)]
 #[path = "channel_recovery_test.rs"]
 mod recovery_tests;
 #[cfg(test)]
@@ -92,15 +95,13 @@ mod unix_client {
     use super::engine::run_channel_thread;
     use super::types::{ChannelCmd, EventInbox};
     use crate::error::LeafError;
+    use crate::reactor_wake::{CommandSender, wake_channel};
     use faber_channel_wire::Value;
-    use faber_channel_wire::sys::{make_wake_pipe, trigger_wake};
-    use std::os::unix::io::RawFd;
     use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
     use std::time::{Duration, Instant};
 
     pub(super) struct ChannelClient {
-        cmd_tx: Mutex<mpsc::Sender<ChannelCmd>>,
-        wake_tx: RawFd,
+        cmd_sender: CommandSender<ChannelCmd>,
         events: Arc<(Mutex<EventInbox>, Condvar)>,
         default_peer: Mutex<Option<String>>,
     }
@@ -109,36 +110,32 @@ mod unix_client {
 
     impl ChannelClient {
         fn start() -> Result<Self, String> {
-            let (wake_rx, wake_tx) =
-                make_wake_pipe().map_err(|err| format!("channel wake pipe: {err}"))?;
-            let (cmd_tx, cmd_rx) = mpsc::channel::<ChannelCmd>();
+            let (cmd_sender, mut cmd_receiver) =
+                wake_channel::<ChannelCmd>().map_err(|err| format!("channel wake pipe: {err}"))?;
             let events = Arc::new((Mutex::new(EventInbox::default()), Condvar::new()));
             let events_bg = Arc::clone(&events);
 
-            std::thread::Builder::new()
+            if let Err(err) = std::thread::Builder::new()
                 .name("faber-channel".to_owned())
-                .spawn(move || run_channel_thread(wake_rx, cmd_rx, events_bg))
-                .map_err(|err| format!("spawn faber-channel: {err}"))?;
+                .spawn(move || run_channel_thread(&mut cmd_receiver, events_bg))
+            {
+                cmd_sender.close_write_fd();
+                return Err(format!("spawn faber-channel: {err}"));
+            }
 
             Ok(Self {
-                cmd_tx: Mutex::new(cmd_tx),
-                wake_tx,
+                cmd_sender,
                 events,
                 default_peer: Mutex::new(None),
             })
         }
 
         pub(super) fn send_cmd(&self, cmd: ChannelCmd) -> Result<(), String> {
-            let guard = match self.cmd_tx.lock() {
-                Ok(g) => g,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            guard
-                .send(cmd)
-                .map_err(|_| "channel reactor stopped".to_owned())?;
-            drop(guard);
-            trigger_wake(self.wake_tx);
-            Ok(())
+            if self.cmd_sender.send(cmd).is_accepted() {
+                Ok(())
+            } else {
+                Err("channel reactor stopped".to_owned())
+            }
         }
 
         pub(super) fn next_events_filtered(

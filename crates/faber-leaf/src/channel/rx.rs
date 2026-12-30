@@ -33,16 +33,20 @@ fn read_chunk(conn: &mut WireConn, scratch: &mut [u8]) -> ChunkRead {
 impl ChannelEngine {
     /// Bounded incremental read from a connected client peer so a sustained sender
     /// cannot exhaust decoder memory or monopolize the reactor loop.
-    pub(super) fn read_client_peer(&mut self, pid: u64) {
+    ///
+    /// Returns `true` when unfinished buffered data or an exhausted read budget
+    /// remains and the peer should be queued for continuation without waiting for
+    /// another OS readiness edge.
+    pub(super) fn read_client_peer(&mut self, pid: u64) -> bool {
         let mut bytes_read = 0usize;
         let mut dead = false;
+        let mut hit_would_block = false;
         let mut frames = Vec::new();
 
         while bytes_read < MAX_READ_BYTES_PER_TURN {
-            let mut hit_would_block = false;
             {
                 let Some(peer) = self.peers.get_mut(&pid) else {
-                    return;
+                    return false;
                 };
                 match read_chunk(&mut peer.conn, &mut self.read_scratch) {
                     ChunkRead::Bytes(n) => bytes_read = bytes_read.saturating_add(n),
@@ -63,7 +67,7 @@ impl ChannelEngine {
             for frame in frames.drain(..) {
                 self.handle_client_peer_frame(pid, frame);
                 if !self.peers.contains_key(&pid) {
-                    return;
+                    return false;
                 }
             }
             if dead || hit_would_block {
@@ -72,22 +76,24 @@ impl ChannelEngine {
         }
         if dead {
             self.drop_peer(pid, true);
-        } else {
-            let needs_flush = self
-                .peers
-                .get(&pid)
-                .is_some_and(|peer| peer.conn.needs_flush());
-            if needs_flush
-                && let Some(peer) = self.peers.get_mut(&pid)
-                && !peer.conn.flush_nonblocking(&mut self.reactor)
-            {
-                self.drop_peer(pid, true);
-                return;
-            }
-            if bytes_read >= MAX_READ_BYTES_PER_TURN {
-                self.more_reads_pending = true;
-            }
+            return false;
         }
+        let Some((needs_flush, has_buffered)) = self.peers.get(&pid).map(|peer| {
+            (
+                peer.conn.needs_flush(),
+                peer.conn.stream.has_buffered_read(),
+            )
+        }) else {
+            return false;
+        };
+        if needs_flush
+            && let Some(peer) = self.peers.get_mut(&pid)
+            && !peer.conn.flush_nonblocking(&mut self.reactor)
+        {
+            self.drop_peer(pid, true);
+            return false;
+        }
+        bytes_read >= MAX_READ_BYTES_PER_TURN || (!hit_would_block && has_buffered)
     }
 
     fn handle_client_peer_frame(&mut self, pid: u64, frame: RawFrame) {
@@ -237,16 +243,20 @@ impl ChannelEngine {
     }
 
     /// Bounded incremental read from an inbound server-side client socket.
-    pub(super) fn read_server_client(&mut self, scid: u64) {
+    ///
+    /// Returns `true` when unfinished buffered data or an exhausted read budget
+    /// remains and the client should be queued for continuation without waiting
+    /// for another OS readiness edge.
+    pub(super) fn read_server_client(&mut self, scid: u64) -> bool {
         let mut bytes_read = 0usize;
         let mut dead = false;
+        let mut hit_would_block = false;
         let mut frames = Vec::new();
 
         while bytes_read < MAX_READ_BYTES_PER_TURN {
-            let mut hit_would_block = false;
             {
                 let Some(sc) = self.server_clients.get_mut(&scid) else {
-                    return;
+                    return false;
                 };
                 match read_chunk(&mut sc.conn, &mut self.read_scratch) {
                     ChunkRead::Bytes(n) => bytes_read = bytes_read.saturating_add(n),
@@ -267,7 +277,7 @@ impl ChannelEngine {
             for frame in frames.drain(..) {
                 self.handle_server_client_frame(scid, frame);
                 if !self.server_clients.contains_key(&scid) {
-                    return;
+                    return false;
                 }
             }
             if dead || hit_would_block {
@@ -276,22 +286,23 @@ impl ChannelEngine {
         }
         if dead {
             self.drop_server_client(scid);
-        } else {
-            let needs_flush = self
-                .server_clients
-                .get(&scid)
-                .is_some_and(|sc| sc.conn.needs_flush());
-            if needs_flush
-                && let Some(sc) = self.server_clients.get_mut(&scid)
-                && !sc.conn.flush_nonblocking(&mut self.reactor)
-            {
-                self.drop_server_client(scid);
-                return;
-            }
-            if bytes_read >= MAX_READ_BYTES_PER_TURN {
-                self.more_reads_pending = true;
-            }
+            return false;
         }
+        let Some((needs_flush, has_buffered)) = self
+            .server_clients
+            .get(&scid)
+            .map(|sc| (sc.conn.needs_flush(), sc.conn.stream.has_buffered_read()))
+        else {
+            return false;
+        };
+        if needs_flush
+            && let Some(sc) = self.server_clients.get_mut(&scid)
+            && !sc.conn.flush_nonblocking(&mut self.reactor)
+        {
+            self.drop_server_client(scid);
+            return false;
+        }
+        bytes_read >= MAX_READ_BYTES_PER_TURN || (!hit_would_block && has_buffered)
     }
 
     fn handle_server_client_frame(&mut self, scid: u64, frame: RawFrame) {

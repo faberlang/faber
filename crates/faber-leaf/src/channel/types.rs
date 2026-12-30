@@ -3,6 +3,7 @@
 use super::conn::WireConn;
 use super::tls::{TlsClientBundle, TlsServerBundle};
 use super::transport::{ResolvedEndpoint, TransportListener, TransportStream};
+use crate::ready_queue::ReadyToken;
 use faber_channel_wire::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
@@ -143,22 +144,37 @@ pub(super) struct ClientStreamMeta {
     pub sink: Option<mpsc::Sender<SinkEvent>>,
 }
 
+/// Peer identity tracked in [`ChannelEngine`]'s intrusive ready-read queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReadPeer {
+    ClientPeer(u64),
+    ServerClient(u64),
+}
+
 /// Connected outbound client peer managed by the reactor.
 pub(super) struct ClientPeer {
     pub name: String,
     pub endpoint: String,
     pub conn: WireConn,
+    pub ready_token: ReadyToken,
     next_conv_id: u32,
     pub calls: HashMap<u32, CallWaiter>,
     pub streams: HashMap<u32, ClientStreamMeta>,
 }
 
 impl ClientPeer {
-    pub(super) fn new(id: u64, name: String, endpoint: String, stream: TransportStream) -> Self {
+    pub(super) fn new(
+        id: u64,
+        ready_token: ReadyToken,
+        name: String,
+        endpoint: String,
+        stream: TransportStream,
+    ) -> Self {
         Self {
             name,
             endpoint,
             conn: WireConn::new(make_token(KIND_CLIENT_PEER, id), stream),
+            ready_token,
             next_conv_id: 1,
             calls: HashMap::new(),
             streams: HashMap::new(),
@@ -230,6 +246,7 @@ pub(super) struct InboundConv {
 pub(super) struct ServerClient {
     pub listener_name: String,
     pub conn: WireConn,
+    pub ready_token: ReadyToken,
     pub convs: HashMap<u32, i64>,
 }
 

@@ -5,15 +5,19 @@ use super::server::ListenSpec;
 use super::types::{
     ChannelCmd, ClientPeer, ConnectingPeer, EventInbox, InboundConv, KIND_CLIENT_PEER,
     KIND_CONNECTING_PEER, KIND_LISTENER, KIND_SERVER_CLIENT, ListenerEntry, READ_CHUNK_BYTES,
-    RetryConnect, ServerClient, TOKEN_WAKE, split_token,
+    ReadPeer, RetryConnect, ServerClient, TOKEN_WAKE, split_token,
 };
+use crate::reactor_wake::{CommandReceiver, DrainOutcome};
+#[cfg(test)]
+use crate::ready_queue::QueueStats;
+use crate::ready_queue::ReadyQueue;
 use faber_channel_wire::Value;
 use faber_channel_wire::reactor::{Event, Reactor};
-use faber_channel_wire::sys::{close_fd, current_uid, drain_wake, ignore_sigpipe};
+use faber_channel_wire::sys::{current_uid, ignore_sigpipe};
 use std::collections::HashMap;
 use std::io;
 use std::os::unix::io::RawFd;
-use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::sync::{Arc, Condvar, Mutex};
 
 /// Reactor state owned exclusively by the `faber-channel` background thread.
 pub(super) struct ChannelEngine {
@@ -36,13 +40,16 @@ pub(super) struct ChannelEngine {
     pub(super) next_listener_id: u64,
     pub(super) next_scid: u64,
     pub(super) next_in_id: i64,
-    // Reusable scratch buffer and fairness flag
+    // Reusable scratch buffer and explicit ready-read continuation queue
     pub(super) read_scratch: Vec<u8>,
-    pub(super) more_reads_pending: bool,
+    pub(super) read_queue: ReadyQueue<ReadPeer>,
 }
 
 impl ChannelEngine {
-    fn new(wake_rx: RawFd, events: Arc<(Mutex<EventInbox>, Condvar)>) -> io::Result<Self> {
+    pub(super) fn new(
+        wake_rx: RawFd,
+        events: Arc<(Mutex<EventInbox>, Condvar)>,
+    ) -> io::Result<Self> {
         let mut reactor = Reactor::new()?;
         reactor.add_read(wake_rx, TOKEN_WAKE)?;
         Ok(Self {
@@ -64,8 +71,52 @@ impl ChannelEngine {
             next_scid: 1,
             next_in_id: 1,
             read_scratch: vec![0u8; READ_CHUNK_BYTES],
-            more_reads_pending: false,
+            read_queue: ReadyQueue::new(),
         })
+    }
+
+    pub(super) fn mark_client_ready(&mut self, pid: u64) {
+        if let Some(peer) = self.peers.get(&pid) {
+            self.read_queue.mark_ready(peer.ready_token);
+        }
+    }
+
+    pub(super) fn mark_server_client_ready(&mut self, scid: u64) {
+        if let Some(sc) = self.server_clients.get(&scid) {
+            self.read_queue.mark_ready(sc.ready_token);
+        }
+    }
+
+    fn client_has_queued_read(&self, pid: u64) -> bool {
+        self.peers
+            .get(&pid)
+            .is_some_and(|peer| self.read_queue.is_queued(peer.ready_token))
+    }
+
+    fn server_client_has_queued_read(&self, scid: u64) -> bool {
+        self.server_clients
+            .get(&scid)
+            .is_some_and(|sc| self.read_queue.is_queued(sc.ready_token))
+    }
+
+    #[cfg(test)]
+    pub(super) const fn read_queue_stats(&self) -> QueueStats {
+        self.read_queue.stats()
+    }
+
+    #[cfg(test)]
+    pub(super) const fn reset_read_queue_stats(&mut self) {
+        self.read_queue.reset_stats();
+    }
+
+    #[cfg(test)]
+    pub(super) const fn read_queue_len(&self) -> usize {
+        self.read_queue.len()
+    }
+
+    #[cfg(test)]
+    pub(super) const fn ready_read_len(&self) -> usize {
+        self.read_queue.ready_len()
     }
 
     pub(super) fn push_event(&self, value: Value, credit: Option<(i64, u32)>) {
@@ -202,11 +253,7 @@ impl ChannelEngine {
         cvar.notify_all();
     }
 
-    fn dispatch_event(&mut self, ev: &Event, wake_rx: RawFd) {
-        if ev.token == TOKEN_WAKE {
-            drain_wake(wake_rx);
-            return;
-        }
+    fn dispatch_event(&mut self, ev: &Event) {
         let (kind, id) = split_token(ev.token);
         match kind {
             KIND_CONNECTING_PEER => {
@@ -215,8 +262,9 @@ impl ChannelEngine {
                 }
             }
             KIND_CLIENT_PEER => {
-                if ev.is_readable() {
-                    self.read_client_peer(id);
+                if ev.is_readable() && !self.client_has_queued_read(id) && self.read_client_peer(id)
+                {
+                    self.mark_client_ready(id);
                 }
                 if ev.is_writable()
                     && let Some(peer) = self.peers.get_mut(&id)
@@ -224,7 +272,7 @@ impl ChannelEngine {
                 {
                     self.drop_peer(id, true);
                 }
-                if ev.is_hup() && !ev.is_readable() {
+                if ev.is_hup() && !ev.is_readable() && !self.client_has_queued_read(id) {
                     self.drop_peer(id, true);
                 }
             }
@@ -234,8 +282,11 @@ impl ChannelEngine {
                 }
             }
             KIND_SERVER_CLIENT => {
-                if ev.is_readable() {
-                    self.read_server_client(id);
+                if ev.is_readable()
+                    && !self.server_client_has_queued_read(id)
+                    && self.read_server_client(id)
+                {
+                    self.mark_server_client_ready(id);
                 }
                 if ev.is_writable()
                     && let Some(sc) = self.server_clients.get_mut(&id)
@@ -243,7 +294,7 @@ impl ChannelEngine {
                 {
                     self.drop_server_client(id);
                 }
-                if ev.is_hup() && !ev.is_readable() {
+                if ev.is_hup() && !ev.is_readable() && !self.server_client_has_queued_read(id) {
                     self.drop_server_client(id);
                 }
             }
@@ -251,67 +302,84 @@ impl ChannelEngine {
         }
     }
 
-    fn run(mut self, wake_rx: RawFd, cmd_rx: mpsc::Receiver<ChannelCmd>) {
-        let cmd_rx = cmd_rx;
+    pub(super) fn run(mut self, cmd_rx: &mut CommandReceiver<ChannelCmd>) {
         ignore_sigpipe();
         let mut os_events: Vec<Event> = Vec::with_capacity(256);
+        let mut saw_wake = false;
+        let mut wake_registered = true;
         loop {
-            while let Ok(cmd) = cmd_rx.try_recv() {
+            let outcome = cmd_rx.drain_commands(saw_wake, |cmd| {
                 self.handle_cmd(cmd);
+            });
+            saw_wake = false;
+            if outcome == DrainOutcome::WakePipeClosed && wake_registered {
+                if let Some(fd) = cmd_rx.read_fd() {
+                    self.reactor.del_read(fd);
+                }
+                wake_registered = false;
+            }
+            if outcome == DrainOutcome::Closed {
+                break;
             }
             self.poll_retry_connects();
-            let timeout_ms = if self.more_reads_pending {
+            if cmd_rx.is_pending() {
+                continue;
+            }
+            let timeout_ms = if self.read_queue.has_ready() {
                 0
             } else if !self.retry_connects.is_empty() {
                 10
             } else {
                 50
             };
-            self.more_reads_pending = false;
             if self.reactor.wait(&mut os_events, Some(timeout_ms)).is_err() {
                 continue;
             }
             for ev in &os_events {
-                self.dispatch_event(ev, wake_rx);
+                if ev.token == TOKEN_WAKE {
+                    saw_wake = true;
+                } else {
+                    self.dispatch_event(ev);
+                }
             }
             self.drain_buffered_reads();
         }
+        if wake_registered && let Some(fd) = cmd_rx.read_fd() {
+            self.reactor.del_read(fd);
+        }
+        cmd_rx.close_read_fd();
     }
 
-    fn drain_buffered_reads(&mut self) {
-        let client_ids: Vec<u64> = self
-            .peers
-            .iter()
-            .filter(|(_, p)| p.conn.stream.has_buffered_read())
-            .map(|(&id, _)| id)
-            .collect();
-        for pid in client_ids {
-            if self.peers.contains_key(&pid) {
-                self.read_client_peer(pid);
-            }
-        }
-        let server_ids: Vec<u64> = self
-            .server_clients
-            .iter()
-            .filter(|(_, sc)| sc.conn.stream.has_buffered_read())
-            .map(|(&id, _)| id)
-            .collect();
-        for scid in server_ids {
-            if self.server_clients.contains_key(&scid) {
-                self.read_server_client(scid);
-            }
+    pub(super) fn drain_buffered_reads(&mut self) {
+        let budget = self.read_queue.ready_len();
+        for _ in 0..budget {
+            let Some(token) = self.read_queue.pop_ready() else {
+                break;
+            };
+            let Some(&peer_ref) = self.read_queue.get(token) else {
+                continue;
+            };
+            let still_ready = match peer_ref {
+                ReadPeer::ClientPeer(pid) => self.read_client_peer(pid),
+                ReadPeer::ServerClient(scid) => self.read_server_client(scid),
+            };
+            self.read_queue.finish_turn(token, still_ready);
         }
     }
 }
 
 /// Entry point spawned on the background `faber-channel` reactor thread.
 pub(super) fn run_channel_thread(
-    wake_rx: RawFd,
-    cmd_rx: mpsc::Receiver<ChannelCmd>,
+    cmd_rx: &mut CommandReceiver<ChannelCmd>,
     events: Arc<(Mutex<EventInbox>, Condvar)>,
 ) {
+    let Some(wake_rx) = cmd_rx.read_fd() else {
+        cmd_rx.close_read_fd();
+        return;
+    };
     if let Ok(engine) = ChannelEngine::new(wake_rx, events) {
-        engine.run(wake_rx, cmd_rx);
+        engine.run(cmd_rx);
+    } else {
+        cmd_rx.close_read_fd();
     }
-    close_fd(wake_rx);
 }

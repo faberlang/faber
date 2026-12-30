@@ -9,7 +9,8 @@ use super::tls::TlsClientBundle;
 use super::transport::{ResolvedEndpoint, TransportStream, start_nonblocking_tcp_connect};
 use super::types::{
     CONNECT_RETRY_TIMEOUT_MS, CallWaiter, ClientPeer, ClientStreamMeta, ConnectStage,
-    ConnectingPeer, KIND_CLIENT_PEER, KIND_CONNECTING_PEER, RetryConnect, SinkEvent, make_token,
+    ConnectingPeer, KIND_CLIENT_PEER, KIND_CONNECTING_PEER, ReadPeer, RetryConnect, SinkEvent,
+    make_token,
 };
 use faber_channel_wire::protocol::{
     FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_window_update,
@@ -34,6 +35,7 @@ impl ChannelEngine {
         let Some(mut peer) = self.peers.remove(&pid) else {
             return;
         };
+        self.read_queue.unregister(peer.ready_token);
         let fd = peer.conn.stream.as_raw_fd();
         self.reactor.del_read(fd);
         drop(self.reactor.set_write(fd, peer.conn.token, false));
@@ -113,7 +115,7 @@ impl ChannelEngine {
         self.retry_connects = remaining;
     }
 
-    fn activate_client_peer(
+    pub(super) fn activate_client_peer(
         &mut self,
         name: String,
         endpoint: String,
@@ -123,13 +125,24 @@ impl ChannelEngine {
             self.drop_peer(old_id, false);
         }
         let fd = stream.as_raw_fd();
+        let has_buffered = stream.has_buffered_read();
         let pid = self.next_peer_id;
         self.next_peer_id = self.next_peer_id.saturating_add(1);
-        self.reactor
-            .add_read(fd, make_token(KIND_CLIENT_PEER, pid))?;
+        let Some(ready_token) = self.read_queue.register(ReadPeer::ClientPeer(pid)) else {
+            return Err(io::Error::other("channel ready queue full"));
+        };
+        if let Err(err) = self.reactor.add_read(fd, make_token(KIND_CLIENT_PEER, pid)) {
+            self.read_queue.unregister(ready_token);
+            return Err(err);
+        }
+        if has_buffered {
+            self.read_queue.mark_ready(ready_token);
+        }
         self.name_to_peer.insert(name.clone(), pid);
-        self.peers
-            .insert(pid, ClientPeer::new(pid, name, endpoint, stream));
+        self.peers.insert(
+            pid,
+            ClientPeer::new(pid, ready_token, name, endpoint, stream),
+        );
         Ok(())
     }
 
