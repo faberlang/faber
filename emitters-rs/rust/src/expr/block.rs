@@ -331,25 +331,13 @@ fn generate_filter_then_block(
                 }
             }
             if let Some(expr) = view.tail_expr {
-                let already_option = super::control::option_branch_expr_produces_option(
-                    inner.codegen,
-                    expr,
-                    inner.types,
-                );
-                if already_option {
-                    result = inner.expr(expr);
-                } else {
-                    inner.writer.write("Some(");
-                    result = inner.expr(expr);
-                    if result.is_ok() {
-                        inner.writer.write(")");
-                    }
+                if let Err(err) =
+                    super::control::generate_option_branch_expr_with_emitter(&mut inner, expr)
+                {
+                    result = Err(err);
+                    return;
                 }
-                if result.is_ok() {
-                    inner.writer.newline();
-                }
-            } else {
-                inner.writer.writeln("None");
+                inner.writer.newline();
             }
         });
         emitter.writer.write("}");
@@ -357,13 +345,9 @@ fn generate_filter_then_block(
     }
 
     let breakable = view.body.breakable.is_some();
-    let may_exit_early = breakable
-        && (slice_contains_rumpe(view.tail_statements, view.tail_expr)
-            || !radix_codegen_shared::breakable::perge_sites(view.tail_statements, view.tail_expr)
-                .is_empty());
     let mut block_result = Ok(());
     let hygiene = crate::stmt::LocalUseFacts::collect(view.tail_statements, view.tail_expr, types);
-    if breakable && may_exit_early {
+    if breakable {
         emitter.writer.writeln("loop {");
     } else {
         emitter.writer.writeln("{");
@@ -408,15 +392,14 @@ fn generate_filter_then_block(
             writer.writeln("}");
         }
         codegen.leave_carried_body(carried);
-        if block_result.is_ok()
-            && breakable
-            && may_exit_early
-            && slice_needs_fallthrough_break(view.tail_statements, view.tail_expr)
-        {
-            writer.ensure_line_start();
-            writer.writeln("break;");
-        }
     });
+    if block_result.is_ok()
+        && breakable
+        && slice_needs_fallthrough_break(view.tail_statements, view.tail_expr)
+    {
+        emitter.writer.ensure_line_start();
+        emitter.writer.writeln("break;");
+    }
     emitter.writer.write("}");
     block_result
 }
@@ -428,7 +411,7 @@ fn slice_contains_rumpe(statements: &[HirStatement], tail: Option<&HirExpression
             if self.0 {
                 return;
             }
-            if matches!(stmt.kind, HirStatementKind::Break(None)) {
+            if matches!(stmt.kind, HirStatementKind::Break(_)) {
                 self.0 = true;
                 return;
             }
@@ -455,11 +438,16 @@ fn slice_needs_fallthrough_break(
     if immediate_rumpe {
         return false;
     }
-    if !radix_codegen_shared::breakable::perge_sites(statements, tail).is_empty() {
+    if slice_contains_rumpe(statements, tail)
+        || !radix_codegen_shared::breakable::perge_sites(statements, tail).is_empty()
+    {
         return true;
     }
-    !matches!(
-        statements.last().map(|stmt| &stmt.kind),
-        Some(HirStatementKind::Return(Some(_)))
-    )
+    if statements
+        .iter()
+        .any(|stmt| matches!(stmt.kind, HirStatementKind::Return(Some(_))))
+    {
+        return false;
+    }
+    true
 }

@@ -2954,6 +2954,10 @@ fn write_handled_guard_view_result(
                 }
             } else if success_is_unit {
                 writer.writeln(&format!("Ok::<{success_rust}, {err_ascription}>(())"));
+            } else {
+                writer.write(&format!("Ok::<{success_rust}, {err_ascription}>("));
+                writer.write(&trap_form::fail_open());
+                writer.writeln("\"handled block did not produce a value\"))");
             }
         }
     });

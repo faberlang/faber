@@ -557,3 +557,247 @@ fn handled_guarded_for_loop_preserves_guard_and_filter() {
         "view output should match exact materialized handled body.\nview:\n{view_inner}\nmat:\n{mat_out}"
     );
 }
+
+#[test]
+fn review_parity_regressions_match_materialized_output() {
+    let mut interner = Interner::new();
+    let fn_name = interner.intern("parity_regressions");
+    let i_name = interner.intern("i");
+    let opt_name = interner.intern("opt_v");
+    let err_name = interner.intern("e");
+    let mut types = TypeTable::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let void_ty = types.primitive(Primitive::Void);
+    let opt_int_ty = types.option(int_ty);
+
+    // 1. Handled guarded loop with conditional non-unit `redde` and `filter`:
+    //    must emit the same trap tail as `write_handled_success`.
+    let ret_if = HirExpression {
+        id: HirId(100),
+        kind: HirExpressionKind::If {
+            cond: Box::new(cmp_expr(
+                101,
+                HirBinOp::Eq,
+                path_expr(102, 10, int_ty),
+                int_lit(103, 1, int_ty),
+                bool_ty,
+            )),
+            then_block: HirBlock::simple(
+                vec![HirStatement {
+                    id: HirId(104),
+                    kind: HirStatementKind::Return(Some(int_lit(105, 7, int_ty))),
+                    span: Span::new(0, 0),
+                }],
+                None,
+                Span::new(0, 0),
+            ),
+            then_catch: None,
+            else_block: None,
+        },
+        ty: Some(void_ty),
+        span: Span::new(0, 0),
+    };
+    let filter = cmp_expr(
+        106,
+        HirBinOp::NotEq,
+        path_expr(107, 10, int_ty),
+        int_lit(108, 2, int_ty),
+        bool_ty,
+    );
+    let handled_body = HirBlock::simple(
+        vec![HirStatement {
+            id: HirId(109),
+            kind: HirStatementKind::Expr(ret_if),
+            span: Span::new(0, 0),
+        }],
+        None,
+        Span::new(0, 0),
+    );
+    let catch = HirCatch {
+        binding_def_id: DefId(60),
+        binding_name: err_name,
+        binding_ty: Some(types.primitive(Primitive::String)),
+        body: HirBlock::simple(Vec::new(), None, Span::new(0, 0)),
+        span: Span::new(0, 0),
+    };
+    let loop_expr = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::For {
+            mode: HirForMode::Range,
+            coordinates: Vec::new(),
+            binding: DefId(10),
+            binding_name: i_name,
+            binding_ty: Some(int_ty),
+            mutable: false,
+            filum: None,
+            iter: Box::new(range_expr(2, 5, int_ty)),
+            guard_prelude_len: 0,
+            guard: None,
+            filter: Some(Box::new(filter.clone())),
+            body: handled_body.clone(),
+        },
+        ty: Some(void_ty),
+        span: Span::new(0, 0),
+    };
+    let hir = hir_with_expr(fn_name, loop_expr.clone());
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    let view = radix_codegen_shared::for_guards::ForGuardView::new(
+        &handled_body,
+        0,
+        None,
+        Some(&filter),
+        Some(void_ty),
+    );
+    let mat = materialize_for_guards(&handled_body, 0, None, Some(&filter), Some(void_ty));
+    let mut v_writer = CodeWriter::new();
+    let mut v_emitter = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut v_writer,
+        ExprEmitPolicy::new(false, false, false).with_loop_break_label(Some("fac_loop")),
+    );
+    crate::expr::generate_handled_loop_guard_view_with_emitter(&mut v_emitter, view, &catch)
+        .expect("emit handled view with conditional return");
+    let v_out = v_writer.finish();
+    let mut m_writer = CodeWriter::new();
+    let mut m_emitter = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut m_writer,
+        ExprEmitPolicy::new(false, false, false).with_loop_break_label(Some("fac_loop")),
+    );
+    crate::expr::generate_handled_loop_body_with_emitter(&mut m_emitter, mat.as_ref(), &catch)
+        .expect("emit handled materialized with conditional return");
+    let m_out = m_writer.finish();
+    assert!(
+        v_out.contains("handled block did not produce a value"),
+        "expected trap tail for non-unit handled view:\n{v_out}"
+    );
+    assert_eq!(v_out, m_out);
+
+    // 2. Option-shaped filter block: missing tail emits no `None`; `Path` tail clones.
+    let empty_opt_body = HirBlock::simple(Vec::new(), None, Span::new(0, 0));
+    let opt_view_none = radix_codegen_shared::for_guards::ForGuardView::new(
+        &empty_opt_body,
+        0,
+        None,
+        Some(&filter),
+        Some(opt_int_ty),
+    );
+    let opt_mat_none =
+        materialize_for_guards(&empty_opt_body, 0, None, Some(&filter), Some(opt_int_ty));
+    let mut v_w2 = CodeWriter::new();
+    let mut v_e2 = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut v_w2,
+        ExprEmitPolicy::new(false, false, false),
+    );
+    crate::expr::block::generate_for_guard_view_with_emitter(&mut v_e2, opt_view_none)
+        .expect("emit empty option-shaped filter view");
+    let mut m_w2 = CodeWriter::new();
+    let mut m_e2 = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut m_w2,
+        ExprEmitPolicy::new(false, false, false),
+    );
+    generate_block_with_emitter(&mut m_e2, opt_mat_none.as_ref())
+        .expect("emit empty option-shaped materialized block");
+    let v_out2 = v_w2.finish();
+    assert!(!v_out2.contains("None"), "unexpected None tail:\n{v_out2}");
+    assert_eq!(v_out2, m_w2.finish());
+
+    let opt_tail_body = HirBlock::simple(
+        vec![local_stmt(
+            200,
+            201,
+            opt_name,
+            HirExpression {
+                id: HirId(202),
+                kind: HirExpressionKind::Literal(HirLiteral::Nil),
+                ty: Some(opt_int_ty),
+                span: Span::new(0, 0),
+            },
+            opt_int_ty,
+        )],
+        Some(Box::new(path_expr(203, 201, opt_int_ty))),
+        Span::new(0, 0),
+    );
+    let opt_view_some = radix_codegen_shared::for_guards::ForGuardView::new(
+        &opt_tail_body,
+        0,
+        None,
+        Some(&filter),
+        Some(opt_int_ty),
+    );
+    let opt_mat_some =
+        materialize_for_guards(&opt_tail_body, 0, None, Some(&filter), Some(opt_int_ty));
+    let mut v_w3 = CodeWriter::new();
+    let mut v_e3 = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut v_w3,
+        ExprEmitPolicy::new(false, false, false),
+    );
+    crate::expr::block::generate_for_guard_view_with_emitter(&mut v_e3, opt_view_some)
+        .expect("emit option path tail view");
+    let mut m_w3 = CodeWriter::new();
+    let mut m_e3 = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut m_w3,
+        ExprEmitPolicy::new(false, false, false),
+    );
+    generate_block_with_emitter(&mut m_e3, opt_mat_some.as_ref())
+        .expect("emit option path tail materialized");
+    let v_out3 = v_w3.finish();
+    assert!(
+        v_out3.contains(".clone()"),
+        "expected Path .clone():\n{v_out3}"
+    );
+    assert_eq!(v_out3, m_w3.finish());
+
+    // 3. Breakable filter body without `Break`/`perge`: still wrapped in `loop { ... }`.
+    let breakable_body = HirBlock {
+        discipline: Default::default(),
+        statements: Vec::new(),
+        expr: Some(Box::new(int_lit(300, 9, int_ty))),
+        end: None,
+        breakable: Some(radix_hir::HirBreakableKind::Do),
+        span: Span::new(0, 0),
+    };
+    let br_view = radix_codegen_shared::for_guards::ForGuardView::new(
+        &breakable_body,
+        0,
+        None,
+        Some(&filter),
+        Some(int_ty),
+    );
+    let br_mat = materialize_for_guards(&breakable_body, 0, None, Some(&filter), Some(int_ty));
+    let mut v_w4 = CodeWriter::new();
+    let mut v_e4 = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut v_w4,
+        ExprEmitPolicy::new(false, false, false),
+    );
+    crate::expr::block::generate_for_guard_view_with_emitter(&mut v_e4, br_view)
+        .expect("emit breakable filter view");
+    let mut m_w4 = CodeWriter::new();
+    let mut m_e4 = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut m_w4,
+        ExprEmitPolicy::new(false, false, false),
+    );
+    generate_block_with_emitter(&mut m_e4, br_mat.as_ref())
+        .expect("emit breakable filter materialized");
+    let v_out4 = v_w4.finish();
+    assert!(
+        v_out4.contains("loop {"),
+        "expected loop wrapper:\n{v_out4}"
+    );
+    assert_eq!(v_out4, m_w4.finish());
+}

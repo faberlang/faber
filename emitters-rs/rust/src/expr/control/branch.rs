@@ -187,7 +187,7 @@ fn generate_option_branch_block_with_emitter(
     Ok(())
 }
 
-fn generate_option_branch_expr_with_emitter(
+pub(in crate::expr) fn generate_option_branch_expr_with_emitter(
     emitter: &mut ExprEmitter<'_, '_>,
     expr: &HirExpression,
 ) -> Result<(), CodegenError> {

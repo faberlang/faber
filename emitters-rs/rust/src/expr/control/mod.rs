@@ -23,7 +23,7 @@ mod map_size_guard;
 mod match_expr;
 pub(super) mod tensor_loop_access;
 
-pub(super) use branch::{generate_if_expr_with_emitter, option_branch_expr_produces_option};
+pub(super) use branch::{generate_if_expr_with_emitter, generate_option_branch_expr_with_emitter};
 pub(super) use handled::{
     handled_body_always_throws, handled_body_ends_in_throw, write_handled_catch_block,
 };
