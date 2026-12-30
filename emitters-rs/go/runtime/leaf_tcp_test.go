@@ -563,7 +563,7 @@ func TestLeafTcpFailedTLSListenReleasesPort(t *testing.T) {
 
 func TestLeafTcpOptionalAddresses(t *testing.T) {
 	defer leafTcpResetHandles()
-	for _, host := range []string{"", "localhost", "::1", "127.0.0.999"} {
+	for _, host := range []string{"", "localhost", "::1", "::ffff:127.0.0.1", "::FFFF:127.0.0.1", "127.0.0.999"} {
 		fault := leafTcpExpectKind(t, LeafKindInvalidArgument, "caelum:auscultabit", 0, nil, nil, host)
 		if fault.Path != "" {
 			t.Fatalf("bind path = %q", fault.Path)

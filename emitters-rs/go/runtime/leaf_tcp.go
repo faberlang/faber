@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"net/netip"
 	"os"
 	"strconv"
 	"sync"
@@ -183,8 +184,7 @@ func leafTcpListen(args []interface{}) (interface{}, *LeafError) {
 	if !ok {
 		bindHost = "0.0.0.0"
 	}
-	ip := net.ParseIP(bindHost)
-	if ip == nil || ip.To4() == nil {
+	if ip, err := netip.ParseAddr(bindHost); err != nil || !ip.Is4() {
 		return nil, leafError(LeafKindInvalidArgument, "")
 	}
 	addr := bindHost + ":" + strconv.FormatInt(port, 10)
