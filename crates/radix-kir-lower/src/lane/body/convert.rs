@@ -5,8 +5,9 @@ use super::store::{out_of_range, policy_of};
 use super::{Body, RangeCheck, Val};
 use crate::LowerError;
 use crate::lane::types::{
-    Carrier, bits_width, carrier, half_float_format, internal, not_yet, param_float_format,
-    plain_int_range, plain_int_width, ranged_int_spec, resolve, witness_ranged_int_policy,
+    Carrier, bits_width, carrier, half_float_format, internal, modular_width, narrow_policy_scalar,
+    not_yet, param_float_format, plain_int_range, plain_int_width, ranged_int_spec, resolve,
+    witness_ranged_int_policy,
 };
 use radix_kir::build::expr;
 use radix_kir::ir::{ArithOp, Constant, MathFn, Rounding, StorePolicy, UnaryOp};
@@ -405,6 +406,24 @@ impl Body<'_> {
         {
             let result = self.apply_ranged_int(value, to, policy, lo, hi)?;
             return Ok((result, RangeCheck::AlreadyInRange));
+        }
+        if let Some(width) = modular_width(self.types(), conversion.target_ty) {
+            let coerced = self.coerce_with(value, to, StorePolicy::Wrapping)?;
+            let reduced = self.reduce_modular(coerced, width)?;
+            let expr = if matches!(width, NumericWidth::I64 | NumericWidth::U64) {
+                reduced
+            } else {
+                super::convert(reduced, to.scalar())
+            };
+            return Ok((Val { expr, carrier: to }, RangeCheck::AlreadyInRange));
+        }
+        if let Some(narrow) = narrow_policy_scalar(self.types(), conversion.target_ty) {
+            let coerced = self.coerce_with(value, to, StorePolicy::Saturating)?;
+            let expr = super::convert(
+                convert_with(coerced, narrow, StorePolicy::Saturating),
+                to.scalar(),
+            );
+            return Ok((Val { expr, carrier: to }, RangeCheck::AlreadyInRange));
         }
         let (value, range_check) = self.checked_integer(conversion, value, to)?;
         let policy = policy_of(self.types(), conversion.target_ty);

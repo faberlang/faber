@@ -550,3 +550,238 @@ fn f16_and_bf16_narrowing_casts_round_into_slots_and_tensor_stores() {
     radix_kir::validate(&wgsl_program, &wgsl)
         .expect_err("wgsl without FloatToBits must fail validation for f16 narrowing");
 }
+
+fn count_faults(stmts: &[radix_kir::ir::Stmt]) -> usize {
+    use radix_kir::ir::Stmt;
+    stmts
+        .iter()
+        .map(|stmt| match stmt {
+            Stmt::Fault(_) => 1,
+            Stmt::If {
+                then_block,
+                else_block,
+                ..
+            } => count_faults(then_block) + count_faults(else_block),
+            Stmt::For { body, .. } | Stmt::Loop { body } => count_faults(body),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// Converting through a modular word (`raw ↦ wrapping<W> ↦ W`) reduces in
+/// `convert_int_to_int` so the narrowing conversion discharges its range check
+/// statically with zero `Stmt::Fault` sites on both Metal and CUDA targets,
+/// and wraps out-of-range values accurately.
+#[test]
+fn wrapping_word_conversions_reduce_without_fault_on_metal_and_cuda() {
+    use radix_kir::{StageWork, Target};
+    use radix_types::NumericWidth::{I8, I16, I32, U16};
+
+    let cases = [
+        (U32, ScalarType::U32, U16, 0x1_0005_i64, 5_i64),
+        (U32, ScalarType::U32, U16, 0x1_0000_i64, 0_i64),
+        (U32, ScalarType::U32, U16, 0xffff_i64, 65_535_i64),
+        (U32, ScalarType::U32, U16, u32::MAX as i64, 65_535_i64),
+        (U32, ScalarType::U32, U8, 0x1234_i64, 0x34_i64),
+        (I32, ScalarType::I32, I16, 32_768_i64, -32_768_i64),
+        (I32, ScalarType::I32, I16, -32_769_i64, 32_767_i64),
+        (I32, ScalarType::I32, I8, 128_i64, -128_i64),
+        (I32, ScalarType::I32, U16, -1_i64, 65_535_i64),
+        (U64, ScalarType::U64, U16, (u64::MAX - 2) as i64, 0xfffd_i64),
+        (U64, ScalarType::U64, U32, 0x1_0000_0007_i64, 7_i64),
+        (
+            radix_types::NumericWidth::I64,
+            ScalarType::I64,
+            I16,
+            -65_539_i64,
+            -3_i64,
+        ),
+    ];
+
+    for (src_width, src_scalar, dst_width, input, expected) in cases {
+        for via_local in [false, true] {
+            for target in [Target::metal(), Target::nvptx_sm80()] {
+                let mut types = Types::new();
+                let i64_ty = types.int();
+                let src_ty = types.sized(src_width);
+                let wrap_ty = types.wrapping(dst_width);
+                let dst_ty = types.sized(dst_width);
+                let in_tensor = types.tensor(src_ty);
+
+                let mut body = Body::new();
+                let narrowed = body.temp(dst_ty);
+                let wrapped_op = if via_local {
+                    let w = body.local(wrap_ty);
+                    body.convert(
+                        local_place(w),
+                        cell_operand(INPUT, 0),
+                        src_ty,
+                        wrap_ty,
+                        MirConversionFlavor::Runtime,
+                        None,
+                    );
+                    local(w)
+                } else {
+                    let w = body.temp(wrap_ty);
+                    body.convert(
+                        temp_place(w),
+                        cell_operand(INPUT, 0),
+                        src_ty,
+                        wrap_ty,
+                        MirConversionFlavor::Runtime,
+                        None,
+                    );
+                    temp(w)
+                };
+                body.convert(
+                    temp_place(narrowed),
+                    wrapped_op,
+                    wrap_ty,
+                    dst_ty,
+                    MirConversionFlavor::Runtime,
+                    None,
+                );
+                body.copy(cell(OUTPUT, 0), i64_ty, temp(narrowed));
+
+                let program = lower_kernel_on(
+                    &mut types, in_tensor, CELLS, src_ty, i64_ty, body, &target,
+                )
+                .unwrap_or_else(|err| {
+                    panic!(
+                        "wrapping conversion {src_width:?} -> {dst_width:?} (via_local={via_local}, target={}) failed: {err:?}",
+                        target.id.0
+                    )
+                });
+                radix_kir::validate(&program, &target).unwrap_or_else(|err| {
+                    panic!(
+                        "invalid KIR for {src_width:?} -> {dst_width:?} (via_local={via_local}, target={}): {err:?}",
+                        target.id.0
+                    )
+                });
+                let StageWork::Kernel(kernel) = &program.stages[0].work else {
+                    panic!("expected kernel stage");
+                };
+                let faults = count_faults(&kernel.body);
+                assert_eq!(
+                    faults, 0,
+                    "expected 0 fault sites for {src_width:?} -> wrapping<{dst_width:?}> -> {dst_width:?} (via_local={via_local}, target={}), got {faults}:\n{:#?}",
+                    target.id.0, kernel.body
+                );
+                let outcome = run_program(&program, src_scalar, &[input], ScalarType::I64);
+                assert_eq!(
+                    outcome.fault, None,
+                    "unexpected fault for {src_width:?} -> {dst_width:?} input={input} (via_local={via_local}, target={})",
+                    target.id.0
+                );
+                assert_eq!(
+                    outcome.out[0], expected,
+                    "wrong wrapped result for {src_width:?} -> {dst_width:?} input={input} (via_local={via_local}, target={})",
+                    target.id.0
+                );
+            }
+        }
+    }
+}
+
+/// Converting through a saturating word (`raw ↦ saturating<W> ↦ W`) clamps in
+/// `convert_int_to_int` so the narrowing conversion discharges its range check
+/// statically with zero `Stmt::Fault` sites on both Metal and CUDA targets.
+#[test]
+fn saturating_word_conversions_clamp_without_fault_on_metal_and_cuda() {
+    use radix_kir::{StageWork, Target};
+    use radix_types::NumericWidth::{I8, I64, U16};
+
+    let cases = [
+        (U32, ScalarType::U32, U16, 0x1_0005_i64, 65_535_i64),
+        (U32, ScalarType::U32, U16, 42_i64, 42_i64),
+        (U64, ScalarType::U64, U16, u64::MAX as i64, 65_535_i64),
+        (I64, ScalarType::I64, I8, -500_i64, -128_i64),
+        (I64, ScalarType::I64, I8, 500_i64, 127_i64),
+        (I64, ScalarType::I64, U8, -5_i64, 0_i64),
+        (I64, ScalarType::I64, U8, 300_i64, 255_i64),
+    ];
+
+    for (src_width, src_scalar, dst_width, input, expected) in cases {
+        for via_local in [false, true] {
+            for target in [Target::metal(), Target::nvptx_sm80()] {
+                let mut types = Types::new();
+                let i64_ty = types.int();
+                let src_ty = types.sized(src_width);
+                let sat_ty = types.saturating(dst_width);
+                let dst_ty = types.sized(dst_width);
+                let in_tensor = types.tensor(src_ty);
+
+                let mut body = Body::new();
+                let narrowed = body.temp(dst_ty);
+                let sat_op = if via_local {
+                    let s = body.local(sat_ty);
+                    body.convert(
+                        local_place(s),
+                        cell_operand(INPUT, 0),
+                        src_ty,
+                        sat_ty,
+                        MirConversionFlavor::Runtime,
+                        None,
+                    );
+                    local(s)
+                } else {
+                    let s = body.temp(sat_ty);
+                    body.convert(
+                        temp_place(s),
+                        cell_operand(INPUT, 0),
+                        src_ty,
+                        sat_ty,
+                        MirConversionFlavor::Runtime,
+                        None,
+                    );
+                    temp(s)
+                };
+                body.convert(
+                    temp_place(narrowed),
+                    sat_op,
+                    sat_ty,
+                    dst_ty,
+                    MirConversionFlavor::Runtime,
+                    None,
+                );
+                body.copy(cell(OUTPUT, 0), i64_ty, temp(narrowed));
+
+                let program = lower_kernel_on(
+                    &mut types, in_tensor, CELLS, src_ty, i64_ty, body, &target,
+                )
+                .unwrap_or_else(|err| {
+                    panic!(
+                        "saturating conversion {src_width:?} -> {dst_width:?} (via_local={via_local}, target={}) failed: {err:?}",
+                        target.id.0
+                    )
+                });
+                radix_kir::validate(&program, &target).unwrap_or_else(|err| {
+                    panic!(
+                        "invalid KIR for {src_width:?} -> {dst_width:?} (via_local={via_local}, target={}): {err:?}",
+                        target.id.0
+                    )
+                });
+                let StageWork::Kernel(kernel) = &program.stages[0].work else {
+                    panic!("expected kernel stage");
+                };
+                let faults = count_faults(&kernel.body);
+                assert_eq!(
+                    faults, 0,
+                    "expected 0 fault sites for {src_width:?} -> saturating<{dst_width:?}> -> {dst_width:?} (via_local={via_local}, target={}), got {faults}:\n{:#?}",
+                    target.id.0, kernel.body
+                );
+                let outcome = run_program(&program, src_scalar, &[input], ScalarType::I64);
+                assert_eq!(
+                    outcome.fault, None,
+                    "unexpected fault for {src_width:?} -> {dst_width:?} input={input} (via_local={via_local}, target={})",
+                    target.id.0
+                );
+                assert_eq!(
+                    outcome.out[0], expected,
+                    "wrong saturated result for {src_width:?} -> {dst_width:?} input={input} (via_local={via_local}, target={})",
+                    target.id.0
+                );
+            }
+        }
+    }
+}

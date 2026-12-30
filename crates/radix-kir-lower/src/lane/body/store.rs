@@ -816,7 +816,11 @@ impl Body<'_> {
     }
 
     /// A modular word reduces when it is stored into a slot.
-    fn reduce_modular(&mut self, value: Expr, width: NumericWidth) -> Result<Expr, LowerError> {
+    pub(super) fn reduce_modular(
+        &mut self,
+        value: Expr,
+        width: NumericWidth,
+    ) -> Result<Expr, LowerError> {
         let to = match width {
             NumericWidth::I8 => ScalarType::I8,
             NumericWidth::I16 => ScalarType::I16,
