@@ -1,16 +1,11 @@
 # Domain-indexed fields: view, initialization, and layout contract
 
-**Status:** Specification proposal for [#4439](https://github.com/faberlang/faber/issues/4439) (Part of [#4399](https://github.com/faberlang/faber/issues/4399) under [#4374](https://github.com/faberlang/faber/issues/4374)). **Implementation is paused** pending operator approval of the open surface decisions in [Section 7](#7-open-decisions-for-operator-approval).
-
-This document defines the contract for domain-indexed **fields** backed by existing tensor storage. It separates three things that must not be conflated:
-
-1. **Current compiler facts** — verified behavior in the live repository today (linked to source and verification docs).
-2. **Settled architectural rulings and required invariants** — approved by the operator in [#4374](https://github.com/faberlang/faber/issues/4374) and [#4418](https://github.com/faberlang/faber/issues/4418), plus required invariants from [#4439](https://github.com/faberlang/faber/issues/4439).
-3. **Proposed surface choices awaiting operator approval** — concrete starting proposals, alternatives (including Latin locale equivalents), and trade-offs for downstream issues [#4440](https://github.com/faberlang/faber/issues/4440)–[#4446](https://github.com/faberlang/faber/issues/4446) and [#4458](https://github.com/faberlang/faber/issues/4458).
-
-All code examples using field types are **proposed target specifications — not executed programs**. Existing space/tensor examples cite their verified status explicitly.
-
----
+This specification records the approved field contract for
+[#4439](https://github.com/faberlang/faber/issues/4439) and Track 5
+([#4399](https://github.com/faberlang/faber/issues/4399)). The [combined operator ruling](https://github.com/faberlang/faber/issues/4374#operator-ruling-for-tracks-37)
+also governs the field-dependent part of Track 7
+([#4401](https://github.com/faberlang/faber/issues/4401)). Field examples use
+target syntax and require downstream compiler work.
 
 ## 1. Current compiler baseline (verified facts)
 
@@ -32,7 +27,7 @@ Note on `tensor<bool, S>` construction: as recorded in [`docs/design/space-map-o
 
 ## 2. Settled architectural rulings
 
-The following decisions are **settled** and govern all proposals below:
+The field contract carries forward [Operator Decision 1](https://github.com/faberlang/faber/issues/4374#operator-decisions), [Rulings 2–5](https://github.com/faberlang/faber/issues/4404#issuecomment-8232900192), [destination membership](https://github.com/faberlang/faber/issues/4404#issuecomment-8233189373), [Ruling 6A](https://github.com/faberlang/faber/issues/4418#issuecomment-8233746439), [Ruling 6B](https://github.com/faberlang/faber/issues/4418#issuecomment-8233784477), [Ruling 7](https://github.com/faberlang/faber/issues/4418#issuecomment-8233974172), and [Revised Ruling 8](https://github.com/faberlang/faber/issues/4418#issuecomment-8234092529).
 
 1. **Operator Decision 1 (#4374):** Fields are a distinct domain-indexed type backed by existing tensor storage. Ordinary tensors and the existing space `map` result (`record<values: tensor<T, S>, valid: tensor<bool, S>>`) remain unchanged and compatible.
 2. **Rulings 2–5 (#4404):** Spaces preserve flat products in compact order. Each named axis contributes one dimension. Destination membership governs individual stores, and whole-source compatibility governs axis declarations.
@@ -44,7 +39,7 @@ The following decisions are **settled** and govern all proposals below:
 
 ## 3. Required semantic invariants
 
-These invariants are **mandatory** regardless of which surface spellings are approved in [Section 7](#7-open-decisions-for-operator-approval).
+These invariants apply to the [approved field surface](#7-approved-field-surface).
 
 ### 3.1 Compatibility with ordinary tensors and space `map`
 - Ordinary `tensor<T, S>` indexing, bounds, assignment, and reduction semantics do not change.
@@ -55,7 +50,7 @@ These invariants are **mandatory** regardless of which surface spellings are app
 - Every field carries three static identities: its **domain** `D`, its **element type** `T`, and its **layout / access contract** (compact vs rectangular masked, read-only vs writable).
 - Indexing a field with a point `p` **always interprets `p` in the field's receiving domain `D` first**, and only then translates the resolved member into a backing-storage address:
   - **Compact backing:** physical element index = `D.ordinal(p)` (dense range `0 ‥ D.length()`).
-  - **Rectangular (masked) backing:** physical coordinates = `D.indices(p)` (zero-based positional coordinates inside `D`'s base shape `S`, checked against `valid[D.indices(p)]`).
+  - **Rectangular (masked) backing:** physical coordinates = `D.indices(p)` (zero-based positional coordinates inside `D`'s base shape `S`, with mask agreement established at formation).
 - A subset point `s` of `Sub ⊆ D` passed to a field over `D` MUST derive `D.ordinal(s)` (compact) or `D.indices(s)` (rectangular) — **never** `Sub.ordinal(s)`.
 - For IDs `[10, 20, 30]` with `20` excluded:
   - Key `30` reads **position `2`** in a rectangular backing (`[10, 20(hole), 30]`).
@@ -126,7 +121,7 @@ A domain with a **deferred or unknown cardinality** (or an unavailable count exc
 
 Before exposing a **compact** field view over existing storage `buf` for domain `D` and element type `T`:
 1. **Domain cardinality check:** `D.length()` is exact and representable in the target allocation index width (overflow checked before allocation).
-2. **Element kind & representation check:** `buf`'s element kind matches `T` exactly (no silent width narrowing or reinterpretation between signed/unsigned, float formats, or dense vs packed). For bounded mapping point payloads (`#4444`), verify the carrier width holds every admitted ordinal and reject noncanonical unused bit patterns on construction/readback.
+2. **Element kind & representation check:** `buf`'s element kind matches `T` exactly (no silent width narrowing or reinterpretation between signed/unsigned, float formats, or dense vs packed). For bounded mapping point payloads (`#4444`), verify the carrier width holds every admitted ordinal and reject noncanonical unused bit patterns at checked formation.
 3. **Initialization check:** `buf` is fully initialized (`0 ‥ D.length()`).
 4. **Extent & element-count check:** `buf` is 1-D with length equal to `D.length()` (or, if explicitly sliced/strided under a future extension, exact byte count and element count match `D.length()` with verified contiguity).
 5. **Alignment & byte-count check:** Backing buffer byte length and alignment satisfy `T`'s storage layout without overflow (`elem_count × elem_bytes` for dense; exact row-padded word count for `PackedWords`/`PackedFloatWords`).
@@ -138,14 +133,14 @@ Before exposing a **rectangular (masked)** field view over `(values, valid)` for
 2. **Shape & rank match:** `values.shape()` and `valid.shape()` both equal `D.shape()` exactly (same rank and same extent on every axis, in declared axis order — never just equal product capacity).
 3. **Element kind check:** `values` carries `T` exactly and `valid` carries `bool`.
 4. **Initialization check:** Both `values` and `valid` are fully initialized over all `D.capacity()` positions.
-5. **Mask agreement check:** For a domain `D` with statically known membership, every position `pos` where `valid[pos]` is `true` must correspond to an admitted member of `D` (or the view enforces the intersection / rejects mismatch — see [Open Decision 3](#73-mask-authority-and-snapshotversion-retention)). Excluded positions must have `valid[pos] ≡ false`.
+5. **Mask agreement check:** For every position `pos`, `valid[pos]` must exactly match `D`'s membership. Admission requires `true` and exclusion requires `false`. See [mask validation](#73-mask-validation-and-immutable-snapshots).
 6. **Lifetime & access check:** Same as compact check 6.
 
 ### 4.3 Conversions between representations
 
 | Conversion | Preconditions & checks | Behavior on holes & zeros | Failure mode |
 | --- | --- | --- | --- |
-| **Observation record `{ values, valid }` → rectangular field over `D`** | Checks 1–6 above; verifies `valid` agrees with `D` (or rejects positions where `valid[pos] ≡ true` for an excluded position or `valid[pos] ≡ false` for a required member — see Decision 3). | Preserves `(0, true)` as admitted zero and `(0, false)` as excluded hole. Does not evaluate any mapped body again. | Shape/rank/kind/order mismatch or mask disagreement fails explicitly before returning the field. |
+| **Observation record `{ values, valid }` → rectangular field over `D`** | Checks 1–6 above; verifies `valid` agrees with `D` (or rejects positions where `valid[pos] ≡ true` for an excluded position or `valid[pos] ≡ false` for a required member). | Preserves `(0, true)` as admitted zero and `(0, false)` as excluded hole. Does not evaluate any mapped body again. | Shape/rank/kind/order mismatch or mask disagreement fails explicitly before returning the field. |
 | **Rectangular field over `D` → observation record `{ values, valid }`** | Domain `D` has positional shape `S`. | Produces ordinary `record<values: tensor<T, S>, valid: tensor<bool, S>>` with all holes initialized to `T`'s default and `valid` set accurately. | Refused if `D` is non-positional or `T` lacks a supported initialized default. |
 | **Compact field over `D` → rectangular field over `D`** | `D` is positional with known `D.shape()`; `T` has an initialized default. | Allocates/fills `values` with default of `T` and `valid` with `false`, then scatters each compact slot `k` (`0 ‥ D.length()`) to `D.indices(D[k])` and sets `valid` to `true`. Real zeros get `(0, true)`. | Refused if `D` is non-positional, `T` lacks a default, or `D.capacity()` overflows. |
 | **Rectangular field over `D` → compact field over `D`** | `D` has exact `D.length()` and canonical compact order; `valid` agrees with `D`'s admitted members. | Gathers each admitted member `D[k]` from `D.indices(D[k])` into slot `k`. Excluded positions are skipped and never fault; real zeros are copied as `0`. | Refused if any required member has `valid ≡ false` (incomplete observation) or count overflows. |
@@ -155,7 +150,8 @@ Before exposing a **rectangular (masked)** field view over `(values, valid)` for
 
 ## 5. Required examples (illustrative target semantics)
 
-> **Status note:** All snippets below illustrate **proposed syntax** (pending [Section 7](#7-open-decisions-for-operator-approval)) to make the required semantic invariants concrete. They have **not** been compiled or executed. Type spelling `field<D, T>` and initializer forms are placeholders for Decision 1.
+Field expressions below illustrate target behavior. The existing space-map
+record is the interoperability boundary.
 
 ### 5.1 Example 1 — Valid zero vs masked hole
 
@@ -165,7 +161,7 @@ space Row {
     without id ≡ 20
 }
 
-# Proposed space map (existing record contract in space-map-observations.md):
+# Existing observation record contract.
 let record<values: tensor<signed, [3]>, valid: tensor<bool, [3]>> obs ←
     map from Row at [i] let p → signed {
         if p.id ≡ 10 then return 0
@@ -255,7 +251,7 @@ space TeamB {
 }
 
 # Both have rank 1, shape [4], capacity 4, length 4 — yet are DISTINCT domains.
-# Proposed reject: domain mismatch (diagnostic code to be allocated in #4440+)
+# Expected rejection: domain mismatch.
 fn read_mismatch(field<TeamA, f32> scores, point<TeamB> b) → f32 {
     return scores[b]   # REJECTED: point<TeamB> is not in TeamA
 }
@@ -266,7 +262,7 @@ Similarly, a domain `Reversed` with `[3, 2, 1, 0]` has the same shape `[4]` and 
 ### 5.6 Example 6 — Ruling 7 intrinsic name collision (negative and positive controls)
 
 Per [Ruling 7 (#4418)](https://github.com/faberlang/faber/issues/4418#issuecomment-8233974172):
-- **Negative control (rejected at declaration):** Declaring a user method with a reserved intrinsic name (e.g., `ordinal`, `length`, `capacity`, `shape`, `rank`, `indices`, or any field-specific intrinsic approved in Decision 6) on a space, point, relation, or field receiver is rejected with a diagnostic explaining the conflict.
+- **Negative control (rejected at declaration):** Declaring a user method with a reserved intrinsic name (e.g., `ordinal`, `length`, `capacity`, `shape`, `rank`, `indices`, or a field intrinsic admitted by the receiver) on a space, point, relation, or field receiver is rejected with a diagnostic explaining the conflict.
 - **Positive control (accepted):** An unrelated class/struct such as `class Packet { fn ordinal() → unsigned { ... } }` retains the name `ordinal` with no conflict.
 
 ### 5.7 Example 7 — Packed storage unit collision (for `#4458`)
@@ -292,73 +288,79 @@ Per [#4374](https://github.com/faberlang/faber/issues/4374) and [#4439](https://
 
 ---
 
-## 7. Open decisions for operator approval
+## 7. Approved field surface
 
-Every item below introduces genuinely new syntax, semantics, ownership, or compatibility behavior not yet settled by [#4374](https://github.com/faberlang/faber/issues/4374) or [#4418](https://github.com/faberlang/faber/issues/4418). **Operator sign-off is required before implementing the affected surface in [#4440](https://github.com/faberlang/faber/issues/4440)+.**
+### 7.1 Static layout and access
 
-### 7.1 Type spelling, formation/initializer syntax, and indexing syntax
+Field type identity includes domain, element type, and layout. Express the
+compact default as `field<D, T>` (Latin `ager<D, T>`), with explicit layout
+forms `field<D, T, via compact>` and `field<D, T, via masked>`. A layout
+conversion is explicit. Both reader locales preserve layout in signatures
+and serialization.
 
-| Dimension | Proposed starting point | Alternatives |
-| --- | --- | --- |
-| **Type name (`en` / `la`)** | **Needs decision.** Avoid `tabula` (already `map` in both locales). In `en`, `field<D, T>` matches [#4374](https://github.com/faberlang/faber/issues/4374) prose. In `la`, `campus` already denotes struct/class fields throughout `locale/la/pack.toml` diagnostics, so consider **`ager<D, T>`** (classical Latin for an open tract/field, zero collision) vs `campus<D, T>` (accepting prose disambiguation) vs `area<D, T>`. | Keep layout out of the type (`field<D, T>` with runtime/internal layout tag), OR put layout in the type (`field<D, T, via compact>` / `field<D, T, via masked>`). Putting layout in the type lets `#4441`/`#4445`/`#4458` check layout statically with zero dispatch overhead, at the cost of a third optional type parameter (defaulting to `compact`?). |
-| **Formation / initializer** | Explicit checked view constructors (no live retargeting): e.g. `field<D, T>.from_compact(buf)` / `field<D, T>.from_masked(obs)` (or free/method `view_compact<D>(buf)` / `obs.as_field<D>()`), plus zero/fill initialization `field<D, T> { ... }` only where `T` has a supported default. | Extend `map from D` with an opt-in destination (`map from D into field<D, T>`), keeping bare `map from D` returning the existing observation record. Or a dedicated `field<D, T> ↤ buf` conversion form matching Faber's `↤` glyph law. |
-| **Read syntax** | Follow Faber's **three-read collection law**: `f[p]` (traps if invalid/stale), `f.get(p) → T ∪ none`, `f.at(p) → T ⇥ IndexFault` (Wait: since `p: point<D>` is already statically proven to be a member of `D`, clarify when `.get`/`.at` can fail — only on mismatched/incomplete runtime masks or stale snapshots, or omit `.get` for compact fields!). | Keep `f[p]` only (total for valid compact fields over initialized `D`, traps on masked holes when mask disagrees) — avoids misleading `T ∪ none` on statically total compact fields. |
-| **Write syntax** | `f[p] ← v` for single-point store into writable `mut field<D, T>`, and `dst ⇇ src` for whole-field compatible copy/write (matching tensor `⇇`). | Restrict initial `#4442` slice to compact read-only views + explicit buffer write only; add `f[p] ← v` once alias checks land in `#4441`. |
+Use explicit checked compact and masked formation over initialized backing
+(e.g. `from_compact` and `from_masked`). A masked view requires a positional
+domain and exact mask agreement. After formation, `f[p]` is total for an
+admitted key in the receiving domain or a proven subset. A writable field
+supports `f[p] ← value`. Optional and failable keyed reads are outside
+this initial total-access surface.
 
-**Key question for operator:** Should layout (`compact` vs `masked`) be part of the **static type** (e.g., `field<D, T>` defaulting to compact vs `field<D, T, via compact|masked>`, enabling static layout checks in `#4440`/`#4445`/`#4458`) or a **runtime representation** behind one `field<D, T>` type? And what should the `en` and `la` keyword spellings be (especially `ager` vs `campus` in `la`)?
+### 7.2 Borrowed views and exclusive mutation
 
-### 7.2 Borrow vs copy view semantics, borrow duration, and mutable aliasing rules
+Start with scoped, zero-copy views of caller-owned backing. A shared read
+view holds the values and mask read-only for the borrow. A writable view
+has exclusive access to the backing during the borrow, with the membership
+mask held fixed. Enforce lifetime and alias constraints using existing
+ownership rules. Local-backed borrows cannot escape through returns,
+storage or closure capture. The same backing cannot be retargeted under a
+live view.
 
-| Dimension | Proposed starting point | Alternatives |
-| --- | --- | --- |
-| **View ownership class** | **Option A (Borrowed view, recommended starting point):** A checked view over existing tensor storage behaves like Faber's **bounded `ref` view** (class 2 in `skills/faber/SKILL.md`): read-only view freezes source writes (`E1535`-equivalent) and `own` moves (`E1537`-equivalent) until last use; cannot be stored in non-`ref` cells (`E1832`-equivalent), returned if local-backed (`E1539`-equivalent), or captured by closures (`E1538`-equivalent). | **Option B (Owning container / aliasing handle):** A field acts like class 3 (`tensor`/`list`): `let` aliases the backing ref-counted buffer, `mut` permits mutation with deep read-only checks (`E1662`), `copy` deep-duplicates. Simpler to return and store in structs (needed for `#4446` snapshots!), but requires runtime refcount/generation tracking for snapshot isolation. |
-| **Hybrid option** | **Option C:** Owned `field<D, T>` (aliasing container, safe to return and snapshot via refcount + immutable snapshot freeze) **plus** borrowed `ref field<D, T>` for zero-copy views over an external caller-owned tensor without moving or copying. | Pure Option A everywhere (copy to escape/snapshot). |
-| **Mutable aliasing** | Exclusive `mut`: creating a `mut` field view over `buf` freezes all other reads/writes to `buf` for the duration of the view. Two `mut` views over the same storage root are rejected. | Runtime borrow-flag checking (dynamic trap on conflict). |
-| **Live retargeting** | **Excluded** in initial proposal (per `#4374`). | Defer to a later RFC. |
+### 7.3 Mask validation and immutable snapshots
 
-**Key question for operator:** Choose **Option A** (strict borrowed `ref` view only), **Option B** (owning/aliasing container like `tensor`), or **Option C** (owned `field` + borrowed `ref field`). Note that `#4446`'s retained snapshots and double-buffer swaps directly depend on whether a field can outlive a local construction scope without copying.
+The ordinary observation record treats `valid` as authoritative. Formation
+of a typed masked field checks that every positional bit agrees with the
+domain, including excluded holes and admitted members. Preserve admitted zero
+values. A failed mask check rejects formation before any key can be read.
 
-### 7.3 Mask authority and snapshot/version retention
+Snapshot creation is explicit. An owning immutable snapshot remains readable
+as captured after the source is dropped, reused or swapped. Copying, sealing
+or copy-on-write can implement that guarantee. A write to a different
+version cannot make a retained snapshot stale. [#4446](https://github.com/faberlang/faber/issues/4446)
+tests retention and double-buffer independence.
 
-| Dimension | Proposed starting point | Alternatives |
-| --- | --- | --- |
-| **Mask authority on `from_masked(obs)`** | `valid` is authoritative for observation records (preserving `space-map-observations.md`). At checked view formation against static domain `D`, **Option A (Strict validation):** check all `D.capacity()` positions so every `valid[pos]` matches `D`'s membership predicate exactly (fail formation if any hole is marked `true` or any member is marked `false`). | **Option B (Trust + runtime guard):** assume caller's `valid` matches `D` if shapes match, checking `valid[pos]` at each read (cheaper O(1) formation, but violates total `D` lookup if an admitted member is marked `false`). **Option C (Sub-domain mask):** allow `valid` to be strictly sparser than `D` (turning reads into `T ∪ none` / failable). |
-| **Snapshot / version retention** | **Option A (Immutable copy / sealed buffer):** `snapshot()` seals or copies the backing into an immutable owning buffer; subsequent writes/reuses of the original mutable buffer cannot affect it. Zero runtime version checks on reads. | **Option B (Generation-stamped handles):** each mutable backing carries a monotonic generation counter; snapshots capture `(buffer_id, generation)` and reject reads after reuse/overwrite with a stale-snapshot fault. Prevents silent aliasing without copying, but fails reads instead of keeping old data observable! (Note: `#4374` requires that *"A retained immutable snapshot must remain observable as captured"*, which favors **Option A** or **Option C** copy-on-write over pure invalidation.) **Option C (Copy-on-write / double-buffer swap):** retain an `Rc`/refcount on the immutable buffer; attempting to reuse a buffer whose refcount > 1 clones before mutating (or swaps to a fresh buffer). |
+### 7.4 Failure phases
 
-**Key question for operator:** Confirm **Option A** (strict mask validation at `from_masked` time) vs **B/C**, and confirm **Option A** (immutable sealed/copied snapshot) vs **Option C** (CoW / refcounted double-buffer swap) for `#4446` snapshot retention.
+Reject statically known incompatibilities during compilation. Checked
+formation and explicit conversion use `⇥` for failures that depend on runtime
+inputs, including extent, alignment, mask or carrier validation. Reuse
+applicable typed fault cases. Reads and writes with valid typed keys use
+the already-validated layout. Unsupported device representations and unsafe
+write aliases fail at target admission or static ownership checking.
 
-### 7.4 Failure channel and failure phases
+### 7.5 Bounded mapping elements
 
-| Phase | Proposed behavior | Open choice |
-| --- | --- | --- |
-| **Compile time** | Reject: domain mismatch (`TeamA` vs `TeamB`), unproved subset transport, invalid/missing type arguments, unsupported element type `T`, non-positional domain with masked layout, uninitialized backing, read-only write attempts, conflicting Ruling 7 method names, host resources in device fields, and unsafe packed-word/aliased lane writes (`#4458`). | Allocate dedicated diagnostic codes in `docs/design/diagnostic-code-allocation.tsv` during `#4440`+ (none assigned in this spec PR). |
-| **Checked view formation / conversion** | Runtime checks that cannot be proven statically (e.g., runtime-sized buffer length, alignment, element count overflow, mask-vs-domain agreement, noncanonical packed mapping payload in `#4444`). | **Option A:** Fallible via `⇥` error channel (requires explicit `⊥ fallback`, `do/catch`, or caller `⇥`). Reuse existing `IndexFault` / `RangeFault` / `ConversionFault` vs introduce a new prelude fault union `FieldFault`? **Option B:** Trap on invalid formation (simpler call sites, matches `tensor` shape traps). **Option C:** Return `field<D, T> ∪ none`. |
-| **Keyed read / write (post-formation)** | Once a field view has passed formation checks, compact `f[p]` is **total** for valid `p: point<D>` (zero per-access bounds check needed!). Masked `f[p]` is total if formation validated exact mask agreement (Option A in 7.3), or checks `valid[pos]` and traps/faults if Option B/C in 7.3 is chosen. | If stale-version handles exist (only under Decision 7.3 Option B), specify whether stale access traps or fails on `⇥`. |
-| **Device targets** | Explicit compile-time target refusals (no silent CPU fallback, no silent width narrowing, no implicit enumeration), matching `docs/design/function-space-targets.md`. | Follow existing `E1741` / `E1765` target refusal conventions. |
+Store canonical mapping ordinals in an existing fixed-width integer carrier.
+Use the checked bounded-carrier convention from
+[the mapping device classification](https://github.com/faberlang/faber/issues/4455)
+where applicable. The carrier must represent every admitted ordinal. Check
+noncanonical payloads on formation or checked conversion and preserve
+canonicality on stores. The layout and ABI record the chosen carrier.
 
-**Key question for operator:** For checked formation/conversion failures that cannot be proven at compile time, should constructors return `⇥ FieldFault` (new prelude fault union), reuse existing `IndexFault`/`RangeFault`/`ConversionFault`, return `∪ none`, or trap?
+### 7.6 Applicable queries and reservation
 
-### 7.5 Bounded mapping point carriers (`#4444` boundary)
-
-When a field element `T` is a bounded mapping point `point<A → B>` (e.g., 8-cell automaton boards or rules):
-- **Canonical packing:** stored as an existing fixed-width integer carrier (`u8`, `u16`, `u32`, `u64`, etc.) holding the compact mapping ordinal.
-- **Noncanonical bit rejection:** if the carrier has unused bit patterns (e.g., a domain of cardinality `200` stored in `u8`), values `≥ 200` are noncanonical and must be rejected on checked view formation and/or readback.
-- **Open choice:** Should the carrier width be **inferred automatically** as the smallest dense/packed integer width fitting `|A → B|` (e.g., `u8` for 256 boards), or **declared explicitly** in the field/conversion (e.g., `via u8`)? And should noncanonical values be checked **eagerly on view formation** (O(N), total reads afterward) or **lazily on readback** (O(1) formation, checked reads)?
-
-### 7.6 Exact reserved intrinsic method list on fields (Ruling 7)
-
-Under settled [Ruling 7 (#4418)](https://github.com/faberlang/faber/issues/4418#issuecomment-8233974172), applicable intrinsic method names are reserved on field receivers. Proposed candidate set for operator confirmation:
-
-- Domain/layout queries forwarded from the field's domain/layout: `length()`, `capacity()`, `rank()`, `shape()`, `ordinal(p)`, `indices(p)` (only where the domain/layout provides them, matching `#4374`).
-- Field access/conversion methods (contingent on Decisions 7.1 and 7.3): `get(p)`, `at(p)`, `snapshot()`, `as_compact()`, `as_masked()`. (Exact names depend on Decisions 7.1–7.3.)
-
-Note that user-defined methods on unrelated classes/structs retain all of these names.
+Forward domain queries where their capabilities apply, including `length()`,
+`capacity()`, `rank()`, `shape()`, `ordinal(p)` and `indices(p)`. Domain
+positions and ordinals keep their meanings when the backing layout differs.
+Reserve applicable field intrinsics as they are introduced, following
+[Ruling 7](https://github.com/faberlang/faber/issues/4418#issuecomment-8233974172)
+and the precedent in [#4480](https://github.com/faberlang/faber/issues/4480).
+Unrelated receivers retain those names.
 
 ---
 
 ## 8. Downstream implementation mapping
 
-Once the operator approves [Section 7](#7-open-decisions-for-operator-approval), downstream issues consume this contract as follows:
+The downstream issues consume the [approved contract](#7-approved-field-surface) in prerequisite order.
 
 | Issue | Responsibility | Key sections of this spec |
 | --- | --- | --- |
