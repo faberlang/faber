@@ -754,6 +754,22 @@ main {{ let signed result ← walk(3, 9223372036854775808) }}
                         matches!(
                             &s.kind,
                             MirStatementKind::Assign {
+                                value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Lt, .. }, .. },
+                                ..
+                            }
+                        )
+                    }) && !block.statements.iter().any(|s| {
+                        matches!(
+                            &s.kind,
+                            MirStatementKind::Assign {
+                                value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::LtEq, .. }, .. },
+                                ..
+                            }
+                        )
+                    }) && block.statements.iter().any(|s| {
+                        matches!(
+                            &s.kind,
+                            MirStatementKind::Assign {
                                 place: MirPlace { base: MirPlaceBase::Temp(temp), projections },
                                 value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::And, .. }, .. },
                             } if projections.is_empty() && temp == &cond

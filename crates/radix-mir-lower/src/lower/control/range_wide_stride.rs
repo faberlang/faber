@@ -77,11 +77,12 @@ impl FunctionBuilder<'_> {
     /// On ascending walks with known carrier edges, compare `wide_step` against
     /// the loop distance `end - start` in `source_ty` first (mirroring
     /// `lower_countdown_advance`). When the range is empty or `wide_step`
-    /// exceeds a distance that fits in `index_ty`, store the carrier maximum so
-    /// the first admitted visit runs and exits cleanly instead of trapping on a
-    /// narrowing conversion. When `end - start` itself exceeds `carrier_max`
-    /// (for example `i64::MIN .. i64::MAX`), fall through to checked narrowing
-    /// rather than clamping to a step that could admit an extra iteration.
+    /// exceeds a distance strictly less than `carrier_max`, store the carrier
+    /// maximum so the first admitted visit runs and exits cleanly instead of
+    /// trapping on a narrowing conversion. When `end - start >= carrier_max`
+    /// (for example `0 … i64::MAX` inclusive or `i64::MIN .. i64::MAX`), fall
+    /// through to checked narrowing rather than clamping to a step that could
+    /// admit an extra visit at `end`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn lower_wide_range_step_narrow(
         &mut self,
@@ -126,7 +127,7 @@ impl FunctionBuilder<'_> {
                 source_ty.semantic_id(),
                 span,
             );
-            let clamp_fits = self.binary_temp(MirBinOp::LtEq, distance, carrier_max_wide, bivalens, span);
+            let clamp_fits = self.binary_temp(MirBinOp::Lt, distance, carrier_max_wide, bivalens, span);
             let use_clamp = self.binary_temp(MirBinOp::And, exceeds, clamp_fits, bivalens, span);
             self.terminate_current(
                 MirTerminatorKind::Branch { condition: use_clamp, then_block: clamp, else_block: narrow },
