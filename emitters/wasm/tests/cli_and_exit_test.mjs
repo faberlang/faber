@@ -208,6 +208,44 @@ const wasmBytes = buildCliUnitHarnessWasm();
   );
   assert.equal(out, "1.2.3\n");
 
+  // --help -> Operands rows append ... for rest operands and leave non-rest bare
+  let helpOut = "";
+  const help = instantiateFaber(wasmBytes, { argv: ["--help"], onStdout: (s) => { helpOut += s; } });
+  assert.throws(
+    () => help.exports.cli_parse(help.texts.intern(singleSpec)),
+    (e) => e.faberExitCode === 0,
+  );
+  assert.ok(helpOut.includes("Usage: tool [OPTIONS] <raw> [extra...]\n"), helpOut);
+  assert.ok(helpOut.includes("  raw                     Bytes\n"), helpOut);
+  assert.ok(helpOut.includes("  extra...                Extra\n"), helpOut);
+
+  // --help -> list-shaped operand kinds also show ... in Operands rows (usageLine stays unchanged)
+  const listOpsSpec = JSON.stringify({
+    name: "listtool",
+    version: null,
+    summary: null,
+    sharedOptions: [],
+    sharedOperands: [],
+    rootOptions: [],
+    rootOperands: [
+      { binding: "single", kind: "text", rest: false, desc: "One", default: null },
+      { binding: "nums", kind: "int-list", rest: false, desc: "Nums", default: null },
+      { binding: "tags", kind: "text-list", rest: false, desc: "Tags", default: null },
+      { binding: "blobs", kind: "bytes-list", rest: false, desc: "Blobs", default: null },
+    ],
+    commands: [],
+  });
+  let listHelpOut = "";
+  const listHelp = instantiateFaber(wasmBytes, { argv: ["-h"], onStdout: (s) => { listHelpOut += s; } });
+  assert.throws(
+    () => listHelp.exports.cli_parse(listHelp.texts.intern(listOpsSpec)),
+    (e) => e.faberExitCode === 0,
+  );
+  assert.ok(listHelpOut.includes("  single                  One\n"), listHelpOut);
+  assert.ok(listHelpOut.includes("  nums...                 Nums\n"), listHelpOut);
+  assert.ok(listHelpOut.includes("  tags...                 Tags\n"), listHelpOut);
+  assert.ok(listHelpOut.includes("  blobs...                Blobs\n"), listHelpOut);
+
   // mounted command alias + global flag + -- ending global options
   const mountedSpec = JSON.stringify({
     name: "tool",
