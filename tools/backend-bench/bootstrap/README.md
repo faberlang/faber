@@ -101,11 +101,15 @@ Blood output requires the additional toolchain and checks in
 
 For collection carriers, `map-carrier-package` includes sibling-module and
 external-provider fixtures. Its `rust_emitter` tests compile and run matching
-plain and shared provider carriers and check explicit refusal for mismatched
-carriers in both directions. Configure the five `FABER_MAP_TEST_*` paths in
-`src/map-emitter-regression.fab` and select `--only-in rust_emitter` to run those
-integration tests. Other focused Faber fixtures in this directory cover map
-membership and fields, character carriers, argument flow, and byte order.
+plain and shared provider carriers as well as uniquely resolved carried
+providers where shared-carrier agreement propagates across the boundary
+(`external_check`, `external_shared`, and `external_plain_mismatch`). Unresolved
+or unprovable provider boundaries remain refused with
+`rust_external_collection_carrier_unsupported_not_yet`. Configure the five
+`FABER_MAP_TEST_*` paths in `src/map-emitter-regression.fab` and select
+`--only-in rust_emitter` to run those integration tests. Other focused Faber
+fixtures in this directory cover map membership and fields, character carriers,
+argument flow, and byte order.
 
 The indexed-list alias fixture checks equal and different runtime indices,
 index evaluation, iteration, bounds trapping, and the unsupported mutation

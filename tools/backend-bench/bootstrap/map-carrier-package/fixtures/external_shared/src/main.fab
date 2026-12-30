@@ -2,8 +2,9 @@
 locale = "en"
 
 +++ latex explain
-A local mutable alias requires shared map storage before calling a provider.
-The plain provider ABI must not receive that shared representation.
+A local mutable alias requires shared map storage before calling a uniquely
+resolved carried provider. The Rust emitter propagates the shared carrier to
+the emitted provider without cloning.
 
 +++ faber
 import from "external_map:lib" let external

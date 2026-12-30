@@ -2,7 +2,8 @@
 locale = "en"
 
 +++ latex explain
-An unshared caller cannot pass its plain map to a shared provider ABI.
+A plain caller passing a map to a uniquely resolved carried provider that
+requires shared storage agrees on the shared carrier during package emission.
 
 +++ faber
 import from "external_shared_map:lib" let external

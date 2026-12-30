@@ -357,14 +357,20 @@ fn emit_emitter_package_inner(
         &source_to_index,
         mode == PackageMode::Bootstrap,
     );
-    let shared_collections =
-        crate::package_collection_plan::plan(package, &units, &source_to_index)?;
     let console_module = compatibility_console_module(package, &units);
     let external_plan = if mode != PackageMode::Inline {
         external_norma::plan(package, &units, console_module.as_deref())?
     } else {
         Default::default()
     };
+    let collection_plan = crate::package_collection_plan::plan(
+        package,
+        &units,
+        &source_to_index,
+        console_module.as_deref(),
+        &external_plan,
+    )?;
+    let shared_collections = collection_plan.modules;
     let provider_mounts = provider_type_paths::package_provider_mounts(
         package,
         &units,
@@ -589,6 +595,7 @@ fn emit_emitter_package_inner(
         &mut emitted_tensor_policy_providers,
         &mut module_tree,
         &external_plan,
+        &collection_plan.providers,
     )?;
 
     let entry_code = entry_code.unwrap_or_else(|| LIBRARY_PACKAGE_HARNESS_ENTRY.to_owned());
@@ -601,7 +608,11 @@ fn is_norma_console(provider: &EmitterProvider) -> bool {
     provider.provider == "norma" && provider.module.len() == 1 && provider.module[0] == "console"
 }
 
-fn provider_module_segments(
+pub(crate) fn canonical_provider(owner: &str) -> &str {
+    if owner == "faber" { "norma" } else { owner }
+}
+
+pub(crate) fn provider_module_segments(
     provider: &EmitterProvider,
     console_module: Option<&str>,
 ) -> Vec<String> {
@@ -1004,7 +1015,7 @@ pub(crate) fn provider_error_type(
     interface_errors.get(name).copied().or_else(remap)
 }
 
-fn provider_generates_rust_module(provider: &LoadedProvider) -> bool {
+pub(crate) fn provider_generates_rust_module(provider: &LoadedProvider) -> bool {
     provider.artifact.hir.items.iter().any(|item| {
         matches!(
             item.kind,
@@ -1017,6 +1028,7 @@ fn provider_generates_rust_module(provider: &LoadedProvider) -> bool {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_package_provider_modules(
     package: &EmitterPackage,
     slots: &[Option<LoadedUnit>],
@@ -1026,6 +1038,7 @@ fn emit_package_provider_modules(
     emitted_tensor_policy_providers: &mut FxHashSet<String>,
     module_tree: &mut ModuleNode,
     external_plan: &external_norma::Plan,
+    provider_shared_collections: &BTreeMap<Vec<String>, bool>,
 ) -> Result<(), CodegenError> {
     let mut seen_segments: BTreeSet<Vec<String>> = BTreeSet::new();
 
@@ -1051,6 +1064,7 @@ fn emit_package_provider_modules(
                 &mut seen_segments,
                 module_tree,
                 external_plan,
+                provider_shared_collections,
             )?;
         }
     }
@@ -1068,6 +1082,7 @@ fn emit_carried_provider_recursive(
     seen_segments: &mut BTreeSet<Vec<String>>,
     module_tree: &mut ModuleNode,
     external_plan: &external_norma::Plan,
+    provider_shared_collections: &BTreeMap<Vec<String>, bool>,
 ) -> Result<(), CodegenError> {
     // Emit nested carried providers first if they generate Rust modules.
     for (nested_key, entry) in &provider.nested {
@@ -1088,6 +1103,7 @@ fn emit_carried_provider_recursive(
             seen_segments,
             module_tree,
             external_plan,
+            provider_shared_collections,
         )?;
     }
 
@@ -1156,7 +1172,11 @@ fn emit_carried_provider_recursive(
     );
     let borrow_plan = borrow_codegen.infer_inlined_library_borrow_plan(&types);
 
-    let module_out = crate::generate_with_library_registry_test_selection_and_imports(
+    let shared_collections = provider_shared_collections
+        .get(segments)
+        .copied()
+        .unwrap_or(false);
+    let module_out = crate::module::generate_with_package_shared_collections(
         ModuleGenerationRequest {
             hir: &provider_hir,
             types: &types,
@@ -1181,13 +1201,14 @@ fn emit_carried_provider_recursive(
             display_tokens: Some(display_tokens.clone()),
             console_sinks,
         },
+        shared_collections,
     )?;
 
     module_tree.insert(segments, module_out.code);
     Ok(())
 }
 
-fn nested_provider_module_segments(nested_key: &str) -> Vec<String> {
+pub(crate) fn nested_provider_module_segments(nested_key: &str) -> Vec<String> {
     nested_key
         .split_once(':')
         .map_or(nested_key, |(_, rest)| rest)

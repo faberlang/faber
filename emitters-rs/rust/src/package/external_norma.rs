@@ -20,10 +20,6 @@ fn valid_segment(segment: &str) -> bool {
         && crate::ident::rust_ident(segment) == segment
 }
 
-fn canonical_provider(owner: &str) -> &str {
-    if owner == "faber" { "norma" } else { owner }
-}
-
 fn collect_mounts(
     provider: &LoadedProvider,
     output: Vec<String>,

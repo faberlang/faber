@@ -73,17 +73,7 @@ test "Rust emitter preserves external provider boundary" only_in "rust_emitter" 
     assert fs.exists(compiler) and fs.exists(package) and fs.exists(runtime) and fs.exists(deps) and fs.exists(target)
     let string home ← package + "/fixtures"
     do {
-        let Captured refused ← run([compiler, "emit", "-t", "rust", "--no-ir-cache", "--library-home", home, home + "/external_check"])
-        assert refused.status ≢ 0
-        assert refused.stderr.contains("rust_external_collection_carrier_unsupported_not_yet")
-        for from ["external_shared", "external_plain_mismatch"] let fixture {
-            let Captured mismatch ← run([compiler, "emit", "-t", "rust", "--no-ir-cache", "--library-home", home, home + "/" + fixture])
-            assert mismatch.status ≢ 0
-            assert mismatch.stderr.contains("rust_external_collection_carrier_unsupported_not_yet")
-            if fixture ≡ "external_shared" then assert mismatch.stderr.contains("caller is shared, provider is plain")
-            if fixture ≡ "external_plain_mismatch" then assert mismatch.stderr.contains("caller is plain, provider is shared")
-        }
-        for from ["external_plain", "external_shared_match"] let fixture {
+        for from ["external_check", "external_shared", "external_plain_mismatch", "external_plain", "external_shared_match"] let fixture {
             let Captured emitted ← run([compiler, "emit", "-t", "rust", "--no-ir-cache", "--library-home", home, home + "/" + fixture])
             if emitted.status ≢ 0 then panic "provider emission failed: §"(emitted.stderr)
             let string dir ← fs.create_temp_dir(target, "map-external-")
