@@ -593,6 +593,14 @@ unsafe extern "C" fn list_get(_: *mut ClifJitHost, list: *const c_void, index: i
     list.backing[usize::try_from(index).expect("non-negative index")].bits
 }
 
+unsafe extern "C" fn list_set(_: *mut ClifJitHost, list: *mut c_void, index: i64, tag: i32, bits: i64) {
+    // SAFETY: list came from `list_new`.
+    let list = unsafe { &mut *list.cast::<JitList>() };
+    let idx = usize::try_from(index).expect("non-negative index");
+    list.backing[idx] = FaberClifListCell { tag, _pad: 0, bits };
+    list.sync();
+}
+
 unsafe extern "C" fn list_len(_: *mut ClifJitHost, list: *const c_void) -> i64 {
     // SAFETY: list came from `list_new`.
     let list = unsafe { &*list.cast::<JitList>() };
@@ -1186,6 +1194,16 @@ unsafe extern "C" fn wide_limbs_copy(_: *mut ClifJitHost, dst: *mut u8, src: *co
     unsafe { write_wide_i128(dst, bits, i32::from(h.signed), i32::from(h.is_bits), val) };
 }
 
+unsafe extern "C" fn wide_limbs_cmp(_: *mut ClifJitHost, lhs: *const u8, rhs: *const u8) -> i32 {
+    let (_, a) = unsafe { read_wide_i128(lhs) };
+    let (_, b) = unsafe { read_wide_i128(rhs) };
+    match a.cmp(&b) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    }
+}
+
 unsafe extern "C" fn wide_limbs_binop(
     _: *mut ClifJitHost,
     out: *mut u8,
@@ -1334,6 +1352,7 @@ pub(crate) fn clif_jit_symbols() -> Vec<(&'static str, *const u8)> {
         (abi::LIST_NEW.name, list_new as *const u8),
         (abi::LIST_PUSH.name, list_push as *const u8),
         (abi::LIST_GET.name, list_get as *const u8),
+        (abi::LIST_SET.name, list_set as *const u8),
         (abi::LIST_LEN.name, list_len as *const u8),
         (abi::LIST_EQ.name, list_eq as *const u8),
         (abi::F16_TO_BITS.name, f16_to_bits as *const u8),
@@ -1374,6 +1393,7 @@ pub(crate) fn clif_jit_symbols() -> Vec<(&'static str, *const u8)> {
         (abi::WIDE_LIMBS_FROM_I128.name, wide_limbs_from_i128 as *const u8),
         (abi::WIDE_LIMBS_COPY.name, wide_limbs_copy as *const u8),
         (abi::WIDE_LIMBS_BINOP.name, wide_limbs_binop as *const u8),
+        (abi::WIDE_LIMBS_CMP.name, wide_limbs_cmp as *const u8),
         (abi::WIDE_LIMBS_UNOP.name, unexpected_wide_limb_call as *const u8),
         (abi::WIDE_LIMBS_STORE.name, unexpected_wide_limb_call as *const u8),
         (abi::WIDE_LIMBS_TO_NARROW_STORE.name, wide_limbs_to_narrow_store as *const u8),

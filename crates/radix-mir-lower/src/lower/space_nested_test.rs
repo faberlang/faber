@@ -364,11 +364,272 @@ fn empty_lookup() {
 }
 
 #[test]
-fn nested_point_for_loop_declines_cleanly_for_4409() {
-    let err = try_lower_source_to_mir(
+fn nested_point_host_traversal_224_links_and_reduction_oracle() {
+    let lowered = lower_source_to_mir(
         r#"
 space Worker {
-    axis unsigned id ∈ 0 ‥ 2
+    axis unsigned team ∈ 0 ‥ 4
+    axis unsigned slot ∈ 0 ‥ 8
+    fn key() → unsigned ∴ team * 100 + slot
+}
+
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+    with sender.team ≡ receiver.team
+    without sender.slot ≡ receiver.slot
+}
+
+fn scalar_oracle() → signed {
+    mut signed total ← 0
+    for range 0 ‥ 4 let t {
+        for range 0 ‥ 8 let s {
+            for range 0 ‥ 8 let r {
+                if s ≢ r {
+                    let signed w_s ← t * 8 + s
+                    let signed w_r ← t * 8 + r
+                    total ← total + w_s * 32 + w_r
+                }
+            }
+        }
+    }
+    return total
+}
+
+fn scalar_key_oracle() → unsigned {
+    mut unsigned total ← 0
+    mut unsigned t ← 0
+    for range 0 ‥ 4 let ti {
+        mut unsigned s ← 0
+        for range 0 ‥ 8 let si {
+            mut unsigned r ← 0
+            for range 0 ‥ 8 let ri {
+                if s ≢ r {
+                    total ← total + (t * 100 + s) + (t * 100 + r)
+                }
+                r ← r + 1
+            }
+            s ← s + 1
+        }
+        t ← t + 1
+    }
+    return total
+}
+
+fn walk_whole_and_count() → signed {
+    mut list<unsigned> seen ← empty
+    mut list<unsigned> out_deg ← empty
+    for range 0 ‥ 1024 let k {
+        seen.append(0)
+    }
+    for range 0 ‥ 32 let k {
+        out_deg.append(0)
+    }
+    mut unsigned links ← 0
+    mut unsigned endpoints ← 0
+    mut signed pos_sum ← 0
+    mut unsigned key_sum ← 0
+    for from Link at [i, j] let p {
+        assert p.sender.team ≡ p.receiver.team
+        assert p.sender.slot ≢ p.receiver.slot
+        assert Worker.ordinal(p.sender) ≡ i
+        assert Worker.ordinal(p.receiver) ≡ j
+        assert Link.indices(p) ≡ [i, j]
+        let signed cell ← i * 32 + j
+        seen[cell] ← seen[cell] + 1
+        out_deg[i] ← out_deg[i] + 1
+        links ← links + 1
+        endpoints ← endpoints + 2
+        pos_sum ← pos_sum + cell
+        key_sum ← key_sum + p.sender.key() + p.receiver.key()
+    }
+    assert links ≡ 224
+    assert endpoints ≡ 448
+    assert key_sum ≡ scalar_key_oracle()
+    mut unsigned total_seen ← 0
+    for range 0 ‥ 32 let i {
+        assert out_deg[i] ≡ 7
+        for range 0 ‥ 32 let j {
+            let unsigned expected ← when (i / 8 ≡ j / 8 and i % 8 ≢ j % 8) then 1 else 0
+            let signed cell ← i * 32 + j
+            assert seen[cell] ≡ expected
+            total_seen ← total_seen + seen[cell]
+        }
+    }
+    assert total_seen ≡ 224
+    return pos_sum
+}
+
+fn walk_destructured_and_check() → signed {
+    mut unsigned links ← 0
+    mut signed pos_sum ← 0
+    mut unsigned key_sum ← 0
+    for from Link at [i, j] let [s, r] {
+        assert s.team ≡ r.team
+        assert s.slot ≢ r.slot
+        assert Worker.ordinal(s) ≡ i
+        assert Worker.ordinal(r) ≡ j
+        assert s ≡ Worker[i]
+        assert r ≡ Worker[j]
+        links ← links + 1
+        pos_sum ← pos_sum + i * 32 + j
+        key_sum ← key_sum + s.key() + r.key()
+    }
+    assert links ≡ 224
+    assert key_sum ≡ scalar_key_oracle()
+    return pos_sum
+}
+
+fn walk_scalar_field_only() → unsigned {
+    mut unsigned links ← 0
+    mut unsigned checksum ← 0
+    for from Link let p {
+        links ← links + 1
+        checksum ← checksum + p.sender.key() + p.receiver.key()
+    }
+    assert links ≡ 224
+    return checksum
+}
+
+fn sum_whole() → unsigned {
+    return ∑ from Link let p ∴ p.sender.key() + p.receiver.key()
+}
+
+fn sum_destructured() → unsigned {
+    return ∑ from Link let [s, r] ∴ s.key() + r.key()
+}
+
+fn reduce_via_sum_whole() → unsigned {
+    return reduce via sum from Link let p ∴ p.sender.key() + p.receiver.key()
+}
+
+fn demo() {
+    let signed expected ← scalar_oracle()
+    let unsigned expected_keys ← scalar_key_oracle()
+    assert walk_whole_and_count() ≡ expected
+    assert walk_destructured_and_check() ≡ expected
+    let unsigned key_sum ← walk_scalar_field_only()
+    assert key_sum ≡ expected_keys
+    assert sum_whole() ≡ expected_keys
+    assert sum_destructured() ≡ expected_keys
+    assert reduce_via_sum_whole() ≡ expected_keys
+}
+"#,
+    );
+
+    // Inspect real emitted MIR CFG for `walk_scalar_field_only`:
+    let scalar_fn = find_mir_function(&lowered, "walk_scalar_field_only");
+    let real_backedges = {
+        // Find real cycles by DFS from entry block `bb0`.
+        let mut state = vec![0u8; scalar_fn.blocks.len()]; // 0=unvisited, 1=visiting, 2=done
+        let block_map: std::collections::HashMap<u32, &radix_mir::MirBlock> =
+            scalar_fn.blocks.iter().map(|b| (b.id.0, b)).collect();
+        fn dfs(
+            id: u32,
+            block_map: &std::collections::HashMap<u32, &radix_mir::MirBlock>,
+            state: &mut [u8],
+            backedges: &mut Vec<(u32, u32)>,
+        ) {
+            state[id as usize] = 1;
+            let block = block_map[&id];
+            let succs: Vec<u32> = match &block.terminator.kind {
+                MirTerminatorKind::Goto(t) => vec![t.0],
+                MirTerminatorKind::Branch { then_block, else_block, .. } => vec![then_block.0, else_block.0],
+                MirTerminatorKind::Switch { cases, default, .. } => cases
+                    .iter()
+                    .map(|c| c.target.0)
+                    .chain(std::iter::once(default.0))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            for succ in succs {
+                if state[succ as usize] == 1 {
+                    backedges.push((id, succ));
+                } else if state[succ as usize] == 0 {
+                    dfs(succ, block_map, state, backedges);
+                }
+            }
+            state[id as usize] = 2;
+        }
+        let mut backedges = Vec::new();
+        dfs(scalar_fn.blocks[0].id.0, &block_map, &mut state, &mut backedges);
+        backedges
+    };
+    assert_eq!(
+        real_backedges.len(),
+        1,
+        "unconstrained inner Worker traversal must emit a single flat loop with no inner scan loop, got backedges: {real_backedges:?}"
+    );
+    let point_constructs: Vec<_> = scalar_fn
+        .blocks
+        .iter()
+        .flat_map(|b| &b.statements)
+        .filter_map(|stmt| match &stmt.kind {
+            MirStatementKind::Construct { aggregate, .. } if aggregate.kind == MirAggregateKind::Point => {
+                Some(aggregate.ty)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        point_constructs.len(),
+        2,
+        "scalarized Link traversal must construct only the two Worker endpoint points per dense step, never an outer Link point"
+    );
+    // And verify the destructured loop likewise avoids outer `Link` point construction
+    // (the 4 Point constructs are the 2 decoded Worker endpoints plus `Worker[i]` and `Worker[j]` inside assertions).
+    let worker_point_ty = point_constructs[0];
+    let destructured_fn = find_mir_function(&lowered, "walk_destructured_and_check");
+    let destructured_points: Vec<_> = destructured_fn
+        .blocks
+        .iter()
+        .flat_map(|b| &b.statements)
+        .filter_map(|stmt| match &stmt.kind {
+            MirStatementKind::Construct { aggregate, .. } if aggregate.kind == MirAggregateKind::Point => {
+                Some(aggregate.ty)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        destructured_points.len(),
+        4,
+        "destructured Link traversal must construct only Worker points (2 decoded + 2 Worker[i]/Worker[j] checks)"
+    );
+    assert!(
+        destructured_points.iter().all(|ty| *ty == worker_point_ty),
+        "destructured Link traversal must never construct an outer Link point"
+    );
+    // Whole-point `walk_whole_and_count` constructs the two Worker endpoints plus one outer Link point.
+    let whole_fn = find_mir_function(&lowered, "walk_whole_and_count");
+    let whole_point_constructs = whole_fn
+        .blocks
+        .iter()
+        .flat_map(|b| &b.statements)
+        .filter(|stmt| {
+            matches!(
+                &stmt.kind,
+                MirStatementKind::Construct { aggregate, .. } if aggregate.kind == MirAggregateKind::Point
+            )
+        })
+        .count();
+    assert_eq!(
+        whole_point_constructs, 3,
+        "whole-point Link traversal must construct only the two Worker endpoints and one outer Link point"
+    );
+
+    let demo = find_mir_function(&lowered, "demo");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
+}
+
+#[test]
+fn nested_point_filtered_holes_empty_and_ruling_5_traverse_and_reduce() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Worker {
+    axis unsigned id ∈ [0, 1, 2]
+    without id ≡ 1
 }
 
 space Link {
@@ -376,20 +637,178 @@ space Link {
     axis point<Worker> receiver ∈ Worker
 }
 
-fn demo() → unsigned {
-    mut unsigned total ← 0
-    for from Link let p {
-        total ← total + p.sender.id
+space DistinctLink = Link {
+    without sender.id ≡ receiver.id
+}
+
+space EmptyWorker = Worker {
+    without id ≽ 0
+}
+
+space EmptyLink {
+    axis point<EmptyWorker> sender ∈ EmptyWorker
+}
+
+space FullWorker {
+    axis unsigned id ∈ 0 ‥ 8
+}
+
+space Senior = FullWorker {
+    with id ≽ 4
+}
+
+space Roster {
+    axis point<FullWorker> supervisor ∈ Senior
+}
+
+fn demo() {
+    mut list<signed> outer_i ← empty
+    mut list<signed> outer_j ← empty
+    mut list<unsigned> sender_ids ← empty
+    mut list<unsigned> receiver_ids ← empty
+    for from Link at [i, j] let p {
+        outer_i.append(i)
+        outer_j.append(j)
+        sender_ids.append(p.sender.id)
+        receiver_ids.append(p.receiver.id)
+        assert p.sender.id ≢ 1
+        assert p.receiver.id ≢ 1
+        assert Worker.ordinal(p.sender) ≡ i
+        assert Worker.ordinal(p.receiver) ≡ j
     }
-    return total
+    let list<signed> exp_outer_i ← [0, 0, 1, 1]
+    let list<signed> exp_outer_j ← [0, 1, 0, 1]
+    let list<unsigned> exp_sender_ids ← [0, 0, 2, 2]
+    let list<unsigned> exp_receiver_ids ← [0, 2, 0, 2]
+    assert outer_i ≡ exp_outer_i
+    assert outer_j ≡ exp_outer_j
+    assert sender_ids ≡ exp_sender_ids
+    assert receiver_ids ≡ exp_receiver_ids
+
+    mut list<signed> dist_i ← empty
+    mut list<signed> dist_j ← empty
+    mut unsigned dist_sum ← 0
+    for from DistinctLink at [i, j] let [s, r] {
+        dist_i.append(i)
+        dist_j.append(j)
+        dist_sum ← dist_sum + s.id * 10 + r.id
+    }
+    let list<signed> exp_dist_i ← [0, 1]
+    let list<signed> exp_dist_j ← [1, 0]
+    assert dist_i ≡ exp_dist_i
+    assert dist_j ≡ exp_dist_j
+    assert dist_sum ≡ 22
+    assert (∑ from DistinctLink let [s, r] ∴ s.id * 10 + r.id) ≡ 22
+
+    mut unsigned empty_visits ← 0
+    for from EmptyLink let p {
+        empty_visits ← empty_visits + 1
+    }
+    assert empty_visits ≡ 0
+    assert (∑ from EmptyLink let p ∴ p.sender.id) ≡ 0
+    assert (reduce via sum from EmptyLink let p ∴ p.sender.id) ≡ 0
+    assert (∏ from EmptyLink let p ∴ p.sender.id) ≡ 1
+
+    mut list<unsigned> sup_ids ← empty
+    mut list<signed> sup_pos ← empty
+    for from Roster at [i] let p {
+        let point<FullWorker> w ← p.supervisor
+        sup_ids.append(w.id)
+        sup_pos.append(i)
+        assert FullWorker.ordinal(w) ≡ w.id
+    }
+    let list<signed> exp_sup_pos ← [0, 1, 2, 3]
+    let list<unsigned> exp_sup_ids ← [4, 5, 6, 7]
+    assert sup_pos ≡ exp_sup_pos
+    assert sup_ids ≡ exp_sup_ids
+    assert (∑ from Roster let p ∴ p.supervisor.id) ≡ 22
+}
+"#,
+    );
+
+    let demo = find_mir_function(&lowered, "demo");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
+}
+
+#[test]
+fn nested_point_excluded_body_cannot_trap() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Worker {
+    axis signed team ∈ 0 ‥ 4
+    axis signed slot ∈ 0 ‥ 8
+}
+
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+    with sender.team ≡ receiver.team
+    without sender.slot ≡ receiver.slot
+}
+
+fn loop_div_by_slot_diff() → signed {
+    mut signed acc ← 0
+    for from Link let p {
+        let signed d ← p.sender.slot - p.receiver.slot
+        acc ← acc + 5040 / d
+        assert p.sender.team ≡ p.receiver.team
+    }
+    return acc
+}
+
+fn loop_destructured_div_by_slot_diff() → signed {
+    mut signed acc ← 0
+    for from Link let [s, r] {
+        let signed d ← s.slot - r.slot
+        acc ← acc + 5040 / d
+        assert s.team ≡ r.team
+    }
+    return acc
+}
+
+fn reduction_div_by_slot_diff() → signed {
+    return ∑ from Link let p ∴ 5040 / (p.sender.slot - p.receiver.slot)
+}
+
+fn demo() {
+    assert loop_div_by_slot_diff() ≡ 0
+    assert loop_destructured_div_by_slot_diff() ≡ 0
+    assert reduction_div_by_slot_diff() ≡ 0
+}
+"#,
+    );
+
+    let demo = find_mir_function(&lowered, "demo");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
+}
+
+#[test]
+fn nested_point_device_lane_declines_cleanly() {
+    let err = try_lower_source_to_mir(
+        r#"
+space Worker {
+    axis u32 id ∈ 0 ‥ 2
+}
+
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+}
+
+@ kernel
+@ public
+fn demo() → u32 {
+    return reduce via sum from Link at [i, j] thread lane let p ∴ p.sender.id
 }
 "#,
         crate::lower::MirLoweringOptions::default(),
     )
-    .expect_err("for loop over nested point space must stay deferred to #4409");
+    .expect_err("device lane over nested point space must decline cleanly");
     let rendered = format!("{err:?}");
     assert!(
-        rendered.contains("nested point space traversal"),
-        "expected clean not_yet decline for nested point loop, got: {rendered}"
+        rendered.contains("space traversal axis domain"),
+        "expected clean not_yet decline for device lane over nested point space, got: {rendered}"
     );
 }

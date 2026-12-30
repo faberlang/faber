@@ -605,7 +605,7 @@ impl FunctionBuilder<'_> {
                         .insert(*id, LocalBinding { local: position, ty: integer });
                 }
                 positions.push(position);
-                let value = builder.lower_space_axis_at(
+                let value = builder.lower_space_axis_nested_at(
                     axis,
                     MirOperand::Place(MirPlace::local(position)),
                     extent,
