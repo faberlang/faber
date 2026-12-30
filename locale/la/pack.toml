@@ -8855,6 +8855,10 @@ help = "parametros magnitudinis specializa antequam numerum petas"
 message = "numerus membrorum spatii differtur quia praedicatum numerari non potuit"
 help = "utere condicione numerabili vel numerum dilatum inspice"
 
+[diagnostics.E2044]
+message = "methodus `{spatium}` `{name}` cum methodo intrinseca reservata confligit"
+help = "muta nomen `{name}` ne methodum insitam `{spatium}` aut `{punctum}` obumbret"
+
 [diagnostics.E2008]
 message = "typus exitus invalidus `{ty}` pro methodo `{spatium}` `{method}`"
 help = "redde typum valoris concretum ut `{magnitudo}`, integrum, fractum, bivalens, aut textum"

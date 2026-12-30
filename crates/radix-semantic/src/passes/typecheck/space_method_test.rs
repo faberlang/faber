@@ -789,3 +789,94 @@ spatium Patch<magnitudo Side> {
         vec!["edge", "channels"]
     );
 }
+
+#[test]
+fn rejects_space_methods_colliding_with_reserved_intrinsics_en_and_la() {
+    for name in ["ordinal", "indices", "length", "capacity", "rank", "shape"] {
+        let source = format!(
+            r#"
+space S {{
+    axis unsigned id ∈ [10, 20, 30]
+    fn {name}() → unsigned ∴ 99
+}}
+"#
+        );
+        let fixture = analyze_source_en(&source);
+        let diag = expect_error_diag(&fixture, DiagnosticId::SpaceIntrinsicMethodCollision);
+        assert!(
+            diag.args
+                .iter()
+                .any(|arg| arg.name == "name" && arg.value == name),
+            "expected name={name} in diagnostic args, got {:?}",
+            diag.args
+        );
+    }
+
+    // Recovery: conflicting declaration emits E2044 while `p.ordinal()` still
+    // resolves to the compiler-owned intrinsic (returns signed, not unsigned).
+    let recovery = analyze_source_en(
+        r#"
+space S {
+    axis unsigned id ∈ [10, 20, 30]
+    without id ≡ 20
+    fn ordinal() → unsigned ∴ 99
+}
+fn check(point<S> p) → signed {
+    return p.ordinal()
+}
+"#,
+    );
+    let collision_count = recovery
+        .result
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .count();
+    assert_eq!(
+        collision_count, 1,
+        "expected only E2044 without cascading call-site error: {:?}",
+        recovery.result.diagnostics
+    );
+    expect_error_diag(&recovery, DiagnosticId::SpaceIntrinsicMethodCollision);
+
+    for name in [
+        "ordinalis",
+        "indices",
+        "longitudo",
+        "capacitas",
+        "rank",
+        "shape",
+    ] {
+        let source = format!(
+            r#"
+spatium S {{
+    axis insignatus id ∈ [10, 20, 30]
+    functio {name}() → insignatus ∴ 99
+}}
+"#
+        );
+        let fixture = analyze_source_la(&source);
+        let diag = expect_error_diag(&fixture, DiagnosticId::SpaceIntrinsicMethodCollision);
+        assert!(
+            diag.args
+                .iter()
+                .any(|arg| arg.name == "name" && arg.value == name),
+            "expected Latin name={name} in diagnostic args, got {:?}",
+            diag.args
+        );
+    }
+
+    // Positive control: unrelated class declaring reserved space/point names compiles cleanly.
+    analyze_ok_en(
+        r#"
+class Custom {
+    fn ordinal() → unsigned { return 1 }
+    fn indices() → unsigned { return 2 }
+    fn length() → unsigned { return 3 }
+    fn capacity() → unsigned { return 4 }
+    fn rank() → unsigned { return 5 }
+    fn shape() → unsigned { return 6 }
+}
+"#,
+    );
+}

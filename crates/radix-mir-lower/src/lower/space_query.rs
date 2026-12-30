@@ -38,6 +38,42 @@ impl FunctionBuilder<'_> {
         self.convert_space_operand(ordinal, int.semantic_id(), inf, span)
     }
 
+    /// Dispatch a positional point query (`ordinalis` / `indices`) over a concrete domain,
+    /// selecting wide or host-index lowering using the same capacity threshold for both
+    /// `S.ordinal(p)` / `S.indices(p)` and `p.ordinal()` / `p.indices()`.
+    pub(super) fn lower_space_point_query_dispatch(
+        &mut self,
+        spec: &radix_types::SpaceDomainSpec,
+        point: &HirExpression,
+        expr: &HirExpression,
+        indices: bool,
+    ) -> Option<MirOperand> {
+        let layout = match radix_types::space::SpaceWideDenseLayout::from_spec(spec, self.types) {
+            Ok(layout) => layout,
+            Err(_) => {
+                self.errors.push(MirError::not_yet(
+                    expr.span,
+                    "space point query requires a concrete dense layout",
+                ));
+                return None;
+            }
+        };
+        if layout.capacity > radix_types::space_count::SpaceCount::from(i64::MAX as u128) {
+            return self.lower_wide_space_point_query(spec, &layout, point, expr, indices);
+        }
+        let descriptor = match SpaceLoweringDescriptor::from_spec(spec, self.types) {
+            Ok(descriptor) => descriptor,
+            Err(_) => {
+                self.errors.push(MirError::not_yet(
+                    expr.span,
+                    "space point query requires a concrete dense layout",
+                ));
+                return None;
+            }
+        };
+        self.lower_space_point_query(&descriptor, point, expr, indices)
+    }
+
     pub(super) fn lower_wide_space_point_query(
         &mut self,
         spec: &radix_types::SpaceDomainSpec,

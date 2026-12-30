@@ -1117,6 +1117,24 @@ pub(super) fn check_intrinsic_method_call(
         checker.typecheck_call_arg_exprs(args);
         return Some(checker.error_type);
     }
+    if entry.receiver == IntrinsicReceiver::Point
+        && let Type::Point(space_ref) = checker.types.get(payload_ty).clone()
+        && radix_types::space_mapping::is_mapping_ref(&space_ref, checker.types)
+    {
+        if entry.faber_name != "ordinalis" {
+            checker.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SpaceMappingNotImplemented,
+                span,
+            );
+            checker.typecheck_call_arg_exprs(args);
+            return Some(checker.error_type);
+        }
+        if !checker.require_mapping_operation_ref(&space_ref, span) {
+            checker.typecheck_call_arg_exprs(args);
+            return Some(checker.error_type);
+        }
+    }
     if let Some((alias, replacement, retired)) = deprecated_match {
         let method_span = checker.current_member_name_span(span);
         checker.emit_deprecated_spelling(
@@ -3546,6 +3564,98 @@ fn check_shaped_bool_mask(
     result_ty
 }
 
+fn mapping_ordinal_return_type(
+    checker: &mut TypeChecker<'_>,
+    space: &radix_types::SpaceRef,
+) -> TypeId {
+    checker
+        .types
+        .sized_numeric(Primitive::Int, NumericWidth::Inf);
+    let mut arena = radix_types::space_expr::SpaceExprArena::default();
+    let max = match radix_types::space_mapping::member_count(space, checker.types, &mut arena) {
+        Ok(Some(radix_types::space_expr::SpaceMemberCount::Exact(count))) => {
+            arena.materialize(count, 65_536).map(|n| {
+                n.checked_sub(&radix_types::space_count::SpaceCount::ONE)
+                    .unwrap_or(radix_types::space_count::SpaceCount::ZERO)
+            })
+        }
+        _ => None,
+    };
+    if let Some(max) = max {
+        if max.to_u128().is_some_and(|n| n <= i64::MAX as u128) {
+            return checker.number_type();
+        }
+        if let Ok(bits) = u16::try_from(max.bit_len()) {
+            let width = if bits == 64 {
+                NumericWidth::U64
+            } else {
+                NumericWidth::UnsignedBits(bits)
+            };
+            return checker.types.sized_numeric(Primitive::Int, width);
+        }
+    }
+    checker
+        .types
+        .sized_numeric(Primitive::Int, NumericWidth::Inf)
+}
+
+fn space_domain_int_return_type(
+    checker: &mut TypeChecker<'_>,
+    spec: &radix_types::SpaceDomainSpec,
+    faber_name: &str,
+    expected_ty: Option<TypeId>,
+    span: radix_lexer::Span,
+) -> TypeId {
+    // A deferred membership count is bounded by capacity, never equal to it
+    // by assumption. Its result type must accommodate that bound.
+    let exact = if faber_name == "longitudo" {
+        spec.cardinality(checker.types)
+            .ok()
+            .and_then(|c| c.exact().cloned())
+    } else {
+        spec.capacity(checker.types).ok().flatten()
+    };
+    // An ordinal is at most capacity minus one, not the capacity itself.
+    let exact = if faber_name == "ordinalis" {
+        exact.map(|n| {
+            n.checked_sub(&radix_types::space_count::SpaceCount::ONE)
+                .unwrap_or(radix_types::space_count::SpaceCount::ZERO)
+        })
+    } else {
+        exact
+    };
+    let count = exact
+        .clone()
+        .or_else(|| spec.capacity(checker.types).ok().flatten());
+    if faber_name != "ordinalis"
+        && let Some(exact) = exact
+        && let Some(width) = expected_ty.and_then(|ty| checker.plain_int_width(ty))
+        && let Some((_, max)) = width.integer_bounds_magnus()
+        && exact.to_magnus() > max
+    {
+        checker.number_literal_out_of_range(span);
+    }
+    if let Some(count) = count {
+        if faber_name == "ordinalis" {
+            checker
+                .types
+                .sized_numeric(Primitive::Int, NumericWidth::Inf);
+        }
+        if count.to_u128().is_some_and(|n| n <= i64::MAX as u128) {
+            return checker.number_type();
+        }
+        let width = match u16::try_from(count.bit_len()) {
+            Ok(64) => NumericWidth::U64,
+            Ok(bits) => NumericWidth::UnsignedBits(bits),
+            Err(_) => NumericWidth::Inf,
+        };
+        return checker.types.sized_numeric(Primitive::Int, width);
+    }
+    checker
+        .types
+        .sized_numeric(Primitive::Int, NumericWidth::Inf)
+}
+
 fn resolve_return_type(
     checker: &mut TypeChecker<'_>,
     entry: &MethodIntrinsic,
@@ -3580,35 +3690,24 @@ fn resolve_return_type(
                 && checker.types.space_mapping(*id).is_some()
             {
                 let id = *id;
-                checker
-                    .types
-                    .sized_numeric(Primitive::Int, NumericWidth::Inf);
-                let mut arena = radix_types::space_expr::SpaceExprArena::default();
-                let max = match radix_types::space_mapping::member_count(
-                    &radix_types::SpaceRef::Named(id),
-                    checker.types,
-                    &mut arena,
-                ) {
-                    Ok(Some(radix_types::space_expr::SpaceMemberCount::Exact(count))) => {
-                        arena.materialize(count, 65_536).map(|n| {
-                            n.checked_sub(&radix_types::space_count::SpaceCount::ONE)
-                                .unwrap_or(radix_types::space_count::SpaceCount::ZERO)
-                        })
-                    }
-                    _ => None,
-                };
-                if let Some(max) = max {
-                    if max.to_u128().is_some_and(|n| n <= i64::MAX as u128) {
-                        return checker.number_type();
-                    }
-                    if let Ok(bits) = u16::try_from(max.bit_len()) {
-                        let width = if bits == 64 {
-                            NumericWidth::U64
-                        } else {
-                            NumericWidth::UnsignedBits(bits)
-                        };
-                        return checker.types.sized_numeric(Primitive::Int, width);
-                    }
+                return mapping_ordinal_return_type(checker, &radix_types::SpaceRef::Named(id));
+            }
+            if entry.receiver == IntrinsicReceiver::Point
+                && entry.faber_name == "ordinalis"
+                && let Some(Type::Point(space_ref)) =
+                    ctx.receiver_ty.map(|ty| checker.types.get(ty).clone())
+            {
+                if radix_types::space_mapping::is_mapping_ref(&space_ref, checker.types) {
+                    return mapping_ordinal_return_type(checker, &space_ref);
+                }
+                if let Ok(Some(spec)) = checker.types.resolve_space_ref_domain(&space_ref) {
+                    return space_domain_int_return_type(
+                        checker,
+                        &spec,
+                        entry.faber_name,
+                        ctx.expected_ty,
+                        span,
+                    );
                 }
                 return checker
                     .types
@@ -3658,56 +3757,15 @@ fn resolve_return_type(
             if entry.receiver == IntrinsicReceiver::Space
                 && matches!(entry.faber_name, "capacitas" | "longitudo" | "ordinalis")
                 && let Some(Type::Space(def_id)) = ctx.receiver_ty.map(|ty| checker.types.get(ty))
-                && let Some(spec) = checker.types.space_domain(*def_id)
+                && let Some(spec) = checker.types.space_domain(*def_id).cloned()
             {
-                // A deferred membership count is bounded by capacity, never equal to it
-                // by assumption. Its result type must accommodate that bound.
-                let exact = if entry.faber_name == "longitudo" {
-                    spec.cardinality(checker.types)
-                        .ok()
-                        .and_then(|c| c.exact().cloned())
-                } else {
-                    spec.capacity(checker.types).ok().flatten()
-                };
-                // An ordinal is at most capacity minus one, not the capacity itself.
-                let exact = if entry.faber_name == "ordinalis" {
-                    exact.map(|n| {
-                        n.checked_sub(&radix_types::space_count::SpaceCount::ONE)
-                            .unwrap_or(radix_types::space_count::SpaceCount::ZERO)
-                    })
-                } else {
-                    exact
-                };
-                let count = exact
-                    .clone()
-                    .or_else(|| spec.capacity(checker.types).ok().flatten());
-                if entry.faber_name != "ordinalis"
-                    && let Some(exact) = exact
-                    && let Some(width) = ctx.expected_ty.and_then(|ty| checker.plain_int_width(ty))
-                    && let Some((_, max)) = width.integer_bounds_magnus()
-                    && exact.to_magnus() > max
-                {
-                    checker.number_literal_out_of_range(span);
-                }
-                if let Some(count) = count {
-                    if entry.faber_name == "ordinalis" {
-                        checker
-                            .types
-                            .sized_numeric(Primitive::Int, NumericWidth::Inf);
-                    }
-                    if count.to_u128().is_some_and(|n| n <= i64::MAX as u128) {
-                        return checker.number_type();
-                    }
-                    let width = match u16::try_from(count.bit_len()) {
-                        Ok(64) => NumericWidth::U64,
-                        Ok(bits) => NumericWidth::UnsignedBits(bits),
-                        Err(_) => NumericWidth::Inf,
-                    };
-                    return checker.types.sized_numeric(Primitive::Int, width);
-                }
-                return checker
-                    .types
-                    .sized_numeric(Primitive::Int, NumericWidth::Inf);
+                return space_domain_int_return_type(
+                    checker,
+                    &spec,
+                    entry.faber_name,
+                    ctx.expected_ty,
+                    span,
+                );
             }
             checker.number_type()
         }
@@ -3806,6 +3864,7 @@ fn resolve_return_type(
                 radix_intrinsics::IntrinsicReceiver::Tensor
                     | radix_intrinsics::IntrinsicReceiver::Sparse
                     | radix_intrinsics::IntrinsicReceiver::Space
+                    | radix_intrinsics::IntrinsicReceiver::Point
             ) && matches!(
                 IntrinsicId::from_canonical_key(entry.faber_name),
                 Some(IntrinsicId::Shape | IntrinsicId::Indices)
@@ -3814,19 +3873,26 @@ fn resolve_return_type(
                 // dimension values are runtime data. A whole-shape parameter or
                 // unresolved rank must keep the unbounded list result.
                 let number = checker.number_type();
-                let rank = ctx
-                    .receiver_ty
-                    .and_then(|receiver| match checker.types.get(receiver) {
+                let rank = ctx.receiver_ty.and_then(|receiver| {
+                    let ty = checker.types.get(receiver).clone();
+                    match ty {
                         Type::Tensor(_, shape) | Type::Sparse(_, shape) => {
-                            let shape = checker.resolve_index(*shape);
+                            let shape = checker.resolve_index(shape);
                             static_shape_rank(checker.types, shape)
                         }
                         Type::Space(def_id) => checker
                             .types
-                            .space_domain(*def_id)
+                            .space_domain(def_id)
+                            .map(|domain| domain.axes.len()),
+                        Type::Point(space_ref) => checker
+                            .types
+                            .resolve_space_ref_domain(&space_ref)
+                            .ok()
+                            .flatten()
                             .map(|domain| domain.axes.len()),
                         _ => None,
-                    });
+                    }
+                });
                 let Some(rank) = rank else {
                     return checker.types.array(number);
                 };

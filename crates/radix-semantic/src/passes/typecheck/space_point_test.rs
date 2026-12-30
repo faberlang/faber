@@ -1116,3 +1116,84 @@ fn bad(point<B> b) → point<A> {
         DiagnosticId::ConstructionSourceTypeMismatch,
     );
 }
+
+#[test]
+fn point_receiver_ordinal_and_indices_match_domain_queries() {
+    analyze_ok_en(
+        r#"
+space Filtered {
+    axis unsigned id ∈ [10, 20, 30]
+    without id ≡ 20
+}
+space Bit { axis bool value ∈ [false, true] }
+space Logic = Bit → Bit
+space Address { axis size i ∈ 0 ‥ 1024 }
+space Register = Address → Bit
+
+fn filtered_ord(point<Filtered> p) → signed { return p.ordinal() }
+fn filtered_idx(point<Filtered> p) → list<signed, [1]> { return p.indices() }
+fn mapping_ord(point<Logic> f) → inf { return f.ordinal() }
+fn mapping_ord_small(point<Logic> f) → signed { return f.ordinal() }
+fn inline_mapping_ord(point<Bit → Bit> f) → inf { return f.ordinal() }
+fn wide_mapping_ord(point<Register> f) → unsigned[1024] { return f.ordinal() }
+"#,
+    );
+
+    let _ = analyze_ok_la(
+        r#"
+spatium Filtratum {
+    axis insignatus id ∈ [10, 20, 30]
+    sine id ≡ 20
+}
+spatium Bit { axis bivalens valor ∈ [falsum, verum] }
+spatium Logica = Bit → Bit
+
+functio ord(punctum<Filtratum> p) → signatus { redde p.ordinalis() }
+functio idx(punctum<Filtratum> p) → lista<signatus, [1]> { redde p.indices() }
+functio map_ord(punctum<Logica> f) → inf { redde f.ordinalis() }
+"#,
+    );
+
+    let mapping_indices = analyze_source_en(
+        r#"
+space Bit { axis bool value ∈ [false, true] }
+space Logic = Bit → Bit
+fn bad(point<Logic> f) → list<signed> { return f.indices() }
+"#,
+    );
+    expect_error_diag(&mapping_indices, DiagnosticId::SpaceMappingNotImplemented);
+
+    let refined_mapping_ord = analyze_source_en(
+        r#"
+space Axis<size N> { axis size x ∈ 0 ‥ 3 }
+space Bit { axis bool value ∈ [false, true] }
+space Map<size N> = (Axis<size N> { with x ≺ N }) → Bit
+space Bound = Map<size 2>
+fn bad(point<Bound> f) → inf { return f.ordinal() }
+"#,
+    );
+    expect_error_diag(
+        &refined_mapping_ord,
+        DiagnosticId::SpaceMappingNotImplemented,
+    );
+
+    let extra_arg = analyze_source_en(
+        r#"
+space Filtered { axis unsigned id ∈ [10, 20, 30] }
+fn bad(point<Filtered> p) → signed { return p.ordinal(1) }
+"#,
+    );
+    assert!(
+        !extra_arg.success(),
+        "p.ordinal(1) must be rejected: {:?}",
+        extra_arg.result.diagnostics
+    );
+
+    let unknown_method = analyze_source_en(
+        r#"
+space Filtered { axis unsigned id ∈ [10, 20, 30] }
+fn bad(point<Filtered> p) → signed { return p.nonexistent() }
+"#,
+    );
+    expect_error_diag(&unknown_method, DiagnosticId::UnknownMethod);
+}

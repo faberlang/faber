@@ -40,7 +40,17 @@ impl TypeChecker<'_> {
         id: DefId,
         span: Span,
     ) -> bool {
-        match radix_types::space_mapping::mapping_operands(&SpaceRef::Named(id), self.types) {
+        self.require_mapping_operation_ref(&SpaceRef::Named(id), span)
+    }
+
+    /// Refuse mapping operations on a [`SpaceRef`] when its specialized
+    /// predicates cannot yet be carried by a point identity and its lowering.
+    pub(in crate::passes::typecheck) fn require_mapping_operation_ref(
+        &mut self,
+        space: &SpaceRef,
+        span: Span,
+    ) -> bool {
+        match radix_types::space_mapping::mapping_operands(space, self.types) {
             Ok(Some(operands)) if operands.refinements.is_empty() => true,
             _ => {
                 self.error_id(
@@ -1591,6 +1601,21 @@ impl TypeChecker<'_> {
             .take()
             .expect("space method slot must be present on first visit");
 
+        let method_name_text = self.interner.map_or_else(String::new, |interner| {
+            interner.resolve(method.name).to_owned()
+        });
+        let collides_with_intrinsic = self
+            .reserved_space_intrinsic_canonical(&method_name_text)
+            .is_some();
+        if collides_with_intrinsic {
+            self.error_id_with_args(
+                SemanticErrorKind::DefinitionDuplicate,
+                DiagnosticId::SpaceIntrinsicMethodCollision,
+                method.span,
+                &[("name", method_name_text)],
+            );
+        }
+
         self.reject_tensor_edge_policy_value_type(method.ret_ty, method.span);
         self.validate_applied_policy_args(method.ret_ty, method.span);
         self.validate_point_types_in_type(method.ret_ty, method.span);
@@ -1618,18 +1643,56 @@ impl TypeChecker<'_> {
             let _ = self.check_store_expr(&mut method.body, method.ret_ty, site);
         }
 
-        let resolved_ret = self.resolve_inferred_type(method.ret_ty);
-        ctx.specs[idx] = Some(SpaceMethodSpec {
-            def_id: method.def_id,
-            origin: None,
-            name: method.name,
-            order: u32::try_from(idx).unwrap_or(u32::MAX),
-            return_ty: resolved_ret,
-            axis_deps: ordered_deps,
-            size_bindings: Vec::new(),
-        });
+        // Omit colliding methods from the domain spec so recovery still resolves
+        // `p.<intrinsic>()` to the compiler-owned intrinsic rather than shadowing it.
+        if !collides_with_intrinsic {
+            let resolved_ret = self.resolve_inferred_type(method.ret_ty);
+            ctx.specs[idx] = Some(SpaceMethodSpec {
+                def_id: method.def_id,
+                origin: None,
+                name: method.name,
+                order: u32::try_from(idx).unwrap_or(u32::MAX),
+                return_ty: resolved_ret,
+                axis_deps: ordered_deps,
+                size_bindings: Vec::new(),
+            });
+        }
         ctx.slots[idx] = Some(method);
         ctx.states[idx] = SpaceMethodVisitState::Done;
+    }
+
+    /// Return the canonical intrinsic name if `method_name` collides with a
+    /// compiler-owned `space` or `point` intrinsic under the active locale pack.
+    fn reserved_space_intrinsic_canonical(&self, method_name: &str) -> Option<&'static str> {
+        let families = [
+            radix_intrinsics::IntrinsicReceiver::Space,
+            radix_intrinsics::IntrinsicReceiver::Point,
+        ];
+        if let Some(pack) = self.config.locale_pack {
+            if let Some(canonical) = families
+                .iter()
+                .find_map(|family| pack.intrinsic_canonical(*family, method_name))
+                && let Some(entry) = families
+                    .iter()
+                    .find_map(|family| radix_intrinsics::lookup_method_named(*family, canonical))
+            {
+                return Some(entry.faber_name);
+            }
+            // Latin pack rows without an explicit entry keep identity spelling.
+            if pack.metadata.id == "la"
+                && let Some(entry) = families
+                    .iter()
+                    .find_map(|family| radix_intrinsics::lookup_method_named(*family, method_name))
+            {
+                return Some(entry.faber_name);
+            }
+            None
+        } else {
+            families
+                .iter()
+                .find_map(|family| radix_intrinsics::lookup_method_named(*family, method_name))
+                .map(|entry| entry.faber_name)
+        }
     }
 
     fn validate_space_method_return_type(

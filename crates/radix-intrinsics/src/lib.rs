@@ -301,6 +301,7 @@ pub fn receivers_for_type(ty: &Type) -> &'static [IntrinsicReceiver] {
         }
         Type::Tensor(_, _) => &[IntrinsicReceiver::Tensor],
         Type::Space(_) => &[IntrinsicReceiver::Space],
+        Type::Point(_) => &[IntrinsicReceiver::Point],
         Type::Matrix(_, _) => &[IntrinsicReceiver::Matrix],
         Type::Vector(_, _) => &[IntrinsicReceiver::Vector],
         Type::Sparse(_, _) => &[IntrinsicReceiver::Sparse],

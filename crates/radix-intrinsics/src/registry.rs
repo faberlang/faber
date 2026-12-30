@@ -307,6 +307,8 @@ pub enum IntrinsicReceiver {
     Tensor,
     /// Finite computational space introspection.
     Space,
+    /// Point-receiver queries delegating to the point's declared domain.
+    Point,
     /// Fixed-shape, rank-two register values; numeric element and shape rules are separate.
     Matrix,
     /// Sparse tensor methods; semantic analysis requires numeric elements.
@@ -1883,6 +1885,8 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         ArrayInner,
         CodegenOnly
     ),
+    intrinsic!(Point, "ordinalis", 0, &[], Int, CodegenOnly),
+    intrinsic!(Point, "indices", 0, &[], ArrayInner, CodegenOnly),
     intrinsic!(
         Tensor,
         "reshape",
