@@ -51,15 +51,17 @@ startup or transport error goes to standard error.
 | Find all references | `textDocument/references` | Workspace-wide references across packages and sibling test sections |
 | Document outline | `textDocument/documentSymbol` | Hierarchical tree of classes, enums, interfaces, functions, fields, methods, variants, and constants |
 | Workspace search | `workspace/symbol` | Fast project-wide symbol lookup across all `.fab` files |
+| Completions | `textDocument/completion` | Operator glyphs and active reader-locale keyword spellings inside `+++ faber` (empty in `+++ toml`, `+++ faber test`, `+++ sexp`, and out-of-range positions) |
 | Semantic highlighting | `textDocument/semanticTokens/full` | Multi-locale, `#!` shebang, and multi-section syntax/semantic highlighting without Tree-sitter |
 | On-demand IR preview | `faber/viewIr` (custom) | Read-only `hir`, `mir`, `kir`, or `lir` S-expression view of the live buffer |
 
 **Incremental workspace caching & methods not yet implemented:** `faber lsp`
 maintains an in-memory `WorkspaceSemanticCache` of per-module declaration
 summaries and semantic interface digests to drive fail-closed incremental
-re-analysis on edits. Methods such as `textDocument/completion`,
-`textDocument/formatting`, `textDocument/codeAction`, and `textDocument/rename`
-are not yet implemented in `faber lsp`; use `faber format --write` (or MCP
+re-analysis on edits. Methods such as `textDocument/formatting`,
+`textDocument/codeAction`, and `textDocument/rename` — plus type-directed
+member/path, auto-import, snippet, and signature-help completions — are not yet
+implemented in `faber lsp`; use `faber format --write` (or MCP
 `faber_format_source`) to format buffers.
 
 ### Dual-Section, Shebang, and Cross-File Awareness
@@ -198,7 +200,8 @@ aliases `nvptx` and `amdgcn`).
 ## Editor Setup
 
 Ensure `faber` is on your `PATH` (for example `~/.faber/bin/faber`), then
-attach `faber lsp` to `.fab` files.
+attach `faber lsp` to `.fab` files. Thin client wrappers are provided under
+`editors/nvim/`, `editors/vscode/`, and `editors/zed/`.
 
 ### Neovim (0.11+ built-in LSP)
 

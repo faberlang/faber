@@ -5,6 +5,8 @@
 //! semantic engine. The `faber` CLI provides thin process dispatch (`faber lsp`)
 //! and supplies the embedded locale loader.
 
+/// Catalog completions (`textDocument/completion`) over lexer glyph and locale tables.
+pub mod completion;
 /// Compiler-to-LSP diagnostic conversion over in-memory snapshots.
 pub mod diagnostics;
 /// LSP navigation and hover projections over [`radix_ide::DocumentIndex`].
@@ -16,6 +18,8 @@ pub mod protocol;
 /// Stateful LSP session, versioned document snapshots, and stdio event loop.
 pub mod server;
 
+#[cfg(test)]
+mod completion_test;
 #[cfg(test)]
 mod differential_test;
 #[cfg(test)]

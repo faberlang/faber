@@ -6,6 +6,7 @@
 //! `Write` so end-to-end protocol tests run in-process without spawning a child
 //! process.
 
+use crate::completion::{completions_for_document, empty_completion_list};
 use crate::diagnostics::{
     convert_ide_diagnostic, file_path_for_uri, inspect_document, uri_for_file_path,
 };
@@ -15,16 +16,16 @@ use crate::index::{
 };
 use crate::position::{LineIndex, apply_range_edit, range_for_text_span};
 use crate::protocol::{
-    DiagnosticOptions, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, DocumentDiagnosticParams, DocumentSymbolParams, ERR_INTERNAL,
-    ERR_INVALID_PARAMS, ERR_INVALID_REQUEST, ERR_METHOD_NOT_FOUND, ERR_PARSE,
-    ERR_SERVER_NOT_INITIALIZED, FullDocumentDiagnosticReport, Hover, IncomingMessage,
-    InitializeParams, InitializeResult, Location, LspDiagnostic, MarkupContent, OutgoingMessage,
-    OutgoingNotification, OutgoingResponse, PublishDiagnosticsParams, ReferenceParams, RequestId,
-    SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams, SemanticTokensResult,
-    ServerCapabilities, ServerInfo, SymbolInformation, TextDocumentPositionParams,
-    TextDocumentSyncOptions, TransportError, ViewIrParams, ViewIrResult, WorkspaceSymbolParams,
-    read_message, write_message,
+    CompletionOptions, CompletionParams, DiagnosticOptions, DidChangeTextDocumentParams,
+    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DocumentDiagnosticParams,
+    DocumentSymbolParams, ERR_INTERNAL, ERR_INVALID_PARAMS, ERR_INVALID_REQUEST,
+    ERR_METHOD_NOT_FOUND, ERR_PARSE, ERR_SERVER_NOT_INITIALIZED, FullDocumentDiagnosticReport,
+    Hover, IncomingMessage, InitializeParams, InitializeResult, Location, LspDiagnostic,
+    MarkupContent, OutgoingMessage, OutgoingNotification, OutgoingResponse,
+    PublishDiagnosticsParams, ReferenceParams, RequestId, SemanticTokensLegend,
+    SemanticTokensOptions, SemanticTokensParams, SemanticTokensResult, ServerCapabilities,
+    ServerInfo, SymbolInformation, TextDocumentPositionParams, TextDocumentSyncOptions,
+    TransportError, ViewIrParams, ViewIrResult, WorkspaceSymbolParams, read_message, write_message,
 };
 use radix_ide::{
     IrStage, IrViewProvider, IrViewRequest, LineIndex as IdeLineIndex, SemanticTokenModifiers,
@@ -317,6 +318,9 @@ impl Server {
                         references_provider: true,
                         document_symbol_provider: true,
                         workspace_symbol_provider: self.config.discover_workspace_imports,
+                        completion_provider: CompletionOptions {
+                            resolve_provider: false,
+                        },
                         semantic_tokens_provider: SemanticTokensOptions {
                             legend: SemanticTokensLegend {
                                 token_types: SemanticTokenType::LEGEND_NAMES
@@ -377,6 +381,7 @@ impl Server {
                 "textDocument/definition" => self.handle_definition(id, params),
                 "textDocument/references" => self.handle_references(id, params),
                 "textDocument/documentSymbol" => self.handle_document_symbol(id, params),
+                "textDocument/completion" => self.handle_completion(id, params),
                 "textDocument/semanticTokens/full" => self.handle_semantic_tokens_full(id, params),
                 "workspace/symbol" => self.handle_workspace_symbol(id, params),
                 "faber/viewIr" => self.handle_view_ir(id, params),
@@ -633,6 +638,34 @@ impl Server {
                 Some(id),
                 ERR_INVALID_REQUEST,
                 format!("failed to serialize document symbols: {err}"),
+            ))],
+        }
+    }
+
+    fn handle_completion(&self, id: RequestId, params: Option<Value>) -> Vec<OutgoingMessage> {
+        let Some(req) = parse_params::<CompletionParams>(params) else {
+            return vec![OutgoingMessage::Response(OutgoingResponse::err(
+                Some(id),
+                ERR_INVALID_PARAMS,
+                "invalid textDocument/completion parameters",
+            ))];
+        };
+        let uri = req.text_document.uri;
+        let list = if let Some(doc) = self.documents.get(&uri) {
+            let path = file_path_for_uri(&uri);
+            let name = path
+                .as_ref()
+                .map_or_else(|| uri.clone(), |p| p.display().to_string());
+            completions_for_document(&name, &doc.text, req.position, &self.config.compiler_config)
+        } else {
+            empty_completion_list()
+        };
+        match serde_json::to_value(list) {
+            Ok(value) => vec![OutgoingMessage::Response(OutgoingResponse::ok(id, value))],
+            Err(err) => vec![OutgoingMessage::Response(OutgoingResponse::err(
+                Some(id),
+                ERR_INTERNAL,
+                format!("failed to serialize completion list: {err}"),
             ))],
         }
     }

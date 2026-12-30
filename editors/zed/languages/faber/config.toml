@@ -1,0 +1,3 @@
+name = "Faber"
+path_suffixes = ["fab"]
+line_comments = ["# "]

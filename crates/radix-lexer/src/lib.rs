@@ -77,7 +77,7 @@ pub use foreign_surfaces::{
 /// Unified deprecated/retired operator glyph table and edition classifier.
 pub use glyphs::{
     CanonicalGlyphToken, DEPRECATED_GLYPHS, DeprecatedGlyphSpec, GlyphLexAction, LexAdvisory,
-    classify_deprecated_glyph, lookup_deprecated_glyph, lookup_retired_glyph_spec,
+    OPERATOR_GLYPHS, classify_deprecated_glyph, lookup_deprecated_glyph, lookup_retired_glyph_spec,
 };
 /// Canonical keyword metadata and queries, defined in `keywords.rs`.
 pub use keywords::{
