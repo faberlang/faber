@@ -2,6 +2,12 @@
 locale = "en"
 
 +++ faber
+# Descriptor-relative filesystem adapter for validated IR package documents.
+# Accepts only a package-validated `DocumentHandle` (never raw paths or
+# `(provider, module)` coordinates) and maps leaf failures to `fault.IoFault`
+# rather than `PackageError`. Hosts without `openat`/`O_NOFOLLOW` support
+# (including non-Unix Rust hosts and backends with no `faber:package_fs/read`
+# handler, such as Go) refuse reads rather than following paths.
 import from "faber:fault"
 import from "faber:ir/package"
 
@@ -10,9 +16,8 @@ fn io_fault_from(value raw) → fault.IoFault {
     return fault.io_fault_from(raw)
 }
 
-# Opens each component relative to the root without following symlinks. This
-# adapter receives only a validated package document handle, never provider coordinates.
-# Go and non-Unix hosts currently refuse this operation rather than follow paths.
+# Opens each component relative to `root` without following symlinks and reads
+# at most `max_bytes` from a regular file.
 @ public
 fn read(string root, package.DocumentHandle handle, signed max_bytes) → list<b8> ⇥ fault.IoFault {
     let list<value> args ← [root ↦ value, package.document_path(handle) ↦ value, max_bytes ↦ value]

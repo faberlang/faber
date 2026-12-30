@@ -2,6 +2,12 @@
 locale = "en"
 
 +++ faber
+# Pure in-memory IR section selection and marker validation over UTF-8 bytes.
+# Performs no filesystem I/O, decodes no tier schemas, and throws `string`
+# errors (not `PackageError` or `fault.IoFault`). `max_bytes` bounds the whole
+# input and `max_sections` counts every `+++` marker line. IR digests are
+# syntax-checked metadata only; non-IR `base64` streams are hash-verified.
+# Kept to `toml`/`faber` sections only (standalone KIR reader closure rule).
 import from "faber:encoding"
 import from "faber:crypto"
 
@@ -19,6 +25,9 @@ fn valid_tier(string tier) → bool {
     return ["hir", "mir", "kir", "air", "lir"].contains(tier)
 }
 
+# =============================================================================
+# UTF-8 & WHITESPACE VALIDATION
+# =============================================================================
 fn blank(list<b8> bytes, signed start, signed end) → bool {
     mut signed i ← start
 
@@ -107,6 +116,9 @@ fn validate_utf8_bytes(list<b8> bytes, signed n) → void ⇥ string {
     }
 }
 
+# =============================================================================
+# MARKER & STREAM VALIDATION
+# =============================================================================
 fn line_starts_with_marker(list<b8> bytes, signed start, signed end) → bool {
     if end - start ≺ 3 then return false
 
@@ -241,6 +253,9 @@ fn digest_of(string marker, string tier) → string ⇥ string {
     return suffix
 }
 
+# =============================================================================
+# SECTION SCANNER
+# =============================================================================
 class SelectState {
     let list<b8> bytes
     let string tier
@@ -604,6 +619,9 @@ class SelectState {
     }
 }
 
+# =============================================================================
+# ENTRY POINT
+# =============================================================================
 # `max_bytes` includes markers; `max_sections` counts every marker. Marker-free
 # input is raw IR for the requested tier. Invalid UTF-8 is rejected. An empty
 # digest denotes absent metadata; no tier schema or version is decoded here.

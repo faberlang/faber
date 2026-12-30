@@ -2,6 +2,10 @@
 locale = "en"
 
 +++ faber
+# Advisory `flock` synchronization over an open sidecar file.
+# Cooperating writers must lock the same sidecar path, not a replaced target
+# inode. Leaf failures map to `fault.IoFault` (non-Unix hosts report
+# `Unavailable`). Call `release` explicitly or use `with_lock`.
 import from "faber:fault"
 
 @ conversion
@@ -9,10 +13,7 @@ fn io_fault_from(value raw) → fault.IoFault {
     return fault.io_fault_from(raw)
 }
 
-# Advisory locks are associated with an open sidecar file, not the replaced
-# destination inode. All cooperating writers must use the same sidecar path.
-# Timeout is in milliseconds; zero attempts acquisition once. Close explicitly
-# or use with_lock for release on both normal return and a propagated fault.
+# `timeout_ms` must be non-negative; `0` attempts acquisition once.
 @ public
 fn acquire(string path, bool shared, signed timeout_ms) → signed ⇥ fault.IoFault {
     return call 'faber:lock/acquire' ([path ↦ value, shared ↦ value, timeout_ms ↦ value]) ↦ signed
