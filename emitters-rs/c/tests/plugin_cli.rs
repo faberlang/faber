@@ -27,6 +27,8 @@ fn capabilities_report_hir_contract() {
     assert_eq!(v["supports_build"], true);
     assert_eq!(v["distinct_build_verb"], true);
     assert_eq!(v["host_float_widen"], true);
+    assert_eq!(v["test_emission"]["version"], 1);
+    assert_eq!(v["test_emission"]["supported"], false);
 }
 
 #[test]

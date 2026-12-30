@@ -809,6 +809,17 @@ impl CCodegen<'_> {
         )?;
         // The instance arena is complete before declaration collection or expression typing.
         let instances = instance::InstanceTable::collect(hir, types)?;
+        self.build_emitter(hir, types, &instances, arena)
+            .program(hir)
+    }
+
+    pub(crate) fn build_emitter<'b>(
+        &'b self,
+        hir: &HirModule,
+        types: &'b TypeTable,
+        instances: &'b instance::InstanceTable,
+        arena: bool,
+    ) -> Emitter<'b> {
         let function_instance_floor = hir
             .items
             .iter()
@@ -821,7 +832,7 @@ impl CCodegen<'_> {
         Emitter {
             names: &self.names,
             types,
-            instances: &instances,
+            instances,
             subst: None,
             scope: Namer::program_scope(),
             items_scope: Namer::program_scope(),
@@ -927,7 +938,6 @@ impl CCodegen<'_> {
             frame: None,
             generator_frames: Vec::new(),
         }
-        .program(hir)
     }
 }
 
@@ -1744,3 +1754,5 @@ mod conversio_recovery_test;
 mod conversio_test;
 #[cfg(test)]
 mod lane_return_test;
+#[cfg(test)]
+mod test_emission_test;
