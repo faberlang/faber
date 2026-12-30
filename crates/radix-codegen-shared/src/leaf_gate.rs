@@ -68,6 +68,14 @@ fn is_http_client_reactor_route(normalized_route: &str) -> bool {
     )
 }
 
+/// Half-close and full-duplex relay routes currently implemented on `faber-leaf` backends (`clif`, `rust`).
+fn is_tcp_relay_route(normalized_route: &str) -> bool {
+    matches!(
+        normalized_route,
+        "caelum:claude_scribe" | "caelum:relay" | "caelum:relay_start" | "caelum:relay_wait"
+    )
+}
+
 /// UDP socket routes currently implemented only on `faber-leaf` backends (`clif`, `rust`).
 fn is_udp_route(normalized_route: &str) -> bool {
     matches!(
@@ -321,6 +329,28 @@ pub fn reject_unsupported_leaf_for_platform(
                         DiagnosticArg::new("target", target.as_str()),
                         DiagnosticArg::new("host", "non-unix"),
                     ],
+                ));
+            }
+        }
+        if is_tcp_relay_route(normalized.as_ref()) {
+            if matches!(target.as_str(), "faber" | "fhir") {
+                continue;
+            }
+            if !matches!(target.as_str(), "clif" | "rust") {
+                let mut args = vec![
+                    DiagnosticArg::new("issue", ISSUE),
+                    DiagnosticArg::new("leaf", "tcp"),
+                    DiagnosticArg::new("route", route.as_str()),
+                    DiagnosticArg::new("target", target.as_str()),
+                ];
+                if host_environment == HostEnvironment::Browser {
+                    args.push(DiagnosticArg::new("host", "browser"));
+                }
+                return Err(CodegenError::not_yet(
+                    format!(
+                        "the TCP half-close/relay route `{route}` is not supported on the {target} target"
+                    ),
+                    args,
                 ));
             }
         }

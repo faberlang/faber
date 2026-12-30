@@ -40,6 +40,10 @@ class Socket {
         return socket_write(self, data)
     }
 
+    fn shutdown_write() → void ⇥ fault.IoFault {
+        return socket_shutdown_write(self)
+    }
+
     fn close() → void {
         return socket_close(self)
     }
@@ -71,6 +75,10 @@ fn socket_read(Socket socket, signed ∪ none n coalesce null) → list<b8> ∪ 
 
 fn socket_write(Socket socket, list<b8> data) → void ⇥ fault.IoFault {
     return call 'faber:tcp/funde' ([socket.id ↦ value, data ↦ value]) ↦ void
+}
+
+fn socket_shutdown_write(Socket socket) → void ⇥ fault.IoFault {
+    return call 'faber:tcp/claude_scribe' (socket.id) ↦ void
 }
 
 fn socket_close(Socket socket) → void {

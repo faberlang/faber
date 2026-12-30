@@ -491,6 +491,73 @@ fn http_client_reactor_routes_admit_unix_clif_rust_and_refuse_others() {
 }
 
 #[test]
+fn tcp_relay_routes_admit_clif_rust_and_refuse_unsupported_targets() {
+    for route in [
+        "caelum:claude_scribe",
+        "faber:tcp/claude_scribe",
+        "caelum:relay",
+        "faber:tcp/relay",
+        "caelum:relay_start",
+        "faber:tcp/relay_start",
+        "caelum:relay_wait",
+        "faber:tcp/relay_wait",
+    ] {
+        for target in [
+            Target::HirGo,
+            Target::HirTypeScript,
+            Target::MirWasm,
+            Target::HirC,
+            Target::HirPython,
+            Target::HirSwift,
+        ] {
+            let err = reject_unsupported_leaf(&[route.to_owned()], target).unwrap_err();
+            for (name, value) in [
+                ("issue", "leaf_unsupported_on_target_not_yet"),
+                ("leaf", "tcp"),
+                ("route", route),
+                ("target", target.as_str()),
+            ] {
+                assert!(
+                    err.args
+                        .iter()
+                        .any(|arg| arg.name == name && arg.value == value),
+                    "{err:?}"
+                );
+            }
+        }
+        let browser_err = reject_unsupported_leaf_for_host(
+            &[route.to_owned()],
+            Target::HirTypeScript,
+            HostEnvironment::Browser,
+        )
+        .unwrap_err();
+        assert!(
+            browser_err
+                .args
+                .iter()
+                .any(|arg| arg.name == "host" && arg.value == "browser"),
+            "{browser_err:?}"
+        );
+        for target in [
+            Target::MirClif,
+            Target::HirRust,
+            Target::HirFaber,
+            Target::HirFhir,
+        ] {
+            for is_unix in [true, false] {
+                reject_unsupported_leaf_for_platform(
+                    &[route.to_owned()],
+                    target,
+                    HostEnvironment::Process,
+                    is_unix,
+                )
+                .unwrap();
+            }
+        }
+    }
+}
+
+#[test]
 fn udp_routes_admit_clif_rust_and_refuse_unsupported_targets() {
     for route in [
         "caelum:udp_bind",

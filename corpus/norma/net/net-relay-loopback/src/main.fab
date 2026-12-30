@@ -1,0 +1,172 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:fault"
+
+import from "norma:fs"
+
+import from "norma:net"
+
+import from "norma:net/connection"
+
+import from "norma:net/listener"
+
+import from "norma:net/unix"
+
+import from "norma:process"
+
+# net-relay-loopback: half-close (shutdown_write) and full-duplex TCP <-> Unix relay.
+#
+# Routes: caelum:claude_scribe (Socket.shutdown_write on TCP and Unix),
+# caelum:relay (net.relay), caelum:relay_start (net.relay_start), and
+# caelum:relay_wait (net.Relay.wait).
+fn read_all_tcp(connection.Socket sock) → list<b8> ⇥ fault.IoFault {
+    mut list<b8> out ← ||
+
+    for ∞ {
+        let list<b8> ∪ none chunk ← sock.read_bytes(4096)
+
+        if chunk ⊨ none then break
+
+        out.extend(chunk)
+    }
+
+    return out
+}
+
+fn read_all_unix(unix.Socket sock) → list<b8> ⇥ fault.IoFault {
+    mut list<b8> out ← ||
+
+    for ∞ {
+        let list<b8> ∪ none chunk ← sock.read_bytes(4096)
+
+        if chunk ⊨ none then break
+
+        out.extend(chunk)
+    }
+
+    return out
+}
+
+fn check_tcp_half_close(listener.Listener tcp_listener, signed tcp_port) → void ⇥ fault.IoFault {
+    let connection.Socket client ← net.connect("127.0.0.1", tcp_port)
+    let connection.Socket server ← tcp_listener.accept()
+    let list<b8> req ← |70 69 6e 67|
+    let list<b8> res ← |70 6f 6e 67|
+    client.write_bytes(req)
+    client.shutdown_write()
+    client.shutdown_write()
+    assert read_all_tcp(server) ≡ req
+    server.write_bytes(res)
+    server.shutdown_write()
+    assert read_all_tcp(client) ≡ res
+    client.close()
+    server.close()
+}
+
+fn check_unix_half_close(unix.Listener unix_listener, string sock_path) → void ⇥ fault.IoFault {
+    let unix.Socket client ← unix.connect_unix(sock_path)
+    let unix.Socket server ← unix_listener.accept()
+    let list<b8> req ← |68 69|
+    let list<b8> res ← |6f 6b|
+    client.write_bytes(req)
+    client.shutdown_write()
+    client.shutdown_write()
+    assert read_all_unix(server) ≡ req
+    server.write_bytes(res)
+    server.shutdown_write()
+    assert read_all_unix(client) ≡ res
+    client.close()
+    server.close()
+}
+
+fn check_blocking_relay(listener.Listener tcp_listener, signed tcp_port, unix.Listener unix_listener, string sock_path) → void ⇥ fault.IoFault {
+    let connection.Socket client ← net.connect("127.0.0.1", tcp_port)
+    let connection.Socket proxy_tcp ← tcp_listener.accept()
+    let unix.Socket proxy_unix ← unix.connect_unix(sock_path)
+    let unix.Socket backend ← unix_listener.accept()
+    let list<b8> req ← |70 69 6e 67|
+    let list<b8> res ← |70 6f 6e 67|
+    client.write_bytes(req)
+    client.shutdown_write()
+    backend.write_bytes(res)
+    backend.shutdown_write()
+    let net.RelayStats stats ← net.relay(proxy_tcp, proxy_unix)
+    assert stats.a_to_b ≡ 4
+    assert stats.b_to_a ≡ 4
+    assert read_all_unix(backend) ≡ req
+    assert read_all_tcp(client) ≡ res
+    client.close()
+    backend.close()
+    proxy_tcp.close()
+    proxy_unix.close()
+}
+
+fn check_concurrent_relays(listener.Listener tcp_listener, signed tcp_port, unix.Listener unix_listener, string sock_path) → void ⇥ fault.IoFault {
+    # Open connection 1 and leave it active with a partial write.
+    let connection.Socket c1 ← net.connect("127.0.0.1", tcp_port)
+    let connection.Socket p1 ← tcp_listener.accept()
+    let unix.Socket u1_client ← unix.connect_unix(sock_path)
+    let unix.Socket u1_server ← unix_listener.accept()
+    let net.Relay r1 ← net.relay_start(p1, u1_client)
+    c1.write_bytes(|61 62|)
+
+    # Open connection 2 and finish it completely while connection 1 is relaying.
+    let connection.Socket c2 ← net.connect("127.0.0.1", tcp_port)
+    let connection.Socket p2 ← tcp_listener.accept()
+    let unix.Socket u2_client ← unix.connect_unix(sock_path)
+    let unix.Socket u2_server ← unix_listener.accept()
+    let net.Relay r2 ← net.relay_start(p2, u2_client)
+    c2.write_bytes(|78 79 7a|)
+    c2.shutdown_write()
+    assert read_all_unix(u2_server) ≡ |78 79 7a|
+    u2_server.write_bytes(|31 32|)
+    u2_server.shutdown_write()
+    assert read_all_tcp(c2) ≡ |31 32|
+    let net.RelayStats s2 ← r2.wait()
+    assert s2.a_to_b ≡ 3
+    assert s2.b_to_a ≡ 2
+    c2.close()
+    u2_server.close()
+
+    # Complete connection 1 and confirm all bytes arrived intact.
+    c1.write_bytes(|63|)
+    c1.shutdown_write()
+    assert read_all_unix(u1_server) ≡ |61 62 63|
+    u1_server.write_bytes(|6f 6b|)
+    u1_server.shutdown_write()
+    assert read_all_tcp(c1) ≡ |6f 6b|
+    let net.RelayStats s1 ← r1.wait()
+    assert s1.a_to_b ≡ 3
+    assert s1.b_to_a ≡ 2
+    c1.close()
+    u1_server.close()
+}
+
+main {
+    let string dir ← fs.temp_dir()
+    let string run ← fs.join([dir, "norma-net-relay-§"(process.pid())])
+    fs.create_dir(run)
+    let string sock_path ← fs.join([run, "relay.sock"])
+    let listener.Listener tcp_listener ← net.listen(0, "127.0.0.1")
+    let signed tcp_port ← tcp_listener.port()
+    let unix.Listener unix_listener ← unix.listen_unix(sock_path)
+    check_tcp_half_close(tcp_listener, tcp_port)
+    check_unix_half_close(unix_listener, sock_path)
+    check_blocking_relay(tcp_listener, tcp_port, unix_listener, sock_path)
+    check_concurrent_relays(tcp_listener, tcp_port, unix_listener, sock_path)
+    unix_listener.close()
+    tcp_listener.close()
+    fs.delete(sock_path)
+    fs.remove_tree(run)
+    console.out ⇇ "§\n"("net-relay-loopback-ok")
+}
+
++++ text stdout
+net-relay-loopback-ok
