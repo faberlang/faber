@@ -489,8 +489,11 @@ impl TypeChecker<'_> {
         lhs: &mut HirExpression,
         rhs: &mut HirExpression,
     ) -> TypeId {
-        if matches!(op, HirBinOp::Eq | HirBinOp::NotEq)
-            && self.check_space_relation_operands(lhs, rhs)
+        if let Some(relation) = match op {
+            HirBinOp::Eq => Some(radix_types::space::SpaceRelation::Equal),
+            HirBinOp::NotEq => Some(radix_types::space::SpaceRelation::NotEqual),
+            _ => None,
+        } && self.check_space_relation_operands(lhs, rhs, relation)
         {
             return self.bool_type();
         }

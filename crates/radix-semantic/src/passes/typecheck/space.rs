@@ -38,6 +38,7 @@ impl TypeChecker<'_> {
         &mut self,
         left: &mut HirExpression,
         right: &mut HirExpression,
+        relation: radix_types::space::SpaceRelation,
     ) -> bool {
         let (Some(left_ty), Some(right_ty)) = (
             self.space_iteration_source_type(left),
@@ -65,6 +66,21 @@ impl TypeChecker<'_> {
                 SemanticErrorKind::TypeMismatch,
                 DiagnosticId::SpaceSetIncompatible,
                 left.span,
+            );
+        } else if self
+            .types
+            .space_ref_relation(
+                &SpaceRef::Named(*left_def),
+                &SpaceRef::Named(*right_def),
+                relation,
+            )
+            .is_none()
+        {
+            self.error_id_with_args(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceRelationNotProvable,
+                left.span,
+                &[("op", relation.glyph().to_owned())],
             );
         }
         true

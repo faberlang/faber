@@ -113,6 +113,57 @@ space B { axis size x ∈ [1, 2] }
     expect_error_diag(&bare, DiagnosticId::NameNotValue);
 }
 
+#[test]
+fn space_relations_report_inconclusive_relations_at_typecheck() {
+    let prefix = r#"
+space Huge { axis size x ∈ 0 ‥ 100000 }
+space A = Huge { with x ≺ 1 }
+space B = Huge { with x ≺ 2 }
+"#;
+    for (expr, expected_op) in [
+        ("A ≡ B", "≡"),
+        ("A ≢ B", "≢"),
+        ("A ⊂ B", "⊂"),
+        ("A ⊆ B", "⊆"),
+        ("A ⊃ B", "⊃"),
+        ("A ⊇ B", "⊇"),
+    ] {
+        let unit = analyze_source_en(&format!("{prefix}\nfn rel() → bool ∴ {expr}"));
+        let diag = expect_error_diag(&unit, DiagnosticId::SpaceRelationNotProvable);
+        assert_eq!(
+            diag.args
+                .iter()
+                .find(|arg| arg.name == "op")
+                .map(|arg| arg.value.as_str()),
+            Some(expected_op),
+            "expected op={expected_op:?} for {expr}, got: {:?}",
+            diag.args
+        );
+        assert!(
+            !unit
+                .result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::SpaceSetIncompatible)),
+            "compatible pair {expr} must not emit SpaceSetIncompatible: {:?}",
+            unit.result.diagnostics
+        );
+    }
+    // Provably true and provably false relations on small compatible spaces must still pass.
+    analyze_ok_en(
+        r#"
+space Grid { axis size x ∈ [1, 2, 3, 4] }
+space Small = Grid { with x ≼ 2 }
+fn eq_false() → bool ∴ Small ≡ Grid
+fn neq_true() → bool ∴ Small ≢ Grid
+fn sub_true() → bool ∴ Small ⊂ Grid
+fn subeq_false() → bool ∴ Grid ⊆ Small
+fn sup_true() → bool ∴ Grid ⊃ Small
+fn supeq_false() → bool ∴ Small ⊇ Grid
+"#,
+    );
+}
+
 fn expect_error_diag<'a>(
     fixture: &'a AnalyzedFixture,
     id: DiagnosticId,

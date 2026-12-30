@@ -2120,3 +2120,4 @@ E2033	TargetedControlUnknownCoordinate	Error	SEM010	targeted_control_unknown_coo
 E2034	TargetedControlGroupMismatch	Error	SEM010	targeted_control_group_mismatch	active
 E2035	TargetedControlCrossesBoundary	Error	SEM010	targeted_control_crosses_boundary	active
 E2036	SpaceMapElementUnsupported	Error			active
+E2037	SpaceRelationNotProvable	Error			active

@@ -70,6 +70,16 @@ impl InclusionOp {
             Self::SupsetEq => "⊇",
         }
     }
+
+    /// Matching static space relation for compatible `spatium` operands.
+    const fn space_relation(self) -> radix_types::space::SpaceRelation {
+        match self {
+            Self::Subset => radix_types::space::SpaceRelation::Subset,
+            Self::SubsetEq => radix_types::space::SpaceRelation::SubsetEq,
+            Self::Supset => radix_types::space::SpaceRelation::Superset,
+            Self::SupsetEq => radix_types::space::SpaceRelation::SupersetEq,
+        }
+    }
 }
 
 impl TypeChecker<'_> {
@@ -105,7 +115,7 @@ impl TypeChecker<'_> {
         };
         let rhs = &mut rhs_arg.expr;
 
-        if self.check_space_relation_operands(lhs, rhs) {
+        if self.check_space_relation_operands(lhs, rhs, op.space_relation()) {
             return self.bool_type();
         }
 

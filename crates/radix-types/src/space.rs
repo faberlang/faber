@@ -413,6 +413,21 @@ pub enum SpaceRelation {
     SupersetEq,
 }
 
+impl SpaceRelation {
+    /// Authored Unicode operator glyph for diagnostics.
+    #[must_use]
+    pub const fn glyph(self) -> &'static str {
+        match self {
+            Self::Equal => "≡",
+            Self::NotEqual => "≢",
+            Self::Subset => "⊂",
+            Self::SubsetEq => "⊆",
+            Self::Superset => "⊃",
+            Self::SupersetEq => "⊇",
+        }
+    }
+}
+
 /// Unary operator in a normalized static `spatium` membership predicate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SpacePredicateUnOp {
