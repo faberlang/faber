@@ -1141,6 +1141,22 @@ impl FnLowerer<'_> {
             };
             let imp = self.imports.list_to_set();
             let set = self.call_rt_import_val(&mut cursor.insts, imp, &[handle], Ty::Ptr);
+            let elem_ty = match self.types.get(dst_ty) {
+                Type::Set(elem) => Some(*elem),
+                _ => None,
+            };
+            let set = match elem_ty {
+                Some(elem_ty) => {
+                    let elem_repr = classify_repr_with_channels(
+                        self.mir_ctx,
+                        MirType::semantic(elem_ty),
+                        &self.name,
+                        self.channel_handles,
+                    )?;
+                    self.maybe_attach_key_desc_ext(set, Some(elem_ty), &elem_repr, cursor)
+                }
+                None => set,
+            };
             self.write_opt_dest(
                 destination,
                 LoweredValue::Handle {

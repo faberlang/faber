@@ -606,7 +606,17 @@ pub unsafe extern "C" fn __faber_rt_v1_valor_get_struct_map_or(
             {
                 return fallback;
             }
-            unsafe { crate::rt_v1::record_to_rt_map(arena, rec, TAG_TEXT, true, true) }
+            unsafe {
+                crate::rt_v1::record_to_rt_map(
+                    arena,
+                    rec,
+                    TAG_TEXT,
+                    true,
+                    true,
+                    std::ptr::null(),
+                    false,
+                )
+            }
         }
         TAG_MAP | TAG_LEDGER => unsafe {
             crate::rt_v1::__faber_rt_v1_valor_get_map_or(arena, val, fallback)

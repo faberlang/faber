@@ -1947,3 +1947,83 @@ fn rt_v1_missing_required_key_desc_never_matches_identity() {
         assert_eq!(__faber_rt_v1_map_contains(arena_ptr, map, key), 0);
     }
 }
+
+#[test]
+fn rt_v1_valor_get_map_or_propagates_fallback_key_desc() {
+    use crate::map::{__faber_clif_v1_map_new, __faber_clif_v1_map_set};
+    use crate::rt_v1::__faber_rt_v1_map_set_key_desc;
+    use crate::rt_v1_collections::__faber_rt_v1_map_contains;
+    use crate::values::{Present, TAG_INT, TAG_MAP};
+
+    let arena = Arena::new();
+    let arena_ptr = std::ptr::from_ref(&arena);
+    unsafe {
+        // Struct key `{ string name }` descriptor, same wire shape as
+        // `rt_v1_map_set_key_desc_handles_struct_option_and_magnus_keys`.
+        let mut struct_desc = Vec::<u8>::new();
+        for word in [2u32, 1, 0, 1, 14] {
+            struct_desc.extend_from_slice(&word.to_le_bytes());
+        }
+        // Descriptor-bearing fallback: pointer (7) keys, `i64` (4) values, so
+        // extraction keeps raw entries instead of normalizing to `TAG_OPT`.
+        let fallback = __faber_rt_v1_map_new(arena_ptr, 7, 4);
+        __faber_rt_v1_map_set_key_desc(arena_ptr, fallback, struct_desc.as_ptr());
+        assert!((*fallback).key_desc_required);
+
+        let name1 = make_static_text(b"a");
+        let name2 = make_static_text(b"a");
+        let name3 = make_static_text(b"b");
+        let k1: [*const u8; 1] = [name1];
+        let k2: [*const u8; 1] = [name2];
+        let k3: [*const u8; 1] = [name3];
+        assert_ne!(name1, name2);
+
+        // Raw derived map (as produced by a sermo reply) holding the struct
+        // key through pointer `name1`.
+        let raw_map = __faber_clif_v1_map_new(arena_ptr, 0);
+        __faber_clif_v1_map_set(arena_ptr, raw_map, TAG_INT, k1.as_ptr() as i64, TAG_INT, 42);
+        let boxed = crate::arena::ArenaPointer::put(
+            arena_ptr,
+            Present {
+                tag: TAG_MAP,
+                bits: raw_map as i64,
+            },
+        );
+
+        // Extraction through the descriptor-bearing fallback propagates the
+        // descriptor pair instead of hard-coding `null`/`false`, so the
+        // distinct but structurally-equal `k2` hits rather than falling back
+        // to pointer identity.
+        let extracted = __faber_rt_v1_valor_get_map_or(arena_ptr, boxed, fallback);
+        assert!(!extracted.is_null());
+        assert_ne!(extracted, fallback);
+        assert_eq!((*extracted).key_desc, (*fallback).key_desc);
+        assert!((*extracted).key_desc_required);
+        assert_eq!(
+            __faber_rt_v1_map_contains(arena_ptr, extracted, k2.as_ptr() as i64),
+            1
+        );
+        assert_eq!(
+            __faber_rt_v1_map_get(arena_ptr, extracted, k2.as_ptr() as i64),
+            42
+        );
+        assert_eq!(
+            __faber_rt_v1_map_contains(arena_ptr, extracted, k3.as_ptr() as i64),
+            0
+        );
+
+        // Without a fallback (`valor_get_map`), no descriptor is synthesized
+        // and the same raw map still compares keys by pointer identity.
+        let plain = __faber_rt_v1_valor_get_map(arena_ptr, boxed, 7, 4);
+        assert!(!plain.is_null());
+        assert!(!(*plain).key_desc_required);
+        assert_eq!(
+            __faber_rt_v1_map_contains(arena_ptr, plain, k1.as_ptr() as i64),
+            1
+        );
+        assert_eq!(
+            __faber_rt_v1_map_contains(arena_ptr, plain, k2.as_ptr() as i64),
+            0
+        );
+    }
+}

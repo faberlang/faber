@@ -1088,6 +1088,8 @@ unsafe fn valor_extract_map(
     map_ptr: *mut Map,
     default_key_tag: i32,
     normalize_opt: bool,
+    key_desc: *const u8,
+    key_desc_required: bool,
 ) -> *mut RtMap {
     let orig = unsafe { &*map_ptr };
     let key_tag = orig
@@ -1122,8 +1124,8 @@ unsafe fn valor_extract_map(
             key_tag,
             val_tag: TAG_OPT,
             map: out_map,
-            key_desc: std::ptr::null(),
-            key_desc_required: false,
+            key_desc,
+            key_desc_required,
         });
     }
     let val_tag = orig.entries.first().map_or(TAG_OPT, |&(_, _, vt, _)| vt);
@@ -1131,8 +1133,8 @@ unsafe fn valor_extract_map(
         key_tag,
         val_tag,
         map: map_ptr,
-        key_desc: std::ptr::null(),
-        key_desc_required: false,
+        key_desc,
+        key_desc_required,
     })
 }
 
@@ -1149,6 +1151,8 @@ pub(crate) unsafe fn record_to_rt_map(
     default_key_tag: i32,
     normalize_opt: bool,
     ledger: bool,
+    key_desc: *const u8,
+    key_desc_required: bool,
 ) -> *mut RtMap {
     let mut entries = Vec::with_capacity(rec.fields.len());
     let mut push_field = |idx: usize| {
@@ -1203,8 +1207,8 @@ pub(crate) unsafe fn record_to_rt_map(
         key_tag,
         val_tag,
         map,
-        key_desc: std::ptr::null(),
-        key_desc_required: false,
+        key_desc,
+        key_desc_required,
     })
 }
 
@@ -1235,7 +1239,16 @@ pub unsafe extern "C" fn __faber_rt_v1_valor_get_map(
             if map_ptr.is_null() {
                 return std::ptr::null_mut();
             }
-            unsafe { valor_extract_map(arena, map_ptr, default_key_tag, normalize_opt) }
+            unsafe {
+                valor_extract_map(
+                    arena,
+                    map_ptr,
+                    default_key_tag,
+                    normalize_opt,
+                    std::ptr::null(),
+                    false,
+                )
+            }
         }
         TAG_STRUCT => {
             let rec_ptr =
@@ -1246,7 +1259,17 @@ pub unsafe extern "C" fn __faber_rt_v1_valor_get_map(
             if rec.variant {
                 return std::ptr::null_mut();
             }
-            unsafe { record_to_rt_map(arena, rec, default_key_tag, normalize_opt, false) }
+            unsafe {
+                record_to_rt_map(
+                    arena,
+                    rec,
+                    default_key_tag,
+                    normalize_opt,
+                    false,
+                    std::ptr::null(),
+                    false,
+                )
+            }
         }
         _ => std::ptr::null_mut(),
     }
@@ -1269,6 +1292,12 @@ pub unsafe extern "C" fn __faber_rt_v1_valor_get_map_or(
     let fallback_ref = unsafe { fallback.as_ref() };
     let default_key_tag = fallback_ref.map_or(TAG_TEXT, |fb| fb.key_tag);
     let normalize_opt = fallback_ref.is_some_and(|fb| fb.val_tag == TAG_OPT);
+    // Thread the fallback's structural key descriptor verbatim so an extracted
+    // map keeps comparing keys structurally instead of falling back to pointer
+    // identity. Never synthesize `required` without a descriptor here: callers
+    // without a fallback (`valor_get_map`) pass `null`/`false`.
+    let fallback_key_desc = fallback_ref.map_or(std::ptr::null(), |fb| fb.key_desc);
+    let fallback_key_desc_required = fallback_ref.is_some_and(|fb| fb.key_desc_required);
     match p.tag {
         TAG_MAP | TAG_LEDGER => {
             let map_ptr =
@@ -1276,7 +1305,16 @@ pub unsafe extern "C" fn __faber_rt_v1_valor_get_map_or(
             if map_ptr.is_null() {
                 return fallback;
             }
-            unsafe { valor_extract_map(arena, map_ptr, default_key_tag, normalize_opt) }
+            unsafe {
+                valor_extract_map(
+                    arena,
+                    map_ptr,
+                    default_key_tag,
+                    normalize_opt,
+                    fallback_key_desc,
+                    fallback_key_desc_required,
+                )
+            }
         }
         TAG_STRUCT => {
             let rec_ptr =
@@ -1289,7 +1327,17 @@ pub unsafe extern "C" fn __faber_rt_v1_valor_get_map_or(
             }
             let ledger =
                 fallback_ref.is_some_and(|fb| unsafe { fb.map.as_ref() }.is_some_and(|m| m.ledger));
-            unsafe { record_to_rt_map(arena, rec, default_key_tag, normalize_opt, ledger) }
+            unsafe {
+                record_to_rt_map(
+                    arena,
+                    rec,
+                    default_key_tag,
+                    normalize_opt,
+                    ledger,
+                    fallback_key_desc,
+                    fallback_key_desc_required,
+                )
+            }
         }
         _ => fallback,
     }
