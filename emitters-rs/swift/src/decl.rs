@@ -474,6 +474,7 @@ fn write_callable_body(
     prelude.extend(nominal_checks);
     let was_witness_names = codegen.replace_current_size_witness_names(witness_names);
     let was_failable = codegen.replace_in_failable_fn(codegen.is_failable_def(def_id));
+    let was_err_ty = codegen.replace_current_err_ty(codegen.function_err_type(def_id));
     let was_params = codegen.replace_current_function_params(&func.params);
     let was_return_type = codegen.replace_current_return_type(func.ret_ty);
     let was_callable_def = codegen.replace_current_callable_def(Some(def_id));
@@ -532,6 +533,7 @@ fn write_callable_body(
     codegen.replace_current_callable_def(was_callable_def);
     codegen.restore_current_size_witness_names(was_witness_names);
     codegen.replace_current_kernel(was_kernel);
+    codegen.replace_current_err_ty(was_err_ty);
     codegen.replace_in_failable_fn(was_failable);
     result
 }
