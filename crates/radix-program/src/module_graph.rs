@@ -1,6 +1,123 @@
 //! Indexed local and library import edge storage for analyzed package graphs.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::path::PathBuf;
+
+/// Routing kind of one resolved source-closure edge.
+///
+/// `Template` edges retain the manifest template alias separately from the
+/// import binding in [`SourceClosureEdge::template_alias`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SourceClosureEdgeKind {
+    Local,
+    Template,
+    Library,
+}
+
+/// One resolved import edge in the source closure of an analyzed package.
+///
+/// Carries the importer path, visible binding, and resolved target path as
+/// produced by the existing import resolver. Failed or unsupported
+/// resolutions produce no edge; their diagnostics stay with the loader.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SourceClosureEdge {
+    pub importer: PathBuf,
+    pub binding: String,
+    pub target: PathBuf,
+    pub kind: SourceClosureEdgeKind,
+    /// Manifest template alias for `Template` edges; `None` otherwise.
+    pub template_alias: Option<String>,
+}
+
+impl SourceClosureEdge {
+    pub fn local(importer: PathBuf, binding: String, target: PathBuf) -> Self {
+        Self {
+            importer,
+            binding,
+            target,
+            kind: SourceClosureEdgeKind::Local,
+            template_alias: None,
+        }
+    }
+
+    pub fn template(importer: PathBuf, binding: String, alias: String, target: PathBuf) -> Self {
+        Self {
+            importer,
+            binding,
+            target,
+            kind: SourceClosureEdgeKind::Template,
+            template_alias: Some(alias),
+        }
+    }
+
+    pub fn library(importer: PathBuf, binding: String, target: PathBuf) -> Self {
+        Self {
+            importer,
+            binding,
+            target,
+            kind: SourceClosureEdgeKind::Library,
+            template_alias: None,
+        }
+    }
+}
+
+/// Deterministic inventory of the resolved source closure of a package.
+///
+/// Roots are the loaded local file paths handed to graph construction,
+/// covering entry files, implicit roots (such as test-section companions),
+/// and every transitively loaded local/template provider. Edges are the
+/// resolved local, template, and library imports, deduplicated by their
+/// full tuple. Both collections are `BTreeSet`s, so iteration order is
+/// stable regardless of discovery or insertion order. This inventory is
+/// observational: it never feeds cache selection.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct SourceClosureInventory {
+    roots: BTreeSet<PathBuf>,
+    edges: BTreeSet<SourceClosureEdge>,
+}
+
+impl SourceClosureInventory {
+    pub fn is_empty(&self) -> bool {
+        self.roots.is_empty() && self.edges.is_empty()
+    }
+
+    pub(crate) fn record_root(&mut self, path: PathBuf) {
+        self.roots.insert(path);
+    }
+
+    pub(crate) fn record_edge(&mut self, edge: SourceClosureEdge) {
+        self.edges.insert(edge);
+    }
+
+    /// Loaded local file paths recorded as roots, in sorted order.
+    pub fn roots(&self) -> &BTreeSet<PathBuf> {
+        &self.roots
+    }
+
+    /// Resolved edges in sorted `(importer, binding, target, kind)` order.
+    pub fn edges(&self) -> &BTreeSet<SourceClosureEdge> {
+        &self.edges
+    }
+
+    /// Every source input: roots plus all edge targets, library included.
+    pub fn inputs(&self) -> BTreeSet<PathBuf> {
+        let mut inputs = self.roots.clone();
+        inputs.extend(self.edges.iter().map(|edge| edge.target.clone()));
+        inputs
+    }
+
+    /// Local inputs only: roots plus local/template edge targets.
+    pub fn local_inputs(&self) -> BTreeSet<PathBuf> {
+        let mut inputs = self.roots.clone();
+        inputs.extend(
+            self.edges
+                .iter()
+                .filter(|edge| edge.kind != SourceClosureEdgeKind::Library)
+                .map(|edge| edge.target.clone()),
+        );
+        inputs
+    }
+}
 
 use crate::LibraryImportBinding;
 use crate::artifact_plan::ModuleId;
@@ -32,6 +149,9 @@ pub struct ModuleGraph {
     local: BTreeMap<ModuleId, LocalEdges>,
     /// Library edges: importer → insertion-ordered expanded library bindings with O(1) dedup.
     library: BTreeMap<ModuleId, LibraryEdges>,
+    /// Deterministic resolved-source inventory recorded during graph
+    /// construction; empty for a graph built only through the edge setters.
+    source_closure: SourceClosureInventory,
 }
 
 impl ModuleGraph {
@@ -62,6 +182,22 @@ impl ModuleGraph {
         {
             entry.edges.push(binding);
         }
+    }
+
+    /// Borrow the deterministic resolved source-closure inventory.
+    ///
+    /// Populated by package graph construction from loaded file paths and
+    /// resolver results; direct `insert_*` calls do not extend it.
+    pub fn source_closure(&self) -> &SourceClosureInventory {
+        &self.source_closure
+    }
+
+    pub(crate) fn record_source_root(&mut self, path: PathBuf) {
+        self.source_closure.record_root(path);
+    }
+
+    pub(crate) fn record_source_edge(&mut self, edge: SourceClosureEdge) {
+        self.source_closure.record_edge(edge);
     }
 
     /// Borrow the `(binding, target)` edges from `from` in insertion order.

@@ -212,6 +212,129 @@ fn library_edges_retain_first_record_and_distinguish_keys() {
 }
 
 #[test]
+fn source_closure_inventory_is_order_independent_and_deduplicated() {
+    use std::path::PathBuf;
+
+    let roots = [
+        PathBuf::from("/pkg/main.fab"),
+        PathBuf::from("/pkg/direct.fab"),
+        PathBuf::from("/pkg/transitive.fab"),
+    ];
+    let edges = [
+        SourceClosureEdge::local(roots[0].clone(), "direct".to_owned(), roots[1].clone()),
+        SourceClosureEdge::local(roots[1].clone(), "transitive".to_owned(), roots[2].clone()),
+        SourceClosureEdge::library(
+            roots[0].clone(),
+            "math".to_owned(),
+            PathBuf::from("/libs/norma/math.fab"),
+        ),
+    ];
+
+    let mut forward = ModuleGraph::default();
+    for root in &roots {
+        forward.record_source_root(root.clone());
+    }
+    for edge in &edges {
+        forward.record_source_edge(edge.clone());
+        // Repeated edges deduplicate.
+        forward.record_source_edge(edge.clone());
+    }
+
+    let mut reversed = ModuleGraph::default();
+    for root in roots.iter().rev() {
+        reversed.record_source_root(root.clone());
+    }
+    for edge in edges.iter().rev() {
+        reversed.record_source_edge(edge.clone());
+    }
+
+    assert_eq!(
+        forward.source_closure(),
+        reversed.source_closure(),
+        "inventory must not depend on insertion/discovery order"
+    );
+    let inventory = forward.source_closure();
+    assert_eq!(inventory.edges().len(), edges.len());
+    let mut sorted = edges.to_vec();
+    sorted.sort();
+    assert_eq!(
+        inventory.edges().iter().cloned().collect::<Vec<_>>(),
+        sorted,
+        "edges iterate in sorted order"
+    );
+    assert_eq!(inventory.roots().len(), 3);
+    // Library targets are inputs but not local inputs.
+    assert!(
+        inventory
+            .inputs()
+            .contains(&PathBuf::from("/libs/norma/math.fab"))
+    );
+    assert!(
+        !inventory
+            .local_inputs()
+            .contains(&PathBuf::from("/libs/norma/math.fab"))
+    );
+    assert_eq!(inventory.local_inputs().len(), 3);
+}
+
+#[test]
+fn source_closure_distinguishes_binding_alias_and_template_alias() {
+    use std::path::PathBuf;
+
+    let importer = PathBuf::from("/pkg/main.fab");
+    let target = PathBuf::from("/pkg/sample.fab");
+    let templated = PathBuf::from("/pkg/templates/util.fab");
+
+    let mut graph = ModuleGraph::default();
+    graph.record_source_root(importer.clone());
+    // Same target under two different local bindings stays distinct.
+    graph.record_source_edge(SourceClosureEdge::local(
+        importer.clone(),
+        "sample".to_owned(),
+        target.clone(),
+    ));
+    graph.record_source_edge(SourceClosureEdge::local(
+        importer.clone(),
+        "sys".to_owned(),
+        target.clone(),
+    ));
+    // Same binding/target through different template aliases stays distinct,
+    // and a template edge never collapses into a plain local edge.
+    graph.record_source_edge(SourceClosureEdge::template(
+        importer.clone(),
+        "util".to_owned(),
+        "shared".to_owned(),
+        templated.clone(),
+    ));
+    graph.record_source_edge(SourceClosureEdge::template(
+        importer.clone(),
+        "util".to_owned(),
+        "other".to_owned(),
+        templated.clone(),
+    ));
+    graph.record_source_edge(SourceClosureEdge::local(
+        importer.clone(),
+        "util".to_owned(),
+        templated.clone(),
+    ));
+
+    let edges = graph.source_closure().edges();
+    assert_eq!(edges.len(), 5);
+    let aliases: Vec<Option<&str>> = edges
+        .iter()
+        .filter(|edge| edge.kind == SourceClosureEdgeKind::Template)
+        .map(|edge| edge.template_alias.as_deref())
+        .collect();
+    assert_eq!(aliases, vec![Some("other"), Some("shared")]);
+    assert!(
+        edges
+            .iter()
+            .filter(|edge| edge.kind == SourceClosureEdgeKind::Local)
+            .all(|edge| edge.template_alias.is_none())
+    );
+}
+
+#[test]
 fn wide_import_graphs_preserve_order_at_n_and_2n() {
     let n = 512;
     assert_local_order_and_dedup(n);
