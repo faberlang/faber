@@ -190,15 +190,22 @@ fn build_test_args(config: &TestToolConfig, query: &TestQuery, target: &Path) ->
     argv
 }
 
-fn run_one_target(config: &TestToolConfig, query: &TestQuery, label: &str, target: &Path) -> Value {
+fn run_one_target(
+    config: &TestToolConfig,
+    query: &TestQuery,
+    label: &str,
+    target: &Path,
+    control: Option<&crate::TaskControl>,
+    processes: &crate::cli_tool::ProcessTracking,
+) -> Value {
     let mut cmd = match config.command("test") {
         Ok(cmd) => cmd,
-        Err(err) => return json!({"target":label,"success":false,"error":err}),
+        Err(err) => return json!({"target":label,"success":false,"error":err.to_string()}),
     };
     cmd.args(build_test_args(config, query, target));
-    let result = match config.execute(cmd) {
+    let result = match config.execute(cmd, control, processes) {
         Ok(result) => result,
-        Err(err) => return json!({"target":label,"success":false,"error":err}),
+        Err(err) => return json!({"target":label,"success":false,"error":err.to_string()}),
     };
     let stderr = result.stderr.text;
     let Some(status) = result.status else {
@@ -290,11 +297,27 @@ impl AgentTool for FaberTestTool {
         }
     }
 
-    fn call(&self, _ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+    fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+        self.call_controlled(ctx, arguments, &crate::ToolInvocation::default())
+    }
+
+    fn call_controlled(
+        &self,
+        _ctx: &ToolCtx,
+        arguments: &Value,
+        invocation: &crate::ToolInvocation,
+    ) -> Result<String, String> {
         let query = parse_query(&self.config.roots, arguments)?;
         let out = if !query.multi {
             let (label, path) = &query.targets[0];
-            run_one_target(&self.config, &query, label, path)
+            run_one_target(
+                &self.config,
+                &query,
+                label,
+                path,
+                invocation.control.as_ref(),
+                &invocation.processes,
+            )
         } else {
             let workers = query.targets.len().min(MAX_PARALLEL_TARGETS).max(1);
             let next = AtomicUsize::new(0);
@@ -312,14 +335,27 @@ impl AgentTool for FaberTestTool {
                             let Some((label, path)) = query.targets.get(idx) else {
                                 break;
                             };
-                            local.push((idx, run_one_target(config, query, label, path)));
+                            local.push((
+                                idx,
+                                run_one_target(
+                                    config,
+                                    query,
+                                    label,
+                                    path,
+                                    invocation.control.as_ref(),
+                                    &invocation.processes,
+                                ),
+                            ));
                         }
                         local
                     }));
                 }
                 for handle in handles {
-                    if let Ok(batch) = handle.join() {
-                        indexed.extend(batch);
+                    match handle.join() {
+                        Ok(batch) => indexed.extend(batch),
+                        Err(_) => invocation
+                            .processes
+                            .unconfirmed("test worker did not settle".into()),
                     }
                 }
             });

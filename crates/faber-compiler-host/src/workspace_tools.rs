@@ -12,12 +12,10 @@ use radix_mcp::protocol::{ToolAnnotations, ToolDefinition};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
-use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[cfg(test)]
 #[path = "workspace_tools_test.rs"]
@@ -39,12 +37,6 @@ const GREP_MAX_DEPTH: usize = 8;
 
 /// Maximum matching lines returned by `grep`.
 const GREP_MAX_HITS: usize = 200;
-
-/// Maximum bytes drained per stream (stdout / stderr) from a `shell` child.
-const MAX_SHELL_STREAM_BYTES: usize = 2 * 1024 * 1024;
-
-/// Poll interval while waiting for a bounded `shell` child to exit.
-const SHELL_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Configuration shared across the workspace [`AgentTool`] plugins.
 #[derive(Clone, Debug)]
@@ -651,7 +643,16 @@ impl AgentTool for ShellTool {
         }
     }
 
-    fn call(&self, _ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+    fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+        self.call_controlled(ctx, arguments, &crate::ToolInvocation::default())
+    }
+
+    fn call_controlled(
+        &self,
+        _ctx: &ToolCtx,
+        arguments: &Value,
+        invocation: &crate::ToolInvocation,
+    ) -> Result<String, String> {
         let command = require_str(arguments, "command")?;
         let cwd = primary_root(&self.config.roots)?;
         run_bounded_shell(
@@ -659,25 +660,10 @@ impl AgentTool for ShellTool {
             cwd,
             self.config.shell_timeout,
             &self.config.scrub_env_vars,
+            invocation.control.as_ref(),
+            Some(&invocation.processes),
         )
     }
-}
-
-pub(crate) fn drain_bounded<R: Read + Send + 'static>(reader: R) -> thread::JoinHandle<String> {
-    thread::spawn(move || {
-        let mut buf = Vec::new();
-        let mut limited = reader.take((MAX_SHELL_STREAM_BYTES + 1) as u64);
-        drop(limited.read_to_end(&mut buf));
-        let truncated = buf.len() > MAX_SHELL_STREAM_BYTES;
-        if truncated {
-            buf.truncate(MAX_SHELL_STREAM_BYTES);
-        }
-        let mut text = String::from_utf8_lossy(&buf).into_owned();
-        if truncated {
-            text.push_str("\n... [stream output truncated]");
-        }
-        text
-    })
 }
 
 fn run_bounded_shell(
@@ -685,6 +671,8 @@ fn run_bounded_shell(
     cwd: &Path,
     timeout: Duration,
     scrub_env_vars: &[String],
+    control: Option<&crate::TaskControl>,
+    tracking: Option<&crate::cli_tool::ProcessTracking>,
 ) -> Result<String, String> {
     let mut cmd = Command::new("sh");
     cmd.args(["-c", command])
@@ -695,45 +683,26 @@ fn run_bounded_shell(
     for var in scrub_env_vars {
         cmd.env_remove(var);
     }
-    let mut child = cmd.spawn().map_err(|err| format!("shell failed: {err}"))?;
-    let stdout_handle = child.stdout.take().map(drain_bounded);
-    let stderr_handle = child.stderr.take().map(drain_bounded);
-
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    drop(child.kill());
-                    drop(child.wait());
-                    break None;
-                }
-                thread::sleep(SHELL_POLL_INTERVAL);
-            }
-            Err(err) => {
-                drop(child.kill());
-                drop(child.wait());
-                return Err(format!("shell failed: {err}"));
-            }
-        }
-    };
-
-    let stdout = stdout_handle
-        .and_then(|handle| handle.join().ok())
-        .unwrap_or_default();
-    let stderr = stderr_handle
-        .and_then(|handle| handle.join().ok())
-        .unwrap_or_default();
-
-    let Some(exit_status) = status else {
+    let local_tracking = crate::cli_tool::ProcessTracking::default();
+    let result =
+        crate::cli_tool::execute(cmd, timeout, control, tracking.unwrap_or(&local_tracking))
+            .map_err(|error| error.to_string())?;
+    let mut stdout = result.stdout.text;
+    let mut stderr = result.stderr.text;
+    if result.stdout.truncated {
+        stdout.push_str("\n... [stream output truncated]");
+    }
+    if result.stderr.truncated {
+        stderr.push_str("\n... [stream output truncated]");
+    }
+    let Some(status) = result.status else {
         return Err(format!(
             "shell failed: command timed out after {}ms\nstdout:\n{stdout}\nstderr:\n{stderr}",
             timeout.as_millis()
         ));
     };
-    let code = exit_status.code().unwrap_or(-1);
     Ok(format!(
-        "exit: {code}\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        "exit: {}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        status.code().unwrap_or(-1)
     ))
 }
