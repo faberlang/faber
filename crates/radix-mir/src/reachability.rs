@@ -1,8 +1,8 @@
 //! Deterministic, read-only MIR reachability query and artifact root policies.
 //!
 //! [`program_reachability`] computes the set of [`MirFunctionId`]s reachable from
-//! explicit [`ArtifactRoots`] (`Executable`, `SelectedTests`, or `LibraryExports`)
-//! over a [`MirProgram`], recording a deterministic first-discovery
+//! explicit [`ArtifactRoots`] (`Executable`, `SelectedTests`, `LibraryExports`, or
+//! `ObservableEffects`) over a [`MirProgram`], recording a deterministic first-discovery
 //! [`ReachabilityReason`] for every retained function.
 //!
 //! # Determinism and cycle handling
@@ -20,6 +20,44 @@
 //! caller-supplied root ordering. Self-recursion and mutual cycles terminate on the
 //! first insertion into `reasons` without revisiting already-discovered bodies.
 //!
+//! # Observable dependencies and compile-time facts
+//!
+//! Tree-shaking T04: retaining a function is not enough. A future pruner also needs to know
+//! whether each reference in a retained body is code it must keep (`Effect`), data it must
+//! materialize (`Data`), or a compile-time-only type fact that retains nothing ([`DependencyClass`]).
+//! [`program_reachability`] therefore records a deterministic [`ReachabilityDependency`] for every
+//! classified reference site of each retained body, in structural block/statement order, without
+//! changing the retained identity set or the first-discovery [`ReachabilityReason`] of any edge
+//! kind that predates this classification.
+//!
+//! Conservative defaults:
+//!
+//! - Observable initialization and cleanup are seeded through
+//!   [`ArtifactRoots::observable_effects`] with [`ArtifactRootKind::ObservableEffect`], so a future
+//!   pruner can keep a source-less initializer that no callable export names.
+//! - Failure-only and cleanup references — `TryCall::error_place` projections, `ReturnError`
+//!   operands, and `MirConversion::recovery` — are retained with the same identity as before and
+//!   recorded as [`DependencySite::Failure`].
+//! - Lowering-supplied implicit behavior — `MirConversion::struct_defaults` — is recorded as
+//!   [`DependencySite::ImplicitDefault`]: a default naming a function constant keeps that function
+//!   as an effect, while a literal default is data.
+//! - An effect site whose target cannot be resolved statically
+//!   ([`DependencySite::Unknown`], e.g. an indirect `MirCallee::Value` call through a temporary)
+//!   is recorded rather than skipped, so unknown effects never disappear silently. Function
+//!   identities a retained body materializes as constants are still retained separately, so an
+//!   indirect call whose function was stored earlier in the same body keeps its target.
+//! - Compile-time-only facts never retain anything: a semantic [`MirType`] reference
+//!   ([`DependencyTarget::Type`]) and a `MirCallee::Definition` instantiation argument are
+//!   `TypeOnly`, while a selected physical [`MirLayoutId`] on a live value
+//!   ([`DependencyTarget::Layout`]) is `Data` because the layout must be materialized.
+//! - Literal payloads ([`DependencyTarget::Payload`]) and shape-derived `ShapeSize` constants
+//!   carried by live operands are `Data`; the same payload inside a body that the query does not
+//!   retain produces no record.
+//!
+//! Every stored block of a retained body is classified regardless of CFG reachability, and
+//! duplicate facts within one owner collapse to their first discovery, so the ledger is as
+//! deterministic as the retained set itself.
+//!
 //! # Conservative differences vs. existing compiler traversals
 //!
 //! Existing target/phase passes still perform their own walks; this module does
@@ -31,15 +69,15 @@
 //!    `MirCarriedRange::step` and `MirDeviceFunctionMetadataMap::prelaunch`
 //!    edges. It also follows `Switch` case constants. Conversely, its custom
 //!    statement and terminator scanner omits `MirIntrinsic::CursorStream`,
-//!    `MirConversion` recovery/struct-default operands,
-//!    `MirIntrinsic::ThreadReduce::term_body` statements, and statement/try-call
-//!    destination-place (and `error_place`) index projections. On a single
-//!    resolved `MirProgram`, [`program_reachability`] uses
-//!    [`crate::visit::MirVisitor`] plus `ThreadReduce::term_body`, so it
-//!    conservatively retains `CursorStream` producers, conversion
-//!    recovery/default targets, `ThreadReduce::term_body` edges, and
-//!    destination/error-place index projections, while omitting out-of-program
-//!    template and sidecar metadata.
+//!    `MirIntrinsic::ThreadReduce::term_body` statements, and
+//!    statement/try-call destination-place (and `error_place`) index projections.
+//!    Conversion recovery and struct-default operands are observable effects, so
+//!    that scanner reads them too. On a single resolved `MirProgram`,
+//!    [`program_reachability`] uses [`crate::visit::MirVisitor`] plus
+//!    `ThreadReduce::term_body`, so it conservatively retains `CursorStream`
+//!    producers, `ThreadReduce::term_body` edges, and destination/error-place
+//!    index projections, while omitting out-of-program template and sidecar
+//!    metadata.
 //! 2. **CLIF entry traversal (`crates/radix-mir-clif/src/capability.rs`)**:
 //!    `reachable_from_entries_with_device` retains only the **last**
 //!    `MirFunctionId` per `DefId` in `sources`, skips `MirCallee::Closure` and
@@ -71,12 +109,15 @@
 
 use crate::visit::{MirVisitor, walk_callee, walk_runtime_call, walk_terminator, walk_value};
 use crate::{
-    MirCallee, MirConstant, MirEdgePolicy, MirFunctionId, MirIntrinsic, MirOperand, MirProgram,
-    MirRuntimeCall, MirTerminator, MirTerminatorKind, MirValue, MirValueKind,
+    MirAggregate, MirAggregateFields, MirAggregateItem, MirCallee, MirConstant, MirEdgePolicy,
+    MirFunction, MirFunctionId, MirIntrinsic, MirLayoutId, MirOperand, MirOptionChainLink,
+    MirOptionOp, MirPlace, MirProgram, MirProjection, MirRuntimeCall, MirStatement,
+    MirStatementKind, MirTerminator, MirTerminatorKind, MirType, MirValue, MirValueKind,
 };
 use radix_hir::DefId;
+use radix_types::TypeId;
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 /// Classification of an artifact root that seeded reachability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -87,6 +128,9 @@ pub enum ArtifactRootKind {
     SelectedTest,
     /// Externally visible library export (`ArtifactRoots::LibraryExports`).
     LibraryExport,
+    /// Observable initialization or cleanup retained for its effects only
+    /// (`ArtifactRoots::ObservableEffects`).
+    ObservableEffect,
 }
 
 /// Artifact root policy selecting which MIR functions seed reachability.
@@ -101,6 +145,9 @@ pub enum ArtifactRoots {
     SelectedTests(BTreeSet<MirFunctionId>),
     /// Library artifact seeded by externally visible exported functions.
     LibraryExports(BTreeSet<MirFunctionId>),
+    /// Artifact seeded by functions retained purely for observable initialization or cleanup
+    /// effects, which carry no callable export obligation of their own.
+    ObservableEffects(BTreeSet<MirFunctionId>),
 }
 
 impl ArtifactRoots {
@@ -120,6 +167,12 @@ impl ArtifactRoots {
     #[must_use]
     pub fn library_exports(exports: impl IntoIterator<Item = MirFunctionId>) -> Self {
         Self::LibraryExports(exports.into_iter().collect())
+    }
+
+    /// Seed an artifact from functions retained only for observable initialization or cleanup.
+    #[must_use]
+    pub fn observable_effects(effects: impl IntoIterator<Item = MirFunctionId>) -> Self {
+        Self::ObservableEffects(effects.into_iter().collect())
     }
 
     /// Seed a library artifact from all functions in `program` whose `source`
@@ -150,6 +203,7 @@ impl ArtifactRoots {
             Self::Executable(_) => ArtifactRootKind::ExecutableEntry,
             Self::SelectedTests(_) => ArtifactRootKind::SelectedTest,
             Self::LibraryExports(_) => ArtifactRootKind::LibraryExport,
+            Self::ObservableEffects(_) => ArtifactRootKind::ObservableEffect,
         }
     }
 
@@ -157,7 +211,10 @@ impl ArtifactRoots {
     #[must_use]
     pub const fn ids(&self) -> &BTreeSet<MirFunctionId> {
         match self {
-            Self::Executable(ids) | Self::SelectedTests(ids) | Self::LibraryExports(ids) => ids,
+            Self::Executable(ids)
+            | Self::SelectedTests(ids)
+            | Self::LibraryExports(ids)
+            | Self::ObservableEffects(ids) => ids,
         }
     }
 }
@@ -226,12 +283,77 @@ impl ReachabilityReason {
     }
 }
 
+/// How a reference observed in a retained function body constrains the artifact.
+///
+/// A future pruner keeps `Effect` code, materializes `Data`, and may discard `TypeOnly` facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DependencyClass {
+    /// Observable effect: code the artifact must retain (calls, closures, handlers, intrinsics,
+    /// failure and cleanup paths, and lowering-supplied implicit behavior).
+    Effect,
+    /// Data the artifact must materialize at runtime: literal payloads, shape-derived constants,
+    /// and selected physical layouts.
+    Data,
+    /// Compile-time-only type or instantiation fact: retains no code and materializes no data.
+    TypeOnly,
+}
+
+/// Structural site that produced a classified [`ReachabilityDependency`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DependencySite {
+    /// Reference reached in ordinary flow: a call, closure, intrinsic payload, or function constant.
+    Call,
+    /// Failure-only or cleanup reference: a `TryCall` error place, a `ReturnError` operand, or a
+    /// conversion recovery handler.
+    Failure,
+    /// Behavior lowering supplied implicitly rather than from source syntax, such as a conversion
+    /// struct-default operand.
+    ImplicitDefault,
+    /// Literal payload carried by a live operand of a retained body.
+    Literal,
+    /// Shape-derived `ShapeSize` constant carried by a live operand of a retained body.
+    ShapeSize,
+    /// Type, layout, or instantiation fact observed at compile time.
+    Type,
+    /// Effect site whose target the query cannot resolve statically; recorded rather than dropped.
+    Unknown,
+}
+
+/// What a classified [`ReachabilityDependency`] names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DependencyTarget {
+    /// Same-program MIR function body.
+    Function(MirFunctionId),
+    /// Semantic callable definition, resolved by source against sibling bodies.
+    Definition(DefId),
+    /// Data fact carried inside the retained body: no separate runtime identity to keep.
+    Payload,
+    /// Physical layout record a live value requires.
+    Layout(MirLayoutId),
+    /// Semantic type identity used only as a compile-time fact.
+    Type(TypeId),
+}
+
+/// One classified reference from a retained function body, in deterministic discovery order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ReachabilityDependency {
+    /// Retained function whose body carries the reference.
+    pub owner: MirFunctionId,
+    /// What the artifact must do for the reference.
+    pub class: DependencyClass,
+    /// Structural site that produced the reference.
+    pub site: DependencySite,
+    /// Identity the reference names, or the data/type fact it carries.
+    pub target: DependencyTarget,
+}
+
 /// Deterministic reachability result over resolved MIR function identities.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirReachability {
     roots: ArtifactRoots,
     reasons: BTreeMap<MirFunctionId, ReachabilityReason>,
     discovery_order: Vec<MirFunctionId>,
+    dependencies: Vec<ReachabilityDependency>,
 }
 
 impl MirReachability {
@@ -282,6 +404,49 @@ impl MirReachability {
         self.reasons.is_empty()
     }
 
+    /// Classified references from every retained body, in deterministic discovery order.
+    ///
+    /// Duplicate facts within one owner collapse to their first discovery; facts from dropped
+    /// bodies are absent.
+    #[must_use]
+    pub fn dependencies(&self) -> &[ReachabilityDependency] {
+        &self.dependencies
+    }
+
+    /// Classified references carried by one retained body, in deterministic discovery order.
+    pub fn dependencies_of(
+        &self,
+        owner: MirFunctionId,
+    ) -> impl Iterator<Item = &ReachabilityDependency> + '_ {
+        self.dependencies
+            .iter()
+            .filter(move |dependency| dependency.owner == owner)
+    }
+
+    /// Data the retained artifact must materialize, in deterministic discovery order.
+    pub fn materialized(&self) -> impl Iterator<Item = &ReachabilityDependency> + '_ {
+        self.dependencies
+            .iter()
+            .filter(|dependency| dependency.class == DependencyClass::Data)
+    }
+
+    /// Compile-time-only facts observed in retained bodies; they retain nothing by themselves.
+    pub fn type_only(&self) -> impl Iterator<Item = &ReachabilityDependency> + '_ {
+        self.dependencies
+            .iter()
+            .filter(|dependency| dependency.class == DependencyClass::TypeOnly)
+    }
+
+    /// Effect sites whose target the query could not resolve statically.
+    ///
+    /// These are retained conservatively: an entry here proves the site was recorded, not dropped.
+    pub fn unresolved_effects(&self) -> impl Iterator<Item = &ReachabilityDependency> + '_ {
+        self.dependencies.iter().filter(|dependency| {
+            dependency.class == DependencyClass::Effect
+                && dependency.site == DependencySite::Unknown
+        })
+    }
+
     /// Return the retention chain from an artifact root to `id`, ordered from root to `id`.
     /// Returns an empty vector when `id` is unreachable.
     #[must_use]
@@ -320,6 +485,7 @@ pub fn program_reachability(program: &MirProgram, roots: &ArtifactRoots) -> MirR
 
     let mut reasons: BTreeMap<MirFunctionId, ReachabilityReason> = BTreeMap::new();
     let mut discovery_order = Vec::new();
+    let mut dependencies = Vec::new();
     let mut queue = VecDeque::new();
     let root_kind = roots.kind();
     for &root in roots.ids() {
@@ -342,6 +508,12 @@ pub fn program_reachability(program: &MirProgram, roots: &ArtifactRoots) -> MirR
             edges: Vec::new(),
         };
         collector.visit_function(caller);
+        let mut dependency_collector = DependencyCollector {
+            owner: caller_id,
+            seen: HashSet::new(),
+            out: &mut dependencies,
+        };
+        dependency_collector.function_body(caller);
         for (target, reason) in collector.edges {
             if let Entry::Vacant(slot) = reasons.entry(target) {
                 slot.insert(reason);
@@ -355,6 +527,7 @@ pub fn program_reachability(program: &MirProgram, roots: &ArtifactRoots) -> MirR
         roots: roots.clone(),
         reasons,
         discovery_order,
+        dependencies,
     }
 }
 
@@ -491,6 +664,384 @@ impl MirVisitor for EdgeCollector<'_> {
                     ));
                 }
             }
+        }
+    }
+}
+
+/// Classifies every reference of one retained body into effect, data, and type-only facts.
+///
+/// The traversal mirrors the structural order of [`crate::visit`] without resolving IDs or
+/// consulting a type/layout table, so the ledger stays deterministic and read-only. Unlike the
+/// visitor hooks, this walk carries its site, which is what distinguishes ordinary calls from
+/// failure-only, implicit-default, literal, and compile-time-only references.
+struct DependencyCollector<'a> {
+    owner: MirFunctionId,
+    seen: HashSet<(DependencyClass, DependencySite, DependencyTarget)>,
+    out: &'a mut Vec<ReachabilityDependency>,
+}
+
+impl DependencyCollector<'_> {
+    /// Record one fact, collapsing a repeat within this owner onto its first discovery.
+    fn push(&mut self, class: DependencyClass, site: DependencySite, target: DependencyTarget) {
+        if !self.seen.insert((class, site, target)) {
+            return;
+        }
+        self.out.push(ReachabilityDependency {
+            owner: self.owner,
+            class,
+            site,
+            target,
+        });
+    }
+
+    /// Classify declarations and every stored block of one retained body.
+    ///
+    /// Declaration types and all blocks are classified regardless of CFG reachability, matching
+    /// the conservative body scan that collected the retained edges.
+    fn function_body(&mut self, function: &MirFunction) {
+        for param in &function.params {
+            self.ty(&param.ty);
+        }
+        for local in &function.locals {
+            self.ty(&local.ty);
+        }
+        for temp in &function.temps {
+            self.ty(&temp.ty);
+        }
+        self.ty(&function.return_ty);
+        if let Some(error_ty) = &function.error_ty {
+            self.ty(error_ty);
+        }
+        for block in &function.blocks {
+            for statement in &block.statements {
+                self.statement(statement, DependencySite::Call);
+            }
+            self.terminator(&block.terminator);
+        }
+    }
+
+    /// A semantic type is compile-time only; a selected layout must be materialized.
+    fn ty(&mut self, ty: &MirType) {
+        self.push(
+            DependencyClass::TypeOnly,
+            DependencySite::Type,
+            DependencyTarget::Type(ty.semantic_id()),
+        );
+        if let Some(layout) = ty.layout_id() {
+            self.push(
+                DependencyClass::Data,
+                DependencySite::Type,
+                DependencyTarget::Layout(layout),
+            );
+        }
+    }
+
+    fn statement(&mut self, statement: &MirStatement, site: DependencySite) {
+        match &statement.kind {
+            MirStatementKind::Assign { place, value } => {
+                self.place(place, site);
+                self.value(value, site);
+            }
+            MirStatementKind::Call {
+                destination,
+                callee,
+                args,
+            } => {
+                if let Some(destination) = destination {
+                    self.place(destination, site);
+                }
+                self.callee(callee, site);
+                for arg in args {
+                    self.operand(arg, site);
+                }
+            }
+            MirStatementKind::RuntimeCall { destination, call } => {
+                if let Some(destination) = destination {
+                    self.place(destination, site);
+                }
+                self.runtime_call(call, site);
+            }
+            MirStatementKind::Construct {
+                destination,
+                aggregate,
+            } => {
+                self.place(destination, site);
+                self.aggregate(aggregate, site);
+            }
+        }
+    }
+
+    fn runtime_call(&mut self, call: &MirRuntimeCall, site: DependencySite) {
+        for arg in &call.args {
+            self.operand(arg, site);
+        }
+        match &call.intrinsic {
+            // Conversion-owned fallbacks live outside `args`: a recovery handler runs only on the
+            // failure path, and struct defaults are implicit lowering-supplied data.
+            MirIntrinsic::Convert(conversion) => {
+                self.ty(&conversion.source_ty);
+                self.ty(&conversion.target_ty);
+                if let Some(recovery) = &conversion.recovery {
+                    self.operand(recovery, DependencySite::Failure);
+                }
+                for defaults in &conversion.struct_defaults {
+                    for field in &defaults.fields {
+                        self.operand(&field.value, DependencySite::ImplicitDefault);
+                    }
+                }
+            }
+            MirIntrinsic::HostLaneLaunch(launch) => {
+                self.push(
+                    DependencyClass::Effect,
+                    site,
+                    DependencyTarget::Function(launch.body),
+                );
+            }
+            MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Custom {
+                remap, transform, ..
+            }) => {
+                self.push(
+                    DependencyClass::Effect,
+                    site,
+                    DependencyTarget::Function(*remap),
+                );
+                if let Some(transform) = transform {
+                    self.push(
+                        DependencyClass::Effect,
+                        site,
+                        DependencyTarget::Function(*transform),
+                    );
+                }
+            }
+            MirIntrinsic::CursorStream(stream) => {
+                self.push(
+                    DependencyClass::Effect,
+                    site,
+                    DependencyTarget::Definition(stream.callee),
+                );
+            }
+            MirIntrinsic::ThreadReduce(reduce_op) => {
+                for statement in &reduce_op.term_body {
+                    self.statement(statement, site);
+                }
+            }
+            // A tag check names a type to test; it retains no body and materializes no data.
+            MirIntrinsic::TypeCheck(type_check) => {
+                self.ty(&type_check.ty);
+            }
+            _ => {}
+        }
+        self.ty(&call.return_ty);
+    }
+
+    fn callee(&mut self, callee: &MirCallee, site: DependencySite) {
+        match callee {
+            MirCallee::Function(id) => {
+                self.push(
+                    DependencyClass::Effect,
+                    site,
+                    DependencyTarget::Function(*id),
+                );
+            }
+            MirCallee::Definition { source, type_args } => {
+                self.push(
+                    DependencyClass::Effect,
+                    site,
+                    DependencyTarget::Definition(*source),
+                );
+                // Instantiation arguments are compile-time facts: they retain no body.
+                for ty in type_args {
+                    self.ty(ty);
+                }
+            }
+            MirCallee::Closure(closure) => {
+                self.push(
+                    DependencyClass::Effect,
+                    site,
+                    DependencyTarget::Function(closure.function),
+                );
+                self.operand(&closure.environment, site);
+            }
+            MirCallee::Value(operand) => {
+                // An indirect callee the query cannot resolve statically is recorded, never
+                // dropped. A function constant operand still names its target precisely.
+                match operand {
+                    MirOperand::Constant(MirConstant::Function(id)) => self.push(
+                        DependencyClass::Effect,
+                        site,
+                        DependencyTarget::Function(*id),
+                    ),
+                    _ => self.push(
+                        DependencyClass::Effect,
+                        DependencySite::Unknown,
+                        DependencyTarget::Payload,
+                    ),
+                }
+                self.operand(operand, site);
+            }
+        }
+    }
+
+    fn value(&mut self, value: &MirValue, site: DependencySite) {
+        self.ty(&value.ty);
+        match &value.kind {
+            MirValueKind::Operand(operand) | MirValueKind::Unary { operand, .. } => {
+                self.operand(operand, site);
+            }
+            MirValueKind::Closure(closure) => {
+                self.push(
+                    DependencyClass::Effect,
+                    site,
+                    DependencyTarget::Function(closure.function),
+                );
+                self.operand(&closure.environment, site);
+            }
+            MirValueKind::TensorExtent { tensor, .. } => self.operand(tensor, site),
+            MirValueKind::Binary { lhs, rhs, .. } => {
+                self.operand(lhs, site);
+                self.operand(rhs, site);
+            }
+            MirValueKind::Option(op) => self.option(op, site),
+        }
+    }
+
+    fn operand(&mut self, operand: &MirOperand, site: DependencySite) {
+        match operand {
+            MirOperand::Place(place) => self.place(place, site),
+            MirOperand::Constant(constant) => self.constant(constant, site),
+            MirOperand::Temp(_) | MirOperand::Value(_) => {}
+        }
+    }
+
+    /// A function constant names code; every other constant is data the body materializes.
+    fn constant(&mut self, constant: &MirConstant, site: DependencySite) {
+        match constant {
+            MirConstant::Function(id) => {
+                self.push(
+                    DependencyClass::Effect,
+                    site,
+                    DependencyTarget::Function(*id),
+                );
+            }
+            MirConstant::ShapeSize { .. } => {
+                self.push(
+                    DependencyClass::Data,
+                    DependencySite::ShapeSize,
+                    DependencyTarget::Payload,
+                );
+            }
+            _ => self.push(
+                DependencyClass::Data,
+                DependencySite::Literal,
+                DependencyTarget::Payload,
+            ),
+        }
+    }
+
+    fn place(&mut self, place: &MirPlace, site: DependencySite) {
+        for projection in &place.projections {
+            if let MirProjection::Index(index) | MirProjection::ProvenIndex(index) = projection {
+                self.operand(index, site);
+            }
+        }
+    }
+
+    fn aggregate(&mut self, aggregate: &MirAggregate, site: DependencySite) {
+        self.ty(&aggregate.ty);
+        match &aggregate.fields {
+            MirAggregateFields::Ordered(items) => {
+                for item in items {
+                    match item {
+                        MirAggregateItem::Operand(operand) | MirAggregateItem::Spread(operand) => {
+                            self.operand(operand, site)
+                        }
+                    }
+                }
+            }
+            MirAggregateFields::Named(items) => {
+                for item in items {
+                    self.operand(&item.value, site);
+                }
+            }
+            MirAggregateFields::Keyed(items) => {
+                for item in items {
+                    self.operand(&item.key, site);
+                    self.operand(&item.value, site);
+                }
+            }
+        }
+    }
+
+    fn option(&mut self, op: &MirOptionOp, site: DependencySite) {
+        match op {
+            MirOptionOp::Some(operand)
+            | MirOptionOp::IsNil(operand)
+            | MirOptionOp::IsNotNil(operand)
+            | MirOptionOp::Unwrap { value: operand, .. } => self.operand(operand, site),
+            MirOptionOp::Coalesce { value, fallback } => {
+                self.operand(value, site);
+                self.operand(fallback, site);
+            }
+            MirOptionOp::Chain { base, link } => {
+                self.operand(base, site);
+                self.option_chain(link, site);
+            }
+            MirOptionOp::None => {}
+        }
+    }
+
+    fn option_chain(&mut self, link: &MirOptionChainLink, site: DependencySite) {
+        match link {
+            MirOptionChainLink::Field(_) | MirOptionChainLink::VariantField { .. } => {}
+            MirOptionChainLink::Index(index) => self.operand(index, site),
+            MirOptionChainLink::Call { callee, args } => {
+                self.callee(callee, site);
+                for arg in args {
+                    self.operand(arg, site);
+                }
+            }
+        }
+    }
+
+    fn terminator(&mut self, terminator: &MirTerminator) {
+        match &terminator.kind {
+            MirTerminatorKind::Return(Some(value)) => {
+                self.operand(value, DependencySite::Call);
+            }
+            // An alternate-exit payload is materialized only when the failure path runs.
+            MirTerminatorKind::ReturnError(value) => {
+                self.operand(value, DependencySite::Failure);
+            }
+            MirTerminatorKind::Switch { value, cases, .. } => {
+                self.operand(value, DependencySite::Call);
+                for case in cases {
+                    self.constant(&case.value, DependencySite::Call);
+                }
+            }
+            MirTerminatorKind::TryCall {
+                destination,
+                callee,
+                args,
+                error_place,
+                ..
+            } => {
+                if let Some(destination) = destination {
+                    self.place(destination, DependencySite::Call);
+                }
+                self.callee(callee, DependencySite::Call);
+                for arg in args {
+                    self.operand(arg, DependencySite::Call);
+                }
+                // The error place is only written on the failure path; its index projections are
+                // failure-only dependencies.
+                self.place(error_place, DependencySite::Failure);
+            }
+            MirTerminatorKind::Branch { condition, .. } => {
+                self.operand(condition, DependencySite::Call);
+            }
+            MirTerminatorKind::Return(None)
+            | MirTerminatorKind::Goto(_)
+            | MirTerminatorKind::Unreachable => {}
         }
     }
 }

@@ -1,6 +1,8 @@
-Pin library export roots with characterization tests
+Classify observable MIR reachability dependencies
 
-Record the declared-entry facade surface, the entryless three-root
-inventory, and the invalid-archive asymmetry as regression tests, plus a
-design note comparing root options for a future operator decision. No
-manifest syntax, default selection, or export semantics change.
+Extend the read-only MIR reachability query with a deterministic ledger that
+separates retained code from materialized data and compile-time-only type
+facts, seeds effect-only roots, and keeps failure, implicit-default, and
+unresolved effect sites visible. The package prune scanner now also reads
+conversion recovery and struct-default operands so it no longer drops those
+observable dependencies.

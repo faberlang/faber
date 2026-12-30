@@ -749,6 +749,19 @@ fn scan_statement_references(statement: &MirStatement, scan: &mut MirReferenceSc
             for arg in &call.args {
                 scan_operand_references(arg, scan);
             }
+            // Conversion-owned fallbacks live outside `args`: a recovery handler runs on the
+            // failure path and struct defaults are implicit lowering-supplied operands, so both
+            // are observable dependencies this scan must keep.
+            if let MirIntrinsic::Convert(conversion) = &call.intrinsic {
+                if let Some(recovery) = &conversion.recovery {
+                    scan_operand_references(recovery, scan);
+                }
+                for defaults in &conversion.struct_defaults {
+                    for field in &defaults.fields {
+                        scan_operand_references(&field.value, scan);
+                    }
+                }
+            }
             if let MirIntrinsic::HostLaneLaunch(launch) = &call.intrinsic {
                 scan.functions.push(launch.body);
             }

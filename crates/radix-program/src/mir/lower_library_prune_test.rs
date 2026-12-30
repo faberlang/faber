@@ -632,3 +632,96 @@ fn shared_reachability_matches_package_library_prune_on_equivalent_inputs() {
     assert!(!pkg_cursor_sources.contains(&109));
     assert!(shared_cursor_sources.contains(&109));
 }
+
+#[test]
+fn package_prune_keeps_conversion_default_and_recovery_dependencies() {
+    use radix_mir::{
+        ArtifactRoots, DependencyClass, DependencySite, DependencyTarget, MirConversion,
+        MirConversionFlavor, MirIntrinsic, MirNamedOperand, MirRuntimeCall, MirStructFieldDefaults,
+        program_reachability,
+    };
+    use radix_module::lexer::{Span, Symbol};
+    use std::collections::BTreeSet;
+
+    let span = Span::default();
+    let conversion = MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: None,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: MirType::semantic(TypeId(0)),
+                    target_ty: MirType::semantic(TypeId(0)),
+                    params: Vec::new(),
+                    // Failure-only recovery handler: function 2.
+                    recovery: Some(MirOperand::Constant(MirConstant::Function(MirFunctionId(
+                        2,
+                    )))),
+                    recovery_block: None,
+                    // Implicit struct default: function 1, which no source syntax names.
+                    struct_defaults: vec![MirStructFieldDefaults {
+                        def_id: DefId(602),
+                        fields: vec![MirNamedOperand {
+                            name: Symbol(0),
+                            value: MirOperand::Constant(MirConstant::Function(MirFunctionId(1))),
+                        }],
+                    }],
+                }),
+                args: Vec::new(),
+                return_ty: MirType::semantic(TypeId(0)),
+            },
+        },
+        span,
+    };
+
+    // Exported fn 0 (DefId 600) reaches only its conversion default (1) and recovery (2);
+    // helper 3 is unrelated and must still be dropped.
+    let program = MirProgram {
+        functions: vec![
+            reachability_function(0, 600, vec![conversion]),
+            reachability_function(1, 601, Vec::new()),
+            reachability_function(2, 602, Vec::new()),
+            reachability_function(3, 603, Vec::new()),
+        ],
+    };
+
+    let mut libraries = vec![reachability_library(program.functions.clone(), Vec::new())];
+    let mut seed = HashSet::from([DefId(600)]);
+    prune_unreachable_library_functions(&mut libraries, &mut seed);
+    let pkg_sources: BTreeSet<u32> = libraries[0]
+        .program
+        .functions
+        .iter()
+        .filter_map(|function| function.source.map(|source| source.0))
+        .collect();
+    assert_eq!(pkg_sources, BTreeSet::from([600, 601, 602]));
+
+    let shared = program_reachability(
+        &program,
+        &ArtifactRoots::library_exports_for_defs(&program, [DefId(600)]),
+    );
+    let shared_sources: BTreeSet<u32> = shared
+        .reachable_ids()
+        .filter_map(|id| {
+            program
+                .functions
+                .iter()
+                .find(|function| function.id == id)
+                .and_then(|function| function.source.map(|source| source.0))
+        })
+        .collect();
+    assert_eq!(shared_sources, pkg_sources);
+    // Both scanners classify the same dependency sites, so neither drops the default or the
+    // failure-only recovery handler.
+    assert!(shared.dependencies().iter().any(|dependency| {
+        dependency.class == DependencyClass::Effect
+            && dependency.site == DependencySite::ImplicitDefault
+            && dependency.target == DependencyTarget::Function(MirFunctionId(1))
+    }));
+    assert!(shared.dependencies().iter().any(|dependency| {
+        dependency.class == DependencyClass::Effect
+            && dependency.site == DependencySite::Failure
+            && dependency.target == DependencyTarget::Function(MirFunctionId(2))
+    }));
+}
