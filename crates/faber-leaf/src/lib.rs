@@ -33,6 +33,8 @@ pub mod channel;
 pub mod clock;
 /// SQLite sessions, prepared statements, transactions, and structured database faults for `db:*`.
 pub mod db;
+/// Generic monotonic min-heap deadline scheduler shared by native reactors.
+pub(crate) mod deadline_heap;
 /// Seedable random draws and OS-backed bytes/UUIDs for `aleator:*`.
 pub mod entropy;
 /// Filesystem and lexical path operations for `solum:*`, including owned file readers.

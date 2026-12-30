@@ -1,5 +1,5 @@
 use super::*;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[test]
 fn slab_insert_reuse_token_pack_and_generation_wrap() {

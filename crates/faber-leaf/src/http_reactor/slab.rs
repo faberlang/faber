@@ -1,13 +1,9 @@
-//! Dense O(1) generational slab, per-shard min-heap deadline timer with stale-entry
-//! filtering, and shrink-on-drain byte buffer queue.
+//! Dense O(1) generational slab, HTTP deadline-heap type alias over
+//! [`crate::deadline_heap::DeadlineHeap`], and shrink-on-drain byte buffer queue.
 
 #[cfg(test)]
 #[path = "slab_test.rs"]
 mod tests;
-
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
-use std::time::Instant;
 
 /// Capacity threshold above which empty/idle buffers release their heap allocation.
 pub(crate) const IDLE_SHRINK_THRESHOLD: usize = 64 * 1024;
@@ -201,120 +197,8 @@ pub(crate) enum TimerKind {
     Close,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct HeapEntry {
-    deadline: Instant,
-    token: u64,
-    kind: TimerKind,
-    version: u64,
-}
-
-/// Per-shard min-heap deadline timer with O(1) amortized cancel and reschedule
-/// via per-entry version counters.
-pub(crate) struct DeadlineHeap {
-    heap: BinaryHeap<Reverse<HeapEntry>>,
-    active: HashMap<(u64, TimerKind), (u64, Instant)>,
-    next_version: u64,
-}
-
-impl Default for DeadlineHeap {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl DeadlineHeap {
-    /// Create an empty timer heap.
-    pub(crate) fn new() -> Self {
-        Self {
-            heap: BinaryHeap::new(),
-            active: HashMap::new(),
-            next_version: 1,
-        }
-    }
-
-    /// Number of currently active (non-canceled) timers.
-    pub(crate) fn len(&self) -> usize {
-        self.active.len()
-    }
-
-    /// Whether there are no active timers.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.active.is_empty()
-    }
-
-    /// Schedule or replace the deadline for `(token, kind)`.
-    pub(crate) fn schedule(&mut self, token: u64, kind: TimerKind, deadline: Instant) {
-        let version = self.next_version;
-        self.next_version = self.next_version.wrapping_add(1).max(1);
-        self.active.insert((token, kind), (version, deadline));
-        self.heap.push(Reverse(HeapEntry {
-            deadline,
-            token,
-            kind,
-            version,
-        }));
-        let compact_floor = self.active.len().saturating_mul(4).max(1024);
-        if self.heap.len() > compact_floor {
-            self.compact();
-        }
-    }
-
-    /// Cancel the active timer for `(token, kind)` in O(1) time.
-    pub(crate) fn cancel(&mut self, token: u64, kind: TimerKind) {
-        self.active.remove(&(token, kind));
-    }
-
-    /// Peek the earliest live deadline, discarding stale canceled entries at the top.
-    pub(crate) fn next_deadline(&mut self) -> Option<Instant> {
-        while let Some(Reverse(entry)) = self.heap.peek().copied() {
-            if self.is_live(&entry) {
-                return Some(entry.deadline);
-            }
-            self.heap.pop();
-        }
-        None
-    }
-
-    /// Pop all live timers whose deadline is `<= now`.
-    pub(crate) fn pop_expired(&mut self, now: Instant) -> Vec<(u64, TimerKind)> {
-        let mut expired = Vec::new();
-        while let Some(Reverse(entry)) = self.heap.peek().copied() {
-            if !self.is_live(&entry) {
-                self.heap.pop();
-                continue;
-            }
-            if entry.deadline > now {
-                break;
-            }
-            self.heap.pop();
-            self.active.remove(&(entry.token, entry.kind));
-            expired.push((entry.token, entry.kind));
-        }
-        expired
-    }
-
-    fn is_live(&self, entry: &HeapEntry) -> bool {
-        self.active
-            .get(&(entry.token, entry.kind))
-            .is_some_and(|&(ver, dl)| ver == entry.version && dl == entry.deadline)
-    }
-
-    fn compact(&mut self) {
-        self.heap = self
-            .active
-            .iter()
-            .map(|(&(token, kind), &(version, deadline))| {
-                Reverse(HeapEntry {
-                    deadline,
-                    token,
-                    kind,
-                    version,
-                })
-            })
-            .collect();
-    }
-}
+/// Per-shard HTTP deadline heap keyed by reactor token and [`TimerKind`].
+pub(crate) type DeadlineHeap = crate::deadline_heap::DeadlineHeap<u64, TimerKind>;
 
 /// Release heap backing memory when `buf` is empty and its capacity exceeds `threshold`.
 pub(crate) fn shrink_idle_buf(buf: &mut Vec<u8>, threshold: usize) {
