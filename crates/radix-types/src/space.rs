@@ -3954,7 +3954,8 @@ fn map_wide_decode_error(err: WideSpaceDecodeError) -> SpaceDecodeError {
             limit,
         },
         WideSpaceDecodeError::PositionOutOfRange { .. }
-        | WideSpaceDecodeError::OrdinalOutOfRange { .. } => SpaceDecodeError::Overflow,
+        | WideSpaceDecodeError::OrdinalOutOfRange { .. }
+        | WideSpaceDecodeError::AxisIndexOutOfRange { .. } => SpaceDecodeError::Overflow,
     }
 }
 
@@ -6187,6 +6188,6 @@ fn predicate_has_conjunct(source: &SpacePredicateExpr, target: &SpacePredicateEx
 #[path = "space_wide.rs"]
 mod wide;
 pub use wide::{
-    SpaceWideCoordinateCodec, SpaceWideDenseLayout, WideDecodedSpacePoint, WideDensePosition,
-    WideMemberOrdinal, WideSpaceDecodeError,
+    SpaceWideCoordinateCodec, SpaceWideDenseLayout, SpaceWideExtentLayout, WideDecodedSpacePoint,
+    WideDensePosition, WideMemberOrdinal, WideSpaceDecodeError,
 };

@@ -985,6 +985,13 @@ fn inverse_exceeds_budget() {
     let inf ord ← BigMap.ordinal(cfg.big_map)
     assert ord ≽ 0
 }
+
+fn config_inverse_exceeds_budget() {
+    let point<BigMap> cls ← fn (point<BigBool> p) ∴ when p.flag then Bit[1] else Bit[0]
+    let point<BigConfig> cfg ← point<BigConfig> { rule ← Rule[2], big_map ← cls }
+    let inf ord ← BigConfig.ordinal(cfg)
+    assert ord ≽ 0
+}
 "#,
     );
 
@@ -1025,37 +1032,368 @@ fn inverse_exceeds_budget() {
         err.contains("closure evaluation exceeds"),
         "expected inverse budget trap, got: {err}"
     );
+
+    let config_inverse_exceeds_budget = find_mir_function(&lowered, "config_inverse_exceeds_budget");
+    let err = crate::clif_jit_test::run_clif_jit_function_catch_abort(
+        &lowered.validated,
+        &lowered.interner,
+        config_inverse_exceeds_budget.id,
+    )
+    .expect_err("BigConfig.ordinal on a 400-input closure must trap at the inverse budget");
+    assert!(
+        err.contains("closure evaluation exceeds"),
+        "expected inverse budget trap, got: {err}"
+    );
 }
 
 #[test]
-fn mapping_coordinate_wide_ordinal_lookup_and_position_decline_cleanly() {
-    let lookup_err = try_lower_source_to_mir(
+fn mapping_coordinate_small_ring_product_exhausted() {
+    let lowered = lower_source_to_mir(
         r#"
 space Bit {
     axis bool value ∈ [false, true]
 }
 
-space Rule = Bit → Bit
+space Rule1 = Bit → Bit
 
-space Config {
-    axis point<Rule> rule ∈ Rule
+space Pair2 {
+    axis bool a ∈ [false, true]
+    axis bool b ∈ [false, true]
+}
+
+space Rule2 = Pair2 → Bit
+
+space Pair {
+    axis point<Rule2> r ∈ Rule2
+    axis unsigned k ∈ 0 ‥ 3
+}
+
+space Ring {
+    axis point<Rule1> first ∈ Rule1
+    axis point<Rule1> second ∈ Rule1
 }
 
 fn demo() {
-    let point<Config> cfg ← Config[0]
-    assert cfg.rule(Bit[0]) ≡ Bit[0]
+    assert Pair.length() ≡ 48
+    assert Pair.capacity() ≡ 48
+    for range 0 ‥ 48 let i {
+        let point<Pair> p ← Pair[i]
+        let signed r_ord ← i / 3
+        let signed k_exp ← i % 3
+        assert p.k ≡ k_exp
+        assert Pair.ordinal(p) ≡ i
+        assert p.ordinal() ≡ i
+        assert Pair.indices(p) ≡ [r_ord, k_exp]
+        assert p.r(Pair2[0]) ≡ Bit[(r_ord / 8) % 2]
+        assert p.r(Pair2[1]) ≡ Bit[(r_ord / 4) % 2]
+        assert p.r(Pair2[2]) ≡ Bit[(r_ord / 2) % 2]
+        assert p.r(Pair2[3]) ≡ Bit[r_ord % 2]
+        let point<Rule2> r ← p.r
+        assert Rule2.ordinal(r) ≡ r_ord
+    }
+
+    assert Ring.length() ≡ 16
+    assert Ring.capacity() ≡ 16
+    for range 0 ‥ 16 let i {
+        let point<Ring> q ← Ring[i]
+        let signed a_ord ← i / 4
+        let signed b_ord ← i % 4
+        assert q.first(Bit[0]) ≡ Bit[(a_ord / 2) % 2]
+        assert q.first(Bit[1]) ≡ Bit[a_ord % 2]
+        assert q.second(Bit[0]) ≡ Bit[(b_ord / 2) % 2]
+        assert q.second(Bit[1]) ≡ Bit[b_ord % 2]
+        assert Ring.ordinal(q) ≡ i
+        assert q.ordinal() ≡ i
+        assert Ring.indices(q) ≡ [a_ord, b_ord]
+    }
+
+    let point<Rule1> id_rule ← fn (point<Bit> b) ∴ b
+    let point<Ring> mixed ← point<Ring> { first ← id_rule, second ← Rule1[2] }
+    assert Ring.ordinal(mixed) ≡ 6
+    assert mixed.ordinal() ≡ 6
+    assert mixed.first(Bit[0]) ≡ Bit[0]
+    assert mixed.first(Bit[1]) ≡ Bit[1]
+    assert mixed.second(Bit[0]) ≡ Bit[1]
+    assert mixed.second(Bit[1]) ≡ Bit[0]
+}
+"#,
+    );
+
+    let demo = find_mir_function(&lowered, "demo");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
+}
+
+#[test]
+fn mapping_coordinate_wide_224_bit_round_trip_and_traps() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+space Worker {
+    axis unsigned team ∈ 0 ‥ 4
+    axis unsigned slot ∈ 0 ‥ 8
+}
+
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+    with sender.team ≡ receiver.team
+    without sender.slot ≡ receiver.slot
+}
+
+space Topology = Link → Bit
+
+space Config {
+    axis point<Topology> topology ∈ Topology
+    axis unsigned mode ∈ 0 ‥ 4
+}
+
+space ConfigRev {
+    axis unsigned mode ∈ 0 ‥ 4
+    axis point<Topology> topology ∈ Topology
+}
+
+fn pow2(signed n) → inf {
+    mut inf acc ← 1
+    for range 0 ‥ n let i {
+        acc ← acc * 2
+    }
+    return acc
+}
+
+fn demo() {
+    let inf two_128 ← pow2(128)
+    let inf two_223 ← pow2(223)
+    let inf two_224 ← two_223 * 2
+    let inf cap ← two_224 * 4
+
+    assert Config.capacity() ≡ cap
+    assert Config.length() ≡ cap
+
+    let point<Link> l0 ← Link[0]
+    let point<Link> l95 ← Link[95]
+    let point<Link> l223 ← Link[223]
+
+    # Low ordinals: 0, 1, 3
+    let point<Config> c0 ← Config[0]
+    assert c0.mode ≡ 0
+    assert c0.topology(l0) ≡ Bit[0]
+    assert c0.topology(l95) ≡ Bit[0]
+    assert c0.topology(l223) ≡ Bit[0]
+    assert Config.ordinal(c0) ≡ 0
+    assert c0.ordinal() ≡ 0
+
+    let point<Config> c1 ← Config[1]
+    assert c1.mode ≡ 1
+    assert c1.topology(l0) ≡ Bit[0]
+    assert c1.topology(l223) ≡ Bit[0]
+    assert Config.ordinal(c1) ≡ 1
+    assert c1.ordinal() ≡ 1
+
+    let point<Config> c3 ← Config[3]
+    assert c3.mode ≡ 3
+    assert c3.topology(l0) ≡ Bit[0]
+    assert c3.topology(l223) ≡ Bit[0]
+    assert Config.ordinal(c3) ≡ 3
+    assert c3.ordinal() ≡ 3
+
+    # High-bit ordinal: (2^128 + 1) * 4 + 1 (bit 128 -> key 223 - 128 = 95, bit 0 -> key 223)
+    let inf mid_ord ← (two_128 + 1) * 4 + 1
+    let point<Config> cmid ← Config[mid_ord]
+    assert cmid.mode ≡ 1
+    assert cmid.topology(l0) ≡ Bit[0]
+    assert cmid.topology(l95) ≡ Bit[1]
+    assert cmid.topology(l223) ≡ Bit[1]
+    assert Config.ordinal(cmid) ≡ mid_ord
+    assert cmid.ordinal() ≡ mid_ord
+
+    # High-bit ordinal: 2^223 * 4 + 2 (MSB bit 223 -> key 0)
+    let inf hi_ord ← two_223 * 4 + 2
+    let point<Config> chi ← Config[hi_ord]
+    assert chi.mode ≡ 2
+    assert chi.topology(l0) ≡ Bit[1]
+    assert chi.topology(l95) ≡ Bit[0]
+    assert chi.topology(l223) ≡ Bit[0]
+    assert Config.ordinal(chi) ≡ hi_ord
+    assert chi.ordinal() ≡ hi_ord
+
+    # Last legal ordinal: 4 * 2^224 - 1
+    let inf last_ord ← cap - 1
+    let point<Config> clast ← Config[last_ord]
+    assert clast.mode ≡ 3
+    assert clast.topology(l0) ≡ Bit[1]
+    assert clast.topology(l95) ≡ Bit[1]
+    assert clast.topology(l223) ≡ Bit[1]
+    assert Config.ordinal(clast) ≡ last_ord
+    assert clast.ordinal() ≡ last_ord
+
+    # Reversed axis order [mode, topology]
+    let inf rev_ord ← 2 * two_224 + two_223 + 1
+    let point<ConfigRev> crev ← ConfigRev[rev_ord]
+    assert crev.mode ≡ 2
+    assert crev.topology(l0) ≡ Bit[1]
+    assert crev.topology(l95) ≡ Bit[0]
+    assert crev.topology(l223) ≡ Bit[1]
+    assert ConfigRev.ordinal(crev) ≡ rev_ord
+    assert crev.ordinal() ≡ rev_ord
+
+    # Direct application of a closure-backed topology inside Config remains usable
+    let point<Topology> const_one ← fn (point<Link> l) ∴ Bit[1]
+    let point<Config> c_cls ← point<Config> { topology ← const_one, mode ← 2 }
+    assert c_cls.mode ≡ 2
+    assert c_cls.topology(l0) ≡ Bit[1]
+    assert c_cls.topology(l223) ≡ Bit[1]
+}
+
+fn config_neg() {
+    let point<Config> bad ← Config[-1]
+    assert bad.mode ≡ 0
+}
+
+fn config_oob() {
+    let inf cap ← pow2(224) * 4
+    let point<Config> bad ← Config[cap]
+    assert bad.mode ≡ 0
+}
+
+fn topo_neg() {
+    let point<Topology> bad ← Topology[-1]
+    assert bad(Link[0]) ≡ Bit[0]
+}
+
+fn topo_oob() {
+    let inf cap ← pow2(224)
+    let point<Topology> bad ← Topology[cap]
+    assert bad(Link[0]) ≡ Bit[0]
+}
+
+fn make_cfg_mode(unsigned m) → point<Config> {
+    return point<Config> { topology ← Topology[0], mode ← m }
+}
+
+fn bad_mode() {
+    let point<Config> bad ← make_cfg_mode(4)
+    assert bad.mode ≡ 0
+}
+
+fn topo_closure_inverse() {
+    let point<Topology> const_one ← fn (point<Link> l) ∴ Bit[1]
+    let point<Config> cfg ← point<Config> { topology ← const_one, mode ← 1 }
+    let inf ord ← Config.ordinal(cfg)
+    assert ord ≽ 0
+}
+"#,
+    );
+
+    let demo = find_mir_function(&lowered, "demo");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
+
+    for name in ["config_neg", "config_oob", "topo_neg", "topo_oob", "bad_mode"] {
+        let func = find_mir_function(&lowered, name);
+        let result =
+            crate::clif_jit_test::run_clif_jit_function_catch_abort(&lowered.validated, &lowered.interner, func.id);
+        assert!(result.is_err(), "{name} must trap cleanly at runtime");
+    }
+
+    let topo_closure_inverse = find_mir_function(&lowered, "topo_closure_inverse");
+    let err = crate::clif_jit_test::run_clif_jit_function_catch_abort(
+        &lowered.validated,
+        &lowered.interner,
+        topo_closure_inverse.id,
+    )
+    .expect_err("Config.ordinal on closure-backed Topology must trap at inverse budget");
+    assert!(
+        err.contains("closure evaluation exceeds"),
+        "expected inverse budget trap, got: {err}"
+    );
+}
+
+#[test]
+fn mapping_coordinate_wide_refusals_are_explicit() {
+    let iter_err = try_lower_source_to_mir(
+        r#"
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+space Worker {
+    axis unsigned team ∈ 0 ‥ 4
+    axis unsigned slot ∈ 0 ‥ 8
+}
+
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+    with sender.team ≡ receiver.team
+    without sender.slot ≡ receiver.slot
+}
+
+space Topology = Link → Bit
+
+space Config {
+    axis point<Topology> topology ∈ Topology
+    axis unsigned mode ∈ 0 ‥ 4
+}
+
+fn demo() {
+    mut unsigned n ← 0
+    for from Config let cfg {
+        n ← n + 1
+    }
+    assert n ≡ 0
 }
 "#,
         crate::lower::MirLoweringOptions::default(),
     )
-    .expect_err("Config[0] with mapping coordinate axis must decline for #4415");
+    .expect_err("for from Config over wide mapping space must decline cleanly");
     assert!(
-        format!("{lookup_err:?}").contains("mapping coordinate axis lookup")
-            || format!("{lookup_err:?}").contains("space lookup requires a concrete domain"),
-        "unexpected lookup error: {lookup_err:?}"
+        format!("{iter_err:?}").contains("space traversal on host requires rectangular capacity"),
+        "unexpected traversal error: {iter_err:?}"
     );
 
-    let ordinal_err = try_lower_source_to_mir(
+    let indices_err = try_lower_source_to_mir(
+        r#"
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+space Worker {
+    axis unsigned team ∈ 0 ‥ 4
+    axis unsigned slot ∈ 0 ‥ 8
+}
+
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+    with sender.team ≡ receiver.team
+    without sender.slot ≡ receiver.slot
+}
+
+space Topology = Link → Bit
+
+space Config {
+    axis point<Topology> topology ∈ Topology
+    axis unsigned mode ∈ 0 ‥ 4
+}
+
+fn demo() {
+    let point<Config> cfg ← Config[0]
+    assert Config.indices(cfg) ≡ [0, 0]
+}
+"#,
+        crate::lower::MirLoweringOptions::default(),
+    )
+    .expect_err("Config.indices on wide mapping digit must decline cleanly");
+    assert!(
+        format!("{indices_err:?}").contains("mapping coordinate axis index exceeds host index range"),
+        "unexpected indices error: {indices_err:?}"
+    );
+
+    let filtered_lookup_err = try_lower_source_to_mir(
         r#"
 space Bit {
     axis bool value ∈ [false, true]
@@ -1063,22 +1401,50 @@ space Bit {
 
 space Rule = Bit → Bit
 
-space Config {
+space FilteredConfig {
     axis point<Rule> rule ∈ Rule
+    axis unsigned mode ∈ 0 ‥ 4
+    with mode ≺ 2
 }
 
 fn demo() {
-    let point<Config> cfg ← point<Config> { rule ← Rule[0] }
-    let unsigned ord ← Config.ordinal(cfg)
+    let point<FilteredConfig> cfg ← FilteredConfig[0]
+    assert cfg.mode ≡ 0
+}
+"#,
+        crate::lower::MirLoweringOptions::default(),
+    )
+    .expect_err("filtered lookup with mapping axis must decline cleanly");
+    assert!(
+        format!("{filtered_lookup_err:?}").contains("filtered space lookup with mapping coordinate axis"),
+        "unexpected filtered lookup error: {filtered_lookup_err:?}"
+    );
+
+    let filtered_ordinal_err = try_lower_source_to_mir(
+        r#"
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+space Rule = Bit → Bit
+
+space FilteredConfig {
+    axis point<Rule> rule ∈ Rule
+    axis unsigned mode ∈ 0 ‥ 4
+    with mode ≺ 2
+}
+
+fn demo() {
+    let point<FilteredConfig> cfg ← point<FilteredConfig> { rule ← Rule[0], mode ← 0 }
+    let signed ord ← FilteredConfig.ordinal(cfg)
     assert ord ≡ 0
 }
 "#,
         crate::lower::MirLoweringOptions::default(),
     )
-    .expect_err("Config.ordinal(cfg) with mapping coordinate axis must decline for #4415");
+    .expect_err("filtered ordinal with mapping axis must decline cleanly");
     assert!(
-        format!("{ordinal_err:?}").contains("mapping coordinate axis position")
-            || format!("{ordinal_err:?}").contains("space point query requires a concrete dense layout"),
-        "unexpected ordinal error: {ordinal_err:?}"
+        format!("{filtered_ordinal_err:?}").contains("filtered space point query with mapping coordinate axis"),
+        "unexpected filtered ordinal error: {filtered_ordinal_err:?}"
     );
 }
