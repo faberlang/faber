@@ -833,7 +833,7 @@ impl MirLowerer<'_> {
                     tier: KernelTier::Default,
                     prelaunch: None,
                     symbol_suffix: None,
-                    hidden_size_start: None,
+                    hidden_size_start: parts.hidden_size_start,
                 },
             );
             self.carried_seeds
