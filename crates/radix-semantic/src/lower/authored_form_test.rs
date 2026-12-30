@@ -376,7 +376,8 @@ fn tuple_labels_ride_the_form_and_by_label_reads_record_their_label() {
             HirTypeFormArg::Size(_)
             | HirTypeFormArg::Name(_)
             | HirTypeFormArg::Range(_)
-            | HirTypeFormArg::Policy(_) => None,
+            | HirTypeFormArg::Policy(_)
+            | HirTypeFormArg::Space(_) => None,
         })
         .collect();
     assert_eq!(labels, vec![Some("gx".to_owned()), Some("gw".to_owned())]);

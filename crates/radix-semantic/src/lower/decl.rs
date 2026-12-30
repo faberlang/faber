@@ -1406,15 +1406,30 @@ impl Lowerer<'_> {
             })
             .collect();
         self.check_readonly_params(qualifiers.is_readonly, &params, &method.params);
-        let err_ty = method.err.as_ref().map(|ty| self.lower_signature_type(ty));
-        let err_ty = self.types.inhabited_error_channel(err_ty);
+        self.signature_type_nesting += 1;
+        let ret_ty = method.ret.as_ref().map(|ty| {
+            self.lower_authored_type(
+                radix_hir::HirTypeSite {
+                    owner: HirOwnerRef::Def(def_id),
+                    slot: HirTypeSlot::Return,
+                },
+                ty,
+                false,
+                true,
+            )
+        });
+        let err_ty = method
+            .err
+            .as_ref()
+            .and_then(|ty| self.lower_authored_error_type(HirOwnerRef::Def(def_id), ty));
+        self.signature_type_nesting -= 1;
         HirInterfaceMethod {
             def_id,
             availability,
             name: method.name.name,
             // Interface signatures keep the declared name; aliases are binding-only.
             params,
-            ret_ty: method.ret.as_ref().map(|ty| self.lower_signature_type(ty)),
+            ret_ty,
             err_ty,
             posture,
             is_capturing: false,

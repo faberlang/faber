@@ -10,13 +10,16 @@ fn sexp_variant_arities_are_checked_before_reading_fields() {
             "{text}"
         );
     }
+    let types = radix_types::TypeTable::new();
     for text in [
         "(form 0 (semantic) (args) nil)",
         "(form 0 infer (args (range)) nil)",
         "(form 0 infer (args (name 0 1)) nil)",
+        "(form 0 infer (args (space)) nil)",
+        "(form 0 infer (args (space 0 1)) nil)",
     ] {
         assert!(
-            read_type_form(&parse_text(text).unwrap(), &mut interner).is_err(),
+            read_type_form(&parse_text(text).unwrap(), &mut interner, &types).is_err(),
             "{text}"
         );
     }

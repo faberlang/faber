@@ -2867,7 +2867,22 @@ impl Lowerer<'_> {
         } else if let radix_syntax::TypeExprKind::Point(space_expr) = &verte.ty.kind
             && let radix_syntax::ExprKind::Object(object) = &verte.expr.kind
         {
-            let space = self.lower_space_expr_for_point(space_expr);
+            // Reuse the `HirSpaceExpr` captured while lowering `target` so inline
+            // constraints are never lowered twice or emit duplicate diagnostics.
+            let captured_space = self
+                .presentation
+                .authored_types
+                .last()
+                .filter(|record| {
+                    record.site.owner == radix_hir::HirOwnerRef::Hir(owner)
+                        && record.site.slot == radix_hir::HirTypeSlot::AscriptionTarget
+                })
+                .and_then(|record| match record.form.args.as_slice() {
+                    [radix_hir::HirTypeFormArg::Space(space)] => Some((**space).clone()),
+                    _ => None,
+                });
+            let space =
+                captured_space.unwrap_or_else(|| self.lower_space_expr_for_point(space_expr));
             let fields = object
                 .fields
                 .iter()

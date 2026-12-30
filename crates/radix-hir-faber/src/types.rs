@@ -1914,6 +1914,20 @@ impl super::FaberCodegen<'_> {
                 }
                 Ok(signature)
             }
+            Type::Point(_) => {
+                let punctum = surface.contextual_keyword(radix_lexer::KeywordId::Punctum);
+                match form.args.as_slice() {
+                    [HirTypeFormArg::Space(space)] => {
+                        let mut writer = radix_codegen_shared::CodeWriter::new();
+                        self.write_space_expr(space, names, surface, &mut writer);
+                        Ok(format!("{punctum}<{}>", writer.finish()))
+                    }
+                    [] => Ok(self.type_to_faber(form.ty, names, surface)),
+                    _ => Err(malformed_type_form(
+                        "point type form expects a single space argument".to_owned(),
+                    )),
+                }
+            }
             Type::Func(_)
             | Type::Union(_)
             | Type::Intersection(_)
@@ -1924,7 +1938,6 @@ impl super::FaberCodegen<'_> {
             | Type::Enum(_)
             | Type::Interface(_)
             | Type::Space(_)
-            | Type::Point(_)
             | Type::Infer(_)
             | Type::InferUnion(_)
             | Type::MarkerHole { .. } => {
@@ -1966,6 +1979,9 @@ impl super::FaberCodegen<'_> {
                 HirTypeFormArg::Policy(policy) => {
                     Ok(self.generic_policy_arg_to_faber(*policy, surface))
                 }
+                HirTypeFormArg::Space(_) => Err(malformed_type_form(
+                    "space argument is only valid inside a point type form".to_owned(),
+                )),
             })
             .collect()
     }
@@ -2076,7 +2092,8 @@ impl super::FaberCodegen<'_> {
                 HirTypeFormArg::Size(_)
                 | HirTypeFormArg::Name(_)
                 | HirTypeFormArg::Range(_)
-                | HirTypeFormArg::Policy(_) => spelling,
+                | HirTypeFormArg::Policy(_)
+                | HirTypeFormArg::Space(_) => spelling,
             })
             .collect())
     }

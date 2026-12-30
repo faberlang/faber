@@ -1044,7 +1044,8 @@ pub struct FunctionProvenanceTableWire {
 /// Version 169 adds `is_arena` to `HirFunction` flags in the FHIR sexp wire format.
 /// Version 170 serializes space declarations, space expressions, `PointConstruct`, and `Type::Space` / `Type::Point`.
 /// Version 172 carries space map positional bindings and the checked traversal marker.
-pub const SCHEMA_VERSION: u32 = 172;
+/// Version 173 adds `HirTypeFormArg::Space` to preserve authored inline space refinements in point type annotations.
+pub const SCHEMA_VERSION: u32 = 173;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

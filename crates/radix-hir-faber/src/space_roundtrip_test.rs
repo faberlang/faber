@@ -1017,3 +1017,75 @@ fn observe() → record<values: tensor<signed, [2, 2]>, valid: tensor<bool, [2, 
         "{la}\n{back}"
     );
 }
+
+#[test]
+fn point_type_annotation_preserves_inline_refinements_across_positions_and_locales() {
+    let source = "\
+space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis size channels ∈ [1, 3, 4]
+}
+
+space A {
+    axis size x ∈ [1, 2]
+}
+
+space B = A { with x ≡ 1 }
+
+type SmallPoint = point<Patch<size 8> { without channels ≡ 3 }>
+
+class Holder {
+    let point<Patch<size 8> { with edge ≼ 4 }> field
+}
+
+interface Refiner {
+    fn refine(
+        point<Patch<size 8> { with edge ≼ 4 }> p,
+        list<point<Patch<size 8> { without channels ≡ 3 }>> ps,
+        point<(A ∪ B) { with x ≡ 1 }> grouped,
+        point<Patch<size 8> {
+            with edge ≼ 4
+            without channels ≡ 3
+        }> multi
+    ) → point<A ∪ B { with x ≡ 1 }>
+}
+
+fn local_refinement() {
+    let point<Patch<size 8> {
+        with edge ≼ 4
+        without channels ≡ 3
+    }> ∪ none local ← null
+}
+";
+    let (en, _, _) = analyze_and_emit(source, "en", "en", FormatStyle::Preserve);
+    for expected in [
+        "type SmallPoint = point<Patch<size 8> { without channels ≡ 3 }>",
+        "point<Patch<size 8> { with edge ≼ 4 }> field",
+        "point<Patch<size 8> { with edge ≼ 4 }> p",
+        "list<point<Patch<size 8> { without channels ≡ 3 }>> ps",
+        "point<(A ∪ B) { with x ≡ 1 }> grouped",
+        "→ point<A ∪ B { with x ≡ 1 }>",
+        "let point<Patch<size 8> {\n        with edge ≼ 4\n        without channels ≡ 3\n    }> ∪ none local ← null",
+    ] {
+        assert!(en.contains(expected), "missing `{expected}` in:\n{en}");
+    }
+
+    let (en_again, _, _) = analyze_and_emit(&en, "en", "en", FormatStyle::Preserve);
+    assert_eq!(en_again, en, "EN round-trip must be idempotent");
+
+    let (la, _, _) = analyze_and_emit(&en, "en", "la", FormatStyle::Preserve);
+    for expected in [
+        "typus SmallPoint = punctum<Patch<magnitudo 8> { sine channels ≡ 3 }>",
+        "punctum<Patch<magnitudo 8> { cum edge ≼ 4 }> field",
+        "punctum<Patch<magnitudo 8> { cum edge ≼ 4 }> p",
+        "lista<punctum<Patch<magnitudo 8> { sine channels ≡ 3 }>> ps",
+        "punctum<(A ∪ B) { cum x ≡ 1 }> grouped",
+        "→ punctum<A ∪ B { cum x ≡ 1 }>",
+        "sit punctum<Patch<magnitudo 8> {\n        cum edge ≼ 4\n        sine channels ≡ 3\n    }> ∪ nihil local ← nulla",
+    ] {
+        assert!(la.contains(expected), "missing `{expected}` in:\n{la}");
+    }
+
+    let (back, _, _) = analyze_and_emit(&la, "la", "en", FormatStyle::Preserve);
+    assert_eq!(back, en, "en → la → en must match en → en");
+}

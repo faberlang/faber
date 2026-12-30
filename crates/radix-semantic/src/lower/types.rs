@@ -3222,51 +3222,169 @@ impl Lowerer<'_> {
     }
 
     fn lower_point_type(&mut self, space: &radix_syntax::SpaceExpr) -> TypeId {
-        match self.lower_space_expr_to_ref(space) {
-            Some(space_ref) => self.types.point(space_ref),
+        // Save and detach the enclosing `form_frames` stack so `lower_declared_applied_args`,
+        // `lower_annotations`, and predicate `lower_expr` inside the space expression neither
+        // emit stray flat args into the `point` frame nor hit nested-capture assertions.
+        let saved_frames = std::mem::take(&mut self.form_frames);
+        let capture_hir = !saved_frames.is_empty();
+        let (space_ref, space_hir) = self.lower_space_expr_to_ref_and_hir(space, capture_hir);
+        self.form_frames = saved_frames;
+        match space_ref {
+            Some(space_ref) => {
+                if let Some(hir) = space_hir
+                    && let Some(frame) = self.form_frames.last_mut()
+                {
+                    frame
+                        .args
+                        .push(radix_hir::HirTypeFormArg::Space(Box::new(hir)));
+                }
+                self.types.point(space_ref)
+            }
             None => self.types.intern(Type::Error),
         }
     }
 
-    fn lower_space_expr_to_ref(
+    fn lower_space_expr_to_ref_and_hir(
         &mut self,
         space: &radix_syntax::SpaceExpr,
-    ) -> Option<radix_types::SpaceRef> {
+        capture_hir: bool,
+    ) -> (
+        Option<radix_types::SpaceRef>,
+        Option<radix_hir::HirSpaceExpr>,
+    ) {
+        let wrap = |this: &mut Self, kind: radix_hir::HirSpaceExprKind| radix_hir::HirSpaceExpr {
+            id: this.next_hir_id(),
+            kind,
+            span: space.span,
+        };
         match &space.kind {
-            radix_syntax::SpaceExprKind::Named(path) => self
-                .resolver
-                .resolve_space_path_def_id(path)
-                .map(radix_types::SpaceRef::Named),
-            radix_syntax::SpaceExprKind::Paren(inner) => self.lower_space_expr_to_ref(inner),
+            radix_syntax::SpaceExprKind::Named(path) => {
+                let def_id = self.resolver.resolve_space_path_def_id(path);
+                let Some(def_id) = def_id else {
+                    return (None, None);
+                };
+                let hir = capture_hir.then(|| {
+                    wrap(
+                        self,
+                        radix_hir::HirSpaceExprKind::Named {
+                            def_id: Some(def_id),
+                            path: path.iter().map(|segment| segment.name).collect(),
+                        },
+                    )
+                });
+                (Some(radix_types::SpaceRef::Named(def_id)), hir)
+            }
+            radix_syntax::SpaceExprKind::Paren(inner) => {
+                let (inner_ref, inner_hir) =
+                    self.lower_space_expr_to_ref_and_hir(inner, capture_hir);
+                let hir = inner_hir.map(|inner_hir| {
+                    wrap(
+                        self,
+                        radix_hir::HirSpaceExprKind::Paren(Box::new(inner_hir)),
+                    )
+                });
+                (inner_ref, hir)
+            }
             radix_syntax::SpaceExprKind::Specialize { base, args } => {
-                let base_ref = self.lower_space_expr_to_ref(base)?;
+                let (base_ref, base_hir) = self.lower_space_expr_to_ref_and_hir(base, capture_hir);
+                let Some(base_ref) = base_ref else {
+                    return (None, None);
+                };
                 let lowered_args = match &base_ref {
                     radix_types::SpaceRef::Named(base_def) => {
-                        self.lower_declared_applied_args(*base_def, args)?
+                        match self.lower_declared_applied_args(*base_def, args) {
+                            Some(args) => args,
+                            None => return (None, None),
+                        }
                     }
                     _ => args.iter().map(|arg| self.lower_applied_arg(arg)).collect(),
                 };
-                Some(radix_types::SpaceRef::Specialize {
-                    base: Box::new(base_ref),
-                    args: lowered_args,
-                })
+                let hir = base_hir.map(|base_hir| {
+                    wrap(
+                        self,
+                        radix_hir::HirSpaceExprKind::Specialize {
+                            base: Box::new(base_hir),
+                            args: lowered_args.clone(),
+                        },
+                    )
+                });
+                (
+                    Some(radix_types::SpaceRef::Specialize {
+                        base: Box::new(base_ref),
+                        args: lowered_args,
+                    }),
+                    hir,
+                )
             }
             radix_syntax::SpaceExprKind::Refine { base, refinement } => {
-                let base_ref = self.lower_space_expr_to_ref(base)?;
+                let (base_ref, base_hir) = self.lower_space_expr_to_ref_and_hir(base, capture_hir);
+                let Some(base_ref) = base_ref else {
+                    return (None, None);
+                };
+                let hir = base_hir.map(|base_hir| {
+                    let axes = self.resolver.space_expr_axes(base);
+                    self.push_scope();
+                    for (axis_def_id, axis_name) in axes {
+                        self.bind_local(axis_name, axis_def_id);
+                    }
+                    let constraints = refinement
+                        .0
+                        .constraints
+                        .iter()
+                        .map(|constraint| radix_hir::HirSpaceConstraint {
+                            polarity: constraint.polarity,
+                            annotations: self.lower_annotations(&constraint.annotations),
+                            predicate: super::expr::lower_expr(self, &constraint.predicate),
+                            span: constraint.span,
+                        })
+                        .collect();
+                    self.pop_scope();
+                    wrap(
+                        self,
+                        radix_hir::HirSpaceExprKind::Refine {
+                            base: Box::new(base_hir),
+                            constraints,
+                        },
+                    )
+                });
                 let span = refinement.0.span;
-                Some(radix_types::SpaceRef::Refine {
-                    base: Box::new(base_ref),
-                    span: (span.start, span.end),
-                })
+                (
+                    Some(radix_types::SpaceRef::Refine {
+                        base: Box::new(base_ref),
+                        span: (span.start, span.end),
+                    }),
+                    hir,
+                )
             }
             radix_syntax::SpaceExprKind::Binary { left, op, right } => {
-                let left_ref = self.lower_space_expr_to_ref(left)?;
-                let right_ref = self.lower_space_expr_to_ref(right)?;
-                Some(radix_types::SpaceRef::Binary {
-                    left: Box::new(left_ref),
-                    op: *op,
-                    right: Box::new(right_ref),
-                })
+                let (left_ref, left_hir) = self.lower_space_expr_to_ref_and_hir(left, capture_hir);
+                let Some(left_ref) = left_ref else {
+                    return (None, None);
+                };
+                let (right_ref, right_hir) =
+                    self.lower_space_expr_to_ref_and_hir(right, capture_hir);
+                let Some(right_ref) = right_ref else {
+                    return (None, None);
+                };
+                let hir = match (left_hir, right_hir) {
+                    (Some(left_hir), Some(right_hir)) => Some(wrap(
+                        self,
+                        radix_hir::HirSpaceExprKind::Binary {
+                            left: Box::new(left_hir),
+                            op: *op,
+                            right: Box::new(right_hir),
+                        },
+                    )),
+                    _ => None,
+                };
+                (
+                    Some(radix_types::SpaceRef::Binary {
+                        left: Box::new(left_ref),
+                        op: *op,
+                        right: Box::new(right_ref),
+                    }),
+                    hir,
+                )
             }
         }
     }

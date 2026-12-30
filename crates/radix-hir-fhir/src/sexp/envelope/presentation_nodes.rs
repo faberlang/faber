@@ -588,6 +588,10 @@ pub(super) fn type_form(v: &HirTypeForm, interner: &Interner) -> Result<Sexp, Hi
                 HirTypeFormArg::Policy(policy) => {
                     node("policy", [encode_generic_policy_arg(policy, interner)])
                 }
+                HirTypeFormArg::Space(space) => node(
+                    "space",
+                    [crate::sexp::hir_decl::encode_space_expr(space, interner)?],
+                ),
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -606,6 +610,7 @@ pub(super) fn type_form(v: &HirTypeForm, interner: &Interner) -> Result<Sexp, Hi
 pub(super) fn read_type_form(
     v: &Sexp,
     interner: &mut Interner,
+    types: &radix_types::TypeTable,
 ) -> Result<HirTypeForm, HirArtifactError> {
     let args = children(v, "form", 4)?;
     let head = if matches!(args[1], Sexp::Symbol(_)) {
@@ -671,7 +676,7 @@ pub(super) fn read_type_form(
         .map(|arg| {
             let (tag, rest) = index_tag(arg)?;
             let expected = match tag {
-                "type" | "size" | "name" | "policy" => 1,
+                "type" | "size" | "name" | "policy" | "space" => 1,
                 "range" => 3,
                 _ => return Err(invalid("unknown node variant")),
             };
@@ -679,7 +684,9 @@ pub(super) fn read_type_form(
                 return Err(invalid("node arity mismatch"));
             }
             Ok(match tag {
-                "type" => HirTypeFormArg::Type(Box::new(read_type_form(&rest[0], interner)?)),
+                "type" => {
+                    HirTypeFormArg::Type(Box::new(read_type_form(&rest[0], interner, types)?))
+                }
                 "size" => HirTypeFormArg::Size(IndexId(index_number(&rest[0])?)),
                 "name" => HirTypeFormArg::Name(decode_symbol(&rest[0], interner)?),
                 "range" => HirTypeFormArg::Range(HirRangeArgument {
@@ -688,6 +695,9 @@ pub(super) fn read_type_form(
                     inclusive: read_bool(&rest[2])?,
                 }),
                 "policy" => HirTypeFormArg::Policy(decode_generic_policy_arg(&rest[0], interner)?),
+                "space" => HirTypeFormArg::Space(Box::new(
+                    crate::sexp::hir_decl::decode_space_expr(&rest[0], interner, types)?,
+                )),
                 _ => return Err(invalid("unknown type form argument")),
             })
         })

@@ -119,6 +119,9 @@ pub(super) fn validate_presentation(
         &check_type,
         &check_index,
     )?;
+    for authored in &presentation.authored_types {
+        validate_type_form_space_exprs(&authored.form, checks)?;
+    }
     let check_constructor_def = |def_id| {
         checks.check_def_with_kinds(
             def_id,
@@ -914,6 +917,29 @@ pub(super) fn validate_file_interface_snapshot(
                     )?;
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+/// Validate every `HirSpaceExpr` retained inside an authored type form using
+/// the same HIR integrity checker as declaration and `PointConstruct` spaces.
+fn validate_type_form_space_exprs(
+    form: &radix_hir::HirTypeForm,
+    checks: &IntegrityChecks<'_>,
+) -> Result<(), HirArtifactError> {
+    for arg in &form.args {
+        match arg {
+            radix_hir::HirTypeFormArg::Type(child) => {
+                validate_type_form_space_exprs(child, checks)?;
+            }
+            radix_hir::HirTypeFormArg::Space(space) => {
+                validate_space_expr(space, checks)?;
+            }
+            radix_hir::HirTypeFormArg::Size(_)
+            | radix_hir::HirTypeFormArg::Name(_)
+            | radix_hir::HirTypeFormArg::Range(_)
+            | radix_hir::HirTypeFormArg::Policy(_) => {}
         }
     }
     Ok(())

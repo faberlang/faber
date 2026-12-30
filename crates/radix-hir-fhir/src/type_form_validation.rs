@@ -202,6 +202,22 @@ impl radix_hir::visit::HirVisitor for TypeSiteCollector {
                             param.ty,
                         );
                     }
+                    if let Some(ty) = method.ret_ty {
+                        register_type_site(
+                            &mut self.sites,
+                            radix_hir::HirOwnerRef::Def(method.def_id),
+                            radix_hir::HirTypeSlot::Return,
+                            ty,
+                        );
+                    }
+                    if let Some(ty) = method.err_ty {
+                        register_type_site(
+                            &mut self.sites,
+                            radix_hir::HirOwnerRef::Def(method.def_id),
+                            radix_hir::HirTypeSlot::Error,
+                            ty,
+                        );
+                    }
                 }
             }
             radix_hir::HirItemKind::TypeAlias(alias) => {
@@ -987,7 +1003,8 @@ fn validate_applied_arg_pairs(
                 }
                 radix_hir::HirTypeFormArg::Size(_)
                 | radix_hir::HirTypeFormArg::Range(_)
-                | radix_hir::HirTypeFormArg::Policy(_) => {
+                | radix_hir::HirTypeFormArg::Policy(_)
+                | radix_hir::HirTypeFormArg::Space(_) => {
                     return Err(type_presentation_issue("named_argument_kind", site));
                 }
             },
@@ -2848,40 +2865,14 @@ fn validate_type_form(
                     if level.0 != 0 {
                         return Err(type_presentation_issue("opaque_shape", site));
                     }
-                    fn collect_space_ref_applied_args(
-                        space_ref: &radix_types::SpaceRef,
-                        out: &mut Vec<radix_types::AppliedArg>,
-                    ) {
-                        match space_ref {
-                            radix_types::SpaceRef::Named(_) => {}
-                            radix_types::SpaceRef::Specialize { base, args } => {
-                                collect_space_ref_applied_args(base, out);
-                                out.extend(args.iter().cloned());
-                            }
-                            radix_types::SpaceRef::Refine { base, .. } => {
-                                collect_space_ref_applied_args(base, out);
-                            }
-                            radix_types::SpaceRef::Binary { left, right, .. } => {
-                                collect_space_ref_applied_args(left, out);
-                                collect_space_ref_applied_args(right, out);
-                            }
-                        }
-                    }
-                    let mut expected = Vec::new();
-                    collect_space_ref_applied_args(space_ref, &mut expected);
-                    if form.args.len() != expected.len() {
-                        return Err(type_presentation_issue("point_argument_arity", site));
-                    }
-                    validate_applied_arg_pairs(
-                        &form.args,
-                        &expected,
+                    let [radix_hir::HirTypeFormArg::Space(space_expr)] = form.args.as_slice()
+                    else {
+                        return Err(type_presentation_issue("point_argument_kind", site));
+                    };
+                    validate_space_expr_matches_ref(
+                        space_expr,
+                        space_ref,
                         site,
-                        root_slot,
-                        types,
-                        named_defs,
-                        alias_params,
-                        named_defaults,
-                        conversation,
                         check_symbol,
                         check_def,
                         check_type,
@@ -3033,4 +3024,135 @@ pub(super) fn validate_authored_type_records(
         )?;
     }
     Ok(())
+}
+
+/// Prove that an authored `HirSpaceExpr` in a `point<...>` type form matches
+/// the semantic `SpaceRef` witness structurally while allowing transparent
+/// parenthesization and ignoring the refinement predicate payload that
+/// `SpaceRef::Refine` discards.
+#[allow(clippy::too_many_arguments)]
+fn validate_space_expr_matches_ref(
+    space_expr: &radix_hir::HirSpaceExpr,
+    space_ref: &radix_types::SpaceRef,
+    site: &radix_hir::HirTypeSite,
+    check_symbol: &dyn Fn(radix_lexer::Symbol) -> Result<(), HirArtifactError>,
+    check_def: &dyn Fn(radix_types::DefId) -> Result<(), HirArtifactError>,
+    check_type: &dyn Fn(radix_types::TypeId) -> Result<(), HirArtifactError>,
+    check_index: &dyn Fn(radix_types::IndexId) -> Result<(), HirArtifactError>,
+) -> Result<(), HirArtifactError> {
+    match (&space_expr.kind, space_ref) {
+        (radix_hir::HirSpaceExprKind::Paren(inner), _) => validate_space_expr_matches_ref(
+            inner,
+            space_ref,
+            site,
+            check_symbol,
+            check_def,
+            check_type,
+            check_index,
+        ),
+        (
+            radix_hir::HirSpaceExprKind::Named { def_id, path },
+            radix_types::SpaceRef::Named(expected_def),
+        ) => {
+            if path.is_empty() || *def_id != Some(*expected_def) {
+                return Err(type_presentation_issue("space_witness_mismatch", site));
+            }
+            check_def(*expected_def)?;
+            for sym in path {
+                check_symbol(*sym)?;
+            }
+            Ok(())
+        }
+        (
+            radix_hir::HirSpaceExprKind::Specialize { base, args },
+            radix_types::SpaceRef::Specialize {
+                base: expected_base,
+                args: expected_args,
+            },
+        ) => {
+            validate_space_expr_matches_ref(
+                base,
+                expected_base,
+                site,
+                check_symbol,
+                check_def,
+                check_type,
+                check_index,
+            )?;
+            if args.len() != expected_args.len() {
+                return Err(type_presentation_issue("space_witness_mismatch", site));
+            }
+            for (actual, expected) in args.iter().zip(expected_args.iter()) {
+                match (actual, expected) {
+                    (radix_types::AppliedArg::Type(a), radix_types::AppliedArg::Type(e))
+                        if a == e =>
+                    {
+                        check_type(*a)?;
+                    }
+                    (radix_types::AppliedArg::Size(a), radix_types::AppliedArg::Size(e))
+                        if a == e =>
+                    {
+                        check_index(*a)?;
+                    }
+                    (
+                        radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Policy(a)),
+                        radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Policy(e)),
+                    )
+                    | (
+                        radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Param(a)),
+                        radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Param(e)),
+                    ) if a == e => {
+                        check_symbol(*a)?;
+                    }
+                    _ => {
+                        return Err(type_presentation_issue("space_witness_mismatch", site));
+                    }
+                }
+            }
+            Ok(())
+        }
+        (
+            radix_hir::HirSpaceExprKind::Refine { base, .. },
+            radix_types::SpaceRef::Refine {
+                base: expected_base,
+                ..
+            },
+        ) => validate_space_expr_matches_ref(
+            base,
+            expected_base,
+            site,
+            check_symbol,
+            check_def,
+            check_type,
+            check_index,
+        ),
+        (
+            radix_hir::HirSpaceExprKind::Binary { left, op, right },
+            radix_types::SpaceRef::Binary {
+                left: expected_left,
+                op: expected_op,
+                right: expected_right,
+            },
+        ) if op == expected_op => {
+            validate_space_expr_matches_ref(
+                left,
+                expected_left,
+                site,
+                check_symbol,
+                check_def,
+                check_type,
+                check_index,
+            )?;
+            validate_space_expr_matches_ref(
+                right,
+                expected_right,
+                site,
+                check_symbol,
+                check_def,
+                check_type,
+                check_index,
+            )
+        }
+        _ => Err(type_presentation_issue("space_witness_mismatch", site)),
+    }
 }

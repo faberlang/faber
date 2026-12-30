@@ -642,7 +642,7 @@ pub(in crate::sexp) fn read_presentation(
                         },
                         slot: read_type_slot(&site[1])?,
                     },
-                    form: read_type_form(&entry[1], interner)?,
+                    form: read_type_form(&entry[1], interner, types)?,
                 })
             })
             .collect::<Result<_, _>>()?

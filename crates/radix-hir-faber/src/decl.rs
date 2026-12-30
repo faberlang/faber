@@ -818,9 +818,24 @@ impl super::FaberCodegen<'_> {
                     }));
                     writer.write(" ");
                 }
-                let site = HirTypeSite {
+                let field_ordinal = self.slot_ordinal(ordinal, "struct field count");
+                let struct_site = HirTypeSite {
                     owner: HirOwnerRef::Def(def_id),
-                    slot: HirTypeSlot::Field(self.slot_ordinal(ordinal, "struct field count")),
+                    slot: HirTypeSlot::Field(field_ordinal),
+                };
+                // Serialized FHIR artifacts remap struct field sites onto the enclosing
+                // struct DefId, while in-memory lowered HIR keeps them on the field DefId.
+                let site = if self
+                    .presentation
+                    .authored_type_forms
+                    .contains_key(&struct_site)
+                {
+                    struct_site
+                } else {
+                    HirTypeSite {
+                        owner: HirOwnerRef::Def(field.def_id),
+                        slot: HirTypeSlot::Field(field_ordinal),
+                    }
                 };
                 if self
                     .presentation
@@ -1151,7 +1166,7 @@ impl super::FaberCodegen<'_> {
                 self.write_function_result_types(
                     method.ret_ty,
                     method.err_ty,
-                    None,
+                    Some(method.def_id),
                     names,
                     surface,
                     writer,
