@@ -1,6 +1,9 @@
 use super::*;
 use crate::ir_cache::{
-    InputCaptureContext, NormaIdentity, PackageInputFingerprint, PackageInstanceId, Sha256Hex,
+    BlobReadOutcome, CommitOutcome, DerivationKey, EntryMetadata, GenerationManifest, HirInitMode,
+    InputCaptureContext, LogicalModuleId, ModuleArtifactRecord, NormaIdentity, PINS_DIR_NAME,
+    PackageInputFingerprint, PackageInstanceId, PayloadEncoding, ProviderCarriageMode, Sha256Hex,
+    TierPolicy, TierProfile, V2MissReason, V2OpenOutcome, V2Store,
 };
 use crate::read_observer::{Kind, Observer};
 use std::collections::{BTreeMap, BTreeSet};
@@ -112,17 +115,19 @@ impl ClosureFixture {
     }
 }
 
+#[derive(Debug, Eq, PartialEq)]
 struct ObservedReads {
+    records: Vec<(Kind, PathBuf)>,
     by_kind: BTreeMap<Kind, BTreeSet<PathBuf>>,
 }
 
 impl ObservedReads {
     fn from_records(records: Vec<(Kind, PathBuf)>) -> Self {
         let mut by_kind: BTreeMap<Kind, BTreeSet<PathBuf>> = BTreeMap::new();
-        for (kind, path) in records {
-            by_kind.entry(kind).or_default().insert(path);
+        for (kind, path) in &records {
+            by_kind.entry(*kind).or_default().insert(path.clone());
         }
-        Self { by_kind }
+        Self { records, by_kind }
     }
 
     fn paths(&self, kind: Kind) -> BTreeSet<PathBuf> {
@@ -152,6 +157,14 @@ fn observe_package(
     include_proba: bool,
     proba_filter: Option<&TestSourceFilter>,
 ) -> ObservationOutcome {
+    observe_package_with_fingerprint(spec, include_proba, proba_filter).0
+}
+
+fn observe_package_with_fingerprint(
+    spec: &PackageSpec,
+    include_proba: bool,
+    proba_filter: Option<&TestSourceFilter>,
+) -> (ObservationOutcome, PackageInputFingerprint) {
     let resolver = LibraryResolver::with_optional_home(None).without_in_tree_home();
     let config = Config::default();
     let load = || {
@@ -186,7 +199,7 @@ fn observe_package(
         parsed_files: observed_files,
         observed_imports: &[],
     };
-    PackageInputFingerprint::capture(&ctx).expect("fingerprint");
+    let fingerprint = PackageInputFingerprint::capture(&ctx).expect("fingerprint");
     let reads = ObservedReads::from_records(observer.collect());
 
     let loaded = match observed {
@@ -198,7 +211,7 @@ fn observe_package(
         "observer must not change package load outcome"
     );
 
-    ObservationOutcome { loaded, reads }
+    (ObservationOutcome { loaded, reads }, fingerprint)
 }
 
 fn assert_reads(
@@ -432,4 +445,108 @@ fn unfiltered_test_manifest_backed_observes_reads() {
         &expected_body,
         &fixture.all_sources(),
     );
+}
+
+#[test]
+fn cold_and_warm_v2_store_control_matches_selection_and_reads() {
+    let fixture = ClosureFixture::new(Some(MANIFEST_BINARY), Some("src"), "main.fab", false);
+    let spec = discover_package(&fixture.root).unwrap();
+    let store = V2Store::for_package(&fixture.root);
+    let package = PackageInstanceId::new("sample", "0.1.0", "root").unwrap();
+    let closure = fixture.entry_closure();
+    let expected_roots = BTreeSet::from([fixture.entry.clone()]);
+    let expected_fingerprint = fixture.all_fab();
+
+    // Cold run: v2 store does not exist yet and opening a snapshot misses with NoHead.
+    assert!(!store.root().exists());
+    assert!(matches!(
+        store.open_snapshot().expect("cold snapshot open"),
+        V2OpenOutcome::Miss(V2MissReason::NoHead)
+    ));
+    let (cold, cold_fp) = observe_package_with_fingerprint(&spec, false, None);
+    assert_eq!(cold.loaded, Ok(closure.clone()));
+    assert_reads(
+        &cold,
+        &expected_roots,
+        &BTreeSet::new(),
+        &closure,
+        &expected_fingerprint,
+    );
+    assert!(!store.root().exists(), "cold read must not create v2 store");
+
+    // Populate the v2 store with a generation keyed to the cold input fingerprint.
+    let payload = b"(hir f01 control payload)".to_vec();
+    let (payload_digest, _) = store
+        .publish_blob_bytes(&payload, PayloadEncoding::Text)
+        .expect("publish v2 blob");
+    let profile = TierProfile {
+        schema_version: 1,
+        provider_carriage: ProviderCarriageMode::IncludeCarried,
+        policy: TierPolicy::Hir {
+            host_float_widen: false,
+            init_mode: HirInitMode::Eager,
+        },
+    };
+    let module = LogicalModuleId::new(package.clone(), "src/main.fab").expect("entry module");
+    let artifact = ModuleArtifactRecord {
+        module: module.clone(),
+        display_name: Some("src/main.fab".to_owned()),
+        tier: profile.tier(),
+        profile,
+        derivation_key: DerivationKey::parse(
+            "derivation_key",
+            Sha256Hex::of_bytes(b"f01-control-derivation").as_str(),
+        )
+        .expect("derivation key"),
+        payload_digest,
+        metadata_digest: None,
+    };
+    let manifest = GenerationManifest::build(
+        package.clone(),
+        EntryMetadata {
+            entry_module: Some(module),
+            edition: "balbus".to_owned(),
+            package_kind: Some("bin".to_owned()),
+        },
+        cold_fp.digest.clone(),
+        vec![artifact.clone()],
+        Vec::new(),
+    )
+    .expect("build manifest");
+    let committed = store
+        .commit_generation(&manifest)
+        .expect("commit generation");
+    assert_eq!(committed.outcome, CommitOutcome::Committed);
+    assert_eq!(committed.sequence, 1);
+    assert!(!store.root().join(PINS_DIR_NAME).exists());
+
+    // Warm run: snapshot hits the committed generation while observation runs under its lease.
+    let snapshot = match store.open_snapshot().expect("warm snapshot open") {
+        V2OpenOutcome::Hit(snapshot) => snapshot,
+        V2OpenOutcome::Miss(reason) => panic!("expected warm hit, got miss: {reason}"),
+    };
+    assert_eq!(snapshot.generation_id(), &manifest.generation_id);
+    assert_eq!(snapshot.sequence(), 1);
+    assert_eq!(snapshot.manifest().package, package);
+    assert_eq!(snapshot.manifest().derivation_inputs_digest, cold_fp.digest);
+    assert_eq!(
+        snapshot.read_artifact(&artifact).expect("read artifact"),
+        BlobReadOutcome::Hit(payload)
+    );
+
+    let (warm, warm_fp) = observe_package_with_fingerprint(&spec, false, None);
+    drop(snapshot);
+
+    // Current root selection, load outcome, fingerprint digest, and read records match identically.
+    assert_eq!(warm.loaded, cold.loaded);
+    assert_eq!(warm_fp.digest, cold_fp.digest);
+    assert_reads(
+        &warm,
+        &expected_roots,
+        &BTreeSet::new(),
+        &closure,
+        &expected_fingerprint,
+    );
+    assert_eq!(warm.reads, cold.reads);
+    assert!(!store.root().join(PINS_DIR_NAME).exists());
 }
