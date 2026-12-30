@@ -14,13 +14,13 @@ directories into a single \texttt{\#lang racket} module backed by
 \begin{itemize}
   \item \texttt{capabilities} advertises protocol version~1,
         \texttt{target = "sexp"}, \texttt{input\_tiers = ["hir", "mir"]}, and
-        \texttt{schema\_versions = \{"hir": 176, "mir": 4\}} with the HIR
+        \texttt{schema\_versions = \{"hir": 177, "mir": 5\}} with the HIR
         schema version derived from \texttt{norma:hir/envelope}.
   \item \texttt{read\_unit} accepts \texttt{+++ sexp mir} schema~2 and
-        schema~4 documents; other schema versions are refused. Schema~4
+        schema~5 documents; other schema versions are refused. Schema~5
         requires the \texttt{types}, \texttt{layouts}, \texttt{metadata}, and
         \texttt{symbols} arenas.
-  \item For the entry module, \texttt{+++ sexp hir} is read when schema~4 is
+  \item For the entry module, \texttt{+++ sexp hir} is read when schema~5 is
         used or an HIR section is present. Admission and full payload
         validation delegate to \texttt{norma:hir/envelope} (approved legacy
         schema and shape hash); non-legacy wire families are refused by CLI
@@ -1542,14 +1542,14 @@ fn read_unit(string doc, Module item, bool entry, map<string, string> prefixes) 
     let _ r ← section(doc, "mir")
     let _ root ← r.tree.root
 
-    if r.tag(root) ≢ "mir" then throw "expected MIR schema 2 or 4"
+    if r.tag(root) ≢ "mir" then throw "expected MIR schema 2 or 5"
 
     let string schema_ver ← r.prop(root, "schema")
-    let list<string> supported ← ["2", "4"]
+    let list<string> supported ← ["2", "5"]
 
-    if schema_ver ∉ supported then throw "expected MIR schema 2 or 4"
+    if schema_ver ∉ supported then throw "expected MIR schema 2 or 5"
 
-    if schema_ver ≡ "4" {
+    if schema_ver ≡ "5" {
         check_mir_arenas(r)
     }
 
@@ -1558,7 +1558,7 @@ fn read_unit(string doc, Module item, bool entry, map<string, string> prefixes) 
     let _ links ← mir_links_map(item, prefixes)
     mut Plan plan ← Plan {}
 
-    if entry and (schema_ver ≡ "4" or has_section(doc, "hir")) {
+    if entry and (schema_ver ≡ "5" or has_section(doc, "hir")) {
         plan ← cli_code(protocol.decode_hir(doc), r, funcs, prefix)
     }
 
@@ -1718,20 +1718,20 @@ import from "./main" let sexp_main
 import from "./protocol" let protocol
 import from "norma:hir/envelope" let envelope
 
-fn hir_schema_176_fixture() → string {
-    return "(\n  artifact\n  (header 176 13998333498519506865)\n  (source \"abc123\" \"test.faber\")\n  (interner \"Salve, Munde!\")\n  (\n    type-table\n    (next-index-var 0)\n    (unspecified-shape ~nil)\n    (authored-bits 0)\n    (authored-page-width ~f)\n    (indices)\n    (\n      types\n      (primitive string)\n      (primitive int)\n      (primitive float)\n      (primitive bool)\n      (primitive none)\n      (primitive void)\n      (primitive never)\n      (primitive unknown)\n      (primitive bytes)\n      (primitive regex)\n      (primitive match)\n      (primitive json)\n      (primitive value)\n      (primitive ascii)\n      (primitive instant)\n      (primitive signed)\n      (primitive unsigned)\n      (primitive decimal)\n    )\n  )\n  (resolved-generic-calls)\n  (\n    tensor-edge-policies\n    (calls)\n    (shifted-expressions)\n    (shifted-view-expressions)\n    (shifted-bindings)\n    (shifted-view-bindings)\n    (checked-call-contexts)\n    (function-requirements)\n    (provider-impls)\n    (ordering-comparisons)\n    (word-routes)\n  )\n  (\n    shape-obligations\n    (calls)\n    (call-size-bindings)\n    (functions)\n    (stores)\n    (function-size-bindings)\n    (proven-indexes)\n  )\n  (provenance)\n  (kernel-requirements)\n  (discard-exprs)\n  (\n    module\n    (items)\n    (\n      block\n      (\n        statements\n        (\n          statement\n          0\n          (span 0 0)\n          (\n            expr\n            (\n              expression\n              2\n              (span 0 0)\n              5\n              (\n                output\n                print\n                (\n                  arguments\n                  (\n                    expression\n                    1\n                    (span 0 0)\n                    0\n                    (literal (string \"Salve, Munde!\"))\n                  )\n                )\n              )\n            )\n          )\n        )\n      )\n      ~nil\n      (span 0 0)\n      (discipline ~false ~false ~false)\n      ~nil\n      ~nil\n    )\n    (annotations)\n    ~nil\n    ~false\n  )\n  (\n    presentation\n    (\n      trivia\n      (owners)\n      (attachments)\n      (block-ends)\n      (program-end 0 (span 0 0))\n      implicit\n      ~nil\n    )\n    (exprs (marks) (payloads))\n    (\n      loops\n      (conv-binders)\n      (axis-sugar)\n      (scan-conversions)\n      (range-coords)\n    )\n    (bindings (discards) (destructures) (modifiers))\n    (decls (dmarks) (ordered-enums) (variant-paths))\n    (authored-types)\n    (reduction-preludes)\n    (test-hooks)\n  )\n  ~nil\n  (\n    resolver\n    (namespace-exports)\n    (file-interfaces)\n    (symbols)\n    (imported-nominal-types)\n    (ambiguous-nominal-types)\n    (conversions)\n    (module-bindings)\n    (shader-roles)\n  )\n  (libraries (bindings) (items) (exports) (reexports))\n  (function-facts (entries) ~nil)\n  (resolved-uses)\n  (lanes)\n  (gpu-builtins)\n  (providers)\n  (\n    contract-roles\n    (ordering ~nil)\n    (ordering-bindings)\n    (closing ~nil)\n    (sinking ~nil)\n    (sinking-bindings)\n  )\n  (kernel-eligibility)\n  (display-tokens \"true\" \"false\" \"none\" \"tuple\")\n  ~nil\n  (deprecations (module ~nil) (policies) (definitions) (members))\n  (stamp 42)\n  (portable-policy \"\")\n  (callable-discipline)\n  (conversion-policy-verdicts)\n  (local-constant-facts)\n)\n".replace("~", "#")
+fn hir_schema_177_fixture() → string {
+    return "(\n  artifact\n  (header 177 2343621345650358680)\n  (source \"abc123\" \"test.faber\")\n  (interner \"Salve, Munde!\")\n  (\n    type-table\n    (next-index-var 0)\n    (unspecified-shape ~nil)\n    (authored-bits 0)\n    (authored-page-width ~f)\n    (indices)\n    (\n      types\n      (primitive string)\n      (primitive int)\n      (primitive float)\n      (primitive bool)\n      (primitive none)\n      (primitive void)\n      (primitive never)\n      (primitive unknown)\n      (primitive bytes)\n      (primitive regex)\n      (primitive match)\n      (primitive json)\n      (primitive value)\n      (primitive ascii)\n      (primitive instant)\n      (primitive signed)\n      (primitive unsigned)\n      (primitive decimal)\n    )\n  )\n  (resolved-generic-calls)\n  (\n    tensor-edge-policies\n    (calls)\n    (shifted-expressions)\n    (shifted-view-expressions)\n    (shifted-bindings)\n    (shifted-view-bindings)\n    (checked-call-contexts)\n    (function-requirements)\n    (provider-impls)\n    (ordering-comparisons)\n    (word-routes)\n  )\n  (\n    shape-obligations\n    (calls)\n    (call-size-bindings)\n    (functions)\n    (stores)\n    (function-size-bindings)\n    (proven-indexes)\n  )\n  (provenance)\n  (kernel-requirements)\n  (discard-exprs)\n  (\n    module\n    (items)\n    (\n      block\n      (\n        statements\n        (\n          statement\n          0\n          (span 0 0)\n          (\n            expr\n            (\n              expression\n              2\n              (span 0 0)\n              5\n              (\n                output\n                print\n                (\n                  arguments\n                  (\n                    expression\n                    1\n                    (span 0 0)\n                    0\n                    (literal (string \"Salve, Munde!\"))\n                  )\n                )\n              )\n            )\n          )\n        )\n      )\n      ~nil\n      (span 0 0)\n      (discipline ~false ~false ~false)\n      ~nil\n      ~nil\n    )\n    (annotations)\n    ~nil\n    ~false\n  )\n  (\n    presentation\n    (\n      trivia\n      (owners)\n      (attachments)\n      (block-ends)\n      (program-end 0 (span 0 0))\n      implicit\n      ~nil\n    )\n    (exprs (marks) (payloads))\n    (\n      loops\n      (conv-binders)\n      (axis-sugar)\n      (scan-conversions)\n      (range-coords)\n    )\n    (bindings (discards) (destructures) (modifiers))\n    (decls (dmarks) (ordered-enums) (variant-paths))\n    (authored-types)\n    (reduction-preludes)\n    (test-hooks)\n  )\n  ~nil\n  (\n    resolver\n    (namespace-exports)\n    (file-interfaces)\n    (symbols)\n    (imported-nominal-types)\n    (ambiguous-nominal-types)\n    (conversions)\n    (module-bindings)\n    (shader-roles)\n  )\n  (libraries (bindings) (items) (exports) (reexports))\n  (function-facts (entries) ~nil)\n  (resolved-uses)\n  (lanes)\n  (gpu-builtins)\n  (providers)\n  (\n    contract-roles\n    (ordering ~nil)\n    (ordering-bindings)\n    (closing ~nil)\n    (sinking ~nil)\n    (sinking-bindings)\n  )\n  (kernel-eligibility)\n  (display-tokens \"true\" \"false\" \"none\" \"tuple\")\n  ~nil\n  (deprecations (module ~nil) (policies) (definitions) (members))\n  (stamp 42)\n  (portable-policy \"\")\n  (callable-discipline)\n  (conversion-policy-verdicts)\n  (local-constant-facts)\n)\n".replace("~", "#")
 }
 
-fn mir_schema_4_body() → string {
-    return "+++ sexp mir\n(\n  mir\n  (schema 4)\n  (types ((types ((Bits (newtype B8)) (Array (newtype 0)) (SizedNumeric (tuple Int D64)) (Primitive Unit)))))\n  (layouts ())\n  (metadata ((display_tokens ((\"true\" \"false\" \"none\"))) (method_defs (10))))\n  (symbols ())\n  (\n    program\n    (\n      (\n        functions\n        (\n          (\n            (blocks (((id 0) (statements ()) (terminator ((kind (Return (newtype (Local (newtype 0))))))))))\n            (error_ty ~nil)\n            (id 0)\n            (is_arena ~false)\n            (is_async ~false)\n            (is_generator ~false)\n            (locals (((id 0) (mutable ~false) (name ~nil) (ty ((layout ~nil) (semantic 2))))))\n            (name ~nil)\n            (params (((local 0) (mode Owned) (name ~nil) (ty ((layout ~nil) (semantic 2))))))\n            (return_ty ((layout ~nil) (semantic 2)))\n            (shader_stage ~nil)\n            (source 10)\n            (temps ())\n          )\n          (\n            (\n              blocks\n              (\n                (\n                  (id 0)\n                  (statements\n                    (\n                      (\n                        (kind (Assign (struct ((place ((base (Temp (newtype 0))) (projections ()))) (value ((id 0) (kind (Operand (newtype (Constant (newtype (Int (newtype +150000000))))))) (ty ((layout ~nil) (semantic 2)))))))))\n                      )\n                      (\n                        (kind (Construct (struct ((aggregate ((fields (Ordered (newtype ((Operand (newtype (Constant (newtype (Int (newtype +1)))))))))) (kind Array) (ty ((layout ~nil) (semantic 1))))) (destination ((base (Temp (newtype 1))) (projections ())))))))\n                      )\n                    )\n                  )\n                  (terminator ((kind (Return (newtype ~nil)))))\n                )\n              )\n            )\n            (error_ty ~nil)\n            (id 1)\n            (is_arena ~false)\n            (is_async ~false)\n            (is_generator ~false)\n            (locals ())\n            (name ~nil)\n            (params ())\n            (return_ty ((layout ~nil) (semantic 3)))\n            (shader_stage ~nil)\n            (source ~nil)\n            (temps (((id 0) (ty ((layout ~nil) (semantic 2)))) ((id 1) (ty ((layout ~nil) (semantic 1))))))\n          )\n        )\n      )\n    )\n  )\n)\n".replace("~", "#")
+fn mir_schema_5_body() → string {
+    return "+++ sexp mir\n(\n  mir\n  (schema 5)\n  (types ((types ((Bits (newtype B8)) (Array (newtype 0)) (SizedNumeric (tuple Int D64)) (Primitive Unit)))))\n  (layouts ())\n  (metadata ((display_tokens ((\"true\" \"false\" \"none\"))) (method_defs (10))))\n  (symbols ())\n  (\n    program\n    (\n      (\n        functions\n        (\n          (\n            (blocks (((id 0) (statements ()) (terminator ((kind (Return (newtype (Local (newtype 0))))))))))\n            (error_ty ~nil)\n            (id 0)\n            (is_arena ~false)\n            (is_async ~false)\n            (is_generator ~false)\n            (locals (((id 0) (mutable ~false) (name ~nil) (ty ((layout ~nil) (semantic 2))))))\n            (name ~nil)\n            (params (((local 0) (mode Owned) (name ~nil) (ty ((layout ~nil) (semantic 2))))))\n            (return_ty ((layout ~nil) (semantic 2)))\n            (shader_stage ~nil)\n            (source 10)\n            (temps ())\n          )\n          (\n            (\n              blocks\n              (\n                (\n                  (id 0)\n                  (statements\n                    (\n                      (\n                        (kind (Assign (struct ((place ((base (Temp (newtype 0))) (projections ()))) (value ((id 0) (kind (Operand (newtype (Constant (newtype (Int (newtype +150000000))))))) (ty ((layout ~nil) (semantic 2)))))))))\n                      )\n                      (\n                        (kind (Construct (struct ((aggregate ((fields (Ordered (newtype ((Operand (newtype (Constant (newtype (Int (newtype +1)))))))))) (kind Array) (ty ((layout ~nil) (semantic 1))))) (destination ((base (Temp (newtype 1))) (projections ())))))))\n                      )\n                    )\n                  )\n                  (terminator ((kind (Return (newtype ~nil)))))\n                )\n              )\n            )\n            (error_ty ~nil)\n            (id 1)\n            (is_arena ~false)\n            (is_async ~false)\n            (is_generator ~false)\n            (locals ())\n            (name ~nil)\n            (params ())\n            (return_ty ((layout ~nil) (semantic 3)))\n            (shader_stage ~nil)\n            (source ~nil)\n            (temps (((id 0) (ty ((layout ~nil) (semantic 2)))) ((id 1) (ty ((layout ~nil) (semantic 1))))))\n          )\n        )\n      )\n    )\n  )\n)\n".replace("~", "#")
 }
 
-fn mir_schema_4_with_hir(string hir_header, string hir_body) → string {
-    return hir_header + "\n" + hir_body + mir_schema_4_body()
+fn mir_schema_5_with_hir(string hir_header, string hir_body) → string {
+    return hir_header + "\n" + hir_body + mir_schema_5_body()
 }
 
-fn mir_schema_4_arena_fixture() → string {
-    return mir_schema_4_with_hir("+++ sexp hir", hir_schema_176_fixture())
+fn mir_schema_5_arena_fixture() → string {
+    return mir_schema_5_with_hir("+++ sexp hir", hir_schema_177_fixture())
 }
 
 fn mir_schema_2_fixture() → string {
@@ -1756,12 +1756,12 @@ fn translate_result(string doc) → string {
     }
 }
 
-describe "MIR schema 2 and 4 lowering" {
-    test "capabilities expose protocol 1, norma HIR schema, and MIR schema 4 for plugin negotiation" {
+describe "MIR schema 2 and 5 lowering" {
+    test "capabilities expose protocol 1, norma HIR schema, and MIR schema 5 for plugin negotiation" {
         let string caps ← protocol.capabilities_json()
         assert caps.contains(«"target":"sexp"»)
         assert caps.contains(«"hir":§»(envelope.schema_version()))
-        assert caps.contains(«"mir":4»)
+        assert caps.contains(«"mir":5»)
     }
 
     test "lowers standalone schema-2 MIR documents without HIR or arenas" {
@@ -1774,12 +1774,13 @@ describe "MIR schema 2 and 4 lowering" {
 
     test "rejects unknown MIR schema versions fail-closed" {
         let string doc ← mir_schema_2_fixture()
-        assert translate_result(doc.replace("(schema 2)", "(schema 99)")) ≡ "err:expected MIR schema 2 or 4"
-        assert translate_result(doc.replace("(schema 2)", "(schema 1)")) ≡ "err:expected MIR schema 2 or 4"
+        assert translate_result(doc.replace("(schema 2)", "(schema 99)")) ≡ "err:expected MIR schema 2 or 5"
+        assert translate_result(doc.replace("(schema 2)", "(schema 4)")) ≡ "err:expected MIR schema 2 or 5"
+        assert translate_result(doc.replace("(schema 2)", "(schema 1)")) ≡ "err:expected MIR schema 2 or 5"
     }
 
-    test "preserves schema-4 arena and HIR validation checks" {
-        let string doc ← mir_schema_2_fixture().replace("(schema 2)", "(schema 4)")
+    test "preserves schema-5 arena and HIR validation checks" {
+        let string doc ← mir_schema_2_fixture().replace("(schema 2)", "(schema 5)")
         assert translate_result(doc) ≡ "err:missing IR field types"
     }
 
@@ -1803,40 +1804,40 @@ describe "MIR schema 2 and 4 lowering" {
         assert out.contains("(set! Temp1 #true)")
     }
 
-    test "lowers d64 constant, b8 array, and method writeback when schema-4 arenas are present" {
-        let string out ← translate_result(mir_schema_4_arena_fixture())
+    test "lowers d64 constant, b8 array, and method writeback when schema-5 arenas are present" {
+        let string out ← translate_result(mir_schema_5_arena_fixture())
         assert out.starts_with("ok:#lang racket\n")
         assert out.contains("(decimal +150000000)")
         assert out.contains("(bytes +1)")
         assert out.contains("(hash 0 Local0)")
     }
 
-    test "admits hashed HIR section markers and validates schema 176 payloads fail-closed" {
+    test "admits hashed HIR section markers and validates schema 177 payloads fail-closed" {
         let string hashed_marker ← "+++ sexp hir sha256:0000000000000000000000000000000000000000000000000000000000000000"
-        let string ok_hashed ← translate_result(mir_schema_4_with_hir(hashed_marker, hir_schema_176_fixture()))
+        let string ok_hashed ← translate_result(mir_schema_5_with_hir(hashed_marker, hir_schema_177_fixture()))
         assert ok_hashed.starts_with("ok:#lang racket\n")
         assert ok_hashed.contains("(decimal +150000000)")
 
-        let string valid_hir ← hir_schema_176_fixture()
-        let string live_header ← "(header 176 13998333498519506865)"
-        let string stub_hir ← mir_schema_4_with_hir("+++ sexp hir", "(artifact (header 176))\n")
+        let string valid_hir ← hir_schema_177_fixture()
+        let string live_header ← "(header 177 2343621345650358680)"
+        let string stub_hir ← mir_schema_5_with_hir("+++ sexp hir", "(artifact (header 177))\n")
         assert translate_result(stub_hir) ≡ "err:invalid HIR header"
 
-        let string stale_hir ← mir_schema_4_with_hir("+++ sexp hir", valid_hir.replace(live_header, "(header 169 8636301201451487047)"))
+        let string stale_hir ← mir_schema_5_with_hir("+++ sexp hir", valid_hir.replace(live_header, "(header 176 13998333498519506865)"))
         assert translate_result(stale_hir) ≡ "err:unsupported HIR schema"
 
-        let string bad_shape ← mir_schema_4_with_hir("+++ sexp hir", valid_hir.replace(live_header, "(header 176 8636301201451487047)"))
+        let string bad_shape ← mir_schema_5_with_hir("+++ sexp hir", valid_hir.replace(live_header, "(header 177 13998333498519506865)"))
         assert translate_result(bad_shape) ≡ "err:unsupported HIR shape"
 
-        let string future_feat ← mir_schema_4_with_hir("+++ sexp hir", "(hir (format 1) (requires (future-v99)))\n")
+        let string future_feat ← mir_schema_5_with_hir("+++ sexp hir", "(hir (format 1) (requires (future-v99)))\n")
         assert translate_result(future_feat) ≡ "err:unsupported HIR feature(s): future-v99"
 
         let string old_stmt ← "(\n          statement\n          0\n          (span 0 0)\n          (\n            expr\n            (\n              expression\n              2\n              (span 0 0)\n              5\n              (\n                output\n                print\n                (\n                  arguments\n                  (\n                    expression\n                    1\n                    (span 0 0)\n                    0\n                    (literal (string \"Salve, Munde!\"))\n                  )\n                )\n              )\n            )\n          )\n        )"
-        let string bad_jump ← mir_schema_4_with_hir("+++ sexp hir", valid_hir.replace(old_stmt, "(statement 0 (span 0 0) (break (target) extra))"))
+        let string bad_jump ← mir_schema_5_with_hir("+++ sexp hir", valid_hir.replace(old_stmt, "(statement 0 (span 0 0) (break (target) extra))"))
         assert valid_hir.contains(old_stmt)
         assert translate_result(bad_jump) ≡ "err:invalid jump statement arity"
 
         let string bad_space ← «(authored-types (authored (site (def hir-synthetic 0) (parameter 0)) (form 1 (semantic 0) (args (space (space-expr 15 (refine (bad-expr 11 (named (def user 0) (path "Grid")) (span 97 101)) (constraints (constraint with (annotations) (expression 12 (span 109 116) ~nil (path (def user 1))) (span 104 116)))) (span 97 118)))) ~nil)))».replace("~", "#")
-        assert translate_result(mir_schema_4_with_hir("+++ sexp hir", valid_hir.replace("(authored-types)", bad_space))).starts_with("err:")
+        assert translate_result(mir_schema_5_with_hir("+++ sexp hir", valid_hir.replace("(authored-types)", bad_space))).starts_with("err:")
     }
 }

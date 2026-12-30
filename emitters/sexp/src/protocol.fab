@@ -11,7 +11,7 @@ import from "norma:sexp"
 
 @ public
 fn capabilities_json() → string {
-    return «{"protocol_version":1,"target":"sexp","description":"Racket validation emitter","output_extension":"rkt","supports_package":true,"supports_build":true,"supports_run":false,"input_tiers":["hir","mir"],"schema_versions":{"hir":§,"mir":4}}»(envelope.schema_version())
+    return «{"protocol_version":1,"target":"sexp","description":"Racket validation emitter","output_extension":"rkt","supports_package":true,"supports_build":true,"supports_run":false,"input_tiers":["hir","mir"],"schema_versions":{"hir":§,"mir":5}}»(envelope.schema_version())
 }
 
 @ public
