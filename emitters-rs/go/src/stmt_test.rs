@@ -543,3 +543,241 @@ fn mixed_wildcard_and_bound_variant_arms_blank_use_case_var_in_wildcard_arm() {
         "{code}"
     );
 }
+
+fn typed_local(
+    id: u32,
+    name: radix_lexer::Symbol,
+    ty: Option<radix_types::TypeId>,
+    init: HirExpression,
+    mutable: bool,
+) -> HirStatement {
+    HirStatement {
+        id: HirId(id),
+        kind: HirStatementKind::Local(radix_hir::HirLocal {
+            def_id: radix_hir::DefId(id),
+            name,
+            ty,
+            init: Some(init),
+            mutable,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: radix_hir::HirLocalSize::None,
+        }),
+        span: span(),
+    }
+}
+
+/// A mutable `signed` local initialized to `0`, assigned a `signed` value, and
+/// returned keeps Go's `int64` carrier instead of inferring `int`.
+#[test]
+fn signed_literal_local_preserves_int64_carrier_and_controls() {
+    use radix_hir::{HirFunction, HirItem, HirItemKind, HirParam};
+    use radix_types::{NumericWidth, Primitive, Type};
+
+    let mut interner = Interner::new();
+    let fn_name = interner.intern("acc_fn");
+    let v_name = interner.intern("v");
+    let acc_name = interner.intern("acc");
+    let neg_name = interner.intern("neg");
+    let inferred_name = interner.intern("inferred");
+    let fixed32_name = interner.intern("fixed32");
+    let fixed64_name = interner.intern("fixed64");
+
+    let mut types = TypeTable::new();
+    let signed_ty = types.primitive(Primitive::Signed);
+    let int_ty = types.primitive(Primitive::Int);
+    let i32_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I32));
+    let i64_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I64));
+
+    let mut zero_signed = expr(11, HirExpressionKind::Literal(HirLiteral::Int(0)));
+    zero_signed.ty = Some(signed_ty);
+    let mut one_neg = expr(21, HirExpressionKind::Literal(HirLiteral::Int(1)));
+    one_neg.ty = Some(signed_ty);
+    let mut neg_signed = expr(
+        22,
+        HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, Box::new(one_neg)),
+    );
+    neg_signed.ty = Some(signed_ty);
+    let mut zero_inferred = expr(31, HirExpressionKind::Literal(HirLiteral::Int(0)));
+    zero_inferred.ty = Some(int_ty);
+    let mut zero_i32 = expr(41, HirExpressionKind::Literal(HirLiteral::Int(0)));
+    zero_i32.ty = Some(i32_ty);
+    let mut zero_i64 = expr(51, HirExpressionKind::Literal(HirLiteral::Int(0)));
+    zero_i64.ty = Some(i64_ty);
+
+    let mut acc_place = expr(61, HirExpressionKind::Path(radix_hir::DefId(10)));
+    acc_place.ty = Some(signed_ty);
+    let mut v_val = expr(62, HirExpressionKind::Path(radix_hir::DefId(2)));
+    v_val.ty = Some(signed_ty);
+    let assign_acc = stmt(
+        60,
+        expr(
+            63,
+            HirExpressionKind::Assign(Box::new(acc_place.clone()), Box::new(v_val)),
+        ),
+    );
+
+    let body = block(vec![
+        typed_local(10, acc_name, Some(signed_ty), zero_signed, true),
+        typed_local(20, neg_name, Some(signed_ty), neg_signed, false),
+        typed_local(30, inferred_name, None, zero_inferred, false),
+        typed_local(40, fixed32_name, Some(i32_ty), zero_i32, false),
+        typed_local(50, fixed64_name, Some(i64_ty), zero_i64, false),
+        assign_acc,
+        HirStatement {
+            id: HirId(70),
+            kind: HirStatementKind::Return(Some(acc_place)),
+            span: span(),
+        },
+    ]);
+
+    let func = HirItem {
+        annotations: Vec::new(),
+        id: HirId(1),
+        def_id: radix_hir::DefId(1),
+        kind: HirItemKind::Function(Box::new(HirFunction {
+            name: fn_name,
+            type_params: Vec::new(),
+            params: vec![HirParam {
+                def_id: radix_hir::DefId(2),
+                name: v_name,
+                ty: signed_ty,
+                mode: radix_hir::HirParamMode::Owned,
+                optional: false,
+                sponte: false,
+                default: None,
+                span: span(),
+            }],
+            cli_args: None,
+            ret_ty: Some(signed_ty),
+            err_ty: None,
+            body: Some(body),
+            posture: radix_syntax::CallablePosture::SyncFinite,
+            is_async: false,
+            is_generator: false,
+            is_kernel: false,
+            is_arena: false,
+            test: None,
+            field_walk_template: false,
+            field_walk_instance: false,
+            is_capturing: false,
+            is_pure: true,
+            is_readonly: false,
+            is_static: false,
+        })),
+        span: span(),
+    };
+    let hir = HirModule {
+        items: vec![func],
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let code = GoCodegen::new(&hir, &types, &interner)
+        .generate(&hir, &types, &interner)
+        .expect("emit signed accumulator")
+        .code;
+    assert!(code.contains("var l_acc int64 = 0\n"), "{code}");
+    assert!(code.contains("var l_neg int64 = -1\n"), "{code}");
+    assert!(code.contains("l_inferred := 0\n"), "{code}");
+    assert!(code.contains("l_fixed32 := int32(0)\n"), "{code}");
+    assert!(code.contains("l_fixed64 := int64(0)\n"), "{code}");
+    assert!(code.contains("l_acc = p_v\n"), "{code}");
+    assert!(code.contains("return l_acc\n"), "{code}");
+}
+
+/// The short-declaration initializer path also preserves `int64` for signed
+/// integer literals (positive, negated, and `IntText`) while leaving plain
+/// `int` literals untyped so Go keeps `int` for indexing.
+#[test]
+fn short_decl_initializer_preserves_signed_literal_carrier() {
+    use radix_codegen_shared::CodeWriter;
+    use radix_types::Primitive;
+
+    let mut interner = Interner::new();
+    let raw_sym = interner.intern("42");
+    let types = TypeTable::new();
+    let signed_ty = types.primitive(Primitive::Signed);
+    let int_ty = types.primitive(Primitive::Int);
+    let hir = HirModule {
+        items: Vec::new(),
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let cg = GoCodegen::new(&hir, &types, &interner);
+
+    let emit_short = |init: &HirExpression, ty| {
+        let mut writer = CodeWriter::new();
+        crate::expr::generate_short_decl_initializer(&cg, init, ty, &mut writer)
+            .expect("emit short decl initializer");
+        writer.finish()
+    };
+
+    let mut zero = expr(1, HirExpressionKind::Literal(HirLiteral::Int(0)));
+    zero.ty = Some(signed_ty);
+    assert_eq!(emit_short(&zero, signed_ty), "int64(0)");
+
+    let mut zero_int = expr(5, HirExpressionKind::Literal(HirLiteral::Int(0)));
+    zero_int.ty = Some(int_ty);
+    assert_eq!(emit_short(&zero_int, int_ty), "0");
+
+    let mut one = expr(2, HirExpressionKind::Literal(HirLiteral::Int(1)));
+    one.ty = Some(signed_ty);
+    let mut neg_one = expr(
+        3,
+        HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, Box::new(one)),
+    );
+    neg_one.ty = Some(signed_ty);
+    assert_eq!(emit_short(&neg_one, signed_ty), "int64(-1)");
+
+    let mut int_text = expr(
+        4,
+        HirExpressionKind::Literal(HirLiteral::IntText {
+            value: 42,
+            text: raw_sym,
+        }),
+    );
+    int_text.ty = Some(signed_ty);
+    assert_eq!(emit_short(&int_text, signed_ty), "int64(42)");
+}
+
+/// A self-targeting `ConversionAssign` into a `signed` local must keep the
+/// dedicated declaration path instead of emitting `var x int64 = x = ...`.
+#[test]
+fn signed_self_conversion_assign_uses_decl_value_not_assignment() {
+    use radix_types::Primitive;
+
+    let mut interner = Interner::new();
+    let n_name = interner.intern("n");
+    let text_sym = interner.intern("\"42\"");
+    let types = TypeTable::new();
+    let signed_ty = types.primitive(Primitive::Signed);
+    let text_ty = types.primitive(Primitive::String);
+
+    let mut target = expr(11, HirExpressionKind::Path(radix_hir::DefId(10)));
+    target.ty = Some(signed_ty);
+    let mut source = expr(12, HirExpressionKind::Literal(HirLiteral::String(text_sym)));
+    source.ty = Some(text_ty);
+    let mut fallback = expr(13, HirExpressionKind::Literal(HirLiteral::Int(0)));
+    fallback.ty = Some(signed_ty);
+
+    let conv_assign = expr(
+        14,
+        HirExpressionKind::ConversionAssign {
+            target: Box::new(target),
+            source: Box::new(source),
+            recovery: Some(Box::new(fallback)),
+            params: Vec::new(),
+        },
+    );
+    let code = emit_with(
+        &interner,
+        vec![typed_local(10, n_name, Some(signed_ty), conv_assign, false)],
+    );
+    assert!(!code.contains("var l_n int64 = l_n ="), "{code}");
+    assert!(code.contains("l_n := func() int64 {"), "{code}");
+}
