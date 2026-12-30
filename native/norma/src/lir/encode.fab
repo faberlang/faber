@@ -284,6 +284,163 @@ fn encode_mem_flags(types.MemFlags flags) → Node {
     return encode_align(flags.align)
 }
 
+const b64 F64_NAN_BITS = 0x7ff8000000000000
+const b64 F64_POS_INF_BITS = 0x7ff0000000000000
+const b64 F64_NEG_INF_BITS = 0xfff0000000000000
+
+fn f64_from_bits(b64 bits) → f64 {
+    let f64 value ↤ bits
+    return value
+}
+
+fn hex_nibble(signed b) → signed {
+    if b ∈ 48 … 57 then return b - 48
+
+    if b ∈ 65 … 70 then return b - 55
+
+    if b ∈ 97 … 102 then return b - 87
+
+    return -1
+}
+
+fn parse_nan_hex_bits(string raw) → f64 ∪ none {
+    let list<b8> bytes ↤ raw
+
+    if bytes.length() ≢ 23 then return null
+
+    mut b64 bits ← 0
+
+    for from bytes[7 ‥ 23] let raw_b {
+        let signed b ↤ raw_b ↦ u8
+        let signed nibble ← hex_nibble(b)
+
+        if nibble ≺ 0 then return null
+
+        let u64 digit ↤ nibble ⊥ 0
+        bits ← (bits ⇐ 4) ∨ (digit ↦ b64)
+    }
+
+    let f64 value ← f64_from_bits(bits)
+
+    if value.nan() then return value
+
+    return null
+}
+
+fn parse_float_raw(string raw) → f64 ∪ none {
+    switch raw {
+        case "+nan.0" then return f64_from_bits(F64_NAN_BITS)
+        case "+inf.0" then return f64_from_bits(F64_POS_INF_BITS)
+        case "-inf.0" then return f64_from_bits(F64_NEG_INF_BITS)
+        default then pass
+    }
+
+    if raw.starts_with("+nan.0x") then return parse_nan_hex_bits(raw)
+
+    do {
+        let f64 value ↤ raw
+
+        return value
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+fn zero_string(signed count) → string {
+    mut string out ← ""
+
+    for exclusive count {
+        out ← out + "0"
+    }
+
+    return out
+}
+
+fn parse_sci_exp(string text) → signed ∪ none {
+    do {
+        let signed exp ↤ text
+
+        return exp
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+fn format_fixed_from_sci(string sign, string digits, signed exp) → string {
+    if exp ≺ 0 then return sign + "0.§§"(zero_string(-exp - 1), digits)
+
+    let signed int_digits ← exp + 1
+    let signed len ← digits.length()
+
+    if int_digits ≽ len then return "§§§.0"(sign, digits, zero_string(int_digits - len))
+
+    let list<b8> bytes ↤ digits
+    let string whole ↤ bytes[0 ‥ int_digits] ⊥ ""
+    let string frac ↤ bytes[int_digits ‥ len] ⊥ ""
+    return "§§.§"(sign, whole, frac)
+}
+
+fn format_finite_float(f64 value) → string {
+    if value ≡ 0.0 {
+        let u64 bits ← (value ↦ b64) ↦ u64
+
+        if bits ≢ 0 then return "-0.0"
+
+        return "0.0"
+    }
+
+    let string sci ← value ¶ "e"
+    let signed ∪ none e_pos ← sci.find("e")
+
+    if e_pos ≡ null then return sci
+
+    let list<b8> bytes ↤ sci
+    let string exp_text ↤ bytes[e_pos + 1 ‥ bytes.length()] ⊥ ""
+    let signed ∪ none exp ← parse_sci_exp(exp_text)
+
+    if exp ≡ null then return sci
+
+    if exp ≺ -4 or exp ≽ 16 then return sci
+
+    let bool neg ← (bytes[0] ↦ u8) ≡ 45
+    let signed start ← when neg then 1 else 0
+    let string sign ← when neg then "-" else ""
+    let string mant ↤ bytes[start ‥ e_pos] ⊥ ""
+    return format_fixed_from_sci(sign, mant.replace(".", ""), exp)
+}
+
+fn print_float(f64 value) → string {
+    if value.nan() {
+        let u64 bits ← (value ↦ b64) ↦ u64
+        return "+nan.0x§"(bits ¶ "016x")
+    }
+
+    if value.infinite() {
+        if value ≺ 0.0 then return "-inf.0"
+
+        return "+inf.0"
+    }
+
+    return format_finite_float(value)
+}
+
+fn canonical_float(string raw, bool narrow_f32) → string {
+    let f64 ∪ none parsed ← parse_float_raw(raw)
+
+    if parsed ≡ null then return raw
+
+    if narrow_f32 {
+        let f32 narrowed ← parsed ↦ f32
+        return print_float(narrowed ↦ f64)
+    }
+
+    return print_float(parsed)
+}
+
 fn encode_constant(ir.Constant c) → Node {
     match c {
         case ir.Constant.I8 let v then return list_node([sym("i8"), int_node(v)])
@@ -291,8 +448,8 @@ fn encode_constant(ir.Constant c) → Node {
         case ir.Constant.I32 let v then return list_node([sym("i32"), int_node(v)])
         case ir.Constant.I64 let v then return list_node([sym("i64"), int_node(v)])
         case ir.Constant.I128 let v then return list_node([sym("i128"), variant Node.Int { text ← v }])
-        case ir.Constant.F32 let raw then return list_node([sym("f32"), variant Node.Float { raw ← raw }])
-        case ir.Constant.F64 let raw then return list_node([sym("f64"), variant Node.Float { raw ← raw }])
+        case ir.Constant.F32 let raw then return list_node([sym("f32"), variant Node.Float { raw ← canonical_float(raw, true) }])
+        case ir.Constant.F64 let raw then return list_node([sym("f64"), variant Node.Float { raw ← canonical_float(raw, false) }])
         case ir.Constant.NullPtr then return list_node([sym("null-ptr")])
     }
 }
@@ -713,4 +870,84 @@ fn format_section(program.Program prog) → string {
 @ public
 fn format_section_canonical(program.Program prog) → string {
     return "+++ sexp lir\n" + encode_canonical(prog) + "\n"
+}
+
++++ faber test
+import from "./encode" let enc
+import from "faber:lir/ir" let ir
+import from "faber:lir/program" let program
+import from "faber:lir/types" let types
+
+fn const_program(ir.Constant c, types.Ty ty) → program.Program {
+    let ir.Inst inst ← ir.Inst { results ← [ir.ValBinding { val ← 0, ty ← ty }], op ← variant ir.Op.Const { value ← c } }
+    let ir.Block block ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [inst], term ← variant ir.Term.Return { vals ← [0] } }
+    let types.Sig sig ← types.Sig { cc ← types.CallConv.FaberFast, params ← [], rets ← [ty] }
+    let program.Function func ← program.Function { id ← 0, name ← "f", sig ← sig, section ← null, slots ← [], blocks ← [block] }
+    return program.Program { name ← "floats", data ← [], imports ← [], entries ← [], functions ← [func] }
+}
+
+fn encoded_f32(string raw) → string {
+    return enc.encode_compact(const_program(variant ir.Constant.F32 { raw ← raw }, variant types.Ty.F32))
+}
+
+fn encoded_f64(string raw) → string {
+    return enc.encode_compact(const_program(variant ir.Constant.F64 { raw ← raw }, variant types.Ty.F64))
+}
+
+describe "LIR float literal canonicalization" {
+    test "f64 matches radix-sexp print_float across special, boundary, and subnormal cases" {
+        assert encoded_f64("+0.0").contains("(const (f64 0.0))")
+        assert encoded_f64("0.0").contains("(const (f64 0.0))")
+        assert encoded_f64("-0.0").contains("(const (f64 -0.0))")
+        assert encoded_f64("-0.").contains("(const (f64 -0.0))")
+        assert encoded_f64("+0.").contains("(const (f64 0.0))")
+        assert encoded_f64("1").contains("(const (f64 1.0))")
+        assert encoded_f64("1.").contains("(const (f64 1.0))")
+        assert encoded_f64("1.0").contains("(const (f64 1.0))")
+        assert encoded_f64("0.10").contains("(const (f64 0.1))")
+        assert encoded_f64("1.5").contains("(const (f64 1.5))")
+        assert encoded_f64("-2.5").contains("(const (f64 -2.5))")
+        assert encoded_f64("1e+2").contains("(const (f64 100.0))")
+        assert encoded_f64("1.5e-3").contains("(const (f64 0.0015))")
+        assert encoded_f64("1e-4").contains("(const (f64 0.0001))")
+        assert encoded_f64("1e-5").contains("(const (f64 1e-5))")
+        assert encoded_f64("1e15").contains("(const (f64 1000000000000000.0))")
+        assert encoded_f64("1e16").contains("(const (f64 1e16))")
+        assert encoded_f64("1.2345678901234567e15").contains("(const (f64 1234567890123456.8))")
+        assert encoded_f64("1.2345678901234567e16").contains("(const (f64 1.2345678901234568e16))")
+        assert encoded_f64("1e300").contains("(const (f64 1e300))")
+        assert encoded_f64("5e-324").contains("(const (f64 5e-324))")
+        assert encoded_f64("2.2250738585072014e-308").contains("(const (f64 2.2250738585072014e-308))")
+        assert encoded_f64("1.7976931348623157e308").contains("(const (f64 1.7976931348623157e308))")
+        assert encoded_f64("+inf.0").contains("(const (f64 +inf.0))")
+        assert encoded_f64("-inf.0").contains("(const (f64 -inf.0))")
+        assert encoded_f64("+nan.0").contains("(const (f64 +nan.0x7ff8000000000000))")
+        assert encoded_f64("+nan.0x7FF8000000001234").contains("(const (f64 +nan.0x7ff8000000001234))")
+        assert encoded_f64("+nan.0xfff8000000000001").contains("(const (f64 +nan.0xfff8000000000001))")
+        assert encoded_f64("+nan.0x7ff0000000000001").contains("(const (f64 +nan.0x7ff0000000000001))")
+    }
+
+    test "f32 narrows to f32 then widens to f64 before printing" {
+        assert encoded_f32("+0.0").contains("(const (f32 0.0))")
+        assert encoded_f32("-0.0").contains("(const (f32 -0.0))")
+        assert encoded_f32("1.0").contains("(const (f32 1.0))")
+        assert encoded_f32("0.1").contains("(const (f32 0.10000000149011612))")
+        assert encoded_f32("3.4028235e38").contains("(const (f32 3.4028234663852886e38))")
+        assert encoded_f32("1.17549435e-38").contains("(const (f32 1.1754943508222875e-38))")
+        assert encoded_f32("1.4e-45").contains("(const (f32 1.401298464324817e-45))")
+        assert encoded_f32("1e-50").contains("(const (f32 0.0))")
+        assert encoded_f32("-1e-50").contains("(const (f32 -0.0))")
+        assert encoded_f32("1e100").contains("(const (f32 +inf.0))")
+        assert encoded_f32("-1e100").contains("(const (f32 -inf.0))")
+        assert encoded_f32("+inf.0").contains("(const (f32 +inf.0))")
+        assert encoded_f32("-inf.0").contains("(const (f32 -inf.0))")
+        assert encoded_f32("+nan.0").contains("(const (f32 +nan.0x7ff8000000000000))")
+        assert encoded_f32("+nan.0xfff8000000000001").contains("(const (f32 +nan.0xfff8000000000000))")
+    }
+
+    test "non-canonical hex NaN spellings fall through unchanged when constructed directly" {
+        assert encoded_f64("+nan.0x7ff0000000000000").contains("(const (f64 +nan.0x7ff0000000000000))")
+        assert encoded_f64("+nan.0x+ff8000000000001").contains("(const (f64 +nan.0x+ff8000000000001))")
+        assert encoded_f64("+nan.0x1234").contains("(const (f64 +nan.0x1234))")
+    }
 }

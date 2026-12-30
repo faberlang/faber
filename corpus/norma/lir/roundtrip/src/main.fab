@@ -356,6 +356,40 @@ main {
     catch err {
         panic "canonical format 1 roundtrip failed: " + lir.format_codec_error(err)
     }
+
+    # 7. Non-canonical float literals normalize on write (encode, encode_compact, format_section).
+    do {
+        let string non_canon ← «(lir (schema 1) (name "floats")
+  (functions
+    (fn fn0 "f"
+      (sig (cc fast) (params) (rets f64))
+      (block bb0
+        (inst (res (v0 f32)) (const (f32 0.1)))
+        (inst (res (v1 f64)) (const (f64 0.10)))
+        (inst (res (v2 f64)) (const (f64 1e300)))
+        (inst (res (v3 f64)) (const (f64 +nan.0)))
+        (inst (res (v4 f64)) (const (f64 +nan.0x7FF8000000001234)))
+        (inst (res (v5 f64)) (const (f64 -0.0)))
+        (ret v1)))))»
+        let program.Program fp ← lir.decode(non_canon)
+        let string printed ← lir.encode(fp)
+        assert printed.contains("(const (f32 0.10000000149011612))")
+        assert printed.contains("(const (f64 0.1))")
+        assert printed.contains("(const (f64 1e300))")
+        assert printed.contains("(const (f64 +nan.0x7ff8000000000000))")
+        assert printed.contains("(const (f64 +nan.0x7ff8000000001234))")
+        assert printed.contains("(const (f64 -0.0))")
+        assert lir.encode(lir.decode(printed)) ≡ printed
+        let string compact_f ← lir.encode_compact(fp)
+        assert compact_f.contains("(const (f32 0.10000000149011612))")
+        assert compact_f.contains("(const (f64 +nan.0x7ff8000000001234))")
+        assert lir.encode(lir.decode(compact_f)) ≡ printed
+        let string section_f ← lir.format_section(fp)
+        assert section_f ≡ "+++ sexp lir\n§\n"(printed)
+    }
+    catch err {
+        panic "float canonicalization failed: " + lir.format_codec_error(err)
+    }
 }
 
 +++ text stdout
