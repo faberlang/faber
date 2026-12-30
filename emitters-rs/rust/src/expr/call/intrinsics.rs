@@ -2464,30 +2464,44 @@ fn generate_list_method(
             _ => return Ok(false),
         },
         IntrinsicMirKind::ListExtend => {
-            // WHY: the source is copied out first, so `xs.extend(xs)` holds no
-            // borrow of the receiver while it grows and a source binding is not
-            // moved. A bounded byte buffer reads its initialized prefix with
-            // `as_bytes`; every other list carrier iterates directly. The
-            // elements are cloned in list order, one per source element.
+            // WHY: the source is copied out first whenever disjointness is
+            // unproved, so `xs.extend(xs)` holds no borrow of the receiver
+            // while it grows and a source binding is not moved. When the two
+            // operands are provably disjoint plain places, iterate directly to
+            // avoid the temporary vector allocation. A bounded byte buffer
+            // reads its initialized prefix with `as_bytes`; every other list
+            // carrier iterates directly. The elements are cloned in list
+            // order, one per source element.
             let Some(source_ty) = args[0].expr.ty else {
                 return Ok(false);
             };
-            let source = emitter.codegen.temp_name('x', receiver.id.0);
-            emitter.writer.write("{ let ");
-            emitter.writer.write(&source);
-            emitter.writer.write(": Vec<_> = ");
-            emitter.generate_narrowed_use(&args[0].expr)?;
-            if matches!(
+            let is_bounded_bytes = matches!(
                 type_from_id(source_ty, emitter.types),
                 Type::BoundedBytes { .. }
-            ) {
-                emitter.writer.write(".as_bytes()");
+            );
+            if list_extend_places_disjoint(emitter, receiver, &args[0].expr) {
+                emitter.generate_narrowed_use_mut(receiver)?;
+                emitter.writer.write(".extend(");
+                emitter.generate_narrowed_use(&args[0].expr)?;
+                if is_bounded_bytes {
+                    emitter.writer.write(".as_bytes()");
+                }
+                emitter.writer.write(".iter().cloned())");
+            } else {
+                let source = emitter.codegen.temp_name('x', receiver.id.0);
+                emitter.writer.write("{ let ");
+                emitter.writer.write(&source);
+                emitter.writer.write(": Vec<_> = ");
+                emitter.generate_narrowed_use(&args[0].expr)?;
+                if is_bounded_bytes {
+                    emitter.writer.write(".as_bytes()");
+                }
+                emitter.writer.write(".iter().cloned().collect(); ");
+                emitter.generate_narrowed_use_mut(receiver)?;
+                emitter.writer.write(".extend(");
+                emitter.writer.write(&source);
+                emitter.writer.write(") }");
             }
-            emitter.writer.write(".iter().cloned().collect(); ");
-            emitter.generate_narrowed_use_mut(receiver)?;
-            emitter.writer.write(".extend(");
-            emitter.writer.write(&source);
-            emitter.writer.write(") }");
         }
         IntrinsicMirKind::HigherOrderFilter => {
             write_higher_order_filtrata(emitter, receiver, args, "Vec<_>")?;
@@ -5289,6 +5303,94 @@ fn is_float_literal(expr: &HirExpression) -> bool {
     }
 }
 
+fn binding_is_plain_list_extend_root(
+    codegen: &crate::module::RustCodegen<'_>,
+    def_id: radix_hir::DefId,
+) -> bool {
+    codegen.alias_bind_root(def_id) == def_id
+        && !codegen.alias_bind_has_projected_source(def_id)
+        && codegen.local_alias_bind_source(def_id).is_none()
+        && codegen.alias_emits_as_root(def_id).is_none()
+        && codegen.indexed_list_alias(def_id).is_none()
+        && codegen.shared_capture(def_id).is_none()
+        && !codegen.is_rebound_alias_cell(def_id)
+        && !codegen.const_item_is_lazy(def_id)
+}
+
+fn binding_is_fresh_list_extend_local(
+    codegen: &crate::module::RustCodegen<'_>,
+    def_id: radix_hir::DefId,
+) -> bool {
+    codegen.binding_type(def_id).is_some()
+        && !codegen.binding_is_parameter(def_id)
+        && codegen.current_self_def() != Some(def_id)
+        && binding_is_plain_list_extend_root(codegen, def_id)
+}
+
+fn list_extend_place(
+    emitter: &ExprEmitter<'_, '_>,
+    expr: &HirExpression,
+    fields: &mut Vec<Symbol>,
+) -> Option<radix_hir::DefId> {
+    if emitter.expr_overrides.iter().any(|(id, _)| *id == expr.id)
+        || super::super::expr_requires_narrowed_option_unwrap(emitter.codegen, emitter.types, expr)
+        || (emitter.codegen.uses_shared_collection_handles()
+            && expr.ty.is_some_and(|ty| {
+                let (_, payload) = emitter.types.peel_access_marker(ty);
+                crate::type_shape::type_id_is_shared_collection(payload, emitter.types)
+            }))
+    {
+        return None;
+    }
+    match &expr.kind {
+        HirExpressionKind::Path(def_id) => Some(*def_id),
+        HirExpressionKind::Field(object, field) => {
+            if super::super::access::field_is_shared(emitter, object, *field) {
+                return None;
+            }
+            let root = list_extend_place(emitter, object, fields)?;
+            fields.push(*field);
+            Some(root)
+        }
+        _ => None,
+    }
+}
+
+fn list_extend_places_disjoint(
+    emitter: &ExprEmitter<'_, '_>,
+    receiver: &HirExpression,
+    source: &HirExpression,
+) -> bool {
+    let mut dst_fields = Vec::new();
+    let Some(dst_root) = list_extend_place(emitter, receiver, &mut dst_fields) else {
+        return false;
+    };
+    let mut src_fields = Vec::new();
+    let Some(src_root) = list_extend_place(emitter, source, &mut src_fields) else {
+        return false;
+    };
+    if !binding_is_plain_list_extend_root(emitter.codegen, dst_root)
+        || !binding_is_plain_list_extend_root(emitter.codegen, src_root)
+    {
+        return false;
+    }
+    if dst_root == src_root {
+        // Distinct struct fields on the same plain root can be split-borrowed
+        // safely in Rust. Identical paths or prefix overlaps must snapshot.
+        return dst_fields
+            .iter()
+            .zip(&src_fields)
+            .any(|(dst_field, src_field)| dst_field != src_field);
+    }
+    // Distinct roots: prove disjointness only when the destination is a fresh
+    // non-parameter, non-`self` local binding. For bare source roots, also
+    // require a fresh local so parameters stay on the snapshot path.
+    if !binding_is_fresh_list_extend_local(emitter.codegen, dst_root) {
+        return false;
+    }
+    !src_fields.is_empty() || binding_is_fresh_list_extend_local(emitter.codegen, src_root)
+}
+
 #[cfg(test)]
 #[path = "position_order_test.rs"]
 mod position_order_test;
@@ -5296,3 +5398,7 @@ mod position_order_test;
 #[cfg(test)]
 #[path = "float_receiver_test.rs"]
 mod float_receiver_test;
+
+#[cfg(test)]
+#[path = "list_extend_test.rs"]
+mod list_extend_test;
