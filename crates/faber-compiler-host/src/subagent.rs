@@ -5,6 +5,7 @@
 //! worker, partitioned [`ToolRegistry`] subset, captured console output, and
 //! cooperative pause/resume/cancel via [`TaskControl`].
 
+use crate::hosted::children::{ChildSpec, HostedChildQueue};
 use crate::tasks::{TaskControl, TaskOutcome, TaskSupervisor, register_task_tools_filtered};
 use crate::{AgentTool, CliDispatch, ToolCtx};
 use radix_mcp::protocol::{ToolAnnotations, ToolDefinition};
@@ -51,7 +52,7 @@ impl SubagentConfig {
         }
     }
 
-    fn next_depth(&self) -> Self {
+    pub(crate) fn next_depth(&self) -> Self {
         Self {
             runner: Arc::clone(&self.runner),
             gateway: self.gateway.clone(),
@@ -71,12 +72,30 @@ pub fn register_subagent_tool(dispatch: &CliDispatch, config: SubagentConfig) {
     dispatch.register_tool(Arc::new(SpawnAgentTool {
         parent: Arc::downgrade(&dispatch.inner),
         config,
+        hosted: None,
+    }));
+}
+
+/// Register the same spawn tool with bounded hosted child admission.
+pub fn register_hosted_subagent_tool(
+    dispatch: &CliDispatch,
+    config: SubagentConfig,
+    queue: HostedChildQueue,
+) {
+    if config.depth >= config.max_depth {
+        return;
+    }
+    dispatch.register_tool(Arc::new(SpawnAgentTool {
+        parent: Arc::downgrade(&dispatch.inner),
+        config,
+        hosted: Some(queue),
     }));
 }
 
 struct SpawnAgentTool {
     parent: std::sync::Weak<crate::Inner>,
     config: SubagentConfig,
+    hosted: Option<HostedChildQueue>,
 }
 
 impl AgentTool for SpawnAgentTool {
@@ -149,11 +168,36 @@ impl AgentTool for SpawnAgentTool {
         let parent = CliDispatch {
             inner: self.parent.upgrade().ok_or("parent session closed")?,
         };
-        let config = self.config.clone();
+        let mut config = self.config.clone();
         let child_tasks = TaskSupervisor::new();
         let child_id = child_tasks.agent_id()?;
         let owner_id = ctx.tasks.agent_id()?;
-        let task_id =
+        let task_id = if let Some(queue) = &self.hosted {
+            // The hosted provider owns credentials; they never enter a queued spec.
+            config.api_key = None;
+            let (task_id, control, done) =
+                ctx.tasks
+                    .reserve_tracked("spawn_agent", notify, false, false)?;
+            let spec = ChildSpec {
+                parent,
+                child_tasks,
+                config,
+                control,
+                child_read_only,
+                allowed_tools,
+                max_steps,
+                prompt,
+                owner: ctx.tasks.clone(),
+                task_id,
+                done,
+                queue: queue.clone(),
+            };
+            if let Err(error) = queue.submit(spec) {
+                ctx.tasks.discard_reserved(task_id);
+                return Err(error);
+            }
+            task_id
+        } else {
             ctx.tasks
                 .spawn_detached("spawn_agent", notify, move |control: TaskControl| {
                     run_child_agent(
@@ -166,7 +210,8 @@ impl AgentTool for SpawnAgentTool {
                         max_steps,
                         prompt,
                     )
-                })?;
+                })?
+        };
 
         Ok(json!({
             "task_id": task_id.to_string(),
@@ -180,7 +225,7 @@ impl AgentTool for SpawnAgentTool {
     }
 }
 
-fn build_child_argv(
+pub(crate) fn build_child_argv(
     config: &SubagentConfig,
     child_read_only: bool,
     max_steps: i64,

@@ -517,6 +517,37 @@ impl TaskSupervisor {
     where
         F: FnOnce(AgentHandle, TaskControl) -> TaskOutcome + Send + 'static,
     {
+        let (task_id, control, done_signal) =
+            self.reserve_tracked(tool, notify, awaiting_waiter, passive)?;
+        let supervisor = self.clone();
+        let done_for_thread = Arc::clone(&done_signal);
+        let worker = thread::Builder::new().spawn(move || {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                work(task_id, control.clone())
+            }))
+            .unwrap_or_else(|_| TaskOutcome::ShutdownUnconfirmed("task panicked".to_owned()));
+            supervisor.complete_reserved(
+                task_id,
+                &control,
+                &done_for_thread,
+                awaiting_waiter,
+                outcome,
+            );
+        });
+        if let Err(error) = worker {
+            self.discard_reserved(task_id);
+            return Err(format!("failed to start task: {error}"));
+        }
+        Ok((task_id, done_signal))
+    }
+
+    pub(crate) fn reserve_tracked(
+        &self,
+        tool: impl Into<String>,
+        notify: bool,
+        awaiting_waiter: bool,
+        passive: bool,
+    ) -> Result<(AgentHandle, TaskControl, DoneSignal), String> {
         let owner = self.agent_id()?;
         let task_id = AgentHandle::allocate(HandleKind::Task)?;
         // Reserve the terminal notification before starting any work, even
@@ -567,42 +598,43 @@ impl TaskSupervisor {
             );
         }
 
-        let supervisor = self.clone();
-        let done_for_thread = Arc::clone(&done_signal);
-        let worker = thread::Builder::new().spawn(move || {
-            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                work(task_id, control.clone())
-            }));
-            let unconfirmed = matches!(&outcome, Ok(TaskOutcome::ShutdownUnconfirmed(_)) | Err(_));
-            let (status, text) = match outcome {
-                Ok(TaskOutcome::Cancelled) if control.is_cancelled() => {
-                    (TaskStatus::Cancelled, "task cancelled".to_owned())
-                }
-                Ok(TaskOutcome::Cancelled) => (
-                    TaskStatus::Failed,
-                    "error: unsolicited cancellation".to_owned(),
-                ),
-                Ok(TaskOutcome::Completed(text)) => (TaskStatus::Completed, text),
-                Ok(TaskOutcome::Failed(err) | TaskOutcome::ShutdownUnconfirmed(err)) => {
-                    (TaskStatus::Failed, format!("error: {err}"))
-                }
-                Err(_) => (TaskStatus::Failed, "error: task panicked".to_owned()),
-            };
-            supervisor.finish_task(task_id, status, &text, unconfirmed);
-            if awaiting_waiter {
-                *lock_unpoisoned(&done_for_thread.2) = Some(text);
-            }
-            let mut finished = lock_unpoisoned(&done_for_thread.0);
-            *finished = Some(status);
-            done_for_thread.1.notify_all();
-        });
-        if let Err(error) = worker {
-            lock_unpoisoned(&self.state.0).tasks.remove(&task_id);
-            self.state.1.notify_all();
-            return Err(format!("failed to start task: {error}"));
-        }
+        Ok((task_id, control, done_signal))
+    }
 
-        Ok((task_id, done_signal))
+    pub(crate) fn discard_reserved(&self, task_id: AgentHandle) {
+        lock_unpoisoned(&self.state.0).tasks.remove(&task_id);
+        self.state.1.notify_all();
+    }
+
+    pub(crate) fn complete_reserved(
+        &self,
+        task_id: AgentHandle,
+        control: &TaskControl,
+        done_signal: &DoneSignal,
+        awaiting_waiter: bool,
+        outcome: TaskOutcome,
+    ) {
+        let unconfirmed = matches!(&outcome, TaskOutcome::ShutdownUnconfirmed(_));
+        let (status, text) = match outcome {
+            TaskOutcome::Cancelled if control.is_cancelled() => {
+                (TaskStatus::Cancelled, "task cancelled".to_owned())
+            }
+            TaskOutcome::Cancelled => (
+                TaskStatus::Failed,
+                "error: unsolicited cancellation".to_owned(),
+            ),
+            TaskOutcome::Completed(text) => (TaskStatus::Completed, text),
+            TaskOutcome::Failed(err) | TaskOutcome::ShutdownUnconfirmed(err) => {
+                (TaskStatus::Failed, format!("error: {err}"))
+            }
+        };
+        self.finish_task(task_id, status, &text, unconfirmed);
+        if awaiting_waiter {
+            *lock_unpoisoned(&done_signal.2) = Some(text);
+        }
+        let mut finished = lock_unpoisoned(&done_signal.0);
+        *finished = Some(status);
+        done_signal.1.notify_all();
     }
 
     /// Push a streaming event notification for a running `notify` task (such as
@@ -995,7 +1027,9 @@ fn deliver_hosted_inbox(shared: &Arc<(Mutex<SupervisorState>, Condvar)>) {
             }
             cancelled = ctl.cancelled;
             ctl.observed |= cancelled;
-            control_messages.extend(ctl.injected.drain(..));
+            if !cancelled {
+                control_messages.extend(ctl.injected.drain(..));
+            }
         }
         let pending = count_hosted_notify(&state);
         if !waiter.drain
@@ -1007,7 +1041,11 @@ fn deliver_hosted_inbox(shared: &Arc<(Mutex<SupervisorState>, Condvar)>) {
         {
             return;
         }
-        let notes = std::mem::take(&mut state.inbox);
+        let notes = if cancelled {
+            VecDeque::new()
+        } else {
+            std::mem::take(&mut state.inbox)
+        };
         let stream_count = notes
             .iter()
             .filter(|note| !note.status.is_terminal())
@@ -1034,7 +1072,7 @@ fn deliver_hosted_inbox(shared: &Arc<(Mutex<SupervisorState>, Condvar)>) {
             }
             messages.push(note.render());
         }
-        let done = cancelled || state.closing || (pending == 0 && messages.is_empty());
+        let done = messages.is_empty() && (cancelled || state.closing || pending == 0);
         let waiter = state.waiter.take().expect("waiter checked above");
         state.delivering = true;
         drop(state);
