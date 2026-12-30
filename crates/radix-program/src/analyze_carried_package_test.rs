@@ -959,3 +959,64 @@ fn capture_rejects_same_exports_replacement_provider() {
     .expect("mismatched provider identity must be rejected");
     assert!(has_issue(&err, "conflicting_provider_handle"), "{err:?}");
 }
+
+#[test]
+fn qualified_reconstruction_preserves_local_closure_and_marks_provider_incomplete() {
+    use crate::analyze::SourceClosureEdgeKind;
+    use crate::read_observer::Observer;
+
+    let dir = test_temp_dir("qualified-closure-parity");
+    let app_root = dir.path().join("app");
+    let (live_program, snapshot, _, _) = cold_analyze_and_capture(dir.path(), HELPER_SRC);
+    let source_closure = live_program.imports.source_closure().clone();
+    assert!(source_closure.is_complete());
+    assert!(
+        source_closure
+            .edges()
+            .iter()
+            .any(|edge| edge.kind == SourceClosureEdgeKind::Library)
+    );
+    let expected_local_edges: std::collections::BTreeSet<_> = source_closure
+        .edges()
+        .iter()
+        .filter(|edge| edge.kind == SourceClosureEdgeKind::Local)
+        .cloned()
+        .collect();
+    assert!(!expected_local_edges.is_empty());
+
+    let entry_id = live_program.entry.clone().expect("entry id");
+    let expected_local_edge_count = live_program.imports.local_edges(&entry_id).len();
+    drop(dir);
+
+    for encoding in [SnapshotEncoding::CompactSexp, SnapshotEncoding::Bfab] {
+        let observer = Observer::install();
+        let restored = reconstruct_qualified_package(&snapshot, &app_root, encoding, None, None)
+            .expect("reconstruct");
+        let reads = observer.collect();
+        assert!(reads.is_empty(), "unexpected source reads: {reads:?}");
+
+        let restored_closure = restored.imports.source_closure();
+        assert!(!restored_closure.is_complete());
+        assert_eq!(restored_closure.roots(), source_closure.roots());
+        assert_eq!(
+            restored_closure.local_inputs(),
+            source_closure.local_inputs()
+        );
+        assert_eq!(restored_closure.edges(), &expected_local_edges);
+        assert!(
+            restored_closure
+                .inputs()
+                .iter()
+                .all(|path| !path.to_string_lossy().contains(".carried")),
+            "synthesized carried path leaked into inventory: {:?}",
+            restored_closure.inputs()
+        );
+        assert_ne!(restored_closure, &source_closure);
+
+        let restored_entry_id = restored.entry.clone().expect("restored entry id");
+        assert_eq!(
+            restored.imports.local_edges(&restored_entry_id).len(),
+            expected_local_edge_count + 1
+        );
+    }
+}

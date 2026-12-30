@@ -333,3 +333,84 @@ fn reconstruction_keeps_package_identity_with_conflicting_virtual_manifest() {
         }
     }
 }
+
+#[test]
+fn local_reconstruction_preserves_complete_source_closure_without_reads() {
+    use crate::read_observer::Observer;
+
+    for chain in [false, true] {
+        let dir = test_temp_dir("local-closure-parity");
+        let root = dir.path().to_path_buf();
+        let main = root.join("main.fab");
+        if chain {
+            fs::write(
+                root.join("faber.toml"),
+                "[package]\nname = \"local\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n[paths]\nsource = \".\"\nentry = \"main.fab\"\n[build]\nkind = \"bin\"\n[locale]\nlocale = \"en\"\n",
+            )
+            .expect("manifest");
+            fs::write(
+                &main,
+                "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./middle\" let middle\nmain {\n    assert middle.value() ≡ 1\n}\n",
+            )
+            .expect("main");
+            fs::write(
+                root.join("middle.fab"),
+                "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./leaf\" let leaf\n@ public\nfn value() → signed {\n    return leaf.value()\n}\n",
+            )
+            .expect("middle");
+            fs::write(
+                root.join("leaf.fab"),
+                "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn value() → signed {\n    return 1\n}\n",
+            )
+            .expect("leaf");
+        } else {
+            fs::write(
+                &main,
+                "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    assert 1 ≡ 1\n}\n",
+            )
+            .expect("main");
+        }
+        let input = if chain {
+            root.as_path()
+        } else {
+            main.as_path()
+        };
+        let cfg = Config::default().with_target(Target::HirFhir);
+        let (source_program, _) =
+            analyze_package_retaining_library_cache(&cfg, input, &test_analysis_seams())
+                .expect("analyze");
+        let source_closure = source_program.imports.source_closure().clone();
+        assert!(source_closure.is_complete());
+        let hashes = source_program
+            .nodes
+            .values()
+            .map(|n| {
+                (
+                    n.path.clone(),
+                    sha256_hex(&fs::read(&n.path).expect("source")),
+                )
+            })
+            .collect();
+        let captured = capture_local_package_snapshot(
+            &source_program,
+            chain.then(|| "local".to_owned()),
+            &hashes,
+        )
+        .expect("capture");
+        let bytes = encode_local_package_snapshot(&captured).expect("encode");
+        drop(dir);
+
+        for encoding in [SnapshotEncoding::CompactSexp, SnapshotEncoding::Bfab] {
+            let decoded = decode_local_package_snapshot(&bytes).expect("decode");
+            let observer = Observer::install();
+            let restored =
+                reconstruct_local_package(&decoded, &root, encoding, None).expect("reconstruct");
+            let reads = observer.collect();
+            assert!(reads.is_empty(), "unexpected source reads: {reads:?}");
+
+            let restored_closure = restored.imports.source_closure();
+            assert!(restored_closure.is_complete());
+            assert_eq!(restored_closure, &source_closure);
+        }
+    }
+}
