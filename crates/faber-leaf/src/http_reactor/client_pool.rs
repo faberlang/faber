@@ -12,6 +12,10 @@ mod unix_pool {
     use super::super::slab::{DeadlineHeap, Slab};
     use super::super::sys::{build_http_client_tls, ignore_sigpipe};
     use crate::reactor_wake::{CommandSender, wake_channel_from_pipe};
+    use crate::readiness::{
+        ReadinessHub, RearmStatus, RegisterStatus, SubscriptionLease, SubscriptionMode, WakeBatch,
+        WakeTarget,
+    };
     use faber_channel_wire::reactor::Reactor;
     use faber_channel_wire::sys::{close_fd, make_wake_pipe};
     use std::collections::{HashMap, VecDeque};
@@ -30,11 +34,55 @@ mod unix_pool {
         NEXT_CLIENT_ID.fetch_add(1, Ordering::Relaxed)
     }
 
+    /// Shared event queue and readiness hub for a client reactor pool.
+    #[derive(Default)]
+    pub(crate) struct ClientEventQueue {
+        pub events: VecDeque<ClientEvent>,
+        pub closed: bool,
+        pub hub: ReadinessHub<()>,
+    }
+
+    /// Shared synchronization handle for a client pool's event queue.
+    pub(crate) type SharedClientEvents = Arc<(Mutex<ClientEventQueue>, Condvar)>;
+
+    /// Push a batch of client events into the shared queue and flush readiness wakes after unlock.
+    pub(crate) fn push_client_events(queue: &SharedClientEvents, events: &mut Vec<ClientEvent>) {
+        if events.is_empty() {
+            return;
+        }
+        let mut batch = WakeBatch::new();
+        let (lock, cvar) = &**queue;
+        let mut guard = match lock.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        guard.events.extend(events.drain(..));
+        guard.hub.collect_key(&(), &mut batch);
+        drop(guard);
+        cvar.notify_all();
+        batch.flush();
+    }
+
+    /// Mark the client event queue closed, wake condvar waiters, and flush close notifications.
+    pub(crate) fn close_client_events(queue: &SharedClientEvents) {
+        let mut batch = WakeBatch::new();
+        let (lock, cvar) = &**queue;
+        let mut guard = match lock.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        guard.closed = true;
+        guard.hub.close(&mut batch);
+        drop(guard);
+        cvar.notify_all();
+        batch.flush();
+    }
+
     /// Running non-blocking HTTP/1.1 + WebSocket client pool handle.
     pub(crate) struct ClientPool {
         stats: Arc<ClientStats>,
         cmd_sender: CommandSender<ClientCmd>,
-        events: Arc<(Mutex<VecDeque<ClientEvent>>, Condvar)>,
+        events: SharedClientEvents,
         closed: Arc<AtomicBool>,
         worker: Mutex<Option<JoinHandle<()>>>,
     }
@@ -58,7 +106,8 @@ mod unix_pool {
                 }
             };
             let stats = Arc::new(ClientStats::default());
-            let events = Arc::new((Mutex::new(VecDeque::new()), Condvar::new()));
+            let events: SharedClientEvents =
+                Arc::new((Mutex::new(ClientEventQueue::default()), Condvar::new()));
             let closed = Arc::new(AtomicBool::new(false));
             let (cmd_sender, mut cmd_receiver) =
                 wake_channel_from_pipe::<ClientCmd>(wake_read_fd, wake_write_fd);
@@ -148,18 +197,54 @@ mod unix_pool {
                 Ok(g) => g,
                 Err(p) => p.into_inner(),
             };
-            if guard.is_empty() && timeout_ms > 0 && !self.closed.load(Ordering::Acquire) {
+            if guard.events.is_empty() && timeout_ms > 0 && !self.closed.load(Ordering::Acquire) {
                 let wait = Duration::from_millis(u64::try_from(timeout_ms).unwrap_or(0));
                 let res = cvar.wait_timeout_while(guard, wait, |q| {
-                    q.is_empty() && !self.closed.load(Ordering::Acquire)
+                    q.events.is_empty() && !self.closed.load(Ordering::Acquire)
                 });
                 guard = match res {
                     Ok((g, _)) => g,
                     Err(p) => p.into_inner().0,
                 };
             }
-            let take = guard.len().min(limit);
-            guard.drain(..take).collect()
+            let take = guard.events.len().min(limit);
+            guard.events.drain(..take).collect()
+        }
+
+        /// Register a readiness subscription on the client pool event queue under its lock.
+        pub(crate) fn subscribe_readiness(
+            &self,
+            mode: SubscriptionMode,
+            target: WakeTarget,
+        ) -> RegisterStatus {
+            let (lock, _) = &*self.events;
+            let mut guard = match lock.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            let ready = !guard.events.is_empty();
+            guard.hub.register_and_recheck((), mode, target, ready)
+        }
+
+        /// Re-arm a persistent readiness subscription on the client pool event queue.
+        pub(crate) fn rearm_readiness(&self, lease: SubscriptionLease) -> RearmStatus {
+            let (lock, _) = &*self.events;
+            let mut guard = match lock.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            let ready = !guard.events.is_empty();
+            guard.hub.rearm(lease, ready)
+        }
+
+        /// Cancel a readiness subscription on the client pool event queue.
+        pub(crate) fn cancel_readiness(&self, lease: SubscriptionLease) -> bool {
+            let (lock, _) = &*self.events;
+            let mut guard = match lock.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            guard.hub.cancel(lease)
         }
 
         /// Snapshot lock-free atomic pool statistics.
@@ -178,8 +263,7 @@ mod unix_pool {
         pub(crate) fn close(&self) {
             self.closed.store(true, Ordering::Release);
             self.cmd_sender.begin_shutdown(Some(ClientCmd::Shutdown));
-            let (_lock, cvar) = &*self.events;
-            cvar.notify_all();
+            close_client_events(&self.events);
             let handle = {
                 let mut guard = match self.worker.lock() {
                     Ok(g) => g,
@@ -202,4 +286,6 @@ mod unix_pool {
 }
 
 #[cfg(unix)]
-pub(crate) use unix_pool::{ClientPool, next_client_id};
+pub(crate) use unix_pool::{
+    ClientPool, SharedClientEvents, close_client_events, next_client_id, push_client_events,
+};

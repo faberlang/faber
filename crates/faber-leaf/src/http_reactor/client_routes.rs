@@ -17,6 +17,9 @@ mod unix_routes {
     use super::super::client_pool::{ClientPool, next_client_id};
     use super::super::client_types::{ClientCmd, ClientPoolConfig, parse_client_url};
     use crate::error::LeafError;
+    use crate::readiness::{
+        RearmStatus, RegisterStatus, SubscriptionLease, SubscriptionMode, WakeTarget,
+    };
     use crate::value::{Arg, Reply};
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicI64, Ordering};
@@ -47,6 +50,34 @@ mod unix_routes {
         for (_, pool) in pools {
             pool.close();
         }
+    }
+
+    /// Subscribe to readiness notifications for `pool_id`'s event queue.
+    pub(crate) fn subscribe_pool_readiness(
+        pool_id: i64,
+        mode: SubscriptionMode,
+        target: WakeTarget,
+    ) -> RegisterStatus {
+        let Some(pool) = with_pools(|map| map.get(&pool_id).cloned()) else {
+            return RegisterStatus::Closed;
+        };
+        pool.subscribe_readiness(mode, target)
+    }
+
+    /// Re-arm a persistent readiness subscription for `pool_id`'s event queue.
+    pub(crate) fn rearm_pool_readiness(pool_id: i64, lease: SubscriptionLease) -> RearmStatus {
+        let Some(pool) = with_pools(|map| map.get(&pool_id).cloned()) else {
+            return RearmStatus::Closed;
+        };
+        pool.rearm_readiness(lease)
+    }
+
+    /// Cancel a readiness subscription for `pool_id`'s event queue.
+    pub(crate) fn cancel_pool_readiness(pool_id: i64, lease: SubscriptionLease) -> bool {
+        let Some(pool) = with_pools(|map| map.get(&pool_id).cloned()) else {
+            return false;
+        };
+        pool.cancel_readiness(lease)
     }
 
     /// `http:client_open_pool([config_map?]) -> Int`
@@ -311,8 +342,9 @@ mod unix_routes {
 
 #[cfg(unix)]
 pub(crate) use unix_routes::{
-    cancel, close_pool, finish_body, next_events, open_pool, reset_client_pools, send_body, start,
-    start_stream, stats, ws_close, ws_connect, ws_send,
+    cancel, cancel_pool_readiness, close_pool, finish_body, next_events, open_pool,
+    rearm_pool_readiness, reset_client_pools, send_body, start, start_stream, stats,
+    subscribe_pool_readiness, ws_close, ws_connect, ws_send,
 };
 
 #[cfg(not(unix))]
@@ -323,6 +355,28 @@ fn unsupported(route: &'static str) -> Result<Reply, LeafError> {
     ))
 }
 
+#[cfg(not(unix))]
+pub(crate) fn subscribe_pool_readiness(
+    _pool_id: i64,
+    _mode: crate::readiness::SubscriptionMode,
+    _target: crate::readiness::WakeTarget,
+) -> crate::readiness::RegisterStatus {
+    crate::readiness::RegisterStatus::Closed
+}
+#[cfg(not(unix))]
+pub(crate) fn rearm_pool_readiness(
+    _pool_id: i64,
+    _lease: crate::readiness::SubscriptionLease,
+) -> crate::readiness::RearmStatus {
+    crate::readiness::RearmStatus::Closed
+}
+#[cfg(not(unix))]
+pub(crate) fn cancel_pool_readiness(
+    _pool_id: i64,
+    _lease: crate::readiness::SubscriptionLease,
+) -> bool {
+    false
+}
 #[cfg(not(unix))]
 pub(crate) fn reset_client_pools() {}
 #[cfg(not(unix))]

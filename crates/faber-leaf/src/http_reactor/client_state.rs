@@ -5,6 +5,7 @@
 mod unix_state {
     use super::super::client_dns::DnsResolver;
     use super::super::client_io::is_idle_socket_alive;
+    use super::super::client_pool::{SharedClientEvents, push_client_events};
     use super::super::client_types::{
         ClientEvent, ClientPoolConfig, ClientStats, ConnPhase, HostKey, ResponseDelivery,
     };
@@ -162,7 +163,7 @@ mod unix_state {
         pub tls_config: Option<Arc<ClientConfig>>,
         pub config: ClientPoolConfig,
         pub stats: Arc<ClientStats>,
-        pub event_queue: Arc<(Mutex<VecDeque<ClientEvent>>, Condvar)>,
+        pub event_queue: SharedClientEvents,
         pub pending_events: Vec<ClientEvent>,
     }
 
@@ -172,16 +173,7 @@ mod unix_state {
         }
 
         pub(in crate::http_reactor) fn flush_events(&mut self) {
-            if self.pending_events.is_empty() {
-                return;
-            }
-            let (lock, cvar) = &*self.event_queue;
-            let mut guard = match lock.lock() {
-                Ok(g) => g,
-                Err(p) => p.into_inner(),
-            };
-            guard.extend(self.pending_events.drain(..));
-            cvar.notify_all();
+            push_client_events(&self.event_queue, &mut self.pending_events);
         }
 
         pub(in crate::http_reactor) fn ensure_tls_config(

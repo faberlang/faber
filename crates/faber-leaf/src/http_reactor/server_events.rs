@@ -3,6 +3,10 @@
 use super::slab::SlabKey;
 #[cfg(unix)]
 use crate::error::LeafError;
+use crate::readiness::{
+    ReadinessHub, RearmStatus, RegisterStatus, SubscriptionLease, SubscriptionMode, WakeBatch,
+    WakeTarget,
+};
 use crate::value::Reply;
 use std::collections::{HashMap, VecDeque};
 #[cfg(unix)]
@@ -260,6 +264,7 @@ pub(crate) enum ShardCmd {
 pub(crate) struct EventInbox {
     pub events: VecDeque<ServerEvent>,
     pub closed: bool,
+    pub hub: ReadinessHub<()>,
 }
 
 /// Shared synchronization handle for a listener's [`EventInbox`].
@@ -270,26 +275,68 @@ pub(crate) fn push_events(inbox: &SharedInbox, events: &mut Vec<ServerEvent>) {
     if events.is_empty() {
         return;
     }
+    let mut batch = WakeBatch::new();
     let (lock, cv) = &**inbox;
     let mut guard = match lock.lock() {
         Ok(g) => g,
         Err(poisoned) => poisoned.into_inner(),
     };
     guard.events.extend(events.drain(..));
+    guard.hub.collect_key(&(), &mut batch);
     drop(guard);
     cv.notify_one();
+    batch.flush();
 }
 
 /// Mark the inbox closed so blocked `next_events` / `accept_blocking` waiters wake up.
 pub(crate) fn close_inbox(inbox: &SharedInbox) {
+    let mut batch = WakeBatch::new();
     let (lock, cv) = &**inbox;
     let mut guard = match lock.lock() {
         Ok(g) => g,
         Err(poisoned) => poisoned.into_inner(),
     };
     guard.closed = true;
+    guard.hub.close(&mut batch);
     drop(guard);
     cv.notify_all();
+    batch.flush();
+}
+
+/// Register a readiness subscription on the listener inbox under the inbox lock.
+pub(crate) fn subscribe_inbox(
+    inbox: &SharedInbox,
+    mode: SubscriptionMode,
+    target: WakeTarget,
+) -> RegisterStatus {
+    let (lock, _) = &**inbox;
+    let mut guard = match lock.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let ready = !guard.events.is_empty();
+    guard.hub.register_and_recheck((), mode, target, ready)
+}
+
+/// Re-arm a persistent readiness subscription on the listener inbox after draining.
+pub(crate) fn rearm_inbox(inbox: &SharedInbox, lease: SubscriptionLease) -> RearmStatus {
+    let (lock, _) = &**inbox;
+    let mut guard = match lock.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let ready = !guard.events.is_empty();
+    guard.hub.rearm(lease, ready)
+}
+
+/// Cancel a readiness subscription on the listener inbox.
+pub(crate) fn cancel_inbox(inbox: &SharedInbox, lease: SubscriptionLease) -> bool {
+    let (lock, _) = &**inbox;
+    let mut guard = match lock.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    guard.hub.cancel(lease)
 }
 
 /// Owning listener, shard index, and slab key for a request/writer/WebSocket handle.

@@ -4,6 +4,7 @@
 mod unix_engine {
     use super::super::client_dns::{DnsResult, parse_numeric_addr};
     use super::super::client_io::{classify_io_error, classify_parse_error, encode_http_request};
+    use super::super::client_pool::close_client_events;
     use super::super::client_state::{ActiveReq, ClientConn, ReactorState};
     use super::super::client_types::{
         ClientCmd, ClientEvent, ConnPhase, ParsedUrl, ResponseDelivery,
@@ -344,8 +345,7 @@ mod unix_engine {
                 self.close_conn(key);
             }
             closed.store(true, Ordering::Release);
-            let (_lock, cvar) = &*self.event_queue;
-            cvar.notify_all();
+            close_client_events(&self.event_queue);
             if wake_registered && let Some(fd) = cmd_rx.read_fd() {
                 self.reactor.del_read(fd);
             }
