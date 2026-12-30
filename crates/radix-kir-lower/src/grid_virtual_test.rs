@@ -1016,3 +1016,256 @@ fn integer_fallback_keeps_u64_boundary_and_rejects_invalid_carriers() {
     });
     assert!(build(&spec, &target, KernelTier::Default).is_err());
 }
+
+#[test]
+fn patch_space_from_source_fuses_without_staging() {
+    use radix_module::codegen::Target as FrontendTarget;
+    use radix_module::driver::{Config, Session};
+    use radix_module::mir::{MirLoweringOptions, lower_analyzed_unit};
+    use radix_module::program::analyze_prepared_program_name;
+    let source = r#"+++
+locale = "en"
++++
+space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis size channels ∈ [1, 3, 4]
+    with Side % edge ≡ 0
+    without edge ≡ 4 and channels ≡ 3
+    fn samples() → size ∴ edge * edge * channels
+}
+
+space Patches = Patch<size 16>
+
+space PatchWide<size Side> {
+    axis size edge ∈ [2, 4, 8, 16]
+    axis size channels ∈ [1, 2, 3, 4]
+    with Side % edge ≡ 0
+    without edge ≡ 4 and channels ≡ 3
+    without edge ≡ 8 and channels ≡ 2
+    fn samples() → size ∴ edge * edge * channels
+}
+
+space PatchesWide = PatchWide<size 16>
+
+space PatchMultiWorkgroup {
+    axis size edge ∈ [2, 4, 8]
+    axis size k ∈ 0 ‥ 120
+    with 16 % edge ≡ 0
+    without edge ≡ 4 and k ≡ 7
+}
+
+@ public
+kernel glyph() → u64 {
+    return ∑ from Patches at [i, j] thread lane let p ∴ p.samples()
+}
+
+@ public
+kernel word() → u64 {
+    return reduce via sum from Patches at [i, j] thread lane let p ∴ p.samples()
+}
+
+@ public
+kernel wide() → u64 {
+    return ∑ from PatchesWide at [i, j] thread lane let p ∴ p.samples()
+}
+
+@ public
+kernel multi() → u64 {
+    return ∑ from PatchMultiWorkgroup at [i, j] thread lane let p ∴ p.edge + p.k
+}
+
+@ public
+kernel unproven_table(tensor<u64, [2]> table) → u64 {
+    return ∑ from Patches at [i, j] thread lane let p ∴ table[i]
+}
+"#;
+    let unit = analyze_prepared_program_name(
+        &Session::new(Config::default().with_target(FrontendTarget::MirMetal)),
+        "patch-sum.fab",
+        source,
+    )
+    .unwrap_or_else(|errors| panic!("analysis: {errors:?}"));
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("MIR lowering");
+    let (device, _, emissions) = crate::device_program::build_device_program_with_emissions(
+        &lowered.validated,
+        &lowered.interner,
+        &lowered.companions,
+        None,
+        crate::device_program::DeviceProgramLifetime::SingleRun,
+        &lowered.device_function_metadata,
+        &crate::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .expect("device program");
+    assert_eq!(device.kernels.len(), 5);
+
+    let wide_expected: u64 = [2u64, 4, 8, 16]
+        .into_iter()
+        .flat_map(|e| [1u64, 2, 3, 4].into_iter().map(move |c| (e, c)))
+        .filter(|&(e, c)| 16 % e == 0 && !(e == 4 && c == 3) && !(e == 8 && c == 2))
+        .map(|(e, c)| e * e * c)
+        .sum();
+    let multi_expected: u64 = [2u64, 4, 8]
+        .into_iter()
+        .flat_map(|e| (0u64..120).map(move |k| (e, k)))
+        .filter(|&(e, k)| 16 % e == 0 && !(e == 4 && k == 7))
+        .map(|(e, k)| e + k)
+        .sum();
+    let cases = [
+        (0usize, false, Some(624u64)),
+        (1, false, Some(624u64)),
+        (2, false, Some(wide_expected)),
+        (3, false, Some(multi_expected)),
+        (4, true, None),
+    ];
+    for (idx, expect_staged, expected) in cases {
+        let kernel = &device.kernels[idx];
+        let emission = &emissions[idx];
+        let metal = crate::profile::lower_kernel(
+            &lowered.validated,
+            &lowered.device_function_metadata,
+            kernel,
+            emission,
+            &Target::metal(),
+            Determinism::Bounded,
+        )
+        .unwrap();
+        radix_kir::validate(&metal[0], &Target::metal()).unwrap();
+        let staged = metal[0]
+            .scratch
+            .iter()
+            .any(|s| s.name == "virtual_terms" || s.name == "virtual_membership");
+        assert_eq!(
+            staged, expect_staged,
+            "kernel {} scratch: {:?}",
+            kernel.entry, metal[0].scratch
+        );
+        if let Some(expected) = expected {
+            let cpu = crate::profile::lower_kernel(
+                &lowered.validated,
+                &lowered.device_function_metadata,
+                kernel,
+                emission,
+                &Target::cranelift(),
+                Determinism::Bounded,
+            )
+            .unwrap();
+            radix_kir::validate(&cpu[0], &Target::cranelift()).unwrap();
+            let mut memory = Memory::new().with_buffer("b0", Buffer::zeroed(ScalarType::U64, 1));
+            run(&metal[0], &mut memory).unwrap();
+            let oracle =
+                u64::from_le_bytes(memory.buffer("b0").unwrap().bytes().try_into().unwrap());
+            assert_eq!(oracle, expected, "oracle kernel {}", kernel.entry);
+            let out_bytes = run_cpu_u64_buffer(&cpu[0], "b0");
+            assert_eq!(out_bytes, expected, "CPU KIR kernel {}", kernel.entry);
+        }
+    }
+    // Live/unproven fault in a virtual term must remain staged and preserve
+    // excluded-point fault suppression.
+    let live = virtual_spec(FoldOp::Sum, 5, true);
+    let live_program = build(&live, &Target::metal(), KernelTier::Default).unwrap();
+    assert!(
+        live_program
+            .scratch
+            .iter()
+            .any(|s| s.name == "virtual_terms"),
+        "live fault must stay staged"
+    );
+    // Out-of-range integer conversion in a virtual term must remain staged.
+    let mut oob = virtual_spec(FoldOp::Sum, 5, false);
+    oob.output_elem = ScalarType::U64;
+    let domain = oob.virtual_domain.as_mut().unwrap();
+    domain.term.value = convert(
+        convert(Expr::Var(domain.term.coords[0]), ScalarType::U8),
+        ScalarType::U64,
+    );
+    domain.term.value_scalar = ScalarType::U64;
+    domain.extents = vec![300];
+    oob.count = Size::lit(300);
+    let oob_program = build(&oob, &Target::metal(), KernelTier::Default).unwrap();
+    assert!(
+        oob_program
+            .scratch
+            .iter()
+            .any(|s| s.name == "virtual_terms"),
+        "out-of-range conversion must stay staged"
+    );
+}
+
+fn run_cpu_u64_buffer(program: &Program, output_name: &str) -> u64 {
+    use radix_kir::{ConstantValue, NamedExtents, Type, printer::BindingSource};
+    use radix_kir_clif::{PackedArgRepr, kir::compile_lane_stage};
+    use std::collections::BTreeMap;
+    let extents = NamedExtents::new();
+    let mut buffers = BTreeMap::from([(output_name.to_owned(), vec![0u8; 8])]);
+    for scratch in &program.scratch {
+        let Type::Scalar(ty) = scratch.elem else {
+            panic!("scalar scratch")
+        };
+        let len = scratch.len.eval(&extents).unwrap() as usize * ty.size_bytes() as usize;
+        buffers.insert(scratch.name.clone(), vec![0; len.max(4)]);
+    }
+    for stage in 0..program.stages.len() {
+        let compiled = compile_lane_stage(program, &Target::cranelift(), stage)
+            .unwrap_or_else(|error| panic!("CPU stage {stage}: {error:?}"));
+        let snapshots = buffers.clone();
+        let mut inline: Vec<Vec<u8>> = compiled
+            .stage
+            .bindings
+            .iter()
+            .map(|binding| match &binding.source {
+                BindingSource::Constants(block) => block
+                    .pack(|value| match value {
+                        ConstantValue::Window(_) => {
+                            Ok::<_, String>([0u32.to_le_bytes(), u32::MAX.to_le_bytes()].concat())
+                        }
+                        other => panic!("unexpected constant {other:?}"),
+                    })
+                    .unwrap(),
+                BindingSource::FaultRecord => vec![0; 16],
+                _ => vec![],
+            })
+            .collect();
+        let mut args = Vec::new();
+        for (i, binding) in compiled.stage.bindings.iter().enumerate() {
+            let name = match &binding.source {
+                BindingSource::Param(param) => Some(param.name()),
+                BindingSource::Scratch(name) => Some(name.as_str()),
+                _ => None,
+            };
+            if let Some(name) = name {
+                let read = &snapshots[name];
+                let write = buffers.get_mut(name).unwrap();
+                args.push(PackedArgRepr {
+                    read: read.as_ptr(),
+                    scratch: write.as_mut_ptr(),
+                    len: write.len(),
+                    element: 4,
+                });
+            } else {
+                let bytes = &mut inline[i];
+                args.push(PackedArgRepr {
+                    read: bytes.as_mut_ptr(),
+                    scratch: std::ptr::null_mut(),
+                    len: bytes.len(),
+                    element: 4,
+                });
+            }
+        }
+        let (workgroup, grid) = compiled.stage.launch.eval(&extents).unwrap();
+        let mut status = [0; 4];
+        // SAFETY: arguments and backing buffers remain alive during this call.
+        unsafe {
+            (compiled.entry())(
+                0,
+                workgroup[0] * grid[0],
+                args.as_ptr(),
+                args.len(),
+                status.as_mut_ptr(),
+            );
+        }
+        assert_eq!(status[0], 0, "CPU stage {stage} faulted");
+    }
+    u64::from_le_bytes(buffers[output_name].as_slice().try_into().unwrap())
+}

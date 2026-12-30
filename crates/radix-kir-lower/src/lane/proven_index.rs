@@ -636,19 +636,99 @@ pub(crate) fn term_value_expr_budget(
         }
         Some(expanded)
     }
-    fn copy(env: &Eval, budget: &mut usize) -> Option<Eval> {
+    fn count_reads_expr(
+        expr: &Expr,
+        reads: &mut HashMap<VarId, usize>,
+        budget: &mut usize,
+    ) -> Option<()> {
+        charge(budget, 1)?;
+        if let Expr::Var(var) = expr {
+            *reads.entry(*var).or_default() += 1;
+        }
+        for child in expr.children() {
+            count_reads_expr(child, reads, budget)?;
+        }
+        Some(())
+    }
+    fn count_rw_block(
+        block: &[Stmt],
+        reads: &mut HashMap<VarId, usize>,
+        mut writes: Option<&mut HashSet<VarId>>,
+        budget: &mut usize,
+    ) -> Option<()> {
+        for stmt in block {
+            charge(budget, 1)?;
+            match stmt {
+                Stmt::Let { value, .. } => count_reads_expr(value, reads, budget)?,
+                Stmt::Assign { var, value } => {
+                    if let Some(writes) = writes.as_deref_mut() {
+                        writes.insert(*var);
+                    }
+                    count_reads_expr(value, reads, budget)?;
+                }
+                Stmt::If {
+                    cond,
+                    then_block,
+                    else_block,
+                } => {
+                    count_reads_expr(cond, reads, budget)?;
+                    count_rw_block(then_block, reads, writes.as_deref_mut(), budget)?;
+                    count_rw_block(else_block, reads, writes.as_deref_mut(), budget)?;
+                }
+                Stmt::Fault(record) => {
+                    if let Some(detail) = &record.detail {
+                        count_reads_expr(detail, reads, budget)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some(())
+    }
+    fn decrement_reads_expr(expr: &Expr, remaining: &mut HashMap<VarId, usize>) {
+        if let Expr::Var(var) = expr
+            && let Some(count) = remaining.get_mut(var)
+        {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                remaining.remove(var);
+            }
+        }
+        for child in expr.children() {
+            decrement_reads_expr(child, remaining);
+        }
+    }
+    fn decrement_reads_map(removed: &HashMap<VarId, usize>, remaining: &mut HashMap<VarId, usize>) {
+        for (var, &amount) in removed {
+            if let Some(count) = remaining.get_mut(var) {
+                *count = count.saturating_sub(amount);
+                if *count == 0 {
+                    remaining.remove(var);
+                }
+            }
+        }
+    }
+    fn copy_for(
+        env: &Eval,
+        keep_binding: impl Fn(&VarId) -> bool,
+        budget: &mut usize,
+    ) -> Option<Eval> {
         // Charge declarations too, including uninitialized mutable locals.
         let mut cost = env
             .declared
             .len()
             .saturating_add(env.allowed.len())
             .saturating_add(env.ranges.len());
-        for expr in env.bindings.values() {
-            cost = cost.checked_add(size(expr, *budget)?)?;
+        let mut bindings = HashMap::new();
+        for (var, expr) in &env.bindings {
+            if keep_binding(var) {
+                cost = cost.checked_add(size(expr, *budget)?)?;
+                bindings.insert(*var, expr.clone());
+            }
         }
         charge(budget, cost)?;
         Some(Eval {
-            bindings: env.bindings.clone(),
+            bindings,
             declared: env.declared.clone(),
             mutable: env.mutable.clone(),
             floats: env.floats.clone(),
@@ -656,7 +736,12 @@ pub(crate) fn term_value_expr_budget(
             ranges: env.ranges.clone(),
         })
     }
-    fn execute(block: &[Stmt], env: &mut Eval, budget: &mut usize) -> Option<()> {
+    fn execute(
+        block: &[Stmt],
+        env: &mut Eval,
+        remaining: &mut HashMap<VarId, usize>,
+        budget: &mut usize,
+    ) -> Option<()> {
         for stmt in block {
             charge(budget, 1)?;
             match stmt {
@@ -671,97 +756,163 @@ pub(crate) fn term_value_expr_budget(
                         return None;
                     }
                     let float = term_expr_float(value, &env.floats);
-                    let value = expand(value, env, budget)?;
+                    let expanded = expand(value, env, budget)?;
+                    decrement_reads_expr(value, remaining);
                     env.declared.insert(*var);
                     if float {
                         env.floats.insert(*var);
                     }
-                    env.bindings.insert(*var, value);
+                    if remaining.contains_key(var) {
+                        env.bindings.insert(*var, expanded);
+                    }
                 }
                 Stmt::Assign { var, value } => {
                     if !env.mutable.contains(var) {
                         return None;
                     }
                     let float = term_expr_float(value, &env.floats);
-                    let value = expand(value, env, budget)?;
-                    if float {
-                        env.floats.insert(*var);
+                    let expanded = expand(value, env, budget)?;
+                    decrement_reads_expr(value, remaining);
+                    if remaining.contains_key(var) {
+                        if float {
+                            env.floats.insert(*var);
+                        } else {
+                            env.floats.remove(var);
+                        }
+                        env.bindings.insert(*var, expanded);
                     } else {
+                        env.bindings.remove(var);
                         env.floats.remove(var);
                     }
-                    env.bindings.insert(*var, value);
                 }
                 Stmt::If {
                     cond,
                     then_block,
                     else_block,
                 } => {
-                    let cond = expand(cond, env, budget)?;
+                    let expanded_cond = expand(cond, env, budget)?;
+                    decrement_reads_expr(cond, remaining);
+                    let mut then_reads = HashMap::new();
+                    let mut then_writes = HashSet::new();
+                    count_rw_block(then_block, &mut then_reads, Some(&mut then_writes), budget)?;
+                    let mut else_reads = HashMap::new();
+                    let mut else_writes = HashSet::new();
+                    count_rw_block(else_block, &mut else_reads, Some(&mut else_writes), budget)?;
                     // A provably false branch cannot execute its effects. Keep
                     // only assignments to already-declared outer locals.
-                    if term_known_bool(&cond, &env.ranges) == Some(false) {
+                    if term_known_bool(&expanded_cond, &env.ranges) == Some(false) {
+                        decrement_reads_map(&then_reads, remaining);
                         if else_block.is_empty() {
+                            env.bindings.retain(|k, _| remaining.contains_key(k));
                             continue;
                         }
-                        let mut selected = copy(env, budget)?;
-                        execute(else_block, &mut selected, budget)?;
-                        for var in &env.mutable {
-                            if let Some(value) = selected.bindings.get(var) {
-                                env.bindings.insert(*var, value.clone());
-                                if selected.floats.contains(var) {
-                                    env.floats.insert(*var);
+                        let mutated: HashSet<VarId> = else_writes
+                            .into_iter()
+                            .filter(|v| env.mutable.contains(v))
+                            .collect();
+                        let mut selected = copy_for(
+                            env,
+                            |v| {
+                                let outside = remaining
+                                    .get(v)
+                                    .copied()
+                                    .unwrap_or(0)
+                                    .saturating_sub(else_reads.get(v).copied().unwrap_or(0));
+                                else_reads.contains_key(v) || (mutated.contains(v) && outside > 0)
+                            },
+                            budget,
+                        )?;
+                        execute(else_block, &mut selected, remaining, budget)?;
+                        for var in mutated {
+                            if !remaining.contains_key(&var) {
+                                env.bindings.remove(&var);
+                                env.floats.remove(&var);
+                                continue;
+                            }
+                            if let Some(value) = selected.bindings.get(&var) {
+                                env.bindings.insert(var, value.clone());
+                                if selected.floats.contains(&var) {
+                                    env.floats.insert(var);
                                 } else {
-                                    env.floats.remove(var);
+                                    env.floats.remove(&var);
                                 }
                             } else {
-                                env.bindings.remove(var);
-                                env.floats.remove(var);
+                                env.bindings.remove(&var);
+                                env.floats.remove(&var);
                             }
                         }
+                        env.bindings.retain(|k, _| remaining.contains_key(k));
                         continue;
                     }
-                    let mut yes = copy(env, budget)?;
-                    let mut no = copy(env, budget)?;
-                    execute(then_block, &mut yes, budget)?;
-                    execute(else_block, &mut no, budget)?;
-                    for var in &env.mutable {
-                        match (yes.bindings.get(var), no.bindings.get(var)) {
+                    let mutated: HashSet<VarId> = then_writes
+                        .into_iter()
+                        .chain(else_writes)
+                        .filter(|v| env.mutable.contains(v))
+                        .collect();
+                    let outside_live = |v: &VarId| {
+                        let inside = then_reads
+                            .get(v)
+                            .copied()
+                            .unwrap_or(0)
+                            .saturating_add(else_reads.get(v).copied().unwrap_or(0));
+                        remaining.get(v).copied().unwrap_or(0) > inside
+                    };
+                    let mut yes = copy_for(
+                        env,
+                        |v| then_reads.contains_key(v) || (mutated.contains(v) && outside_live(v)),
+                        budget,
+                    )?;
+                    let mut no = copy_for(
+                        env,
+                        |v| else_reads.contains_key(v) || (mutated.contains(v) && outside_live(v)),
+                        budget,
+                    )?;
+                    execute(then_block, &mut yes, remaining, budget)?;
+                    execute(else_block, &mut no, remaining, budget)?;
+                    for var in mutated {
+                        if !remaining.contains_key(&var) {
+                            env.bindings.remove(&var);
+                            env.floats.remove(&var);
+                            continue;
+                        }
+                        match (yes.bindings.get(&var), no.bindings.get(&var)) {
                             (Some(a), Some(b)) => {
                                 if a == b {
                                     charge(budget, size(a, *budget)?)?;
-                                    env.bindings.insert(*var, a.clone());
-                                    if yes.floats.contains(var) && no.floats.contains(var) {
-                                        env.floats.insert(*var);
+                                    env.bindings.insert(var, a.clone());
+                                    if yes.floats.contains(&var) && no.floats.contains(&var) {
+                                        env.floats.insert(var);
                                     } else {
-                                        env.floats.remove(var);
+                                        env.floats.remove(&var);
                                     }
                                     continue;
                                 }
-                                let cost = size(&cond, *budget)?
+                                let cost = size(&expanded_cond, *budget)?
                                     .checked_add(size(a, *budget)?)?
                                     .checked_add(size(b, *budget)?)?
                                     .checked_add(1)?;
                                 charge(budget, cost)?;
                                 env.bindings.insert(
-                                    *var,
+                                    var,
                                     Expr::Select {
-                                        cond: Box::new(cond.clone()),
+                                        cond: Box::new(expanded_cond.clone()),
                                         then: Box::new(a.clone()),
                                         otherwise: Box::new(b.clone()),
                                     },
                                 );
-                                if yes.floats.contains(var) && no.floats.contains(var) {
-                                    env.floats.insert(*var);
+                                if yes.floats.contains(&var) && no.floats.contains(&var) {
+                                    env.floats.insert(var);
                                 } else {
-                                    env.floats.remove(var);
+                                    env.floats.remove(&var);
                                 }
                             }
                             _ => {
-                                env.bindings.remove(var);
-                                env.floats.remove(var);
+                                env.bindings.remove(&var);
+                                env.floats.remove(&var);
                             }
                         }
                     }
+                    env.bindings.retain(|k, _| remaining.contains_key(k));
                 }
                 _ => return None,
             }
@@ -776,6 +927,9 @@ pub(crate) fn term_value_expr_budget(
             allowed.insert(v);
         });
     }
+    let mut remaining = HashMap::new();
+    count_rw_block(block, &mut remaining, None, budget)?;
+    count_reads_expr(value, &mut remaining, budget)?;
     let mut env = Eval {
         bindings: outer.clone(),
         declared: outer.keys().copied().chain(free.iter().copied()).collect(),
@@ -784,7 +938,7 @@ pub(crate) fn term_value_expr_budget(
         allowed,
         ranges: ranges.clone(),
     };
-    execute(block, &mut env, budget)?;
+    execute(block, &mut env, &mut remaining, budget)?;
     expand(value, &env, budget)
 }
 
