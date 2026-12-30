@@ -85,7 +85,7 @@ pub use portable_air::{
     emit_portable_air_document_with_evidence, emit_standalone_air_document, emit_standalone_air_document_with_evidence,
     emit_standalone_air_library_document, emit_standalone_air_library_document_with_evidence,
     portable_air_freshness_stamp, portable_air_freshness_stamp_for_profile, refresh_portable_air_cache,
-    standalone_air_transform_sequence, take_air_section_cache_hits,
+    take_air_section_cache_hits,
 };
 /// Portable S-expression HIR document emission, explicit cache refresh,
 /// independent read-only verification, and source-mode debug payload services.
