@@ -1,17 +1,12 @@
 # Bounded Space Families, Dependent Sums, and Sections
 
-**Status:** Specification draft — **implementation paused** (PR for `faberlang/faber#4418`, Part of `#4397` under `#4374`).
+This is the approved specification for [#4418](https://github.com/faberlang/faber/issues/4418) and Track 3 ([#4397](https://github.com/faberlang/faber/issues/4397)). The [combined operator ruling](https://github.com/faberlang/faber/issues/4374#operator-ruling-for-tracks-37) governs the new family surface. The implementation order follows the issue prerequisites.
 
-**Scope:** Specification only. This document adds no grammar productions, locale pack entries, diagnostics, or Rust compiler changes. All downstream implementation issues (`#4419`–`#4428`, `#4481`, `#4482`) remain parked until the operator approves the open decisions listed in [Open Decisions for Operator Approval](#6-open-decisions-for-operator-approval).
+## 1. Authority and support
 
-## 1. Authority and Label Legend
+See [space conformance](../verification/space-conformance.md) and [function-space targets](function-space-targets.md) for the compiler baseline. Examples marked as target syntax require downstream compiler work.
 
-Every statement and code example in this document carries one of four labels:
-
-- **Current baseline** — behavior verified in the live compiler at the time of writing. See [`docs/verification/space-conformance.md`](../verification/space-conformance.md) and [`docs/design/function-space-targets.md`](function-space-targets.md).
-- **Settled ruling** — operator-approved architectural or language decision recorded on `#4374` or `#4418`.
-- **Derived outcome** — mathematical or semantic consequence forced by the settled rulings, finite-domain definitions, and existing Faber rules.
-- **Proposed choice** — starting point or concrete alternative presented for operator approval. Proposed syntax is tagged `[proposed]` in comments and must not be assumed final for parser work.
+The [approved generic forms](https://github.com/faberlang/faber/issues/4418#issuecomment-8233377917), [Ruling 6A](https://github.com/faberlang/faber/issues/4418#issuecomment-8233746439), [Ruling 6B](https://github.com/faberlang/faber/issues/4418#issuecomment-8233784477), [Ruling 7](https://github.com/faberlang/faber/issues/4418#issuecomment-8233974172), and [Revised Ruling 8](https://github.com/faberlang/faber/issues/4418#issuecomment-8234092529) govern the existing decisions in this specification.
 
 ### Current Baseline Summary
 
@@ -20,8 +15,8 @@ At the current baseline (`grammar/sources/source.fg`, `crates/radix-types/src/sp
 - `spatium_decl := 'spatium' IDENTIFIER generic_params? ('{' space_member* '}' | '=' space_expr)` accepts compile-time `generic_params` (such as `<size Side>`), **not** runtime value parameters `(point<T> team)`.
 - `space_axis_decl := 'axis' ('magnitudo' | type_annotation) IDENTIFIER '∈' space_axis_domain` accepts static finite axis domains only (`E2003` `SpaceAxisDomainRuntimeDependent` and `E2018` `SpacePredicateRuntimeInput` reject runtime values in axis domains and predicates).
 - `space_expr` supports postfix specialization/refinement (`S<...>`, `S { ... }`), product (`×`), intersection (`∩`), union (`∪`), difference (`∖`), and right-associative finite function spaces (`→`).
-- Existing intrinsic methods on concrete `Space` receivers are registered in `crates/radix-intrinsics/src/registry.rs` with canonical Latin keys: `longitudo` (`length`), `rank` (`rank`), `shape` (`shape`), `capacitas` (`capacity`), `ordinalis` (`ordinal`), and `indices` (`indices`). Concrete `Point` receivers currently have no built-in intrinsic methods.
-- **Note on example syntax:** Illustrative examples below use `exclusive N` (Latin `ante N`) for zero-start axis ranges per settled `#4403` Ruling 1; current baseline examples in the corpus use `0 ‥ N`.
+- Existing intrinsic methods on concrete `Space` receivers are registered in `crates/radix-intrinsics/src/registry.rs` with canonical Latin keys: `longitudo` (`length`), `rank` (`rank`), `shape` (`shape`), `capacitas` (`capacity`), `ordinalis` (`ordinal`), and `indices` (`indices`). Concrete `Point` receivers support `ordinal()` and positional `indices()`. See [PR #4511](https://github.com/faberlang/faber/pull/4511).
+- **Note on example syntax:** Illustrative examples below use `exclusive N` (Latin `ante N`) for zero-start axis ranges per settled `#4403` Ruling 1; both forms are covered by the structured-point conformance fixtures.
 - Point assignability in `crates/radix-types/src/types/table_relations.rs` checks `self.space_ref_subset(source, destination) == Some(true)` (proven subset containment).
 - Finite function-space target admission refuses live mapping values and queries on C, Go, Python, Rust, Swift, and TypeScript source emitters (`E1765`) and device MIR mapping lookup/application (`E1741`). Only CLIF host execution runs live mapping selection, application, and bounded closure inversion. See [`docs/design/function-space-targets.md`](function-space-targets.md).
 
@@ -43,26 +38,26 @@ Indexed space families introduce **bounded value dependency**:
 Two alternative declaration heads are **approved** for parameterizing spaces over domains and point types:
 
 ```fab
-// Form A: domain witness `space T`, point argument `point<T> team`
+# Form A: domain witness `space T`, point argument `point<T> team`
 space Worker<space T, size MaxSlots>(point<T> team) {
-    // `T` is a domain witness; `MaxSlots` is a compile-time size witness;
-    // `team` is an immutable value argument of type `point<T>`.
+    # `T` is a domain witness; `MaxSlots` is a compile-time size witness;
+    # `team` is an immutable value argument of type `point<T>`.
 }
 
-// Form B: point-type parameter `point P`, point argument `P team`
+# Form B: point-type parameter `point P`, point argument `P team`
 space Worker<point P, size MaxSlots>(P team) {
-    // `P` is a point type such as `point<Team>`.
-    // Substituting `P = point<Team>` yields parameter `point<Team> team`.
+    # `P` is a point type such as `point<Team>`.
+    # Substituting `P = point<Team>` yields parameter `point<Team> team`.
 }
 ```
 
 Latin locale (`locale = "la"`) equivalents using canonical keywords (`spatium`, `punctum`, `magnitudo`):
 
 ```fab
-// Form A (la)
+# Form A (la)
 spatium Worker<spatium T, magnitudo MaxSlots>(punctum<T> team) { ... }
 
-// Form B (la)
+# Form B (la)
 spatium Worker<punctum P, magnitudo MaxSlots>(P team) { ... }
 ```
 
@@ -73,7 +68,7 @@ spatium Worker<punctum P, magnitudo MaxSlots>(P team) { ... }
 - There is **no generic point value** and **no implicit link** between independently declared `space T` and `point P` parameters (for example, `space Foo<space T, point P>(P x)` does **not** imply `P ≡ point<T>`).
 - Swapped kinds (passing a point type where `space T` is expected, or a space name where `point P` is expected, or a point value in a type-argument slot) must be rejected at resolve/typecheck time.
 - Generic parameter ordering relative to existing `generic_params` (`type_param_list`, `size_param_list`, `policy_param_list` in `grammar/sources/source.fg`) follows the existing rule that type/domain/point-type parameters precede `size` parameters, which precede `via` policy parameters.
-- Member requirements (e.g., `team.members()`), inference, and specialization-site elision are **not** settled by this ruling; see [OD-4](#od-4--generic-member-requirements-inference-and-specialization-spelling).
+- [Section 6](#6-approved-family-surface) governs specialization and member requirements.
 
 ### 2.3 Ruling 6A — Intrinsic Method Convention (`#4418` comment `8233746439`)
 
@@ -108,11 +103,11 @@ The table below unifies existing concrete space intrinsics with the settled and 
 | Concrete or generic `space S` | `S.capacity()` | `capacitas` | Concrete only | Settled convention (6A); generic in `#4482` | Dense rectangular capacity (or exact mapping count for `D → C`); same width rules. Rejected on unapplied families. |
 | Concrete or generic `space S` | `S.ordinal(p)` | `ordinalis` | Concrete only | Settled convention (6A); generic in `#4482` | Compact ordinal of `p` in `S` (`p`'s domain must be `S` or proven subset). Existing budgets & target refusals apply. |
 | Positional `space S` | `S.rank()` | `rank` | Concrete only | Settled convention (6A); generic in `#4482` | Axis count of positional domain. Unavailable (no placeholder) on mapping spaces or unapplied families. |
-| Positional `space S` | `S.shape()` | `shape` | Concrete only | Settled convention (6A); generic in `#4482` | Dense positional extents array. Unavailable on non-rectangular/ragged domains unless [OD-3](#od-3--ragged-layout-evidence-surface) defines a descriptor. |
+| Positional `space S` | `S.shape()` | `shape` | Concrete only | Settled convention (6A); generic in `#4482` | Dense positional extents array. Requires rectangular layout evidence. |
 | Positional `space S` | `S.indices(p)` | `indices` | Concrete only | Settled convention (6A); generic in `#4482` | Original positional axis indices of `p` in `S` (unaffected by holes). Unavailable on mapping spaces. |
 | Concrete `space S` | `S[i]` | *(index syntax)* | Concrete only | Existing indexing syntax | Member at compact ordinal `i`; traps if out of range. Mapping spaces obey `D → C` ordinal rules. |
-| Point `p` of declared domain `S` | `p.ordinal()` | `ordinalis` | Not yet implemented | **Settled (Ruling 6B)** (`#4480`, `#4482`) | Equivalent to `S.ordinal(p)` under `S`'s exact width, budget, target, and failure rules. |
-| Point `p` of positional domain `S` | `p.indices()` | `indices` | Not yet implemented | **Planned** (`#4374`; confirm in [OD-6](#od-6--point-indices-intrinsic-and-remaining-query-rules)) | Equivalent to `S.indices(p)` when `S` is positional; unavailable on mapping points. |
+| Point `p` of declared domain `S` | `p.ordinal()` | `ordinalis` | Concrete points (`#4480`) | Generic in `#4482` | Equivalent to `S.ordinal(p)` under `S`'s exact width, budget, target, and failure rules. |
+| Point `p` of positional domain `S` | `p.indices()` | `indices` | Concrete positional points (`#4480`) | Generic in `#4482` | Equivalent to `S.indices(p)` when `S` is positional; unavailable on mapping points. |
 
 Notes:
 - **Generic capability guard:** An unconstrained `space S` parameter exposes only queries guaranteed for every admissible space (or guaranteed at monomorphization with call-site rejection when an unsupported positional query is instantiated on a mapping space — never inventing a placeholder shape or silent zero). Exact generic capability bounds are tracked in `#4482`.
@@ -131,7 +126,7 @@ Option A is **approved**:
 **Negative example (rejected at declaration under Ruling 7):**
 
 ```fab
-// [target contract: rejected under Ruling 7 — `ordinal` is reserved on points]
+# [target contract: rejected under Ruling 7 — `ordinal` is reserved on points]
 space Ticket {
     axis unsigned code ∈ exclusive 16
     fn ordinal() → unsigned ∴ code + 1
@@ -141,7 +136,7 @@ space Ticket {
 *Latin equivalent (`locale = "la"`):*
 
 ```fab
-// [target contract: rejected under Ruling 7 — `ordinalis` is reserved on points]
+# [target contract: rejected under Ruling 7 — `ordinalis` is reserved on points]
 spatium Ticket {
     axis insignatus code ∈ ante 16
     functio ordinalis() → insignatus ∴ code + 1
@@ -151,7 +146,7 @@ spatium Ticket {
 **Positive control (accepted — unrelated receiver type):**
 
 ```fab
-// Valid: `class` is not a space, point, relation, or field.
+# Valid: `class` is not a space, point, relation, or field.
 class Label {
     let unsigned rank_num
     fn ordinal() → unsigned {
@@ -160,7 +155,7 @@ class Label {
 }
 ```
 
-*Boundary note for Ruling 7:* Confirm in [OD-6](#od-6--point-indices-intrinsic-and-remaining-query-rules) the exact per-receiver reservation list for `relation` and `field` (whose own specifications are `#4429` and `#4439`).
+The same receiver-specific rule applies as relation and field intrinsics are introduced under [#4429](https://github.com/faberlang/faber/issues/4429) and [#4439](https://github.com/faberlang/faber/issues/4439).
 
 ### 2.7 Revised Ruling 8 — Family Application and Identity (`#4418` comment `8234092529`)
 
@@ -177,17 +172,17 @@ This ruling **supersedes** any earlier proposal to reject a local point solely b
 #### Worked Example — Constant Family, Equivalent Domains, Equal Cardinality, and Tagged Sums
 
 ```fab
-// [proposed] illustrative surface for Revised Ruling 8
+# illustrative surface for Revised Ruling 8
 space Team {
     axis unsigned id ∈ exclusive 2    // 0 = Engineering, 1 = Marketing
 }
 
-// Constant family: slot domain does not depend on `team`.
+# Constant family: slot domain does not depend on `team`.
 space ConstantSlots(point<Team> team) {
     axis unsigned slot ∈ exclusive 4  // always {0, 1, 2, 3}
 }
 
-// Non-constant family with disjoint equal-size fibers.
+# Non-constant family with disjoint equal-size fibers.
 space DisjointSlots(point<Team> team) {
     axis unsigned slot ∈ exclusive 4
     with (when team.id ≡ 0 then slot ≺ 2 else slot ≽ 2)
@@ -211,7 +206,7 @@ Because family application alone adds no tag, two workers sharing local slot `0`
 A family that still awaits one or more runtime value arguments is **partially applied** and denotes a family, **not** a single finite domain:
 
 ```fab
-// [proposed] `Staff` supplies generic witness `size 8` but awaits `point<Team> team`.
+# `Staff` supplies generic witness `size 8` but awaits `point<Team> team`.
 space Worker<size MaxSlots>(point<Team> team) {
     axis unsigned slot ∈ exclusive MaxSlots
     with slot ≺ team.limit
@@ -249,23 +244,23 @@ Two distinct ways of bounding an axis by a runtime unsigned value `n` produce **
 | `0` | `∅` | `8` | `0` | `0` | `0` | No |
 | `2` | `{0, 1}` | `8` | `2` | `2` | `2` | No |
 | `8` | `{0, 1, 2, 3, 4, 5, 6, 7}` | `8` | `8` | `8` | `8` | No |
-| `10` | `{0, 1, 2, 3, 4, 5, 6, 7}` | `8` | `8` | `10` | `10` | **No** (envelope filter); direct extent holds 10 unless explicitly bounded by `require`/`assert` |
+| `10` | `{0, 1, 2, 3, 4, 5, 6, 7}` | `8` | `8` | `10` | `10` | **No** (envelope filter); direct extent holds 10 unless explicitly bounded by `assert` |
 
 **Literal filter vs asserted bound (worked example):**
 
 ```fab
-// [proposed] Filtered envelope — n = 10 succeeds with capacity 8 and length 8.
+# Filtered envelope — n = 10 succeeds with capacity 8 and length 8.
 space FilteredSlots(unsigned n) {
     axis unsigned slot ∈ exclusive 8
     with slot ≺ n
 }
 
-// [proposed] Direct dependent extent — n = 10 succeeds with capacity 10 and length 10.
+# Direct dependent extent — n = 10 succeeds with capacity 10 and length 10.
 space DirectSlots(unsigned n) {
     axis unsigned slot ∈ exclusive n
 }
 
-// Hard bound requires an explicit check before applying the family:
+# Hard bound requires an explicit check before applying the family:
 fn make_bounded_count(unsigned n) → unsigned {
     assert n ≼ 8    // explicit trap if n ≻ 8
     return n
@@ -277,7 +272,7 @@ fn make_bounded_count(unsigned n) → unsigned {
 Consistent with the current baseline (`corpus/reference/keyword/spatium/spatium.fab` and `docs/verification/space-conformance.md`), holes remove members without renumbering surviving dense axis positions:
 
 ```fab
-// Current baseline syntax (except `p.ordinal()`, which is Settled Ruling 6B / #4480).
+# Current baseline, including the point query implementation in #4480.
 space Item {
     axis unsigned id ∈ [10, 20, 30]
     without id ≡ 20
@@ -314,26 +309,26 @@ Given a finite base domain $B$ and a family $F(b)$ yielding a finite domain for 
 | 3 members | **`[2, 3, 4]`** | **`9`** | **`24`** | Sum pairs: `2 + 3 + 4 = 9`; sections: `2 × 3 × 4 = 24`. |
 | Constant $F(b) \equiv C$ | $[|C|, \dots, |C|]$ | $|B| \cdot |C|$ | $|C|^{|B|}$ | Recovers ordinary Cartesian pairs $B \times C$ and total functions $B \to C$ up to explicit packaging. |
 
-**True ragged axis & empty fiber (worked example, proposed syntax):**
+**Empty fiber (target syntax):**
 
 ```fab
-// [proposed] Binder syntax is pending Operator Approval (see OD-1).
+# Target syntax for the approved dependent binders.
 space Team {
     axis unsigned id ∈ exclusive 3
 }
 
-// Fiber lengths: Team 0 → 2, Team 1 → 0 (empty fiber), Team 2 → 4.
+# Fiber lengths: Team 0 → 2, Team 1 → 0 (empty fiber), Team 2 → 4.
 space Roster(point<Team> t) {
     axis unsigned slot ∈ exclusive 4
     without t.id ≡ 0 and slot ≽ 2
     without t.id ≡ 1
 }
 
-// Dependent sum over Team: 2 + 0 + 4 = 6 tagged members.
-space AllAssignments = sum t ∈ Team { Roster(t) }        // [proposed — see OD-1]
+# Dependent sum over Team: 2 + 0 + 4 = 6 tagged members.
+space AllAssignments = ∑ t ∈ Team { Roster(t) }
 
-// Dependent product (sections) over Team: 2 × 0 × 4 = 0 sections.
-space CompleteSchedules = product t ∈ Team { Roster(t) } // [proposed — see OD-1]
+# Dependent product (sections) over Team: 2 × 0 × 4 = 0 sections.
+space CompleteSchedules = ∏ t ∈ Team { Roster(t) }
 ```
 
 *For `[2, 3, 4]` (changing `without t.id ≡ 1` to `without t.id ≡ 1 and slot ≽ 3`):* `AllAssignments` has `9` tagged members (offsets `[0, 2, 5, 9]`), and `CompleteSchedules` has `24` sections (mixed radices `[2, 3, 4]`). A section `s` satisfies:
@@ -341,7 +336,7 @@ space CompleteSchedules = product t ∈ Team { Roster(t) } // [proposed — see 
 - `s(Team[1])` ∈ `{0, 1, 2}` (radix 3),
 - `s(Team[2])` ∈ `{0, 1, 2, 3}` (radix 4).
 
-And with `Roster` returning a constant domain `Slot` of length `4`, `sum t ∈ Team { Slot }` is isomorphic to `Team × Slot` (up to explicit sum-member packaging) and `product t ∈ Team { Slot }` is isomorphic to `Team → Slot`.
+And with `Roster` returning a constant domain `Slot` of length `4`, `∑ t ∈ Team { Slot }` is isomorphic to `Team × Slot` (up to explicit sum-member packaging) and `∏ t ∈ Team { Slot }` is isomorphic to `Team → Slot`.
 
 ### 3.5 Non-Materialization and Cost Budgets
 
@@ -357,146 +352,89 @@ Finite examples above **do not** imply that every family, sum, or section count 
 
 ---
 
-## 4. Proposed Starting Points (Scoping, Arguments, and Escape)
+## 4. Witness scope and compatibility
 
-Starting points carried from `#4374` (subject to operator confirmation in [Section 6](#6-open-decisions-for-operator-approval)):
+An applied domain is valid wherever its immutable argument and the evidence
+needed to interpret its values remain in scope. Bind a mutable argument to
+an immutable witness before applying a family. When a local point must
+outlive its witness, explicitly construct a tagged dependent-sum member
+from the base point and a point in its fiber. The tagged member carries the
+evidence needed for destructuring. Implicit existential packaging is outside
+this contract.
 
-1. **Immutable scoped arguments:** Value arguments passed to a space family must be immutable (`let` bindings, immutable parameters, compile-time constants, or point values). Passing a `mut` variable without freezing/snapshotting it into an immutable witness binding is rejected so a family's domain cannot mutate out from under live points.
-2. **Explicit specialization first:** Initial implementation (`#4419`, `#4420`, `#4481`) uses explicit generic specialization (`Worker<size 8>(team)` or `Worker<Team, size 8>(team)`). Automatic inference of `space T` / `point P` / `size N` from call sites is held for operator review ([OD-4](#od-4--generic-member-requirements-inference-and-specialization-spelling)).
-3. **Local application:** Applying a family to a runtime witness (`let point<Staff(team)> p ← ...`) is valid within the lexical scope where `team` and any bound witnesses remain alive and immutable.
-4. **Diagnose escaping dependent values:** Under the starting-point policy, returning or storing a `point<Staff(team)>` (or a section/sum member whose domain evidence references local `team`) outside the scope where its evidence can be retained is diagnosed at typecheck time. Whether to permit an owning/packaged escape form is [OD-2](#od-2--dependent-value-escape-policy).
+Domain compatibility uses existing identity, normalization, and proof rules.
+An unresolved equivalence requirement fails at typecheck. Individual point
+stores follow [Ruling 4](https://github.com/faberlang/faber/issues/4404#issuecomment-8233189373).
 
 ---
 
 ## 5. Failure Phases and Diagnostics
 
-This table records **when** each class of invalid program must fail. Specific new diagnostic codes (`E2xxx`) are deferred to [OD-7](#od-7--diagnostic-code-allocation-and-failure-channel).
+This table records **when** each class of invalid program must fail. The enforcing implementation owns diagnostic allocation and locale parity.
 
 | Condition | Failure phase | Behavior / rationale |
 | --- | --- | --- |
 | Unknown equality between dependent domains or arguments (unproven equivalence where compatibility is required) | **Typecheck** | Reject statically; never assume equal cardinality implies equality (Revised Ruling 8). |
 | Swapped generic kinds (e.g., `space` where `point` expected, value in type slot, invented tie between independent `T` and `P`) | **Resolve / Typecheck** | Reject explicitly (`#4481`). |
-| Cyclic axis references (e.g., `a` bounded by `b` and `b` bounded by `a`, or self-bound) | **Typecheck / Normalization** | Reject statically via topological dependency check (`#4421`). Existing cyclic derived-space definitions use `E1999` (`SpaceDerivedCycle`). |
+| Cyclic axis references (e.g., `a` bounded by `b` and `b` bounded by `a`, or self-bound) | **Typecheck / Normalization** | Reject statically using earlier-axis scope (`#4421`). Existing cyclic derived-space definitions use `E1999` (`SpaceDerivedCycle`). |
 | Cyclic space family definition | **Resolve / Typecheck** | Reject statically (`E1999` `SpaceDerivedCycle` precedent). |
 | Partial family alias used where a concrete domain is required (`Staff.length()`, `point<Staff>`, `for from Staff`) | **Typecheck** | Reject statically — a partially applied family has no single domain, cardinality, or shape. |
 | Calling `S.rank()`, `S.shape()`, or `S.indices(p)` on a non-positional domain (e.g., mapping space `D → C`) | **Typecheck** (or monomorphization check for generic `S`) | Reject statically; never synthesize a placeholder shape. |
-| Calling `S.shape()` on a true ragged dependent sum/section | **Typecheck** (pending [OD-3](#od-3--ragged-layout-evidence-surface)) | Must not lie with a rectangular extent array. |
+| Calling `S.shape()` on a true ragged dependent sum/section | **Typecheck** | Rectangular queries require layout evidence. |
 | Intrinsic name collision on a space, point, relation, or field declaration | **Resolve / Typecheck (declaration)** | Reject user method declaration with explanatory diagnostic (Ruling 7). Unrelated receivers accepted. |
-| Impure, mutating, allocating, or unsupported expression in a dependent axis bound or family predicate | **Typecheck / Normalization** | Reject statically (extends existing `E2017`–`E2021` predicate rules; exact subset in [OD-5](#od-5--admissible-pure-expressions-and-cyclic-axis-rules)). |
+| Impure, mutating, allocating, or unsupported expression in a dependent axis bound or family predicate | **Typecheck / Normalization** | Reject statically (extends existing `E2017`–`E2021` predicate rules; see [Section 6](#6-approved-family-surface)). |
 | Mutable value passed as a family value argument | **Typecheck** | Reject statically — family arguments must be immutable witnesses. |
-| Dependent value escaping the scope of its witness evidence | **Typecheck** | Diagnose statically unless an approved owning/packaged escape form ([OD-2](#od-2--dependent-value-escape-policy)) retains the evidence. |
+| Dependent value escaping the scope of its witness evidence | **Typecheck** | Diagnose statically. An explicitly tagged sum value retains its base witness. |
 | Empty base in sum / product | **Valid (not an error)** | Sum has `length() == 0`; product/section has `length() == 1` (unique empty section). |
 | Empty fiber in sum / product | **Valid (not an error)** | Sum skips empty fiber (`sum` of remaining lengths); product/section has `length() == 0`. |
 | Indexing `S[i]` on an empty domain or out-of-range ordinal | **Runtime trap** | Matches existing `S[i]` trap semantics. |
-| Runtime `n ≻ M` on fixed extent `M` filtered by `index ≺ n` | **Valid (not a trap)** | Admitted set is `[0, min(M, n))`, capacity stays `M`. Hard upper bound requires explicit `require`/`assert`. |
-| Runtime point store failing destination membership check | **Runtime check** (per `#4404` Ruling 4; channel in [OD-7](#od-7--diagnostic-code-allocation-and-failure-channel)) | Must not silently admit an out-of-domain point. |
+| Runtime `n ≻ M` on fixed extent `M` filtered by `index ≺ n` | **Valid (not a trap)** | Admitted set is `[0, min(M, n))`, capacity stays `M`. Hard upper bound requires explicit `assert`. |
+| Runtime point store failing destination membership check | **Runtime trap** when an unproved destination membership check fails, per [Ruling 4](https://github.com/faberlang/faber/issues/4404#issuecomment-8233189373). | A statically known violation is a compile-time error. |
 | Unrestricted space-valued function (`fn f(...) → space`) or space stored in a variable/collection | **Parse / Resolve / Typecheck** | Explicitly excluded by Operator Decision 3. |
 | Cross-module import/cache mismatch on family binders or substituted witness kinds | **Import / Cache validation** | Reject stale/mismatched serialized family descriptors (`#4423`). |
 | Live mapping/family values on unsupported source emitters or device targets | **Target admission** | Explicit refusal (`E1765` / `E1741`); no silent narrowing or CPU fallback. |
 
 ---
 
-## 6. Open Decisions for Operator Approval
+## 6. Approved family surface
 
-Implementation of `#4419`–`#4428`, `#4481`, and `#4482` must confirm the following **seven** design decisions. None of these are silently assumed settled by this specification.
+- **Specialization and aliases.** Use `Worker<Team, size 8>(team)` for
+  `space T` and `Worker<point<Team>, size 8>(team)` for `point P`.
+  `space Staff = Worker<size 8>` (Latin `spatium Staff = Worker<magnitudo 8>`)
+  names a specialized family awaiting a value. `Staff(team)` applies it.
+  Initial specialization is explicit. Inference and new interface bounds
+  are outside this contract. Unconstrained points expose guaranteed intrinsics.
+- **Binders.** Use `∑ t ∈ Team { Roster(t) }` and `∏ t ∈ Team { Roster(t) }`
+  in space expressions in both locales. The binder names an admitted point of
+  the base and is scoped to the braced domain body. Numeric reductions retain
+  their expression grammar. [#4424](https://github.com/faberlang/faber/issues/4424)
+  owns nested binders, precedence and round trips.
+- **Ragged layout.** `length()` denotes the exact admitted count, subject to
+  operation limits. `capacity()` requires an established envelope and uses the
+  sum or product of fiber capacities. Tagged projection or destructuring
+  exposes the base and local components. Rectangular queries require
+  rectangular layout evidence. Sections use last-input-fastest order.
+- **Bounds.** Permit literals, immutable arguments, size witnesses, strictly
+  earlier axes, coordinate projections and existing admitted arithmetic and
+  Boolean expressions. A zero-argument point method is admissible when
+  existing space purity checks establish totality and determinism for the
+  inputs in scope. Reject forward references, cyclic dependencies, arbitrary
+  calls and effects. See [#4421](https://github.com/faberlang/faber/issues/4421).
+- **Queries.** `p.ordinal()` and positional `p.indices()` use the corresponding
+  query on the point's declared domain. [#4480](https://github.com/faberlang/faber/issues/4480)
+  implements concrete receivers. [#4482](https://github.com/faberlang/faber/issues/4482)
+  carries their domain capabilities, widths, budgets and refusals through
+  generic resolution. Reserve only applicable names under Ruling 7.
 
-### OD-1 — Partial Family Alias and Domain Binder Spellings
+## 7. Downstream implementation map
 
-- **Context:** We need concrete syntax for (a) partial family aliases, (b) dependent sum (`Σ`) binders, and (c) dependent product/section (`Π`) binders, with full `en` and `la` locale parity (`grammar/sources/source.fg` and `locale/{en,la}/pack.toml`). Notice that `summa`/`sum` and `factum`/`product` already exist as glossary keywords in `locale/en/pack.toml` and `locale/la/pack.toml`.
-- **Proposed starting point:**
-  - Partial alias reuses existing `=` syntax:
-    - `en`: `space Staff = Worker<size 8>`
-    - `la`: `spatium Staff = Worker<magnitudo 8>`
-  - Dependent sum and product reuse existing `sum`/`product` (`summa`/`factum`) with explicit domain binder in `space_expr`:
-    - `en`: `sum t ∈ Team { Roster(t) }` and `product t ∈ Team { Roster(t) }`
-    - `la`: `summa t ∈ Team { Roster(t) }` and `factum t ∈ Team { Roster(t) }`
-- **Alternatives:**
-  - **Alt A (glyph binders):** `∑ t ∈ Team → Roster(t)` and `∏ t ∈ Team → Roster(t)` — compact and mathematical, but risks visual overlap with reduction glyphs `∑`/`∏` and right-associative function-space `→`.
-  - **Alt B (typed binder):** `sum point<Team> t ∈ Team { Roster(t) }` — repeats the point type at the binder site; more verbose but makes the binder type explicit without checking `Team`.
-  - **Alt C (parenthesized body):** `sum (t ∈ Team) Roster(t)` — avoids braces clashing visually with `space_refinement` `{ with ... }`.
-- **Affects:** `#4419`, `#4424`, `#4425`.
-
-### OD-2 — Dependent Value Escape Policy
-
-- **Context:** A value like `point<Staff(team)>` references the runtime witness `team`. If a function creates a local `let point<Team> team ← ...` and tries to return a `point<Staff(team)>`, the caller may not have `team` in scope to verify membership, projection, or ordinal queries.
-- **Proposed starting point (`#4374`):** **Strict lexical scope.** Diagnose any escaping dependent value whose witness evidence is not in scope at the return/storage boundary. Require callers who need a value to outlive `team` to widen explicitly into a non-dependent total space (such as the dependent sum `AllAssignments` that explicitly packages `(team, local_point)`).
-- **Alternatives:**
-  - **Alt A (owning/packaged escape):** Automatically package `(witness, value)` as an existential/dependent-sum wrapper when a value escapes, retaining runtime evidence. Trade-off: introduces implicit runtime payload and blurs Revised Ruling 8's distinction between an untagged local point and an explicitly tagged sum member.
-  - **Alt B (explicit `pack` / `tag` constructor):** Keep implicit escape rejected, and provide an explicit conversion from `(team, point<Staff(team)>)` into `point<sum t ∈ Team { Staff(t) }>` so tagging is always author-written.
-- **Affects:** `#4420`, `#4425`, `#4426`.
-
-### OD-3 — Ragged Layout Evidence Surface
-
-- **Context:** Rectangular spaces have fixed per-axis extents (`shape() → [3, 3]`, `indices(p) → [2]`). A true ragged dependent sum (e.g., lengths `[2, 0, 4]`) or section (mixed radices `[2, 3, 4]`) does **not** have a single dense rectangular shape across its local fibers.
-- **Proposed starting point:**
-  - `S.length()` returns the exact total count (`9` or `24` in the `[2, 3, 4]` example).
-  - `S.capacity()` returns the sum/product of fiber **capacities** when every fiber has a fixed envelope (e.g., `[4, 4, 4]` → sum capacity `12`, section capacity `64`) — or is unavailable for unbounded/direct-dependent ragged families without a uniform envelope.
-  - Rectangular `S.shape()` is **rejected** at typecheck on ragged sums/sections (no misleading placeholder array).
-  - Expose base-plus-local coordinates explicitly via sum projection (`p.base` / `p.value` or equivalent binder pattern — syntax TBD alongside OD-1) rather than flattening ragged fibers into a fake rectangular `indices()`.
-- **Alternatives:**
-  - **Alt A (explicit ragged descriptor method):** Add a dedicated `S.fiber_lengths()` or `S.layout()` intrinsic returning a layout descriptor. Trade-off: adds a new intrinsic name that must be reserved under Ruling 7 and may materialize large bases (`|B|`).
-  - **Alt B (bounding-box shape):** Return the rectangular envelope shape `[|B|, max_b |F(b)|]`. Trade-off: conflates capacity envelope with ragged structure and fails when fibers have heterogeneous ranks.
-- **Affects:** `#4425`, `#4426`, `#4427`, `#4482`.
-
-### OD-4 — Generic Member Requirements, Inference, and Specialization Spelling
-
-- **Context:** The approved generic forms (`#4418` comment `8233377917`) distinguish `space T` and `point P`, but leave open: (1) how a body constrains a generic `team` argument to expose user-defined methods (e.g., `team.members()`), (2) whether `space T` may be inferred from `point<Team> team` at application sites, and (3) exact call/application specialization spelling.
-- **Proposed starting point:**
-  - **Explicit-only specialization** in the first milestone: `Worker<Team, size 8>(team)` for Form A and `Worker<point<Team>, size 8>(team)` for Form B.
-  - **No space interfaces or user-method bounds** in this baseline (matches `#4482`: an unconstrained `point P` does not confer `members()`; concrete receivers keep their own methods).
-  - Only compiler intrinsics (Rulings 6A/6B) are exposed on generic `space S` and `point P` parameters.
-- **Alternatives:**
-  - **Alt A (infer `T`/`P` from value argument):** Allow `Worker<size 8>(team)` when `team` has a concrete `point<Team>` type, eliminating redundant type arguments. Trade-off: complicates partial alias vs full application parsing and error reporting.
-  - **Alt B (structural/interface bounds on spaces):** Allow `space T implements HasMembers` or `point P implements ...`. Trade-off: introduces a new constraint system explicitly deferred by `#4482`.
-- **Affects:** `#4419`, `#4420`, `#4481`, `#4482`.
-
-### OD-5 — Admissible Pure Expressions and Cyclic Axis Rules
-
-- **Context:** Dependent bounds (`axis unsigned slot ∈ exclusive expr`) and family predicates (`with expr`) evaluate against immutable family arguments and earlier axes. We must define the exact pure-expression subset and dependency-order rules so normalization terminates, stays deterministic, and matches host/device semantics.
-- **Proposed starting point:**
-  - Reuse the existing space predicate/method purity rules (`E2010`–`E2021`): allow literals, immutable family value arguments, `size` witnesses, **strictly earlier** declared axes (by declaration order), point coordinate projections (`.field`), exact integer arithmetic (`+`, `-`, `*`, floor `/`, `%`), integer comparisons (`≡`, `≢`, `≺`, `≼`, `≻`, `≽`), Boolean connectives (`and`, `or`, `¬`), and single-level `when c then a else b`.
-  - **Reject:** calls to arbitrary functions/methods, allocations, mutations, closures, floating-point comparisons in bounds, forward references to later axes, and self-references (strict declaration-order DAG; no cycle solver needed).
-  - **Dependent equality:** syntactic/normalized structural equivalence of pure expressions plus known constant folding and existing `flow_range` / `Z3` facts where already integrated; unproven equalities fail at typecheck rather than deferring to runtime.
-- **Alternatives:**
-  - **Alt A (allow pure `space` methods in bounds):** Permit calling the point's own zero-arg pure methods (e.g., `team.limit()`). Trade-off: expands cross-module/cache serialization (`#4423`) and cycle detection (must inspect method call graph alongside axis DAG).
-  - **Alt B (order-independent axis DAG with topological sort):** Allow an earlier axis to reference a later axis as long as no cycle exists. Trade-off: complicates human reading order and error locality compared to strict earlier-axis scoping.
-- **Affects:** `#4421`, `#4422`, `#4423`, `#4425`.
-
-### OD-6 — Point `indices()` Intrinsic and Remaining Query Rules
-
-- **Context:** Ruling 6B settled `p.ordinal()` (`ordinalis`). The `#4374` query table also lists `p.indices()` (`indices`) for points of positional domains, and Ruling 7 covers `spaces`, `points`, `relations`, and `fields`.
-- **Decisions requested:**
-  1. Confirm that `p.indices()` ≡ `S.indices(p)` (Latin `p.indices()` ≡ `S.indices(p)`) is approved for every point of a positional domain `S`, returning the exact same positional index array type and failing on mapping/non-positional points identically to `S.indices(p)`.
-  2. Confirm the exact reserved intrinsic name sets for `space`, `point`, `relation`, and `field` receivers so Ruling 7 diagnostics do not over-reserve names on `relation` or `field` before `#4429`/`#4439` finalize their method surfaces.
-  3. Confirm whether `S.ordinal(p)` and `p.ordinal()` share the exact same diagnostic on generic `point P` when instantiated over a domain that lacks a supported target lowering (e.g. `E1765`/`E1741`) or exceeds the closure-inverse budget.
-- **Affects:** `#4480`, `#4482`, `#4429`, `#4439`.
-
-### OD-7 — Diagnostic Code Allocation and Failure Channel
-
-- **Context:** Existing space diagnostics occupy `E1981`–`E2043` (`docs/design/diagnostic-code-allocation.tsv`). Family binders, partial aliases, dependent escape, Ruling 7 collisions, and explicit hard-bound checks need finalized diagnostic entries and failure channels.
-- **Decisions requested:**
-  1. Confirm whether explicit runtime membership/hard-bound violations trap (matching `S[i]` and `assert`) or offer a separate `⇥` fault variant (matching `.at()` / `.slice()`).
-  2. Approve allocating new `E2xxx` codes (during `#4419`–`#4428` implementation PRs, keeping `docs/design/diagnostic-code-allocation.tsv` and `locale/{en,la}/pack.toml` in sync) rather than overloading existing generic type-mismatch codes.
-- **Affects:** `#4419`–`#4428`, `#4481`, `#4482`.
-
----
-
-## 7. Downstream Implementation Map
-
-| Issue | Deliverable | Relevant sections of this spec | Blocked by operator decisions |
-| --- | --- | --- | --- |
-| `#4419` | Parse, bind, and re-emit parameterized space declarations and applications | §2.2, §3.1, §4 | OD-1, OD-4 (alias & param syntax) |
-| `#4420` | Check scoped family witnesses and dependent point compatibility | §2.7, §3.1, §4, §5 | OD-2, OD-4, OD-5 |
-| `#4421` | Normalize finite dependent bounds and reject cyclic axis references | §3.2, §5 | OD-5 |
-| `#4422` | Evaluate a bound family once and iterate its admitted host members | §3.2, §3.3, §3.5 | OD-5 |
-| `#4423` | Serialize family binders and validate substitution on import | §2.2, §2.7, §5 | OD-1, OD-5 |
-| `#4424` | Add domain-valued summation and product binders to space expressions | §3.4 | OD-1 |
-| `#4425` | Type dependent sums and products and retain bounded count expressions | §3.4, §3.5 | OD-1, OD-3, OD-5 |
-| `#4426` | Lower compact tagged sums and recover local member ordinals | §2.7, §3.4 | OD-2, OD-3 |
-| `#4427` | Select and apply sections with a mixed-radix host codec | §3.4, §3.5 | OD-3 |
-| `#4428` | Verify dependent binder round trips and publish family conformance | §3.2–§3.5, §5 | All above |
-| `#4481` | Resolve `space` witnesses and `point` type parameters as distinct generic kinds | §2.2 | OD-4 (specialization elision only; core forms settled) |
-| `#4482` | Resolve generic space and point queries by receiver capability | §2.3, §2.4, §2.5, §2.6 | OD-6 |
+| Issues | Deliverable |
+| --- | --- |
+| `#4419`, `#4420`, `#4481` | Parse explicit specialization and scoped value arguments, validate compatibility and retain distinct generic kinds |
+| `#4421`–`#4423` | Normalize bounds, evaluate admitted host members, and preserve binders across imports and caches |
+| `#4424`–`#4427` | Parse and type the binders, lower tagged sums and implement the mixed-radix section codec |
+| `#4428` | Publish family conformance evidence |
+| `#4482` | Resolve generic queries by receiver capability |
 
 ---
 
