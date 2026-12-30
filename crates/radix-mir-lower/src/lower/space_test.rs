@@ -2917,3 +2917,132 @@ fn verify() → void {
             })
     );
 }
+
+#[test]
+fn mapping_inverse_refuses_scratch_only_affine_operands_without_losing_indexed_path() {
+    let source = r#"
+space Axis<size N> { axis size x ∈ 0 ‥ N }
+space Bit { axis bool value ∈ [false, true] }
+space InputMap<size N> = Axis<size N> → Bit
+space OutputMap<size N> = Bit → Axis<size N>
+space ScopedMap<size N> = Axis<size N> → Bit
+space InputBound = InputMap<size 3>
+space OutputBound = OutputMap<size 3>
+space ScopedBound = ScopedMap<size 3>
+fn input_ordinal(point<InputBound> f) → inf { return InputBound.ordinal(f) }
+fn output_ordinal(point<OutputBound> f) → inf { return OutputBound.ordinal(f) }
+fn scoped_ordinal(point<ScopedBound> f) → inf { return ScopedBound.ordinal(f) }
+"#;
+    let lowered = try_lower_source_to_mir_with_analysis_edit(
+        source,
+        crate::lower::MirLoweringOptions::default(),
+        |analysis, interner| {
+            for (name, bound, output) in [("InputMap", "InputBound", false), ("OutputMap", "OutputBound", true)] {
+                let id = space_def_id(analysis, interner, name);
+                let mut mapping = analysis
+                    .types
+                    .space_mapping(id)
+                    .expect("mapping metadata")
+                    .clone();
+                let operand = if output {
+                    &mut mapping.codomain
+                } else {
+                    &mut mapping.domain
+                };
+                let SpaceRef::Specialize { args, .. } = operand else {
+                    panic!("specialized operand")
+                };
+                let [AppliedArg::Size(base)] = args.as_mut_slice() else {
+                    panic!("size argument")
+                };
+                *base = analysis
+                    .types
+                    .intern_index(IndexExpr::Affine { base: *base, offset: 137 });
+                analysis.types.register_space_mapping(id, mapping);
+
+                let bound = space_def_id(analysis, interner, bound);
+                let mut scratch = analysis.types.clone();
+                let info = radix_types::space_mapping::mapping_operands(&SpaceRef::Named(bound), &mut scratch)
+                    .expect("resolve affine specialization")
+                    .expect("mapping");
+                let operand = if output { &info.codomain } else { &info.domain };
+                assert!(
+                    !operand.refs_in_bounds(analysis.types.type_count(), analysis.types.index_count()),
+                    "fixture must produce a scratch-only index"
+                );
+            }
+            let id = space_def_id(analysis, interner, "ScopedMap");
+            let mut mapping = analysis
+                .types
+                .space_mapping(id)
+                .expect("mapping metadata")
+                .clone();
+            let SpaceRef::Specialize { args, .. } = &mapping.domain else {
+                panic!("specialized operand")
+            };
+            let [AppliedArg::Size(param)] = args.as_slice() else {
+                panic!("size argument")
+            };
+            let predicate = radix_types::space::SpacePredicateExpr::Binary {
+                op: radix_types::space::SpacePredicateBinOp::Lt,
+                lhs: Box::new(radix_types::space::SpacePredicateExpr::Axis(0)),
+                rhs: Box::new(radix_types::space::SpacePredicateExpr::Value(
+                    radix_types::space::SpaceAxisValue::SizeExpr(*param),
+                )),
+            };
+            let span = (u32::MAX - 1, u32::MAX);
+            analysis
+                .types
+                .register_space_refinement(span, predicate.clone());
+            mapping.domain = SpaceRef::Refine { base: Box::new(mapping.domain), span };
+            analysis.types.register_space_mapping(id, mapping);
+            let bound = space_def_id(analysis, interner, "ScopedBound");
+            let mut scratch = analysis.types.clone();
+            let info = radix_types::space_mapping::mapping_operands(&SpaceRef::Named(bound), &mut scratch)
+                .expect("resolve specialized overlay")
+                .expect("mapping");
+            assert!(
+                info.domain
+                    .refs_in_bounds(analysis.types.type_count(), analysis.types.index_count())
+            );
+            assert_ne!(
+                info.refinements.get(&span),
+                Some(&predicate),
+                "fixture must substitute the scoped witness"
+            );
+            assert_eq!(
+                analysis.types.space_refinement(span),
+                Some(&predicate),
+                "source witness must remain unchanged"
+            );
+        },
+    )
+    .expect("scratch-only affine operands must not panic or suppress the indexed path");
+    for name in ["input_ordinal", "output_ordinal", "scoped_ordinal"] {
+        let function = find_mir_function(&lowered, name);
+        assert!(
+            function
+                .blocks
+                .iter()
+                .any(|block| matches!(block.terminator.kind, MirTerminatorKind::Branch { .. }))
+        );
+        assert!(function.blocks.iter().flat_map(|block| &block.statements).any(|statement| {
+            matches!(&statement.kind, MirStatementKind::Assign { value, .. }
+                if matches!(&value.kind, MirValueKind::Operand(MirOperand::Place(place))
+                    if matches!(place.projections.as_slice(), [MirProjection::Index(MirOperand::Constant(MirConstant::Int(1)))])))
+        }), "{name}: indexed payload must remain reachable");
+        assert!(
+            function
+                .blocks
+                .iter()
+                .flat_map(|block| &block.statements)
+                .any(|statement| {
+                    matches!(&statement.kind, MirStatementKind::RuntimeCall { call, .. }
+                if call.intrinsic == MirIntrinsic::Panic && call.args.iter().any(|arg| matches!(arg,
+                    MirOperand::Constant(MirConstant::String(symbol))
+                        if lowered.interner.resolve(*symbol).contains("mapping ordinal: closure evaluation exceeds"))))
+                }),
+            "{name}: closure recovery must refuse"
+        );
+    }
+}

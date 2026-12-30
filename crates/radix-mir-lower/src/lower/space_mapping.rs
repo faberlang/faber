@@ -383,45 +383,7 @@ impl FunctionBuilder<'_> {
         let Type::Point(space) = self.normalized_type(point_ty.semantic_id()).clone() else {
             return None;
         };
-        let mut scratch = self.types.clone();
-        let info = mapping_operands(&space, &mut scratch).ok()??;
-        // Check the dense extent before asking for a member count: a constrained
-        // count itself can visit every dense position. Indexed points must remain
-        // available even when this preflight cannot resolve or afford the domain.
-        let descriptor = self
-            .types
-            .resolve_space_ref_domain_readonly(&info.domain)
-            .ok()
-            .flatten()
-            .and_then(|spec| super::space::SpaceLoweringDescriptor::from_spec(&spec, self.types).ok());
-        let inputs = descriptor.and_then(|descriptor| {
-            if descriptor.is_constantly_false || descriptor.capacity() == 0 {
-                Some(SpaceCount::ZERO)
-            } else if descriptor.capacity() <= 256 {
-                numeric_count(&info.domain, &mut scratch).ok()
-            } else {
-                None
-            }
-        });
-        let counts = inputs.and_then(|inputs| {
-            let outputs = if inputs == SpaceCount::ZERO {
-                Some(SpaceCount::ONE)
-            } else {
-                let affordable = self
-                    .types
-                    .resolve_space_ref_domain_readonly(&info.codomain)
-                    .ok()
-                    .flatten()
-                    .and_then(|spec| super::space::SpaceLoweringDescriptor::from_spec(&spec, self.types).ok())
-                    .is_some_and(|d| d.is_unconstrained || d.is_constantly_false || d.capacity() <= 256);
-                if affordable {
-                    numeric_count(&info.codomain, &mut scratch).ok()
-                } else {
-                    None
-                }
-            }?;
-            Some((inputs, outputs))
-        });
+        let preflight = self.mapping_ordinal_preflight(&space);
         let place = self.assign_temp_place(MirValueKind::Operand(value), point_ty, expr.span);
         let mut tag = place.clone();
         tag.projections
@@ -454,13 +416,72 @@ impl FunctionBuilder<'_> {
         self.assign(MirPlace::local(result), MirOperand::Place(payload.clone()), inf, expr.span);
         self.terminate_current(MirTerminatorKind::Goto(done), expr.span);
         self.switch_to(closure);
-        if let Some((inputs, outputs)) = counts.filter(|_| info.refinements.is_empty()) {
+        if let Some((info, inputs, outputs)) = preflight {
             self.mapping_inverse_closure(&info, &inputs, &outputs, tag, payload, result, done, expr)?;
         } else {
             self.mapping_inverse_refusal(expr.span);
         }
         self.switch_to(done);
         Some(MirOperand::Place(MirPlace::local(result)))
+    }
+
+    /// Resolve and bound closure inverse work without leaking scratch-only
+    /// handles or scoped refinement witnesses into the original type table.
+    fn mapping_ordinal_preflight(
+        &self,
+        space: &radix_types::SpaceRef,
+    ) -> Option<(SpaceMappingOperands, SpaceCount, SpaceCount)> {
+        let mut scratch = self.types.clone();
+        let info = match mapping_operands(space, &mut scratch) {
+            Ok(Some(info)) => info,
+            Ok(None) | Err(_) => return None,
+        };
+        let types_len = self.types.type_count();
+        let indices_len = self.types.index_count();
+        if !info.refinements.is_empty()
+            || !info.domain.refs_in_bounds(types_len, indices_len)
+            || !info.codomain.refs_in_bounds(types_len, indices_len)
+        {
+            return None;
+        }
+        // Check the dense extent before asking for a member count: a constrained
+        // count itself can visit every dense position. Indexed points must remain
+        // available even when this preflight cannot resolve or afford the domain.
+        let descriptor = self
+            .types
+            .resolve_space_ref_domain_readonly(&info.domain)
+            .ok()
+            .flatten()
+            .and_then(|spec| super::space::SpaceLoweringDescriptor::from_spec(&spec, self.types).ok());
+        let inputs = descriptor.and_then(|descriptor| {
+            if descriptor.is_constantly_false || descriptor.capacity() == 0 {
+                Some(SpaceCount::ZERO)
+            } else if descriptor.capacity() <= 256 {
+                numeric_count(&info.domain, &mut scratch).ok()
+            } else {
+                None
+            }
+        });
+        let (inputs, outputs) = inputs.and_then(|inputs| {
+            let outputs = if inputs == SpaceCount::ZERO {
+                Some(SpaceCount::ONE)
+            } else {
+                let affordable = self
+                    .types
+                    .resolve_space_ref_domain_readonly(&info.codomain)
+                    .ok()
+                    .flatten()
+                    .and_then(|spec| super::space::SpaceLoweringDescriptor::from_spec(&spec, self.types).ok())
+                    .is_some_and(|d| d.is_unconstrained || d.is_constantly_false || d.capacity() <= 256);
+                if affordable {
+                    numeric_count(&info.codomain, &mut scratch).ok()
+                } else {
+                    None
+                }
+            }?;
+            Some((inputs, outputs))
+        })?;
+        Some((info, inputs, outputs))
     }
 
     fn mapping_inverse_refusal(&mut self, span: Span) {
