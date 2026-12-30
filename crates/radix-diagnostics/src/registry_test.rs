@@ -490,6 +490,37 @@ fn tensor_window_registry_and_envelope_refinement() {
 }
 
 #[test]
+fn space_traversal_host_index_registry_and_envelope_refinement() {
+    for (issue, id, code) in [
+        (
+            "unsupported_mir_lowering_space_traversal_capacity_exceeds_host_index_range_not_yet",
+            DiagnosticId::SpaceTraversalCapacityExceedsHostIndex,
+            "E2038",
+        ),
+        (
+            "unsupported_mir_lowering_space_axis_range_exceeds_host_index_arithmetic_not_yet",
+            DiagnosticId::SpaceAxisRangeExceedsHostIndex,
+            "E2039",
+        ),
+    ] {
+        assert_eq!(id.code(), code);
+        assert_eq!(lookup_by_code(code).map(|entry| entry.id), Some(id));
+        assert_ne!(id, DiagnosticId::CodegenUnsupportedNotYet);
+        assert_ne!(id, DiagnosticId::SpaceCapacityOverflow);
+        for envelope in [
+            DiagnosticId::PackageBuildFailed,
+            DiagnosticId::CodegenSourceReemissionFailed,
+        ] {
+            let diagnostic =
+                Diagnostic::from_id_bridged_with_message(envelope, "MIR lowering failed")
+                    .with_arg("issue", issue);
+            assert_eq!(diagnostic.diagnostic_id(), Some(id));
+            assert_eq!(diagnostic.code, Some(code));
+        }
+    }
+}
+
+#[test]
 fn associated_size_bound_diagnostics_round_trip() {
     for (id, code) in [
         (DiagnosticId::AssocSizeParamUnbounded, "E1931"),

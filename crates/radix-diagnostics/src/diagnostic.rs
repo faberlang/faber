@@ -1150,6 +1150,12 @@ fn refine_codegen_envelope_reason(reason: &str) -> Option<DiagnosticId> {
         "unsupported_mir_lowering_tensor_slice_window_as_a_copy_into_target_not_yet" => {
             Some(DiagnosticId::UnsupportedMirLoweringTensorSliceWindowAsACopyIntoTargetNotYet)
         }
+        "unsupported_mir_lowering_space_traversal_capacity_exceeds_host_index_range_not_yet" => {
+            Some(DiagnosticId::SpaceTraversalCapacityExceedsHostIndex)
+        }
+        "unsupported_mir_lowering_space_axis_range_exceeds_host_index_arithmetic_not_yet" => {
+            Some(DiagnosticId::SpaceAxisRangeExceedsHostIndex)
+        }
         "c_constant_initialization_cycle" => Some(DiagnosticId::CConstantInitializationCycle),
         "c_reduction_prelude_unsupported_not_yet" => {
             Some(DiagnosticId::CReductionPreludeUnsupportedNotYet)

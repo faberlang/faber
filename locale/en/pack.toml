@@ -9270,3 +9270,11 @@ help = "return a type with supported tensor storage and an initialized default"
 [diagnostics.E2037]
 message = "space relation `{op}` cannot be proven statically"
 help = "use smaller spaces whose relation can be proven exactly"
+
+[diagnostics.E2038]
+message = "space traversal capacity exceeds the host index range"
+help = "use a space whose traversal capacity fits within the host index range"
+
+[diagnostics.E2039]
+message = "space axis range exceeds host index arithmetic"
+help = "use an axis range whose coordinates fit within host index arithmetic"

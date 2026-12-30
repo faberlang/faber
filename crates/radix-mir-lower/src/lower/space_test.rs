@@ -2370,6 +2370,62 @@ fn demo() {
     assert!(crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id).is_empty());
 }
 
+#[test]
+fn space_loop_capacity_exceeds_host_index_issue() {
+    let errors = try_lower_source_to_mir(
+        r#"
+space Huge {
+    axis size x ∈ 0 ‥ 9223372036854775808
+}
+
+fn walk_huge() → unsigned {
+    mut unsigned seen ← 0
+    for from Huge let p {
+        if p.x ≡ 0 { seen ← seen + 1 }
+    }
+    return seen
+}
+"#,
+        crate::lower::MirLoweringOptions::default(),
+    )
+    .expect_err("space traversal capacity above the host index range must fail closed");
+    assert!(
+        errors.iter().any(|error| {
+            error.issue == "unsupported_mir_lowering_space_traversal_capacity_exceeds_host_index_range_not_yet"
+                && error.message == "unsupported MIR lowering: space traversal capacity exceeds host index range"
+        }),
+        "expected traversal-capacity issue, got {errors:?}"
+    );
+}
+
+#[test]
+fn space_loop_axis_range_exceeds_host_index_issue() {
+    let errors = try_lower_source_to_mir(
+        r#"
+space Wide {
+    axis signed x ∈ -4611686018427387904 ‥ 4611686018427387905 step 4611686018427387904
+}
+
+fn walk_wide() → signed {
+    mut signed seen ← 0
+    for from Wide let p {
+        seen ← seen + p.x
+    }
+    return seen
+}
+"#,
+        crate::lower::MirLoweringOptions::default(),
+    )
+    .expect_err("space axis offset above the host index range must fail closed");
+    assert!(
+        errors.iter().any(|error| {
+            error.issue == "unsupported_mir_lowering_space_axis_range_exceeds_host_index_arithmetic_not_yet"
+                && error.message == "unsupported MIR lowering: space axis range exceeds host index arithmetic"
+        }),
+        "expected axis-range issue, got {errors:?}"
+    );
+}
+
 fn count_mir_converts(func: &crate::lower::MirFunction) -> usize {
     func.blocks
         .iter()
