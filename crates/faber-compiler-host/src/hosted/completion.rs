@@ -29,6 +29,8 @@ pub struct ToolCall {
 /// Provider-neutral completion result.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CompletionReply {
+    /// Validated provider message object when available; typed providers may omit it.
+    pub raw_message: Option<String>,
     pub content: String,
     pub reasoning: String,
     pub finish_reason: String,
@@ -42,6 +44,11 @@ pub struct CompletionReply {
 pub struct Correlation {
     session: AgentHandle,
     call: AgentHandle,
+}
+impl Correlation {
+    pub(crate) const fn same_session(self, other: Self) -> bool {
+        self.session.raw() == other.session.raw()
+    }
 }
 
 /// Exactly one terminal result is delivered for each accepted call.
@@ -208,6 +215,18 @@ pub struct AdmittedCompletion {
     notify: Arc<Notify>,
 }
 impl AdmittedCompletion {
+    /// Cancel this admitted call, if it is still live.
+    pub fn cancel(&self) -> bool {
+        self.state.upgrade().is_some_and(|state| {
+            settle(
+                &state,
+                self.correlation,
+                Settlement::Cancelled,
+                true,
+                &self.notify,
+            )
+        })
+    }
     #[must_use]
     pub const fn correlation(&self) -> Correlation {
         self.correlation
