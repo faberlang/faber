@@ -936,6 +936,7 @@ struct HirIndexer<'a> {
     symbols: Vec<OutlineSymbol>,
     defs: BTreeMap<u32, DefRecord>,
     space_member_aliases: BTreeMap<String, DefId>,
+    space_member_aliases_by_def: BTreeMap<(u32, String), DefId>,
     param_defs: BTreeSet<u32>,
     occurrences: Vec<SpanOccurrence>,
     external_refs: Vec<ExternalRef>,
@@ -989,6 +990,7 @@ fn build_from_hir(input: HirBuildInput<'_>) -> DocumentIndex {
         symbols: Vec::new(),
         defs: BTreeMap::new(),
         space_member_aliases: BTreeMap::new(),
+        space_member_aliases_by_def: BTreeMap::new(),
         param_defs: BTreeSet::new(),
         occurrences: Vec::new(),
         external_refs: Vec::new(),
@@ -1501,16 +1503,18 @@ impl HirIndexer<'_> {
             && let Some(domain) = self.semantic.types.space_domain(item.def_id)
         {
             for axis in &domain.axes {
-                self.space_member_aliases.insert(
-                    format!("{name}.{}", self.interner.resolve(axis.name)),
-                    axis.def_id,
-                );
+                let axis_name = self.interner.resolve(axis.name).to_owned();
+                self.space_member_aliases_by_def
+                    .insert((item.def_id.0, axis_name.clone()), axis.def_id);
+                self.space_member_aliases
+                    .insert(format!("{name}.{axis_name}"), axis.def_id);
             }
             for method in &domain.methods {
-                self.space_member_aliases.insert(
-                    format!("{name}.{}", self.interner.resolve(method.name)),
-                    method.def_id,
-                );
+                let method_name = self.interner.resolve(method.name).to_owned();
+                self.space_member_aliases_by_def
+                    .insert((item.def_id.0, method_name.clone()), method.def_id);
+                self.space_member_aliases
+                    .insert(format!("{name}.{method_name}"), method.def_id);
             }
         }
         let selection_span = self.exact_decl_name_span(item.span, &name);
@@ -2234,10 +2238,9 @@ impl HirIndexer<'_> {
 
     fn register_self_program_member(&mut self, struct_def: DefId, name: &str, span: Span) {
         let mut member_owner = struct_def;
-        if let Some(owner) =
-            def_name_in_resolver(struct_def, &self.semantic.resolver, self.interner)
-            && self.type_defs_by_name.get(&owner) == Some(&struct_def)
-            && let Some(&member) = self.space_member_aliases.get(&format!("{owner}.{name}"))
+        if let Some(&member) = self
+            .space_member_aliases_by_def
+            .get(&(struct_def.0, name.to_owned()))
         {
             if self.defs.contains_key(&member.0) {
                 self.register_ref(member, span);

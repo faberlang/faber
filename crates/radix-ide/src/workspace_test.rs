@@ -690,6 +690,204 @@ fn imported_space_point_members_navigate_to_declarations() {
 }
 
 #[test]
+fn selective_import_local_derived_space_navigates_to_provider_declarations() {
+    let dir = fresh_temp_dir("space-selective-derived");
+    let src = dir.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\n",
+    )
+    .unwrap();
+    let provider = src.join("domain.fab");
+    let provider_text = "@ public\nspace Patch<size Side> {\n    axis size edge ∈ [2, 4]\n    fn samples() → size ∴ edge * edge\n}\n\n@ public\nspace Small = Patch<size 16> { with edge ≼ 4 }\n";
+    fs::write(&provider, provider_text).unwrap();
+    let consumer = src.join("main.fab");
+    let consumer_text = "import from \"./domain\" let { Patch }\nimport from \"./domain\" let { Patch as LocalPatch }\n\nspace Small = Patch<size 16> { with edge ≼ 4 }\nspace Aliased = LocalPatch<size 16> { with edge ≼ 4 }\n\nfn read(point<Small> p, point<Aliased> a) → unsigned {\n    let unsigned e ← p.edge + a.edge\n    return p.samples() + a.samples() + e\n}\n\nmain {}\n";
+    fs::write(&consumer, consumer_text).unwrap();
+
+    let mut session = WorkspaceSession::new(Config::default(), None).with_roots([&dir]);
+    let (_, consumer_analysis) = session.analyze_file(&consumer).unwrap();
+    assert!(
+        !consumer_analysis
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == crate::diagnostics::DiagnosticSeverity::Error),
+        "{:?}",
+        consumer_analysis.diagnostics
+    );
+
+    for member in ["edge", "samples"] {
+        for (prefix, label) in [("p.", "p"), ("a.", "a")] {
+            let offset = consumer_text.find(&format!("{prefix}{member}")).unwrap() + prefix.len();
+            let location = session.definition(&consumer, offset).expect(label);
+            assert_eq!(location.path, normalize_workspace_path(&provider));
+            assert_eq!(
+                &provider_text[location.span.start..location.span.end],
+                member
+            );
+            assert!(
+                session
+                    .hover(&consumer, offset)
+                    .unwrap()
+                    .markdown
+                    .contains(member),
+                "missing hover for {label}.{member}"
+            );
+            let refs_from_consumer = session.references(&consumer, offset, true);
+            assert!(
+                refs_from_consumer
+                    .iter()
+                    .any(|r| r.path == normalize_workspace_path(&provider)),
+                "consumer refs missing provider for {label}.{member}: {refs_from_consumer:?}"
+            );
+            let decl = provider_text.find(&format!(" {member}")).unwrap() + 1;
+            let refs_from_provider = session.references(&provider, decl, true);
+            assert!(
+                refs_from_provider.iter().any(
+                    |r| r.path == normalize_workspace_path(&consumer) && r.span.start == offset
+                ),
+                "provider refs missing consumer for {label}.{member}: {refs_from_provider:?}"
+            );
+        }
+    }
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn local_derived_space_does_not_shadow_imported_space_navigation() {
+    let dir = fresh_temp_dir("space-shadow-derived");
+    let src = dir.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\n",
+    )
+    .unwrap();
+    let other = src.join("other.fab");
+    let other_text = "@ public\nspace OtherBase {\n    axis size edge ∈ [2, 8]\n    fn samples() → size ∴ edge * edge\n}\n\n@ public\nspace Small = OtherBase { with edge ≼ 6 }\n";
+    fs::write(&other, other_text).unwrap();
+    let domain = src.join("domain.fab");
+    let domain_text = "@ public\nspace Patch<size Side> {\n    axis size edge ∈ [2, 4]\n    fn samples() → size ∴ edge * edge\n}\n\n@ public\nspace Small = Patch<size 16> { with edge ≼ 4 }\n";
+    fs::write(&domain, domain_text).unwrap();
+    let consumer = src.join("main.fab");
+    let consumer_text = "import from \"./other\" let other\nimport from \"./domain\" let dom\n\nspace Local {\n    axis size edge ∈ [1, 2]\n    fn samples() → size ∴ edge\n}\n@ public\nspace Small = Local { with edge ≼ 2 }\n@ public\nspace Derived = dom.Patch<size 16> { with edge ≼ 4 }\n@ public\nspace DerivedSmall = dom.Small { with edge ≼ 3 }\n\nfn read(point<Small> local_pt, point<other.Small> other_pt, point<Derived> dom_pt, point<dom.Small> dom_small_pt, point<DerivedSmall> ds_pt) → unsigned {\n    return local_pt.edge + local_pt.samples() + other_pt.edge + other_pt.samples() + dom_pt.edge + dom_pt.samples() + dom_small_pt.edge + dom_small_pt.samples() + ds_pt.edge + ds_pt.samples()\n}\n\nmain {}\n";
+    fs::write(&consumer, consumer_text).unwrap();
+
+    let mut session = WorkspaceSession::new(Config::default(), None).with_roots([&dir]);
+    let (_, consumer_analysis) = session.analyze_file(&consumer).unwrap();
+    assert!(
+        !consumer_analysis
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == crate::diagnostics::DiagnosticSeverity::Error),
+        "{:?}",
+        consumer_analysis.diagnostics
+    );
+
+    for member in ["edge", "samples"] {
+        let local_offset = consumer_text.find(&format!("local_pt.{member}")).unwrap() + 9;
+        let local_def = session
+            .definition(&consumer, local_offset)
+            .expect("local def");
+        assert_eq!(local_def.path, normalize_workspace_path(&consumer));
+        assert_eq!(
+            &consumer_text[local_def.span.start..local_def.span.end],
+            member
+        );
+        let local_refs = session.references(&consumer, local_offset, true);
+        assert!(
+            local_refs
+                .iter()
+                .all(|r| r.path == normalize_workspace_path(&consumer)),
+            "local refs leaked outside consumer for {member}: {local_refs:?}"
+        );
+
+        let other_offset = consumer_text.find(&format!("other_pt.{member}")).unwrap() + 9;
+        let other_def = session
+            .definition(&consumer, other_offset)
+            .expect("other def");
+        assert_eq!(other_def.path, normalize_workspace_path(&other));
+        assert_eq!(
+            &other_text[other_def.span.start..other_def.span.end],
+            member
+        );
+        assert!(
+            session
+                .hover(&consumer, other_offset)
+                .unwrap()
+                .markdown
+                .contains(member)
+        );
+        let other_refs = session.references(&consumer, other_offset, true);
+        assert!(
+            other_refs
+                .iter()
+                .any(|r| r.path == normalize_workspace_path(&other)),
+            "other refs missing other.fab for {member}: {other_refs:?}"
+        );
+        assert!(
+            !other_refs
+                .iter()
+                .any(|r| r.path == normalize_workspace_path(&consumer)
+                    && r.span.start == local_offset),
+            "other refs leaked local_pt.{member}: {other_refs:?}"
+        );
+        let other_decl = other_text.find(&format!(" {member}")).unwrap() + 1;
+        let other_decl_refs = session.references(&other, other_decl, true);
+        assert!(
+            other_decl_refs
+                .iter()
+                .any(|r| r.path == normalize_workspace_path(&consumer)
+                    && r.span.start == other_offset),
+            "other decl refs missing other_pt.{member}: {other_decl_refs:?}"
+        );
+
+        for (prefix, label) in [
+            ("dom_pt.", "dom_pt"),
+            ("dom_small_pt.", "dom_small_pt"),
+            ("ds_pt.", "ds_pt"),
+        ] {
+            let offset = consumer_text.find(&format!("{prefix}{member}")).unwrap() + prefix.len();
+            let def = session.definition(&consumer, offset).expect(label);
+            assert_eq!(
+                def.path,
+                normalize_workspace_path(&domain),
+                "{label}.{member}"
+            );
+            assert_eq!(
+                &domain_text[def.span.start..def.span.end],
+                member,
+                "{label}.{member}"
+            );
+            assert!(
+                session
+                    .hover(&consumer, offset)
+                    .unwrap()
+                    .markdown
+                    .contains(member),
+                "missing hover for {label}.{member}"
+            );
+            let refs = session.references(&consumer, offset, true);
+            assert!(
+                refs.iter()
+                    .any(|r| r.path == normalize_workspace_path(&domain)),
+                "{label} refs missing domain.fab for {member}: {refs:?}"
+            );
+            let domain_decl = domain_text.find(&format!(" {member}")).unwrap() + 1;
+            let domain_decl_refs = session.references(&domain, domain_decl, true);
+            assert!(
+                domain_decl_refs.iter().any(
+                    |r| r.path == normalize_workspace_path(&consumer) && r.span.start == offset
+                ),
+                "domain decl refs missing {label}.{member}: {domain_decl_refs:?}"
+            );
+        }
+    }
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn space_reference_example_checks() {
     let source = include_str!("../../../corpus/reference/keyword/spatium/spatium.fab");
     let session = WorkspaceSession::new(Config::default(), None);
