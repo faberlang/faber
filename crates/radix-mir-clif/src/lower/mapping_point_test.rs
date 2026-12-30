@@ -144,10 +144,35 @@ fn mapping_point_carrier_lowers_tag_and_inf_projection() {
             .is_empty()
     );
     let array = MirType::semantic(types.array(point.semantic_id()));
+    let config_id = DefId(4);
+    let rule_sym = Interner::new().intern("rule");
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    types.register_space_domain(
+        config_id,
+        radix_types::SpaceDomainSpec {
+            space_def_id: config_id,
+            type_param_names: vec![],
+            axes: vec![radix_types::SpaceAxisSpec {
+                def_id: DefId(5),
+                origin: None,
+                name: rule_sym,
+                order: 0,
+                ty: point.semantic_id(),
+                domain: radix_types::SpaceAxisDomain::Space(SpaceRef::Named(mapping_id)),
+                extent,
+                requires_runtime_uniqueness_check: false,
+            }],
+            methods: vec![],
+            predicate: radix_types::SpacePredicateExpr::Value(radix_types::SpaceAxisValue::Bool(
+                true,
+            )),
+        },
+    );
+    let config_point = MirType::semantic(types.intern(Type::Point(SpaceRef::Named(config_id))));
     let mut routed_program = program.clone();
     let mut route = crate::capability::DeviceRoute::default();
     route.dispatch_targets.insert(MirFunctionId(0));
-    for ty in [point, array] {
+    for ty in [point, array, config_point] {
         routed_program.functions[0].return_ty = ty;
         let verdict =
             crate::capability::classify_with_types_and_device(&routed_program, &types, &route);

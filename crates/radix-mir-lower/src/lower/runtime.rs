@@ -651,6 +651,34 @@ impl FunctionBuilder<'_> {
                 return self.lower_space_point_query_dispatch(&domain, receiver, expr, name == "indices");
             }
             if let Ok(Some(domain)) = self.types.resolve_space_ref_domain_readonly(&space_ref)
+                && let Some(axis) = domain.axis(method)
+                && let Type::Point(axis_space) = self.normalized_type(axis.ty).clone()
+                && radix_types::space_mapping::mapping_operands(&axis_space, &mut self.types.clone())
+                    .ok()
+                    .flatten()
+                    .is_some()
+            {
+                if self.is_device_lowering() {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "device mapping application"));
+                    return None;
+                }
+                let mut field = if matches!(receiver.kind, HirExpressionKind::Index(..)) {
+                    let recv_ty = MirType::semantic(self.method_receiver_payload_id(ty));
+                    let recv = self.lower_expr_value(receiver)?;
+                    self.assign_temp_place(MirValueKind::Operand(recv), recv_ty, receiver.span)
+                } else {
+                    self.lower_projectable_place(receiver)?
+                };
+                field.projections.push(MirProjection::Field(axis.name));
+                return self.lower_mapping_application_operand(
+                    MirOperand::Place(field),
+                    MirType::semantic(axis.ty),
+                    args,
+                    expr,
+                );
+            }
+            if let Ok(Some(domain)) = self.types.resolve_space_ref_domain_readonly(&space_ref)
                 && let Some(spec) = domain.method(method)
             {
                 let frozen = Arc::clone(&self.context.frozen);

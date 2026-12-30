@@ -140,7 +140,7 @@ struct JitHostInner {
     records: Vec<Box<JitRecord>>,
     lists: Vec<Box<JitList>>,
     decimals: Vec<Box<JitDecimal>>,
-    integers: Vec<Box<i128>>,
+    integers: Vec<Box<radix_types::Magnus>>,
     complexes: Vec<Box<JitComplex>>,
     instants: Vec<Box<radix_runtime_contract::instans::Instans>>,
     producers: Vec<Option<ProducerEntry>>,
@@ -196,7 +196,7 @@ impl JitHostInner {
         ptr.cast()
     }
 
-    fn alloc_integer(&mut self, value: i128) -> *const u8 {
+    fn alloc_integer(&mut self, value: radix_types::Magnus) -> *const u8 {
         let mut integer = Box::new(value);
         let ptr = (&raw mut *integer).cast::<u8>();
         self.integers.push(integer);
@@ -756,28 +756,90 @@ unsafe extern "C" fn inf_int(host: *mut ClifJitHost, value: i64) -> *const u8 {
         .inner
         .lock()
         .unwrap()
-        .alloc_integer(i128::from(value))
+        .alloc_integer(radix_types::Magnus::from_i64(value))
 }
 
 unsafe extern "C" fn inf_wide(host: *mut ClifJitHost, lo: i64, hi: i64) -> *const u8 {
     let value = (i128::from(hi) << 64) | i128::from(lo.cast_unsigned());
-    unsafe { &*host }.inner.lock().unwrap().alloc_integer(value)
+    unsafe { &*host }
+        .inner
+        .lock()
+        .unwrap()
+        .alloc_integer(radix_types::Magnus::from_i128(value))
 }
 
 unsafe extern "C" fn inf_digits(host: *mut ClifJitHost, text: *const u8) -> *const u8 {
-    let value = unsafe { read_clif_text(text) }
-        .parse()
-        .expect("integer fixture");
+    let text = unsafe { read_clif_text(text) };
+    let value = radix_types::Magnus::parse_decimal(&text).expect("integer fixture");
     unsafe { &*host }.inner.lock().unwrap().alloc_integer(value)
 }
 
 unsafe extern "C" fn inf_text(host: *mut ClifJitHost, integer: *const u8) -> *const u8 {
-    let text = unsafe { *integer.cast::<i128>() }.to_string();
+    let text = unsafe { &*integer.cast::<radix_types::Magnus>() }.to_string();
     unsafe { &*host }
         .inner
         .lock()
         .unwrap()
         .alloc_text(text.as_bytes())
+}
+
+unsafe extern "C" fn inf_binary(host: *mut ClifJitHost, left: *const u8, right: *const u8, op: i32) -> *const u8 {
+    let a = unsafe { &*left.cast::<radix_types::Magnus>() }.clone();
+    let b = unsafe { &*right.cast::<radix_types::Magnus>() }.clone();
+    let value = match op {
+        0 => a + b,
+        1 => a - b,
+        2 => a * b,
+        3 => a.div_floor(&b).expect("inf div_floor"),
+        4 => a.mod_floor(&b).expect("inf mod_floor"),
+        5 => a.bit_and(&b),
+        6 => a.bit_or(&b),
+        7 => a.bit_xor(&b),
+        other => panic!("unexpected inf binary op {other}"),
+    };
+    unsafe { &*host }.inner.lock().unwrap().alloc_integer(value)
+}
+
+unsafe extern "C" fn inf_compare(_host: *mut ClifJitHost, left: *const u8, right: *const u8) -> i32 {
+    let a = unsafe { &*left.cast::<radix_types::Magnus>() };
+    let b = unsafe { &*right.cast::<radix_types::Magnus>() };
+    match a.cmp(b) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    }
+}
+
+unsafe extern "C" fn inf_negative(_host: *mut ClifJitHost, value: *const u8) -> i8 {
+    i8::from(unsafe { &*value.cast::<radix_types::Magnus>() }.is_negative())
+}
+
+unsafe extern "C" fn inf_to_int(_host: *mut ClifJitHost, value: *const u8, low: i64, high: i64) -> i64 {
+    let value = unsafe { &*value.cast::<radix_types::Magnus>() };
+    match value.to_i64() {
+        Some(integer) if integer >= low && integer <= high => {
+            PARSE_STATUS_SLOT.set(0);
+            integer
+        }
+        _ => {
+            PARSE_STATUS_SLOT.set(6);
+            0
+        }
+    }
+}
+
+unsafe extern "C" fn inf_to_u64(_host: *mut ClifJitHost, value: *const u8) -> i64 {
+    let value = unsafe { &*value.cast::<radix_types::Magnus>() };
+    match value.to_u64() {
+        Some(integer) => {
+            PARSE_STATUS_SLOT.set(0);
+            integer.cast_signed()
+        }
+        None => {
+            PARSE_STATUS_SLOT.set(6);
+            0
+        }
+    }
 }
 
 extern "C" fn inf_ref(_: *mut ClifJitHost, _: *const u8) {}
@@ -1384,7 +1446,11 @@ pub(crate) fn clif_jit_symbols() -> Vec<(&'static str, *const u8)> {
         (abi::INF_DIGITS.name, inf_digits as *const u8),
         (abi::INF_TEXT.name, inf_text as *const u8),
         (abi::INF_RETAIN.name, inf_ref as *const u8),
-        (abi::INF_BINARY.name, unexpected_wide_limb_call as *const u8),
+        (abi::INF_BINARY.name, inf_binary as *const u8),
+        (abi::INF_COMPARE.name, inf_compare as *const u8),
+        (abi::INF_NEGATIVE.name, inf_negative as *const u8),
+        (abi::INF_TO_INT.name, inf_to_int as *const u8),
+        (abi::INF_TO_U64.name, inf_to_u64 as *const u8),
         (abi::INF_RELEASE.name, inf_ref as *const u8),
         (abi::PARSE_INT.name, parse_int as *const u8),
         (abi::CONVERT_MESSAGE.name, convert_message as *const u8),
@@ -1392,6 +1458,7 @@ pub(crate) fn clif_jit_symbols() -> Vec<(&'static str, *const u8)> {
         (abi::TRAP.name, trap as *const u8),
         (abi::TRAP_TEXT.name, abort_text as *const u8),
         (abi::TRAP_CONVERSION.name, trap as *const u8),
+        (abi::TRAP_CONVERSION_TEXT.name, abort_text as *const u8),
         (abi::TRAP_CONVERSION_STATUS.name, trap_conversion_status as *const u8),
         (abi::TRAP_STORE.name, trap_store as *const u8),
         (abi::TRAP_STORE_WIDE.name, trap_store_wide as *const u8),
@@ -1434,7 +1501,7 @@ pub(crate) fn run_clif_jit_function_catch_abort(
 ) -> Result<Vec<String>, String> {
     let mut symbols = clif_jit_symbols();
     for (name, ptr) in &mut symbols {
-        if *name == abi::ABORT_TEXT.name || *name == abi::TRAP_TEXT.name {
+        if *name == abi::ABORT_TEXT.name || *name == abi::TRAP_TEXT.name || *name == abi::TRAP_CONVERSION_TEXT.name {
             *ptr = capture_abort_text as *const u8;
         }
     }
