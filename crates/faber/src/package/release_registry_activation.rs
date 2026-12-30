@@ -604,8 +604,7 @@ fn install_resolved_locked(
             let raw = transport
                 .fetch_bytes(&identity_url)
                 .map_err(|err| format!("cannot fetch identity receipt `{identity_url}`: {err}"))?;
-            serde_json::from_slice(&raw)
-                .map_err(|err| format!("cannot parse identity receipt `{identity_url}`: {err}"))?
+            super::parse_identity_receipt(&raw, &identity_url, &resolved.selected_triple)?
         }
     };
     let (identity_archive_sha, identity_binary_sha) = verify_identity(&identity, resolved, compat)?;

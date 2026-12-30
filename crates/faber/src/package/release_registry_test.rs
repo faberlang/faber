@@ -1961,3 +1961,394 @@ fn format_fetch_error_distinguishes_truncated_body_from_pre_head_failure() {
         format!("cannot reach {url}: {head_eof}")
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn managed_any_target_library_install_aliases_self_imports_and_offline_locked_rebuild() {
+    use radix::module::driver::Config;
+    use radix::program::library::{LibraryHomeKind, LibraryResolver};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("faber-home");
+    let mirror = dir.path().join("mirror");
+    let tag = "sample-v1.0.0";
+    let tag_dir = mirror.join(tag);
+    fs::create_dir_all(&tag_dir).expect("tag dir");
+    fs::create_dir_all(mirror.join("catalog")).expect("catalog dir");
+
+    let lib_manifest = b"[package]\nname = \"sample\"\nversion = \"1.0.0\"\n\n[library]\nprovider = \"sample\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"clif\"]\n\n[locale]\nlocale = \"en\"\n";
+    let types_src = b"+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nclass Pair {\n    let signed left\n    let signed right\n}\n\n@ public\nfn make_pair(signed a, signed b) \xe2\x86\x92 Pair {\n    return Pair { left \xe2\x86\x90 a, right \xe2\x86\x90 b }\n}\n";
+    let helper_src = b"+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn offset(signed v) \xe2\x86\x92 signed {\n    return v + 1\n}\n";
+    let leaf_src = b"+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"sample:types\" let types\n\n@ public\nfn pair_sum(types.Pair p) \xe2\x86\x92 signed {\n    return p.left + p.right\n}\n";
+    let entry_src = b"+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./helper\" let helper\nimport from \"sample:types\" let types\nimport from \"sample:sub/leaf\" let sub_leaf\n\n@ public\nfn compute(signed a, signed b) \xe2\x86\x92 signed {\n    let types.Pair p \xe2\x86\x90 types.make_pair(a, b)\n    return helper.offset(sub_leaf.pair_sum(p))\n}\n";
+
+    let archive = build_tar_gz(&[
+        ("sample-v1.0.0/faber.toml", lib_manifest),
+        ("sample-v1.0.0/src/types.fab", types_src),
+        ("sample-v1.0.0/src/sub/helper.fab", helper_src),
+        ("sample-v1.0.0/src/sub/leaf.fab", leaf_src),
+        ("sample-v1.0.0/src/sub/entry.fab", entry_src),
+    ]);
+    let archive_sha = sha256_hex(&archive);
+    let archive_name = "sample-v1.0.0-any.tar.gz";
+    let sha_name = "sample-v1.0.0-any.tar.gz.sha256";
+    let id_name = "sample-v1.0.0-any.identity.json";
+
+    fs::write(tag_dir.join(archive_name), &archive).expect("write archive");
+    fs::write(
+        tag_dir.join(sha_name),
+        format!("{archive_sha}  {archive_name}\n"),
+    )
+    .expect("write sha256");
+    fs::write(
+        tag_dir.join(id_name),
+        serde_json::to_vec(&serde_json::json!({
+            "schemaVersion": 1,
+            "package": "@acme/sample",
+            "component": "sample",
+            "version": "1.0.0",
+            "role": "library",
+            "provider": "sample",
+            "faber": ">=1.35.0, <2.0.0",
+            "commit": "0123456789abcdef0123456789abcdef01234567",
+            "target_triple": "any",
+            "archive": archive_name,
+            "archiveSha256": archive_sha,
+        }))
+        .expect("serialize identity"),
+    )
+    .expect("write identity");
+    fs::write(
+        mirror.join("catalog/sample.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "schemaVersion": 1,
+            "package": "@acme/sample",
+            "component": "sample",
+            "role": "library",
+            "provider": "sample",
+            "releases": [{
+                "version": "1.0.0",
+                "tag": tag,
+                "faber": ">=1.35.0, <2.0.0",
+                "assets": {
+                    "any": {
+                        "archive": archive_name,
+                        "sha256": sha_name,
+                        "identity": id_name,
+                    }
+                }
+            }]
+        }))
+        .expect("serialize catalog"),
+    )
+    .expect("write catalog");
+
+    let compat = test_compat("1.35.0", 158);
+    let spec = ScopedSpec::parse("@acme/sample@1.0.0").expect("spec");
+    let options = InstallOptions {
+        force: false,
+        host_triple: Some("aarch64-apple-darwin"),
+        base_url: Some(mirror.to_str().expect("mirror str")),
+    };
+    let mut live = LiveTransport::new();
+    let outcome = install_scoped(&home, &spec, &compat, &options, &mut live, &|_, _| Ok(()))
+        .expect("install any-target library");
+    let ScopedInstallOutcome::Installed(summary) = outcome else {
+        panic!("expected Installed library outcome");
+    };
+    assert_eq!(summary.role, PackageRole::Library);
+    assert_eq!(summary.version, "1.0.0");
+    assert_eq!(summary.active_path, home.join("libraries/@acme/sample"));
+    assert_eq!(
+        summary.versioned_path,
+        home.join("libraries/@acme/sample-1.0.0")
+    );
+    assert_eq!(
+        fs::read_link(&summary.active_path).expect("read library symlink"),
+        PathBuf::from("sample-1.0.0")
+    );
+
+    let receipt = read_receipt(&home, "acme", "sample")
+        .expect("read receipt")
+        .expect("receipt present");
+    assert_eq!(receipt.role, PackageRole::Library);
+    assert_eq!(receipt.provider.as_deref(), Some("sample"));
+    assert_eq!(receipt.installed_versions.len(), 1);
+    assert_eq!(receipt.installed_versions[0].target_triple, "any");
+    assert_eq!(receipt.installed_versions[0].archive_sha256, archive_sha);
+
+    // Build a consumer using both aliased (`sample:*`) and scoped (`@acme/sample:*`) imports
+    // with no `--library-home` configured in faber.toml.
+    let consumer = dir.path().join("consumer");
+    fs::create_dir_all(consumer.join("src")).expect("mkdir consumer");
+    fs::write(
+        consumer.join("faber.toml"),
+        "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n[dependencies]\nsample = \"@acme/sample\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\ntarget = \"clif\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("write consumer manifest");
+    fs::write(
+        consumer.join("src/main.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"sample:sub/entry\" let entry\nimport from \"@acme/sample:types\" let types\n\nmain {\n    let types.Pair p ← types.make_pair(10, 11)\n    print entry.compute(p.left, p.right)\n}\n",
+    )
+    .expect("write consumer main");
+
+    // 1. Resolve, analyze, and lower against the managed home layout directly (no faber.lock yet).
+    let managed_libs = home.join("libraries");
+    let managed_resolver = LibraryResolver::new(&managed_libs)
+        .with_home_kind(LibraryHomeKind::Managed)
+        .with_dependency_aliases(BTreeMap::from([(
+            "sample".to_owned(),
+            "@acme/sample".to_owned(),
+        )]));
+    let direct = managed_resolver
+        .resolve("@acme/sample:sub/entry")
+        .expect("direct scoped resolve")
+        .expect("module");
+    let aliased = managed_resolver
+        .resolve("sample:sub/entry")
+        .expect("aliased scoped resolve")
+        .expect("module");
+    assert_eq!(direct.package, "@acme/sample");
+    assert_eq!(aliased.package, "@acme/sample");
+    assert_eq!(direct.interface_path, aliased.interface_path);
+    let nested_self = managed_resolver
+        .resolve_from_library(&direct, "sample:sub/leaf")
+        .expect("nested self-import")
+        .expect("module");
+    assert_eq!(nested_self.package, "@acme/sample");
+    assert_eq!(nested_self.module_path, vec!["sub", "leaf"]);
+
+    let config = Config::default().with_target(radix::module::codegen::Target::MirClif);
+    thread_local! {
+        static TEST_MANAGED_RESOLVER: std::cell::RefCell<Option<LibraryResolver>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    fn test_managed_resolver(
+        _config: &Config,
+        _package_root: &Path,
+    ) -> Result<LibraryResolver, Vec<radix::module::diagnostics::Diagnostic>> {
+        Ok(TEST_MANAGED_RESOLVER
+            .with(|slot| slot.borrow().clone().expect("managed resolver installed")))
+    }
+    TEST_MANAGED_RESOLVER.with(|slot| *slot.borrow_mut() = Some(managed_resolver));
+    let managed_seams = radix::program::analyze::AnalysisSeams {
+        locale_loader: crate::package::load_locale_pack_for_input,
+        manifest_validator: crate::package::validate_product_manifest_for_spec,
+        resolver_for_package: test_managed_resolver,
+    };
+    let (pkg, cache) = radix::program::analyze::analyze_package_retaining_library_cache(
+        &config,
+        &consumer,
+        &managed_seams,
+    )
+    .unwrap_or_else(|diags| panic!("managed analysis failed: {diags:#?}"));
+    TEST_MANAGED_RESOLVER.with(|slot| *slot.borrow_mut() = None);
+    radix::program::mir::prepare_external_mir_package(pkg, &config, cache)
+        .unwrap_or_else(|diags| panic!("managed MIR lowering failed: {diags:#?}"));
+
+    // 2. Write faber.lock pointing at the installed managed package and delete the mirror.
+    fs::remove_dir_all(&mirror).expect("remove mirror for offline check");
+    let pkg_root = summary.versioned_path.display();
+    let iface_root_path = summary.versioned_path.join("src");
+    let iface_root = iface_root_path.display();
+    fs::write(
+        consumer.join("faber.lock"),
+        format!(
+            "[[package]]\nname = \"@acme/sample\"\nversion = \"1.0.0\"\nsource = \"release\"\npackage_root = \"{pkg_root}\"\nkind = \"lib\"\ntarget_language = \"faber\"\ntarget_triple = \"any\"\ntarget_manifest = \"\"\ninterface_root = \"{iface_root}\"\nartifact = \"\"\ncrate = \"\"\nrustc = \"\"\n"
+        ),
+    )
+    .expect("write faber.lock");
+
+    // Offline sync must report UpToDate without touching the transport.
+    let mut offline = FailingTransport;
+    let reports =
+        sync_installed_packages_for_faber(&home, &compat, &options, &mut offline, &|_, _| Ok(()))
+            .expect("offline sync");
+    assert_eq!(
+        reports,
+        vec![PackageSyncReport {
+            package: "@acme/sample".to_owned(),
+            status: PackageSyncStatus::UpToDate {
+                version: "1.0.0".to_owned(),
+            },
+        }]
+    );
+
+    // Locked offline rebuild with NO library_home and NO network access.
+    assert!(config.library_home.is_none());
+    let locked_resolver = crate::package::library_resolver_for_package(&config, &consumer)
+        .unwrap_or_else(|diags| panic!("locked resolver failed: {diags:#?}"));
+    let locked_entry = locked_resolver
+        .resolve("sample:sub/entry")
+        .expect("locked aliased resolve")
+        .expect("module");
+    assert_eq!(locked_entry.package, "@acme/sample");
+    assert_eq!(
+        locked_entry.interface_path,
+        summary.versioned_path.join("src/sub/entry.fab")
+    );
+    let (locked_pkg, locked_cache) =
+        radix::program::analyze::analyze_package_retaining_library_cache(
+            &config,
+            &consumer,
+            &crate::package::faber_analysis_seams(),
+        )
+        .unwrap_or_else(|diags| panic!("offline locked analysis failed: {diags:#?}"));
+    radix::program::mir::prepare_external_mir_package(locked_pkg, &config, locked_cache)
+        .unwrap_or_else(|diags| panic!("offline locked MIR lowering failed: {diags:#?}"));
+}
+
+#[cfg(unix)]
+#[test]
+fn identity_missing_or_mismatched_target_triple_reports_file_and_expected_target() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("faber-home");
+    let compat = test_compat("1.35.0", 158);
+    let spec = ScopedSpec::parse("@acme/sample@1.0.0").expect("spec");
+    let options = InstallOptions {
+        force: false,
+        host_triple: Some("aarch64-apple-darwin"),
+        base_url: None,
+    };
+
+    let archive = build_tar_gz(&[
+        (
+            "sample-v1.0.0/faber.toml",
+            b"[package]\nname = \"sample\"\nversion = \"1.0.0\"\n\n[library]\nprovider = \"sample\"\n\n[build]\nkind = \"lib\"\ntargets = [\"clif\"]\n",
+        ),
+        (
+            "sample-v1.0.0/src/math.fab",
+            b"+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn one() \xe2\x86\x92 signed { return 1 }\n",
+        ),
+    ]);
+    let archive_sha = sha256_hex(&archive);
+    let archive_name = "sample-v1.0.0-any.tar.gz";
+    let sha_name = "sample-v1.0.0-any.tar.gz.sha256";
+    let id_name = "sample-v1.0.0-any.identity.json";
+    let catalog_base = "https://github.com/acme/releases/releases/download";
+    let catalog_url = format!("{catalog_base}/catalog/sample.json");
+
+    let catalog_json = serde_json::json!({
+        "schemaVersion": 1,
+        "package": "@acme/sample",
+        "component": "sample",
+        "role": "library",
+        "provider": "sample",
+        "releases": [{
+            "version": "1.0.0",
+            "tag": "sample-v1.0.0",
+            "faber": ">=1.35.0, <2.0.0",
+            "assets": {
+                "any": {
+                    "archive": archive_name,
+                    "sha256": sha_name,
+                    "identity": id_name,
+                }
+            }
+        }]
+    });
+
+    // 1. Catalog install: missing target_triple names identity URL and expected `any`.
+    {
+        let mut transport = MemoryTransport::new();
+        transport.insert_json(&catalog_url, &catalog_json);
+        transport.insert_json(
+            format!("{catalog_base}/sample-v1.0.0/{id_name}"),
+            &serde_json::json!({
+                "schemaVersion": 1,
+                "package": "@acme/sample",
+                "component": "sample",
+                "version": "1.0.0",
+                "role": "library",
+                "provider": "sample",
+                "faber": ">=1.35.0, <2.0.0",
+                "commit": "deadbeef",
+                "archive": archive_name,
+                "archiveSha256": archive_sha,
+            }),
+        );
+        let err = install_scoped(&home, &spec, &compat, &options, &mut transport, &|_, _| {
+            Ok(())
+        })
+        .expect_err("missing target_triple must fail");
+        assert!(err.contains(id_name), "{err}");
+        assert!(err.contains("missing field `target_triple`"), "{err}");
+        assert!(err.contains("`any`"), "{err}");
+    }
+
+    // 2. Catalog install: mismatched target_triple names identity file, actual, and expected `any`.
+    {
+        let mut transport = MemoryTransport::new();
+        transport.insert_json(&catalog_url, &catalog_json);
+        transport.insert_json(
+            format!("{catalog_base}/sample-v1.0.0/{id_name}"),
+            &serde_json::json!({
+                "schemaVersion": 1,
+                "package": "@acme/sample",
+                "component": "sample",
+                "version": "1.0.0",
+                "role": "library",
+                "provider": "sample",
+                "faber": ">=1.35.0, <2.0.0",
+                "commit": "deadbeef",
+                "target_triple": "aarch64-apple-darwin",
+                "archive": archive_name,
+                "archiveSha256": archive_sha,
+            }),
+        );
+        let err = install_scoped(&home, &spec, &compat, &options, &mut transport, &|_, _| {
+            Ok(())
+        })
+        .expect_err("mismatched target_triple must fail");
+        assert!(err.contains(id_name), "{err}");
+        assert!(err.contains("aarch64-apple-darwin"), "{err}");
+        assert!(err.contains("`any`"), "{err}");
+    }
+
+    // 3. GitHub Releases fallback: missing and mismatched target_triple name file and expected `any`.
+    let repo_download_base = "https://github.com/acme/sample/releases/download";
+    let releases_json = serde_json::json!([{
+        "tag_name": "v1.0.0",
+        "draft": false,
+        "prerelease": false,
+        "assets": [
+            { "name": archive_name },
+            { "name": sha_name },
+            { "name": id_name }
+        ]
+    }]);
+    for (extra_field, expected_fragment) in [
+        (None, "missing field `target_triple`"),
+        (Some("x86_64-unknown-linux-gnu"), "x86_64-unknown-linux-gnu"),
+    ] {
+        let mut transport = MemoryTransport::new();
+        transport.insert_not_found(&catalog_url);
+        transport.insert_json(
+            "https://api.github.com/repos/acme/sample/releases?per_page=100&page=1",
+            &releases_json,
+        );
+        let mut identity = serde_json::json!({
+            "schemaVersion": 1,
+            "package": "@acme/sample",
+            "component": "sample",
+            "version": "1.0.0",
+            "role": "library",
+            "provider": "sample",
+            "faber": ">=1.35.0, <2.0.0",
+            "commit": "deadbeef",
+            "archive": archive_name,
+            "archiveSha256": archive_sha,
+        });
+        if let Some(triple) = extra_field {
+            identity["target_triple"] = serde_json::json!(triple);
+        }
+        transport.insert_json(format!("{repo_download_base}/v1.0.0/{id_name}"), &identity);
+        let err = install_scoped(&home, &spec, &compat, &options, &mut transport, &|_, _| {
+            Ok(())
+        })
+        .expect_err("invalid repo-release identity must fail");
+        assert!(err.contains(id_name), "{err}");
+        assert!(err.contains(expected_fragment), "{err}");
+        assert!(err.contains("`any`"), "{err}");
+    }
+}
