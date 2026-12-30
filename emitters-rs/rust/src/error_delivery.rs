@@ -110,7 +110,9 @@ pub(crate) fn error_delivery(
         dest_members
             .iter()
             .find(|dest| types.equals(**dest, member))
-            .map(|dest| crate::heritage::union_member_variant_name(codegen, *dest, types))
+            .map(|dest| {
+                crate::heritage::union_member_variant_name(codegen, &dest_members, *dest, types)
+            })
     };
     if let Some(variant) = dest_variant(source) {
         return Ok(ErrorDelivery::Member { wrapper, variant });
@@ -127,7 +129,12 @@ pub(crate) fn error_delivery(
             .filter_map(|member| {
                 dest_variant(*member).map(|to| {
                     (
-                        crate::heritage::union_member_variant_name(codegen, *member, types),
+                        crate::heritage::union_member_variant_name(
+                            codegen,
+                            &source_members,
+                            *member,
+                            types,
+                        ),
                         format!("{wrapper}::{to}"),
                     )
                 })

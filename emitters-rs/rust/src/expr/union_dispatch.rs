@@ -57,11 +57,12 @@ fn genus_union_members(
 fn write_arm_head(
     emitter: &mut ExprEmitter<'_, '_>,
     wrapper: &str,
+    members: &[TypeId],
     member: TypeId,
     member_binding: &str,
 ) {
     let variant =
-        crate::heritage::union_member_variant_name(emitter.codegen, member, emitter.types);
+        crate::heritage::union_member_variant_name(emitter.codegen, members, member, emitter.types);
     emitter.writer.write(" ");
     emitter.writer.write(wrapper);
     emitter.writer.write("::");
@@ -122,7 +123,7 @@ pub(super) fn try_generate_union_method_call(
     }
     let member_binding = emitter.codegen.scratch(Scratch::UnionMember);
     for (member, def_id) in members.iter().zip(targets) {
-        write_arm_head(emitter, &wrapper, *member, &member_binding);
+        write_arm_head(emitter, &wrapper, &members, *member, &member_binding);
         emitter.writer.write(&member_binding);
         emitter.writer.write(".");
         emitter.writer.write(&method_name);
@@ -167,7 +168,7 @@ pub(super) fn try_generate_union_field_assign(
     super::ops::write_assignment_place(emitter, object)?;
     emitter.writer.write(" {");
     for member in &members {
-        write_arm_head(emitter, &wrapper, *member, &member_binding);
+        write_arm_head(emitter, &wrapper, &members, *member, &member_binding);
         emitter.writer.write(&member_binding);
         emitter.writer.write(".");
         emitter.writer.write(&field_ident);
