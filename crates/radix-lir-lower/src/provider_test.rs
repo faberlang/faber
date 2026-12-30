@@ -1241,3 +1241,284 @@ fn cli_optional_byte_list_option_and_rest_lower_to_record_field_array() {
         "optional/nested list<b8> must unpack via cli_record_field_array: {imports:?}"
     );
 }
+
+#[test]
+fn async_fs_and_extended_norma_provider_routes_match_leaf_registry() {
+    let types = TypeTable::new();
+    let void_ty = types.primitive(Primitive::Void);
+    let str_ty = types.primitive(Primitive::String);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let int_ty = types.primitive(Primitive::Int);
+    let val_ty = types.primitive(Primitive::Value);
+    let mut interner = Interner::new();
+    let arg_lit = interner.intern("\"/tmp/sample\"");
+
+    let lower_single_call = |module: &str,
+                             op: &str,
+                             ret_ty: TypeId,
+                             with_arg: bool,
+                             interner: &mut Interner|
+     -> Result<radix_lir::Program, LowerError> {
+        let mod_sym = interner.intern(module);
+        let op_sym = interner.intern(op);
+        let dst = (ret_ty != void_ty).then(|| MirPlace::local(MirLocalId(0)));
+        let locals = if dst.is_some() {
+            vec![MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: MirType::semantic(ret_ty),
+                mutable: true,
+                span: span(),
+            }]
+        } else {
+            vec![]
+        };
+        let args = if with_arg {
+            vec![MirOperand::Constant(MirConstant::String(arg_lit))]
+        } else {
+            vec![]
+        };
+        let term = if dst.is_some() {
+            MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(0)))))
+        } else {
+            MirTerminatorKind::Return(None)
+        };
+        let mir = MirProgram {
+            functions: vec![make_fn(
+                None,
+                ret_ty,
+                locals,
+                vec![MirBlock {
+                    id: MirBlockId(0),
+                    span: span(),
+                    statements: vec![MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: dst,
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Provider(MirProvider {
+                                    kind: MirProviderKind::Package,
+                                    module: vec![mod_sym],
+                                    name: op_sym,
+                                }),
+                                args,
+                                return_ty: MirType::semantic(ret_ty),
+                            },
+                        },
+                        span: span(),
+                    }],
+                    terminator: MirTerminator {
+                        kind: term,
+                        span: span(),
+                    },
+                }],
+            )],
+        };
+        let ctx = empty_ctx(&types, interner);
+        let validated = ValidatedMir::new(mir, ctx).expect("MIR should validate");
+        let lir = lower_program(&validated)?;
+        validate(&lir).expect("LIR should validate");
+        Ok(lir)
+    };
+
+    // Issue #1005: async fs routes match Norma's distinct leaf route identities.
+    for (op, expected, unexpected, ret_ty) in [
+        (
+            "read_bytes_async",
+            b"solum:hauriet".as_slice(),
+            Some(b"solum:hauri".as_slice()),
+            val_ty,
+        ),
+        (
+            "read_lines_async",
+            b"solum:carpiet",
+            Some(b"solum:carpe"),
+            val_ty,
+        ),
+        (
+            "write_file_async",
+            b"solum:scribet",
+            Some(b"solum:scribe"),
+            void_ty,
+        ),
+        ("read_file_async", b"solum:lege", None, str_ty),
+        ("write_bytes_async", b"solum:funde", None, void_ty),
+    ] {
+        let lir = lower_single_call("norma:fs", op, ret_ty, true, &mut interner)
+            .unwrap_or_else(|err| panic!("norma:fs::{op} failed to lower: {err:?}"));
+        assert!(
+            data_contains_bytes(&lir, expected),
+            "norma:fs::{op} missing route {:?}",
+            std::str::from_utf8(expected)
+        );
+        if let Some(bad) = unexpected {
+            assert!(
+                !data_contains_bytes(&lir, bad),
+                "norma:fs::{op} must not lower to sync route {:?}",
+                std::str::from_utf8(bad)
+            );
+        }
+    }
+
+    // Issue #1006 §1: 18 Fs rows and 3 Process rows with leaf-level return shapes.
+    let expected_imports = [
+        (void_ty, SYMBOL_PROVIDER_CALL),
+        (val_ty, SYMBOL_PROVIDER_CALL),
+        (str_ty, SYMBOL_PROVIDER_CALL_TEXT_OR),
+        (bool_ty, SYMBOL_PROVIDER_CALL_I1_OR),
+        (int_ty, SYMBOL_PROVIDER_CALL_I64_OR),
+    ];
+    let cases: &[(&str, &str, &str, TypeId, bool)] = &[
+        ("norma:fs", "stat", "solum:status", val_ty, true),
+        ("norma:fs", "stat_async", "solum:status_async", val_ty, true),
+        ("norma:fs", "is_readable", "solum:legibilene", bool_ty, true),
+        ("norma:fs", "is_symlink", "solum:vinculumne", bool_ty, true),
+        ("norma:fs", "byte_length", "solum:mensura", int_ty, true),
+        ("norma:fs", "mode", "solum:modus", int_ty, true),
+        ("norma:fs", "read_link", "solum:sequere", str_ty, true),
+        (
+            "norma:fs",
+            "read_link_async",
+            "solum:sequetur",
+            str_ty,
+            true,
+        ),
+        ("norma:fs", "create_link", "solum:vincula", void_ty, true),
+        ("norma:fs", "delete", "solum:dele", void_ty, true),
+        ("norma:fs", "delete_async", "solum:delet", void_ty, true),
+        ("norma:fs", "copy", "solum:copy", void_ty, true),
+        ("norma:fs", "copy_async", "solum:copy_async", void_ty, true),
+        ("norma:fs", "rename", "solum:renomina", void_ty, true),
+        (
+            "norma:fs",
+            "rename_async",
+            "solum:renominabit",
+            void_ty,
+            true,
+        ),
+        ("norma:fs", "touch", "solum:tange", void_ty, true),
+        ("norma:fs", "touch_async", "solum:tanget", void_ty, true),
+        ("norma:fs", "set_mode", "solum:modum", void_ty, true),
+        ("norma:process", "spawn", "processus:genera", int_ty, false),
+        (
+            "norma:process",
+            "spawn_with",
+            "processus:genera",
+            int_ty,
+            false,
+        ),
+        (
+            "norma:process",
+            "capture_with",
+            "processus:captura",
+            val_ty,
+            false,
+        ),
+        // Issue #1006 §2: all 20 Http identity routes across all 4 admitted module heads.
+        ("norma:http", "agent", "http:agent", int_ty, false),
+        ("norma:http", "get", "http:get", val_ty, true),
+        ("norma:http", "delete", "http:delete", val_ty, true),
+        ("norma:http", "post", "http:post", val_ty, true),
+        ("norma:http", "put", "http:put", val_ty, true),
+        ("norma:http", "patch", "http:patch", val_ty, true),
+        ("http", "request", "http:request", val_ty, true),
+        (
+            "norma:http/client",
+            "request_open",
+            "http:request_open",
+            val_ty,
+            true,
+        ),
+        ("norma:http/client", "read", "http:read", val_ty, false),
+        (
+            "norma:http/client",
+            "request_send",
+            "http:request_send",
+            int_ty,
+            false,
+        ),
+        (
+            "norma:http/client",
+            "request_head",
+            "http:request_head",
+            val_ty,
+            false,
+        ),
+        ("norma:http/server", "listen", "http:listen", int_ty, false),
+        (
+            "norma:http/server",
+            "listen_tls",
+            "http:listen_tls",
+            int_ty,
+            false,
+        ),
+        ("norma:http/server", "accept", "http:accept", val_ty, false),
+        (
+            "norma:http/server",
+            "respond",
+            "http:respond",
+            void_ty,
+            false,
+        ),
+        (
+            "norma:http/server",
+            "respond_open",
+            "http:respond_open",
+            int_ty,
+            false,
+        ),
+        (
+            "norma:http/server",
+            "respond_chunk",
+            "http:respond_chunk",
+            void_ty,
+            false,
+        ),
+        (
+            "norma:http/server",
+            "respond_finish",
+            "http:respond_finish",
+            void_ty,
+            false,
+        ),
+        ("norma:http/client", "stop", "http:stop", void_ty, false),
+        ("norma:http/server", "port", "http:port", int_ty, false),
+    ];
+    for &(module, op, route, ret_ty, with_arg) in cases {
+        let lir = lower_single_call(module, op, ret_ty, with_arg, &mut interner)
+            .unwrap_or_else(|err| panic!("{module}::{op} failed to lower: {err:?}"));
+        assert!(
+            data_contains_bytes(&lir, route.as_bytes()),
+            "{module}::{op} missing route {route}"
+        );
+        let imports = import_names(&lir);
+        let needed_import = expected_imports
+            .iter()
+            .find(|(ty, _)| *ty == ret_ty)
+            .map(|(_, sym)| *sym)
+            .expect("mapped import");
+        assert!(
+            imports.contains(&needed_import),
+            "{module}::{op} missing import {needed_import}: {imports:?}"
+        );
+    }
+
+    // Issue #1006 §3: crypto, toml, and json stay fail-closed with explicit route names.
+    for (module, op, expected_route) in [
+        ("norma:crypto", "digest", "norma:crypto::digest"),
+        ("norma:toml", "parse", "norma:toml::parse"),
+        ("norma:json", "parse", "norma:json::parse"),
+    ] {
+        let err = lower_single_call(module, op, str_ty, true, &mut interner)
+            .expect_err(&format!("{expected_route} must refuse"));
+        assert!(
+            matches!(
+                err,
+                LowerError::Unsupported {
+                    feature: "runtime-call-provider",
+                    ref context,
+                } if context.contains(expected_route)
+            ),
+            "unexpected error for {expected_route}: {err:?}"
+        );
+    }
+}
