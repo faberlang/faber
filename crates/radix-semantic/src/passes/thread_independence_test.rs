@@ -184,3 +184,104 @@ kernel pixels(mut tensor<u32, [2]> out) → void {
         fixture.diagnostics
     );
 }
+
+#[test]
+fn propagate_uses_precomputed_copy_views_for_path_stores() {
+    use super::{Aliases, Facts, Root, copy_view_defs};
+    use crate::{AccessMarker, Primitive, TypeTable};
+    use radix_hir::{DefId, HirExpression, HirExpressionKind, HirId, HirLocal, HirLocalSize};
+    use radix_lexer::{Interner, Span, Symbol};
+
+    let path = |id: u32, def: DefId| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Path(def),
+        ty: None,
+        span: Span::default(),
+    };
+    let local = |def_id: DefId, ty, init| HirLocal {
+        def_id,
+        name: Symbol(0),
+        ty,
+        init,
+        mutable: true,
+        is_await: false,
+        runtime_provided: false,
+        await_store: None,
+        size: HirLocalSize::None,
+    };
+
+    let mut types = TypeTable::new();
+    let list = types.array(types.primitive(Primitive::Int));
+    let copy_ty = types.access_marker(AccessMarker::Copy, list);
+    let ref_ty = types.access_marker(AccessMarker::Ref, list);
+    let interner = Interner::new();
+
+    let src_a = DefId(1);
+    let src_b = DefId(2);
+    let copy_def = DefId(10);
+    let non_copy_def = DefId(11);
+    let untyped_def = DefId(12);
+    let unknown_def = DefId(13);
+    let dup_none_then_copy = DefId(14);
+    let dup_copy_then_ref = DefId(15);
+
+    let bindings = vec![
+        local(copy_def, Some(copy_ty), Some(path(1, src_a))),
+        local(non_copy_def, Some(ref_ty), Some(path(2, src_a))),
+        local(untyped_def, None, Some(path(3, src_a))),
+        local(dup_none_then_copy, None, Some(path(4, src_a))),
+        local(dup_none_then_copy, Some(copy_ty), None),
+        local(dup_copy_then_ref, Some(copy_ty), None),
+        local(dup_copy_then_ref, Some(ref_ty), Some(path(5, src_a))),
+    ];
+    let copy_views = copy_view_defs(&bindings, &types);
+    assert!(copy_views.contains(&copy_def));
+    assert!(copy_views.contains(&dup_none_then_copy));
+    assert!(copy_views.contains(&dup_copy_then_ref));
+    assert!(!copy_views.contains(&non_copy_def));
+    assert!(!copy_views.contains(&untyped_def));
+    assert!(!copy_views.contains(&unknown_def));
+
+    let mut aliases = Aliases {
+        bindings,
+        stores: vec![
+            (path(10, copy_def), path(20, src_b)),
+            (path(11, non_copy_def), path(21, src_b)),
+            (path(12, untyped_def), path(22, src_b)),
+            (path(13, unknown_def), path(23, src_b)),
+            (path(14, dup_none_then_copy), path(24, src_b)),
+            (path(15, dup_copy_then_ref), path(25, src_b)),
+        ],
+        ..Aliases::default()
+    };
+    aliases.values.insert(src_a, Facts::fresh(Root::Def(src_a)));
+    aliases.values.insert(src_b, Facts::fresh(Root::Def(src_b)));
+
+    assert!(aliases.propagate(&copy_views, &types, &interner));
+
+    let roots_of = |def: DefId| -> Vec<Root> {
+        aliases.values[&def]
+            .storage
+            .iter()
+            .map(|storage| storage.root)
+            .collect()
+    };
+    assert_eq!(roots_of(copy_def), vec![Root::Def(copy_def)]);
+    assert_eq!(
+        roots_of(non_copy_def),
+        vec![Root::Def(src_a), Root::Def(src_b)]
+    );
+    assert_eq!(
+        roots_of(untyped_def),
+        vec![Root::Def(src_a), Root::Def(src_b)]
+    );
+    assert_eq!(roots_of(unknown_def), vec![Root::Def(src_b)]);
+    assert_eq!(
+        roots_of(dup_none_then_copy),
+        vec![Root::Def(src_a), Root::Def(dup_none_then_copy)]
+    );
+    assert_eq!(
+        roots_of(dup_copy_then_ref),
+        vec![Root::Def(dup_copy_then_ref), Root::Def(src_a)]
+    );
+}
