@@ -607,22 +607,277 @@ fn wide_128_comparisons_never_truncate_to_64_bits() {
         "modulus<u64> < modulus<u128> truncated: {mod_ord}"
     );
 
-    // Mixed `u128` vs signed must guard sign instead of casting `u128` to `i128`.
-    for (op, expected_fragment) in [
-        (HirBinOp::Eq, "__s >= 0 && __u == (__s as u128)"),
-        (HirBinOp::NotEq, "__s < 0 || __u != (__s as u128)"),
-        (HirBinOp::Lt, "__s >= 0 && __u < (__s as u128)"),
-        (HirBinOp::Gt, "__s < 0 || __u > (__s as u128)"),
+    // Mixed `u128` vs signed must guard sign instead of casting `u128` to `i128`,
+    // and bind operands in source order so side effects stay left-to-right.
+    let mut call_interner = Interner::new();
+    let span = Span::new(0, 0);
+    let mut mk_fn_item = |def_id, name, ret| {
+        let fn_name = call_interner.intern(name);
+        radix_hir::HirItem {
+            annotations: Vec::new(),
+            id: HirId(def_id),
+            def_id: radix_hir::DefId(def_id),
+            kind: radix_hir::HirItemKind::Function(Box::new(radix_hir::HirFunction {
+                cli_args: None,
+                name: fn_name,
+                type_params: Vec::new(),
+                params: Vec::new(),
+                ret_ty: Some(ret),
+                err_ty: None,
+                body: None,
+                posture: radix_syntax::CallablePosture::SyncFinite,
+                is_async: false,
+                is_generator: false,
+                is_kernel: false,
+                is_arena: false,
+                test: None,
+                field_walk_template: false,
+                field_walk_instance: false,
+                is_capturing: false,
+                is_pure: false,
+                is_readonly: false,
+                is_static: false,
+            })),
+            span,
+        }
+    };
+    let fn_ty = |types: &mut TypeTable, ret| {
+        types.intern(Type::Func(radix_types::FuncSig {
+            type_params: Vec::new(),
+            params: Vec::new(),
+            ret,
+            err: None,
+            is_async: false,
+            is_generator: false,
+            is_capturing: false,
+            is_pure: false,
+            is_readonly: false,
+            is_static: false,
+        }))
+    };
+    let u_fn_ty = fn_ty(&mut types, u128_ty);
+    let s64_fn_ty = fn_ty(&mut types, i64_ty);
+    let s128_fn_ty = fn_ty(&mut types, i128_ty);
+    let call_hir = HirModule {
+        items: vec![
+            mk_fn_item(10, "u_call", u128_ty),
+            mk_fn_item(11, "s64_call", i64_ty),
+            mk_fn_item(12, "s128_call", i128_ty),
+        ],
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let call_codegen = RustCodegen::new_with_types(&call_hir, &call_interner, &types);
+    let emit_call_cmp = |op, lhs: &HirExpression, rhs: &HirExpression| {
+        let mut writer = CodeWriter::new();
+        let mut emitter = ExprEmitter::new(
+            &call_codegen,
+            &types,
+            &mut writer,
+            ExprEmitPolicy::new(false, false, false),
+        );
+        match op {
+            HirBinOp::Lt | HirBinOp::LtEq | HirBinOp::Gt | HirBinOp::GtEq => {
+                generate_ordering_comparison_with_emitter(&mut emitter, op, lhs, rhs, false)
+            }
+            _ => generate_numeric_value_equality_with_emitter(&mut emitter, op, lhs, rhs, false),
+        }
+        .unwrap();
+        writer.finish()
+    };
+    let call_expr = |id, def_id, fty, ret| {
+        mk_expr(
+            id,
+            ret,
+            HirExpressionKind::Call(
+                Box::new(mk_expr(
+                    id + 100,
+                    fty,
+                    HirExpressionKind::Path(radix_hir::DefId(def_id)),
+                )),
+                Vec::new(),
+                Vec::new(),
+                None,
+            ),
+        )
+    };
+    let u_call = call_expr(1, 10, u_fn_ty, u128_ty);
+    let s64_call = call_expr(2, 11, s64_fn_ty, i64_ty);
+    let s128_call = call_expr(3, 12, s128_fn_ty, i128_ty);
+
+    let mut harness_checks = String::new();
+    for (op, u_expected, s_expected, expected_cmp) in [
+        (
+            HirBinOp::Eq,
+            "__s >= 0 && __u == (__s as u128)",
+            "__s >= 0 && __u == (__s as u128)",
+            "eq",
+        ),
+        (
+            HirBinOp::StrictEq,
+            "__s >= 0 && __u == (__s as u128)",
+            "__s >= 0 && __u == (__s as u128)",
+            "eq",
+        ),
+        (
+            HirBinOp::ApproxEq,
+            "__s >= 0 && __u == (__s as u128)",
+            "__s >= 0 && __u == (__s as u128)",
+            "eq",
+        ),
+        (
+            HirBinOp::NotEq,
+            "__s < 0 || __u != (__s as u128)",
+            "__s < 0 || __u != (__s as u128)",
+            "ne",
+        ),
+        (
+            HirBinOp::StrictNotEq,
+            "__s < 0 || __u != (__s as u128)",
+            "__s < 0 || __u != (__s as u128)",
+            "ne",
+        ),
+        (
+            HirBinOp::ApproxNotEq,
+            "__s < 0 || __u != (__s as u128)",
+            "__s < 0 || __u != (__s as u128)",
+            "ne",
+        ),
+        (
+            HirBinOp::Lt,
+            "__s >= 0 && __u < (__s as u128)",
+            "__s < 0 || __u > (__s as u128)",
+            "lt",
+        ),
+        (
+            HirBinOp::LtEq,
+            "__s >= 0 && __u <= (__s as u128)",
+            "__s < 0 || __u >= (__s as u128)",
+            "le",
+        ),
+        (
+            HirBinOp::Gt,
+            "__s < 0 || __u > (__s as u128)",
+            "__s >= 0 && __u < (__s as u128)",
+            "gt",
+        ),
+        (
+            HirBinOp::GtEq,
+            "__s < 0 || __u >= (__s as u128)",
+            "__s >= 0 && __u <= (__s as u128)",
+            "ge",
+        ),
     ] {
-        let u_lhs = emit_cmp(op, &var(1, u128_ty), &var(2, i64_ty));
+        let u_lhs = emit_call_cmp(op, &u_call, &s64_call);
         assert!(
-            u_lhs.contains(expected_fragment) && !u_lhs.contains("as i64"),
+            u_lhs.starts_with("{ let __u: u128 = u_call(); let __s: i128 = (s64_call() as i128); ")
+                && u_lhs.contains(u_expected)
+                && u_lhs.matches("u_call()").count() == 1
+                && u_lhs.matches("s64_call()").count() == 1
+                && !u_lhs.contains("as i64"),
             "{op:?} mixed u128/i64: {u_lhs}"
         );
+        let s_lhs = emit_call_cmp(op, &s128_call, &u_call);
+        assert!(
+            s_lhs
+                .starts_with("{ let __s: i128 = (s128_call() as i128); let __u: u128 = u_call(); ")
+                && s_lhs.contains(s_expected)
+                && s_lhs.matches("s128_call()").count() == 1
+                && s_lhs.matches("u_call()").count() == 1,
+            "{op:?} mixed i128/u128: {s_lhs}"
+        );
+        let s64_lhs = emit_call_cmp(op, &s64_call, &u_call);
+        assert!(
+            s64_lhs
+                .starts_with("{ let __s: i128 = (s64_call() as i128); let __u: u128 = u_call(); ")
+                && s64_lhs.contains(s_expected)
+                && s64_lhs.matches("s64_call()").count() == 1
+                && s64_lhs.matches("u_call()").count() == 1
+                && !s64_lhs.contains("as i64"),
+            "{op:?} mixed i64/u128: {s64_lhs}"
+        );
+
+        harness_checks.push_str(&format!(
+            r#"
+    for &(u, s) in &cases {{
+        let u_log = std::cell::RefCell::new(String::new());
+        let u_call = || {{ u_log.borrow_mut().push('L'); u }};
+        let s64_call = || {{ u_log.borrow_mut().push('R'); s as i64 }};
+        let got_u = {u_lhs};
+        assert_eq!(*u_log.borrow(), "LR", "{op:?} u128 op i64 order for u={{u}} s={{s}}");
+        assert_eq!(got_u, expect_{expected_cmp}(u, s as i64 as i128), "{op:?} u128 op i64 for u={{u}} s={{s}}");
+
+        let s_log = std::cell::RefCell::new(String::new());
+        let s128_call = || {{ s_log.borrow_mut().push('L'); s }};
+        let u_call = || {{ s_log.borrow_mut().push('R'); u }};
+        let got_s = {s_lhs};
+        assert_eq!(*s_log.borrow(), "LR", "{op:?} i128 op u128 order for s={{s}} u={{u}}");
+        assert_eq!(got_s, expect_{expected_cmp}_su(s, u), "{op:?} i128 op u128 for s={{s}} u={{u}}");
+
+        let s64_log = std::cell::RefCell::new(String::new());
+        let s64_call = || {{ s64_log.borrow_mut().push('L'); s as i64 }};
+        let u_call = || {{ s64_log.borrow_mut().push('R'); u }};
+        let got_s64 = {s64_lhs};
+        assert_eq!(*s64_log.borrow(), "LR", "{op:?} i64 op u128 order for s={{s}} u={{u}}");
+        assert_eq!(got_s64, expect_{expected_cmp}_su(s as i64 as i128, u), "{op:?} i64 op u128 for s={{s}} u={{u}}");
+    }}"#
+        ));
     }
-    let s_lhs_lt = emit_cmp(HirBinOp::Lt, &var(1, i128_ty), &var(2, u128_ty));
+
+    let harness = format!(
+        r#"
+fn expect_eq(u: u128, s: i128) -> bool {{ s >= 0 && u == s as u128 }}
+fn expect_ne(u: u128, s: i128) -> bool {{ !expect_eq(u, s) }}
+fn expect_lt(u: u128, s: i128) -> bool {{ s >= 0 && u < s as u128 }}
+fn expect_le(u: u128, s: i128) -> bool {{ s >= 0 && u <= s as u128 }}
+fn expect_gt(u: u128, s: i128) -> bool {{ s < 0 || u > s as u128 }}
+fn expect_ge(u: u128, s: i128) -> bool {{ s < 0 || u >= s as u128 }}
+fn expect_eq_su(s: i128, u: u128) -> bool {{ expect_eq(u, s) }}
+fn expect_ne_su(s: i128, u: u128) -> bool {{ expect_ne(u, s) }}
+fn expect_lt_su(s: i128, u: u128) -> bool {{ expect_gt(u, s) }}
+fn expect_le_su(s: i128, u: u128) -> bool {{ expect_ge(u, s) }}
+fn expect_gt_su(s: i128, u: u128) -> bool {{ expect_lt(u, s) }}
+fn expect_ge_su(s: i128, u: u128) -> bool {{ expect_le(u, s) }}
+fn main() {{
+    let cases: [(u128, i128); 7] = [
+        (u128::MAX, -1),
+        (0, -1),
+        (0, i128::MIN),
+        (0, 0),
+        (5, 5),
+        (u128::MAX, 5),
+        ((i128::MAX as u128) + 1, i128::MAX),
+    ];
+    {harness_checks}
+}}
+"#
+    );
+    let dir = std::env::temp_dir().join(format!(
+        "faber-mixed-u128-eval-order-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("probe.rs");
+    let binary = dir.join("probe");
+    std::fs::write(&input, harness).unwrap();
+    let compile = std::process::Command::new("rustc")
+        .args(["--edition=2024", "-Awarnings"])
+        .arg(&input)
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    if !compile.status.success() {
+        let _ = std::fs::remove_dir_all(&dir);
+        panic!("{}", String::from_utf8_lossy(&compile.stderr));
+    }
+    let run = std::process::Command::new(&binary).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
     assert!(
-        s_lhs_lt.contains("__s < 0 || __u > (__s as u128)"),
-        "i128 < u128 expected flipped guard, got: {s_lhs_lt}"
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
     );
 }
