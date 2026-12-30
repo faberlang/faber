@@ -1534,9 +1534,21 @@ fn generate_stmt_hygienic(
                 writer.writeln(";");
             }
         }
-        HirStatementKind::ReturnThread(_) => {
+        HirStatementKind::ReturnThread(None) => {
+            let Some(label) = codegen.active_thread_return_label() else {
+                return Err(CodegenError::not_yet(
+                    "return thread lowering requires an active sequential thread lane".to_owned(),
+                    vec![DiagnosticArg::new(
+                        "issue",
+                        "return_thread_lowering_pending",
+                    )],
+                ));
+            };
+            writer.writeln(&format!("break '{label};"));
+        }
+        HirStatementKind::ReturnThread(Some(_)) => {
             return Err(CodegenError::not_yet(
-                "return thread lowering is pending".to_owned(),
+                "return thread cannot carry a value".to_owned(),
                 vec![DiagnosticArg::new(
                     "issue",
                     "return_thread_lowering_pending",
@@ -1600,7 +1612,13 @@ fn generate_stmt_hygienic(
             return Err(radix_codegen_shared::targeted_control_target_unsupported_named("HirRust"));
         }
         HirStatementKind::Continue(None) => {
-            write_perge(codegen, writer, codegen.perge_routes().route(stmt.id));
+            if let Some(route) = codegen.perge_routes().route(stmt.id) {
+                write_perge(codegen, writer, Some(route));
+            } else if let Some(label) = codegen.direct_thread_return_label() {
+                writer.writeln(&format!("break '{label};"));
+            } else {
+                write_perge(codegen, writer, None);
+            }
         }
         HirStatementKind::Pass => {
             writer.writeln("{ /* tacet: explicit noop */ }");

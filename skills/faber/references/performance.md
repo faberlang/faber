@@ -442,7 +442,7 @@ main {
    sizes, and probe `2ᵏ − 1`, `2ᵏ`, `2ᵏ + 1`. Use `faber perf corpus/bench`,
    `faber perf corpus/bench-gpu`, and `faber perf --compare <base> <cand>`.
 4. **Fault determinism:** Escaping lane faults report the lowest failing lane's
-   first throw identically across thread counts (`return thread` is `E1037`).
+   first throw identically across thread counts.
 
 ### Checked corpus exemplars
 

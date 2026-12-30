@@ -25,6 +25,37 @@ use radix_types::{NumericWidth, Primitive, SemanticMutability};
 
 const RANGE: u32 = 0;
 
+/// Wrap a sequential `thread` lane body in its exit label when it contains `return thread`.
+fn with_thread_return_scope(
+    emitter: &mut ExprEmitter<'_, '_>,
+    block: &HirBlock,
+    outer_braces: bool,
+    emit: impl FnOnce(&mut ExprEmitter<'_, '_>) -> Result<(), CodegenError>,
+) -> Result<(), CodegenError> {
+    let entered = emitter.codegen.enter_thread_return_body(block);
+    let has_label = entered.label.is_some();
+    if let Some(label) = &entered.label {
+        if outer_braces {
+            emitter.writer.writeln("{");
+            emitter.writer.indent();
+        }
+        emitter.writer.writeln(&format!("'{label}: {{"));
+        emitter.writer.indent();
+    }
+    let result = emit(emitter);
+    if has_label {
+        emitter.writer.ensure_line_start();
+        emitter.writer.dedent();
+        emitter.writer.writeln("}");
+        if outer_braces {
+            emitter.writer.dedent();
+            emitter.writer.write("}");
+        }
+    }
+    emitter.codegen.leave_thread_return_body(entered);
+    result
+}
+
 /// Emit a plain (unlabeled) loop body. It is the innermost break target, so
 /// an inherited handled-loop label must not leak into it.
 fn generate_plain_loop_body(
@@ -40,11 +71,16 @@ fn generate_plain_loop_body_view(
 ) -> Result<(), CodegenError> {
     let saved = emitter.policy.loop_break_label;
     emitter.policy = emitter.policy.with_loop_break_label(None);
-    let bases = super::super::range_index_proof::push_view_read_bases(emitter, view)?;
-    let result = super::super::block::generate_for_guard_view_with_emitter(emitter, view);
-    if bases {
-        super::super::range_index_proof::pop_body_read_bases(emitter);
-    }
+    let result = (|| {
+        let bases = super::super::range_index_proof::push_view_read_bases(emitter, view)?;
+        let result = with_thread_return_scope(emitter, view.body, true, |emitter| {
+            super::super::block::generate_for_guard_view_with_emitter(emitter, view)
+        });
+        if bases {
+            super::super::range_index_proof::pop_body_read_bases(emitter);
+        }
+        result
+    })();
     emitter.policy = emitter.policy.with_loop_break_label(saved);
     result
 }
@@ -110,6 +146,8 @@ pub(in crate::expr) fn generate_for_expr_with_emitter(
     if let Some(fact) = range_fact {
         emitter.codegen.push_range_index_fact(fact);
     }
+    let saved_thread_return =
+        thread_lane.then(|| emitter.codegen.prepare_thread_return_body(view.body, catch));
     let result = generate_for_expr_with_emitter_inner(
         emitter,
         loop_expr,
@@ -122,6 +160,9 @@ pub(in crate::expr) fn generate_for_expr_with_emitter(
         view,
         catch,
     );
+    if let Some(saved) = saved_thread_return {
+        emitter.codegen.replace_thread_return(saved);
+    }
     if range_fact.is_some() {
         emitter.codegen.pop_range_index_fact();
     }
@@ -962,16 +1003,19 @@ fn generate_handled_loop_body_block_view_with_emitter(
     emitter.writer.writeln("{");
     emitter.writer.indented(|writer| {
         let mut inner_emitter = ExprEmitter::new(codegen, types, writer, policy);
-        result = super::super::generate_handled_loop_guard_view_with_emitter(
-            &mut inner_emitter,
-            view,
-            catch,
-        );
-        if result.is_ok() {
-            // A loop body expects a unit tail: the handled match result is
-            // dropped here, so terminate it as a statement (E0308 otherwise).
-            inner_emitter.writer.writeln(";");
-        }
+        result = with_thread_return_scope(&mut inner_emitter, view.body, false, |inner_emitter| {
+            let res = super::super::generate_handled_loop_guard_view_with_emitter(
+                inner_emitter,
+                view,
+                catch,
+            );
+            if res.is_ok() {
+                // A loop body expects a unit tail: the handled match result is
+                // dropped here, so terminate it as a statement (E0308 otherwise).
+                inner_emitter.writer.writeln(";");
+            }
+            res
+        });
     });
     result?;
     emitter.writer.write("}");
@@ -989,7 +1033,9 @@ fn generate_loop_body_view_with_cape(
     };
     let saved = emitter.policy.loop_break_label;
     emitter.policy = emitter.policy.with_loop_break_label(loop_label);
-    let result = super::super::generate_handled_loop_guard_view_with_emitter(emitter, view, catch);
+    let result = with_thread_return_scope(emitter, view.body, false, |emitter| {
+        super::super::generate_handled_loop_guard_view_with_emitter(emitter, view, catch)
+    });
     emitter.policy = emitter.policy.with_loop_break_label(saved);
     result?;
     emitter.writer.newline();
@@ -1070,6 +1116,7 @@ fn view_joins_loop_scope(
             && block.breakable.is_none()
             && codegen.perge_routes().wrapper(block).is_none()
             && !codegen.is_carried_step_target(block.span)
+            && !codegen.is_thread_return_labeled_target(block)
             && block.statements.iter().all(|stmt| match &stmt.kind {
                 HirStatementKind::Local(local) => {
                     let name = codegen.resolve_def(local.def_id);
@@ -1080,6 +1127,7 @@ fn view_joins_loop_scope(
     }
     (view.filter.is_some() || view.tail_expr.is_none())
         && !codegen.is_carried_step_target(view.body.span)
+        && !codegen.is_thread_return_labeled_target(view.body)
         && view.prelude.iter().all(|stmt| match &stmt.kind {
             HirStatementKind::Local(local) => {
                 let name = codegen.resolve_def(local.def_id);
@@ -1102,24 +1150,32 @@ fn generate_loop_body_view_statements(
     emitter: &mut ExprEmitter<'_, '_>,
     view: ForGuardView<'_>,
 ) -> Result<(), CodegenError> {
-    if let Some(block) = view.as_unguarded_block() {
+    let entered = emitter.codegen.enter_ordinary_loop_body();
+    let result = if let Some(block) = view.as_unguarded_block() {
         let codegen = emitter.codegen;
         let types = emitter.types;
         let policy = emitter.policy.with_loop_break_label(None);
         let facts = crate::stmt::LocalUseFacts::collect(&block.statements, None, types);
+        let mut inner = Ok(());
         for stmt in &block.statements {
-            crate::stmt::generate_stmt_with_policy_and_hygiene(
+            inner = crate::stmt::generate_stmt_with_policy_and_hygiene(
                 codegen,
                 stmt,
                 types,
                 emitter.writer,
                 policy,
                 &facts,
-            )?;
+            );
+            if inner.is_err() {
+                break;
+            }
         }
-        return Ok(());
-    }
-    super::super::block::generate_for_guard_view_statements(emitter, view)
+        inner
+    } else {
+        super::super::block::generate_for_guard_view_statements(emitter, view)
+    };
+    emitter.codegen.leave_ordinary_loop_body(entered);
+    result
 }
 
 pub(super) fn try_emit_coordinate_for_loop(
@@ -1656,48 +1712,55 @@ fn emit_iteration_body(
     statement_policy: crate::expr::ExprEmitPolicy,
     result: &mut Result<(), CodegenError>,
 ) {
-    if let Some(catch) = catch {
-        *result = super::super::generate_handled_loop_guard_view_with_emitter(emitter, view, catch);
-        if result.is_ok() {
-            emitter.writer.newline();
-        }
-        return;
-    }
-    let carried = emitter.codegen.enter_carried_body(view.body.span);
-    if let Some(next_label) = &carried.next_label {
-        emitter.writer.writeln(&format!("'{next_label}: {{"));
-        emitter.writer.indent();
-    }
-    if let Some(block) = view.as_unguarded_block() {
-        for stmt in &block.statements {
-            if result.is_err() {
-                break;
+    let inner_result = with_thread_return_scope(emitter, view.body, false, |emitter| {
+        if let Some(catch) = catch {
+            *result =
+                super::super::generate_handled_loop_guard_view_with_emitter(emitter, view, catch);
+            if result.is_ok() {
+                emitter.writer.newline();
             }
-            *result = generate_handled_stmt(
-                emitter.codegen,
-                stmt,
-                emitter.types,
-                emitter.writer,
-                statement_policy,
-            );
+            return Ok(());
         }
-        if result.is_ok()
-            && let Some(expr) = &block.expr
-        {
-            *result = emitter.expr(expr);
+        let carried = emitter.codegen.enter_carried_body(view.body.span);
+        if let Some(next_label) = &carried.next_label {
+            emitter.writer.writeln(&format!("'{next_label}: {{"));
+            emitter.writer.indent();
         }
-    } else {
-        let saved = emitter.policy;
-        emitter.policy = statement_policy;
-        *result = super::super::block::generate_for_guard_view_inner(emitter, view, None);
-        emitter.policy = saved;
+        if let Some(block) = view.as_unguarded_block() {
+            for stmt in &block.statements {
+                if result.is_err() {
+                    break;
+                }
+                *result = generate_handled_stmt(
+                    emitter.codegen,
+                    stmt,
+                    emitter.types,
+                    emitter.writer,
+                    statement_policy,
+                );
+            }
+            if result.is_ok()
+                && let Some(expr) = &block.expr
+            {
+                *result = emitter.expr(expr);
+            }
+        } else {
+            let saved = emitter.policy;
+            emitter.policy = statement_policy;
+            *result = super::super::block::generate_for_guard_view_inner(emitter, view, None);
+            emitter.policy = saved;
+        }
+        if carried.next_label.is_some() {
+            emitter.writer.ensure_line_start();
+            emitter.writer.dedent();
+            emitter.writer.writeln("}");
+        }
+        emitter.codegen.leave_carried_body(carried);
+        Ok(())
+    });
+    if result.is_ok() {
+        *result = inner_result;
     }
-    if carried.next_label.is_some() {
-        emitter.writer.ensure_line_start();
-        emitter.writer.dedent();
-        emitter.writer.writeln("}");
-    }
-    emitter.codegen.leave_carried_body(carried);
 }
 
 fn generate_failable_sync_generator_for_expr_with_emitter(

@@ -86,7 +86,7 @@ Paths are under `corpus/reference/` unless a full repo path is shown.
 | Tests & suites | `keyword/proba/`, `keyword/probandum/` |
 | Tensors, vectors, matrices, sparse, rank/norm/edges | `type/tensor/rank-norm.fab`, `type/tensor-edge-shift-policies/edge-shift-policies.fab`, `type/vector/`, `type/sparsa/` |
 | Kernels, tiers, `f64` CPU, `do device` regions | `kernel/f64-cpu/f64-cpu.fab`, `annotation/nucleum/tier.fab`, `keyword/machina/region.fab`, `reject/machina/region-reject.fab` |
-| `return thread` placement rules | `reject/itera-filum-return-thread-lowering-pending/return-thread-lowering-pending.fab` |
+| `return thread` placement rules | `crates/radix-semantic/src/passes/thread_ends_test.rs` |
 | List length ranges & short literals | `operator-group/list-t-size-lo-dot-dot-hi/ranged-length.fab`, `operator-group/list-t-size-lo-dot-dot-hi/ranged-short-literal.fab`, `keyword/genus/ranged-list-field-literal.fab` |
 | First-match, carried-state & lockstep reductions | `concept/reducta-first-en/reducta-first-en.fab`, `concept/reducta-range-en/reducta-lockstep-check.fab` |
 | Ordered prefix scans (`scan via`) | `corpus/behavior/scan/inclusive-exclusive-and-descending-sum-scans-keep-source-order/` |
