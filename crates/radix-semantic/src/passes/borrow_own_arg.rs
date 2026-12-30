@@ -149,7 +149,12 @@ impl BorrowChecker<'_> {
     /// are checked normally without inventing a binding to kill. The marker itself is not
     /// revalidated here.
     pub(super) fn own_argument(&mut self, arg: &HirCallArg) {
-        let expr = &arg.expr;
+        // Widening wrappers inserted for exact rational/inf slots must not hide the authored
+        // binding or projection from `own` transfer checking.
+        let mut expr = &arg.expr;
+        while let HirExpressionKind::Widen { operand, .. } = &expr.kind {
+            expr = operand;
+        }
         match &expr.kind {
             HirExpressionKind::Path(def_id) => {
                 let issue = if self.own.module_consts.contains(def_id) {

@@ -410,6 +410,7 @@ impl TypeTable {
             | Type::SymbolicBits { .. }
             | Type::SymbolicDecimal { .. }
             | Type::Complex(_)
+            | Type::Rational
             | Type::SizedInstant(_) => true,
             _ => false,
         }
