@@ -93,6 +93,7 @@ impl HostedPlugins {
         group: &TaskControl,
         name: String,
         arguments: Value,
+        provider_call_id: Option<String>,
         complete: OutcomeCompletion,
     ) {
         if self
@@ -151,6 +152,7 @@ impl HostedPlugins {
                     let invocation = ToolInvocation {
                         control: Some(control),
                         processes: cli_tool::ProcessTracking::default(),
+                        provider_call_id,
                     };
                     plugin.start_hosted_async_controlled(
                         ctx,
@@ -256,6 +258,7 @@ impl HostedPlugins {
                 Some(v) => Ok(v.clone()),
             };
             let target = batch.clone();
+            let provider_call_id = id.clone();
             let complete: OutcomeCompletion = Box::new(move |result| {
                 let (output, is_error, status) = match result {
                     TaskOutcome::Completed(text) => (text, false, "completed"),
@@ -292,9 +295,14 @@ impl HostedPlugins {
                         "hosted detached and notify controls are unsupported".into(),
                     ));
                 }
-                Ok(args) if args.is_object() => {
-                    self.enqueue(cancellation.clone(), &group, name, args, complete)
-                }
+                Ok(args) if args.is_object() => self.enqueue(
+                    cancellation.clone(),
+                    &group,
+                    name,
+                    args,
+                    Some(provider_call_id),
+                    complete,
+                ),
                 Ok(_) => complete(TaskOutcome::Failed(
                     "tool arguments must be a JSON object".into(),
                 )),
@@ -407,6 +415,7 @@ impl HostDispatch for HostedPlugins {
                     &group,
                     name,
                     arguments,
+                    None,
                     Box::new(move |result| {
                         if reply_cancellation.is_cancelled() {
                             drop(sender.cancel());

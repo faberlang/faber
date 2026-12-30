@@ -58,6 +58,7 @@ pub struct HostedMesh {
     grant: Option<PeerGrant>,
     limits: MeshLimits,
     sessions: HashMap<AgentHandle, VecDeque<MeshDelivery>>,
+    ready: VecDeque<AgentHandle>,
     queued_global: usize,
     queued_by_peer: HashMap<RuntimeId, usize>,
     pending: HashMap<i64, Pending>,
@@ -162,6 +163,7 @@ impl HostedMesh {
             grant,
             limits,
             sessions: HashMap::new(),
+            ready: VecDeque::new(),
             queued_global: 0,
             queued_by_peer: HashMap::new(),
             pending: HashMap::new(),
@@ -174,6 +176,18 @@ impl HostedMesh {
     }
     pub fn endpoint(&self) -> &str {
         &self.endpoint
+    }
+    /// Check whether the reactor has converged on a runtime route.
+    pub fn route_hops(&self, runtime: &RuntimeId) -> Result<Option<i64>, String> {
+        let routes = leaf("mesh:routes", &[Arg::Int(self.node)])?;
+        let Some(Reply::List(rows)) = field(&routes, "routes") else {
+            return Err("invalid mesh routes".into());
+        };
+        let route = Self::route(runtime);
+        Ok(rows
+            .iter()
+            .find(|row| text(row, "route") == Some(route.as_str()))
+            .and_then(|row| integer(row, "hops")))
     }
 
     /// Link this endpoint to a Mesh peer. TLS and WebSocket arguments are
@@ -210,6 +224,7 @@ impl HostedMesh {
         let Some(queue) = self.sessions.remove(&handle) else {
             return false;
         };
+        self.ready.retain(|id| *id != handle);
         for delivery in queue {
             self.release_delivery(&delivery);
         }
@@ -271,9 +286,22 @@ impl HostedMesh {
     }
 
     pub fn receive(&mut self, handle: AgentHandle) -> Option<MeshDelivery> {
-        let delivery = self.sessions.get_mut(&handle)?.pop_front()?;
+        let queue = self.sessions.get_mut(&handle)?;
+        let delivery = queue.pop_front()?;
+        if queue.is_empty() {
+            if self.ready.front() == Some(&handle) {
+                self.ready.pop_front();
+            } else {
+                self.ready.retain(|id| *id != handle);
+            }
+        }
         self.release_delivery(&delivery);
         Some(delivery)
+    }
+
+    /// Next session with queued input; `receive` advances its FIFO.
+    pub fn next_ready(&self) -> Option<AgentHandle> {
+        self.ready.front().copied()
     }
 
     fn release_delivery(&mut self, delivery: &MeshDelivery) {
@@ -291,6 +319,15 @@ impl HostedMesh {
 
     /// Drain a bounded batch; never waits for a slow session to consume its queue.
     pub fn poll(&mut self, timeout_ms: i64) -> Result<(), String> {
+        self.poll_admitting(timeout_ms, |_| Ok(()))
+    }
+
+    /// Apply host application admission after transport authorization and before ACK.
+    pub fn poll_admitting(
+        &mut self,
+        timeout_ms: i64,
+        mut admit: impl FnMut(&AgentEnvelope) -> Result<(), String>,
+    ) -> Result<(), String> {
         let events = match leaf(
             "mesh:next_events",
             &[
@@ -305,7 +342,7 @@ impl HostedMesh {
         };
         for event in events {
             match text(&event, "kind") {
-                Some("request") => self.inbound(&event),
+                Some("request") => self.inbound(&event, &mut admit),
                 Some("reply") => self.complete(&event),
                 _ => {}
             }
@@ -313,11 +350,15 @@ impl HostedMesh {
         Ok(())
     }
 
-    fn inbound(&mut self, event: &Reply) {
+    fn inbound(
+        &mut self,
+        event: &Reply,
+        admit: &mut impl FnMut(&AgentEnvelope) -> Result<(), String>,
+    ) {
         let Some(in_id) = integer(event, "in_id") else {
             return;
         };
-        let result = self.accept(event);
+        let result = self.accept(event, admit);
         let (route, arg) = match result {
             Ok(()) => ("mesh:reply", Arg::Bool(true)),
             Err(err) => ("mesh:reply_error", Arg::Str(err)),
@@ -325,7 +366,11 @@ impl HostedMesh {
         drop(leaf(route, &[Arg::Int(self.node), Arg::Int(in_id), arg]));
     }
 
-    fn accept(&mut self, event: &Reply) -> Result<(), String> {
+    fn accept(
+        &mut self,
+        event: &Reply,
+        admit: &mut impl FnMut(&AgentEnvelope) -> Result<(), String>,
+    ) -> Result<(), String> {
         let grant = self.grant.as_ref().ok_or("no trusted peer context")?;
         let bytes = match field(event, "payload") {
             Some(Reply::Bytes(bytes)) => bytes,
@@ -334,6 +379,7 @@ impl HostedMesh {
         let envelope = AgentEnvelope::decode_for_delivery(bytes, grant)?;
         let destination = envelope.destination.handle;
         let queue = self.sessions.get(&destination).ok_or("unknown session")?;
+        let was_empty = queue.is_empty();
         let peer_queued = self
             .queued_by_peer
             .get(&envelope.origin.runtime)
@@ -345,6 +391,7 @@ impl HostedMesh {
         {
             return Err("mesh delivery queue full".into());
         }
+        admit(&envelope)?;
         *self
             .queued_by_peer
             .entry(envelope.origin.runtime.clone())
@@ -357,6 +404,9 @@ impl HostedMesh {
                 envelope,
                 hops: integer(event, "hops").unwrap_or(0),
             });
+        if was_empty {
+            self.ready.push_back(destination);
+        }
         Ok(())
     }
 
