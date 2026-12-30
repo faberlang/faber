@@ -5,6 +5,7 @@ locale = "en"
 # External emitter plugin protocol helpers for `faber-emit-haskell`.
 
 import from "norma:console"
+import from "norma:hir/envelope"
 
 @ public
 const string TARGET = "haskell"
@@ -13,7 +14,7 @@ const string TARGET = "haskell"
 const string OUTPUT_EXT = "hs"
 
 @ public
-const signed HIR_SCHEMA = 169
+const string ISSUE_SCHEMA = "haskell_schema_error"
 
 @ public
 const string ISSUE_UNSUPPORTED = "haskell_target_unsupported"
@@ -25,31 +26,23 @@ const string ISSUE_NOT_YET = "haskell_target_unsupported_not_yet"
 const string ISSUE_WIDE_INT = "wide_int_width_target_unsupported_not_yet"
 
 @ public
+fn hir_schema() → signed {
+    return envelope.schema_version()
+}
+
+@ public
+fn hir_shape_hash() → string {
+    return envelope.shape_hash()
+}
+
+@ public
 fn capabilities_json() → string {
-    return «{
-  "protocol_version": 1,
-  "target": "haskell",
-  "description": "Pure-Faber Haskell (.hs) source emitter plugin consuming +++ sexp hir",
-  "output_extension": "hs",
-  "supports_package": false,
-  "supports_build": false,
-  "supports_run": false,
-  "input_tiers": ["hir"],
-  "schema_versions": {
-    "hir": 169
-  }
-}»
+    return «{↵  "protocol_version": 1,↵  "target": "haskell",↵  "description": "Pure-Faber Haskell (.hs) source emitter plugin consuming +++ sexp hir",↵  "output_extension": "hs",↵  "supports_package": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": ["hir"],↵  "schema_versions": {↵    "hir": §↵  }↵}»(hir_schema())
 }
 
 @ public
 fn format_refusal(string kind, string category, string issue, string shape, string message) → string {
-    return «{"kind":§,"category":§,"issue":§,"target":"haskell","shape":§,"message":§}»(
-        json_escape(kind),
-        json_escape(category),
-        json_escape(issue),
-        json_escape(shape),
-        json_escape(message)
-    )
+    return «{"kind":§,"category":§,"issue":§,"target":"haskell","shape":§,"message":§}»(json_escape(kind), json_escape(category), json_escape(issue), json_escape(shape), json_escape(message))
 }
 
 @ public
@@ -65,6 +58,27 @@ fn write_refusal(string kind, string category, string issue, string shape, strin
 }
 
 fn json_escape(string s) → string {
-    let string escaped ← s.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    let string escaped ← s.replace("\\", "\\\\").replace(«"», «\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
     return «"§"»(escaped)
+}
+
++++ faber test
+import from "./protocol"
+
+test "capabilities derive hir schema from shared envelope" {
+    let string json ← protocol.capabilities_json()
+    let string expected ← «"hir": §»(protocol.hir_schema())
+    assert json.contains(expected)
+    assert json.contains(«"target": "haskell"»)
+    assert json.contains(«"output_extension": "hs"»)
+    assert protocol.hir_shape_hash().length() ≻ 0
+}
+
+test "format_refusal emits structured json with escaped message" {
+    let string msg ← «bad "header"» + "\nline"
+    let string line ← protocol.format_refusal("refusal", "unsupported", protocol.ISSUE_SCHEMA, "hir-header", msg)
+    assert line.contains(«"kind":"refusal"»)
+    assert line.contains(«"target":"haskell"»)
+    assert line.contains(«"issue":"haskell_schema_error"»)
+    assert line.contains(«"message":"bad \"header\"\nline"»)
 }

@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    mut signed acc ← 0
+
+    for range 1 … 5 let i {
+        if i ≡ 3 {
+            break
+        }
+
+        acc ← acc + i
+    }
+
+    print acc
+}

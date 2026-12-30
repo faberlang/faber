@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+
++++ faber
+space Grid {
+    axis unsigned x ∈ [2, 4, 8]
+}
+
+main {
+    print Grid.length()
+}

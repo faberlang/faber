@@ -11,15 +11,21 @@ import from "norma:console"
 
 import from "norma:fs"
 
+import from "norma:hir/envelope"
+
 import from "norma:process"
 
 import from "norma:sexp"
 
 import from "./emit"
 
-import from "./fast_sexp"
-
 import from "./protocol"
+
+const signed MAX_HIR_BYTES = 67108864
+const signed MAX_HIR_NODES = 2000000
+const signed MAX_HIR_CHILDREN = 2000000
+const signed MAX_HIR_ATOM_BYTES = 1048576
+const signed MAX_HIR_SECTIONS = 16
 
 @ public
 class DocumentResult {
@@ -34,52 +40,85 @@ fn capabilities_json() → string {
     return protocol.capabilities_json()
 }
 
-fn emit_parsed(fast_sexp.LoadResult parsed) → DocumentResult {
-    if ¬parsed.ok {
-        if parsed.err_stage ≡ "section" {
-            return DocumentResult {
-                ok ← false,
-                status ← 65,
-                output ← "",
-                refusal_json ← protocol.format_refusal("refusal", "section", "haskell_section_error", "hir-section", parsed.err_msg)
-            }
-        }
+fn default_hir_limits() → envelope.Limits {
+    let sexp.Limits wire ← sexp.Limits { bytes = MAX_HIR_BYTES, nodes = MAX_HIR_NODES, children = MAX_HIR_CHILDREN, atom_bytes = MAX_HIR_ATOM_BYTES, depth = sexp.max_depth() }
+    return envelope.Limits { wire = wire, sections = MAX_HIR_SECTIONS }
+}
 
-        return DocumentResult {
-            ok ← false,
-            status ← 65,
-            output ← "",
-            refusal_json ← protocol.format_refusal("refusal", "sexp", "haskell_sexp_error", "hir-sexp", parsed.err_msg)
+fn is_section_error(string reason) → bool {
+    return reason.contains("IR section") or reason.contains("section limit") or reason.contains("UTF-8")
+}
+
+fn refuse(signed status, string category, string issue, string shape, string message) → DocumentResult {
+    return DocumentResult { ok ← false, status ← status, output ← "", refusal_json ← protocol.format_refusal("refusal", category, issue, shape, message) }
+}
+
+fn refusal_from_hir_error(envelope.HirError err) → DocumentResult {
+    match err {
+        case UnsupportedSchema let reason then return refuse(2, "unsupported", protocol.ISSUE_SCHEMA, "hir-header", "§; expected §"(reason, protocol.hir_schema()))
+        case UnsupportedShape let reason then return refuse(2, "unsupported", protocol.ISSUE_SCHEMA, "hir-header", "§; expected §"(reason, protocol.hir_shape_hash()))
+        case UnsupportedFeature let reason then return refuse(2, "unsupported", protocol.ISSUE_UNSUPPORTED, "hir-payload", reason)
+        case UnsupportedConstruct let reason then return refuse(2, "unsupported", protocol.ISSUE_UNSUPPORTED, "hir-payload", reason)
+        case Malformed let reason, ? {
+            if is_section_error(reason) then return refuse(65, "section", "haskell_section_error", "hir-section", reason)
+
+            return refuse(65, "sexp", "haskell_sexp_error", "hir-sexp", reason)
         }
+        case LimitExceeded let reason then return refuse(65, "sexp", "haskell_sexp_error", "hir-sexp", reason)
+        case InvalidReference let reason then return refuse(2, "unsupported", protocol.ISSUE_SCHEMA, "hir-payload", reason)
+        case AliasCycle let reason then return refuse(2, "unsupported", protocol.ISSUE_SCHEMA, "hir-payload", reason)
+        case WrongOwner let reason then return refuse(2, "unsupported", protocol.ISSUE_SCHEMA, "hir-payload", reason)
+    }
+}
+
+fn emit_hir_bytes(list<b8> bytes) → DocumentResult {
+    mut sexp.Tree tree ← sexp.Tree { nodes ← [], kids ← [], root ← 0 }
+
+    do {
+        let envelope.Envelope art ← envelope.decode_folded(bytes, envelope.OwnerId { value = 1 }, default_hir_limits())
+        tree ← art.tree
+    }
+    catch err {
+        return refusal_from_hir_error(err)
     }
 
-    let sexp.Tree tree ← parsed.tree
     let emit.EmitOutput res ← emit.emit_hir_tree(tree)
 
-    if ¬res.ok {
+    if ¬ res.ok {
         let string cat ← when res.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"
-        return DocumentResult {
-            ok ← false,
-            status ← 2,
-            output ← "",
-            refusal_json ← protocol.format_refusal("refusal", cat, res.err_issue, res.err_shape, res.err_msg)
-        }
+        return refuse(2, cat, res.err_issue, res.err_shape, res.err_msg)
     }
 
-    return DocumentResult {
-        ok ← true,
-        status ← 0,
-        output ← res.code,
-        refusal_json ← ""
-    }
+    return DocumentResult { ok ← true, status ← 0, output ← res.code, refusal_json ← "" }
 }
 
 @ public
 fn emit_document(string document) → DocumentResult {
-    return emit_parsed(fast_sexp.parse_document_text(document))
+    let list<b8> bytes ↤ document
+    return emit_hir_bytes(bytes)
 }
 
-fn load_input(list<string> args) → fast_sexp.LoadResult {
+fn read_stdin_bytes() → list<b8> {
+    mut list<b8> out ← []
+
+    for ∞ {
+        let list<b8> ∪ none chunk ← console.read_bytes(65536) ⊥ null
+
+        if chunk ⊨ none then break
+
+        let list<b8> buf ↤ chunk
+
+        if buf.length() ≡ 0 then break
+
+        for from buf let b {
+            out.append(b)
+        }
+    }
+
+    return out
+}
+
+fn load_input(list<string> args) → list<b8> {
     if args.length() ≽ 2 and args[1] ≢ "-" {
         let string path ← args[1]
         mut string document ← ""
@@ -93,10 +132,11 @@ fn load_input(list<string> args) → fast_sexp.LoadResult {
             process.exit_process(66)
         }
 
-        return fast_sexp.parse_document_text(document)
+        let list<b8> bytes ↤ document
+        return bytes
     }
 
-    return fast_sexp.parse_document_stdin()
+    return read_stdin_bytes()
 }
 
 main {
@@ -126,9 +166,9 @@ main {
         process.exit_process(64)
     }
 
-    let DocumentResult result ← emit_parsed(load_input(args))
+    let DocumentResult result ← emit_hir_bytes(load_input(args))
 
-    if ¬result.ok {
+    if ¬ result.ok {
         do {
             console.warn_line(result.refusal_json)
         }
