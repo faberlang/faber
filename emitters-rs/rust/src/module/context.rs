@@ -301,23 +301,8 @@ impl<'a> RustCodegen<'a> {
             .and_then(|info| info.rust_type.as_deref())
     }
 
-    pub(crate) fn library_runtime_type(&self, def_id: DefId) -> Option<&str> {
-        self.libraries
-            .items
-            .get(&def_id)?
-            .rust_runtime_type
-            .as_deref()
-    }
-
     pub(crate) fn should_elide_runtime_interface_decl(&self, def_id: DefId) -> bool {
         self.runtime_interfaces.contains_key(&def_id)
-    }
-
-    pub(crate) fn should_elide_library_decl(&self, def_id: DefId) -> bool {
-        self.libraries
-            .items
-            .get(&def_id)
-            .is_some_and(|item| item.elide_rust_decl)
     }
 
     /// Live directional views are runtime carriers in `faber::frame`, not generated structs.

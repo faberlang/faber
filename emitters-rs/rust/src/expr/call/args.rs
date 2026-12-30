@@ -1307,7 +1307,7 @@ fn peel_applied_base(mut type_id: TypeId, types: &TypeTable) -> TypeId {
 /// (`Rc<RefCell<...>>`) clone only the handle, preserving Faber aliasing
 /// semantics.
 pub(crate) fn path_type_clones_on_transfer(
-    codegen: &RustCodegen<'_>,
+    _codegen: &RustCodegen<'_>,
     type_id: TypeId,
     types: &TypeTable,
 ) -> bool {
@@ -1324,9 +1324,7 @@ pub(crate) fn path_type_clones_on_transfer(
     }
     let carrier_id = peel_applied_base(payload, types);
     match type_from_id(carrier_id, types) {
-        Type::Struct(def_id) | Type::Enum(def_id) => {
-            codegen.is_frame_stream_def(def_id) || codegen.library_runtime_type(def_id).is_none()
-        }
+        Type::Struct(_) | Type::Enum(_) => true,
         Type::Array(_)
         // A bounded list lowers to the owned `ListaN<T, N>` carrier
         // (`OctetiN<N>` for `list<b8, size N>`): runtime `Clone` but no

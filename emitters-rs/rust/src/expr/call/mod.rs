@@ -1825,13 +1825,13 @@ fn try_generate_library_reexport_namespace_call(
     };
     let Some(child_path) = emitter
         .codegen
-        .library_reexport_namespace(parent_def_id, child_name)
+        .library_reexport_namespace(parent_def_id, child_name)?
     else {
         // Not a re-export: let later routes handle the call. Reached when a
         // library binding is also registered as a local namespace module.
         return Ok(false);
     };
-    emitter.writer.write(child_path);
+    emitter.writer.write(&child_path);
     for segment in child_method.split('.') {
         emitter.writer.write("::");
         emitter.writer.write(segment);
@@ -2097,11 +2097,8 @@ pub(crate) fn generate_method_call_expr(
                     library_item_def.and_then(|item_def| emitter.codegen.function_err_ty(item_def))
                 });
             let outcome = begin_failable_call(emitter, is_failable_call, callee_err, result_ty);
-            if let Some(runtime_path) = emitter
-                .codegen
-                .library_runtime_call_path(*def_id, method_name)
-            {
-                emitter.writer.write(runtime_path);
+            if let Some(item_path) = emitter.codegen.library_item_call_path(*def_id, method_name) {
+                emitter.writer.write(&item_path);
             } else {
                 emitter.writer.write(method_name);
             }

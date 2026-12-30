@@ -1211,31 +1211,11 @@ pub fn is_valid_provider_segment(segment: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
 }
 
-/// Whether an owner or package segment inside `@<owner>/<pkg>` is valid.
-///
-/// Accepts nonempty ASCII alphanumerics, `_`, `-`, and `.`, rejecting `.`, `..`, or any `..`
-/// substring to prevent path traversal.
-#[must_use]
-pub fn is_valid_scoped_segment(segment: &str) -> bool {
-    !segment.is_empty()
-        && segment != "."
-        && segment != ".."
-        && !segment.contains("..")
-        && segment
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
-}
-
-/// Parse a scoped library provider (`@<owner>/<pkg>`) into `(owner, pkg)`.
-#[must_use]
-pub fn parse_scoped_provider(provider: &str) -> Option<(&str, &str)> {
-    let rest = provider.strip_prefix('@')?;
-    let (owner, pkg) = rest.split_once('/')?;
-    if pkg.contains('/') {
-        return None;
-    }
-    (is_valid_scoped_segment(owner) && is_valid_scoped_segment(pkg)).then_some((owner, pkg))
-}
+pub use radix_codegen_shared::library_module::{
+    is_valid_scoped_segment, library_identity_module_segments, library_package_module_segments,
+    parse_library_reexport_identity, parse_scoped_provider, rust_library_item_path,
+    rust_library_module_path, rust_library_reexport_path, scoped_package_module_segment,
+};
 
 /// Whether `provider` is either a valid unscoped provider segment or a valid `@<owner>/<pkg>`.
 #[must_use]
@@ -1244,33 +1224,6 @@ pub fn is_valid_provider(provider: &str) -> bool {
         parse_scoped_provider(provider).is_some()
     } else {
         is_valid_provider_segment(provider)
-    }
-}
-
-/// Deterministic, injective identifier segment for a scoped library package (`@<owner>/<pkg>`).
-///
-/// Returns `None` for unscoped providers (`norma` and legacy flat checkouts). Escapes `_`, `-`,
-/// and `.` losslessly so distinct scopes (such as `@foo/util` vs `@bar/util` or `@a-b/c` vs
-/// `@a_b/c`) never collide and never emit raw `@` or `/`.
-#[must_use]
-pub fn scoped_package_module_segment(package: &str) -> Option<String> {
-    let (owner, pkg) = parse_scoped_provider(package)?;
-    let mut out = String::from("__pkg_");
-    encode_scoped_ident_part(owner, &mut out);
-    out.push_str("_s_");
-    encode_scoped_ident_part(pkg, &mut out);
-    Some(out)
-}
-
-/// Losslessly encode an owner or package segment into `[A-Za-z0-9_]`.
-fn encode_scoped_ident_part(part: &str, out: &mut String) {
-    for ch in part.chars() {
-        match ch {
-            '_' => out.push_str("_u"),
-            '-' => out.push_str("_h"),
-            '.' => out.push_str("_d"),
-            other => out.push(other),
-        }
     }
 }
 
@@ -1807,103 +1760,6 @@ pub fn synthetic_library_item_def_id(
 /// sanitization; target consumers derive their own path syntax downstream.
 fn library_reexport_identity(module: &ResolvedLibraryModule) -> String {
     format!("{}:{}", module.package, module.module_path.join("/"))
-}
-
-/// Parse a target-neutral `<package>:<segment>/<segment>` re-export identity.
-///
-/// Returns `None` for empty packages, missing or repeated `:` separators
-/// (including Rust `::` paths), or empty path segments.
-#[must_use]
-pub fn parse_library_reexport_identity(target: &str) -> Option<LibraryIdentity> {
-    let (package, module_part) = target.split_once(':')?;
-    if package.is_empty() || module_part.contains(':') {
-        return None;
-    }
-    let module_path = if module_part.is_empty() {
-        Vec::new()
-    } else {
-        let segments: Vec<String> = module_part.split('/').map(str::to_owned).collect();
-        if segments.iter().any(String::is_empty) {
-            return None;
-        }
-        segments
-    };
-    let provider = if package == "norma" {
-        LibraryProvider::Builtin(package.to_owned())
-    } else {
-        LibraryProvider::Package(package.to_owned())
-    };
-    Some(LibraryIdentity {
-        provider,
-        module_path,
-    })
-}
-
-/// Borrow the package/provider spelling carried by a target-neutral [`LibraryIdentity`].
-fn library_identity_package(identity: &LibraryIdentity) -> &str {
-    match &identity.provider {
-        LibraryProvider::Builtin(package) | LibraryProvider::Package(package) => package.as_str(),
-    }
-}
-
-/// Derive a generated-Rust module path strictly from target-neutral library identity.
-///
-/// Uses `linked_crate` (sanitized) when provided, otherwise `crate` with scoped
-/// package prefixes from [`library_identity_module_segments`].
-#[must_use]
-pub fn rust_library_module_path(identity: &LibraryIdentity, linked_crate: Option<&str>) -> String {
-    let mut path = match linked_crate {
-        Some(crate_name) => rust_ident(crate_name),
-        None => String::from("crate"),
-    };
-    let segments = if linked_crate.is_some() {
-        identity.module_path.clone()
-    } else {
-        library_identity_module_segments(identity)
-    };
-    for segment in &segments {
-        path.push_str("::");
-        path.push_str(&rust_ident(segment));
-    }
-    path
-}
-
-/// Derive a generated-Rust item path strictly from a target-neutral [`LibraryItem`].
-///
-/// Only functions carry a generated call path today; type-like items return
-/// `None` and keep declaration-local handling.
-#[must_use]
-pub fn rust_library_item_path(item: &LibraryItem, linked_crate: Option<&str>) -> Option<String> {
-    if item.kind != LibraryItemKind::Function {
-        return None;
-    }
-    let mut path = rust_library_module_path(&item.identity, linked_crate);
-    path.push_str("::");
-    path.push_str(&item.exported_name);
-    Some(path)
-}
-
-/// Derive a generated-Rust namespace path from a neutral `reexports` entry.
-///
-/// Returns `None` when `target` is not a valid target-neutral
-/// `<package>:<segment>/<segment>` identity.
-#[must_use]
-pub fn rust_library_reexport_path(
-    target: &str,
-    linked_library_crates: Option<&BTreeMap<String, String>>,
-) -> Option<String> {
-    let identity = parse_library_reexport_identity(target)?;
-    let package = library_identity_package(&identity);
-    let linked_crate = linked_library_crates
-        .and_then(|map| map.get(package))
-        .map(String::as_str);
-    Some(rust_library_module_path(&identity, linked_crate))
-}
-
-/// Sanitize a Faber name for use as a Rust path segment.
-fn rust_ident(name: &str) -> String {
-    // Shared with package module path emission so call paths match `pub mod` trees.
-    crate::modules::sanitize_rust_module_ident(name)
 }
 
 /// Expansion state of the transitive-import walk.
@@ -2626,26 +2482,6 @@ pub(crate) fn with_library_cached_analysis_and_locale_mut<T>(
 #[must_use]
 pub fn library_module_segments_for_module(module: &ResolvedLibraryModule) -> Vec<String> {
     library_package_module_segments(&module.package, &module.module_path)
-}
-
-/// Ordered module segments for an inlined library [`LibraryIdentity`].
-///
-/// Matches [`library_module_segments_for_module`] using only target-neutral
-/// provenance fields so downstream consumers never need the resolver struct.
-#[must_use]
-pub fn library_identity_module_segments(identity: &LibraryIdentity) -> Vec<String> {
-    library_package_module_segments(library_identity_package(identity), &identity.module_path)
-}
-
-fn library_package_module_segments(package: &str, module_path: &[String]) -> Vec<String> {
-    if let Some(prefix) = scoped_package_module_segment(package) {
-        let mut segments = Vec::with_capacity(module_path.len() + 1);
-        segments.push(prefix);
-        segments.extend(module_path.iter().cloned());
-        segments
-    } else {
-        module_path.to_vec()
-    }
 }
 
 /// Clone the ordered Faber module segments for generated-Rust module-tree placement.

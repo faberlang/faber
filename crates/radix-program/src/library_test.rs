@@ -1433,7 +1433,10 @@ fn rust_library_path_helpers_derive_paths_from_neutral_identity_and_reject_rust_
     let scoped_prefix = scoped_package_module_segment("@foo/util").expect("scoped prefix");
     assert_eq!(
         rust_library_module_path(&scoped, None),
-        format!("crate::{}::math", rust_ident(&scoped_prefix))
+        format!(
+            "crate::{}::math",
+            crate::modules::sanitize_rust_module_ident(&scoped_prefix)
+        )
     );
     assert_eq!(
         rust_library_module_path(&scoped, Some("foo_util")),
