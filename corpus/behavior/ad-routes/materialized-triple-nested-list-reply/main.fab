@@ -21,12 +21,15 @@ fn call_it(list<list<f64>> payload) → list<list<f64>> {
     mut list<channel<list<list<f64>>, list<list<f64>>>> pending ← []
     pending.append(open 'demo:echo' (payload))
     mut list<list<f64>> output ← []
+
     for from pending let ch {
         let list<list<list<f64>>> replies ← ch ↦ list<list<list<f64>>>
+
         for from replies[0] let row {
             output.append(row)
         }
     }
+
     return output
 }
 
