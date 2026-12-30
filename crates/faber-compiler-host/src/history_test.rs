@@ -125,3 +125,69 @@ fn history_call_identity_is_not_deduplicated() -> Result<(), String> {
     assert_eq!(HistoryRef::try_from(first.raw())?, first);
     Ok(())
 }
+
+#[test]
+fn history_views_branch_snapshot_and_reclaim() -> Result<(), String> {
+    let session = HistorySession::new(HistoryBudget {
+        max_payload_bytes: 20,
+        max_references: 4,
+    });
+    let message = |body: &'static [u8]| Content::Message {
+        role: Role::User,
+        origin: String::new(),
+        body: body.to_vec(),
+    };
+    for _ in 0..32 {
+        let mut parent = session.view();
+        let a = parent.append(message(b"a"))?;
+        let b = parent.append(message(b"b"))?;
+        let full = parent.fork_prefix(2)?;
+        assert!(Arc::ptr_eq(&parent.entries, &full.entries));
+        drop(full);
+        let mut left = parent.fork_prefix(1)?;
+        let mut right = parent.fork_prefix(1)?;
+        assert!(parent.fork_prefix(3).is_err());
+        let c = left.append(message(b"c"))?;
+        let d = right.append(message(b"d"))?;
+        assert_eq!(parent.iter().map(|(r, _)| r).collect::<Vec<_>>(), [a, b]);
+        assert_eq!(left.iter().map(|(r, _)| r).collect::<Vec<_>>(), [a, c]);
+        assert_eq!(right.iter().map(|(r, _)| r).collect::<Vec<_>>(), [a, d]);
+        assert!(right.append(message(b"overflow")).is_err());
+        let snapshot = left.snapshot();
+        assert!(Arc::ptr_eq(&left.entries, &snapshot.entries));
+        drop(parent);
+        assert_eq!(
+            session.stats(),
+            HistoryStats {
+                entries: 3,
+                payload_bytes: 3,
+                references: 3
+            }
+        );
+        let e = left.append(message(b"e"))?;
+        assert!(!Arc::ptr_eq(&left.entries, &snapshot.entries));
+        assert_eq!(left.iter().map(|(r, _)| r).collect::<Vec<_>>(), [a, c, e]);
+        assert_eq!(snapshot.iter().map(|(r, _)| r).collect::<Vec<_>>(), [a, c]);
+        drop(left);
+        drop(right);
+        assert_eq!(snapshot.iter().map(|(r, _)| r).collect::<Vec<_>>(), [a, c]);
+        assert_eq!(
+            session.stats(),
+            HistoryStats {
+                entries: 2,
+                payload_bytes: 2,
+                references: 2
+            }
+        );
+        drop(snapshot);
+        assert_eq!(
+            session.stats(),
+            HistoryStats {
+                entries: 0,
+                payload_bytes: 0,
+                references: 0
+            }
+        );
+    }
+    Ok(())
+}
