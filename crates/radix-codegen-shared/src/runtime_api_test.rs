@@ -561,10 +561,10 @@ fn the_store_family_is_the_exact_and_inf_rows_that_apply_a_width_limit() {
         .map(|row| (format!("{:?}", row.ns), row.name))
         .collect();
     store_rows.sort_unstable();
-    // `exact` (Rust `store` and `store_inferred`; Go `store`, `wrap`, `clamp_i`,
-    // `clamp_u`; TypeScript `store`, `wrap`, `clamp`) and `inf` (Rust `store`;
-    // Go `store_i`, `store_u`, `wrap`, `clamp_i`, `clamp_u`; TypeScript `store`,
-    // `clamp`).
+    // `exact` (Rust `store` and `store_inferred`; Go `store`, `trap_add_i64`,
+    // `wrap`, `clamp_i`, `clamp_u`; TypeScript `store`, `wrap`, `clamp`) and
+    // `inf` (Rust `store`; Go `store_i`, `store_u`, `wrap`, `clamp_i`,
+    // `clamp_u`; TypeScript `store`, `clamp`).
     assert_eq!(
         store_rows,
         [
@@ -573,6 +573,7 @@ fn the_store_family_is_the_exact_and_inf_rows_that_apply_a_width_limit() {
             ("Exact".to_owned(), "clamp_u"),
             ("Exact".to_owned(), "store"),
             ("Exact".to_owned(), "store_inferred"),
+            ("Exact".to_owned(), "trap_add_i64"),
             ("Exact".to_owned(), "wrap"),
             ("Inf".to_owned(), "clamp"),
             ("Inf".to_owned(), "clamp_i"),
@@ -619,8 +620,8 @@ fn the_go_exact_rows_spell_as_the_flat_rt_names() {
         .iter()
         .filter(|row| row.ns == Namespace::Exact && row.targets.contains(&Target::HirGo))
         .collect();
-    // 42 functions and the `ExactX` carrier type.
-    assert_eq!(go_rows.len(), 43);
+    // 43 functions and the `ExactX` carrier type.
+    assert_eq!(go_rows.len(), 44);
     assert_eq!(
         go_rows
             .iter()
@@ -649,6 +650,10 @@ fn the_go_exact_rows_spell_as_the_flat_rt_names() {
     assert_eq!(
         spell_store(Target::HirGo, &EXACT_STORE, &site()),
         Ok("rt.ExactStore".to_owned())
+    );
+    assert_eq!(
+        spell_store(Target::HirGo, &EXACT_TRAP_ADD_I64, &site()),
+        Ok("rt.ExactTrapAddI64".to_owned())
     );
     // The shared rows keep their Rust spelling.
     assert_eq!(

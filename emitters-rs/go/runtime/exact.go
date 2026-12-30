@@ -323,6 +323,25 @@ func ExactTrap(a ExactX, ty string, pos string, extra string, unsigned bool) {
 	panic(TrapFail(msg))
 }
 
+// ExactTrapAddI64 panics with the exact mathematical sum of two int64 operands
+// whose native addition overflowed int64 at a trapping store boundary.
+func ExactTrapAddI64(l int64, r int64, pos string, extra ...string) {
+	sum := uint64(l) + uint64(r)
+	var text string
+	if r > 0 {
+		text = strconv.FormatUint(sum, 10)
+	} else if sum == 0 {
+		text = "-18446744073709551616"
+	} else {
+		text = "-" + strconv.FormatUint(-sum, 10)
+	}
+	note := ""
+	if len(extra) > 0 {
+		note = extra[0]
+	}
+	panic(TrapFail(text + " does not fit in `i64` (" + pos + ")" + note))
+}
+
 func ExactFloat(a ExactX) float64 {
 	f := float64(a.m)
 	if a.neg {

@@ -296,6 +296,30 @@ func TestExactMulRemWide(t *testing.T) {
 	wantExact(t, "zero", ExactMulRem(ExactI(0), ExactI(math.MinInt64), ExactI(1)), false, 0)
 }
 
+func TestExactTrapAddI64(t *testing.T) {
+	for _, tc := range []struct {
+		l, r      int64
+		pos, note string
+		want      string
+	}{
+		{math.MaxInt64, 1, "return", "", "9223372036854775808 does not fit in `i64` (return)"},
+		{math.MaxInt64, math.MaxInt64, "return", "", "18446744073709551614 does not fit in `i64` (return)"},
+		{math.MinInt64, -1, "declaration of `s`", "", "-9223372036854775809 does not fit in `i64` (declaration of `s`)"},
+		{math.MinInt64, math.MinInt64, "assignment to `s`", "; note", "-18446744073709551616 does not fit in `i64` (assignment to `s`); note"},
+	} {
+		got := panicText(func() {
+			if tc.note == "" {
+				ExactTrapAddI64(tc.l, tc.r, tc.pos)
+			} else {
+				ExactTrapAddI64(tc.l, tc.r, tc.pos, tc.note)
+			}
+		})
+		if got != tc.want {
+			t.Fatalf("ExactTrapAddI64(%d, %d, %q, %q) = %q, want %q", tc.l, tc.r, tc.pos, tc.note, got, tc.want)
+		}
+	}
+}
+
 func TestExactRanged(t *testing.T) {
 	// Static ends: trap, wrap and clamp at the ends.
 	if ExactRanged[int32](ExactI(-2), ExactI(-2), ExactI(3), 0, "trapping<i32, -2‥4>", "") != -2 || ExactRanged[int32](ExactI(3), ExactI(-2), ExactI(3), 0, "trapping<i32, -2‥4>", "") != 3 {

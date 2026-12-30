@@ -23,8 +23,9 @@ use radix_codegen_shared::runtime_api::{
     EXACT_CLAMP_U, EXACT_CMP, EXACT_DIV, EXACT_DIV_M, EXACT_EQ_F, EXACT_FITS_I, EXACT_FITS_U,
     EXACT_FLOAT, EXACT_GE_F, EXACT_GT_F, EXACT_I, EXACT_LE_F, EXACT_LT_F, EXACT_MOD, EXACT_MOD_M,
     EXACT_MUL, EXACT_MUL_REM, EXACT_NEG, EXACT_NOT, EXACT_OR, EXACT_SHL, EXACT_SHR, EXACT_STORE,
-    EXACT_STR, EXACT_SUB, EXACT_U, EXACT_WRAP, EXACT_X, EXACT_XOR, INF_APPROX, INF_CMP, INF_EQ_F,
-    INF_F32, INF_F64, INF_GE_F, INF_GT_F, INF_LE_F, INF_LT_F, INF_STR, RuntimeItem,
+    EXACT_STR, EXACT_SUB, EXACT_TRAP_ADD_I64, EXACT_U, EXACT_WRAP, EXACT_X, EXACT_XOR, INF_APPROX,
+    INF_CMP, INF_EQ_F, INF_F32, INF_F64, INF_GE_F, INF_GT_F, INF_LE_F, INF_LT_F, INF_STR,
+    RuntimeItem,
 };
 use radix_hir::{HirBinOp, HirStoreKind, HirStoreSite, HirUnOp};
 use radix_types::NumericWidth;
@@ -161,6 +162,15 @@ pub(super) fn int_shape(codegen: &GoCodegen<'_>, expr: &HirExpression) -> Option
     expr.ty.and_then(|ty| shape_of_type_id(codegen, ty))
 }
 
+fn signed_i64_shape(shape: IntShape) -> bool {
+    shape.policy == Policy::Trapping
+        && shape.signed()
+        && shape
+            .width
+            .integer_range()
+            .is_some_and(|(lo, hi)| lo >= i128::from(i64::MIN) && hi <= i128::from(i64::MAX))
+}
+
 /// A side-effect-free signed leaf whose value is representable in i64.
 fn signed_i64_leaf(codegen: &GoCodegen<'_>, expr: &HirExpression) -> bool {
     let leaf = match &expr.kind {
@@ -171,14 +181,101 @@ fn signed_i64_leaf(codegen: &GoCodegen<'_>, expr: &HirExpression) -> bool {
         }
         _ => false,
     };
-    leaf && int_shape(codegen, expr).is_some_and(|shape| {
-        shape.policy == Policy::Trapping
-            && shape.signed()
-            && shape
-                .width
-                .integer_range()
-                .is_some_and(|(lo, hi)| lo >= i128::from(i64::MIN) && hi <= i128::from(i64::MAX))
-    })
+    leaf && int_shape(codegen, expr).is_some_and(signed_i64_shape)
+}
+
+/// An operand already representable in signed `i64` without widening or
+/// narrowing an intermediate arithmetic subexpression.
+fn is_native_i64_operand(codegen: &GoCodegen<'_>, expr: &HirExpression) -> bool {
+    if super::inf::uses_big_int(codegen, expr)
+        || wide_origin_tree(codegen, expr)
+        || super::reduction::wide_product_tree(codegen, expr)
+        || is_exact_root(codegen, expr)
+        || codegen.hoisted_snapshot(expr).is_some_and(|(_, kind)| {
+            matches!(
+                kind,
+                crate::failable_hoist::SnapshotKind::WideInt
+                    | crate::failable_hoist::SnapshotKind::ExactInt
+            )
+        })
+    {
+        return false;
+    }
+    match &expr.kind {
+        HirExpressionKind::Literal(HirLiteral::Int(value)) => {
+            i64::try_from(*value).is_ok()
+                && (expr.ty.is_none()
+                    || int_shape(codegen, expr)
+                        .is_some_and(|shape| shape.policy == Policy::Trapping))
+        }
+        HirExpressionKind::Unary(HirUnOp::Neg, operand) => {
+            matches!(
+                operand.kind,
+                HirExpressionKind::Literal(HirLiteral::Int(value)) if value <= (1_u64 << 63)
+            ) && (expr.ty.is_none() || int_shape(codegen, expr).is_some_and(signed_i64_shape))
+        }
+        HirExpressionKind::Path(_)
+        | HirExpressionKind::Field(..)
+        | HirExpressionKind::Index(..)
+        | HirExpressionKind::Call(..)
+        | HirExpressionKind::MethodCall(..) => {
+            int_shape(codegen, expr).is_some_and(signed_i64_shape)
+        }
+        _ => false,
+    }
+}
+
+/// Emit a direct trapping signed `i64` addition natively at the store
+/// boundary, evaluating each operand once and preserving the exact overflow
+/// message and source site without entering `*big.Int` or `ExactX`.
+fn try_generate_native_checked_i64_add(
+    codegen: &GoCodegen<'_>,
+    source: &HirExpression,
+    target: IntShape,
+    site: &HirStoreSite,
+    writer: &mut CodeWriter,
+) -> Result<bool, CodegenError> {
+    if target.width != NumericWidth::I64
+        || !target.signed()
+        || target.policy != Policy::Trapping
+        || codegen.hoisted_snapshot(source).is_some()
+    {
+        return Ok(false);
+    }
+    let HirExpressionKind::Binary(HirBinOp::Add, lhs, rhs) = &source.kind else {
+        return Ok(false);
+    };
+    let source_ok = int_shape(codegen, source)
+        .is_some_and(|shape| shape.policy == Policy::Trapping && shape.signed())
+        || source
+            .ty
+            .and_then(|ty| super::inf::wide_width(codegen, ty))
+            .is_some_and(|width| {
+                width.is_signed_int() && width.int_bit_width().is_some_and(|bits| bits >= 65)
+            });
+    if !source_ok || !is_native_i64_operand(codegen, lhs) || !is_native_i64_operand(codegen, rhs) {
+        return Ok(false);
+    }
+    let (position, extra) = store_text(codegen, site, target.width.rust_type());
+    let trap_fn = codegen.rt_store_helper(&EXACT_TRAP_ADD_I64, site)?;
+    let ret_ty = target.go_type();
+    writer.write(&format!("func() {ret_ty} {{ __l := int64("));
+    generate_narrowed_use_expr(codegen, lhs, writer)?;
+    writer.write("); __r := int64(");
+    generate_narrowed_use_expr(codegen, rhs, writer)?;
+    writer.write(&format!(
+        "); __s := __l + __r; if (__r > 0 && __s < __l) || (__r < 0 && __s > __l) {{ {trap_fn}(__l, __r, {}",
+        go_string(&position)
+    ));
+    if !extra.is_empty() {
+        writer.write(&format!(", {}", go_string(&extra)));
+    }
+    if target.bare {
+        writer.write(") }; return int(__s) }()");
+    } else {
+        writer.write(") }; return __s }()");
+    }
+    Ok(true)
 }
 
 /// An operand that lifts into the exact carrier: an integer-typed expression,
@@ -1534,6 +1631,12 @@ pub(super) fn generate_implicit_store_with_carrier(
     } else {
         shape
     };
+    // A direct trapping signed `i64` addition whose operands are already signed
+    // `i64`-range values runs natively at the store boundary, evaluating each
+    // operand once and trapping with the exact sum without `*big.Int`/`ExactX`.
+    if try_generate_native_checked_i64_add(codegen, source, shape, site, writer)? {
+        return Ok(());
+    }
     // A big-integer source cannot lift into ExactX before the destination
     // applies its checked narrowing, wrap, or clamp policy.
     if super::inf::uses_big_int(codegen, source) {
