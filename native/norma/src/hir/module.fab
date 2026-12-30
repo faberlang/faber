@@ -3312,9 +3312,7 @@ describe "module table decoding" {
         let string schema_item ← "(item 5 (def user 8) (annotations) (schema \"T\" (columns (column \"f\" \"f\" 1 " + "#false 0))) (span 0 0))"
         let string const_item ← "(item 6 (def user 9) (annotations) (constant \"c\" 1 (expression 9 (span 0 0) 1 (literal (int 4))) " + "#false " + "#false (static " + "#nil " + "#false)) (span 0 0))"
         let string full_src ← items_fixture(iface_item + " " + struct_item + " " + enum_item + " " + alias_item + " " + schema_item + " " + const_item)
-        let sexp.Limits budget ← sexp.Limits { bytes = 32768, nodes = 8192, children = 8192, atom_bytes = 4096, depth = 128 }
-        let envelope.Envelope artifact ← envelope.decode(full_src ↦ list<b8>, envelope.OwnerId { value = 1 }, envelope.Limits { wire = budget, sections = 10 })
-        let module.Module decoded ← module.decode(artifact, 4, 4)
+        let module.Module decoded ← decode_fixture_module(full_src, 4, 4)
         let module.Unit u ← decoded.units[0]
         assert u.interfaces.length() ≡ 1
         assert u.interfaces[0].sizes.length() ≡ 1
@@ -3351,9 +3349,7 @@ describe "module table decoding" {
         let string fn_ann ← "(annotations (annotation \"m\" (fields (field \"c\" (nil) (span 0 0)) (field \"c\" (type 1) (span 0 0)) (field \"c\" (symbol \"m\") (span 0 0)) (field \"c\" (string \"m\") (span 0 0)) (field \"c\" (bool " + "#true) (span 0 0)) (field \"c\" (expr (expression 6 (span 0 0) 1 (literal (int 4)))) (span 0 0)) (field \"c\" (int -7) (span 0 0)) (field \"c\" (float (f64-bits 4615063718147915776)) (span 0 0))) " + "#false " + "#false (def user 0) (span 0 0)))"
         let string fn_item ← "(item 1 (def user 0) " + fn_ann + " (function \"f\" (type-params) (parameters (parameter (def user 11) \"x\" 1 owned " + "#false " + "#false " + "#nil (span 0 0))) " + "#nil 1 " + "#nil " + body_block + " sync-finite (flags " + "#true " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false " + "#true) " + test_meta + ") (span 0 0))"
         let string full_src ← items_fixture(fn_item)
-        let sexp.Limits budget ← sexp.Limits { bytes = 32768, nodes = 8192, children = 8192, atom_bytes = 4096, depth = 128 }
-        let envelope.Envelope art ← envelope.decode(full_src ↦ list<b8>, envelope.OwnerId { value = 1 }, envelope.Limits { wire = budget, sections = 10 })
-        let module.Module decoded ← module.decode(art, 4, 4)
+        let module.Module decoded ← decode_fixture_module(full_src, 4, 4)
         let module.Unit u ← decoded.units[0]
         assert u.functions.length() ≡ 1
         let module.Function fun ← u.functions[0]
@@ -3453,7 +3449,7 @@ describe "module table decoding" {
     }
 
     test "validates mapping space expressions in derived space declarations" {
-        let string base ← hir_fixture()
+        let string base ← hir_fixture().replace("(interner \"Salve, Munde!\")", "(interner \"Salve, Munde!\" \"Fn\" \"Dom\" \"Cod\")")
         let string domain_expr ← «(space-expr 1 (named (def user 1) (path "Dom")) (span 0 0))»
         let string codomain_expr ← «(space-expr 2 (named (def user 2) (path "Cod")) (span 0 0))»
         let string valid_space ← «(item 0 (def user 0) (annotations) (space "Fn" (type-params) (space-expr 3 (mapping § §) (span 0 0)) (axes) (axis-lookup) (constraints) (methods) (method-lookup)) (span 0 0))»(domain_expr, codomain_expr)
