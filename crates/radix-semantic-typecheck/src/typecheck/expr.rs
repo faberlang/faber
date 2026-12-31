@@ -2769,7 +2769,7 @@ impl TypeChecker<'_> {
         &mut self,
         iter: &HirExpression,
     ) -> Option<TypeId> {
-        self.space_source_type(iter, false)
+        self.space_source_type(iter, false, false)
     }
 
     /// Permit mapping receivers for method dispatch; unsupported methods are refused there.
@@ -2777,10 +2777,23 @@ impl TypeChecker<'_> {
         &mut self,
         iter: &HirExpression,
     ) -> Option<TypeId> {
-        self.space_source_type(iter, true)
+        self.space_source_type(iter, true, false)
     }
 
-    fn space_source_type(&mut self, iter: &HirExpression, allow_mapping: bool) -> Option<TypeId> {
+    /// Permit mapping and binary relation receivers for indexing and intrinsic calls.
+    pub(in crate::typecheck) fn space_value_source_type(
+        &mut self,
+        iter: &HirExpression,
+    ) -> Option<TypeId> {
+        self.space_source_type(iter, true, true)
+    }
+
+    fn space_source_type(
+        &mut self,
+        iter: &HirExpression,
+        allow_mapping: bool,
+        allow_relation: bool,
+    ) -> Option<TypeId> {
         let def_id = match &iter.kind {
             HirExpressionKind::Path(def_id) => *def_id,
             HirExpressionKind::Field(base, member) => {
@@ -2809,7 +2822,7 @@ impl TypeChecker<'_> {
             );
             return Some(self.error_type);
         }
-        if self.types.space_relation(space_def).is_some() {
+        if !allow_relation && self.types.space_relation(space_def).is_some() {
             self.error_id(
                 SemanticErrorKind::TypeMismatch,
                 radix_diagnostics::DiagnosticId::SpaceRelationNotImplemented,

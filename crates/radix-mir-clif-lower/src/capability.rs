@@ -67,7 +67,7 @@ fn contains_mapping_point(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet<Ty
     let contains = |id, seen: &mut FxHashSet<TypeId>| contains_mapping_point(types, id, seen);
     match types.get(ty) {
         Type::Point(space) => {
-            crate::lower::is_mapping_space_ref(types, space)
+            crate::lower::is_compact_point_space_ref(types, space)
                 || types
                     .space_ref_base_domain(space)
                     .is_some_and(|domain| domain.axes.iter().any(|axis| contains(axis.ty, seen)))
@@ -734,7 +734,9 @@ impl<'a> ClifCapability<'a> {
             Type::Tuple(elements) => elements
                 .iter()
                 .find_map(|element| self.type_gap(MirType::semantic(*element))),
-            Type::Point(space_ref) if crate::lower::is_mapping_space_ref(self.types, space_ref) => {
+            Type::Point(space_ref)
+                if crate::lower::is_compact_point_space_ref(self.types, space_ref) =>
+            {
                 crate::lower::mapping_point_fields(self.types)
                     .is_none()
                     .then(|| gap_not_yet!("point_mapping_payload", "mapping point payload type"))

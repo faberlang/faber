@@ -598,6 +598,9 @@ impl Validator<'_, '_> {
                 if !matches!(
                     radix_types::space_mapping::mapping_operands(&space_ref, &mut scratch),
                     Ok(Some(_))
+                ) && !radix_types::space_mapping::is_direct_relation_ref(
+                    &space_ref,
+                    self.context.types.as_table(),
                 ) {
                     self.error(span, "index projection on non-mapping point");
                     return None;
@@ -1058,6 +1061,9 @@ impl Validator<'_, '_> {
                         if matches!(
                             radix_types::space_mapping::mapping_operands(&space, &mut scratch),
                             Ok(Some(_))
+                        ) || radix_types::space_mapping::is_direct_relation_ref(
+                            &space,
+                            self.context.types.as_table(),
                         ) {
                             // The semantic projection contract above admits only the
                             // mapping tag and ordinal at literal indices 0 and 1.

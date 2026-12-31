@@ -124,7 +124,10 @@ impl TypeChecker<'_> {
                 return Some(self.error_type);
             }
         };
-        if !operands.refinements.is_empty() {
+        if !operands.refinements.is_empty()
+            || self.types.is_relation_ref(&operands.left)
+            || self.types.is_relation_ref(&operands.right)
+        {
             self.typecheck_call_arg_exprs(args);
             self.error_id(
                 SemanticErrorKind::TypeMismatch,
@@ -133,6 +136,8 @@ impl TypeChecker<'_> {
             );
             return Some(self.error_type);
         }
+        self.types
+            .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
         if self.reject_explicit_type_args_on_dynamic_callee(
             explicit_type_args,
             args,
@@ -1356,7 +1361,7 @@ impl TypeChecker<'_> {
         }
         // Lowering seeds synthesized `crea` calls with the claimed tensor receiver type.
         // Rechecking the empty literal would instead constrain annotation shape holes to rank 0.
-        let receiver_ty = if let Some(ty) = self.space_method_source_type(receiver) {
+        let receiver_ty = if let Some(ty) = self.space_value_source_type(receiver) {
             receiver.ty = Some(ty);
             ty
         } else if matches!(receiver.kind, HirExpressionKind::Empty)

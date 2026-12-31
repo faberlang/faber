@@ -505,7 +505,7 @@ impl FunctionBuilder<'_> {
                 .clone()
         {
             let name = self.resolve_method_name(method)?.to_owned();
-            if self.types.space_mapping(def_id).is_some() {
+            if self.types.space_mapping(def_id).is_some() || self.types.space_relation(def_id).is_some() {
                 if name == "ordinalis" {
                     let [arg] = args else {
                         self.errors
@@ -661,7 +661,9 @@ impl FunctionBuilder<'_> {
                 && let Some(name) = self.resolve_method_name(method).map(str::to_owned)
                 && matches!(name.as_str(), "ordinalis" | "indices")
             {
-                if radix_types::space_mapping::is_mapping_ref(&space_ref, self.types) {
+                if radix_types::space_mapping::is_mapping_ref(&space_ref, self.types)
+                    || radix_types::space_mapping::is_direct_relation_ref(&space_ref, self.types)
+                {
                     if name == "ordinalis" {
                         return self.lower_mapping_inverse(receiver, expr);
                     }
@@ -2061,6 +2063,9 @@ impl FunctionBuilder<'_> {
         if let Some(callee_ty) = callee.ty
             && let Type::Point(space) = self.normalized_type(callee_ty).clone()
         {
+            if radix_types::space_mapping::is_direct_relation_ref(&space, self.types) {
+                return self.lower_relation_application(callee, args, expr);
+            }
             if self.types.is_relation_ref(&space) {
                 self.errors
                     .push(MirError::not_yet(expr.span, "relation application"));

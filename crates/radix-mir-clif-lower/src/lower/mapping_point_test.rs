@@ -183,4 +183,56 @@ fn mapping_point_carrier_lowers_tag_and_inf_projection() {
                 .any(|gap| gap.shape().contains("device mapping point ABI"))
         );
     }
+
+    // Binary relation points share the compact (tag, inf) host carrier without
+    // collapsing into mapping types, and remain refused on device routes.
+    let rel_id = DefId(6);
+    types.register_space_relation(
+        rel_id,
+        SpaceRef::Relation {
+            left: Box::new(SpaceRef::Named(DefId(1))),
+            right: Box::new(SpaceRef::Named(DefId(1))),
+        },
+    );
+    let rel_point = MirType::semantic(types.intern(Type::Point(SpaceRef::Named(rel_id))));
+    assert!(is_compact_point_space_ref(&types, &SpaceRef::Named(rel_id)));
+    assert!(!is_mapping_space_ref(&types, &SpaceRef::Named(rel_id)));
+    assert_eq!(rep_of(&types, rel_point), Ok(Rep::Tuple));
+    let mut rel_program = program.clone();
+    rel_program.functions[0].locals[0].ty = rel_point;
+    rel_program.functions[0].blocks[0].statements[1].kind = MirStatementKind::Construct {
+        destination: MirPlace::local(MirLocalId(0)),
+        aggregate: MirAggregate {
+            kind: MirAggregateKind::Point,
+            ty: rel_point,
+            fields: MirAggregateFields::Ordered(vec![
+                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                MirAggregateItem::Operand(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+            ]),
+        },
+    };
+    let rel_input = ProgramInput {
+        structs: &structs,
+        program: &rel_program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    assert!(
+        !lower_program(&rel_input)
+            .expect("relation point object emission")
+            .is_empty()
+    );
+    rel_program.functions[0].return_ty = rel_point;
+    let rel_verdict =
+        crate::capability::classify_with_types_and_device(&rel_program, &types, &route);
+    assert!(
+        rel_verdict
+            .gaps()
+            .iter()
+            .any(|gap| gap.shape().contains("device mapping point ABI"))
+    );
 }

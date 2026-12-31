@@ -65,3 +65,116 @@ fn wide_register_and_huge_symbolic_count_need_only_the_ordinal() {
         Ok(count(0))
     );
 }
+
+#[test]
+fn relation_points_roundtrip_all_64_against_curried_boolean_oracle() {
+    let left_n = count(3);
+    let right_n = count(2);
+    let four = count(4);
+    let two = count(2);
+    for ordinal in 0..64 {
+        let ord = count(ordinal);
+        assert!(relation_contains_ordinal(&left_n, &right_n, &ord));
+        for i in 0..3 {
+            let row = output_ordinal(&left_n, &four, &ord, &count(i)).unwrap();
+            for j in 0..2 {
+                let expected = output_ordinal(&right_n, &two, &row, &count(j)).unwrap() == count(1);
+                assert_eq!(
+                    relation_pair_ordinal(&left_n, &right_n, &count(i), &count(j)),
+                    Ok(count(i * 2 + j))
+                );
+                assert_eq!(
+                    relation_contains_pair(&left_n, &right_n, &ord, &count(i), &count(j)),
+                    Ok(expected),
+                    "ordinal={ordinal} i={i} j={j}"
+                );
+            }
+        }
+    }
+    assert!(!relation_contains_ordinal(&left_n, &right_n, &count(64)));
+    assert_eq!(
+        relation_contains_pair(&left_n, &right_n, &count(64), &count(0), &count(0)),
+        Err(MappingPointError::MappingOutOfBounds)
+    );
+    assert_eq!(
+        relation_contains_pair(&left_n, &right_n, &count(0), &count(3), &count(0)),
+        Err(MappingPointError::InputOutOfBounds)
+    );
+    assert_eq!(
+        relation_contains_pair(&left_n, &right_n, &count(0), &count(0), &count(2)),
+        Err(MappingPointError::InputOutOfBounds)
+    );
+}
+
+#[test]
+fn relation_points_handle_empty_wide_and_asymmetric_self_domains() {
+    let huge: SpaceCount = "30000000000000000000000000000000000000000000000000000000000"
+        .parse()
+        .unwrap();
+    for (m, n) in [
+        (count(0), count(3)),
+        (count(3), count(0)),
+        (count(0), count(0)),
+        (count(0), huge.clone()),
+    ] {
+        assert!(relation_contains_ordinal(&m, &n, &count(0)));
+        assert!(!relation_contains_ordinal(&m, &n, &count(1)));
+        assert_eq!(
+            relation_pair_ordinal(&m, &n, &count(0), &count(0)),
+            Err(MappingPointError::InputOutOfBounds)
+        );
+    }
+
+    // Asymmetric 3x3 self-relation: (0, 1) and (1, 0) are distinct pair ordinals.
+    let three = count(3);
+    let r_01 = count(1 << (8 - 1));
+    let r_10 = count(1 << (8 - 3));
+    assert_eq!(
+        relation_contains_pair(&three, &three, &r_01, &count(0), &count(1)),
+        Ok(true)
+    );
+    assert_eq!(
+        relation_contains_pair(&three, &three, &r_01, &count(1), &count(0)),
+        Ok(false)
+    );
+    assert_eq!(
+        relation_contains_pair(&three, &three, &r_10, &count(0), &count(1)),
+        Ok(false)
+    );
+    assert_eq!(
+        relation_contains_pair(&three, &three, &r_10, &count(1), &count(0)),
+        Ok(true)
+    );
+
+    // Wide 32x32 (1024 pairs) high digit 2^1023 + 1 without materializing 2^1024.
+    let side = count(32);
+    let mut msb = count(1);
+    for _ in 0..1023 {
+        msb = &msb * &count(2);
+    }
+    let wide = &msb + &count(1);
+    let out_of_bounds = &msb * &count(2);
+    assert!(relation_contains_ordinal(&side, &side, &wide));
+    assert!(!relation_contains_ordinal(&side, &side, &out_of_bounds));
+    assert_eq!(
+        relation_contains_pair(&side, &side, &wide, &count(0), &count(0)),
+        Ok(true)
+    );
+    assert_eq!(
+        relation_contains_pair(&side, &side, &wide, &count(0), &count(1)),
+        Ok(false)
+    );
+    assert_eq!(
+        relation_contains_pair(&side, &side, &wide, &count(31), &count(30)),
+        Ok(false)
+    );
+    assert_eq!(
+        relation_contains_pair(&side, &side, &wide, &count(31), &count(31)),
+        Ok(true)
+    );
+    assert!(relation_contains_ordinal(&huge, &count(2), &count(7)));
+    assert_eq!(
+        relation_contains_pair(&huge, &count(2), &count(7), &count(0), &count(0)),
+        Ok(false)
+    );
+}

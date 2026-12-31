@@ -700,7 +700,7 @@ impl FunctionLower<'_, '_> {
                     Type::Map(_, value) | Type::Ledger(_, value) => Ok(MirType::semantic(*value)),
                     Type::Tensor(element, _) => Ok(MirType::semantic(*element)),
                     Type::Point(space_ref)
-                        if super::is_mapping_space_ref(self.state.input.types, space_ref) =>
+                        if super::is_compact_point_space_ref(self.state.input.types, space_ref) =>
                     {
                         let fields = super::mapping_point_fields(self.state.input.types)
                             .ok_or_else(|| Decline::new("mapping point payload type"))?;

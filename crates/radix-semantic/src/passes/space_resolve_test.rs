@@ -85,7 +85,7 @@ fn relation_space_retains_ordered_endpoints_and_refuses_use() {
         })
     );
     let used = analyze_source_la(
-        "spatium A {}\nspatium R = A ↔ A\nfunctio f() → signatus { redde R.longitudo() }\n",
+        "spatium A {}\nspatium R = A ↔ A\nfunctio f() → signatus { redde R.rank() }\n",
     );
     expect_diagnostic(&used, DiagnosticId::SpaceRelationNotImplemented);
 }

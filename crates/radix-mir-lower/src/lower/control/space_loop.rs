@@ -468,9 +468,13 @@ impl FunctionBuilder<'_> {
         if self.is_device_lowering() {
             if let Some(ty) = object.ty
                 && let Type::Space(space) = self.normalized_type(ty).clone()
-                && self.types.space_mapping(space).is_some()
             {
-                return self.lower_mapping_lookup(&radix_types::SpaceRef::Named(space), index, expr);
+                if self.types.space_mapping(space).is_some() {
+                    return self.lower_mapping_lookup(&radix_types::SpaceRef::Named(space), index, expr);
+                }
+                if self.types.space_relation(space).is_some() {
+                    return self.lower_relation_lookup(&radix_types::SpaceRef::Named(space), index, expr);
+                }
             }
             self.errors
                 .push(MirError::not_yet(expr.span, "device space ordinal lookup"));
@@ -481,6 +485,9 @@ impl FunctionBuilder<'_> {
         };
         if self.types.space_mapping(space).is_some() {
             return self.lower_mapping_lookup(&radix_types::SpaceRef::Named(space), index, expr);
+        }
+        if self.types.space_relation(space).is_some() {
+            return self.lower_relation_lookup(&radix_types::SpaceRef::Named(space), index, expr);
         }
         let Some(spec) = self.types.space_domain(space).cloned() else {
             self.errors

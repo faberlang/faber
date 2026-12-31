@@ -629,6 +629,11 @@ unsafe extern "C" fn list_eq(_: *mut ClifJitHost, left: *const c_void, right: *c
             if unsafe { list_eq(std::ptr::null_mut(), a.bits as *const c_void, b.bits as *const c_void) } == 0 {
                 return 0;
             }
+        } else if tag == abi::TAG_INF {
+            // SAFETY: `TAG_INF` payloads are live `Magnus` handles owned by the JIT host.
+            if unsafe { inf_compare(std::ptr::null_mut(), a.bits as *const u8, b.bits as *const u8) } != 0 {
+                return 0;
+            }
         } else if a.bits != b.bits {
             return 0;
         }
@@ -1251,9 +1256,86 @@ unsafe extern "C" fn wide_limbs_from_i128(
 }
 
 unsafe extern "C" fn wide_limbs_copy(_: *mut ClifJitHost, dst: *mut u8, src: *const u8, dst_bits: i32) {
-    let (h, val) = unsafe { read_wide_i128(src) };
-    let bits = if dst_bits == 0 { i32::from(h.bits) } else { dst_bits };
-    unsafe { write_wide_i128(dst, bits, i32::from(h.signed), i32::from(h.is_bits), val) };
+    // SAFETY: both pointers reference wide slots formatted with `WideLimbsHeader`.
+    let header = unsafe { *src.cast::<WideLimbsHeader>() };
+    let bits = if dst_bits == 0 {
+        header.bits
+    } else {
+        u16::try_from(dst_bits).expect("wide bit width")
+    };
+    let src_limbs = unsafe { std::slice::from_raw_parts(src.add(8).cast::<u64>(), header.limb_count as usize) };
+    let dst_count = usize::from(bits).div_ceil(64);
+    let out_header = WideLimbsHeader {
+        bits,
+        signed: header.signed,
+        is_bits: header.is_bits,
+        limb_count: u32::try_from(dst_count).expect("wide limb count"),
+    };
+    let fill = if header.signed != 0
+        && header.is_bits == 0
+        && src_limbs
+            .last()
+            .is_some_and(|w| (*w >> ((u32::from(header.bits.saturating_sub(1))) % 64)) & 1 != 0)
+    {
+        u64::MAX
+    } else {
+        0
+    };
+    unsafe {
+        dst.cast::<WideLimbsHeader>().write(out_header);
+        let dst_limbs = std::slice::from_raw_parts_mut(dst.add(8).cast::<u64>(), dst_count);
+        for (i, slot) in dst_limbs.iter_mut().enumerate() {
+            *slot = src_limbs.get(i).copied().unwrap_or(fill);
+        }
+    }
+}
+
+unsafe extern "C" fn wide_limbs_from_inf(
+    host: *mut ClifJitHost,
+    out: *mut u8,
+    handle: *const u8,
+    bits: i32,
+    signed: i32,
+    policy: i32,
+    _trap_ptr: *const u8,
+    _trap_len: i64,
+) {
+    let bits = u16::try_from(bits).expect("wide bit width");
+    let is_signed = signed != 0;
+    let value = unsafe { &*handle.cast::<radix_types::Magnus>() };
+    let limbs = match (policy, is_signed) {
+        (1, _) => {
+            let wrapped = handroll::wide_limbs::wrap_magnus_to_width(value, bits, is_signed);
+            handroll::wide_limbs::limbs_from_magnus_wrapping(&wrapped, bits)
+        }
+        (_, true) => match handroll::wide_limbs::limbs_from_magnus_signed(value, bits) {
+            Some(limbs) => limbs,
+            None => unsafe { handle_trap(host, "wide signed conversion overflow") },
+        },
+        (_, false) => match handroll::wide_limbs::limbs_from_magnus_unsigned(value, bits) {
+            Some(limbs) => limbs,
+            None => unsafe { handle_trap(host, "wide unsigned conversion overflow") },
+        },
+    };
+    let limb_count = u32::try_from(limbs.len()).expect("wide limb count");
+    let header = WideLimbsHeader { bits, signed: u8::from(is_signed), is_bits: 0, limb_count };
+    unsafe {
+        out.cast::<WideLimbsHeader>().write(header);
+        std::ptr::copy_nonoverlapping(limbs.as_ptr(), out.add(8).cast::<u64>(), limbs.len());
+    }
+}
+
+unsafe extern "C" fn wide_limbs_to_inf(host: *mut ClifJitHost, handle: *const u8) -> *const u8 {
+    // SAFETY: pointer points to a `WideLimbsHeader` followed by `limb_count` u64 limbs.
+    let header = unsafe { *handle.cast::<WideLimbsHeader>() };
+    let limbs = unsafe { std::slice::from_raw_parts(handle.add(8).cast::<u64>(), header.limb_count as usize) };
+    let value = if header.signed != 0 && header.is_bits == 0 {
+        handroll::wide_limbs::limbs_to_magnus_signed(limbs, header.bits)
+    } else {
+        handroll::wide_limbs::limbs_to_magnus_unsigned(limbs, header.bits)
+    };
+    // SAFETY: JIT passes a live host.
+    unsafe { &*host }.inner.lock().unwrap().alloc_integer(value)
 }
 
 unsafe extern "C" fn wide_limbs_cmp(_: *mut ClifJitHost, lhs: *const u8, rhs: *const u8) -> i32 {
@@ -1459,8 +1541,8 @@ pub(crate) fn clif_jit_symbols() -> Vec<(&'static str, *const u8)> {
         (abi::WIDE_LIMBS_UNOP.name, unexpected_wide_limb_call as *const u8),
         (abi::WIDE_LIMBS_STORE.name, unexpected_wide_limb_call as *const u8),
         (abi::WIDE_LIMBS_TO_NARROW_STORE.name, wide_limbs_to_narrow_store as *const u8),
-        (abi::WIDE_LIMBS_TO_INF.name, unexpected_wide_limb_call as *const u8),
-        (abi::WIDE_LIMBS_FROM_INF.name, unexpected_wide_limb_call as *const u8),
+        (abi::WIDE_LIMBS_TO_INF.name, wide_limbs_to_inf as *const u8),
+        (abi::WIDE_LIMBS_FROM_INF.name, wide_limbs_from_inf as *const u8),
         (abi::INF_INT.name, inf_int as *const u8),
         (abi::INF_WIDE.name, inf_wide as *const u8),
         (abi::INF_DIGITS.name, inf_digits as *const u8),
