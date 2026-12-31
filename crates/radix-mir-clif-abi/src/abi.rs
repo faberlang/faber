@@ -4097,6 +4097,22 @@ pub mod device {
         params: &[],
         ret: Some(Ptr),
     };
+    /// Validate an initialized rank-1 contiguous dense scalar tensor backing for a zero-copy
+    /// compact field view without allocating:
+    /// `(handle, expected_kind, expected_len, elem_bytes, elem_align) -> handle` (or `0` on failure).
+    /// On failure, records the error text for [`COMPACT_FIELD_FAILURE`].
+    pub const TENSOR_VALIDATE_COMPACT_FIELD: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_validate_compact_field",
+        params: &[I64, I64, I64, I64, I64],
+        ret: Some(I64),
+    };
+    /// The message of the latest [`TENSOR_VALIDATE_COMPACT_FIELD`] failure: () -> text handle.
+    /// Read only on the failure path.
+    pub const COMPACT_FIELD_FAILURE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_compact_field_failure",
+        params: &[],
+        ret: Some(Ptr),
+    };
     /// Narrow a tensor under a new fixed-width integer kind: (source handle, target element kind
     /// code) -> handle. A fitting tensor returns its fresh handle; the first cell that does not
     /// fit returns the zero handle and records the message op 104 of [`TENSOR_MAP`] would trap
@@ -5109,6 +5125,8 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_TO_PACKED_BYTES,
     device::TENSOR_FROM_FLAT,
     device::TENSOR_FLAT_FAILURE,
+    device::TENSOR_VALIDATE_COMPACT_FIELD,
+    device::COMPACT_FIELD_FAILURE,
     device::TENSOR_NARROW_CHECKED,
     device::TENSOR_NARROW_FAILURE,
     device::TENSOR_STORE,

@@ -371,6 +371,15 @@ impl FunctionLower<'_, '_> {
         let ty = self.operand_type(operand)?;
         match self.state.input.types.get(ty.semantic_id()) {
             Type::Tensor(element, _) | Type::Sparse(element, _) => Ok(*element),
+            Type::Field {
+                element,
+                layout: radix_types::FieldLayout::Compact,
+                ..
+            } if radix_types::compact_scalar_field_kind(self.state.input.types, *element)
+                .is_some() =>
+            {
+                Ok(*element)
+            }
             _ => Err(Decline::new("tensor operand type")),
         }
     }
@@ -477,10 +486,21 @@ impl FunctionLower<'_, '_> {
                         && let Some(temp) = coordinate_temp(index)
                         && constructed.contains(&temp)
                         && let Ok(receiver) = self.operand_type(receiver)
-                        && let Type::Tensor(element, _) =
-                            resolve(table, receiver.semantic_id())
-                        && crate::lower::dense_kind_code(table, *element).is_some()
-                        && rep_of(table, MirType::semantic(*element))
+                        && let Some(element) = match resolve(table, receiver.semantic_id()) {
+                            Type::Tensor(element, _) => Some(*element),
+                            Type::Field {
+                                element,
+                                layout: radix_types::FieldLayout::Compact,
+                                ..
+                            } if radix_types::compact_scalar_field_kind(table, *element)
+                                .is_some() =>
+                            {
+                                Some(*element)
+                            }
+                            _ => None,
+                        }
+                        && crate::lower::dense_kind_code(table, element).is_some()
+                        && rep_of(table, MirType::semantic(element))
                             .is_ok_and(|rep| rep != Rep::Dec) =>
                 {
                     coordinates.insert(temp);
@@ -1393,6 +1413,90 @@ impl FunctionLower<'_, '_> {
             Rep::Tensor,
             None,
         )
+    }
+
+    /// Validate an existing rank-1 dense scalar tensor backing as a zero-copy compact
+    /// field view (`tensor<T, [N]> ↦ field<D, T>`), returning the exact same handle on
+    /// success without allocating or copying.
+    pub(in crate::lower) fn compact_field_view_convert(
+        &mut self,
+        destination: Option<&MirPlace>,
+        argument: &MirOperand,
+        domain: &radix_types::SpaceRef,
+        element: TypeId,
+    ) -> Lowered<()> {
+        let Some(destination) = destination else {
+            return Err(Decline::new("compact field view conversion destination"));
+        };
+        let Some(kind) = radix_types::compact_scalar_field_kind(self.state.input.types, element)
+        else {
+            return Err(crate::lower::decline_not_yet!(
+                "field_element",
+                "domain-indexed field element"
+            ));
+        };
+        if radix_types::space_mapping::is_mapping_ref(domain, self.state.input.types) {
+            return Err(crate::lower::decline_not_yet!(
+                "field_mapping_domain",
+                "mapping domain-indexed field"
+            ));
+        }
+        let spec = self
+            .state
+            .input
+            .types
+            .resolve_space_ref_domain_readonly(domain)
+            .ok()
+            .flatten()
+            .ok_or_else(|| Decline::new("compact field domain missing"))?;
+        let metrics = spec
+            .metrics_with_budget(self.state.input.types, radix_types::EXACT_COUNT_BUDGET)
+            .map_err(|_| Decline::new("compact field domain metrics unavailable"))?;
+        let radix_types::SpaceCardinality::Exact(count) = metrics.cardinality else {
+            return Err(Decline::new("compact field domain cardinality deferred"));
+        };
+        let expected_len = count
+            .to_u128()
+            .and_then(|n| i64::try_from(n).ok())
+            .ok_or_else(|| Decline::new("compact field length overflows host index range"))?;
+        let elem_bytes = i64::try_from(kind.elem_bytes())
+            .map_err(|_| Decline::new("compact field element size overflow"))?;
+        let elem_align = i64::try_from(kind.elem_align())
+            .map_err(|_| Decline::new("compact field element alignment overflow"))?;
+        let kind_code = match kind {
+            radix_types::CompactScalarFieldKind::F32 => abi::device::DENSE_KIND_F32,
+            radix_types::CompactScalarFieldKind::F64 => abi::device::DENSE_KIND_F64,
+            radix_types::CompactScalarFieldKind::I32 => abi::device::DENSE_KIND_I32,
+            radix_types::CompactScalarFieldKind::I64 => abi::device::DENSE_KIND_I64,
+            radix_types::CompactScalarFieldKind::U8 => abi::device::DENSE_KIND_U8,
+            radix_types::CompactScalarFieldKind::U32 => abi::device::DENSE_KIND_U32,
+            radix_types::CompactScalarFieldKind::U64 => abi::device::DENSE_KIND_U64,
+            radix_types::CompactScalarFieldKind::Bool => abi::device::DENSE_KIND_BOOL,
+        };
+        let handle = self.tensor_receiver(argument, "compact field view receiver")?;
+        let kind_val = self.builder.ins().iconst(types::I64, kind_code);
+        let len_val = self.builder.ins().iconst(types::I64, expected_len);
+        let bytes_val = self.builder.ins().iconst(types::I64, elem_bytes);
+        let align_val = self.builder.ins().iconst(types::I64, elem_align);
+        let validated = self
+            .call_runtime(
+                &abi::device::TENSOR_VALIDATE_COMPACT_FIELD,
+                &[handle, kind_val, len_val, bytes_val, align_val],
+            )?
+            .ok_or_else(|| Decline::new("compact field view validation result"))?;
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let failed = self.builder.ins().icmp(IntCC::Equal, validated, zero);
+        let value = self.finish_conversion(
+            validated,
+            Some((
+                failed,
+                convert::Failure::Call(&abi::device::COMPACT_FIELD_FAILURE, label::TENSOR, "field"),
+            )),
+            None,
+            Rep::Tensor,
+            None,
+        )?;
+        self.define_result(destination, Some(value), Rep::Tensor)
     }
 
     fn tensor_receiver(&mut self, operand: &MirOperand, reason: &'static str) -> Lowered<Value> {

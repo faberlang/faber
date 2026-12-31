@@ -9,6 +9,8 @@
 
 #[path = "link_and_run/call_depth_test.rs"]
 mod call_depth_test;
+#[path = "link_and_run/compact_field_test.rs"]
+mod compact_field_test;
 #[path = "link_and_run/matrix_copy_test.rs"]
 mod matrix_copy_test;
 #[path = "link_and_run/matrix_test.rs"]
@@ -530,7 +532,13 @@ fn build_and_inspect(
     // without it the same link measured 13 MB. A Rust staticlib also needs
     // the system libraries on Linux.
     let platform_args: &[&str] = if cfg!(target_os = "macos") {
-        &["-Wl,-dead_strip"]
+        &[
+            "-Wl,-dead_strip",
+            "-framework",
+            "CoreFoundation",
+            "-framework",
+            "Security",
+        ]
     } else {
         &["-Wl,--gc-sections", "-lm", "-ldl", "-lpthread"]
     };

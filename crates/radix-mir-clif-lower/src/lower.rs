@@ -1014,6 +1014,15 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             Ok(Rep::Tensor)
         }
         Type::Sparse(element, _) if tensor_kind_code(table, *element).is_some() => Ok(Rep::Tensor),
+        Type::Field {
+            domain,
+            element,
+            layout: radix_types::FieldLayout::Compact,
+        } if radix_types::compact_scalar_field_kind(table, *element).is_some()
+            && !radix_types::space_mapping::is_mapping_ref(domain, table) =>
+        {
+            Ok(Rep::Tensor)
+        }
         _ => Err(crate::lower::decline_not_yet!(
             "non_scalar_value",
             "non-scalar value"

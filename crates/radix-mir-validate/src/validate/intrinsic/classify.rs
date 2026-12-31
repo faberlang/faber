@@ -54,6 +54,18 @@ impl Validator<'_, '_> {
             match self.context.types.get(ty) {
                 Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
                 Type::Tensor(element, _) | Type::Matrix(element, _) => return Some(*element),
+                Type::Field {
+                    element,
+                    layout: radix_types::FieldLayout::Compact,
+                    ..
+                } if radix_types::compact_scalar_field_kind(
+                    self.context.types.as_table(),
+                    *element,
+                )
+                .is_some() =>
+                {
+                    return Some(*element);
+                }
                 _ => return None,
             }
         }
@@ -66,6 +78,18 @@ impl Validator<'_, '_> {
             match self.context.types.get(ty) {
                 Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
                 Type::Tensor(_, _) => return Some(false),
+                Type::Field {
+                    element,
+                    layout: radix_types::FieldLayout::Compact,
+                    ..
+                } if radix_types::compact_scalar_field_kind(
+                    self.context.types.as_table(),
+                    *element,
+                )
+                .is_some() =>
+                {
+                    return Some(false);
+                }
                 Type::Matrix(_, _) => return Some(true),
                 _ => return None,
             }

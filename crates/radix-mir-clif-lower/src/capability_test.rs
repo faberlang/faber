@@ -192,30 +192,97 @@ fn text_local_is_capable() {
 }
 
 #[test]
-fn field_local_is_explicitly_refused() {
+fn compact_scalar_field_local_is_capable_and_other_field_forms_are_refused() {
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Float);
-    let field = MirType::semantic(types.intern(Type::Field {
-        domain: radix_types::SpaceRef::Named(radix_hir::DefId(42)),
-        element,
+    let f64_elem = types.primitive(Primitive::Float);
+    let f16_elem = types.sized_numeric(Primitive::Float, NumericWidth::F16);
+    let domain = radix_types::SpaceRef::Named(radix_hir::DefId(42));
+    let mapping_id = radix_hir::DefId(99);
+    types.register_space_mapping(
+        mapping_id,
+        radix_types::space::SpaceMappingSpec {
+            type_param_names: vec![],
+            domain: domain.clone(),
+            codomain: domain.clone(),
+            alias: None,
+        },
+    );
+    let mapping_ref = radix_types::SpaceRef::Named(mapping_id);
+    let mapping_point_elem = types.intern(Type::Point(mapping_ref.clone()));
+
+    let compact_scalar = MirType::semantic(types.intern(Type::Field {
+        domain: domain.clone(),
+        element: f64_elem,
         layout: radix_types::FieldLayout::Compact,
     }));
-    let program = single_function(FunctionShape {
-        params: Vec::new(),
-        locals: vec![local(0, field)],
-        temps: Vec::new(),
-        statements: Vec::new(),
-        terminator: MirTerminatorKind::Return(None),
-        return_ty: ty(&types, Primitive::Void),
-        error_ty: None,
-        is_async: false,
-        is_generator: false,
-    });
-    let verdict = classify_with_types(&program, &types);
-    let gaps = verdict.gaps();
-    assert_eq!(gaps.len(), 1, "one field gap expected: {gaps:?}");
-    assert_eq!(gaps[0].slug(), "clif_field_not_yet");
-    assert_eq!(gaps[0].shape(), "domain-indexed field");
+    let masked = MirType::semantic(types.intern(Type::Field {
+        domain: domain.clone(),
+        element: f64_elem,
+        layout: radix_types::FieldLayout::Masked,
+    }));
+    let mapping_point_field = MirType::semantic(types.intern(Type::Field {
+        domain: domain.clone(),
+        element: mapping_point_elem,
+        layout: radix_types::FieldLayout::Compact,
+    }));
+    let f16_field = MirType::semantic(types.intern(Type::Field {
+        domain,
+        element: f16_elem,
+        layout: radix_types::FieldLayout::Compact,
+    }));
+    let mapping_domain_field = MirType::semantic(types.intern(Type::Field {
+        domain: mapping_ref,
+        element: f64_elem,
+        layout: radix_types::FieldLayout::Compact,
+    }));
+
+    let make_program = |field_ty| {
+        single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, field_ty)],
+            temps: Vec::new(),
+            statements: Vec::new(),
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: ty(&types, Primitive::Void),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        })
+    };
+
+    assert!(
+        classify_with_types(&make_program(compact_scalar), &types)
+            .gaps()
+            .is_empty(),
+        "compact scalar field must be admitted on CLIF (#4442)"
+    );
+
+    let masked_verdict = classify_with_types(&make_program(masked), &types);
+    let masked_gaps = masked_verdict.gaps();
+    assert_eq!(masked_gaps.len(), 1);
+    assert_eq!(masked_gaps[0].slug(), "clif_masked_field_not_yet");
+
+    let point_verdict = classify_with_types(&make_program(mapping_point_field), &types);
+    let point_gaps = point_verdict.gaps();
+    assert!(
+        point_gaps
+            .iter()
+            .any(|g| g.slug() == "clif_field_element_not_yet"),
+        "mapping-point element must stay refused (#4444): {point_gaps:?}"
+    );
+
+    let f16_verdict = classify_with_types(&make_program(f16_field), &types);
+    let f16_gaps = f16_verdict.gaps();
+    assert_eq!(f16_gaps.len(), 1);
+    assert_eq!(f16_gaps[0].slug(), "clif_field_element_not_yet");
+
+    let map_domain_verdict = classify_with_types(&make_program(mapping_domain_field), &types);
+    let map_domain_gaps = map_domain_verdict.gaps();
+    assert_eq!(map_domain_gaps.len(), 1);
+    assert_eq!(
+        map_domain_gaps[0].slug(),
+        "clif_field_mapping_domain_not_yet"
+    );
 }
 
 #[test]

@@ -1410,3 +1410,84 @@ spatium Staff = WorkerB<NotAPoint, magnitudo 8>
     );
     expect_diagnostic(&invalid, DiagnosticId::GenericArgumentKindMismatch);
 }
+
+#[test]
+fn compact_field_view_conversion_accepts_valid_and_rejects_invalid_shapes_and_layouts() {
+    let ok = analyze_ok_la(
+        r#"
+spatium Operarius { axis u32 id ∈ [10, 20, 30] sine id ≡ 20 }
+spatium Vacuus { axis u32 id ∈ [1, 2] sine id ≻ 0 }
+functio valida(tensor<f32, [2]> buf, tensor<f32, [0]> empty_buf) → bivalens {
+    fac {
+        sit ager<Operarius, f32> f1 ← buf ↦ ager<Operarius, f32>
+        sit ager<Operarius, f32, via compact> f2 ← buf ↦ ager<Operarius, f32, via compact>
+        sit ager<Vacuus, f32> ef ← empty_buf ↦ ager<Vacuus, f32>
+        redde verum
+    } cape err {
+        redde falsum
+    }
+}
+"#,
+    );
+    assert!(ok.result.success());
+
+    let masked = analyze_source_la(
+        r#"
+spatium Operarius { axis u32 id ∈ [10, 20, 30] }
+functio f(tensor<f32, [3]> buf) {
+    fac { sit ager<Operarius, f32, via masked> x ← buf ↦ ager<Operarius, f32, via masked> } cape err {}
+}
+"#,
+    );
+    expect_diagnostic(&masked, DiagnosticId::FieldOperationNotImplemented);
+
+    let bad_elem = analyze_source_la(
+        r#"
+spatium Operarius { axis u32 id ∈ [10, 20, 30] }
+functio f(tensor<i64, [3]> buf) {
+    fac { sit ager<Operarius, f32> x ← buf ↦ ager<Operarius, f32> } cape err {}
+}
+"#,
+    );
+    expect_diagnostic(&bad_elem, DiagnosticId::FieldElementUnsupported);
+
+    let bad_rank = analyze_source_la(
+        r#"
+spatium Operarius { axis u32 id ∈ [10, 20, 30, 40] }
+functio f(tensor<f32, [2, 2]> buf) {
+    fac { sit ager<Operarius, f32> x ← buf ↦ ager<Operarius, f32> } cape err {}
+}
+"#,
+    );
+    expect_diagnostic(&bad_rank, DiagnosticId::FieldLayoutInvalid);
+
+    let bad_len = analyze_source_la(
+        r#"
+spatium Operarius { axis u32 id ∈ [10, 20, 30] }
+functio f(tensor<f32, [2]> buf) {
+    fac { sit ager<Operarius, f32> x ← buf ↦ ager<Operarius, f32> } cape err {}
+}
+"#,
+    );
+    expect_diagnostic(&bad_len, DiagnosticId::FieldLayoutInvalid);
+
+    let non_tensor = analyze_source_la(
+        r#"
+spatium Operarius { axis u32 id ∈ [10, 20, 30] }
+functio f(lista<f32> buf) {
+    fac { sit ager<Operarius, f32> x ← buf ↦ ager<Operarius, f32> } cape err {}
+}
+"#,
+    );
+    expect_diagnostic(&non_tensor, DiagnosticId::UnsupportedConversion);
+
+    let unhandled = analyze_source_la(
+        r#"
+spatium Operarius { axis u32 id ∈ [10, 20, 30] }
+functio f(tensor<f32, [3]> buf) {
+    sit ager<Operarius, f32> x ← buf ↦ ager<Operarius, f32>
+}
+"#,
+    );
+    expect_diagnostic(&unhandled, DiagnosticId::FailableConversionRequiresHandler);
+}

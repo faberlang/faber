@@ -296,6 +296,12 @@ impl FunctionBuilder<'_> {
             return Some(self.wrap_tensor_conversion(value, payload_ty, ty, expr.span));
         }
 
+        if recovery.is_none()
+            && let Some(ok) = self.validate_compact_field_conversion(source_type_id, target, expr.span)
+            && !ok
+        {
+            return None;
+        }
         // Runtime axes come from the declared target, but result validation uses the expression's
         // solved type. Keep those identities separate when supplying an explicit shape operand.
         let declared_target = target;

@@ -19,6 +19,7 @@ pub(super) mod label {
     pub(in crate::lower) const CHAR: &str = "character";
     pub(in crate::lower) const VALUE: &str = Primitive::Value.canonical_name();
     pub(in crate::lower) const LIST: &str = CollectionKind::List.canonical_name();
+    pub(in crate::lower) const TENSOR: &str = "tensor";
     pub(in crate::lower) const WORDS: &str = BuiltinTypeHead::Words.canonical_name();
     pub(in crate::lower) const PAGES: &str = BuiltinTypeHead::Pages.canonical_name();
 }
