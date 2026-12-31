@@ -39,6 +39,7 @@ required-features = ["agent"]
 [dependencies]
 faber-cli-core = { path = "../faber-cli-core", default-features = false }
 faber-corpus = { path = "../faber-corpus", default-features = false }
+faber-device-cli = { path = "../faber-device-cli", default-features = false, optional = true }
 faber-emitter-protocol = { path = "../faber-emitter-protocol" }
 faber-clif-std = { path = "../faber-clif-std", optional = true }
 
@@ -79,13 +80,13 @@ toml = "1.1.2"
 libc = "0.2"
 
 [features]
-private-tests = ["faber-cli-core/private-tests", "faber-corpus/private-tests"]
+private-tests = ["faber-cli-core/private-tests", "faber-corpus/private-tests", "faber-device-cli?/private-tests"]
 agent = ["faber-cli-core/agent"]
-clif-test-counters = ["faber-cli-core/clif-test-counters"]
+clif-test-counters = ["faber-cli-core/clif-test-counters", "faber-device-cli?/clif-test-counters"]
 default = ["run", "prebuilt-clif-runtime", "hir-faber", "hir-fhir"]
-device-runtime = ["faber-cli-core/device-runtime", "faber-corpus/device-runtime"]
-test-device = ["faber-cli-core/test-device", "faber-corpus/test-device"]
-prebuilt-clif-runtime = ["dep:faber-clif-std", "faber-cli-core/prebuilt-clif-runtime", "faber-corpus/prebuilt-clif-runtime"]
+device-runtime = ["faber-cli-core/device-runtime", "faber-corpus/device-runtime", "faber-device-cli?/device-runtime"]
+test-device = ["faber-cli-core/test-device", "faber-corpus/test-device", "faber-device-cli?/test-device"]
+prebuilt-clif-runtime = ["dep:faber-clif-std", "faber-cli-core/prebuilt-clif-runtime", "faber-corpus/prebuilt-clif-runtime", "faber-device-cli?/prebuilt-clif-runtime"]
 corpus-rust = ["faber-cli-core/corpus-rust", "faber-corpus/corpus-rust"]
 full-targets = [
     "hir-faber",
@@ -98,17 +99,17 @@ full-targets = [
     "device",
     "lir",
 ]
-hir-faber = ["faber-cli-core/hir-faber", "faber-corpus/hir-faber"]
-hir-fhir = ["faber-cli-core/hir-fhir", "faber-corpus/hir-fhir", "faber-emitter-protocol/hir-fhir"]
-mir-fmir = ["faber-cli-core/mir-fmir", "faber-corpus/mir-fmir"]
-mir-metal = ["faber-cli-core/mir-metal", "faber-corpus/mir-metal"]
-kir-amdgcn = ["device", "faber-cli-core/kir-amdgcn", "faber-corpus/kir-amdgcn"]
-kir-amdgcn-direct = ["device", "faber-cli-core/kir-amdgcn-direct", "faber-corpus/kir-amdgcn-direct"]
-mir-clif = ["faber-cli-core/mir-clif", "faber-corpus/mir-clif", "faber-clif-std?/mir-clif"]
-run = ["mir-clif", "mir-metal", "device", "device-runtime", "test-device", "faber-cli-core/run", "faber-corpus/run", "faber-emitter-protocol/run"]
-kir = ["faber-cli-core/kir", "faber-corpus/kir", "faber-emitter-protocol/kir"]
-device = ["kir", "faber-cli-core/device", "faber-corpus/device", "faber-emitter-protocol/device"]
-lir = ["faber-cli-core/lir", "faber-corpus/lir", "faber-emitter-protocol/lir"]
+hir-faber = ["faber-cli-core/hir-faber", "faber-corpus/hir-faber", "faber-device-cli?/hir-faber"]
+hir-fhir = ["faber-cli-core/hir-fhir", "faber-corpus/hir-fhir", "faber-device-cli?/hir-fhir", "faber-emitter-protocol/hir-fhir"]
+mir-fmir = ["faber-cli-core/mir-fmir", "faber-corpus/mir-fmir", "faber-device-cli?/mir-fmir"]
+mir-metal = ["faber-cli-core/mir-metal", "faber-corpus/mir-metal", "faber-device-cli?/mir-metal"]
+kir-amdgcn = ["device", "faber-cli-core/kir-amdgcn", "faber-corpus/kir-amdgcn", "faber-device-cli?/kir-amdgcn"]
+kir-amdgcn-direct = ["device", "faber-cli-core/kir-amdgcn-direct", "faber-corpus/kir-amdgcn-direct", "faber-device-cli?/kir-amdgcn-direct"]
+mir-clif = ["faber-cli-core/mir-clif", "faber-corpus/mir-clif", "faber-device-cli?/mir-clif", "faber-clif-std?/mir-clif"]
+run = ["mir-clif", "mir-metal", "device", "device-runtime", "test-device", "faber-cli-core/run", "faber-corpus/run", "dep:faber-device-cli", "faber-device-cli?/run", "faber-emitter-protocol/run"]
+kir = ["faber-cli-core/kir", "faber-corpus/kir", "faber-device-cli?/kir", "faber-emitter-protocol/kir"]
+device = ["kir", "faber-cli-core/device", "faber-corpus/device", "faber-device-cli?/device", "faber-emitter-protocol/device"]
+lir = ["faber-cli-core/lir", "faber-corpus/lir", "faber-device-cli?/lir", "faber-emitter-protocol/lir"]
 
 [lints.clippy]
 pedantic = { level = "deny", priority = -1 }

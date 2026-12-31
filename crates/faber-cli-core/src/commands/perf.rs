@@ -1810,7 +1810,11 @@ fn json_row<'a>(result: &'a ScenarioResult, device: &'a str) -> JsonRow<'a> {
 }
 
 fn resolve_commit(root: &Path) -> String {
-    resolve_commit_with(root, super::run_stats::build_commit().as_deref())
+    #[cfg(feature = "run")]
+    let embedded = super::run_stats::build_commit();
+    #[cfg(not(feature = "run"))]
+    let embedded: Option<String> = None;
+    resolve_commit_with(root, embedded.as_deref())
 }
 
 pub(super) fn resolve_commit_with(root: &Path, embedded: Option<&str>) -> String {

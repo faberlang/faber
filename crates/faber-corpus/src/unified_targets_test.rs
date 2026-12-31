@@ -133,7 +133,7 @@ fn clif_jit_child_scopes_admitted_cpu_capability_provider() {
         0
     }
 
-    let cpu = faber_cli_core::device_cli::clif_device::open_case_cpu_session(
+    let cpu = faber_device_cli::clif_device::open_case_cpu_session(
         std::path::Path::new("unified-capability-case.fab"),
         std::num::NonZeroU32::new(1),
         std::num::NonZeroU32::MIN,

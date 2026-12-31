@@ -20,6 +20,8 @@ pub mod commands;
 pub mod corpus_hook;
 #[doc(hidden)]
 pub mod corpus_shared;
+#[doc(hidden)]
+pub mod device_hook;
 
 mod cli_invocation;
 pub use cli_invocation::CliInvocation;
@@ -35,11 +37,6 @@ pub mod lift;
 #[doc(hidden)]
 pub mod cli_surface;
 
-/// In-tree device, GPU, and cluster CLI execution runtime.
-#[cfg(all(feature = "run", feature = "device-runtime"))]
-#[doc(hidden)]
-pub mod device_cli;
-
 /// Shared JSON artifact schema and sinks for `faber run --stats` / `--stats-file`.
 #[cfg(feature = "run")]
 #[doc(hidden)]
@@ -47,19 +44,24 @@ pub mod run_stats;
 
 /// Shared command routing, validation, and package orchestration for `faber test`.
 #[cfg(feature = "run")]
-pub(crate) mod test_command;
+#[doc(hidden)]
+pub mod test_command;
 /// Shared parse-only test discovery, scoping, and standalone file routing for `faber test`.
 #[cfg(feature = "run")]
-pub(crate) mod test_discovery;
+#[doc(hidden)]
+pub mod test_discovery;
 /// Shared case execution, worker scaling, and package test-unit orchestration for `faber test`.
 #[cfg(feature = "run")]
-pub(crate) mod test_execution;
+#[doc(hidden)]
+pub mod test_execution;
 /// Shared result accounting and text/JSON reporting for `faber test`.
 #[cfg(feature = "run")]
-pub(crate) mod test_report;
+#[doc(hidden)]
+pub mod test_report;
 /// Shared selection predicates and common run options for `faber test`.
 #[cfg(feature = "run")]
-pub(crate) mod test_selection;
+#[doc(hidden)]
+pub mod test_selection;
 
 // Re-export faber-package surfaces for source compatibility.
 #[cfg(feature = "mir-clif")]

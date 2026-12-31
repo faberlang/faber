@@ -1265,7 +1265,7 @@ fn prepare_clif_jit_inner(
     let mut symbols = package::clif_runtime_symbols();
     #[cfg(all(feature = "run", feature = "device-runtime"))]
     let (jit_result, capability_provider) = if has_kernels {
-        use faber_cli_core::device_cli::{clif_device as dev, mir_session as session};
+        use faber_device_cli::{clif_device as dev, mir_session as session};
         let cpu = match dev::open_case_cpu_session(
             entry_path,
             std::num::NonZeroU32::new(1),

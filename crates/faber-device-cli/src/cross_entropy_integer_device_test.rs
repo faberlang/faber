@@ -15,7 +15,7 @@ use std::process::Command;
 macro_rules! fixture {
     ($name:literal) => {
         include_str!(concat!(
-            "../../../../corpus/behavior/cross-entropy-int/",
+            "../../../corpus/behavior/cross-entropy-int/",
             $name,
             "/main.fab"
         ))

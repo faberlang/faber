@@ -12,7 +12,7 @@ mod platform {
         MetalWorkerResponse, WorkerResourceState, classify_metal_verdict,
     };
     use crate::package;
-    use faber_cli_core::device_cli::{clif_device as bridge, mir_session as session};
+    use faber_device_cli::{clif_device as bridge, mir_session as session};
     use faber_device_runtime::{
         radix_device_metal::{MetalRuntime, SharedMetalContext, SystemMetalDriver},
         session::DeviceRegistry,

@@ -16,24 +16,18 @@ use crate::postprocess;
 use crate::test_discovery::{
     effective_test_scope, list_package_with_options, unmatched_include_filter,
 };
-#[cfg(test)]
 use crate::test_discovery::{list_report, merge_in_memory_test_section};
 use crate::test_execution::{UnitFailure, blocked_unit_report_with_options};
 use crate::test_report::{RunMetadata, print_report, result_is_failure};
 use crate::test_selection::TestRunOptions;
-#[cfg(test)]
 use crate::test_selection::{case_matches_options, focused_cases};
-#[cfg(test)]
 use proba::inventory_parsed_cases;
 use proba::{ProbaReport, has_solum_cases, inventory_cases};
 use radix::module::diagnostics::Diagnostic;
 use radix::module::driver::Config;
-#[cfg(test)]
 use radix::module::driver::Session;
-#[cfg(test)]
 use radix::module::lexer::Interner;
 use radix::module::locale::LocalePack;
-#[cfg(test)]
 use radix::module::mir::LoweredMirUnit;
 use radix::program::analyze::{AnalyzedProgram, TestDiscoveryScope};
 use radix::program::mir::DeviceSelection;
@@ -45,7 +39,7 @@ use std::path::{Path, PathBuf};
 
 /// Edge policy hooks supplied by the host-only (`commands::test`) or device-runtime
 /// (`device_cli::test_cmd`) entry point.
-pub(crate) trait TestBackend {
+pub trait TestBackend {
     /// Backend-specific device/session configuration resolved once per command invocation.
     type DeviceSession: Copy;
 
@@ -81,7 +75,6 @@ pub(crate) trait TestBackend {
     ) -> Result<ProbaReport, UnitFailure>;
 
     /// Execute selected cases from a lowered single-source in-memory unit (used by tests).
-    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     fn run_lowered_source_cases(
         &self,
@@ -98,18 +91,18 @@ pub(crate) trait TestBackend {
 }
 
 /// Validated invocation state ready to dispatch to single-file or package execution.
-pub(crate) struct ResolvedTestInvocation<D> {
-    pub(crate) input_path: PathBuf,
-    pub(crate) input_route: package::TestInputRoute,
-    pub(crate) config: Config,
-    pub(crate) options: TestRunOptions,
-    pub(crate) device: D,
-    pub(crate) proba_filter: Option<TestSourceFilter>,
+pub struct ResolvedTestInvocation<D> {
+    pub input_path: PathBuf,
+    pub input_route: package::TestInputRoute,
+    pub config: Config,
+    pub options: TestRunOptions,
+    pub device: D,
+    pub proba_filter: Option<TestSourceFilter>,
 }
 
 /// Early CLI/configuration refusal with its matched process exit status.
 #[derive(Debug)]
-pub(crate) enum TestInvocationError {
+pub enum TestInvocationError {
     /// Print `message` to stderr and exit with `status`.
     Message { status: i32, message: String },
     /// Render `diagnostic` with `diagnostic_mode` and exit with its diagnostic class status.
@@ -135,8 +128,8 @@ impl TestInvocationError {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn status(&self) -> i32 {
+    #[allow(dead_code)]
+    pub fn status(&self) -> i32 {
         match self {
             Self::Message { status, .. } | Self::Diagnostic { status, .. } => *status,
         }
@@ -165,7 +158,7 @@ impl TestInvocationError {
 }
 
 /// Shared `faber test` command driver for both host-only and device-runtime entry points.
-pub(crate) fn run_test_command<B: TestBackend>(args: &TestArgs, backend: &B) -> ! {
+pub fn run_test_command<B: TestBackend>(args: &TestArgs, backend: &B) -> ! {
     if let Err(err) = validate_diagnostic_args(&args.diagnostics) {
         err.print_and_exit();
     }
@@ -227,7 +220,7 @@ pub(crate) fn run_test_command<B: TestBackend>(args: &TestArgs, backend: &B) -> 
 }
 
 /// Validate `--allow`, `--warn`, and `--deny` diagnostic selectors against the compiler catalog.
-pub(crate) fn validate_diagnostic_args(
+pub fn validate_diagnostic_args(
     diagnostics: &crate::cli_surface::DiagnosticsArgs,
 ) -> Result<(), TestInvocationError> {
     for (flag, selectors) in [
@@ -250,7 +243,7 @@ pub(crate) fn validate_diagnostic_args(
 ///
 /// The only side effect is `backend.maybe_forward_device_plugin` (used only by the host-only
 /// edge to exec an external `faber-device-cpu` plugin when requested).
-pub(crate) fn resolve_test_invocation<B: TestBackend>(
+pub fn resolve_test_invocation<B: TestBackend>(
     args: &TestArgs,
     backend: &B,
 ) -> Result<ResolvedTestInvocation<B::DeviceSession>, TestInvocationError> {
@@ -449,7 +442,7 @@ pub(crate) fn resolve_test_invocation<B: TestBackend>(
 }
 
 /// Apply empty-run policy, emit the report, and return the final process exit status.
-pub(crate) fn finalize_test_report(
+pub fn finalize_test_report(
     report: &ProbaReport,
     unmatched_include: bool,
     options: &TestRunOptions,
@@ -479,7 +472,7 @@ pub(crate) fn finalize_test_report(
 
 /// Return true when `args` or the input package manifest explicitly requested `--device cpu`.
 #[cfg_attr(feature = "device-runtime", allow(dead_code))]
-pub(crate) fn is_explicit_cpu_request(args: &TestArgs, input_path: &Path) -> bool {
+pub fn is_explicit_cpu_request(args: &TestArgs, input_path: &Path) -> bool {
     matches!(args.device, Some(package::DeviceChoice::Cpu))
         || (!args.routing.no_package
             && matches!(
@@ -489,7 +482,7 @@ pub(crate) fn is_explicit_cpu_request(args: &TestArgs, input_path: &Path) -> boo
 }
 
 /// Refuse `--partitions` when `faber test` is not running on `--device cpu`.
-pub(crate) fn partition_selection_refusal(
+pub fn partition_selection_refusal(
     partitions: Option<u32>,
     selection: DeviceSelection,
 ) -> Option<String> {
@@ -503,7 +496,7 @@ pub(crate) fn partition_selection_refusal(
 /// The fail-closed message for a device selection `faber test` does not serve, or `None` for
 /// `cpu` (a CPU device session per case). This checks route policy, not whether the host has a
 /// compatible device.
-pub(crate) fn device_selection_refusal(selection: DeviceSelection) -> Option<String> {
+pub fn device_selection_refusal(selection: DeviceSelection) -> Option<String> {
     match selection {
         DeviceSelection::Cpu => None,
         DeviceSelection::Auto => Some(
@@ -523,7 +516,7 @@ pub(crate) fn device_selection_refusal(selection: DeviceSelection) -> Option<Str
 /// Zero selected cases after discovery/filtering. `--include` that matched no
 /// `*.proba` sources is a distinct error so inline `.fab` tests cannot silently
 /// widen the run.
-pub(crate) fn empty_run_detail(
+pub fn empty_run_detail(
     unmatched_include: bool,
     message_pack: Option<&LocalePack>,
     source_pack: Option<&LocalePack>,
@@ -571,22 +564,21 @@ pub(crate) fn empty_run_detail(
 }
 
 /// Exit code for an empty report: nonzero unless `--allow-no-tests`.
-pub(crate) fn empty_run_exit_code(allow_no_tests: bool) -> i32 {
+pub fn empty_run_exit_code(allow_no_tests: bool) -> i32 {
     i32::from(!allow_no_tests)
 }
 
 /// Bounded default test concurrency from host logical CPU count: `min(4, max(1, cpus / 2))`.
 /// Keeps copy-on-write forked workers productive without oversubscribing cores or memory;
 /// callers can override in either direction via `-j` / `--jobs`.
-pub(crate) fn default_test_jobs_for_cpus(available_cpus: usize) -> usize {
+pub fn default_test_jobs_for_cpus(available_cpus: usize) -> usize {
     (available_cpus / 2).clamp(1, 4)
 }
 
 /// Why a single-source run stopped before any case executed.
-#[cfg(test)]
 #[allow(dead_code)]
 #[derive(Debug)]
-pub(crate) enum SourceRunError {
+pub enum SourceRunError {
     /// Source preparation or semantic analysis failed.
     Frontend(Vec<Diagnostic>),
     /// Whole-unit MIR lowering or validation failed.
@@ -626,7 +618,7 @@ fn run_single_file_with_options<B: TestBackend>(
 
 /// List or execute one standalone `--no-package` file (including any `+++ faber test` section)
 /// via a manifest-less single-file spec without discovering or reading any `faber.toml`.
-pub(crate) fn run_no_package_file_with_options<B: TestBackend>(
+pub fn run_no_package_file_with_options<B: TestBackend>(
     config: &Config,
     input: &Path,
     options: &TestRunOptions,
@@ -664,7 +656,7 @@ pub(crate) fn run_no_package_file_with_options<B: TestBackend>(
     )
 }
 
-#[cfg(test)]
+#[allow(dead_code)]
 fn single_source_list_locale_loader(
     path: &Path,
     locale: Option<&str>,
@@ -679,9 +671,8 @@ fn single_source_list_locale_loader(
 }
 
 /// Analyze prepared in-memory source with coherent HIR/arenas, select cases, then list or run.
-#[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn run_source_with_options<B: TestBackend>(
+#[allow(clippy::too_many_arguments, dead_code)]
+pub fn run_source_with_options<B: TestBackend>(
     session: &Session,
     name: &str,
     source: &str,
@@ -835,7 +826,7 @@ pub(crate) fn run_source_with_options<B: TestBackend>(
 /// can continue. Fail-fast stops between cases on successful setup, or after a blocked-unit batch.
 /// The returned metadata includes only proba calls actually made, not synthesized blocked rows.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn run_package_with_options<B: TestBackend>(
+pub fn run_package_with_options<B: TestBackend>(
     config: &Config,
     input: &Path,
     options: &TestRunOptions,
@@ -884,7 +875,7 @@ pub(crate) fn run_package_with_options<B: TestBackend>(
 
 /// Run all selected units of an already-analyzed package through `backend`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn run_analyzed_package_with_options<B: TestBackend>(
+pub fn run_analyzed_package_with_options<B: TestBackend>(
     config: &Config,
     input: &Path,
     package: AnalyzedProgram,
@@ -1016,11 +1007,11 @@ fn is_named_mir_gap(message: &str) -> bool {
 ///
 /// The exit status follows diagnostic classification, not a hard-coded source-error status.
 #[derive(Debug)]
-pub(crate) struct PackageAnalysisFailure {
+pub struct PackageAnalysisFailure {
     /// Diagnostics (if any) followed by the package-analysis summary, ready for stderr.
-    pub(crate) rendered: String,
+    pub rendered: String,
     /// Shared compile-failure status derived from the original diagnostic list.
-    pub(crate) status: i32,
+    pub status: i32,
 }
 
 impl std::fmt::Display for PackageAnalysisFailure {
@@ -1054,7 +1045,7 @@ fn package_analysis_failure(
 /// Expanded mode preserves all diagnostics, with a rendering error converted to text. Compact
 /// mode collapses repeated warning codes into one counted line at the first occurrence, while
 /// retaining uncoded warnings and all other severities in input order. No output is written.
-pub(crate) fn render_package_analysis_diagnostics(
+pub fn render_package_analysis_diagnostics(
     diagnostics: &[Diagnostic],
     diagnostic_mode: DiagnosticMode,
     diagnostics_locale_pack: Option<&LocalePack>,

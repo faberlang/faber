@@ -887,7 +887,7 @@ fn handle_shell_decline(
             if raw.first().is_some_and(|arg| arg == "shell") {
                 raw.remove(0);
             }
-            faber_cli::device_cli::commands::cmd_shell_raw(&raw);
+            crate::device_hook::run_cmd_shell_raw(&raw);
             std::process::exit(0);
         }
         #[cfg(not(feature = "device-runtime"))]

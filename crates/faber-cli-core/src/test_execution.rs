@@ -28,7 +28,7 @@ use std::time::Instant;
 ///
 /// Adapters implement this trait over their respective `UnitJitPlan` and `CaseDeviceSession`
 /// types so scheduling and memory release stay shared without introducing parallel public APIs.
-pub(crate) trait UnitJitSession {
+pub trait UnitJitSession {
     /// Execute `function` inside a forked child process. Never returns.
     fn run_case(&self, function: MirFunctionId) -> Infallible;
 
@@ -42,7 +42,7 @@ pub(crate) trait UnitJitSession {
 
 /// Why one test unit could not run: it could not be scoped out of the package analysis, or the
 /// MIR link/lowering of its closure failed.
-pub(crate) enum UnitFailure {
+pub enum UnitFailure {
     /// The requested unit was missing from the graph or its scoped local import closure.
     Setup(Vec<Diagnostic>),
     /// Linking, lowering, or validation of the scoped test package returned diagnostics.
@@ -52,7 +52,7 @@ pub(crate) enum UnitFailure {
 /// Selected cases for one scoped package test unit, handed to the backend linker callback so it
 /// can supply validated MIR, remapped function identities, and an explicit [`UnitJitSession`]
 /// factory.
-pub(crate) struct ScopedUnitCases<'a> {
+pub struct ScopedUnitCases<'a> {
     unit_path: &'a Path,
     cases: &'a [TestCase],
     options: &'a TestRunOptions,
@@ -62,7 +62,7 @@ pub(crate) struct ScopedUnitCases<'a> {
 
 /// Prepared runnable case list for one scoped test unit; construct a backend [`UnitJitSession`]
 /// from [`Self::planned_runs`] and execute via [`Self::run`].
-pub(crate) struct UnitPlanRunner<'a> {
+pub struct UnitPlanRunner<'a> {
     unit_path: &'a Path,
     cases: &'a [TestCase],
     options: &'a TestRunOptions,
@@ -75,13 +75,13 @@ pub(crate) struct UnitPlanRunner<'a> {
 impl UnitPlanRunner<'_> {
     /// Planned `(function, attempts)` pairs for runnable cases in this unit.
     #[must_use]
-    pub(crate) fn planned_runs(&self) -> &[(MirFunctionId, usize)] {
+    pub fn planned_runs(&self) -> &[(MirFunctionId, usize)] {
         &self.planned_runs
     }
 
     /// Execute all selected cases with `session`, releasing its JIT mappings only after every
     /// forked child has been reaped.
-    pub(crate) fn run<S: UnitJitSession>(self, session: S) -> ProbaReport {
+    pub fn run<S: UnitJitSession>(self, session: S) -> ProbaReport {
         let unit_path = self.unit_path;
         let report = execute_unit_cases(
             unit_path,
@@ -106,7 +106,7 @@ impl UnitPlanRunner<'_> {
 impl ScopedUnitCases<'_> {
     /// Execute this unit's selected cases against a linked MIR program and explicit backend
     /// session callback.
-    pub(crate) fn run_with_session<B>(
+    pub fn run_with_session<B>(
         self,
         validated: &ValidatedMir<'_>,
         function_ids: &TestFunctionIds,
@@ -155,7 +155,7 @@ impl ScopedUnitCases<'_> {
 /// Scale per-child CPU device workers when running multiple test processes concurrently, unless
 /// the user or package manifest explicitly specified `--threads` / `[device] threads`.
 #[must_use]
-pub(crate) fn resolve_parallel_cpu_workers(
+pub fn resolve_parallel_cpu_workers(
     explicit_workers: Option<NonZeroU32>,
     jobs: usize,
     available_cpus: usize,
@@ -171,8 +171,8 @@ pub(crate) fn resolve_parallel_cpu_workers(
 /// Prepare a shared pre-fork [`UnitJitSession`] for the runnable cases in one unit, execute them
 /// (serially or concurrently across `-j` forked children), and release all JIT memory mappings
 /// once every child has been reaped.
-#[cfg(test)]
-pub(crate) fn run_unit_cases_with_shared_jit<F, B, S>(
+#[allow(dead_code)]
+pub fn run_unit_cases_with_shared_jit<F, B, S>(
     unit_path: &Path,
     cases: &[TestCase],
     options: &TestRunOptions,
@@ -231,7 +231,7 @@ where
 
 /// Execute `cases` for one unit serially (`jobs <= 1`) or across up to `jobs` concurrent forked
 /// children while keeping the parent single-threaded and preserving deterministic report order.
-pub(crate) fn execute_unit_cases<F, C>(
+pub fn execute_unit_cases<F, C>(
     unit_path: &Path,
     cases: &[TestCase],
     options: &TestRunOptions,
@@ -386,7 +386,7 @@ where
 /// `unit_path` must identify an analyzed node; absence is a [`UnitFailure::Setup`] error. No
 /// selected cases returns an empty report without invoking `link_and_run`. Execution appends
 /// per-case wall time to `metadata`.
-pub(crate) fn run_package_test_unit_with_options<L>(
+pub fn run_package_test_unit_with_options<L>(
     analyzed: &AnalyzedProgram,
     unit_path: &Path,
     options: &TestRunOptions,
@@ -466,7 +466,7 @@ where
 /// path appended to the reason. No captured output, meter snapshot, or duration is fabricated,
 /// and no case is executed. This fallback does not interpret other execution-time modifiers.
 #[must_use]
-pub(crate) fn blocked_unit_report_with_options(
+pub fn blocked_unit_report_with_options(
     unit_path: &Path,
     cases: &[TestCase],
     options: &TestRunOptions,
