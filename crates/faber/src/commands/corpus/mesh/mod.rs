@@ -13,3 +13,7 @@ pub(super) mod judge;
 pub(super) mod protocol;
 #[allow(dead_code)]
 pub(super) mod scheduler;
+#[allow(dead_code)]
+pub(super) mod target_worker;
+#[allow(dead_code)]
+pub(super) mod target_worker_pool;

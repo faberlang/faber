@@ -194,7 +194,19 @@ macro_rules! reply_scalar {
         }
     )+};
 }
-reply_scalar!(String => Str : "str", bool => Bool : "bool", Vec<String> => Strs : "strs");
+reply_scalar!(String => Str : "str", bool => Bool : "bool");
+impl ReplyValue for Vec<String> {
+    fn enc(&self, _: &'static str) -> Result<Reply, ProtocolError> {
+        Ok(Reply::Strs(self.clone()))
+    }
+    fn dec(f: &'static str, r: &Reply) -> Result<Self, ProtocolError> {
+        match r {
+            Reply::Strs(v) => Ok(v.clone()),
+            Reply::List(items) => items.iter().map(|it| String::dec(f, it)).collect(),
+            _ => Err(unexpected(f, "strs or list<str>")),
+        }
+    }
+}
 
 macro_rules! reply_int {
     ($($ty:ty => $name:literal),+) => {$(

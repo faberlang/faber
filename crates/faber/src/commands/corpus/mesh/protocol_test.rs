@@ -389,3 +389,76 @@ fn rejects_negative_integers_and_invalid_enum_strings() {
         })
     ));
 }
+
+#[test]
+fn decodes_string_and_tier_lists_from_mesh_wire_reply_lists() {
+    let reg = sample_register(WorkerKind::Target, "w-wire");
+    let Reply::Map(mut entries) = reg.encode_reply().unwrap() else {
+        panic!("expected map");
+    };
+    for (k, v) in &mut entries {
+        if k == "capabilities" {
+            let Reply::List(caps) = v else {
+                panic!("expected capability list");
+            };
+            let Reply::Map(cap_entries) = &mut caps[0] else {
+                panic!("expected capability map");
+            };
+            for (ck, cv) in cap_entries {
+                if ck == "tiers" {
+                    *cv = Reply::List(vec![
+                        Reply::Str("check".to_owned()),
+                        Reply::Str("run".to_owned()),
+                    ]);
+                }
+            }
+        }
+    }
+    assert_eq!(
+        RegisterRequest::decode_reply(&Reply::Map(entries)).unwrap(),
+        reg
+    );
+
+    let compile_req = CompileCaseRequest {
+        job_id: "j-wire".to_owned(),
+        case_id: "c-wire".to_owned(),
+        input_path: "c.fab".to_owned(),
+        targets: vec!["isa".to_owned(), "wasm".to_owned()],
+        tier: Tier::Check,
+        timeout_ms: 500,
+    };
+    let Reply::Map(mut centries) = compile_req.encode_reply().unwrap() else {
+        panic!("expected map");
+    };
+    for (k, v) in &mut centries {
+        if k == "targets" {
+            *v = Reply::List(vec![
+                Reply::Str("isa".to_owned()),
+                Reply::Str("wasm".to_owned()),
+            ]);
+        }
+    }
+    assert_eq!(
+        CompileCaseRequest::decode_reply(&Reply::Map(centries)).unwrap(),
+        compile_req
+    );
+
+    let mut bad_targets = Vec::new();
+    let Reply::Map(orig) = compile_req.encode_reply().unwrap() else {
+        panic!("expected map");
+    };
+    for (k, v) in orig {
+        if k == "targets" {
+            bad_targets.push((k, Reply::List(vec![Reply::Int(1)])));
+        } else {
+            bad_targets.push((k, v));
+        }
+    }
+    assert!(matches!(
+        CompileCaseRequest::decode_reply(&Reply::Map(bad_targets)),
+        Err(ProtocolError::UnexpectedType {
+            field: "targets",
+            ..
+        })
+    ));
+}
