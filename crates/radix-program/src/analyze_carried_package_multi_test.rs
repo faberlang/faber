@@ -7,7 +7,7 @@ use radix_module::driver::Config;
 use std::fs;
 
 fn render(unit: &AnalyzedModule) -> String {
-    radix_module::driver::emit_from_analyzed(&unit.hir, &unit.types, &unit.interner)
+    radix_format::emit_from_analyzed(&unit.hir, &unit.types, &unit.interner)
         .expect("emit analyzed unit")
         .code
 }

@@ -16,6 +16,7 @@ radix-ir-cache = { path = "../radix-ir-cache", default-features = false }
 # runner or FMIR leaves through this dependency.
 radix-module = { path = "../radix-module", default-features = false }
 radix-program-core = { path = "../radix-program-core", default-features = false }
+radix-services = { path = "../radix-services", default-features = false }
 # S-B2: the single module-naming policy (sanitize_rust_module_ident) lives in
 # the shared codegen leaf so the package module tree and the Rust backend's
 # use-line segments derive from one definition.
@@ -25,17 +26,6 @@ radix-codegen-shared = { path = "../radix-codegen-shared" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1"
 toml = "1.1.2"
-# RP5: the moved package-MIR/FMIR subset consumes the FMIR codec and schema
-# types directly (image construction/loading, route decisions, test support).
-radix-mir-fmir = { path = "../radix-mir-fmir", optional = true }
-# Phase D: package MIR names its MIR core, HIR→MIR lowering, runner and LLVM
-# emit surfaces at their owning leaf crates instead of through the module
-# driver's MIR re-export. Each is admitted by the same feature that admits the
-# matching radix-module leaf, so target-only lanes keep their small graph.
-radix-mir = { path = "../radix-mir", optional = true }
-radix-mir-lower = { path = "../radix-mir-lower", optional = true }
-radix-mir-values = { path = "../radix-mir-values", optional = true }
-radix-mir-clif = { path = "../radix-mir-clif", optional = true }
 # Phase D: package analysis names semantic-owned import identities at their
 # owning leaf crate instead of through `radix_module::driver`.
 radix-semantic = { path = "../radix-semantic" }
@@ -51,16 +41,25 @@ handroll = { path = "../handroll" }
 postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
 
 radix-hir-fhir = { path = "../radix-hir-fhir", optional = true }
+tempfile = { version = "3", optional = true }
 
 [dev-dependencies]
 zstd = { version = "0.13", default-features = false }
 radix-browser-compute = { path = "../radix-browser-compute" }
+radix-format = { path = "../radix-format" }
 radix-hir = { path = "../radix-hir" }
 wasmparser = "0.261"
 radix-hir-fhir = { path = "../radix-hir-fhir" }
 radix-kir = { path = "../radix-kir" }
 radix-kir-lower = { path = "../radix-kir-lower" }
 radix-kir-oracle = { path = "../radix-kir-oracle" }
+radix-mir = { path = "../radix-mir" }
+radix-mir-clif = { path = "../radix-mir-clif" }
+radix-mir-fmir = { path = "../radix-mir-fmir" }
+radix-mir-lower = { path = "../radix-mir-lower" }
+radix-mir-values = { path = "../radix-mir-values" }
+radix-program-mir = { path = "../radix-program-mir" }
+radix-services = { path = "../radix-services" }
 # Build-time `praefixum` evaluation runs the lowered MIR on the Cranelift JIT in this process, which
 # needs the runtime's symbols and host calls. This crate never links a `runtime/*` crate, so its
 # tests take them from the product that does; the dev-dependency cycle back to this crate is
@@ -76,6 +75,7 @@ wat = "1"
 
 [features]
 private-tests = []
+test-support = ["dep:tempfile"]
 # Feature names mirror faber's target features exactly (delivery RP1) so later
 # moved modules keep their cfg gates. Each forwards to the same radix feature;
 # the U8 axes (runner/device) stay independent of every target leaf.
@@ -88,23 +88,20 @@ full-targets = [
     "mir-clif",
     "device",
 ]
-# Package MIR owns FMIR image assembly and runtime routes. Keep this edge
-# conditional so target-only lanes retain their minimal radix-module graph.
+# Package MIR lives in `radix-program-mir`; `package-mir` keeps the matching
+# module/cache features aligned for callers that build package MIR above us.
 package-mir = [
     "radix-module/mir-core",
     "radix-program-core/package-mir",
     "radix-ir-cache/package-mir",
-    "dep:radix-mir-fmir",
-    "dep:radix-mir",
-    "dep:radix-mir-lower",
-    "dep:radix-mir-values",
+    "radix-services/mir-core",
 ]
-hir-faber = ["radix-module/hir-faber", "radix-program-core/hir-faber"]
-hir-fhir = ["radix-module/hir-fhir", "radix-program-core/hir-fhir", "radix-ir-cache/hir-fhir", "dep:radix-hir-fhir"]
-mir-fmir = ["package-mir", "radix-module/mir-fmir"]
-mir-metal = ["radix-module/mir-metal"]
-mir-clif = ["package-mir", "radix-module/mir-clif", "radix-program-core/mir-clif", "dep:radix-mir-clif", "dep:radix-mir-values"]
-device = ["package-mir", "radix-module/device", "radix-ir-cache/device"]
+hir-faber = ["radix-module/hir-faber", "radix-program-core/hir-faber", "radix-services/hir-faber"]
+hir-fhir = ["radix-module/hir-fhir", "radix-program-core/hir-fhir", "radix-ir-cache/hir-fhir", "radix-services/hir-fhir", "dep:radix-hir-fhir"]
+mir-fmir = ["package-mir", "radix-module/mir-fmir", "radix-services/mir-fmir"]
+mir-metal = ["radix-module/mir-metal", "radix-services/mir-metal"]
+mir-clif = ["package-mir", "radix-module/mir-clif", "radix-program-core/mir-clif", "radix-services/mir-clif"]
+device = ["package-mir", "radix-module/device", "radix-ir-cache/device", "radix-services/device"]
 
 [lints]
 workspace = true

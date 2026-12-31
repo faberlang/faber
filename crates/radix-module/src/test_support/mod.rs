@@ -22,6 +22,25 @@ pub mod loose_parts;
 /// Synthetic fixture entry point owned by [`loose_parts`], not a replacement for source analysis.
 pub use loose_parts::generate_from_loose_parts;
 
+/// Thread-local library-home override for tests in `radix-module` and `radix-services`.
+#[doc(hidden)]
+pub mod library_home_test_support {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+
+    thread_local! {
+        static OVERRIDE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    pub fn get_thread_library_home() -> Option<PathBuf> {
+        OVERRIDE.with(|cell| cell.borrow().clone())
+    }
+
+    pub fn set_thread_library_home(path: Option<PathBuf>) -> Option<PathBuf> {
+        OVERRIDE.with(|cell| cell.replace(path))
+    }
+}
+
 use crate::CompileResult;
 use crate::codegen::Target;
 use crate::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticId};

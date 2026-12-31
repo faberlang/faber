@@ -72,10 +72,19 @@ pub mod module {
     /// ABI, verification, import-interface, intrinsic, locale, kernel, provenance, runtime,
     /// diagnostic, and CLI-descriptor contracts. Follow each namespace to its owning API;
     /// importing these models does not run their phases or validate caller-constructed data.
+    /// Module driver, analysis, and (when `hir-faber` is enabled) checked Faber re-emission.
+    pub mod driver {
+        #[cfg(feature = "hir-faber")]
+        pub use radix_format as faber_format;
+        #[cfg(feature = "hir-faber")]
+        pub use radix_format::{
+            FaberReemitResult, emit_from_analyzed, reemit_faber, reemit_faber_test_section,
+        };
+        pub use radix_module::driver::*;
+    }
     pub use radix_module::{
-        abi, builtins, cli_descriptor, codegen, diagnostics, driver, file_interface, hir,
-        intrinsics, kernel, lexer, live_tuus_cursor, locale, parser, runtime_contract, semantic,
-        syntax,
+        abi, builtins, cli_descriptor, codegen, diagnostics, file_interface, hir, intrinsics,
+        kernel, lexer, live_tuus_cursor, locale, parser, runtime_contract, semantic, syntax,
     };
 }
 
@@ -131,10 +140,21 @@ pub mod program {
     /// [`radix_module`]; re-exporting them here does not change their path/string behavior.
     pub use radix_module::{CompileResult, Compiler};
     /// Package MIR linking, arena remapping, validation, image, and runner APIs in
-    /// `radix_program::mir`. Individual consumers remain gated by their own features and
+    /// `radix_program_mir`. Individual consumers remain gated by their own features and
     /// capabilities; exposing this namespace alone is not permission to execute an image.
     #[cfg(any(feature = "mir-fmir", feature = "mir-clif", feature = "device"))]
-    pub use radix_program::mir;
+    pub use radix_program_mir as mir;
+    /// Package compilation dispatch, output carriers, and CLIF package emission.
+    pub mod emit {
+        pub use radix_program::emit::*;
+        #[cfg(feature = "mir-clif")]
+        pub use radix_program_mir::emit::{
+            TimedClifCompile, compile_file_clif, compile_package_clif,
+            compile_package_clif_with_arguments,
+            compile_package_clif_with_arguments_and_host_mir_cache,
+            compile_package_clif_with_timing,
+        };
+    }
     /// Package inputs and graph/metadata/dispatch namespaces owned by [`radix_program`].
     /// `PackageFile` keeps parsed source with its interner, reader context, and bindings;
     /// `LibraryImportBinding` identifies a resolved source import, not an emitted artifact.
@@ -143,7 +163,7 @@ pub mod program {
     /// `emit` for product callbacks, and the other namespaces for discovery and graph policy.
     pub use radix_program::{
         LibraryImportBinding, PYTHON_ENTRY_FILE, PackageFile, analyze, artifact_plan, discovery,
-        emit, file_interface, frontmatter, import_graph, ir_cache, library, lockfile, manifest,
+        file_interface, frontmatter, import_graph, ir_cache, library, lockfile, manifest,
         member_path, modules, paths, qualify, route_table, source_files, test_list, test_plan,
         test_sections, test_source_filter,
     };
@@ -181,8 +201,8 @@ pub mod services {
         compile_cli_source_with_locale_pack, resolve_package_mode, should_treat_as_package,
     };
     /// Validated prepared AIR documents, including the unavailable fallback.
-    pub use radix_module::services::air_validation;
-    /// Requests, result carriers, and service functions owned by [`radix_module::services`].
+    pub use radix_services::air_validation;
+    /// Requests, result carriers, and service functions owned by [`radix_services`].
     ///
     /// Check/verify results carry diagnostics; inspections can return phase-local payloads and
     /// separate error strings. Migration helpers return edited source rather than writing it.
@@ -195,7 +215,7 @@ pub mod services {
     /// features and the selected command surface; the unsuffixed query uses the developer-command
     /// surface. Do not infer build, run, or package support from discovery order or file
     /// extensions.
-    pub use radix_module::services::{
+    pub use radix_services::{
         BuildCommand, CheckCommand, CheckDiagnosticsResult, CheckedDocumentInspection,
         CheckedTestSectionInspection, DiagnosticMode, EmitCommand, MigrateOptions, MigrateResult,
         MigrationEntry, MigrationPassFn, MigrationSectionContext, MigrationSelection,
@@ -217,7 +237,7 @@ pub mod services {
     };
     /// Schema-1 LIR document emission and stamped `--cache` refresh, available with `lir`.
     #[cfg(feature = "lir")]
-    pub use radix_module::services::{
+    pub use radix_services::{
         PORTABLE_LIR_LAYOUT_VERSION, PortableLirError, PortableLirOutput, PortableLirProfile,
         PortableLirProgramOutput, emit_portable_lir_document,
         emit_portable_lir_document_with_diagnostics, emit_portable_lir_document_with_format,
@@ -231,7 +251,7 @@ pub mod services {
     /// Analyzed-source AIR inspection plus schema-1 document emission / `--cache`
     /// refresh, available with `device`. Never executes the program.
     #[cfg(feature = "device")]
-    pub use radix_module::services::{
+    pub use radix_services::{
         PortableAirOutput, StandaloneAirEmission, air_output_for_source,
         air_output_for_source_with_config, emit_portable_air_document,
         emit_portable_air_document_with_evidence, emit_standalone_air_document,
@@ -239,10 +259,10 @@ pub mod services {
         refresh_portable_air_cache,
     };
     /// Portable S-expression HIR document emission, cache refresh, verification,
-    /// and debug payload services from [`radix_module::services`], available
+    /// and debug payload services from [`radix_services`], available
     /// with `hir-fhir`.
     #[cfg(feature = "hir-fhir")]
-    pub use radix_module::services::{
+    pub use radix_services::{
         PortableHirOutput, PortableHirVerifyFailure, PreparedPortableHirArtifact,
         PreparedPortableHirBfabDocument, PreparedPortableHirPackageDocument,
         PreparedPortableHirPackageWithWireDigests, adapt_decoded_hir_host_floats,
@@ -267,11 +287,11 @@ pub mod services {
         verify_portable_hir_cache,
     };
     /// Analyzed-source MIR inspection and output reflection serialization from
-    /// [`radix_module::services`], available with `mir-core`. MIR inspection returns text or
+    /// [`radix_services`], available with `mir-core`. MIR inspection returns text or
     /// error strings after analysis/lowering; reflection returns `Ok(None)` when the output
     /// has no reflection data and an error if serialization fails. Neither executes the program.
     #[cfg(feature = "mir-core")]
-    pub use radix_module::services::{
+    pub use radix_services::{
         mir_output_for_source, mir_output_for_source_with_arena, mir_output_for_source_with_config,
         output_reflection_json,
     };

@@ -1934,9 +1934,12 @@ version = "0.84.0"
 dependencies = [
  "faber",
  "radix-browser-compute",
+ "radix-format",
  "radix-kir",
  "radix-module",
  "radix-program",
+ "radix-program-mir",
+ "radix-services",
 ]
 
 [[package]]
@@ -2145,6 +2148,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "radix-format"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-lexer",
+ "radix-module",
+ "radix-parser",
+ "radix-syntax",
+ "radix-types",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "radix-hir"
 version = "0.84.0"
 dependencies = [
@@ -2202,6 +2221,7 @@ name = "radix-ide"
 version = "0.84.0"
 dependencies = [
  "radix-module",
+ "radix-services",
 ]
 
 [[package]]
@@ -2226,6 +2246,7 @@ dependencies = [
  "radix-module",
  "radix-program-core",
  "radix-semantic-core",
+ "radix-services",
  "radix-types",
  "serde",
  "serde_json",
@@ -2347,6 +2368,7 @@ dependencies = [
  "radix-module",
  "radix-parser",
  "radix-program",
+ "radix-program-mir",
  "radix-runtime-contract",
  "radix-semantic",
  "radix-target",
@@ -2651,6 +2673,7 @@ dependencies = [
  "radix-air-bridge",
  "radix-codegen-shared",
  "radix-diagnostics",
+ "radix-format",
  "radix-hir",
  "radix-hir-faber",
  "radix-hir-fhir",
@@ -2669,8 +2692,10 @@ dependencies = [
  "radix-mir-values",
  "radix-parser",
  "radix-program",
+ "radix-program-mir",
  "radix-runtime-contract",
  "radix-semantic",
+ "radix-services",
  "radix-sexp",
  "radix-syntax",
  "radix-target",
@@ -2705,6 +2730,7 @@ dependencies = [
  "proba",
  "radix-browser-compute",
  "radix-codegen-shared",
+ "radix-format",
  "radix-hir",
  "radix-hir-fhir",
  "radix-ir-cache",
@@ -2718,7 +2744,9 @@ dependencies = [
  "radix-mir-values",
  "radix-module",
  "radix-program-core",
+ "radix-program-mir",
  "radix-semantic",
+ "radix-services",
  "radix-types",
  "serde",
  "serde_json",
@@ -2745,6 +2773,40 @@ dependencies = [
  "radix-types",
  "serde",
  "serde_json",
+ "toml",
+ "zstd",
+]
+
+[[package]]
+name = "radix-program-mir"
+version = "0.1.0"
+dependencies = [
+ "faber",
+ "handroll",
+ "postcard",
+ "proba",
+ "radix-codegen-shared",
+ "radix-format",
+ "radix-hir",
+ "radix-hir-fhir",
+ "radix-ir-cache",
+ "radix-kir",
+ "radix-kir-lower",
+ "radix-kir-oracle",
+ "radix-mir",
+ "radix-mir-clif",
+ "radix-mir-fmir",
+ "radix-mir-lower",
+ "radix-mir-values",
+ "radix-module",
+ "radix-program",
+ "radix-program-core",
+ "radix-semantic",
+ "radix-services",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "tempfile",
  "toml",
  "zstd",
 ]
@@ -2887,6 +2949,34 @@ dependencies = [
  "radix-target",
  "radix-types",
  "serde_json",
+]
+
+[[package]]
+name = "radix-services"
+version = "0.84.0"
+dependencies = [
+ "faber",
+ "faber-leaf-routes",
+ "handroll",
+ "postcard",
+ "radix-diagnostics",
+ "radix-format",
+ "radix-hir",
+ "radix-hir-fhir",
+ "radix-lexer",
+ "radix-lir",
+ "radix-lir-lower",
+ "radix-mir",
+ "radix-module",
+ "radix-parser",
+ "radix-semantic",
+ "radix-sexp",
+ "radix-syntax",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]

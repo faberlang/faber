@@ -36,7 +36,8 @@
 //! caught here. Sessions and interface caches are run-scoped, with no persistent package cache.
 
 #[path = "analyze_carried.rs"]
-pub(crate) mod analyze_carried;
+#[doc(hidden)]
+pub mod analyze_carried;
 #[doc(hidden)]
 pub use analyze_carried::link_snapshot_entry;
 #[cfg(feature = "hir-fhir")]
@@ -317,7 +318,8 @@ impl AnalyzedProgram {
     /// Mutable counterpart of `node_by_path`, with the same exact-path lookup.
     /// Keep the node's module identity and companion analysis state coherent
     /// when editing it; the map key is borrowed and cannot be changed here.
-    pub(crate) fn node_by_path_mut(
+    #[doc(hidden)]
+    pub fn node_by_path_mut(
         &mut self,
         path: &Path,
     ) -> Option<(&ModuleId, &mut AnalyzedProgramNode)> {
@@ -395,50 +397,7 @@ pub struct AnalyzedProgramNode {
     pub locale_pack: Option<radix_module::locale::LocalePack>,
 }
 
-/// Product manifest validation callback, invoked before source loading.
-///
-/// Receives the discovered spec and returns `Ok(())` only if the product accepts
-/// it. The Faber callback also rejects unknown product fields and missing
-/// previously discovered manifests; compiler-view parsing happens separately.
-///
-/// # Errors
-/// Return the manifest diagnostic on rejection. The loader forwards it as a
-/// one-element error vector and does not continue loading sources.
-pub type ManifestValidator = fn(&PackageSpec) -> Result<(), Box<Diagnostic>>;
-
-/// Construct a resolver from effective configuration and the package root.
-///
-/// The product callback owns library-home policy, workspace probing, and lock
-/// setup. Analysis uses the returned resolver throughout the run and retains a
-/// clone in the resulting program for downstream linking. It is called after
-/// effective reader selection and discovery by the path-based entry points;
-/// callers of spec-based entry points supply a resolver directly instead.
-///
-/// # Errors
-/// Return resolver/configuration diagnostics when setup cannot proceed. Analysis
-/// forwards them unchanged and does not load the package graph.
-pub type LibraryResolverForPackage = fn(&Config, &Path) -> Result<LibraryResolver, Vec<Diagnostic>>;
-
-/// Product callbacks separating package analysis from product configuration policy.
-///
-/// The production Faber adapter is `faber_analysis_seams` in its package module.
-/// Callers supply these function pointers explicitly; callbacks may read product
-/// configuration or installed data. Supplying a no-op validator changes what is
-/// checked, not the compiler's own source and import validation.
-#[derive(Clone, Copy)]
-pub struct AnalysisSeams {
-    /// Load the selected reader pack for an input path and optional locale name.
-    /// `Ok(None)` supplies no pack; per-file/library loading determines whether
-    /// that is an allowed fallback or a missing declared locale error. The path
-    /// anchors reader/package selection; `Some(name)` requests a declared locale,
-    /// whereas `None` lets the callback apply its default selection policy.
-    pub locale_loader: LocaleLoader,
-    /// Apply product-view validation before compiler-view manifest loading.
-    pub manifest_validator: ManifestValidator,
-    /// Prepare library resolution after effective-config and package discovery.
-    /// Spec-based entry points instead use their explicit resolver argument.
-    pub resolver_for_package: LibraryResolverForPackage,
-}
+pub use radix_program_core::{AnalysisSeams, LibraryResolverForPackage, ManifestValidator};
 
 /// Discover and analyze a production package graph without emitting artifacts.
 ///
@@ -1840,8 +1799,8 @@ fn analyze_package_spec_with_captures(
                     is_evaluated_shadow,
                 )
             });
-            let deferred = crate::mir::praefixum_link::evaluate_deferred_module(
-                &crate::mir::praefixum_link::DeferredLink {
+            let deferred = crate::deferred_comptime::evaluate_deferred_module(
+                &crate::deferred_comptime::DeferredLink {
                     spec: &spec,
                     imports: &imports,
                     nodes: deferred_nodes,

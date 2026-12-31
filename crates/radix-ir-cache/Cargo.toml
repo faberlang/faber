@@ -18,6 +18,7 @@ radix-mir-lower = { path = "../radix-mir-lower", optional = true }
 radix-module = { path = "../radix-module", default-features = false }
 radix-program-core = { path = "../radix-program-core", default-features = false }
 radix-semantic-core = { path = "../radix-semantic-core" }
+radix-services = { path = "../radix-services", default-features = false }
 radix-types = { path = "../radix-types" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1"
@@ -31,4 +32,4 @@ tempfile = "3"
 default = []
 hir-fhir = ["radix-module/hir-fhir", "radix-program-core/hir-fhir", "dep:radix-hir-fhir"]
 package-mir = ["radix-module/mir-core", "radix-program-core/package-mir", "dep:radix-mir", "dep:radix-mir-lower"]
-device = ["package-mir", "radix-module/device"]
+device = ["package-mir", "radix-module/device", "radix-services/device"]

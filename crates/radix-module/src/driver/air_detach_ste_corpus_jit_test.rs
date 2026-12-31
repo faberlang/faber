@@ -35,7 +35,7 @@ fn air_detach_ste_gradients_corpus_case_runs_on_clif_jit() {
             None,
             Default::default(),
             Some(analysis),
-            radix_program::mir::DeviceSelection::Cpu,
+            radix_program_mir::DeviceSelection::Cpu,
             Default::default(),
             false,
             Default::default(),

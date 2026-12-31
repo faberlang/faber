@@ -187,7 +187,7 @@ test \"bad arg type\" {
 #[test]
 fn expression_bodies_and_suite_hooks_collect_ast_spans() {
     use crate::ast_spans::AstSpanFacts;
-    use radix_module::services::inspect_diagnostics_for_source_without_discovery;
+    use radix_services::inspect_diagnostics_for_source_without_discovery;
 
     let source = include_str!("../../radix-lsp/src/fixtures/expression_spans.fab");
     let inspection = inspect_diagnostics_for_source_without_discovery(

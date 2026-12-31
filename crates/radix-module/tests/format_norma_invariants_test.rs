@@ -1,7 +1,8 @@
 //! Regression tests for formatter invariant gates (`E0046`, `E0048`, `E0049`)
 //! across `preserve`, `canonical`, `compact`, and `common` styles (issue #96).
 
-use radix_module::driver::{Config, FormatStyle, Session, reemit_faber};
+use radix_format::reemit_faber;
+use radix_module::driver::{Config, FormatStyle, Session};
 use radix_module::locale::{LocalePack, workspace_locale_pack_path};
 use std::path::PathBuf;
 

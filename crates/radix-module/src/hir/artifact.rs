@@ -425,7 +425,8 @@ pub fn reconstruct_package_unit_with_external_defs(
 ///
 /// Returns `HirArtifactError::MalformedSnapshot` if a unit or provider type snapshot cannot be
 /// rebuilt. Other integrity failures must have been caught by the caller's decode step.
-pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<AnalyzedModule, HirArtifactError> {
+#[doc(hidden)]
+pub fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<AnalyzedModule, HirArtifactError> {
     reconstruct_unit_with_kernel_facts(artifact, &[])
 }
 

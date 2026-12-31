@@ -1,7 +1,8 @@
 //! Formatting/conversion round-trip and Cranelift JIT execution coverage for
 //! `open '<route>' [(opener)]` (`aperi`) and direct-return `call '<route>' [(opener)]` (`ad`).
 
-use radix_module::driver::{Config, FormatStyle, ModuleCompileRequest, Session, compile, reemit_faber};
+use radix_format::reemit_faber;
+use radix_module::driver::{Config, FormatStyle, ModuleCompileRequest, Session, compile};
 use radix_module::locale::{LocalePack, workspace_locale_pack_path};
 #[cfg(feature = "mir-clif")]
 use radix_module::{ClifEngine, Output, Target};

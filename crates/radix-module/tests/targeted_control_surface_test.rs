@@ -15,8 +15,9 @@
 use std::path::{Path, PathBuf};
 
 use radix_diagnostics::DiagnosticId;
+use radix_format::reemit_faber;
 use radix_module::codegen::{Target as CodegenTarget, generate_from_analyzed};
-use radix_module::driver::{AnalyzeRequest, Config, FormatStyle, Session, analyze_source, reemit_faber};
+use radix_module::driver::{AnalyzeRequest, Config, FormatStyle, Session, analyze_source};
 use radix_module::locale::{KeywordSurface, LocalePack, workspace_locale_pack_path};
 use radix_module::{ClifEngine, Output, Target};
 
@@ -179,7 +180,7 @@ fn targeted_control_surface_test() {
             .expect("runtime symbols")
             .clone();
         if case_name.starts_with("targeted-continue-") {
-            // `radix_program::emit::compile_package_clif` currently calls `emit_jit` without
+            // `radix_program_mir::emit::compile_package_clif` currently calls `emit_jit` without
             // the host-tensor device route; run the tensor + `thread lane` cases through
             // `radix_module::driver::compile` (which calls `emit_jit_with_device`) with
             // explicit runtime assertions for the exact `+++ text stdout` values.
@@ -226,7 +227,7 @@ fn targeted_control_surface_test() {
             .with_library_home(library_home)
             .with_clif_engine(ClifEngine::Jit(runtime));
         let seams = faber_cli::package::mir::faber_mir_seams();
-        let result = radix_program::emit::compile_package_clif(&config, &full_path, &seams);
+        let result = radix_program_mir::emit::compile_package_clif(&config, &full_path, &seams);
         assert!(
             result.success(),
             "CLIF compile failed for {case_name}: {:?}",

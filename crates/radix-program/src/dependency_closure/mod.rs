@@ -92,7 +92,3 @@ mod tests;
 #[cfg(test)]
 #[path = "dependency_closure_regressions_test.rs"]
 mod regression_tests;
-
-#[cfg(all(test, feature = "package-mir"))]
-#[path = "dependency_closure_compare_test.rs"]
-mod compare_tests;

@@ -1010,7 +1010,7 @@ fn prebuilt_installation_updates_from_its_release_with_the_full_verifier() {
     assert_eq!(lifted, b"+++ faber\nmain { print 42 }\n");
     #[cfg(feature = "hir-fhir")]
     {
-        let document = radix_module::services::emit_portable_hir_document(
+        let document = radix_services::emit_portable_hir_document(
             &faber_cli::package::product_locale_base(),
             "lifted.fab",
             std::str::from_utf8(&lifted).unwrap(),

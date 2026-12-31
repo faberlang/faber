@@ -106,7 +106,8 @@ pub use radix_codegen_shared::{
 ///
 /// The issue carries the shared `_not_yet` suffix, once, so a caller passes the
 /// unsuffixed slug.
-pub(crate) fn not_yet(message: impl Into<String>, issue: &'static str) -> CodegenError {
+#[doc(hidden)]
+pub fn not_yet(message: impl Into<String>, issue: &'static str) -> CodegenError {
     CodegenError::not_yet(message, vec![DiagnosticArg::new("issue", issue)])
 }
 

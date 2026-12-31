@@ -50,7 +50,7 @@ use radix_module::driver::{
 use radix_module::hir::HirItemKind;
 use radix_module::hir::serialize::from_analyzed;
 use radix_module::semantic::deprecated_io::CONSOLE;
-use radix_module::services::validate_analyzed_for_portable_hir;
+use radix_services::validate_analyzed_for_portable_hir;
 
 use super::digest::{PayloadDigest, Sha256Hex};
 use super::exact_hit::PackageRouteKind;

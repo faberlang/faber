@@ -7,7 +7,7 @@ use radix_module::driver::{
     AnalyzedModule, CarriedProviderUnit, Config, Session, portable_hir_payload_digest, split_frontmatter,
 };
 use radix_module::program::compile::analyze_prepared_program_name;
-use radix_module::services::{
+use radix_services::{
     adapt_decoded_hir_host_floats, encode_portable_hir_document, encode_portable_hir_package_document,
     encode_portable_hir_package_document_compact, encode_portable_hir_package_document_with_omitted_providers,
     encode_portable_hir_package_document_with_omitted_providers_compact, prepare_portable_hir_package_document,

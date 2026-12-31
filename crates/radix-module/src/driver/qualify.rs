@@ -441,7 +441,8 @@ fn qualify_unit_pipeline(
 #[cfg(feature = "hir-fhir")]
 /// Apply only the host-float adaptation to portable HIR and its carried providers.
 /// Device callables retain their original arithmetic policy.
-pub(crate) fn widen_portable_host_floats(unit: &mut AnalyzedModule, config: &Config) {
+#[doc(hidden)]
+pub fn widen_portable_host_floats(unit: &mut AnalyzedModule, config: &Config) {
     use crate::hir::{DefId, HirItemKind};
     use handroll::{FxHashMap, FxHashSet};
     type Shared = std::sync::Arc<std::sync::Mutex<ProviderUnit>>;

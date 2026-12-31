@@ -18,8 +18,8 @@ use radix_module::codegen::Target;
 use radix_module::diagnostics::{Diagnostic, DiagnosticId};
 use radix_module::driver::{Config, LocalePackLoader};
 use radix_module::locale::LocalePack;
-use radix_module::services::emit_portable_hir_document_with_host_float_widen;
 use radix_module::syntax::GenericParamKind;
+use radix_services::emit_portable_hir_document_with_host_float_widen;
 use radix_types::numeric_width::{NumericWidth, numerus_integer_width};
 use radix_types::{
     BitsWidth, DefId, GenericWitness, IndexExpr, Primitive, RuntimeExtentId, Type, TypeTable,

@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 # Private compiler workspace (local org layout). Not published with this crate.
-radix = { path = "../radix", default-features = false }
+radix = { path = "../radix", default-features = false, features = ["hir-fhir"] }
 radix-program = { path = "../radix-program", default-features = false, features = ["hir-fhir"] }
 radix-lsp = { path = "../radix-lsp" }
 radix-mcp = { path = "../radix-mcp" }

@@ -79,11 +79,8 @@ fn release_skill_examples_check() {
         for source in examples(&text) {
             let file = root.join(format!("example-{count}.fab"));
             std::fs::write(&file, &source).expect("example");
-            let result = radix_module::services::check_diagnostics_for_source(
-                file.to_str().expect("UTF-8 path"),
-                &source,
-                false,
-            );
+            let result =
+                radix_services::check_diagnostics_for_source(file.to_str().expect("UTF-8 path"), &source, false);
             assert!(result.success, "{}: {:?}", path.display(), result.diagnostics);
             count += 1;
         }

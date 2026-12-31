@@ -1,6 +1,7 @@
 //! End-to-end re-emission, revalidation, and idempotence tests for `FormatStyle::Common`.
 
-use radix_module::driver::{Config, FormatStyle, Session, reemit_faber};
+use radix_format::reemit_faber;
+use radix_module::driver::{Config, FormatStyle, Session};
 use radix_module::locale::{LocalePack, workspace_locale_pack_path};
 
 fn format_with_style_once(source: &str, locale: &str, style: FormatStyle) -> String {

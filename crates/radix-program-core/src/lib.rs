@@ -223,6 +223,28 @@ pub fn is_cacheable_plain_host_library_mir(
         })
 }
 
+/// Product manifest validation callback, invoked before source loading.
+pub type ManifestValidator =
+    fn(&crate::discovery::PackageSpec) -> Result<(), Box<radix_module::diagnostics::Diagnostic>>;
+
+/// Construct a resolver from effective configuration and the package root.
+pub type LibraryResolverForPackage =
+    fn(
+        &radix_module::driver::Config,
+        &std::path::Path,
+    ) -> Result<crate::library::LibraryResolver, Vec<radix_module::diagnostics::Diagnostic>>;
+
+/// Product callbacks separating package analysis from product configuration policy.
+#[derive(Clone, Copy)]
+pub struct AnalysisSeams {
+    /// Load the selected reader pack for an input path and optional locale name.
+    pub locale_loader: crate::library::LocaleLoader,
+    /// Apply product-view validation before compiler-view manifest loading.
+    pub manifest_validator: ManifestValidator,
+    /// Prepare library resolution after effective-config and package discovery.
+    pub resolver_for_package: LibraryResolverForPackage,
+}
+
 /// Optional test-only file-read observer hook (no-op unless installed by tests).
 #[doc(hidden)]
 pub mod read_observer {

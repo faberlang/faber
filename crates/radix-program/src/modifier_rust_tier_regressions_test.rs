@@ -29,7 +29,7 @@ use radix_module::codegen::Target;
 use radix_module::diagnostics::{Diagnostic, DiagnosticId};
 use radix_module::driver::{Config, LocalePackLoader};
 use radix_module::locale::LocalePack;
-use radix_module::services::emit_portable_hir_document_with_host_float_widen;
+use radix_services::emit_portable_hir_document_with_host_float_widen;
 use radix_types::{DefId, FuncSig, Primitive, Type, TypeId, TypeTable};
 use std::fs;
 use std::path::PathBuf;

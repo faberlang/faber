@@ -8,7 +8,7 @@ use std::process::{Command, Output};
 
 use radix_module::codegen::Target;
 use radix_module::driver::DeviceMode;
-use radix_module::services::{BuildCommand, DiagnosticMode};
+use radix_services::{BuildCommand, DiagnosticMode};
 
 use crate::test_support::test_temp_dir;
 

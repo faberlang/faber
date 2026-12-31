@@ -13,7 +13,7 @@ use radix_hir::HirItemKind;
 use radix_module::codegen::Target;
 use radix_module::driver::{Config, LocalePackLoader};
 use radix_module::locale::LocalePack;
-use radix_module::services::{DiagnosticMode, emit_portable_hir_document_with_host_float_widen};
+use radix_services::{DiagnosticMode, emit_portable_hir_document_with_host_float_widen};
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -176,7 +176,7 @@ fn run_single_case_in_child(case: &str) {
         None,
         faber_cli::package::KernelPolicy::default(),
         Some((config, diag_pack)),
-        radix_program::mir::DeviceSelection::Cpu,
+        radix_program_mir::DeviceSelection::Cpu,
         faber_cli::package::mir::CpuDeviceShape::default(),
         false,
         faber_cli::package::HostRunRouting::default(),

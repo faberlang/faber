@@ -37,7 +37,8 @@ use radix_types::{AppliedArg, Type, TypeId, TypeTable};
 ///
 /// Panics if a type ID followed while reconciling a registered form is outside `types`.
 #[doc(hidden)]
-pub(crate) fn normalize_presentation_witnesses(
+#[doc(hidden)]
+pub fn normalize_presentation_witnesses(
     hir: &radix_hir::HirModule,
     presentation: &mut radix_hir::HirPresentation,
     types: &TypeTable,

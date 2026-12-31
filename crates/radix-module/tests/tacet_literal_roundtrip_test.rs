@@ -1,7 +1,8 @@
 //! Formatting and locale-conversion round-trip coverage for `pass` (`tacet`)
 //! in value positions (`Preserve`, `Canonical`, `Compact`, and `en` ↔ `la`).
 
-use radix_module::driver::{Config, FormatStyle, Session, reemit_faber};
+use radix_format::reemit_faber;
+use radix_module::driver::{Config, FormatStyle, Session};
 use radix_module::locale::{LocalePack, workspace_locale_pack_path};
 
 fn load_pack(locale: &str) -> LocalePack {

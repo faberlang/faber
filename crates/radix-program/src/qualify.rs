@@ -49,7 +49,8 @@ use radix_types::{CLOSURE_LIFT_DEF_ID_BASE, USER_DEF_ID_BASE};
 /// Returns one `PKG001` / `contract_target_mismatch` per rejecting unit, in node-map order,
 /// preserving the selected class span and attributing it to that unit's path.
 /// No program state is changed; an empty set of mismatches returns `Ok(())`.
-pub(crate) fn require_contract_execution_targets(
+#[doc(hidden)]
+pub fn require_contract_execution_targets(
     program: &AnalyzedProgram,
     target: radix_module::codegen::Target,
 ) -> Result<(), Vec<Diagnostic>> {
@@ -1232,7 +1233,8 @@ pub fn qualify_program(
 
 /// Derive a module-local qualification config carrying the reader resolved for
 /// `node`, falling back to the package reader and then to `config`.
-fn node_qualify_config(
+#[doc(hidden)]
+pub fn node_qualify_config(
     config: &Config,
     node_locale_pack: Option<&radix_module::locale::LocalePack>,
     program_locale_pack: Option<&radix_module::locale::LocalePack>,
@@ -1323,8 +1325,8 @@ fn evaluate_deferred_sites(
         // Release the node borrow before linking against the entire graph. Only a fully evaluated
         // clone replaces this node; other successfully evaluated dependencies remain available.
         let mut analysis = node.analysis.clone();
-        let evaluated = crate::mir::praefixum_link::evaluate_deferred_module(
-            &crate::mir::praefixum_link::DeferredLink {
+        let evaluated = crate::deferred_comptime::evaluate_deferred_module(
+            &crate::deferred_comptime::DeferredLink {
                 spec: &program.spec,
                 imports: &program.imports,
                 nodes: &program.nodes,
@@ -1356,7 +1358,3 @@ fn evaluate_deferred_sites(
 #[cfg(test)]
 #[path = "qualify_test.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "qualify_locale_test.rs"]
-mod locale_tests;

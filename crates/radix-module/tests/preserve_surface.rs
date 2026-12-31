@@ -1,4 +1,5 @@
-use radix_module::driver::{Config, FormatStyle, Session, reemit_faber};
+use radix_format::reemit_faber;
+use radix_module::driver::{Config, FormatStyle, Session};
 use radix_module::locale::{LocalePack, workspace_locale_pack_path};
 
 fn format(source: &str, style: FormatStyle) -> String {

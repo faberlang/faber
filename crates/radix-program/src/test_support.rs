@@ -28,7 +28,7 @@ use radix_module::driver::Config;
 use crate::analyze::AnalysisSeams;
 use crate::discovery::PackageSpec;
 use crate::library::{LibraryResolver, LockedLibraryPackage};
-#[cfg(feature = "package-mir")]
+#[cfg(all(test, feature = "package-mir"))]
 use crate::mir::{DeviceManifestConfig, MirSeams, PreparedPackageMir};
 
 /// Serializes tests that observe the process-wide library cache-hit counters.
@@ -36,7 +36,7 @@ use crate::mir::{DeviceManifestConfig, MirSeams, PreparedPackageMir};
 /// The portable-HIR and portable-MIR hit counters are global to this crate's test
 /// binary, so every test that resets or asserts on either one holds this single
 /// lock; separate locks would let two such tests run concurrently and steal hits.
-pub(crate) static CACHE_HIT_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub static CACHE_HIT_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Load the explicit reader locale, the discovered manifest locale, or English.
 ///
@@ -166,7 +166,7 @@ pub fn test_analysis_seams() -> AnalysisSeams {
     // Build-time `praefixum` evaluation runs on the Cranelift JIT in this process. This crate
     // never links a `runtime/*` crate, so the product that does supplies its symbols and host
     // calls; registration is process-wide and repeated calls are ignored.
-    #[cfg(feature = "mir-clif")]
+    #[cfg(all(test, feature = "mir-clif"))]
     faber_cli::package::register_clif_runtime();
     AnalysisSeams {
         locale_loader: test_locale_pack,
@@ -183,7 +183,7 @@ pub fn test_analysis_seams() -> AnalysisSeams {
 /// This is an allowlist of enum variants, not a compiled-backend availability
 /// check, and the callback always returns `Ok`. Unlisted targets are replaced
 /// even when they belong to another MIR route.
-#[cfg(feature = "package-mir")]
+#[cfg(all(test, feature = "package-mir"))]
 fn test_executed_lane_target(
     config: &Config,
     _input: &Path,
@@ -223,7 +223,7 @@ fn test_library_resolver(config: &Config) -> LibraryResolver {
 /// from `Config::default`, rather than cloning the full config. In particular,
 /// configured reader packs and library-home paths are not copied into the cache.
 /// Interfaces loaded later select reader packs through `test_locale_pack`.
-#[cfg(feature = "package-mir")]
+#[cfg(all(test, feature = "package-mir"))]
 fn test_library_cache_for_config(config: &Config) -> crate::library::LibraryInterfaceCache {
     crate::library::LibraryInterfaceCache::with_config(config).with_locale_loader(test_locale_pack)
 }
@@ -231,14 +231,14 @@ fn test_library_cache_for_config(config: &Config) -> crate::library::LibraryInte
 /// Ignore the input's device-manifest settings and return an undeclared, empty config.
 /// No manifest is read; inputs, selection, and step count remain at their defaults.
 /// This does not override the driver's separately configured compilation device mode.
-#[cfg(feature = "package-mir")]
+#[cfg(all(test, feature = "package-mir"))]
 fn test_device_config_for_input(_input: &Path) -> Result<DeviceManifestConfig, Vec<Diagnostic>> {
     Ok(DeviceManifestConfig::default())
 }
 
 /// Omit device payloads from fixture images, regardless of the prepared MIR.
 /// `Ok(None)` means no device section is serialized, not a failed computation.
-#[cfg(feature = "package-mir")]
+#[cfg(all(test, feature = "package-mir"))]
 fn test_device_section_builder(
     _prepared: &PreparedPackageMir<'_>,
     _lowered: &radix_mir_lower::lower::LoweredMirUnit<'_>,
@@ -254,7 +254,7 @@ fn test_device_section_builder(
 /// The fixed `test-toolchain` version is recorded in images; decoding tests must
 /// supply the same expected version for a compatible round trip. It is not the
 /// product version. Constructing these callbacks neither prepares MIR nor does I/O.
-#[cfg(feature = "package-mir")]
+#[cfg(all(test, feature = "package-mir"))]
 pub fn test_mir_seams() -> MirSeams {
     MirSeams {
         analysis: test_analysis_seams(),

@@ -79,21 +79,23 @@ fn carried_provider_export_surface(
 
 /// Shared mutable state while recursively expanding carried provider units into
 /// package graph nodes and explicit link edges.
-pub(crate) struct CarriedExpandCtx<'a> {
-    pub(crate) spec: &'a PackageSpec,
-    pub(crate) provider_path: Option<fn(&Path, &str, &Path) -> PathBuf>,
-    pub(crate) package_name: Option<&'a String>,
-    pub(crate) locale_pack: Option<&'a radix_module::locale::LocalePack>,
-    pub(crate) nodes: &'a mut BTreeMap<ModuleId, AnalyzedProgramNode>,
-    pub(crate) real_nodes: &'a BTreeMap<ModuleId, PathBuf>,
-    pub(crate) imports: &'a mut ModuleGraph,
-    pub(crate) carried_links: &'a mut BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
-    pub(crate) visited: &'a mut BTreeSet<PathBuf>,
+#[doc(hidden)]
+pub struct CarriedExpandCtx<'a> {
+    pub spec: &'a PackageSpec,
+    pub provider_path: Option<fn(&Path, &str, &Path) -> PathBuf>,
+    pub package_name: Option<&'a String>,
+    pub locale_pack: Option<&'a radix_module::locale::LocalePack>,
+    pub nodes: &'a mut BTreeMap<ModuleId, AnalyzedProgramNode>,
+    pub real_nodes: &'a BTreeMap<ModuleId, PathBuf>,
+    pub imports: &'a mut ModuleGraph,
+    pub carried_links: &'a mut BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
+    pub visited: &'a mut BTreeSet<PathBuf>,
 }
 
 /// Recursively expand carried `provider_units` from a loaded portable HIR entry
 /// into package graph nodes and explicit link edges without touching disk.
-pub(crate) fn expand_carried_provider_nodes(
+#[doc(hidden)]
+pub fn expand_carried_provider_nodes(
     ctx: &mut CarriedExpandCtx<'_>,
     parent_id: &ModuleId,
     parent_path: &Path,
@@ -348,7 +350,3 @@ pub fn link_snapshot_entry(graph: &mut super::AnalyzedProgram) -> Result<(), Vec
     )?;
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "analyze_carried_test.rs"]
-mod analyze_carried_test;

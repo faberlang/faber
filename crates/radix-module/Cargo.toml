@@ -67,12 +67,15 @@ toml = "1.1.2"
 tempfile = { version = "3", optional = true }
 
 [dev-dependencies]
+radix-format = { path = "../radix-format" }
+radix-services = { path = "../radix-services" }
 radix-semantic = { path = "../radix-semantic", features = ["test-support"] }
 radix-kir-lower = { path = "../radix-kir-lower" }
 radix-sexp = { workspace = true }
 unicode-ident = "1"
 unicode-normalization = "0.1"
 radix-program = { path = "../radix-program", default-features = false }
+radix-program-mir = { path = "../radix-program-mir" }
 radix-kir-oracle = { path = "../radix-kir-oracle" }
 radix-kir-clif = { path = "../radix-kir-clif" }
 tempfile = "3"

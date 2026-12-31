@@ -1,0 +1,28 @@
+[package]
+name = "radix-format"
+version = "0.84.0"
+edition = "2024"
+description = "Checked Faber source re-emission for formatting and locale conversion"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+handroll = { path = "../handroll" }
+radix-diagnostics = { path = "../radix-diagnostics" }
+radix-hir = { path = "../radix-hir" }
+radix-lexer = { path = "../radix-lexer" }
+radix-module = { path = "../radix-module", default-features = false, features = ["hir-faber"] }
+radix-parser = { path = "../radix-parser" }
+radix-syntax = { path = "../radix-syntax" }
+radix-types = { path = "../radix-types" }
+
+[dev-dependencies]
+radix-module = { path = "../radix-module", features = ["test-support"] }
+tempfile = "3"
+toml = "1.1.2"
+
+[features]
+private-tests = []
+
+[lints]
+workspace = true
