@@ -93,8 +93,8 @@ pub mod program;
 pub mod runtime_contract;
 /// Semantic coordinator, types, passes, and analyzed facts from `radix-semantic`.
 pub mod semantic;
-/// Typed checking, inspection, emission, and verification requests for product adapters.
-pub mod services;
+#[cfg(test)]
+pub(crate) use radix_services as services;
 /// Untyped syntax nodes and traversal from `radix-syntax`.
 pub mod syntax;
 #[cfg(any(test, feature = "test-support"))]

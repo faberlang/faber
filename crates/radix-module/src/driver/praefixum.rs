@@ -494,10 +494,6 @@ mod deferred;
 #[path = "praefixum_module_constant_test.rs"]
 mod module_constant_tests;
 
-#[cfg(test)]
-#[path = "praefixum_local_test.rs"]
-mod local_tests;
-
 #[cfg(all(test, feature = "mir-clif"))]
 #[path = "post_eval_float_store_test.rs"]
 mod post_eval_float_store_test;

@@ -1,6 +1,4 @@
 // Local, trusted, compact Faber AST import for migration experiments.
-#[path = "../src/services/ast_json.rs"]
-mod ast_json;
 use radix_lexer::{Interner, Span};
 use radix_module::{
     Output,
@@ -8,6 +6,7 @@ use radix_module::{
     driver::{Config, Session, analyze_imported_ast, compile_analyzed},
     locale::{LocalePack, workspace_locale_pack_path},
 };
+use radix_services::ast_json;
 use radix_syntax::*;
 use serde_json::{Value as V, json};
 use std::{env, fs};
@@ -467,11 +466,8 @@ fn main() -> Result<(), String> {
         }
         "reparse" => {
             let source = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
-            let parsed = radix_module::services::full_parse_inspection_for_source_with_config(
-                "output.fab",
-                source,
-                &session.config,
-            );
+            let parsed =
+                radix_services::full_parse_inspection_for_source_with_config("output.fab", source, &session.config);
             if !parsed.success {
                 return Err(format!("{} {:?}", parsed.text, parsed.errors));
             }

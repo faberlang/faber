@@ -707,62 +707,65 @@ fn config_for_target(
 /// Namespace maps use the effective consumer binding (or the path spelling for selective imports).
 /// Transitive nominal dependencies can add file interfaces without adding namespace exports.
 /// Empty collections mean no facts were discovered, not that the source passed analysis.
+#[doc(hidden)]
 #[derive(Debug, Default, PartialEq)]
-pub(crate) struct ImportContract {
+pub struct ImportContract {
     /// Importable names per binding, with their visibility tier. `@ interna`
     /// names stay in this surface (tier preserved — the seam check decides
     /// cross-package importability); unmarked and `@ privata` declarations
     /// are absent.
-    pub(crate) namespace_exports: BTreeMap<String, BTreeMap<String, VisibilityTier>>,
+    pub namespace_exports: BTreeMap<String, BTreeMap<String, VisibilityTier>>,
     /// Per-binding seam from `import_resolve::same_package`; true permits package-internal names.
-    pub(crate) namespace_seams: BTreeMap<String, bool>,
+    pub namespace_seams: BTreeMap<String, bool>,
     /// All target top-level names including module-private, keyed by binding.
-    pub(crate) namespace_declarations: BTreeMap<String, BTreeMap<String, VisibilityTier>>,
+    pub namespace_declarations: BTreeMap<String, BTreeMap<String, VisibilityTier>>,
     /// Portable declaration snapshots for direct imports and their nominal dependencies.
     /// Absence can mean unresolved input or an unsupported snapshot, not an empty valid module.
-    pub(crate) file_interfaces: BTreeMap<String, FileInterface>,
+    pub file_interfaces: BTreeMap<String, FileInterface>,
     /// Deduplicated roots of directly resolved colon-form imports. These supply library-owned
     /// reader fragments and, when requested by the product, target-binding maps.
-    pub(crate) library_package_roots: BTreeSet<PathBuf>,
+    pub library_package_roots: BTreeSet<PathBuf>,
     /// Provider results for direct edges, keyed by import spelling for emission, not resolution.
     /// Extract before consuming this value with `into_module_contract`, which discards carriage.
-    pub(crate) provider_units: crate::driver::ProviderUnitView,
+    pub provider_units: crate::driver::ProviderUnitView,
     /// Readable imports that failed source peeling, lexing, or parsing, in consumer source order.
     /// No surface is installed for the failed edge; preparation returns the first such fact as
     /// `IMP001` rather than allowing it to become an interfaceless namespace.
-    pub(crate) import_site_failures: Vec<ImportSiteFailure>,
+    pub import_site_failures: Vec<ImportSiteFailure>,
     /// Provider-qualified resolution failures in source order. Preparation reports the first as
     /// `PKG001`, after giving parse-failed imports priority; unreadable resolved files are absent.
-    pub(crate) import_resolve_failures: Vec<ImportResolveFailure>,
+    pub import_resolve_failures: Vec<ImportResolveFailure>,
     /// Import path spelling → target `regio` name for default-named imports
     /// whose target declares one. Every binding-keyed map above is keyed by
     /// the declared name; the driver rewrites its own parse to match.
-    pub(crate) default_import_names: BTreeMap<String, String>,
+    pub default_import_names: BTreeMap<String, String>,
     /// Resolved provider file paths keyed by both effective binding name and
     /// authored import path spelling (used by IDE cross-file navigation).
-    pub(crate) resolved_import_paths: BTreeMap<String, PathBuf>,
+    pub resolved_import_paths: BTreeMap<String, PathBuf>,
 }
 
 /// One parse-failed import target, recorded at the consumer's import site.
+#[doc(hidden)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ImportSiteFailure {
+pub struct ImportSiteFailure {
     /// Import binding the consumer declared (`import from … math`).
-    pub(crate) binding: String,
+    pub binding: String,
     /// Import path spelling as written by the consumer.
-    pub(crate) import_path: String,
+    pub import_path: String,
     /// Resolved target path that failed to parse.
-    pub(crate) target_path: PathBuf,
+    pub target_path: PathBuf,
 }
 
 /// One provider-qualified import that failed during library-module resolution.
+#[doc(hidden)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ImportResolveFailure {
+pub struct ImportResolveFailure {
     /// Effective consumer binding retained with the failed edge.
-    pub(crate) binding: String,
+    pub binding: String,
     /// Full specifier as written at the import site.
-    pub(crate) import_path: String,
+    pub import_path: String,
     /// Provider segment extracted from the specifier.
-    pub(crate) provider: String,
+    pub provider: String,
     /// Resolver's human-readable explanation, used in the diagnostic message.
     pub(crate) message: String,
     /// Stable resolver issue retained as the diagnostic's `cause_issue` argument.
@@ -1378,7 +1381,8 @@ pub fn analyze_prepared_program_name_forced_source(
 /// Analyze `source` using the shared preparation path and return both the
 /// analyzed unit and the resolved direct-import contract used for portable
 /// HIR freshness stamps.
-pub(crate) fn analyze_prepared_program_with_contract(
+#[doc(hidden)]
+pub fn analyze_prepared_program_with_contract(
     session: &crate::driver::Session,
     name: &str,
     source: &str,
@@ -2290,7 +2294,8 @@ pub(crate) fn import_contract_for_file(
 /// `code_pack` is an already-selected reader override for this probe; absent one, frontmatter is
 /// resolved through `config`'s root/loader. An invalid declaration is ignored by this probe so the
 /// authoritative driver can report it. The caller supplies templates independently of `config`.
-pub(crate) fn import_contract_for_file_with_config(
+#[doc(hidden)]
+pub fn import_contract_for_file_with_config(
     path: &Path,
     source: &str,
     code_pack: ReaderPackRef<'_>,
@@ -2807,7 +2812,8 @@ pub(crate) fn frontmatter_locale_pack_from_source(
 /// Returns `LOCALE003` for a non-string, invalid, or unloadable locale declaration, matching the
 /// analysis driver's diagnostic identity. Resolution may read locale files or invoke the configured
 /// loader; no diagnostic is emitted automatically.
-pub(crate) fn frontmatter_locale_pack_from_frontmatter(
+#[doc(hidden)]
+pub fn frontmatter_locale_pack_from_frontmatter(
     config: &crate::driver::Config,
     frontmatter: Option<&crate::driver::FileFrontmatter>,
 ) -> Result<Option<crate::locale::LocalePack>, Box<crate::Diagnostic>> {
@@ -3461,7 +3467,8 @@ fn package_origin_for_path(
 }
 
 /// Build a syntax-level [`FileInterface`] preserving parameter type access markers.
-pub(crate) fn file_interface_for_program(
+#[doc(hidden)]
+pub fn file_interface_for_program(
     program: &Program,
     interner: &crate::lexer::Interner,
     module_identity: Option<&InterfaceLibraryIdentity>,
@@ -3471,7 +3478,8 @@ pub(crate) fn file_interface_for_program(
 
 /// Build a syntax-level [`FileInterface`] preserving parameter type access markers and
 /// canonicalizing scoped policy words using `locale_pack`.
-pub(crate) fn file_interface_for_program_with_locale(
+#[doc(hidden)]
+pub fn file_interface_for_program_with_locale(
     program: &Program,
     interner: &crate::lexer::Interner,
     module_identity: Option<&InterfaceLibraryIdentity>,

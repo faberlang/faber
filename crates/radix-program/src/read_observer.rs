@@ -8,15 +8,15 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
-pub(crate) use radix_program_core::read_observer::Kind;
+pub use radix_program_core::read_observer::Kind;
 
 thread_local! {
     static RECORDS: RefCell<Option<Vec<(Kind, PathBuf)>>> = const { RefCell::new(None) };
 }
 
-pub(crate) struct Observer(std::marker::PhantomData<std::rc::Rc<()>>);
+pub struct Observer(std::marker::PhantomData<std::rc::Rc<()>>);
 impl Observer {
-    pub(crate) fn install() -> Self {
+    pub fn install() -> Self {
         RECORDS.with(|records| {
             let mut records = records.borrow_mut();
             assert!(records.is_none(), "observer already installed");
@@ -25,7 +25,7 @@ impl Observer {
         let _ = radix_program_core::read_observer::install_hook(Some(record));
         Self(std::marker::PhantomData)
     }
-    pub(crate) fn collect(self) -> Vec<(Kind, PathBuf)> {
+    pub fn collect(self) -> Vec<(Kind, PathBuf)> {
         let _ = radix_program_core::read_observer::install_hook(None);
         RECORDS.with(|records| records.borrow_mut().take().unwrap())
     }

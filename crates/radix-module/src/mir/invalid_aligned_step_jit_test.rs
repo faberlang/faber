@@ -32,7 +32,7 @@ fn invalid_static_aligned_step_runs_with_console_package() {
             None,
             Default::default(),
             Some(analysis),
-            radix_program::mir::DeviceSelection::Cpu,
+            radix_program_mir::DeviceSelection::Cpu,
             Default::default(),
             false,
             Default::default(),

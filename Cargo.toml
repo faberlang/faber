@@ -20,6 +20,8 @@ members = [
     "crates/faber-cluster-runtime",
     "crates/faber-device-runtime",
     "crates/radix",
+    "crates/radix-format",
+    "crates/radix-services",
     "crates/radix-module",
     "crates/radix-air",
     "crates/radix-kir",
@@ -54,6 +56,7 @@ members = [
     "crates/radix-program-core",
     "crates/radix-ir-cache",
     "crates/radix-program",
+    "crates/radix-program-mir",
     # Proba runner/support leaf: a default member through faber's `run` feature.
     "crates/proba",
     "crates/radix-parser",
@@ -158,6 +161,8 @@ default-members = [
     "crates/faber-cluster-runtime",
     "crates/faber-device-runtime",
     "crates/radix",
+    "crates/radix-format",
+    "crates/radix-services",
     "crates/radix-module",
     "crates/radix-air",
     "crates/radix-kir",
@@ -186,6 +191,7 @@ default-members = [
     "crates/radix-program-core",
     "crates/radix-ir-cache",
     "crates/radix-program",
+    "crates/radix-program-mir",
     "crates/proba",
     "crates/radix-parser",
     "crates/radix-abi",
@@ -295,7 +301,16 @@ opt-level = 1
 [profile.dev.package.radix-module]
 opt-level = 1
 
+[profile.dev.package.radix-format]
+opt-level = 1
+
+[profile.dev.package.radix-services]
+opt-level = 1
+
 [profile.dev.package.radix-program]
+opt-level = 1
+
+[profile.dev.package.radix-program-mir]
 opt-level = 1
 
 [profile.dev.package.faber]

@@ -9,7 +9,7 @@ use crate::source::{BodyCoordinates, LineIndex, TextSpan, diagnostic_raw_span};
 use radix_module::diagnostics::{Diagnostic, Severity, render_message_with_pack};
 use radix_module::driver::Config;
 use radix_module::locale::LocalePack;
-use radix_module::services::{
+use radix_services::{
     inspect_diagnostics_for_source_with_config, inspect_diagnostics_for_source_without_discovery,
 };
 use std::collections::BTreeMap;
@@ -104,7 +104,7 @@ pub fn inspect_document(
 fn collect_inspection_diagnostics(
     line_index: &LineIndex<'_>,
     body_coords: Option<BodyCoordinates>,
-    inspection: &radix_module::services::CheckedDocumentInspection,
+    inspection: &radix_services::CheckedDocumentInspection,
     diagnostics_pack: Option<&LocalePack>,
 ) -> Vec<IdeDiagnostic> {
     let mut diagnostics: Vec<IdeDiagnostic> = inspection

@@ -34,7 +34,7 @@ fn high_int_witness_ranged_bounds_execute_on_clif_jit() {
             None,
             Default::default(),
             Some(analysis),
-            radix_program::mir::DeviceSelection::Cpu,
+            radix_program_mir::DeviceSelection::Cpu,
             Default::default(),
             false,
             Default::default(),

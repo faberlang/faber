@@ -41,9 +41,6 @@ use imported_ast::analyze_parsed_body;
 mod dependency_facts;
 mod discarded_hir;
 mod evm_contract;
-/// Source-preserving Faber formatting and re-emission entry points.
-#[cfg(feature = "hir-faber")]
-pub mod faber_format;
 mod file_frontmatter;
 mod frontmatter;
 mod insere;
@@ -78,7 +75,8 @@ mod shader_contract;
 mod source;
 /// Source inventory and dependency extraction for program-layer contract discovery.
 #[cfg(any(feature = "hir-faber", test))]
-pub(crate) mod source_inventory;
+#[doc(hidden)]
+pub mod source_inventory;
 mod target_bindings;
 mod target_policy;
 
@@ -98,15 +96,13 @@ pub use air_backward::{
     prepare_air_backward_bundle_with_imports, prepare_air_backward_bundle_with_roots,
 };
 #[cfg(feature = "device")]
-pub(crate) use air_backward::{dump_air_for_analysis, prepare_air_for_analysis};
+#[doc(hidden)]
+pub use air_backward::{dump_air_for_analysis, prepare_air_for_analysis};
 
 /// Analyzed-application views and package import identities owned by `crate::semantic`.
 pub use crate::semantic::{AnalyzedModuleApplicationView, PackageImportIdentities};
 /// Contract-environment and execution-target guards implemented in `evm_contract`.
 pub use evm_contract::{forbid_contract_environment, require_contract_execution_target};
-/// Re-emission results and operations owned by [`faber_format`].
-#[cfg(feature = "hir-faber")]
-pub use faber_format::{FaberReemitResult, emit_from_analyzed, reemit_faber, reemit_faber_test_section};
 /// Parsed file metadata and its TOML reader, implemented in `file_frontmatter`.
 pub use file_frontmatter::{FaberVersion, FaberVersionReq, FileFrontmatter, parse_file_frontmatter};
 /// Frontmatter delimiter splitting and errors, implemented in `frontmatter`.
@@ -122,7 +118,8 @@ pub use frontmatter::{
 #[cfg(feature = "mir-clif")]
 pub use praefixum::{evaluate_deferred, run_linked_function};
 #[cfg(feature = "hir-fhir")]
-pub(crate) use qualify::widen_portable_host_floats;
+#[doc(hidden)]
+pub use qualify::widen_portable_host_floats;
 /// Target qualification and authored-form policy implemented in `qualify`.
 pub use qualify::{
     PackageFloatDemand, evaluate_praefixum_for_importers, keeps_authored_form, qualify_for_target,
@@ -165,7 +162,8 @@ use crate::syntax::*;
 use std::collections::BTreeMap;
 
 /// Internal diagnostic text when a parse result has no AST to analyze.
-pub(crate) const MISSING_PARSE_PROGRAM_MESSAGE: &str = "successful parse result missing program";
+#[doc(hidden)]
+pub const MISSING_PARSE_PROGRAM_MESSAGE: &str = "successful parse result missing program";
 /// Internal diagnostic text when a successful semantic result lacks HIR.
 const MISSING_SEMANTIC_HIR_MESSAGE: &str = "successful semantic result missing lowered HIR";
 
@@ -399,7 +397,8 @@ impl std::ops::Deref for ProviderUnitGuard<'_> {
 #[derive(Clone, Default)]
 pub struct ProviderUnitView {
     /// Carried units by import-path spelling as written by the importer.
-    pub(crate) units: BTreeMap<String, CarriedProviderUnit>,
+    #[doc(hidden)]
+    pub units: BTreeMap<String, CarriedProviderUnit>,
 }
 
 impl ProviderUnitView {
@@ -1317,7 +1316,8 @@ fn lower_mir_with_context_for_target(
 /// `no_fuse` controls companion fusion, not unrelated MIR lowering options.
 #[cfg_attr(not(feature = "device"), allow(unused_variables))]
 #[cfg(feature = "mir-core")]
-pub(crate) fn lower_mir_with_options_for_target(
+#[doc(hidden)]
+pub fn lower_mir_with_options_for_target(
     analysis: &mut AnalyzedModule,
     no_fuse: bool,
     options: crate::mir::MirLoweringOptions,
@@ -1816,7 +1816,8 @@ fn is_cli_scalar_type(ty: &crate::cli::CliType) -> bool {
 #[derive(Clone)]
 pub struct AnalyzedModule {
     /// Source driver certification for portable dual-cache policy; never inferred from loaded HIR.
-    pub(crate) portable_policy: String,
+    #[doc(hidden)]
+    pub portable_policy: String,
     /// Origin of this module's arenas/resolver for dependency-fact omission safety.
     pub(crate) dependency_facts_origin: semantic::DependencyEvidenceOrigin,
     /// Whether this module carries real presentation data (false when constructed via `from_loaded` / `from_carried_provider`).
@@ -2882,7 +2883,8 @@ fn source_reads_as_other_locale_diagnostic(
 /// Despite this compatibility entry's name, the comparison baseline is the
 /// configured `en` default from `default_code_pack`, not the bare Latin lexer.
 /// The caller decides whether the source declared a locale; this probe does not.
-pub(crate) fn latin_source_reads_as_other_locale(config: &Config, name: &str, body: &str) -> Option<Diagnostic> {
+#[doc(hidden)]
+pub fn latin_source_reads_as_other_locale(config: &Config, name: &str, body: &str) -> Option<Diagnostic> {
     source_reads_as_other_locale_diagnostic(config, name, body, None)
 }
 
@@ -3170,22 +3172,24 @@ pub fn default_code_pack(config: &Config) -> Result<LocalePack, Box<Diagnostic>>
 }
 
 /// Parsed body, AST, and owning symbol arena plus the resolved input reader pack and edition.
-struct ParsedSourceBody<'a> {
-    body: &'a str,
-    program: Program,
-    interner: Interner,
+#[doc(hidden)]
+pub struct ParsedSourceBody<'a> {
+    pub body: &'a str,
+    pub program: Program,
+    pub interner: Interner,
     /// Resolved reader pack shared with semantics so type spellings match lexing.
     /// `None` means an explicit pack-free read, not an unresolved default.
-    lex_pack: Option<LocalePack>,
+    pub lex_pack: Option<LocalePack>,
     /// Active Faber language edition resolved for this unit's frontend phases.
-    edition: Edition,
+    pub edition: Edition,
 }
 
 /// Validate a peeled file's optional `+++ toml` `faber` compiler version requirement.
 ///
 /// Syntax is always checked fail-closed (`E1891`). When `session.config.faber_version` is set,
 /// the running compiler version must satisfy the declared constraint (`E1892`).
-pub(crate) fn check_peeled_faber_version(
+#[doc(hidden)]
+pub fn check_peeled_faber_version(
     session: &Session,
     peeled: &PeeledSource,
     name: &str,
@@ -3195,7 +3199,8 @@ pub(crate) fn check_peeled_faber_version(
 }
 
 /// Config-based entry point for [`check_peeled_faber_version`].
-pub(crate) fn check_peeled_faber_version_for_config(
+#[doc(hidden)]
+pub fn check_peeled_faber_version_for_config(
     config: &Config,
     peeled: &PeeledSource,
     name: &str,
@@ -3259,7 +3264,8 @@ pub(crate) fn check_peeled_faber_version_for_config(
 /// Declared frontmatter `edition` values are always validated even when an explicit session
 /// override (for example CLI `--edition`) wins for selection, so malformed or unknown declared
 /// editions always emit `PKG001` (`package_edition_unsupported`) and return `Err(())`.
-pub(crate) fn resolve_peeled_edition(
+#[doc(hidden)]
+pub fn resolve_peeled_edition(
     session: &Session,
     peeled: &PeeledSource,
     name: &str,
@@ -3268,7 +3274,8 @@ pub(crate) fn resolve_peeled_edition(
     resolve_peeled_edition_for_config(&session.config, peeled, name, diagnostics)
 }
 
-pub(crate) fn resolve_peeled_route_aliases_for_config(
+#[doc(hidden)]
+pub fn resolve_peeled_route_aliases_for_config(
     config: &Config,
     peeled: &PeeledSource,
     name: &str,
@@ -3298,7 +3305,8 @@ pub(crate) fn resolve_peeled_route_aliases_for_config(
     }
 }
 
-pub(crate) fn resolve_peeled_edition_for_config(
+#[doc(hidden)]
+pub fn resolve_peeled_edition_for_config(
     config: &Config,
     peeled: &PeeledSource,
     name: &str,
@@ -3361,7 +3369,8 @@ pub(crate) fn resolve_peeled_edition_for_config(
 ///
 /// Appends a diagnostic and returns `Err(())` for a non-string locale key or
 /// an unloadable declared/default pack. Pack resolution may read files.
-pub(crate) fn resolve_peeled_lex_pack(
+#[doc(hidden)]
+pub fn resolve_peeled_lex_pack(
     session: &Session,
     peeled: &PeeledSource,
     diagnostics: &mut Vec<Diagnostic>,
@@ -3433,7 +3442,8 @@ fn parse_frontend_source<'a>(
 
 /// Parse a source body, leaving the lexer's LOCALE002 suggestions in
 /// `locale_candidates` for the caller to place after its own diagnostics.
-fn parse_frontend_source_deferring_locale<'a>(
+#[doc(hidden)]
+pub fn parse_frontend_source_deferring_locale<'a>(
     session: &Session,
     name: &str,
     peeled: &PeeledSource<'a>,
@@ -3542,7 +3552,8 @@ fn parse_frontend_source_deferring_locale<'a>(
 /// remainder — parse errors co-report with the clean items' semantic
 /// diagnostics. With no error spans, all statements remain; entry metadata is
 /// left untouched by this top-level statement filter.
-pub(crate) fn recovered_program_items(mut program: Program, parse_error_spans: &[Span]) -> Program {
+#[doc(hidden)]
+pub fn recovered_program_items(mut program: Program, parse_error_spans: &[Span]) -> Program {
     program.statements.retain(|stmt| {
         !parse_error_spans
             .iter()
@@ -4287,11 +4298,6 @@ mod device_entry_gate_tests;
 mod device_orphan_admission_tests;
 
 #[cfg(test)]
-#[cfg(feature = "hir-faber")]
-#[path = "locale_fanout_test.rs"]
-mod locale_fanout_tests;
-
-#[cfg(test)]
 #[cfg(feature = "device")]
 #[path = "backward_integration_test.rs"]
 mod backward_integration_tests;
@@ -4406,10 +4412,6 @@ mod bounded_octets_acquisition_tests;
 mod metal_coordinate_gate_tests;
 
 #[cfg(test)]
-#[path = "compile_analyzed_test.rs"]
-mod compile_analyzed_tests;
-
-#[cfg(test)]
 #[path = "codegen_analysis_test.rs"]
 mod codegen_analysis_tests;
 
@@ -4418,20 +4420,12 @@ mod codegen_analysis_tests;
 mod driver_behavior_tests;
 
 #[cfg(test)]
-#[path = "carried_reduce_refusal_test.rs"]
-mod carried_reduce_refusal_tests;
-
-#[cfg(test)]
 #[path = "portable_hir_test.rs"]
 mod portable_hir_tests;
 
 #[cfg(all(test, feature = "hir-fhir"))]
 #[path = "portable_hir_policy_test.rs"]
 mod portable_hir_policy_tests;
-
-#[cfg(test)]
-#[path = "faber_annotation_test.rs"]
-mod faber_annotation_tests;
 
 #[cfg(test)]
 #[path = "reference_regression_test.rs"]

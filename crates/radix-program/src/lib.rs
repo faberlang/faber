@@ -41,9 +41,8 @@
 //! installed layouts during the process is outside its caching assumptions. Package graph library
 //! resolution uses the explicit resolver in `library`, rather than discovering a package store.
 
-#[cfg(feature = "package-mir")]
-/// Shared post-lowering canonicalization of direct package MIR callees.
-mod mir_canonicalize;
+/// Callback hook for deferred compile-time initializer evaluation supplied by `radix-program-mir`.
+pub mod deferred_comptime;
 
 /// Package discovery, source-graph loading, and coherent per-module semantic analysis.
 pub mod analyze;
@@ -74,14 +73,13 @@ pub use radix_program_core::lockfile;
 pub use radix_program_core::manifest;
 /// Canonical containment checks for manifest-relative package member paths.
 pub use radix_program_core::member_path;
-#[cfg(feature = "package-mir")]
-/// Package MIR preparation, linking, lowering, validation, and portable-image assembly.
-pub mod mir;
 /// Logical module identity derivation and source-name collision diagnostics.
 pub use radix_program_core::modules;
 #[cfg(all(feature = "hir-fhir", feature = "package-mir"))]
 /// Build-time precompilation of `native/norma` into stamped `+++ sexp hir` / `+++ sexp mir` copies.
 pub use radix_program_core::norma_precompile;
+#[cfg(all(test, feature = "package-mir"))]
+pub(crate) use radix_program_mir as mir;
 #[cfg(feature = "hir-fhir")]
 /// Package device declaration metadata and canonical MIR sidecar construction.
 pub mod nucleum;
@@ -91,14 +89,16 @@ pub use radix_program_core::paths;
 pub mod praefixum_imports;
 /// Target-dependent qualification and deferred compile-time evaluation over analyzed graphs.
 pub mod qualify;
-#[cfg(test)]
-pub(crate) mod read_observer;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod read_observer;
 /// Package-wide route-provider collection and duplicate-provider diagnostics.
 pub mod route_table;
 /// Bounded source discovery, frontmatter peeling, reader selection, and parsing.
 pub use radix_program_core::source_files;
 /// Shared cross-module specialization helpers (inference, witness rehoming, numeric concrete gates).
-pub(crate) mod specialize_support;
+#[doc(hidden)]
+pub mod specialize_support;
 /// In-memory standard library bundle and virtual source paths.
 pub use radix_program_core::stdlib_bundle;
 /// Parse-only test inventory discovery for `faber test --list`.
@@ -108,12 +108,14 @@ pub mod test_plan;
 /// Include/exclude path matching for selecting package test-source roots.
 pub use radix_program_core::test_sections;
 pub mod test_source_filter;
-#[cfg(test)]
-/// Package fixtures and analysis seams shared by this crate's focused tests.
-pub(crate) mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+/// Package fixtures and analysis seams shared by this crate's focused tests and `radix-program-mir`.
+#[doc(hidden)]
+pub mod test_support;
 
 pub use radix_program_core::{LibraryImportBinding, PYTHON_ENTRY_FILE, PackageFile};
-pub(crate) use radix_program_core::{
+#[doc(hidden)]
+pub use radix_program_core::{
     MANIFEST_FILE, missing_local_interface_error, package_diagnostic_error,
 };
 
@@ -147,12 +149,8 @@ mod library_air_import_boundary_test;
 #[cfg(all(test, feature = "hir-fhir"))]
 mod library_bundle_test;
 #[cfg(test)]
-mod library_test;
-#[cfg(test)]
 mod library_transitive_nominal_test;
 #[cfg(test)]
 mod manifest_test;
-#[cfg(all(test, feature = "hir-fhir", feature = "package-mir"))]
-mod norma_precompile_test;
 #[cfg(test)]
 mod test_sections_test;

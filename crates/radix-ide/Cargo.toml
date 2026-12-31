@@ -11,3 +11,4 @@ workspace = true
 
 [dependencies]
 radix-module = { path = "../radix-module", default-features = false }
+radix-services = { path = "../radix-services", default-features = false }

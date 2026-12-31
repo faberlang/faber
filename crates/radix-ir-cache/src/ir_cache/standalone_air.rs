@@ -4,7 +4,7 @@
 //! [`DerivationKey`] to cache one canonical AIR document (`faber emit --target air` and standalone
 //! consumers such as `stablehlo` / `--internal-standalone-air`) under an explicit
 //! [`StandaloneAirTransformProfile`] bound to [`AirMathPolicy::AuthoredExact`] and
-//! [`radix_module::services::AIR_TRANSFORM_SEQUENCE`].
+//! [`radix_services::AIR_TRANSFORM_SEQUENCE`].
 //!
 //! Every cache operation is strictly fail-closed:
 //!
@@ -18,7 +18,7 @@
 //! - Reads open a [`PinnedGeneration`], verify blob and metadata digests, verify the exact
 //!   single `+++ sexp air` section framing, verify route-specific admission facts
 //!   (`standalone_boundary_checked` and `has_concrete_function`), and validate the selected
-//!   S-expression through [`radix_module::services::air_validation::validate`]
+//!   S-expression through [`radix_services::air_validation::validate`]
 //!   (`decode_document_validated`). Any corruption, mismatch, incomplete admission, or invalid
 //!   section is rejected and falls back cleanly to fresh lowering.
 //! - Fresh emission runs the ordinary AIR pipeline and admission checks intact, and refuses to
@@ -142,7 +142,7 @@ pub struct StandaloneAirTransformProfile {
     /// Schema version of this transform profile record; must equal
     /// [`STANDALONE_AIR_CACHE_SCHEMA_VERSION`].
     pub profile_schema_version: u32,
-    /// AIR codec schema version (`radix_module::services::air_validation::SCHEMA`).
+    /// AIR codec schema version (`radix_services::air_validation::SCHEMA`).
     pub air_schema_version: u32,
     /// Mathematical representation policy (must be [`AirMathPolicy::AuthoredExact`]).
     pub math_policy: AirMathPolicy,
@@ -171,7 +171,7 @@ impl StandaloneAirTransformProfile {
     #[cfg(feature = "device")]
     #[must_use]
     pub fn for_config(config: &radix_module::driver::Config, air_schema_version: u32) -> Self {
-        let transform_sequence = radix_module::services::AIR_TRANSFORM_SEQUENCE
+        let transform_sequence = radix_services::AIR_TRANSFORM_SEQUENCE
             .iter()
             .map(|step| (*step).to_owned())
             .collect();
@@ -936,7 +936,7 @@ pub fn validate_standalone_air_section(
     document_text: &str,
     expected_schema_version: u32,
 ) -> Result<String, StandaloneAirMissReason> {
-    if !radix_module::services::air_validation::AVAILABLE {
+    if !radix_services::air_validation::AVAILABLE {
         return Err(StandaloneAirMissReason::AirCodecUnavailable);
     }
     let split = radix_module::driver::split_frontmatter(document_text).map_err(|error| {
@@ -979,7 +979,7 @@ pub fn validate_standalone_air_section(
             ),
         });
     }
-    radix_module::services::air_validation::validate(content)
+    radix_services::air_validation::validate(content)
         .map_err(|detail| StandaloneAirMissReason::InvalidAirSection { detail })?;
     Ok(content.to_owned())
 }
@@ -987,7 +987,7 @@ pub fn validate_standalone_air_section(
 /// Look up a validated standalone AIR artifact in `store` or lower, validate, and publish it.
 ///
 /// Ordinary admission checks and diagnostics are preserved identically to
-/// `radix_module::services::emit_standalone_air_document` /
+/// `radix_services::emit_standalone_air_document` /
 /// `emit_standalone_air_library_document`.
 ///
 /// # Errors
@@ -1017,22 +1017,20 @@ fn emit_fresh_standalone_air(
     request: &StandaloneAirCacheRequest<'_>,
 ) -> Result<FreshStandaloneAir, StandaloneAirCacheError> {
     let emitted = match request.mode {
-        StandaloneAirMode::Canonical => {
-            radix_module::services::emit_portable_air_document_with_evidence(
-                request.source_name,
-                request.raw_source,
-                request.config.clone(),
-            )
-        }
+        StandaloneAirMode::Canonical => radix_services::emit_portable_air_document_with_evidence(
+            request.source_name,
+            request.raw_source,
+            request.config.clone(),
+        ),
         StandaloneAirMode::StrictModule => {
-            radix_module::services::emit_standalone_air_document_with_evidence(
+            radix_services::emit_standalone_air_document_with_evidence(
                 request.source_name,
                 request.raw_source,
                 request.config.clone(),
             )
         }
         StandaloneAirMode::Library => {
-            radix_module::services::emit_standalone_air_library_document_with_evidence(
+            radix_services::emit_standalone_air_library_document_with_evidence(
                 request.source_name,
                 request.raw_source,
                 request.config.clone(),
@@ -1376,17 +1374,15 @@ fn preflight_eligibility(
     if !request.control_mode.allows_read() {
         return Some(StandaloneAirMissReason::Bypassed);
     }
-    if !radix_module::services::air_validation::AVAILABLE {
+    if !radix_services::air_validation::AVAILABLE {
         return Some(StandaloneAirMissReason::AirCodecUnavailable);
     }
-    if request.transform_profile.air_schema_version
-        != radix_module::services::air_validation::SCHEMA
-    {
+    if request.transform_profile.air_schema_version != radix_services::air_validation::SCHEMA {
         return Some(StandaloneAirMissReason::ProfilePolicyMismatch {
             detail: format!(
                 "transform profile air_schema_version {} does not match codec schema {}",
                 request.transform_profile.air_schema_version,
-                radix_module::services::air_validation::SCHEMA
+                radix_services::air_validation::SCHEMA
             ),
         });
     }
@@ -1683,7 +1679,7 @@ fn publish_standalone_air(
         producer_build_identity: producer_build_identity.to_owned(),
         payload_digest: payload_digest.clone(),
         admission: StandaloneAirAdmissionFacts {
-            air_codec_available: radix_module::services::air_validation::AVAILABLE,
+            air_codec_available: radix_services::air_validation::AVAILABLE,
             standalone_boundary_checked: fresh.strict_module_admitted,
             has_concrete_function: fresh.library_admitted,
             document_validated: true,

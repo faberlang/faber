@@ -140,9 +140,9 @@ fn paths_source_from_manifest(toml_source: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Thread-local home override supplied by the companion tests.
-#[cfg(test)]
-pub(crate) use tests::library_home_test_support;
+/// Thread-local home override supplied by test support.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use crate::test_support::library_home_test_support;
 
 /// Structured import lookup refusal; no diagnostic has been emitted.
 ///
@@ -640,7 +640,7 @@ fn resolve_dependency_alias(session: &Session, from_file: &Path, provider: &str)
 
 /// Whether the active configured home (ignoring any test-only thread override) is managed.
 fn configured_home_is_managed_for_lookup() -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     {
         if library_home_test_support::get_thread_library_home().is_some() {
             return false;
@@ -955,7 +955,7 @@ pub fn in_tree_library_home() -> Option<PathBuf> {
 fn configured_library_home() -> Option<PathBuf> {
     // Thread-local override (test-only): keeps parallel vertex-source tests
     // from picking up a transient temp path.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     {
         if let Some(ref home) = library_home_test_support::get_thread_library_home()
             && home.is_dir()

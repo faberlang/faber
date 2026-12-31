@@ -129,7 +129,7 @@ main async {}
 }
 
 fn replay_compact(config: &Config, live: &AnalyzedModule) -> AnalyzedModule {
-    let artifact = radix_module::services::prepare_portable_hir_package_artifact("main.fab", live, config, false)
+    let artifact = radix_services::prepare_portable_hir_package_artifact("main.fab", live, config, false)
         .expect("prepare portable HIR artifact");
     let compact = radix_hir_fhir::encode_sexp_compact(&artifact).expect("encode compact HIR sexp");
     assert!(!compact.is_empty(), "compact HIR must be non-empty");
@@ -141,7 +141,7 @@ fn replay_compact(config: &Config, live: &AnalyzedModule) -> AnalyzedModule {
 }
 
 fn replay_bfab(config: &Config, live: &AnalyzedModule) -> AnalyzedModule {
-    let artifact = radix_module::services::prepare_portable_hir_package_artifact("main.fab", live, config, false)
+    let artifact = radix_services::prepare_portable_hir_package_artifact("main.fab", live, config, false)
         .expect("prepare portable HIR artifact");
     let bfab = radix_hir_fhir::encode_canonical_bfab(&artifact).expect("encode canonical BFAB");
     let doc = radix_hir_fhir::decode_canonical_bfab(&bfab).expect("decode canonical BFAB");
@@ -182,7 +182,7 @@ fn run_unmodified_corpus_mode(mode: &str) -> ! {
         }
         other => panic!("unknown replay mode: {other}"),
     }
-    radix_program::mir::with_check_lowered_package_mir_from_graph(&config, package, &mir_seams, |lowered| {
+    radix_program_mir::with_check_lowered_package_mir_from_graph(&config, package, &mir_seams, |lowered| {
         let entry_fn = lowered
             .validated
             .program()

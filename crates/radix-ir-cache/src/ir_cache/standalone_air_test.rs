@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use radix_module::driver::{Config, Session};
-use radix_module::services::air_validation;
+use radix_services::air_validation;
 
 use super::{
     AirMathPolicy, CachedDiagnosticIdentity, STANDALONE_AIR_CACHE_SCHEMA_VERSION,
@@ -166,7 +166,7 @@ fn canonical_authored_exact_math_policy_is_accepted_and_distinct_from_materializ
     #[cfg(feature = "device")]
     assert_eq!(
         canonical.transform_sequence,
-        radix_module::services::AIR_TRANSFORM_SEQUENCE
+        radix_services::AIR_TRANSFORM_SEQUENCE
             .iter()
             .map(|step| (*step).to_owned())
             .collect::<Vec<_>>()
@@ -253,7 +253,7 @@ fn clean_emit_then_repeated_hit_matches_fresh_and_skips_reemit() {
     let policy = policy_for_profile(&profile);
     let module = test_module("src/loss.fab");
 
-    let fresh_expected = radix_module::services::emit_standalone_air_document_with_evidence(
+    let fresh_expected = radix_services::emit_standalone_air_document_with_evidence(
         "loss.fab",
         STANDALONE_RECORD_SOURCE,
         config.clone(),
@@ -316,12 +316,9 @@ fn clean_emit_then_repeated_hit_matches_fresh_and_skips_reemit() {
 
     // Confirm standalone and portable AIR now emit byte-identical canonical AIR,
     // preserving structural records and field names for downstream consumers to project.
-    let portable = radix_module::services::emit_portable_air_document(
-        "loss.fab",
-        STANDALONE_RECORD_SOURCE,
-        config,
-    )
-    .expect("portable AIR preserves canonical records");
+    let portable =
+        radix_services::emit_portable_air_document("loss.fab", STANDALONE_RECORD_SOURCE, config)
+            .expect("portable AIR preserves canonical records");
     assert_eq!(second.text, portable.text);
     assert!(second.text.contains("(record "), "{}", second.text);
     assert!(second.text.contains("(field \""), "{}", second.text);
@@ -661,7 +658,7 @@ fn corrupted_or_invalid_cached_section_is_rejected_and_recomputed() {
             ..
         }
     ));
-    let fresh = radix_module::services::emit_standalone_air_document_with_evidence(
+    let fresh = radix_services::emit_standalone_air_document_with_evidence(
         "loss.fab",
         STANDALONE_RECORD_SOURCE,
         config,

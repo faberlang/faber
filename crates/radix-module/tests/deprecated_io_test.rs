@@ -41,9 +41,9 @@ fn assert_failed_write(rewritten: bool) {
             ));
         let seams = faber_cli::package::mir::faber_mir_seams();
         let result = if rewritten {
-            radix_program::emit::compile_file_clif(&config, Path::new(&entry), &seams, Some(&[]))
+            radix_program_mir::emit::compile_file_clif(&config, Path::new(&entry), &seams, Some(&[]))
         } else {
-            radix_program::emit::compile_package_clif(&config, Path::new(&entry), &seams)
+            radix_program_mir::emit::compile_package_clif(&config, Path::new(&entry), &seams)
         };
         assert!(result.success(), "compile: {:?}", result.diagnostics);
         let Some(Output::ClifJit(output)) = result.output else {
@@ -140,7 +140,7 @@ fn deprecated_io_rewrite_manifestless_bytes() {
             .with_dev_locale_root()
             .with_library_home(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native"))
             .with_clif_engine(ClifEngine::Jit(radix_module::installed_clif_runtime().unwrap().clone()));
-        let result = radix_program::emit::compile_file_clif(
+        let result = radix_program_mir::emit::compile_file_clif(
             &config,
             Path::new(&path),
             &faber_cli::package::mir::faber_mir_seams(),

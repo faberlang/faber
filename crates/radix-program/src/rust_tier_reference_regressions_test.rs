@@ -16,7 +16,7 @@ use radix_module::diagnostics::{Diagnostic, DiagnosticId};
 use radix_module::driver::Config;
 use radix_module::driver::LocalePackLoader;
 use radix_module::locale::LocalePack;
-use radix_module::services::emit_portable_hir_document_with_host_float_widen;
+use radix_services::emit_portable_hir_document_with_host_float_widen;
 use radix_types::numeric_width::{NumericWidth, numerus_integer_width};
 use radix_types::{Type, TypeId, TypeTable};
 use std::fs;
@@ -70,7 +70,7 @@ fn sexp_hir_section(document: &str) -> &str {
 
 /// What `faber emit -t rust <case>` does with one tracked case: its canonical `+++ sexp hir`
 /// document, or the diagnostics it refuses with.
-fn emit(case: &str) -> Result<radix_module::services::PortableHirOutput, Vec<Diagnostic>> {
+fn emit(case: &str) -> Result<radix_services::PortableHirOutput, Vec<Diagnostic>> {
     let (path, source) = corpus_case(case);
     emit_portable_hir_document_with_host_float_widen(
         &rust_tier_config().without_locale_root(),
@@ -504,7 +504,7 @@ fn generated_console_sink_loads_in_source_order() {
         .values()
         .find(|node| node.path == path)
         .expect("entry node");
-    let document = radix_module::services::encode_portable_hir_package_document(
+    let document = radix_services::encode_portable_hir_package_document(
         "main.fab",
         &node.analysis,
         &config,

@@ -584,7 +584,7 @@ fn authored_executable_blocks_carry_structural_ends() {
 #[test]
 fn hir_inspection_of_trivia_fixture_succeeds_with_presentation() {
     let source = include_str!("fixtures/trivia_preservation.fab");
-    let result = radix_module::services::hir_inspection_for_source("trivia_preservation.fab", source);
+    let result = radix_services::hir_inspection_for_source("trivia_preservation.fab", source);
 
     assert!(result.success, "inspection failed: {:?}", result.errors);
     assert!(result.errors.is_empty(), "inspection errors: {:?}", result.errors);

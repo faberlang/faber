@@ -1,0 +1,65 @@
+[package]
+name = "radix-program-mir"
+version = "0.1.0"
+edition = "2024"
+description = "Package MIR preparation, linking, lowering, validation, and CLIF package emission for Radix"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+handroll = { path = "../handroll" }
+postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
+radix-codegen-shared = { path = "../radix-codegen-shared" }
+radix-ir-cache = { path = "../radix-ir-cache", default-features = false, features = ["package-mir"] }
+radix-mir = { path = "../radix-mir" }
+radix-mir-clif = { path = "../radix-mir-clif", optional = true }
+radix-mir-fmir = { path = "../radix-mir-fmir" }
+radix-mir-lower = { path = "../radix-mir-lower" }
+radix-mir-values = { path = "../radix-mir-values" }
+radix-module = { path = "../radix-module", default-features = false, features = ["mir-core"] }
+radix-program = { path = "../radix-program", default-features = false, features = ["package-mir"] }
+radix-program-core = { path = "../radix-program-core", default-features = false, features = ["package-mir"] }
+radix-semantic = { path = "../radix-semantic" }
+radix-services = { path = "../radix-services", default-features = false, features = ["mir-core"] }
+radix-types = { path = "../radix-types" }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1"
+toml = "1.1.2"
+
+[dev-dependencies]
+faber = { path = "../faber", default-features = false, features = ["run", "hir-faber"] }
+proba = { path = "../proba" }
+radix-hir = { path = "../radix-hir" }
+radix-hir-fhir = { path = "../radix-hir-fhir" }
+radix-kir = { path = "../radix-kir" }
+radix-kir-lower = { path = "../radix-kir-lower" }
+radix-kir-oracle = { path = "../radix-kir-oracle" }
+radix-format = { path = "../radix-format" }
+radix-program = { path = "../radix-program", features = ["full-targets", "test-support"] }
+tempfile = "3"
+zstd = { version = "0.13", default-features = false }
+
+[features]
+private-tests = []
+default = ["mir-clif", "device", "hir-fhir"]
+hir-fhir = [
+    "radix-module/hir-fhir",
+    "radix-program/hir-fhir",
+    "radix-ir-cache/hir-fhir",
+    "radix-services/hir-fhir",
+]
+mir-clif = [
+    "radix-module/mir-clif",
+    "radix-program/mir-clif",
+    "radix-program-core/mir-clif",
+    "dep:radix-mir-clif",
+]
+device = [
+    "radix-module/device",
+    "radix-program/device",
+    "radix-ir-cache/device",
+    "radix-services/device",
+]
+
+[lints]
+workspace = true

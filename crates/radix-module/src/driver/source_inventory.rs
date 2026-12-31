@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 
 /// One counted construct: how many times it appears and where it first does.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct InventoryEntry {
+pub struct InventoryEntry {
     /// Number of occurrences sharing the same suite/construct key; always positive.
     pub count: usize,
     /// Span of the first occurrence, relative to the peeled body.
@@ -40,11 +40,11 @@ pub(crate) struct InventoryEntry {
 /// Paths concatenate authored suite names with `/` without escaping, so they are descriptive
 /// grouping keys, not unique declaration identities. Only top-level suites start recursion;
 /// suites nested inside executable blocks are outside this inventory's coverage.
-pub(crate) type Inventory = BTreeMap<(String, String), InventoryEntry>;
+pub type Inventory = BTreeMap<(String, String), InventoryEntry>;
 
 /// A construct whose count dropped between source and output.
 #[derive(Debug, Clone)]
-pub(crate) struct LostConstruct {
+pub struct LostConstruct {
     /// Source suite path, or empty for a top-level statement kind.
     pub suite: String,
     /// Stable inventory label for the missing kind, hook, or named member.
@@ -69,7 +69,7 @@ pub(crate) struct LostConstruct {
 /// Returns the accumulated front-end diagnostics for source peeling, reader-pack, lexing, or
 /// parsing failures. Any error diagnostic rejects the inventory, even if parser recovery returned
 /// a usable partial tree; comparing only recovered items could hide a dropped construct.
-pub(crate) fn parse_inventory(session: &Session, name: &str, source: &str) -> Result<Inventory, Vec<Diagnostic>> {
+pub fn parse_inventory(session: &Session, name: &str, source: &str) -> Result<Inventory, Vec<Diagnostic>> {
     let mut diagnostics = Vec::new();
     let parsed = parse_frontend_source(session, name, source, &mut diagnostics);
     // The general front end may retain clean items after a parse error. A preservation guard
@@ -94,7 +94,7 @@ pub(crate) fn parse_inventory(session: &Session, name: &str, source: &str) -> Re
 ///
 /// Panics if a visited suite or test name is outside `interner`. A foreign in-range symbol is
 /// not detected and may silently select the wrong grouping key.
-pub(crate) fn inventory(program: &Program, interner: &Interner) -> Inventory {
+pub fn inventory(program: &Program, interner: &Interner) -> Inventory {
     let mut inv = Inventory::new();
     for stmt in &program.statements {
         bump(&mut inv, "", format!("top:{}", kind_name(&stmt.kind)), stmt.span);
@@ -112,7 +112,7 @@ pub(crate) fn inventory(program: &Program, interner: &Interner) -> Inventory {
 /// suite path and then construct label, not by source location. Each record uses the source's
 /// first span. An empty result means no count decreased, not equivalence; the caller must ensure
 /// that both maps used this module's same key conventions.
-pub(crate) fn lost(source: &Inventory, output: &Inventory) -> Vec<LostConstruct> {
+pub fn lost(source: &Inventory, output: &Inventory) -> Vec<LostConstruct> {
     source
         .iter()
         .filter_map(|((suite, construct), entry)| {

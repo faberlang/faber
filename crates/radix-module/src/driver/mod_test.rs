@@ -9,10 +9,6 @@
 use super::{AnalyzeRequest, ModuleCompileRequest, compile};
 use crate::codegen::Target;
 use crate::diagnostics::{DiagnosticArg, DiagnosticId};
-#[cfg(feature = "hir-faber")]
-use crate::driver::reemit_faber;
-#[cfg(feature = "hir-faber")]
-use crate::driver::{Config, Session};
 use crate::test_support::test_session_la;
 
 // -- shared helpers (available to child test modules via super::) --
@@ -55,78 +51,6 @@ exemplars = ["./exemplars/salve-munde.th-TH.fab"]
 "#,
     )
     .expect("pack should validate")
-}
-
-#[cfg(feature = "hir-faber")]
-pub(crate) fn faber_roundtrip(source: &str) -> String {
-    let pack = crate::locale::latin_locale_pack();
-    let session = Session::new(
-        Config::default()
-            .with_latin_locale()
-            .with_resolved_locale_pack(pack.clone())
-            .with_dev_locale_root(),
-    );
-    let first = reemit_faber(&session, &pack, "roundtrip.fab", source);
-    assert!(
-        first.success(),
-        "first faber compile failed: {:?}",
-        first
-            .diagnostics
-            .iter()
-            .map(|diag| diag.diagnostic_id)
-            .collect::<Vec<_>>()
-    );
-    let Some(first_output) = first.output else {
-        panic!("expected faber output");
-    };
-
-    let second = reemit_faber(&session, &pack, "roundtrip.fab", &first_output.code);
-    assert!(
-        second.success(),
-        "second faber compile failed: {:?}\n{}",
-        second
-            .diagnostics
-            .iter()
-            .map(|diag| diag.diagnostic_id)
-            .collect::<Vec<_>>(),
-        first_output.code
-    );
-    let Some(second_output) = second.output else {
-        panic!("expected faber output");
-    };
-
-    assert_eq!(
-        first_output.code, second_output.code,
-        "faber emit should stabilize after one roundtrip"
-    );
-    second_output.code
-}
-
-#[cfg(feature = "hir-faber")]
-pub(crate) fn faber_emit(name: &str, source: &str) -> crate::driver::FaberReemitResult {
-    let pack = crate::locale::latin_locale_pack();
-    let session = Session::new(
-        Config::default()
-            .with_latin_locale()
-            .with_target(Target::HirFaber)
-            .with_resolved_locale_pack(pack.clone())
-            .with_dev_locale_root(),
-    );
-    reemit_faber(&session, &pack, name, source)
-}
-
-#[cfg(feature = "hir-faber")]
-#[test]
-fn reemit_preserves_inline_comments_on_their_syntax_boundaries() {
-    let source = "functio f() → vacuum {\n  sit signatus x ← 1 # trailing\n}\n";
-    let result = faber_emit("inline-comment.fab", source);
-    assert!(
-        result.success(),
-        "comment-preserving re-emission failed: {:?}",
-        result.diagnostics
-    );
-    let emitted = result.output.expect("emitted source").code;
-    assert!(emitted.contains("x ← 1 # trailing"), "comment moved or dropped:\n{emitted}");
 }
 
 pub(crate) fn compile_rust_source_with_rustc(code: &str, label: &str) -> std::path::PathBuf {
@@ -269,16 +193,6 @@ functio loss() → signatus {
 // -- basic compile success --
 
 #[test]
-#[cfg(feature = "hir-faber")]
-fn compile_faber_success_emits_output() {
-    let result = faber_emit("test.fab", "incipit {}");
-
-    assert!(result.success());
-    // FOREIGN DIRT: result.output type changed in WIP; simplified to success check.
-    assert!(result.output.is_some(), "expected some output, got none");
-}
-
-#[test]
 fn typescript_output_preserves_diagnostic_severity() {
     let session = test_session_la(Target::HirTypeScript);
     let source = r"incipit {
@@ -294,32 +208,6 @@ fn typescript_output_preserves_diagnostic_severity() {
         warning.is_some(),
         "expected WARN001 about unused binding: {:?}",
         result.diagnostics
-    );
-}
-
-#[test]
-#[cfg(feature = "hir-faber")]
-fn user_defined_item_named_status_is_not_silently_dropped_from_faber_output() {
-    let source = "incipit {\n  sit signatus custom_status ← 1\n}\n";
-
-    let result = faber_emit("custom_status.fab", source);
-
-    assert!(
-        result.success(),
-        "expected Faber emit success for user-defined item, got diagnostics: {:?}",
-        result
-            .diagnostics
-            .iter()
-            .map(|d| d.diagnostic_id)
-            .collect::<Vec<_>>()
-    );
-    let Some(output) = result.output else {
-        panic!("expected Faber output for user-defined item");
-    };
-    assert!(
-        output.code.contains("custom_status"),
-        "output must contain user-defined item, got:\n{}",
-        output.code,
     );
 }
 

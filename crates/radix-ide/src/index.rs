@@ -35,11 +35,11 @@ use radix_module::semantic::types::SpaceRef;
 use radix_module::semantic::{
     Resolver, SemanticResult, Type, TypeId, TypeTable, format_faber_type_for_locale,
 };
-use radix_module::services::CheckedDocumentInspection;
 use radix_module::syntax::{
     BindingPattern, CallablePosture, ClassMemberKind, FieldModifier, KernelTier, Program,
     SpaceBinOp, Stmt, StmtKind,
 };
+use radix_services::CheckedDocumentInspection;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 

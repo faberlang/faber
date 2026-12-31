@@ -23,6 +23,7 @@ pub fn register_clif_runtime() {
         crate::package::clif_std::runtime_symbols(),
     ));
     install_clif_host_ops(host_ops());
+    radix::program::mir::install_deferred_evaluator();
 }
 
 /// Return the full linked CLIF runtime and Norma symbol table for in-process JIT emission.

@@ -21,6 +21,7 @@ serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 radix-program = { path = "../radix-program", default-features = false, features = ["package-mir"] }
+radix-program-mir = { path = "../radix-program-mir", default-features = false }
 radix-module = { path = "../radix-module", default-features = false, features = ["device"] }
 radix-mir-fmir = { path = "../radix-mir-fmir" }
 radix-air = { path = "../radix-air" }

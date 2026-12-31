@@ -69,8 +69,7 @@ fn readme_examples_check() {
     for (line, source) in &blocks {
         let file: PathBuf = root.join(format!("block-{line}.fab"));
         std::fs::write(&file, source).expect("example");
-        let result =
-            radix_module::services::check_diagnostics_for_source(file.to_str().expect("UTF-8 path"), source, false);
+        let result = radix_services::check_diagnostics_for_source(file.to_str().expect("UTF-8 path"), source, false);
         if !result.success {
             failures.push(format!(
                 "{}:{line}:\n{}",

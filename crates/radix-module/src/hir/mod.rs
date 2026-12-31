@@ -30,7 +30,8 @@ mod nodes;
 #[cfg(feature = "hir-fhir")]
 pub mod package;
 /// Reconcile authored-form witnesses with finalized semantic HIR.
-pub(crate) mod presentation_witness;
+#[doc(hidden)]
+pub mod presentation_witness;
 /// Bridge `Resolver` state to and from the FHIR wire snapshot representation.
 #[cfg(feature = "hir-fhir")]
 pub mod resolver_snapshot;

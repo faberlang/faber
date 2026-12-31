@@ -117,7 +117,7 @@ fn a2_package_decomposition_trace() {
     };
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/device");
     let config = Config::default().with_target(Target::MirClif);
-    radix_program::mir::with_check_lowered_package_mir(&config, &root.join("a2-flood-stencil"), &seams, |lowered| {
+    radix_program_mir::with_check_lowered_package_mir(&config, &root.join("a2-flood-stencil"), &seams, |lowered| {
         let build = |metadata: &_| build_device_program_with_emissions(&lowered.validated, &lowered.interner, &lowered.companions, None, DeviceProgramLifetime::SingleRun, metadata, &DeviceProgramBuildOptions::default(), None);
         let advance = lowered.validated.program().functions.iter().find(|f| f.name.is_some_and(|n| lowered.interner.resolve(n) == "advance")).unwrap();
         let advance_ids = [advance.id].into_iter().collect();

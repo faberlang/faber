@@ -21,7 +21,7 @@ fn post_eval_policy_float_clif_jit() {
             None,
             Default::default(),
             Some(config),
-            radix_program::mir::DeviceSelection::Cpu,
+            radix_program_mir::DeviceSelection::Cpu,
             Default::default(),
             false,
             Default::default(),

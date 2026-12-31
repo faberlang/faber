@@ -745,7 +745,7 @@ fn mounted_commands_retain_global_bindings_and_implicit_console_in_portable_hir(
     assert_eq!(package.nodes.len(), 2);
     for node in package.nodes.values() {
         let unit = &node.analysis;
-        radix_module::services::validate_analyzed_for_portable_hir("unit.fab", unit)
+        radix_services::validate_analyzed_for_portable_hir("unit.fab", unit)
             .expect("no failed provider analysis");
         let mut artifact = radix_module::hir::serialize::from_analyzed(unit, "", "unit.fab");
         let wire = radix_hir_fhir::encode_sexp(&artifact).expect("encode mounted command");

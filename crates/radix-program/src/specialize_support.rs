@@ -54,7 +54,7 @@ fn is_tensor_edge_policy_param(
 
 /// Return the declared generic parameters of `def_id` when it names a non-AIR
 /// numeric-generic or non-tensor-edge policy-generic function template matching `include_kernels`.
-pub(crate) fn generic_numeric_params(
+pub fn generic_numeric_params(
     hir: &HirModule,
     lanes: &RadixLaneMetadata,
     types: &TypeTable,
@@ -94,7 +94,7 @@ pub(crate) fn generic_numeric_params(
 /// Whether `item` is an uninstantiated numeric-generic or non-tensor-edge policy-generic
 /// function template that should be skipped while scanning callers for concrete cross-module
 /// requests.
-pub(crate) fn is_uninstantiated_numeric_template(
+pub fn is_uninstantiated_numeric_template(
     item: &HirItem,
     lanes: &RadixLaneMetadata,
     types: &TypeTable,
@@ -119,7 +119,7 @@ pub(crate) fn is_uninstantiated_numeric_template(
 }
 
 /// Look up a top-level `HirFunction` by `DefId`.
-pub(crate) fn find_hir_function(hir: &HirModule, def_id: DefId) -> Option<&HirFunction> {
+pub fn find_hir_function(hir: &HirModule, def_id: DefId) -> Option<&HirFunction> {
     hir.items.iter().find_map(|item| {
         if item.def_id != def_id {
             return None;
@@ -135,7 +135,7 @@ pub(crate) fn find_hir_function(hir: &HirModule, def_id: DefId) -> Option<&HirFu
 /// solver inference holes. When `require_concrete_sizes` is `false`, symbolic `Magnitudo`
 /// witnesses are permitted so runtime-sized numeric-generic host functions can still specialize
 /// their concrete numeric width parameters.
-pub(crate) fn bindings_are_concrete(
+pub fn bindings_are_concrete(
     bindings: &[ResolvedGenericBinding],
     types: &TypeTable,
     require_concrete_sizes: bool,
@@ -152,7 +152,7 @@ pub(crate) fn bindings_are_concrete(
 /// Attempt to infer concrete `ResolvedGenericCall` bindings for one cross-unit generic call
 /// from explicit generic arguments and substituted caller argument/return types.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn infer_concrete_call(
+pub fn infer_concrete_call(
     target_def: DefId,
     target_params: &[HirTypeParam],
     target_fn: &HirFunction,
@@ -332,7 +332,7 @@ pub(crate) fn infer_concrete_call(
 /// `IndexExpr::Param(param.name)` in `target_types` so the provider keeps those size parameters
 /// unspecialized while materializing concrete numeric width clones.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn rehome_bindings_for_target(
+pub fn rehome_bindings_for_target(
     target_params: &[HirTypeParam],
     resolved: Option<&ResolvedGenericCall>,
     explicit_args: &[TypeId],
@@ -453,7 +453,7 @@ pub(crate) fn rehome_bindings_for_target(
 
 /// Check kernel legality and refresh host floating-point lowering and function facts
 /// after the shared semantic materialization gate has accepted the instances.
-pub(crate) fn run_numeric_concrete_gates(
+pub fn run_numeric_concrete_gates(
     target_path: &Path,
     analysis: &mut AnalyzedModule,
     report: &AirSpecializationReport,
@@ -550,7 +550,7 @@ pub(crate) fn run_numeric_concrete_gates(
 
 /// Construct the structured `SEM011 numeric_param_cross_module_unspecialized` diagnostic for a
 /// cross-module numeric-generic call that lacks concrete specialization witnesses.
-pub(crate) fn cross_module_unspecialized_diagnostic(
+pub fn cross_module_unspecialized_diagnostic(
     caller_path: &Path,
     span: Span,
     callee: String,
@@ -568,7 +568,7 @@ pub(crate) fn cross_module_unspecialized_diagnostic(
 ///
 /// Clears all arguments when the instance has no residual size parameters; otherwise retains
 /// only explicit size arguments so remaining `size N` parameters keep their call-site witnesses.
-pub(crate) fn filter_call_type_args_for_instance(
+pub fn filter_call_type_args_for_instance(
     type_args: &mut Vec<TypeId>,
     has_residual_size_params: bool,
     types: &TypeTable,

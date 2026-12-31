@@ -418,76 +418,7 @@ fn compile_rejects_throw_without_function_error_channel() {
     );
 }
 
-// ── incipit argumenta / custodi / fac topology ──
-
-#[test]
-#[cfg(feature = "hir-faber")]
-fn main_args_compiles_for_faber_target() {
-    let source = r"incipit argumenta args {
-  sit _ first ← args.accipe(0)
-}";
-    let result = super::faber_emit("test.fab", source);
-
-    assert!(result.success(), "{:?}", result.diagnostics);
-    assert!(result.output.is_some(), "expected Faber output from Faber re-emission");
-}
-
-#[test]
-#[cfg(feature = "hir-faber")]
-fn structured_catch_throw_do_guard_compile_for_faber_target() {
-    let source = r#"functio probe(signatus n) → vacuum ⇥ textus {
-  fac {
-    si n ≡ 0 {
-      iace "zero"
-    }
-    nota "ok"
-  } cape err {
-    nota err
-  }
-}"#;
-    let result = super::faber_emit("test.fab", source);
-
-    assert!(result.success(), "{:?}", result.diagnostics);
-}
-
-#[test]
-#[cfg(feature = "hir-faber")]
-fn then_throw_panic_and_pass_compile_for_faber_target() {
-    let source = r#"functio probe(bivalens ok) → vacuum ⇥ textus {
-  si ok ergo iace "nope"
-  mori "end"
-  tacet
-}"#;
-    let result = super::faber_emit("test.fab", source);
-
-    assert!(result.success(), "{:?}", result.diagnostics);
-}
-
 // ── target-specific feature gating ──
-
-#[test]
-#[cfg(feature = "hir-faber")]
-fn regex_conversion_no_longer_reports_unsupported_lowering_error() {
-    let source = r#"incipit {
-  sit _ pattern ← "(?g)\\d+" ↦ regex
-  nota pattern
-}"#;
-    let result = super::faber_emit("test.fab", source);
-
-    assert!(result.success());
-    let Some(output) = result.output else {
-        panic!("expected faber output");
-    };
-    let code = output.code;
-    assert!(code.contains("\"(?g)\\\\d+\""));
-    assert!(code.contains("↦ regex"));
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .all(|d| d.diagnostic_id != Some(DiagnosticId::LoweringError))
-    );
-}
 
 #[test]
 fn sed_expression_fails_with_generic_unknown_identifier() {

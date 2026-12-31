@@ -528,7 +528,8 @@ fn preintern_air_backward_types(
 /// Owns the lowered/validated primals, synthesized companion functions, and
 /// stamped companion links. Callers may dump or encode without re-running AD.
 #[cfg(feature = "device")]
-pub(crate) struct PreparedAirInspection {
+#[doc(hidden)]
+pub struct PreparedAirInspection {
     /// Validated primal AIR functions.
     pub primals: crate::air::AirProgram,
     /// Annotated reverse companions.
@@ -545,7 +546,7 @@ pub(crate) struct PreparedAirInspection {
 impl PreparedAirInspection {
     /// Merge primals and all companion functions into one wire program.
     #[must_use]
-    pub(crate) fn merged_program(&self) -> crate::air::AirProgram {
+    pub fn merged_program(&self) -> crate::air::AirProgram {
         let mut program = self.primals.clone();
         program
             .functions
@@ -569,9 +570,8 @@ impl PreparedAirInspection {
 /// Returns a [`SpannedCodegenError`] if AIR lowering, AIR structural validation,
 /// or backward companion synthesis fails.
 #[cfg(feature = "device")]
-pub(crate) fn prepare_air_for_analysis(
-    analysis: &mut AnalyzedModule,
-) -> Result<PreparedAirInspection, SpannedCodegenError> {
+#[doc(hidden)]
+pub fn prepare_air_for_analysis(analysis: &mut AnalyzedModule) -> Result<PreparedAirInspection, SpannedCodegenError> {
     use handroll::FxHashMap;
 
     let air_program = crate::air::lower_program_with_origins(
@@ -689,7 +689,8 @@ pub(crate) fn prepare_air_for_analysis(
 ///
 /// Returns a [`SpannedCodegenError`] if AIR lowering, AIR structural validation,
 /// or backward companion synthesis fails.
-pub(crate) fn dump_air_for_analysis(analysis: &mut AnalyzedModule) -> Result<String, SpannedCodegenError> {
+#[doc(hidden)]
+pub fn dump_air_for_analysis(analysis: &mut AnalyzedModule) -> Result<String, SpannedCodegenError> {
     let prepared = prepare_air_for_analysis(analysis)?;
     let dump = crate::air::AirInspectionDump {
         primals: &prepared.primals.functions,
