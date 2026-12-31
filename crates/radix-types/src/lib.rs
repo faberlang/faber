@@ -185,9 +185,9 @@ pub use schema_subset::{
 };
 /// Typed space axis domain specifications, defined in `space.rs`.
 pub use space::{
-    DecodedSpacePoint, DensePosition, EXACT_COUNT_BUDGET, ImportedSpaceRefinementKey,
-    MemberOrdinal, PointStoreCompatibility, SpaceApplicationWitness, SpaceAxisDomain,
-    SpaceAxisSpec, SpaceAxisValue, SpaceCapacityError, SpaceCardinality,
+    DecodedSpacePoint, DensePosition, EXACT_COUNT_BUDGET, FieldAddress, FieldTranslateError,
+    ImportedSpaceRefinementKey, MemberOrdinal, PointStoreCompatibility, SpaceApplicationWitness,
+    SpaceAxisDomain, SpaceAxisSpec, SpaceAxisValue, SpaceCapacityError, SpaceCardinality,
     SpaceCardinalityUnknownReason, SpaceCoordinateCodec, SpaceDecodeError, SpaceDenseLayout,
     SpaceDomainMetrics, SpaceDomainSpec, SpaceFamilyCompatibility, SpaceFamilyParam,
     SpaceFamilySpec, SpaceFamilyValueParam, SpaceMethodSpec, SpacePointValue, SpacePredicateBinOp,

@@ -146,6 +146,9 @@ impl TypeChecker<'_> {
             }
         };
         self.check_place_write_modifiers(target);
+        if let HirExpressionKind::Index(object, index) = &target.kind {
+            self.record_field_access_fact(target.id, object, index, true);
+        }
         target.ty = Some(self.resolve_inferred_type(ty));
         ty
     }
@@ -344,12 +347,14 @@ impl TypeChecker<'_> {
             .1;
         let resolved = self.resolve_inferred_type(object_ty);
         let resolved_kind = self.types.get(resolved).clone();
-        if matches!(resolved_kind, Type::Field { .. }) {
-            self.invalid_operand_types(
-                radix_diagnostics::DiagnosticId::FieldOperationNotImplemented,
-                object_span,
-            );
-            return self.error_type;
+        if let Type::Field {
+            domain,
+            element,
+            layout,
+        } = resolved_kind
+        {
+            return self
+                .check_field_key_from_type(&domain, element, layout, None, idx_ty, index_span);
         }
         // Text and ASCII share admissible index types, not scalar result types.
         // Range reads instead return a text substring for both receiver families.
@@ -1543,6 +1548,22 @@ impl TypeChecker<'_> {
         // composite-key path (a range is never a tuple key) and before the
         // window decline in `check_index_from_type`.
         let (_, payload) = self.types.peel_access_marker(resolved);
+        if let Type::Field {
+            domain,
+            element,
+            layout,
+        } = self.types.get(payload).clone()
+        {
+            let idx_ty = self.check_expr_allowing_direct_intervallum_step(index);
+            return self.check_field_key_from_type(
+                &domain,
+                element,
+                layout,
+                Some(index),
+                idx_ty,
+                index.span,
+            );
+        }
         if let Type::Tensor(elem, shape) = self.types.get(payload).clone() {
             if matches!(index.kind, HirExpressionKind::Range { .. }) {
                 return super::tensor_index::check_tensor_bracket_range_index(
@@ -1632,6 +1653,221 @@ impl TypeChecker<'_> {
         super::tensor_index::check_vector_lane_index(self, obj_ty, index);
         self.reject_static_bytes_index_oob(object, index);
         result
+    }
+
+    fn field_space_display_name(&self, space: &radix_types::SpaceRef) -> String {
+        if let Some(domain) = self
+            .types
+            .resolve_space_ref_domain_readonly(space)
+            .ok()
+            .flatten()
+            .or_else(|| self.types.space_ref_base_domain(space).cloned())
+        {
+            return self.space_def_display_name(domain.space_def_id);
+        }
+        "space".to_owned()
+    }
+
+    /// Check a key expression indexing `field<field_domain, element, via layout>`.
+    ///
+    /// Requires a `point<key_domain>` key whose domain equals or is a proven subset
+    /// of `field_domain`. Equal-sized unrelated domains, nested domain mismatches,
+    /// invalid static membership, and unproved compatible key transport are all
+    /// rejected before lowering can form a raw tensor offset.
+    fn check_field_key_from_type(
+        &mut self,
+        field_domain: &radix_types::SpaceRef,
+        element: TypeId,
+        layout: radix_types::FieldLayout,
+        index_expr: Option<&HirExpression>,
+        idx_ty: TypeId,
+        index_span: radix_lexer::Span,
+    ) -> TypeId {
+        let resolved_idx = self.peel_nominal_aliases(self.resolve_inferred_type(idx_ty));
+        let (_, idx_payload) = self.types.peel_access_marker(resolved_idx);
+        let idx_payload = self.peel_nominal_aliases(self.resolve_inferred_type(idx_payload));
+        if matches!(self.types.get(idx_payload), Type::Error) {
+            return self.error_type;
+        }
+        let field_label = self.field_space_display_name(field_domain);
+        let Type::Point(key_domain) = self.types.get(idx_payload).clone() else {
+            self.error_id_with_args(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::FieldKeyMustBePoint,
+                index_span,
+                &[("spatium", field_label)],
+            );
+            return self.error_type;
+        };
+        let key_label = self.field_space_display_name(&key_domain);
+        match self.types.prove_field_key_domain(&key_domain, field_domain) {
+            Ok(()) => {
+                if let Some(expr) = index_expr
+                    && let Some(coords) = self.known_point_coords(expr)
+                {
+                    if self
+                        .types
+                        .check_space_point_membership_static(field_domain, &coords)
+                        == Some(false)
+                    {
+                        self.error_id_with_args(
+                            SemanticErrorKind::TypeMismatch,
+                            radix_diagnostics::DiagnosticId::SpacePointExcludedByPredicate,
+                            index_span,
+                            &[("spatium", field_label)],
+                        );
+                        return self.error_type;
+                    }
+                    let concrete: Option<Vec<radix_types::SpaceAxisValue>> =
+                        coords.into_iter().collect();
+                    if let Some(concrete) = concrete {
+                        match self.types.translate_field_coords(
+                            &key_domain,
+                            &concrete,
+                            field_domain,
+                            layout,
+                        ) {
+                            Ok(_)
+                            | Err(
+                                radix_types::FieldTranslateError::Decode(_)
+                                | radix_types::FieldTranslateError::Specialize(_),
+                            ) => {}
+                            Err(radix_types::FieldTranslateError::InvalidMembership) => {
+                                self.error_id_with_args(
+                                    SemanticErrorKind::TypeMismatch,
+                                    radix_diagnostics::DiagnosticId::SpacePointExcludedByPredicate,
+                                    index_span,
+                                    &[("spatium", field_label)],
+                                );
+                                return self.error_type;
+                            }
+                            Err(
+                                radix_types::FieldTranslateError::IncompatibleDomain
+                                | radix_types::FieldTranslateError::NestedDomainMismatch { .. },
+                            ) => {
+                                self.error_id_with_args(
+                                    SemanticErrorKind::TypeMismatch,
+                                    radix_diagnostics::DiagnosticId::FieldKeyDomainMismatch,
+                                    index_span,
+                                    &[("key", key_label), ("spatium", field_label)],
+                                );
+                                return self.error_type;
+                            }
+                            Err(radix_types::FieldTranslateError::UnprovedTransport) => {
+                                self.error_id_with_args(
+                                    SemanticErrorKind::TypeMismatch,
+                                    radix_diagnostics::DiagnosticId::FieldKeyTransportUnproved,
+                                    index_span,
+                                    &[("key", key_label), ("spatium", field_label)],
+                                );
+                                return self.error_type;
+                            }
+                        }
+                    }
+                }
+                element
+            }
+            Err(radix_types::FieldTranslateError::IncompatibleDomain) => {
+                self.error_id_with_args(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::FieldKeyDomainMismatch,
+                    index_span,
+                    &[("key", key_label), ("spatium", field_label)],
+                );
+                self.error_type
+            }
+            Err(radix_types::FieldTranslateError::UnprovedTransport) => {
+                let excluded = index_expr
+                    .and_then(|expr| self.known_point_coords(expr))
+                    .is_some_and(|coords| {
+                        self.types
+                            .check_space_point_membership_static(field_domain, &coords)
+                            == Some(false)
+                    })
+                    || self.types.classify_point_store(&key_domain, field_domain)
+                        == radix_types::PointStoreCompatibility::ProvenViolation;
+                if excluded {
+                    self.error_id_with_args(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::SpacePointExcludedByPredicate,
+                        index_span,
+                        &[("spatium", field_label)],
+                    );
+                } else {
+                    self.error_id_with_args(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::FieldKeyTransportUnproved,
+                        index_span,
+                        &[("key", key_label), ("spatium", field_label)],
+                    );
+                }
+                self.error_type
+            }
+            Err(
+                radix_types::FieldTranslateError::InvalidMembership
+                | radix_types::FieldTranslateError::NestedDomainMismatch { .. }
+                | radix_types::FieldTranslateError::Decode(_)
+                | radix_types::FieldTranslateError::Specialize(_),
+            ) => self.error_type,
+        }
+    }
+
+    /// Record a checked domain-to-layout translation fact for a proven field
+    /// index read or write (`#4441`).
+    pub(super) fn record_field_access_fact(
+        &mut self,
+        expr_id: radix_hir::HirId,
+        object: &HirExpression,
+        index: &HirExpression,
+        is_write: bool,
+    ) {
+        let Some(obj_ty) = object.ty else {
+            return;
+        };
+        let Some(idx_ty) = index.ty else {
+            return;
+        };
+        let obj_resolved = self.peel_nominal_aliases(self.resolve_inferred_type(obj_ty));
+        let (_, obj_payload) = self.types.peel_access_marker(obj_resolved);
+        let obj_payload = self.peel_nominal_aliases(self.resolve_inferred_type(obj_payload));
+        let Type::Field {
+            domain: field_domain,
+            layout,
+            ..
+        } = self.types.get(obj_payload).clone()
+        else {
+            return;
+        };
+        let idx_resolved = self.peel_nominal_aliases(self.resolve_inferred_type(idx_ty));
+        let (_, idx_payload) = self.types.peel_access_marker(idx_resolved);
+        let idx_payload = self.peel_nominal_aliases(self.resolve_inferred_type(idx_payload));
+        let Type::Point(key_domain) = self.types.get(idx_payload).clone() else {
+            return;
+        };
+        if self
+            .types
+            .prove_field_key_domain(&key_domain, &field_domain)
+            .is_err()
+        {
+            return;
+        }
+        let translated_address = self.known_point_coords(index).and_then(|coords| {
+            let concrete: Vec<radix_types::SpaceAxisValue> =
+                coords.into_iter().collect::<Option<_>>()?;
+            self.types
+                .translate_field_coords(&key_domain, &concrete, &field_domain, layout)
+                .ok()
+        });
+        self.shape_obligations.field_accesses.insert(
+            expr_id,
+            radix_hir::shape_obligations::FieldAccessFact {
+                key_domain,
+                field_domain,
+                layout,
+                is_write,
+                translated_address,
+            },
+        );
     }
 
     /// Composite-key lookup: on a `tabula<iuncta<K1, …, Kn>, V>`
@@ -1829,6 +2065,21 @@ impl TypeChecker<'_> {
             .types
             .peel_access_marker(self.resolve_inferred_type(obj_ty))
             .1;
+        if let Type::Field {
+            domain,
+            element,
+            layout,
+        } = self.types.get(resolved).clone()
+        {
+            return self.check_field_key_from_type(
+                &domain,
+                element,
+                layout,
+                Some(index),
+                idx_ty,
+                index.span,
+            );
+        }
         if let Type::Tensor(elem, shape) | Type::Matrix(elem, shape) =
             self.types.get(resolved).clone()
         {

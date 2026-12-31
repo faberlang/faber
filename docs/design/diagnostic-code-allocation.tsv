@@ -2140,3 +2140,6 @@ E2051	SpaceFamilyPartial	Error			active
 E2052	SpaceFamilyLiveUnsupported	Error			active
 E2053	SpaceFamilyWitnessMismatch	Error			active
 E2054	SpaceFamilyWitnessEscape	Error			active
+E2055	FieldKeyMustBePoint	Error			active
+E2056	FieldKeyDomainMismatch	Error			active
+E2057	FieldKeyTransportUnproved	Error			active

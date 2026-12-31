@@ -126,7 +126,10 @@ impl BorrowChecker<'_> {
     pub fn is_tensor_typed(&self, expr: &HirExpression) -> bool {
         expr.ty.is_some_and(|ty| {
             let (_, inner) = self.types.peel_access_marker(ty);
-            matches!(self.types.get(inner), Type::Tensor(_, _))
+            matches!(
+                self.types.get(inner),
+                Type::Tensor(_, _) | Type::Field { .. }
+            )
         })
     }
 
@@ -159,7 +162,7 @@ impl BorrowChecker<'_> {
             return true;
         }
         match self.types.get(inner) {
-            Type::Struct(_) | Type::Interface(_) => true,
+            Type::Struct(_) | Type::Interface(_) | Type::Field { .. } => true,
             Type::Param(sym) if self.body.control.page_params.contains(sym) => true,
             Type::Option(inner) | Type::Alias(_, inner) => self.is_aliasing_type(*inner),
             _ => false,

@@ -540,6 +540,7 @@ pub fn map_shape_obligations(
         exact_host_exprs: Default::default(),
         exact_host_locals: Default::default(),
         point_membership_checks: Default::default(),
+        field_accesses: Default::default(),
     }
 }
 

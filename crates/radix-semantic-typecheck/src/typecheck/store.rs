@@ -772,6 +772,24 @@ impl TypeChecker<'_> {
                 self.flow.point_expr_coords.get(&current.id).cloned()
             }
             HirExpressionKind::Path(def_id) => self.flow.point_coords.get(def_id).cloned(),
+            HirExpressionKind::Field(object, name) => {
+                let obj_ty = self.resolve_inferred_type(object.ty?);
+                let (_, obj_ty) = self.types.peel_access_marker(obj_ty);
+                let Type::Point(outer_space) = self.types.get(obj_ty).clone() else {
+                    return None;
+                };
+                let outer_spec = self
+                    .types
+                    .resolve_space_ref_domain_readonly(&outer_space)
+                    .ok()??;
+                let axis = outer_spec.axis(*name)?;
+                let outer_coords = self.known_point_coords(object)?;
+                let coord = outer_coords.get(axis.order as usize)?.as_ref()?;
+                let radix_types::SpaceAxisValue::Point(inner) = coord else {
+                    return None;
+                };
+                Some(inner.coordinates.iter().cloned().map(Some).collect())
+            }
             HirExpressionKind::Index(object, index) => {
                 let obj_ty = self.resolve_inferred_type(object.ty?);
                 let Type::Space(space_def) = self.types.get(obj_ty) else {

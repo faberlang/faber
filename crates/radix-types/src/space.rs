@@ -616,6 +616,46 @@ pub enum PointStoreCompatibility {
     Incompatible,
 }
 
+/// Translated physical address in a field's backing layout for a key interpreted
+/// in the field's receiving domain `D` (never in a narrower subset `Sub`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FieldAddress {
+    /// Compact 1-D backing: physical element slot = `D.ordinal(p)`.
+    CompactOrdinal(MemberOrdinal),
+    /// Rectangular masked backing: physical coordinates = `D.indices(p)` at
+    /// row-major dense position `dense_position` inside `D`'s base shape.
+    MaskedPosition {
+        /// Row-major dense position (`0..D.capacity()`) inside `D`'s base shape.
+        dense_position: DensePosition,
+        /// Zero-based axis indices in `D`'s declaration order.
+        axis_indices: Vec<u64>,
+    },
+}
+
+/// Error returned while proving a field key domain or translating a key into a
+/// field's backing layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FieldTranslateError {
+    /// Key domain is unrelated to or incompatible with the field domain
+    /// (including equal-sized distinct spaces).
+    IncompatibleDomain,
+    /// Key domain shares compatible origins with the field domain, but subset
+    /// containment is not proven.
+    UnprovedTransport,
+    /// Key coordinates or member are excluded by the key or field domain.
+    InvalidMembership,
+    /// A nested point coordinate's original domain is incompatible with or not
+    /// proven contained in the expected axis domain.
+    NestedDomainMismatch {
+        /// Zero-based axis order containing the mismatched nested coordinate.
+        axis_order: u32,
+    },
+    /// Domain decoding, cardinality, or budget check failed.
+    Decode(SpaceDecodeError),
+    /// Specializing a parameterized space failed.
+    Specialize(SpaceSpecializeError),
+}
+
 /// Unary operator in a normalized static `spatium` membership predicate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SpacePredicateUnOp {
@@ -4186,6 +4226,59 @@ fn encode_nested_value(
                 value: val.clone(),
             });
         }
+        // Preserve the nested point's original domain: if it carries a narrower
+        // or distinct domain from `source_ref`, its own membership must also hold
+        // so widening through a parent axis cannot launder an excluded member.
+        if !types.space_refs_equal(&point.space, source_ref) {
+            if visited.len() >= MAX_NESTED_SPACE_DEPTH || !visited.insert(point.space.clone()) {
+                return Err(SpaceDecodeError::UnsupportedNestedDomain);
+            }
+            let own_member = (|| {
+                let point_spec = match types.resolve_space_ref_domain_readonly(&point.space) {
+                    Ok(Some(spec)) => spec,
+                    Ok(None) => return Err(SpaceDecodeError::UnsupportedNestedDomain),
+                    Err(
+                        SpaceSpecializeError::Arithmetic { error, .. }
+                        | SpaceSpecializeError::PredicateArithmetic(error),
+                    ) => return Err(map_index_error(error)),
+                    Err(_) => return Err(SpaceDecodeError::SymbolicDomain),
+                };
+                if !point_spec.type_param_names.is_empty() {
+                    return Err(SpaceDecodeError::SymbolicDomain);
+                }
+                let point_codec = SpaceWideCoordinateCodec::new_with_budget_visited(
+                    &point_spec,
+                    types,
+                    budget,
+                    visited,
+                )?;
+                let point_dense = point_codec.encode_coordinates_with_visited(
+                    &point.coordinates,
+                    budget,
+                    visited,
+                )?;
+                point_codec
+                    .dense_position_to_member_ordinal_with_visited(&point_dense, budget, visited)
+                    .map_err(map_wide_decode_error)
+                    .map(|ord| ord.is_some())
+            })();
+            visited.remove(&point.space);
+            match own_member {
+                Ok(true) => {}
+                Ok(false)
+                | Err(
+                    SpaceDecodeError::CoordinateNotInDomain { .. }
+                    | SpaceDecodeError::RankMismatch { .. }
+                    | SpaceDecodeError::AxisIndexOutOfRange { .. },
+                ) => {
+                    return Err(SpaceDecodeError::CoordinateNotInDomain {
+                        axis_order,
+                        value: val.clone(),
+                    });
+                }
+                Err(other) => return Err(other),
+            }
+        }
         let inner_codec =
             SpaceWideCoordinateCodec::new_with_budget_visited(&inner_spec, types, budget, visited)?;
         if inner_codec.layout.capacity == SpaceCount::ZERO {
@@ -5863,6 +5956,197 @@ impl TypeTable {
             return PointStoreCompatibility::ProvenViolation;
         }
         PointStoreCompatibility::UnresolvedCompatible
+    }
+
+    /// Prove that every key in `key_domain` can be safely interpreted in `field_domain`.
+    ///
+    /// Unlike general `point` stores (Ruling 4), field indexing requires a proven
+    /// subset relation (`key_domain ⊆ field_domain`). Equal-sized unrelated spaces
+    /// return [`FieldTranslateError::IncompatibleDomain`], and compatible origins
+    /// without a containment proof return [`FieldTranslateError::UnprovedTransport`].
+    ///
+    /// # Errors
+    /// Returns [`FieldTranslateError::IncompatibleDomain`] or
+    /// [`FieldTranslateError::UnprovedTransport`] when containment is not proven.
+    pub fn prove_field_key_domain(
+        &self,
+        key_domain: &SpaceRef,
+        field_domain: &SpaceRef,
+    ) -> Result<(), FieldTranslateError> {
+        if self.space_ref_subset(key_domain, field_domain) == Some(true) {
+            return Ok(());
+        }
+        if self.space_refs_compatible(key_domain, field_domain) {
+            Err(FieldTranslateError::UnprovedTransport)
+        } else {
+            Err(FieldTranslateError::IncompatibleDomain)
+        }
+    }
+
+    /// Translate typed coordinates belonging to `key_domain` into a physical
+    /// [`FieldAddress`] in `field_domain` under `layout`.
+    ///
+    /// Coordinates are validated against `key_domain` (preserving nested component
+    /// domains) and then re-encoded in `field_domain`, never reusing a subset's
+    /// local ordinal as a parent offset.
+    ///
+    /// # Errors
+    /// Returns [`FieldTranslateError`] if domain containment is unproved, any nested
+    /// coordinate loses or mismatches its domain, membership fails, or decoding fails.
+    pub fn translate_field_coords(
+        &self,
+        key_domain: &SpaceRef,
+        coords: &[SpaceAxisValue],
+        field_domain: &SpaceRef,
+        layout: crate::FieldLayout,
+    ) -> Result<FieldAddress, FieldTranslateError> {
+        self.prove_field_key_domain(key_domain, field_domain)?;
+        let key_spec = self
+            .resolve_space_ref_domain_readonly(key_domain)
+            .map_err(FieldTranslateError::Specialize)?
+            .ok_or(FieldTranslateError::IncompatibleDomain)?;
+        let field_spec = self
+            .resolve_space_ref_domain_readonly(field_domain)
+            .map_err(FieldTranslateError::Specialize)?
+            .ok_or(FieldTranslateError::IncompatibleDomain)?;
+        let mut visited = FxHashSet::default();
+        self.validate_nested_coord_domains(&key_spec, coords, &mut visited)?;
+        match key_spec.check_membership_coords(coords, self) {
+            Ok(true) => {}
+            Ok(false)
+            | Err(
+                SpaceDecodeError::CoordinateNotInDomain { .. }
+                | SpaceDecodeError::RankMismatch { .. }
+                | SpaceDecodeError::AxisIndexOutOfRange { .. },
+            ) => return Err(FieldTranslateError::InvalidMembership),
+            Err(err) => return Err(FieldTranslateError::Decode(err)),
+        }
+        let field_dense = field_spec
+            .encode_coordinates(coords, self)
+            .map_err(|err| match err {
+                SpaceDecodeError::CoordinateNotInDomain { .. }
+                | SpaceDecodeError::RankMismatch { .. }
+                | SpaceDecodeError::AxisIndexOutOfRange { .. } => {
+                    FieldTranslateError::InvalidMembership
+                }
+                other => FieldTranslateError::Decode(other),
+            })?;
+        let Some(field_ordinal) = field_spec
+            .dense_position_to_member_ordinal(field_dense, self)
+            .map_err(FieldTranslateError::Decode)?
+        else {
+            return Err(FieldTranslateError::InvalidMembership);
+        };
+        match layout {
+            crate::FieldLayout::Compact => Ok(FieldAddress::CompactOrdinal(field_ordinal)),
+            crate::FieldLayout::Masked => {
+                let axis_indices = field_spec
+                    .decode_dense_indices(field_dense, self)
+                    .map_err(FieldTranslateError::Decode)?;
+                Ok(FieldAddress::MaskedPosition {
+                    dense_position: field_dense,
+                    axis_indices,
+                })
+            }
+        }
+    }
+
+    /// Translate a compact local ordinal in `key_domain` into a physical
+    /// [`FieldAddress`] in `field_domain` under `layout`.
+    ///
+    /// Decodes `key_ordinal` in `key_domain` first and then re-encodes the resulting
+    /// coordinates in `field_domain`. For a filtered subset `Sub ⊆ Parent`, local
+    /// ordinal `1` (e.g. `id = 30` when `20` is excluded) translates to parent
+    /// position `2`, never parent slot `1`.
+    ///
+    /// # Errors
+    /// Returns [`FieldTranslateError`] if domain containment is unproved, decoding
+    /// fails, or membership fails.
+    pub fn translate_field_key_ordinal(
+        &self,
+        key_domain: &SpaceRef,
+        key_ordinal: MemberOrdinal,
+        field_domain: &SpaceRef,
+        layout: crate::FieldLayout,
+    ) -> Result<FieldAddress, FieldTranslateError> {
+        self.prove_field_key_domain(key_domain, field_domain)?;
+        let key_spec = self
+            .resolve_space_ref_domain_readonly(key_domain)
+            .map_err(FieldTranslateError::Specialize)?
+            .ok_or(FieldTranslateError::IncompatibleDomain)?;
+        let key_dense = key_spec
+            .member_ordinal_to_dense_position(key_ordinal, self)
+            .map_err(|err| match err {
+                SpaceDecodeError::MemberOrdinalOutOfRange { .. } => {
+                    FieldTranslateError::InvalidMembership
+                }
+                other => FieldTranslateError::Decode(other),
+            })?;
+        let key_point = key_spec
+            .decode_dense_position(key_dense, self)
+            .map_err(FieldTranslateError::Decode)?;
+        if !key_point.is_member {
+            return Err(FieldTranslateError::InvalidMembership);
+        }
+        self.translate_field_coords(key_domain, &key_point.coordinates, field_domain, layout)
+    }
+
+    fn validate_nested_coord_domains(
+        &self,
+        spec: &SpaceDomainSpec,
+        coords: &[SpaceAxisValue],
+        visited: &mut FxHashSet<SpaceRef>,
+    ) -> Result<(), FieldTranslateError> {
+        if coords.len() != spec.axes.len() {
+            return Err(FieldTranslateError::InvalidMembership);
+        }
+        for (axis, coord) in spec.axes.iter().zip(coords.iter()) {
+            let SpaceAxisDomain::Space(source_ref) = &axis.domain else {
+                continue;
+            };
+            let SpaceAxisValue::Point(point) = coord else {
+                return Err(FieldTranslateError::InvalidMembership);
+            };
+            let declared_space = axis_ty_space_ref(axis.ty, self);
+            let expected_dest = declared_space.as_ref().unwrap_or(source_ref);
+            let compatible = self.space_refs_equal(&point.space, expected_dest)
+                || self.space_refs_equal(&point.space, source_ref)
+                || (declared_space.is_some()
+                    && self.space_ref_subset(&point.space, expected_dest) == Some(true));
+            if !compatible {
+                return Err(FieldTranslateError::NestedDomainMismatch {
+                    axis_order: axis.order,
+                });
+            }
+            if visited.len() >= MAX_NESTED_SPACE_DEPTH || !visited.insert(point.space.clone()) {
+                return Err(FieldTranslateError::Decode(
+                    SpaceDecodeError::UnsupportedNestedDomain,
+                ));
+            }
+            let nested_res = (|| {
+                let point_spec = self
+                    .resolve_space_ref_domain_readonly(&point.space)
+                    .map_err(FieldTranslateError::Specialize)?
+                    .ok_or(FieldTranslateError::IncompatibleDomain)?;
+                self.validate_nested_coord_domains(&point_spec, &point.coordinates, visited)?;
+                if !self.space_refs_equal(&point.space, source_ref) {
+                    match point_spec.check_membership_coords(&point.coordinates, self) {
+                        Ok(true) => {}
+                        Ok(false)
+                        | Err(
+                            SpaceDecodeError::CoordinateNotInDomain { .. }
+                            | SpaceDecodeError::RankMismatch { .. }
+                            | SpaceDecodeError::AxisIndexOutOfRange { .. },
+                        ) => return Err(FieldTranslateError::InvalidMembership),
+                        Err(err) => return Err(FieldTranslateError::Decode(err)),
+                    }
+                }
+                Ok(())
+            })();
+            visited.remove(&point.space);
+            nested_res?;
+        }
+        Ok(())
     }
 
     /// Statically test whether a point from a compatible origin with known

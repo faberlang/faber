@@ -9216,6 +9216,18 @@ help = "supply an immutable binding matching the family's declared witness param
 message = "space family value escapes the scope of its immutable witness"
 help = "keep the value inside its witness scope or return it under a parameter owned by the caller"
 
+[diagnostics.E2055]
+message = "field index must be a point value"
+help = "index a field with a `point<D>` belonging to `{spatium}` or a proven subset"
+
+[diagnostics.E2056]
+message = "field key domain `{key}` is incompatible with field domain `{spatium}`"
+help = "use a point from `{spatium}` or a proven subset rather than an unrelated or mismatched domain"
+
+[diagnostics.E2057]
+message = "cannot prove key from `{key}` belongs to field domain `{spatium}`"
+help = "convert or narrow the key to a proven subset of `{spatium}` before indexing the field"
+
 [diagnostics.E2008]
 message = "invalid result type `{ty}` for `{spatium}` method `{method}`"
 help = "return a concrete value type such as `{magnitudo}`, an integer, float, boolean, or text type"

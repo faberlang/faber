@@ -283,11 +283,252 @@ fn field_type_rejects_unnamed_domain_expression() {
 }
 
 #[test]
-fn field_type_refuses_unimplemented_indexing() {
-    let fixture = analyze_source_la(
+fn field_type_checks_valid_indexing_and_records_fact() {
+    let fixture = analyze_ok_la(
         "spatium A {}\nfunctio f(ager<A, f32> x, punctum<A> p) → f32 { redde x[p] }\n",
     );
-    expect_diagnostic(&fixture, DiagnosticId::FieldOperationNotImplemented);
+    assert_eq!(fixture.result.shape_obligations.field_accesses.len(), 1);
+    let fact = fixture
+        .result
+        .shape_obligations
+        .field_accesses
+        .values()
+        .next()
+        .unwrap();
+    assert!(!fact.is_write);
+    assert_eq!(fact.layout, radix_types::FieldLayout::Compact);
+    assert!(
+        fixture
+            .result
+            .types
+            .space_refs_equal(&fact.key_domain, &fact.field_domain)
+    );
+}
+
+#[test]
+fn field_subset_indexing_translates_local_ordinal_to_parent_position() {
+    let fixture = analyze_ok_la(
+        r#"
+spatium Operarius {
+    axis magnitudo id ∈ [10, 20, 30]
+}
+spatium Senior = Operarius {
+    sine id ≡ 20
+}
+functio lege_compact(ager<Operarius, f32> op) → f32 {
+    sit punctum<Senior> s ← Senior[1]
+    redde op[s]
+}
+functio lege_masked(ager<Operarius, f32, via masked> op) → f32 {
+    sit punctum<Senior> s ← Senior[1]
+    redde op[s]
+}
+functio scribe_compact(varia ager<Operarius, f32> op, f32 v) {
+    sit punctum<Senior> s ← Senior[1]
+    op[s] ← v
+}
+"#,
+    );
+    let facts: Vec<_> = fixture
+        .result
+        .shape_obligations
+        .field_accesses
+        .values()
+        .collect();
+    assert_eq!(facts.len(), 3, "expected 3 field access facts: {facts:?}");
+
+    let compact_read = facts
+        .iter()
+        .find(|f| !f.is_write && f.layout == radix_types::FieldLayout::Compact)
+        .expect("compact read fact");
+    assert_eq!(
+        compact_read.translated_address,
+        Some(radix_types::FieldAddress::CompactOrdinal(
+            radix_types::MemberOrdinal(2)
+        ))
+    );
+
+    let masked_read = facts
+        .iter()
+        .find(|f| !f.is_write && f.layout == radix_types::FieldLayout::Masked)
+        .expect("masked read fact");
+    assert_eq!(
+        masked_read.translated_address,
+        Some(radix_types::FieldAddress::MaskedPosition {
+            dense_position: radix_types::DensePosition(2),
+            axis_indices: vec![2],
+        })
+    );
+
+    let compact_write = facts
+        .iter()
+        .find(|f| f.is_write && f.layout == radix_types::FieldLayout::Compact)
+        .expect("compact write fact");
+    assert_eq!(
+        compact_write.translated_address,
+        Some(radix_types::FieldAddress::CompactOrdinal(
+            radix_types::MemberOrdinal(2)
+        ))
+    );
+}
+
+#[test]
+fn field_indexing_rejects_unrelated_unproved_and_invalid_keys() {
+    let unrelated = analyze_source_la(
+        r#"
+spatium TurmaA { axis magnitudo locus ∈ ante 4 }
+spatium TurmaB { axis magnitudo locus ∈ ante 4 }
+functio f(ager<TurmaA, f32> a, punctum<TurmaB> b) → f32 { redde a[b] }
+"#,
+    );
+    expect_diagnostic(&unrelated, DiagnosticId::FieldKeyDomainMismatch);
+
+    let non_point = analyze_source_la(
+        r#"
+spatium TurmaA { axis magnitudo locus ∈ ante 4 }
+functio f(ager<TurmaA, f32> a) → f32 { redde a[1] }
+"#,
+    );
+    expect_diagnostic(&non_point, DiagnosticId::FieldKeyMustBePoint);
+
+    let unproved = analyze_source_la(
+        r#"
+spatium Operarius { axis magnitudo id ∈ [10, 20, 30] }
+spatium Senior = Operarius { sine id ≡ 20 }
+functio f(ager<Senior, f32> s, punctum<Operarius> w) → f32 { redde s[w] }
+"#,
+    );
+    expect_diagnostic(&unproved, DiagnosticId::FieldKeyTransportUnproved);
+
+    let excluded = analyze_source_la(
+        r#"
+spatium Operarius { axis magnitudo id ∈ [10, 20, 30] }
+spatium Senior = Operarius { sine id ≡ 20 }
+functio f(ager<Senior, f32> s) → f32 { redde s[Operarius[1]] }
+"#,
+    );
+    expect_diagnostic(&excluded, DiagnosticId::SpacePointExcludedByPredicate);
+
+    let disjoint = analyze_source_la(
+        r#"
+spatium Operarius { axis magnitudo id ∈ [10, 20, 30] }
+spatium Media = Operarius { cum id ≡ 20 }
+spatium Extrema = Operarius { sine id ≡ 20 }
+functio f(ager<Extrema, f32> e, punctum<Media> m) → f32 { redde e[m] }
+"#,
+    );
+    expect_diagnostic(&disjoint, DiagnosticId::SpacePointExcludedByPredicate);
+}
+
+#[test]
+fn field_nested_component_preserves_original_domain() {
+    let ok = analyze_ok_la(
+        r#"
+spatium Operarius { axis magnitudo id ∈ [10, 20, 30] }
+spatium Senior = Operarius { sine id ≡ 20 }
+spatium Alius { axis magnitudo id ∈ [10, 20, 30] }
+spatium Ordo { axis punctum<Senior> qui ∈ Senior }
+functio f(ager<Operarius, f32> op) → f32 {
+    sit punctum<Ordo> o ← Ordo[1]
+    redde op[o.qui]
+}
+"#,
+    );
+    let fact = ok
+        .result
+        .shape_obligations
+        .field_accesses
+        .values()
+        .next()
+        .unwrap();
+    assert_eq!(
+        fact.translated_address,
+        Some(radix_types::FieldAddress::CompactOrdinal(
+            radix_types::MemberOrdinal(2)
+        ))
+    );
+
+    let bad_unrelated = analyze_source_la(
+        r#"
+spatium Operarius { axis magnitudo id ∈ [10, 20, 30] }
+spatium Senior = Operarius { sine id ≡ 20 }
+spatium Alius { axis magnitudo id ∈ [10, 20, 30] }
+spatium Ordo { axis punctum<Senior> qui ∈ Senior }
+functio f(ager<Alius, f32> a, punctum<Ordo> o) → f32 { redde a[o.qui] }
+"#,
+    );
+    expect_diagnostic(&bad_unrelated, DiagnosticId::FieldKeyDomainMismatch);
+
+    let bad_widened = analyze_source_la(
+        r#"
+spatium Operarius { axis magnitudo id ∈ [10, 20, 30] }
+spatium Senior = Operarius { sine id ≡ 20 }
+spatium Ordo { axis punctum<Operarius> qui ∈ Senior }
+functio f(ager<Senior, f32> s, punctum<Ordo> o) → f32 { redde s[o.qui] }
+"#,
+    );
+    expect_diagnostic(&bad_widened, DiagnosticId::FieldKeyTransportUnproved);
+}
+
+#[test]
+fn field_writes_enforce_readonly_and_alias_checks() {
+    let nonmut_param = analyze_source_la(
+        r#"
+spatium Operarius { axis magnitudo id ∈ [10, 20, 30] }
+functio f(ager<Operarius, f32> op, punctum<Operarius> p) { op[p] ← 1.0 }
+"#,
+    );
+    expect_diagnostic(&nonmut_param, DiagnosticId::AssignToNonmutTensorParam);
+
+    let ref_param = analyze_source_la(
+        r#"
+spatium Operarius { axis magnitudo id ∈ [10, 20, 30] }
+functio f(de ager<Operarius, f32> op, punctum<Operarius> p) { op[p] ← 1.0 }
+"#,
+    );
+    expect_diagnostic(&ref_param, DiagnosticId::AssignThroughRef);
+
+    let alias_ro = analyze_source_la(
+        r#"
+spatium Operarius { axis magnitudo id ∈ [10, 20, 30] }
+functio f(ager<Operarius, f32> op, punctum<Operarius> p) {
+    sit ager<Operarius, f32> alias ← op
+    alias[p] ← 1.0
+}
+"#,
+    );
+    expect_diagnostic(&alias_ro, DiagnosticId::AssignToNonmutTensorParam);
+
+    let writable = analyze_ok_la(
+        r#"
+spatium Operarius { axis magnitudo id ∈ [10, 20, 30] }
+functio f(varia ager<Operarius, f32> op, punctum<Operarius> p, f32 v) { op[p] ← v }
+"#,
+    );
+    let fact = writable
+        .result
+        .shape_obligations
+        .field_accesses
+        .values()
+        .next()
+        .unwrap();
+    assert!(fact.is_write);
+
+    let conflict = analyze_source_la(
+        r#"
+spatium Operarius { axis magnitudo id ∈ [10, 20, 30] }
+functio f(varia ager<Operarius, f32> op, punctum<Operarius> p) → f32 {
+    sit de ager<Operarius, f32> r ← op
+    op[p] ← 1.0
+    redde r[p]
+}
+"#,
+    );
+    assert!(
+        conflict.result.diagnostics.iter().any(|d| d.is_error()),
+        "expected borrow/alias error writing field while shared view is live, got: {:?}",
+        conflict.result.diagnostics
+    );
 }
 
 fn make_geom_interface() -> (FileInterface, BTreeMap<String, VisibilityTier>) {
