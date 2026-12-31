@@ -102,10 +102,10 @@ impl FunctionBuilder<'_> {
         let elem_ty = self
             .expr_ty(expr)
             .unwrap_or_else(|| MirType::semantic(element));
+        let receiver = self.lower_expr_value(object)?;
         let Some(ordinal) = self.lower_field_ordinal(&descriptor, index, expr.id, expr.span) else {
             return None;
         };
-        let receiver = self.lower_expr_value(object)?;
         let coord = self.lower_single_coord_array(ordinal, expr.span)?;
         Some(self.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::TensorGet),
@@ -142,8 +142,8 @@ impl FunctionBuilder<'_> {
             return None;
         }
         let (_, descriptor) = self.require_supported_compact_field(&domain, element, layout, span)?;
-        let ordinal = self.lower_field_ordinal(&descriptor, index, lhs.id, span)?;
         let receiver = self.lower_expr_value(object)?;
+        let ordinal = self.lower_field_ordinal(&descriptor, index, lhs.id, span)?;
         let coord = self.lower_single_coord_array(ordinal, span)?;
         let value = self.lower_expr_value(rhs)?;
         let vacuum = MirType::semantic(self.types.primitive(Primitive::Void));

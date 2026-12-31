@@ -4268,3 +4268,78 @@ fn read_parent(field<Worker, f32> op) → f32 {
         "expected Senior[1] (id=30) to translate to parent compact ordinal 2, not local ordinal 1"
     );
 }
+
+#[test]
+fn compact_scalar_field_evaluates_receiver_before_key_and_rhs() {
+    let source = r#"
+space Worker { axis u32 id ∈ [10, 20, 30] without id ≡ 20 }
+fn recv(field<Worker, f32> op) → field<Worker, f32> { return op }
+fn recv_mut(mut field<Worker, f32> op) → mut field<Worker, f32> { return op }
+fn key_fn(point<Worker> p) → point<Worker> { return p }
+fn rhs_fn(f32 v) → f32 { return v }
+fn read_order(field<Worker, f32> op, point<Worker> p) → f32 {
+    return recv(op)[key_fn(p)]
+}
+fn write_order(mut field<Worker, f32> op, point<Worker> p, f32 v) {
+    recv_mut(mut op)[key_fn(p)] ← rhs_fn(v)
+}
+"#;
+    let unit = lower_source_to_mir(source);
+    let call_names = |func_name: &str| -> Vec<String> {
+        let func = find_mir_function(&unit, func_name);
+        let mut names = Vec::new();
+        let mut record_callee = |callee: &MirCallee| {
+            let target = match callee {
+                MirCallee::Function(id) => unit
+                    .validated
+                    .program()
+                    .functions
+                    .iter()
+                    .find(|f| f.id == *id),
+                MirCallee::Definition { source, .. } => unit
+                    .validated
+                    .program()
+                    .functions
+                    .iter()
+                    .find(|f| f.source == Some(*source)),
+                _ => None,
+            };
+            if let Some(sym) = target.and_then(|f| f.name) {
+                names.push(unit.interner.resolve(sym).to_owned());
+            }
+        };
+        let mut queue = std::collections::VecDeque::new();
+        if let Some(entry) = func.blocks.first() {
+            queue.push_back(entry.id);
+        }
+        let mut visited = std::collections::BTreeSet::new();
+        while let Some(block_id) = queue.pop_front() {
+            if !visited.insert(block_id) {
+                continue;
+            }
+            let Some(block) = func.blocks.iter().find(|b| b.id == block_id) else {
+                continue;
+            };
+            for stmt in &block.statements {
+                if let MirStatementKind::Call { callee, .. } = &stmt.kind {
+                    record_callee(callee);
+                }
+            }
+            match &block.terminator.kind {
+                MirTerminatorKind::TryCall { callee, ok_block, .. } => {
+                    record_callee(callee);
+                    queue.push_back(*ok_block);
+                }
+                MirTerminatorKind::Goto(next) => queue.push_back(*next),
+                MirTerminatorKind::Branch { then_block, else_block, .. } => {
+                    queue.push_back(*then_block);
+                    queue.push_back(*else_block);
+                }
+                _ => {}
+            }
+        }
+        names
+    };
+    assert_eq!(call_names("read_order"), vec!["recv", "key_fn"]);
+    assert_eq!(call_names("write_order"), vec!["recv_mut", "key_fn", "rhs_fn"]);
+}
