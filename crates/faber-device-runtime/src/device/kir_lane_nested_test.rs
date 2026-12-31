@@ -565,7 +565,7 @@ fn compiled(
 ) -> ([u32; 4], BTreeMap<String, Vec<u8>>) {
     use radix_kir::param::{Access, BoundParam};
     use radix_kir::printer::BindingSource;
-    use radix_mir_clif::kernel::abi::PackedArgRepr;
+    use radix_mir_clif_kernel::abi::PackedArgRepr;
 
     let stage = radix_kir_clif::kir::compile_lane_stage(program, &Target::cranelift(), 0)
         .expect("compile the source KIR stage");
@@ -792,7 +792,7 @@ fn source_sum_compiled_cpu_preserves_defined_fold_order() {
         let (status, buffers) = compiled(program, &memory, 4);
         assert_eq!(
             status[0],
-            radix_mir_clif::kernel::abi::STATUS_OK,
+            radix_mir_clif_kernel::abi::STATUS_OK,
             "n={n}: {status:?}"
         );
         for bytes in buffers[&output(program)].chunks_exact(4) {
@@ -1388,7 +1388,7 @@ fn two_staged_helper_sites_preserve_live_locals() {
     let (status, native) = compiled(program, &mem, 4);
     assert_eq!(
         status[0],
-        radix_mir_clif::kernel::abi::STATUS_OK,
+        radix_mir_clif_kernel::abi::STATUS_OK,
         "{status:?}"
     );
     assert_eq!(run(program, &mut mem).unwrap().fault, None);
@@ -1470,7 +1470,7 @@ fn compiled_cpu_reports_nested_helper_bounds_fault() {
         ],
     );
     let (status, _) = compiled(program, &mem, 4);
-    use radix_mir_clif::kernel::abi;
+    use radix_mir_clif_kernel::abi;
     assert_eq!(status, [abi::STATUS_FATAL, 0, abi::FATAL_BOUNDS, 0]);
 }
 
@@ -1744,7 +1744,7 @@ fn corpus_nested_kernels_match_serial_f64_on_oracle_and_compiled_cpu() {
             let (status, native) = compiled(program, &mem, 4);
             assert_eq!(
                 status[0],
-                radix_mir_clif::kernel::abi::STATUS_OK,
+                radix_mir_clif_kernel::abi::STATUS_OK,
                 "{name} n={n}: {status:?}"
             );
             let execution = run(program, &mut mem).unwrap();

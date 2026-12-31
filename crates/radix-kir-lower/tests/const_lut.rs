@@ -21,7 +21,7 @@ use radix_mir::{
     MirTerminatorKind, MirUnOp, MirValidationContext, MirValue, MirValueId, MirValueKind,
     MirWorkgroupSize,
 };
-use radix_mir_clif::kernel::abi::{PackedArgRepr, STATUS_OK};
+use radix_mir_clif_kernel::abi::{PackedArgRepr, STATUS_OK};
 use radix_types::{IndexExpr, NumericWidth, Primitive, TypeId};
 
 const LANES: u64 = 64;

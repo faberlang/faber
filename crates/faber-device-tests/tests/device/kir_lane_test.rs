@@ -19,7 +19,7 @@ use radix_kir::{Determinism, KernelTier, ScalarType, Target};
 use radix_kir_clif::kir::compile_lane_stage;
 use radix_kir_lower::kernel_plan::CollectionKernelPlan;
 use radix_kir_lower::lane::{LaneKernel, lower_lane_kernel};
-use radix_mir_clif::kernel::abi::{PackedArgRepr, STATUS_OK};
+use radix_mir_clif_kernel::abi::{PackedArgRepr, STATUS_OK};
 use radix_types::{IndexExpr, Type};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -258,7 +258,7 @@ fn scalar_of_cell(scalar: ScalarType) -> ScalarType {
 /// does not end on the synthetic input (a loop whose bound the test data
 /// never satisfies) is reported instead of hanging the run.
 fn mir_entry(
-    entry: radix_mir_clif::kernel::ChunkEntry,
+    entry: radix_mir_clif_kernel::ChunkEntry,
 ) -> impl FnOnce(u32, *const PackedArgRepr, usize, &mut [u32; 4]) {
     move |lanes, args, count, status| {
         // SAFETY: run_rows keeps all rows and their backing buffers live.

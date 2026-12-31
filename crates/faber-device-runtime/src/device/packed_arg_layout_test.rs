@@ -5,7 +5,7 @@
 //! both sides of the cast read the launch signature with.
 
 use radix_device_cpu::native::{NativeSignature, PackedArg};
-use radix_mir_clif::kernel::abi::PackedArgRepr;
+use radix_mir_clif_kernel::abi::PackedArgRepr;
 use std::mem::{align_of, offset_of, size_of};
 
 /// The chunk ABI is one shared layout: `execute_native_chunk` hands the

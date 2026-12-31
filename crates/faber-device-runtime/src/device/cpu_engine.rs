@@ -1709,12 +1709,12 @@ body has no window origin",
 /// only through the scratch pointers it received.
 #[cfg(feature = "mir-clif")]
 fn execute_native_chunk(
-    entry: radix_mir_clif::kernel::ChunkEntry,
+    entry: radix_mir_clif_kernel::ChunkEntry,
     lanes: std::ops::Range<u32>,
     call: &mut native::ChunkCall,
     signature: &native::NativeSignature,
 ) -> native::ChunkStatus {
-    use radix_mir_clif::kernel::abi::PackedArgRepr;
+    use radix_mir_clif_kernel::abi::PackedArgRepr;
     // Each descriptor already carries the launch signature's width in the
     // ABI's zero-for-read-only convention: `run_native_chunk_within` fills
     // `PackedArg.element` from `element_of`, the same table

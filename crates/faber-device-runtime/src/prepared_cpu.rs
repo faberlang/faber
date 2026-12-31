@@ -20,7 +20,7 @@ use radix_lexer::Interner;
 use radix_mir::MirFunctionId;
 use radix_mir::ValidatedMir;
 use radix_mir::device::MirDeviceUnitView;
-use radix_mir_clif::capability::DeviceRoute;
+use radix_mir_clif_kernel::DeviceRoute;
 use radix_mir_values::dense::RecordLayout;
 
 use crate::device::{

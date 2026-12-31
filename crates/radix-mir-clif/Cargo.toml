@@ -11,30 +11,26 @@ publish = false
 # host-arch on all five) does not resolve — cranelift-object has no `std`
 # feature. `timing` stays off (it lives in cranelift-codegen).
 [dependencies]
-handroll = { path = "../handroll" }
 cranelift-codegen = { version = "=0.136.2", default-features = false, features = ["std", "unwind", "host-arch", "x86", "arm64"] }
-target-lexicon = "0.13.5"
 cranelift-frontend = "=0.136.2"
-cranelift-jit = "=0.136.2"
 cranelift-module = "=0.136.2"
 cranelift-native = "=0.136.2"
 cranelift-object = "=0.136.2"
-radix-hir = { path = "../radix-hir" }
-radix-clif-shared = { path = "../radix-clif-shared" }
-radix-kir-math = { path = "../radix-kir-math" }
-radix-lexer = { path = "../radix-lexer" }
-radix-mir-abi = { path = "../radix-mir-abi" }
-radix-mir-core = { path = "../radix-mir-core" }
-radix-mir-validate = { path = "../radix-mir-validate" }
-radix-runtime-contract = { path = "../radix-runtime-contract" }
-radix-types = { path = "../radix-types" }
+radix-mir-clif-abi = { path = "../radix-mir-clif-abi" }
+radix-mir-clif-kernel = { path = "../radix-mir-clif-kernel" }
+radix-mir-clif-lower = { path = "../radix-mir-clif-lower" }
 
 [dev-dependencies]
-radix-mir = { path = "../radix-mir" }
-radix-mir-values = { path = "../radix-mir-values" }
-tempfile = "3"
+handroll = { path = "../handroll" }
+radix-hir = { path = "../radix-hir" }
 radix-kir-lower = { path = "../radix-kir-lower" }
 radix-kir-oracle = { path = "../radix-kir-oracle" }
+radix-lexer = { path = "../radix-lexer" }
+radix-mir = { path = "../radix-mir" }
+radix-mir-values = { path = "../radix-mir-values" }
+radix-runtime-contract = { path = "../radix-runtime-contract" }
+radix-types = { path = "../radix-types" }
+tempfile = "3"
 
 [lints]
 workspace = true

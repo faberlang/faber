@@ -1,0 +1,19 @@
+[package]
+name = "radix-mir-clif-abi"
+version = "0.84.0"
+edition = "2024"
+description = "Cranelift host/device ABI tables, word-bit helpers, and lowering contracts for Radix"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+cranelift-codegen = { version = "=0.136.2", default-features = false, features = ["std", "unwind", "host-arch", "x86", "arm64"] }
+cranelift-frontend = "=0.136.2"
+handroll = { path = "../handroll" }
+radix-hir = { path = "../radix-hir" }
+radix-lexer = { path = "../radix-lexer" }
+radix-mir-core = { path = "../radix-mir-core" }
+radix-types = { path = "../radix-types" }
+
+[lints]
+workspace = true

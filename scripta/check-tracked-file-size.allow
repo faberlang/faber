@@ -1171,13 +1171,13 @@
 # Raised for exact wrapping of large rounded float stores.
 # Raised for packed tensor byte image conversion plans and lowering.
 # Raised for ScalarText and bounded string->ascii conversion dispatch.
-294855 crates/radix-mir-clif/src/lower/convert.rs
+294855 crates/radix-mir-clif-lower/src/lower/convert.rs
 
 # CLIF lowering regressions include packed image conversion and byte-order refusal.
 # Registers indexed tensor row bridge regression tests.
 # Direct fault message projection regression exercises renderer imports.
 # Carrier union fault message projection regression exercises tag dispatch.
-269550 crates/radix-mir-clif/src/lower_test.rs
+269550 crates/radix-mir-clif-lower/src/lower_test.rs
 
 # Rust intrinsic emitter includes the checked byte-view lowering and dispatches
 # saturating-word numeric methods to expr/call/saturating_word.rs.
