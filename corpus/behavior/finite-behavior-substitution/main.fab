@@ -1,0 +1,319 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 0
+
++++ faber
+# Finite behavior F2 (#4674): directional and approximate substitution
+# checked separately from exact equality using exact integer counts and a
+# fixed denominator (no floating-point tolerance, no overloaded equality).
+# Both counterexamples cross-check computed predicates against literal
+# reference tables and prove approximate relations cannot merge exact classes.
+
+import from "faber:console"
+
+const unsigned BERNOULLI_DENOM = 10
+
+class BernoulliCount {
+    let unsigned hits
+    let unsigned denom
+}
+
+class ContextRecord {
+    let unsigned multiplier
+    let unsigned payload
+}
+
+class TvCounts {
+    let unsigned inc_pass
+    let unsigned strict_pass
+    let unsigned exact_pass
+    let unsigned approx_non_exact
+}
+
+class ContextCheck {
+    let unsigned dist_01
+    let unsigned dist_10
+    let bool accept_01
+    let bool accept_10
+}
+
+fn abs_diff(unsigned a, unsigned b) → unsigned {
+    if a ≽ b then return a - b
+
+    return b - a
+}
+
+# Exact numerator of Bernoulli total variation distance over BERNOULLI_DENOM.
+# Cross-checks the two-outcome L1 definition (|a - b| + |(D - a) - (D - b)|) / 2
+# against the closed form |a - b|.
+fn tv_numerator(BernoulliCount a, BernoulliCount b) → unsigned {
+    assert a.denom ≡ BERNOULLI_DENOM
+    assert b.denom ≡ BERNOULLI_DENOM
+    let unsigned hit_diff ← abs_diff(a.hits, b.hits)
+    let unsigned miss_a ← a.denom - a.hits
+    let unsigned miss_b ← b.denom - b.hits
+    let unsigned miss_diff ← abs_diff(miss_a, miss_b)
+    let unsigned l1_num ← hit_diff + miss_diff
+    assert l1_num % 2 ≡ 0
+    let unsigned from_l1 ← l1_num / 2
+    assert from_l1 ≡ hit_diff
+    return from_l1
+}
+
+fn within_inclusive_tv(BernoulliCount a, BernoulliCount b, unsigned tol_num) → bool {
+    return tv_numerator(a, b) ≼ tol_num
+}
+
+fn within_strict_tv(BernoulliCount a, BernoulliCount b, unsigned tol_num) → bool {
+    return tv_numerator(a, b) ≺ tol_num
+}
+
+fn bernoulli_exact_eq(BernoulliCount a, BernoulliCount b) → bool {
+    return a.denom ≡ b.denom and a.hits ≡ b.hits
+}
+
+fn bernoulli_exact_class(BernoulliCount p) → unsigned {
+    assert p.denom ≡ BERNOULLI_DENOM
+    return p.hits
+}
+
+fn observe(unsigned multiplier, unsigned payload) → unsigned {
+    return multiplier * payload
+}
+
+fn baseline(ContextRecord rec) → unsigned {
+    return observe(rec.multiplier, rec.payload)
+}
+
+fn substitute_obs(ContextRecord receiver, ContextRecord candidate) → unsigned {
+    return observe(receiver.multiplier, candidate.payload)
+}
+
+fn substitution_distance(ContextRecord receiver, ContextRecord candidate) → unsigned {
+    return abs_diff(baseline(receiver), substitute_obs(receiver, candidate))
+}
+
+fn can_substitute(ContextRecord receiver, ContextRecord candidate, unsigned tol) → bool {
+    return substitution_distance(receiver, candidate) ≼ tol
+}
+
+fn can_substitute_strict(ContextRecord receiver, ContextRecord candidate, unsigned tol) → bool {
+    return substitution_distance(receiver, candidate) ≺ tol
+}
+
+fn record_exact_eq(ContextRecord a, ContextRecord b) → bool {
+    return a.multiplier ≡ b.multiplier and a.payload ≡ b.payload
+}
+
+fn check_tv_cell(BernoulliCount a, BernoulliCount b, bool exp_inc, bool exp_strict, bool exp_exact) → void {
+    let unsigned d_ab ← tv_numerator(a, b)
+    let unsigned d_ba ← tv_numerator(b, a)
+    assert d_ab ≡ d_ba
+
+    let bool inc ← within_inclusive_tv(a, b, 1)
+    let bool inc_rev ← within_inclusive_tv(b, a, 1)
+    let bool str ← within_strict_tv(a, b, 1)
+    let bool ex ← bernoulli_exact_eq(a, b)
+    assert inc ≡ inc_rev
+    assert inc ≡ exp_inc
+    assert str ≡ exp_strict
+    assert ex ≡ exp_exact
+    assert ex ≡ (bernoulli_exact_class(a) ≡ bernoulli_exact_class(b))
+}
+
+fn bool_bit(bool flag) → unsigned {
+    if flag then return 1
+
+    return 0
+}
+
+# Independent reference tables over (0/10, 1/10, 2/10) indexed by row * 3 + col.
+fn check_tv_matrix_and_symmetry(list<BernoulliCount> states) → TvCounts {
+    let list<bool> expected_inc_1 ← [true, true, false, true, true, true, false, true, true]
+    let list<bool> expected_strict_1 ← [true, false, false, false, true, false, false, false, true]
+    let list<bool> expected_exact ← [true, false, false, false, true, false, false, false, true]
+    mut unsigned inc_pass ← 0
+    mut unsigned strict_pass ← 0
+    mut unsigned exact_pass ← 0
+    mut unsigned approx_non_exact ← 0
+
+    for exclusive 3 let i {
+        for exclusive 3 let j {
+            let _ flat ← i * 3 + j
+            let bool exp_inc ← expected_inc_1[flat]
+            let bool exp_strict ← expected_strict_1[flat]
+            let bool exp_exact ← expected_exact[flat]
+            check_tv_cell(states[i], states[j], exp_inc, exp_strict, exp_exact)
+            inc_pass ← inc_pass + bool_bit(exp_inc)
+            strict_pass ← strict_pass + bool_bit(exp_strict)
+            exact_pass ← exact_pass + bool_bit(exp_exact)
+            approx_non_exact ← approx_non_exact + bool_bit(exp_inc and ¬ exp_exact)
+        }
+    }
+
+    return TvCounts { inc_pass ← inc_pass, strict_pass ← strict_pass, exact_pass ← exact_pass, approx_non_exact ← approx_non_exact }
+}
+
+fn check_tv_thresholds(list<BernoulliCount> states) → void {
+    let BernoulliCount p0 ← states[0]
+    let BernoulliCount p1 ← states[1]
+    let BernoulliCount p2 ← states[2]
+
+    # Exact threshold tests at tol = 0/10, 1/10, and 2/10.
+    assert ¬ within_inclusive_tv(p0, p1, 0)
+    assert ¬ within_inclusive_tv(p1, p2, 0)
+    assert ¬ within_inclusive_tv(p0, p2, 0)
+    assert within_inclusive_tv(p0, p1, 1)
+    assert within_inclusive_tv(p1, p0, 1)
+    assert within_inclusive_tv(p1, p2, 1)
+    assert within_inclusive_tv(p2, p1, 1)
+    assert ¬ within_inclusive_tv(p0, p2, 1)
+    assert ¬ within_inclusive_tv(p2, p0, 1)
+    assert ¬ within_strict_tv(p0, p1, 1)
+    assert ¬ within_strict_tv(p1, p2, 1)
+    assert within_inclusive_tv(p0, p2, 2)
+    assert within_inclusive_tv(p2, p0, 2)
+    assert ¬ within_strict_tv(p0, p2, 2)
+
+    # Exact-equality witnesses prevent merging adjacent pairs despite TV <= 1/10.
+    assert ¬ bernoulli_exact_eq(p0, p1)
+    assert ¬ bernoulli_exact_eq(p1, p2)
+    assert ¬ bernoulli_exact_eq(p0, p2)
+    assert p0.hits ≢ p1.hits
+    assert p1.hits ≢ p2.hits
+}
+
+fn verify_bernoulli_nontransitivity() → TvCounts {
+    let list<BernoulliCount> states ← [BernoulliCount { hits ← 0, denom ← BERNOULLI_DENOM }, BernoulliCount { hits ← 1, denom ← BERNOULLI_DENOM }, BernoulliCount { hits ← 2, denom ← BERNOULLI_DENOM }]
+    let TvCounts counts ← check_tv_matrix_and_symmetry(states)
+    check_tv_thresholds(states)
+
+    # Nontransitivity witness: (0/10, 1/10) and (1/10, 2/10) pass, endpoints fail.
+    let bool adj_01 ← within_inclusive_tv(states[0], states[1], 1)
+    let bool adj_12 ← within_inclusive_tv(states[1], states[2], 1)
+    let bool end_02 ← within_inclusive_tv(states[0], states[2], 1)
+    assert adj_01 and adj_12 and ¬ end_02
+    assert counts.inc_pass ≡ 7
+    assert counts.strict_pass ≡ 3
+    assert counts.exact_pass ≡ 3
+    assert counts.approx_non_exact ≡ 4
+    return counts
+}
+
+fn check_context_thresholds(ContextRecord r0, ContextRecord r1) → void {
+    # Self-substitutions always observe distance 0.
+    assert substitution_distance(r0, r0) ≡ 0
+    assert substitution_distance(r1, r1) ≡ 0
+    assert can_substitute(r0, r0, 0)
+    assert can_substitute(r1, r1, 0)
+
+    # Tol = 0 rejects both cross-substitutions; tol = 2 accepts both inclusive.
+    assert ¬ can_substitute(r0, r1, 0)
+    assert ¬ can_substitute(r1, r0, 0)
+    assert ¬ can_substitute_strict(r0, r1, 1)
+    assert ¬ can_substitute_strict(r1, r0, 1)
+    assert can_substitute(r0, r1, 2)
+    assert can_substitute(r1, r0, 2)
+    assert can_substitute_strict(r0, r1, 2)
+    assert ¬ can_substitute_strict(r1, r0, 2)
+}
+
+fn verify_directional_asymmetry() → ContextCheck {
+    let ContextRecord r0 ← ContextRecord { multiplier ← 1, payload ← 0 }
+    let ContextRecord r1 ← ContextRecord { multiplier ← 2, payload ← 1 }
+    let unsigned base_0 ← baseline(r0)
+    let unsigned base_1 ← baseline(r1)
+    assert base_0 ≡ 0
+    assert base_1 ≡ 2
+
+    # First receiver (m=1, p=0) receives second payload (1): 1*1 = 1, |1 - 0| = 1 <= 1.
+    let unsigned obs_0_with_1 ← substitute_obs(r0, r1)
+    let unsigned dist_01 ← substitution_distance(r0, r1)
+    assert obs_0_with_1 ≡ 1
+    assert dist_01 ≡ 1
+    assert abs_diff(base_0, obs_0_with_1) ≡ abs_diff(obs_0_with_1, base_0)
+
+    # Second receiver (m=2, p=1) receives first payload (0): 2*0 = 0, |0 - 2| = 2 > 1.
+    let unsigned obs_1_with_0 ← substitute_obs(r1, r0)
+    let unsigned dist_10 ← substitution_distance(r1, r0)
+    assert obs_1_with_0 ≡ 0
+    assert dist_10 ≡ 2
+    assert abs_diff(base_1, obs_1_with_0) ≡ abs_diff(obs_1_with_0, base_1)
+
+    # Underlying payload distance and integer |a - b| are symmetric.
+    assert abs_diff(r0.payload, r1.payload) ≡ abs_diff(r1.payload, r0.payload)
+    assert dist_01 ≢ dist_10
+
+    let bool accept_01 ← can_substitute(r0, r1, 1)
+    let bool accept_10 ← can_substitute(r1, r0, 1)
+    assert accept_01 and ¬ accept_10
+    assert accept_01 ≢ accept_10
+    check_context_thresholds(r0, r1)
+
+    # Exact equality rejects merging r0 and r1; r1's context distinguishes payloads.
+    assert ¬ record_exact_eq(r0, r1)
+    assert ¬ record_exact_eq(r1, r0)
+    assert observe(r1.multiplier, r0.payload) ≢ observe(r1.multiplier, r1.payload)
+    assert base_0 ≢ base_1
+    return ContextCheck { dist_01 ← dist_01, dist_10 ← dist_10, accept_01 ← accept_01, accept_10 ← accept_10 }
+}
+
+fn tv_transitive_for(BernoulliCount a, BernoulliCount b, BernoulliCount c) → bool {
+    let bool ab ← within_inclusive_tv(a, b, 1)
+    let bool bc ← within_inclusive_tv(b, c, 1)
+    let bool ac ← within_inclusive_tv(a, c, 1)
+    return ¬ (ab and bc) or ac
+}
+
+fn exact_transitive_for(BernoulliCount a, BernoulliCount b, BernoulliCount c) → bool {
+    let bool ab ← bernoulli_exact_class(a) ≡ bernoulli_exact_class(b)
+    let bool bc ← bernoulli_exact_class(b) ≡ bernoulli_exact_class(c)
+    let bool ac ← bernoulli_exact_class(a) ≡ bernoulli_exact_class(c)
+    return ¬ (ab and bc) or ac
+}
+
+fn verify_exact_class_laws() → void {
+    let list<BernoulliCount> states ← [BernoulliCount { hits ← 0, denom ← BERNOULLI_DENOM }, BernoulliCount { hits ← 1, denom ← BERNOULLI_DENOM }, BernoulliCount { hits ← 2, denom ← BERNOULLI_DENOM }]
+    mut bool tv_transitive ← true
+    mut bool exact_transitive ← true
+    mut bool exact_reflexive ← true
+    mut bool exact_symmetric ← true
+
+    for exclusive 3 let i {
+        exact_reflexive ← exact_reflexive and bernoulli_exact_eq(states[i], states[i])
+
+        for exclusive 3 let j {
+            exact_symmetric ← exact_symmetric and bernoulli_exact_eq(states[i], states[j]) ≡ bernoulli_exact_eq(states[j], states[i])
+
+            for exclusive 3 let k {
+                tv_transitive ← tv_transitive and tv_transitive_for(states[i], states[j], states[k])
+                exact_transitive ← exact_transitive and exact_transitive_for(states[i], states[j], states[k])
+            }
+        }
+    }
+
+    let ContextRecord r0 ← ContextRecord { multiplier ← 1, payload ← 0 }
+    let ContextRecord r1 ← ContextRecord { multiplier ← 2, payload ← 1 }
+    let bool subst_symmetric ← can_substitute(r0, r1, 1) ≡ can_substitute(r1, r0, 1)
+    let bool record_exact_sym ← record_exact_eq(r0, r1) ≡ record_exact_eq(r1, r0)
+    assert exact_reflexive and exact_symmetric and exact_transitive
+    assert record_exact_sym and ¬ record_exact_eq(r0, r1)
+    assert ¬ tv_transitive
+    assert ¬ subst_symmetric
+}
+
+main {
+    let TvCounts tv ← verify_bernoulli_nontransitivity()
+    let ContextCheck ctx ← verify_directional_asymmetry()
+    verify_exact_class_laws()
+    console.out ⇇ "tv_denom=§ tol=1/§ inc_pass=§ strict_pass=§ exact_pass=§ approx_non_exact=§ transitive=false\n"(BERNOULLI_DENOM, BERNOULLI_DENOM, tv.inc_pass, tv.strict_pass, tv.exact_pass, tv.approx_non_exact)
+    console.out ⇇ "ctx_tol=1 r0_gets_r1=§(dist=§) r1_gets_r0=§(dist=§) dist_sym=true subst_sym=false\n"(ctx.accept_01, ctx.dist_01, ctx.accept_10, ctx.dist_10)
+    console.out ⇇ "exact_merge_authorized=false\n"
+}
+
++++ text stdout
+tv_denom=10 tol=1/10 inc_pass=7 strict_pass=3 exact_pass=3 approx_non_exact=4 transitive=false
+ctx_tol=1 r0_gets_r1=true(dist=1) r1_gets_r0=false(dist=2) dist_sym=true subst_sym=false
+exact_merge_authorized=false
