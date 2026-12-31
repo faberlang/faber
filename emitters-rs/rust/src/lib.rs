@@ -197,6 +197,11 @@ mod non_native_int_emit_test;
 pub mod in_process;
 /// Static in-process emitter plugin handle for registration in Faber binaries.
 pub static PLUGIN: in_process::Emitter = in_process::Emitter;
+
+/// Materialize the bundled generated Norma source crate under `cache_dir`, if available.
+pub fn embedded_norma_crate_dir(cache_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    embedded_norma::norma_crate_dir(cache_dir).ok().flatten()
+}
 /// Internal Stage-1 package emitter for the generated Norma dependency.
 #[doc(hidden)]
 pub static STAGE1_EXTERNAL_NORMA_PLUGIN: in_process::Stage1ExternalNormaEmitter =

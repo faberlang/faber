@@ -41,6 +41,7 @@ fn install() {
         c: faber_emit_c::build::corpus_cached_runtime,
         invalidate_c: faber_emit_c::build::corpus_invalidate_pch,
         go: || faber_emit_go::build::ensure_cached_go_runtime().ok(),
+        rust_norma: faber_emit_rust::embedded_norma_crate_dir,
     });
     faber_emitter_api::register(&faber_emit_amd::PLUGIN);
     faber_emitter_api::register(&faber_emit_c::PLUGIN);

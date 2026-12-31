@@ -66,17 +66,19 @@ pub(in crate::commands::corpus::mesh) fn ensure_cached_runtime(
         render_cache_cargo_toml(spec, staged_norma.as_deref()),
     )
     .map_err(|e| format!("write deps Cargo.toml: {e}"))?;
+    let copied_lock = find_ancestor_cargo_lock(&spec.runtime_crate_dir)
+        .is_some_and(|lock| fs::copy(&lock, staging.path().join("Cargo.lock")).is_ok());
     let target_dir = slot.join("target");
-    let out = Command::new("cargo")
-        .args(["build", "--message-format=json", "--manifest-path"])
-        .arg(&manifest_path)
-        .arg("--target-dir")
-        .arg(&target_dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("invoke cargo for runtime cache: {e}"))?;
+    let out = if copied_lock {
+        let offline_out = run_cargo_cache_build(&manifest_path, &target_dir, true)?;
+        if offline_out.status.success() {
+            offline_out
+        } else {
+            run_cargo_cache_build(&manifest_path, &target_dir, false)?
+        }
+    } else {
+        run_cargo_cache_build(&manifest_path, &target_dir, false)?
+    };
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         return Err(format!(
@@ -100,6 +102,37 @@ fn read_ready_file(ready: &Path, need_norma: bool) -> Option<RuntimeLibs> {
         .ok()
         .and_then(|b| serde_json::from_slice::<DiskCacheRecord>(&b).ok())
         .and_then(|r| r.into_libs(need_norma))
+}
+
+fn find_ancestor_cargo_lock(start: &Path) -> Option<PathBuf> {
+    for dir in start.ancestors() {
+        let candidate = dir.join("Cargo.lock");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn run_cargo_cache_build(
+    manifest_path: &Path,
+    target_dir: &Path,
+    offline: bool,
+) -> Result<std::process::Output, String> {
+    let mut cmd = Command::new("cargo");
+    cmd.arg("build");
+    if offline {
+        cmd.arg("--offline");
+    }
+    cmd.args(["--message-format=json", "--manifest-path"])
+        .arg(manifest_path)
+        .arg("--target-dir")
+        .arg(target_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    cmd.output()
+        .map_err(|e| format!("invoke cargo for runtime cache: {e}"))
 }
 
 pub(super) fn runtime_cache_key(

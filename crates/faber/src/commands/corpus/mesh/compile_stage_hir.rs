@@ -261,6 +261,7 @@ pub(super) fn fan_out_hir_targets(
     tier: Tier,
     is_multi_file: bool,
     applicable: &[&TargetContract],
+    doc_nowiden: &mut Option<Result<String, String>>,
     artifacts: &mut Vec<TargetArtifactSet>,
     outcomes: &mut Vec<PreJudgedOutcome>,
 ) {
@@ -290,7 +291,6 @@ pub(super) fn fan_out_hir_targets(
     let (mut sf_widen, mut sf_nowiden) = (None, None);
     #[cfg(feature = "hir-fhir")]
     let (mut mf_widen, mut mf_nowiden) = (None, None);
-    let mut doc_nowiden: Option<Result<String, String>> = None;
 
     for c in hir_contracts {
         let t0 = Instant::now();

@@ -729,3 +729,71 @@ fn plan_and_respawn_local_workers_assigns_unique_ids() {
     assert!(respawned.argv.contains(&respawned.worker_id));
     assert!(respawned.argv.contains(&next_id.to_string()));
 }
+
+#[test]
+fn local_bridge_node_id_satisfies_dialer_tie_breaker() {
+    use crate::commands::corpus::mesh::coordinator::{COORD_NODE_ID, LOCAL_BRIDGE_NODE_ID};
+    assert!(
+        LOCAL_BRIDGE_NODE_ID > COORD_NODE_ID,
+        "bridge ({LOCAL_BRIDGE_NODE_ID}) must exceed coordinator ({COORD_NODE_ID}) for dialer < listener"
+    );
+    let tmp = tempfile::TempDir::new().expect("temp sock dir");
+    let coord_ep = format!("unix://{}/coord.sock", tmp.path().display());
+    let bridge_ep = format!("unix://{}/bridge.sock", tmp.path().display());
+    let start = |id: u16, ep: &str, routes: Vec<String>| -> i64 {
+        match faber_leaf::serve(
+            "mesh:start_node",
+            &[
+                Arg::Int(i64::from(id)),
+                Arg::Str(ep.to_owned()),
+                Arg::Strs(routes),
+                Arg::Nil,
+                Arg::Nil,
+                Arg::Bool(true),
+                Arg::Nil,
+            ],
+        )
+        .expect("mesh:start_node present")
+        .expect("mesh:start_node ok")
+        {
+            Reply::Int(h) => h,
+            _ => panic!("unexpected mesh:start_node reply"),
+        }
+    };
+    let coord_h = start(
+        COORD_NODE_ID,
+        &coord_ep,
+        vec![COORD_REGISTER_ROUTE.to_owned()],
+    );
+    let bridge_h = start(LOCAL_BRIDGE_NODE_ID, &bridge_ep, Vec::new());
+    let link_res = faber_leaf::serve(
+        "mesh:add_link",
+        &[
+            Arg::Int(coord_h),
+            Arg::Int(i64::from(LOCAL_BRIDGE_NODE_ID)),
+            Arg::Str(bridge_ep.clone()),
+            Arg::Nil,
+            Arg::Nil,
+        ],
+    )
+    .expect("mesh:add_link present");
+    assert!(
+        link_res.is_ok(),
+        "coord -> bridge link must succeed: {link_res:?}"
+    );
+    let dl = Instant::now() + Duration::from_secs(3);
+    let mut connected = false;
+    while Instant::now() < dl {
+        if is_route_ready(bridge_h, COORD_REGISTER_ROUTE) {
+            connected = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+    drop(faber_leaf::serve("mesh:stop_node", &[Arg::Int(bridge_h)]));
+    drop(faber_leaf::serve("mesh:stop_node", &[Arg::Int(coord_h)]));
+    assert!(
+        connected,
+        "bridge node {LOCAL_BRIDGE_NODE_ID} must learn coordinator route from {COORD_NODE_ID}"
+    );
+}

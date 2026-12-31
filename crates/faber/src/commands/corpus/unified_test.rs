@@ -1431,6 +1431,7 @@ fn unified_cache_provider_uses_pch_retries_and_reuses_go_path() {
         c: c_cache,
         invalidate_c: invalidate,
         go: go_cache,
+        rust_norma: |_| None,
     });
     let root = root();
     fs::create_dir_all(root.join("cached-c")).expect("cache dir");
@@ -1647,6 +1648,7 @@ fn static_preflight_skips_only_rejected_c_builds() {
         c: c_cache,
         invalidate_c: invalidate,
         go: go_cache,
+        rust_norma: |_| None,
     });
     let root = root();
     write_file(&root.join("include/faber.h"), "/* header */");
@@ -1869,6 +1871,7 @@ fn real_static_preflight_preserves_c_go_verdicts_across_cases() {
         c: c_cache,
         invalidate_c: invalidate,
         go: go_cache,
+        rust_norma: |_| None,
     });
     let root = PathBuf::from(std::env::var_os(PROBE).expect("probe root"));
     let suite = root.join("suite");
