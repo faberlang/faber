@@ -1,5 +1,5 @@
 use super::*;
-use crate::cluster::config::{IdentityFiles, MemberConfig, PartitionConfig, WorkerDeviceKind};
+use crate::config::{IdentityFiles, MemberConfig, PartitionConfig, WorkerDeviceKind};
 
 fn config() -> ClusterWorkerConfig {
     ClusterWorkerConfig {

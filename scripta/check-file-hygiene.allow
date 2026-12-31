@@ -14,9 +14,9 @@
 
 # Production .rs files (>= 2000 LOC)
 # Updated for Phase 3 hierarchical sub-cluster support and #4176 validated per-leaf peaks
-4810 crates/faber-device-runtime/src/cluster/remote.rs
+4810 crates/faber-cluster-runtime/src/remote.rs
 # Updated for Phase 3 sub-cluster WorkerStats rollup fields and pub(super) exports shared with controller_server.rs
-4418 crates/faber-device-runtime/src/cluster/worker.rs
+4418 crates/faber-cluster-runtime/src/worker.rs
 2178 crates/faber-device-runtime/src/device/kir_target.rs
 5108 crates/faber-device-runtime/src/device/session_dispatch.rs
 2676 crates/faber-device-runtime/src/device/session_residency.rs

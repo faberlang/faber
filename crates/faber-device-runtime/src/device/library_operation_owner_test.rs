@@ -7,7 +7,7 @@ use radix_kir_lower::device_plan_compiler::LibraryOperation;
 fn library_operation_spellings_have_one_owner_per_match_site() {
     let compiler = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../crates/radix-kir-lower/src/device_plan_compiler.rs"
+        "/../../crates/radix-kir-plan/src/device_plan_compiler.rs"
     ));
     let section = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),

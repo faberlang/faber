@@ -1,6 +1,6 @@
 #![cfg(feature = "private-tests")]
 use super::*;
-use crate::cluster::config::{
+use crate::config::{
     ClusterWorkerConfig, IdentityFiles, MemberConfig, PartitionConfig, WorkerDeviceKind,
 };
 use radix_device_core::{

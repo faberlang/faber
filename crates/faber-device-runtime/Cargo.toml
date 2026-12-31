@@ -26,7 +26,6 @@ radix-kir-lower = { path = "../radix-kir-lower" }
 radix-kir-clif = { path = "../radix-kir-clif", optional = true }
 handroll = { path = "../handroll" }
 radix-device-core = { path = "../radix-device-core" }
-radix-device-cluster = { path = "../radix-device-cluster" }
 radix-device-cpu = { path = "../radix-device-cpu" }
 radix-device-cuda = { path = "../radix-device-cuda" }
 radix-device-amd = { path = "../radix-device-amd" }

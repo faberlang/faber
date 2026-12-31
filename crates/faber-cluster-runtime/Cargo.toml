@@ -1,0 +1,45 @@
+[package]
+name = "faber-cluster-runtime"
+version = "1.38.0"
+edition = "2024"
+description = "Distributed cluster topology, rendezvous bootstrap, worker service, and sub-cluster mesh runtime for Faber"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+faber-device-runtime = { path = "../faber-device-runtime", default-features = false, features = ["device-runtime", "device"] }
+faber-emitter-protocol = { path = "../faber-emitter-protocol", default-features = false, features = ["hir-fhir"] }
+radix-diagnostics = { path = "../radix-diagnostics" }
+radix-device-cluster = { path = "../radix-device-cluster" }
+radix-device-core = { path = "../radix-device-core" }
+radix-device-cpu = { path = "../radix-device-cpu" }
+radix-device-cuda = { path = "../radix-device-cuda" }
+radix-mir = { path = "../radix-mir" }
+radix-mir-values = { path = "../radix-mir-values" }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+toml = "1.1.2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+radix-device-metal = { path = "../radix-device-metal" }
+
+[dev-dependencies]
+faber-device-runtime = { path = "../faber-device-runtime" }
+radix-lexer = { path = "../radix-lexer" }
+radix-types = { path = "../radix-types" }
+
+[features]
+default = ["device-runtime", "mir-clif", "mir-metal", "device", "run", "test-device", "private-tests"]
+device-runtime = ["faber-device-runtime/device-runtime"]
+kir = ["faber-device-runtime/kir"]
+device = ["faber-device-runtime/device", "kir"]
+mir-metal = ["faber-device-runtime/mir-metal"]
+mir-clif = ["faber-device-runtime/mir-clif"]
+run = ["faber-device-runtime/run"]
+test-device = ["faber-device-runtime/test-device"]
+private-tests = ["faber-device-runtime/private-tests"]

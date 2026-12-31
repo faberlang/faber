@@ -1,5 +1,5 @@
 use super::*;
-use crate::cluster::bootstrap::{WorkerJoinOptions, run_worker_join};
+use crate::bootstrap::{WorkerJoinOptions, run_worker_join};
 use radix_device_core::backend::{DeviceBackend, DeviceClass};
 use radix_device_core::error::E_DEVICE_OUT_OF_MEMORY;
 use radix_device_core::runtime::{

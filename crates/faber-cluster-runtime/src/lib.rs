@@ -208,7 +208,11 @@ pub struct KernelDeviceRouting {
     /// Sink for a device receipt after a JIT-host program finishes dispatching.
     pub stats_reporter: Option<
         std::rc::Rc<
-            dyn Fn(crate::receipt::DeviceRunReceipt, Option<radix_mir_values::RunnerStats>, i32),
+            dyn Fn(
+                faber_device_runtime::receipt::DeviceRunReceipt,
+                Option<radix_mir_values::RunnerStats>,
+                i32,
+            ),
         >,
     >,
     /// Validated GPU cluster topology to open instead of local device selection.
@@ -251,3 +255,52 @@ pub fn run_controller(options: &controller::ControllerJoinOptions) -> Result<(),
 
 pub use bootstrap::{EnvBootstrapOptions, WorkerJoinOptions};
 pub use controller::ControllerJoinOptions;
+pub use radix_device_cluster;
+
+/// Open a validated cluster topology (GPU or CPU) into an `AdmittedDeviceSession` without
+/// printing its discovery receipt.
+///
+/// # Errors
+/// Returns host admission or diagnostic errors if opening the cluster fails.
+pub fn open_cluster_session(
+    input: &std::path::Path,
+    config: client::ClusterConfig,
+) -> Result<faber_device_runtime::session::AdmittedDeviceSession, Vec<radix_diagnostics::Diagnostic>>
+{
+    let admit_start = std::time::Instant::now();
+    let (opened, receipt) = open::open(config).map_err(|error| {
+        vec![faber_device_runtime::host_factory::host_error_diagnostic(
+            &error,
+        )]
+    })?;
+    faber_device_runtime::session::AdmittedDeviceSession::admit_opened(
+        input,
+        opened,
+        receipt,
+        admit_start,
+    )
+}
+
+/// Open a validated cluster topology (flat or recursive mesh) into an `AdmittedDeviceSession`
+/// without printing its discovery receipt.
+///
+/// # Errors
+/// Returns host admission or diagnostic errors if opening the cluster fails.
+pub fn open_cluster_topology_session(
+    input: &std::path::Path,
+    topology: ClusterTopology,
+) -> Result<faber_device_runtime::session::AdmittedDeviceSession, Vec<radix_diagnostics::Diagnostic>>
+{
+    let admit_start = std::time::Instant::now();
+    let (opened, receipt) = topology.open().map_err(|error| {
+        vec![faber_device_runtime::host_factory::host_error_diagnostic(
+            &error,
+        )]
+    })?;
+    faber_device_runtime::session::AdmittedDeviceSession::admit_opened(
+        input,
+        opened,
+        receipt,
+        admit_start,
+    )
+}

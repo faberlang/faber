@@ -266,8 +266,9 @@ fn worker_verified_write_bytes_exclude_untouched_halos() {
 
 #[test]
 fn worker_batch_runs_two_three_thread_partitions_concurrently_without_state_lock() {
-    use radix::module::{lexer::Interner, semantic::TypeTable};
+    use radix_lexer::Interner;
     use radix_mir::{MirInterner, MirProgram, MirValidationContext, ValidatedMir};
+    use radix_types::TypeTable;
     use std::sync::{Condvar, Mutex};
     use std::time::Duration;
     let mut config = state().config.clone();
@@ -334,8 +335,9 @@ fn worker_batch_runs_two_three_thread_partitions_concurrently_without_state_lock
     let mut context = MirValidationContext::new(&types);
     context.interner = MirInterner::Owned(Arc::new(interner.clone()));
     let validated = ValidatedMir::new(MirProgram { functions: vec![] }, context).unwrap();
-    let image =
-        Arc::new(crate::device::cpu_engine::cpu_image(&validated, vec![], interner).unwrap());
+    let image = Arc::new(
+        faber_device_runtime::device::cpu_engine::cpu_image(&validated, vec![], interner).unwrap(),
+    );
     state.prepared.insert(
         ArtifactId(1),
         Prepared {

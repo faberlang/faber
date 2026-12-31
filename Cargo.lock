@@ -744,6 +744,7 @@ name = "faber-cli-core"
 version = "1.46.0"
 dependencies = [
  "clap",
+ "faber-cluster-runtime",
  "faber-compiler-host",
  "faber-device-runtime",
  "faber-emitter-protocol",
@@ -805,6 +806,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "faber-cluster-runtime"
+version = "1.38.0"
+dependencies = [
+ "faber-device-runtime",
+ "faber-emitter-protocol",
+ "radix-device-cluster",
+ "radix-device-core",
+ "radix-device-cpu",
+ "radix-device-cuda",
+ "radix-device-metal",
+ "radix-diagnostics",
+ "radix-lexer",
+ "radix-mir",
+ "radix-mir-values",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "zip",
+]
+
+[[package]]
 name = "faber-compiler-host"
 version = "0.1.0"
 dependencies = [
@@ -843,7 +867,6 @@ dependencies = [
  "radix",
  "radix-codegen-shared",
  "radix-device-amd",
- "radix-device-cluster",
  "radix-device-core",
  "radix-device-cpu",
  "radix-device-cuda",
@@ -877,6 +900,7 @@ name = "faber-device-tests"
 version = "0.1.0"
 dependencies = [
  "faber",
+ "faber-cluster-runtime",
  "faber-device-runtime",
  "faber-emit-metal",
  "handroll",

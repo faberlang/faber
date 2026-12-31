@@ -42,7 +42,7 @@ fn slab_max_leaf_bytes(
 
 impl NodeClient {
     /// Configure per-leaf budget enforcement for a recursive sub-cluster controller client.
-    pub(in crate::cluster) fn set_subcluster_leaf_budget(
+    pub(crate) fn set_subcluster_leaf_budget(
         &mut self,
         leaf_stride: usize,
         per_leaf_budget_bytes: u64,
@@ -52,7 +52,7 @@ impl NodeClient {
 
     /// Allocate a contiguous slab window on a recursive sub-cluster controller.
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::cluster) fn alloc_slab_window_for_partition(
+    pub(crate) fn alloc_slab_window_for_partition(
         &mut self,
         partition: u32,
         global_len_bytes: u64,
@@ -156,7 +156,7 @@ impl NodeClient {
 
     /// Queue one recursive sub-span launch on a sub-cluster controller without blocking.
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::cluster) fn submit_sub_span_for_partition(
+    pub(crate) fn submit_sub_span_for_partition(
         &mut self,
         partition: u32,
         module: ModuleId,
@@ -236,7 +236,7 @@ impl NodeClient {
     ///
     /// Empty vectors indicate missing measurements and are preserved without fabrication;
     /// non-empty vectors must match the admitted sub-cluster leaf count.
-    pub(in crate::cluster) fn validate_subcluster_leaf_peaks(
+    pub(crate) fn validate_subcluster_leaf_peaks(
         &self,
         stats: &wire::WorkerStats,
     ) -> HostResult<Vec<u64>> {
@@ -248,7 +248,7 @@ impl NodeClient {
     }
 
     /// Snapshot aggregated runtime and inner-span telemetry reported by one sub-cluster controller.
-    pub(in crate::cluster) fn stats_for_subcluster(
+    pub(crate) fn stats_for_subcluster(
         &self,
         partition: u32,
         leaf_count: usize,

@@ -4,7 +4,7 @@
 //!   multi-process single-GPU private-copies proofs (`device_ordinal = Some(0)`).
 
 use crate::support::faber_bin::faber_bin;
-use faber_device_runtime::cluster::{ClusterTopology, run_worker_file};
+use faber_cluster_runtime::{ClusterTopology, run_worker_file};
 use radix_device_cluster::Digest;
 use radix_device_core::runtime::{
     Arg, DeviceRuntime, InlineWord, LaunchGeometry, LaunchSpan, Layout, ModuleSource, SlabBinding,
