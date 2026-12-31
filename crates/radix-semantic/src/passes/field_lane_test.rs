@@ -296,6 +296,31 @@ fn caller(mut tensor<f32, [3]> buf) {
         "expected KernelArgumentOverlap for two views over the same tensor, got: {:?}",
         overlap_view_call.result.diagnostics
     );
+
+    let overlap_inline_view_call = analyze_en(
+        r#"
+space Worker { axis u32 id ∈ [10, 20, 30] }
+kernel step(field<Worker, f32> prev, mut field<Worker, f32> dst) {
+    for from Worker thread lane let p {
+        dst[p] ← prev[p]
+    }
+}
+fn caller(mut tensor<f32, [3]> buf) {
+    do {
+        step(buf ↦ field<Worker, f32>, mut buf ↦ field<Worker, f32>)
+    } catch err {}
+}
+"#,
+    );
+    assert!(
+        overlap_inline_view_call
+            .result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::KernelArgumentOverlap)),
+        "expected KernelArgumentOverlap for two inline field views over the same tensor, got: {:?}",
+        overlap_inline_view_call.result.diagnostics
+    );
 }
 
 #[test]

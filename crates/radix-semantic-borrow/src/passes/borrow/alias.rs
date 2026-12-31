@@ -342,7 +342,10 @@ impl BorrowChecker<'_> {
 
     /// Unwrap zero-copy `↦ field<...>` view conversions so field views retain
     /// alias provenance to their backing tensor storage.
-    fn unwrap_field_view_conversion<'e>(&self, mut expr: &'e HirExpression) -> &'e HirExpression {
+    pub(super) fn unwrap_field_view_conversion<'e>(
+        &self,
+        mut expr: &'e HirExpression,
+    ) -> &'e HirExpression {
         while let HirExpressionKind::Conversion {
             source,
             target: radix_hir::HirConversionTarget::Type(target),

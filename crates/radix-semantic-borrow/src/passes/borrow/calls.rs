@@ -481,7 +481,7 @@ impl BorrowChecker<'_> {
             .any(|a| right.iter().any(|b| self.places_overlap(a, b)))
     }
 
-    /// Storage places one typed tensor/matrix or record argument can name.
+    /// Storage places one typed tensor/matrix, field, or record argument can name.
     fn kernel_arg_storage(&self, expr: &HirExpression, window: Option<DefId>) -> Vec<PlaceKey> {
         if let Some(root) = window {
             return self
@@ -489,6 +489,9 @@ impl BorrowChecker<'_> {
                 .into_iter()
                 .collect();
         }
+        // Unwrap inline zero-copy `buf ↦ field<...>` view conversions so two
+        // inline views over one tensor still collide under `KernelArgumentOverlap`.
+        let expr = self.unwrap_field_view_conversion(expr);
         let record = expr.ty.and_then(|ty| self.record_def_id(ty));
         if !self.has_tensor_value_type(expr) && !self.is_tensor_typed(expr) && record.is_none() {
             return Vec::new();
