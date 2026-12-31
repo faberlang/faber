@@ -41,6 +41,7 @@ pub mod hosted_mesh;
 pub mod mesh_auth;
 
 pub mod network;
+pub mod owner_address;
 pub mod owner_key;
 mod run_tool;
 pub mod subagent;

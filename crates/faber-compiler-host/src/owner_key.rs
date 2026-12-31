@@ -19,6 +19,18 @@ pub struct OwnerKey {
 }
 
 impl OwnerKey {
+    /// Owner namespace bound to this key.
+    #[must_use]
+    pub fn owner(&self) -> &RuntimeId {
+        &self.owner
+    }
+
+    /// Pinned domain snapshot revision bound to this key.
+    #[must_use]
+    pub fn revision(&self) -> &RuntimeId {
+        &self.revision
+    }
+
     pub fn ordinal(&self) -> &SpaceCount {
         &self.ordinal
     }
