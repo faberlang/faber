@@ -37,6 +37,8 @@ ENDPOINT_TRAILER = b"EP\x01"
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 WS_MAX_CHUNK_BYTES = 512 * 1024
+WS_MAX_CONTROL_BYTES = 125
+WS_MAX_MESSAGE_BYTES = MAX_PAYLOAD_BYTES  # 16 MiB cap per frame and reassembled message
 WS_OP_CONT = 0x0
 WS_OP_TEXT = 0x1
 WS_OP_BINARY = 0x2
@@ -799,36 +801,61 @@ class WebSocketTransport:
             fin = (b0 & 0x80) != 0
             opcode = b0 & 0x0F
             masked = (b1 & 0x80) != 0
-            length = b1 & 0x7F
-            if length == 126:
-                length = struct.unpack("!H", self._consume(2))[0]
-            elif length == 127:
-                length = struct.unpack("!Q", self._consume(8))[0]
-            mask_key = self._consume(4) if masked else b""
             if masked:
                 raise ProtoError("server sent masked WebSocket frame")
-            payload = self._consume(length) if length else b""
-            if mask_key:
-                payload = _ws_mask(payload, mask_key)
-            if opcode == WS_OP_CLOSE:
-                raise TransportClosedError("websocket close frame received")
-            if opcode == WS_OP_PING:
-                self._send_ws_frame(WS_OP_PONG, payload)
+            raw_len = b1 & 0x7F
+            if raw_len == 126:
+                length = struct.unpack("!H", self._consume(2))[0]
+                if length < 126:
+                    raise ProtoError(f"non-minimal 16-bit WebSocket length: {length}")
+            elif raw_len == 127:
+                length = struct.unpack("!Q", self._consume(8))[0]
+                if length & (1 << 63):
+                    raise ProtoError("WebSocket 64-bit length has MSB set")
+                if length <= 0xFFFF:
+                    raise ProtoError(f"non-minimal 64-bit WebSocket length: {length}")
+            else:
+                length = raw_len
+
+            if opcode >= 0x8:
+                if not fin:
+                    raise ProtoError("fragmented WebSocket control frame rejected")
+                if length > WS_MAX_CONTROL_BYTES:
+                    raise ProtoError(
+                        f"oversized WebSocket control frame payload: {length}"
+                    )
+                if opcode not in (WS_OP_CLOSE, WS_OP_PING, WS_OP_PONG):
+                    raise ProtoError(f"unsupported WebSocket control opcode: {opcode}")
+                payload = self._consume(length) if length else b""
+                if opcode == WS_OP_CLOSE:
+                    raise TransportClosedError("websocket close frame received")
+                if opcode == WS_OP_PING:
+                    self._send_ws_frame(WS_OP_PONG, payload)
                 continue
-            if opcode == WS_OP_PONG:
-                continue
+
             if opcode == WS_OP_TEXT:
                 raise ProtoError("text WebSocket frames are rejected on FCH1 links")
             if opcode == WS_OP_BINARY:
+                if self._frag_buf is not None:
+                    raise ProtoError("interleaved binary WebSocket frame")
+                if length > WS_MAX_MESSAGE_BYTES:
+                    raise ProtoError(f"WebSocket data frame exceeds 16 MiB cap: {length}")
+                payload = self._consume(length) if length else b""
                 if fin:
-                    if self._frag_buf is not None:
-                        raise ProtoError("interleaved binary WebSocket frame")
                     return payload
                 self._frag_buf = bytearray(payload)
                 continue
             if opcode == WS_OP_CONT:
                 if self._frag_buf is None:
                     raise ProtoError("unexpected WebSocket continuation frame")
+                if length > WS_MAX_MESSAGE_BYTES or (
+                    len(self._frag_buf) + length > WS_MAX_MESSAGE_BYTES
+                ):
+                    raise ProtoError(
+                        f"reassembled WebSocket message exceeds 16 MiB cap: "
+                        f"{len(self._frag_buf) + length}"
+                    )
+                payload = self._consume(length) if length else b""
                 self._frag_buf.extend(payload)
                 if fin:
                     msg = bytes(self._frag_buf)

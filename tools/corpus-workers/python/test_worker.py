@@ -424,6 +424,70 @@ class TestWebSocketLoopback(unittest.TestCase):
         self.assertGreaterEqual(len(chunk_sizes), 2)
         self.assertEqual(len(received_frames[0].payload), 600 * 1024)
 
+    def _run_bad_ws_frames(self, raw_bytes: bytes) -> None:
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+
+        def server() -> None:
+            conn, _ = srv.accept()
+            try:
+                buf = bytearray()
+                while b"\r\n\r\n" not in buf:
+                    buf.extend(conn.recv(4096))
+                head = bytes(buf).split(b"\r\n\r\n", 1)[0]
+                hdrs = {}
+                for line in head.decode("latin-1").split("\r\n")[1:]:
+                    k, v = line.split(":", 1)
+                    hdrs[k.strip().lower()] = v.strip()
+                accept = base64.b64encode(
+                    hashlib.sha1((hdrs["sec-websocket-key"] + fch1.WS_GUID).encode("ascii")).digest()
+                ).decode("ascii")
+                conn.sendall(
+                    (
+                        "HTTP/1.1 101 Switching Protocols\r\n"
+                        "Upgrade: websocket\r\n"
+                        "Connection: Upgrade\r\n"
+                        f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+                    ).encode("ascii")
+                    + raw_bytes
+                )
+            finally:
+                conn.close()
+                srv.close()
+
+        t = threading.Thread(target=server, daemon=True)
+        t.start()
+        tr = fch1.connect_endpoint(f"ws://127.0.0.1:{port}/mesh", timeout=2.0)
+        try:
+            with self.assertRaises(fch1.ProtoError):
+                tr.recv_frame()
+        finally:
+            tr.close()
+        t.join(timeout=2.0)
+
+    def test_ws_rejects_oversized_and_malformed_frame_headers(self) -> None:
+        cases = [
+            # Oversized control ping (126 bytes; no payload sent)
+            bytes([0x89, 126]) + struct.pack("!H", 126),
+            # Fragmented control ping (FIN=0)
+            bytes([0x09, 0]),
+            # Non-minimal 16-bit length (10 encoded with 126)
+            bytes([0x82, 126]) + struct.pack("!H", 10),
+            # Non-minimal 64-bit length (1000 encoded with 127)
+            bytes([0x82, 127]) + struct.pack("!Q", 1000),
+            # MSB-set 64-bit length
+            bytes([0x82, 127]) + struct.pack("!Q", 1 << 63),
+            # Oversized single data frame (16 MiB + 1; no payload sent)
+            bytes([0x82, 127]) + struct.pack("!Q", fch1.WS_MAX_MESSAGE_BYTES + 1),
+            # Reassembled fragmented message exceeding 16 MiB (1 + 16 MiB; cont payload not sent)
+            bytes([0x02, 1]) + b"x" + bytes([0x80, 127]) + struct.pack("!Q", fch1.WS_MAX_MESSAGE_BYTES),
+        ]
+        for raw in cases:
+            with self.subTest(header=raw.hex()):
+                self._run_bad_ws_frames(raw)
+
 
 class TestMockCoordinatorUnixE2E(unittest.TestCase):
     def test_register_jobs_ping_and_drain_round_trip(self) -> None:
