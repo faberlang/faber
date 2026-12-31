@@ -493,6 +493,9 @@ pub struct TypeChecker<'a> {
 
     /// Local value-parameter families and aliases that still await values.
     pub family_spaces: FxHashSet<DefId>,
+    /// True while checking a direct host consumer slot of a bound space family
+    /// (`for ... from F(arg)`, `F(arg).length()`, `F(arg)[i]`, `p in F(arg)`).
+    pub(super) allow_bound_space_source: bool,
 }
 
 /// Test convenience entry point using the Rust target policy and no interner.
@@ -951,6 +954,7 @@ impl<'a> TypeChecker<'a> {
                 assert_stack: CheckerAssertStack::default(),
             },
             family_spaces: FxHashSet::default(),
+            allow_bound_space_source: false,
             index_infer,
             policy_infer: radix_types::policy_inference::PolicyInference::default(),
             pending_policy_calls: Vec::new(),

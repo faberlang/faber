@@ -42,6 +42,8 @@ impl TypeChecker<'_> {
         let rhs_ty = if let Some(space_ty) = self.space_iteration_source_type(rhs) {
             rhs.ty = Some(space_ty);
             space_ty
+        } else if self.is_bound_family_call_expr(rhs) {
+            self.with_bound_space_source(|tc| tc.check_expr(rhs))
         } else {
             self.check_expr(rhs)
         };
@@ -65,22 +67,62 @@ impl TypeChecker<'_> {
         let lhs_payload = self.peeled_value_carrier(lhs_ty);
         let rhs_payload = self.peeled_value_carrier(rhs_ty);
         if let Type::Space(space_def) = self.types.get(rhs_payload).clone() {
+            if !self.check_dependent_space_host_admission(space_def, rhs.span) {
+                return self.bool_type();
+            }
             let compatible = match self.types.get(lhs_payload).clone() {
-                Type::Point(source) => self
-                    .types
-                    .resolve_space_ref_domain_readonly(&source)
-                    .ok()
-                    .flatten()
-                    .zip(self.types.space_domain(space_def).cloned())
-                    .is_some_and(|(source, target)| {
-                        source
-                            .set_operation(
-                                &target,
-                                radix_syntax::SpaceBinOp::Intersection,
-                                self.types,
-                            )
-                            .is_ok()
-                    }),
+                Type::Point(source) => {
+                    if let Some(target_domain) = self.types.space_domain(space_def).cloned() {
+                        self.types
+                            .resolve_space_ref_domain_readonly(&source)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|source_domain| {
+                                source_domain
+                                    .set_operation(
+                                        &target_domain,
+                                        radix_syntax::SpaceBinOp::Intersection,
+                                        self.types,
+                                    )
+                                    .is_ok()
+                            })
+                    } else if let Some((_, target_axes)) = self.space_axis_summary(space_def) {
+                        let source_axes = self
+                            .types
+                            .resolve_space_ref_domain_readonly(&source)
+                            .ok()
+                            .flatten()
+                            .map(|dom| {
+                                dom.axes
+                                    .into_iter()
+                                    .map(|a| (a.name, a.ty))
+                                    .collect::<Vec<_>>()
+                            })
+                            .or_else(|| match &source {
+                                radix_types::SpaceRef::Named(src_def) => {
+                                    self.space_axis_summary(*src_def).map(|(_, axes)| axes)
+                                }
+                                radix_types::SpaceRef::Apply { base, .. } => match base.as_ref() {
+                                    radix_types::SpaceRef::Named(src_def) => {
+                                        self.space_axis_summary(*src_def).map(|(_, axes)| axes)
+                                    }
+                                    _ => None,
+                                },
+                                _ => None,
+                            });
+                        source_axes.is_some_and(|src_axes| {
+                            src_axes.len() == target_axes.len()
+                                && src_axes
+                                    .iter()
+                                    .zip(&target_axes)
+                                    .all(|((sn, st), (tn, tt))| {
+                                        sn == tn && self.types.equals(*st, *tt)
+                                    })
+                        })
+                    } else {
+                        false
+                    }
+                }
                 _ => false,
             };
             if !compatible {

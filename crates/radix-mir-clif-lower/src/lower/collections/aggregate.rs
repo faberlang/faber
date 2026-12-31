@@ -210,13 +210,7 @@ impl FunctionLower<'_, '_> {
             };
             return self.construct_tuple_fields(destination, items, &fields);
         }
-        let Some(domain) = self
-            .state
-            .input
-            .types
-            .space_ref_base_domain(space_ref)
-            .cloned()
-        else {
+        let Some(axes) = self.state.input.types.space_ref_axes(space_ref) else {
             return Err(crate::lower::decline_not_yet!(
                 "point_domain",
                 "point space domain"
@@ -225,11 +219,11 @@ impl FunctionLower<'_, '_> {
         let MirAggregateFields::Ordered(items) = &aggregate.fields else {
             return Err(Decline::new("point fields"));
         };
-        if items.len() != domain.axes.len() {
+        if items.len() != axes.len() {
             return Err(Decline::new("point arity"));
         }
-        for axis in &domain.axes {
-            let rep = rep_of(self.state.input.types, MirType::semantic(axis.ty))?;
+        for &(_, axis_ty) in &axes {
+            let rep = rep_of(self.state.input.types, MirType::semantic(axis_ty))?;
             if crate::lower::wide_limbs::is_wide_rep(rep) {
                 return Err(crate::lower::decline_not_yet!(
                     "point_wide_axis",
@@ -240,14 +234,14 @@ impl FunctionLower<'_, '_> {
         let list = self
             .call_runtime(&abi::LIST_NEW, &[])?
             .ok_or_else(|| Decline::new("list new result"))?;
-        for (item, axis) in items.iter().zip(&domain.axes) {
+        for (item, &(_, axis_ty)) in items.iter().zip(&axes) {
             let MirAggregateItem::Operand(operand) = item else {
                 return Err(crate::lower::decline_not_yet!(
                     "point_spread",
                     "point spread"
                 ));
             };
-            let element_ty = MirType::semantic(axis.ty);
+            let element_ty = MirType::semantic(axis_ty);
             let (value, rep) = self.element_operand(operand, element_ty)?;
             let tag = self.cell_tag_value(rep, element_ty)?;
             self.push_list_element(list, tag, value, rep)?;

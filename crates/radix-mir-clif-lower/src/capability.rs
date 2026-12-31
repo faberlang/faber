@@ -69,8 +69,8 @@ fn contains_mapping_point(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet<Ty
         Type::Point(space) => {
             crate::lower::is_compact_point_space_ref(types, space)
                 || types
-                    .space_ref_base_domain(space)
-                    .is_some_and(|domain| domain.axes.iter().any(|axis| contains(axis.ty, seen)))
+                    .space_ref_axes(space)
+                    .is_some_and(|axes| axes.iter().any(|(_, ty)| contains(*ty, seen)))
         }
         Type::Alias(_, inner)
         | Type::Ref(_, inner)
@@ -741,13 +741,11 @@ impl<'a> ClifCapability<'a> {
                     .is_none()
                     .then(|| gap_not_yet!("point_mapping_payload", "mapping point payload type"))
             }
-            Type::Point(space_ref) => self.types.space_ref_base_domain(space_ref).map_or_else(
+            Type::Point(space_ref) => self.types.space_ref_axes(space_ref).map_or_else(
                 || Some(gap_not_yet!("point_domain", "point space domain")),
-                |domain| {
-                    domain
-                        .axes
-                        .iter()
-                        .find_map(|axis| self.type_gap(MirType::semantic(axis.ty)))
+                |axes| {
+                    axes.iter()
+                        .find_map(|(_, ty)| self.type_gap(MirType::semantic(*ty)))
                 },
             ),
             Type::Union(members) => {

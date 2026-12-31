@@ -59,11 +59,11 @@ pub enum CopyIntoDecision {
 }
 
 /// Borrowed call-site inputs threaded through direct path dispatch.
-struct CallSite<'a> {
-    explicit_type_args: &'a [TypeId],
-    args: &'a mut [HirCallArg],
-    span: radix_lexer::Span,
-    expected: Option<TypeId>,
+pub(super) struct CallSite<'a> {
+    pub(super) explicit_type_args: &'a [TypeId],
+    pub(super) args: &'a mut [HirCallArg],
+    pub(super) span: radix_lexer::Span,
+    pub(super) expected: Option<TypeId>,
 }
 
 /// Return the diagnostic issue when a literal callee violates template-application rules.
@@ -1364,6 +1364,8 @@ impl TypeChecker<'_> {
         let receiver_ty = if let Some(ty) = self.space_value_source_type(receiver) {
             receiver.ty = Some(ty);
             ty
+        } else if self.is_bound_family_call_expr(receiver) {
+            self.with_bound_space_source(|tc| tc.check_expr(receiver))
         } else if matches!(receiver.kind, HirExpressionKind::Empty)
             && let Some(claimed) = receiver.ty
         {
@@ -2523,6 +2525,10 @@ impl TypeChecker<'_> {
 
         if let Some(error_ty) = self.check_selective_field_walk_call(def_id, site.args, site.span) {
             return Some(error_ty);
+        }
+
+        if let Some(ty) = self.check_bound_family_call(def_id, site) {
+            return Some(ty);
         }
 
         // A module binding is a namespace, not a value (check_path reads

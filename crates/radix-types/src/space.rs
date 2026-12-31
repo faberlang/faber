@@ -6347,6 +6347,10 @@ impl TypeTable {
         self.space_mappings.clone_from(&other.space_mappings);
         self.space_relations.clone_from(&other.space_relations);
         self.space_families.clone_from(&other.space_families);
+        self.space_dependent_domains
+            .clone_from(&other.space_dependent_domains);
+        self.space_method_bodies
+            .clone_from(&other.space_method_bodies);
         self.space_applications
             .clone_from(&other.space_applications);
         self.space_refinements.clone_from(&other.space_refinements);
@@ -6480,6 +6484,8 @@ impl TypeTable {
             || !self.space_mappings.is_empty()
             || !self.space_relations.is_empty()
             || !self.space_families.is_empty()
+            || !self.space_dependent_domains.is_empty()
+            || !self.space_method_bodies.is_empty()
             || !self.space_applications.is_empty()
             || !self.space_refinements.is_empty()
     }
@@ -6830,6 +6836,37 @@ impl TypeTable {
             | SpaceRef::Binary { .. }
             | SpaceRef::Relation { .. }
             | SpaceRef::Apply { .. }
+            | SpaceRef::Binder { .. } => None,
+        }
+    }
+
+    /// Return ordered axis `(name, ty)` metadata for `space` when it refers to a
+    /// concrete domain, direct dependent-axis declaration, or space family (including
+    /// `Specialize`, `Refine`, and `Apply` wrappers).
+    #[must_use]
+    pub fn space_ref_axes(&self, space: &SpaceRef) -> Option<Vec<(LexSymbol, TypeId)>> {
+        match space {
+            SpaceRef::Named(def_id) => {
+                if let Some(domain) = self.space_domains.get(def_id) {
+                    return Some(domain.axes.iter().map(|a| (a.name, a.ty)).collect());
+                }
+                if let Some(dep) = self.space_dependent_domains.get(def_id) {
+                    return Some(dep.axes.iter().map(|a| (a.name, a.ty)).collect());
+                }
+                let fam = self.space_families.get(def_id)?;
+                if let Some(dep) = &fam.dependent_domain {
+                    return Some(dep.axes.iter().map(|a| (a.name, a.ty)).collect());
+                }
+                fam.constant_domain
+                    .as_ref()
+                    .map(|dom| dom.axes.iter().map(|a| (a.name, a.ty)).collect())
+            }
+            SpaceRef::Specialize { base, .. }
+            | SpaceRef::Refine { base, .. }
+            | SpaceRef::Apply { base, .. } => self.space_ref_axes(base),
+            SpaceRef::Mapping { .. }
+            | SpaceRef::Binary { .. }
+            | SpaceRef::Relation { .. }
             | SpaceRef::Binder { .. } => None,
         }
     }

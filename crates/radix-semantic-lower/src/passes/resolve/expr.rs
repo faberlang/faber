@@ -414,6 +414,7 @@ fn resolve_ident_expr(
     if let Some(symbol) = resolver.get_symbol(def_id)
         && !symbol.kind.is_value_name()
         && symbol.kind != SymbolKind::IndexParam
+        && !(symbol.kind == SymbolKind::Space && in_call_callee)
     {
         errors.push(SemanticError::from_id(
             radix_diagnostics::DiagnosticId::NameNotValue,

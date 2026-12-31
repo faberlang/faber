@@ -211,7 +211,22 @@ fn comma_head_source_rank(types: &TypeTable, dispatch_ty: TypeId) -> SourceCoord
         Type::Record(_) | Type::Struct(_) => SourceCoordRank::RecordOrStruct,
         Type::Space(def_id) => match types.space_domain(*def_id) {
             Some(domain) => SourceCoordRank::Rank(domain.axes.len()),
-            None => SourceCoordRank::Unindexed,
+            None => match types.space_dependent_domain(*def_id) {
+                Some(dep) => SourceCoordRank::Rank(dep.axes.len()),
+                None => match types.space_family(*def_id) {
+                    Some(fam) => fam
+                        .dependent_domain
+                        .as_ref()
+                        .map(|d| SourceCoordRank::Rank(d.axes.len()))
+                        .or_else(|| {
+                            fam.constant_domain
+                                .as_ref()
+                                .map(|d| SourceCoordRank::Rank(d.axes.len()))
+                        })
+                        .unwrap_or(SourceCoordRank::Unindexed),
+                    None => SourceCoordRank::Unindexed,
+                },
+            },
         },
         Type::Array(_)
         | Type::BoundedArray { .. }
@@ -306,7 +321,10 @@ fn itera_apud_coordinates(
 ) -> IteraApud {
     let index_types = match types.get(dispatch_ty) {
         Type::Space(def_id) => {
-            if types.space_mapping(*def_id).is_some() {
+            if types.space_mapping(*def_id).is_some()
+                || types.space_dependent_domain(*def_id).is_some()
+                || types.space_family(*def_id).is_some()
+            {
                 return if has_coordinates {
                     IteraApud::RequiresIndexed
                 } else {
@@ -2180,9 +2198,19 @@ impl TypeChecker<'_> {
         } else if let Some(ty) = enum_source_ty {
             iter.ty = Some(ty);
             ty
+        } else if matches!(mode, radix_hir::HirForMode::From)
+            && self.is_bound_family_call_expr(iter)
+        {
+            self.with_bound_space_source(|tc| tc.check_expr(iter))
         } else {
             self.check_expr(iter)
         };
+        if matches!(mode, radix_hir::HirForMode::From)
+            && let Type::Space(space_def) = self.types.get(iter_ty).clone()
+            && !matches!(self.types.get(iter_ty), Type::Error)
+        {
+            self.check_dependent_space_host_admission(space_def, iter.span);
+        }
         // A collection field read through an immutable `ref` root
         // is a read-only view of the carrier collection. Use that
         // carrier for iterable-shape dispatch; field projections
@@ -2478,9 +2506,9 @@ impl TypeChecker<'_> {
         // Array loop binders lower to numeric projections of a hidden element.
         // For a point, those positions denote named axes in declaration order.
         if let Type::Space(def_id) = self.types.get(dispatch_ty).clone()
-            && let Some(domain) = self.types.space_domain(def_id)
+            && let Some((_, axes)) = self.space_axis_summary(def_id)
         {
-            let axes: Vec<_> = domain.axes.iter().map(|axis| axis.name).collect();
+            let axes: Vec<_> = axes.into_iter().map(|(name, _)| name).collect();
             let witness = block.statements.first().and_then(|first| {
                 self.presentation
                     .destructures

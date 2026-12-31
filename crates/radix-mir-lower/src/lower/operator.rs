@@ -352,6 +352,9 @@ impl FunctionBuilder<'_> {
                 .ty
                 .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
             {
+                if self.is_dependent_space_expr(rhs) {
+                    return self.lower_dependent_space_membership(lhs, rhs, op == HirBinOp::NotBetween, expr);
+                }
                 return self.lower_point_space_membership(lhs, rhs, op == HirBinOp::NotBetween, expr);
             }
             return self.lower_between_comparison(op, lhs, rhs, expr);

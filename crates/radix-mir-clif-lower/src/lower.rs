@@ -849,9 +849,9 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             if is_compact_point_space_ref(table, space_ref) {
                 mapping_point_fields(table)
                     .ok_or_else(|| Decline::new("mapping point payload type"))?;
-            } else if let Some(domain) = table.space_ref_base_domain(space_ref) {
-                for axis in &domain.axes {
-                    rep_of(table, MirType::semantic(axis.ty))?;
+            } else if let Some(axes) = table.space_ref_axes(space_ref) {
+                for (_, axis_ty) in axes {
+                    rep_of(table, MirType::semantic(axis_ty))?;
                 }
             } else {
                 return Err(Decline::new("point space domain"));

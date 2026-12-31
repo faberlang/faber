@@ -1152,6 +1152,34 @@ pub(super) fn check_intrinsic_method_call(
             deprecated,
         } => (entry, canonical, deprecated),
     };
+    if let Type::Space(id) = checker.types.get(payload_ty).clone()
+        && (checker.types.space_dependent_domain(id).is_some()
+            || checker.types.space_family(id).is_some())
+    {
+        let is_ragged = checker
+            .types
+            .space_dependent_domain(id)
+            .is_some_and(radix_types::DependentSpaceSpec::has_axis_domain_dependency)
+            || checker
+                .types
+                .space_family(id)
+                .and_then(|f| f.dependent_domain.as_ref())
+                .is_some_and(radix_types::DependentSpaceSpec::has_axis_domain_dependency);
+        let supported_op = match entry.faber_name {
+            "longitudo" | "rank" => true,
+            "capacitas" | "shape" => !is_ragged,
+            _ => false,
+        };
+        if !supported_op || !checker.host_bound_space_supported() {
+            checker.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SpaceFamilyLiveUnsupported,
+                span,
+            );
+            checker.typecheck_call_arg_exprs(args);
+            return Some(checker.error_type);
+        }
+    }
     if matches!(checker.types.get(payload_ty), Type::Space(id) if checker.types.space_relation(*id).is_some())
     {
         if !matches!(entry.faber_name, "capacitas" | "longitudo" | "ordinalis") {
@@ -4052,7 +4080,20 @@ fn resolve_return_type(
                         Type::Space(def_id) => checker
                             .types
                             .space_domain(def_id)
-                            .map(|domain| domain.axes.len()),
+                            .map(|domain| domain.axes.len())
+                            .or_else(|| {
+                                checker
+                                    .types
+                                    .space_dependent_domain(def_id)
+                                    .map(|dep| dep.axes.len())
+                            })
+                            .or_else(|| {
+                                checker.types.space_family(def_id).and_then(|fam| {
+                                    fam.dependent_domain.as_ref().map(|d| d.axes.len()).or_else(
+                                        || fam.constant_domain.as_ref().map(|d| d.axes.len()),
+                                    )
+                                })
+                            }),
                         Type::Point(space_ref) => checker
                             .types
                             .resolve_space_ref_domain(&space_ref)

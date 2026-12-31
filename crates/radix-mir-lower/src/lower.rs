@@ -111,6 +111,7 @@ mod scan;
 mod scan_device;
 /// Reusable concrete space coordinate, stride, and membership descriptor over [`radix_types::SpaceDomainSpec`].
 pub mod space;
+mod space_dependent;
 mod space_mapping;
 mod space_query;
 
