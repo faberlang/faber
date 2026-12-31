@@ -3144,6 +3144,24 @@ impl FunctionBuilder<'_> {
             ));
             return None;
         };
+        if left_count == SpaceCount::ZERO || right_count == SpaceCount::ZERO {
+            return Some(MirOperand::Place(MirPlace::local(list_local)));
+        }
+        let pair_count = &left_count * &right_count;
+        if pair_count
+            .to_u128()
+            .is_none_or(|n| n > RELATION_PAIRS_SCAN_LIMIT)
+        {
+            self.errors.push(MirError {
+                message: format!(
+                    "relation fiber scan requires {pair_count} pair positions; host limit is {RELATION_PAIRS_SCAN_LIMIT}"
+                ),
+                issue: "relation_fiber_scan_budget".to_owned(),
+                span: expr.span,
+                definition_span: None,
+            });
+            return None;
+        }
         let opposite_count = if is_right_fiber { &left_count } else { &right_count };
         if !self.check_endpoint_scan_budget(
             opposite_label,
@@ -3321,6 +3339,11 @@ impl FunctionBuilder<'_> {
         let result_local = self.init_fiber_list(result_ty, expr.span);
         if inputs == SpaceCount::ZERO {
             return Some(MirOperand::Place(MirPlace::local(result_local)));
+        }
+        if matches!(&outputs, MappingOutputs::Exact(n) if *n == SpaceCount::ZERO) {
+            self.errors
+                .push(MirError::not_yet(expr.span, "inverse image of empty mapping codomain"));
+            return None;
         }
         if !self.check_endpoint_scan_budget("mapping", &info.domain, &inputs, "relation_fiber_scan_budget", expr.span) {
             return None;

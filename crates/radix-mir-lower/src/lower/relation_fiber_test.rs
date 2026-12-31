@@ -270,6 +270,12 @@ fn demo() → signed {
     if RightEmpty[0].left_fiber(Tag[0]).length() ≢ 0 { return 2 }
     if EmptyMap[0].right_fiber(Tag[0]).length() ≢ 0 { return 3 }
 
+    # Empty fixed endpoint lowers cleanly without hitting checked_sub underflow.
+    for from Empty let e {
+        if LeftEmpty[0].left_fiber(e).length() ≢ 0 { return 91 }
+        if RightEmpty[0].right_fiber(e).length() ≢ 0 { return 92 }
+    }
+
     # Valid zero association vs absent relation on sparse coordinate values [0, 2, 5].
     let list<point<Node>> zlf ← NodeRel[256].left_fiber(Node[0])
     let list<point<Node>> zrf ← NodeRel[256].right_fiber(Node[0])
@@ -351,11 +357,28 @@ fn demo(point<WideRel> r, point<SmallB> b) → signed {
 }
 "#;
     let err = try_lower_source_to_mir(wide_rel, MirLoweringOptions::default())
-        .expect_err("5000-position fiber scan must be refused");
+        .expect_err("5000x2 right_fiber must be refused by pair-count budget");
+    assert!(
+        err.iter()
+            .any(|e| e.issue == "relation_fiber_scan_budget" && e.message.contains("10000")),
+        "expected relation_fiber_scan_budget for 10000 pair positions, got: {err:?}"
+    );
+
+    let dense_filtered_rel = r#"
+space HugeBase { axis unsigned i ∈ 0 ‥ 5000 }
+space SmallFiltered = HugeBase { with i ≺ 2 }
+space Tag { axis unsigned j ∈ 0 ‥ 2 }
+space FilteredRel = SmallFiltered ↔ Tag
+fn demo(point<FilteredRel> r, point<Tag> b) → signed {
+    return r.right_fiber(b).length()
+}
+"#;
+    let err = try_lower_source_to_mir(dense_filtered_rel, MirLoweringOptions::default())
+        .expect_err("filtered endpoint exceeding dense scan limit must be refused");
     assert!(
         err.iter()
             .any(|e| e.issue == "relation_fiber_scan_budget" && e.message.contains("5000")),
-        "expected relation_fiber_scan_budget for 5000 positions, got: {err:?}"
+        "expected relation_fiber_scan_budget for 5000 dense capacity, got: {err:?}"
     );
 
     let wide_map = r#"
@@ -372,6 +395,43 @@ fn demo(point<WideMap> f, point<SmallB> b) → signed {
         err.iter()
             .any(|e| e.issue == "relation_fiber_scan_budget" && e.message.contains("5000")),
         "expected relation_fiber_scan_budget for 5000 positions, got: {err:?}"
+    );
+
+    // Large fixed endpoint with small opposite still exceeds the pair-count budget
+    // before `mapping_pow2_runtime` can build a 10000-bit exponent.
+    let wide_fixed_left = r#"
+space WideA { axis unsigned i ∈ 0 ‥ 5000 }
+space SmallB { axis unsigned j ∈ 0 ‥ 2 }
+space WideRel = WideA ↔ SmallB
+fn demo(point<WideRel> r, point<WideA> a) → signed {
+    return r.left_fiber(a).length()
+}
+"#;
+    let err = try_lower_source_to_mir(wide_fixed_left, MirLoweringOptions::default())
+        .expect_err("5000x2 left_fiber must be refused before pow2 exponentiation");
+    assert!(
+        err.iter()
+            .any(|e| e.issue == "relation_fiber_scan_budget" && e.message.contains("10000")),
+        "expected relation_fiber_scan_budget for 10000 pair positions, got: {err:?}"
+    );
+
+    // Nonempty mapping domain with empty codomain refuses before emitting div/mod by 0.
+    let empty_codomain_map = r#"
+space NonEmpty { axis unsigned i ∈ 0 ‥ 2 }
+space EmptyOut { axis unsigned j ∈ 0 ‥ 0 }
+space VoidMap = NonEmpty → EmptyOut
+fn demo(point<VoidMap> f, point<EmptyOut> b) → signed {
+    return f.right_fiber(b).length()
+}
+"#;
+    let err = try_lower_source_to_mir(empty_codomain_map, MirLoweringOptions::default())
+        .expect_err("mapping inverse image over empty codomain must be refused");
+    assert!(
+        err.iter().any(|e| e
+            .message
+            .contains("inverse image of empty mapping codomain")
+            && e.issue.ends_with("_not_yet")),
+        "expected MirError::not_yet for empty mapping codomain, got: {err:?}"
     );
 
     let device_rel = r#"
@@ -406,6 +466,22 @@ kernel k(point<Map> f, point<Right> b) → u64 {
         err.iter()
             .any(|e| e.message.contains("device mapping inverse image") && e.issue.ends_with("_not_yet")),
         "expected MirError::not_yet for device mapping inverse image, got: {err:?}"
+    );
+
+    // Empty fixed endpoint with explicit parameter lowers cleanly (returns empty list
+    // after key validation rather than returning None on checked_sub underflow).
+    let empty_fixed_src = r#"
+space Empty { axis unsigned e ∈ 0 ‥ 0 }
+space Tag { axis unsigned code ∈ 0 ‥ 2 }
+space LeftEmpty = Empty ↔ Tag
+space RightEmpty = Tag ↔ Empty
+fn demo(point<LeftEmpty> l, point<RightEmpty> r, point<Empty> e) → signed {
+    return l.left_fiber(e).length() + r.right_fiber(e).length()
+}
+"#;
+    assert!(
+        try_lower_source_to_mir(empty_fixed_src, MirLoweringOptions::default()).is_ok(),
+        "empty fixed endpoint fiber must lower cleanly without returning None"
     );
 
     // All six HIR source emitters refuse relation fibers explicitly via space_loop_gate.
