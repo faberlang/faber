@@ -1393,6 +1393,12 @@ pub(super) fn resolve_space_expr(
         radix_syntax::SpaceExprKind::Paren(inner) => {
             resolve_space_expr(resolver, interner, inner, errors);
         }
+        radix_syntax::SpaceExprKind::Apply { base, args } => {
+            resolve_space_expr(resolver, interner, base, errors);
+            for arg in args.0.iter() {
+                super::expr::resolve_expr(resolver, interner, arg, errors);
+            }
+        }
         radix_syntax::SpaceExprKind::Specialize { base, args } => {
             resolve_space_expr(resolver, interner, base, errors);
             for arg in args {

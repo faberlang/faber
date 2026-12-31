@@ -104,7 +104,7 @@ impl Parser {
         added: &mut Vec<String>,
     ) -> Result<(FuncDecl, ParsedKernelMode), ParseError> {
         let name = self.parse_function_name()?;
-        let type_params = self.parse_generic_params_scoped(added)?;
+        let type_params = self.parse_generic_params_scoped(added, false)?;
         self.expect_issue(
             &TokenKind::LParen,
             DiagnosticId::FunctionDeclarationParametersStart,

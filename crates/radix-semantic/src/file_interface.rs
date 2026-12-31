@@ -1661,6 +1661,8 @@ pub enum FileInterfaceError {
     TensorEdgePolicyRequirementUnsupported,
     /// An inline refinement is malformed or cannot be represented safely.
     SpaceRefinementInvalid,
+    /// Dependent family witnesses are not yet portable across file interfaces.
+    FamilyWitnessUnsupported,
     /// An attached callable eligibility proof fails its exact signature/body-channel requirements.
     /// This does not mean the body was analyzed and rejected; import only checks contract shape.
     EligibilityContractInvalid,
@@ -2148,6 +2150,7 @@ pub fn snapshot_space_ref(
     module_identity: Option<&InterfaceLibraryIdentity>,
 ) -> FileInterfaceResult<InterfaceSpaceRef> {
     match space {
+        radix_types::SpaceRef::Apply { .. } => Err(FileInterfaceError::FamilyWitnessUnsupported),
         radix_types::SpaceRef::Named(def_id) => {
             Ok(InterfaceSpaceRef::Named(snapshot_nominal_descriptor(
                 *def_id,
@@ -2945,6 +2948,7 @@ fn validate_space_ref_inner(
         return false;
     }
     match source {
+        radix_types::SpaceRef::Apply { .. } => false,
         radix_types::SpaceRef::Named(def_id) => {
             if let Some(spec) = types.space_mapping(*def_id).cloned() {
                 if require_monomorphic_mapping && !spec.type_param_names.is_empty() {

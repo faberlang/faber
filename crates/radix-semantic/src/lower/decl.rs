@@ -650,6 +650,7 @@ impl Lowerer<'_> {
                 .iter()
                 .map(|param| (param.def_id, param.name, param.kind)),
         );
+
         self.lower_type_param_bounds(&mut type_params, &decl.type_params);
         self.apply_type_param_constraints_from_annotations(&mut type_params, &annotations);
         // Earlier runtime parameters may supply extents in later parameter
@@ -1653,6 +1654,18 @@ impl Lowerer<'_> {
                 .map(|param| (param.def_id, param.name, param.kind)),
         );
 
+        self.push_scope();
+        let mut value_params = Vec::with_capacity(decl.value_params.len());
+        for (ordinal, param) in decl.value_params.iter().enumerate() {
+            let lowered = self.lower_param(
+                param,
+                false,
+                Some(HirTypeSlot::Parameter(crate::ordinal_u32(ordinal))),
+            );
+            self.bind_local(lowered.name, lowered.def_id);
+            value_params.push(lowered);
+        }
+
         let mut axes = Vec::with_capacity(decl.axes.len());
         let mut axis_lookup = handroll::FxHashMap::default();
         let mut seen_axes = handroll::FxHashSet::default();
@@ -1692,7 +1705,6 @@ impl Lowerer<'_> {
             .as_ref()
             .map(|expr| self.lower_space_expr(expr));
 
-        self.push_scope();
         let mut axis_name_set = handroll::FxHashSet::default();
         for (axis_def_id, axis_name) in self.resolver.space_axes_for_def_id(def_id) {
             axis_name_set.insert(axis_name);
@@ -1767,6 +1779,12 @@ impl Lowerer<'_> {
             kind: HirItemKind::Space(HirSpaceDecl {
                 name: decl.name.name,
                 type_params,
+                witness_kinds: decl
+                    .type_params
+                    .iter()
+                    .map(|param| param.space_kind)
+                    .collect(),
+                value_params,
                 derived,
                 axes,
                 axis_lookup,
@@ -1807,12 +1825,26 @@ impl Lowerer<'_> {
                 }
             }
             radix_syntax::SpaceExprKind::Named(path) => HirSpaceExprKind::Named {
-                def_id: self.resolver.resolve_space_path_def_id(path),
+                def_id: self.resolver.resolve_space_path_def_id(path).or_else(|| {
+                    if let [ident] = path.as_slice() {
+                        self.lexical_type_param(ident.name).map(|(id, _)| id)
+                    } else {
+                        None
+                    }
+                }),
                 path: path.iter().map(|segment| segment.name).collect(),
             },
             radix_syntax::SpaceExprKind::Paren(inner) => {
                 HirSpaceExprKind::Paren(Box::new(self.lower_space_expr_inner(inner, validate_args)))
             }
+            radix_syntax::SpaceExprKind::Apply { base, args } => HirSpaceExprKind::Apply {
+                base: Box::new(self.lower_space_expr_inner(base, validate_args)),
+                args: args
+                    .0
+                    .iter()
+                    .map(|arg| super::expr::lower_expr(self, arg))
+                    .collect(),
+            },
             radix_syntax::SpaceExprKind::Specialize { base, args } => {
                 let lowered_base = self.lower_space_expr_inner(base, validate_args);
                 let lowered_args = match (&lowered_base.kind, validate_args) {

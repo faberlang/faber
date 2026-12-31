@@ -3035,6 +3035,14 @@ impl<'a> BodyHasher<'a> {
                 self.tag(2);
                 self.hash_space_expr(inner);
             }
+            HirSpaceExprKind::Apply { base, args } => {
+                self.tag(7);
+                self.hash_space_expr(base);
+                self.hash_usize(args.len());
+                for arg in args {
+                    self.hash_expr(arg);
+                }
+            }
             HirSpaceExprKind::Specialize { base, args } => {
                 self.tag(3);
                 self.hash_space_expr(base);

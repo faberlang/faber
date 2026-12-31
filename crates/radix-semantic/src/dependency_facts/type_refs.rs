@@ -210,6 +210,10 @@ impl OwnerTypeProjector {
                     row.mark_incomplete(IncompleteEvidenceReason::MissingTypeMetadata);
                 }
                 HirSpaceExprKind::Paren(inner) => stack.push(inner),
+                HirSpaceExprKind::Apply { base, args } => {
+                    stack.push(base);
+                    preds.extend(args.iter());
+                }
                 HirSpaceExprKind::Specialize { base, args } => {
                     stack.push(base);
                     for arg in args {

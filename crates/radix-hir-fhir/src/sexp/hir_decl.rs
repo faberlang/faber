@@ -496,6 +496,21 @@ pub(super) fn space(v: &radix_hir::HirSpaceDecl, i: &Interner) -> Result<Sexp, H
                     })
                     .collect::<Result<Vec<_>, HirArtifactError>>()?,
             ),
+            node(
+                "witness-kinds",
+                v.witness_kinds.iter().map(|kind| match kind {
+                    None => Sexp::Nil,
+                    Some(radix_syntax::SpaceParamKind::Space) => node("space", []),
+                    Some(radix_syntax::SpaceParamKind::Point) => node("point", []),
+                }),
+            ),
+            node(
+                "value-params",
+                v.value_params
+                    .iter()
+                    .map(|p| encode_hir_param(p, i))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
         ],
     ))
 }
@@ -505,7 +520,7 @@ pub(super) fn read_space(
     i: &mut Interner,
     t: &TypeTable,
 ) -> Result<radix_hir::HirSpaceDecl, HirArtifactError> {
-    let a = children(v, "space", 8)?;
+    let a = children(v, "space", 10)?;
     let name = decode_symbol(&a[0], i)?;
     let type_params = read_params(&a[1], i, t)?;
     let derived = read_opt(&a[2], |expr| decode_space_expr(expr, i, t))?;
@@ -548,6 +563,23 @@ pub(super) fn read_space(
         constraints,
         methods,
         method_lookup,
+        witness_kinds: rows(&a[8], "witness-kinds")?
+            .iter()
+            .map(|kind| {
+                if matches!(kind, Sexp::Nil) {
+                    return Ok(None);
+                }
+                match index_tag(kind)? {
+                    ("space", []) => Ok(Some(radix_syntax::SpaceParamKind::Space)),
+                    ("point", []) => Ok(Some(radix_syntax::SpaceParamKind::Point)),
+                    _ => Err(invalid("unexpected space witness kind")),
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        value_params: rows(&a[9], "value-params")?
+            .iter()
+            .map(|p| decode_hir_param(p, i, t))
+            .collect::<Result<Vec<_>, _>>()?,
     })
 }
 
@@ -681,6 +713,18 @@ pub(super) fn encode_space_expr(
             ],
         ),
         K::Paren(inner) => node("paren", [encode_space_expr(inner, i)?]),
+        K::Apply { base, args } => node(
+            "apply",
+            [
+                encode_space_expr(base, i)?,
+                node(
+                    "args",
+                    args.iter()
+                        .map(|arg| encode_hir_expression(arg, i))
+                        .collect::<Result<Vec<_>, _>>()?,
+                ),
+            ],
+        ),
         K::Specialize { base, args } => node(
             "specialize",
             [
@@ -746,6 +790,13 @@ pub(super) fn decode_space_expr(
             K::Named { def_id, path }
         }
         ("paren", [inner]) => K::Paren(Box::new(decode_space_expr(inner, i, t)?)),
+        ("apply", [base, args]) => K::Apply {
+            base: Box::new(decode_space_expr(base, i, t)?),
+            args: rows(args, "args")?
+                .iter()
+                .map(|arg| decode_hir_expression(arg, i, t))
+                .collect::<Result<Vec<_>, _>>()?,
+        },
         ("specialize", [base, args_node]) => {
             let decoded_args = rows(args_node, "args")?
                 .iter()

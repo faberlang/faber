@@ -471,7 +471,8 @@ fn refined_point_transplants_refuse_without_checked_keys() {
     fn collect_refine_spans(space: &radix_types::SpaceRef, out: &mut Vec<(u32, u32)>) {
         match space {
             radix_types::SpaceRef::Named(_) => {}
-            radix_types::SpaceRef::Specialize { base, .. } => collect_refine_spans(base, out),
+            radix_types::SpaceRef::Specialize { base, .. }
+            | radix_types::SpaceRef::Apply { base, .. } => collect_refine_spans(base, out),
             radix_types::SpaceRef::Refine { base, span } => {
                 out.push(*span);
                 collect_refine_spans(base, out);

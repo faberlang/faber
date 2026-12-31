@@ -1387,7 +1387,9 @@ pub(super) fn intern_param_symbols(
                     }
                 }
             }
-            SpaceRef::Refine { base, .. } => space_policy_symbols(base, symbols),
+            SpaceRef::Refine { base, .. } | SpaceRef::Apply { base, .. } => {
+                space_policy_symbols(base, symbols)
+            }
             SpaceRef::Mapping {
                 domain: left,
                 codomain: right,
@@ -1839,6 +1841,12 @@ pub(super) fn import_semantic_type_with_nominal(
             target.intern(Type::Space(remapped))
         }
         Type::Point(space) => {
+            if space.has_application() {
+                if let Some(ctx) = nominal {
+                    ctx.unmapped_space_refinement.set(true);
+                }
+                return target.intern(Type::Error);
+            }
             fn remap_space_ref(
                 source: &TypeTable,
                 target: &mut TypeTable,
@@ -1847,6 +1855,10 @@ pub(super) fn import_semantic_type_with_nominal(
                 nominal: Option<&NominalImportContext<'_>>,
             ) -> radix_types::SpaceRef {
                 match space {
+                    radix_types::SpaceRef::Apply { base, span } => radix_types::SpaceRef::Apply {
+                        base: Box::new(remap_space_ref(source, target, *base, imported, nominal)),
+                        span,
+                    },
                     radix_types::SpaceRef::Named(def) => {
                         let remapped = nominal
                             .and_then(|ctx| ctx.nominal_map.get(&def))

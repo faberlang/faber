@@ -1639,6 +1639,7 @@ fn contains_unresolved_type(
             ) -> bool {
                 match space {
                     radix_types::SpaceRef::Named(_) => false,
+                    radix_types::SpaceRef::Apply { .. } => true,
                     radix_types::SpaceRef::Specialize { base, args } => {
                         space_unresolved(base, types, seen, require_concrete_sizes)
                             || args.iter().any(|arg| match arg {

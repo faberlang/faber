@@ -33,6 +33,42 @@ enum StaticValueError {
 }
 
 impl TypeChecker<'_> {
+    /// Record families and partial aliases without manufacturing a concrete domain.
+    pub(super) fn collect_family_spaces(&mut self, hir: &radix_hir::HirModule) {
+        fn partial(expr: &HirSpaceExpr, families: &FxHashSet<DefId>) -> bool {
+            match &expr.kind {
+                HirSpaceExprKind::Named {
+                    def_id: Some(id), ..
+                } => families.contains(id),
+                HirSpaceExprKind::Paren(inner)
+                | HirSpaceExprKind::Specialize { base: inner, .. } => partial(inner, families),
+                _ => false,
+            }
+        }
+        self.family_spaces.clear();
+        for item in &hir.items {
+            if let radix_hir::HirItemKind::Space(space) = &item.kind
+                && !space.value_params.is_empty()
+            {
+                self.family_spaces.insert(item.def_id);
+            }
+        }
+        loop {
+            let mut changed = false;
+            for item in &hir.items {
+                if let radix_hir::HirItemKind::Space(space) = &item.kind
+                    && let Some(derived) = &space.derived
+                    && partial(derived, &self.family_spaces)
+                {
+                    changed |= self.family_spaces.insert(item.def_id);
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+
     /// Refuse mapping operations when their specialized predicates cannot yet
     /// be carried by a point identity and its lowering.
     pub(in crate::passes::typecheck) fn require_mapping_operation(
@@ -210,6 +246,11 @@ impl TypeChecker<'_> {
         local_spaces: &FxHashSet<DefId>,
         final_pass: bool,
     ) -> bool {
+        // Family bodies have value-dependent meaning. Do not register their
+        // envelope as a concrete domain while witness checking is deferred.
+        if self.family_spaces.contains(&space_def_id) {
+            return true;
+        }
         if let Some(derived) = &space.derived {
             if !final_pass && !self.space_expr_bases_ready_in(derived, local_spaces) {
                 return false;
@@ -248,9 +289,9 @@ impl TypeChecker<'_> {
     fn space_ref_bases_ready_in(&self, space: &SpaceRef, local_spaces: &FxHashSet<DefId>) -> bool {
         match space {
             SpaceRef::Named(def_id) => !self.local_space_pending(*def_id, local_spaces),
-            SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => {
-                self.space_ref_bases_ready_in(base, local_spaces)
-            }
+            SpaceRef::Specialize { base, .. }
+            | SpaceRef::Refine { base, .. }
+            | SpaceRef::Apply { base, .. } => self.space_ref_bases_ready_in(base, local_spaces),
             SpaceRef::Mapping {
                 domain: left,
                 codomain: right,
@@ -274,6 +315,7 @@ impl TypeChecker<'_> {
             } => !self.local_space_pending(*def_id, local_spaces),
             HirSpaceExprKind::Named { def_id: None, .. } => true,
             HirSpaceExprKind::Paren(inner)
+            | HirSpaceExprKind::Apply { base: inner, .. }
             | HirSpaceExprKind::Specialize { base: inner, .. }
             | HirSpaceExprKind::Refine { base: inner, .. } => {
                 self.space_expr_bases_ready_in(inner, local_spaces)
@@ -457,6 +499,7 @@ impl TypeChecker<'_> {
             }
             HirSpaceExprKind::Named { def_id: None, .. } => true,
             HirSpaceExprKind::Paren(inner)
+            | HirSpaceExprKind::Apply { base: inner, .. }
             | HirSpaceExprKind::Specialize { base: inner, .. }
             | HirSpaceExprKind::Refine { base: inner, .. } => self.space_expr_bases_ready(inner),
             HirSpaceExprKind::Mapping {
@@ -619,9 +662,34 @@ impl TypeChecker<'_> {
     /// Validate specialization and rectangular capacity metrics of a [`SpaceRef`] inside
     /// `Type::Point`.
     pub(crate) fn validate_space_ref(&mut self, space_ref: &SpaceRef, span: Span) {
+        fn partial(space: &SpaceRef, families: &FxHashSet<DefId>) -> bool {
+            match space {
+                SpaceRef::Named(id) => families.contains(id),
+                SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => {
+                    partial(base, families)
+                }
+                SpaceRef::Apply { .. } => false,
+                SpaceRef::Mapping {
+                    domain: left,
+                    codomain: right,
+                }
+                | SpaceRef::Binary { left, right, .. } => {
+                    partial(left, families) || partial(right, families)
+                }
+            }
+        }
+        if partial(space_ref, &self.family_spaces) {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceFamilyPartial,
+                span,
+            );
+            return;
+        }
         fn contains_mapping(space: &SpaceRef, types: &TypeTable) -> bool {
             match space {
                 SpaceRef::Mapping { .. } => true,
+                SpaceRef::Apply { .. } => false,
                 SpaceRef::Named(id) => types.space_mapping(*id).is_some(),
                 SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => {
                     contains_mapping(base, types)
@@ -732,6 +800,14 @@ impl TypeChecker<'_> {
     ) -> Option<SpaceDomainSpec> {
         let span = expr.span;
         match &mut expr.kind {
+            HirSpaceExprKind::Apply { .. } => {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    DiagnosticId::SpaceFamilyLiveUnsupported,
+                    span,
+                );
+                None
+            }
             HirSpaceExprKind::Mapping { .. } => {
                 self.error_id(
                     SemanticErrorKind::TypeMismatch,
@@ -951,6 +1027,7 @@ impl TypeChecker<'_> {
                 }
                 HirSpaceExprKind::Named { def_id: None, .. } => {}
                 HirSpaceExprKind::Paren(inner)
+                | HirSpaceExprKind::Apply { base: inner, .. }
                 | HirSpaceExprKind::Specialize { base: inner, .. }
                 | HirSpaceExprKind::Refine { base: inner, .. } => {
                     visit(tc, inner, seen, out);
@@ -2106,6 +2183,7 @@ fn space_expr_base_def(expr: &HirSpaceExpr) -> Option<DefId> {
     match &expr.kind {
         HirSpaceExprKind::Named { def_id, .. } => *def_id,
         HirSpaceExprKind::Paren(inner)
+        | HirSpaceExprKind::Apply { base: inner, .. }
         | HirSpaceExprKind::Specialize { base: inner, .. }
         | HirSpaceExprKind::Refine { base: inner, .. } => space_expr_base_def(inner),
         HirSpaceExprKind::Binary { .. } | HirSpaceExprKind::Mapping { .. } => None,
@@ -3627,6 +3705,7 @@ fn hir_space_expr_bases_ready_in(
         } => !local_space_pending_in(*def_id, local_spaces, types),
         HirSpaceExprKind::Named { def_id: None, .. } => true,
         HirSpaceExprKind::Paren(inner)
+        | HirSpaceExprKind::Apply { base: inner, .. }
         | HirSpaceExprKind::Specialize { base: inner, .. }
         | HirSpaceExprKind::Refine { base: inner, .. } => {
             hir_space_expr_bases_ready_in(inner, local_spaces, types)
@@ -3959,7 +4038,7 @@ fn reconstruct_hir_space_expr(
     error_type: TypeId,
 ) -> Option<SpaceDomainSpec> {
     match &expr.kind {
-        HirSpaceExprKind::Mapping { .. } => None,
+        HirSpaceExprKind::Mapping { .. } | HirSpaceExprKind::Apply { .. } => None,
         HirSpaceExprKind::Named { def_id, .. } => {
             def_id.and_then(|id| types.space_domain(id).cloned())
         }

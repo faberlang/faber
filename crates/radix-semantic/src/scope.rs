@@ -3254,6 +3254,7 @@ impl Resolver {
                     }
                 }
                 radix_syntax::SpaceExprKind::Paren(inner)
+                | radix_syntax::SpaceExprKind::Apply { base: inner, .. }
                 | radix_syntax::SpaceExprKind::Specialize { base: inner, .. }
                 | radix_syntax::SpaceExprKind::Refine { base: inner, .. } => {
                     visit_expr(resolver, inner, seen_axes, out);

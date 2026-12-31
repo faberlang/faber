@@ -413,6 +413,8 @@ pub enum GenericParamKind {
 pub struct TypeParam {
     /// Declared generic sort; constrains which default and application arguments are valid.
     pub kind: GenericParamKind,
+    /// Domain or point-type witness marker, valid on space declarations.
+    pub space_kind: Option<SpaceParamKind>,
     /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
     /// Numeric-family marker (`fractus`, `signatus`, `insignatus`, `bits` / locale spelling), when
@@ -431,6 +433,15 @@ pub struct TypeParam {
     pub domain: Option<TypeParamDomain>,
     /// Source byte span covering this construct.
     pub span: Span,
+}
+
+/// The two distinct family witness kinds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpaceParamKind {
+    /// A finite domain witness (`space T`).
+    Space,
+    /// A point-type witness (`point P`).
+    Point,
 }
 
 /// Numeric family a marked generic type parameter admits.
@@ -825,6 +836,8 @@ pub struct SpaceDecl {
     pub name: Ident,
     /// Generic parameters in declaration order; empty when omitted.
     pub type_params: Vec<TypeParam>,
+    /// Immutable value binders in declaration order.
+    pub value_params: Vec<Param>,
     /// Derived space domain algebra expression (`spatium Name = ...`), when present.
     pub derived: Option<SpaceExpr>,
     /// Ordered typed coordinate axes in declaration order.
@@ -869,6 +882,16 @@ pub struct SpaceRefinementBody {
 /// Inline constraint refinement block (`{ with ... without ... }`) on a [`SpaceExpr`].
 #[derive(Debug, Clone)]
 pub struct SpaceRefinement(pub std::sync::Arc<SpaceRefinementBody>);
+
+/// Shared value arguments, retaining expression trees and source spans.
+#[derive(Debug, Clone)]
+pub struct SpaceArguments(pub std::sync::Arc<Vec<Expr>>);
+
+impl serde::Serialize for SpaceArguments {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
 
 impl SpaceRefinement {
     /// Construct a new shared space refinement body.
@@ -924,6 +947,13 @@ pub enum SpaceExprKind {
         base: Box<SpaceExpr>,
         /// Applied generic arguments in source order.
         args: Vec<GenericArgExpr>,
+    },
+    /// Postfix value application (`Staff(team)`).
+    Apply {
+        /// Applied family.
+        base: Box<SpaceExpr>,
+        /// Authored runtime witness expressions.
+        args: SpaceArguments,
     },
     /// Postfix inline constraint refinement (`Patches { with edge ≼ 4 }`).
     Refine {

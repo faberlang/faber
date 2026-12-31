@@ -376,6 +376,9 @@ pub(super) fn collect_item_defs(
                 for tp in &space.type_params {
                     registry.insert(tp.def_id);
                 }
+                for param in &space.value_params {
+                    collect_param_defs(param, registry);
+                }
                 for axis in &space.axes {
                     registry.insert(axis.def_id);
                     for ann in &axis.annotations {
@@ -413,6 +416,12 @@ pub(super) fn collect_space_expr_defs(
         radix_hir::HirSpaceExprKind::Paren(inner)
         | radix_hir::HirSpaceExprKind::Specialize { base: inner, .. } => {
             collect_space_expr_defs(inner, registry);
+        }
+        radix_hir::HirSpaceExprKind::Apply { base, args } => {
+            collect_space_expr_defs(base, registry);
+            for arg in args {
+                collect_expr_defs(arg, registry);
+            }
         }
         radix_hir::HirSpaceExprKind::Refine { base, constraints } => {
             collect_space_expr_defs(base, registry);

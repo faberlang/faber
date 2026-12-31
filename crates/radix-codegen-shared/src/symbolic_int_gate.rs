@@ -359,7 +359,8 @@ pub(crate) fn push_child_types(ty: &Type, pending: &mut Vec<TypeId>) {
                             }
                         }
                     }
-                    radix_types::SpaceRef::Refine { base, .. } => push_space_types(base, pending),
+                    radix_types::SpaceRef::Refine { base, .. }
+                    | radix_types::SpaceRef::Apply { base, .. } => push_space_types(base, pending),
                     radix_types::SpaceRef::Mapping {
                         domain: left,
                         codomain: right,

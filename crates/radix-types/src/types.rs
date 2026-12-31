@@ -93,6 +93,8 @@ pub struct TypeId(pub u32);
 #[derive(Clone)]
 pub struct TypeTable {
     types: Vec<Type>,
+    /// Fast guard for deferred witness scans; reconstructed from snapshots.
+    has_family_applications: bool,
     /// Content-addressed index for O(1) [`Self::intern`] lookup (hash-cons).
     /// Key is the structural [`Type`] (derived `PartialEq` / content hash).
     intern_map: FxHashMap<Type, TypeId>,

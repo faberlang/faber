@@ -121,7 +121,7 @@ impl Parser {
     /// or last bound; any default retains a separate span in its own payload.
     pub(super) fn parse_generic_params(&mut self) -> Result<Vec<TypeParam>, ParseError> {
         let mut added = Vec::new();
-        let result = self.parse_generic_params_scoped(&mut added);
+        let result = self.parse_generic_params_scoped(&mut added, false);
         for name in added {
             self.declared_type_names.remove(&name);
         }
@@ -131,6 +131,7 @@ impl Parser {
     pub(super) fn parse_generic_params_scoped(
         &mut self,
         added: &mut Vec<String>,
+        space_witnesses: bool,
     ) -> Result<Vec<TypeParam>, ParseError> {
         if !self.eat(&TokenKind::LtAscii) {
             return Ok(Vec::new());
@@ -142,7 +143,27 @@ impl Parser {
         let mut seen_default = false;
         loop {
             let start = self.current_span();
-            let (kind, name, numeric_marker) = if self.starts_policy_generic_param() {
+            let space_kind = if space_witnesses
+                && self.peek_raw_keyword_is(radix_lexer::KeywordId::Spatium)
+            {
+                self.advance();
+                Some(SpaceParamKind::Space)
+            } else if space_witnesses && self.peek_raw_keyword_is(radix_lexer::KeywordId::Punctum) {
+                self.advance();
+                Some(SpaceParamKind::Point)
+            } else {
+                None
+            };
+            if space_kind.is_some() && (seen_magnitudo || seen_via) {
+                return Err(if seen_via {
+                    self.generic_param_after_via_error()
+                } else {
+                    self.type_param_after_size_error()
+                });
+            }
+            let (kind, name, numeric_marker) = if space_kind.is_some() {
+                (GenericParamKind::Type, self.parse_ident()?, None)
+            } else if self.starts_policy_generic_param() {
                 self.advance();
                 seen_via = true;
                 (GenericParamKind::Policy, self.parse_ident()?, None)
@@ -188,6 +209,7 @@ impl Parser {
             // bound; `implet` after one fails at the separator below.
             let mut bounds = Vec::new();
             if kind == GenericParamKind::Type
+                && space_kind.is_none()
                 && numeric_marker.is_none()
                 && self.eat_keyword_ident(TokenKind::Implet)
             {
@@ -220,7 +242,7 @@ impl Parser {
                 return Err(self.vel_generic_default_error());
             }
 
-            let default = if self.eat(&TokenKind::Eq) {
+            let default = if space_kind.is_none() && self.eat(&TokenKind::Eq) {
                 seen_default = true;
                 Some(self.parse_generic_default(kind, &name)?)
             } else {
@@ -234,6 +256,7 @@ impl Parser {
                 .map_or(start.merge(domain_end), |bound| start.merge(bound.span));
             params.push(TypeParam {
                 kind,
+                space_kind,
                 name,
                 numeric_marker,
                 default,

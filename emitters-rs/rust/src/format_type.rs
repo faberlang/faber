@@ -373,6 +373,10 @@ fn format_space_ref<F: Fn(DefId) -> String>(
             )
         }
         SpaceRef::Refine { base, .. } => format_space_ref(base, types, interner, resolve_def),
+        SpaceRef::Apply { base, .. } => format!(
+            "{}(…)",
+            format_space_ref(base, types, interner, resolve_def)
+        ),
         SpaceRef::Mapping { domain, codomain } => format!(
             "({} → {})",
             format_space_ref(domain, types, interner, resolve_def),

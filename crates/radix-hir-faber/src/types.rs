@@ -667,6 +667,12 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
     ) -> String {
         match space {
+            radix_types::SpaceRef::Apply { .. } => {
+                self.record_type_emission_error(CodegenError::impossible(
+                    "family application requires authored witness expressions",
+                    vec![],
+                ))
+            }
             radix_types::SpaceRef::Named(def_id) => self.name_for_def_imported(*def_id, names),
             radix_types::SpaceRef::Specialize { base, args } => {
                 let base_s = self.format_space_ref_prec(base, 4, names, surface);

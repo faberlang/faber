@@ -922,7 +922,7 @@ fn type_contains_param(
                                 matches!(arg, radix_types::AppliedArg::Type(inner) if type_contains_param(types, *inner, symbol, seen))
                             })
                     }
-                    radix_types::SpaceRef::Refine { base, .. } => {
+                    radix_types::SpaceRef::Refine { base, .. } | radix_types::SpaceRef::Apply { base, .. } => {
                         space_contains(types, base, symbol, seen)
                     }
                     radix_types::SpaceRef::Mapping { domain: left, codomain: right }

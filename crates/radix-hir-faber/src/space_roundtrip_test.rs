@@ -94,6 +94,7 @@ fn space_expr_shape(interner: &Interner, expr: &HirSpaceExpr) -> String {
         HirSpaceExprKind::Specialize { base, .. } => {
             format!("{}<..>", space_expr_shape(interner, base))
         }
+        HirSpaceExprKind::Apply { base, .. } => format!("{}(..)", space_expr_shape(interner, base)),
         HirSpaceExprKind::Refine { base, constraints } => {
             let polarities: Vec<&str> = constraints
                 .iter()
@@ -122,6 +123,140 @@ fn space_expr_shape(interner: &Interner, expr: &HirSpaceExpr) -> String {
             )
         }
     }
+}
+
+#[test]
+fn family_declaration_roundtrip_en_la() {
+    let source = "\
+space Team {\n    axis unsigned id ∈ exclusive 2\n}\n\
+space Worker<space T, size N>(point<T> team) {\n    axis unsigned slot ∈ exclusive N\n}\n";
+    let (latin, _, _) = analyze_and_emit(source, "en", "la", FormatStyle::Common);
+    assert!(
+        latin.contains("spatium Worker<spatium T, magnitudo N>(punctum<T> team)"),
+        "{latin}"
+    );
+    let (english, _, _) = analyze_and_emit(&latin, "la", "en", FormatStyle::Common);
+    assert!(
+        english.contains("space Worker<space T, size N>(point<T> team)"),
+        "{english}"
+    );
+}
+
+#[test]
+fn point_type_witness_roundtrip_en_la() {
+    let source = "space Worker<point P, size N>(P team) { axis unsigned slot ∈ exclusive N }\n";
+    let (latin, _, _) = analyze_and_emit(source, "en", "la", FormatStyle::Common);
+    assert!(
+        latin.contains("spatium Worker<punctum P, magnitudo N>(P team)"),
+        "{latin}"
+    );
+    let (english, _, _) = analyze_and_emit(&latin, "la", "en", FormatStyle::Common);
+    assert!(
+        english.contains("space Worker<point P, size N>(P team)"),
+        "{english}"
+    );
+}
+
+#[test]
+fn family_alias_and_point_application_roundtrip_en_la() {
+    let source = "\
+space Team {\n    axis unsigned id ∈ exclusive 2\n}\n\
+space Worker<size N>(point<Team> team) {\n    axis unsigned slot ∈ exclusive N\n}\n\
+space Staff = Worker<size 8>\n\
+fn use(point<Team> team, point<(Staff(team) × Team)> worker) → void {}\n";
+    let (latin, _, _) = analyze_and_emit(source, "en", "la", FormatStyle::Common);
+    assert!(
+        latin.contains("spatium Staff = Worker<magnitudo 8>"),
+        "{latin}"
+    );
+    assert!(
+        latin.contains("punctum<(Staff(team) × Team)> worker"),
+        "{latin}"
+    );
+    let (english, _, _) = analyze_and_emit(&latin, "la", "en", FormatStyle::Common);
+    assert!(
+        english.contains("point<(Staff(team) × Team)> worker"),
+        "{english}"
+    );
+}
+
+#[test]
+fn partial_family_is_not_a_point_domain() {
+    let source = "\
+space Team { axis unsigned id ∈ exclusive 2 }\n\
+space Worker<size N>(point<Team> team) { axis unsigned slot ∈ exclusive N }\n\
+space Staff = Worker<size 8>\n\
+fn use(point<Staff> worker) → void {}\n";
+    let pack = load_pack("en");
+    let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(
+        &parsed.program.take().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(
+        !analysis.success(),
+        "partial family was accepted as a point domain"
+    );
+    assert!(
+        format!("{:?}", analysis.diagnostics).contains("SpaceFamilyPartial"),
+        "{:?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn partial_family_has_no_live_count() {
+    let source = "\
+space Team { axis unsigned id ∈ exclusive 2 }\n\
+space Worker<size N>(point<Team> team) { axis unsigned slot ∈ exclusive N }\n\
+space Staff = Worker<size 8>\n\
+fn count() → unsigned { return Staff.length() }\n";
+    let pack = load_pack("en");
+    let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(
+        &parsed.program.take().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(
+        !analysis.success(),
+        "partial family was accepted as a countable domain"
+    );
+}
+
+#[test]
+fn applied_family_live_point_operation_is_refused() {
+    let source = "\
+space Team { axis unsigned id ∈ exclusive 2 }\n\
+space Worker<size N>(point<Team> team) { axis unsigned slot ∈ exclusive N }\n\
+space Staff = Worker<size 8>\n\
+fn ordinal(point<Team> team, point<Staff(team)> worker) → unsigned { return worker.ordinal() }\n";
+    let pack = load_pack("en");
+    let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(
+        &parsed.program.take().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(
+        !analysis.success(),
+        "live family point operation was accepted"
+    );
+    assert!(
+        format!("{:?}", analysis.diagnostics).contains("SpaceFamilyLiveUnsupported"),
+        "{:?}",
+        analysis.diagnostics
+    );
 }
 
 #[test]
@@ -215,6 +350,7 @@ fn space_ref_shape(
         SpaceRef::Specialize { base, .. } => {
             format!("{}<..>", space_ref_shape(names, interner, base))
         }
+        SpaceRef::Apply { base, .. } => format!("{}(..)", space_ref_shape(names, interner, base)),
         SpaceRef::Refine { base, .. } => {
             format!("{}{{..}}", space_ref_shape(names, interner, base))
         }
@@ -765,6 +901,8 @@ fn point_construct_preserves_inline_refinement_and_spread_member_parens() {
                 kind: HirItemKind::Space(radix_hir::HirSpaceDecl {
                     name: patch_sym,
                     type_params: Vec::new(),
+                    witness_kinds: Vec::new(),
+                    value_params: Vec::new(),
                     derived: None,
                     axes: vec![radix_hir::HirSpaceAxis {
                         def_id: edge_def,
@@ -984,6 +1122,8 @@ functio pick(punctum<(A ∪ B) ∩ C> p, punctum<A ∩ (B ∪ C)> q) → punctum
             kind: HirItemKind::Space(radix_hir::HirSpaceDecl {
                 name: derived_sym,
                 type_params: Vec::new(),
+                witness_kinds: Vec::new(),
+                value_params: Vec::new(),
                 derived: Some(unparen_expr),
                 axes: Vec::new(),
                 axis_lookup: handroll::FxHashMap::default(),

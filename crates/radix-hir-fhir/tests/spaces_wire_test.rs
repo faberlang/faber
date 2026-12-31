@@ -202,6 +202,8 @@ fn sample_space_fixture(
                 default: None,
                 domain: None,
             }],
+            witness_kinds: vec![None],
+            value_params: Vec::new(),
             derived: None,
             axes: vec![
                 HirSpaceAxis {
@@ -297,6 +299,8 @@ fn sample_space_fixture(
         kind: HirItemKind::Space(HirSpaceDecl {
             name: sym(5),
             type_params: Vec::new(),
+            witness_kinds: Vec::new(),
+            value_params: Vec::new(),
             derived: Some(derived_expr.clone()),
             axes: Vec::new(),
             axis_lookup: FxHashMap::default(),
@@ -599,6 +603,132 @@ fn multi_module_space_roundtrips_all_formats_preserving_identities_and_order() {
         restored_grid.methods[0].body.kind,
         HirExpressionKind::Binary(HirBinOp::Mul, _, _)
     ));
+}
+
+#[test]
+fn family_parameters_and_witness_arguments_roundtrip_and_validate() {
+    let provider = DefId(USER_DEF_ID_BASE + 900);
+    let (mut artifact, ext, _, _, _) = sample_space_fixture(provider);
+    let mut types = TypeTable::from_snapshot(artifact.types.clone()).expect("restore types");
+    types.intern(Type::Point(SpaceRef::Apply {
+        base: Box::new(SpaceRef::Named(provider)),
+        span: (20, 40),
+    }));
+    artifact.types = types.snapshot();
+    let HirItemKind::Space(grid) = &mut artifact.hir.items[0].kind else {
+        panic!("space")
+    };
+    let int_ty = grid.axes[0].ty;
+    grid.type_params[0].kind = GenericParamKind::Type;
+    let mut second_type_param = grid.type_params[0].clone();
+    second_type_param.def_id = DefId(USER_DEF_ID_BASE + 950);
+    second_type_param.name = sym(8);
+    grid.type_params.push(second_type_param);
+    grid.witness_kinds = vec![
+        Some(radix_syntax::SpaceParamKind::Space),
+        Some(radix_syntax::SpaceParamKind::Point),
+    ];
+    grid.value_params = vec![
+        HirParam {
+            def_id: DefId(USER_DEF_ID_BASE + 951),
+            name: sym(2),
+            ty: int_ty,
+            mode: HirParamMode::Owned,
+            optional: false,
+            default: None,
+            sponte: false,
+            span: Span::new(1, 2),
+        },
+        HirParam {
+            def_id: DefId(USER_DEF_ID_BASE + 952),
+            name: sym(3),
+            ty: int_ty,
+            mode: HirParamMode::Owned,
+            optional: false,
+            default: None,
+            sponte: false,
+            span: Span::new(3, 4),
+        },
+    ];
+    let HirItemKind::Space(derived) = &mut artifact.hir.items[1].kind else {
+        panic!("derived space")
+    };
+    let base = derived.derived.take().expect("derived expression");
+    derived.derived = Some(HirSpaceExpr {
+        id: HirId(200),
+        span: Span::new(20, 40),
+        kind: HirSpaceExprKind::Apply {
+            base: Box::new(base),
+            args: vec![
+                lit_int(201, int_ty, 7, Span::new(21, 22)),
+                lit_int(202, int_ty, 9, Span::new(23, 24)),
+            ],
+        },
+    });
+    validate_hir_artifact_with_external_defs(&artifact, &ext).expect("family validates");
+    let postcard = postcard::to_allocvec(&artifact).expect("encode postcard family");
+    let decoded: HirArtifact = postcard::from_bytes(&postcard).expect("decode postcard family");
+    assert_eq!(decoded.hir, artifact.hir);
+    assert_eq!(decoded.types, artifact.types);
+    let text = encode_sexp(&artifact).expect("encode family");
+    assert_eq!(
+        decode_sexp_with_external_defs(&text, &ext)
+            .expect("decode family")
+            .hir,
+        artifact.hir
+    );
+    assert_eq!(
+        decode_sexp_with_external_defs(&text, &ext)
+            .expect("decode family types")
+            .types,
+        artifact.types
+    );
+    let text = encode_canonical_sexp(&artifact).expect("canonical family");
+    assert_eq!(
+        decode_canonical_sexp_with_external_defs(&text, &ext)
+            .expect("decode canonical family")
+            .artifact
+            .hir,
+        artifact.hir
+    );
+    let bytes = encode_canonical_bfab(&artifact).expect("bfab family");
+    assert_eq!(
+        decode_canonical_bfab_with_external_defs(&bytes, &ext)
+            .expect("decode bfab family")
+            .artifact
+            .hir,
+        artifact.hir
+    );
+    let mut fmt2_artifact = artifact.clone();
+    let HirItemKind::Space(grid) = &mut fmt2_artifact.hir.items[0].kind else {
+        panic!("space")
+    };
+    grid.axes[0].domain = lit_int(1, int_ty, 8, Span::new(10, 14));
+    grid.axes[1].domain = lit_int(4, int_ty, 16, Span::new(20, 25));
+    let format2 = encode_format2_sexp(&fmt2_artifact).expect("format 2 family");
+    assert!(format2.contains("space-apply"));
+    assert!(format2.contains("witness-kinds"));
+    assert!(format2.contains("value-params"));
+    let mut malformed = artifact.clone();
+    let HirItemKind::Space(grid) = &mut malformed.hir.items[0].kind else {
+        panic!("space")
+    };
+    grid.witness_kinds.pop();
+    assert!(validate_hir_artifact_with_external_defs(&malformed, &ext).is_err());
+    let HirItemKind::Space(grid) = &mut malformed.hir.items[0].kind else {
+        panic!("space")
+    };
+    grid.witness_kinds
+        .push(Some(radix_syntax::SpaceParamKind::Point));
+    let HirItemKind::Space(derived) = &mut malformed.hir.items[1].kind else {
+        panic!("space")
+    };
+    let HirSpaceExprKind::Apply { args, .. } = &mut derived.derived.as_mut().expect("derived").kind
+    else {
+        panic!("apply")
+    };
+    args[1].ty = Some(radix_types::TypeId(u32::MAX));
+    assert!(validate_hir_artifact_with_external_defs(&malformed, &ext).is_err());
 }
 
 #[test]

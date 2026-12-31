@@ -10,6 +10,7 @@ impl TypeTable {
     pub fn new() -> Self {
         let mut table = Self {
             types: Vec::new(),
+            has_family_applications: false,
             intern_map: FxHashMap::default(),
             indices: Vec::new(),
             assoc_size_value_indices: FxHashMap::default(),
@@ -187,6 +188,9 @@ impl TypeTable {
     /// interned modular-word width for the O(1) backend probe.
     #[allow(clippy::cast_possible_truncation)]
     pub(super) fn intern_unmarked(&mut self, ty: Type) -> TypeId {
+        if matches!(&ty, Type::Point(space) if space.has_application()) {
+            self.has_family_applications = true;
+        }
         let ty = Self::canonicalize_for_intern(ty);
         if let Type::Point(space) = &ty {
             crate::space::collect_space_refinement_spans(
@@ -707,8 +711,13 @@ impl TypeTable {
                 );
             }
         }
+        let has_family_applications = snapshot
+            .types
+            .iter()
+            .any(|ty| matches!(ty, Type::Point(space) if space.has_application()));
         Ok(Self {
             types: snapshot.types,
+            has_family_applications,
             intern_map,
             indices: snapshot.indices,
             assoc_size_value_indices,
@@ -868,7 +877,7 @@ impl TypeTable {
                                         matches!(arg, AppliedArg::Type(ty) if visit(types, *ty, seen))
                                     })
                             }
-                            SpaceRef::Refine { base, .. } => space_visit(types, base, seen),
+                            SpaceRef::Refine { base, .. } | SpaceRef::Apply { base, .. } => space_visit(types, base, seen),
                             SpaceRef::Mapping { domain: left, codomain: right }
                             | SpaceRef::Binary { left, right, .. } => {
                                 space_visit(types, left, seen) || space_visit(types, right, seen)
@@ -906,6 +915,104 @@ impl TypeTable {
                 | Type::InferUnion(_)
                 | Type::MarkerHole { .. }
                 | Type::Error => false,
+            }
+        }
+        visit(self, id, &mut FxHashSet::default())
+    }
+
+    /// Whether a type contains a family application whose witness is unresolved.
+    #[must_use]
+    pub fn contains_family_application(&self, id: TypeId) -> bool {
+        if !self.has_family_applications {
+            return false;
+        }
+        if !matches!(
+            self.get(id),
+            Type::Point(_)
+                | Type::Array(_)
+                | Type::Queue(_)
+                | Type::Stack(_)
+                | Type::Set(_)
+                | Type::Promise(_)
+                | Type::Cursor(_)
+                | Type::Atomic(_)
+                | Type::Complex(_)
+                | Type::Range(_, _)
+                | Type::Option(_)
+                | Type::Ref(_, _)
+                | Type::Alias(_, _)
+                | Type::Tensor(_, _)
+                | Type::Vector(_, _)
+                | Type::Matrix(_, _)
+                | Type::Sparse(_, _)
+                | Type::BoundedArray { .. }
+                | Type::RangedArray { .. }
+                | Type::BoundedQueue { .. }
+                | Type::BoundedStack { .. }
+                | Type::Heap { .. }
+                | Type::Map(_, _)
+                | Type::Ledger(_, _)
+                | Type::PromiseFailable(_, _)
+                | Type::AsyncCursor(_, _)
+                | Type::Record(_)
+                | Type::Func(_)
+                | Type::Applied(_, _)
+                | Type::Union(_)
+                | Type::Tuple(_)
+                | Type::Intersection(_)
+        ) {
+            return false;
+        }
+        fn visit(types: &TypeTable, id: TypeId, seen: &mut FxHashSet<TypeId>) -> bool {
+            if !seen.insert(id) {
+                return false;
+            }
+            let child = |id, seen: &mut FxHashSet<TypeId>| visit(types, id, seen);
+            fn space_visit(
+                types: &TypeTable,
+                space: &SpaceRef,
+                seen: &mut FxHashSet<TypeId>,
+            ) -> bool {
+                match space {
+                    SpaceRef::Apply { .. } => true,
+                    SpaceRef::Named(_) => false,
+                    SpaceRef::Specialize { base, args } => {
+                        space_visit(types, base, seen)
+                            || args.iter().any(
+                                |arg| matches!(arg, AppliedArg::Type(t) if visit(types, *t, seen)),
+                            )
+                    }
+                    SpaceRef::Refine { base, .. } => space_visit(types, base, seen),
+                    SpaceRef::Mapping {
+                        domain: left,
+                        codomain: right,
+                    }
+                    | SpaceRef::Binary { left, right, .. } => {
+                        space_visit(types, left, seen) || space_visit(types, right, seen)
+                    }
+                }
+            }
+            match types.get(id) {
+                Type::Point(space) => space_visit(types, space, seen),
+                Type::Array(t) | Type::Queue(t) | Type::Stack(t) | Type::Set(t)
+                | Type::Promise(t) | Type::Cursor(t) | Type::Atomic(t) | Type::Complex(t)
+                | Type::Range(t, _) | Type::Option(t) | Type::Ref(_, t) | Type::Alias(_, t)
+                | Type::Tensor(t, _) | Type::Vector(t, _) | Type::Matrix(t, _) | Type::Sparse(t, _)
+                | Type::BoundedArray { element: t, .. } | Type::RangedArray { element: t, .. }
+                | Type::BoundedQueue { element: t, .. } | Type::BoundedStack { element: t, .. }
+                | Type::Heap { element: t, .. } => child(*t, seen),
+                Type::Map(a, b) | Type::Ledger(a, b) | Type::PromiseFailable(a, b)
+                | Type::AsyncCursor(a, b) => child(*a, seen) || child(*b, seen),
+                Type::Record(fields) => fields.values().any(|t| child(*t, seen)),
+                Type::Func(sig) => child(sig.ret, seen)
+                    || sig.err.is_some_and(|t| child(t, seen))
+                    || sig.params.iter().any(|p| child(p.ty, seen))
+                    || sig.type_params.iter().any(|p| matches!(&p.default, Some(SemanticGenericParamDefault::Type(t)) if child(*t, seen))),
+                Type::Applied(base, args) => child(*base, seen) || args.iter().any(|arg|
+                    matches!(arg, AppliedArg::Type(t) if child(*t, seen))),
+                Type::Union(ts) | Type::Tuple(ts) | Type::Intersection(ts) =>
+                    ts.iter().any(|t| child(*t, seen)),
+                _ => false,
             }
         }
         visit(self, id, &mut FxHashSet::default())

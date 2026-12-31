@@ -24,7 +24,8 @@ fn mapping_space_variant_is_directly_reflected() {
             "Specialize",
             "Refine",
             "Binary",
-            "Mapping"
+            "Mapping",
+            "Apply"
         ]
     );
     let mapping = variants
@@ -38,6 +39,17 @@ fn mapping_space_variant_is_directly_reflected() {
     assert_eq!(fields[0].value, Format::TypeName("HirSpaceExpr".into()));
     assert_eq!(fields[1].name, "codomain");
     assert_eq!(fields[1].value, Format::TypeName("HirSpaceExpr".into()));
+    let apply = variants.get(&6).expect("Apply is appended at wire index 6");
+    let VariantFormat::Struct(fields) = &apply.value else {
+        panic!("Apply must have named fields");
+    };
+    assert_eq!(
+        fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect::<Vec<_>>(),
+        ["base", "args"]
+    );
 
     // The current artifact-root tracer does not reach this enum: it leaves
     // HirItemKind with only the provisional Function variant. Consequently
@@ -51,6 +63,26 @@ fn mapping_space_variant_is_directly_reflected() {
         };
         assert_eq!(artifact_variants.get(&5), Some(mapping));
     }
+}
+
+#[test]
+fn space_ref_apply_is_appended_to_wire_shape() {
+    let registry = trace_registry::<radix_types::SpaceRef>().expect("trace space reference");
+    let Some(ContainerFormat::Enum(variants)) = registry.get("SpaceRef") else {
+        panic!("SpaceRef must be an enum");
+    };
+    let apply = variants.get(&5).expect("Apply is appended at wire index 5");
+    assert_eq!(apply.name, "Apply");
+    let VariantFormat::Struct(fields) = &apply.value else {
+        panic!("Apply must have named fields");
+    };
+    assert_eq!(
+        fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect::<Vec<_>>(),
+        ["base", "span"]
+    );
 }
 
 #[derive(Serialize, Deserialize)]

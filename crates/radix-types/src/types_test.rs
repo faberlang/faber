@@ -26,6 +26,25 @@ use crate::{
 };
 
 #[test]
+fn family_witness_types_do_not_prove_equality_or_assignment() {
+    let mut types = TypeTable::new();
+    let space = crate::SpaceRef::Apply {
+        base: Box::new(crate::SpaceRef::Named(DefId(100))),
+        span: (10, 20),
+    };
+    let point = types.point(space.clone());
+    let wrapped = types.array(point);
+    assert!(!types.space_refs_equal(&space, &space));
+    assert_eq!(types.space_ref_subset(&space, &space), None);
+    assert!(!types.is_assignable(point, point));
+    assert!(!types.equals(wrapped, wrapped));
+    assert!(!types.is_assignable(wrapped, wrapped));
+    let plain = types.primitive(Primitive::Int);
+    assert!(types.equals(plain, plain));
+    assert!(types.is_assignable(plain, plain));
+}
+
+#[test]
 fn concrete_parameterized_integer_interns_and_checks_extents() {
     use crate::WidthLowerIssue;
 

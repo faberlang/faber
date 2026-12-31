@@ -21,7 +21,9 @@ use serde::{Deserialize, Serialize};
 pub(crate) fn collect_space_refinement_spans(space: &SpaceRef, out: &mut FxHashSet<(u32, u32)>) {
     match space {
         SpaceRef::Named(_) => {}
-        SpaceRef::Specialize { base, .. } => collect_space_refinement_spans(base, out),
+        SpaceRef::Specialize { base, .. } | SpaceRef::Apply { base, .. } => {
+            collect_space_refinement_spans(base, out)
+        }
         SpaceRef::Refine { base, span } => {
             out.insert(*span);
             collect_space_refinement_spans(base, out);
@@ -470,7 +472,9 @@ fn space_ref_index_refs_in_bounds(space: &SpaceRef, indices_len: usize) -> bool 
                     AppliedArg::Type(_) | AppliedArg::Policy(_) => true,
                 })
         }
-        SpaceRef::Refine { base, .. } => space_ref_index_refs_in_bounds(base, indices_len),
+        SpaceRef::Refine { base, .. } | SpaceRef::Apply { base, .. } => {
+            space_ref_index_refs_in_bounds(base, indices_len)
+        }
         SpaceRef::Mapping {
             domain: left,
             codomain: right,
@@ -5641,6 +5645,9 @@ impl TypeTable {
     /// Unknown or incompatible domains return `None` rather than granting containment.
     #[must_use]
     pub fn space_ref_subset(&self, source: &SpaceRef, destination: &SpaceRef) -> Option<bool> {
+        if source.has_application() || destination.has_application() {
+            return None;
+        }
         if self.space_refs_equal(source, destination) {
             return Some(true);
         }
@@ -5674,6 +5681,9 @@ impl TypeTable {
     /// (same axis structure, origins, types, domains, and method bindings).
     #[must_use]
     pub fn space_refs_compatible(&self, source: &SpaceRef, destination: &SpaceRef) -> bool {
+        if source.has_application() || destination.has_application() {
+            return false;
+        }
         if self.space_refs_equal(source, destination) {
             return true;
         }
@@ -5791,6 +5801,7 @@ impl TypeTable {
     fn space_ref_refinements_known(&self, space: &SpaceRef) -> bool {
         match space {
             SpaceRef::Named(_) => true,
+            SpaceRef::Apply { .. } => false,
             SpaceRef::Specialize { base, .. } => self.space_ref_refinements_known(base),
             SpaceRef::Refine { base, span } => {
                 self.space_refinement(*span).is_some() && self.space_ref_refinements_known(base)
@@ -6057,7 +6068,7 @@ impl TypeTable {
             SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => {
                 self.space_ref_base_domain(base)
             }
-            SpaceRef::Mapping { .. } | SpaceRef::Binary { .. } => None,
+            SpaceRef::Mapping { .. } | SpaceRef::Binary { .. } | SpaceRef::Apply { .. } => None,
         }
     }
 
@@ -6071,7 +6082,7 @@ impl TypeTable {
     ) -> Result<Option<SpaceDomainSpec>, SpaceSpecializeError> {
         match space {
             SpaceRef::Named(def_id) => Ok(self.space_domains.get(def_id).cloned()),
-            SpaceRef::Mapping { .. } => Ok(None),
+            SpaceRef::Mapping { .. } | SpaceRef::Apply { .. } => Ok(None),
             SpaceRef::Specialize { base, args } => {
                 let Some(base_spec) = self.resolve_space_ref_domain_readonly(base)? else {
                     return Ok(None);
@@ -6118,7 +6129,7 @@ impl TypeTable {
     ) -> Result<Option<SpaceDomainSpec>, SpaceSpecializeError> {
         match space {
             SpaceRef::Named(def_id) => Ok(self.space_domains.get(def_id).cloned()),
-            SpaceRef::Mapping { .. } => Ok(None),
+            SpaceRef::Mapping { .. } | SpaceRef::Apply { .. } => Ok(None),
             SpaceRef::Specialize { base, args } => {
                 let Some(base_spec) = self.resolve_space_ref_domain(base)? else {
                     return Ok(None);

@@ -1534,7 +1534,11 @@ impl HirVisitor for StructuralOwnerIndex<'_> {
             HirItemKind::Space(space) => {
                 let path = self.interner.resolve(space.name).to_owned();
                 self.owners
-                    .insert(item.def_id, StructuralOwner::Named(path));
+                    .insert(item.def_id, StructuralOwner::Named(path.clone()));
+                self.functions
+                    .push(FunctionOwnerFrame { path, occurrences: BTreeMap::new(), closures: 0 });
+                radix_hir::visit::walk_space(self, space);
+                self.functions.pop();
             }
         }
     }
@@ -1801,6 +1805,15 @@ fn space_expr_shape(analysis: &AnalyzedModule, space: &HirSpaceExpr, active: &mu
             )
         }
         HirSpaceExprKind::Paren(inner) => space_expr_shape(analysis, inner, active),
+        HirSpaceExprKind::Apply { base, args } => {
+            let owners = StructuralOwnerIndex::build(&analysis.hir, &analysis.interner);
+            let args = args
+                .iter()
+                .map(|arg| canonical_expr_debug_with_owners(analysis, arg, active, Some(&owners)))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("apply<{};{}>", space_expr_shape(analysis, base, active), args)
+        }
         HirSpaceExprKind::Specialize { base, args } => {
             let args = args
                 .iter()
@@ -1847,6 +1860,7 @@ fn space_expr_shape(analysis: &AnalyzedModule, space: &HirSpaceExpr, active: &mu
 pub(super) fn space_ref_shape(analysis: &AnalyzedModule, space: &SpaceRef, active: &mut BTreeSet<u32>) -> String {
     match space {
         SpaceRef::Named(def_id) => declaration_name(analysis, *def_id),
+        SpaceRef::Apply { base, .. } => format!("apply<{};authored-witness>", space_ref_shape(analysis, base, active)),
         SpaceRef::Specialize { base, args } => {
             let args = args
                 .iter()
@@ -1985,6 +1999,15 @@ fn applied_arg_shape(analysis: &AnalyzedModule, arg: &AppliedArg, active: &mut B
 /// first occurrence within this rendering. Text inside quoted strings is
 /// copied verbatim, mirroring the meaning fingerprint's scanner.
 fn canonical_expr_debug(analysis: &AnalyzedModule, expr: &HirExpression, active: &mut BTreeSet<u32>) -> String {
+    canonical_expr_debug_with_owners(analysis, expr, active, None)
+}
+
+fn canonical_expr_debug_with_owners(
+    analysis: &AnalyzedModule,
+    expr: &HirExpression,
+    active: &mut BTreeSet<u32>,
+    owners: Option<&StructuralOwnerIndex<'_>>,
+) -> String {
     let debug = format!("{expr:?}");
     let mut out = String::with_capacity(debug.len());
     let mut renumbered: FxHashMap<(&'static str, u64), usize> = FxHashMap::default();
@@ -1994,8 +2017,16 @@ fn canonical_expr_debug(analysis: &AnalyzedModule, expr: &HirExpression, active:
     let mut escaped = false;
     while let Some(ch) = debug[index..].chars().next() {
         if !in_string
-            && let Some(consumed) =
-                canonical_expr_rewrite(analysis, &debug, index, active, &mut renumbered, &mut counters, &mut out)
+            && let Some(consumed) = canonical_expr_rewrite(
+                analysis,
+                &debug,
+                index,
+                active,
+                &mut renumbered,
+                &mut counters,
+                &mut out,
+                owners,
+            )
         {
             index += consumed;
             continue;
@@ -2030,6 +2061,7 @@ fn canonical_expr_rewrite(
     renumbered: &mut FxHashMap<(&'static str, u64), usize>,
     counters: &mut FxHashMap<&'static str, usize>,
     out: &mut String,
+    owners: Option<&StructuralOwnerIndex<'_>>,
 ) -> Option<usize> {
     let rest = &debug[index..];
     let starts_word = index == 0 || {
@@ -2095,6 +2127,16 @@ fn canonical_expr_rewrite(
             }
         }
         "DefId" | "HirId" | "InferVar" | "IndexVar" => {
+            if head == "DefId"
+                && let Some(owner) = owners.and_then(|owners| {
+                    u32::try_from(value)
+                        .ok()
+                        .and_then(|id| owners.owners.get(&crate::hir::DefId(id)))
+                })
+            {
+                out.push_str(&format!("Def({owner})"));
+                return Some(consumed);
+            }
             let family: &'static str = match head {
                 "DefId" => "DefId",
                 "HirId" => "HirId",

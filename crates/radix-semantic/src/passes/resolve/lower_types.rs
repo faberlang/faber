@@ -641,6 +641,15 @@ fn lower_space_expr_to_ref(
         radix_syntax::SpaceExprKind::Paren(inner) => {
             lower_space_expr_to_ref(inner, resolver, interner, types)
         }
+        radix_syntax::SpaceExprKind::Apply { base, .. } => {
+            let Some(base) = lower_space_expr_to_ref(base, resolver, interner, types)? else {
+                return Ok(None);
+            };
+            Ok(Some(radix_types::SpaceRef::Apply {
+                base: Box::new(base),
+                span: (space.span.start, space.span.end),
+            }))
+        }
         radix_syntax::SpaceExprKind::Specialize { base, args } => {
             let Some(base_ref) = lower_space_expr_to_ref(base, resolver, interner, types)? else {
                 return Ok(None);

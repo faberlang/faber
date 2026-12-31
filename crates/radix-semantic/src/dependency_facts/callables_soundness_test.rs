@@ -707,6 +707,8 @@ fn space_methods_reset_type_projector_and_stay_off_space_declaration() {
         kind: HirItemKind::Space(HirSpaceDecl {
             name: interner.intern("Grid"),
             type_params: vec![],
+            witness_kinds: vec![],
+            value_params: vec![],
             derived: None,
             axes: vec![],
             axis_lookup: Default::default(),

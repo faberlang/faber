@@ -3041,6 +3041,26 @@ fn validate_space_expr_matches_ref(
     check_index: &dyn Fn(radix_types::IndexId) -> Result<(), HirArtifactError>,
 ) -> Result<(), HirArtifactError> {
     match (&space_expr.kind, space_ref) {
+        (
+            radix_hir::HirSpaceExprKind::Apply { base, .. },
+            radix_types::SpaceRef::Apply {
+                base: expected_base,
+                span,
+            },
+        ) => {
+            if (space_expr.span.start, space_expr.span.end) != *span {
+                return Err(type_presentation_issue("space_witness_mismatch", site));
+            }
+            validate_space_expr_matches_ref(
+                base,
+                expected_base,
+                site,
+                check_symbol,
+                check_def,
+                check_type,
+                check_index,
+            )
+        }
         (radix_hir::HirSpaceExprKind::Paren(inner), _) => validate_space_expr_matches_ref(
             inner,
             space_ref,

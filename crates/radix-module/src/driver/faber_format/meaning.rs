@@ -242,6 +242,9 @@ fn sort_space_lookup_entries(text: &str) -> String {
 pub(super) fn space_ref_debug(space: &SpaceRef, types: &TypeTable) -> String {
     match space {
         SpaceRef::Named(def_id) => format!("Named(DefId({}))", def_id.0),
+        SpaceRef::Apply { base, .. } => {
+            format!("Apply {{ base: {}, witness: authored }}", space_ref_debug(base, types))
+        }
         SpaceRef::Specialize { base, args } => {
             let args = args
                 .iter()

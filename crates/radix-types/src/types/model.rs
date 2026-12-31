@@ -53,9 +53,30 @@ pub enum SpaceRef {
         /// Right operand.
         right: Box<SpaceRef>,
     },
+    /// Opaque source anchor for a value application. It is not domain-equality evidence.
+    /// Scoped witness resolution and compatibility are deferred.
+    Apply {
+        /// Family being applied.
+        base: Box<SpaceRef>,
+        /// Source interval of the complete application.
+        span: (u32, u32),
+    },
 }
 
 impl SpaceRef {
+    /// Whether this reference needs deferred family witness resolution.
+    #[must_use]
+    pub fn has_application(&self) -> bool {
+        match self {
+            Self::Apply { .. } => true,
+            Self::Named(_) => false,
+            Self::Specialize { base, .. } | Self::Refine { base, .. } => base.has_application(),
+            Self::Mapping { domain, codomain } => {
+                domain.has_application() || codomain.has_application()
+            }
+            Self::Binary { left, right, .. } => left.has_application() || right.has_application(),
+        }
+    }
     /// Check whether every `TypeId` and `IndexId` embedded in this space reference is in bounds.
     #[must_use]
     pub fn refs_in_bounds(&self, types_len: usize, indices_len: usize) -> bool {
@@ -69,7 +90,9 @@ impl SpaceRef {
                         AppliedArg::Policy(_) => true,
                     })
             }
-            Self::Refine { base, .. } => base.refs_in_bounds(types_len, indices_len),
+            Self::Refine { base, .. } | Self::Apply { base, .. } => {
+                base.refs_in_bounds(types_len, indices_len)
+            }
             Self::Mapping {
                 domain: left,
                 codomain: right,

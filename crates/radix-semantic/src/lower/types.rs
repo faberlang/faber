@@ -3285,7 +3285,13 @@ impl Lowerer<'_> {
                 )
             }
             radix_syntax::SpaceExprKind::Named(path) => {
-                let def_id = self.resolver.resolve_space_path_def_id(path);
+                let def_id = self.resolver.resolve_space_path_def_id(path).or_else(|| {
+                    if let [ident] = path.as_slice() {
+                        self.lexical_type_param(ident.name).map(|(id, _)| id)
+                    } else {
+                        None
+                    }
+                });
                 let Some(def_id) = def_id else {
                     return (None, None);
                 };
@@ -3310,6 +3316,33 @@ impl Lowerer<'_> {
                     )
                 });
                 (inner_ref, hir)
+            }
+            radix_syntax::SpaceExprKind::Apply { base, args } => {
+                let (base_ref, base_hir) = self.lower_space_expr_to_ref_and_hir(base, capture_hir);
+                let Some(base_ref) = base_ref else {
+                    return (None, None);
+                };
+                let hir = base_hir.map(|base| {
+                    let args = args
+                        .0
+                        .iter()
+                        .map(|arg| super::expr::lower_expr(self, arg))
+                        .collect();
+                    wrap(
+                        self,
+                        radix_hir::HirSpaceExprKind::Apply {
+                            base: Box::new(base),
+                            args,
+                        },
+                    )
+                });
+                (
+                    Some(radix_types::SpaceRef::Apply {
+                        base: Box::new(base_ref),
+                        span: (space.span.start, space.span.end),
+                    }),
+                    hir,
+                )
             }
             radix_syntax::SpaceExprKind::Specialize { base, args } => {
                 let (base_ref, base_hir) = self.lower_space_expr_to_ref_and_hir(base, capture_hir);

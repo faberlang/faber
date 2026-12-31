@@ -349,6 +349,14 @@ fn encode_space_ref(
                 encode_u64(u64::from(span.1)),
             ],
         ),
+        SpaceRef::Apply { base, span } => node(
+            "apply",
+            [
+                encode_space_ref(base, interner)?,
+                encode_u64(u64::from(span.0)),
+                encode_u64(u64::from(span.1)),
+            ],
+        ),
         SpaceRef::Mapping { domain, codomain } => node(
             "mapping",
             [
@@ -397,6 +405,17 @@ fn decode_space_ref(
                 return Err(invalid("invalid space refine span"));
             }
             SpaceRef::Refine {
+                base: Box::new(decode_space_ref(base, interner)?),
+                span: (start, end),
+            }
+        }
+        ("apply", [base, start, end]) => {
+            let start = index_number(start)?;
+            let end = index_number(end)?;
+            if start > end {
+                return Err(invalid("invalid space application span"));
+            }
+            SpaceRef::Apply {
                 base: Box::new(decode_space_ref(base, interner)?),
                 span: (start, end),
             }

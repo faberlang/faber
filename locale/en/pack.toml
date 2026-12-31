@@ -9175,6 +9175,14 @@ help = "use a countable constraint or inspect the deferred count"
 message = "`{spatium}` method `{name}` conflicts with a reserved intrinsic method"
 help = "rename `{name}` so it does not shadow the built-in `{spatium}` or `{punctum}` method"
 
+[diagnostics.E2045]
+message = "a space family needs its value arguments before it denotes a point domain"
+help = "apply the family to immutable witnesses in scope"
+
+[diagnostics.E2046]
+message = "live operations on applied space families are not yet supported"
+help = "use the family only in declarations and type annotations"
+
 [diagnostics.E2008]
 message = "invalid result type `{ty}` for `{spatium}` method `{method}`"
 help = "return a concrete value type such as `{magnitudo}`, an integer, float, boolean, or text type"

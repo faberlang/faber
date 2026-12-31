@@ -550,6 +550,33 @@ fn encode_space(
         .map(|param| crate::sexp::encode_hir_type_param(param, interner))
         .collect::<Result<Vec<_>, _>>()?;
     record.opt("type-params", list_field(type_params));
+    record.opt(
+        "witness-kinds",
+        list_field(
+            space
+                .witness_kinds
+                .iter()
+                .map(|kind| match kind {
+                    None => Sexp::Nil,
+                    Some(radix_syntax::SpaceParamKind::Space) => Sexp::Symbol("space".into()),
+                    Some(radix_syntax::SpaceParamKind::Point) => Sexp::Symbol("point".into()),
+                })
+                .collect(),
+        ),
+    );
+    record.opt(
+        "value-params",
+        list_field(
+            space
+                .value_params
+                .iter()
+                .enumerate()
+                .map(|(index, param)| {
+                    encode_parameter(param, interner, &indexed(path, "value-params", index))
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+    );
 
     record.build()
 }
@@ -700,6 +727,26 @@ pub(super) fn encode_space_expr(
             record.field(
                 "expr",
                 encode_space_expr(inner, interner, &child(&paren_path, "expr"))?,
+            );
+            record.build()?
+        }
+        K::Apply { base, args } => {
+            let apply_path = child(&kind_path, "space-apply");
+            let mut record = RecordBuilder::new("space-apply", &apply_path)?;
+            record.field(
+                "base",
+                encode_space_expr(base, interner, &child(&apply_path, "base"))?,
+            );
+            record.opt(
+                "args",
+                list_field(
+                    args.iter()
+                        .enumerate()
+                        .map(|(index, arg)| {
+                            encode_expression(arg, interner, &indexed(&apply_path, "args", index))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                ),
             );
             record.build()?
         }

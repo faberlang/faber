@@ -54,7 +54,7 @@ pub(crate) fn is_mapping_space_ref(types: &TypeTable, space: &SpaceRef) -> bool 
         SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => {
             is_mapping_space_ref(types, base)
         }
-        SpaceRef::Binary { .. } => false,
+        SpaceRef::Binary { .. } | SpaceRef::Apply { .. } => false,
     }
 }
 

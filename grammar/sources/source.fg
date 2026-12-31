@@ -1566,7 +1566,17 @@ schema_column := 'columna' type_annotation IDENTIFIER (':' IDENTIFIER)?
 # contextual inside a `spatium` body or `space_refinement` block; lockstep
 # `cum` and ordinary identifiers keep their readings.
 @status planned
-spatium_decl       := 'spatium' IDENTIFIER generic_params? ('{' space_member* '}' | '=' space_expr)
+spatium_decl       := 'spatium' IDENTIFIER space_generic_params? space_value_params? ('{' space_member* '}' | '=' space_expr)
+@status planned
+space_generic_params := '<' (space_type_param_list (',' size_param_list)? (',' policy_param_list)? | size_param_list (',' policy_param_list)? | policy_param_list) '>'
+@status planned
+space_type_param_list := space_type_param (',' space_type_param)*
+@status planned
+space_type_param   := generic_param | 'spatium' IDENTIFIER | 'punctum' IDENTIFIER
+@status planned
+space_value_params := '(' space_value_param (',' space_value_param)* ')'
+@status planned
+space_value_param  := type_annotation IDENTIFIER
 @status planned
 space_member       := annotation* (space_axis_decl | space_constraint | functio_method_decl)
 @status planned
@@ -1595,7 +1605,9 @@ space_inter_expr   := space_product_expr ('∩' space_product_expr)*
 @status planned
 space_product_expr := space_postfix_expr ('×' space_postfix_expr)*
 @status planned
-space_postfix_expr := space_primary (type_arguments | space_refinement)*
+space_postfix_expr := space_primary (type_arguments | space_value_args | space_refinement)*
+@status planned
+space_value_args   := '(' (expression (',' expression)*)? ')'
 @status planned
 space_refinement   := NO_NEWLINE '{' space_constraint+ '}'
 @status planned

@@ -8859,6 +8859,14 @@ help = "utere condicione numerabili vel numerum dilatum inspice"
 message = "methodus `{spatium}` `{name}` cum methodo intrinseca reservata confligit"
 help = "muta nomen `{name}` ne methodum insitam `{spatium}` aut `{punctum}` obumbret"
 
+[diagnostics.E2045]
+message = "familia spatiorum argumentis valorum indiget antequam dominium punctorum denotet"
+help = "applica familiam testibus immutabilibus in ambitu"
+
+[diagnostics.E2046]
+message = "operationes vivae familiarum spatiorum applicatarum nondum sustinentur"
+help = "utere familia tantum in declarationibus et annotationibus typorum"
+
 [diagnostics.E2008]
 message = "typus exitus invalidus `{ty}` pro methodo `{spatium}` `{method}`"
 help = "redde typum valoris concretum ut `{magnitudo}`, integrum, fractum, bivalens, aut textum"

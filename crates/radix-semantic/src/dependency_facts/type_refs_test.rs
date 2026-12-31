@@ -1008,6 +1008,8 @@ fn type_only_service_import_emits_no_call_and_preserves_layout_defaults_and_decl
             HirItemKind::Space(HirSpaceDecl {
                 name: syms[10],
                 type_params: vec![],
+                witness_kinds: vec![],
+                value_params: vec![],
                 derived: Some(HirSpaceExpr {
                     id: HirId(99),
                     kind: HirSpaceExprKind::Named {

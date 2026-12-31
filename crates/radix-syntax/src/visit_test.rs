@@ -692,6 +692,7 @@ fn walk_func_decl_walks_type_params() {
     let mut decl = plain_func(19);
     decl.type_params = vec![TypeParam {
         kind: GenericParamKind::Type,
+        space_kind: None,
         name: test_ident(20),
         numeric_marker: None,
         default: Some(GenericParamDefault::Type(Box::new(named_type(21)))),
@@ -983,6 +984,7 @@ fn syntax_visitor_visits_union_field_initializers() {
 fn syntax_visitor_visits_generic_declaration_types() {
     let param = || TypeParam {
         kind: GenericParamKind::Type,
+        space_kind: None,
         name: test_ident(2),
         numeric_marker: None,
         default: Some(GenericParamDefault::Type(Box::new(named_type(3)))),
