@@ -150,39 +150,60 @@ fn read_entry_source(entry: &std::path::Path) -> Option<(String, u32)> {
     Some((raw, offset))
 }
 
-/// Compute the byte offset where the Faber body begins after an optional `+++` frontmatter header.
+/// Compute the byte offset where the Faber body begins after an optional shebang and `+++`
+/// frontmatter/section headers, matching `radix_module::driver::split_frontmatter`.
 fn frontmatter_body_byte_offset(raw: &str) -> u32 {
     let mut offset = 0usize;
-    let mut rest = raw;
-    if let Some(after_shebang) = rest.strip_prefix("#!") {
+    if let Some(after_shebang) = raw.strip_prefix("#!") {
         let Some(nl) = after_shebang.find('\n') else {
-            return 0;
+            return u32::try_from(raw.len()).unwrap_or(0);
         };
-        offset += 2 + nl + 1;
-        rest = &raw[offset..];
+        offset = 2 + nl + 1;
     }
+    let rest = &raw[offset..];
     let first_line_end = rest.find('\n').unwrap_or(rest.len());
     let first_line = rest[..first_line_end].trim_end_matches('\r');
-    if !matches!(first_line, "+++" | "+++ toml") {
-        return 0;
+    let after_first = offset + first_line_end + usize::from(first_line_end < rest.len());
+
+    if first_line == "+++ faber" {
+        return u32::try_from(after_first).unwrap_or(0);
     }
-    let mut cursor = offset + first_line_end + usize::from(first_line_end < rest.len());
+
+    if first_line == "+++" {
+        let mut cursor = after_first;
+        while cursor < raw.len() {
+            let slice = &raw[cursor..];
+            let line_end = slice.find('\n').unwrap_or(slice.len());
+            let line = slice[..line_end].trim_end_matches('\r');
+            cursor += line_end + usize::from(line_end < slice.len());
+            if line == "+++" {
+                return u32::try_from(cursor).unwrap_or(0);
+            }
+        }
+        return u32::try_from(offset).unwrap_or(0);
+    }
+
+    // Section-first files (including optional leading blank lines before the first `+++ ...`
+    // marker) place the program body right after the `+++ faber` section header.
+    let mut cursor = offset;
+    let mut saw_section = false;
     while cursor < raw.len() {
         let slice = &raw[cursor..];
         let line_end = slice.find('\n').unwrap_or(slice.len());
         let line = slice[..line_end].trim_end_matches('\r');
         cursor += line_end + usize::from(line_end < slice.len());
-        if line == "+++" || line == "+++ faber" {
+        if line == "+++ faber" {
             return u32::try_from(cursor).unwrap_or(0);
         }
         if line.starts_with("+++ ") {
-            if line == "+++ faber" {
-                return u32::try_from(cursor).unwrap_or(0);
-            }
-            // Scan forward to `+++ faber` section header when multi-section frontmatter is used.
+            saw_section = true;
+            continue;
+        }
+        if !saw_section && !line.trim().is_empty() {
+            return u32::try_from(offset).unwrap_or(0);
         }
     }
-    0
+    u32::try_from(offset).unwrap_or(0)
 }
 
 /// Issue spelling embedded in the reason for a kernel refused by inferred target requirements.
@@ -270,3 +291,7 @@ mod tests;
 #[cfg(test)]
 #[path = "dependency_cycle_test.rs"]
 mod cycle_tests;
+
+#[cfg(test)]
+#[path = "program_test.rs"]
+mod program_tests;
