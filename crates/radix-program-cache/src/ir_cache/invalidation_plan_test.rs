@@ -2310,3 +2310,209 @@ fn field_consumer_cold_warm_and_domain_or_layout_invalidation() {
         "changed field layout with equal element count must invalidate consumer"
     );
 }
+
+#[test]
+fn relation_import_roundtrip_warm_reload_and_endpoint_invalidation() {
+    use radix_module::hir::HirItemKind;
+    use radix_types::{
+        SpaceRef,
+        space_count::SpaceCount,
+        space_expr::{SpaceExprArena, SpaceMemberCount},
+        space_mapping::member_count,
+    };
+
+    let p = pkg("relation-cache", "0.1.0", "root");
+    let main_id = mod_id(&p, "src/main.fab");
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path().join("pkg");
+    let vendor = tmp.path().join("vendor");
+    write_file(
+        &root.join("faber.toml"),
+        "[package]\nname = \"relation-cache\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+    );
+
+    let provider = |rel_expr: &str, excluded: u32, note: &str| {
+        format!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\n{note}\n@ public\nspace Bit {{ axis bool v ∈ [false, true] }}\n@ public\nspace A {{ axis size x ∈ [0, 1, 2] }}\n@ public\nspace B {{ axis size y ∈ [0, 1] }}\n@ public\nspace SelfRel = A ↔ A\n@ public\nspace Rel = {rel_expr}\n@ public\nspace Rev = B ↔ A\n@ public\nspace Refined = A {{ without x ≡ {excluded} }} ↔ B\n"
+        )
+    };
+    let qualified_main = "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./geom\" let geom\n@ public\nspace LocalSelf = geom.SelfRel\n@ public\nspace LocalRel = geom.Rel\n@ public\nspace LocalRev = geom.Rev\n@ public\nspace LocalRefined = geom.Refined\n@ public\nfn holds(point<geom.Rel> r, point<geom.A> a, point<geom.B> b) → bool {\n    return r(a, b)\n}\n";
+    let selective_main = "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./geom\" let { A, B, SelfRel, Rel, Rev, Refined }\n@ public\nspace LocalSelf = SelfRel\n@ public\nspace LocalRel = Rel\n@ public\nspace LocalRev = Rev\n@ public\nspace LocalRefined = Refined\n@ public\nfn holds(point<Rel> r, point<A> a, point<B> b) → bool {\n    return r(a, b)\n}\n";
+    let endpoint_neutral_main = "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./geom\" let { Rel, Refined }\n@ public\nspace LocalRel = Rel\n@ public\nspace LocalRefined = Refined\n";
+
+    let analyze = || {
+        let config = Config::default().with_target(Target::HirRust);
+        analyze_package_spec(
+            &config,
+            discover_package(&root).unwrap(),
+            &LibraryResolver::with_optional_home(Some(vendor.clone())),
+            false,
+            None,
+            &test_analysis_seams(),
+        )
+    };
+
+    for (label, consumer_src) in [("qualified", qualified_main), ("selective", selective_main)] {
+        write_file(&root.join("src/geom.fab"), &provider("A ↔ B", 1, "# v1"));
+        write_file(&root.join("src/main.fab"), consumer_src);
+        let program = analyze().unwrap_or_else(|e| panic!("{label} cold analyze failed: {e:?}"));
+        let node = program
+            .nodes
+            .values()
+            .find(|node| {
+                node.analysis.hir.items.iter().any(|item| {
+                    matches!(&item.kind, HirItemKind::Space(space) if node.analysis.interner.resolve(space.name) == "LocalRel")
+                })
+            })
+            .expect("consumer node");
+        let mut types = node.analysis.types.clone();
+        let mut arena = SpaceExprArena::default();
+        for (name, expected) in [
+            ("LocalSelf", 512_u128),
+            ("LocalRel", 64),
+            ("LocalRev", 64),
+            ("LocalRefined", 16),
+        ] {
+            let id = node
+                .analysis
+                .hir
+                .items
+                .iter()
+                .find_map(|item| match &item.kind {
+                    HirItemKind::Space(space)
+                        if node.analysis.interner.resolve(space.name) == name =>
+                    {
+                        Some(item.def_id)
+                    }
+                    _ => None,
+                })
+                .expect("space");
+            let Some(SpaceMemberCount::Exact(count)) =
+                member_count(&SpaceRef::Named(id), &mut types, &mut arena)
+                    .unwrap_or_else(|e| panic!("{label} {name}: {e:?}"))
+            else {
+                panic!("{label} {name}: expected exact count")
+            };
+            assert_eq!(
+                arena.materialize(count, 128),
+                Some(SpaceCount::from(expected)),
+                "{label} {name}"
+            );
+        }
+
+        // FHIR S-exp round-trip preserves distinct relation counts and refined endpoints.
+        let artifact = radix_module::hir::serialize::from_analyzed(
+            &node.analysis,
+            "relation-fixture",
+            "main.fab",
+        );
+        let encoded = radix_hir_fhir::encode_sexp(&artifact).expect("encode HIR");
+        let loaded = radix_module::hir::artifact::load_package_unit_sexp(&encoded).expect("load");
+        let mut loaded_types = loaded.types.clone();
+        let mut loaded_arena = SpaceExprArena::default();
+        for (name, expected) in [
+            ("LocalSelf", 512_u128),
+            ("LocalRel", 64),
+            ("LocalRev", 64),
+            ("LocalRefined", 16),
+        ] {
+            let id = loaded
+                .hir
+                .items
+                .iter()
+                .find_map(|item| match &item.kind {
+                    HirItemKind::Space(space) if loaded.interner.resolve(space.name) == name => {
+                        Some(item.def_id)
+                    }
+                    _ => None,
+                })
+                .expect("loaded space");
+            let Some(SpaceMemberCount::Exact(count)) =
+                member_count(&SpaceRef::Named(id), &mut loaded_types, &mut loaded_arena)
+                    .unwrap_or_else(|e| panic!("{label} loaded {name}: {e:?}"))
+            else {
+                panic!("{label} loaded {name}: expected exact count")
+            };
+            assert_eq!(
+                loaded_arena.materialize(count, 128),
+                Some(SpaceCount::from(expected)),
+                "{label} loaded {name}"
+            );
+        }
+
+        // Swapping endpoints (A ↔ B -> B ↔ A) breaks consumer `r(a, b)`.
+        write_file(&root.join("src/geom.fab"), &provider("B ↔ A", 1, "# v1"));
+        assert!(
+            analyze().is_err(),
+            "{label}: swapping relation endpoints must change consumer diagnostics"
+        );
+
+        // Replacing relation with representation type (A × B) → Bit breaks consumer `r(a, b)`.
+        write_file(
+            &root.join("src/geom.fab"),
+            &provider("(A × B) → Bit", 1, "# v1"),
+        );
+        assert!(
+            analyze().is_err(),
+            "{label}: replacing relation with representation mapping must break consumer"
+        );
+    }
+
+    // Warm reload invalidation checks: comment-only edit hits cache; endpoint swap, predicate
+    // edit, and representation-type replacement all invalidate consumer with zero false positives.
+    write_file(&root.join("src/main.fab"), endpoint_neutral_main);
+    write_file(&root.join("src/geom.fab"), &provider("A ↔ B", 1, "# v1"));
+    let (base, base_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &root,
+        &vendor,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+
+    write_file(&root.join("src/geom.fab"), &provider("A ↔ B", 1, "# v2"));
+    let (warm, warm_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &root,
+        &vendor,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    let warm_plan = plan_invalidation(Some(&base), &warm);
+    assert_eq!(
+        audit_plan_against_fresh_builds(&warm_plan, &base_gt, &warm_gt).total_false_positives,
+        0
+    );
+    assert!(
+        warm_plan.units[&main_id].frontend_analysis.is_hit(),
+        "comment-only relation provider edit must stay a cache hit"
+    );
+
+    for (edit_label, rel_expr, excluded) in [
+        ("swapped endpoints", "B ↔ A", 1),
+        ("refined predicate", "A ↔ B", 2),
+        ("representation type", "(A × B) → Bit", 1),
+    ] {
+        write_file(
+            &root.join("src/geom.fab"),
+            &provider(rel_expr, excluded, "# v1"),
+        );
+        let (edited, edited_gt) = analyze_and_capture_declaration_only(
+            &p,
+            &root,
+            &vendor,
+            ProviderCarriageMode::OmitCarried,
+            None,
+        );
+        let plan = plan_invalidation(Some(&base), &edited);
+        assert_eq!(
+            audit_plan_against_fresh_builds(&plan, &base_gt, &edited_gt).total_false_positives,
+            0,
+            "{edit_label}"
+        );
+        assert!(
+            !plan.units[&main_id].frontend_analysis.is_hit(),
+            "{edit_label} must invalidate downstream consumer"
+        );
+    }
+}

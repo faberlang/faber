@@ -1436,3 +1436,197 @@ fn persisted_mapping_valued_axis_reconstructs_and_refuses_corrupt_provider() {
         }
     }
 }
+
+#[test]
+fn persisted_relation_reconstructs_and_refuses_corrupt_provider() {
+    use radix_module::file_interface::{
+        FileExportKind, InterfaceNominalKind, InterfaceNominalType, InterfaceSpaceMapping,
+        InterfaceSpaceRef,
+    };
+    use radix_module::syntax::SpaceBinOp;
+    use radix_types::{
+        SpaceRef,
+        space_count::SpaceCount,
+        space_expr::{SpaceExprArena, SpaceMemberCount},
+        space_mapping::member_count,
+    };
+
+    let provider_src = "@ public\nspace Bit { axis bool v ∈ [false, true] }\n@ public\nspace A { axis size x ∈ [0, 1, 2] }\n@ public\nspace B { axis size y ∈ [0, 1] }\n@ public\nspace Rel = A ↔ B\n@ public\nspace SelfRel = A ↔ A\n@ public\nspace RefinedRel = A { without x ≡ 1 } ↔ B\n";
+    let main_src = "import from \"./provider\" prov\n@ public\nspace LocalRel = prov.Rel\n@ public\nspace LocalSelf = prov.SelfRel\n@ public\nspace LocalRefined = prov.RefinedRel\nfn holds(point<prov.Rel> r, point<prov.A> a, point<prov.B> b) → bool {\n    return r(a, b)\n}\n";
+    let dir = TempDir::new().expect("tempdir");
+    let root = dir.path().join("pkg");
+    write_file(&root.join("src/provider.fab"), provider_src.as_bytes());
+    write_file(&root.join("src/main.fab"), main_src.as_bytes());
+    let session = Session::new(Config::default().with_target(Target::HirFhir));
+    let fresh = analyze_package(&session.config, &root.join("src/main.fab"), &test_seams())
+        .expect("analyze");
+    let main = &fresh.entry_node().expect("entry").analysis;
+    let provider_node = fresh
+        .node_by_path(&root.join("src/provider.fab"))
+        .expect("provider")
+        .1;
+    let provider = &provider_node.analysis;
+    let fixture = persist_package(
+        main_src,
+        provider_src,
+        serialize_reduced_module(main, "main", "src/main.fab"),
+        serialize_reduced_module(provider, "provider", "src/provider.fab"),
+    );
+    let mut providers = ProviderUnitView::default();
+    providers.insert(
+        "./provider",
+        provider_unit_for_target(
+            &session,
+            &fixture.root.join("src/provider.fab"),
+            provider_src,
+        ),
+    );
+    let table = empty_relocation_table(&fixture.pkg, "src/main.fab");
+    let request = AnalyzeRequest::default();
+    let admissions = PackageKernelTemplateAdmissions::default();
+    let provider_exports = ProviderExportMap::new();
+    let ctx = UnitReconstructContext {
+        session: &session,
+        request: &request,
+        admissions: &admissions,
+        expected_derivation_digest: &fixture.loaded.admission_record.exact_key.derivation_digest,
+        expected_policy_digest: &fixture.loaded.admission_record.policy.digest,
+        expected_target: WASM_TARGET_NAME,
+        expected_route: PackageRouteKind::Build,
+        source_text: Some(main_src),
+        provider_exports: &provider_exports,
+        current_providers: &providers,
+    };
+    let UnitReconstructOutcome::Reconstructed(restored) =
+        reconstruct_package_unit(&fixture.loaded, "src/main.fab", &table, &ctx)
+    else {
+        panic!("expected persisted cache hit")
+    };
+    let unit = restored.unit;
+    let mut types = unit.types.clone();
+    let mut arena = SpaceExprArena::default();
+    for (name, expected) in [
+        ("LocalRel", 64_u128),
+        ("LocalSelf", 512),
+        ("LocalRefined", 16),
+    ] {
+        let id = unit
+            .hir
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                HirItemKind::Space(space) if unit.interner.resolve(space.name) == name => {
+                    Some(item.def_id)
+                }
+                _ => None,
+            })
+            .expect("local relation def_id");
+        let Some(SpaceMemberCount::Exact(count)) =
+            member_count(&SpaceRef::Named(id), &mut types, &mut arena).expect("count")
+        else {
+            panic!("expected exact relation count for {name}")
+        };
+        assert_eq!(
+            arena.materialize(count, 128),
+            Some(SpaceCount::from(expected)),
+            "{name}"
+        );
+    }
+
+    let named = |identity: &Option<radix_module::file_interface::InterfaceLibraryIdentity>,
+                 name: &str| {
+        InterfaceSpaceRef::Named(InterfaceNominalType {
+            kind: InterfaceNominalKind::Space,
+            name: name.into(),
+            identity: identity.clone(),
+            kind_guessed: false,
+        })
+    };
+
+    for case in [
+        "missing_endpoint",
+        "representation_mapping",
+        "plain_domain",
+        "missing_predicate",
+        "mixed_mapping",
+    ] {
+        let mut bad_iface = provider_node.file_interface.clone();
+        let identity = bad_iface.identity.clone();
+        let export_name = if case == "missing_predicate" {
+            "RefinedRel"
+        } else {
+            "Rel"
+        };
+        if let Some(FileExportKind::Space(space)) = bad_iface
+            .exports
+            .get_mut(export_name)
+            .map(|export| &mut export.kind)
+        {
+            match case {
+                "missing_endpoint" => {
+                    space.relation = Some(InterfaceSpaceRef::Relation {
+                        left: Box::new(named(&identity, "A")),
+                        right: Box::new(named(&identity, "Missing")),
+                    });
+                }
+                "representation_mapping" => {
+                    space.relation = Some(InterfaceSpaceRef::Mapping {
+                        domain: Box::new(InterfaceSpaceRef::Binary {
+                            left: Box::new(named(&identity, "A")),
+                            op: SpaceBinOp::Product,
+                            right: Box::new(named(&identity, "B")),
+                        }),
+                        codomain: Box::new(named(&identity, "Bit")),
+                    });
+                }
+                "plain_domain" => {
+                    space.relation = Some(named(&identity, "A"));
+                }
+                "missing_predicate" => {
+                    space.relation = Some(InterfaceSpaceRef::Relation {
+                        left: Box::new(InterfaceSpaceRef::Refine {
+                            base: Box::new(named(&identity, "A")),
+                            span: (1, 10),
+                            predicate: None,
+                        }),
+                        right: Box::new(named(&identity, "B")),
+                    });
+                }
+                "mixed_mapping" => {
+                    space.mapping = Some(InterfaceSpaceMapping {
+                        type_param_names: vec![],
+                        domain: named(&identity, "A"),
+                        codomain: named(&identity, "B"),
+                        alias: None,
+                    });
+                }
+                _ => unreachable!(),
+            }
+        }
+        let mut fresh_types = unit.types.clone();
+        for surface in unit.resolver.imported_space_surfaces() {
+            fresh_types.remove_space_domain(surface.space_def_id);
+            fresh_types.remove_space_mapping(surface.space_def_id);
+            fresh_types.remove_space_relation(surface.space_def_id);
+        }
+        let mut fresh_resolver = unit.resolver.clone();
+        let mut fresh_interner = unit.interner.clone();
+        let extra = std::collections::BTreeMap::from([("./provider".into(), bad_iface)]);
+        radix_module::hir::artifact::reconstruct_unit_space_domains_with_providers(
+            &unit.hir,
+            &mut fresh_types,
+            &mut fresh_resolver,
+            &mut fresh_interner,
+            &radix_module::driver::ProviderUnitView::default(),
+            &extra,
+        );
+        for surface in fresh_resolver.imported_space_surfaces() {
+            if fresh_interner.resolve(surface.canonical_name) == export_name {
+                assert!(
+                    fresh_types.space_relation(surface.space_def_id).is_none(),
+                    "corrupt provider relation ({case}) must be removed after reload validation"
+                );
+            }
+        }
+    }
+}

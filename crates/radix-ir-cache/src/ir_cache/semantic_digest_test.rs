@@ -1255,3 +1255,158 @@ fn field_consumer_digest_tracks_domain_element_layout_and_access() {
     assert_ne!(base, diff_access_ref, "ref access change must alter digest");
     assert_ne!(diff_access_mut, diff_access_ref);
 }
+
+#[test]
+fn relation_operands_survive_summary_and_change_digest() {
+    use radix_module::syntax::SpaceBinOp;
+    use radix_semantic_core::file_interface::{
+        InterfaceNominalKind, InterfaceNominalType, InterfaceSpaceAxisValue, InterfaceSpaceExport,
+        InterfaceSpaceMapping, InterfaceSpacePredicateExpr, InterfaceSpaceRef,
+    };
+    use radix_types::SpacePredicateBinOp;
+
+    let reference = |name: &str| {
+        InterfaceSpaceRef::Named(InterfaceNominalType {
+            kind: InterfaceNominalKind::Space,
+            name: name.into(),
+            identity: Some(
+                radix_semantic_core::file_interface::InterfaceLibraryIdentity {
+                    provider: "spaces".into(),
+                    package: None,
+                    module_path: vec!["rel".into()],
+                },
+            ),
+            kind_guessed: false,
+        })
+    };
+    let refined = |base: &str, excluded: i128| InterfaceSpaceRef::Refine {
+        base: Box::new(reference(base)),
+        span: (10, 25),
+        predicate: Some(Box::new(InterfaceSpacePredicateExpr::Binary {
+            op: SpacePredicateBinOp::NotEq,
+            lhs: Box::new(InterfaceSpacePredicateExpr::Axis(0)),
+            rhs: Box::new(InterfaceSpacePredicateExpr::Value(
+                InterfaceSpaceAxisValue::Int(excluded),
+            )),
+        })),
+    };
+    let make_rel = |left: InterfaceSpaceRef, right: InterfaceSpaceRef| {
+        let mut iface = FileInterface::new();
+        iface.insert(FileExport {
+            name: "Rel".into(),
+            kind: FileExportKind::Space(InterfaceSpaceExport {
+                name: "Rel".into(),
+                params: vec![],
+                axes: vec![],
+                methods: vec![],
+                is_derived: true,
+                domain: None,
+                mapping: None,
+                relation: Some(InterfaceSpaceRef::Relation {
+                    left: Box::new(left),
+                    right: Box::new(right),
+                }),
+            }),
+        });
+        DeclarationSummary::from_file_interface(module_id("spaces", "1", "root", "rel.fab"), &iface)
+            .unwrap()
+    };
+    let make_rep_map = |curried: bool| {
+        let mut iface = FileInterface::new();
+        let mapping = if curried {
+            InterfaceSpaceMapping {
+                type_param_names: vec![],
+                domain: reference("A"),
+                codomain: InterfaceSpaceRef::Mapping {
+                    domain: Box::new(reference("B")),
+                    codomain: Box::new(reference("Bit")),
+                },
+                alias: None,
+            }
+        } else {
+            InterfaceSpaceMapping {
+                type_param_names: vec![],
+                domain: InterfaceSpaceRef::Binary {
+                    left: Box::new(reference("A")),
+                    op: SpaceBinOp::Product,
+                    right: Box::new(reference("B")),
+                },
+                codomain: reference("Bit"),
+                alias: None,
+            }
+        };
+        iface.insert(FileExport {
+            name: "Rel".into(),
+            kind: FileExportKind::Space(InterfaceSpaceExport {
+                name: "Rel".into(),
+                params: vec![],
+                axes: vec![],
+                methods: vec![],
+                is_derived: true,
+                domain: None,
+                relation: None,
+                mapping: Some(mapping),
+            }),
+        });
+        DeclarationSummary::from_file_interface(module_id("spaces", "1", "root", "rel.fab"), &iface)
+            .unwrap()
+    };
+
+    let ab = make_rel(reference("A"), reference("B"));
+    let ba = make_rel(reference("B"), reference("A"));
+    let aa = make_rel(reference("A"), reference("A"));
+    let refined_1 = make_rel(refined("A", 1), reference("B"));
+    let refined_0 = make_rel(refined("A", 0), reference("B"));
+    let rep_prod = make_rep_map(false);
+    let rep_curry = make_rep_map(true);
+
+    for (summary, expect_refined) in [(&ab, false), (&ba, false), (&aa, false), (&refined_1, true)]
+    {
+        let encoded = summary.to_canonical_json().unwrap();
+        let decoded = DeclarationSummary::from_canonical_json(&encoded).unwrap();
+        assert_eq!(decoded, *summary);
+        let restored = decoded.to_file_interface().unwrap();
+        let Some(FileExportKind::Space(space)) =
+            restored.exports.get("Rel").map(|export| &export.kind)
+        else {
+            panic!("space")
+        };
+        assert!(space.mapping.is_none());
+        let Some(InterfaceSpaceRef::Relation { left, .. }) = space.relation.as_ref() else {
+            panic!("expected Relation, got {:?}", space.relation);
+        };
+        if expect_refined {
+            assert!(matches!(
+                left.as_ref(),
+                InterfaceSpaceRef::Refine {
+                    predicate: Some(_),
+                    ..
+                }
+            ));
+        }
+    }
+
+    let d_ab = expect_provable(&ab);
+    let d_ba = expect_provable(&ba);
+    let d_aa = expect_provable(&aa);
+    let d_r1 = expect_provable(&refined_1);
+    let d_r0 = expect_provable(&refined_0);
+    let d_prod = expect_provable(&rep_prod);
+    let d_curry = expect_provable(&rep_curry);
+
+    assert_ne!(d_ab, d_ba, "swapping relation endpoints must change digest");
+    assert_ne!(d_ab, d_aa, "repeated vs distinct endpoints must differ");
+    assert_ne!(
+        d_r1, d_r0,
+        "editing endpoint refinement predicate must change digest"
+    );
+    assert_ne!(d_r1, d_ab, "refined vs unrefined endpoint must differ");
+    assert_ne!(
+        d_ab, d_prod,
+        "relation must not share digest with (A x B) -> Bit"
+    );
+    assert_ne!(
+        d_ab, d_curry,
+        "relation must not share digest with A -> (B -> Bit)"
+    );
+}
