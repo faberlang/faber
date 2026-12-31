@@ -61,11 +61,11 @@ pub(super) fn reject_external_only_flags(with_tests: bool, experimental_bfab: bo
     }
 }
 
-pub(super) fn reject_builtin_emit_flags(args: &crate::cli::EmitArgs) {
+pub fn reject_builtin_emit_flags(args: &crate::cli::EmitArgs) {
     reject_external_only_flags(args.with_tests, args.experimental_bfab);
 }
 
-pub(super) fn reject_builtin_build_flags(
+pub fn reject_builtin_build_flags(
     args: &crate::cli::BuildArgs,
     target: Option<crate::cli::FaberCliTarget>,
 ) {

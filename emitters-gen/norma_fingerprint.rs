@@ -52,6 +52,7 @@ const COMPILER_CRATES: &[&str] = &[
     "faber-cli-core",
     "faber-corpus",
     "faber-explain",
+    "faber-ir-driver",
     "faber-package",
     "faber-emitter-api",
     "faber-emitter-protocol",

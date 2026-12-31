@@ -35,7 +35,7 @@ pub mod lift;
 
 /// Shared CLI argument records used by `faber` and external device-runtime plugins.
 #[doc(hidden)]
-pub mod cli_surface;
+pub use faber_ir_driver::cli_surface;
 
 /// Shared JSON artifact schema and sinks for `faber run --stats` / `--stats-file`.
 #[cfg(feature = "run")]

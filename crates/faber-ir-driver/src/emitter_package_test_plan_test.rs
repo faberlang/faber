@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use radix_hir_fhir::emitter_package::EmitterPackage;
 
-use crate::commands::emitter_package::{
+use crate::emitter_package::{
     PackageHirLayout, PackageProviderCarriage, TestEmissionPlanOptions, prepare, prepare_for_tests,
 };
 

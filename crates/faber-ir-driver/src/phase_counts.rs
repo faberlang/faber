@@ -19,25 +19,25 @@ pub(super) const SCHEMA_VERSION: u32 = 1;
 
 /// Package analysis counts for one analysis phase (preflight, prepare, or cache-target).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct AnalysisCounts {
+pub struct AnalysisCounts {
     /// Number of `analyze_package*` invocations started in this phase.
-    pub(super) analyses: u64,
+    pub analyses: u64,
     /// Local package modules analyzed from source.
-    pub(super) modules_analyzed: u64,
+    pub modules_analyzed: u64,
     /// Local package modules satisfied by a pre-decoded portable HIR unit.
-    pub(super) modules_reused_portable: u64,
+    pub modules_reused_portable: u64,
     /// Local package modules skipped without running frontend semantic analysis (`#339`).
-    pub(super) modules_skipped_frontend: u64,
+    pub modules_skipped_frontend: u64,
     /// Local package modules lazily reloaded from verified cached HIR blobs (`#344`).
-    pub(super) modules_reloaded_lazy: u64,
+    pub modules_reloaded_lazy: u64,
     /// Lazy body reload attempts that failed closed and fell back cleanly (`#344`).
-    pub(super) lazy_reload_fallbacks: u64,
+    pub lazy_reload_fallbacks: u64,
     /// Distinct provider-carriage entries minted through `provider_unit_for_*`.
-    pub(super) provider_units_minted: u64,
+    pub provider_units_minted: u64,
     /// Library module interfaces analyzed from source on a library-cache miss.
-    pub(super) library_interfaces_analyzed: u64,
+    pub library_interfaces_analyzed: u64,
     /// Library module interfaces satisfied by a cached portable HIR section.
-    pub(super) library_interfaces_reused_portable: u64,
+    pub library_interfaces_reused_portable: u64,
 }
 
 impl AnalysisCounts {
@@ -55,33 +55,33 @@ impl AnalysisCounts {
 
 /// Package preparation counts, including analysis and HIR/MIR encoding work.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct PrepareCounts {
+pub struct PrepareCounts {
     /// Number of package-preparation `analyze_package*` invocations started.
-    pub(super) analyses: u64,
+    pub analyses: u64,
     /// Local package modules analyzed from source during preparation.
-    pub(super) modules_analyzed: u64,
+    pub modules_analyzed: u64,
     /// Local package modules satisfied by a pre-decoded portable HIR unit during preparation.
-    pub(super) modules_reused_portable: u64,
+    pub modules_reused_portable: u64,
     /// Local package modules skipped without running frontend semantic analysis (`#339`).
-    pub(super) modules_skipped_frontend: u64,
+    pub modules_skipped_frontend: u64,
     /// Local package modules lazily reloaded from verified cached HIR blobs (`#344`).
-    pub(super) modules_reloaded_lazy: u64,
+    pub modules_reloaded_lazy: u64,
     /// Lazy body reload attempts that failed closed and fell back cleanly (`#344`).
-    pub(super) lazy_reload_fallbacks: u64,
+    pub lazy_reload_fallbacks: u64,
     /// Distinct provider-carriage entries minted during preparation.
-    pub(super) provider_units_minted: u64,
+    pub provider_units_minted: u64,
     /// Library module interfaces analyzed from source during preparation.
-    pub(super) library_interfaces_analyzed: u64,
+    pub library_interfaces_analyzed: u64,
     /// Library module interfaces satisfied by a cached portable HIR section during preparation.
-    pub(super) library_interfaces_reused_portable: u64,
+    pub library_interfaces_reused_portable: u64,
     /// Top-level module HIR documents encoded during package preparation.
-    pub(super) hir_snapshots_encoded: u64,
+    pub hir_snapshots_encoded: u64,
     /// Carried provider unit snapshots encoded inside module HIR documents.
-    pub(super) hir_provider_snapshots_encoded: u64,
+    pub hir_provider_snapshots_encoded: u64,
     /// Top-level local provider edges omitted during package HIR encoding.
-    pub(super) hir_omitted_local_edges: u64,
+    pub hir_omitted_local_edges: u64,
     /// Package MIR lowering preparations started.
-    pub(super) mir_packages_prepared: u64,
+    pub mir_packages_prepared: u64,
 }
 
 impl PrepareCounts {
@@ -99,89 +99,89 @@ impl PrepareCounts {
 
 /// Integrity and rational-route decode counts.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct DecodeCounts {
+pub struct DecodeCounts {
     /// `radix_hir_fhir::decode_sexp` calls performed for rational/document verification.
-    pub(super) hir_document_decodes: u64,
+    pub hir_document_decodes: u64,
     /// `radix_hir_fhir::validate_hir_artifact` calls performed on prepared in-memory HIR snapshots.
-    pub(super) hir_artifact_validations: u64,
+    pub hir_artifact_validations: u64,
     /// `radix_mir::sexp::serde_codec::decode_*` calls performed for rational/arena verification.
-    pub(super) mir_document_decodes: u64,
+    pub mir_document_decodes: u64,
     /// `TypeTable::from_snapshot` calls performed during rational-route rejection.
-    pub(super) rational_type_table_decodes: u64,
+    pub rational_type_table_decodes: u64,
 }
 
 /// Transport staging, bundling, subprocess, and persisted output write counts.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct TransportCounts {
+pub struct TransportCounts {
     /// Single-input `emitter_plugin::bundle` calls.
-    pub(super) bundle_builds: u64,
+    pub bundle_builds: u64,
     /// Package transport `.fab` document files written into the temporary transport directory.
-    pub(super) document_writes: u64,
+    pub document_writes: u64,
     /// Package transport `package.json` manifests written.
-    pub(super) manifest_writes: u64,
+    pub manifest_writes: u64,
     /// Total UTF-8 bytes written into transport `.fab` documents and `package.json`.
-    pub(super) transport_bytes_written: u64,
+    pub transport_bytes_written: u64,
     /// Peak UTF-8 bytes of completed package module tier documents retained simultaneously before transport write.
-    pub(super) peak_pending_document_bytes: u64,
+    pub peak_pending_document_bytes: u64,
     /// Final persisted files written or published outside the temporary transport directory.
-    pub(super) persisted_writes: u64,
+    pub persisted_writes: u64,
     /// Child `faber emit --target ...` preparation subprocesses launched.
-    pub(super) prepare_subprocesses: u64,
+    pub prepare_subprocesses: u64,
 }
 
 /// External plugin invocation counts.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct PluginCounts {
+pub struct PluginCounts {
     /// Plugin `capabilities` probes executed.
-    pub(super) capability_probes: u64,
+    pub capability_probes: u64,
     /// Plugin `emit` / `build` / `build-files` processes launched.
-    pub(super) launches: u64,
+    pub launches: u64,
 }
 
 /// Opt-in exact-hit IR cache decision and publication counts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct IrCacheCounts {
+pub struct IrCacheCounts {
     /// Whether the v1 IR cache was enabled (and not bypassed) for this invocation.
-    pub(super) enabled: bool,
+    pub enabled: bool,
     /// Number of verified exact whole-package hits served before preflight.
-    pub(super) exact_hits: u64,
+    pub exact_hits: u64,
     /// Number of exact-hit checks that missed, were ineligible, or fell back.
-    pub(super) exact_misses: u64,
+    pub exact_misses: u64,
     /// Number of individual module transport documents reused directly from a pinned cache
     /// generation after fresh package analysis (`#338`).
-    pub(super) transport_modules_reused: u64,
+    pub transport_modules_reused: u64,
     /// Number of frontend-skip attempts that fell back conservatively to full analysis (`#339`).
-    pub(super) frontend_skip_fallbacks: u64,
+    pub frontend_skip_fallbacks: u64,
     /// Last structured frontend-skip fallback reason observed, if any (`#339`).
-    pub(super) last_frontend_skip_reason: Option<String>,
+    pub last_frontend_skip_reason: Option<String>,
     /// Number of validated whole-package generations newly committed on a cold miss.
-    pub(super) generations_published: u64,
+    pub generations_published: u64,
     /// Cache payload and admission blobs newly written or replaced atomically.
-    pub(super) blobs_written: u64,
+    pub blobs_written: u64,
     /// Cache payload and admission blobs reused without rewriting (already present and verified).
-    pub(super) blobs_deduped: u64,
+    pub blobs_deduped: u64,
     /// Corrupt cache payload or admission blobs replaced atomically.
-    pub(super) blobs_replaced_corrupt: u64,
+    pub blobs_replaced_corrupt: u64,
     /// Last structured miss, bypass, or ineligibility reason observed, if any.
-    pub(super) last_miss_reason: Option<String>,
+    pub last_miss_reason: Option<String>,
 }
 
 /// Structured per-invocation phase counter record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct PhaseCountsReport {
-    pub(super) schema_version: u32,
-    pub(super) command: String,
-    pub(super) target: String,
+pub struct PhaseCountsReport {
+    pub schema_version: u32,
+    pub command: String,
+    pub target: String,
     /// `None` if execution ended before transport mode was negotiated.
-    pub(super) package_mode: Option<bool>,
-    pub(super) exit_status: i32,
-    pub(super) preflight: AnalysisCounts,
-    pub(super) prepare: PrepareCounts,
-    pub(super) cache_target: AnalysisCounts,
-    pub(super) decodes: DecodeCounts,
-    pub(super) transport: TransportCounts,
-    pub(super) plugin: PluginCounts,
-    pub(super) ir_cache: IrCacheCounts,
+    pub package_mode: Option<bool>,
+    pub exit_status: i32,
+    pub preflight: AnalysisCounts,
+    pub prepare: PrepareCounts,
+    pub cache_target: AnalysisCounts,
+    pub decodes: DecodeCounts,
+    pub transport: TransportCounts,
+    pub plugin: PluginCounts,
+    pub ir_cache: IrCacheCounts,
 }
 
 impl PhaseCountsReport {
@@ -213,7 +213,7 @@ thread_local! {
 }
 
 /// Enable phase counting when `FABER_PHASE_COUNTS_PATH` is set to a non-empty path.
-pub(super) fn begin_from_env(command: &str, target: &str) {
+pub fn begin_from_env(command: &str, target: &str) {
     let Some(path) = std::env::var_os(ENV_VAR).filter(|value| !value.is_empty()) else {
         return;
     };
@@ -235,7 +235,7 @@ pub(super) fn is_active() -> bool {
 /// When instrumentation is inactive, returns `status` untouched with no I/O. If writing the
 /// requested phase-count file fails and `status` was `0`, returns `CANT_CREATE` so a
 /// misconfigured harness fails loudly rather than silently producing no record.
-pub(super) fn finish_if_active(status: i32) -> i32 {
+pub fn finish_if_active(status: i32) -> i32 {
     let Some(mut collector) = ACTIVE.with(|cell| cell.borrow_mut().take()) else {
         return status;
     };
@@ -279,7 +279,7 @@ fn update(f: impl FnOnce(&mut PhaseCountsReport)) {
     });
 }
 
-pub(super) fn set_package_mode(package_mode: bool) {
+pub fn set_package_mode(package_mode: bool) {
     update(|report| report.package_mode = Some(package_mode));
 }
 
@@ -304,7 +304,7 @@ pub(super) fn absorb_lazy_reload_metrics(
     });
 }
 
-pub(super) fn measure_preflight<T>(f: impl FnOnce() -> T) -> T {
+pub fn measure_preflight<T>(f: impl FnOnce() -> T) -> T {
     if !is_active() {
         return f();
     }
@@ -419,16 +419,16 @@ pub(super) fn record_plugin_launch() {
     update(|report| report.plugin.launches += 1);
 }
 
-pub(super) fn set_ir_cache_enabled(enabled: bool) {
+pub fn set_ir_cache_enabled(enabled: bool) {
     update(|report| report.ir_cache.enabled = enabled);
 }
 
 #[cfg_attr(not(feature = "hir-fhir"), allow(dead_code))]
-pub(super) fn record_ir_cache_hit() {
+pub fn record_ir_cache_hit() {
     update(|report| report.ir_cache.exact_hits += 1);
 }
 
-pub(super) fn record_ir_cache_miss(reason: impl Into<String>) {
+pub fn record_ir_cache_miss(reason: impl Into<String>) {
     let reason = reason.into();
     update(|report| {
         report.ir_cache.exact_misses += 1;
@@ -465,12 +465,8 @@ pub(super) fn record_ir_cache_blobs(written: u64, deduped: u64, replaced_corrupt
 }
 
 /// Capture phase counts in-process for tests without writing to disk.
-#[cfg(test)]
-pub(super) fn capture<T>(
-    command: &str,
-    target: &str,
-    f: impl FnOnce() -> T,
-) -> (T, PhaseCountsReport) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn capture<T>(command: &str, target: &str, f: impl FnOnce() -> T) -> (T, PhaseCountsReport) {
     let previous = ACTIVE.with(|cell| {
         cell.borrow_mut().replace(Collector {
             output_path: None,

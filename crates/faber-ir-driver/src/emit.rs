@@ -62,20 +62,20 @@ impl<'a> From<&'a EmitCommand> for PackageAnalysisRetry<'a> {
 
 // Count entry into package analysis rather than match diagnostic prose. Thread-local storage
 // prevents parallel tests from observing each other's retry attempts.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static PACKAGE_ANALYSIS_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Read this thread's retry-entry counter without changing it.
-#[cfg(test)]
-pub(crate) fn package_analysis_entries() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn package_analysis_entries() -> usize {
     PACKAGE_ANALYSIS_ENTRIES.with(std::cell::Cell::get)
 }
 
 /// Start an independent retry assertion on this test thread.
-#[cfg(test)]
-pub(crate) fn reset_package_analysis_entries() {
+#[cfg(any(test, feature = "test-support"))]
+pub fn reset_package_analysis_entries() {
     PACKAGE_ANALYSIS_ENTRIES.with(|entries| entries.set(0));
 }
 
@@ -255,8 +255,8 @@ fn report_locale_diagnostic(diagnostic: &radix::module::diagnostics::Diagnostic)
 /// diagnostics rather than use a partially loaded map as a successful configuration. Empty roots
 /// yield empty results. The same overwrite rule applies independently to function, type, and
 /// annotation bindings; duplicate keys are not diagnosed here.
-#[cfg(test)]
-pub(super) fn merge_library_target_bindings(
+#[cfg(any(test, feature = "test-support"))]
+pub fn merge_library_target_bindings(
     roots: &std::collections::BTreeSet<std::path::PathBuf>,
     target_spelling: &str,
 ) -> (
@@ -283,8 +283,8 @@ pub(super) fn merge_library_target_bindings(
 /// The scan includes `interface_path` itself; callers normally supply a file, so its containing
 /// directory is the first useful candidate. Returns `None` if no candidate contains `faber.toml`.
 /// This checks presence only, without manifest validation or path canonicalization.
-#[cfg(test)]
-pub(super) fn library_root_of_interface(interface_path: &Path) -> Option<std::path::PathBuf> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn library_root_of_interface(interface_path: &Path) -> Option<std::path::PathBuf> {
     interface_path
         .ancestors()
         .find(|ancestor| ancestor.join("faber.toml").is_file())
@@ -609,7 +609,7 @@ pub fn cmd_emit_with_locale(
     print!("{code}");
 }
 
-pub(super) fn typescript_test_only_source_diagnostic(
+pub fn typescript_test_only_source_diagnostic(
     command: &EmitCommand,
 ) -> Option<radix::module::diagnostics::Diagnostic> {
     if command.target != radix::module::codegen::Target::HirTypeScript {
@@ -641,7 +641,7 @@ pub(super) fn typescript_test_only_source_diagnostic(
 /// Without that issue, or with any existing output, the original result is returned unchanged.
 /// Stdin, directory, empty, and non-`.fab` inputs never retry. Other simultaneous diagnostics do
 /// not suppress the retry. This helper does not recurse, print diagnostics, or write artifacts.
-pub(super) fn retry_single_file_via_package_analysis(
+pub fn retry_single_file_via_package_analysis(
     retry: PackageAnalysisRetry<'_>,
     code_pack: Option<&radix::module::locale::LocalePack>,
     single_file: radix::CompileResult,
@@ -705,7 +705,7 @@ fn emit_through_package_analysis_with_base(
     input: &Path,
     base: Option<&radix::module::driver::Config>,
 ) -> radix::CompileResult {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     PACKAGE_ANALYSIS_ENTRIES.with(|entries| entries.set(entries.get() + 1));
 
     // Package discovery requires an absolute input: a raw `c.fab` lexically
@@ -777,8 +777,8 @@ fn emit_through_package_analysis_with_base(
 /// view are carried over. In particular, the caller's warning policy and explicit-reader flag are
 /// not preserved. `None` pack leaves reader selection to source/default policy; `Some` is a
 /// fallback, so each file's own frontmatter can still win. No files are read here.
-#[cfg(test)]
-pub(super) fn package_analysis_config(
+#[cfg(any(test, feature = "test-support"))]
+pub fn package_analysis_config(
     retry: PackageAnalysisRetry<'_>,
     code_pack: Option<&radix::module::locale::LocalePack>,
 ) -> radix::module::driver::Config {

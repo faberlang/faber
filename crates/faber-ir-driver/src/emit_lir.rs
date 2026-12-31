@@ -45,7 +45,7 @@ mod imp {
     const DIAG_POLICY_DOMAIN_V1: &[u8] = b"faber.host-lir.diag-policy.v1\0";
 
     /// Handle `faber emit --target lir [--cache] <file.fab|package-dir|faber.toml>`.
-    pub(crate) fn cmd_emit_portable_lir(
+    pub fn cmd_emit_portable_lir(
         args: &crate::cli::EmitArgs,
         diagnostic_policy: &DiagnosticPolicy,
         kernel: KernelPolicy,
@@ -1380,7 +1380,7 @@ mod imp {
 mod imp {
     use super::*;
 
-    pub(crate) fn cmd_emit_portable_lir(
+    pub fn cmd_emit_portable_lir(
         _args: &crate::cli::EmitArgs,
         _diagnostic_policy: &DiagnosticPolicy,
         _kernel: KernelPolicy,
@@ -1391,7 +1391,7 @@ mod imp {
     }
 }
 
-pub(super) use imp::cmd_emit_portable_lir;
+pub use imp::cmd_emit_portable_lir;
 #[cfg(feature = "lir")]
 pub(super) use imp::prepare_sealed_lir_program;
 

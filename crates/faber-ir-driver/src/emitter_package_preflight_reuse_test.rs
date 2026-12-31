@@ -2,7 +2,7 @@
 #![cfg(feature = "hir-fhir")]
 
 use super::*;
-use crate::commands::emitter_package::{
+use crate::emitter_package::{
     AnalyzedPreflightPackage, LocaleLoaderKind, PackageHirLayout, PackageProviderCarriage,
     PreflightPackageConfigKey, package_analysis_config, prepare_with_options,
     prepare_with_options_and_preflight,

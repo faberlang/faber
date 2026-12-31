@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 
 /// A source that could not be loaded, classified by the CLI's input status.
 #[derive(Debug)]
-pub(super) struct SourceReadError {
-    pub(super) status: i32,
-    pub(super) message: String,
+pub struct SourceReadError {
+    pub status: i32,
+    pub message: String,
 }
 
 impl SourceReadError {
@@ -34,7 +34,7 @@ impl SourceReadError {
 /// its package. Additional inputs are ignored. Unreadable inputs exit 66; oversized or invalid
 /// UTF-8 source exits 65.
 #[must_use]
-pub(super) fn read_source(args: &[String]) -> (String, String) {
+pub fn read_source(args: &[String]) -> (String, String) {
     read_source_with_stdin(args, io::stdin()).unwrap_or_else(|error| {
         eprintln!("error: {}", error.message);
         std::process::exit(error.status);
@@ -45,10 +45,7 @@ pub(super) fn read_source(args: &[String]) -> (String, String) {
 ///
 /// Unreadable files return `NO_INPUT` (66); files exceeding `max_bytes` or containing
 /// invalid UTF-8 return `DATA_ERROR` (65).
-pub(super) fn read_source_file_with_limit(
-    path: &Path,
-    max_bytes: u64,
-) -> Result<String, SourceReadError> {
+pub fn read_source_file_with_limit(path: &Path, max_bytes: u64) -> Result<String, SourceReadError> {
     let file = File::open(path).map_err(|error| {
         SourceReadError::unreadable(format!("cannot read '{}': {error}", path.display()))
     })?;

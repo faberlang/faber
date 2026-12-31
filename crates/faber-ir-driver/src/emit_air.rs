@@ -30,7 +30,7 @@ mod imp {
     const DEFAULT_PACKAGE_EDITION: &str = "balbus";
 
     /// Handle `faber emit --target air [--cache] <file.fab>`.
-    pub(crate) fn cmd_emit_portable_air(
+    pub fn cmd_emit_portable_air(
         args: &crate::cli::EmitArgs,
         diagnostic_policy: &DiagnosticPolicy,
         kernel: KernelPolicy,
@@ -291,7 +291,7 @@ mod imp {
     }
 
     fn producer_build_identity() -> Option<String> {
-        option_env!("FABER_BUILD_COMMIT")
+        faber_package::EMBEDDED_BUILD_COMMIT
             .map(str::trim)
             .filter(|sha| !sha.is_empty())
             .map(|sha| format!("git:{sha}"))
@@ -561,7 +561,7 @@ mod imp {
 
     /// Analyze source and print lowered AIR primal graphs and synthesized backward companions
     /// without bridging to MIR or executing user code.
-    pub(crate) fn cmd_inspect_air(input: &[String], library_home: Option<&Path>) {
+    pub fn cmd_inspect_air(input: &[String], library_home: Option<&Path>) {
         super::super::configure_embedded_library_fallback_if_needed(true);
         let (name, source) = super::super::read_source(input);
         let config = super::super::single_file_locale_config(input);
@@ -585,7 +585,7 @@ mod imp {
 mod imp {
     use super::*;
 
-    pub(crate) fn cmd_emit_portable_air(
+    pub fn cmd_emit_portable_air(
         _args: &crate::cli::EmitArgs,
         _diagnostic_policy: &DiagnosticPolicy,
         _kernel: KernelPolicy,
@@ -595,10 +595,10 @@ mod imp {
         exit_status::exit_unavailable();
     }
 
-    pub(crate) fn cmd_inspect_air(_input: &[String], _library_home: Option<&Path>) {
+    pub fn cmd_inspect_air(_input: &[String], _library_home: Option<&Path>) {
         eprintln!("error: `debug air` requires the `device` feature");
         exit_status::exit_unavailable();
     }
 }
 
-pub(super) use imp::{cmd_emit_portable_air, cmd_inspect_air};
+pub use imp::{cmd_emit_portable_air, cmd_inspect_air};

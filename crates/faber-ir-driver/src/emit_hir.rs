@@ -121,10 +121,7 @@ fn build_portable_hir_config(
 /// The spike accepts only `--hir-format 2` with `--target hir` and one standalone
 /// source file or stdin; package, cache, legacy/canonical transport, postprocessing,
 /// and plugin options are usage errors rather than being ignored or combined.
-pub(super) fn validate_hir_format_args(
-    args: &crate::cli::EmitArgs,
-    target: crate::cli::FaberCliTarget,
-) {
+pub fn validate_hir_format_args(args: &crate::cli::EmitArgs, target: crate::cli::FaberCliTarget) {
     let Some(format) = args.hir_format else {
         return;
     };
@@ -185,7 +182,7 @@ pub(super) fn validate_hir_format_args(
 }
 
 /// Handle `faber emit --target hir [--cache] <file.fab>`.
-pub(super) fn cmd_emit_portable_hir(
+pub fn cmd_emit_portable_hir(
     args: &crate::cli::EmitArgs,
     diagnostic_policy: &DiagnosticPolicy,
     kernel: KernelPolicy,
@@ -446,7 +443,7 @@ fn cmd_refresh_portable_hir_cache(
 }
 
 /// Handle read-only `faber check --verify-hir <file.fab>`.
-pub(super) fn cmd_verify_portable_hir(
+pub fn cmd_verify_portable_hir(
     args: &crate::cli::CheckArgs,
     diagnostic_policy: &DiagnosticPolicy,
     cli_edition: Option<Edition>,
@@ -547,7 +544,7 @@ fn cmd_verify_portable_hir_inner(
 /// Handle source-mode `faber debug hir <file.fab>` by printing the canonical
 /// S-expression HIR payload rather than inspection JSON.
 #[cfg(feature = "hir-fhir")]
-pub(super) fn cmd_debug_portable_hir(input: &[String]) {
+pub fn cmd_debug_portable_hir(input: &[String]) {
     super::configure_embedded_library_fallback_if_needed(true);
     let (name, source) = super::read_source(input);
     let config = super::single_file_locale_config(input).with_target(Target::HirFhir);
@@ -580,7 +577,7 @@ pub(super) fn cmd_debug_portable_hir(input: &[String]) {
 }
 
 #[cfg(not(feature = "hir-fhir"))]
-pub(super) fn cmd_debug_portable_hir(input: &[String]) {
+pub fn cmd_debug_portable_hir(input: &[String]) {
     let (name, source) = super::read_source(input);
     super::print_inspection(&radix::services::hir_inspection_for_source_with_config(
         &name,

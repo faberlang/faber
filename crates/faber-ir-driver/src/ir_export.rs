@@ -21,7 +21,7 @@ use radix::module::codegen::Target;
 use crate::cli::{IrArgs, IrCommand};
 
 /// Dispatch `faber ir <subcommand>`.
-pub(super) fn cmd_ir(args: &IrArgs) {
+pub fn cmd_ir(args: &IrArgs) {
     match &args.command {
         IrCommand::ExportDual(sub) => cmd_export_dual(sub),
         IrCommand::StripDual(sub) => cmd_strip_dual(sub),
