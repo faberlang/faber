@@ -59,9 +59,9 @@ impl FunctionBuilder<'_> {
     }
 
     /// Return the fixed-width unsigned carrier type (`u64`) for an admitted in-kernel
-    /// bounded ordinal-table mapping point when lowering a device kernel.
+    /// bounded ordinal-table mapping point when lowering a lane-form device kernel.
     pub(in crate::lower) fn device_mapping_carrier_ty(&self, ty: TypeId) -> Option<TypeId> {
-        if !self.is_device_lowering() {
+        if !self.is_device_lowering() || self.device.lane.is_none() {
             return None;
         }
         let Type::Point(space) = self.normalized_type(ty) else {
@@ -992,7 +992,19 @@ impl FunctionBuilder<'_> {
             return match class {
                 MappingDeviceClass::BoundedOrdinalTable(_)
                 | MappingDeviceClass::Singleton { .. }
-                | MappingDeviceClass::Empty { .. } => self.lower_device_mapping_lookup(&class, index, expr),
+                | MappingDeviceClass::Empty { .. } => {
+                    if self.device.lane.is_none() {
+                        self.refuse_device_mapping_with_issue(
+                            space,
+                            MappingSource::OrdinalTable,
+                            expr.span,
+                            "device mapping point lookup outside a lane-form kernel",
+                            "function_space_device_lookup_not_yet",
+                        );
+                        return None;
+                    }
+                    self.lower_device_mapping_lookup(&class, index, expr)
+                }
                 _ => {
                     self.refuse_device_mapping_with_issue(
                         space,
@@ -1029,7 +1041,16 @@ impl FunctionBuilder<'_> {
             {
                 let class = classify_mapping(&space, MappingSource::OrdinalTable, self.types);
                 if class.is_admitted_device_ordinal_table() {
-                    return self.lower_device_mapping_inverse(&space, &class, point, expr);
+                    if self.device.lane.is_some() {
+                        return self.lower_device_mapping_inverse(&space, &class, point, expr);
+                    }
+                    self.refuse_device_mapping(
+                        &space,
+                        MappingSource::OrdinalTable,
+                        expr.span,
+                        "device mapping point ordinal outside a lane-form kernel",
+                    );
+                    return None;
                 }
                 self.refuse_device_mapping(
                     &space,
@@ -1428,8 +1449,17 @@ impl FunctionBuilder<'_> {
             {
                 let class = classify_mapping(&space, MappingSource::OrdinalTable, self.types);
                 if class.is_admitted_device_ordinal_table() {
-                    let function = self.lower_expr_value(callee)?;
-                    return self.lower_device_mapping_application_operand(&space, &class, function, args, expr);
+                    if self.device.lane.is_some() {
+                        let function = self.lower_expr_value(callee)?;
+                        return self.lower_device_mapping_application_operand(&space, &class, function, args, expr);
+                    }
+                    self.refuse_device_mapping(
+                        &space,
+                        MappingSource::OrdinalTable,
+                        expr.span,
+                        "device mapping application outside a lane-form kernel",
+                    );
+                    return None;
                 }
                 if matches!(class, MappingDeviceClass::Empty { .. }) {
                     self.errors
@@ -1464,7 +1494,16 @@ impl FunctionBuilder<'_> {
             if let Type::Point(space) = self.normalized_type(callee_ty.semantic_id()).clone() {
                 let class = classify_mapping(&space, MappingSource::OrdinalTable, self.types);
                 if class.is_admitted_device_ordinal_table() {
-                    return self.lower_device_mapping_application_operand(&space, &class, function, args, expr);
+                    if self.device.lane.is_some() {
+                        return self.lower_device_mapping_application_operand(&space, &class, function, args, expr);
+                    }
+                    self.refuse_device_mapping(
+                        &space,
+                        MappingSource::OrdinalTable,
+                        expr.span,
+                        "device mapping application outside a lane-form kernel",
+                    );
+                    return None;
                 }
                 if matches!(class, MappingDeviceClass::Empty { .. }) {
                     self.errors
