@@ -1,0 +1,354 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 0
+
++++ faber
+# Independent finite observation and horizon oracle for an 8-cell binary ring.
+# Encoding: board b in 0..256 stores cell c in 0..8 at bit c (cell 0 is LSB).
+# Orientation: each step rotates left toward cell 0 (next[c] = curr[(c + 1) % 8],
+# wrapping cell 0 to cell 7; equivalent to u8.rotr(1) on the bit encoding).
+# Initial time: t = 0 reads cell 0 of the unrotated board; horizon h reads t = 0..h.
+import from "faber:console"
+
+const unsigned BOARD_COUNT = 256
+const unsigned CELL_COUNT = 8
+const unsigned MAX_HORIZON = 8
+
+fn to_board_bits(unsigned board) → b8 {
+    assert board ≺ BOARD_COUNT
+    let u8 byte ↤ board ⊥ 0
+    return byte ↦ b8
+}
+
+fn to_bit_pos(unsigned pos) → u8 {
+    let unsigned wrapped ← pos % CELL_COUNT
+    return wrapped ↦ u8 ⊥ 0
+}
+
+fn decode_ring(unsigned board) → list<bool> {
+    let b8 bits ← to_board_bits(board)
+    mut list<bool> ring ← empty
+
+    for exclusive CELL_COUNT let c {
+        let b8 shifted ← bits ⇒ to_bit_pos(c)
+        ring.append(shifted ∧ 1 ∷ b8 ≡ 1 ∷ b8)
+    }
+
+    return ring
+}
+
+fn rotate_toward_zero(list<bool> ring) → list<bool> {
+    mut list<bool> next ← empty
+
+    for exclusive CELL_COUNT let c {
+        let unsigned wrapped ← (c + 1) % CELL_COUNT
+        let signed src ↤ wrapped ⊥ 0
+        next.append(ring[src])
+    }
+
+    return next
+}
+
+fn observe_cell_zero(list<bool> ring) → list<bool> {
+    return [ring[0]]
+}
+
+fn observe_const() → list<bool> {
+    return [true]
+}
+
+fn observe_none() → list<bool> {
+    return empty
+}
+
+fn observe_full_state(list<bool> ring) → list<bool> {
+    mut list<bool> snapshot ← empty
+
+    for from ring let cell {
+        snapshot.append(cell)
+    }
+
+    return snapshot
+}
+
+fn trace_cell_zero(unsigned board, unsigned horizon) → list<bool> {
+    mut list<bool> ring ← decode_ring(board)
+    mut list<bool> trace ← empty
+    trace.extend(observe_cell_zero(ring))
+
+    for exclusive horizon {
+        ring ← rotate_toward_zero(ring)
+        trace.extend(observe_cell_zero(ring))
+    }
+
+    return trace
+}
+
+fn trace_const(unsigned horizon) → list<bool> {
+    mut list<bool> trace ← empty
+    trace.extend(observe_const())
+
+    for exclusive horizon {
+        trace.extend(observe_const())
+    }
+
+    return trace
+}
+
+fn oracle_bit_at(unsigned board, unsigned time_step) → bool {
+    let b8 bits ← to_board_bits(board)
+    let b8 shifted ← bits ⇒ to_bit_pos(time_step)
+    return shifted ∧ 1 ∷ b8 ≡ 1 ∷ b8
+}
+
+fn oracle_mask(unsigned horizon) → b8 {
+    let unsigned distinct_cells ← horizon + 1 ⊓ CELL_COUNT
+
+    if distinct_cells ≡ CELL_COUNT then return 255 ∷ b8
+
+    let unsigned raw ← (1 ⇐ distinct_cells) - 1
+    return to_board_bits(raw)
+}
+
+fn oracle_groups(unsigned horizon) → list<list<unsigned>> {
+    let b8 mask ← oracle_mask(horizon)
+    mut list<b8> keys ← empty
+    mut list<list<unsigned>> groups ← empty
+
+    for exclusive BOARD_COUNT let b {
+        let b8 key ← to_board_bits(b) ∧ mask
+        insert_by_key(mut keys, mut groups, key, b)
+    }
+
+    return groups
+}
+
+fn insert_by_key(mut list<b8> keys, mut list<list<unsigned>> groups, b8 key, unsigned board) → void {
+    for from keys at [i] let existing {
+        if existing ≡ key {
+            groups[i].append(board)
+            return
+        }
+    }
+
+    keys.append(key)
+    groups.append([board])
+}
+
+fn same_bool_list(list<bool> left, list<bool> right) → bool {
+    if left.length() ≢ right.length() then return false
+
+    for from left with right let a with b {
+        if a ≢ b then return false
+    }
+
+    return true
+}
+
+fn insert_by_trace(mut list<list<bool>> reps, mut list<list<unsigned>> groups, list<bool> trace, unsigned board) → void {
+    for from reps at [i] let existing {
+        if same_bool_list(existing, trace) {
+            groups[i].append(board)
+            return
+        }
+    }
+
+    reps.append(trace)
+    groups.append([board])
+}
+
+fn partition_by_traces(list<list<bool>> traces) → list<list<unsigned>> {
+    mut list<list<bool>> reps ← empty
+    mut list<list<unsigned>> groups ← empty
+
+    for from traces at [board] let trace {
+        insert_by_trace(mut reps, mut groups, trace, board)
+    }
+
+    return groups
+}
+
+fn same_unsigned_list(list<unsigned> left, list<unsigned> right) → bool {
+    if left.length() ≢ right.length() then return false
+
+    for from left with right let a with b {
+        if a ≢ b then return false
+    }
+
+    return true
+}
+
+fn assert_same_partition(list<list<unsigned>> actual, list<list<unsigned>> expected) → void {
+    assert actual.length() ≡ expected.length()
+
+    for from actual with expected let left with right {
+        assert same_unsigned_list(left, right)
+    }
+}
+
+fn assert_covers_all_boards(list<list<unsigned>> groups) → void {
+    mut unsigned total ← 0
+
+    for from groups let group {
+        total ← total + group.length()
+    }
+
+    assert total ≡ BOARD_COUNT
+}
+
+fn group_index_of(list<list<unsigned>> groups, unsigned target) → unsigned {
+    for from groups at [g] let group {
+        for from group let member {
+            if member ≡ target then return g
+        }
+    }
+
+    panic "board missing from partition"
+}
+
+fn build_all_boards_group() → list<list<unsigned>> {
+    mut list<unsigned> all ← empty
+
+    for exclusive BOARD_COUNT let b {
+        all.append(b)
+    }
+
+    return [all]
+}
+
+fn build_singleton_groups() → list<list<unsigned>> {
+    mut list<list<unsigned>> singletons ← empty
+
+    for exclusive BOARD_COUNT let b {
+        singletons.append([b])
+    }
+
+    return singletons
+}
+
+fn verify_rotation_matches_rotr() → void {
+    for exclusive BOARD_COUNT let b {
+        let b8 bits ← to_board_bits(b)
+        let b8 rotr_bits ← bits.rotr(1)
+        let list<bool> stepped ← rotate_toward_zero(decode_ring(b))
+        let list<bool> expected ← decode_ring((rotr_bits ↦ u8) ↦ unsigned)
+        assert same_bool_list(stepped, expected)
+    }
+}
+
+fn verify_trace_matches_bit_oracle() → void {
+    for exclusive BOARD_COUNT let b {
+        let list<bool> full_trace ← trace_cell_zero(b, MAX_HORIZON)
+        assert full_trace.length() ≡ MAX_HORIZON + 1
+
+        for from full_trace at [t] let observed {
+            assert observed ≡ oracle_bit_at(b, t)
+        }
+    }
+}
+
+fn verify_horizon_zero_membership(list<list<unsigned>> groups) → void {
+    mut list<unsigned> evens ← empty
+    mut list<unsigned> odds ← empty
+
+    for exclusive BOARD_COUNT let b {
+        if b % 2 ≡ 0 {
+            evens.append(b)
+        }
+        else {
+            odds.append(b)
+        }
+    }
+
+    assert_same_partition(groups, [evens, odds])
+}
+
+fn cell_zero_groups_at(unsigned horizon) → list<list<unsigned>> {
+    mut list<list<bool>> traces ← empty
+
+    for exclusive BOARD_COUNT let b {
+        traces.append(trace_cell_zero(b, horizon))
+    }
+
+    return partition_by_traces(traces)
+}
+
+fn verify_horizons() → list<unsigned> {
+    let list<unsigned> expected_counts ← [2, 4, 8, 16, 32, 64, 128, 256, 256]
+    let list<list<unsigned>> singletons ← build_singleton_groups()
+    mut list<unsigned> counts ← empty
+
+    for inclusive MAX_HORIZON let h {
+        let list<list<unsigned>> trace_groups ← cell_zero_groups_at(h)
+        let list<list<unsigned>> bit_groups ← oracle_groups(h)
+        let signed h_idx ↤ h ⊥ 0
+        assert_covers_all_boards(trace_groups)
+        assert_same_partition(trace_groups, bit_groups)
+        assert trace_groups.length() ≡ expected_counts[h_idx]
+
+        if h ≡ 0 {
+            verify_horizon_zero_membership(trace_groups)
+        }
+
+        if h ≽ 7 {
+            assert_same_partition(trace_groups, singletons)
+        }
+
+        counts.append(trace_groups.length())
+    }
+
+    return counts
+}
+
+fn verify_splitting_pair() → void {
+    let unsigned a ← 0
+    let unsigned b ← 16
+    let list<list<unsigned>> at_h3 ← cell_zero_groups_at(3)
+    let list<list<unsigned>> at_h4 ← cell_zero_groups_at(4)
+    assert same_bool_list(trace_cell_zero(a, 3), trace_cell_zero(b, 3))
+    assert group_index_of(at_h3, a) ≡ group_index_of(at_h3, b)
+    assert ¬ same_bool_list(trace_cell_zero(a, 4), trace_cell_zero(b, 4))
+    assert group_index_of(at_h4, a) ≢ group_index_of(at_h4, b)
+}
+
+fn verify_degenerate_observations() → list<unsigned> {
+    let list<list<unsigned>> all_one ← build_all_boards_group()
+    let list<list<unsigned>> singletons ← build_singleton_groups()
+    mut list<list<bool>> none_traces ← empty
+    mut list<list<bool>> const_traces ← empty
+    mut list<list<bool>> full_traces ← empty
+
+    for exclusive BOARD_COUNT let b {
+        none_traces.append(observe_none())
+        const_traces.append(trace_const(MAX_HORIZON))
+        full_traces.append(observe_full_state(decode_ring(b)))
+    }
+
+    let list<list<unsigned>> none_groups ← partition_by_traces(none_traces)
+    let list<list<unsigned>> const_groups ← partition_by_traces(const_traces)
+    let list<list<unsigned>> full_groups ← partition_by_traces(full_traces)
+    assert_same_partition(none_groups, all_one)
+    assert_same_partition(const_groups, all_one)
+    assert_same_partition(full_groups, singletons)
+    return [none_groups.length(), const_groups.length(), full_groups.length()]
+}
+
+main {
+    verify_rotation_matches_rotr()
+    verify_trace_matches_bit_oracle()
+    let list<unsigned> counts ← verify_horizons()
+    verify_splitting_pair()
+    let list<unsigned> degen ← verify_degenerate_observations()
+    console.out ⇇ "horizons=§\n"(counts)
+    console.out ⇇ "step8_stable=true\n"
+    console.out ⇇ "pair_0_16_h3_same=true h4_same=false\n"
+    console.out ⇇ "none=§ const=§ full_h0=§\n"(degen[0], degen[1], degen[2])
+}
+
++++ text stdout
+horizons=[2, 4, 8, 16, 32, 64, 128, 256, 256]
+step8_stable=true
+pair_0_16_h3_same=true h4_same=false
+none=1 const=1 full_h0=256
