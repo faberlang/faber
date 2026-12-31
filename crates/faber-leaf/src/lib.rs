@@ -77,6 +77,8 @@ pub mod registry;
 /// Error identities and structured failure records, defined in the internal `error` module.
 /// `FsError` and `FsErrorKind` are compatibility aliases for the shared leaf error types.
 pub use error::{FsError, FsErrorKind, LeafError, LeafErrorKind};
+/// Re-exported `FCH1` binary framing and OSPF-lite routing codecs for synchronous single-threaded peers.
+pub use faber_channel_wire;
 /// Owned positional input and result carriers, defined in the internal `value` module.
 /// Runtime adapters translate these carriers; the crate does not borrow their runtime containers.
 pub use value::{Arg, Reply};
