@@ -69,7 +69,7 @@ pub fn module_segments_for_file(
 }
 
 /// Derive segments for a synthetic path without filesystem access.
-pub(crate) fn module_segments_for_virtual_file(source_root: &Path, file: &Path) -> Vec<String> {
+pub fn module_segments_for_virtual_file(source_root: &Path, file: &Path) -> Vec<String> {
     let root = crate::paths::normalize_path(source_root);
     let path = crate::paths::normalize_path(file);
     let relative = path

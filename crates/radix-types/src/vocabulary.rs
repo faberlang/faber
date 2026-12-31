@@ -1651,3 +1651,123 @@ impl WordBitOp {
         }
     }
 }
+
+/// The five built-in fault families, in declaration order.
+///
+/// Locale packs surface other reader spellings (en `ConversionFault` /
+/// `ArithmeticFault`); these are the names used in resolver and HIR identities.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FaultFamilyKind {
+    /// Failed or unfittable conversion (`ConversioFault`).
+    Conversio,
+    /// Bound that does not address the collection (`IndexFault`).
+    Index,
+    /// Keyed or bounded collection broken in use (`MapFault`).
+    Map,
+    /// Range or interval that cannot yield members (`RangeFault`).
+    Range,
+    /// Integer arithmetic that cannot produce a value (`ArithmeticaFault`).
+    Arithmetica,
+}
+
+impl FaultFamilyKind {
+    /// Every family, in declaration order.
+    pub const ALL: [Self; 5] = [
+        Self::Conversio,
+        Self::Index,
+        Self::Map,
+        Self::Range,
+        Self::Arithmetica,
+    ];
+
+    /// Canonical Latin spelling (the registered union name).
+    #[must_use]
+    pub const fn latin(self) -> &'static str {
+        match self {
+            Self::Conversio => "ConversioFault",
+            Self::Index => "IndexFault",
+            Self::Map => "MapFault",
+            Self::Range => "RangeFault",
+            Self::Arithmetica => "ArithmeticaFault",
+        }
+    }
+}
+
+/// Stable provider/package/module identity for portable file interfaces and locale projection.
+///
+/// This identity is independent of the consumer's local import binding and
+/// therefore remains stable when a module is imported under another alias.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
+pub struct InterfaceLibraryIdentity {
+    /// Stable provider identifier, independent of a consumer's import alias.
+    pub provider: String,
+    /// Package component, or `None` when the provider has no package layer.
+    pub package: Option<String>,
+    /// Ordered module path components; empty identifies the provider/package root.
+    pub module_path: Vec<String>,
+}
+
+impl InterfaceLibraryIdentity {
+    /// Join provider, optional package, and module path with `::` for display.
+    ///
+    /// Components are neither escaped nor validated. An absent package contributes no component;
+    /// this is a readable key, not a collision-resistant serialization of arbitrary strings.
+    #[must_use]
+    pub fn display_key(&self) -> String {
+        std::iter::once(self.provider.as_str())
+            .chain(self.package.as_deref())
+            .chain(self.module_path.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join("::")
+    }
+}
+
+/// Public member category used by locale projection rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InterfaceMemberKind {
+    /// A top-level callable export.
+    Function,
+    /// A nominal declaration or type alias.
+    Type,
+    /// An exported constant.
+    Const,
+    /// A callable member of a type.
+    Method,
+    /// A named data member of a type.
+    Field,
+    /// A named enum or union alternative.
+    Variant,
+}
+
+/// Identity-aware provenance for one top-level exported library member.
+///
+/// Consumed by the Faber source emitter to project canonical HIR/resolver
+/// identities onto a target locale pack's `[[library_members]]` surface.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedLibraryMemberRef {
+    /// Stable provider/package/module identity owning this export.
+    pub identity: InterfaceLibraryIdentity,
+    /// Public member category (`Function`, `Type`, `Const`).
+    pub kind: InterfaceMemberKind,
+    /// Canonical export name within `identity`.
+    pub canonical: String,
+}
+
+/// Identity-aware provenance for imported library modules, top-level exports,
+/// and imported nominal types in one analyzed module.
+#[derive(Debug, Clone, Default)]
+pub struct ImportedLibraryMembers {
+    /// Lexical module bindings (`SymbolKind::Module`) mapped to their namespace
+    /// symbol, distinguishing imported namespaces from same-named locals.
+    pub module_bindings: handroll::FxHashMap<crate::DefId, radix_lexer::Symbol>,
+    /// `(namespace_or_import_path, canonical_or_surface_member)` → top-level
+    /// library export provenance.
+    pub namespace_members:
+        handroll::FxHashMap<(radix_lexer::Symbol, radix_lexer::Symbol), ImportedLibraryMemberRef>,
+    /// Imported nominal `DefId` (struct, enum, interface) → `(identity, canonical_name)`.
+    pub nominal_owners: handroll::FxHashMap<crate::DefId, (InterfaceLibraryIdentity, String)>,
+}
+
+/// Internal symbol for the Faber 1.x deprecated I/O console namespace.
+pub const DEPRECATED_IO_CONSOLE_NAMESPACE: &str = "norma:console#deprecated-io";

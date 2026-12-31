@@ -92,101 +92,12 @@ enum Twin {
     InPlaceUnary(HirUnOp),
 }
 
-/// Value-producing binary spellings, including comparisons that have no in-place twin.
-/// The same rows drive recognition and reverse-name lookup to keep the two directions aligned.
-const BINARY_TWINS: [(IntrinsicId, HirBinOp); 10] = [
-    (IntrinsicId::Added, HirBinOp::Add),
-    (IntrinsicId::Subtracted, HirBinOp::Sub),
-    (IntrinsicId::Multiplied, HirBinOp::Mul),
-    (IntrinsicId::BitAnd, HirBinOp::BitAnd),
-    (IntrinsicId::BitOr, HirBinOp::BitOr),
-    (IntrinsicId::Flipped, HirBinOp::BitXor),
-    (IntrinsicId::Less, HirBinOp::Lt),
-    (IntrinsicId::Greater, HirBinOp::Gt),
-    (IntrinsicId::AtMost, HirBinOp::LtEq),
-    (IntrinsicId::AtLeast, HirBinOp::GtEq),
-];
-
-/// Canonical value-producing negation/complement spellings and their operator equivalents.
-const UNARY_TWINS: [(IntrinsicId, HirUnOp); 2] = [
-    (IntrinsicId::Negated, HirUnOp::Neg),
-    (IntrinsicId::Complemented, HirUnOp::BitNot),
-];
-
-/// Canonical one-argument mutators, represented as read/operate/store sequences.
-/// Modular-word subtraction overrides this default interpretation in `numeric_twin_of`.
-const IN_PLACE_BINARY_TWINS: [(IntrinsicId, HirBinOp); 6] = [
-    (IntrinsicId::Add, HirBinOp::Add),
-    (IntrinsicId::Subtract, HirBinOp::Sub),
-    (IntrinsicId::Multiply, HirBinOp::Mul),
-    (IntrinsicId::BitAndAssign, HirBinOp::BitAnd),
-    (IntrinsicId::BitOrAssign, HirBinOp::BitOr),
-    (IntrinsicId::Flip, HirBinOp::BitXor),
-];
-
-/// Canonical zero-argument mutators, represented as unary read/operate/store sequences.
-const IN_PLACE_UNARY_TWINS: [(IntrinsicId, HirUnOp); 2] = [
-    (IntrinsicId::Negate, HirUnOp::Neg),
-    (IntrinsicId::Complement, HirUnOp::BitNot),
-];
-
-/// Return the canonical value-producing method name corresponding to `x op y`.
-///
-/// Returns a borrowed static Latin spelling, or `None` when `op` has no binary-twin row.
-/// Arithmetic, bitwise, shift, and ordering rows are covered; equality and logical operators
-/// have no row here. This is a pure table lookup: it does not check a receiver or select a locale.
-///
-/// Faber re-emission must first establish numeric-twin provenance from the presentation sidecar
-/// and a matching normalized shape. The result is a canonical equivalent, not necessarily the
-/// original method name: modular-word `subtrahe` also normalizes to `Sub`, which maps to
-/// `subtracta` here.
-#[must_use]
-pub fn binary_twin_name(op: HirBinOp) -> Option<&'static str> {
-    BINARY_TWINS
-        .iter()
-        .find_map(|(name, twin_op)| (*twin_op == op).then_some(name.canonical_key()))
-}
-
-/// Return the canonical value-producing method name corresponding to `op x`.
-///
-/// Returns a borrowed static Latin spelling, or `None` for operators outside the unary-twin
-/// table. It neither checks a receiver nor localizes the name. Re-emission must also establish
-/// that the node is recorded as an authored numeric twin in its presentation sidecar.
-#[must_use]
-pub fn unary_twin_name(op: HirUnOp) -> Option<&'static str> {
-    UNARY_TWINS
-        .iter()
-        .find_map(|(name, twin_op)| (*twin_op == op).then_some(name.canonical_key()))
-}
-
-/// Return the canonical mutating method name corresponding to `x ← x op y`.
-///
-/// Returns a borrowed static Latin spelling, or `None` when `op` has no in-place binary row;
-/// comparisons, for example, have value twins but no mutating twin. This is a receiver-independent
-/// table lookup with no localization or diagnostics, not proof that the named method is a mutator
-/// for every type: modular-word `subtrahe` is treated as a value twin during recognition.
-///
-/// Restoring a call also requires numeric-twin provenance and the matching normalized assignment
-/// or temporary-block shape. An ordinary store must not become a method merely because its
-/// operator appears in this table.
-#[must_use]
-pub fn in_place_binary_twin_name(op: HirBinOp) -> Option<&'static str> {
-    IN_PLACE_BINARY_TWINS
-        .iter()
-        .find_map(|(name, twin_op)| (*twin_op == op).then_some(name.canonical_key()))
-}
-
-/// Return the canonical mutating method name corresponding to `x ← op x`.
-///
-/// Returns a borrowed static Latin spelling, or `None` when no in-place unary row exists.
-/// No receiver or locale policy is applied. Restoring a call also requires recorded numeric-twin
-/// provenance and the matching normalized store shape; ordinary assignments must stay assignments.
-#[must_use]
-pub fn in_place_unary_twin_name(op: HirUnOp) -> Option<&'static str> {
-    IN_PLACE_UNARY_TWINS
-        .iter()
-        .find_map(|(name, twin_op)| (*twin_op == op).then_some(name.canonical_key()))
-}
+use radix_locale::numeric_twins::{
+    BINARY_TWINS, IN_PLACE_BINARY_TWINS, IN_PLACE_UNARY_TWINS, UNARY_TWINS,
+};
+pub use radix_locale::numeric_twins::{
+    binary_twin_name, in_place_binary_twin_name, in_place_unary_twin_name, unary_twin_name,
+};
 
 /// Match a canonical spelling and value-argument count, excluding the receiver.
 /// `None` means an unknown spelling or wrong arity; the ordinary call checker owns diagnostics.

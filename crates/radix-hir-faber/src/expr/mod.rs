@@ -755,7 +755,7 @@ impl super::FaberCodegen<'_> {
             .module_bindings
             .get(&def_id)
             .is_some_and(|sym| {
-                self.interner.resolve(*sym) == radix_semantic::deprecated_io::CONSOLE_NAMESPACE
+                self.interner.resolve(*sym) == radix_types::DEPRECATED_IO_CONSOLE_NAMESPACE
             })
     }
 

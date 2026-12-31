@@ -95,16 +95,7 @@ pub(crate) fn require_contract_execution_targets(
 /// backend construct support. Existing diagnostics must be checked independently by the caller.
 /// Choose the per-unit cross-module numeric-generic policy for a package analysis or
 /// qualification run targeting `target`.
-#[must_use]
-pub(crate) fn package_numeric_specialize_policy(
-    target: radix_module::codegen::Target,
-) -> radix_module::driver::CrossModuleNumericSpecializePolicy {
-    if target.supports_cross_module_numeric_specialize() {
-        radix_module::driver::CrossModuleNumericSpecializePolicy::DeferToPackage
-    } else {
-        radix_module::driver::CrossModuleNumericSpecializePolicy::RefuseAndKeepTemplates
-    }
-}
+pub(crate) use radix_program_core::package_numeric_specialize_policy;
 
 /// One device specialization clone synthesized during package qualification.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

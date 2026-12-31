@@ -26,8 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-static STDLIB_INTERFACE_GZ: &[u8] =
-    include_bytes!(concat!(env!("OUT_DIR"), "/stdlib_interface.postcard.gz"));
+use faber_stdlib_bundle::STDLIB_INTERFACE_GZ;
 
 /// Decode the build-matched Norma interface bundle once per process.
 pub(crate) fn stdlib_bundle() -> &'static radix_program::stdlib_bundle::StdlibBundle {

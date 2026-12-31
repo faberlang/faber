@@ -9,9 +9,10 @@
 //! remap and the variant lost its own field (arity 1 instead of shared
 //! `message` + `inner`) and dropped out of the coverage variant list.
 
-use super::*;
 use crate::analyze::analyze_package;
+use crate::library::*;
 use radix_module::diagnostics::DiagnosticId;
+use radix_module::driver::Config;
 use std::fs;
 use std::path::Path;
 

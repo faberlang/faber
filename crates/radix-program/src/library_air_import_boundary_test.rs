@@ -10,9 +10,10 @@
 //! This pins the phase that declines, not the message text: the assertion is on
 //! the diagnostic code and issue name.
 
-use super::*;
 use crate::analyze::analyze_package;
+use crate::library::*;
 use radix_module::diagnostics::DiagnosticId;
+use radix_module::driver::Config;
 use std::fs;
 use std::path::Path;
 

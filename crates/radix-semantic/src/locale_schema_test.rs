@@ -1512,10 +1512,10 @@ fn translated_legacy_carrier_templates_use_posture_words() {
 fn reader_clones_share_storage_until_a_writer_detaches() {
     let original = latin_locale_pack();
     let mut private = original.clone();
-    assert!(std::sync::Arc::ptr_eq(&original.0, &private.0));
+    assert!(std::ptr::eq(&*original, &*private));
     let image = postcard::to_allocvec(&original.to_image()).unwrap();
     private.diagnostics.clear();
-    assert!(!std::sync::Arc::ptr_eq(&original.0, &private.0));
+    assert!(!std::ptr::eq(&*original, &*private));
     assert!(!original.diagnostics.is_empty());
     assert_eq!(postcard::to_allocvec(&original.to_image()).unwrap(), image);
     assert_eq!(LocalePack::from_postcard(&image).unwrap(), original);

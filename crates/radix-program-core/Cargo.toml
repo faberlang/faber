@@ -1,0 +1,32 @@
+[package]
+name = "radix-program-core"
+version = "0.1.0"
+edition = "2024"
+description = "Core package discovery, manifest/lockfile parsing, source loading, import graph, and library resolution for Radix"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+handroll = { path = "../handroll" }
+postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
+radix-codegen-shared = { path = "../radix-codegen-shared" }
+radix-hir-fhir = { path = "../radix-hir-fhir", optional = true }
+radix-locale = { path = "../radix-locale" }
+radix-mir = { path = "../radix-mir", optional = true }
+radix-mir-lower = { path = "../radix-mir-lower", optional = true }
+radix-module = { path = "../radix-module", default-features = false }
+radix-types = { path = "../radix-types" }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1"
+toml = "1.1.2"
+zstd = { version = "0.13", default-features = false }
+
+[features]
+default = []
+hir-fhir = ["radix-module/hir-fhir", "dep:radix-hir-fhir"]
+hir-faber = ["radix-module/hir-faber"]
+package-mir = ["radix-module/mir-core", "dep:radix-mir", "dep:radix-mir-lower"]
+mir-clif = ["package-mir"]

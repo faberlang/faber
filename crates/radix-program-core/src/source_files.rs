@@ -31,7 +31,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Generated portable package tree, excluded from source discovery.
-pub(crate) const FHIR_BUNDLE_DIR: &str = "target/faber-hir";
+pub const FHIR_BUNDLE_DIR: &str = "target/faber-hir";
 
 /// Maximum selected source-path count accepted by one directory discovery.
 ///
@@ -341,7 +341,6 @@ pub fn load_package_source(
     locale_loader: LocaleLoader,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<LoadedPackageSource> {
-    #[cfg(test)]
     crate::read_observer::record(crate::read_observer::Kind::Body, path);
     let raw_source = match fs::read_to_string(path) {
         Ok(source) => source,
@@ -433,7 +432,7 @@ pub fn load_package_source_text(
 /// declarations before parsing. Other graph shapes still require the syntax loader.
 /// The ordinary public source loader never returns the placeholder syntax used here.
 #[cfg(feature = "hir-fhir")]
-pub(crate) fn load_portable_standalone(
+pub fn load_portable_standalone(
     path: &Path,
     session: &radix_module::driver::Session,
     locale_loader: LocaleLoader,
@@ -444,7 +443,6 @@ pub(crate) fn load_portable_standalone(
     )>,
     Vec<Diagnostic>,
 > {
-    #[cfg(test)]
     crate::read_observer::record(crate::read_observer::Kind::Body, path);
     let Ok(raw_source) = fs::read_to_string(path) else {
         return Ok(None);
@@ -524,7 +522,7 @@ pub(crate) fn load_portable_standalone(
         .with_explicit_edition(edition);
         #[cfg(feature = "mir-clif")]
         let config = config.with_defer_imported_praefixum();
-        let numeric_policy = crate::qualify::package_numeric_specialize_policy(config.target);
+        let numeric_policy = crate::package_numeric_specialize_policy(config.target);
         let config = config.with_cross_module_numeric_specialize_policy(numeric_policy);
         let loaded = radix_module::driver::analyze_source(
             &session.re_wrap(config),
@@ -893,7 +891,7 @@ fn load_peeled_body(
 ///
 /// Declared frontmatter `edition` values are always validated even when `config.edition_explicit`
 /// wins for selection, so malformed or unknown declared editions never pass silently.
-pub(crate) fn resolve_source_edition(
+pub fn resolve_source_edition(
     path: &Path,
     config: &Config,
     manifest: Option<&FaberManifest>,
@@ -956,7 +954,7 @@ pub(crate) fn resolve_source_edition(
 /// when that explicit selection contains no pack. This selection step does not
 /// perform the caller's default-pack lookup. Otherwise a frontmatter declaration
 /// must load successfully, and loader diagnostics are preserved without relabeling.
-pub(crate) fn resolve_locale_pack(
+pub fn resolve_locale_pack(
     path: &Path,
     config: &Config,
     locale_loader: LocaleLoader,

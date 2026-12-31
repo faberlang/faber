@@ -208,7 +208,7 @@ fn pack_load_error_reports_validation_details() {
 
 #[test]
 fn bundled_reader_packs_validate() {
-    for id in crate::locale::installed_locale_registry().all_ids() {
+    for id in crate::installed_locale_registry().all_ids() {
         reader_pack(id);
     }
 }

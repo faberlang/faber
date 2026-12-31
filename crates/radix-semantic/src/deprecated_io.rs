@@ -12,7 +12,7 @@ use crate::{Resolver, Symbol, SymbolKind, TypeTable, passes};
 pub const CONSOLE: &str = "norma:console";
 
 /// Internal symbol, distinct from the specifier used by authored selective imports.
-pub const CONSOLE_NAMESPACE: &str = "norma:console#deprecated-io";
+pub use radix_types::DEPRECATED_IO_CONSOLE_NAMESPACE as CONSOLE_NAMESPACE;
 
 /// FABER-2-SUNSET: Find actual parser claims, including forms in inline bodies.
 /// For line-only callers, use the ordinary shadowed-builtin resolution rule before asking

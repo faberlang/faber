@@ -1,6 +1,6 @@
 //! Consumer-level tests for admitting installed library bundle units.
-use super::*;
 use crate::analyze::analyze_package_retaining_library_cache;
+use crate::library::*;
 use radix_module::driver::Config;
 use std::fs;
 use std::path::Path;

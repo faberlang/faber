@@ -1,0 +1,21 @@
+[package]
+name = "faber-clif-std"
+version = "1.46.0"
+edition = "2024"
+description = "Build-time precompiled Norma CLIF object archive and JIT symbol table"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+default = []
+mir-clif = []
+
+[build-dependencies]
+cc = "1"
+radix-locale = { path = "../radix-locale" }
+radix-mir = { path = "../radix-mir" }
+radix-mir-clif = { path = "../radix-mir-clif" }
+radix-program-core = { path = "../radix-program-core", default-features = false, features = ["hir-fhir", "package-mir"] }

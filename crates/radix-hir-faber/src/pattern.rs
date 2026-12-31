@@ -17,7 +17,7 @@ use handroll::FxHashMap;
 use radix_codegen_shared::{CodeWriter, FormatStyle};
 use radix_hir::{DefId, HirExpression, HirExpressionKind, HirMatchArm, HirPattern};
 use radix_lexer::{Symbol, TokenKind};
-use radix_semantic::TensorFamilyKind;
+use radix_types::TensorFamilyKind;
 
 impl super::FaberCodegen<'_> {
     /// Write `discerne` arms from lowered pattern data.

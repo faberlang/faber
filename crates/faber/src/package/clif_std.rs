@@ -1,9 +1,24 @@
 //! Linked Norma symbols and the matching archive for native CLIF builds.
 //!
-//! The build script generates both from the same set of successfully emitted
-//! functions. Consumers must check membership before replacing a MIR body.
+//! The `faber-clif-std` crate builds both from the same set of successfully
+//! emitted functions when `prebuilt-clif-runtime` is enabled. Consumers must
+//! check membership before replacing a MIR body.
 
-include!(concat!(env!("OUT_DIR"), "/clif_std_prebuilt.rs"));
+#[cfg(feature = "prebuilt-clif-runtime")]
+pub(crate) use faber_clif_std::{PREBUILT_CLIF_STD, signatures, symbols};
+
+#[cfg(not(feature = "prebuilt-clif-runtime"))]
+pub(crate) static PREBUILT_CLIF_STD: Option<(&str, &[u8])> = None;
+
+#[cfg(not(feature = "prebuilt-clif-runtime"))]
+pub(crate) fn symbols() -> Vec<(&'static str, *const u8)> {
+    Vec::new()
+}
+
+#[cfg(not(feature = "prebuilt-clif-runtime"))]
+pub(crate) fn signatures() -> &'static [(&'static str, &'static str)] {
+    &[]
+}
 
 /// Runtime imports and the linked Norma functions available to the JIT.
 pub(crate) fn runtime_symbols() -> Vec<(&'static str, *const u8)> {

@@ -1,0 +1,19 @@
+[package]
+name = "faber-stdlib-bundle"
+version = "1.46.0"
+edition = "2024"
+description = "Build-time embedded Norma standard-library interface bundle for Faber"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[build-dependencies]
+flate2 = "1"
+handroll = { path = "../handroll" }
+postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
+radix-locale = { path = "../radix-locale" }
+radix-module = { path = "../radix-module", default-features = false, features = ["hir-fhir"] }
+radix-program-core = { path = "../radix-program-core", default-features = false, features = ["hir-fhir"] }
+zstd = { version = "0.13", default-features = false }

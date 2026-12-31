@@ -1,0 +1,23 @@
+[package]
+name = "radix-locale"
+version = "0.84.0"
+edition = "2024"
+description = "Reader-locale pack loading, validation, compiler-identity projection, and row images"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+radix-diagnostics = { path = "../radix-diagnostics" }
+radix-hir = { path = "../radix-hir" }
+radix-intrinsics = { path = "../radix-intrinsics" }
+radix-lexer = { path = "../radix-lexer" }
+radix-runtime-contract = { path = "../radix-runtime-contract" }
+radix-syntax = { path = "../radix-syntax" }
+radix-types = { path = "../radix-types" }
+postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
+serde = { version = "1.0.228", features = ["derive"] }
+toml = "1.1.2"
+unicode-normalization = "0.1"

@@ -1476,7 +1476,7 @@ fn linker_identity_digest_distinguishes_explicit_linker_overrides() {
     assert_ne!(digest_a, digest_b);
 }
 
-#[path = "../../build_support/clif_std_policy.rs"]
+#[path = "../../../faber-clif-std/src/policy.rs"]
 mod clif_std_policy;
 
 #[test]

@@ -3,7 +3,8 @@
 //! The actual published binary is authoritative. The embedded host remains the single
 //! implementation of the runtime ABI; this module refuses imports it cannot provide.
 
-use crate::browser_compute::BROWSER_HOST;
+#[doc(hidden)]
+pub use crate::browser_compute::BROWSER_HOST;
 use radix_diagnostics::{Diagnostic, DiagnosticId};
 use wasmparser::{ExternalKind, Parser, Payload, TypeRef, ValType, Validator};
 

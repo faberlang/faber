@@ -44,6 +44,7 @@ members = [
     # radix-program goal: compiler-owned package compilation surface, a default
     # member through faber's Cranelift path.
     "crates/radix-browser-compute",
+    "crates/radix-program-core",
     "crates/radix-program",
     # Proba runner/support leaf: a default member through faber's `run` feature.
     "crates/proba",
@@ -54,6 +55,7 @@ members = [
     "crates/radix-hir",
     "crates/radix-hir-fhir",
     "crates/radix-lexer",
+    "crates/radix-locale",
     "crates/radix-syntax",
     "crates/radix-types",
     "crates/radix-target-fab",
@@ -69,6 +71,8 @@ members = [
     # copy is not imported. faber itself is a default member; corpus-matrix
     # stays opt-in behind explicit `-p` selection.
     "crates/faber",
+    "crates/faber-stdlib-bundle",
+    "crates/faber-clif-std",
     "crates/faber-bundle",
     "crates/faber-gen-norma",
     # In-process sermo host answering faber:compiler/* routes over radix-mcp
@@ -157,6 +161,7 @@ default-members = [
     "crates/radix-mir-values",
     "crates/radix-mir-clif",
     "crates/radix-browser-compute",
+    "crates/radix-program-core",
     "crates/radix-program",
     "crates/proba",
     "crates/radix-parser",
@@ -165,6 +170,7 @@ default-members = [
     "crates/radix-diagnostics",
     "crates/radix-hir",
     "crates/radix-lexer",
+    "crates/radix-locale",
     "crates/radix-syntax",
     "crates/radix-types",
     "crates/radix-target-fab",
@@ -175,6 +181,8 @@ default-members = [
     "crates/radix-lsp",
     "crates/radix-mcp",
     "crates/faber",
+    "crates/faber-stdlib-bundle",
+    "crates/faber-clif-std",
 ]
 
 [workspace.dependencies]

@@ -9,12 +9,12 @@
 
 use radix_lexer::{KeywordId, TokenKind};
 
-/// Locale-neutral frame and type identities owned by `radix_semantic::locale`.
+/// Locale-neutral frame and type identities owned by `radix_locale` and `radix_types`.
 ///
 /// `FrameFamily` is the re-exported name of `FrameTypeKind`; these identities select surface
 /// spellings, not new semantic types or a locale pack to load.
-pub use radix_semantic::file_interface::{InterfaceLibraryIdentity, InterfaceMemberKind};
-pub use radix_semantic::locale::{FrameTypeKind as FrameFamily, TypeBindingKind};
+pub use radix_locale::{FrameTypeKind as FrameFamily, TypeBindingKind};
+pub use radix_types::{InterfaceLibraryIdentity, InterfaceMemberKind};
 
 /// Borrowed spelling and sugar policy for one output reader locale.
 ///

@@ -70,7 +70,7 @@ pub struct FaberCodegen<'a> {
     pub(crate) imported: ImportedSpellings,
     /// Caller-installed identity provenance for imported library modules, exports, and nominals.
     /// Retained across [`Self::generate`] calls.
-    pub(crate) imported_library: radix_semantic::scope::ImportedLibraryMembers,
+    pub(crate) imported_library: radix_types::ImportedLibraryMembers,
     /// Caller-installed set of Tier-2 HIR normalizers (for example `normalize-kernel-heads`).
     /// Retained across [`Self::generate`] calls.
     pub(crate) normalizers: NormalizerSet,
@@ -120,7 +120,7 @@ impl<'a> FaberCodegen<'a> {
             types,
             interner,
             imported: ImportedSpellings::default(),
-            imported_library: radix_semantic::scope::ImportedLibraryMembers::default(),
+            imported_library: radix_types::ImportedLibraryMembers::default(),
             normalizers: NormalizerSet::default(),
             format_style: FormatStyle::Preserve,
             format_width: None,
@@ -171,7 +171,7 @@ impl<'a> FaberCodegen<'a> {
     #[must_use]
     pub fn with_imported_library_members(
         mut self,
-        imported_library: &radix_semantic::scope::ImportedLibraryMembers,
+        imported_library: &radix_types::ImportedLibraryMembers,
     ) -> Self {
         self.imported_library.clone_from(imported_library);
         self

@@ -167,8 +167,7 @@ fn release_smoke_consumer_with_stamped_norma() {
         .unwrap_or_else(|e| e.into_inner());
     let root = repo_root();
     let fixture = crate::test_support::test_temp_dir("release-smoke-stamped-norma");
-    let (home, _) =
-        crate::norma_precompile::tests::stage_stamped_norma_home(fixture.as_ref(), &root);
+    let (home, _) = crate::norma_precompile_test::stage_stamped_norma_home(fixture.as_ref(), &root);
     let relative = "corpus/behavior/release-archive-norma-consumer/main.fab";
     let (_dir, entry) = write_consumer_package("release-smoke-stamped", &faber_section(relative));
     let mut request = ClifPackageRequest::entry(&entry)

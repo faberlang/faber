@@ -4,9 +4,9 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const EMPTY_TABLE: &str = "pub(crate) static PREBUILT_CLIF_STD: Option<(&str, &[u8])> = None;\n\
-     pub(crate) fn symbols() -> Vec<(&'static str, *const u8)> { Vec::new() }\n\
-     pub(crate) fn signatures() -> &'static [(&'static str, &'static str)] { &[] }\n";
+const EMPTY_TABLE: &str = "pub static PREBUILT_CLIF_STD: Option<(&str, &[u8])> = None;\n\
+     pub fn symbols() -> Vec<(&'static str, *const u8)> { Vec::new() }\n\
+     pub fn signatures() -> &'static [(&'static str, &'static str)] { &[] }\n";
 
 /// Keep all archive work, including Cargo link directives, inside the host-only callback.
 pub fn table_for_target(

@@ -14,6 +14,7 @@ faber-leaf-routes = { path = "../faber-leaf-routes" }
 # Target-only lanes use radix-module directly and must not inherit the package
 # runner or FMIR leaves through this dependency.
 radix-module = { path = "../radix-module", default-features = false }
+radix-program-core = { path = "../radix-program-core", default-features = false }
 # S-B2: the single module-naming policy (sanitize_rust_module_ident) lives in
 # the shared codegen leaf so the package module tree and the Rust backend's
 # use-line segments derive from one definition.
@@ -92,16 +93,17 @@ full-targets = [
 # conditional so target-only lanes retain their minimal radix-module graph.
 package-mir = [
     "radix-module/mir-core",
+    "radix-program-core/package-mir",
     "dep:radix-mir-fmir",
     "dep:radix-mir",
     "dep:radix-mir-lower",
     "dep:radix-mir-values",
 ]
-hir-faber = ["radix-module/hir-faber"]
-hir-fhir = ["radix-module/hir-fhir", "dep:radix-hir-fhir"]
+hir-faber = ["radix-module/hir-faber", "radix-program-core/hir-faber"]
+hir-fhir = ["radix-module/hir-fhir", "radix-program-core/hir-fhir", "dep:radix-hir-fhir"]
 mir-fmir = ["package-mir", "radix-module/mir-fmir"]
 mir-metal = ["radix-module/mir-metal"]
-mir-clif = ["package-mir", "radix-module/mir-clif", "dep:radix-mir-clif", "dep:radix-mir-values"]
+mir-clif = ["package-mir", "radix-module/mir-clif", "radix-program-core/mir-clif", "dep:radix-mir-clif", "dep:radix-mir-values"]
 device = ["package-mir", "radix-module/device"]
 
 [lints]
