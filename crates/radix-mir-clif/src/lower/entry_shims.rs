@@ -19,7 +19,7 @@
 //! root-arena lifetime, and flushing; `jit.rs` owns the finished object bytes or in-memory image.
 
 use handroll::FxHashMap;
-use radix_mir::MirFunctionId;
+use radix_mir_core::MirFunctionId;
 
 use super::{
     AbiParam, DataId, Decline, EntryMode, FuncId, FunctionBuilder, FunctionBuilderContext,

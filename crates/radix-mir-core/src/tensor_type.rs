@@ -145,7 +145,7 @@ pub fn dims_product_checked(dims: &[Dim]) -> Result<u64, &'static str> {
     }
     if has_runtime_dim {
         Err(NON_LITERAL_DIM_MESSAGE)
-    } else if product == crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT {
+    } else if product == crate::RUNTIME_SHAPED_ELEMENT_COUNT {
         Err(DIM_PRODUCT_RUNTIME_MARKER_COLLISION_MESSAGE)
     } else {
         Ok(product)

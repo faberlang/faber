@@ -114,7 +114,7 @@ fn producer_v2_facts_project_to_the_fmir_mirror() {
                 id: radix_kir_lower::BufferId(7),
                 name: "cache_k".to_owned(),
                 role: radix_kir_lower::BufferRole::InOut,
-                storage: radix_mir::MirTensorStorageLayout::DeviceHandle,
+                storage: radix_mir_core::MirTensorStorageLayout::DeviceHandle,
                 lifetime: radix_kir_lower::BufferLifetime::PerProgram,
             },
             dtype: radix_kir_lower::UniformType::F32,

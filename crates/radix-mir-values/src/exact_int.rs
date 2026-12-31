@@ -22,7 +22,7 @@ use super::RunnerError;
 use crate::inf;
 use crate::value::Value;
 use radix_lexer::Span;
-use radix_mir::MirBinOp;
+use radix_mir_core::MirBinOp;
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::NumericWidth;
 

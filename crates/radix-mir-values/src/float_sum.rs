@@ -1,6 +1,6 @@
 //! Shared exact summation of binary floating-point values for collection sums, reductions, and scans.
 //!
-//! The law itself is `radix_mir::ExactF64Sum`, shared with the native device backends. This
+//! The law itself is `radix_mir_core::ExactF64Sum`, shared with the native device backends. This
 //! wrapper adds the interpreter's carriers: integer terms first convert to binary64, preserving
 //! the mixed-carrier collection-sum rule. This module performs no host I/O or control-flow
 //! execution.
@@ -8,9 +8,9 @@
 use crate::RunnerError;
 use crate::value::Value;
 use radix_lexer::Span;
-use radix_mir::ExactF64Sum;
+use radix_mir_core::ExactF64Sum;
 
-/// Exact accumulator over the interpreter's numeric carriers (see `radix_mir::ExactF64Sum`).
+/// Exact accumulator over the interpreter's numeric carriers (see `radix_mir_core::ExactF64Sum`).
 #[derive(Clone, Debug, Default)]
 pub struct FloatSum(ExactF64Sum);
 

@@ -454,7 +454,7 @@ impl FunctionLower<'_, '_> {
                 .blocks
                 .iter()
                 .find(|block| block.id == id)
-                .map(|block| radix_mir::visit::terminator_successors(&block.terminator.kind))
+                .map(|block| radix_mir_core::visit::terminator_successors(&block.terminator.kind))
                 .unwrap_or_default()
         };
         let closure_from = |roots: Vec<MirBlockId>,
@@ -474,7 +474,7 @@ impl FunctionLower<'_, '_> {
         let mut reachable = closure_from(vec![function.blocks[0].id], &none);
         let mut has_predecessor: handroll::FxHashSet<MirBlockId> = handroll::FxHashSet::default();
         for block in &function.blocks {
-            has_predecessor.extend(radix_mir::visit::terminator_successors(
+            has_predecessor.extend(radix_mir_core::visit::terminator_successors(
                 &block.terminator.kind,
             ));
         }

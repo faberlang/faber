@@ -22,7 +22,7 @@ use radix_lir::{
     BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, FuncId, ImportId, Inst, IntBinOp,
     MemFlags, Op, SwitchCase, Term, Ty, ValId,
 };
-use radix_mir::{MirBinOp, MirConstant, MirOperand, MirType};
+use radix_mir_core::{MirBinOp, MirConstant, MirOperand, MirType};
 use radix_types::{Type, TypeId};
 use std::collections::HashSet;
 

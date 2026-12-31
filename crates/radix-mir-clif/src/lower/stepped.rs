@@ -37,8 +37,8 @@ use super::{
     TrapCode, Type, Value, Variable, abi, cranelift_error, rep_of, resolve, types,
 };
 use radix_hir::DefId;
-use radix_mir::MirCollectionOp;
-use radix_mir::visit::MirVisitor;
+use radix_mir_core::MirCollectionOp;
+use radix_mir_core::visit::MirVisitor;
 
 /// Bytes per environment word: wide enough for an `i128` argument carrier.
 const ENV_WORD: u32 = 16;
@@ -186,14 +186,14 @@ impl MirVisitor for TempAppearances {
         if let MirPlaceBase::Temp(temp) = place.base {
             *self.counts.entry(temp).or_default() += 1;
         }
-        radix_mir::visit::walk_place(self, place);
+        radix_mir_core::visit::walk_place(self, place);
     }
 
     fn visit_operand(&mut self, operand: &MirOperand) {
         if let MirOperand::Temp(temp) = operand {
             *self.counts.entry(*temp).or_default() += 1;
         }
-        radix_mir::visit::walk_operand(self, operand);
+        radix_mir_core::visit::walk_operand(self, operand);
     }
 }
 
@@ -389,7 +389,7 @@ impl FunctionLower<'_, '_> {
         let table = self.state.input.types;
         match resolve(table, ty.semantic_id()) {
             Type::Array(element) | Type::Cursor(element) => {
-                rep_of(table, radix_mir::MirType::semantic(*element))
+                rep_of(table, radix_mir_core::MirType::semantic(*element))
             }
             _ => Err(Decline::new("stepped cursor temp is not an element list")),
         }

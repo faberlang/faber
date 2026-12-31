@@ -33,9 +33,9 @@ impl KernelLowerer<'_, '_> {
     pub(super) fn lower_aggregate(
         &mut self,
         destination: &MirPlace,
-        aggregate: &radix_mir::MirAggregate,
+        aggregate: &radix_mir_core::MirAggregate,
     ) -> Result<(), String> {
-        use radix_mir::{MirAggregateFields, MirAggregateItem, MirAggregateKind};
+        use radix_mir_core::{MirAggregateFields, MirAggregateItem, MirAggregateKind};
         if !destination.projections.is_empty() {
             return Err("kernel aggregate destination projection".to_owned());
         }
@@ -225,9 +225,9 @@ impl KernelLowerer<'_, '_> {
                 value:
                     MirValue {
                         kind:
-                            MirValueKind::Option(radix_mir::MirOptionOp::Unwrap {
+                            MirValueKind::Option(radix_mir_core::MirOptionOp::Unwrap {
                                 value,
-                                mode: radix_mir::MirOptionUnwrapMode::Assume,
+                                mode: radix_mir_core::MirOptionUnwrapMode::Assume,
                             }),
                         ..
                     },

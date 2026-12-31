@@ -20,7 +20,7 @@ use radix_lir::{
     BitOp, Block, BlockHint, BlockId, CmpOp, Constant, ConvertOp, ImportId, Inst, MemFlags, Op,
     RoundingMode, Term, TrapKind, Ty, ValId,
 };
-use radix_mir::{MirConversion, MirOperand, MirPlace};
+use radix_mir_core::{MirConversion, MirOperand, MirPlace};
 use radix_runtime_contract::trap::ConversionTrap;
 use radix_types::{Type, TypeId};
 

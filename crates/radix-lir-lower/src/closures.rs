@@ -36,7 +36,7 @@ use radix_lir::{
     Block, BlockHint, BlockId, CallConv, CmpOp, Constant, FuncId, Function, Inst, MemFlags, Op,
     Sig, Term, Ty, ValId,
 };
-use radix_mir::{
+use radix_mir_core::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBlockId, MirCallee,
     MirCaptureMode, MirClosureCallee, MirClosureEnvironment, MirClosureEnvironmentId,
     MirClosureValue, MirConstant, MirFunction, MirFunctionId, MirLocalId, MirNamedOperand,

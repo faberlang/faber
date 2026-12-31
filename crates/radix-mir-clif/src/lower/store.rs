@@ -124,7 +124,7 @@ impl FunctionLower<'_, '_> {
             }
             _ => return Err(Decline::new("conversion arity")),
         };
-        if conversion.flavor == radix_mir::MirConversionFlavor::Shaped {
+        if conversion.flavor == radix_mir_core::MirConversionFlavor::Shaped {
             return self.shaped_convert(destination, conversion, argument);
         }
         // A checked sized view (a `WINDOW` descriptor) is the same borrowed carrier as a
@@ -1136,8 +1136,12 @@ impl FunctionLower<'_, '_> {
             let slot = site
                 .slot
                 .map(|slot| self.state.input.interner.resolve(slot));
-            let mut suffix =
-                radix_mir::store_trap::store_trap_suffix(site, slot, &width.faber_marker(), false);
+            let mut suffix = radix_mir_core::store_trap::store_trap_suffix(
+                site,
+                slot,
+                &width.faber_marker(),
+                false,
+            );
             suffix.push_str(" (integer overflow)");
             let data = self.state.string_data(suffix.as_bytes())?;
             let global = self
@@ -1589,7 +1593,7 @@ impl FunctionLower<'_, '_> {
             .slot
             .map(|slot| self.state.input.interner.resolve(slot).to_owned());
         let suffix =
-            radix_mir::store_trap::store_trap_suffix(site, slot.as_deref(), ty_name, false);
+            radix_mir_core::store_trap::store_trap_suffix(site, slot.as_deref(), ty_name, false);
         let trap = self.builder.create_block();
         self.builder.set_cold_block(trap);
         let next = self.builder.create_block();
@@ -1858,8 +1862,12 @@ impl FunctionLower<'_, '_> {
         } else {
             dec_width.faber_spelling("float").into_owned()
         };
-        let suffix =
-            radix_mir::store_trap::store_trap_suffix(site, slot.as_deref(), &width_label, false);
+        let suffix = radix_mir_core::store_trap::store_trap_suffix(
+            site,
+            slot.as_deref(),
+            &width_label,
+            false,
+        );
         let zero = self.builder.ins().iconst(types::I64, 0);
         let outside = self.builder.ins().icmp(IntCC::Equal, stored, zero);
         let trap = self.builder.create_block();
@@ -2087,7 +2095,8 @@ impl FunctionLower<'_, '_> {
                     NumericWidth::I32 => Ok(self.reduce_word(value, Reduction::Sign(32))),
                     NumericWidth::I64 | NumericWidth::U64 => Ok(value),
                     width => {
-                        let Some((bits, signed)) = radix_mir::non_native_int_width(width) else {
+                        let Some((bits, signed)) = radix_mir_core::non_native_int_width(width)
+                        else {
                             return Err(crate::lower::decline_not_yet!(
                                 "wrapping_store_at_this_width",
                                 "wrapping store at this width"
@@ -2165,10 +2174,13 @@ impl FunctionLower<'_, '_> {
                 let one = self.wide_const(1);
                 let distance = self.builder.ins().isub(high_wide, low_wide);
                 let span = self.builder.ins().iadd(distance, one);
-                let value_mod = self.wide_arithmetic(radix_mir::MirBinOp::Mod, value_wide, span)?;
-                let low_mod = self.wide_arithmetic(radix_mir::MirBinOp::Mod, low_wide, span)?;
+                let value_mod =
+                    self.wide_arithmetic(radix_mir_core::MirBinOp::Mod, value_wide, span)?;
+                let low_mod =
+                    self.wide_arithmetic(radix_mir_core::MirBinOp::Mod, low_wide, span)?;
                 let difference = self.builder.ins().isub(value_mod, low_mod);
-                let remainder = self.wide_arithmetic(radix_mir::MirBinOp::Mod, difference, span)?;
+                let remainder =
+                    self.wide_arithmetic(radix_mir_core::MirBinOp::Mod, difference, span)?;
                 let zero = self.wide_const(0);
                 let negative = self
                     .builder
@@ -2216,7 +2228,7 @@ impl FunctionLower<'_, '_> {
             .slot
             .map(|slot| self.state.input.interner.resolve(slot).to_owned());
         let fallback_width = width.faber_marker();
-        let mut suffix = radix_mir::store_trap::store_trap_suffix(
+        let mut suffix = radix_mir_core::store_trap::store_trap_suffix(
             site,
             slot.as_deref(),
             ranged_type.unwrap_or(&fallback_width),
@@ -2272,7 +2284,7 @@ fn inf_store_trap_suffix(
 ) -> String {
     let fallback = width.faber_marker();
     let (name, overflow) = ranged_type.unwrap_or((&fallback, true));
-    let mut suffix = radix_mir::store_trap::store_trap_suffix(site, slot, name, false);
+    let mut suffix = radix_mir_core::store_trap::store_trap_suffix(site, slot, name, false);
     if overflow {
         suffix.push_str(" (integer overflow)");
     }

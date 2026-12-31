@@ -2,7 +2,7 @@
 //!
 //! Wire format mirrors `crates/radix-mir-clif/src/abi.rs` (`encode_shape_check`/`encode_shape_size`).
 
-use radix_mir::{
+use radix_mir_core::{
     MirOperand, MirPlace, MirPlaceBase, MirProjection, MirShapeBinding, MirShapeCheck,
     MirShapeExpr, MirShapeRelation,
 };

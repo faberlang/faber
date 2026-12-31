@@ -7,7 +7,7 @@ use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, refuse, zero_constan
 use radix_lir::{
     Block, BlockHint, BlockId, CmpOp, Constant, Inst, MemFlags, Op, Term, TrapKind, Ty, ValId,
 };
-use radix_mir::{MirConstant, MirOperand, MirOptionOp, MirValueId};
+use radix_mir_core::{MirConstant, MirOperand, MirOptionOp, MirValueId};
 use std::collections::HashMap;
 
 impl FnLowerer<'_> {

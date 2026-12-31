@@ -254,7 +254,7 @@ fn wide_store_trap_suffix(
     ty: &str,
     policy_code: i64,
 ) -> String {
-    let mut suffix = radix_mir::store_trap::store_trap_suffix(site, slot, ty, false);
+    let mut suffix = radix_mir_core::store_trap::store_trap_suffix(site, slot, ty, false);
     if policy_code == 0 {
         suffix.push_str(" (integer overflow)");
     }

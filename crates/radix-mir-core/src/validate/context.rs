@@ -485,7 +485,8 @@ impl<'a> MirValidationContext<'a> {
         )
     }
 
-    pub(crate) fn new_owned(types: TypeTable, layouts: MirLayoutTable) -> Self {
+    #[doc(hidden)]
+    pub fn new_owned(types: TypeTable, layouts: MirLayoutTable) -> Self {
         Self::empty(MirTypeTable::Owned(std::rc::Rc::new(types)), layouts)
     }
 

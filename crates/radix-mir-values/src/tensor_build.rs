@@ -6,7 +6,7 @@ use crate::dense::{DenseKind, DenseStorage, packed_int_width_is_valid};
 use crate::value::{TensorValue, Value};
 use radix_codegen_shared::hints::EndianHint;
 use radix_lexer::{Span, Symbol};
-use radix_mir::MirShapeExpr;
+use radix_mir_core::MirShapeExpr;
 use std::cell::RefCell;
 use std::rc::Rc;
 

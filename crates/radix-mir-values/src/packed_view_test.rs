@@ -22,7 +22,7 @@ struct CountingDispatcher {
 impl KernelDispatcher for CountingDispatcher {
     fn dispatch(
         &mut self,
-        _function: radix_mir::MirFunctionId,
+        _function: radix_mir_core::MirFunctionId,
         _args: &mut [Value],
         _span: radix_lexer::Span,
     ) -> Result<Option<Value>, crate::RunnerError> {

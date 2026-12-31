@@ -14,8 +14,8 @@ use crate::{
     StoreTrapInfo, classify_scalar_type, scalar, widest_int_op_info, zero_constant,
 };
 use radix_lir::{BitOp, Block, ConvertOp, Inst, IntBinOp, IntOvfOp, IntSatOp, Op, Ty, ValId};
-use radix_mir::visit::{MirVisitor, walk_function, walk_operand, walk_place};
-use radix_mir::{
+use radix_mir_core::visit::{MirVisitor, walk_function, walk_operand, walk_place};
+use radix_mir_core::{
     MirBinOp, MirBlockId, MirCollectionOp, MirConstant, MirConversionFlavor, MirFunction,
     MirIntrinsic, MirLocalId, MirOperand, MirPlace, MirPlaceBase, MirProjection, MirStatement,
     MirStatementKind, MirTempId, MirType, MirUnOp, MirValidationContext, MirValueId, MirValueKind,
@@ -321,7 +321,7 @@ fn operand_type_id(
 
 fn try_match_list_sum_pair(
     first: &MirStatement,
-    conv: &radix_mir::MirConversion,
+    conv: &radix_mir_core::MirConversion,
     arg: &MirOperand,
     temp_counts: &HashMap<MirTempId, usize>,
     local_types: &HashMap<MirLocalId, MirType>,

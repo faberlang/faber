@@ -611,7 +611,7 @@ impl FunctionLower<'_, '_> {
             Type::ModularWord(NumericWidth::I64) => Some(Reduction::Sign(64)),
             Type::ModularWord(NumericWidth::U64) => Some(Reduction::Pattern64),
             Type::ModularWord(width) => {
-                let (bits, signed) = radix_mir::non_native_int_width(*width)?;
+                let (bits, signed) = radix_mir_core::non_native_int_width(*width)?;
                 Some(if signed {
                     Reduction::Sign(u32::from(bits))
                 } else {

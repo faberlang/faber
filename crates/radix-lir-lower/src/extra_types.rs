@@ -18,7 +18,7 @@ use radix_lir::{
     BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, ImportId, Inst, IntBinOp, MemFlags, Op,
     Term, TrapKind, Ty, ValId,
 };
-use radix_mir::{MirCollectionOp, MirOperand, MirPlace, MirType, MirValidationContext};
+use radix_mir_core::{MirCollectionOp, MirOperand, MirPlace, MirType, MirValidationContext};
 use radix_runtime_contract::trap::text::{
     INTEGER_INDEX_OUT_OF_RANGE, LIST_WINDOW_OUT_OF_BOUNDS, NEGATIVE_INDEX,
 };
@@ -1544,7 +1544,7 @@ impl FnLowerer<'_> {
     /// Compare two length-prefixed `HandleKind::Bytes` buffers for `==` / `!=` inline.
     pub(crate) fn lower_bytes_eq(
         &mut self,
-        op: radix_mir::MirBinOp,
+        op: radix_mir_core::MirBinOp,
         lhs_ptr: ValId,
         rhs_ptr: ValId,
         cursor: &mut BlockCursor,
@@ -1685,7 +1685,7 @@ impl FnLowerer<'_> {
                 flags: MemFlags::natural(),
             },
         });
-        if matches!(op, radix_mir::MirBinOp::NotEq) {
+        if matches!(op, radix_mir_core::MirBinOp::NotEq) {
             self.emit_bit(&mut cursor.insts, BitOp::Xor, Ty::I8, res, true_v)
         } else {
             res

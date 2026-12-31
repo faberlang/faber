@@ -7,12 +7,12 @@ fn artifact_version_is_13_for_lane_math() {
     // constant from here on.
     assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 42);
     for operation in [
-        radix_mir::MirEligibilityScopeOp::Enter,
-        radix_mir::MirEligibilityScopeOp::Exit,
+        radix_mir_core::MirEligibilityScopeOp::Enter,
+        radix_mir_core::MirEligibilityScopeOp::Exit,
     ] {
-        let intrinsic = radix_mir::MirIntrinsic::EligibilityScope(operation);
+        let intrinsic = radix_mir_core::MirIntrinsic::EligibilityScope(operation);
         let bytes = postcard::to_allocvec(&intrinsic).expect("encode permission marker");
-        let restored: radix_mir::MirIntrinsic =
+        let restored: radix_mir_core::MirIntrinsic =
             postcard::from_bytes(&bytes).expect("decode permission marker");
         assert_eq!(restored, intrinsic);
     }
@@ -106,11 +106,11 @@ fn word_division_routes_round_trip_in_the_mir_vocabulary() {
         radix_types::NumericWidth::U64,
     ] {
         for op in [
-            radix_mir::MirBinOp::DivWord(width),
-            radix_mir::MirBinOp::ModWord(width),
+            radix_mir_core::MirBinOp::DivWord(width),
+            radix_mir_core::MirBinOp::ModWord(width),
         ] {
             let bytes = postcard::to_allocvec(&op).expect("encode word route");
-            let restored: radix_mir::MirBinOp =
+            let restored: radix_mir_core::MirBinOp =
                 postcard::from_bytes(&bytes).expect("decode word route");
             assert_eq!(restored, op);
         }
@@ -188,9 +188,9 @@ fn target_feature_allowlist_extends_the_host_surface() {
 
 #[test]
 fn text_bytes_view_round_trips_as_a_typed_operation() {
-    let op = radix_mir::MirIntrinsic::TextBytesView;
+    let op = radix_mir_core::MirIntrinsic::TextBytesView;
     let wire = postcard::to_allocvec(&op).expect("encode typed text byte view");
-    let decoded: radix_mir::MirIntrinsic =
+    let decoded: radix_mir_core::MirIntrinsic =
         postcard::from_bytes(&wire).expect("decode typed text byte view");
     assert_eq!(decoded, op);
 }
@@ -206,9 +206,9 @@ fn word_bit_round_trips_as_a_typed_operation() {
         radix_types::WordBitOp::Bswap,
         radix_types::WordBitOp::Reverse,
     ] {
-        let intrinsic = radix_mir::MirIntrinsic::WordBit(op);
+        let intrinsic = radix_mir_core::MirIntrinsic::WordBit(op);
         let wire = postcard::to_allocvec(&intrinsic).expect("encode word bit intrinsic");
-        let decoded: radix_mir::MirIntrinsic =
+        let decoded: radix_mir_core::MirIntrinsic =
             postcard::from_bytes(&wire).expect("decode word bit intrinsic");
         assert_eq!(decoded, intrinsic);
     }

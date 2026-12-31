@@ -24,7 +24,7 @@ use radix_abi::VALOR_CLASS_BIVALENS;
 use radix_lir::{
     BitOp, Block, CmpOp, Constant, ConvertOp, Inst, IntBinOp, MemFlags, Op, RoundingMode, Ty, ValId,
 };
-use radix_mir::{MirConversion, MirOperand, MirPlace};
+use radix_mir_core::{MirConversion, MirOperand, MirPlace};
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{BitsWidth, FloatFormat, IndexExpr, NumericWidth, Primitive, Type, TypeId};
 

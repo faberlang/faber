@@ -27,7 +27,7 @@ use crate::value::Value;
 use handroll::FxHashMap;
 use radix_hir::DefId;
 use radix_lexer::Symbol;
-use radix_mir::{
+use radix_mir_core::{
     MirDeviceViewElement, MirScalarLayout, MirType, MirValidationContext, StructLayoutRefusal,
     resolve_struct_layout,
 };
@@ -656,7 +656,7 @@ pub fn dense_kind_of_type(types: &TypeTable, ty: TypeId) -> Option<DenseKind> {
 
 /// The bit-packed element facts of a bare non-native integer tensor element
 /// (`tensor<uK|iK, …>`, prior work Phase 2): `(bits, signed)` exactly as
-/// [`radix_mir::non_native_int_width`] admits. Aliases are followed; every
+/// [`radix_mir_core::non_native_int_width`] admits. Aliases are followed; every
 /// other element — including the policy word wrappers, which keep whole native
 /// register cells like `tensor<wrapping<u8>>` does — yields `None`, so packed
 /// storage is a fact of the bare `uK|iK` element alone.
@@ -667,7 +667,7 @@ pub fn dense_kind_of_type(types: &TypeTable, ty: TypeId) -> Option<DenseKind> {
 /// detected and do not terminate.
 #[must_use]
 pub fn packed_int_of_type(types: &TypeTable, ty: TypeId) -> Option<(u8, bool)> {
-    radix_mir::non_native_int_element_width(types, ty)
+    radix_mir_core::non_native_int_element_width(types, ty)
 }
 
 /// Parameterized binary float format for bit-packed tensor storage

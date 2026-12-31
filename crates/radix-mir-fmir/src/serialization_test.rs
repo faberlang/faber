@@ -1,4 +1,4 @@
-use radix_mir::MirProgram;
+use radix_mir_core::MirProgram;
 use radix_types::TypeTable;
 
 fn round_trip_program(program: &MirProgram) -> [MirProgram; 2] {
@@ -179,7 +179,7 @@ fn parameterized_and_symbolic_bits_types_round_trip_through_serialization() {
 
 #[test]
 fn shaped_compare_intrinsic_round_trips_through_serialization() {
-    use radix_mir::{
+    use radix_mir_core::{
         MirBlock, MirBlockId, MirFunction, MirFunctionId, MirIntrinsic, MirLocal, MirLocalId,
         MirOperand, MirParam, MirParamMode, MirPlace, MirRuntimeCall, MirShapedCompare,
         MirStatement, MirStatementKind, MirTemp, MirTempId, MirTerminator, MirTerminatorKind,
@@ -294,7 +294,7 @@ fn shaped_compare_intrinsic_round_trips_through_serialization() {
 
 #[test]
 fn host_lane_launch_round_trips_binary_and_text() {
-    use radix_mir::{
+    use radix_mir_core::{
         MirBlock, MirBlockId, MirConstant, MirFunction, MirFunctionId, MirHostLaneCaptureMode,
         MirHostLaneLaunch, MirIntrinsic, MirLocalId, MirOperand, MirPlace, MirRuntimeCall,
         MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind, MirType,
@@ -370,7 +370,7 @@ fn host_lane_launch_round_trips_binary_and_text() {
 /// map fails closed.
 #[test]
 fn tensor_permute_round_trips_binary_and_text() {
-    use radix_mir::{
+    use radix_mir_core::{
         MirBlock, MirBlockId, MirConstant, MirFunction, MirFunctionId, MirIntrinsic, MirOperand,
         MirRuntimeCall, MirStatement, MirStatementKind, MirTensorPermute, MirTerminator,
         MirTerminatorKind, MirType,
@@ -433,7 +433,7 @@ fn tensor_permute_round_trips_binary_and_text() {
 
 #[test]
 fn thread_ordered_collective_codec_test() {
-    use radix_mir::{
+    use radix_mir_core::{
         MirFilumForm, MirFilumReduceOp, MirIntrinsic, MirLocalId, MirReduceOp, MirScanOp,
         MirScanTotal, MirType,
     };
@@ -479,7 +479,7 @@ fn thread_ordered_collective_codec_test() {
 
 #[test]
 fn mir_function_is_arena_round_trips() {
-    use radix_mir::{
+    use radix_mir_core::{
         MirBlock, MirBlockId, MirFunction, MirFunctionId, MirTerminator, MirTerminatorKind, MirType,
     };
     let vacuum = MirType::semantic(radix_types::TypeId(0));

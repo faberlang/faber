@@ -86,7 +86,7 @@ fn permute_wire_carrier_check_refuses_non_f32_and_unknown_types() {
     let f64_ty = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     let int_ty = types.intern(Type::Primitive(Primitive::Int));
     let check =
-        |ty| crate::schema::permute_wire_f32_carrier(&types, radix_mir::MirType::semantic(ty));
+        |ty| crate::schema::permute_wire_f32_carrier(&types, radix_mir_core::MirType::semantic(ty));
     assert!(check(f32_ty));
     assert!(!check(f64_ty));
     assert!(!check(int_ty));

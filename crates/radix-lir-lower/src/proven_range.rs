@@ -1,6 +1,6 @@
 //! Proven integer interval lookup, intersection, and narrowing-check elision for LIR lowering.
 //!
-//! Consults [`radix_mir::MirValidationContext::proven_int_ranges`] (in-memory, fail-closed)
+//! Consults [`radix_mir_core::MirValidationContext::proven_int_ranges`] (in-memory, fail-closed)
 //! for unprojected `Temp` and `Local` operands so provably safe arithmetic, division, shifts,
 //! and narrowing conversions skip redundant traps and software overflow checks.
 
@@ -9,7 +9,7 @@ use super::{
     ScalarOverflowTrap, ScalarPolicy,
 };
 use radix_lir::{Block, ConvertOp, Inst, MemFlags, Op, ValId};
-use radix_mir::{MirBinOp, MirIntRange, MirOperand, MirPlaceBase};
+use radix_mir_core::{MirBinOp, MirIntRange, MirOperand, MirPlaceBase};
 
 /// Intersect a carrier interval with a proven interval, failing closed to `carrier` if
 /// the two intervals are disjoint or malformed.

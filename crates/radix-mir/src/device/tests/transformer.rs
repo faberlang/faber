@@ -729,15 +729,12 @@ fn gi3_inference_recipes_and_gather_ids_pass_target_entry_gate() {
     };
     let validated = ValidatedMir::new(program, MirValidationContext::new(&types))
         .expect("the GI3 recipe bodies must remain well-formed MIR");
-    let device = MirDeviceContext {
-        by_function_id: FxHashMap::from_iter([
-            (MirFunctionId(0), MirDeviceRole::Kernel),
-            (MirFunctionId(1), MirDeviceRole::Kernel),
-            (MirFunctionId(2), MirDeviceRole::Kernel),
-            (MirFunctionId(3), MirDeviceRole::Kernel),
-        ]),
-        ..MirDeviceContext::default()
-    };
+    let device = MirDeviceContext::from_function_roles(FxHashMap::from_iter([
+        (MirFunctionId(0), MirDeviceRole::Kernel),
+        (MirFunctionId(1), MirDeviceRole::Kernel),
+        (MirFunctionId(2), MirDeviceRole::Kernel),
+        (MirFunctionId(3), MirDeviceRole::Kernel),
+    ]));
 
     let verdict = classify_device_safe_for_target_entry(&validated, &device);
     assert!(
@@ -924,10 +921,10 @@ fn indexed_recipe_ops_are_device_safe() {
             functions: vec![function],
         };
         let validated = ValidatedMir::new(program, MirValidationContext::new(&types)).unwrap();
-        let device = MirDeviceContext {
-            by_function_id: FxHashMap::from_iter([(MirFunctionId(0), MirDeviceRole::Kernel)]),
-            ..MirDeviceContext::default()
-        };
+        let device = MirDeviceContext::from_function_roles(FxHashMap::from_iter([(
+            MirFunctionId(0),
+            MirDeviceRole::Kernel,
+        )]));
         assert!(crate::collection_recipe_ops::is_recipe_op(op));
         assert!(crate::collection_recipe_ops::is_transformer_recipe_op(op));
         assert!(classify_device_safe_for_target_entry(&validated, &device).is_capable());

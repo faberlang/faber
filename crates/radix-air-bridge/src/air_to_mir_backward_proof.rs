@@ -9,11 +9,12 @@ use crate::gradient_check_admission::AirSameShapeTransformProof;
 use crate::to_mir::to_mir_function_with_value_locals;
 use crate::to_mir_bridge::{AirToMirContext, AirToMirError};
 use radix_hir::DefId;
-use radix_mir::{
+use radix_mir_core::{
     MirCollectionOp, MirConstant, MirIntrinsic, MirLocalId, MirOperand, MirProgram,
     MirStatementKind, MirTerminatorKind, MirUnOp, MirValidationContext, MirValidationError,
-    MirValueKind, validate_program as validate_mir_program,
+    MirValueKind,
 };
+use radix_mir_validate::validate_program as validate_mir_program;
 use radix_types::TypeTable;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -330,7 +331,7 @@ pub fn validate_generated_backward_to_mir_from_function_with_saves(
         let mut field_map = handroll::FxHashMap::default();
         let mut order = Vec::with_capacity(fields.len());
         for &(name, ty) in fields {
-            field_map.insert(name, radix_mir::MirType::semantic(ty));
+            field_map.insert(name, radix_mir_core::MirType::semantic(ty));
             order.push(name);
         }
         validation_context
@@ -466,7 +467,7 @@ fn collect_mir_facts(mir: &MirProgram) -> MirFacts {
                         }
                     }
                     MirStatementKind::Construct { aggregate, .. } => {
-                        if matches!(aggregate.kind, radix_mir::MirAggregateKind::Tuple) {
+                        if matches!(aggregate.kind, radix_mir_core::MirAggregateKind::Tuple) {
                             facts.tuple_constructs += 1;
                         }
                     }

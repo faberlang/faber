@@ -12,7 +12,7 @@ use radix_air::nodes::{
 };
 use radix_hir::HirParamMode;
 use radix_lexer::{MathAtom, Span, Symbol};
-use radix_mir::{
+use radix_mir_core::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlock,
     MirBlockId, MirCallee, MirCollectionOp, MirConstant, MirConversion, MirConversionFlavor,
     MirFunction, MirFunctionId, MirIntrinsic, MirLiftOp, MirLocal, MirLocalId, MirNamedOperand,
@@ -33,7 +33,7 @@ fn remove_dead_attention_scales(
     terminator: &MirTerminator,
     scales: &[MirLocalId],
 ) {
-    use radix_mir::visit::{MirVisitor, walk_place};
+    use radix_mir_core::visit::{MirVisitor, walk_place};
 
     struct Uses {
         local: MirLocalId,
@@ -1040,7 +1040,8 @@ impl<'a, 'ctx> AirFunctionToMir<'a, 'ctx> {
                 ));
                 return None;
             }
-            let Ok(map) = radix_mir::MirTensorPermute::try_from(map.as_slice().to_vec()) else {
+            let Ok(map) = radix_mir_core::MirTensorPermute::try_from(map.as_slice().to_vec())
+            else {
                 lowerer
                     .errors
                     .push(AirToMirError::unsupported(span, "invalid permutation map"));

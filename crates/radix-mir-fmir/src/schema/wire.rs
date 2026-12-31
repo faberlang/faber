@@ -183,7 +183,7 @@ pub struct WireKernelUnit {
 }
 
 /// The typed broadcast fact carried on the wire, mirroring
-/// `radix_mir::abi::MirRankExtensionBroadcast`: the operand/result shapes
+/// `radix_mir_abi::abi::MirRankExtensionBroadcast`: the operand/result shapes
 /// and the broadcast declaration of a rank-extension elementwise op.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -628,7 +628,7 @@ pub struct WireAxisReductionPlan {
     pub axis: u64,
     /// The producer-defined reduced-resource projection: `axis_extent`
     /// (`dims[axis]`) and `inner_stride` (the dim product after the axis).
-    /// Mirrored from `radix_mir::abi::ReducedProjection`; carried on the
+    /// Mirrored from `radix_mir_abi::abi::ReducedProjection`; carried on the
     /// wire so a keep-dims consumer of the reduced buffer never
     /// reconstructs the projection from the element count.
     pub projection: WireReducedProjection,
@@ -911,7 +911,7 @@ pub struct WireCausalMaskedSoftmaxPlan {
 }
 
 /// Admitted packed storage layouts, mirroring
-/// `radix_mir::abi::PackedStorageLayout`. GGUF spellings are the layout
+/// `radix_mir_abi::abi::PackedStorageLayout`. GGUF spellings are the layout
 /// authority; the mirror carries the closed enum, never a filename.
 #[allow(non_camel_case_types)] // GGUF type names are the layout authority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1635,7 +1635,10 @@ mod gea3_wire_tests;
 /// Whether the package's current `f32` wire spelling preserves this scalar carrier.
 /// Unknown type IDs fail closed; non-f32 carriers need a typed wire projection.
 #[must_use]
-pub fn permute_wire_f32_carrier(types: &radix_types::TypeTable, ty: radix_mir::MirType) -> bool {
+pub fn permute_wire_f32_carrier(
+    types: &radix_types::TypeTable,
+    ty: radix_mir_core::MirType,
+) -> bool {
     use radix_types::{NumericWidth, Primitive, Type};
     matches!(
         types.types().get(ty.semantic_id().0 as usize),

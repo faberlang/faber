@@ -9,7 +9,7 @@
 use std::hash::Hash;
 
 use handroll::{FxHashMap, FxHashSet};
-use radix_mir::{MirBlockId, MirFunctionId, MirLocalId, MirTempId, MirType, MirValueId};
+use radix_mir_core::{MirBlockId, MirFunctionId, MirLocalId, MirTempId, MirType, MirValueId};
 use radix_types::NumericWidth;
 
 use super::{Rep, Slot, stepped};

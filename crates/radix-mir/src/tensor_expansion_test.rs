@@ -1,4 +1,5 @@
-use super::*;
+use crate::shape_fold_error::ShapeFoldKind;
+use crate::tensor_expansion::*;
 use crate::validate::ValidatedMir;
 use crate::*;
 use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeTable};

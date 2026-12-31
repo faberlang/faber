@@ -9,7 +9,7 @@
 
 use super::ParamSeed;
 use handroll::{FxHashMap, FxHashSet};
-use radix_mir::{
+use radix_mir_core::{
     MirBinOp, MirBlock, MirBlockId, MirConstant, MirFunction, MirLocalId, MirOperand, MirPlace,
     MirPlaceBase, MirProjection, MirStatementKind, MirTerminatorKind, MirUnOp, MirValue,
     MirValueId, MirValueKind,

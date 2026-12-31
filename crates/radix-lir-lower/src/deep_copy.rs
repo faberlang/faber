@@ -21,7 +21,7 @@ use radix_lir::{
     Block, BlockHint, BlockId, CmpOp, Constant, ConvertOp, FuncId, Function, Inst, IntBinOp,
     MemFlags, Op, Sig, Term, Ty, ValId,
 };
-use radix_mir::{
+use radix_mir_core::{
     MirAggregate, MirAggregateFields, MirClosureEnvironment, MirClosureEnvironmentId,
     MirFunctionId, MirOperand, MirPlace, MirType, MirValidationContext,
 };
@@ -93,7 +93,7 @@ pub(crate) fn is_nullable_struct_field(
 /// Compute the physical layout of a nominal struct, honoring a compatible shared MIR layout.
 pub(crate) fn build_struct_physical_layout(
     def: DefId,
-    shared: Option<&radix_mir::MirStructLayout>,
+    shared: Option<&radix_mir_core::MirStructLayout>,
     resolved_fields: Vec<(radix_lexer::Symbol, ValueRepr)>,
     context: &str,
 ) -> Result<ValueRepr, LowerError> {
@@ -152,7 +152,7 @@ pub(crate) fn build_struct_physical_layout(
 
 /// Compute `shared_layout_compatible` for a nominal struct layout.
 pub(crate) fn shared_layout_compatible(
-    shared: &radix_mir::MirStructLayout,
+    shared: &radix_mir_core::MirStructLayout,
     fields: &[(radix_lexer::Symbol, ValueRepr)],
 ) -> bool {
     shared.fields.len() == fields.len()
@@ -460,7 +460,7 @@ fn physical_fully_covers_bytes(layout: &PhysicalLayout) -> bool {
 fn named_fields_cover_layout(
     layout: &PhysicalLayout,
     fields: &[crate::layout::FieldLayout],
-    named: &[radix_mir::MirNamedOperand],
+    named: &[radix_mir_core::MirNamedOperand],
 ) -> bool {
     let mut seen = HashSet::with_capacity(named.len());
     let mut entries = Vec::with_capacity(named.len());

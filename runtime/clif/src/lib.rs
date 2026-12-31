@@ -68,7 +68,7 @@ mod tensor_topk;
 // to the Magnus this crate already includes, keeping the crate-direction law
 // (runtime reaches crates/ only via radix-abi / faber-leaf cargo edges).
 pub(crate) mod float_sum {
-    include!("../../../crates/radix-mir/src/float_sum.rs");
+    include!("../../../crates/radix-mir-core/src/float_sum.rs");
     mod handroll {
         pub use crate::magnus::Magnus;
     }

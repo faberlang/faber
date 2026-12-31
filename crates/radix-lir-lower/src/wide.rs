@@ -13,7 +13,7 @@ use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, refuse
 use radix_lir::{
     AlignFact, Block, CmpOp, Constant, ConvertOp, Inst, MemFlags, Op, TrapKind, Ty, ValId,
 };
-use radix_mir::{
+use radix_mir_core::{
     MirBinOp, MirConstant, MirConversion, MirOperand, MirPlace, MirUnOp, MirValue, MirValueKind,
 };
 use radix_types::{NumericWidth, Primitive, Type};
@@ -735,7 +735,7 @@ impl FnLowerer<'_> {
     fn peek_wide_spec(
         &self,
         op: &MirOperand,
-        block_vals: &std::collections::HashMap<radix_mir::MirValueId, LoweredValue>,
+        block_vals: &std::collections::HashMap<radix_mir_core::MirValueId, LoweredValue>,
     ) -> Option<WideLimbsSpec> {
         match self.peek_operand_repr(op, block_vals)? {
             ValueRepr::Physical(layout) => wide_spec(&layout),
@@ -975,7 +975,7 @@ impl FnLowerer<'_> {
         let slot = site
             .slot
             .and_then(|sym| self.interner.map(|interner| interner.resolve(sym)));
-        let mut suffix = radix_mir::store_trap::store_trap_suffix(site, slot, marker, false);
+        let mut suffix = radix_mir_core::store_trap::store_trap_suffix(site, slot, marker, false);
         if trapping {
             suffix.push_str(" (integer overflow)");
         }

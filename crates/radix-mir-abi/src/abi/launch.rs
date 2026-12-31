@@ -285,30 +285,7 @@ impl MirKernelOffsetMode {
     }
 }
 
-/// Shader stage used for reflected entry identity and per-entry resource visibility.
-///
-/// Each value denotes one stage, not a bitmask combining several stages.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum MirKernelShaderStage {
-    /// Compute entry executed through a workgroup dispatch.
-    Compute,
-    /// Vertex entry producing positions and optional varyings for a draw.
-    Vertex,
-    /// Fragment entry consuming varyings and producing render-target outputs.
-    Fragment,
-}
-
-impl MirKernelShaderStage {
-    /// Return the canonical lowercase descriptor spelling without allocation.
-    #[must_use]
-    pub fn spelling(self) -> &'static str {
-        match self {
-            Self::Compute => "compute",
-            Self::Vertex => "vertex",
-            Self::Fragment => "fragment",
-        }
-    }
-}
+pub use radix_mir_core::MirKernelShaderStage;
 
 /// Supported reflected vertex attribute formats, each made of 32-bit floating-point components.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

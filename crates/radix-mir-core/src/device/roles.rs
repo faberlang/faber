@@ -269,6 +269,15 @@ pub struct MirDeviceContext {
 }
 
 impl MirDeviceContext {
+    /// Consume explicit function-ID roles directly without definition or metadata tables.
+    #[must_use]
+    pub fn from_function_roles(roles_by_function: FxHashMap<MirFunctionId, MirDeviceRole>) -> Self {
+        Self {
+            by_function_id: roles_by_function,
+            ..Self::default()
+        }
+    }
+
     /// Consume definition roles without attaching a program or supplying explicit metadata. Empty
     /// input yields an empty context; source-derived functions still resolve by definition.
     #[must_use]

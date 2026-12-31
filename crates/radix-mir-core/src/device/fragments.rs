@@ -223,7 +223,3 @@ fn is_device_callee(callee: &MirCallee, program: &MirProgram, device: &MirDevice
         MirCallee::Closure(_) | MirCallee::Value(_) => false,
     }
 }
-
-#[cfg(test)]
-#[path = "fragments_test.rs"]
-mod tests;

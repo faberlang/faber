@@ -8,7 +8,7 @@
 use cranelift_codegen::ir::Block;
 use cranelift_frontend::Variable;
 use handroll::FxHashMap;
-use radix_mir::MirLiftOp;
+use radix_mir_core::MirLiftOp;
 use radix_types::{NumericWidth, Primitive};
 use std::rc::Rc;
 
@@ -1310,10 +1310,10 @@ impl KernelLowerer<'_, '_> {
                 let native_f32 = (matches!(
                     intrinsic,
                     MirIntrinsic::TensorLift(
-                        radix_mir::MirLiftOp::Add
-                            | radix_mir::MirLiftOp::Sub
-                            | radix_mir::MirLiftOp::Mul
-                            | radix_mir::MirLiftOp::Div
+                        radix_mir_core::MirLiftOp::Add
+                            | radix_mir_core::MirLiftOp::Sub
+                            | radix_mir_core::MirLiftOp::Mul
+                            | radix_mir_core::MirLiftOp::Div
                     )
                 ) && rounds_f32(self.types, *element))
                     || fma_carrier == Some(super::Carrier::F32);
@@ -1342,13 +1342,21 @@ impl KernelLowerer<'_, '_> {
                 }
                 let binary = match intrinsic {
                     MirIntrinsic::Collection(MirCollectionOp::TensorAdd)
-                    | MirIntrinsic::TensorLift(radix_mir::MirLiftOp::Add) => Some(MirBinOp::Add),
+                    | MirIntrinsic::TensorLift(radix_mir_core::MirLiftOp::Add) => {
+                        Some(MirBinOp::Add)
+                    }
                     MirIntrinsic::Collection(MirCollectionOp::TensorSub)
-                    | MirIntrinsic::TensorLift(radix_mir::MirLiftOp::Sub) => Some(MirBinOp::Sub),
+                    | MirIntrinsic::TensorLift(radix_mir_core::MirLiftOp::Sub) => {
+                        Some(MirBinOp::Sub)
+                    }
                     MirIntrinsic::Collection(MirCollectionOp::TensorMul)
-                    | MirIntrinsic::TensorLift(radix_mir::MirLiftOp::Mul) => Some(MirBinOp::Mul),
+                    | MirIntrinsic::TensorLift(radix_mir_core::MirLiftOp::Mul) => {
+                        Some(MirBinOp::Mul)
+                    }
                     MirIntrinsic::Collection(MirCollectionOp::TensorDiv)
-                    | MirIntrinsic::TensorLift(radix_mir::MirLiftOp::Div) => Some(MirBinOp::Div),
+                    | MirIntrinsic::TensorLift(radix_mir_core::MirLiftOp::Div) => {
+                        Some(MirBinOp::Div)
+                    }
                     _ => None,
                 };
                 let value = if let Some(op) = binary {

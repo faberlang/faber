@@ -8,7 +8,7 @@ use radix_sexp::sexp::{self, Sexp, SexpError};
 pub mod serde_codec;
 
 /// Version of the MIR S-expression envelope understood by this crate.
-pub const SCHEMA_VERSION: u64 = 2;
+pub const SCHEMA_VERSION: u64 = radix_mir_core::MIR_SEXP_SCHEMA_VERSION;
 
 /// Failure to read the MIR envelope, before decoding its payload.
 #[derive(Debug, Clone, PartialEq, Eq)]

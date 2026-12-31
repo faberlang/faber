@@ -15,7 +15,7 @@ use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, Value, condcode
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{FuncId, Linkage};
 use radix_lexer::Span;
-use radix_mir::{
+use radix_mir_core::{
     MirBlock, MirBlockId, MirConversion, MirConversionFlavor, MirFunction, MirFunctionId,
     MirIntrinsic, MirLocal, MirLocalId, MirOperand, MirParam, MirParamMode, MirPlace, MirPlaceBase,
     MirRuntimeCall, MirStatement, MirStatementKind, MirTemp, MirTempId, MirTerminator,

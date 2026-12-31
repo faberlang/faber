@@ -13,8 +13,8 @@
 
 use handroll::{FxHashMap, FxHashSet};
 use radix_lexer::Symbol;
-use radix_mir::visit::{MirVisitor, terminator_successors, walk_operand, walk_place};
-use radix_mir::{
+use radix_mir_core::visit::{MirVisitor, terminator_successors, walk_operand, walk_place};
+use radix_mir_core::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBlock, MirBlockId,
     MirCallee, MirFunction, MirIntrinsic, MirLocalId, MirOperand, MirPlace, MirPlaceBase,
     MirProjection, MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind, MirType,
@@ -630,10 +630,10 @@ impl MirVisitor for CarrierUseValidator<'_> {
             self.fail(PointRejectReason::ClosureCapture);
             return;
         }
-        radix_mir::visit::walk_stmt(self, stmt);
+        radix_mir_core::visit::walk_stmt(self, stmt);
     }
 
-    fn visit_runtime_call(&mut self, call: &radix_mir::MirRuntimeCall) {
+    fn visit_runtime_call(&mut self, call: &radix_mir_core::MirRuntimeCall) {
         if self.error.is_some() {
             return;
         }
@@ -648,7 +648,7 @@ impl MirVisitor for CarrierUseValidator<'_> {
                 return;
             }
         }
-        radix_mir::visit::walk_runtime_call(self, call);
+        radix_mir_core::visit::walk_runtime_call(self, call);
     }
 
     fn visit_value(&mut self, value: &MirValue) {
@@ -666,7 +666,7 @@ impl MirVisitor for CarrierUseValidator<'_> {
                 return;
             }
         }
-        radix_mir::visit::walk_value(self, value);
+        radix_mir_core::visit::walk_value(self, value);
     }
 
     fn visit_callee(&mut self, callee: &MirCallee) {
@@ -684,7 +684,7 @@ impl MirVisitor for CarrierUseValidator<'_> {
                 return;
             }
         }
-        radix_mir::visit::walk_callee(self, callee);
+        radix_mir_core::visit::walk_callee(self, callee);
     }
 
     fn visit_place(&mut self, place: &MirPlace) {

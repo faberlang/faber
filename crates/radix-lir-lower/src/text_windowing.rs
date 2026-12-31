@@ -16,7 +16,7 @@ use radix_lir::{
     BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, Inst, MemFlags, Op, Term, TrapKind, Ty,
     ValId,
 };
-use radix_mir::{MirOperand, MirPlace, MirType};
+use radix_mir_core::{MirOperand, MirPlace, MirType};
 use radix_runtime_contract::trap::text::INTEGER_INDEX_OUT_OF_RANGE;
 
 /// Continuation returned when a projection either terminates as a [`ResolvedPlace`]

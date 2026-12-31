@@ -5,7 +5,7 @@
 
 #[cfg(feature = "kir")]
 use radix_kir_lower::kernel_plan::{PlanDim, ScatterAddPlan};
-use radix_mir::MirScalarLayout;
+use radix_mir_core::MirScalarLayout;
 use serde::{Deserialize, Serialize};
 
 /// One literal extent or an extent supplied at launch.

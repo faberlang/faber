@@ -30,7 +30,7 @@
 
 use super::{MapKey, Value};
 use crate::cursor::GeneratorCursor;
-use radix_mir::MirFunctionId;
+use radix_mir_core::MirFunctionId;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;

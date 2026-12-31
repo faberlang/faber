@@ -52,7 +52,7 @@ use radix_lir::{
     BitOp, Block, BlockHint, BlockId, CmpOp, Constant, ConvertOp, ImportId, Inst, IntBinOp,
     MemFlags, Op, Term, Ty, ValId,
 };
-use radix_mir::{MirConversion, MirOperand, MirPlace, MirValueId};
+use radix_mir_core::{MirConversion, MirOperand, MirPlace, MirValueId};
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{FloatFormat, IndexExpr, NumericWidth, Primitive, Type, TypeId};
 use std::collections::HashMap;
@@ -1982,7 +1982,7 @@ impl FnLowerer<'_> {
         );
         let ValueRepr::Physical(layout) = crate::layout::classify_repr_with_channels(
             self.mir_ctx,
-            radix_mir::MirType::semantic(return_ty),
+            radix_mir_core::MirType::semantic(return_ty),
             &self.name,
             self.channel_handles,
         )?

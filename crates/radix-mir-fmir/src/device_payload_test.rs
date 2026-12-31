@@ -312,7 +312,7 @@ fn static_executor_plan() -> radix_kir_lower::ExecutorPlanExtension {
                 dims: vec![4],
                 strides: vec![1],
                 layout: radix_kir_lower::BindLayout::Flat,
-                grid: radix_mir::MirKernelWorkgroupCount { x: 1, y: 1, z: 1 },
+                grid: radix_mir_abi::MirKernelWorkgroupCount { x: 1, y: 1, z: 1 },
             },
             binds: Vec::new(),
             uniforms: Vec::new(),
@@ -342,7 +342,7 @@ fn runtime_executor_plan_v2() -> radix_kir_lower::device_program_plans::Executor
                 id: radix_kir_lower::BufferId(7),
                 name: "cache_k".to_owned(),
                 role: radix_kir_lower::BufferRole::InOut,
-                storage: radix_mir::MirTensorStorageLayout::DeviceHandle,
+                storage: radix_mir_core::MirTensorStorageLayout::DeviceHandle,
                 lifetime: radix_kir_lower::BufferLifetime::PerProgram,
             },
             dtype: radix_kir_lower::UniformType::F32,
@@ -4002,8 +4002,8 @@ fn sample_scatter_program() -> WireDeviceProgram {
         update_cols: WireScatterExtent::Literal(3),
         result_rows: WireScatterExtent::Literal(4),
         result_cols: WireScatterExtent::Literal(3),
-        ids_layout: radix_mir::MirScalarLayout::U32,
-        element_layout: radix_mir::MirScalarLayout::F32,
+        ids_layout: radix_mir_core::MirScalarLayout::U32,
+        element_layout: radix_mir_core::MirScalarLayout::F32,
     });
     program.kernels[0].resources = vec![
         WireDeviceResource {
@@ -4131,7 +4131,7 @@ fn scatter_add_plan_round_trips_and_admits_on_the_wire() {
     };
     assert_eq!(facts.id_count, WireScatterExtent::Literal(2));
     assert_eq!(facts.update_cols, WireScatterExtent::Literal(3));
-    assert_eq!(facts.ids_layout, radix_mir::MirScalarLayout::U32);
+    assert_eq!(facts.ids_layout, radix_mir_core::MirScalarLayout::U32);
     let bytes =
         encode_binary_image(&binary_image_with_device(Some(section))).expect("encode binary");
     assert!(decode_binary_image(&bytes, TOOLCHAIN).is_ok());
@@ -4179,10 +4179,10 @@ fn scatter_add_runtime_extent_is_refused_because_rank_cannot_be_proven() {
     facts.result_cols = WireScatterExtent::Runtime;
     for resource in &mut program.kernels[0].resources {
         resource.version.shape = None;
-        resource.version.element_count = radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
+        resource.version.element_count = radix_mir_abi::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
     }
     program.results[0].version.shape = None;
-    program.results[0].version.element_count = radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
+    program.results[0].version.element_count = radix_mir_abi::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
     let result = decode_scatter_binary(program);
     assert!(
         result.is_err(),
@@ -4201,7 +4201,7 @@ fn scatter_add_mixed_literal_and_runtime_extents_are_rejected() {
     facts.update_rows = WireScatterExtent::Runtime;
     program.kernels[0].resources[1].version.shape = None;
     program.kernels[0].resources[1].version.element_count =
-        radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
+        radix_mir_abi::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
     assert!(decode_scatter_binary(program).is_err());
 }
 

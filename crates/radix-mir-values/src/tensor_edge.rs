@@ -19,7 +19,7 @@
 
 use radix_hir::DefId;
 use radix_lexer::Span;
-use radix_mir::MirFunctionId;
+use radix_mir_core::MirFunctionId;
 use std::rc::Rc;
 
 use crate::{RunnerError, Value};

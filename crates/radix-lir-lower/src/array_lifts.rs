@@ -20,7 +20,7 @@ use radix_lir::{
     BitOp, Block, CmpOp, Constant, ConvertOp, FloatBinOp, ImportId, Inst, IntBinOp, IntOvfOp,
     MemFlags, Op, TrapKind, Ty, ValId,
 };
-use radix_mir::{MirBinOp, MirCollectionOp, MirOperand, MirPlace, MirType};
+use radix_mir_core::{MirBinOp, MirCollectionOp, MirOperand, MirPlace, MirType};
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{Type, TypeId};
 

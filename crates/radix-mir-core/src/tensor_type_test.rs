@@ -80,7 +80,7 @@ fn tensor_dims_rejects_non_tensor_type() {
 #[test]
 fn dims_product_checked_refuses_runtime_marker_collision() {
     assert_eq!(
-        dims_product_checked(&[Dim::Literal(crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT)]),
+        dims_product_checked(&[Dim::Literal(crate::RUNTIME_SHAPED_ELEMENT_COUNT)]),
         Err(DIM_PRODUCT_RUNTIME_MARKER_COLLISION_MESSAGE)
     );
     assert_eq!(

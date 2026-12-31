@@ -25,7 +25,7 @@ use radix_lir::{
     AlignFact, BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, Inst, MemFlags, Op, Term,
     TrapKind, Ty, ValId,
 };
-use radix_mir::{MirConversion, MirPlace, MirType};
+use radix_mir_core::{MirConversion, MirPlace, MirType};
 use radix_types::{FloatFormat, IntPolicy, Type, TypeId};
 
 const VALUE_SOURCE_LABEL: &str = "valor";
@@ -528,7 +528,8 @@ impl FnLowerer<'_> {
                 let slot = site
                     .slot
                     .and_then(|sym| self.interner.map(|i| i.resolve(sym)));
-                let mut s = radix_mir::store_trap::store_trap_suffix(site, slot, &marker, false);
+                let mut s =
+                    radix_mir_core::store_trap::store_trap_suffix(site, slot, &marker, false);
                 s.push_str(" (integer overflow)");
                 s
             },

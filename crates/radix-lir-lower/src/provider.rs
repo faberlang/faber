@@ -19,7 +19,7 @@ use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, refuse
 use radix_lir::{
     Block, BlockHint, CmpOp, Constant, ConvertOp, Inst, MemFlags, Op, Term, Ty, ValId,
 };
-use radix_mir::{
+use radix_mir_core::{
     KernelModule, MirConstant, MirOperand, MirPlace, MirProvider, MirProviderKind, MirType,
 };
 use radix_runtime_contract::clif_cli::{

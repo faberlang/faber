@@ -37,15 +37,16 @@ mod opaque_map_test;
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
 use radix_lexer::Interner;
-use radix_mir::visit::MirVisitor;
-use radix_mir::{
+use radix_mir_core::visit::MirVisitor;
+use radix_mir_core::{
     MirAggregate, MirAggregateKind, MirBinOp, MirCallee, MirCollectionOp, MirConstant,
     MirConversion, MirDeviceBlockOp, MirEdgePolicy, MirFunction, MirFunctionId,
     MirFunctionSignature, MirIntrinsic, MirLiftOp, MirLocal, MirOperand, MirOptionChainLink,
     MirOptionOp, MirParam, MirPlace, MirProgram, MirProjection, MirProvider, MirProviderKind,
     MirRuntimeCall, MirSermoOp, MirStatement, MirStatementKind, MirTemp, MirTerminator,
-    MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueKind, ValidatedMir,
+    MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueKind,
 };
+use radix_mir_validate::ValidatedMir;
 use radix_types::vocabulary::{CapabilityGap, Lowerability};
 use radix_types::{BitsWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable};
 
@@ -248,7 +249,7 @@ pub struct ClifCapability<'a> {
     sermo_handles: FxHashSet<TypeId>,
     /// Declared types of the visited function's storage slots in declaration order, keyed by
     /// place base. Used for receiver checks that classify an operand through the slot it reads.
-    slot_tys: Vec<(radix_mir::MirPlaceBase, MirType)>,
+    slot_tys: Vec<(radix_mir_core::MirPlaceBase, MirType)>,
     /// Cursor producers whose current body is effect-free and eligible for eager materialization.
     eager_generators: FxHashSet<DefId>,
     /// Failable generator definitions; unstepped (eager) cursor streams over these remain refused.
@@ -257,7 +258,7 @@ pub struct ClifCapability<'a> {
     /// carrier without admitting unrelated tensor construction or collection operations.
     host_tensors: FxHashSet<TypeId>,
     /// Wide temporaries proven to flow directly from a lift into a store.
-    wide_store_tensors: FxHashSet<radix_mir::MirTempId>,
+    wide_store_tensors: FxHashSet<radix_mir_core::MirTempId>,
     /// Object artifacts link `runtime/clif` instead of the JIT embedder bridge, so embedder-only
     /// features (such as custom edge callbacks) remain refused by name.
     object_runtime: bool,
@@ -270,14 +271,14 @@ pub struct ClifCapability<'a> {
     patterns: crate::lower::PatternFacts,
     /// Direct register-matrix slots in the current function. Keep scalar/tensor slots out
     /// of this index so unrelated runtime calls never scan the function's entire slot table.
-    matrix_places: Vec<radix_mir::MirPlaceBase>,
+    matrix_places: Vec<radix_mir_core::MirPlaceBase>,
     /// Result temps of inbound sermo cursors whose values are never read. The MIR loop-lowering
     /// fast path consumes the receiver directly in repeated Receive calls, leaving this marker
     /// temp unused; every cursor result that escapes that shape must remain a named gap.
-    unused_sermo_cursor_temps: FxHashSet<radix_mir::MirTempId>,
+    unused_sermo_cursor_temps: FxHashSet<radix_mir_core::MirTempId>,
     /// Stepped cursor temps of the current function read only by their own walk (see
     /// `lower::stepped_walk_temps`): the shape the resumable-producer lowering takes.
-    stepped_walk_temps: FxHashMap<radix_mir::MirTempId, DefId>,
+    stepped_walk_temps: FxHashMap<radix_mir_core::MirTempId, DefId>,
     /// For every function source: why it cannot run as a resumable producer, or `None`.
     stepped_producers: FxHashMap<DefId, Option<&'static str>>,
     /// Every stored body uses intersection maps only as opaque handles.
@@ -287,7 +288,7 @@ pub struct ClifCapability<'a> {
 /// Collect temporary slots read as operands, excluding statement destinations. A cursor result
 /// temp read by any operation is not the private marker consumed by the inbound-frame loop path.
 #[derive(Default)]
-struct TempOperandUses(FxHashSet<radix_mir::MirTempId>);
+struct TempOperandUses(FxHashSet<radix_mir_core::MirTempId>);
 
 impl MirVisitor for TempOperandUses {
     fn visit_operand(&mut self, operand: &MirOperand) {
@@ -296,13 +297,13 @@ impl MirVisitor for TempOperandUses {
                 self.0.insert(*temp);
             }
             MirOperand::Place(place) => {
-                if let radix_mir::MirPlaceBase::Temp(temp) = &place.base {
+                if let radix_mir_core::MirPlaceBase::Temp(temp) = &place.base {
                     self.0.insert(*temp);
                 }
             }
             MirOperand::Value(_) | MirOperand::Constant(_) => {}
         }
-        radix_mir::visit::walk_operand(self, operand);
+        radix_mir_core::visit::walk_operand(self, operand);
     }
 }
 
@@ -327,7 +328,7 @@ fn sermo_handle_types(program: &MirProgram) -> FxHashSet<TypeId> {
     handles
 }
 
-fn generator_successors(kind: &MirTerminatorKind) -> Option<Vec<radix_mir::MirBlockId>> {
+fn generator_successors(kind: &MirTerminatorKind) -> Option<Vec<radix_mir_core::MirBlockId>> {
     Some(match kind {
         MirTerminatorKind::Return(_) => Vec::new(),
         MirTerminatorKind::Goto(target) => vec![*target],
@@ -349,9 +350,9 @@ fn generator_successors(kind: &MirTerminatorKind) -> Option<Vec<radix_mir::MirBl
 
 fn generator_path_is_acyclic(
     function: &MirFunction,
-    id: radix_mir::MirBlockId,
-    active: &mut FxHashSet<radix_mir::MirBlockId>,
-    done: &mut FxHashSet<radix_mir::MirBlockId>,
+    id: radix_mir_core::MirBlockId,
+    active: &mut FxHashSet<radix_mir_core::MirBlockId>,
+    done: &mut FxHashSet<radix_mir_core::MirBlockId>,
 ) -> bool {
     if done.contains(&id) {
         return true;
@@ -449,7 +450,7 @@ impl MirVisitor for DirectCallees<'_> {
             }
             MirCallee::Closure(_) | MirCallee::Value(_) => {}
         }
-        radix_mir::visit::walk_callee(self, callee);
+        radix_mir_core::visit::walk_callee(self, callee);
     }
 
     /// Treat any function constant as an edge, even when it is stored rather than called.
@@ -457,7 +458,7 @@ impl MirVisitor for DirectCallees<'_> {
         if let MirOperand::Constant(MirConstant::Function(id)) = operand {
             self.found.push(*id);
         }
-        radix_mir::visit::walk_operand(self, operand);
+        radix_mir_core::visit::walk_operand(self, operand);
     }
 
     /// Include intrinsic body and cursor producer edges, as well as ordinary operands.
@@ -470,7 +471,7 @@ impl MirVisitor for DirectCallees<'_> {
         {
             self.found.push(*id);
         }
-        radix_mir::visit::walk_runtime_call(self, call);
+        radix_mir_core::visit::walk_runtime_call(self, call);
     }
 }
 
@@ -494,19 +495,19 @@ pub fn device_reachability_edges(
                 MirCallee::Definition { source, .. } => self.definitions.push(*source),
                 _ => {}
             }
-            radix_mir::visit::walk_callee(self, callee);
+            radix_mir_core::visit::walk_callee(self, callee);
         }
-        fn visit_value(&mut self, value: &radix_mir::MirValue) {
-            if let radix_mir::MirValueKind::Closure(closure) = &value.kind {
+        fn visit_value(&mut self, value: &radix_mir_core::MirValue) {
+            if let radix_mir_core::MirValueKind::Closure(closure) = &value.kind {
                 self.functions.push(closure.function);
             }
-            radix_mir::visit::walk_value(self, value);
+            radix_mir_core::visit::walk_value(self, value);
         }
         fn visit_operand(&mut self, operand: &MirOperand) {
             if let MirOperand::Constant(MirConstant::Function(id)) = operand {
                 self.functions.push(*id);
             }
-            radix_mir::visit::walk_operand(self, operand);
+            radix_mir_core::visit::walk_operand(self, operand);
         }
     }
     let mut edges = Edges::default();
@@ -617,7 +618,7 @@ pub fn reachable_from_entries_with_device(
 fn wide_store_tensors(
     types: &TypeTable,
     function: &MirFunction,
-) -> FxHashSet<radix_mir::MirTempId> {
+) -> FxHashSet<radix_mir_core::MirTempId> {
     let is_wide = |ty: MirType| match types.get(ty.semantic_id()) {
         Type::Tensor(element, _) => crate::lower::is_wide_tensor_element(types, *element),
         _ => false,
@@ -646,7 +647,7 @@ fn wide_store_tensors(
                 else {
                     return false;
                 };
-                if place.base != radix_mir::MirPlaceBase::Temp(temp.id)
+                if place.base != radix_mir_core::MirPlaceBase::Temp(temp.id)
                     || !place.projections.is_empty()
                     || call.return_ty != temp.ty
                     || !matches!(
@@ -827,7 +828,7 @@ impl<'a> ClifCapability<'a> {
             return false;
         };
         let base = match receiver {
-            MirOperand::Temp(id) => radix_mir::MirPlaceBase::Temp(*id),
+            MirOperand::Temp(id) => radix_mir_core::MirPlaceBase::Temp(*id),
             MirOperand::Place(place) if place.projections.is_empty() => place.base.clone(),
             _ => return false,
         };
@@ -1101,7 +1102,8 @@ impl<'a> ClifCapability<'a> {
             // Register matrices are row-major lists addressed by literal cells; a shape that is
             // not two literal axes has no list extent to lower.
             Type::Matrix(element, shape) => {
-                if radix_mir::matrix_shape::literal_matrix_shape(*shape, self.types).is_none() {
+                if radix_mir_core::matrix_shape::literal_matrix_shape(*shape, self.types).is_none()
+                {
                     Some(gap_not_yet!(
                         "matrix_non_literal_shape",
                         "matrix non-literal shape"
@@ -1487,7 +1489,7 @@ impl<'a> ClifCapability<'a> {
     /// Share the scalar and open-data allowlists without accepting arbitrary runtime intrinsics.
     fn supported_conversion(&self, intrinsic: &MirIntrinsic) -> bool {
         if let MirIntrinsic::Convert(conversion) = intrinsic
-            && conversion.flavor == radix_mir::MirConversionFlavor::Shaped
+            && conversion.flavor == radix_mir_core::MirConversionFlavor::Shaped
         {
             return crate::lower::shaped_conversion::supported(self.types, conversion);
         }
@@ -2057,18 +2059,18 @@ impl MirVisitor for ClifCapability<'_> {
         self.slot_tys = function
             .params
             .iter()
-            .map(|p| (radix_mir::MirPlaceBase::Local(p.local), p.ty))
+            .map(|p| (radix_mir_core::MirPlaceBase::Local(p.local), p.ty))
             .chain(
                 function
                     .locals
                     .iter()
-                    .map(|p| (radix_mir::MirPlaceBase::Local(p.id), p.ty)),
+                    .map(|p| (radix_mir_core::MirPlaceBase::Local(p.id), p.ty)),
             )
             .chain(
                 function
                     .temps
                     .iter()
-                    .map(|p| (radix_mir::MirPlaceBase::Temp(p.id), p.ty)),
+                    .map(|p| (radix_mir_core::MirPlaceBase::Temp(p.id), p.ty)),
             )
             .collect();
         self.matrix_places = self
@@ -2105,7 +2107,7 @@ impl MirVisitor for ClifCapability<'_> {
                 {
                     return None;
                 }
-                let radix_mir::MirPlaceBase::Temp(temp) = destination.base else {
+                let radix_mir_core::MirPlaceBase::Temp(temp) = destination.base else {
                     return None;
                 };
                 (!cursor_uses.0.contains(&temp)).then_some(temp)
@@ -2167,7 +2169,7 @@ impl MirVisitor for ClifCapability<'_> {
         if let Some(error_ty) = function.error_ty {
             self.check_type(error_ty);
         }
-        radix_mir::visit::walk_function(self, function);
+        radix_mir_core::visit::walk_function(self, function);
     }
 
     /// A sermo cursor's handle-backed `List` carrier is valid only for the direct inbound-loop
@@ -2182,7 +2184,7 @@ impl MirVisitor for ClifCapability<'_> {
         {
             let direct_pull = destination.as_ref().is_some_and(|place| {
                 place.projections.is_empty()
-                    && matches!(place.base, radix_mir::MirPlaceBase::Temp(temp)
+                    && matches!(place.base, radix_mir_core::MirPlaceBase::Temp(temp)
                         if self.unused_sermo_cursor_temps.contains(&temp))
             });
             if !direct_pull {
@@ -2210,7 +2212,7 @@ impl MirVisitor for ClifCapability<'_> {
             } else if stream.stepped && !self.eager_generators.contains(&stream.callee) {
                 let walk = destination.as_ref().is_some_and(|place| {
                     place.projections.is_empty()
-                        && matches!(place.base, radix_mir::MirPlaceBase::Temp(temp)
+                        && matches!(place.base, radix_mir_core::MirPlaceBase::Temp(temp)
                             if self.stepped_walk_temps.get(&temp) == Some(&stream.callee))
                 });
                 if walk {
@@ -2231,7 +2233,7 @@ impl MirVisitor for ClifCapability<'_> {
                 }
             }
         }
-        radix_mir::visit::walk_stmt(self, statement);
+        radix_mir_core::visit::walk_stmt(self, statement);
     }
 
     /// Check access-mode ABI hazards separately from whether the value has a carrier.
@@ -2298,7 +2300,7 @@ impl MirVisitor for ClifCapability<'_> {
         {
             self.record(gap_not_yet!("bit_operation", "bit operation"));
         }
-        radix_mir::visit::walk_value(self, value);
+        radix_mir_core::visit::walk_value(self, value);
     }
 
     /// Constants can need a refusal independent of their destination's declared type.
@@ -2316,7 +2318,7 @@ impl MirVisitor for ClifCapability<'_> {
                 "optional parameter omission"
             ));
         }
-        radix_mir::visit::walk_operand(self, operand);
+        radix_mir_core::visit::walk_operand(self, operand);
     }
 
     /// Record one gap for an unsupported projection chain, then inspect its index operands.
@@ -2344,7 +2346,7 @@ impl MirVisitor for ClifCapability<'_> {
         {
             self.record(gap_not_yet!("place_projection", "place projection"));
         }
-        radix_mir::visit::walk_place(self, place);
+        radix_mir_core::visit::walk_place(self, place);
     }
 
     /// Apply named exceptional refusals before broader family-level admission rules.
@@ -2387,7 +2389,7 @@ impl MirVisitor for ClifCapability<'_> {
                     "b64 to u64 conversion"
                 ));
             }
-            radix_mir::visit::walk_runtime_call(self, call);
+            radix_mir_core::visit::walk_runtime_call(self, call);
             return;
         }
         // A store carries its own narrowing policy. Admitting its supported source/target
@@ -2397,7 +2399,7 @@ impl MirVisitor for ClifCapability<'_> {
             && self.type_gap(conversion.source_ty).is_none()
             && self.type_gap(conversion.target_ty).is_none()
         {
-            radix_mir::visit::walk_runtime_call(self, call);
+            radix_mir_core::visit::walk_runtime_call(self, call);
             return;
         }
         // A provider call is a host delegation this target has no implementation route for;
@@ -2406,11 +2408,11 @@ impl MirVisitor for ClifCapability<'_> {
         // The `processus::argv` kernel provider is served by either the runtime or the device
         // bridge from the captured program arguments, as the interpreter does.
         let process_argv = matches!(&call.intrinsic, MirIntrinsic::Provider(provider)
-            if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Process)
+            if provider.kind == MirProviderKind::Kernel(radix_mir_core::KernelModule::Process)
                 && self.interner.is_some_and(|interner| interner.resolve(provider.name) == "argv"));
         let native_cli = self.object_runtime
             && matches!(&call.intrinsic, MirIntrinsic::Provider(provider)
-            if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Process)
+            if provider.kind == MirProviderKind::Kernel(radix_mir_core::KernelModule::Process)
                 && provider.module.is_empty()
                 && self.interner.is_some_and(|interner| {
                     matches!(
@@ -2431,11 +2433,11 @@ impl MirVisitor for ClifCapability<'_> {
                 None => "runtime call Provider".to_owned(),
             };
             self.record(gap_not_yet!("provider_call", shape));
-            radix_mir::visit::walk_runtime_call(self, call);
+            radix_mir_core::visit::walk_runtime_call(self, call);
             return;
         }
         if process_argv || native_cli {
-            radix_mir::visit::walk_runtime_call(self, call);
+            radix_mir_core::visit::walk_runtime_call(self, call);
             return;
         }
         if matches!(
@@ -2449,13 +2451,13 @@ impl MirVisitor for ClifCapability<'_> {
         ) && call.args.first().is_some_and(|operand| match operand {
             MirOperand::Temp(id) => self
                 .matrix_places
-                .contains(&radix_mir::MirPlaceBase::Temp(*id)),
+                .contains(&radix_mir_core::MirPlaceBase::Temp(*id)),
             MirOperand::Place(place) if place.projections.is_empty() => {
                 self.matrix_places.contains(&place.base)
             }
             _ => false,
         }) {
-            radix_mir::visit::walk_runtime_call(self, call);
+            radix_mir_core::visit::walk_runtime_call(self, call);
             return;
         }
         if self.object_runtime
@@ -2467,7 +2469,7 @@ impl MirVisitor for ClifCapability<'_> {
             self.record(Gap::Policy(
                 "tensor edge custom policy (unavailable on clif object runtime)".to_owned(),
             ));
-            radix_mir::visit::walk_runtime_call(self, call);
+            radix_mir_core::visit::walk_runtime_call(self, call);
             return;
         }
         // The host row bridge preserves the interpreter's completed-cell policy for
@@ -2483,7 +2485,7 @@ impl MirVisitor for ClifCapability<'_> {
             self.record(Gap::Policy(
                 "tensor sum axis requires rank-2 f32/f64 tensors".to_owned(),
             ));
-            radix_mir::visit::walk_runtime_call(self, call);
+            radix_mir_core::visit::walk_runtime_call(self, call);
             return;
         }
         // Bridge-backed device operations: the tensor collection operations, a byte image decoded
@@ -2699,7 +2701,7 @@ impl MirVisitor for ClifCapability<'_> {
                     if crate::abi::project_shape_size(expression, &call.args)
                         .is_some_and(|(expression, _)| crate::abi::encode_shape_size(&expression).is_some()));
             if admitted {
-                radix_mir::visit::walk_runtime_call(self, call);
+                radix_mir_core::visit::walk_runtime_call(self, call);
                 return;
             }
         }
@@ -2713,7 +2715,7 @@ impl MirVisitor for ClifCapability<'_> {
             MirIntrinsic::DeviceBlock(op)
                 if self.device.is_some() || !matches!(op, MirDeviceBlockOp::Enter { omnia: true, .. })
         ) {
-            radix_mir::visit::walk_runtime_call(self, call);
+            radix_mir_core::visit::walk_runtime_call(self, call);
             return;
         }
         // Conversation-to-value conversion is materialization, not ordinary scalar display.
@@ -2767,12 +2769,12 @@ impl MirVisitor for ClifCapability<'_> {
             )
             || matches!(&call.intrinsic, MirIntrinsic::Collection(op) if Self::supported_collection(*op))
         {
-            radix_mir::visit::walk_runtime_call(self, call);
+            radix_mir_core::visit::walk_runtime_call(self, call);
             return;
         }
         let name = self.intrinsic_name(&call.intrinsic);
         self.record(gap_not_yet!("runtime_call", format!("runtime call {name}")));
-        radix_mir::visit::walk_runtime_call(self, call);
+        radix_mir_core::visit::walk_runtime_call(self, call);
     }
 
     /// Classify construction policy independently of the field operands it contains.
@@ -2780,7 +2782,7 @@ impl MirVisitor for ClifCapability<'_> {
         if let Some(gap) = self.aggregate_gap(&aggregate.kind) {
             self.record(gap);
         }
-        radix_mir::visit::walk_aggregate(self, aggregate);
+        radix_mir_core::visit::walk_aggregate(self, aggregate);
     }
 
     /// Refuse a definition call unless some body in the whole program owns that source ID.
@@ -2795,7 +2797,7 @@ impl MirVisitor for ClifCapability<'_> {
             }
             MirCallee::Function(_) | MirCallee::Closure(_) | MirCallee::Value(_) => {}
         }
-        radix_mir::visit::walk_callee(self, callee);
+        radix_mir_core::visit::walk_callee(self, callee);
     }
 
     /// Retain alternate-exit call/return forms, but refuse the device thread-return marker.
@@ -2810,7 +2812,7 @@ impl MirVisitor for ClifCapability<'_> {
             | MirTerminatorKind::Switch { .. }
             | MirTerminatorKind::Unreachable => {}
         }
-        radix_mir::visit::walk_terminator(self, terminator);
+        radix_mir_core::visit::walk_terminator(self, terminator);
     }
 }
 
@@ -2845,7 +2847,7 @@ pub fn sermo_opened_routes_in(
     interner: &Interner,
     reachable: Option<&FxHashSet<MirFunctionId>>,
 ) -> Vec<String> {
-    use radix_mir::{MirConstant, MirOperand, MirStatementKind};
+    use radix_mir_core::{MirConstant, MirOperand, MirStatementKind};
 
     let mut routes: Vec<String> = Vec::new();
     let mut seen: FxHashSet<String> = FxHashSet::default();
@@ -3062,7 +3064,7 @@ mod generator_materialization_tests {
     fn generator(
         return_ty: MirType,
         terminator: MirTerminatorKind,
-        statements: Vec<radix_mir::MirStatement>,
+        statements: Vec<radix_mir_core::MirStatement>,
         error_ty: Option<MirType>,
     ) -> MirFunction {
         MirFunction {
@@ -3072,10 +3074,10 @@ mod generator_materialization_tests {
             params: Vec::new(),
             locals: Vec::new(),
             temps: Vec::new(),
-            blocks: vec![radix_mir::MirBlock {
-                id: radix_mir::MirBlockId(0),
+            blocks: vec![radix_mir_core::MirBlock {
+                id: radix_mir_core::MirBlockId(0),
                 statements,
-                terminator: radix_mir::MirTerminator {
+                terminator: radix_mir_core::MirTerminator {
                     kind: terminator,
                     span: Span::default(),
                 },
@@ -3102,8 +3104,8 @@ mod generator_materialization_tests {
             number,
             MirTerminatorKind::Branch {
                 condition: MirOperand::Constant(MirConstant::Bool(true)),
-                then_block: radix_mir::MirBlockId(0),
-                else_block: radix_mir::MirBlockId(0),
+                then_block: radix_mir_core::MirBlockId(0),
+                else_block: radix_mir_core::MirBlockId(0),
             },
             Vec::new(),
             None,
@@ -3121,10 +3123,10 @@ mod generator_materialization_tests {
         let effectful = generator(
             number,
             MirTerminatorKind::Return(None),
-            vec![radix_mir::MirStatement {
+            vec![radix_mir_core::MirStatement {
                 kind: MirStatementKind::Call {
                     destination: None,
-                    callee: radix_mir::MirCallee::Function(MirFunctionId(1)),
+                    callee: radix_mir_core::MirCallee::Function(MirFunctionId(1)),
                     args: vec![MirOperand::Constant(MirConstant::String(
                         radix_lexer::Symbol(0),
                     ))],

@@ -12,7 +12,7 @@ use radix_lir::{
     Block, BlockHint, BlockId, CmpOp, Constant, ConvertOp, Inst, IntBinOp, MemFlags, Op, Term,
     TrapKind, Ty, ValId,
 };
-use radix_mir::{
+use radix_mir_core::{
     MirCallee, MirConversion, MirIntrinsic, MirLocalId, MirOperand, MirPlace, MirProgram,
     MirSermoOp, MirStatementKind, MirTempId, MirTerminatorKind, MirValidationContext, MirValueKind,
 };
@@ -76,8 +76,8 @@ fn operand_ty_from_maps(
 ) -> Option<TypeId> {
     match op {
         MirOperand::Place(place) if place.projections.is_empty() => match place.base {
-            radix_mir::MirPlaceBase::Local(id) => local_tys.get(&id).copied(),
-            radix_mir::MirPlaceBase::Temp(id) => temp_tys.get(&id).copied(),
+            radix_mir_core::MirPlaceBase::Local(id) => local_tys.get(&id).copied(),
+            radix_mir_core::MirPlaceBase::Temp(id) => temp_tys.get(&id).copied(),
         },
         MirOperand::Temp(id) => temp_tys.get(id).copied(),
         _ => None,
@@ -95,7 +95,7 @@ pub(crate) fn collect_channel_handle_types_impl(
     ctx: &MirValidationContext<'_>,
 ) -> HashSet<TypeId> {
     let mut handles = HashSet::new();
-    let mut fn_param_tys: HashMap<radix_mir::MirFunctionId, Vec<TypeId>> = HashMap::new();
+    let mut fn_param_tys: HashMap<radix_mir_core::MirFunctionId, Vec<TypeId>> = HashMap::new();
     let mut fn_maps = Vec::with_capacity(program.functions.len());
 
     let maybe_insert = |handles: &mut HashSet<TypeId>, ty: TypeId| {
@@ -211,8 +211,8 @@ pub(crate) fn collect_channel_handle_types_impl(
                                 && handles.contains(&sp)
                             {
                                 let dst_ty = match place.base {
-                                    radix_mir::MirPlaceBase::Local(id) => local_tys.get(&id),
-                                    radix_mir::MirPlaceBase::Temp(id) => temp_tys.get(&id),
+                                    radix_mir_core::MirPlaceBase::Local(id) => local_tys.get(&id),
+                                    radix_mir_core::MirPlaceBase::Temp(id) => temp_tys.get(&id),
                                 };
                                 if let Some(&dt) = dst_ty {
                                     add_if_candidate(dt);
@@ -221,7 +221,7 @@ pub(crate) fn collect_channel_handle_types_impl(
                         }
                         MirStatementKind::RuntimeCall {
                             call:
-                                radix_mir::MirRuntimeCall {
+                                radix_mir_core::MirRuntimeCall {
                                     intrinsic: MirIntrinsic::Convert(conv),
                                     ..
                                 },
@@ -453,7 +453,7 @@ impl FnLowerer<'_> {
                 };
                 let dst_repr = crate::layout::classify_repr_with_channels(
                     self.mir_ctx,
-                    radix_mir::MirType::semantic(dst_ty),
+                    radix_mir_core::MirType::semantic(dst_ty),
                     &self.name,
                     self.channel_handles,
                 )?;
@@ -955,7 +955,7 @@ impl FnLowerer<'_> {
         };
         let dst_repr = crate::layout::classify_repr_with_channels(
             self.mir_ctx,
-            radix_mir::MirType::semantic(dst_ty),
+            radix_mir_core::MirType::semantic(dst_ty),
             &self.name,
             self.channel_handles,
         )?;

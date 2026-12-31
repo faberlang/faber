@@ -12,7 +12,7 @@ use crate::tensor::{
 };
 use crate::{Block, BlockCursor, FnLowerer, LowerError, refuse};
 use radix_lir::{BitOp, BlockHint, CmpOp, Constant, ConvertOp, Inst, MemFlags, Op, Term, Ty};
-use radix_mir::{
+use radix_mir_core::{
     MirBinOp, MirCollectionOp, MirConstant, MirIntrinsic, MirLiftOp, MirOperand, MirPlace,
     MirRuntimeCall, MirShapedCompare, MirType, MirUnOp,
 };
@@ -1877,7 +1877,7 @@ impl FnLowerer<'_> {
 
     pub(crate) fn try_lower_tensor_handle_value(
         &mut self,
-        value: &radix_mir::MirValue,
+        value: &radix_mir_core::MirValue,
         repr: &ValueRepr,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
@@ -1885,7 +1885,7 @@ impl FnLowerer<'_> {
         if !matches!(repr, ValueRepr::Handle(HandleKind::Tensor))
             || matches!(
                 value.kind,
-                radix_mir::MirValueKind::Operand(_) | radix_mir::MirValueKind::Closure(_)
+                radix_mir_core::MirValueKind::Operand(_) | radix_mir_core::MirValueKind::Closure(_)
             )
         {
             return Ok(None);
@@ -1896,18 +1896,18 @@ impl FnLowerer<'_> {
 
     pub(crate) fn lower_tensor_handle_value(
         &mut self,
-        value: &radix_mir::MirValue,
+        value: &radix_mir_core::MirValue,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<LoweredValue, LowerError> {
         match &value.kind {
-            radix_mir::MirValueKind::Unary { op, operand } => {
+            radix_mir_core::MirValueKind::Unary { op, operand } => {
                 self.lower_tensor_unary(*op, operand, value.ty, cursor, completed)
             }
-            radix_mir::MirValueKind::Binary { op, lhs, rhs } => {
+            radix_mir_core::MirValueKind::Binary { op, lhs, rhs } => {
                 self.lower_tensor_binary(*op, lhs, rhs, value.ty, cursor, completed)
             }
-            radix_mir::MirValueKind::TensorExtent { tensor, axis } => {
+            radix_mir_core::MirValueKind::TensorExtent { tensor, axis } => {
                 self.lower_tensor_extent(tensor, *axis, cursor, completed)
             }
             _ => Err(refuse("non-scalar-value-op", &self.name)),

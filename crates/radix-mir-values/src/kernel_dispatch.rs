@@ -23,7 +23,7 @@
 
 use crate::{RunnerError, Value};
 use radix_lexer::Span;
-use radix_mir::MirFunctionId;
+use radix_mir_core::MirFunctionId;
 use std::cell::RefCell;
 use std::fmt;
 use std::ops::Range;

@@ -167,7 +167,7 @@ impl FunctionLower<'_, '_> {
         &mut self,
         current: Value,
         current_rep: Rep,
-        environment: radix_mir::MirClosureEnvironmentId,
+        environment: radix_mir_core::MirClosureEnvironmentId,
         source: radix_hir::DefId,
     ) -> Lowered<Option<Value>> {
         if current_rep != Rep::Record {
@@ -206,14 +206,14 @@ impl FunctionLower<'_, '_> {
         &mut self,
         current: Value,
         current_rep: Rep,
-        part: radix_mir::MirComplexPart,
+        part: radix_mir_core::MirComplexPart,
     ) -> Lowered<Option<Value>> {
         if current_rep != Rep::Complex {
             return Err(Decline::new("complex part of a non-complex"));
         }
         let sym = match part {
-            radix_mir::MirComplexPart::Real => &abi::COMPLEX_RE,
-            radix_mir::MirComplexPart::Imag => &abi::COMPLEX_IM,
+            radix_mir_core::MirComplexPart::Real => &abi::COMPLEX_RE,
+            radix_mir_core::MirComplexPart::Imag => &abi::COMPLEX_IM,
         };
         let value = self
             .call_runtime(sym, &[current])?

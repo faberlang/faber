@@ -11,7 +11,7 @@
 
 use cranelift_codegen::ir::types;
 use cranelift_codegen::ir::{InstBuilder, Value};
-use radix_mir::MirLocalId;
+use radix_mir_core::MirLocalId;
 
 use super::abi::PackedArgRepr;
 use super::{BindingFact, KernelLowerer, ParamSeed, SlotKey, cell_carrier, descriptor_flags};

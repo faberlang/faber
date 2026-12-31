@@ -65,13 +65,13 @@ impl FunctionLower<'_, '_> {
                     .complex_float_format(container_ty.semantic_id())
                     .unwrap_or(radix_types::FloatFormat::F64);
                 let (re, im) = match part {
-                    radix_mir::MirComplexPart::Real => {
+                    radix_mir_core::MirComplexPart::Real => {
                         let im = self
                             .call_runtime(&abi::COMPLEX_IM, &[handle])?
                             .ok_or_else(|| Decline::new("complex im read"))?;
                         (value, im)
                     }
-                    radix_mir::MirComplexPart::Imag => {
+                    radix_mir_core::MirComplexPart::Imag => {
                         let re = self
                             .call_runtime(&abi::COMPLEX_RE, &[handle])?
                             .ok_or_else(|| Decline::new("complex re read"))?;

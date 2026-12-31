@@ -179,10 +179,10 @@ fn classify_kernel(types: &TypeTable, program: MirProgram) -> Lowerability {
     let mut validation = MirValidationContext::new(types);
     attach_device_handle_layouts(&mut validation);
     let validated = ValidatedMir::new(program, validation).expect("fixture MIR validates");
-    let device = MirDeviceContext {
-        by_function_id: FxHashMap::from_iter([(MirFunctionId(0), MirDeviceRole::Kernel)]),
-        ..MirDeviceContext::default()
-    };
+    let device = MirDeviceContext::from_function_roles(FxHashMap::from_iter([(
+        MirFunctionId(0),
+        MirDeviceRole::Kernel,
+    )]));
     classify_device_safe(&validated, &device)
 }
 

@@ -8,7 +8,7 @@
 //!
 //! * **Storage**: MIR parameters, locals, and temporaries lower to function-local
 //!   [`radix_lir::StackSlot`]s so arbitrary MIR CFGs stay SSA-valid without phi insertion;
-//!   block-local [`radix_mir::MirValueId`]s stay directly in SSA [`radix_lir::ValId`]s.
+//!   block-local [`radix_mir_core::MirValueId`]s stay directly in SSA [`radix_lir::ValId`]s.
 //! * **Exact-and-fast integer arithmetic**: trapping `i64` `Add`/`Sub`/`Mul` emit native
 //!   [`radix_lir::IntOvfOp`] checks branching to [`radix_lir::BlockHint::Cold`] trap blocks;
 //!   `ModularWord` emits wrapping [`radix_lir::IntBinOp`]; `SaturatingWord` emits
@@ -20,7 +20,7 @@
 //!   store policy on oversized counts (overflow trap or saturate).
 //! * **Multi-return `⇥` error channel**: fallible MIR functions (`error_ty: Some(_)`) lower
 //!   to 2-value [`radix_lir::CallConv::FaberFast`] returns `(payload, err_val)` and
-//!   [`radix_mir::MirTerminatorKind::TryCall`] branches directly on the error lane.
+//!   [`radix_mir_core::MirTerminatorKind::TryCall`] branches directly on the error lane.
 
 use crate::ad_routes::{
     ChannelOrigin, ChannelSlot, collect_channel_handle_types, resolve_ad_handler_targets,
@@ -36,13 +36,14 @@ use radix_lir::{
     StackSlot, Term, TrapKind, Ty, ValId, ValidationError, sexp, validate,
 };
 #[cfg(test)]
-use radix_mir::MirPlaceBase;
-use radix_mir::{
+use radix_mir_core::MirPlaceBase;
+use radix_mir_core::{
     MirBinOp, MirBlockId, MirCallee, MirClosureEnvironment, MirClosureEnvironmentId, MirConstant,
     MirFunction, MirFunctionId, MirLocalId, MirOperand, MirParamMode, MirPlace, MirStatementKind,
     MirTempId, MirTerminatorKind, MirType, MirUnOp, MirValidationContext, MirValue, MirValueId,
-    MirValueKind, ValidatedMir,
+    MirValueKind,
 };
+use radix_mir_validate::ValidatedMir;
 use radix_types::{BitsWidth, FloatPolicy, NumericWidth, Primitive, Type, TypeId, TypeTable};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -116,14 +117,16 @@ struct EntryPrologue<'a> {
 }
 
 fn compute_reachable_functions(
-    program: &radix_mir::MirProgram,
+    program: &radix_mir_core::MirProgram,
     root: MirFunctionId,
     host_roots: impl IntoIterator<Item = MirFunctionId>,
     def_index: &HashMap<DefId, Vec<MirFunctionId>>,
     handler_targets: &HashMap<String, MirFunctionId>,
     interner: Option<&radix_lexer::Interner>,
 ) -> HashSet<MirFunctionId> {
-    use radix_mir::visit::{MirVisitor, walk_callee, walk_operand, walk_runtime_call, walk_value};
+    use radix_mir_core::visit::{
+        MirVisitor, walk_callee, walk_operand, walk_runtime_call, walk_value,
+    };
 
     struct ReachableEdges<'a> {
         def_index: &'a HashMap<DefId, Vec<MirFunctionId>>,
@@ -161,16 +164,16 @@ fn compute_reachable_functions(
             walk_operand(self, operand);
         }
 
-        fn visit_runtime_call(&mut self, call: &radix_mir::MirRuntimeCall) {
-            if let radix_mir::MirIntrinsic::HostLaneLaunch(launch) = &call.intrinsic {
+        fn visit_runtime_call(&mut self, call: &radix_mir_core::MirRuntimeCall) {
+            if let radix_mir_core::MirIntrinsic::HostLaneLaunch(launch) = &call.intrinsic {
                 self.found.push(launch.body);
             }
-            if let radix_mir::MirIntrinsic::CursorStream(stream) = &call.intrinsic
+            if let radix_mir_core::MirIntrinsic::CursorStream(stream) = &call.intrinsic
                 && let Some(ids) = self.def_index.get(&stream.callee)
             {
                 self.found.extend(ids.iter().copied());
             }
-            if matches!(call.intrinsic, radix_mir::MirIntrinsic::ChannelOpen)
+            if matches!(call.intrinsic, radix_mir_core::MirIntrinsic::ChannelOpen)
                 && let [MirOperand::Constant(MirConstant::String(sym))] = call.args.as_slice()
                 && let Some(interner) = self.interner
             {
@@ -1018,7 +1021,7 @@ pub(crate) struct FnLowerer<'a> {
     pub(crate) local_tys: HashMap<MirLocalId, TypeId>,
     pub(crate) temp_tys: HashMap<MirTempId, TypeId>,
     pub(crate) wrapping_temps: HashMap<MirTempId, NumericWidth>,
-    pub(crate) proven_int_ranges: Option<&'a radix_mir::MirFunctionIntRanges>,
+    pub(crate) proven_int_ranges: Option<&'a radix_mir_core::MirFunctionIntRanges>,
     pub(crate) record_field_orders: HashMap<(u8, u32), Vec<radix_lexer::Symbol>>,
     pub(crate) val_reprs: HashMap<MirValueId, ValueRepr>,
     pub(crate) block_val_tys: HashMap<MirValueId, TypeId>,
@@ -1041,7 +1044,7 @@ pub(crate) enum ScalarOverflowTrap<'a> {
 /// Compiler-baked diagnostic metadata for a checked implicit store-overflow trap.
 #[derive(Debug, Clone)]
 pub(crate) struct StoreTrapInfo {
-    /// Raw UTF-8 suffix matching `radix_mir::store_trap::store_trap_suffix` (plus
+    /// Raw UTF-8 suffix matching `radix_mir_core::store_trap::store_trap_suffix` (plus
     /// `" (integer overflow)"` on integer stores).
     pub(crate) suffix: String,
     /// Whether the destination slot is unsigned (controls `UNSIGNED_SLOT_NEGATIVE` note).
@@ -2650,7 +2653,8 @@ fn lower_function(
             if let MirStatementKind::RuntimeCall { call, .. } = &stmt.kind
                 && matches!(
                     call.intrinsic,
-                    radix_mir::MirIntrinsic::ThreadReduce(_) | radix_mir::MirIntrinsic::Scan(_)
+                    radix_mir_core::MirIntrinsic::ThreadReduce(_)
+                        | radix_mir_core::MirIntrinsic::Scan(_)
                 )
             {
                 return Err(refuse(emit::intrinsic_family(&call.intrinsic), &name));
@@ -3210,7 +3214,7 @@ fn lower_function(
                     // shared result-use query used by CLIF and the interpreter before
                     // choosing in-place mutation versus a fresh filled copy.
                     let effective_destination =
-                        if radix_mir::result_use::tensor_fill_result_is_dropped(
+                        if radix_mir_core::result_use::tensor_fill_result_is_dropped(
                             stmt,
                             func,
                             mir_block.id,

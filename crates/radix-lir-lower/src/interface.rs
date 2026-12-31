@@ -14,7 +14,7 @@ use radix_hir::DefId;
 use radix_lir::{
     BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, Inst, MemFlags, Op, Term, Ty, ValId,
 };
-use radix_mir::{MirOperand, MirType, MirValidationContext};
+use radix_mir_core::{MirOperand, MirType, MirValidationContext};
 use radix_types::{NumericWidth, Primitive, Type, TypeId, TypeTable};
 use std::collections::HashSet;
 

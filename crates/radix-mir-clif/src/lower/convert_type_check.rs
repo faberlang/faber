@@ -1,7 +1,7 @@
 //! Runtime membership test emission.
 
 use super::*;
-use radix_mir::MirTypeCheckOp;
+use radix_mir_core::MirTypeCheckOp;
 
 impl FunctionLower<'_, '_> {
     /// Emit a positive or negated runtime type test using `op.ty` in the input type table.

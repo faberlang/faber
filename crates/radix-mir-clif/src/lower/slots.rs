@@ -513,8 +513,8 @@ impl FunctionLower<'_, '_> {
                 if params.len() != args.len() {
                     return Err(Decline::new("applied struct argument count mismatch"));
                 }
-                let mut bindings = radix_mir::MirGenericBindings::default();
-                let mut shapes = radix_mir::generic::MirShapeBindings::default();
+                let mut bindings = radix_mir_core::MirGenericBindings::default();
+                let mut shapes = radix_mir_core::generic::MirShapeBindings::default();
                 for (param, arg) in params.iter().zip(args) {
                     match arg {
                         radix_types::AppliedArg::Type(id) => {
@@ -527,9 +527,9 @@ impl FunctionLower<'_, '_> {
                     }
                 }
                 let index = self.state.existing_type_index.get_or_init(|| {
-                    radix_mir::generic::ExistingTypeIndex::build(self.state.input.types)
+                    radix_mir_core::generic::ExistingTypeIndex::build(self.state.input.types)
                 });
-                radix_mir::generic::instantiate_existing_generic_type_with_index(
+                radix_mir_core::generic::instantiate_existing_generic_type_with_index(
                     self.state.input.types,
                     field_ty,
                     &bindings,
@@ -652,8 +652,8 @@ impl FunctionLower<'_, '_> {
         if params.len() != args.len() {
             return Err(Decline::new("applied enum argument count mismatch"));
         }
-        let mut bindings = radix_mir::MirGenericBindings::default();
-        let mut shapes = radix_mir::generic::MirShapeBindings::default();
+        let mut bindings = radix_mir_core::MirGenericBindings::default();
+        let mut shapes = radix_mir_core::generic::MirShapeBindings::default();
         for (param, arg) in params.iter().zip(args) {
             match arg {
                 radix_types::AppliedArg::Type(id) => {
@@ -665,11 +665,10 @@ impl FunctionLower<'_, '_> {
                 radix_types::AppliedArg::Policy(_) => {}
             }
         }
-        let type_index = self
-            .state
-            .existing_type_index
-            .get_or_init(|| radix_mir::generic::ExistingTypeIndex::build(self.state.input.types));
-        let field_ty = radix_mir::generic::instantiate_existing_generic_type_with_index(
+        let type_index = self.state.existing_type_index.get_or_init(|| {
+            radix_mir_core::generic::ExistingTypeIndex::build(self.state.input.types)
+        });
+        let field_ty = radix_mir_core::generic::instantiate_existing_generic_type_with_index(
             self.state.input.types,
             field_ty,
             &bindings,
@@ -709,7 +708,7 @@ impl FunctionLower<'_, '_> {
                             .ok_or_else(|| Decline::new("mapping point index"))?;
                         Ok(MirType::semantic(fields[index]))
                     }
-                    Type::Tuple(_) => match radix_mir::ty::tuple_index_projection(
+                    Type::Tuple(_) => match radix_mir_core::ty::tuple_index_projection(
                         index,
                         ty,
                         self.state.input.types,
@@ -755,7 +754,7 @@ impl FunctionLower<'_, '_> {
 
     /// Only text, validated built-in fault enums, and unions of those have this projection.
     pub(super) fn message_projection(&self, ty: MirType, name: radix_lexer::Symbol) -> bool {
-        if self.state.input.interner.resolve(name) != radix_mir::HANDLER_MESSAGE_FIELD {
+        if self.state.input.interner.resolve(name) != radix_mir_core::HANDLER_MESSAGE_FIELD {
             return false;
         }
         let is_carrier = |id| match resolve(self.state.input.types, id) {

@@ -29,7 +29,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 use handroll::{FxHashMap, FxHashSet};
 use radix_lexer::Interner;
-use radix_mir::{
+use radix_mir_core::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlockId,
     MirBuiltinEdgePolicy, MirCallee, MirCaptureMode, MirClosureEnvironment,
     MirClosureEnvironmentId, MirCollectionOp, MirConstant, MirConversion, MirDeviceBlockOp,
@@ -555,7 +555,7 @@ pub(crate) fn carrier_param_rep(
 /// Validation must precede `native_carrier_bits`: that helper also rounds invalid
 /// bit counts and does not enforce the signed minimum or maximum.
 fn non_native_scalar_carrier(width: NumericWidth) -> Option<ClType> {
-    radix_mir::non_native_int_width(width)?;
+    radix_mir_core::non_native_int_width(width)?;
     match width.native_carrier_bits()? {
         8 => Some(types::I8),
         16 => Some(types::I16),
@@ -962,7 +962,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             // A packed element or scalar crosses as its widened integer carrier; the K-bit
             // range ruling lives at the tensor cell stores the bridge and the interpreter
             // both check, not in the carrier.
-            width if radix_mir::non_native_int_width(*width).is_some() => Ok(Rep::Int),
+            width if radix_mir_core::non_native_int_width(*width).is_some() => Ok(Rep::Int),
             _ => Err(crate::lower::decline_not_yet!(
                 "sized_integer_value",
                 "sized integer value"
@@ -1126,7 +1126,7 @@ struct ModuleState<'a> {
     /// The same proof gates lowering, including the low-level unclassified entry point.
     opaque_maps_safe: bool,
     /// Shared lazily built lookup index for read-only generic type instantiation against `input.types`.
-    existing_type_index: std::cell::OnceCell<radix_mir::generic::ExistingTypeIndex>,
+    existing_type_index: std::cell::OnceCell<radix_mir_core::generic::ExistingTypeIndex>,
 }
 
 /// Define entry-reachable bodies/value shims, then entry wrappers; return the incipit ID. Requires
@@ -1440,7 +1440,7 @@ fn lower_function_body(
         }
         None => ErrorExit::Infallible,
     };
-    let wrapping_temps = radix_mir::wrapping_store_regions(function, state.input.types)
+    let wrapping_temps = radix_mir_core::wrapping_store_regions(function, state.input.types)
         .into_iter()
         .flat_map(|region| {
             region
@@ -1715,7 +1715,7 @@ impl FunctionLower<'_, '_> {
                 }
                 // MIR inserts result temps even for fill statements. Use the same exhaustive
                 // result-use query as the interpreter before choosing mutation versus copy.
-                if radix_mir::result_use::tensor_fill_result_is_dropped(
+                if radix_mir_core::result_use::tensor_fill_result_is_dropped(
                     statement, function, block.id, index,
                 ) {
                     let mut dropped = statement.clone();
@@ -1862,7 +1862,7 @@ impl FunctionLower<'_, '_> {
         {
             let conversion = MirConversion {
                 store: None,
-                flavor: radix_mir::MirConversionFlavor::Runtime,
+                flavor: radix_mir_core::MirConversionFlavor::Runtime,
                 source_ty,
                 target_ty,
                 params: Vec::new(),

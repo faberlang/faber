@@ -9,7 +9,7 @@ use crate::layout::{HandleKind, ValueRepr};
 use crate::{BlockCursor, FnLowerer, LowerError, refuse};
 use radix_abi::{VALUE_KIND_TEXT, VALUE_KIND_VALOR};
 use radix_lir::{Block, Constant, ConvertOp, Inst, MemFlags, Op, Ty};
-use radix_mir::{MirAggregateFields, MirAggregateItem, MirOperand, MirPlace};
+use radix_mir_core::{MirAggregateFields, MirAggregateItem, MirOperand, MirPlace};
 
 impl<'a> FnLowerer<'a> {
     /// Lower an `Array` aggregate directly into a boxed `HandleKind::Value` list.

@@ -4,7 +4,7 @@ use super::{CodecError, DocumentError, ValidatedDocumentError, from_sexp, to_sex
 use radix_sexp::sexp::Sexp;
 
 /// Schema of MIR documents that embed the validation arenas.
-pub const ARENA_SCHEMA_VERSION: u64 = 5;
+pub const ARENA_SCHEMA_VERSION: u64 = radix_mir_core::MIR_ARENA_SCHEMA_VERSION;
 
 /// Borrowed schema-5 MIR document snapshot suitable for direct binary serde encoding
 /// (such as `postcard`) without going through an S-expression intermediate representation.

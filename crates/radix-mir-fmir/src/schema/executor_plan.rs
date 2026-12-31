@@ -264,7 +264,7 @@ impl WireExecutorPlan {
 
 /// Payload ABI version accepted for records carrying explicit runtime binding facts.
 ///
-/// Tracks `radix_mir::EXECUTOR_PLAN_RUNTIME_BIND_ABI_VERSION`. It is not the outer FMIR
+/// Tracks `radix_mir_core::EXECUTOR_PLAN_RUNTIME_BIND_ABI_VERSION`. It is not the outer FMIR
 /// section version, even though their current numbers agree. Static selections never
 /// acquire runtime meaning merely because a section version changes.
 pub const EXECUTOR_PLAN_V2_VERSION: u16 = 2;
@@ -560,12 +560,12 @@ fn wire_buffer_role(role: radix_kir_lower::BufferRole) -> WireBufferRole {
 
 /// Preserve every storage marker without claiming that the consuming backend can execute it.
 #[cfg(feature = "kir")]
-fn wire_storage_layout(storage: radix_mir::MirTensorStorageLayout) -> WireStorageLayout {
+fn wire_storage_layout(storage: radix_mir_core::MirTensorStorageLayout) -> WireStorageLayout {
     match storage {
-        radix_mir::MirTensorStorageLayout::HostOwned => WireStorageLayout::HostOwned,
-        radix_mir::MirTensorStorageLayout::DeviceHandle => WireStorageLayout::DeviceHandle,
+        radix_mir_core::MirTensorStorageLayout::HostOwned => WireStorageLayout::HostOwned,
+        radix_mir_core::MirTensorStorageLayout::DeviceHandle => WireStorageLayout::DeviceHandle,
         // Preserve sparse residency rather than silently presenting a dense host/device layout.
-        radix_mir::MirTensorStorageLayout::Sparse => WireStorageLayout::Sparse,
+        radix_mir_core::MirTensorStorageLayout::Sparse => WireStorageLayout::Sparse,
     }
 }
 

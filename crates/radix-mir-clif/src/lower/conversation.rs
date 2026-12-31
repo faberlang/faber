@@ -6,7 +6,7 @@ use super::{
     trap_text, types,
 };
 use crate::lower::conversion_payload::label;
-use radix_mir::visit::{
+use radix_mir_core::visit::{
     MirVisitor, block_successors, walk_aggregate, walk_callee, walk_operand, walk_place,
     walk_runtime_call, walk_value,
 };
@@ -139,7 +139,7 @@ impl MirVisitor for OneShotSermoScanner {
                     self.visit_with_allowed(AllowedSermoUse::None, |me| walk_place(me, dest));
                 }
                 match &call.intrinsic {
-                    MirIntrinsic::Channel(radix_mir::MirSermoOp::ReleaseStorage)
+                    MirIntrinsic::Channel(radix_mir_core::MirSermoOp::ReleaseStorage)
                         if destination.is_none() && call.args.len() == 1 =>
                     {
                         if let Some(slot) = Self::whole_slot(&call.args[0]) {
@@ -214,7 +214,7 @@ impl MirVisitor for OneShotSermoScanner {
             self.note_write(error_place, false);
         }
         self.visit_with_allowed(AllowedSermoUse::None, |me| {
-            radix_mir::visit::walk_terminator(me, terminator);
+            radix_mir_core::visit::walk_terminator(me, terminator);
         });
     }
 
@@ -368,7 +368,7 @@ pub(super) fn async_timer_handles(
             {
                 return None;
             }
-            let [MirOperand::Constant(radix_mir::MirConstant::String(route))] =
+            let [MirOperand::Constant(radix_mir_core::MirConstant::String(route))] =
                 call.args.as_slice()
             else {
                 return None;

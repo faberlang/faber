@@ -83,10 +83,9 @@ fn empty_void_function(id: MirFunctionId, return_ty: MirType) -> MirFunction {
 }
 
 fn kernel_context(ids: impl IntoIterator<Item = MirFunctionId>) -> MirDeviceContext {
-    MirDeviceContext {
-        by_function_id: FxHashMap::from_iter(ids.into_iter().map(|id| (id, MirDeviceRole::Kernel))),
-        ..MirDeviceContext::default()
-    }
+    MirDeviceContext::from_function_roles(FxHashMap::from_iter(
+        ids.into_iter().map(|id| (id, MirDeviceRole::Kernel)),
+    ))
 }
 
 #[test]

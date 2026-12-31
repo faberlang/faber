@@ -37,7 +37,7 @@ use crate::lower::conversion_payload::label;
 use convert_numeric_policy::{carrier_exact, pattern_word, signed_width};
 use std::fmt::Write as _;
 
-use radix_mir::MirPlace;
+use radix_mir_core::MirPlace;
 use radix_runtime_contract::trap::ConversionTrap;
 use radix_types::FloatPolicy;
 
@@ -1049,7 +1049,7 @@ pub(crate) fn flat_tensor_conversion(
         return None;
     };
     (resolve(table, *from) == resolve(table, *to)
-        && radix_mir::list_tensor_conversion::literal_tensor_dims(target, table).is_some())
+        && radix_mir_core::list_tensor_conversion::literal_tensor_dims(target, table).is_some())
     .then_some(*to)
 }
 
@@ -1521,7 +1521,7 @@ const LIST_TO_TENSOR_FAILURE: Failure = Failure::conversion("Failed", "lista", "
 #[derive(Clone, Copy)]
 struct StructDecodeContext<'a> {
     json_origin: bool,
-    defaults: &'a [radix_mir::MirStructFieldDefaults],
+    defaults: &'a [radix_mir_core::MirStructFieldDefaults],
     depth: usize,
 }
 
@@ -2471,7 +2471,7 @@ impl FunctionLower<'_, '_> {
         shape: Option<&MirOperand>,
         what: &'static str,
     ) -> Lowered<Value> {
-        if let Some(dims) = radix_mir::list_tensor_conversion::literal_tensor_dims(
+        if let Some(dims) = radix_mir_core::list_tensor_conversion::literal_tensor_dims(
             target.semantic_id(),
             self.state.input.types,
         ) {
@@ -3293,7 +3293,7 @@ impl FunctionLower<'_, '_> {
         document: Value,
         json_origin: bool,
         depth: usize,
-        defaults: &[radix_mir::MirStructFieldDefaults],
+        defaults: &[radix_mir_core::MirStructFieldDefaults],
     ) -> Lowered<(Value, Value)> {
         // A struct cannot contain itself by value, but a deep chain is not worth unrolling.
         if depth > 8 {
@@ -4292,7 +4292,7 @@ impl FunctionLower<'_, '_> {
             return Ok((value, None));
         }
         if let (Num::Int(from), Num::Int(to)) = (plan.source, plan.target) {
-            if conversion.flavor == radix_mir::MirConversionFlavor::Shaped {
+            if conversion.flavor == radix_mir_core::MirConversionFlavor::Shaped {
                 return self.shaped_int_to_int(from, to, value);
             }
             return self.int_to_int(from, to, value);
@@ -5373,12 +5373,12 @@ impl FunctionLower<'_, '_> {
         let value = self.widen(value);
         let span = self.wide_const(span);
         let lower = self.wide_const(low);
-        let value_mod = self.wide_arithmetic(radix_mir::MirBinOp::Mod, value, span)?;
-        let lower_mod = self.wide_arithmetic(radix_mir::MirBinOp::Mod, lower, span)?;
+        let value_mod = self.wide_arithmetic(radix_mir_core::MirBinOp::Mod, value, span)?;
+        let lower_mod = self.wide_arithmetic(radix_mir_core::MirBinOp::Mod, lower, span)?;
         // Remainders can straddle zero, so their difference may temporarily
         // leave the language's exact integer interval even though it fits i128.
         let difference = self.builder.ins().isub(value_mod, lower_mod);
-        let remainder = self.wide_arithmetic(radix_mir::MirBinOp::Mod, difference, span)?;
+        let remainder = self.wide_arithmetic(radix_mir_core::MirBinOp::Mod, difference, span)?;
         let zero = self.wide_const(0);
         let negative = self
             .builder

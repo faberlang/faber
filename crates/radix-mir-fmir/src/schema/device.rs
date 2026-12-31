@@ -325,7 +325,7 @@ impl FmirArtifactReflection {
     /// facts are omitted. No sorting, consistency check, or digest installation occurs;
     /// the caller must keep IDs associated with the matching MIR program.
     #[must_use]
-    pub fn from_mir_reflection(reflection: &radix_mir::abi::MirGpuReflection) -> Self {
+    pub fn from_mir_reflection(reflection: &radix_mir_abi::abi::MirGpuReflection) -> Self {
         Self {
             v: ARTIFACT_REFLECTION_VERSION,
             kernels: reflection
@@ -340,7 +340,7 @@ impl FmirArtifactReflection {
 impl FmirReflectedKernel {
     /// Copy the wire-visible identity subset without trying to infer names from shader text.
     /// The binding-index fallback keeps unnamed resources identifiable in packet metadata.
-    fn from_mir_kernel(kernel: &radix_mir::abi::MirKernelReflection) -> Self {
+    fn from_mir_kernel(kernel: &radix_mir_abi::abi::MirKernelReflection) -> Self {
         Self {
             function: kernel.function.0,
             entry_name: kernel.entry_name.clone(),

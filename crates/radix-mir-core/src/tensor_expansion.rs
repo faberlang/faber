@@ -371,7 +371,3 @@ pub fn fold_expansion_witnesses(
     }
     Ok(folded)
 }
-
-#[cfg(test)]
-#[path = "tensor_expansion_test.rs"]
-mod tests;

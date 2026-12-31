@@ -11,7 +11,7 @@ use super::{
     fast_store::{TempUses, operand_temp},
     rep_of, types,
 };
-use radix_mir::{
+use radix_mir_core::{
     MirAggregateFields, MirAggregateItem, MirBlock, list_tensor_conversion::literal_tensor_dims,
     visit::block_successors,
 };

@@ -40,7 +40,7 @@ impl KernelLowerer<'_, '_> {
                 MirStatementKind::RuntimeCall {
                     destination,
                     call:
-                        radix_mir::MirRuntimeCall {
+                        radix_mir_core::MirRuntimeCall {
                             intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorMatMul),
                             args,
                             ..

@@ -99,11 +99,11 @@
 3038 crates/radix-mir-lower/src/lower/runtime.rs
 2967 crates/radix-mir-values/src/dense.rs
 5519 crates/radix-mir-values/src/value.rs
-2037 crates/radix-mir/src/abi/contract.rs
-4998 crates/radix-mir/src/abi/signature.rs
+2037 crates/radix-mir-abi/src/abi/contract.rs
+4998 crates/radix-mir-abi/src/abi/signature.rs
+3336 crates/radix-mir-core/src/generic.rs
+2864 crates/radix-mir-core/src/nodes.rs
 2178 crates/radix-mir/src/device/safe.rs
-3336 crates/radix-mir/src/generic.rs
-2864 crates/radix-mir/src/nodes.rs
 2989 crates/radix-module/src/air/lower.rs
 2215 crates/radix-module/src/driver/faber_format/compile.rs
 2537 crates/radix-module/src/driver/frontmatter.rs

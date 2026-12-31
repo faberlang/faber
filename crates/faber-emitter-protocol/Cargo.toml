@@ -16,7 +16,7 @@ radix-codegen-shared = { path = "../radix-codegen-shared" }
 radix-diagnostics = { path = "../radix-diagnostics" }
 radix-hir-fhir = { path = "../radix-hir-fhir" }
 radix-lexer = { path = "../radix-lexer" }
-radix-mir = { path = "../radix-mir" }
+radix-mir-core = { path = "../radix-mir-core" }
 radix-lir = { path = "../radix-lir", optional = true }
 radix-kir = { path = "../radix-kir", optional = true }
 serde = { version = "1.0.228", features = ["derive"] }

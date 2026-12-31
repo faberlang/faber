@@ -7,7 +7,7 @@
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::types;
 use cranelift_codegen::ir::{InstBuilder, Value};
-use radix_mir::{MirCollectionOp, MirConstant, MirIntrinsic, MirOperand, MirRuntimeCall};
+use radix_mir_core::{MirCollectionOp, MirConstant, MirIntrinsic, MirOperand, MirRuntimeCall};
 use radix_types::MirMathFunction;
 
 use super::{

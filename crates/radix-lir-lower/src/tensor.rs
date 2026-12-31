@@ -32,7 +32,7 @@ use radix_lir::{
     BitOp, BlockHint, CmpOp, Constant, ConvertOp, ImportId, Inst, IntBinOp, MemFlags, Op, Term,
     TrapKind, Ty, ValId,
 };
-use radix_mir::{
+use radix_mir_core::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirBinOp, MirBuiltinEdgePolicy,
     MirConversion, MirConversionFlavor, MirEdgePolicy, MirOperand, MirPlace, MirShapeCheck,
     MirShapeExpr, MirType, list_tensor_conversion::literal_tensor_dims,
@@ -258,7 +258,7 @@ pub(crate) fn tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64
 pub(crate) fn packed_tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
     match resolve_type(table, element) {
         Type::SizedNumeric(Primitive::Int, width) => {
-            let (bits, signed) = radix_mir::non_native_int_width(*width)?;
+            let (bits, signed) = radix_mir_core::non_native_int_width(*width)?;
             packed_kind_code(bits, signed)
         }
         Type::Bits(BitsWidth::Width(bits)) if (1..=63).contains(bits) =>
@@ -2040,9 +2040,9 @@ impl FnLowerer<'_> {
 }
 
 pub(crate) const fn unsupported_construct_feature(
-    kind: &radix_mir::MirAggregateKind,
+    kind: &radix_mir_core::MirAggregateKind,
 ) -> &'static str {
-    use radix_mir::MirAggregateKind;
+    use radix_mir_core::MirAggregateKind;
     match kind {
         MirAggregateKind::Map => "aggregate-construct-map",
         MirAggregateKind::Set => "aggregate-construct-set",
