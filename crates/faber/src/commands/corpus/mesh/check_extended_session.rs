@@ -117,8 +117,10 @@ impl ActiveSession {
 
     fn read_until(&mut self, sentinel: &[u8], dl: Option<Instant>) -> SessionOutcome {
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        let (mut od, mut ed) = (false, false);
-        while !(od && ed) {
+        let (mut od, mut ed, mut oe, mut ee) = (false, false, false, false);
+        // Drain each stream until it emits the sentinel or reaches EOF so a crash on one pipe
+        // does not discard final diagnostics already queued on the other.
+        while !(od || oe) || !(ed || ee) {
             let ev = match dl {
                 Some(t) => {
                     let rem = t.saturating_duration_since(Instant::now());
@@ -139,8 +141,8 @@ impl ActiveSession {
             match ev {
                 StreamEvent::Out(l) if !od => od = collect_line(&mut stdout, &l, sentinel),
                 StreamEvent::Err(l) if !ed => ed = collect_line(&mut stderr, &l, sentinel),
-                StreamEvent::OutEof if !od => break,
-                StreamEvent::ErrEof if !ed => break,
+                StreamEvent::OutEof => oe = true,
+                StreamEvent::ErrEof => ee = true,
                 _ => {}
             }
         }
