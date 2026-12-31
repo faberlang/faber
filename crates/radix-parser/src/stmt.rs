@@ -812,24 +812,73 @@ impl Parser {
         }
         let base_span = start.merge(self.previous_span());
         let args = match self.parse_space_type_arguments() {
-            Ok(args) if self.errors.len() == error_count && self.at_for_source_terminator() => args,
+            Ok(args) if self.errors.len() == error_count => args,
             _ => {
                 self.restore(checkpoint);
                 return None;
             }
         };
-        let span = start.merge(self.previous_span());
-        let base = SpaceExpr {
-            kind: SpaceExprKind::Named(path),
-            span: base_span,
-        };
-        let space = SpaceExpr {
+        let has_space_family_arg = args.iter().any(|arg| {
+            matches!(arg, radix_syntax::GenericArgExpr::Size(_))
+                || matches!(
+                    arg,
+                    radix_syntax::GenericArgExpr::Type(ty)
+                        if matches!(ty.kind, radix_syntax::TypeExprKind::Point(..))
+                )
+        });
+        let mut space = SpaceExpr {
             kind: SpaceExprKind::Specialize {
-                base: Box::new(base),
+                base: Box::new(SpaceExpr {
+                    kind: SpaceExprKind::Named(path),
+                    span: base_span,
+                }),
                 args,
             },
-            span,
+            span: start.merge(self.previous_span()),
         };
+        if has_space_family_arg
+            && !self.raw_newline_before_next_word()
+            && self.eat(&TokenKind::LParen)
+        {
+            let mut value_args = Vec::new();
+            while !self.check(&TokenKind::RParen) && !self.is_at_end() {
+                match self.parse_expression() {
+                    Ok(arg) => value_args.push(arg),
+                    Err(_) => {
+                        self.restore(checkpoint);
+                        return None;
+                    }
+                }
+                match self.consume_item_separator(&TokenKind::RParen, "call_arguments") {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(_) => {
+                        self.restore(checkpoint);
+                        return None;
+                    }
+                }
+            }
+            if self
+                .expect_issue(&TokenKind::RParen, DiagnosticId::CallArgumentsEnd)
+                .is_err()
+                || self.errors.len() != error_count
+                || !self.at_for_source_terminator()
+            {
+                self.restore(checkpoint);
+                return None;
+            }
+            space = SpaceExpr {
+                kind: SpaceExprKind::Apply {
+                    base: Box::new(space),
+                    args: radix_syntax::SpaceArguments(std::sync::Arc::new(value_args)),
+                },
+                span: start.merge(self.previous_span()),
+            };
+        } else if !self.at_for_source_terminator() {
+            self.restore(checkpoint);
+            return None;
+        }
+        let span = space.span;
         Some(Expr {
             id: self.next_id(),
             kind: ExprKind::SpaceSpecialize(Box::new(space)),

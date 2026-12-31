@@ -415,17 +415,18 @@ impl FunctionLower<'_, '_> {
         if current_rep == Rep::Tuple
             && let Type::Point(space_ref) = resolve(self.state.input.types, ty.semantic_id())
         {
-            let domain = self
+            let axes = self
                 .state
                 .input
                 .types
-                .space_ref_base_domain(space_ref)
+                .space_ref_axes(space_ref)
                 .ok_or_else(|| Decline::new("point space domain"))?;
-            let axis = domain
-                .axis(name)
+            let order = axes
+                .iter()
+                .position(|(axis_name, _)| *axis_name == name)
                 .ok_or_else(|| Decline::new("point unknown axis"))?;
-            for member in &domain.axes {
-                let rep = rep_of(self.state.input.types, MirType::semantic(member.ty))?;
+            for &(_, axis_ty) in &axes {
+                let rep = rep_of(self.state.input.types, MirType::semantic(axis_ty))?;
                 if crate::lower::wide_limbs::is_wide_rep(rep) {
                     return Err(crate::lower::decline_not_yet!(
                         "point_wide_axis",
@@ -433,7 +434,7 @@ impl FunctionLower<'_, '_> {
                     ));
                 }
             }
-            let index = self.builder.ins().iconst(types::I64, i64::from(axis.order));
+            let index = self.builder.ins().iconst(types::I64, order as i64);
             return self.inline_list_get_unchecked(current, index).map(Some);
         }
         if current_rep != Rep::Record {

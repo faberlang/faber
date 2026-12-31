@@ -1202,6 +1202,10 @@ impl TypeChecker<'_> {
         space: &mut HirSpaceExpr,
         _span: Span,
     ) -> TypeId {
+        if let HirSpaceExprKind::Apply { base, args } = &mut space.kind {
+            let span = space.span;
+            return self.check_applied_space_loop_source(base, args, span);
+        }
         let space_ref = space.to_space_ref();
         let Some(_spec) =
             self.resolve_and_check_hir_space_expr_inner(space, None, space_ref.as_ref())

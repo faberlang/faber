@@ -228,13 +228,14 @@ impl TypeChecker<'_> {
             return;
         }
         if let Type::Point(space_ref) = self.types.get(peeled).clone()
-            && let Some(domain) = self
+            && (self
                 .types
                 .resolve_space_ref_domain(&space_ref)
                 .ok()
                 .flatten()
                 .or_else(|| self.types.space_ref_base_domain(&space_ref).cloned())
-            && domain.axis(name).is_some()
+                .is_some_and(|domain| domain.axis(name).is_some())
+                || self.space_ref_dependent_axis_ty(&space_ref, name).is_some())
         {
             self.immutable_assignment_with_args(
                 radix_diagnostics::DiagnosticId::SpacePointCoordinateImmutable,
@@ -847,28 +848,31 @@ impl TypeChecker<'_> {
             );
             return self.error_type;
         }
-        if let Type::Point(space_ref) = self.types.get(payload).clone()
-            && let Some(domain) = self
+        if let Type::Point(space_ref) = self.types.get(payload).clone() {
+            if let Some(domain) = self
                 .types
                 .resolve_space_ref_domain(&space_ref)
                 .ok()
                 .flatten()
                 .or_else(|| self.types.space_ref_base_domain(&space_ref).cloned())
-        {
-            if let Some(axis) = domain.axis(name) {
-                return self.project_ref_view(object_ty, axis.ty);
-            }
-            if domain.method(name).is_none() {
-                let space_label = self.space_def_display_name(domain.space_def_id);
-                self.undefined_member_with_args(
-                    radix_diagnostics::DiagnosticId::SpacePointUnknownAxis,
-                    span,
-                    &[
-                        ("spatium", space_label),
-                        ("axis", self.member_display_name(name)),
-                    ],
-                );
-                return self.error_type;
+            {
+                if let Some(axis) = domain.axis(name) {
+                    return self.project_ref_view(object_ty, axis.ty);
+                }
+                if domain.method(name).is_none() {
+                    let space_label = self.space_def_display_name(domain.space_def_id);
+                    self.undefined_member_with_args(
+                        radix_diagnostics::DiagnosticId::SpacePointUnknownAxis,
+                        span,
+                        &[
+                            ("spatium", space_label),
+                            ("axis", self.member_display_name(name)),
+                        ],
+                    );
+                    return self.error_type;
+                }
+            } else if let Some((_, axis_ty)) = self.space_ref_dependent_axis_ty(&space_ref, name) {
+                return self.project_ref_view(object_ty, axis_ty);
             }
         }
         // A union field is useful only when every constituent exposes it with
@@ -1518,9 +1522,17 @@ impl TypeChecker<'_> {
         let obj_ty = if let Some(ty) = self.space_value_source_type(object) {
             object.ty = Some(ty);
             ty
+        } else if self.is_bound_family_call_expr(object) {
+            self.with_bound_space_source(|tc| tc.check_expr(object))
         } else {
             self.with_kernel_slice_receiver(slice_receiver, |tc| tc.check_expr(object))
         };
+        if let Type::Space(id) = self.types.get(obj_ty).clone()
+            && !self.check_dependent_space_host_admission(id, object.span)
+        {
+            self.check_expr(index);
+            return self.error_type;
+        }
         if let Type::Space(id) = self.types.get(obj_ty).clone()
             && self.types.space_mapping(id).is_some()
             && !self.require_mapping_operation(id, object.span)

@@ -895,4 +895,325 @@ impl TypeChecker<'_> {
             }
         }
     }
+
+    /// True when the active compilation target admits host bound-family evaluation.
+    pub(super) fn host_bound_space_supported(&self) -> bool {
+        (matches!(
+            self.config.target,
+            radix_target::Target::MirClif | radix_target::Target::MirStepper
+        ) || !self.config.check_backend)
+            && !self.body.posture.is_device_function()
+    }
+
+    /// Evaluate `f` inside a direct bound-space consumer slot without leaking
+    /// admission into nested subexpressions (such as family argument expressions).
+    pub(super) fn with_bound_space_source<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let prev = self.allow_bound_space_source;
+        self.allow_bound_space_source = true;
+        let out = f(self);
+        self.allow_bound_space_source = prev;
+        out
+    }
+
+    /// Return `true` when `expr` is a direct call whose callee names a registered
+    /// space family or partial family alias.
+    pub(super) fn is_bound_family_call_expr(&self, expr: &HirExpression) -> bool {
+        let HirExpressionKind::Call(callee, _, _, _) = &expr.kind else {
+            return false;
+        };
+        let HirExpressionKind::Path(def_id) = callee.kind else {
+            return false;
+        };
+        let resolved = self.resolver.bare_space_def_id(def_id).unwrap_or(def_id);
+        self.types.space_family(resolved).is_some()
+    }
+
+    /// Look up an axis coordinate type for a point whose domain is a space family
+    /// or direct dependent-axis declaration rather than a static `SpaceDomainSpec`.
+    pub(super) fn space_ref_dependent_axis_ty(
+        &self,
+        space_ref: &SpaceRef,
+        name: Symbol,
+    ) -> Option<(DefId, TypeId)> {
+        let base_def = match space_ref {
+            SpaceRef::Named(def_id) => *def_id,
+            SpaceRef::Apply { base, .. }
+            | SpaceRef::Specialize { base, .. }
+            | SpaceRef::Refine { base, .. } => return self.space_ref_dependent_axis_ty(base, name),
+            _ => return None,
+        };
+        if let Some(dep) = self.types.space_dependent_domain(base_def) {
+            return dep
+                .axes
+                .iter()
+                .find(|axis| axis.name == name)
+                .map(|axis| (dep.space_def_id, axis.ty));
+        }
+        let fam = self.types.space_family(base_def)?;
+        if let Some(dep) = &fam.dependent_domain {
+            return dep
+                .axes
+                .iter()
+                .find(|axis| axis.name == name)
+                .map(|axis| (dep.space_def_id, axis.ty));
+        }
+        fam.constant_domain
+            .as_ref()
+            .and_then(|dom| dom.axis(name).map(|axis| (dom.space_def_id, axis.ty)))
+    }
+
+    /// Return axis names/types for a `Type::Space(def_id)` regardless of whether it
+    /// is concrete, dependent-axis, or a space family.
+    pub(super) fn space_axis_summary(
+        &self,
+        def_id: DefId,
+    ) -> Option<(usize, Vec<(Symbol, TypeId)>)> {
+        if let Some(dom) = self.types.space_domain(def_id) {
+            let axes = dom.axes.iter().map(|a| (a.name, a.ty)).collect();
+            return Some((dom.axes.len(), axes));
+        }
+        if let Some(dep) = self.types.space_dependent_domain(def_id) {
+            let axes = dep.axes.iter().map(|a| (a.name, a.ty)).collect();
+            return Some((dep.axes.len(), axes));
+        }
+        let fam = self.types.space_family(def_id)?;
+        if let Some(dep) = &fam.dependent_domain {
+            let axes = dep.axes.iter().map(|a| (a.name, a.ty)).collect();
+            return Some((dep.axes.len(), axes));
+        }
+        let dom = fam.constant_domain.as_ref()?;
+        let axes = dom.axes.iter().map(|a| (a.name, a.ty)).collect();
+        Some((dom.axes.len(), axes))
+    }
+
+    /// Validate a value-level space family application (`Family(arg, ...)`).
+    ///
+    /// Admitted only on host targets inside direct space-consumer slots (`for ... from`,
+    /// `.length()`, `.capacity()`, `.rank()`, `.shape()`, `[i]`, `in`/`not in`).
+    /// Escaping/first-class uses report `E2054`; non-host/device uses report `E2052`.
+    pub(super) fn check_bound_family_call(
+        &mut self,
+        def_id: DefId,
+        site: &mut super::call::CallSite<'_>,
+    ) -> Option<TypeId> {
+        let resolved_def = self.resolver.bare_space_def_id(def_id).unwrap_or(def_id);
+        let spec = self.types.space_family(resolved_def)?.clone();
+        let allowed_slot = self.allow_bound_space_source;
+        self.allow_bound_space_source = false;
+
+        // Always typecheck argument expressions with admission cleared so nested
+        // family calls cannot escape inside an argument list.
+        let mut ok = true;
+        if !site.explicit_type_args.is_empty() {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceFamilyWitnessMismatch,
+                site.span,
+            );
+            ok = false;
+        }
+        if !spec.params.is_empty() {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceFamilyPartial,
+                site.span,
+            );
+            self.typecheck_call_arg_exprs(site.args);
+            return Some(self.error_type);
+        }
+        if site.args.len() != spec.value_params.len() {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceFamilyWitnessMismatch,
+                site.span,
+            );
+            self.typecheck_call_arg_exprs(site.args);
+            return Some(self.error_type);
+        }
+        for (arg, expected) in site.args.iter_mut().zip(spec.value_params.iter()) {
+            let arg_ty = self.check_expr_with_expected(&mut arg.expr, Some(expected.ty));
+            if arg.name.is_some() {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    DiagnosticId::SpaceFamilyWitnessMismatch,
+                    arg.expr.span,
+                );
+                ok = false;
+                continue;
+            }
+            if let HirExpressionKind::Path(arg_def) = arg.expr.kind
+                && self
+                    .lookup_binding(arg_def)
+                    .is_some_and(|binding| binding.mutable)
+            {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    DiagnosticId::SpaceFamilyWitnessMismatch,
+                    arg.expr.span,
+                );
+                ok = false;
+                continue;
+            }
+            if !self.types.is_assignable(arg_ty, expected.ty) {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    DiagnosticId::SpaceFamilyWitnessMismatch,
+                    arg.expr.span,
+                );
+                ok = false;
+            }
+        }
+        if !allowed_slot {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceFamilyWitnessEscape,
+                site.span,
+            );
+            return Some(self.error_type);
+        }
+        if !self.host_bound_space_supported() {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceFamilyLiveUnsupported,
+                site.span,
+            );
+            return Some(self.error_type);
+        }
+        if !ok {
+            return Some(self.error_type);
+        }
+        Some(self.types.intern(Type::Space(resolved_def)))
+    }
+
+    /// Validate a specialized + value-applied space expression (`Worker<size 8>(team)`)
+    /// used directly as a host `for ... from` loop source (reusing #3281 transport).
+    pub(super) fn check_applied_space_loop_source(
+        &mut self,
+        base: &mut HirSpaceExpr,
+        args: &mut [HirExpression],
+        span: Span,
+    ) -> TypeId {
+        let enclosing = FxHashSet::default();
+        let Some(spec) = self.resolve_family_spec_from_hir(base, span, &enclosing) else {
+            for arg in args {
+                self.check_expr(arg);
+            }
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceFamilyWitnessMismatch,
+                span,
+            );
+            return self.error_type;
+        };
+        if !spec.params.is_empty() {
+            for arg in args {
+                self.check_expr(arg);
+            }
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceFamilyPartial,
+                span,
+            );
+            return self.error_type;
+        }
+        if args.len() != spec.value_params.len() {
+            for arg in args {
+                self.check_expr(arg);
+            }
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceFamilyWitnessMismatch,
+                span,
+            );
+            return self.error_type;
+        }
+        let mut ok = true;
+        for (arg, expected) in args.iter_mut().zip(spec.value_params.iter()) {
+            let arg_ty = self.check_expr_with_expected(arg, Some(expected.ty));
+            if let HirExpressionKind::Path(arg_def) = arg.kind
+                && self
+                    .lookup_binding(arg_def)
+                    .is_some_and(|binding| binding.mutable)
+            {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    DiagnosticId::SpaceFamilyWitnessMismatch,
+                    arg.span,
+                );
+                ok = false;
+                continue;
+            }
+            if !self.types.is_assignable(arg_ty, expected.ty) {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    DiagnosticId::SpaceFamilyWitnessMismatch,
+                    arg.span,
+                );
+                ok = false;
+            }
+        }
+        if !self.host_bound_space_supported() {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceFamilyLiveUnsupported,
+                span,
+            );
+            return self.error_type;
+        }
+        if !ok {
+            return self.error_type;
+        }
+        let mut value_args = Vec::with_capacity(args.len());
+        let mut dependent_value_args = Vec::new();
+        let all_paths = args
+            .iter()
+            .all(|arg| matches!(arg.kind, HirExpressionKind::Path(_)));
+        if all_paths {
+            for (idx, (arg, expected)) in args.iter().zip(spec.value_params.iter()).enumerate() {
+                if let HirExpressionKind::Path(def_id) = arg.kind {
+                    if expected.used {
+                        dependent_value_args.push(idx);
+                    }
+                    value_args.push(SpaceWitnessArg {
+                        def_id,
+                        ty: arg.ty.unwrap_or(expected.ty),
+                    });
+                }
+            }
+            self.types.register_space_application(
+                (span.start, span.end),
+                SpaceApplicationWitness {
+                    root_def_id: spec.root_def_id,
+                    generic_args: spec.partial_args,
+                    value_args,
+                    dependent_value_args,
+                    constant_domain: spec.constant_domain,
+                },
+            );
+        }
+        self.types.intern(Type::Space(spec.root_def_id))
+    }
+
+    /// Return `true` when `def_id` is a dependent-axis space or family that is not
+    /// supported for live operations on non-host/device targets.
+    pub(super) fn check_dependent_space_host_admission(
+        &mut self,
+        def_id: DefId,
+        span: Span,
+    ) -> bool {
+        if self.types.space_dependent_domain(def_id).is_none()
+            && self.types.space_family(def_id).is_none()
+        {
+            return true;
+        }
+        if !self.host_bound_space_supported() {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceFamilyLiveUnsupported,
+                span,
+            );
+            return false;
+        }
+        true
+    }
 }

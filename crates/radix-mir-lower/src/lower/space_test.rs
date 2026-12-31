@@ -213,7 +213,7 @@ space TwelveByTen {
     );
 }
 
-pub(super) fn try_lower_source_to_mir(
+pub(in crate::lower) fn try_lower_source_to_mir(
     source: &str,
     options: crate::lower::MirLoweringOptions,
 ) -> Result<crate::lower::LoweredMirUnit<'static>, Vec<MirError>> {
@@ -292,7 +292,7 @@ fn try_lower_source_to_mir_with_analysis_edit(
     lower_analyzed_unit(view, options)
 }
 
-pub(super) fn lower_source_to_mir(source: &str) -> crate::lower::LoweredMirUnit<'static> {
+pub(in crate::lower) fn lower_source_to_mir(source: &str) -> crate::lower::LoweredMirUnit<'static> {
     try_lower_source_to_mir(source, crate::lower::MirLoweringOptions::default()).expect("MIR lowering")
 }
 
@@ -725,7 +725,7 @@ fn run_virtual_cell(program: &radix_kir::Program, input: Option<u32>, output_wid
     )
 }
 
-pub(super) fn find_mir_function<'a>(
+pub(in crate::lower) fn find_mir_function<'a>(
     unit: &'a crate::lower::LoweredMirUnit<'_>,
     name: &str,
 ) -> &'a crate::lower::MirFunction {

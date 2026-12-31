@@ -466,6 +466,9 @@ impl FunctionBuilder<'_> {
             .ty
             .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
         {
+            if self.is_dependent_space_expr(object) {
+                return self.lower_dependent_space_lookup(object, index, expr);
+            }
             return self.lower_space_lookup(object, index, expr);
         }
         if object
@@ -1825,7 +1828,11 @@ impl FunctionBuilder<'_> {
                     .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
                 {
                     let ty = self.expr_ty(expr)?;
-                    let value = self.lower_space_lookup(object, index, expr)?;
+                    let value = if self.is_dependent_space_expr(object) {
+                        self.lower_dependent_space_lookup(object, index, expr)?
+                    } else {
+                        self.lower_space_lookup(object, index, expr)?
+                    };
                     return Some(self.materialize_operand_place(value, ty, expr.span));
                 }
                 if object.ty.is_some_and(|ty| {
@@ -2154,9 +2161,9 @@ impl FunctionBuilder<'_> {
                 _ => return None,
             },
             Type::Point(space_ref) => {
-                let domain = self.types.space_ref_base_domain(space_ref)?;
-                let axis = domain.axis(name)?;
-                return Some(MirType::semantic(axis.ty));
+                let axes = self.types.space_ref_axes(space_ref)?;
+                let (_, axis_ty) = axes.into_iter().find(|(axis_name, _)| *axis_name == name)?;
+                return Some(MirType::semantic(axis_ty));
             }
             Type::Ref(_, inner) => return self.struct_field_storage_ty(MirType::semantic(*inner), name),
             _ => return None,

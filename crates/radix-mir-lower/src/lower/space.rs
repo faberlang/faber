@@ -793,7 +793,12 @@ impl FunctionBuilder<'_> {
         local
     }
 
-    fn emit_branch_or_trap(&mut self, condition: MirOperand, trap_block: &mut Option<MirBlockId>, span: Span) {
+    pub(super) fn emit_branch_or_trap(
+        &mut self,
+        condition: MirOperand,
+        trap_block: &mut Option<MirBlockId>,
+        span: Span,
+    ) {
         let pass_block = self.fresh_block(span);
         let trap = *trap_block.get_or_insert_with(|| self.fresh_block(span));
         self.terminate_current(
@@ -962,7 +967,7 @@ impl FunctionBuilder<'_> {
         self.emit_axis_domain_check_at_depth(axis, coord_place, trap_block, span, 0)
     }
 
-    fn emit_axis_domain_check_at_depth(
+    pub(super) fn emit_axis_domain_check_at_depth(
         &mut self,
         axis: &SpaceAxisSpec,
         coord_place: &MirPlace,
@@ -1059,7 +1064,7 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    fn is_unsigned_space_int_type(&self, mut ty: TypeId) -> bool {
+    pub(super) fn is_unsigned_space_int_type(&self, mut ty: TypeId) -> bool {
         loop {
             match self.types.get(ty) {
                 Type::Alias(_, inner) => ty = *inner,
@@ -1074,7 +1079,7 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    fn is_i64_space_int_type(&self, mut ty: TypeId) -> bool {
+    pub(super) fn is_i64_space_int_type(&self, mut ty: TypeId) -> bool {
         loop {
             match self.types.get(ty) {
                 Type::Alias(_, inner) => ty = *inner,
@@ -1119,7 +1124,7 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    fn join_predicate_operand_type(&self, lhs_ty: TypeId, rhs_ty: TypeId) -> TypeId {
+    pub(super) fn join_predicate_operand_type(&self, lhs_ty: TypeId, rhs_ty: TypeId) -> TypeId {
         if self.types.equals(lhs_ty, rhs_ty) {
             return lhs_ty;
         }
@@ -1212,7 +1217,7 @@ impl FunctionBuilder<'_> {
         Some(val)
     }
 
-    fn lower_space_predicate_expr(
+    pub(super) fn lower_space_predicate_expr(
         &mut self,
         expr: &SpacePredicateExpr,
         hint_ty: TypeId,
@@ -1550,7 +1555,11 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    fn infer_predicate_expr_type(&self, expr: &SpacePredicateExpr, domain: &SpaceDomainSpec) -> Option<TypeId> {
+    pub(super) fn infer_predicate_expr_type(
+        &self,
+        expr: &SpacePredicateExpr,
+        domain: &SpaceDomainSpec,
+    ) -> Option<TypeId> {
         match expr {
             SpacePredicateExpr::Axis(order) => domain.axes.get(*order as usize).map(|a| a.ty),
             SpacePredicateExpr::Projection { ty, .. } => Some(*ty),
@@ -1607,7 +1616,7 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    fn space_axis_int_constant(&mut self, value: i128, target_ty: TypeId, span: Span) -> Option<MirOperand> {
+    pub(super) fn space_axis_int_constant(&mut self, value: i128, target_ty: TypeId, span: Span) -> Option<MirOperand> {
         if self.literal_ty_is_unsigned(Some(target_ty)) {
             if let Ok(u) = u64::try_from(value) {
                 return Some(MirOperand::Constant(MirConstant::UInt(u)));
@@ -1872,7 +1881,7 @@ fn collect_hir_space_refine_constraints<'a>(space: &'a HirSpaceExpr, out: &mut V
 
 #[cfg(test)]
 #[path = "space_test.rs"]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 #[path = "space_nested_test.rs"]

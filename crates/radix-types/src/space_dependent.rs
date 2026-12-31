@@ -264,6 +264,66 @@ impl SpaceBoundExpr {
         })
     }
 
+    /// Substitute compile-time `size` parameters without mutating `types`.
+    ///
+    /// # Errors
+    /// Returns [`IndexArithmeticError`] if substitution produces invalid arithmetic or a
+    /// compound symbolic expression that cannot be represented without interning.
+    pub fn substitute_sizes_readonly(
+        &self,
+        subst: &FxHashMap<LexSymbol, IndexId>,
+        types: &TypeTable,
+    ) -> Result<Self, IndexArithmeticError> {
+        Ok(match self {
+            Self::Value(val) => Self::Value(val.substitute_readonly(subst, types)?),
+            Self::Binder(binder) => Self::Binder(*binder),
+            Self::Projection { binder, steps, ty } => Self::Projection {
+                binder: *binder,
+                steps: steps.clone(),
+                ty: *ty,
+            },
+            Self::Unary { op, operand } => Self::Unary {
+                op: *op,
+                operand: Box::new(operand.substitute_sizes_readonly(subst, types)?),
+            },
+            Self::Binary { op, lhs, rhs } => Self::Binary {
+                op: *op,
+                lhs: Box::new(lhs.substitute_sizes_readonly(subst, types)?),
+                rhs: Box::new(rhs.substitute_sizes_readonly(subst, types)?),
+            },
+            Self::InRange {
+                value,
+                start,
+                end,
+                inclusive,
+                step,
+                negated,
+            } => Self::InRange {
+                value: Box::new(value.substitute_sizes_readonly(subst, types)?),
+                start: Box::new(start.substitute_sizes_readonly(subst, types)?),
+                end: Box::new(end.substitute_sizes_readonly(subst, types)?),
+                inclusive: *inclusive,
+                step: *step,
+                negated: *negated,
+            },
+            Self::InList {
+                value,
+                elements,
+                negated,
+            } => {
+                let mut new_elems = Vec::with_capacity(elements.len());
+                for elem in elements {
+                    new_elems.push(elem.substitute_sizes_readonly(subst, types)?);
+                }
+                Self::InList {
+                    value: Box::new(value.substitute_sizes_readonly(subst, types)?),
+                    elements: new_elems,
+                    negated: *negated,
+                }
+            }
+        })
+    }
+
     /// Extract a concrete integer constant if this expression contains no binders and
     /// evaluates directly via `types`.
     #[must_use]
@@ -350,6 +410,39 @@ impl DependentAxisDomain {
             } => Self::IntRange {
                 start: start.substitute_sizes(subst, types)?,
                 end: end.substitute_sizes(subst, types)?,
+                inclusive: *inclusive,
+                step: *step,
+            },
+            Self::Space(source) => Self::Space(source.clone()),
+        })
+    }
+
+    /// Substitute compile-time `size` parameters without mutating `types`.
+    ///
+    /// # Errors
+    /// Returns [`IndexArithmeticError`] if substitution produces invalid arithmetic or a
+    /// compound symbolic expression that cannot be represented without interning.
+    pub fn substitute_sizes_readonly(
+        &self,
+        subst: &FxHashMap<LexSymbol, IndexId>,
+        types: &TypeTable,
+    ) -> Result<Self, IndexArithmeticError> {
+        Ok(match self {
+            Self::Values(values) => {
+                let mut next = Vec::with_capacity(values.len());
+                for expr in values {
+                    next.push(expr.substitute_sizes_readonly(subst, types)?);
+                }
+                Self::Values(next)
+            }
+            Self::IntRange {
+                start,
+                end,
+                inclusive,
+                step,
+            } => Self::IntRange {
+                start: start.substitute_sizes_readonly(subst, types)?,
+                end: end.substitute_sizes_readonly(subst, types)?,
                 inclusive: *inclusive,
                 step: *step,
             },
@@ -538,6 +631,63 @@ impl DependentSpaceSpec {
         let predicate = self
             .predicate
             .substitute_sizes(&subst, types)
+            .map_err(SpaceSpecializeError::PredicateArithmetic)?;
+        Ok(Self {
+            space_def_id: self.space_def_id,
+            type_param_names: Vec::new(),
+            axes,
+            predicate,
+            value_param_deps: self.value_param_deps.clone(),
+        })
+    }
+
+    /// Substitute compile-time `size` arguments matching `type_param_names` without
+    /// mutating `types`.
+    ///
+    /// Mirrors [`SpaceDomainSpec::specialize_readonly`]: concrete results fold cleanly,
+    /// bare parameter references rewrite to existing `IndexId`s in `types`, and compound
+    /// symbolic expressions return [`SpaceSpecializeError::Arithmetic`] instead of
+    /// interning dangling IDs into a scratch table.
+    ///
+    /// # Errors
+    /// Returns [`SpaceSpecializeError`] if arity, sort, or index arithmetic fails.
+    pub fn specialize_sizes_readonly(
+        &self,
+        args: &[crate::AppliedArg],
+        types: &TypeTable,
+    ) -> Result<Self, SpaceSpecializeError> {
+        if self.type_param_names.len() != args.len() {
+            return Err(SpaceSpecializeError::ArityMismatch);
+        }
+        let mut subst = FxHashMap::default();
+        for (&name, &arg) in self.type_param_names.iter().zip(args.iter()) {
+            let crate::AppliedArg::Size(id) = arg else {
+                return Err(SpaceSpecializeError::SortMismatch);
+            };
+            subst.insert(name, id);
+        }
+        let mut axes = Vec::with_capacity(self.axes.len());
+        for axis in &self.axes {
+            let domain = axis
+                .domain
+                .substitute_sizes_readonly(&subst, types)
+                .map_err(|error| SpaceSpecializeError::Arithmetic {
+                    axis_name: axis.name,
+                    axis_order: axis.order,
+                    error,
+                })?;
+            axes.push(DependentAxisSpec {
+                def_id: axis.def_id,
+                name: axis.name,
+                order: axis.order,
+                ty: axis.ty,
+                domain,
+                deps: axis.deps.clone(),
+            });
+        }
+        let predicate = self
+            .predicate
+            .substitute_sizes_readonly(&subst, types)
             .map_err(SpaceSpecializeError::PredicateArithmetic)?;
         Ok(Self {
             space_def_id: self.space_def_id,

@@ -259,22 +259,23 @@ impl Validator<'_, '_> {
             self.validate_mapping_point_aggregate(scope, items, span);
             return;
         }
-        let Some(domain) = self
-            .context
-            .types
-            .space_ref_base_domain(&space_ref)
-            .cloned()
+        let Some(axis_tys): Option<Vec<MirType>> =
+            self.context.types.space_ref_axes(&space_ref).map(|axes| {
+                axes.into_iter()
+                    .map(|(_, ty)| MirType::semantic(ty))
+                    .collect()
+            })
         else {
             self.error(span, "point aggregate is missing space domain metadata");
             return;
         };
-        if items.len() != domain.axes.len() {
+        if items.len() != axis_tys.len() {
             self.error(
                 span,
                 format!(
                     "point aggregate coordinate count {} does not match space rank {}",
                     items.len(),
-                    domain.axes.len()
+                    axis_tys.len()
                 ),
             );
         }
@@ -285,10 +286,10 @@ impl Validator<'_, '_> {
                 self.error(span, "point aggregate spread is unsupported");
                 continue;
             }
-            if let (Some(value_ty), Some(axis)) = (value_ty, domain.axes.get(i)) {
+            if let (Some(value_ty), Some(&expected_ty)) = (value_ty, axis_tys.get(i)) {
                 self.require_assignable(
                     value_ty,
-                    MirType::semantic(axis.ty),
+                    expected_ty,
                     span,
                     "point aggregate coordinate type mismatch",
                 );

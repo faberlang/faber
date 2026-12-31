@@ -456,7 +456,7 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    fn lower_space_count_constant(
+    pub(super) fn lower_space_count_constant(
         &mut self,
         count: &radix_types::space_count::SpaceCount,
         ty: MirType,
@@ -537,6 +537,9 @@ impl FunctionBuilder<'_> {
                 };
                 let ty = self.expr_ty(expr)?;
                 return Some(self.lower_space_count_constant(&count, ty, expr.span));
+            }
+            if self.is_dependent_space_expr(receiver) {
+                return self.lower_dependent_space_method(receiver, method, expr);
             }
             let Some(spec) = self.types.space_domain(def_id).cloned() else {
                 self.errors

@@ -734,10 +734,11 @@ impl FunctionLower<'_, '_> {
             ),
             MirProjection::Field(name) => {
                 if let Type::Point(space_ref) = resolve(self.state.input.types, ty.semantic_id())
-                    && let Some(domain) = self.state.input.types.space_ref_base_domain(space_ref)
-                    && let Some(axis) = domain.axis(*name)
+                    && let Some(axes) = self.state.input.types.space_ref_axes(space_ref)
+                    && let Some((_, axis_ty)) =
+                        axes.into_iter().find(|(axis_name, _)| *axis_name == *name)
                 {
-                    return Ok(MirType::semantic(axis.ty));
+                    return Ok(MirType::semantic(axis_ty));
                 }
                 Ok(self.field_slot(ty, *name)?.1)
             }

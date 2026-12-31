@@ -14,7 +14,7 @@ enum AxisDecodeMode {
     AllowNested { depth: usize },
 }
 
-pub(super) struct SpaceMapOutput {
+pub(in crate::lower) struct SpaceMapOutput {
     values: MirOperand,
     valid: MirOperand,
     element: MirType,
@@ -1388,6 +1388,36 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
+        self.lower_concrete_space_spec_itera(
+            &spec,
+            space,
+            coordinates,
+            binding,
+            name,
+            iter,
+            body,
+            expr,
+            target_id,
+            map_output,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::lower) fn lower_concrete_space_spec_itera(
+        &mut self,
+        spec: &radix_types::SpaceDomainSpec,
+        space: DefId,
+        coordinates: &[(DefId, Symbol)],
+        binding: DefId,
+        name: Symbol,
+        iter: &HirExpression,
+        body: &HirBlock,
+        expr: &HirExpression,
+        target_id: Option<radix_hir::ControlTargetId>,
+        map_output: Option<&SpaceMapOutput>,
+    ) -> Option<()> {
+        let device = self.is_device_lowering();
+        let spec = spec.clone();
         if device
             && spec
                 .axes

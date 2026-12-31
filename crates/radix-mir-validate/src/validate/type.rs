@@ -214,18 +214,18 @@ impl Validator<'_, '_> {
         field: Symbol,
         span: Span,
     ) -> Option<MirType> {
-        let Some(domain) = self.context.types.space_ref_base_domain(space_ref) else {
+        let Some(axes) = self.context.types.space_ref_axes(space_ref) else {
             self.error(
                 span,
                 "point field projection is missing space domain metadata",
             );
             return None;
         };
-        let Some(axis) = domain.axis(field) else {
+        let Some((_, axis_ty)) = axes.into_iter().find(|(name, _)| *name == field) else {
             self.error(span, "point field projection references unknown axis");
             return None;
         };
-        Some(MirType::semantic(axis.ty))
+        Some(MirType::semantic(axis_ty))
     }
 
     /// Resolve a common enum field only when every listed variant carries it.

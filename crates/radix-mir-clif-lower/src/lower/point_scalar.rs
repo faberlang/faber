@@ -335,25 +335,25 @@ fn validate_point_aggregate(
     let Type::Point(space_ref) = resolve(types, aggregate.ty.semantic_id()) else {
         return Err(PointRejectReason::UnsupportedSchema);
     };
-    let Some(domain) = types.space_ref_base_domain(space_ref) else {
+    let Some(axes) = types.space_ref_axes(space_ref) else {
         return Err(PointRejectReason::MissingDomain);
     };
     let MirAggregateFields::Ordered(items) = &aggregate.fields else {
         return Err(PointRejectReason::NotPointAggregate);
     };
-    if items.len() != domain.axes.len() {
+    if items.len() != axes.len() {
         return Err(PointRejectReason::ArityMismatch);
     }
     let mut seen_names = FxHashSet::default();
-    let mut axes = Vec::with_capacity(domain.axes.len());
-    for (item, axis) in items.iter().zip(&domain.axes) {
+    let mut out_axes = Vec::with_capacity(axes.len());
+    for (item, (axis_name, axis_ty)) in items.iter().zip(axes) {
         let MirAggregateItem::Operand(operand) = item else {
             return Err(PointRejectReason::SpreadItem);
         };
-        if !seen_names.insert(axis.name) {
+        if !seen_names.insert(axis_name) {
             return Err(PointRejectReason::UnsupportedSchema);
         }
-        let element_ty = MirType::semantic(axis.ty);
+        let element_ty = MirType::semantic(axis_ty);
         let rep = rep_of(types, element_ty).map_err(|_| PointRejectReason::UnsupportedSchema)?;
         if wide_limbs::is_wide_rep(rep) {
             return Err(PointRejectReason::WideAxis);
@@ -362,14 +362,14 @@ fn validate_point_aggregate(
         if rep.cl_type().is_none() || rep == Rep::ByteRef {
             return Err(PointRejectReason::UnsupportedSchema);
         }
-        axes.push(EligiblePointAxis {
-            name: axis.name,
+        out_axes.push(EligiblePointAxis {
+            name: axis_name,
             ty: element_ty,
             rep,
             operand: operand.clone(),
         });
     }
-    Ok(axes)
+    Ok(out_axes)
 }
 
 fn collect_slot_types(function: &MirFunction) -> FxHashMap<SlotId, MirType> {
