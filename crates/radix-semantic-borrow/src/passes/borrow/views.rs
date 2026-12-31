@@ -10,135 +10,16 @@ use super::super::tensor_window::{
 };
 use super::BorrowChecker;
 use super::state::BindingFlags;
-use crate::{Primitive, Type, TypeId, TypeTable};
+use crate::{Primitive, Type, TypeId};
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{DefId, HirBlock, HirCallArg, HirExpression, HirExpressionKind};
 use radix_intrinsics::{is_mutating_receiver, lookup_method_for_type_id};
 use radix_lexer::{Span, Symbol};
 
-/// Whether `ty` is a byte-list carrier (`lista<b8>` or `octeti`).
-pub fn is_byte_list(types: &TypeTable, ty: TypeId) -> bool {
-    match types.get(ty) {
-        Type::Array(element) | Type::BoundedArray { element, .. } => {
-            matches!(types.get(*element), Type::Bits(radix_types::BitsWidth::B8))
-        }
-        Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => true,
-        _ => false,
-    }
-}
-
-/// Resolve a view-producing method's canonical intrinsic name, not its
-/// localized source spelling. `None` means an unknown receiver or no matching
-/// registry row; a method name alone never establishes view semantics.
-pub fn tensor_view_method_name(
-    receiver: &HirExpression,
-    method: Symbol,
-    arity: usize,
-    types: &TypeTable,
-    interner: &radix_lexer::Interner,
-) -> Option<&'static str> {
-    let ty = receiver.ty?;
-    let name = interner.strings().get(method.0 as usize)?;
-    let entry = lookup_method_for_type_id(ty, types, name, arity)?;
-    // A tensor/matrix receiver keeps the existing view methods. A byte list
-    // also yields a borrowed view, but only through the sized byte view row:
-    // the two-argument `sectio(lo, hi)` remains a fresh copy.
-    if matches!(
-        entry.mir_kind,
-        radix_intrinsics::IntrinsicMirKind::ByteSliceView
-    ) {
-        let (_, inner) = types.peel_access_marker(ty);
-        if is_byte_list(types, inner) {
-            return Some(entry.faber_name);
-        }
-        return None;
-    }
-    let (_, inner) = types.peel_access_marker(ty);
-    if !matches!(types.get(inner), Type::Tensor(_, _)) {
-        return None;
-    }
-    Some(entry.faber_name)
-}
-
-/// Canonical tensor intrinsics that retain backing storage rather than
-/// allocating independent values. Materialization deliberately is not here.
-pub fn is_view_method_name(name: &str) -> bool {
-    name == "__faber_glyph_transpose"
-        || matches!(
-            radix_intrinsics::IntrinsicId::from_canonical_key(name),
-            Some(
-                radix_intrinsics::IntrinsicId::Slice
-                    | radix_intrinsics::IntrinsicId::Shift
-                    | radix_intrinsics::IntrinsicId::Transpose
-                    | radix_intrinsics::IntrinsicId::Permute
-                    | radix_intrinsics::IntrinsicId::Reshape
-                    | radix_intrinsics::IntrinsicId::Expanded
-                    | radix_intrinsics::IntrinsicId::Edge
-            )
-        )
-}
-
-/// Whether `receiver` is a stable place whose backing storage can be borrowed
-/// by `.bytes()` / `.octeti()`. A range index produces a copied substring
-/// temporary; projections over it cannot recover the original receiver's storage.
-pub fn stable_text_receiver(receiver: &HirExpression, types: &TypeTable) -> bool {
-    match &receiver.kind {
-        HirExpressionKind::Path(_) => true,
-        HirExpressionKind::Field(base, _)
-        | HirExpressionKind::Deref(base)
-        | HirExpressionKind::Ref(_, base) => stable_text_receiver(base, types),
-        HirExpressionKind::Index(base, index) => {
-            !matches!(index.kind, HirExpressionKind::Range { .. })
-                && !index.ty.is_some_and(|ty| {
-                    matches!(
-                        types.get(types.peel_access_marker(ty).1),
-                        crate::Type::Range(..)
-                    )
-                })
-                && stable_text_receiver(base, types)
-        }
-        _ => false,
-    }
-}
-
-/// Whether a method call is a zero-copy text/ASCII byte view over a stable place.
-pub fn is_stable_text_bytes_view_call(
-    receiver: &HirExpression,
-    method: Symbol,
-    arity: usize,
-    types: &TypeTable,
-    interner: &radix_lexer::Interner,
-) -> bool {
-    if arity != 0 || !stable_text_receiver(receiver, types) {
-        return false;
-    }
-    let Some(ty) = receiver.ty else {
-        return false;
-    };
-    let Some(name) = interner.strings().get(method.0 as usize) else {
-        return false;
-    };
-    lookup_method_for_type_id(ty, types, name, 0).is_some_and(|entry| {
-        matches!(
-            entry.mir_kind,
-            radix_intrinsics::IntrinsicMirKind::TextBytesView
-        )
-    })
-}
-
-/// Whether a method call retains its receiver's storage as a borrowed view.
-pub fn method_retains_receiver_storage(
-    receiver: &HirExpression,
-    method: Symbol,
-    arity: usize,
-    types: &TypeTable,
-    interner: &radix_lexer::Interner,
-) -> bool {
-    tensor_view_method_name(receiver, method, arity, types, interner)
-        .is_some_and(is_view_method_name)
-        || is_stable_text_bytes_view_call(receiver, method, arity, types, interner)
-}
+pub use super::super::borrow_origins::{
+    is_byte_list, is_view_method_name, method_retains_receiver_storage, tensor_view_method_name,
+};
 
 impl BorrowChecker<'_> {
     pub fn is_view_ref_type(&self, ty: TypeId) -> bool {

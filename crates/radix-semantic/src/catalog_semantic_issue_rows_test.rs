@@ -189,7 +189,10 @@ fn every_emitted_semantic_issue_slug_has_an_en_message_row() {
     let mut files = Vec::new();
     for rel in [
         "src",
+        "../radix-semantic-borrow/src",
         "../radix-semantic-core/src",
+        "../radix-semantic-kernel/src",
+        "../radix-semantic-lower/src",
         "../radix-semantic-typecheck/src",
         "../radix-semantic-passes/src",
     ] {

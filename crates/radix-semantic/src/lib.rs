@@ -128,13 +128,13 @@ pub use radix_semantic_core::{
 #[cfg(not(test))]
 pub use radix_semantic_core::locale;
 /// Discovery and identity for the reserved Faber 1.x console dependency.
-pub use radix_semantic_passes::deprecated_io;
+pub use radix_semantic_lower::deprecated_io;
 /// Locale packs, keyword bindings, and reader-facing diagnostic rendering (with suite tests).
 #[cfg(test)]
 #[path = "locale_suite_test.rs"]
 pub mod locale;
 /// AST-to-HIR lowering and its coupled presentation sidecar.
-pub use radix_semantic_passes::lower;
+pub use radix_semantic_lower::lower;
 /// Pass registry; the execution coordinator is [`analyze_with_cli`].
 pub mod passes;
 /// Deterministic [`TypeTable::space_domain`] reconstruction from validated HIR.

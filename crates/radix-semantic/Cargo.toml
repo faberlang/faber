@@ -22,7 +22,10 @@ radix-intrinsics = { path = "../radix-intrinsics" }
 radix-lexer = { path = "../radix-lexer" }
 radix-locale = { path = "../radix-locale" }
 radix-parser = { path = "../radix-parser", optional = true }
+radix-semantic-borrow = { path = "../radix-semantic-borrow" }
 radix-semantic-core = { path = "../radix-semantic-core" }
+radix-semantic-kernel = { path = "../radix-semantic-kernel" }
+radix-semantic-lower = { path = "../radix-semantic-lower" }
 radix-semantic-passes = { path = "../radix-semantic-passes" }
 radix-semantic-typecheck = { path = "../radix-semantic-typecheck" }
 radix-syntax = { path = "../radix-syntax" }
