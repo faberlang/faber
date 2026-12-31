@@ -4,16 +4,16 @@ use super::super::super::RefusalClass;
 use super::super::super::manifest::TargetContract;
 use super::super::super::unified_targets::view_refusals_for_graph;
 use super::super::in_process_check;
-#[cfg(any(feature = "lir", feature = "kir"))]
-use super::super::protocol::{ArtifactContent, ArtifactFile};
-use super::super::protocol::{PreJudgedOutcome, TargetArtifactSet, Tier};
-#[cfg(any(feature = "lir", feature = "kir"))]
-use super::{default_ext, elapsed_ms};
-use super::{is_mir_or_below_target, outcome_fail, outcome_from_emit_err, outcome_ok};
-#[cfg(any(feature = "lir", feature = "kir"))]
-use faber_cli::emitter_protocol::faber_emitter_api::{self, EmitterRequest};
-#[cfg(feature = "lir")]
-use faber_cli::emitter_protocol::faber_emitter_api::{EmitterInput, EmitterOptions, EmitterVerb};
+use super::super::protocol::{
+    ArtifactContent, ArtifactFile, PreJudgedOutcome, TargetArtifactSet, Tier,
+};
+use super::{
+    default_ext, elapsed_ms, is_mir_or_below_target, outcome_fail, outcome_from_emit_err,
+    outcome_ok,
+};
+use faber_cli::emitter_protocol::faber_emitter_api::{
+    self, EmitterInput, EmitterOptions, EmitterRequest, EmitterVerb,
+};
 use faber_cli::package;
 use radix::module::codegen::Target;
 use radix::module::diagnostics::render_expanded_diagnostics;
@@ -21,7 +21,6 @@ use radix::module::driver::Config;
 use radix::program::analyze::AnalyzedProgram;
 use radix::program::qualify;
 use std::path::Path;
-#[cfg(any(feature = "lir", feature = "kir"))]
 use std::time::Instant;
 
 #[allow(clippy::too_many_arguments)]
@@ -100,6 +99,7 @@ pub(super) fn fan_out_mir_targets(
             fan_out_kir_targets(lowered, cfg, tier, &targets, artifacts, outcomes);
             #[cfg(not(feature = "kir"))]
             emit_unavailable_kir_outcomes(&targets, outcomes);
+            fan_out_sexp_target(lowered, &targets, artifacts, outcomes);
         },
     );
     match res {
@@ -156,6 +156,71 @@ fn emit_unavailable_kir_outcomes(
     }
 }
 
+fn fan_out_sexp_target(
+    lowered: &radix::module::mir::LoweredMirUnit<'_>,
+    targets: &[&TargetContract],
+    artifacts: &mut Vec<TargetArtifactSet>,
+    outcomes: &mut Vec<PreJudgedOutcome>,
+) {
+    if !targets.iter().any(|c| c.target == "sexp") {
+        return;
+    }
+    let t0 = Instant::now();
+    let Some(emitter) = faber_emitter_api::get("sexp") else {
+        outcomes.push(outcome_fail(
+            "sexp",
+            "emit",
+            Some(RefusalClass::Never),
+            "sexp emitter unavailable".to_owned(),
+            elapsed_ms(t0),
+        ));
+        return;
+    };
+    let doc = match radix_mir::sexp::serde_codec::encode_arena_document(
+        lowered.validated.program(),
+        lowered.validated.validation(),
+    ) {
+        Ok(body) => format!("+++ sexp mir\n{body}\n"),
+        Err(err) => {
+            outcomes.push(outcome_from_emit_err(
+                "sexp",
+                "mir",
+                &err.to_string(),
+                elapsed_ms(t0),
+            ));
+            return;
+        }
+    };
+    match emitter.execute(EmitterRequest {
+        verb: EmitterVerb::Emit,
+        input: EmitterInput::Document(&doc),
+        options: EmitterOptions::default(),
+    }) {
+        Ok(p) if p.bytes.is_empty() => outcomes.push(outcome_ok("sexp", "emit", elapsed_ms(t0))),
+        Ok(p) => {
+            let file = format!("main.{}", default_ext("sexp"));
+            let content = match String::from_utf8(p.bytes) {
+                Ok(s) => ArtifactContent::Text(s),
+                Err(e) => ArtifactContent::Bytes(e.into_bytes()),
+            };
+            artifacts.push(TargetArtifactSet {
+                target: "sexp".to_owned(),
+                entry: file.clone(),
+                files: vec![ArtifactFile {
+                    path: file,
+                    content,
+                }],
+            });
+        }
+        Err(err) => outcomes.push(outcome_from_emit_err(
+            "sexp",
+            "emit",
+            &String::from_utf8_lossy(&err.to_stderr_bytes()),
+            elapsed_ms(t0),
+        )),
+    }
+}
+
 #[cfg(feature = "lir")]
 fn fan_out_lir_targets(
     validated: &radix_mir::ValidatedMir<'_>,
@@ -189,28 +254,17 @@ fn fan_out_lir_targets(
         let name = c.target.as_str();
         let t0 = Instant::now();
         if name == "lir" {
-            if tier == Tier::Check {
-                outcomes.push(in_process_check::check_outcome(
+            let outcome = if tier == Tier::Check {
+                in_process_check::check_outcome(
                     name,
                     "check",
                     in_process_check::verify_lir_program(&program),
                     elapsed_ms(t0),
-                ));
-                continue;
-            }
-            let text = lir_doc.get_or_insert_with(|| {
-                let enc = radix_lir::sexp::encode_canonical(&program);
-                format!("+++ sexp lir\n{}\n", enc.to_string_pretty())
-            });
-            artifacts.push(TargetArtifactSet {
-                target: name.to_owned(),
-                entry: "main.fab".to_owned(),
-                files: vec![ArtifactFile {
-                    path: "main.fab".to_owned(),
-                    content: ArtifactContent::Text(text.clone()),
-                }],
-            });
-            outcomes.push(outcome_ok(name, "emit", elapsed_ms(t0)));
+                )
+            } else {
+                outcome_ok(name, "emit", elapsed_ms(t0))
+            };
+            outcomes.push(outcome);
             continue;
         }
         let Some(emitter) = faber_emitter_api::get(name) else {
@@ -262,7 +316,6 @@ fn fan_out_lir_targets(
                         content,
                     }],
                 });
-                outcomes.push(outcome_ok(name, "emit", elapsed_ms(t0)));
             }
             Err(err) => {
                 let text = String::from_utf8_lossy(&err.to_stderr_bytes()).into_owned();
@@ -369,36 +422,17 @@ fn fan_out_kir_targets(
             continue;
         }
         if name == "kir" {
-            if tier == Tier::Check {
-                outcomes.push(in_process_check::check_outcome(
+            let outcome = if tier == Tier::Check {
+                in_process_check::check_outcome(
                     name,
                     "check",
                     in_process_check::verify_kir_programs(&programs),
                     elapsed_ms(t0),
-                ));
-                continue;
-            }
-            match radix_kir::program_codec::encode_programs(&programs) {
-                Ok(text) => {
-                    artifacts.push(TargetArtifactSet {
-                        target: name.to_owned(),
-                        entry: "main.fab".to_owned(),
-                        files: vec![ArtifactFile {
-                            path: "main.fab".to_owned(),
-                            content: ArtifactContent::Text(format!(
-                                "+++ toml\n\n+++ sexp kir\n{text}\n"
-                            )),
-                        }],
-                    });
-                    outcomes.push(outcome_ok(name, "emit", elapsed_ms(t0)));
-                }
-                Err(e) => outcomes.push(outcome_from_emit_err(
-                    name,
-                    "kir",
-                    &e.to_string(),
-                    elapsed_ms(t0),
-                )),
-            }
+                )
+            } else {
+                outcome_ok(name, "emit", elapsed_ms(t0))
+            };
+            outcomes.push(outcome);
             continue;
         }
         let Some(emitter) = faber_emitter_api::get(name) else {
@@ -435,7 +469,6 @@ fn fan_out_kir_targets(
                         content,
                     }],
                 });
-                outcomes.push(outcome_ok(name, "emit", elapsed_ms(t0)));
             }
             Err(err) => outcomes.push(outcome_from_emit_err(
                 name,
