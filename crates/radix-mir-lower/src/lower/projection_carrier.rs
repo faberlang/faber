@@ -396,7 +396,9 @@ fn collect_type_projection_symbols(
                             }
                         }
                     }
-                    SpaceRef::Refine { base, .. } => visit_space(types, interner, base, seen, out),
+                    SpaceRef::Refine { base, .. } | SpaceRef::Apply { base, .. } => {
+                        visit_space(types, interner, base, seen, out)
+                    }
                     SpaceRef::Mapping { domain: left, codomain: right }
                     | SpaceRef::Binary { left, right, .. }
                     | SpaceRef::Relation { left, right } => {

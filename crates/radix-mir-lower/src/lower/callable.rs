@@ -1058,7 +1058,9 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
                                 }
                             }
                         }
-                        SpaceRef::Refine { base, .. } => visit_space(types, base, st, si, out),
+                        SpaceRef::Refine { base, .. } | SpaceRef::Apply { base, .. } => {
+                            visit_space(types, base, st, si, out)
+                        }
                         SpaceRef::Mapping { domain: left, codomain: right }
                         | SpaceRef::Binary { left, right, .. }
                         | SpaceRef::Relation { left, right } => {
