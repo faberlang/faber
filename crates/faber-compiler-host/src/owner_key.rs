@@ -19,6 +19,14 @@ pub struct OwnerKey {
 }
 
 impl OwnerKey {
+    pub(crate) fn new(owner: RuntimeId, revision: RuntimeId, ordinal: SpaceCount) -> Self {
+        Self {
+            owner,
+            revision,
+            ordinal,
+        }
+    }
+
     /// Owner namespace bound to this key.
     #[must_use]
     pub fn owner(&self) -> &RuntimeId {
@@ -115,7 +123,15 @@ impl<'a> OwnerDomain<'a> {
         Ok(self.make_key(ordinal))
     }
 
-    fn make_key(&self, ordinal: SpaceCount) -> OwnerKey {
+    pub(crate) fn owner(&self) -> &RuntimeId {
+        &self.owner
+    }
+
+    pub(crate) fn revision(&self) -> &RuntimeId {
+        &self.revision
+    }
+
+    pub(crate) fn make_key(&self, ordinal: SpaceCount) -> OwnerKey {
         OwnerKey {
             owner: self.owner.clone(),
             revision: self.revision.clone(),
@@ -256,6 +272,10 @@ impl<'a, T> EagerOwner<'a, T> {
         let raw = key.ordinal.to_u128().ok_or(OwnerKeyError::Unaffordable)?;
         let index = usize::try_from(raw).map_err(|_| OwnerKeyError::Unaffordable)?;
         self.entries.get(index).ok_or(OwnerKeyError::InvalidPoint)
+    }
+
+    pub(crate) fn into_parts(self) -> (OwnerDomain<'a>, Vec<T>) {
+        (self.domain, self.entries)
     }
 }
 
