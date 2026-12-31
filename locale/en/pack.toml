@@ -9083,6 +9083,14 @@ help = "write `∴` followed by a single expression instead of a block or omitte
 message = "expected a `{spatium}` expression"
 help = "provide a space name, specialization, refinement, or set expression (`×`, `∩`, `∪`, `∖`)"
 
+[diagnostics.E2045]
+message = "relation domain operators require explicit grouping"
+help = "parenthesize chained `↔` operators and mixtures of `↔` and `→`"
+
+[diagnostics.E2046]
+message = "relation domain operations are not implemented"
+help = "relation domains can be written in declarations and point annotations, but cannot yet be used at runtime"
+
 [diagnostics.E1991]
 message = "expected `)` to close parenthesized `{spatium}` expression"
 help = "add `)` after the grouped space expression"

@@ -483,7 +483,8 @@ pub(crate) fn collect_hir_registry_for_hir<'a>(
                 domain: left,
                 codomain: right,
             }
-            | radix_hir::HirSpaceExprKind::Binary { left, right, .. } => {
+            | radix_hir::HirSpaceExprKind::Binary { left, right, .. }
+            | radix_hir::HirSpaceExprKind::Relation { left, right } => {
                 collect_space_expr_ids(left, registry);
                 collect_space_expr_ids(right, registry);
             }

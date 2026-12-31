@@ -368,7 +368,8 @@ pub fn walk_space_expr<V: HirVisitor>(visitor: &mut V, space: &HirSpaceExpr) {
             domain: left,
             codomain: right,
         }
-        | HirSpaceExprKind::Binary { left, right, .. } => {
+        | HirSpaceExprKind::Binary { left, right, .. }
+        | HirSpaceExprKind::Relation { left, right } => {
             visitor.visit_space_expr(left);
             visitor.visit_space_expr(right);
         }
@@ -1440,7 +1441,8 @@ pub fn walk_space_expr_mut<V: HirVisitorMut>(visitor: &mut V, space: &mut HirSpa
             domain: left,
             codomain: right,
         }
-        | HirSpaceExprKind::Binary { left, right, .. } => {
+        | HirSpaceExprKind::Binary { left, right, .. }
+        | HirSpaceExprKind::Relation { left, right } => {
             visitor.visit_space_expr_mut(left);
             visitor.visit_space_expr_mut(right);
         }

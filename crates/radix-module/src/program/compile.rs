@@ -1691,7 +1691,20 @@ fn apply_checked_space_exports(
                 alias: spec.alias.as_ref().map(snapshot).transpose().ok()?,
             })
         });
-        if domain.is_none() && mapping.is_none() {
+        let relation = unit
+            .types
+            .space_relation(item.def_id)
+            .and_then(|reference| {
+                crate::file_interface::snapshot_space_ref(
+                    reference,
+                    &unit.types,
+                    &unit.interner,
+                    Some(&unit.resolver),
+                    interface.identity.as_ref(),
+                )
+                .ok()
+            });
+        if domain.is_none() && mapping.is_none() && relation.is_none() {
             continue;
         }
         let descriptors = unit
@@ -1739,6 +1752,7 @@ fn apply_checked_space_exports(
                 methods,
                 is_derived: space.derived.is_some(),
                 mapping,
+                relation,
                 domain,
             }),
         });

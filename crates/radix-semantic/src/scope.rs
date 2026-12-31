@@ -3262,7 +3262,8 @@ impl Resolver {
                     domain: left,
                     codomain: right,
                 }
-                | radix_syntax::SpaceExprKind::Binary { left, right, .. } => {
+                | radix_syntax::SpaceExprKind::Binary { left, right, .. }
+                | radix_syntax::SpaceExprKind::Relation { left, right } => {
                     visit_expr(resolver, left, seen_axes, out);
                     visit_expr(resolver, right, seen_axes, out);
                 }

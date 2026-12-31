@@ -1006,6 +1006,7 @@ fn space_semantic_digest_invalidates_on_axis_method_order_and_derived_changes() 
                     axes,
                     methods,
                     is_derived,
+                    relation: None,
                     mapping: None,
                     domain: None,
                 }),
@@ -1081,6 +1082,7 @@ fn space_method_size_bindings_roundtrip_and_change_digest() {
                 axes: vec![],
                 methods: vec![],
                 is_derived: true,
+                relation: None,
                 mapping: None,
                 domain: Some(InterfaceSpaceDomain {
                     type_param_names: vec![],
@@ -1174,6 +1176,7 @@ fn mapping_operands_survive_summary_and_change_digest() {
                 methods: vec![],
                 is_derived: true,
                 domain: None,
+                relation: None,
                 mapping: Some(InterfaceSpaceMapping {
                     type_param_names: vec![],
                     domain: reference("Input"),

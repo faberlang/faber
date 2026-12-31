@@ -1246,6 +1246,7 @@ fn write_space<S: SemanticFrameSink>(
     })?;
     write_bool(sink, space.is_derived)?;
     write_opt(sink, space.domain.as_ref(), write_space_domain)?;
+    write_opt(sink, space.relation.as_ref(), write_space_ref)?;
     write_opt(sink, space.mapping.as_ref(), |sink, mapping| {
         write_slice(sink, &mapping.type_param_names, |sink, name| {
             write_str(sink, name)
@@ -2358,6 +2359,11 @@ fn write_space_ref<S: SemanticFrameSink>(
             write_u8(sink, 4)?;
             write_space_ref(sink, domain)?;
             write_space_ref(sink, codomain)
+        }
+        super::declaration_summary::SummarySpaceRef::Relation { left, right } => {
+            write_u8(sink, 5)?;
+            write_space_ref(sink, left)?;
+            write_space_ref(sink, right)
         }
         super::declaration_summary::SummarySpaceRef::Binary { left, op, right } => {
             write_u8(sink, 3)?;

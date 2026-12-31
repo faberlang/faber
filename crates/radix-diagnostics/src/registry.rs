@@ -2224,6 +2224,8 @@ define_diagnostic_registry! {
     (SpaceCountUnresolved, "E2042", Error),
     (SpaceCountPredicateDeferred, "E2043", Error),
     (SpaceIntrinsicMethodCollision, "E2044", Error),
+    (SpaceRelationChain, "E2045", Error),
+    (SpaceRelationNotImplemented, "E2046", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

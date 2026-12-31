@@ -1933,6 +1933,12 @@ fn instantiate_type_id<W: InstantiateWalk>(
                             )?),
                         })
                     }
+                    radix_types::SpaceRef::Relation { left, right } => {
+                        Ok(radix_types::SpaceRef::Relation {
+                            left: Box::new(instantiate_space(types, left, env, span, index)?),
+                            right: Box::new(instantiate_space(types, right, env, span, index)?),
+                        })
+                    }
                     radix_types::SpaceRef::Binary { left, op, right } => {
                         let left = instantiate_space(types, left, env, span, index)?;
                         let right = instantiate_space(types, right, env, span, index)?;
@@ -2749,7 +2755,8 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
                         domain: left,
                         codomain: right,
                     }
-                    | radix_types::SpaceRef::Binary { left, right, .. } => {
+                    | radix_types::SpaceRef::Binary { left, right, .. }
+                    | radix_types::SpaceRef::Relation { left, right } => {
                         space_contains_param(types, left, seen)
                             || space_contains_param(types, right, seen)
                     }

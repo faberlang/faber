@@ -3153,6 +3153,32 @@ fn validate_space_expr_matches_ref(
             )
         }
         (
+            radix_hir::HirSpaceExprKind::Relation { left, right },
+            radix_types::SpaceRef::Relation {
+                left: expected_left,
+                right: expected_right,
+            },
+        ) => {
+            validate_space_expr_matches_ref(
+                left,
+                expected_left,
+                site,
+                check_symbol,
+                check_def,
+                check_type,
+                check_index,
+            )?;
+            validate_space_expr_matches_ref(
+                right,
+                expected_right,
+                site,
+                check_symbol,
+                check_def,
+                check_type,
+                check_index,
+            )
+        }
+        (
             radix_hir::HirSpaceExprKind::Binary { left, op, right },
             radix_types::SpaceRef::Binary {
                 left: expected_left,

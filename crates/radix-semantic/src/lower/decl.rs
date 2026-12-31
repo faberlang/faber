@@ -1800,6 +1800,10 @@ impl Lowerer<'_> {
     ) -> HirSpaceExpr {
         let id = self.next_hir_id();
         let kind = match &expr.kind {
+            radix_syntax::SpaceExprKind::Relation { left, right } => HirSpaceExprKind::Relation {
+                left: Box::new(self.lower_space_expr_inner(left, validate_args)),
+                right: Box::new(self.lower_space_expr_inner(right, validate_args)),
+            },
             radix_syntax::SpaceExprKind::Mapping { domain, codomain } => {
                 HirSpaceExprKind::Mapping {
                     domain: Box::new(self.lower_space_expr_inner(domain, validate_args)),

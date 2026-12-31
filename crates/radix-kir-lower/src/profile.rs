@@ -454,7 +454,7 @@ fn mapping_space(space: &radix_types::SpaceRef, types: &radix_types::TypeTable) 
         radix_types::SpaceRef::Specialize { base, .. }
         | radix_types::SpaceRef::Refine { base, .. } => mapping_space(base, types),
         radix_types::SpaceRef::Mapping { .. } => true,
-        radix_types::SpaceRef::Binary { .. } => false,
+        radix_types::SpaceRef::Binary { .. } | radix_types::SpaceRef::Relation { .. } => false,
     }
 }
 

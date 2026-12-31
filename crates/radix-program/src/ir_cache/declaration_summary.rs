@@ -928,6 +928,9 @@ pub struct SummarySpaceExport {
     /// Portable function-space identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mapping: Option<SummarySpaceMapping>,
+    /// Portable relation descriptor with ordered endpoints.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation: Option<SummarySpaceRef>,
 }
 
 /// Portable function-space operands.
@@ -1887,6 +1890,13 @@ pub enum SummarySpaceRef {
         /// Right operand.
         right: Box<SummarySpaceRef>,
     },
+    /// Directed relation with ordered endpoints.
+    Relation {
+        /// Left endpoint.
+        left: Box<SummarySpaceRef>,
+        /// Right endpoint.
+        right: Box<SummarySpaceRef>,
+    },
 }
 
 struct BuildContext<'a> {
@@ -2205,6 +2215,12 @@ impl BuildContext<'_> {
                 SummarySpaceRef::Binary {
                     left: Box::new(self.build_space_ref(label, left)),
                     op: *op,
+                    right: Box::new(self.build_space_ref(label, right)),
+                }
+            }
+            radix_semantic::file_interface::InterfaceSpaceRef::Relation { left, right } => {
+                SummarySpaceRef::Relation {
+                    left: Box::new(self.build_space_ref(label, left)),
                     right: Box::new(self.build_space_ref(label, right)),
                 }
             }
@@ -2940,6 +2956,10 @@ impl DeclarationSummary {
                             })
                             .collect(),
                         is_derived: space.is_derived,
+                        relation: space
+                            .relation
+                            .as_ref()
+                            .map(|relation| ctx.build_space_ref(export_name, relation)),
                         mapping: space.mapping.as_ref().map(|mapping| SummarySpaceMapping {
                             type_param_names: mapping.type_param_names.clone(),
                             domain: ctx.build_space_ref(export_name, &mapping.domain),
@@ -3471,6 +3491,7 @@ impl DeclarationSummary {
                             })
                             .collect(),
                         is_derived: space.is_derived,
+                        relation: space.relation.as_ref().map(rebuild_space_ref),
                         domain: space.domain.as_ref().map(rebuild_space_domain),
                         mapping: space.mapping.as_ref().map(|mapping| {
                             radix_semantic::file_interface::InterfaceSpaceMapping {
@@ -4435,6 +4456,12 @@ fn rebuild_space_ref(space: &SummarySpaceRef) -> radix_semantic::file_interface:
             radix_semantic::file_interface::InterfaceSpaceRef::Binary {
                 left: Box::new(rebuild_space_ref(left)),
                 op: *op,
+                right: Box::new(rebuild_space_ref(right)),
+            }
+        }
+        SummarySpaceRef::Relation { left, right } => {
+            radix_semantic::file_interface::InterfaceSpaceRef::Relation {
+                left: Box::new(rebuild_space_ref(left)),
                 right: Box::new(rebuild_space_ref(right)),
             }
         }

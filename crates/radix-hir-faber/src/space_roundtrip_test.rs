@@ -91,6 +91,11 @@ fn space_expr_shape(interner: &Interner, expr: &HirSpaceExpr) -> String {
             space_expr_shape(interner, domain),
             space_expr_shape(interner, codomain)
         ),
+        HirSpaceExprKind::Relation { left, right } => format!(
+            "({} ↔ {})",
+            space_expr_shape(interner, left),
+            space_expr_shape(interner, right)
+        ),
         HirSpaceExprKind::Specialize { base, .. } => {
             format!("{}<..>", space_expr_shape(interner, base))
         }
@@ -120,6 +125,173 @@ fn space_expr_shape(interner: &Interner, expr: &HirSpaceExpr) -> String {
                 space_expr_shape(interner, left),
                 space_expr_shape(interner, right)
             )
+        }
+    }
+}
+
+#[test]
+fn space_relation_export_import_refuses_live_use() {
+    use radix_semantic::file_interface::{
+        FileExport, FileExportKind, FileInterface, InterfaceSpaceExport,
+        snapshot_space_domain_with_identity, snapshot_space_ref,
+    };
+    use radix_semantic::passes::visibility_annotation::VisibilityTier;
+    use radix_semantic::test_support::{analyze_ok_la, analyze_source_with_import_contract_la};
+    use std::collections::BTreeMap;
+
+    let producer = analyze_ok_la("spatium A {}\nspatium B {}\nspatium R = A ↔ B\n");
+    let mut iface = FileInterface::new();
+    for item in &producer.result.hir.as_ref().unwrap().items {
+        let HirItemKind::Space(space) = &item.kind else {
+            continue;
+        };
+        let name = producer.interner.resolve(space.name).to_owned();
+        let types = &producer.result.types;
+        let resolver = &producer.result.resolver;
+        let domain = types.space_domain(item.def_id).map(|value| {
+            snapshot_space_domain_with_identity(value, types, &producer.interner, resolver, None)
+                .unwrap()
+        });
+        let relation = types.space_relation(item.def_id).map(|value| {
+            snapshot_space_ref(value, types, &producer.interner, Some(resolver), None).unwrap()
+        });
+        iface.insert(FileExport {
+            name: name.clone(),
+            kind: FileExportKind::Space(InterfaceSpaceExport {
+                name,
+                params: vec![],
+                axes: vec![],
+                methods: vec![],
+                is_derived: space.derived.is_some(),
+                domain,
+                mapping: None,
+                relation,
+            }),
+        });
+    }
+    let exports = ["A", "B", "R"]
+        .into_iter()
+        .map(|name| (name.to_owned(), VisibilityTier::Public))
+        .collect();
+    let fixture = analyze_source_with_import_contract_la(
+        "importa ex \"./rel\" g\nfunctio f(punctum<g.R> p) {}\n",
+        BTreeMap::from([("g".to_owned(), exports)]),
+        BTreeMap::from([("g".to_owned(), iface.clone())]),
+    );
+    assert!(fixture.success(), "{:?}", fixture.result.diagnostics);
+    let exports = ["A", "B", "R"]
+        .into_iter()
+        .map(|name| (name.to_owned(), VisibilityTier::Public))
+        .collect();
+    let used = analyze_source_with_import_contract_la(
+        "importa ex \"./rel\" g\nfunctio f() → signatus { redde g.R.longitudo() }\n",
+        BTreeMap::from([("g".to_owned(), exports)]),
+        BTreeMap::from([("g".to_owned(), iface)]),
+    );
+    assert!(
+        used.result.diagnostics.iter().any(|d| d.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::SpaceRelationNotImplemented)),
+        "{:?}",
+        used.result.diagnostics
+    );
+}
+
+#[test]
+fn space_relation_live_use_is_refused() {
+    let pack = load_pack("en");
+    for source in [
+        "space A {}\nspace R = A ↔ A\nfn f() → unsigned { return R.length() }\n",
+        "space A {}\nfn f(point<A ↔ A> p) → unsigned { return p.ordinal() }\n",
+    ] {
+        let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
+        assert!(parsed.success(), "{:?}", parsed.errors);
+        let mut config = radix_semantic::PassConfig::base();
+        config.locale_pack = Some(pack.clone());
+        let analysis = radix_semantic::analyze(
+            &parsed.program.take().unwrap(),
+            &config,
+            &mut parsed.interner,
+        );
+        assert!(
+            analysis.diagnostics.iter().any(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::SpaceRelationNotImplemented)),
+            "{:?}",
+            analysis.diagnostics
+        );
+    }
+}
+
+#[test]
+fn space_relation_analyzed_roundtrip_en_la() {
+    for (locale, source) in [
+        (
+            "en",
+            "space A {}\nspace B {}\nspace R = A ↔ B\nspace S = (A → B) ↔ A\nfn f(point<A ↔ B> p) {}\n",
+        ),
+        (
+            "la",
+            "spatium A {}\nspatium B {}\nspatium R = A ↔ B\nspatium S = (A → B) ↔ A\nfunctio f(punctum<A ↔ B> p) {}\n",
+        ),
+    ] {
+        let (once, _, _) = analyze_and_emit(source, locale, locale, FormatStyle::Common);
+        let (twice, _, _) = analyze_and_emit(&once, locale, locale, FormatStyle::Common);
+        assert_eq!(once, twice);
+        assert!(once.contains("A ↔ B"), "{once}");
+        assert!(once.contains("(A → B) ↔ A"), "{once}");
+    }
+}
+
+#[test]
+fn space_relation_hir_format_and_reparse_en_la() {
+    let mut interner = Interner::default();
+    let a = HirSpaceExpr {
+        id: HirId(0),
+        span: Span::default(),
+        kind: HirSpaceExprKind::Named {
+            def_id: None,
+            path: vec![interner.intern("A")],
+        },
+    };
+    let b = HirSpaceExpr {
+        id: HirId(0),
+        span: Span::default(),
+        kind: HirSpaceExprKind::Named {
+            def_id: None,
+            path: vec![interner.intern("B")],
+        },
+    };
+    let relation = HirSpaceExpr {
+        id: HirId(0),
+        span: Span::default(),
+        kind: HirSpaceExprKind::Relation {
+            left: Box::new(a.clone()),
+            right: Box::new(b.clone()),
+        },
+    };
+    let mapping = HirSpaceExpr {
+        id: HirId(0),
+        span: Span::default(),
+        kind: HirSpaceExprKind::Mapping {
+            domain: Box::new(a),
+            codomain: Box::new(relation.clone()),
+        },
+    };
+    let types = TypeTable::new();
+    let codegen = FaberCodegen::new(&types, &interner);
+    for locale in ["en", "la"] {
+        let pack = load_pack(locale);
+        let surface = Surface(PackSurface::locale(&pack));
+        for (expr, expected) in [(&relation, "A ↔ B"), (&mapping, "A → (A ↔ B)")] {
+            let mut writer = radix_codegen_shared::CodeWriter::new();
+            codegen.write_space_expr(expr, &Default::default(), &surface, &mut writer);
+            let emitted = writer.finish();
+            assert_eq!(emitted, expected);
+            let keyword = if locale == "en" { "space" } else { "spatium" };
+            let parsed = radix_parser::parse(lex_with_locale_pack(
+                &format!("{keyword} S = {emitted}\n"),
+                &pack,
+            ));
+            assert!(parsed.success(), "{:?}", parsed.errors);
         }
     }
 }
@@ -222,6 +394,11 @@ fn space_ref_shape(
             "[{} → {}]",
             space_ref_shape(names, interner, domain),
             space_ref_shape(names, interner, codomain)
+        ),
+        SpaceRef::Relation { left, right } => format!(
+            "[{} ↔ {}]",
+            space_ref_shape(names, interner, left),
+            space_ref_shape(names, interner, right)
         ),
         SpaceRef::Binary { left, op, right } => {
             let op_s = match op {
