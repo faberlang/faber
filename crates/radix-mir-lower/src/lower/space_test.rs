@@ -213,7 +213,7 @@ space TwelveByTen {
     );
 }
 
-pub(super) fn try_lower_source_to_mir(
+pub(in crate::lower) fn try_lower_source_to_mir(
     source: &str,
     options: crate::lower::MirLoweringOptions,
 ) -> Result<crate::lower::LoweredMirUnit<'static>, Vec<MirError>> {

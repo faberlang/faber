@@ -447,3 +447,91 @@ fn len(unsigned n) → unsigned { return DirectSlots(n).length() }
         );
     }
 }
+
+#[test]
+fn symbolic_size_arithmetic_in_specialized_applied_loop_source_does_not_ice() {
+    let source = r#"
+space Team {
+    axis unsigned id ∈ exclusive 3
+    fn max_slots() → unsigned ∴ id + 2
+}
+
+space Worker<size Max>(point<Team> t) {
+    axis unsigned slot ∈ exclusive (Max + 1)
+    with slot ≺ t.max_slots()
+}
+
+fn demo<size Max>(point<Team> t) → unsigned {
+    mut unsigned cnt ← 0
+    for from Worker<size Max>(t) let p {
+        cnt ← cnt + 1
+    }
+    return cnt
+}
+"#;
+    // Must not panic with a dangling IndexId ICE; readonly specialization returns
+    // an explicit MirError::not_yet for compound symbolic arithmetic.
+    let res = super::super::space::tests::try_lower_source_to_mir(source, crate::lower::MirLoweringOptions::default());
+    let errors = match res {
+        Err(errs) => errs,
+        Ok(_) => panic!("expected explicit MirError for unspecialized symbolic Max + 1"),
+    };
+    assert!(
+        !errors.is_empty(),
+        "expected non-empty MirError list for compound symbolic size arithmetic"
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("symbolic size arithmetic")),
+        "expected explicit symbolic size arithmetic refusal, got: {errors:?}"
+    );
+}
+
+#[test]
+fn pure_size_specialized_loop_source_lowers_and_executes_without_silent_none() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Grid<size N> {
+    axis unsigned i ∈ exclusive N
+}
+
+fn demo() {
+    mut unsigned cnt ← 0
+    mut unsigned total ← 0
+    for from Grid<size 4> let p {
+        cnt ← cnt + 1
+        total ← total + p.i
+    }
+    assert cnt ≡ 4
+    assert total ≡ 6
+}
+"#,
+    );
+    let demo = find_mir_function(&lowered, "demo");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
+
+    // Direct specialized non-family dependent-axis declaration without value args
+    // must report an explicit MirError rather than failing silently.
+    let dep_res = super::super::space::tests::try_lower_source_to_mir(
+        r#"
+space SymTriangle<size N> {
+    axis unsigned row ∈ exclusive N
+    axis unsigned col ∈ exclusive row
+}
+
+fn demo<size N>() {
+    for from SymTriangle<size N> let p {
+        assert p.col ≺ p.row
+    }
+}
+"#,
+        crate::lower::MirLoweringOptions::default(),
+    );
+    let errors = match dep_res {
+        Err(errs) => errs,
+        Ok(_) => panic!("expected explicit MirError for unspecialized SymTriangle<size N>"),
+    };
+    assert!(!errors.is_empty(), "expected explicit diagnostic instead of silent None");
+}

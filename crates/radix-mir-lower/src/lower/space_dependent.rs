@@ -84,36 +84,44 @@ enum DependentVisitAction<'a> {
 
 fn resolve_family_spec_for_lowering(
     space: &HirSpaceExpr,
-    types: &mut radix_types::TypeTable,
-) -> Option<(SpaceFamilySpec, Vec<HirExpression>)> {
+    types: &radix_types::TypeTable,
+) -> Result<(SpaceFamilySpec, Vec<HirExpression>), &'static str> {
     let HirSpaceExprKind::Apply { base, args } = &space.kind else {
-        return None;
+        return Err("space family requires specialization and value arguments");
     };
     let spec = resolve_hir_family_base(base, types)?;
-    Some((spec, args.to_vec()))
+    Ok((spec, args.to_vec()))
 }
 
-fn resolve_hir_family_base(expr: &HirSpaceExpr, types: &mut radix_types::TypeTable) -> Option<SpaceFamilySpec> {
+fn resolve_hir_family_base(
+    expr: &HirSpaceExpr,
+    types: &radix_types::TypeTable,
+) -> Result<SpaceFamilySpec, &'static str> {
     match &expr.kind {
-        HirSpaceExprKind::Named { def_id: Some(def_id), .. } => types.space_family(*def_id).cloned(),
+        HirSpaceExprKind::Named { def_id: Some(def_id), .. } => types
+            .space_family(*def_id)
+            .cloned()
+            .ok_or("space family missing normalized domain"),
         HirSpaceExprKind::Paren(inner) => resolve_hir_family_base(inner, types),
         HirSpaceExprKind::Specialize { base, args } => {
             let base_spec = resolve_hir_family_base(base, types)?;
             let constant_domain = match &base_spec.constant_domain {
-                Some(dom) if !dom.type_param_names.is_empty() && args.len() == dom.type_param_names.len() => {
-                    Some(dom.specialize(args, types).ok()?)
-                }
+                Some(dom) if !dom.type_param_names.is_empty() && args.len() == dom.type_param_names.len() => Some(
+                    dom.specialize_readonly(args, types)
+                        .map_err(|_| "symbolic size arithmetic in specialized space family")?,
+                ),
                 other => other.clone(),
             };
             let dependent_domain = match &base_spec.dependent_domain {
-                Some(dep) if !dep.type_param_names.is_empty() && args.len() == dep.type_param_names.len() => {
-                    Some(dep.specialize_sizes(args, types).ok()?)
-                }
+                Some(dep) if !dep.type_param_names.is_empty() && args.len() == dep.type_param_names.len() => Some(
+                    dep.specialize_sizes_readonly(args, types)
+                        .map_err(|_| "symbolic size arithmetic in specialized space family")?,
+                ),
                 other => other.clone(),
             };
             let mut partial_args = base_spec.partial_args;
             partial_args.extend_from_slice(args);
-            Some(SpaceFamilySpec {
+            Ok(SpaceFamilySpec {
                 root_def_id: base_spec.root_def_id,
                 partial_args,
                 params: Vec::new(),
@@ -122,7 +130,7 @@ fn resolve_hir_family_base(expr: &HirSpaceExpr, types: &mut radix_types::TypeTab
                 dependent_domain,
             })
         }
-        _ => None,
+        _ => Err("space family requires specialization and value arguments"),
     }
 }
 
@@ -130,6 +138,17 @@ impl FunctionBuilder<'_> {
     /// Return `true` when `expr` denotes an applied space family or a direct
     /// dependent-axis space declaration that requires `#4422` lowering.
     pub(super) fn is_dependent_space_expr(&self, expr: &HirExpression) -> bool {
+        if let HirExpressionKind::SpaceSpecialize { space } = &expr.kind {
+            if matches!(space.kind, HirSpaceExprKind::Apply { .. }) {
+                return true;
+            }
+            if let Some(ty) = expr.ty
+                && let Type::Space(def_id) = self.normalized_type(ty)
+            {
+                return self.types.space_dependent_domain(*def_id).is_some();
+            }
+            return false;
+        }
         let Some(ty) = expr.ty else {
             return false;
         };
@@ -153,13 +172,39 @@ impl FunctionBuilder<'_> {
         };
         let (fam_spec, arg_exprs): (Option<SpaceFamilySpec>, Vec<HirExpression>) = match &expr.kind {
             HirExpressionKind::Call(_, _, args, _) => {
-                let spec = self.types.space_family(def_id)?.clone();
+                let Some(spec) = self.types.space_family(def_id).cloned() else {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "space family missing normalized domain"));
+                    return None;
+                };
                 (Some(spec), args.iter().map(|a| a.expr.clone()).collect())
             }
             HirExpressionKind::SpaceSpecialize { space } => {
-                let mut scratch = self.types.clone();
-                let (spec, args) = resolve_family_spec_for_lowering(space, &mut scratch)?;
-                (Some(spec), args)
+                if matches!(space.kind, HirSpaceExprKind::Apply { .. }) {
+                    match resolve_family_spec_for_lowering(space, self.types) {
+                        Ok((spec, args)) => (Some(spec), args),
+                        Err(reason) => {
+                            self.errors.push(MirError::not_yet(expr.span, reason));
+                            return None;
+                        }
+                    }
+                } else {
+                    let Some(space_ref) = space.to_space_ref() else {
+                        self.errors
+                            .push(MirError::not_yet(expr.span, "space traversal requires a concrete domain"));
+                        return None;
+                    };
+                    match self.types.resolve_space_ref_domain_readonly(&space_ref) {
+                        Ok(Some(spec)) => {
+                            return Some(DependentSpaceSource::Constant { def_id, spec });
+                        }
+                        Ok(None) | Err(_) => {
+                            self.errors
+                                .push(MirError::not_yet(expr.span, "space traversal requires a concrete domain"));
+                            return None;
+                        }
+                    }
+                }
             }
             _ => (None, Vec::new()),
         };
