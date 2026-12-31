@@ -4,7 +4,7 @@
 use super::binary::{
     EVM_MAX_RUNTIME_BYTES, verify_basic_v2, verify_evm_shanghai, verify_wasm_bytes,
 };
-use super::object_check::verify_object_header_cross_platform;
+use super::object_check::verify_object_bytes;
 use super::*;
 use crate::commands::corpus::manifest;
 use crate::commands::corpus::mesh::compile_stage::{CompileStageConfig, compile_case};
@@ -52,38 +52,119 @@ fn evm_deploy_wrap(runtime: &[u8], nonpayable: bool) -> Vec<u8> {
     out
 }
 
-fn minimal_elf64(shnum: u16, shoff: u64, shentsize: u16) -> Vec<u8> {
-    let mut buf = vec![0u8; 128];
-    buf[0..4].copy_from_slice(b"\x7FELF");
-    buf[4] = 2; // ELF64
-    buf[5] = 1; // little-endian
-    buf[40..48].copy_from_slice(&shoff.to_le_bytes());
-    buf[58..60].copy_from_slice(&shentsize.to_le_bytes());
-    buf[60..62].copy_from_slice(&shnum.to_le_bytes());
-    buf
-}
+/// Build a minimal valid ELF64 relocatable object containing `.text` and one defined symbol.
+fn minimal_elf64_object(symbol_name: &str) -> Vec<u8> {
+    let mut shstrtab = vec![0u8];
+    let text_shname = u32::try_from(shstrtab.len()).unwrap();
+    shstrtab.extend_from_slice(b".text\0");
+    let symtab_shname = u32::try_from(shstrtab.len()).unwrap();
+    shstrtab.extend_from_slice(b".symtab\0");
+    let strtab_shname = u32::try_from(shstrtab.len()).unwrap();
+    shstrtab.extend_from_slice(b".strtab\0");
+    let shstrtab_shname = u32::try_from(shstrtab.len()).unwrap();
+    shstrtab.extend_from_slice(b".shstrtab\0");
 
-fn minimal_macho64(ncmds: u32, sizeofcmds: u32) -> Vec<u8> {
-    let total = 32usize + usize::try_from(sizeofcmds).unwrap();
-    let mut buf = vec![0u8; total];
-    buf[0..4].copy_from_slice(&0xFEED_FACF_u32.to_le_bytes());
-    buf[16..20].copy_from_slice(&ncmds.to_le_bytes());
-    buf[20..24].copy_from_slice(&sizeofcmds.to_le_bytes());
-    if ncmds >= 1 && sizeofcmds >= 8 {
-        buf[32..36].copy_from_slice(&0x19_u32.to_le_bytes()); // LC_SEGMENT_64
-        buf[36..40].copy_from_slice(&sizeofcmds.to_le_bytes());
-    }
-    buf
-}
+    let mut strtab = vec![0u8];
+    let sym_name_off = u32::try_from(strtab.len()).unwrap();
+    strtab.extend_from_slice(symbol_name.as_bytes());
+    strtab.push(0);
 
-fn minimal_coff(n_sections: u16, sym_ptr: u32, n_syms: u32) -> Vec<u8> {
-    let total = 20 + usize::from(n_sections) * 40 + usize::try_from(n_syms).unwrap() * 18;
-    let mut buf = vec![0u8; total];
-    buf[0..2].copy_from_slice(&0x8664_u16.to_le_bytes());
-    buf[2..4].copy_from_slice(&n_sections.to_le_bytes());
-    buf[8..12].copy_from_slice(&sym_ptr.to_le_bytes());
-    buf[12..16].copy_from_slice(&n_syms.to_le_bytes());
-    buf
+    let text_bytes = [0xC3u8]; // ret
+    let text_off = 64u64;
+    let symtab_off = text_off + 8;
+    let mut symtab = vec![0u8; 24]; // null symbol
+    let mut sym = [0u8; 24];
+    sym[0..4].copy_from_slice(&sym_name_off.to_le_bytes());
+    sym[4] = 0x10 | 0x02; // STB_GLOBAL | STT_FUNC
+    sym[6..8].copy_from_slice(&1u16.to_le_bytes()); // st_shndx = .text
+    sym[16..24].copy_from_slice(&1u64.to_le_bytes()); // st_size
+    symtab.extend_from_slice(&sym);
+
+    let strtab_off = symtab_off + u64::try_from(symtab.len()).unwrap();
+    let shstrtab_off = strtab_off + u64::try_from(strtab.len()).unwrap();
+    let shoff = (shstrtab_off + u64::try_from(shstrtab.len()).unwrap() + 7) & !7;
+
+    let mut out = vec![0u8; usize::try_from(shoff).unwrap() + 5 * 64];
+    out[0..4].copy_from_slice(b"\x7FELF");
+    out[4] = 2; // ELF64
+    out[5] = 1; // little-endian
+    out[6] = 1; // EV_CURRENT
+    out[16..18].copy_from_slice(&1u16.to_le_bytes()); // ET_REL
+    out[18..20].copy_from_slice(&0x3Eu16.to_le_bytes()); // EM_X86_64
+    out[20..24].copy_from_slice(&1u32.to_le_bytes());
+    out[40..48].copy_from_slice(&shoff.to_le_bytes());
+    out[52..54].copy_from_slice(&64u16.to_le_bytes());
+    out[58..60].copy_from_slice(&64u16.to_le_bytes());
+    out[60..62].copy_from_slice(&5u16.to_le_bytes());
+    out[62..64].copy_from_slice(&4u16.to_le_bytes());
+
+    let copy = |buf: &mut [u8], off: u64, src: &[u8]| {
+        let start = usize::try_from(off).unwrap();
+        buf[start..start + src.len()].copy_from_slice(src);
+    };
+    copy(&mut out, text_off, &text_bytes);
+    copy(&mut out, symtab_off, &symtab);
+    copy(&mut out, strtab_off, &strtab);
+    copy(&mut out, shstrtab_off, &shstrtab);
+
+    let write_shdr = |buf: &mut [u8],
+                      idx: usize,
+                      name: u32,
+                      sh_type: u32,
+                      flags: u64,
+                      offset: u64,
+                      size: u64,
+                      link: u32,
+                      info: u32,
+                      entsize: u64| {
+        let base = usize::try_from(shoff).unwrap() + idx * 64;
+        buf[base..base + 4].copy_from_slice(&name.to_le_bytes());
+        buf[base + 4..base + 8].copy_from_slice(&sh_type.to_le_bytes());
+        buf[base + 8..base + 16].copy_from_slice(&flags.to_le_bytes());
+        buf[base + 24..base + 32].copy_from_slice(&offset.to_le_bytes());
+        buf[base + 32..base + 40].copy_from_slice(&size.to_le_bytes());
+        buf[base + 40..base + 44].copy_from_slice(&link.to_le_bytes());
+        buf[base + 44..base + 48].copy_from_slice(&info.to_le_bytes());
+        buf[base + 56..base + 64].copy_from_slice(&entsize.to_le_bytes());
+    };
+    write_shdr(&mut out, 1, text_shname, 1, 6, text_off, 1, 0, 0, 0);
+    write_shdr(
+        &mut out,
+        2,
+        symtab_shname,
+        2,
+        0,
+        symtab_off,
+        u64::try_from(symtab.len()).unwrap(),
+        3,
+        1,
+        24,
+    );
+    write_shdr(
+        &mut out,
+        3,
+        strtab_shname,
+        3,
+        0,
+        strtab_off,
+        u64::try_from(strtab.len()).unwrap(),
+        0,
+        0,
+        0,
+    );
+    write_shdr(
+        &mut out,
+        4,
+        shstrtab_shname,
+        3,
+        0,
+        shstrtab_off,
+        u64::try_from(shstrtab.len()).unwrap(),
+        0,
+        0,
+        0,
+    );
+    out
 }
 
 fn write_single_case(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
@@ -129,6 +210,17 @@ fn wasm_validator_accepts_valid_and_rejects_corrupt_modules() {
     let mut bad_end = valid;
     *bad_end.last_mut().unwrap() = 0x01;
     assert!(verify_wasm_bytes(&bad_end).is_err());
+    // Garbage export section payload (section 7) must be rejected by wasmparser
+    let bad_export = [
+        0x00, b'a', b's', b'm', 0x01, 0x00, 0x00, 0x00, 0x07, 0x04, 0x01, 0xFF, 0xFF, 0xFF,
+    ];
+    assert!(verify_wasm_bytes(&bad_export).is_err());
+    // Invalid opcode (0xFE) inside code body even with a trailing 0x0B must be rejected
+    let bad_opcode = [
+        0x00, b'a', b's', b'm', 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01, 0x60, 0x00, 0x00, 0x03,
+        0x02, 0x01, 0x00, 0x0A, 0x05, 0x01, 0x03, 0x00, 0xFE, 0x0B,
+    ];
+    assert!(verify_wasm_bytes(&bad_opcode).is_err());
 }
 
 #[test]
@@ -146,7 +238,15 @@ fn basic_v2_validator_accepts_valid_and_rejects_violations() {
     assert!(verify_basic_v2("10\n").is_err());
     assert!(verify_basic_v2("10 PRINT \"UNCLOSED\n").is_err());
     assert!(verify_basic_v2("10 A=1::B=2\n").is_err());
-    assert!(verify_basic_v2(&format!("10 REM {}\n", "X".repeat(75))).is_err());
+    // Statement body length is measured *after* `<line_num> ` (matching `listing.fab`):
+    // 79 chars must pass even though the full rendered line is 83 chars; 81 chars must fail.
+    let body_79 = format!("REM {}", "X".repeat(75));
+    assert_eq!(body_79.chars().count(), 79);
+    assert!(verify_basic_v2(&format!("100 {body_79}\n")).is_ok());
+
+    let body_81 = format!("REM {}", "X".repeat(77));
+    assert_eq!(body_81.chars().count(), 81);
+    assert!(verify_basic_v2(&format!("10 {body_81}\n")).is_err());
     assert!(verify_emitted_artifact("basic", &[0xFF, 0xFE]).is_err());
 }
 
@@ -162,6 +262,8 @@ fn evm_shanghai_validator_accepts_valid_and_rejects_illegal_bytecode() {
     assert!(verify_emitted_artifact("evm", &runtime).is_ok());
 
     assert!(verify_evm_shanghai(&[]).is_err());
+    // 0x5A is `GAS` (valid since Frontier and in Shanghai).
+    assert!(verify_evm_shanghai(&[0x5A, 0x50, 0x00]).is_ok());
     // Illegal opcodes: 0x0C (undefined) and Cancun-only TLOAD/TSTORE/MCOPY/BLOBHASH/BLOBBASEFEE
     for bad in [0x0C_u8, 0x49, 0x4A, 0x5C, 0x5D, 0x5E, 0xEF] {
         assert!(
@@ -183,23 +285,21 @@ fn evm_shanghai_validator_accepts_valid_and_rejects_illegal_bytecode() {
 }
 
 #[test]
-fn object_header_validator_checks_elf64_macho64_and_coff() {
-    assert!(verify_object_header_cross_platform(&minimal_elf64(1, 64, 64), false).is_ok());
-    assert!(verify_object_header_cross_platform(&minimal_macho64(1, 72), false).is_ok());
-    assert!(verify_object_header_cross_platform(&minimal_coff(1, 60, 1), false).is_ok());
+fn object_validator_parses_all_platforms_and_enforces_entry_symbol() {
+    let with_main = minimal_elf64_object("main");
+    let with_isa_entry = minimal_elf64_object("__faber_program_entry_v1");
+    let without_entry = minimal_elf64_object("helper_only");
 
-    assert!(verify_object_header_cross_platform(b"short", false).is_err());
-    assert!(verify_object_header_cross_platform(&[0xDE; 64], false).is_err());
-    assert!(verify_object_header_cross_platform(&minimal_elf64(0, 64, 64), false).is_err());
-    assert!(verify_object_header_cross_platform(&minimal_elf64(1, 120, 64), false).is_err());
-    assert!(verify_object_header_cross_platform(&minimal_macho64(0, 0), false).is_err());
-    let mut oob_macho = minimal_macho64(1, 72);
-    oob_macho[20..24].copy_from_slice(&4096_u32.to_le_bytes());
-    assert!(verify_object_header_cross_platform(&oob_macho, false).is_err());
-    assert!(verify_object_header_cross_platform(&minimal_coff(0, 0, 0), false).is_err());
-    assert!(verify_object_header_cross_platform(&minimal_coff(1, 999, 1), false).is_err());
+    assert!(verify_object_bytes(&with_main, true).is_ok());
+    assert!(verify_object_bytes(&with_isa_entry, true).is_ok());
+    assert!(verify_emitted_artifact("isa", &with_main).is_ok());
+    assert!(verify_object_bytes(&without_entry, false).is_ok());
+    // Missing entry symbol MUST fail when require_entry_symbol is true (including `isa`).
+    assert!(verify_object_bytes(&without_entry, true).is_err());
+    assert!(verify_emitted_artifact("isa", &without_entry).is_err());
 
-    // Real full object validation on macOS arm64 (via `object::File::parse`) fails on corrupt bytes.
+    assert!(verify_object_bytes(b"short", false).is_err());
+    assert!(verify_object_bytes(&[0xDE; 64], false).is_err());
     assert!(verify_emitted_artifact("isa", b"not-an-object").is_err());
 }
 

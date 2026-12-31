@@ -77,7 +77,7 @@ pub(super) fn unavailable_outcome(
 pub(super) fn verify_emitted_artifact(target: &str, bytes: &[u8]) -> Result<(), String> {
     match target {
         "wasm" | "wasm32" => binary::verify_wasm_bytes(bytes),
-        "isa" => object_check::verify_object_bytes(bytes, false),
+        "isa" => object_check::verify_object_bytes(bytes, true),
         "basic" => {
             let text = std::str::from_utf8(bytes)
                 .map_err(|e| format!("BASIC output is not valid UTF-8: {e}"))?;

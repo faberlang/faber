@@ -1,252 +1,37 @@
-//! Pure-Rust binary and text structural verifiers for check-tier corpus artifacts.
+//! Binary and text structural verifiers for check-tier corpus artifacts.
 //!
-//! Validates Wasm 1.0 binaries, Commodore 64 BASIC V2 listings, and Shanghai EVM bytecode
-//! in memory with zero subprocesses and zero mutation of `Cargo.lock`.
+//! Validates Wasm binaries via `wasmparser::Validator`, Commodore 64 BASIC V2 listings,
+//! and Shanghai EVM bytecode in memory with zero subprocesses.
 
 /// EIP-170 maximum deployed EVM runtime bytecode size (24 KiB).
 pub(super) const EVM_MAX_RUNTIME_BYTES: usize = 24_576;
 /// Commodore 64 BASIC V2 maximum line number.
 pub(super) const BASIC_MAX_LINE: u32 = 63_999;
-/// Commodore 64 BASIC V2 maximum logical line length (matches `emitters/basic/src/listing.fab`).
+/// Commodore 64 BASIC V2 maximum statement-body length (matches `emitters/basic/src/listing.fab`).
 pub(super) const BASIC_MAX_LINE_LEN: usize = 80;
-
-const WASM_MAGIC: [u8; 4] = [0x00, b'a', b's', b'm'];
-const WASM_VERSION_1: [u8; 4] = [0x01, 0x00, 0x00, 0x00];
 
 /// Exact 15-byte deployment prefix emitted by `emitters/evm/src/assemble.fab::deployment`.
 const EVM_DEPLOY_PREFIX_LEN: usize = 15;
 /// Exact 27-byte nonpayable prefix emitted by `emitters/evm/src/assemble.fab::nonpayable_deployment`.
 const EVM_NONPAYABLE_PREFIX_LEN: usize = 27;
 
-/// Validate a Wasm 1.0 binary module without spawning any external tool.
-///
-/// Checks magic/version, strictly ordered section IDs (allowing custom section `0`
-/// anywhere), LEB128 `u32` bounds, custom section UTF-8 names, type/function/code
-/// count parity, code body byte bounds with trailing `0x0B` (`end`), and no trailing bytes.
+/// Validate a Wasm binary module (all sections, types, indices, UTF-8, and instructions)
+/// via `wasmparser::Validator::new_with_features`.
 pub(super) fn verify_wasm_bytes(bytes: &[u8]) -> Result<(), String> {
-    if bytes.len() < 8 {
-        return Err(format!("wasm binary truncated ({} < 8 bytes)", bytes.len()));
-    }
-    if bytes[..4] != WASM_MAGIC {
-        return Err("wasm invalid magic header (expected \\0asm)".to_owned());
-    }
-    if bytes[4..8] != WASM_VERSION_1 {
-        return Err(format!(
-            "wasm unsupported version {:?} (expected version 1)",
-            &bytes[4..8]
-        ));
-    }
-    let mut pos = 8usize;
-    let mut last_order = 0u8;
-    let mut type_count: Option<u32> = None;
-    let mut func_count: Option<u32> = None;
-    let mut code_count: Option<u32> = None;
-
-    while pos < bytes.len() {
-        let sec_id = bytes[pos];
-        pos += 1;
-        let sec_size = read_leb_u32(bytes, &mut pos, "section size")?;
-        let size =
-            usize::try_from(sec_size).map_err(|_| "wasm section size overflow".to_owned())?;
-        let end = pos
-            .checked_add(size)
-            .ok_or_else(|| "wasm section offset overflow".to_owned())?;
-        if end > bytes.len() {
-            return Err(format!(
-                "wasm section {sec_id} truncated (need {end}, have {})",
-                bytes.len()
-            ));
-        }
-        let payload = &bytes[pos..end];
-        pos = end;
-
-        if sec_id == 0 {
-            verify_wasm_custom_section(payload)?;
-            continue;
-        }
-        let order = wasm_section_order(sec_id)?;
-        if order <= last_order {
-            return Err(format!(
-                "wasm section {sec_id} out of order (order {order} after {last_order})"
-            ));
-        }
-        last_order = order;
-
-        match sec_id {
-            1 => type_count = Some(verify_wasm_type_section(payload)?),
-            2 | 4..=9 | 11 => verify_wasm_count_section(sec_id, payload)?,
-            3 => func_count = Some(verify_wasm_func_section(payload, type_count.unwrap_or(0))?),
-            10 => code_count = Some(verify_wasm_code_section(payload)?),
-            12 => {
-                let mut sp = 0usize;
-                read_leb_u32(payload, &mut sp, "data count")?;
-                if sp != payload.len() {
-                    return Err("wasm data count section has trailing bytes".to_owned());
-                }
-            }
-            _ => return Err(format!("wasm unknown section id {sec_id}")),
-        }
-    }
-
-    if func_count.unwrap_or(0) != code_count.unwrap_or(0) {
-        return Err(format!(
-            "wasm function/code count mismatch (functions={}, bodies={})",
-            func_count.unwrap_or(0),
-            code_count.unwrap_or(0)
-        ));
-    }
-    Ok(())
-}
-
-/// Wasm 1.0 canonical section ordering (`DataCount` 12 precedes `Code` 10).
-fn wasm_section_order(sec_id: u8) -> Result<u8, String> {
-    match sec_id {
-        1..=9 => Ok(sec_id),
-        12 => Ok(10),
-        10 => Ok(11),
-        11 => Ok(12),
-        _ => Err(format!("wasm unknown section id {sec_id}")),
-    }
-}
-
-fn read_leb_u32(bytes: &[u8], pos: &mut usize, label: &str) -> Result<u32, String> {
-    let mut result = 0u32;
-    let mut shift = 0u32;
-    for idx in 0..5u32 {
-        let Some(&byte) = bytes.get(*pos) else {
-            return Err(format!("wasm truncated LEB128 {label}"));
-        };
-        *pos += 1;
-        if idx == 4 && (byte & 0xF0) != 0 {
-            return Err(format!("wasm overflowing LEB128 {label}"));
-        }
-        result |= u32::from(byte & 0x7F) << shift;
-        if (byte & 0x80) == 0 {
-            return Ok(result);
-        }
-        shift += 7;
-    }
-    Err(format!("wasm unterminated LEB128 {label}"))
-}
-
-fn verify_wasm_custom_section(payload: &[u8]) -> Result<(), String> {
-    let mut pos = 0usize;
-    let name_len = read_leb_u32(payload, &mut pos, "custom section name length")?;
-    let len = usize::try_from(name_len).map_err(|_| "wasm custom name overflow".to_owned())?;
-    let end = pos
-        .checked_add(len)
-        .ok_or_else(|| "wasm custom name offset overflow".to_owned())?;
-    let slice = payload
-        .get(pos..end)
-        .ok_or_else(|| "wasm custom section name truncated".to_owned())?;
-    std::str::from_utf8(slice)
-        .map_err(|e| format!("wasm custom section name is invalid UTF-8: {e}"))?;
-    Ok(())
-}
-
-fn verify_wasm_count_section(sec_id: u8, payload: &[u8]) -> Result<(), String> {
-    let mut pos = 0usize;
-    read_leb_u32(payload, &mut pos, &format!("section {sec_id} count"))?;
-    Ok(())
-}
-
-fn verify_wasm_type_section(payload: &[u8]) -> Result<u32, String> {
-    let mut pos = 0usize;
-    let count = read_leb_u32(payload, &mut pos, "type count")?;
-    for _ in 0..count {
-        let Some(&form) = payload.get(pos) else {
-            return Err("wasm truncated function type tag".to_owned());
-        };
-        pos += 1;
-        if form != 0x60 {
-            return Err(format!(
-                "wasm invalid type form 0x{form:02X} (expected 0x60)"
-            ));
-        }
-        for label in ["param count", "result count"] {
-            let n = read_leb_u32(payload, &mut pos, label)?;
-            let n_usize = usize::try_from(n).map_err(|_| format!("wasm {label} overflow"))?;
-            let end = pos
-                .checked_add(n_usize)
-                .ok_or_else(|| format!("wasm {label} offset overflow"))?;
-            if end > payload.len() {
-                return Err(format!("wasm truncated type vector ({label})"));
-            }
-            for &vt in &payload[pos..end] {
-                if !matches!(vt, 0x7F | 0x7E | 0x7D | 0x7C | 0x7B | 0x70 | 0x6F) {
-                    return Err(format!("wasm invalid value type 0x{vt:02X}"));
-                }
-            }
-            pos = end;
-        }
-    }
-    if pos != payload.len() {
-        return Err("wasm type section has trailing bytes".to_owned());
-    }
-    Ok(count)
-}
-
-fn verify_wasm_func_section(payload: &[u8], type_count: u32) -> Result<u32, String> {
-    let mut pos = 0usize;
-    let count = read_leb_u32(payload, &mut pos, "function count")?;
-    for _ in 0..count {
-        let ty = read_leb_u32(payload, &mut pos, "function type index")?;
-        if ty >= type_count {
-            return Err(format!(
-                "wasm function type index {ty} out of bounds (type_count={type_count})"
-            ));
-        }
-    }
-    if pos != payload.len() {
-        return Err("wasm function section has trailing bytes".to_owned());
-    }
-    Ok(count)
-}
-
-fn verify_wasm_code_section(payload: &[u8]) -> Result<u32, String> {
-    let mut pos = 0usize;
-    let count = read_leb_u32(payload, &mut pos, "code body count")?;
-    for idx in 0..count {
-        let body_size = read_leb_u32(payload, &mut pos, "code body size")?;
-        let size = usize::try_from(body_size).map_err(|_| "wasm body size overflow".to_owned())?;
-        let end = pos
-            .checked_add(size)
-            .ok_or_else(|| "wasm body offset overflow".to_owned())?;
-        let body = payload
-            .get(pos..end)
-            .ok_or_else(|| format!("wasm code body {idx} truncated"))?;
-        pos = end;
-
-        let mut bp = 0usize;
-        let local_groups = read_leb_u32(body, &mut bp, "local decl count")?;
-        for _ in 0..local_groups {
-            read_leb_u32(body, &mut bp, "local group count")?;
-            if bp >= body.len() {
-                return Err(format!("wasm code body {idx} truncated local type"));
-            }
-            let vt = body[bp];
-            bp += 1;
-            if !matches!(vt, 0x7F | 0x7E | 0x7D | 0x7C | 0x7B | 0x70 | 0x6F) {
-                return Err(format!("wasm invalid local value type 0x{vt:02X}"));
-            }
-        }
-        if bp >= body.len() || body.last().copied() != Some(0x0B) {
-            return Err(format!(
-                "wasm code body {idx} missing terminating end opcode (0x0B)"
-            ));
-        }
-    }
-    if pos != payload.len() {
-        return Err("wasm code section has trailing bytes".to_owned());
-    }
-    Ok(count)
+    let mut validator =
+        wasmparser::Validator::new_with_features(wasmparser::WasmFeatures::default());
+    validator
+        .validate_all(bytes)
+        .map(drop)
+        .map_err(|err| format!("wasm validation failed: {err}"))
 }
 
 /// Validate a Commodore 64 BASIC V2 listing.
 ///
 /// Enforces non-empty output, line numbers in `0..=63999` strictly monotonically
-/// increasing, logical line length `<= 80` characters, non-empty statement bodies,
-/// balanced double quotes outside `REM`, and non-empty colon-separated statements.
+/// increasing, statement-body length `<= 80` characters (matching `listing.fab`
+/// which checks `MAX_LINE_TEXT` before prepending `<line_num> `), non-empty statement
+/// bodies, balanced double quotes outside `REM`, and non-empty colon-separated statements.
 pub(super) fn verify_basic_v2(text: &str) -> Result<(), String> {
     let mut prev_line: Option<u32> = None;
     let mut count = 0usize;
@@ -257,12 +42,6 @@ pub(super) fn verify_basic_v2(text: &str) -> Result<(), String> {
             continue;
         }
         count += 1;
-        let char_len = line.chars().count();
-        if char_len > BASIC_MAX_LINE_LEN {
-            return Err(format!(
-                "BASIC line {count} exceeds {BASIC_MAX_LINE_LEN} chars ({char_len})"
-            ));
-        }
         let digit_end = line
             .bytes()
             .position(|b| !b.is_ascii_digit())
@@ -287,7 +66,18 @@ pub(super) fn verify_basic_v2(text: &str) -> Result<(), String> {
         }
         prev_line = Some(num);
 
-        let body = line[digit_end..].trim();
+        // `emitters/basic/src/listing.fab` enforces `MAX_LINE_TEXT` (80) on the statement text
+        // *before* prepending `<line_num> `.
+        let raw_body = line[digit_end..]
+            .strip_prefix(' ')
+            .unwrap_or(&line[digit_end..]);
+        let body_len = raw_body.chars().count();
+        if body_len > BASIC_MAX_LINE_LEN {
+            return Err(format!(
+                "BASIC line {num} statement exceeds {BASIC_MAX_LINE_LEN} chars ({body_len})"
+            ));
+        }
+        let body = raw_body.trim();
         if body.is_empty() {
             return Err(format!("BASIC line {num} has empty statement body"));
         }
@@ -430,6 +220,13 @@ fn extract_evm_runtime(bytes: &[u8]) -> Result<&[u8], String> {
 }
 
 /// Complete Shanghai (EIP-3855) opcode legality predicate.
+///
+/// Notes:
+/// - `0x50..=0x5B` covers `POP`, `MLOAD`, `MSTORE`, `MSTORE8`, `SLOAD`, `SSTORE`, `JUMP`, `JUMPI`,
+///   `PC`, `MSIZE`, `GAS` (`0x5A`, Frontier+ per Ethereum Yellow Paper Appendix H), and `JUMPDEST`
+///   (`0x5B`).
+/// - `0x49..=0x4A` (`BLOBHASH`, `BLOBBASEFEE`) and `0x5C..=0x5E` (`TLOAD`, `TSTORE`, `MCOPY`) are
+///   Cancun opcodes and are excluded here.
 const fn is_shanghai_opcode(op: u8) -> bool {
     matches!(
         op,
