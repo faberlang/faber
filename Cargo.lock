@@ -742,6 +742,7 @@ dependencies = [
  "faber-gen-pascal",
  "faber-gen-wasm",
  "faber-gen-wgsl",
+ "faber-rt-rust",
  "handroll",
  "serde_json",
  "tempfile",
