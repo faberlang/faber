@@ -4100,3 +4100,22 @@ fn narrow_device(point<Worker> worker) → u32 {
         "expected MirError::not_yet for device runtime checked point destination membership, got: {err:?}"
     );
 }
+
+#[test]
+fn relation_application_fails_closed_at_mir_lowering() {
+    let source = r#"
+space Left { axis size i ∈ 0 ‥ 3 }
+space Right { axis size j ∈ 0 ‥ 2 }
+space Rel = Left ↔ Right
+fn holds(point<Rel> r, point<Left> a, point<Right> b) → bool {
+    return r(a, b)
+}
+"#;
+    let err = try_lower_source_to_mir(source, crate::lower::MirLoweringOptions::default())
+        .expect_err("relation application lowering is out of scope until #4432");
+    assert!(
+        err.iter()
+            .any(|e| e.message.contains("relation application") && e.issue.ends_with("_not_yet")),
+        "expected MirError::not_yet for relation application, got: {err:?}"
+    );
+}

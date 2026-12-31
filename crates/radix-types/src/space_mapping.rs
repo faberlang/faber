@@ -83,6 +83,66 @@ pub struct SpaceMappingOperands {
     pub refinements: FxHashMap<(u32, u32), SpacePredicateExpr>,
 }
 
+/// The two ordered endpoint domains of a binary relation after resolving named aliases.
+/// Refinements are scoped to this resolution and must accompany their source spans.
+#[derive(Debug, Clone)]
+pub struct SpaceRelationOperands {
+    /// Left endpoint domain (first key).
+    pub left: SpaceRef,
+    /// Right endpoint domain (second key).
+    pub right: SpaceRef,
+    /// Specialized predicates keyed by their original refinement spans.
+    pub refinements: FxHashMap<(u32, u32), SpacePredicateExpr>,
+}
+
+/// Resolve a binary relation's ordered endpoint references without expanding either side.
+///
+/// `None` means the reference is not a direct relation (for example a mapping whose
+/// codomain happens to contain a relation). Named relation aliases are followed with
+/// cycle detection.
+pub fn relation_operands(
+    space: &SpaceRef,
+    types: &mut TypeTable,
+) -> Result<Option<SpaceRelationOperands>, MappingCountError> {
+    fn resolve(
+        space: &SpaceRef,
+        types: &mut TypeTable,
+        active: &mut FxHashSet<DefId>,
+        depth: usize,
+    ) -> Result<Option<(SpaceRef, SpaceRef)>, MappingCountError> {
+        if depth >= 128 {
+            return Err(MappingCountError::Recursion);
+        }
+        match space {
+            SpaceRef::Relation { left, right } => Ok(Some(((**left).clone(), (**right).clone()))),
+            SpaceRef::Named(id) => {
+                let Some(relation) = types.space_relation(*id).cloned() else {
+                    return Ok(None);
+                };
+                if !active.insert(*id) {
+                    return Err(MappingCountError::Recursion);
+                }
+                let result = resolve(&relation, types, active, depth + 1);
+                active.remove(id);
+                result
+            }
+            SpaceRef::Specialize { .. }
+            | SpaceRef::Refine { .. }
+            | SpaceRef::Binary { .. }
+            | SpaceRef::Mapping { .. }
+            | SpaceRef::Apply { .. } => Ok(None),
+        }
+    }
+    let Some((left, right)) = resolve(space, types, &mut FxHashSet::default(), 0)? else {
+        return Ok(None);
+    };
+    Ok(Some(SpaceRelationOperands {
+        left,
+        right,
+        refinements: FxHashMap::default(),
+    }))
+}
+
 /// Whether `space` directly denotes an admitted or declared finite mapping space.
 #[must_use]
 pub fn is_mapping_ref(space: &SpaceRef, types: &TypeTable) -> bool {
@@ -262,7 +322,21 @@ fn count_ref(
         return Ok(*cached);
     }
     let result = match space {
-        SpaceRef::Apply { .. } | SpaceRef::Relation { .. } => Ok(None),
+        SpaceRef::Apply { .. } => Ok(None),
+        SpaceRef::Relation { left, right } => {
+            count_relation(left, right, types, arena, active, overlay, memo, depth + 1)
+        }
+        SpaceRef::Named(id) if types.space_relation(*id).is_some() => {
+            let Some(relation) = types.space_relation(*id).cloned() else {
+                return Ok(None);
+            };
+            if !active.insert(*id) {
+                return Err(MappingCountError::Recursion);
+            }
+            let result = count_ref(&relation, types, arena, active, overlay, memo, depth + 1);
+            active.remove(id);
+            result
+        }
         SpaceRef::Mapping { domain, codomain } => count_mapping(
             domain,
             codomain,
@@ -420,6 +494,26 @@ fn count_mapping(
         return Ok(None);
     };
     Ok(Some(arena.mapping_count(domain, codomain)?))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn count_relation(
+    left: &SpaceRef,
+    right: &SpaceRef,
+    types: &mut TypeTable,
+    arena: &mut SpaceExprArena,
+    active: &mut FxHashSet<DefId>,
+    overlay: &FxHashMap<(u32, u32), SpacePredicateExpr>,
+    memo: &mut FxHashMap<SpaceRef, Option<SpaceMemberCount>>,
+    depth: usize,
+) -> Result<Option<SpaceMemberCount>, MappingCountError> {
+    let Some(left) = count_ref(left, types, arena, active, overlay, memo, depth)? else {
+        return Ok(None);
+    };
+    let Some(right) = count_ref(right, types, arena, active, overlay, memo, depth)? else {
+        return Ok(None);
+    };
+    Ok(Some(arena.relation_count(left, right)?))
 }
 
 fn count_rectangular(

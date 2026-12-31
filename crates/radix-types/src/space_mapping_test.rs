@@ -687,3 +687,140 @@ fn configuration_counts_retain_mapping_extents_empty_deferred_and_cycles() {
     assert!(arena.is_concrete(diamond_id));
     assert!(arena.proves_at_least(diamond_id, 1_u128 << 64));
 }
+
+#[test]
+fn relation_operands_and_member_counts_preserve_order_and_budget() {
+    let mut types = TypeTable::new();
+    let three = domain(&mut types, 301, 3);
+    let two = domain(&mut types, 302, 2);
+    let zero = domain(&mut types, 303, 0);
+    let big = domain(&mut types, 304, 5000);
+    let rel_3x2 = SpaceRef::Relation {
+        left: Box::new(three.clone()),
+        right: Box::new(two.clone()),
+    };
+    types.register_space_relation(DefId(310), rel_3x2.clone());
+    types.register_space_relation(DefId(311), SpaceRef::Named(DefId(310)));
+
+    // Ordered endpoint resolution follows named relation aliases and rejects non-relations.
+    let ops = relation_operands(&SpaceRef::Named(DefId(311)), &mut types)
+        .unwrap()
+        .expect("relation alias resolves");
+    assert_eq!(ops.left, three);
+    assert_eq!(ops.right, two);
+    assert!(ops.refinements.is_empty());
+
+    let map_over_rel = SpaceRef::Mapping {
+        domain: Box::new(two.clone()),
+        codomain: Box::new(rel_3x2.clone()),
+    };
+    assert!(
+        relation_operands(&map_over_rel, &mut types)
+            .unwrap()
+            .is_none()
+    );
+    assert!(relation_operands(&three, &mut types).unwrap().is_none());
+
+    // Exact 3 × 2 relation count = 2^6 = 64.
+    let mut arena = SpaceExprArena::default();
+    assert_eq!(
+        exact(
+            member_count(&SpaceRef::Named(DefId(311)), &mut types, &mut arena).unwrap(),
+            &arena
+        ),
+        Some(SpaceCount::from(64))
+    );
+
+    // Filtered self-relation over 2 admitted members = 2^(2×2) = 16.
+    let mut filtered = types.space_domain(DefId(301)).unwrap().clone();
+    filtered.space_def_id = DefId(312);
+    filtered.predicate = SpacePredicateExpr::InList {
+        value: Box::new(SpacePredicateExpr::Axis(0)),
+        elements: vec![
+            SpacePredicateExpr::Value(SpaceAxisValue::Int(0)),
+            SpacePredicateExpr::Value(SpaceAxisValue::Int(2)),
+        ],
+        negated: false,
+    };
+    types.register_space_domain(DefId(312), filtered);
+    let filtered_self = SpaceRef::Relation {
+        left: Box::new(SpaceRef::Named(DefId(312))),
+        right: Box::new(SpaceRef::Named(DefId(312))),
+    };
+    assert_eq!(
+        exact(
+            member_count(&filtered_self, &mut types, &mut arena).unwrap(),
+            &arena
+        ),
+        Some(SpaceCount::from(16))
+    );
+
+    // Either side empty yields 1 even when the other side has a deferred predicate or huge count.
+    let mut deferred = types.space_domain(DefId(301)).unwrap().clone();
+    deferred.space_def_id = DefId(313);
+    deferred.predicate = SpacePredicateExpr::Axis(0);
+    types.register_space_domain(DefId(313), deferred);
+    let huge_map = SpaceRef::Mapping {
+        domain: Box::new(big),
+        codomain: Box::new(two.clone()),
+    };
+    for (left, right) in [
+        (zero.clone(), SpaceRef::Named(DefId(313))),
+        (SpaceRef::Named(DefId(313)), zero.clone()),
+        (zero.clone(), huge_map.clone()),
+        (huge_map.clone(), zero),
+    ] {
+        let rel = SpaceRef::Relation {
+            left: Box::new(left),
+            right: Box::new(right),
+        };
+        assert_eq!(
+            exact(member_count(&rel, &mut types, &mut arena).unwrap(), &arena),
+            Some(SpaceCount::ONE)
+        );
+    }
+
+    // Huge relation counts remain factored and refuse numeric materialization.
+    let huge_rel = SpaceRef::Relation {
+        left: Box::new(huge_map.clone()),
+        right: Box::new(huge_map),
+    };
+    let Some(SpaceMemberCount::Exact(huge_id)) =
+        member_count(&huge_rel, &mut types, &mut arena).unwrap()
+    else {
+        panic!("expected exact factored huge relation count");
+    };
+    assert_eq!(
+        arena.render(huge_id, 128).unwrap(),
+        "(2 ^ ((2 ^ 5000) × (2 ^ 5000)))"
+    );
+    assert_eq!(
+        numeric_count(&huge_rel, &mut types),
+        Err(MappingNumericError::BudgetExceeded)
+    );
+
+    // Mapping over a relation counts as 2^(64 × ...): Bit → (3×2) = 64^2 = 4096.
+    let rel_codomain = SpaceRef::Mapping {
+        domain: Box::new(two),
+        codomain: Box::new(rel_3x2),
+    };
+    assert_eq!(
+        exact(
+            member_count(&rel_codomain, &mut types, &mut arena).unwrap(),
+            &arena
+        ),
+        Some(SpaceCount::from(4096))
+    );
+
+    // Cyclic relation aliases report Recursion cleanly.
+    types.register_space_relation(DefId(314), SpaceRef::Named(DefId(315)));
+    types.register_space_relation(DefId(315), SpaceRef::Named(DefId(314)));
+    assert_eq!(
+        relation_operands(&SpaceRef::Named(DefId(314)), &mut types).unwrap_err(),
+        MappingCountError::Recursion
+    );
+    assert_eq!(
+        member_count(&SpaceRef::Named(DefId(314)), &mut types, &mut arena),
+        Err(MappingCountError::Recursion)
+    );
+}

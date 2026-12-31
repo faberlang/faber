@@ -130,3 +130,80 @@ fn count_lower_bound_is_concrete_and_saturating() {
     assert!(arena.proves_at_least(huge, 0));
     assert!(!arena.proves_at_least(unknown, 0));
 }
+
+#[test]
+fn relation_count_laws_and_factored_huge_counts() -> Result<(), SpaceExprLimit> {
+    let mut arena = SpaceExprArena::default();
+    let zero = arena.constant(SpaceCount::ZERO)?;
+    let two = arena.constant(SpaceCount::from(2))?;
+    let three = arena.constant(SpaceCount::from(3))?;
+    let exact_3x2 =
+        arena.relation_count(SpaceMemberCount::Exact(three), SpaceMemberCount::Exact(two))?;
+    let SpaceMemberCount::Exact(id_3x2) = exact_3x2 else {
+        panic!("expected exact 3×2 relation count");
+    };
+    assert_eq!(arena.materialize(id_3x2, 64), Some(SpaceCount::from(64)));
+
+    // Either endpoint empty yields exactly one empty relation, even with unknown or huge peer.
+    let exp = arena.constant(SpaceCount::from(5000))?;
+    let huge = arena.power(two, exp)?;
+    for (left, right) in [
+        (
+            SpaceMemberCount::Exact(zero),
+            SpaceMemberCount::Exact(three),
+        ),
+        (
+            SpaceMemberCount::Exact(three),
+            SpaceMemberCount::Exact(zero),
+        ),
+        (SpaceMemberCount::Exact(zero), SpaceMemberCount::Exact(huge)),
+        (SpaceMemberCount::Exact(huge), SpaceMemberCount::Exact(zero)),
+        (
+            SpaceMemberCount::Exact(zero),
+            SpaceMemberCount::UnknownPredicate,
+        ),
+        (
+            SpaceMemberCount::UnknownPredicate,
+            SpaceMemberCount::Exact(zero),
+        ),
+    ] {
+        let count = arena.relation_count(left, right)?;
+        let SpaceMemberCount::Exact(id) = count else {
+            panic!("expected exact empty relation count");
+        };
+        assert_eq!(arena.materialize(id, 64), Some(SpaceCount::ONE));
+    }
+
+    // Huge relation counts remain factored without allocating the expanded integer.
+    let SpaceMemberCount::Exact(huge_rel) =
+        arena.relation_count(SpaceMemberCount::Exact(huge), SpaceMemberCount::Exact(huge))?
+    else {
+        panic!("expected exact factored huge relation count");
+    };
+    assert_eq!(
+        arena.render(huge_rel, 128)?,
+        "(2 ^ ((2 ^ 5000) × (2 ^ 5000)))"
+    );
+    assert_eq!(arena.materialize(huge_rel, 4096), None);
+
+    // Symbolic endpoints preserve ordered product inside the exponent.
+    let n = arena.symbol("N")?;
+    let m = arena.symbol("M")?;
+    let SpaceMemberCount::Exact(sym_rel) =
+        arena.relation_count(SpaceMemberCount::Exact(n), SpaceMemberCount::Exact(m))?
+    else {
+        panic!("expected symbolic relation count");
+    };
+    assert_eq!(arena.render(sym_rel, 64)?, "(2 ^ (N × M))");
+    assert!(!arena.is_concrete(sym_rel));
+
+    // Unknown nonempty endpoint stays unknown.
+    assert_eq!(
+        arena.relation_count(
+            SpaceMemberCount::UnknownPredicate,
+            SpaceMemberCount::Exact(three),
+        )?,
+        SpaceMemberCount::UnknownPredicate
+    );
+    Ok(())
+}

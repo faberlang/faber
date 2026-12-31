@@ -828,6 +828,11 @@ impl TypeChecker<'_> {
             self.validate_space_ref(codomain, span);
             return;
         }
+        if let SpaceRef::Relation { left, right } = space_ref {
+            self.validate_space_ref(left, span);
+            self.validate_space_ref(right, span);
+            return;
+        }
         if let SpaceRef::Specialize { base, .. } = space_ref
             && matches!(base.as_ref(), SpaceRef::Named(id) if self.types.space_mapping(*id).is_some())
         {

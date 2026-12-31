@@ -1453,3 +1453,123 @@ fn bad(point<Filtered> p) → signed { return p.nonexistent() }
     );
     expect_error_diag(&unknown_method, DiagnosticId::UnknownMethod);
 }
+
+#[test]
+fn relation_application_types_ordered_keys_and_rejects_mismatches() {
+    analyze_ok_en(
+        r#"
+space Left { axis size i ∈ 0 ‥ 3 }
+space Right { axis size j ∈ 0 ‥ 2 }
+space SameLen { axis size i ∈ 0 ‥ 3 }
+space Filtered = Left { without i ≡ 1 }
+space Rel = Left ↔ Right
+space RelAlias = Rel
+space FilteredSelf = Filtered ↔ Filtered
+space InlineFilteredSelf = Left { without i ≡ 1 } ↔ Left { without i ≡ 1 }
+
+fn holds_named(point<Rel> r, point<Left> a, point<Right> b) → bool {
+    return r(a, b)
+}
+
+fn holds_alias(point<RelAlias> r, point<Left> a, point<Right> b) → bool {
+    return r(a, b)
+}
+
+fn holds_inline(point<Left ↔ Right> r, point<Left> a, point<Right> b) → bool {
+    return r(a, b)
+}
+
+fn holds_filtered_self(point<FilteredSelf> r, point<Filtered> a, point<Filtered> b) → bool {
+    return r(a, b)
+}
+
+fn holds_subset_key(point<Rel> r, point<Filtered> a, point<Right> b) → bool {
+    return r(a, b)
+}
+
+fn holds_inline_filtered(point<InlineFilteredSelf> r, point<Filtered> a, point<Filtered> b) → bool {
+    return r(a, b)
+}
+
+fn holds_bool_expr(point<Rel> r, point<Left> a, point<Right> b) → bool {
+    return r(a, b) and ¬r(a, b)
+}
+
+fn set_comparisons_unchanged() → bool {
+    return (Filtered ⊂ Left) and (Left ≡ Left)
+}
+"#,
+    );
+
+    let prefix = r#"
+space Left { axis size i ∈ 0 ‥ 3 }
+space Right { axis size j ∈ 0 ‥ 2 }
+space SameLen { axis size i ∈ 0 ‥ 3 }
+space Filtered = Left { without i ≡ 1 }
+space Rel = Left ↔ Right
+space Rev = Right ↔ Left
+space MapToRel = Left → (Left ↔ Right)
+"#;
+
+    // Reversed wrong keys.
+    let reversed = analyze_source_en(&format!(
+        "{prefix}\nfn bad(point<Rel> r, point<Left> a, point<Right> b) → bool {{ return r(b, a) }}"
+    ));
+    assert!(
+        !reversed.success(),
+        "reversed relation keys must be rejected: {:?}",
+        reversed.result.diagnostics
+    );
+
+    // Unrelated domain of identical length (|SameLen| == |Left| == 3).
+    let unrelated = analyze_source_en(&format!(
+        "{prefix}\nfn bad(point<Rel> r, point<SameLen> c, point<Right> b) → bool {{ return r(c, b) }}"
+    ));
+    assert!(
+        !unrelated.success(),
+        "unrelated equal-length key domain must be rejected: {:?}",
+        unrelated.result.diagnostics
+    );
+
+    // Wrong arity (0, 1, 3 args).
+    for call in ["r()", "r(a)", "r(a, b, a)"] {
+        let bad_arity = analyze_source_en(&format!(
+            "{prefix}\nfn bad(point<Rel> r, point<Left> a, point<Right> b) → bool {{ return {call} }}"
+        ));
+        assert!(
+            !bad_arity.success(),
+            "wrong arity call `{call}` must be rejected: {:?}",
+            bad_arity.result.diagnostics
+        );
+    }
+
+    // Wrong return type expectation (not bool).
+    let bad_ret = analyze_source_en(&format!(
+        "{prefix}\nfn bad(point<Rel> r, point<Left> a, point<Right> b) → signed {{ return r(a, b) }}"
+    ));
+    assert!(
+        !bad_ret.success(),
+        "relation application must return bool, not signed: {:?}",
+        bad_ret.result.diagnostics
+    );
+
+    // Explicit type arguments rejected.
+    let bad_targs = analyze_source_en(&format!(
+        "{prefix}\nfn bad(point<Rel> r, point<Left> a, point<Right> b) → bool {{ return r<bool>(a, b) }}"
+    ));
+    expect_error_diag(&bad_targs, DiagnosticId::CalleeTypeArgsUnsupported);
+
+    // Nested relation inside mapping stays refused with SpaceRelationNotImplemented.
+    let nested = analyze_source_en(&format!(
+        "{prefix}\nfn bad(point<MapToRel> m, point<Left> a) → point<Rel> {{ return m(a) }}"
+    ));
+    expect_error_diag(&nested, DiagnosticId::SpaceRelationNotImplemented);
+
+    // Relation space set comparison stays refused with SpaceRelationNotImplemented.
+    let rel_cmp = analyze_source_en(&format!("{prefix}\nfn bad() → bool ∴ Rel ≡ Rev"));
+    expect_error_diag(&rel_cmp, DiagnosticId::SpaceRelationNotImplemented);
+
+    // Relation intrinsics remain refused until #4432.
+    let rel_len = analyze_source_en(&format!("{prefix}\nfn bad() → unsigned ∴ Rel.length()"));
+    expect_error_diag(&rel_len, DiagnosticId::SpaceRelationNotImplemented);
+}
