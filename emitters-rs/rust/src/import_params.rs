@@ -1909,6 +1909,10 @@ fn remap_space_ref(
             domain: Box::new(remap_space_ref(domain, from_types, to_types, remap)),
             codomain: Box::new(remap_space_ref(codomain, from_types, to_types, remap)),
         },
+        SpaceRef::Relation { left, right } => SpaceRef::Relation {
+            left: Box::new(remap_space_ref(left, from_types, to_types, remap)),
+            right: Box::new(remap_space_ref(right, from_types, to_types, remap)),
+        },
         SpaceRef::Binary { left, op, right } => SpaceRef::Binary {
             left: Box::new(remap_space_ref(left, from_types, to_types, remap)),
             op: *op,

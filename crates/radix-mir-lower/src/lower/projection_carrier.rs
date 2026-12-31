@@ -397,7 +397,9 @@ fn collect_type_projection_symbols(
                         }
                     }
                     SpaceRef::Refine { base, .. } => visit_space(types, interner, base, seen, out),
-                    SpaceRef::Mapping { domain: left, codomain: right } | SpaceRef::Binary { left, right, .. } => {
+                    SpaceRef::Mapping { domain: left, codomain: right }
+                    | SpaceRef::Binary { left, right, .. }
+                    | SpaceRef::Relation { left, right } => {
                         visit_space(types, interner, left, seen, out);
                         visit_space(types, interner, right, seen, out);
                     }

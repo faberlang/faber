@@ -392,6 +392,11 @@ fn format_space_ref<F: Fn(DefId) -> String>(
             format_space_ref(domain, types, interner, resolve_def),
             format_space_ref(codomain, types, interner, resolve_def)
         ),
+        SpaceRef::Relation { left, right } => format!(
+            "({} ↔ {})",
+            format_space_ref(left, types, interner, resolve_def),
+            format_space_ref(right, types, interner, resolve_def)
+        ),
         SpaceRef::Binary { left, op, right } => {
             let op = match op {
                 radix_syntax::SpaceBinOp::Product => "×",
