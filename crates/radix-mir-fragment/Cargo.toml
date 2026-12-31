@@ -1,0 +1,28 @@
+[package]
+name = "radix-mir-fragment"
+version = "0.84.0"
+edition = "2024"
+description = "MIR device fragment instantiation, composition, and pure device-chain fusion passes for Radix"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lints.clippy]
+# Group first at lower priority so per-lint allows below win package-wide.
+pedantic = { level = "deny", priority = -1 }
+# Operator ruling 2026-10-30: implicit_hasher and must_use_candidate are off workspace-wide.
+must_use_candidate = "allow"
+# Operator ruling 2026-11-02: too_many_lines is off workspace-wide, like the two above; its findings are not debt.
+too_many_lines = "allow"
+# Operator ruling 2026-10-30: implicit_hasher remains allowed at this scope.
+implicit_hasher = "allow"
+# Not a pedantic lint: explicit pass signatures fit this crate's style.
+too_many_arguments = "allow"
+
+[dependencies]
+handroll = { path = "../handroll" }
+radix-diagnostics = { path = "../radix-diagnostics" }
+radix-hir = { path = "../radix-hir" }
+radix-lexer = { path = "../radix-lexer" }
+radix-mir = { path = "../radix-mir" }
+radix-semantic-core = { path = "../radix-semantic-core" }
+radix-types = { path = "../radix-types" }

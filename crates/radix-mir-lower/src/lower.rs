@@ -40,7 +40,7 @@ use radix_lexer::{Interner, Span, Symbol};
 use radix_mir::device::{MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap, is_public_entry};
 use radix_mir::lane_op::LaneOp;
 use radix_mir::validate::PatchProgramError;
-use radix_mir::vector_expand::{expand_vector_ops, numeric_zero_constant};
+use radix_mir::vector_expand::numeric_zero_constant;
 use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlock, MirBlockId,
     MirBuiltinEdgePolicy, MirCallee, MirCaptureMode, MirClosureCallee, MirClosureCapture, MirClosureEnvironment,
@@ -70,9 +70,7 @@ use std::sync::{Arc, Mutex};
 mod aggregate;
 mod async_surface;
 mod axis_correspondence;
-mod bounded_byte_instantiation;
 mod callable;
-mod carriers;
 mod checked_runtime;
 mod collection_higher_order;
 mod list_mutation;
@@ -81,10 +79,7 @@ mod aggregate_eq;
 mod context;
 mod control;
 mod conversio_route;
-/// Straight-line pure device kernel chains fused into private kernel closures before composition.
-mod device_chain_fusion;
 mod discerne;
-mod empty_channel;
 /// HIR-shape dispatch and expression visitor hooks; operations mutate the function builder.
 pub mod expr;
 mod fractus_potentia;
@@ -96,16 +91,17 @@ pub mod lane_form;
 mod point_method_range;
 mod virtual_space_lane;
 
+use radix_mir_fragment::device_chain_fusion;
 /// Local generic instantiation and concrete shape finalization.
-pub mod monomorphize;
+pub use radix_mir_monomorphize::monomorphize;
+use radix_mir_monomorphize::{bounded_byte_instantiation, carriers, empty_channel, projection_carrier, tensor_edge};
 mod ordered_reduction;
 mod proven_int_ranges;
 use proven_int_ranges::ShapeLoweringFacts;
 /// Generic instantiation after package identity and arena merging.
-pub mod package_instantiate;
+pub use radix_mir_monomorphize::package_instantiate;
 /// Addressable expression projection and nullable-place adaptation.
 pub mod place;
-mod projection_carrier;
 mod register_lift;
 /// Runtime intrinsic, provider, and synthetic-helper construction.
 pub mod runtime;
@@ -119,7 +115,6 @@ mod space_query;
 
 pub use space::{SpaceLoweringDescriptor, SpaceLoweringRefError};
 mod stmt;
-mod tensor_edge;
 mod tensor_lift;
 mod union_dispatch;
 
@@ -155,6 +150,7 @@ use state::{
     CallableSignatureFacts, ClosureLoweringState, ControlScopeState, DeviceBodyState, FunctionStorage,
     LoweringAuxState, PatternBindingMode, ReturnTarget, SyntheticBodyOutput,
 };
+use tensor_edge::portable_tensor_edge_policy_providers;
 /// Portable tensor-policy carriers defined in `tensor_edge`, re-exported for package linking.
 // Keep these public paths stable; sibling modules also use the private converter imports below.
 pub use tensor_edge::{
@@ -162,7 +158,6 @@ pub use tensor_edge::{
     MirTensorEdgePolicySelector, MirTensorEdgeShapeIdentity, MirTensorEdgeTypeIdentity, MirTensorLimesTemplate,
     MirTensorPolicyDestination, MirTensorPolicyHelperTemplate, MirTensorPolicyOp, MirTensorPolicyTemplate,
 };
-use tensor_edge::{portable_tensor_edge_policy_providers, portable_tensor_edge_type_identity};
 
 /// Failure after a specialized lowering path was selected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,21 +166,15 @@ struct LoweringFailure;
 /// A specialization may be inapplicable, fail after selection, or produce a value.
 type LoweringProbe<T> = Option<Result<T, LoweringFailure>>;
 
+#[cfg(test)]
+use radix_mir_monomorphize::mir_lower_issue;
 /// A lowering or MIR-validation failure, before caller-owned diagnostic rendering.
-///
-/// Carries unsupported constructs, missing semantic facts, construction errors, and validation
-/// failures through the same channel. Text is descriptive; `issue` identifies the failure.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MirError {
-    /// Human-readable explanation, not localized diagnostic output.
-    pub message: String,
-    /// Machine-readable issue; some helpers derive it from normalized detail text.
-    pub issue: String,
-    /// Primary source byte span; a default span denotes a failure without a specific source site.
-    pub span: Span,
-    /// Related definition span for composition errors; `None` when no secondary site is attached.
-    pub definition_span: Option<Span>,
-}
+pub use radix_mir_monomorphize::{
+    MirError, MirGenericParam, PendingSortDirection, PendingTensorLimes, PendingTensorLimesDispatch,
+    PendingTensorPolicy, checked_policy_marker, expand_deferred_vector_ops, index_contains_runtime_extent,
+    index_may_contain_runtime_extent, routed_contract_extents, routed_contract_types, scaled_contract_types,
+    shadowed_owner_size_params,
+};
 
 /// Why an otherwise relevant helper was not admitted to an inferred device variant.
 #[derive(Debug, Clone, PartialEq)]
@@ -219,134 +208,6 @@ pub struct KernelEligibilityRejection {
     pub span: Span,
     /// Stable machine-readable rejection category and relevant edge/details.
     pub reason: KernelEligibilityRejectionReason,
-}
-
-impl From<super::fragment_instantiation::FragmentInstantiationError> for MirError {
-    fn from(error: super::fragment_instantiation::FragmentInstantiationError) -> Self {
-        Self {
-            message: error.message(),
-            issue: error.issue.to_owned(),
-            span: error.span,
-            definition_span: error.definition_span,
-        }
-    }
-}
-
-/// Expand deferred vector operations in a concrete function in place.
-///
-/// `types` must resolve the function's types and literal widths. Appends failures to `errors`
-/// without clearing earlier entries; failed sites remain for validation to reject. Successful sites
-/// may add storage or split blocks. This mutates MIR, not a validation token.
-///
-/// # Errors
-/// Appends width, operand, arity, or operation-specific refusals as [`MirError`] values. Earlier
-/// successful rewrites are not rolled back; callers must reject errors before consuming the result.
-///
-/// # Panics
-/// Can panic if type/index IDs read during expansion are outside `types`.
-pub fn expand_deferred_vector_ops(types: &TypeTable, function: &mut MirFunction, errors: &mut Vec<MirError>) {
-    errors.extend(
-        expand_vector_ops(types, function)
-            .into_iter()
-            .map(|error| MirError {
-                message: error.message,
-                issue: error.issue,
-                span: error.span,
-                definition_span: None,
-            }),
-    );
-}
-
-impl MirError {
-    /// Unsupported-form error with an issue derived from its description.
-    fn unsupported(span: Span, what: impl Into<String>) -> Self {
-        let what = what.into();
-        Self {
-            message: format!("unsupported MIR lowering: {what}"),
-            issue: mir_lower_issue("unsupported_mir_lowering", &what),
-            span,
-            definition_span: None,
-        }
-    }
-
-    /// A feature this crate will never support (language rule, target or ABI limit, or operator ruling).
-    fn impossible(span: Span, what: impl Into<String>) -> Self {
-        Self::unsupported(span, what)
-    }
-
-    /// A valid feature this crate has not implemented yet.
-    ///
-    /// The issue carries the `_not_yet` suffix so a caller can tell a designed gap
-    /// from [`Self::impossible`], which keeps the plain `unsupported_mir_lowering` issue.
-    fn not_yet(span: Span, what: impl Into<String>) -> Self {
-        let what = what.into();
-        Self {
-            message: format!("unsupported MIR lowering: {what}"),
-            issue: format!("{}_not_yet", mir_lower_issue("unsupported_mir_lowering", &what)),
-            span,
-            definition_span: None,
-        }
-    }
-
-    /// Missing semantic fact; lowering must not invent a replacement type.
-    fn missing_type(span: Span, what: impl Into<String>) -> Self {
-        let what = what.into();
-        Self {
-            message: format!("missing type information for MIR lowering: {what}"),
-            issue: mir_lower_issue("missing_type_information_for_mir_lowering", &what),
-            span,
-            definition_span: None,
-        }
-    }
-
-    /// Translate invalid produced MIR into the lowering error channel.
-    fn validation(span: Span, what: impl Into<String>) -> Self {
-        let what = what.into();
-        Self {
-            message: format!("invalid MIR: {what}"),
-            issue: mir_lower_issue("invalid_mir", &what),
-            span,
-            definition_span: None,
-        }
-    }
-
-    /// Report a source generic AIR definition without its analyzed template.
-    fn missing_generic_air_template(span: Span, source: u32) -> Self {
-        Self {
-            message: format!("generic AIR definition #{source} has no analyzed template"),
-            issue: "generic_air_template_missing".to_owned(),
-            span,
-            definition_span: None,
-        }
-    }
-}
-
-/// Build an issue suffix from lowercase ASCII alphanumerics and collapsed separators.
-fn mir_lower_issue(prefix: &str, detail: &str) -> String {
-    let mut issue = prefix.to_owned();
-    let mut separated = false;
-    for ch in detail.chars() {
-        if ch.is_ascii_alphanumeric() {
-            if !separated {
-                issue.push('_');
-            }
-            issue.push(ch.to_ascii_lowercase());
-            separated = true;
-        } else if !issue.ends_with('_') {
-            issue.push('_');
-            separated = true;
-        }
-    }
-    issue.trim_end_matches('_').to_owned()
-}
-
-fn checked_policy_marker(interner: &Interner, policy: radix_types::GenericPolicyArg) -> Option<String> {
-    use radix_types::GenericPolicyArg;
-    match policy {
-        GenericPolicyArg::Policy(word) => Some(radix_types::spell_resolved_policy(interner.resolve(word))),
-        GenericPolicyArg::Param(name) => Some(radix_types::spell_explicit_policy(interner.resolve(name))),
-        GenericPolicyArg::Infer(_) => None,
-    }
 }
 
 /// Validated executable MIR and the auxiliary facts needed for later linking.
@@ -470,18 +331,6 @@ impl std::fmt::Debug for LoweredMirUnit<'_> {
             .field("imported_device_registrations", &self.imported_device_registrations)
             .finish_non_exhaustive()
     }
-}
-
-/// One template parameter in source declaration order, using the carrier's arenas.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MirGenericParam {
-    /// Parameter name in the lowering interner.
-    pub name: Symbol,
-    /// Parameter sort (`Typus`, `Magnitudo`, or `Via`).
-    pub kind: radix_syntax::GenericParamKind,
-    /// Formal shape witness in the matching index arena, or `None` if none was recorded. Runtime
-    /// actual values stay on call operands and do not specialize the body by value.
-    pub runtime_witness: Option<IndexId>,
 }
 
 /// Host/device kernel representation policy, defined by `radix_types::KernelLowering`.
@@ -860,7 +709,23 @@ pub fn lower_analyzed_unit(
             tensor_policy_templates,
             tensor_policy_helper_templates,
             helper_seed_clones,
-        } = lowerer.monomorphize();
+        } = {
+            let mut ctx = radix_mir_monomorphize::MonomorphizeContext {
+                unit: lowerer.unit,
+                types: lowerer.types,
+                interner: lowerer.interner,
+                errors: &mut lowerer.errors,
+                functions: &mut lowerer.functions,
+                closure_environments: &mut lowerer.closure_environments,
+                device_function_metadata: &mut lowerer.device_function_metadata,
+                deferred_tensor_limes: &lowerer.deferred_tensor_limes,
+                deferred_sort_directions: &lowerer.deferred_sort_directions,
+                deferred_tensor_policies: &lowerer.deferred_tensor_policies,
+                struct_field_types: &mut lowerer.struct_field_types,
+                struct_type_params: &lowerer.struct_type_params,
+            };
+            monomorphize::monomorphize(&mut ctx)
+        };
         let monomorphization_errors = std::mem::take(&mut lowerer.errors);
         if !monomorphization_errors.is_empty() {
             return Err(monomorphization_errors);
@@ -1180,16 +1045,7 @@ fn finalize_lowered_shapes(
 /// A clone reproduces its source body's function-local value identities but is not a
 /// monomorphization row, so nothing else in the seed map names it. Function-local IDs must not
 /// leak to another function, so only the recorded `(source, clone)` pairs are copied.
-fn copy_helper_seed_clones(
-    seeds: &mut FxHashMap<MirFunctionId, FxHashSet<MirValueId>>,
-    clones: &[(MirFunctionId, MirFunctionId)],
-) {
-    for (source, clone) in clones {
-        if let Some(values) = seeds.get(source).cloned() {
-            seeds.insert(*clone, values);
-        }
-    }
-}
+use carriers::copy_helper_seed_clones;
 
 /// Lower output copies, check fragment instances, then compose helpers while retaining public
 /// entries.
@@ -1267,12 +1123,6 @@ fn apply_device_form_lowering(
     // per chain with no intermediate buffer, through the same expansion the
     // composition pass then applies to the closure's device calls.
     device_chain_fusion::fuse_pure_device_chains(program, device_function_metadata, types);
-    if !instantiation_errors.is_empty() {
-        return Err(instantiation_errors
-            .into_iter()
-            .map(MirError::from)
-            .collect());
-    }
     let composition_errors = super::fragment_composition::compose_keeping_template_callees(
         &mut program.functions,
         monomorphizations,
@@ -2155,51 +2005,6 @@ struct MirLowerer<'a> {
     struct_field_types: Option<Arc<FxHashMap<DefId, FxHashMap<Symbol, MirType>>>>,
     /// Declaration-ordered type and size parameters for applied field witnesses.
     struct_type_params: FxHashMap<DefId, Vec<Symbol>>,
-}
-
-/// A placeholder runtime call located by function and destination until callback IDs are assigned.
-#[derive(Debug, Clone, Copy)]
-struct PendingTensorLimes {
-    function: MirFunctionId,
-    destination: MirTempId,
-    dispatch: PendingTensorLimesDispatch,
-    span: Span,
-}
-
-/// A placeholder `MirCollectionOp::Sort` call in a generic template awaiting its concrete
-/// `via Dir` direction witness (`ascendens` / `descendens`).
-#[derive(Debug, Clone)]
-struct PendingSortDirection {
-    function: MirFunctionId,
-    destination: MirTempId,
-    policy_param: Symbol,
-    policy_map: Vec<(String, radix_lexer::KeywordId)>,
-    span: Span,
-}
-
-/// A placeholder `.rope`, `.softmax`, `.attention`, or `.scatter` collection call in a
-/// generic template awaiting its concrete `<via>` policy witness.
-#[derive(Debug, Clone)]
-struct PendingTensorPolicy {
-    function: MirFunctionId,
-    destination: MirTensorPolicyDestination,
-    policy_param: Symbol,
-    policy_map: Vec<(String, radix_lexer::KeywordId)>,
-    op: MirTensorPolicyOp,
-    span: Span,
-}
-
-/// Concrete custom callback definitions, or a generic policy type deferred until instantiation.
-#[derive(Debug, Clone, Copy)]
-enum PendingTensorLimesDispatch {
-    Custom {
-        policy_def: DefId,
-        remap: DefId,
-        transform: Option<DefId>,
-    },
-    Deferred {
-        policy_type: TypeId,
-    },
 }
 
 /// Callable storage/CFG plus diagnostics, generated functions, and closure/device metadata.
@@ -3488,48 +3293,6 @@ fn symbolic_size_index(types: &TypeTable, name: Symbol) -> Option<IndexId> {
     })
 }
 
-/// Walk a shape for explicit runtime nodes, using `seen` to avoid revisiting shared/cyclic
-/// subgraphs.
-fn index_contains_runtime_extent(types: &TypeTable, index: IndexId, seen: &mut FxHashSet<IndexId>) -> bool {
-    index_contains_extent(types, index, false, seen)
-}
-
-/// Like `index_contains_runtime_extent`, but a symbolic `size` parameter also counts: lowering
-/// resolves a witnessed parameter to a run-time tensor axis, so the shape array type must exist
-/// before that resolution is known.
-fn index_may_contain_runtime_extent(types: &TypeTable, index: IndexId, seen: &mut FxHashSet<IndexId>) -> bool {
-    index_contains_extent(types, index, true, seen)
-}
-
-/// Shared shape walk: parameters count only when requested; unresolved/inferred leaves do not
-/// count.
-fn index_contains_extent(
-    types: &TypeTable,
-    index: IndexId,
-    param_is_runtime: bool,
-    seen: &mut FxHashSet<IndexId>,
-) -> bool {
-    if !seen.insert(index) {
-        return false;
-    }
-    match types.get_index(index) {
-        IndexExpr::Runtime(_) | IndexExpr::LengthRange { .. } => true,
-        IndexExpr::Param(_) => param_is_runtime,
-        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
-            index_contains_extent(types, *base, param_is_runtime, seen)
-        }
-        IndexExpr::Divide { numerator, .. } => index_contains_extent(types, *numerator, param_is_runtime, seen),
-        IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
-            index_contains_extent(types, *lhs, param_is_runtime, seen)
-                || index_contains_extent(types, *rhs, param_is_runtime, seen)
-        }
-        IndexExpr::Tuple(dimensions) => dimensions
-            .iter()
-            .any(|dimension| index_contains_extent(types, *dimension, param_is_runtime, seen)),
-        IndexExpr::Literal(_) | IndexExpr::Infer(_) | IndexExpr::Unspecified => false,
-    }
-}
-
 /// A HIR definition's local slot and storage type, valid only inside its owning builder.
 ///
 /// Created by binding/parameter lowering; its fields are intentionally opaque to external callers.
@@ -4504,16 +4267,16 @@ fn unsupported_expr_kind_name(kind: &HirExpressionKind) -> &'static str {
 }
 
 #[cfg(test)]
-#[path = "lower/device_chain_fusion_repeated_operand_test.rs"]
-mod device_chain_fusion_repeated_operand_test;
-
-#[cfg(test)]
 #[path = "lower/aggregate_test.rs"]
 mod aggregate_tests;
 
 #[cfg(test)]
 #[path = "lower/not_yet_issue_test.rs"]
 mod not_yet_issue_test;
+
+#[cfg(test)]
+#[path = "lower/monomorphize_closures_test.rs"]
+mod monomorphize_closures_test;
 
 #[cfg(test)]
 #[path = "lower/package_instantiate_test.rs"]
@@ -4601,9 +4364,6 @@ mod tensor_topk_pipeline_test;
 mod optional_tests;
 
 #[cfg(test)]
-mod rope_policy_op_test;
-
-#[cfg(test)]
 #[path = "lower/unsupported_probe_test.rs"]
 mod unsupported_probe_test;
 
@@ -4640,30 +4400,6 @@ fn add_method_size_carrier_params(builder: &mut FunctionBuilder<'_>, strukt: &Hi
     builder.add_missing_size_carrier_params(&shadowed_owners, method.span);
 }
 
-/// Owner sizes forwarded by a class constant and shadowed by a method parameter.
-fn shadowed_owner_size_params<'a>(strukt: &'a HirStruct, method: &HirMethod) -> Vec<(usize, &'a HirTypeParam)> {
-    strukt
-        .type_params
-        .iter()
-        .enumerate()
-        .filter(|(_, owner)| {
-            owner.kind == radix_syntax::GenericParamKind::Size
-                && method
-                    .func
-                    .type_params
-                    .iter()
-                    .any(|param| param.name == owner.name)
-                && strukt.fields.iter().any(|field| {
-                    field.is_static()
-                        && field
-                            .init
-                            .as_ref()
-                            .is_some_and(|init| matches!(init.kind, HirExpressionKind::Path(id) if id == owner.def_id))
-                })
-        })
-        .collect()
-}
-
 #[cfg(test)]
 #[path = "lower/exponent_only_float_classification_test.rs"]
 mod exponent_only_float_classification_test;
@@ -4680,79 +4416,9 @@ mod scaled_contraction_pipeline_test;
 #[path = "lower/bound_generator_test.rs"]
 mod bound_generator_test;
 
-/// Substitute every type retained by a scaled-contraction payload.
-fn scaled_contract_types(
-    contract: &mut radix_types::scaled_contraction::ScaledContraction,
-    mut substitute: impl FnMut(TypeId) -> Option<TypeId>,
-) -> bool {
-    for ty in [
-        &mut contract.peer,
-        &mut contract.operand.weights,
-        &mut contract.operand.scales,
-        &mut contract.element,
-    ] {
-        let Some(updated) = substitute(*ty) else { return false };
-        *ty = updated;
-    }
-    if let Some(ty) = &mut contract.operand.biases {
-        let Some(updated) = substitute(*ty) else { return false };
-        *ty = updated;
-    }
-    true
-}
-
 #[cfg(test)]
 #[path = "lower/tensor_first_reduction_pipeline_test.rs"]
 mod tensor_first_reduction_pipeline_test;
-
-/// Substitute the types carried by a routed contraction.
-fn routed_contract_types(
-    contract: &mut radix_types::routed_contraction::RoutedContraction,
-    mut substitute: impl FnMut(TypeId) -> Option<TypeId>,
-) -> bool {
-    for ty in [
-        &mut contract.bank,
-        &mut contract.ids,
-        &mut contract.gates,
-        &mut contract.x,
-        &mut contract.result,
-    ] {
-        let Some(updated) = substitute(*ty) else { return false };
-        *ty = updated;
-    }
-    true
-}
-
-/// Refresh routed extent evidence after shape substitution of its bank and ids types.
-fn routed_contract_extents(
-    contract: &mut radix_types::routed_contraction::RoutedContraction,
-    types: &TypeTable,
-) -> bool {
-    use radix_types::{IndexExpr, Type, routed_contraction::RoutedAxis as AxisSize};
-    let axes = |ty| match types.get(ty) {
-        Type::Tensor(_, shape) => match types.get_index(*shape) {
-            IndexExpr::Tuple(axes) => Some(axes.as_slice()),
-            _ => None,
-        },
-        _ => None,
-    };
-    let (Some(bank), Some(ids)) = (axes(contract.bank), axes(contract.ids)) else {
-        return false;
-    };
-    let ([e, out, input], [t, k]) = (bank, ids) else {
-        return false;
-    };
-    for (slot, axis) in contract.extents.iter_mut().zip([e, t, k, out, input]) {
-        *slot = match types.get_index(*axis) {
-            IndexExpr::Literal(0) => return false,
-            IndexExpr::Literal(n) => AxisSize::Literal(*n),
-            IndexExpr::Param(symbol) => AxisSize::Parameter(*symbol),
-            IndexExpr::Runtime(_) => AxisSize::Runtime,
-            _ => return false,
-        };
-    }
-    true
-}
 
 #[cfg(test)]
 #[path = "lower/optional_update_pipeline_test.rs"]

@@ -505,7 +505,7 @@ fn runner_differential_matches_lazy_cursor_interleaving_and_rumpe() {
     assert_eq!(machine_lines, vec!["produce 0", "consume 0", "produce 1", "consume 1", "done"]);
 }
 
-// This shared fixture is formatted by radix-mir-clif's rustfmt configuration.
+// This shared fixture is formatted by radix-mir-clif-abi's rustfmt configuration.
 #[rustfmt::skip]
-#[path = "../../radix-mir-clif/src/console_fixture_test.rs"]
+#[path = "../../radix-mir-clif-abi/src/test_support.rs"]
 mod console_fixture_test;

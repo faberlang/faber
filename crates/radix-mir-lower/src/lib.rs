@@ -39,19 +39,8 @@
 /// emitting it. An empty error vector proves only that the recognized device calls were removed.
 /// This pass neither updates the borrowed side tables nor validates the result; validation must
 /// follow before a transformed program can be consumed as validated MIR.
-pub mod fragment_composition;
-/// Read-only call-context and specialized-signature checks before device composition.
-///
-/// Functions, monomorphizations, finalized types/layouts, source roles, and synthetic-device
-/// metadata must share one program's identities, with valid arena IDs and acyclic type aliases.
-/// Optional semantic effect summaries add an effect allowlist check; absent summaries or summary
-/// rows skip that check, not signature-level restrictions.
-///
-/// Returns structured call-site diagnostics without rewriting MIR. An empty vector is not a
-/// validation token: unresolved direct callees and operand types unavailable to this checker
-/// require other checks. See [`fragment_instantiation::check_with_metadata`] for the exact limits;
-/// composition and general MIR validation remain separate obligations.
-pub mod fragment_instantiation;
+pub use radix_mir_fragment::fragment_composition;
+pub use radix_mir_fragment::fragment_instantiation;
 /// Analyzed-HIR lowering, specialization, shape finalization, and validation assembly.
 ///
 /// Use [`lower::lower_analyzed_unit`] for the coherent module-to-validated-carrier boundary.

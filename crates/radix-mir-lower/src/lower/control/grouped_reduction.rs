@@ -38,41 +38,8 @@ fn static_size_param_rank(index_id: IndexId, types: &TypeTable) -> Option<usize>
     has_symbolic.then_some(dims.len())
 }
 
-/// Populate concrete `group.dimensions` and `group.result_element_ty` from a
-/// finalized `FilumReduce` call return type after monomorphization.
-pub(in crate::lower) fn finalize_filum_group_dimensions(
-    types: &TypeTable,
-    return_ty: MirType,
-    group: &mut MirFilumGroupOp,
-    span: Span,
-    errors: &mut Vec<MirError>,
-) -> bool {
-    let (result_element_ty, shape) = match types.get(return_ty.semantic_id()) {
-        Type::Tensor(element, shape) => (*element, *shape),
-        _ => {
-            errors.push(MirError::not_yet(span, "grouped grid reduction result before tensor lowering"));
-            return false;
-        }
-    };
-    group.result_element_ty = MirType::semantic(result_element_ty);
-    let Some(literal_dimensions) = i64s_from_literal_index(shape, types) else {
-        errors.push(MirError::not_yet(
-            span,
-            "grouped grid reduction requires literal result extents",
-        ));
-        return false;
-    };
-    let Ok(dimensions) = literal_dimensions
-        .into_iter()
-        .map(u64::try_from)
-        .collect::<Result<Vec<_>, _>>()
-    else {
-        errors.push(MirError::not_yet(span, "grouped grid reduction result extent is outside u64"));
-        return false;
-    };
-    group.dimensions = dimensions;
-    true
-}
+#[cfg(test)]
+use radix_mir_monomorphize::finalize_filum_group_dimensions;
 
 /// Whether a `FilumReduce` result type has a result cell in its lowering form.
 ///
