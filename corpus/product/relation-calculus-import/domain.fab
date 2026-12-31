@@ -1,0 +1,76 @@
++++ faber
+@ public
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+@ public
+space Worker {
+    axis unsigned team ∈ exclusive 4
+    axis unsigned slot ∈ exclusive 8
+
+    fn key() → unsigned ∴ team * 100 + slot
+}
+
+@ public
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+
+    with sender.team ≡ receiver.team
+    without sender.slot ≡ receiver.slot
+}
+
+@ public
+space Topology = Link → Bit
+
+@ public
+space WorkerRel = Worker ↔ Worker
+
+@ public
+space A {
+    axis unsigned i ∈ 0 ‥ 3
+}
+
+@ public
+space B {
+    axis unsigned j ∈ 0 ‥ 2
+}
+
+@ public
+space C {
+    axis unsigned k ∈ 0 ‥ 4
+}
+
+@ public
+space Rel = A ↔ B
+
+@ public
+space Rev = B ↔ A
+
+@ public
+space Right = B ↔ C
+
+@ public
+space Comp = A ↔ C
+
+@ public
+space Node {
+    axis unsigned id ∈ [0, 2, 5]
+}
+
+@ public
+space Edge = Node ↔ Node
+
+@ public
+space Task {
+    axis unsigned id ∈ 0 ‥ 3
+}
+
+@ public
+space Slot {
+    axis unsigned id ∈ 0 ‥ 2
+}
+
+@ public
+space Placement = Task ↔ Slot

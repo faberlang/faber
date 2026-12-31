@@ -1,0 +1,37 @@
++++ toml
+term = "relation-middle-mismatch"
+kind = "reject"
+category = "type"
+grammar = ["spatium_decl", "space_expr"]
+canonical = false
+summary = "Relation composition requires compatible middle domains, never equal numeric cardinality alone."
+no_expected = "rejects"
+diagnostic = "E2037"
+diagnostics = ["E2037"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+space Row {
+    axis unsigned i ∈ 0 ‥ 3
+}
+
+space Column {
+    axis unsigned j ∈ 0 ‥ 3
+}
+
+space LeftRel = Bit ↔ Row
+
+space RightRel = Column ↔ Bit
+
+main {
+    let point<LeftRel> l ← LeftRel[1]
+    let point<RightRel> r ← RightRel[1]
+    let _ ? ← l.compose(r)
+}
