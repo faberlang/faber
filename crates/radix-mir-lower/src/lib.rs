@@ -6,7 +6,7 @@
 //! merging and revalidation live in the `mir` module of `radix-program`.
 //!
 //! The main entry point, [`lower::lower_analyzed_unit`], borrows an
-//! `radix_semantic::AnalyzedModuleApplicationView` and takes [`lower::MirLoweringOptions`]. HIR,
+//! `radix_semantic_core::AnalyzedModuleApplicationView` and takes [`lower::MirLoweringOptions`]. HIR,
 //! resolver identities, type/symbol arenas, and semantic side tables must describe the same
 //! analysis. Required types must already exist: lowering does not infer replacements. Synthesized
 //! types and symbols extend lowering-owned copies, leaving the analyzed input unchanged.

@@ -451,7 +451,8 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             return None;
         }
         let template = self.templates.templates.get(source).cloned().or_else(|| {
-            let error = if self.lowerer.unit.radix_lanes.lane_for(*source) == Some(radix_semantic::RadixLane::Air) {
+            let error = if self.lowerer.unit.radix_lanes.lane_for(*source) == Some(radix_semantic_core::RadixLane::Air)
+            {
                 MirError::missing_generic_air_template(span, source.0)
             } else {
                 MirError::validation(span, format!("generic definition #{} has no MIR template", source.0))

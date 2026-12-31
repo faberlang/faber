@@ -83,7 +83,7 @@ impl FunctionBuilder<'_> {
             && let Type::Vector(vec_elem, vec_width) = self
                 .normalized_type(self.types.peel_access_marker(ty.semantic_id()).1)
                 .clone()
-            && radix_semantic::literal_vector_width(vec_width, self.types) == Some(extent)
+            && radix_semantic_core::literal_vector_width(vec_width, self.types) == Some(extent)
             && let Some(source_ty) = source.ty
             && let Type::Tensor(base_elem, _) = self
                 .normalized_type(self.types.peel_access_marker(source_ty).1)
@@ -148,7 +148,7 @@ impl FunctionBuilder<'_> {
         };
         if !object
             .ty
-            .is_some_and(|ty| radix_semantic::tensor_bracket::is_coordinate_bracket_receiver(self.types, ty))
+            .is_some_and(|ty| radix_semantic_core::tensor_bracket::is_coordinate_bracket_receiver(self.types, ty))
         {
             return None;
         }

@@ -182,7 +182,7 @@ fn imported_compiled_device_mode_is_checked_before_any_target_output() {
         let mut unit = analyze(Target::HirFhir, SOURCE).expect("neutral source");
         let namespace = unit.interner.intern("math");
         let member = unit.interner.intern("twice");
-        let mut snapshot = unit.resolver.to_snapshot();
+        let mut snapshot = crate::hir::resolver_snapshot::resolver_to_snapshot(&unit.resolver);
         snapshot.file_interfaces.push((
             namespace,
             FileInterfaceSnapshot {
@@ -212,7 +212,7 @@ fn imported_compiled_device_mode_is_checked_before_any_target_output() {
                 )],
             },
         ));
-        unit.resolver = crate::semantic::Resolver::from_snapshot(snapshot);
+        unit.resolver = crate::hir::resolver_snapshot::resolver_from_snapshot(snapshot);
         for consumer in [DeviceMode::Explicit, DeviceMode::Eligible] {
             let config = config(Target::HirFhir).with_device_mode(consumer);
             let result = qualify_for_target(&mut unit.clone(), &config, "qualify.fab", SOURCE);

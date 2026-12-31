@@ -157,7 +157,7 @@ impl postcard::ser_flavors::Flavor for Sha256Flavor {
 
 #[cfg(feature = "hir-fhir")]
 fn resolver_snapshot_digest(resolver: &crate::semantic::Resolver) -> Option<String> {
-    let snapshot = resolver.to_snapshot();
+    let snapshot = crate::hir::resolver_snapshot::resolver_to_snapshot(resolver);
     let mut hasher = handroll::Sha256::new();
     hasher.update(b"faber.dependency-facts.resolver-snapshot.v1\0");
     postcard::serialize_with_flavor(&snapshot, Sha256Flavor(hasher)).ok()

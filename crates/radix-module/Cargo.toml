@@ -67,6 +67,7 @@ toml = "1.1.2"
 tempfile = { version = "3", optional = true }
 
 [dev-dependencies]
+radix-semantic = { path = "../radix-semantic", features = ["test-support"] }
 radix-kir-lower = { path = "../radix-kir-lower" }
 radix-sexp = { workspace = true }
 unicode-ident = "1"
@@ -102,7 +103,7 @@ full-targets = [
     "lir",
 ]
 hir-faber = ["dep:radix-hir-faber", "radix-target/hir-faber"]
-hir-fhir = ["dep:radix-hir-fhir", "radix-target/hir-fhir", "radix-semantic/hir-fhir"]
+hir-fhir = ["dep:radix-hir-fhir", "radix-target/hir-fhir"]
 # U8: every mir-* leaf implies mir-core. FMIR has no façade leaf crate
 # (radix-mir-fmir is consumed directly); the feature admits the MIR lane.
 mir-fmir = ["mir-core"]

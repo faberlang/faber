@@ -312,7 +312,7 @@ pub(in crate::lower) fn finalize_monomorphized_shapes_with_device_metadata(
     functions: &mut [MirFunction],
     monomorphizations: &[MirMonomorphization],
     device_function_metadata: Option<&super::super::MirDeviceFunctionMetadataMap>,
-    projection_context: Option<(&radix_semantic::scope::Resolver, &radix_lexer::Interner)>,
+    projection_context: Option<(&radix_semantic_core::scope::Resolver, &radix_lexer::Interner)>,
     mut closure_environments: Option<&mut [MirClosureEnvironment]>,
 ) -> Vec<MirError> {
     let mut errors = Vec::new();

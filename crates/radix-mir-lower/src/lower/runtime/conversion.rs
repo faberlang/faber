@@ -176,7 +176,7 @@ impl FunctionBuilder<'_> {
                 self.normalized_type(target).clone(),
             ) {
                 (Type::Vector(src_elem, _), Type::Vector(dst_elem, width)) if src_elem != dst_elem => {
-                    if let Some(lanes) = radix_semantic::literal_vector_width(width, self.types) {
+                    if let Some(lanes) = radix_semantic_core::literal_vector_width(width, self.types) {
                         let src_val = self.lower_expr_value(source)?;
                         let src_place = self.value_base_place(src_val, source_ty, source.span);
                         let src_elem_ty = MirType::semantic(src_elem);
@@ -210,7 +210,7 @@ impl FunctionBuilder<'_> {
                     }
                 }
                 (Type::Matrix(src_elem, _), Type::Matrix(dst_elem, shape)) if src_elem != dst_elem => {
-                    if let Some((rows, columns)) = radix_semantic::literal_matrix_shape(shape, self.types) {
+                    if let Some((rows, columns)) = radix_semantic_core::literal_matrix_shape(shape, self.types) {
                         let src_val = self.lower_expr_value(source)?;
                         let src_place = self.value_base_place(src_val, source_ty, source.span);
                         let src_elem_ty = MirType::semantic(src_elem);
@@ -256,7 +256,7 @@ impl FunctionBuilder<'_> {
         }
         if recovery.is_none()
             && let Type::Matrix(_, shape) = self.normalized_type(target).clone()
-            && let Some((rows, columns)) = radix_semantic::literal_matrix_shape(shape, self.types)
+            && let Some((rows, columns)) = radix_semantic_core::literal_matrix_shape(shape, self.types)
             && let HirExpressionKind::Array(elements) = &source.kind
         {
             return self.lower_matrix_from_nested_lista(elements, rows, columns, ty, expr);
@@ -924,7 +924,7 @@ impl FunctionBuilder<'_> {
     /// uses the declared range's modulus; saturation clamps. The checker owns trapping constant
     /// stores.
     pub(super) fn fold_word_store_constant(&self, source: &HirExpression, target: TypeId) -> Option<MirOperand> {
-        let value = radix_semantic::passes::const_int_value(source)?;
+        let value = radix_semantic_core::passes::const_int_value(source)?;
         let (width, saturating, lo, hi) = match self.normalized_type(target) {
             Type::ModularWord(width) => {
                 let (lo, hi) = width.integer_range()?;

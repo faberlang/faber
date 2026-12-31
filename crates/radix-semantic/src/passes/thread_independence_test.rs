@@ -242,18 +242,16 @@ fn propagate_uses_precomputed_copy_views_for_path_stores() {
     assert!(!copy_views.contains(&untyped_def));
     assert!(!copy_views.contains(&unknown_def));
 
-    let mut aliases = Aliases {
-        bindings,
-        stores: vec![
-            (path(10, copy_def), path(20, src_b)),
-            (path(11, non_copy_def), path(21, src_b)),
-            (path(12, untyped_def), path(22, src_b)),
-            (path(13, unknown_def), path(23, src_b)),
-            (path(14, dup_none_then_copy), path(24, src_b)),
-            (path(15, dup_copy_then_ref), path(25, src_b)),
-        ],
-        ..Aliases::default()
-    };
+    let mut aliases = Aliases::default();
+    aliases.bindings = bindings;
+    aliases.stores = vec![
+        (path(10, copy_def), path(20, src_b)),
+        (path(11, non_copy_def), path(21, src_b)),
+        (path(12, untyped_def), path(22, src_b)),
+        (path(13, unknown_def), path(23, src_b)),
+        (path(14, dup_none_then_copy), path(24, src_b)),
+        (path(15, dup_copy_then_ref), path(25, src_b)),
+    ];
     aliases.values.insert(src_a, Facts::fresh(Root::Def(src_a)));
     aliases.values.insert(src_b, Facts::fresh(Root::Def(src_b)));
 

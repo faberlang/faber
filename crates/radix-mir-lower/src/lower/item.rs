@@ -90,7 +90,7 @@ impl HirVisitor for ItemLoweringPass<'_, '_, '_> {
                 // template through the ordinary MIR route would either
                 // reject an AIR-only body or bypass the pre-AIR contract.
                 if !function.type_params.is_empty()
-                    && self.lowerer.unit.radix_lanes.lane_for(item.def_id) == Some(radix_semantic::RadixLane::Air)
+                    && self.lowerer.unit.radix_lanes.lane_for(item.def_id) == Some(radix_semantic_core::RadixLane::Air)
                 {
                     return;
                 }

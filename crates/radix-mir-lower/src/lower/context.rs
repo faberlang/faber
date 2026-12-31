@@ -44,10 +44,10 @@ use radix_hir::{
 use radix_mir::MirExternalFunctionIdentity;
 use radix_mir::MirProviderKind;
 use radix_mir::{MirFunctionSignature, MirLayoutTable, MirParamSignature};
-use radix_semantic::SymbolKind;
-use radix_semantic::analyzed_application::AnalyzedModuleApplicationView;
-use radix_semantic::file_interface::InterfaceConstValue;
-use radix_semantic::kernel::{
+use radix_semantic_core::SymbolKind;
+use radix_semantic_core::analyzed_application::AnalyzedModuleApplicationView;
+use radix_semantic_core::file_interface::InterfaceConstValue;
+use radix_semantic_core::kernel::{
     is_kernel_glob_import_path, is_kernel_import_path, resolve_kernel_module, resolve_kernel_module_name,
 };
 use std::sync::Arc;
@@ -388,7 +388,7 @@ impl<'a> LoweringContextMaps<'a> {
 
 impl<'a> LoweringContextCollector<'a> {
     fn new(unit: AnalyzedModuleApplicationView<'a>) -> Self {
-        use radix_semantic::builtins::faults::{self, FaultFamilyKind};
+        use radix_semantic_core::builtins::faults::{self, FaultFamilyKind};
         let conversion_fault = faults::def_id(unit.resolver, unit.interner, FaultFamilyKind::Conversio);
         Self {
             interner: unit.interner,
@@ -737,7 +737,7 @@ impl<'a> LoweringContextCollector<'a> {
         if self.validation.types.ordering_contract == Some(item_def_id)
             && let Some(compare) = self
                 .interner
-                .lookup(radix_semantic::radix_contract::ORDERING_METHOD)
+                .lookup(radix_semantic_core::radix_contract::ORDERING_METHOD)
             && let Some(method) = interface
                 .methods
                 .iter()
@@ -1313,7 +1313,7 @@ impl<'a> LoweringContextCollector<'a> {
         owner_def_id: DefId,
         owner_name: radix_lexer::Symbol,
         receiver_ty: TypeId,
-        method: &radix_semantic::scope::ImportedFileInterfaceMethod,
+        method: &radix_semantic_core::scope::ImportedFileInterfaceMethod,
         product: &str,
         module_segments: &[String],
     ) {

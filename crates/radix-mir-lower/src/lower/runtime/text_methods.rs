@@ -258,7 +258,7 @@ impl FunctionBuilder<'_> {
         let Some(method) = self
             .context
             .interner
-            .and_then(|interner| interner.lookup(radix_semantic::radix_contract::SINKING_METHOD))
+            .and_then(|interner| interner.lookup(radix_semantic_core::radix_contract::SINKING_METHOD))
         else {
             self.errors.push(MirError::unsupported(
                 span,

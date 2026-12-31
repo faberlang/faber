@@ -2393,6 +2393,7 @@ dependencies = [
  "radix-parser",
  "radix-runtime-contract",
  "radix-semantic",
+ "radix-semantic-core",
  "radix-syntax",
  "radix-target",
  "radix-types",
@@ -2545,14 +2546,74 @@ dependencies = [
  "radix-locale",
  "radix-parser",
  "radix-runtime-contract",
+ "radix-semantic-core",
+ "radix-semantic-passes",
+ "radix-semantic-typecheck",
  "radix-sexp",
+ "radix-syntax",
+ "radix-target",
+ "radix-types",
+ "serde_json",
+ "toml",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "radix-semantic-core"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "postcard",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-intrinsics",
+ "radix-lexer",
+ "radix-locale",
+ "radix-runtime-contract",
  "radix-syntax",
  "radix-target",
  "radix-types",
  "serde",
  "serde_json",
- "toml",
  "unicode-normalization",
+]
+
+[[package]]
+name = "radix-semantic-passes"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-intrinsics",
+ "radix-lexer",
+ "radix-locale",
+ "radix-runtime-contract",
+ "radix-semantic-core",
+ "radix-syntax",
+ "radix-target",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "radix-semantic-typecheck"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-intrinsics",
+ "radix-lexer",
+ "radix-locale",
+ "radix-runtime-contract",
+ "radix-semantic-core",
+ "radix-syntax",
+ "radix-target",
+ "radix-types",
+ "serde_json",
 ]
 
 [[package]]

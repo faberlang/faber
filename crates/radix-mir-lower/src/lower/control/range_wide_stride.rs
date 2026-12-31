@@ -21,10 +21,10 @@ impl FunctionBuilder<'_> {
         end: &HirExpression,
         index_ty: MirType,
     ) -> bool {
-        let Some(start_val) = radix_semantic::passes::const_int_value(start) else {
+        let Some(start_val) = radix_semantic_core::passes::const_int_value(start) else {
             return false;
         };
-        let Some(end_val) = radix_semantic::passes::const_int_value(end) else {
+        let Some(end_val) = radix_semantic_core::passes::const_int_value(end) else {
             return false;
         };
         let Some((_, carrier_max)) = self.range_carrier_edges(index_ty) else {

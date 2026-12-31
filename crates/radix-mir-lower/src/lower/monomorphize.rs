@@ -55,7 +55,7 @@ use radix_mir::{
     MirFunctionIndex, MirGenericBindings, MirMonomorphization, MirMonomorphizationKey, MirPlaceBase, MirProgram,
     type_contains_param,
 };
-use radix_semantic::IndexId;
+use radix_semantic_core::IndexId;
 
 /// Bound worklist growth from distinct generic keys, including recursive calls
 /// that request ever-changing arguments. Synthetic helper clones are not counted.
@@ -975,7 +975,7 @@ impl ContractDispatchTables {
             lowerer.types.ordering_contract,
             lowerer
                 .interner
-                .lookup(radix_semantic::radix_contract::ORDERING_METHOD),
+                .lookup(radix_semantic_core::radix_contract::ORDERING_METHOD),
         ) {
             contract_methods.insert(contract, compare);
         }

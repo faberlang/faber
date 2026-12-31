@@ -28,8 +28,8 @@
 use super::*;
 use radix_hir::HirCallArg;
 use radix_mir::lane_op::stored_lane;
-use radix_semantic::IndexExpr;
-use radix_semantic::lista_tensor_conversio::{
+use radix_semantic_core::IndexExpr;
+use radix_semantic_core::lista_tensor_conversio::{
     ListaToTensorShape, analyze_rectangular_lista_literal, flat_literal_adopts_tensor_element, lista_numerus_type,
     padded_literal_facts, resolve_bounded_lista_padded_shape, resolve_lista_to_tensor_shape,
     validate_lista_to_tensor_source,
@@ -864,7 +864,7 @@ impl FunctionBuilder<'_> {
                 return None;
             };
             let peel = |ty: TypeId| self.types.peel_access_marker(ty).1;
-            let contract = radix_semantic::routed_contraction::validate_routed_contraction(
+            let contract = radix_semantic_core::routed_contraction::validate_routed_contraction(
                 self.types,
                 peel(receiver.ty?),
                 peel(ids.expr.ty?),
@@ -2411,7 +2411,7 @@ impl FunctionBuilder<'_> {
                     },
                     _ => return None,
                 };
-                match radix_semantic::axis_correspondence::AxisPermutation::transpose(rank, first, second) {
+                match radix_semantic_core::axis_correspondence::AxisPermutation::transpose(rank, first, second) {
                     Ok(map) => map,
                     Err(error) => {
                         self.errors
@@ -2429,7 +2429,7 @@ impl FunctionBuilder<'_> {
                     .get(&receiver.id.0)
                     .cloned()
                     .and_then(|map| {
-                        radix_semantic::axis_correspondence::AxisPermutation::new(
+                        radix_semantic_core::axis_correspondence::AxisPermutation::new(
                             map.into_iter().map(usize::from).collect(),
                         )
                         .ok()

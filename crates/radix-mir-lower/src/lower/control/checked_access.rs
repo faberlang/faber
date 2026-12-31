@@ -261,7 +261,7 @@ impl FunctionBuilder<'_> {
             HirExpressionKind::Index(base, index) => {
                 base.ty.is_some_and(|ty| {
                     matches!(self.normalized_type(self.types.peel_access_marker(ty).1), Type::Vector(..))
-                }) && radix_semantic::passes::const_int_value(index).is_some_and(|lane| u8::try_from(lane).is_ok())
+                }) && radix_semantic_core::passes::const_int_value(index).is_some_and(|lane| u8::try_from(lane).is_ok())
                     && self.kernel_power_operand_is_total(base)
             }
             HirExpressionKind::MethodCall(receiver, method, generic_args, args, conversion)

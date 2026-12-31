@@ -176,7 +176,7 @@ impl FunctionBuilder<'_> {
                     return self.refuse_lockstep_lane(iter.span, "lockstep lane range must start at zero");
                 }
                 let inclusive = *kind == HirRangeKind::Inclusive;
-                let extent = if let Some(n) = radix_semantic::passes::const_int_value(end) {
+                let extent = if let Some(n) = radix_semantic_core::passes::const_int_value(end) {
                     let count = if n < 0 {
                         0
                     } else {

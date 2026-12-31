@@ -407,7 +407,6 @@ main {}"#,
             readonly_result.diagnostics
         );
         config.file_interfaces = BTreeMap::from([("lib".into(), interface)]);
-        #[cfg(feature = "hir-fhir")]
         if is_pure {
             let mut artifact_config = PassConfig::for_target(radix_target::Target::HirRust);
             artifact_config.locale_pack = config.locale_pack.clone();
@@ -423,7 +422,9 @@ main {}"#,
                 artifact_config,
             );
             assert!(fixture.success(), "{:?}", fixture.diagnostics);
-            let mut restored = crate::Resolver::from_snapshot(fixture.resolver.to_snapshot());
+            let mut restored = radix::module::hir::resolver_snapshot::resolver_from_snapshot(
+                radix::module::hir::resolver_snapshot::resolver_to_snapshot(&fixture.resolver),
+            );
             // Closure qualifiers are a separate nonserialized side table; retain them
             // to isolate the imported method summary in this pass-level test.
             struct RestoreQualifiers<'a> {

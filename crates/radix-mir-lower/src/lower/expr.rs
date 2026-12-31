@@ -677,7 +677,7 @@ pub trait HirExpressionLoweringVisitor {
         &mut self,
         body: &HirBlock,
         default: &HirExpression,
-        err_ty: Option<radix_semantic::TypeId>,
+        err_ty: Option<radix_semantic_core::TypeId>,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
 
@@ -704,8 +704,8 @@ pub trait HirExpressionLoweringVisitor {
     fn visit_clausura_expr(
         &mut self,
         params: &[radix_hir::HirParam],
-        ret_ty: Option<&radix_semantic::TypeId>,
-        err_ty: Option<&radix_semantic::TypeId>,
+        ret_ty: Option<&radix_semantic_core::TypeId>,
+        err_ty: Option<&radix_semantic_core::TypeId>,
         body: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
@@ -1260,7 +1260,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         &mut self,
         body: &HirBlock,
         default: &HirExpression,
-        err_ty: Option<radix_semantic::TypeId>,
+        err_ty: Option<radix_semantic_core::TypeId>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         self.lower_call_default_expr(body, default, err_ty, expr)
@@ -1281,8 +1281,8 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
     fn visit_clausura_expr(
         &mut self,
         params: &[radix_hir::HirParam],
-        ret_ty: Option<&radix_semantic::TypeId>,
-        err_ty: Option<&radix_semantic::TypeId>,
+        ret_ty: Option<&radix_semantic_core::TypeId>,
+        err_ty: Option<&radix_semantic_core::TypeId>,
         body: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {

@@ -610,14 +610,14 @@ impl FunctionBuilder<'_> {
                 .push(MirError::unsupported(expr.span, "outer product requires vector operands"));
             return None;
         };
-        let Some(rows) = radix_semantic::literal_vector_width(lhs_width, self.types) else {
+        let Some(rows) = radix_semantic_core::literal_vector_width(lhs_width, self.types) else {
             self.errors.push(MirError::not_yet(
                 expr.span,
                 "outer product with non-literal width before MIR lowering",
             ));
             return None;
         };
-        let Some(columns) = radix_semantic::literal_vector_width(rhs_width, self.types) else {
+        let Some(columns) = radix_semantic_core::literal_vector_width(rhs_width, self.types) else {
             self.errors.push(MirError::not_yet(
                 expr.span,
                 "outer product with non-literal width before MIR lowering",

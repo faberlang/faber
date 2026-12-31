@@ -34,364 +34,128 @@
 //! or run the resulting program. File/locale loading APIs exposed by submodules
 //! have their own effects; the driver supplies their resolved data here.
 
-/// Derived storage-origin and transfer-site facts for analyzed HIR.
-pub mod access_facts;
-/// Coherent analyzed snapshots and the target-qualification boundary.
-pub mod analyzed_application;
-/// Annotation schema collection and application validation before HIR lowering.
-pub mod annotation_contract;
-/// Validated recovery and checking of expression-keyed artifact facts.
-pub mod artifact_expr_facts;
-/// Internal axis-concatenation validation and result-shape computation.
-pub mod axis_concat;
-/// Checked pre-specialization tensor axis correspondence.
-pub mod axis_correspondence;
-/// Read-only broadcast cotangent reduction-axis queries.
-pub mod broadcast_reduction;
-/// Capability queries derived from one snapshot's semantic authorities.
-pub mod capability;
-/// Companion identity allocation conventions owned by `radix-types::companion_abi`.
-pub use radix_types::companion_abi;
-/// Forward AIR unroll origin facts produced by AIR HIR transforms.
-pub use radix_types::{AirForwardOriginFacts, AirUnrollOrigin};
-/// Checks that resolved references belong to a consumer's definition table.
-pub mod def_id_closure;
-/// Read-only, owner-indexed direct dependency facts for analyzed snapshots.
-pub mod dependency_facts;
-/// Concrete operand classification for integer dot products.
-pub mod dot4;
-/// Driver-supplied embed contents/rejections and literal payload encoding.
-pub mod embed;
-/// Semantic diagnostic kinds, structured arguments, and warning severity policy.
-pub mod error;
-/// Compiler contract-marker recognition and field-free EVM profile refusals.
-pub mod evm_contract;
-/// `@ faber` directive validation, scoped diagnostic policies, and deprecation helpers.
-pub mod faber_annotations;
-/// Canonical Faber source spelling for semantic types.
-pub mod format_type;
-/// Function effect, capture, and call-graph facts for analyzed snapshots.
-pub mod function_facts;
-/// Index identities from `radix-types` and alias-argument substitution support.
-mod heap_type;
-pub mod index;
-/// Shape constraints, inference substitutions, and finalization.
-pub mod index_infer;
-/// Strict and broadcast-aware unification of index expressions.
-pub mod index_unify;
-/// Path-join lattice used by definite-assignment analysis.
-pub mod init_state;
-/// Precision types and assignability rules re-exported from `radix-types`.
-pub mod instant_precision;
-/// List-to-tensor admission, shape classification, and literal inspection.
-pub mod list_tensor_conversion;
-pub mod routed_contraction;
-/// Lazy block-scaled contraction operand validation (internal; not source-visible).
-pub mod scaled_contraction;
-
-/// Lowering and rendering of tensor shape terms in the shared index arena.
-pub mod shape;
-/// Compatibility re-export for downstream callers of the former module path.
-pub use list_tensor_conversion as lista_tensor_conversio;
-/// Two-dimensional matrix shape lowering and validation.
-pub mod matrix_shape;
-/// Numeric width policy from `radix-types` and conversion-hint recognition.
-pub mod numeric_width;
-/// Pass registry; the execution coordinator is [`analyze_with_cli`].
-pub mod passes;
-/// Portable declaration/import identities distinct from local `DefId`s.
-pub mod qualified_identity;
-/// Recognition of compiler-owned library contract-role annotations.
-pub mod radix_contract;
-/// Function lane annotations and backward-companion identity metadata.
-pub mod radix_lane;
-/// Resolved definition/import use sites consumed by package and output planning.
-pub mod resolved_use;
-/// Lexical scope lookup, definition registration, and imported interface remapping.
-pub mod scope;
-/// Runtime shape equalities retained at recoverable call/return boundaries.
-pub mod shape_obligations;
-/// Compatibility re-exports of the analyzed-application qualification API.
-pub mod target_qualification;
-/// Named/positional template-hole analysis independent of syntax and HIR.
-pub mod template_holes;
-/// Type and rank policy for tensor/matrix coordinate brackets.
-pub mod tensor_bracket;
-/// Tensor edge-policy fact carriers re-exported from `radix-hir`.
-pub mod tensor_edge_policy;
-/// Canonical tensor element specifications and conversion-pair enumeration.
-pub mod tensor_element_lattice;
-/// Complete tensor type-argument and construction/reshape policy.
-pub mod tensor_type_directed;
-/// Position-keyed tuple labels kept outside semantic tuple type identity.
-pub mod tuple_labels;
-/// Semantic-facing re-exports of `radix-types` and access-marker policy helpers.
-pub mod types;
-/// Single-dimensional vector width lowering and validation.
-pub mod vector_width;
-#[doc(hidden)]
-pub mod view_qualification;
-
-/// Compiler-injected types, builtin definitions, and conversion rows.
-pub mod builtins;
-/// Target-independent CLI annotation model and command-mount validation.
-pub mod cli;
-/// Typed-HIR lowerability classification without target tool execution.
-pub mod coverage;
-/// Discovery and identity for the reserved Faber 1.x console dependency.
-pub mod deprecated_io;
-/// Portable file export snapshots remapped into each importer's arenas.
-pub mod file_interface;
-pub use faber_annotations::{
-    FaberAnnotationFacts, ScopedPolicyDirective, deprecated_api_use_error,
-    radix_annotation_deprecated_error,
+pub use radix_semantic_core::{
+    ATOMIC_ELEMENT_MSG, AccessFact, AccessFactTable, AccessMarker, AirForwardOriginFacts,
+    AirUnrollOrigin, AnalysisStamp, AnalyzedApplication, AnalyzedApplicationDriverFields,
+    AnalyzedApplicationError, AnalyzedApplicationParts, AnalyzedModuleApplicationView,
+    AnnotationAttachmentTarget, AnnotationContract, AnnotationContractField,
+    AnnotationContractMetadata, AnnotationContractRegistry, BareVariantLookup,
+    BuiltinTensorEdgePolicy, CAPABILITY_VOCABULARY_VERSION, CapabilityAnswer, CapabilityFamily,
+    CapabilityKind, CapabilityQueries, CapabilityQuery, CapabilityReason, CaptureFact, CaptureMode,
+    CapturePosture, CaptureRequirement, CollectionKind, CollectionTypeSpec, CommuneField,
+    ContractFieldType, ContractPayloadValue, ConversionPair, ConversionRow, ConversionRowConflict,
+    DECIMAL_INDEX_SCALAR_MSG, DECIMAL_TENSOR_MEDIA_MSG, DEF_ID_CLOSURE_CODE, DEF_ID_CLOSURE_ISSUE,
+    DeadSourceFact, DeadSourceReason, DefId, DependencyAnalysisInput, DependencyEdge,
+    DependencyEdgeKind, DependencyEdgeProvenance, DependencyEvidenceOrigin,
+    DependencyFactInvalidation, DependencyFactProvenance, DependencyFactTable, DependencyModuleKey,
+    DependencyOwner, DependencyPhase, DependencyTarget, DerivedCapabilityQueries, EffectPosture,
+    EvidenceStatus, ExportVisibility, FIGURA_NOT_INDEX_PARAM_MSG, FIGURA_TYPE_PARAM_IN_INDEX_MSG,
+    FIGURA_UNKNOWN_INDEX_MSG, FaberAnnotationFacts, FailClosedCapabilityQueries, FuncSig,
+    FunctionCapabilityAnswer, FunctionCapabilityKind, FunctionCapabilityProof,
+    FunctionCapabilityQueries, FunctionCapabilitySummary, FunctionFact, FunctionFactTable,
+    FunctionProof, FunctionProvenanceSummary, FunctionProvenanceTable, FunctionSummary, FxHashMap,
+    FxHashSet, GenericBindingSource, GenericParamDescriptor, GenericParamSort, GenericWitness,
+    HirAnnotation, HirAnnotationField, HirAnnotationValue, HostContractFact, HostContractOrigin,
+    INCOMPATIBLE_INDEX_MSG, INTERVALLUM_BOUND_MSG, ISSUE_ASSIGN_THROUGH_REF,
+    ISSUE_ASSIGN_TO_DE_PARAMETER, ISSUE_CALL_MARKER_MISMATCH, ISSUE_CALL_MARKER_MISSING,
+    ISSUE_CALL_MARKER_ON_READ_ONLY, ISSUE_COPY_NONDUPLICABLE_MEMBER, ISSUE_DEREF_INTO_OWN,
+    ISSUE_FIELD_INTO_OWN, ISSUE_INDEX_INTO_OWN, ISSUE_MUT_INTO_OWN, ISSUE_MUT_LOCAL,
+    ISSUE_MUTATING_RECEIVER_THROUGH_REF, ISSUE_PROJECTION_INTO_OWN, ISSUE_REF_INTO_OWN,
+    ISSUE_REF_TO_MUT_OR_OWN_POSITION, ISSUE_SCALAR_ACCESS_MARKER, ISSUE_SHARED_INTO_OWN,
+    ISSUE_SIZE_MARKER_REQUIRED, ISSUE_SIZE_MARKER_UNEXPECTED, ISSUE_UNMARKED_INTO_OWN,
+    ISSUE_VIA_MARKER_REQUIRED, ISSUE_VIA_MARKER_UNEXPECTED, ImportBindingKind,
+    ImportDeclarationFact, IncompleteEvidenceReason, IndexCapabilityAnswer, IndexCapabilityKind,
+    IndexCapabilityProof, IndexCapabilityQueries, IndexCapabilitySummary, IndexConstraint,
+    IndexExpr, IndexId, IndexInferError, IndexInferState, IndexProof, IndexSummary, IndexUnifier,
+    IndexUnifyError, IndexVar, InferVar, InitState, InstansPrecision, InterfaceDeprecation,
+    IntrinsicCallFact, LastUseFact, Liveness, LocalHandlerDeclaration, LocalHandlerRegistration,
+    LoweredProgram, MATRIX_INCOMPLETE_MSG, MATRIX_MISSING_FIGURA_MSG, MATRIX_SHAPE_TWO_DIM_MSG,
+    MISSING_TENSOR_SHAPE_MSG, MarkerFamily, NestedCallableMetadata, NumericWidth, OpenCallableKind,
+    OpenCallableSet, OwnerDependencyRow, PackageImportIdentities, ParamType,
+    ParameterAccessPosture, PassConfig, PlaceCapabilityAnswer, PlaceCapabilityKind,
+    PlaceCapabilityProof, PlaceCapabilityQueries, PlaceCapabilitySummary, PlaceProof, Primitive,
+    PrimitiveTypeSpec, QualificationStatus, QualifiedDeclKind, QualifiedIdentity,
+    QualifiedIdentityTable, QualifiedVariantPathLookup, RadixBackward, RadixLane,
+    RadixLaneMetadata, RecursionOutcome, RegionRelationship, RequiredRegionRelationships,
+    ResolvedContractApplication, ResolvedContractField, ResolvedGenericBinding,
+    ResolvedGenericCall, ResolvedTensorEdgePolicy, ResolvedUse, ResolvedUseIndex, ResolvedUseKey,
+    ResolvedUseKind, Resolver, ReturnedBorrowProvenance, RouteEvidence, RouteEvidenceKind,
+    RouteIdentity, RouteOperandEvidence, RouteOperandRole, RouteOperandValue, RuntimeExtentId,
+    RuntimeSizeBinding, SCALAR_TO_TENSOR_CONVERSION_MSG, SPARSA_INCOMPLETE_MSG,
+    SPARSA_MISSING_FIGURA_MSG, SUGGESTION_COPY, SchemaColumnDef, SchemaDef, Scope, ScopeId,
+    ScopeKind, ScopedPolicyDirective, SemanticError, SemanticErrorKind,
+    SemanticGenericParamDefault, SemanticMutability, SemanticParamMode, ShapeObligationTable,
+    ShapeRelation, ShapeRelationBoundary, SolvedIndexedIdentity, StaticHandlerOp, Symbol,
+    SymbolKind, TENSOR_ELEMENT_CONVERSION_MSG, TENSOR_ELEMENT_NUMERIC_MSG, TENSOR_INCOMPLETE_MSG,
+    TENSOR_INDEX_VECTOR_MSG, TENSOR_MISSING_FIGURA_MSG, TENSOR_SHAPE_CONVERSION_MSG,
+    TENSOR_TO_SCALAR_CONVERSION_MSG, TargetQualification, TensorEdgePolicyTable, TensorFamilyKind,
+    TensorFamilyTypeSpec, TensorShiftContext, Type, TypeCapabilityAnswer, TypeCapabilityKind,
+    TypeCapabilityProof, TypeCapabilityQueries, TypeCapabilitySummary, TypeDemandRole,
+    TypeDependencyFact, TypeId, TypeParamConstraint, TypeProof, TypeSummary, TypeTable,
+    TypeTableSnapshot, VECTOR_INCOMPLETE_MSG, VECTOR_MISSING_WIDTH_MSG,
+    VECTOR_WIDTH_SINGLE_DIM_ISSUE, VECTOR_WIDTH_SINGLE_DIM_MSG, ValidatedDependencyFacts,
+    VectorWidthError, WarningKind, access_facts, access_marker_from_type_mode,
+    all_diagnostic_specs, analyze_access_facts, analyze_access_facts_with_types,
+    analyze_annotation_contracts, analyze_dependency_facts,
+    analyze_dependency_facts_with_presentation, analyze_function_facts, analyze_resolved_uses,
+    analyzed_application, annotation_contract, arg_value, artifact_expr_facts, axis_concat,
+    axis_correspondence, broadcast_reduction, build_qualified_identities, builtins, capability,
+    catalog, catalog_semantic, catalog_syntax, check_def_id_closure, cli, collect_local_contracts,
+    collection_type_specs, companion_abi, compute_cotangent_reduction_axes,
+    compute_module_revision, compute_type_arena_revision, coverage, def_id_closure,
+    def_id_closure_gaps, dependency_facts, deprecated_api_use_error, dot4, embed,
+    emit_def_table_name, error, evm_contract, faber_annotations, file_interface,
+    file_interface_default, file_interface_field_walk, format_faber_type,
+    format_faber_type_for_locale, format_figura, format_type, function_facts,
+    hash_provider_revisions, heap_type, i64s_from_literal_index, index, index_infer, index_unify,
+    init_state, instant_precision, is_atomic_element_type, is_intervallum_bound_type,
+    is_tensor_element_type, is_vector_width_shape, kernel, lex_spec, list_tensor_conversion,
+    lista_tensor_conversio, literal_matrix_shape, literal_vector_width, live_receive_cursor,
+    lookup_collection_type_spec, lookup_primitive_type_spec, lookup_tensor_family_type_spec,
+    lower_figura_expr, lower_matrix_shape_expr, lower_vector_width_expr, matrix_shape,
+    missing_emit_def_diagnostic, numeric_width, ordinal_u32, parse_message, parse_spec,
+    primitive_type_specs, qualified_identity, qualify_for_target, quote_arg,
+    radix_annotation_deprecated_error, radix_contract, radix_lane, register_imported_contract,
+    remap_dependency_facts, resolved_reference_defs, resolved_use, routed_contraction,
+    scaled_contraction, scope, semantic_spec, shape, shape_obligations, target_qualification,
+    template_holes, tensor_bracket, tensor_edge_policy, tensor_element_conversio_allowed,
+    tensor_element_lattice, tensor_family_type_specs, tensor_type_directed,
+    try_parse_nondum_annotation, tuple_labels, types, validate_annotation_contract_applications,
+    vector_width, view_qualification,
 };
-pub use file_interface::InterfaceDeprecation;
-mod file_interface_default;
-mod file_interface_field_walk;
-/// Residual `faber:` import recognition and fail-closed module resolution.
-pub mod kernel;
-/// Direct cursor-call/local provenance shared with escape checking.
-pub mod live_receive_cursor;
-/// Reader pack schemas, validation, loading, and registry surface projection.
+
+/// Locale packs, keyword bindings, and reader-facing diagnostic rendering.
+#[cfg(not(test))]
+pub use radix_semantic_core::locale;
+/// Discovery and identity for the reserved Faber 1.x console dependency.
+pub use radix_semantic_passes::deprecated_io;
+/// Locale packs, keyword bindings, and reader-facing diagnostic rendering (with suite tests).
+#[cfg(test)]
+#[path = "locale_suite_test.rs"]
 pub mod locale;
 /// AST-to-HIR lowering and its coupled presentation sidecar.
-pub mod lower;
+pub use radix_semantic_passes::lower;
+/// Pass registry; the execution coordinator is [`analyze_with_cli`].
+pub mod passes;
+/// Deterministic [`TypeTable::space_domain`] reconstruction from validated HIR.
+pub use passes::typecheck::space::reconstruct_space_domains_from_hir;
+
 /// In-memory semantic fixtures and diagnostic assertions for the crates' tests.
+#[cfg(any(test, feature = "test-support"))]
 #[path = "test_support.rs"]
 pub mod test_support;
 #[cfg(test)]
 #[path = "test_support_test.rs"]
 mod test_support_test;
-/// Hash-map implementation re-exported from `handroll` for semantic table APIs.
-pub use handroll::FxHashMap;
-/// Hash-set implementation re-exported from `handroll` for semantic set APIs.
-pub use handroll::FxHashSet;
-/// Lowering result carrier; its HIR/presentation contract is owned by [`lower`].
-pub use lower::LoweredProgram;
-/// Target-tagged annotation parser owned by `lower::annotation`.
-pub use lower::annotation::try_parse_nondum_annotation;
-/// Tensor element admissibility predicate owned by [`numeric_width`].
-pub use numeric_width::is_tensor_element_type;
-/// Tensor element conversion policy owned by [`numeric_width`].
-pub use numeric_width::tensor_element_conversio_allowed;
-/// HIR definition identities and annotation carriers owned by `radix-hir`.
-pub use radix_hir::{DefId, HirAnnotation, HirAnnotationField, HirAnnotationValue};
-
-/// Convert a position to the `u32` ordinal stored by HIR position carriers.
-///
-/// # Panics
-///
-/// Panics when `ordinal` exceeds `u32::MAX`; callers must not silently truncate
-/// a position and let unrelated HIR sites acquire the same ordinal.
-pub(crate) fn ordinal_u32(ordinal: usize) -> u32 {
-    u32::try_from(ordinal).expect("HIR ordinal must fit in u32")
-}
-
-/// Diagnostic argument lookup and quoting; schema types come from `radix-diagnostics`.
-pub mod catalog;
-/// Semantic error/warning catalog schemas and structured help rendering.
-pub mod catalog_semantic;
-/// Lexer/parser catalog schemas and structured message/help rendering.
-pub mod catalog_syntax;
-/// Argument lookup/quoting helpers owned by [`catalog`].
-pub use catalog::{arg_value, quote_arg};
-/// Semantic diagnostic schema lookup owned by [`catalog_semantic`].
-pub use catalog_semantic::semantic_spec;
-/// Syntax diagnostic lookup/rendering functions owned by [`catalog_syntax`].
-pub use catalog_syntax::{lex_spec, parse_message, parse_spec};
-
-use radix_diagnostics::DiagnosticSpec;
-
-/// Assemble the diagnostic schema used to validate reader-locale templates.
-///
-/// Returns a fresh vector in foundation, lexer, parser, semantic-error, then
-/// warning order. Each entry describes a code and its named arguments, not a
-/// diagnostic emitted for a source program. Entries follow the catalog lists;
-/// this function neither sorts nor deduplicates them and performs no I/O.
-pub fn all_diagnostic_specs() -> Vec<DiagnosticSpec> {
-    let mut specs = vec![
-        radix_diagnostics::locale_suggestion_spec(),
-        radix_diagnostics::locale_unknown_spec(),
-        radix_diagnostics::mixed_script_identifier_spec(),
-        radix_diagnostics::package_diagnostic_spec(),
-        radix_diagnostics::generic_air_specialization_spec(),
-        radix_diagnostics::serialized_by_backend_spec(),
-        radix_diagnostics::host_interpreter_spec(),
-        radix_diagnostics::lane_interpreter_spec(),
-    ];
-    specs.extend(
-        catalog_syntax::LEX_ERROR_KINDS
-            .iter()
-            .copied()
-            .map(catalog_syntax::lex_spec),
-    );
-    specs.extend(
-        catalog_syntax::PARSE_ERROR_KINDS
-            .iter()
-            .copied()
-            .map(catalog_syntax::parse_spec),
-    );
-    specs.extend(
-        catalog_semantic::SEMANTIC_ERROR_KINDS
-            .iter()
-            .copied()
-            .map(catalog_semantic::semantic_spec),
-    );
-    specs.extend(catalog_semantic::WARNING_KINDS.iter().copied().map(|kind| {
-        catalog_semantic::semantic_spec(crate::error::SemanticErrorKind::Warning(kind))
-    }));
-    specs
-}
 
 use crate::file_interface::{FileExportKind, FileInterface};
 use crate::locale::{LocalePack, TypeBindingKind};
-/// Access-fact carriers and providers owned by [`access_facts`].
-pub use access_facts::{
-    AccessFact, AccessFactTable, DeadSourceFact, DeadSourceReason, analyze_access_facts,
-    analyze_access_facts_with_types,
-};
-/// Analyzed snapshot/view and qualification API owned by [`analyzed_application`].
-pub use analyzed_application::{
-    AnalysisStamp, AnalyzedApplication, AnalyzedApplicationDriverFields, AnalyzedApplicationError,
-    AnalyzedApplicationParts, AnalyzedModuleApplicationView, PackageImportIdentities,
-    QualificationStatus, TargetQualification, qualify_for_target,
-};
-/// Contract schema/application carriers and operations owned by [`annotation_contract`].
-pub use annotation_contract::{
-    AnnotationAttachmentTarget, AnnotationContract, AnnotationContractField,
-    AnnotationContractMetadata, AnnotationContractRegistry, ContractFieldType,
-    ContractPayloadValue, ResolvedContractApplication, ResolvedContractField,
-    analyze as analyze_annotation_contracts, collect_local_contracts, register_imported_contract,
-    validate_applications as validate_annotation_contract_applications,
-};
-/// Reduction-axis query exposed by [`broadcast_reduction`] from `radix-types`.
-pub use broadcast_reduction::compute_cotangent_reduction_axes;
-/// Capability vocabulary and derived-query facade exposed by [`capability`].
-pub use capability::{
-    CAPABILITY_VOCABULARY_VERSION, CapabilityAnswer, CapabilityFamily, CapabilityKind,
-    CapabilityQueries, CapabilityQuery, CapabilityReason, CapturePosture, CaptureRequirement,
-    DerivedCapabilityQueries, EffectPosture, ExportVisibility, FailClosedCapabilityQueries,
-    FunctionCapabilityAnswer, FunctionCapabilityKind, FunctionCapabilityProof,
-    FunctionCapabilityQueries, FunctionCapabilitySummary, FunctionProof, FunctionProvenanceSummary,
-    FunctionProvenanceTable, FunctionSummary, IndexCapabilityAnswer, IndexCapabilityKind,
-    IndexCapabilityProof, IndexCapabilityQueries, IndexCapabilitySummary, IndexProof, IndexSummary,
-    LastUseFact, Liveness, ParameterAccess, ParameterAccessPosture, PlaceCapabilityAnswer,
-    PlaceCapabilityKind, PlaceCapabilityProof, PlaceCapabilityQueries, PlaceCapabilitySummary,
-    PlaceProof, RecursionOutcome, RegionRelationship, RequiredRegionRelationships,
-    ReturnedBorrowProvenance, SolvedIndexedIdentity, TypeCapabilityAnswer, TypeCapabilityKind,
-    TypeCapabilityProof, TypeCapabilityQueries, TypeCapabilitySummary, TypeProof, TypeSummary,
-};
-/// Definition-table closure queries and diagnostics owned by [`def_id_closure`].
-pub use def_id_closure::{
-    DEF_ID_CLOSURE_CODE, DEF_ID_CLOSURE_ISSUE, check_def_id_closure, def_id_closure_gaps,
-    emit_def_table_name, missing_emit_def_diagnostic, resolved_reference_defs,
-};
-/// Owner-indexed direct dependency facts owned by [`dependency_facts`].
-pub use dependency_facts::{
-    DependencyAnalysisInput, DependencyEdge, DependencyEdgeKind, DependencyEdgeProvenance,
-    DependencyEvidenceOrigin, DependencyFactInvalidation, DependencyFactProvenance,
-    DependencyFactTable, DependencyModuleKey, DependencyOwner, DependencyPhase, DependencyTarget,
-    EvidenceStatus, HostContractFact, HostContractOrigin, ImportBindingKind, ImportDeclarationFact,
-    IncompleteEvidenceReason, IntrinsicCallFact, LocalHandlerDeclaration, LocalHandlerRegistration,
-    NestedCallableMetadata, OpenCallableKind, OpenCallableSet, OwnerDependencyRow, RouteEvidence,
-    RouteEvidenceKind, RouteIdentity, RouteOperandEvidence, RouteOperandRole, RouteOperandValue,
-    StaticHandlerOp, TypeDemandRole, TypeDependencyFact, ValidatedDependencyFacts,
-    analyze_dependency_facts, analyze_dependency_facts_with_presentation, compute_module_revision,
-    compute_type_arena_revision, hash_provider_revisions, remap_dependency_facts,
-};
-/// Diagnostic taxonomy owned by [`error`]; warnings share the error carrier.
-pub use error::{SemanticError, SemanticErrorKind, WarningKind};
-/// Canonical and locale-projected semantic type renderers owned by [`format_type`].
-pub use format_type::{format_faber_type, format_faber_type_for_locale};
-/// Function effect/capture/call fact API owned by [`function_facts`].
-pub use function_facts::{
-    CaptureFact, CaptureMode, FunctionFact, FunctionFactTable, analyze_function_facts,
-};
-/// Type-table-local index identities exposed by [`index`] from `radix-types`.
-pub use index::{IndexExpr, IndexId, IndexVar, RuntimeExtentId};
-/// Index constraints, solver state, and rejection labels owned by [`index_infer`].
-pub use index_infer::{
-    INCOMPATIBLE_INDEX_MSG, IndexConstraint, IndexInferError, IndexInferState,
-    MISSING_TENSOR_SHAPE_MSG, SCALAR_TO_TENSOR_CONVERSION_MSG, TENSOR_ELEMENT_CONVERSION_MSG,
-    TENSOR_SHAPE_CONVERSION_MSG, TENSOR_TO_SCALAR_CONVERSION_MSG,
-};
-/// Strict/broadcast index unifier and its errors, owned by [`index_unify`].
-pub use index_unify::{IndexUnifier, IndexUnifyError};
-/// Definite-assignment lattice owned by [`init_state`].
-pub use init_state::InitState;
-/// Precision identity exposed by [`instant_precision`] from `radix-types`.
-pub use instant_precision::InstansPrecision;
-/// Matrix shape diagnostics and queries owned by [`matrix_shape`].
-pub use matrix_shape::{
-    MATRIX_INCOMPLETE_MSG, MATRIX_MISSING_FIGURA_MSG, MATRIX_SHAPE_TWO_DIM_MSG,
-    literal_matrix_shape, lower_matrix_shape_expr,
-};
-/// Numeric width and tensor element policy exposed by [`numeric_width`].
-pub use numeric_width::{
-    DECIMAL_INDEX_SCALAR_MSG, DECIMAL_TENSOR_MEDIA_MSG, NumericWidth, TENSOR_ELEMENT_NUMERIC_MSG,
-    TENSOR_INDEX_VECTOR_MSG,
-};
 use passes::companion_predeclare::CompanionPredeclarations;
-/// Deterministic [`TypeTable::space_domain`] reconstruction from validated HIR.
-pub use passes::typecheck::space::reconstruct_space_domains_from_hir;
-/// Portable identity builders/carriers owned by [`qualified_identity`].
-pub use qualified_identity::{
-    QualifiedDeclKind, QualifiedIdentity, QualifiedIdentityTable, build_qualified_identities,
-};
 use radix_hir::{HirModule, HirPresentation};
-/// Lane and backward-companion metadata owned by [`radix_lane`].
-pub use radix_lane::{RadixBackward, RadixLane, RadixLaneMetadata};
 use radix_lexer::Interner;
 use radix_syntax::{ImportKind, Program, StmtKind};
 use radix_target::Target;
-/// Resolved use-site fact carriers/providers owned by [`resolved_use`].
-pub use resolved_use::{
-    ResolvedUse, ResolvedUseIndex, ResolvedUseKey, ResolvedUseKind, analyze_resolved_uses,
-};
-/// Resolver, lexical scope, and conversion-registration API owned by [`scope`].
-pub use scope::{
-    BareVariantLookup, CommuneField, ConversionPair, ConversionRow, ConversionRowConflict,
-    QualifiedVariantPathLookup, Resolver, Scope, ScopeId, ScopeKind, Symbol, SymbolKind,
-};
-/// Shape syntax diagnostics, lowering, and rendering owned by [`figura`].
-pub use shape::{
-    FIGURA_NOT_INDEX_PARAM_MSG, FIGURA_TYPE_PARAM_IN_INDEX_MSG, FIGURA_UNKNOWN_INDEX_MSG,
-    SPARSA_INCOMPLETE_MSG, SPARSA_MISSING_FIGURA_MSG, TENSOR_INCOMPLETE_MSG,
-    TENSOR_MISSING_FIGURA_MSG, format_figura, i64s_from_literal_index, lower_figura_expr,
-};
-/// Runtime shape-boundary obligations owned by [`shape_obligations`].
-pub use shape_obligations::{
-    RuntimeSizeBinding, ShapeObligationTable, ShapeRelation, ShapeRelationBoundary,
-};
-use std::collections::{BTreeMap, BTreeSet};
-/// Edge-policy carriers exposed by [`tensor_edge_policy`] from `radix-hir`.
-pub use tensor_edge_policy::{ResolvedTensorEdgePolicy, TensorEdgePolicyTable, TensorShiftContext};
-/// Semantic type/arena/access vocabulary exposed by [`types`] from `radix-types`.
-pub use types::{
-    ATOMIC_ELEMENT_MSG, AccessMarker, BuiltinTensorEdgePolicy, CollectionKind, CollectionTypeSpec,
-    FuncSig, GenericBindingSource, GenericParamDescriptor, GenericParamSort, GenericWitness,
-    INTERVALLUM_BOUND_MSG, ISSUE_ASSIGN_THROUGH_REF, ISSUE_ASSIGN_TO_DE_PARAMETER,
-    ISSUE_CALL_MARKER_MISMATCH, ISSUE_CALL_MARKER_MISSING, ISSUE_CALL_MARKER_ON_READ_ONLY,
-    ISSUE_COPY_NONDUPLICABLE_MEMBER, ISSUE_DEREF_INTO_OWN, ISSUE_FIELD_INTO_OWN,
-    ISSUE_INDEX_INTO_OWN, ISSUE_MUT_INTO_OWN, ISSUE_MUT_LOCAL, ISSUE_MUTATING_RECEIVER_THROUGH_REF,
-    ISSUE_PROJECTION_INTO_OWN, ISSUE_REF_INTO_OWN, ISSUE_REF_TO_MUT_OR_OWN_POSITION,
-    ISSUE_SCALAR_ACCESS_MARKER, ISSUE_SHARED_INTO_OWN, ISSUE_SIZE_MARKER_REQUIRED,
-    ISSUE_SIZE_MARKER_UNEXPECTED, ISSUE_UNMARKED_INTO_OWN, ISSUE_VIA_MARKER_REQUIRED,
-    ISSUE_VIA_MARKER_UNEXPECTED, InferVar, MarkerFamily, ParamType, Primitive, PrimitiveTypeSpec,
-    ResolvedGenericBinding, ResolvedGenericCall, SUGGESTION_COPY, SchemaColumnDef, SchemaDef,
-    SemanticGenericParamDefault, SemanticMutability, SemanticParamMode, TensorFamilyKind,
-    TensorFamilyTypeSpec, Type, TypeId, TypeParamConstraint, TypeTable, TypeTableSnapshot,
-    access_marker_from_type_mode, collection_type_specs, is_atomic_element_type,
-    is_intervallum_bound_type, lookup_collection_type_spec, lookup_primitive_type_spec,
-    lookup_tensor_family_type_spec, primitive_type_specs, tensor_family_type_specs,
-};
-/// Vector width diagnostics and queries owned by [`vector_width`].
-pub use vector_width::{
-    VECTOR_INCOMPLETE_MSG, VECTOR_MISSING_WIDTH_MSG, VECTOR_WIDTH_SINGLE_DIM_ISSUE,
-    VECTOR_WIDTH_SINGLE_DIM_MSG, VectorWidthError, is_vector_width_shape, literal_vector_width,
-    lower_vector_width_expr,
-};
+use std::collections::BTreeMap;
 
 /// Semantic state and diagnostics from one parsed program's analysis.
 ///
@@ -498,233 +262,6 @@ impl SemanticResult {
     #[must_use]
     pub(crate) fn is_ok(&self) -> bool {
         self.success()
-    }
-}
-
-/// Caller-supplied semantic policy and already resolved source/import context.
-///
-/// Collection, resolution, lowering, and typechecking always run until a hard
-/// early gate stops analysis. These fields select later analyses and transforms
-/// and supply portable import/locale/embed data; this coordinator does not
-/// discover files. String binding keys must match the program's import bindings.
-/// Target identity influences analysis but is not target availability or backend
-/// qualification. [`Self::base`] supplies an import-free starting configuration.
-// WHY: these are independent caller policy switches, not one state; callers set
-// them per analysis request and the fields are read separately.
-#[allow(clippy::struct_excessive_bools)]
-pub struct PassConfig {
-    /// Active Faber language edition for edition-gated semantic checks.
-    pub edition: radix_diagnostics::Edition,
-    /// Target identity used by target-tagged checks and rewrite policy; it does
-    /// not prove a backend feature is compiled in or an output route exists.
-    pub target: Target,
-    /// Defer backend-dependent import, availability, and capability refusals.
-    /// Common checking sets this without selecting an execution backend; `target`
-    /// still controls HIR rewrite policy. Declared access/mode checks always run.
-    pub defer_backend_checks: bool,
-    /// Select the legacy combined mode/borrow path instead of mode-only checks.
-    /// Both consume the same region facts; mode checks are never disabled.
-    pub borrow_analysis: bool,
-    /// Run pattern exhaustiveness checks. Return-path analysis still runs when false.
-    pub exhaustiveness: bool,
-    /// Run visibility/style lints and advisory complexity budgets. Does not
-    /// disable type, flow, cursor-escape, kernel, or route-legality checks.
-    pub lint: bool,
-    /// Imported binding -> member name -> declared visibility for exported names.
-    /// Empty means no caller-supplied export name table.
-    pub namespace_exports:
-        BTreeMap<String, BTreeMap<String, crate::passes::visibility_annotation::VisibilityTier>>,
-    /// Imported binding -> whether it belongs to the same package. Missing
-    /// entries are treated as cross-package, failing closed for visibility.
-    pub namespace_seams: BTreeMap<String, bool>,
-    /// Imported binding -> every top-level declared name -> visibility, including
-    /// module-private names. Supports distinguishing inaccessible from absent names.
-    pub namespace_declarations:
-        BTreeMap<String, BTreeMap<String, crate::passes::visibility_annotation::VisibilityTier>>,
-    /// Portable typed export interfaces keyed by the consumer's import binding.
-    /// Imported types/definitions are remapped into this run's arenas; an empty
-    /// map supplies no file interfaces and does not request filesystem discovery.
-    pub file_interfaces: BTreeMap<String, FileInterface>,
-    /// Reader pack already selected by the caller, used for type spellings,
-    /// intrinsic families, imported surface projection, and diagnostic names.
-    /// `None` supplies no additional pack bindings; this is not locale discovery.
-    pub locale_pack: Option<LocalePack>,
-    /// Install imported library interfaces at their canonical member names instead of
-    /// projecting them through [`Self::locale_pack`]'s library-member table.
-    ///
-    /// Re-emission of emitted Faber text sets this: the emitter writes canonical member
-    /// names, so a target pack with a partial library-member table must not skip those
-    /// exports during reanalysis. Source analysis keeps the strict projection.
-    pub identity_library_member_surfaces: bool,
-    /// Import template name -> path mapping used by path validation.
-    /// `None` supplies no configured templates; analysis does not resolve files.
-    pub import_path_templates: Option<BTreeMap<String, String>>,
-    /// Advisory cognitive-complexity budget per non-kernel function; `None`
-    /// selects `passes::complexity::DEFAULT_COMPLEXITY_BUDGET`, and `Some(0)`
-    /// disables `W0046` for non-kernel functions. Used only with lint.
-    pub complexity_budget: Option<u32>,
-    /// Separate advisory budget for kernel entries; `None` selects
-    /// `passes::complexity::DEFAULT_KERNEL_COMPLEXITY_BUDGET`, and `Some(0)`
-    /// disables `W0046` for kernel functions. Used only with lint,
-    /// warns without gating kernel admission.
-    pub kernel_complexity_budget: Option<u32>,
-    /// Advisory line budget for top-of-file header comments (`W0070`); `None`
-    /// selects `passes::header_comment::DEFAULT_HEADER_COMMENT_BUDGET`, and
-    /// `Some(0)` disables `W0070` without affecting `W0071`.
-    pub header_comment_budget: Option<u32>,
-    /// Driver-resolved embed contents or path rejections, keyed by authored
-    /// `insere` path. Empty outside file context; analysis never reads the files.
-    pub insere_files: crate::embed::InsereFiles,
-    /// Source text whose byte offsets match HIR spans, retained where diagnostics
-    /// or trap metadata need expression text. `None` when no text was supplied.
-    pub source_text: Option<std::sync::Arc<str>>,
-    /// Permit literal-only float folding unless the target preserves source.
-    /// Callers retaining authored expressions opt out; Faber/FHIR never fold
-    /// regardless of this flag. See [`Self::folds_literal_floats`].
-    pub fold_literal_floats: bool,
-    /// Normalize kernel tier annotations to the default tier before typechecking.
-    /// Implements the caller's safe-mode policy; false preserves authored tiers
-    /// for the later legality and device-requirement analyses.
-    pub deny_kernel_tiers: bool,
-    /// Erase the loop-proven `0 ‥ E` range of `apud` coordinate binders to the
-    /// plain integer carrier while typechecking. The driver sets this for the
-    /// TypeScript (issue 2607) and Go (issue 2658) targets: those targets have
-    /// no ranged-store lowering, so a ranged cell in the arena is refused by
-    /// name before its emitter runs, and the binder's proven range has no
-    /// store to apply. Loop-provenance facts are keyed by the binder
-    /// definition and survive the erasure. False keeps the ranged binder
-    /// types; a target without a ranged store that has not verified the erased
-    /// shapes keeps the by-name refusal.
-    pub erase_coordinate_ranges: bool,
-
-    /// Sibling import specifier of a test-section unit's implicit self-import.
-    ///
-    /// Set only for the synthesized `+++ faber test` unit of a file that also has
-    /// a program section. Names that fail ordinary resolution are checked against
-    /// the program module's declarations under this key, so reaching for a
-    /// module-private item reports the named `test_section_module_private` issue
-    /// instead of a bare unknown name. `None` for every other unit.
-    pub self_test_import: Option<String>,
-    /// Whether this unit represents a `+++ faber test` section (co-located or
-    /// standalone test-only). Skips main-section-only lints such as `W0070` and `W0071`.
-    pub is_test_section: bool,
-    /// Admit proven local device helpers to independence, legality, and
-    /// requirement checks. Independence and requirements use a temporary
-    /// kernel-marked proof view; legality receives the eligible identity set.
-    /// Does not change authored roles in retained HIR or enable a device backend.
-    /// Eligibility is still reported when false; unsupported bodies never gain
-    /// a proof merely because this flag is true. Defaults to false.
-    pub infer_kernel_helpers: bool,
-    /// Imported annotation-contract route (`<import specifier>.<exported name>`)
-    /// to target-binding spellings (for example `"vertex"` or `"fragment"`).
-    ///
-    /// Empty supplies no bound annotation roles. For an explicit active target,
-    /// callers supply that target's binding spelling alone; for target-agnostic
-    /// checking, callers may supply the union of declared target spellings so no
-    /// non-stage target binding overwrites another target's stage role.
-    /// `passes::lint` treats top-level functions carrying a resolved imported
-    /// contract with a stage spelling (`"vertex"`, `"fragment"`) as entry points
-    /// rather than unused functions; ordinary and non-stage annotations remain
-    /// subject to `WARN003:unused_function`. Callers supply library manifest
-    /// bindings so the compiler core names no library vocabulary.
-    pub annotation_bindings: BTreeMap<String, BTreeSet<String>>,
-    /// Route prefix alias table (`prefix -> "@owner/pkg[/subpath]"`) merged from
-    /// package `[dependencies]`, `faber.toml [routes]`, and file frontmatter `[routes]`.
-    pub route_aliases: BTreeMap<String, String>,
-}
-
-impl PassConfig {
-    /// Whether `target` is a source-preserving one (Faber re-emit, FHIR
-    /// serialization) that keeps authored expressions intact.
-    #[must_use]
-    pub const fn target_preserves_authored_hir(target: Target) -> bool {
-        matches!(target, Target::HirFaber | Target::HirFhir)
-    }
-
-    /// Whether the target is a source-preserving one (Faber re-emit, FHIR
-    /// serialization) that keeps authored expressions intact.
-    #[must_use]
-    pub fn preserves_authored_hir(&self) -> bool {
-        Self::target_preserves_authored_hir(self.target)
-    }
-
-    /// Whether analysis folds literal-only float expressions: on unless the
-    /// caller opted out or the target is a source-preserving one (Faber
-    /// re-emit, FHIR serialization), which keep the author's expression.
-    #[must_use]
-    pub fn folds_literal_floats(&self) -> bool {
-        self.fold_literal_floats && !self.preserves_authored_hir()
-    }
-
-    /// Construct the shared-analysis baseline with no import or source context.
-    ///
-    /// Uses Faber as the target tag, enables exhaustiveness and lints with
-    /// default complexity budgets, selects mode-only checks, and preserves
-    /// kernel tiers without admitting inferred device helpers. Float folding is
-    /// permitted by its flag but remains off for this source-preserving target.
-    /// Optional context is absent and maps are empty; callers install their
-    /// selected target and context explicitly. This constructor does not perform
-    /// target qualification.
-    #[must_use]
-    pub fn base() -> Self {
-        Self {
-            edition: radix_diagnostics::Edition::DEFAULT,
-            target: Target::HirFaber,
-            defer_backend_checks: false,
-            borrow_analysis: false,
-            exhaustiveness: true,
-            lint: true,
-            namespace_exports: BTreeMap::new(),
-            namespace_seams: BTreeMap::new(),
-            namespace_declarations: BTreeMap::new(),
-            file_interfaces: BTreeMap::new(),
-            locale_pack: None,
-            identity_library_member_surfaces: false,
-            import_path_templates: None,
-            complexity_budget: None,
-            kernel_complexity_budget: None,
-            header_comment_budget: None,
-            insere_files: crate::embed::InsereFiles::default(),
-            source_text: None,
-            fold_literal_floats: true,
-            deny_kernel_tiers: false,
-            erase_coordinate_ranges: false,
-            infer_kernel_helpers: false,
-            self_test_import: None,
-            is_test_section: false,
-            annotation_bindings: BTreeMap::new(),
-            route_aliases: BTreeMap::new(),
-        }
-    }
-
-    /// Check common semantics without qualifying an execution backend.
-    ///
-    /// Retains authored HIR using the source-preserving rewrite policy, but
-    /// unlike `base` does not treat Faber as the backend for import bindings,
-    /// target-qualified availability, or resource capabilities. Unqualified
-    /// availability and declared access/mode checks remain active. Consumers
-    /// needing backend refusals must explicitly use `for_target` or the driver
-    /// qualification boundary; success here is not an emission guarantee.
-    #[must_use]
-    pub fn for_checking() -> Self {
-        let mut config = Self::base();
-        config.defer_backend_checks = true;
-        config
-    }
-
-    /// Construct the baseline tagged with `target` for legacy single-shot callers.
-    ///
-    /// Only the target and borrow-path flag differ from [`Self::base`]: Rust
-    /// selects the combined mode/borrow path, other targets keep mode-only
-    /// checks. New driver callers use `base`, install target/context, and apply
-    /// qualification after snapshot construction. Neither constructor verifies
-    /// backend availability or proves that code generation will accept the HIR.
-    #[must_use]
-    pub fn for_target(target: Target) -> Self {
-        let mut base = Self::base();
-        base.target = target;
-        base.borrow_analysis = matches!(target, Target::HirRust);
-        base
     }
 }
 
@@ -2128,3 +1665,20 @@ mod assoc_size_projection_read_test;
 
 #[cfg(test)]
 mod tacet_literal_test;
+
+// Companion unit test modules.
+#[cfg(test)]
+#[path = "builtins/builtins_suite_test.rs"]
+mod builtins_suite_test;
+#[cfg(test)]
+#[path = "dependency_facts/dependency_facts_suite_test.rs"]
+mod dependency_facts_suite_test;
+#[cfg(test)]
+#[path = "lower/lower_suite_test.rs"]
+mod lower_suite_test;
+#[cfg(test)]
+#[path = "scope/scope_suite_test.rs"]
+mod scope_suite_test;
+#[cfg(test)]
+#[path = "semantic_suite_test.rs"]
+mod semantic_suite_test;

@@ -636,7 +636,6 @@ fn imported_generic_struct_carries_decl_param_names() {
     assert_eq!(exported[0].3, vec![interner.intern("T")]);
 }
 
-#[cfg(feature = "hir-fhir")]
 #[test]
 fn resolver_snapshot_round_trips_conversion_rows() {
     use crate::scope::ConversionPair;
@@ -653,7 +652,9 @@ fn resolver_snapshot_round_trips_conversion_rows() {
         .register_user_conversion(user_pair, user_fn, Span::new(4, 8))
         .expect("user row enrolls");
 
-    let restored = Resolver::from_snapshot(resolver.to_snapshot());
+    let restored = radix::module::hir::resolver_snapshot::resolver_from_snapshot(
+        radix::module::hir::resolver_snapshot::resolver_to_snapshot(&resolver),
+    );
     let restored_user = restored
         .conversion_row_for(TypeId(31), TypeId(23))
         .expect("user row survives the snapshot boundary");
@@ -809,7 +810,6 @@ fn conversion_registry_rejects_duplicate_builtin_pair() {
     );
 }
 
-#[cfg(feature = "hir-fhir")]
 #[test]
 fn resolver_snapshot_orders_import_state_independently_of_insertion_order() {
     use radix_hir_fhir::artifact::{
@@ -849,7 +849,8 @@ fn resolver_snapshot_orders_import_state_independently_of_insertion_order() {
                 reason: Some(reason.to_owned()),
             }]
         };
-        let mut snapshot = Resolver::new().to_snapshot();
+        let mut snapshot =
+            radix::module::hir::resolver_snapshot::resolver_to_snapshot(&Resolver::new());
         snapshot.namespace_exports = vec![
             (LexSymbol(8), vec![LexSymbol(4), LexSymbol(2)]),
             (LexSymbol(3), vec![LexSymbol(9), LexSymbol(1)]),
@@ -1029,11 +1030,13 @@ fn resolver_snapshot_orders_import_state_independently_of_insertion_order() {
             snapshot.conversion_rows.reverse();
             snapshot.module_bindings.reverse();
         }
-        Resolver::from_snapshot(snapshot)
+        radix::module::hir::resolver_snapshot::resolver_from_snapshot(snapshot)
     }
 
-    let forward = resolver_with_order(false).to_snapshot();
-    let reversed = resolver_with_order(true).to_snapshot();
+    let forward =
+        radix::module::hir::resolver_snapshot::resolver_to_snapshot(&resolver_with_order(false));
+    let reversed =
+        radix::module::hir::resolver_snapshot::resolver_to_snapshot(&resolver_with_order(true));
     assert_eq!(forward, reversed);
 
     // Pin the wire order as well as equality: a missing sort can otherwise go
@@ -1193,7 +1196,6 @@ fn resolver_snapshot_orders_import_state_independently_of_insertion_order() {
     );
 }
 
-#[cfg(feature = "hir-fhir")]
 #[test]
 fn resolver_snapshot_round_trips_imported_json_opt_in() {
     use radix_hir_fhir::artifact::{FileExportSnapshot, FileInterfaceSnapshot, ResolverSnapshot};
@@ -1231,21 +1233,22 @@ fn resolver_snapshot_round_trips_imported_json_opt_in() {
                 identity: None,
             },
         )],
-        ..Resolver::new().to_snapshot()
+        ..radix::module::hir::resolver_snapshot::resolver_to_snapshot(&Resolver::new())
     };
-    let resolver = Resolver::from_snapshot(snapshot);
+    let resolver = radix::module::hir::resolver_snapshot::resolver_from_snapshot(snapshot);
     assert_eq!(
         resolver.imported_json_structs().collect::<Vec<_>>(),
         vec![DefId(7)]
     );
-    let restored = Resolver::from_snapshot(resolver.to_snapshot());
+    let restored = radix::module::hir::resolver_snapshot::resolver_from_snapshot(
+        radix::module::hir::resolver_snapshot::resolver_to_snapshot(&resolver),
+    );
     assert_eq!(
         restored.imported_json_structs().collect::<Vec<_>>(),
         vec![DefId(7)]
     );
 }
 
-#[cfg(feature = "hir-fhir")]
 #[test]
 fn resolver_snapshot_round_trips_unimplemented_gates_for_functions_and_methods() {
     use radix_hir_fhir::artifact::{
@@ -1324,9 +1327,9 @@ fn resolver_snapshot_round_trips_unimplemented_gates_for_functions_and_methods()
                 identity: None,
             },
         )],
-        ..Resolver::new().to_snapshot()
+        ..radix::module::hir::resolver_snapshot::resolver_to_snapshot(&Resolver::new())
     };
-    let resolver = Resolver::from_snapshot(snapshot);
+    let resolver = radix::module::hir::resolver_snapshot::resolver_from_snapshot(snapshot);
     let structs = resolver.imported_file_structs();
     assert_eq!(structs[0].2[0].mutates_receiver, None);
 
@@ -1338,7 +1341,7 @@ fn resolver_snapshot_round_trips_unimplemented_gates_for_functions_and_methods()
         function_gates[0].reason.as_deref(),
         Some("pending host dispatch")
     );
-    let again = resolver.to_snapshot();
+    let again = radix::module::hir::resolver_snapshot::resolver_to_snapshot(&resolver);
     let function_sig = again.file_interfaces[0]
         .1
         .exports
@@ -1366,7 +1369,6 @@ fn resolver_snapshot_round_trips_unimplemented_gates_for_functions_and_methods()
     );
 }
 
-#[cfg(feature = "hir-fhir")]
 #[test]
 fn resolver_snapshot_round_trips_const_values() {
     use crate::file_interface::InterfaceConstValue;
@@ -1437,9 +1439,9 @@ fn resolver_snapshot_round_trips_const_values() {
                 identity: None,
             },
         )],
-        ..Resolver::new().to_snapshot()
+        ..radix::module::hir::resolver_snapshot::resolver_to_snapshot(&Resolver::new())
     };
-    let resolver = Resolver::from_snapshot(snapshot);
+    let resolver = radix::module::hir::resolver_snapshot::resolver_from_snapshot(snapshot);
 
     assert_eq!(
         resolver.namespace_file_const_value_canonical(namespace, members[0]),
@@ -1453,7 +1455,9 @@ fn resolver_snapshot_round_trips_const_values() {
         ]))
     );
     assert_eq!(
-        resolver.to_snapshot().file_interfaces[0].1.const_values,
+        radix::module::hir::resolver_snapshot::resolver_to_snapshot(&resolver).file_interfaces[0]
+            .1
+            .const_values,
         values
     );
 }
@@ -1465,7 +1469,6 @@ fn resolver_snapshot_round_trips_const_values() {
 /// interface resolves canonical member names through. Both are what the Go
 /// selective-import seam reads (`namespace_file_const`, canonical function
 /// lookup); losing either misclassifies or drops the binding.
-#[cfg(feature = "hir-fhir")]
 #[test]
 fn resolver_snapshot_round_trips_const_members_and_canonical_exports() {
     use radix_hir_fhir::artifact::{FileExportSnapshot, FileInterfaceSnapshot, ResolverSnapshot};
@@ -1517,9 +1520,9 @@ fn resolver_snapshot_round_trips_const_members_and_canonical_exports() {
                 identity: None,
             },
         )],
-        ..Resolver::new().to_snapshot()
+        ..radix::module::hir::resolver_snapshot::resolver_to_snapshot(&Resolver::new())
     };
-    let resolver = Resolver::from_snapshot(snapshot);
+    let resolver = radix::module::hir::resolver_snapshot::resolver_from_snapshot(snapshot);
 
     // The const member resolves as a const, not as a bare type export.
     assert_eq!(
@@ -1541,7 +1544,7 @@ fn resolver_snapshot_round_trips_const_members_and_canonical_exports() {
     );
 
     // And the facts re-serialize: a second-generation artifact carries them too.
-    let again = resolver.to_snapshot();
+    let again = radix::module::hir::resolver_snapshot::resolver_to_snapshot(&resolver);
     assert_eq!(again.file_interfaces[0].1.const_members, vec![base]);
     assert_eq!(
         again.file_interfaces[0].1.canonical_exports,
@@ -1549,7 +1552,6 @@ fn resolver_snapshot_round_trips_const_members_and_canonical_exports() {
     );
 }
 
-#[cfg(feature = "hir-fhir")]
 #[test]
 fn resolver_snapshot_round_trips_struct_field_initializers() {
     use radix_hir::{HirExpression, HirExpressionKind, HirId, HirLiteral};
@@ -1607,14 +1609,14 @@ fn resolver_snapshot_round_trips_struct_field_initializers() {
                 identity: None,
             },
         )],
-        ..Resolver::new().to_snapshot()
+        ..radix::module::hir::resolver_snapshot::resolver_to_snapshot(&Resolver::new())
     };
-    let resolver = Resolver::from_snapshot(snapshot);
+    let resolver = radix::module::hir::resolver_snapshot::resolver_from_snapshot(snapshot);
 
     let structs = resolver.imported_file_structs();
     assert_eq!(structs[0].1[0].init, Some(init.clone()));
     assert_eq!(structs[0].3, vec![genus]);
-    let again = resolver.to_snapshot();
+    let again = radix::module::hir::resolver_snapshot::resolver_to_snapshot(&resolver);
     let FileExportSnapshot::Struct {
         fields,
         type_params,
@@ -1634,7 +1636,6 @@ fn resolver_snapshot_round_trips_struct_field_initializers() {
 ///
 /// The enum export retains the consumer-local variant identities, payload fields, and commune
 /// fields so reconstruction can restore both source-emission spellings and MIR lowering metadata.
-#[cfg(feature = "hir-fhir")]
 #[test]
 fn resolver_snapshot_round_trips_imported_enum_variants_and_shared_fields() {
     use crate::TypeTable;
@@ -1719,7 +1720,9 @@ fn resolver_snapshot_round_trips_imported_enum_variants_and_shared_fields() {
     assert_eq!(live_commune[0].name, message);
 
     // Round trip through the FHIR snapshot.
-    let restored = Resolver::from_snapshot(resolver.to_snapshot());
+    let restored = radix::module::hir::resolver_snapshot::resolver_from_snapshot(
+        radix::module::hir::resolver_snapshot::resolver_to_snapshot(&resolver),
+    );
     let restored_enums = restored.imported_file_enums();
     assert_eq!(
         restored_enums.len(),
@@ -1954,7 +1957,6 @@ fn imported_axis_markers_round_trip_through_the_resolver() {
     );
 }
 
-#[cfg(feature = "hir-fhir")]
 #[test]
 fn resolver_snapshot_round_trips_complete_library_identity() {
     use radix_hir_fhir::{FileInterfaceSnapshot, InterfaceLibraryIdentityWire};
@@ -1964,7 +1966,8 @@ fn resolver_snapshot_round_trips_complete_library_identity() {
         package: Some("faber-standard-library".to_owned()),
         module_path: vec!["collections".to_owned(), "map".to_owned()],
     };
-    let mut snapshot = Resolver::new().to_snapshot();
+    let mut snapshot =
+        radix::module::hir::resolver_snapshot::resolver_to_snapshot(&Resolver::new());
     snapshot.file_interfaces.push((
         namespace,
         FileInterfaceSnapshot {
@@ -1986,7 +1989,7 @@ fn resolver_snapshot_round_trips_complete_library_identity() {
         },
     ));
 
-    let restored = Resolver::from_snapshot(snapshot);
+    let restored = radix::module::hir::resolver_snapshot::resolver_from_snapshot(snapshot);
     let got = restored
         .namespace_file_identity(namespace)
         .expect("restored module keeps its library identity");
@@ -1994,8 +1997,7 @@ fn resolver_snapshot_round_trips_complete_library_identity() {
     assert_eq!(got.package, identity.package);
     assert_eq!(got.module_path, identity.module_path);
     assert_eq!(
-        restored
-            .to_snapshot()
+        radix::module::hir::resolver_snapshot::resolver_to_snapshot(&restored)
             .file_interfaces
             .into_iter()
             .find(|(path, _)| *path == namespace)
@@ -2004,7 +2006,6 @@ fn resolver_snapshot_round_trips_complete_library_identity() {
     );
 }
 
-#[cfg(feature = "hir-fhir")]
 #[test]
 fn resolver_snapshots_preserve_compiled_device_mode_and_portable_source() {
     use radix_hir_fhir::{
@@ -2013,7 +2014,8 @@ fn resolver_snapshots_preserve_compiled_device_mode_and_portable_source() {
     };
     use radix_types::DeviceMode;
     for mode in [DeviceMode::Explicit, DeviceMode::Eligible] {
-        let mut snapshot = Resolver::new().to_snapshot();
+        let mut snapshot =
+            radix::module::hir::resolver_snapshot::resolver_to_snapshot(&Resolver::new());
         snapshot.file_interfaces.push((
             LexSymbol(2),
             FileInterfaceSnapshot {
@@ -2054,7 +2056,7 @@ fn resolver_snapshots_preserve_compiled_device_mode_and_portable_source() {
                 ],
             },
         ));
-        let resolver = Resolver::from_snapshot(snapshot);
+        let resolver = radix::module::hir::resolver_snapshot::resolver_from_snapshot(snapshot);
         assert!(resolver.incompatible_device_body_modes(mode).is_empty());
         let other = if mode == DeviceMode::Explicit {
             DeviceMode::Eligible
@@ -2065,22 +2067,27 @@ fn resolver_snapshots_preserve_compiled_device_mode_and_portable_source() {
             resolver.incompatible_device_body_modes(other),
             vec![(LexSymbol(2), LexSymbol(4), mode)]
         );
-        let restored = Resolver::from_snapshot(resolver.to_snapshot());
+        let restored = radix::module::hir::resolver_snapshot::resolver_from_snapshot(
+            radix::module::hir::resolver_snapshot::resolver_to_snapshot(&resolver),
+        );
         assert_eq!(
             restored.incompatible_device_body_modes(other),
             vec![(LexSymbol(2), LexSymbol(4), mode)]
         );
-        assert_eq!(restored.to_snapshot(), resolver.to_snapshot());
+        assert_eq!(
+            radix::module::hir::resolver_snapshot::resolver_to_snapshot(&restored),
+            radix::module::hir::resolver_snapshot::resolver_to_snapshot(&resolver)
+        );
     }
 }
 
-#[cfg(feature = "hir-fhir")]
 #[test]
 fn ordinary_eligibility_contract_survives_resolver_snapshot() {
     use radix_hir_fhir::{
         DeviceBodyChannelWire, EligibilityContractWire, EligibilityProofWire, FileInterfaceSnapshot,
     };
-    let mut snapshot = Resolver::new().to_snapshot();
+    let mut snapshot =
+        radix::module::hir::resolver_snapshot::resolver_to_snapshot(&Resolver::new());
     snapshot.file_interfaces.push((
         LexSymbol(2),
         FileInterfaceSnapshot {
@@ -2113,8 +2120,8 @@ fn ordinary_eligibility_contract_survives_resolver_snapshot() {
     ] {
         let mut input = snapshot.clone();
         input.file_interfaces[0].1.eligibility_contracts[0].1.proof = proof;
-        let resolver = Resolver::from_snapshot(input);
-        let roundtrip = resolver.to_snapshot();
+        let resolver = radix::module::hir::resolver_snapshot::resolver_from_snapshot(input);
+        let roundtrip = radix::module::hir::resolver_snapshot::resolver_to_snapshot(&resolver);
         assert_eq!(
             roundtrip.file_interfaces[0].1.eligibility_contracts[0]
                 .1

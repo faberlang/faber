@@ -26,7 +26,7 @@ use handroll::FxHashMap;
 use radix_hir::DefId;
 use radix_lexer::{Interner, Symbol};
 use radix_mir::{MirBuiltinEdgePolicy, MirFunctionId, MirLocalId, MirTempId};
-use radix_semantic::{IndexExpr, IndexId, NumericWidth, Primitive, Type, TypeId, TypeTable};
+use radix_semantic_core::{IndexExpr, IndexId, NumericWidth, Primitive, Type, TypeId, TypeTable};
 use radix_types::SemanticMutability;
 
 /// Dispatch identity for a checked tensor edge-policy provider, without runtime policy state.
@@ -521,7 +521,7 @@ pub(super) fn portable_tensor_edge_policy_providers(
     policies: &radix_hir::TensorEdgePolicyTable,
     types: &TypeTable,
     interner: &Interner,
-    resolver: &radix_semantic::Resolver,
+    resolver: &radix_semantic_core::Resolver,
 ) -> Vec<MirTensorEdgePolicyProvider> {
     let mut providers = Vec::new();
     for provider in &policies.provider_impls {

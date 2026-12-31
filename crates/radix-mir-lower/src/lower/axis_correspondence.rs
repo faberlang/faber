@@ -6,8 +6,10 @@
 use handroll::FxHashMap;
 use radix_hir::DefId;
 use radix_lexer::{Span, Symbol};
-use radix_semantic::axis_correspondence::{AxisPermutation, AxisPermutationError, resolve_tensor_axis_correspondence};
-use radix_semantic::{IndexExpr, IndexId, TypeId, TypeTable};
+use radix_semantic_core::axis_correspondence::{
+    AxisPermutation, AxisPermutationError, resolve_tensor_axis_correspondence,
+};
+use radix_semantic_core::{IndexExpr, IndexId, TypeId, TypeTable};
 
 /// Resolve a size index only if its name uniquely identifies a declaration in this scope.
 fn scoped_size(index: IndexId, types: &TypeTable, sizes: &FxHashMap<DefId, Symbol>) -> Option<DefId> {

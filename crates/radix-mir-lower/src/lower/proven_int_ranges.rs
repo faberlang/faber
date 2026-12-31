@@ -51,7 +51,7 @@ pub(in crate::lower) struct ShapeLoweringFacts {
 }
 
 impl ShapeLoweringFacts {
-    pub(in crate::lower) fn from_obligations(obligations: &radix_semantic::ShapeObligationTable) -> Self {
+    pub(in crate::lower) fn from_obligations(obligations: &radix_semantic_core::ShapeObligationTable) -> Self {
         Self {
             calls: obligations.calls.clone(),
             functions: obligations.functions.clone(),

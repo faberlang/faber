@@ -20,7 +20,7 @@ unicode-width = "0.2"
 
 [dev-dependencies]
 radix-parser = { path = "../radix-parser" }
-radix-semantic = { path = "../radix-semantic" }
+radix-semantic = { path = "../radix-semantic", features = ["test-support"] }
 
 [lints.clippy]
 # Group first at lower priority so per-lint allows below win package-wide.

@@ -518,7 +518,7 @@ impl FunctionBuilder<'_> {
         // Typed matrix zeros arrive as `verte` over nested rows, not a runtime conversion.
         // Preserve the register aggregate here, as the explicit conversion path does.
         if let Type::Matrix(_, shape) = self.normalized_type(target)
-            && let Some((rows, columns)) = radix_semantic::literal_matrix_shape(*shape, self.types)
+            && let Some((rows, columns)) = radix_semantic_core::literal_matrix_shape(*shape, self.types)
             && let HirExpressionKind::Array(elements) = &source.kind
         {
             return self.lower_matrix_from_nested_lista(elements, rows, columns, MirType::semantic(target), expr);

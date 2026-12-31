@@ -1,0 +1,16 @@
+subtract_self_expect = false
+companion_convention = false
+exclude_path_suffixes = []
+
+[budgets]
+unwrap = 0
+# WHY: inherited verbatim from radix-semantic split; ratchet down only.
+expect = 7
+panic = 0
+unreachable = 0
+todo = 0
+unimplemented = 0
+# WHY: inherited verbatim from radix-semantic split; ratchet down only.
+let_underscore = 5
+inline_test_modules = 0
+test_attr_in_production = 0

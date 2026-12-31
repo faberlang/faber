@@ -1950,7 +1950,7 @@ fn build_artifact_from_unit(unit: &AnalyzedModule) -> HirArtifact {
             })
             .collect(),
         interner: unit.interner.to_string_table(),
-        resolver: unit.resolver.to_snapshot(),
+        resolver: crate::hir::resolver_snapshot::resolver_to_snapshot(&unit.resolver),
         libraries: unit.libraries.clone(),
         function_facts: function_fact_table_to_wire(&unit.function_facts),
         resolved_uses: unit

@@ -1481,8 +1481,8 @@ impl FunctionBuilder<'_> {
                     .push(MirError::not_yet(source.span, "iteration source before lista MIR lowering"));
                 return None;
             };
-            let start_value = radix_semantic::passes::const_int_value(start);
-            let end_value = radix_semantic::passes::const_int_value(end);
+            let start_value = radix_semantic_core::passes::const_int_value(start);
+            let end_value = radix_semantic_core::passes::const_int_value(end);
             let (start_value, end_value) = match (start_value, end_value) {
                 (Some(start), Some(end)) => (start, end),
                 _ => {
@@ -1494,7 +1494,7 @@ impl FunctionBuilder<'_> {
                 }
             };
             let stride = match step.as_deref() {
-                Some(step) => match radix_semantic::passes::const_int_value(step) {
+                Some(step) => match radix_semantic_core::passes::const_int_value(step) {
                     Some(value) => value,
                     None => {
                         self.errors.push(MirError::not_yet(

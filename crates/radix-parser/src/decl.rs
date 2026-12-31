@@ -112,7 +112,7 @@ struct ParsedKernelMode {
 
 /// Former spellings of the writable-local word, now ordinary identifiers: en
 /// `var` and the six translated packs' old `varia` rows.
-pub const RETIRED_VAR_WORDS: &[&str] = &["var", "متغير", "चर", "แปร", "biến", "变量", "變值"];
+pub use radix_lexer::RETIRED_VAR_WORDS;
 
 impl Parser {
     /// Dispatch a top-level or nested statement by its leading token.
