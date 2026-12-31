@@ -1290,7 +1290,224 @@ fn write_space<S: SemanticFrameSink>(
             write_type(s, &param.ty)?;
             write_bool(s, param.used)
         })?;
-        write_opt(sink, family.constant_domain.as_ref(), write_space_domain)
+        write_opt(sink, family.constant_domain.as_ref(), write_space_domain)?;
+        write_opt(
+            sink,
+            family.dependent_domain.as_ref(),
+            write_dependent_space,
+        )
+    })?;
+    write_opt(sink, space.binder.as_ref(), write_space_binder)
+}
+
+fn write_space_bound_binder<S: SemanticFrameSink>(
+    sink: &mut S,
+    binder: &super::declaration_summary::SummarySpaceBoundBinder,
+) -> Result<(), SemanticDigestError> {
+    match binder {
+        super::declaration_summary::SummarySpaceBoundBinder::ValueParam { index } => {
+            write_u8(sink, 0)?;
+            write_u32(sink, *index)
+        }
+        super::declaration_summary::SummarySpaceBoundBinder::Axis { order } => {
+            write_u8(sink, 1)?;
+            write_u32(sink, *order)
+        }
+    }
+}
+
+fn write_space_bound_expr<S: SemanticFrameSink>(
+    sink: &mut S,
+    expr: &super::declaration_summary::SummarySpaceBoundExpr,
+) -> Result<(), SemanticDigestError> {
+    use super::declaration_summary::SummarySpaceBoundExpr;
+    match expr {
+        SummarySpaceBoundExpr::Value { value } => {
+            write_u8(sink, 0)?;
+            write_space_axis_value(sink, value)
+        }
+        SummarySpaceBoundExpr::Binder { binder } => {
+            write_u8(sink, 1)?;
+            write_space_bound_binder(sink, binder)
+        }
+        SummarySpaceBoundExpr::Projection { binder, steps, ty } => {
+            write_u8(sink, 2)?;
+            write_space_bound_binder(sink, binder)?;
+            write_slice(sink, steps, |sink, step| match step {
+                SummarySpacePredicateProjectionStep::Axis { order, name } => {
+                    write_u8(sink, 0)?;
+                    write_u32(sink, *order)?;
+                    write_str(sink, name)
+                }
+                SummarySpacePredicateProjectionStep::Method { order, name } => {
+                    write_u8(sink, 1)?;
+                    write_u32(sink, *order)?;
+                    write_str(sink, name)
+                }
+            })?;
+            write_type(sink, ty)
+        }
+        SummarySpaceBoundExpr::Unary { op, operand } => {
+            write_u8(sink, 3)?;
+            write_u8(
+                sink,
+                match op {
+                    SpacePredicateUnOp::Not => 0,
+                    SpacePredicateUnOp::Neg => 1,
+                    SpacePredicateUnOp::BitNot => 2,
+                },
+            )?;
+            write_space_bound_expr(sink, operand)
+        }
+        SummarySpaceBoundExpr::Binary { op, lhs, rhs } => {
+            write_u8(sink, 4)?;
+            write_u8(
+                sink,
+                match op {
+                    SpacePredicateBinOp::And => 0,
+                    SpacePredicateBinOp::Or => 1,
+                    SpacePredicateBinOp::Add => 2,
+                    SpacePredicateBinOp::Sub => 3,
+                    SpacePredicateBinOp::Mul => 4,
+                    SpacePredicateBinOp::Div => 5,
+                    SpacePredicateBinOp::TrueDiv => 6,
+                    SpacePredicateBinOp::Mod => 7,
+                    SpacePredicateBinOp::BitAnd => 8,
+                    SpacePredicateBinOp::BitOr => 9,
+                    SpacePredicateBinOp::BitXor => 10,
+                    SpacePredicateBinOp::Shl => 11,
+                    SpacePredicateBinOp::Shr => 12,
+                    SpacePredicateBinOp::Eq => 13,
+                    SpacePredicateBinOp::NotEq => 14,
+                    SpacePredicateBinOp::Lt => 15,
+                    SpacePredicateBinOp::LtEq => 16,
+                    SpacePredicateBinOp::Gt => 17,
+                    SpacePredicateBinOp::GtEq => 18,
+                },
+            )?;
+            write_space_bound_expr(sink, lhs)?;
+            write_space_bound_expr(sink, rhs)
+        }
+        SummarySpaceBoundExpr::InRange {
+            value,
+            start,
+            end,
+            inclusive,
+            step,
+            negated,
+        } => {
+            write_u8(sink, 5)?;
+            write_space_bound_expr(sink, value)?;
+            write_space_bound_expr(sink, start)?;
+            write_space_bound_expr(sink, end)?;
+            write_bool(sink, *inclusive)?;
+            write_u64(sink, *step)?;
+            write_bool(sink, *negated)
+        }
+        SummarySpaceBoundExpr::InList {
+            value,
+            elements,
+            negated,
+        } => {
+            write_u8(sink, 6)?;
+            write_space_bound_expr(sink, value)?;
+            write_slice(sink, elements, write_space_bound_expr)?;
+            write_bool(sink, *negated)
+        }
+    }
+}
+
+fn write_dependent_space<S: SemanticFrameSink>(
+    sink: &mut S,
+    dep: &super::declaration_summary::SummaryDependentSpace,
+) -> Result<(), SemanticDigestError> {
+    use super::declaration_summary::SummaryDependentAxisDomain;
+    write_slice(sink, &dep.type_param_names, |s, name| write_str(s, name))?;
+    write_slice(sink, &dep.axes, |s, axis| {
+        write_str(s, &axis.name)?;
+        write_type(s, &axis.ty)?;
+        match &axis.domain {
+            SummaryDependentAxisDomain::Values { values } => {
+                write_u8(s, 0)?;
+                write_slice(s, values, write_space_bound_expr)?;
+            }
+            SummaryDependentAxisDomain::IntRange {
+                start,
+                end,
+                inclusive,
+                step,
+            } => {
+                write_u8(s, 1)?;
+                write_space_bound_expr(s, start)?;
+                write_space_bound_expr(s, end)?;
+                write_bool(s, *inclusive)?;
+                write_u64(s, *step)?;
+            }
+            SummaryDependentAxisDomain::Space { source } => {
+                write_u8(s, 2)?;
+                write_space_ref(s, source)?;
+            }
+        }
+        write_slice(s, &axis.deps, write_space_bound_binder)
+    })?;
+    write_space_bound_expr(sink, &dep.predicate)?;
+    write_slice(sink, &dep.value_param_deps, |s, idx| write_u32(s, *idx))
+}
+
+fn write_space_binder<S: SemanticFrameSink>(
+    sink: &mut S,
+    binder: &super::declaration_summary::SummarySpaceBinder,
+) -> Result<(), SemanticDigestError> {
+    use super::declaration_summary::{SummarySpaceBinderBody, SummarySpaceBinderFiber};
+    write_u8(
+        sink,
+        match binder.op {
+            radix_module::syntax::SpaceBinderOp::Sum => 0,
+            radix_module::syntax::SpaceBinderOp::Product => 1,
+        },
+    )?;
+    write_space_ref(sink, &binder.domain)?;
+    // Binder parameter spelling is alpha-erased; structure participates in digest.
+    match &binder.body {
+        SummarySpaceBinderBody::Ref { space } => {
+            write_u8(sink, 0)?;
+            write_space_ref(sink, space)?;
+        }
+        SummarySpaceBinderBody::Apply { base, .. } => {
+            write_u8(sink, 1)?;
+            write_space_ref(sink, base)?;
+        }
+    }
+    write_opt(sink, binder.body_fiber.as_ref(), |s, fiber| match fiber {
+        SummarySpaceBinderFiber::Constant { space } => {
+            write_u8(s, 0)?;
+            write_space_ref(s, space)
+        }
+        SummarySpaceBinderFiber::ConstantDomain {
+            root,
+            generic_args,
+            domain,
+        } => {
+            write_u8(s, 1)?;
+            write_nominal_type(s, root)?;
+            write_slice(s, generic_args, write_applied_arg)?;
+            write_space_domain(s, domain)
+        }
+        SummarySpaceBinderFiber::Family {
+            root,
+            generic_args,
+            dependent_domain,
+            binder_param_index,
+            binder_param_ty,
+        } => {
+            write_u8(s, 2)?;
+            write_nominal_type(s, root)?;
+            write_slice(s, generic_args, write_applied_arg)?;
+            write_opt(s, dependent_domain.as_ref(), write_dependent_space)?;
+            write_usize(s, *binder_param_index)?;
+            write_type(s, binder_param_ty)
+        }
+        SummarySpaceBinderFiber::Nested => write_u8(s, 3),
     })
 }
 

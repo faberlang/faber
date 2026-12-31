@@ -25,15 +25,18 @@ use radix_semantic_core::file_interface::{
     FileExport, FileExportKind, FileInterface, FileInterfaceError, InterfaceAliasExport,
     InterfaceAnnotationContract, InterfaceAnnotationContractField, InterfaceAppliedArg,
     InterfaceAssocSizeSupply, InterfaceAssocSizeSupplyRow, InterfaceBodyChannel, InterfaceCallable,
-    InterfaceCallableParam, InterfaceConstValue, InterfaceDeprecation, InterfaceDeviceContract,
-    InterfaceDeviceRole, InterfaceDeviceVisibility, InterfaceEligibilityContract,
-    InterfaceEligibilityProof, InterfaceEnumVariant, InterfaceGenericParam,
-    InterfaceGenericParamDefault, InterfaceIndexSnapshot, InterfaceLibraryIdentity,
-    InterfaceMethodExport, InterfaceNominalExport, InterfaceNominalKind, InterfaceNominalType,
-    InterfaceParam, InterfacePolicyArg, InterfaceQualifiedIdentity, InterfaceSpaceAxis,
-    InterfaceSpaceAxisDomain, InterfaceSpaceAxisValue, InterfaceSpaceDomain,
-    InterfaceSpaceDomainAxis, InterfaceSpaceDomainMethod, InterfaceSpaceEnumVariant,
-    InterfaceSpaceExport, InterfaceSpaceFamily, InterfaceSpaceFamilyParam, InterfaceSpaceMethod,
+    InterfaceCallableParam, InterfaceConstValue, InterfaceDependentAxis,
+    InterfaceDependentAxisDomain, InterfaceDependentSpace, InterfaceDeprecation,
+    InterfaceDeviceContract, InterfaceDeviceRole, InterfaceDeviceVisibility,
+    InterfaceEligibilityContract, InterfaceEligibilityProof, InterfaceEnumVariant,
+    InterfaceGenericParam, InterfaceGenericParamDefault, InterfaceIndexSnapshot,
+    InterfaceLibraryIdentity, InterfaceMethodExport, InterfaceNominalExport, InterfaceNominalKind,
+    InterfaceNominalType, InterfaceParam, InterfacePolicyArg, InterfaceQualifiedIdentity,
+    InterfaceSpaceAxis, InterfaceSpaceAxisDomain, InterfaceSpaceAxisValue, InterfaceSpaceBinder,
+    InterfaceSpaceBinderBody, InterfaceSpaceBinderFiber, InterfaceSpaceBoundBinder,
+    InterfaceSpaceBoundExpr, InterfaceSpaceDomain, InterfaceSpaceDomainAxis,
+    InterfaceSpaceDomainMethod, InterfaceSpaceEnumVariant, InterfaceSpaceExport,
+    InterfaceSpaceFamily, InterfaceSpaceFamilyParam, InterfaceSpaceMethod,
     InterfaceSpacePredicateExpr, InterfaceSpacePredicateProjectionStep, InterfaceSpaceValueParam,
     InterfaceStructExport, InterfaceStructField, InterfaceTensorEdgePolicyRequirement,
     InterfaceTypeParamConstraint, InterfaceTypeSnapshot, InterfaceUnavailable, RouteExport,
@@ -51,7 +54,7 @@ use serde::{Deserialize, Serialize};
 use super::{LogicalModuleId, Sha256Hex, StoreContractError};
 
 /// Schema version of the internal v1 declaration summary payload.
-pub const DECLARATION_SUMMARY_SCHEMA_VERSION: u32 = 7;
+pub const DECLARATION_SUMMARY_SCHEMA_VERSION: u32 = 8;
 
 const INTERNAL_PROVIDER_NAME: &str = "ir-cache";
 const SUMMARY_PKG_DOMAIN_V1: &[u8] = b"faber.ir-cache.declaration-summary.pkg.v1\0";
@@ -934,6 +937,217 @@ pub struct SummarySpaceValueParam {
     pub used: bool,
 }
 
+/// Binder reference inside a summarized dependent space expression.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SummarySpaceBoundBinder {
+    /// Immutable family value parameter position.
+    ValueParam {
+        /// Zero-based position in the enclosing family's `value_params`.
+        index: u32,
+    },
+    /// Strictly earlier coordinate axis position.
+    Axis {
+        /// Zero-based declaration order inside the enclosing space's `axes`.
+        order: u32,
+    },
+}
+
+/// Pure, deterministic expression inside a summarized dependent space.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SummarySpaceBoundExpr {
+    /// Compile-time constant scalar or `size`-parameterized value.
+    Value {
+        /// Leaf value.
+        value: SummarySpaceAxisValue,
+    },
+    /// Binder reference.
+    Binder {
+        /// Target binder.
+        binder: SummarySpaceBoundBinder,
+    },
+    /// Typed projection path from a point-valued binder.
+    Projection {
+        /// Root binder reference.
+        binder: SummarySpaceBoundBinder,
+        /// Non-empty sequence of inner axis or method steps.
+        steps: Vec<SummarySpacePredicateProjectionStep>,
+        /// Resolved result type of the projection.
+        ty: SummaryType,
+    },
+    /// Unary operator.
+    Unary {
+        /// Operator.
+        op: SpacePredicateUnOp,
+        /// Operand.
+        operand: Box<SummarySpaceBoundExpr>,
+    },
+    /// Binary operator.
+    Binary {
+        /// Operator.
+        op: SpacePredicateBinOp,
+        /// Left operand.
+        lhs: Box<SummarySpaceBoundExpr>,
+        /// Right operand.
+        rhs: Box<SummarySpaceBoundExpr>,
+    },
+    /// Static finite integer range membership.
+    InRange {
+        /// Candidate scalar expression.
+        value: Box<SummarySpaceBoundExpr>,
+        /// Lower bound expression.
+        start: Box<SummarySpaceBoundExpr>,
+        /// Upper bound expression.
+        end: Box<SummarySpaceBoundExpr>,
+        /// `true` for inclusive (`…`), `false` for exclusive (`‥`).
+        inclusive: bool,
+        /// Positive integer stride.
+        step: u64,
+        /// `true` for `∉`, `false` for `∈`.
+        negated: bool,
+    },
+    /// Static finite list membership.
+    InList {
+        /// Candidate scalar expression.
+        value: Box<SummarySpaceBoundExpr>,
+        /// Candidate elements.
+        elements: Vec<SummarySpaceBoundExpr>,
+        /// `true` for `∉`, `false` for `∈`.
+        negated: bool,
+    },
+}
+
+/// Summarized dependent axis domain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SummaryDependentAxisDomain {
+    /// Explicit finite ordered coordinate list.
+    Values {
+        /// Ordered coordinate expressions.
+        values: Vec<SummarySpaceBoundExpr>,
+    },
+    /// Bounded integer range with finite endpoints.
+    IntRange {
+        /// Lower bound expression.
+        start: SummarySpaceBoundExpr,
+        /// Upper bound expression.
+        end: SummarySpaceBoundExpr,
+        /// `true` for inclusive (`…`), `false` for exclusive (`‥`).
+        inclusive: bool,
+        /// Positive integer stride.
+        step: u64,
+    },
+    /// Admitted finite ordinary space or mapping domain.
+    Space {
+        /// Referenced space.
+        source: SummarySpaceRef,
+    },
+}
+
+/// Summarized dependent axis specification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummaryDependentAxis {
+    /// Axis coordinate name.
+    pub name: String,
+    /// Resolved coordinate element type.
+    pub ty: SummaryType,
+    /// Normalized domain definition.
+    pub domain: SummaryDependentAxisDomain,
+    /// Distinct binders referenced by this axis's domain.
+    pub deps: Vec<SummarySpaceBoundBinder>,
+}
+
+/// Summarized normalized dependent space body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummaryDependentSpace {
+    /// Compile-time generic parameter names in declaration order.
+    pub type_param_names: Vec<String>,
+    /// Axes in declaration order.
+    pub axes: Vec<SummaryDependentAxis>,
+    /// Normalized membership predicate.
+    pub predicate: SummarySpaceBoundExpr,
+    /// Distinct family value-parameter positions referenced anywhere in axes or predicate.
+    pub value_param_deps: Vec<u32>,
+}
+
+/// Summarized body of a dependent sum (`∑`) or product (`∏`) binder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SummarySpaceBinderBody {
+    /// Ordinary space reference.
+    Ref {
+        /// Referenced space.
+        space: SummarySpaceRef,
+    },
+    /// Applied space family inside the binder body (`F(t)`).
+    Apply {
+        /// Base family reference.
+        base: SummarySpaceRef,
+        /// Source span `(start, end)`.
+        span: (u32, u32),
+    },
+}
+
+/// Summarized resolved fiber descriptor for a dependent binder body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SummarySpaceBinderFiber {
+    /// Constant fiber space reference.
+    Constant {
+        /// Constant fiber space.
+        space: SummarySpaceRef,
+    },
+    /// Constant family whose domain does not depend on the binder argument.
+    ConstantDomain {
+        /// Canonical root family nominal target.
+        root: SummaryNominalType,
+        /// Pre-bound generic/size arguments.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        generic_args: Vec<SummaryAppliedArg>,
+        /// Specialized local domain.
+        domain: SummarySpaceDomain,
+    },
+    /// Dependent family applied directly to the binder variable.
+    Family {
+        /// Canonical root family nominal target.
+        root: SummaryNominalType,
+        /// Pre-bound generic/size arguments.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        generic_args: Vec<SummaryAppliedArg>,
+        /// Normalized dependent domain specification.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dependent_domain: Option<SummaryDependentSpace>,
+        /// Value parameter index receiving the binder point.
+        binder_param_index: usize,
+        /// Expected type of the binder point parameter.
+        binder_param_ty: SummaryType,
+    },
+    /// Nested dependent binder body.
+    Nested,
+}
+
+/// Summarized dependent sum (`∑`) or product (`∏`) binder declaration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummarySpaceBinder {
+    /// Whether this binder is a dependent sum (`∑`) or product (`∏`).
+    pub op: radix_module::syntax::SpaceBinderOp,
+    /// Base domain space reference.
+    pub domain: SummarySpaceRef,
+    /// Binder parameter spelling.
+    pub binder_name: String,
+    /// Fiber body reference.
+    pub body: SummarySpaceBinderBody,
+    /// Resolved fiber classification.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_fiber: Option<SummarySpaceBinderFiber>,
+    /// Source span `(start, end)`.
+    pub span: (u32, u32),
+}
+
 /// Checked space-family or partial-alias summary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -952,6 +1166,9 @@ pub struct SummarySpaceFamily {
     /// Checked domain when independent of all value arguments.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub constant_domain: Option<SummarySpaceDomain>,
+    /// Normalized dependent body when the family references value parameters or earlier axes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependent_domain: Option<SummaryDependentSpace>,
 }
 
 /// Computational space (`spatium`) declaration summary.
@@ -986,6 +1203,9 @@ pub struct SummarySpaceExport {
     /// Portable space-family / partial-alias descriptor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub family: Option<SummarySpaceFamily>,
+    /// Portable dependent sum (`∑`) or product (`∏`) binder descriptor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binder: Option<SummarySpaceBinder>,
 }
 
 /// Portable function-space operands.
@@ -2525,6 +2745,203 @@ impl BuildContext<'_> {
         }
     }
 
+    fn build_space_bound_expr(
+        &mut self,
+        owner_name: &str,
+        expr: &InterfaceSpaceBoundExpr,
+    ) -> SummarySpaceBoundExpr {
+        match expr {
+            InterfaceSpaceBoundExpr::Value(value) => SummarySpaceBoundExpr::Value {
+                value: self.build_space_axis_value(owner_name, value),
+            },
+            InterfaceSpaceBoundExpr::Binder(binder) => SummarySpaceBoundExpr::Binder {
+                binder: build_space_bound_binder(*binder),
+            },
+            InterfaceSpaceBoundExpr::Projection { binder, steps, ty } => {
+                SummarySpaceBoundExpr::Projection {
+                    binder: build_space_bound_binder(*binder),
+                    steps: steps
+                        .iter()
+                        .map(|step| match step {
+                            InterfaceSpacePredicateProjectionStep::Axis { order, name } => {
+                                SummarySpacePredicateProjectionStep::Axis {
+                                    order: *order,
+                                    name: name.clone(),
+                                }
+                            }
+                            InterfaceSpacePredicateProjectionStep::Method { order, name } => {
+                                SummarySpacePredicateProjectionStep::Method {
+                                    order: *order,
+                                    name: name.clone(),
+                                }
+                            }
+                        })
+                        .collect(),
+                    ty: self.build_type(owner_name, ty),
+                }
+            }
+            InterfaceSpaceBoundExpr::Unary { op, operand } => SummarySpaceBoundExpr::Unary {
+                op: *op,
+                operand: Box::new(self.build_space_bound_expr(owner_name, operand)),
+            },
+            InterfaceSpaceBoundExpr::Binary { op, lhs, rhs } => SummarySpaceBoundExpr::Binary {
+                op: *op,
+                lhs: Box::new(self.build_space_bound_expr(owner_name, lhs)),
+                rhs: Box::new(self.build_space_bound_expr(owner_name, rhs)),
+            },
+            InterfaceSpaceBoundExpr::InRange {
+                value,
+                start,
+                end,
+                inclusive,
+                step,
+                negated,
+            } => SummarySpaceBoundExpr::InRange {
+                value: Box::new(self.build_space_bound_expr(owner_name, value)),
+                start: Box::new(self.build_space_bound_expr(owner_name, start)),
+                end: Box::new(self.build_space_bound_expr(owner_name, end)),
+                inclusive: *inclusive,
+                step: *step,
+                negated: *negated,
+            },
+            InterfaceSpaceBoundExpr::InList {
+                value,
+                elements,
+                negated,
+            } => SummarySpaceBoundExpr::InList {
+                value: Box::new(self.build_space_bound_expr(owner_name, value)),
+                elements: elements
+                    .iter()
+                    .map(|elem| self.build_space_bound_expr(owner_name, elem))
+                    .collect(),
+                negated: *negated,
+            },
+        }
+    }
+
+    fn build_dependent_space(
+        &mut self,
+        owner_name: &str,
+        dep: &InterfaceDependentSpace,
+    ) -> SummaryDependentSpace {
+        SummaryDependentSpace {
+            type_param_names: dep.type_param_names.clone(),
+            axes: dep
+                .axes
+                .iter()
+                .map(|axis: &InterfaceDependentAxis| SummaryDependentAxis {
+                    name: axis.name.clone(),
+                    ty: self.build_type(&format!("{owner_name}.{}", axis.name), &axis.ty),
+                    domain: match &axis.domain {
+                        InterfaceDependentAxisDomain::Values(values) => {
+                            SummaryDependentAxisDomain::Values {
+                                values: values
+                                    .iter()
+                                    .map(|expr| self.build_space_bound_expr(owner_name, expr))
+                                    .collect(),
+                            }
+                        }
+                        InterfaceDependentAxisDomain::IntRange {
+                            start,
+                            end,
+                            inclusive,
+                            step,
+                        } => SummaryDependentAxisDomain::IntRange {
+                            start: self.build_space_bound_expr(owner_name, start),
+                            end: self.build_space_bound_expr(owner_name, end),
+                            inclusive: *inclusive,
+                            step: *step,
+                        },
+                        InterfaceDependentAxisDomain::Space(source) => {
+                            SummaryDependentAxisDomain::Space {
+                                source: self.build_space_ref(owner_name, source),
+                            }
+                        }
+                    },
+                    deps: axis
+                        .deps
+                        .iter()
+                        .copied()
+                        .map(build_space_bound_binder)
+                        .collect(),
+                })
+                .collect(),
+            predicate: self.build_space_bound_expr(owner_name, &dep.predicate),
+            value_param_deps: dep.value_param_deps.clone(),
+        }
+    }
+
+    fn build_applied_args(
+        &mut self,
+        owner_name: &str,
+        args: &[InterfaceAppliedArg],
+    ) -> Vec<SummaryAppliedArg> {
+        args.iter()
+            .map(|arg| match arg {
+                InterfaceAppliedArg::Type(ty) => {
+                    SummaryAppliedArg::Type(self.build_type(owner_name, ty))
+                }
+                InterfaceAppliedArg::Size(index) => SummaryAppliedArg::Size(build_index(index)),
+                InterfaceAppliedArg::Via(policy) => SummaryAppliedArg::Via(match policy {
+                    InterfacePolicyArg::Policy(name) => SummaryPolicyArg::Policy(name.clone()),
+                    InterfacePolicyArg::Param(name) => SummaryPolicyArg::Param(name.clone()),
+                }),
+            })
+            .collect()
+    }
+
+    fn build_space_binder(
+        &mut self,
+        owner_name: &str,
+        binder: &InterfaceSpaceBinder,
+    ) -> SummarySpaceBinder {
+        SummarySpaceBinder {
+            op: binder.op,
+            domain: self.build_space_ref(owner_name, &binder.domain),
+            binder_name: binder.binder_name.clone(),
+            body: match &binder.body {
+                InterfaceSpaceBinderBody::Ref(space) => SummarySpaceBinderBody::Ref {
+                    space: self.build_space_ref(owner_name, space),
+                },
+                InterfaceSpaceBinderBody::Apply { base, span } => SummarySpaceBinderBody::Apply {
+                    base: self.build_space_ref(owner_name, base),
+                    span: *span,
+                },
+            },
+            body_fiber: binder.body_fiber.as_ref().map(|fiber| match fiber {
+                InterfaceSpaceBinderFiber::Constant(space) => SummarySpaceBinderFiber::Constant {
+                    space: self.build_space_ref(owner_name, space),
+                },
+                InterfaceSpaceBinderFiber::ConstantDomain {
+                    root,
+                    generic_args,
+                    domain,
+                } => SummarySpaceBinderFiber::ConstantDomain {
+                    root: self.anchor_nominal(owner_name, root),
+                    generic_args: self.build_applied_args(owner_name, generic_args),
+                    domain: self.build_space_domain(owner_name, domain),
+                },
+                InterfaceSpaceBinderFiber::Family {
+                    root,
+                    generic_args,
+                    dependent_domain,
+                    binder_param_index,
+                    binder_param_ty,
+                } => SummarySpaceBinderFiber::Family {
+                    root: self.anchor_nominal(owner_name, root),
+                    generic_args: self.build_applied_args(owner_name, generic_args),
+                    dependent_domain: dependent_domain
+                        .as_ref()
+                        .map(|dep| self.build_dependent_space(owner_name, dep)),
+                    binder_param_index: *binder_param_index,
+                    binder_param_ty: self.build_type(owner_name, binder_param_ty),
+                },
+                InterfaceSpaceBinderFiber::Nested => SummarySpaceBinderFiber::Nested,
+            }),
+            span: binder.span,
+        }
+    }
+
     fn build_space_domain(
         &mut self,
         owner_name: &str,
@@ -3147,7 +3564,15 @@ impl DeclarationSummary {
                                 .constant_domain
                                 .as_ref()
                                 .map(|domain| ctx.build_space_domain(export_name, domain)),
+                            dependent_domain: family
+                                .dependent_domain
+                                .as_ref()
+                                .map(|dep| ctx.build_dependent_space(export_name, dep)),
                         }),
+                        binder: space
+                            .binder
+                            .as_ref()
+                            .map(|binder| ctx.build_space_binder(export_name, binder)),
                     };
                     let comparable_type_params = presence_from_opt(
                         interface.comparable_type_params.get(export_name).cloned(),
@@ -3740,7 +4165,12 @@ impl DeclarationSummary {
                                 .constant_domain
                                 .as_ref()
                                 .map(rebuild_space_domain),
+                            dependent_domain: family
+                                .dependent_domain
+                                .as_ref()
+                                .map(rebuild_dependent_space),
                         }),
+                        binder: space.binder.as_ref().map(rebuild_space_binder),
                     })
                 }
                 SummaryExportKind::Const { ty, value } => FileExportKind::Const(
@@ -4337,6 +4767,203 @@ fn rebuild_index(index: &SummaryIndex) -> InterfaceIndexSnapshot {
     }
 }
 
+fn build_space_bound_binder(binder: InterfaceSpaceBoundBinder) -> SummarySpaceBoundBinder {
+    match binder {
+        InterfaceSpaceBoundBinder::ValueParam { index } => {
+            SummarySpaceBoundBinder::ValueParam { index }
+        }
+        InterfaceSpaceBoundBinder::Axis { order } => SummarySpaceBoundBinder::Axis { order },
+    }
+}
+
+fn rebuild_space_bound_binder(binder: SummarySpaceBoundBinder) -> InterfaceSpaceBoundBinder {
+    match binder {
+        SummarySpaceBoundBinder::ValueParam { index } => {
+            InterfaceSpaceBoundBinder::ValueParam { index }
+        }
+        SummarySpaceBoundBinder::Axis { order } => InterfaceSpaceBoundBinder::Axis { order },
+    }
+}
+
+fn rebuild_space_bound_expr(expr: &SummarySpaceBoundExpr) -> InterfaceSpaceBoundExpr {
+    match expr {
+        SummarySpaceBoundExpr::Value { value } => {
+            InterfaceSpaceBoundExpr::Value(rebuild_space_axis_value(value))
+        }
+        SummarySpaceBoundExpr::Binder { binder } => {
+            InterfaceSpaceBoundExpr::Binder(rebuild_space_bound_binder(*binder))
+        }
+        SummarySpaceBoundExpr::Projection { binder, steps, ty } => {
+            InterfaceSpaceBoundExpr::Projection {
+                binder: rebuild_space_bound_binder(*binder),
+                steps: steps
+                    .iter()
+                    .map(|step| match step {
+                        SummarySpacePredicateProjectionStep::Axis { order, name } => {
+                            InterfaceSpacePredicateProjectionStep::Axis {
+                                order: *order,
+                                name: name.clone(),
+                            }
+                        }
+                        SummarySpacePredicateProjectionStep::Method { order, name } => {
+                            InterfaceSpacePredicateProjectionStep::Method {
+                                order: *order,
+                                name: name.clone(),
+                            }
+                        }
+                    })
+                    .collect(),
+                ty: rebuild_type(ty),
+            }
+        }
+        SummarySpaceBoundExpr::Unary { op, operand } => InterfaceSpaceBoundExpr::Unary {
+            op: *op,
+            operand: Box::new(rebuild_space_bound_expr(operand)),
+        },
+        SummarySpaceBoundExpr::Binary { op, lhs, rhs } => InterfaceSpaceBoundExpr::Binary {
+            op: *op,
+            lhs: Box::new(rebuild_space_bound_expr(lhs)),
+            rhs: Box::new(rebuild_space_bound_expr(rhs)),
+        },
+        SummarySpaceBoundExpr::InRange {
+            value,
+            start,
+            end,
+            inclusive,
+            step,
+            negated,
+        } => InterfaceSpaceBoundExpr::InRange {
+            value: Box::new(rebuild_space_bound_expr(value)),
+            start: Box::new(rebuild_space_bound_expr(start)),
+            end: Box::new(rebuild_space_bound_expr(end)),
+            inclusive: *inclusive,
+            step: *step,
+            negated: *negated,
+        },
+        SummarySpaceBoundExpr::InList {
+            value,
+            elements,
+            negated,
+        } => InterfaceSpaceBoundExpr::InList {
+            value: Box::new(rebuild_space_bound_expr(value)),
+            elements: elements.iter().map(rebuild_space_bound_expr).collect(),
+            negated: *negated,
+        },
+    }
+}
+
+fn rebuild_dependent_space(dep: &SummaryDependentSpace) -> InterfaceDependentSpace {
+    InterfaceDependentSpace {
+        type_param_names: dep.type_param_names.clone(),
+        axes: dep
+            .axes
+            .iter()
+            .map(|axis| InterfaceDependentAxis {
+                name: axis.name.clone(),
+                ty: rebuild_type(&axis.ty),
+                domain: match &axis.domain {
+                    SummaryDependentAxisDomain::Values { values } => {
+                        InterfaceDependentAxisDomain::Values(
+                            values.iter().map(rebuild_space_bound_expr).collect(),
+                        )
+                    }
+                    SummaryDependentAxisDomain::IntRange {
+                        start,
+                        end,
+                        inclusive,
+                        step,
+                    } => InterfaceDependentAxisDomain::IntRange {
+                        start: rebuild_space_bound_expr(start),
+                        end: rebuild_space_bound_expr(end),
+                        inclusive: *inclusive,
+                        step: *step,
+                    },
+                    SummaryDependentAxisDomain::Space { source } => {
+                        InterfaceDependentAxisDomain::Space(rebuild_space_ref(source))
+                    }
+                },
+                deps: axis
+                    .deps
+                    .iter()
+                    .copied()
+                    .map(rebuild_space_bound_binder)
+                    .collect(),
+            })
+            .collect(),
+        predicate: rebuild_space_bound_expr(&dep.predicate),
+        value_param_deps: dep.value_param_deps.clone(),
+    }
+}
+
+fn rebuild_applied_args(args: &[SummaryAppliedArg]) -> Vec<InterfaceAppliedArg> {
+    args.iter()
+        .map(|arg| match arg {
+            SummaryAppliedArg::Type(ty) => InterfaceAppliedArg::Type(rebuild_type(ty)),
+            SummaryAppliedArg::Size(index) => InterfaceAppliedArg::Size(rebuild_index(index)),
+            SummaryAppliedArg::Via(policy) => InterfaceAppliedArg::Via(match policy {
+                SummaryPolicyArg::Policy(name) => InterfacePolicyArg::Policy(name.clone()),
+                SummaryPolicyArg::Param(name) => InterfacePolicyArg::Param(name.clone()),
+            }),
+        })
+        .collect()
+}
+
+fn rebuild_space_binder(binder: &SummarySpaceBinder) -> InterfaceSpaceBinder {
+    InterfaceSpaceBinder {
+        op: binder.op,
+        domain: rebuild_space_ref(&binder.domain),
+        binder_name: binder.binder_name.clone(),
+        body: match &binder.body {
+            SummarySpaceBinderBody::Ref { space } => {
+                InterfaceSpaceBinderBody::Ref(rebuild_space_ref(space))
+            }
+            SummarySpaceBinderBody::Apply { base, span } => InterfaceSpaceBinderBody::Apply {
+                base: rebuild_space_ref(base),
+                span: *span,
+            },
+        },
+        body_fiber: binder.body_fiber.as_ref().map(|fiber| match fiber {
+            SummarySpaceBinderFiber::Constant { space } => {
+                InterfaceSpaceBinderFiber::Constant(rebuild_space_ref(space))
+            }
+            SummarySpaceBinderFiber::ConstantDomain {
+                root,
+                generic_args,
+                domain,
+            } => InterfaceSpaceBinderFiber::ConstantDomain {
+                root: InterfaceNominalType {
+                    kind: root.kind.into(),
+                    name: root.name.clone(),
+                    identity: root.identity.clone(),
+                    kind_guessed: root.kind_guessed,
+                },
+                generic_args: rebuild_applied_args(generic_args),
+                domain: rebuild_space_domain(domain),
+            },
+            SummarySpaceBinderFiber::Family {
+                root,
+                generic_args,
+                dependent_domain,
+                binder_param_index,
+                binder_param_ty,
+            } => InterfaceSpaceBinderFiber::Family {
+                root: InterfaceNominalType {
+                    kind: root.kind.into(),
+                    name: root.name.clone(),
+                    identity: root.identity.clone(),
+                    kind_guessed: root.kind_guessed,
+                },
+                generic_args: rebuild_applied_args(generic_args),
+                dependent_domain: dependent_domain.as_ref().map(rebuild_dependent_space),
+                binder_param_index: *binder_param_index,
+                binder_param_ty: rebuild_type(binder_param_ty),
+            },
+            SummarySpaceBinderFiber::Nested => InterfaceSpaceBinderFiber::Nested,
+        }),
+        span: binder.span,
+    }
+}
+
 fn rebuild_space_domain(domain: &SummarySpaceDomain) -> InterfaceSpaceDomain {
     InterfaceSpaceDomain {
         type_param_names: domain.type_param_names.clone(),
@@ -4704,6 +5331,45 @@ fn validate_summary_space_export(
         for param in &family.value_params {
             validate_summary_type_binders(key, &param.ty, family.params.len(), 0)?;
         }
+        if let Some(dep) = &family.dependent_domain {
+            validate_summary_dependent_space(key, dep, family.value_params.len())?;
+        }
+    }
+    if let Some(binder) = &space.binder {
+        if binder.span.0 > binder.span.1 {
+            return Err(DeclarationSummaryError::InvalidSummary {
+                detail: format!("space binder `{key}` has inverted span"),
+            });
+        }
+        validate_summary_space_ref_binders(key, &binder.domain, space.params.len(), 0)?;
+        match &binder.body {
+            SummarySpaceBinderBody::Ref { space: body } => {
+                validate_summary_space_ref_binders(key, body, space.params.len(), 1)?;
+            }
+            SummarySpaceBinderBody::Apply { base, span } => {
+                if span.0 > span.1 {
+                    return Err(DeclarationSummaryError::InvalidSummary {
+                        detail: format!("space binder `{key}` body apply has inverted span"),
+                    });
+                }
+                validate_summary_space_ref_binders(key, base, space.params.len(), 0)?;
+            }
+        }
+        if let Some(SummarySpaceBinderFiber::Family {
+            dependent_domain,
+            binder_param_index,
+            ..
+        }) = &binder.body_fiber
+        {
+            if *binder_param_index > 1024 {
+                return Err(DeclarationSummaryError::InvalidSummary {
+                    detail: format!("space binder `{key}` binder_param_index out of bounds"),
+                });
+            }
+            if let Some(dep) = dependent_domain {
+                validate_summary_dependent_space(key, dep, binder_param_index.saturating_add(1))?;
+            }
+        }
     }
     if let Some(relation) = &space.relation {
         validate_summary_space_ref_binders(key, relation, space.params.len(), 0)?;
@@ -4713,6 +5379,151 @@ fn validate_summary_space_export(
         validate_summary_space_ref_binders(key, &mapping.codomain, space.params.len(), 0)?;
         if let Some(alias) = &mapping.alias {
             validate_summary_space_ref_binders(key, alias, space.params.len(), 0)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_summary_bound_binder(
+    key: &str,
+    binder: SummarySpaceBoundBinder,
+    value_param_count: usize,
+    max_axis_order: Option<u32>,
+    axis_count: usize,
+) -> Result<(), DeclarationSummaryError> {
+    match binder {
+        SummarySpaceBoundBinder::ValueParam { index } => {
+            if (index as usize) >= value_param_count {
+                return Err(DeclarationSummaryError::InvalidSummary {
+                    detail: format!(
+                        "dependent space `{key}` references unbound value param index {index}"
+                    ),
+                });
+            }
+        }
+        SummarySpaceBoundBinder::Axis { order } => {
+            if (order as usize) >= axis_count || max_axis_order.is_some_and(|limit| order >= limit)
+            {
+                return Err(DeclarationSummaryError::InvalidSummary {
+                    detail: format!(
+                        "dependent space `{key}` references invalid or non-earlier axis {order}"
+                    ),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_summary_bound_expr(
+    key: &str,
+    expr: &SummarySpaceBoundExpr,
+    value_param_count: usize,
+    max_axis_order: Option<u32>,
+    axis_count: usize,
+) -> Result<(), DeclarationSummaryError> {
+    match expr {
+        SummarySpaceBoundExpr::Value { .. } => Ok(()),
+        SummarySpaceBoundExpr::Binder { binder } => validate_summary_bound_binder(
+            key,
+            *binder,
+            value_param_count,
+            max_axis_order,
+            axis_count,
+        ),
+        SummarySpaceBoundExpr::Projection { binder, steps, .. } => {
+            if steps.is_empty() {
+                return Err(DeclarationSummaryError::InvalidSummary {
+                    detail: format!("dependent space `{key}` has empty projection steps"),
+                });
+            }
+            validate_summary_bound_binder(
+                key,
+                *binder,
+                value_param_count,
+                max_axis_order,
+                axis_count,
+            )
+        }
+        SummarySpaceBoundExpr::Unary { operand, .. } => {
+            validate_summary_bound_expr(key, operand, value_param_count, max_axis_order, axis_count)
+        }
+        SummarySpaceBoundExpr::Binary { lhs, rhs, .. } => {
+            validate_summary_bound_expr(key, lhs, value_param_count, max_axis_order, axis_count)?;
+            validate_summary_bound_expr(key, rhs, value_param_count, max_axis_order, axis_count)
+        }
+        SummarySpaceBoundExpr::InRange {
+            value, start, end, ..
+        } => {
+            validate_summary_bound_expr(key, value, value_param_count, max_axis_order, axis_count)?;
+            validate_summary_bound_expr(key, start, value_param_count, max_axis_order, axis_count)?;
+            validate_summary_bound_expr(key, end, value_param_count, max_axis_order, axis_count)
+        }
+        SummarySpaceBoundExpr::InList {
+            value, elements, ..
+        } => {
+            validate_summary_bound_expr(key, value, value_param_count, max_axis_order, axis_count)?;
+            for elem in elements {
+                validate_summary_bound_expr(
+                    key,
+                    elem,
+                    value_param_count,
+                    max_axis_order,
+                    axis_count,
+                )?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn validate_summary_dependent_space(
+    key: &str,
+    dep: &SummaryDependentSpace,
+    value_param_count: usize,
+) -> Result<(), DeclarationSummaryError> {
+    let axis_count = dep.axes.len();
+    for (order_usize, axis) in dep.axes.iter().enumerate() {
+        let order =
+            u32::try_from(order_usize).map_err(|_| DeclarationSummaryError::InvalidSummary {
+                detail: format!("dependent space `{key}` axis count overflow"),
+            })?;
+        match &axis.domain {
+            SummaryDependentAxisDomain::Values { values } => {
+                for expr in values {
+                    validate_summary_bound_expr(
+                        key,
+                        expr,
+                        value_param_count,
+                        Some(order),
+                        axis_count,
+                    )?;
+                }
+            }
+            SummaryDependentAxisDomain::IntRange { start, end, .. } => {
+                validate_summary_bound_expr(
+                    key,
+                    start,
+                    value_param_count,
+                    Some(order),
+                    axis_count,
+                )?;
+                validate_summary_bound_expr(key, end, value_param_count, Some(order), axis_count)?;
+            }
+            SummaryDependentAxisDomain::Space { .. } => {}
+        }
+        for &b in &axis.deps {
+            validate_summary_bound_binder(key, b, value_param_count, Some(order), axis_count)?;
+        }
+    }
+    validate_summary_bound_expr(key, &dep.predicate, value_param_count, None, axis_count)?;
+    for &index in &dep.value_param_deps {
+        if (index as usize) >= value_param_count {
+            return Err(DeclarationSummaryError::InvalidSummary {
+                detail: format!(
+                    "dependent space `{key}` value_param_deps index {index} out of bounds"
+                ),
+            });
         }
     }
     Ok(())

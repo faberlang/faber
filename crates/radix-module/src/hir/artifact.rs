@@ -1029,6 +1029,77 @@ pub fn reconstruct_unit_space_domains_with_providers(
         })
     }
 
+    fn family_from_provider(
+        provider: &ProviderUnit,
+        canonical_name: &str,
+        identity: Option<&InterfaceLibraryIdentity>,
+    ) -> Option<(
+        Vec<Option<radix_syntax::SpaceParamKind>>,
+        crate::file_interface::InterfaceSpaceFamily,
+    )> {
+        let id = provider.hir.items.iter().find_map(|item| match &item.kind {
+            HirItemKind::Space(space) if provider.interner.resolve(space.name) == canonical_name => {
+                Some((item.def_id, space.witness_kinds.clone()))
+            }
+            _ => None,
+        });
+        let (def_id, witness_kinds) = if let Some(pair) = id {
+            pair
+        } else {
+            let def_id = provider
+                .resolver
+                .imported_space_surfaces()
+                .iter()
+                .find(|surface| provider.interner.resolve(surface.canonical_name) == canonical_name)
+                .map(|surface| surface.space_def_id)?;
+            (def_id, Vec::new())
+        };
+        let spec = provider.types.space_family(def_id)?;
+        let family = crate::file_interface::snapshot_space_family_with_identity(
+            spec,
+            &provider.types,
+            &provider.interner,
+            &provider.resolver,
+            identity,
+        )
+        .ok()?;
+        Some((witness_kinds, family))
+    }
+
+    fn binder_from_provider(
+        provider: &ProviderUnit,
+        canonical_name: &str,
+        identity: Option<&InterfaceLibraryIdentity>,
+    ) -> Option<crate::file_interface::InterfaceSpaceBinder> {
+        let id = provider
+            .hir
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                HirItemKind::Space(space) if provider.interner.resolve(space.name) == canonical_name => {
+                    Some(item.def_id)
+                }
+                _ => None,
+            })
+            .or_else(|| {
+                provider
+                    .resolver
+                    .imported_space_surfaces()
+                    .iter()
+                    .find(|surface| provider.interner.resolve(surface.canonical_name) == canonical_name)
+                    .map(|surface| surface.space_def_id)
+            })?;
+        let spec = provider.types.space_binder(id)?;
+        crate::file_interface::snapshot_space_binder_with_identity(
+            spec,
+            &provider.types,
+            &provider.interner,
+            &provider.resolver,
+            identity,
+        )
+        .ok()
+    }
+
     fn relation_from_provider(
         provider: &ProviderUnit,
         canonical_name: &str,
@@ -1132,6 +1203,8 @@ pub fn reconstruct_unit_space_domains_with_providers(
         if types.space_domain(surface.space_def_id).is_some()
             || types.space_mapping(surface.space_def_id).is_some()
             || types.space_relation(surface.space_def_id).is_some()
+            || types.space_family(surface.space_def_id).is_some()
+            || types.space_binder(surface.space_def_id).is_some()
         {
             continue;
         }
@@ -1146,6 +1219,8 @@ pub fn reconstruct_unit_space_domains_with_providers(
         let mut mapping = None;
         let mut domain = None;
         let mut relation = None;
+        let mut family = None;
+        let mut binder = None;
         if let Some(iface) = spec_by_ns
             .get(&ns_name)
             .and_then(|spec| extra_file_interfaces.get(spec))
@@ -1191,11 +1266,51 @@ pub fn reconstruct_unit_space_domains_with_providers(
                             _ => None,
                         })
                 });
+            family = iface
+                .exports
+                .get(&canonical_name)
+                .and_then(|export| match &export.kind {
+                    FileExportKind::Space(space) => space
+                        .family
+                        .clone()
+                        .map(|fam| (space.witness_kinds.clone(), fam)),
+                    _ => None,
+                })
+                .or_else(|| {
+                    iface
+                        .exports
+                        .values()
+                        .find_map(|export| match &export.kind {
+                            FileExportKind::Space(space) if space.name == canonical_name => space
+                                .family
+                                .clone()
+                                .map(|fam| (space.witness_kinds.clone(), fam)),
+                            _ => None,
+                        })
+                });
+            binder = iface
+                .exports
+                .get(&canonical_name)
+                .and_then(|export| match &export.kind {
+                    FileExportKind::Space(space) => space.binder.clone(),
+                    _ => None,
+                })
+                .or_else(|| {
+                    iface
+                        .exports
+                        .values()
+                        .find_map(|export| match &export.kind {
+                            FileExportKind::Space(space) if space.name == canonical_name => space.binder.clone(),
+                            _ => None,
+                        })
+                });
         }
 
         if domain.is_none()
             && mapping.is_none()
             && relation.is_none()
+            && family.is_none()
+            && binder.is_none()
             && let Some(CarriedProviderUnit::Unit(arc)) = spec_by_ns
                 .get(&ns_name)
                 .and_then(|spec| provider_units.units.get(spec))
@@ -1205,27 +1320,36 @@ pub fn reconstruct_unit_space_domains_with_providers(
             domain = snapshot_from_provider(&guard, &canonical_name, surface.identity.as_ref());
             mapping = mapping_from_provider(&guard, &canonical_name, surface.identity.as_ref());
             relation = relation_from_provider(&guard, &canonical_name, surface.identity.as_ref());
+            family = family_from_provider(&guard, &canonical_name, surface.identity.as_ref());
+            binder = binder_from_provider(&guard, &canonical_name, surface.identity.as_ref());
         }
 
-        if domain.is_none() && mapping.is_none() && relation.is_none() {
+        if domain.is_none() && mapping.is_none() && relation.is_none() && family.is_none() && binder.is_none() {
             for arc in &flat_providers {
                 let guard = arc.lock().expect("provider unit mutex poisoned");
                 if provider_matches_exports(&guard, &export_surface_names) {
                     domain = snapshot_from_provider(&guard, &canonical_name, surface.identity.as_ref());
                     mapping = mapping_from_provider(&guard, &canonical_name, surface.identity.as_ref());
                     relation = relation_from_provider(&guard, &canonical_name, surface.identity.as_ref());
-                    if domain.is_some() || mapping.is_some() || relation.is_some() {
+                    family = family_from_provider(&guard, &canonical_name, surface.identity.as_ref());
+                    binder = binder_from_provider(&guard, &canonical_name, surface.identity.as_ref());
+                    if domain.is_some()
+                        || mapping.is_some()
+                        || relation.is_some()
+                        || family.is_some()
+                        || binder.is_some()
+                    {
                         break;
                     }
                 }
             }
         }
 
-        pending.push((surface, mapping, domain, relation));
+        pending.push((surface, mapping, domain, relation, family, binder));
     }
 
     let mut installed_relations = Vec::new();
-    for (surface, mapping, domain, relation) in &pending {
+    for (surface, mapping, domain, relation, _, _) in &pending {
         if mapping.is_some() || domain.is_some() {
             continue;
         }
@@ -1249,7 +1373,7 @@ pub fn reconstruct_unit_space_domains_with_providers(
 
     // Install mappings before domains so hash-map order never hides a mapping-valued axis target.
     let mut installed_mappings = Vec::new();
-    for (surface, mapping, _, relation) in &pending {
+    for (surface, mapping, _, relation, _, _) in &pending {
         if relation.is_some() {
             continue;
         }
@@ -1302,7 +1426,7 @@ pub fn reconstruct_unit_space_domains_with_providers(
     }
 
     let mut installed_domains = Vec::new();
-    for (surface, _, domain, relation) in &pending {
+    for (surface, _, domain, relation, _, _) in &pending {
         if relation.is_some() {
             continue;
         }
@@ -1319,6 +1443,34 @@ pub fn reconstruct_unit_space_domains_with_providers(
         if types.space_domain(surface.space_def_id).is_some() {
             installed_domains.push(surface.space_def_id);
         }
+    }
+
+    // Install space families before binders so binder fibers can reference imported families.
+    for (surface, _, _, _, family, _) in &pending {
+        let Some((witness_kinds, family)) = family else {
+            continue;
+        };
+        let _ = resolver.install_space_family_snapshot_with_identity(
+            surface.space_def_id,
+            witness_kinds,
+            family,
+            types,
+            interner,
+            surface.identity.as_ref(),
+        );
+    }
+
+    for (surface, _, _, _, _, binder) in &pending {
+        let Some(binder) = binder else {
+            continue;
+        };
+        let _ = resolver.install_space_binder_snapshot_with_identity(
+            surface.space_def_id,
+            binder,
+            types,
+            interner,
+            surface.identity.as_ref(),
+        );
     }
 
     // Revalidate reconstructed mappings and domains to fixed point so corrupt, cyclic, or

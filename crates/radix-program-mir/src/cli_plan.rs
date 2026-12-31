@@ -1886,12 +1886,6 @@ fn remap_space_ref_checked(
     imported: &mut HashMap<TypeId, TypeId>,
     nominal: Option<&NominalImportContext<'_>>,
 ) -> Option<radix_types::SpaceRef> {
-    if space.has_application() {
-        if let Some(ctx) = nominal {
-            ctx.unmapped_space_refinement.set(true);
-        }
-        return None;
-    }
     let space = remap_space_ref(source, target, space, imported, nominal);
     if nominal.is_some_and(|ctx| ctx.unmapped_space_refinement.get()) {
         // The caller will report a refusal. Do not intern a source-local key into
@@ -1910,10 +1904,21 @@ fn remap_space_ref(
     nominal: Option<&NominalImportContext<'_>>,
 ) -> radix_types::SpaceRef {
     match space {
-        radix_types::SpaceRef::Apply { base, span } => radix_types::SpaceRef::Apply {
-            base: Box::new(remap_space_ref(source, target, *base, imported, nominal)),
-            span,
-        },
+        radix_types::SpaceRef::Apply { base, span } => {
+            let mapped = nominal
+                .and_then(|ctx| ctx.space_refinement_spans)
+                .and_then(|map| map.get(&span))
+                .copied();
+            if mapped.is_none()
+                && let Some(ctx) = nominal
+            {
+                ctx.unmapped_space_refinement.set(true);
+            }
+            radix_types::SpaceRef::Apply {
+                base: Box::new(remap_space_ref(source, target, *base, imported, nominal)),
+                span: mapped.unwrap_or(span),
+            }
+        }
         radix_types::SpaceRef::Binder {
             op,
             domain,

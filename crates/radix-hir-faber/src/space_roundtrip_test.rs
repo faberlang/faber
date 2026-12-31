@@ -439,6 +439,7 @@ fn space_relation_export_import_refuses_live_use() {
                 mapping: None,
                 relation,
                 family: None,
+                binder: None,
             }),
         });
     }

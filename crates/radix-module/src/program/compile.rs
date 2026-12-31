@@ -1661,7 +1661,10 @@ fn apply_checked_space_exports(
         let HirItemKind::Space(space) = &item.kind else {
             continue;
         };
-        if family_spaces.contains(&item.def_id) && unit.types.space_family(item.def_id).is_none() {
+        if family_spaces.contains(&item.def_id)
+            && unit.types.space_family(item.def_id).is_none()
+            && unit.types.space_binder(item.def_id).is_none()
+        {
             continue;
         }
         let name = unit.interner.resolve(space.name).to_owned();
@@ -1722,7 +1725,17 @@ fn apply_checked_space_exports(
             )
             .ok()
         });
-        if domain.is_none() && mapping.is_none() && relation.is_none() && family.is_none() {
+        let binder = unit.types.space_binder(item.def_id).and_then(|spec| {
+            crate::file_interface::snapshot_space_binder_with_identity(
+                spec,
+                &unit.types,
+                &unit.interner,
+                &unit.resolver,
+                interface.identity.as_ref(),
+            )
+            .ok()
+        });
+        if domain.is_none() && mapping.is_none() && relation.is_none() && family.is_none() && binder.is_none() {
             continue;
         }
         let descriptors = unit
@@ -1805,6 +1818,7 @@ fn apply_checked_space_exports(
                 relation,
                 domain,
                 family,
+                binder,
             }),
         });
     }

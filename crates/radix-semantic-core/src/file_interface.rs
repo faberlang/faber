@@ -556,6 +556,190 @@ pub struct InterfaceSpaceValueParam {
     pub used: bool,
 }
 
+/// Portable binder reference inside a normalized dependent space expression.
+/// Never carries a producer `DefId`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+pub enum InterfaceSpaceBoundBinder {
+    /// Immutable family value parameter identified by zero-based position.
+    ValueParam {
+        /// Zero-based position in the enclosing family's `value_params`.
+        index: u32,
+    },
+    /// Strictly earlier coordinate axis identified by zero-based declaration order.
+    Axis {
+        /// Zero-based declaration order inside the enclosing space's `axes`.
+        order: u32,
+    },
+}
+
+/// Portable pure, deterministic expression admitted in dependent axis domains
+/// and family membership filters.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub enum InterfaceSpaceBoundExpr {
+    /// Compile-time constant scalar or `size`-parameterized value.
+    Value(InterfaceSpaceAxisValue),
+    /// Reference to an immutable value parameter or strictly earlier axis.
+    Binder(InterfaceSpaceBoundBinder),
+    /// Typed projection path from a point-valued binder through inner axes and pure methods.
+    Projection {
+        /// Root binder reference.
+        binder: InterfaceSpaceBoundBinder,
+        /// Non-empty inner axis/method projection path.
+        steps: Vec<InterfaceSpacePredicateProjectionStep>,
+        /// Resolved result type of the projection.
+        ty: InterfaceTypeSnapshot,
+    },
+    /// Unary scalar or boolean operator.
+    Unary {
+        /// Unary operator.
+        op: SpacePredicateUnOp,
+        /// Operand expression.
+        operand: Box<InterfaceSpaceBoundExpr>,
+    },
+    /// Binary scalar or boolean operator.
+    Binary {
+        /// Binary operator.
+        op: SpacePredicateBinOp,
+        /// Left operand expression.
+        lhs: Box<InterfaceSpaceBoundExpr>,
+        /// Right operand expression.
+        rhs: Box<InterfaceSpaceBoundExpr>,
+    },
+    /// Static finite integer range membership (`value ∈ start‥end [per step]` or `∉`).
+    InRange {
+        /// Candidate scalar expression.
+        value: Box<InterfaceSpaceBoundExpr>,
+        /// Lower bound expression.
+        start: Box<InterfaceSpaceBoundExpr>,
+        /// Upper bound expression.
+        end: Box<InterfaceSpaceBoundExpr>,
+        /// `true` for inclusive (`…`), `false` for exclusive (`‥`).
+        inclusive: bool,
+        /// Positive integer stride.
+        step: u64,
+        /// `true` for `∉`, `false` for `∈`.
+        negated: bool,
+    },
+    /// Static finite list membership (`value ∈ [e1, e2, ...]` or `∉`).
+    InList {
+        /// Candidate scalar expression.
+        value: Box<InterfaceSpaceBoundExpr>,
+        /// Candidate set elements.
+        elements: Vec<InterfaceSpaceBoundExpr>,
+        /// `true` for `∉`, `false` for `∈`.
+        negated: bool,
+    },
+}
+
+/// Portable finite domain of a dependent axis.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub enum InterfaceDependentAxisDomain {
+    /// Explicit finite ordered coordinate list.
+    Values(Vec<InterfaceSpaceBoundExpr>),
+    /// Bounded integer range with finite (possibly dependent) endpoints.
+    IntRange {
+        /// Lower bound expression.
+        start: InterfaceSpaceBoundExpr,
+        /// Upper bound expression.
+        end: InterfaceSpaceBoundExpr,
+        /// `true` for inclusive (`…`), `false` for exclusive (`‥`).
+        inclusive: bool,
+        /// Positive integer stride.
+        step: u64,
+    },
+    /// Admitted finite ordinary space or mapping domain supplying point coordinates.
+    Space(InterfaceSpaceRef),
+}
+
+/// Portable normalized dependent axis descriptor.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InterfaceDependentAxis {
+    /// Axis coordinate name.
+    pub name: String,
+    /// Resolved coordinate element type.
+    pub ty: InterfaceTypeSnapshot,
+    /// Normalized domain definition.
+    pub domain: InterfaceDependentAxisDomain,
+    /// Distinct binders referenced by this axis's domain in discovery order.
+    pub deps: Vec<InterfaceSpaceBoundBinder>,
+}
+
+/// Portable normalized dependent space body stored on [`InterfaceSpaceFamily`] and
+/// [`InterfaceSpaceBinderFiber::Family`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InterfaceDependentSpace {
+    /// Compile-time generic parameter names in declaration order.
+    pub type_param_names: Vec<String>,
+    /// Axes in declaration order (`0..axes.len()`).
+    pub axes: Vec<InterfaceDependentAxis>,
+    /// Normalized membership predicate (`Bool(true)` when unconstrained).
+    pub predicate: InterfaceSpaceBoundExpr,
+    /// Distinct family value-parameter positions referenced anywhere in axes or predicate.
+    pub value_param_deps: Vec<u32>,
+}
+
+/// Portable body reference of a dependent sum (`∑`) or product (`∏`) binder.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub enum InterfaceSpaceBinderBody {
+    /// Ordinary space reference (constant space, product, mapping, nested binder, etc.).
+    Ref(InterfaceSpaceRef),
+    /// Applied space family inside the binder body (`F(t)`).
+    Apply {
+        /// Base family space reference (e.g., `Roster` or `Worker<size 8>`).
+        base: InterfaceSpaceRef,
+        /// Source byte span `(start, end)` of the application expression.
+        span: (u32, u32),
+    },
+}
+
+/// Portable resolved fiber descriptor for a dependent binder body.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub enum InterfaceSpaceBinderFiber {
+    /// Constant fiber space reference independent of the binder variable.
+    Constant(InterfaceSpaceRef),
+    /// Family whose definition is provably independent of its value parameter.
+    ConstantDomain {
+        /// Canonical root family nominal identity.
+        root: InterfaceNominalType,
+        /// Pre-bound generic/size arguments accumulated through partial aliases.
+        generic_args: Vec<InterfaceAppliedArg>,
+        /// Specialized local domain shared by all base points.
+        domain: InterfaceSpaceDomain,
+    },
+    /// Dependent family applied directly to the binder variable (`t`).
+    Family {
+        /// Canonical root family nominal identity.
+        root: InterfaceNominalType,
+        /// Pre-bound generic/size arguments accumulated through partial aliases.
+        generic_args: Vec<InterfaceAppliedArg>,
+        /// Normalized dependent domain specification (already specialized for `generic_args`).
+        dependent_domain: Option<InterfaceDependentSpace>,
+        /// Value parameter index receiving the binder point.
+        binder_param_index: usize,
+        /// Value parameter type expected for the binder point.
+        binder_param_ty: InterfaceTypeSnapshot,
+    },
+    /// Nested dependent binder body (`∑`/`∏` inside `∑`/`∏`).
+    Nested,
+}
+
+/// Portable descriptor for an exported dependent sum (`∑`) or product (`∏`) binder space.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InterfaceSpaceBinder {
+    /// Whether this binder is a dependent sum (`∑`) or product (`∏`).
+    pub op: radix_syntax::SpaceBinderOp,
+    /// Resolved base domain space reference (`B`).
+    pub domain: InterfaceSpaceRef,
+    /// Declared binder parameter spelling (`t`).
+    pub binder_name: String,
+    /// Fiber domain body (`F(t)` or constant `C`).
+    pub body: InterfaceSpaceBinderBody,
+    /// Resolved fiber classification.
+    pub body_fiber: Option<InterfaceSpaceBinderFiber>,
+    /// Source byte span `(start, end)` of the binder expression.
+    pub span: (u32, u32),
+}
+
 /// Portable checked signature and partial-alias metadata for an exported space family.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InterfaceSpaceFamily {
@@ -569,6 +753,8 @@ pub struct InterfaceSpaceFamily {
     pub value_params: Vec<InterfaceSpaceValueParam>,
     /// Checked domain when independent of all value arguments (after generic specialization).
     pub constant_domain: Option<InterfaceSpaceDomain>,
+    /// Normalized dependent body when the family references value parameters or earlier axes.
+    pub dependent_domain: Option<InterfaceDependentSpace>,
 }
 
 /// Portable contract for an exported `spatium` declaration.
@@ -597,6 +783,8 @@ pub struct InterfaceSpaceExport {
     pub relation: Option<InterfaceSpaceRef>,
     /// Portable space-family / partial-alias contract, when this declaration is parameterized.
     pub family: Option<InterfaceSpaceFamily>,
+    /// Portable dependent sum (`∑`) or product (`∏`) binder contract.
+    pub binder: Option<InterfaceSpaceBinder>,
 }
 
 /// Portable mapping operands and alias identity.
@@ -2429,12 +2617,788 @@ pub fn snapshot_space_family_with_identity(
             snapshot_space_domain_with_identity(domain, types, interner, resolver, module_identity)
         })
         .transpose()?;
+    let dependent_domain = spec
+        .dependent_domain
+        .as_ref()
+        .map(|dep| {
+            snapshot_dependent_space_with_identity(dep, types, interner, resolver, module_identity)
+        })
+        .transpose()?;
     Ok(InterfaceSpaceFamily {
         root,
         partial_args,
         params,
         value_params,
         constant_domain,
+        dependent_domain,
+    })
+}
+
+fn snapshot_space_bound_binder(binder: radix_types::SpaceBoundBinder) -> InterfaceSpaceBoundBinder {
+    match binder {
+        radix_types::SpaceBoundBinder::ValueParam { index, .. } => {
+            InterfaceSpaceBoundBinder::ValueParam { index }
+        }
+        radix_types::SpaceBoundBinder::Axis { order, .. } => {
+            InterfaceSpaceBoundBinder::Axis { order }
+        }
+    }
+}
+
+fn snapshot_space_bound_expr(
+    expr: &radix_types::SpaceBoundExpr,
+    types: &TypeTable,
+    interner: &Interner,
+    resolver: &Resolver,
+    module_identity: Option<&InterfaceLibraryIdentity>,
+) -> FileInterfaceResult<InterfaceSpaceBoundExpr> {
+    use radix_types::SpaceBoundExpr;
+    match expr {
+        SpaceBoundExpr::Value(value) => {
+            snapshot_space_axis_value(value, types, interner, resolver, module_identity)
+                .map(InterfaceSpaceBoundExpr::Value)
+        }
+        SpaceBoundExpr::Binder(binder) => Ok(InterfaceSpaceBoundExpr::Binder(
+            snapshot_space_bound_binder(*binder),
+        )),
+        SpaceBoundExpr::Projection { binder, steps, ty } => {
+            if steps.is_empty() {
+                return Err(FileInterfaceError::SpaceRefinementInvalid);
+            }
+            let steps = steps
+                .iter()
+                .map(|step| match step {
+                    SpacePredicateProjectionStep::Axis { order, name } => {
+                        InterfaceSpacePredicateProjectionStep::Axis {
+                            order: *order,
+                            name: interner.resolve(*name).to_owned(),
+                        }
+                    }
+                    SpacePredicateProjectionStep::Method { order, name } => {
+                        InterfaceSpacePredicateProjectionStep::Method {
+                            order: *order,
+                            name: interner.resolve(*name).to_owned(),
+                        }
+                    }
+                })
+                .collect();
+            let ty = snapshot_interface_type_inner(
+                *ty,
+                types,
+                interner,
+                Some(resolver),
+                module_identity,
+            )?;
+            Ok(InterfaceSpaceBoundExpr::Projection {
+                binder: snapshot_space_bound_binder(*binder),
+                steps,
+                ty,
+            })
+        }
+        SpaceBoundExpr::Unary { op, operand } => Ok(InterfaceSpaceBoundExpr::Unary {
+            op: *op,
+            operand: Box::new(snapshot_space_bound_expr(
+                operand,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?),
+        }),
+        SpaceBoundExpr::Binary { op, lhs, rhs } => Ok(InterfaceSpaceBoundExpr::Binary {
+            op: *op,
+            lhs: Box::new(snapshot_space_bound_expr(
+                lhs,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?),
+            rhs: Box::new(snapshot_space_bound_expr(
+                rhs,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?),
+        }),
+        SpaceBoundExpr::InRange {
+            value,
+            start,
+            end,
+            inclusive,
+            step,
+            negated,
+        } => Ok(InterfaceSpaceBoundExpr::InRange {
+            value: Box::new(snapshot_space_bound_expr(
+                value,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?),
+            start: Box::new(snapshot_space_bound_expr(
+                start,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?),
+            end: Box::new(snapshot_space_bound_expr(
+                end,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?),
+            inclusive: *inclusive,
+            step: *step,
+            negated: *negated,
+        }),
+        SpaceBoundExpr::InList {
+            value,
+            elements,
+            negated,
+        } => Ok(InterfaceSpaceBoundExpr::InList {
+            value: Box::new(snapshot_space_bound_expr(
+                value,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?),
+            elements: elements
+                .iter()
+                .map(|elem| {
+                    snapshot_space_bound_expr(elem, types, interner, resolver, module_identity)
+                })
+                .collect::<FileInterfaceResult<Vec<_>>>()?,
+            negated: *negated,
+        }),
+    }
+}
+
+/// Snapshot a checked [`radix_types::DependentSpaceSpec`] into a portable
+/// [`InterfaceDependentSpace`] without persisting producer `DefId`s.
+///
+/// # Errors
+/// Returns [`FileInterfaceError`] if any axis type, domain, or predicate expression cannot be
+/// snapshotted.
+pub fn snapshot_dependent_space_with_identity(
+    spec: &radix_types::DependentSpaceSpec,
+    types: &TypeTable,
+    interner: &Interner,
+    resolver: &Resolver,
+    module_identity: Option<&InterfaceLibraryIdentity>,
+) -> FileInterfaceResult<InterfaceDependentSpace> {
+    use radix_types::DependentAxisDomain;
+    let mut param_index_by_def = handroll::FxHashMap::default();
+    let mut axis_order_by_def = handroll::FxHashMap::default();
+    for axis in &spec.axes {
+        axis_order_by_def.insert(axis.def_id, axis.order);
+    }
+    let collect_binder_indices =
+        |expr: &radix_types::SpaceBoundExpr, out: &mut handroll::FxHashMap<DefId, u32>| {
+            fn walk(expr: &radix_types::SpaceBoundExpr, out: &mut handroll::FxHashMap<DefId, u32>) {
+                use radix_types::SpaceBoundExpr;
+                match expr {
+                    SpaceBoundExpr::Value(_) => {}
+                    SpaceBoundExpr::Binder(radix_types::SpaceBoundBinder::ValueParam {
+                        def_id,
+                        index,
+                    })
+                    | SpaceBoundExpr::Projection {
+                        binder: radix_types::SpaceBoundBinder::ValueParam { def_id, index },
+                        ..
+                    } => {
+                        out.insert(*def_id, *index);
+                    }
+                    SpaceBoundExpr::Binder(_) | SpaceBoundExpr::Projection { .. } => {}
+                    SpaceBoundExpr::Unary { operand, .. } => walk(operand, out),
+                    SpaceBoundExpr::Binary { lhs, rhs, .. } => {
+                        walk(lhs, out);
+                        walk(rhs, out);
+                    }
+                    SpaceBoundExpr::InRange {
+                        value, start, end, ..
+                    } => {
+                        walk(value, out);
+                        walk(start, out);
+                        walk(end, out);
+                    }
+                    SpaceBoundExpr::InList {
+                        value, elements, ..
+                    } => {
+                        walk(value, out);
+                        for elem in elements {
+                            walk(elem, out);
+                        }
+                    }
+                }
+            }
+            walk(expr, out);
+        };
+    let mut axes = Vec::with_capacity(spec.axes.len());
+    for axis in &spec.axes {
+        let domain = match &axis.domain {
+            DependentAxisDomain::Values(values) => {
+                for expr in values {
+                    collect_binder_indices(expr, &mut param_index_by_def);
+                }
+                InterfaceDependentAxisDomain::Values(
+                    values
+                        .iter()
+                        .map(|expr| {
+                            snapshot_space_bound_expr(
+                                expr,
+                                types,
+                                interner,
+                                resolver,
+                                module_identity,
+                            )
+                        })
+                        .collect::<FileInterfaceResult<Vec<_>>>()?,
+                )
+            }
+            DependentAxisDomain::IntRange {
+                start,
+                end,
+                inclusive,
+                step,
+            } => {
+                collect_binder_indices(start, &mut param_index_by_def);
+                collect_binder_indices(end, &mut param_index_by_def);
+                InterfaceDependentAxisDomain::IntRange {
+                    start: snapshot_space_bound_expr(
+                        start,
+                        types,
+                        interner,
+                        resolver,
+                        module_identity,
+                    )?,
+                    end: snapshot_space_bound_expr(
+                        end,
+                        types,
+                        interner,
+                        resolver,
+                        module_identity,
+                    )?,
+                    inclusive: *inclusive,
+                    step: *step,
+                }
+            }
+            DependentAxisDomain::Space(space_ref) => InterfaceDependentAxisDomain::Space(
+                snapshot_space_ref(space_ref, types, interner, Some(resolver), module_identity)?,
+            ),
+        };
+        let deps = axis
+            .deps
+            .iter()
+            .map(|dep_id| {
+                if let Some(&order) = axis_order_by_def.get(dep_id) {
+                    Ok(InterfaceSpaceBoundBinder::Axis { order })
+                } else if let Some(&index) = param_index_by_def.get(dep_id) {
+                    Ok(InterfaceSpaceBoundBinder::ValueParam { index })
+                } else {
+                    Err(FileInterfaceError::SpaceRefinementInvalid)
+                }
+            })
+            .collect::<FileInterfaceResult<Vec<_>>>()?;
+        axes.push(InterfaceDependentAxis {
+            name: interner.resolve(axis.name).to_owned(),
+            ty: snapshot_interface_type_inner(
+                axis.ty,
+                types,
+                interner,
+                Some(resolver),
+                module_identity,
+            )?,
+            domain,
+            deps,
+        });
+    }
+    collect_binder_indices(&spec.predicate, &mut param_index_by_def);
+    let predicate =
+        snapshot_space_bound_expr(&spec.predicate, types, interner, resolver, module_identity)?;
+    let value_param_deps = spec
+        .value_param_deps
+        .iter()
+        .map(|dep_id| {
+            param_index_by_def
+                .get(dep_id)
+                .copied()
+                .ok_or(FileInterfaceError::SpaceRefinementInvalid)
+        })
+        .collect::<FileInterfaceResult<Vec<_>>>()?;
+    Ok(InterfaceDependentSpace {
+        type_param_names: spec
+            .type_param_names
+            .iter()
+            .map(|name| interner.resolve(*name).to_owned())
+            .collect(),
+        axes,
+        predicate,
+        value_param_deps,
+    })
+}
+
+/// Snapshot a checked [`radix_types::SpaceBinderSpec`] into a portable
+/// [`InterfaceSpaceBinder`] without persisting producer `DefId`s.
+///
+/// # Errors
+/// Returns [`FileInterfaceError`] if the base domain, fiber body, or family descriptor cannot be
+/// snapshotted.
+pub fn snapshot_space_binder_with_identity(
+    spec: &radix_types::SpaceBinderSpec,
+    types: &TypeTable,
+    interner: &Interner,
+    resolver: &Resolver,
+    module_identity: Option<&InterfaceLibraryIdentity>,
+) -> FileInterfaceResult<InterfaceSpaceBinder> {
+    let domain = snapshot_space_ref(
+        &spec.domain,
+        types,
+        interner,
+        Some(resolver),
+        module_identity,
+    )?;
+    let body = match &spec.body {
+        radix_types::SpaceRef::Apply { base, span } => InterfaceSpaceBinderBody::Apply {
+            base: snapshot_space_ref(base, types, interner, Some(resolver), module_identity)?,
+            span: *span,
+        },
+        other => InterfaceSpaceBinderBody::Ref(snapshot_space_ref(
+            other,
+            types,
+            interner,
+            Some(resolver),
+            module_identity,
+        )?),
+    };
+    let body_fiber = match &spec.body_fiber {
+        None => None,
+        Some(radix_types::SpaceBinderFiber::Constant(fiber_ref)) => {
+            Some(InterfaceSpaceBinderFiber::Constant(snapshot_space_ref(
+                fiber_ref,
+                types,
+                interner,
+                Some(resolver),
+                module_identity,
+            )?))
+        }
+        Some(radix_types::SpaceBinderFiber::ConstantDomain {
+            root_def_id,
+            generic_args,
+            domain,
+        }) => Some(InterfaceSpaceBinderFiber::ConstantDomain {
+            root: snapshot_nominal_descriptor(
+                *root_def_id,
+                InterfaceNominalKind::Space,
+                interner,
+                Some(resolver),
+                module_identity,
+            )?,
+            generic_args: generic_args
+                .iter()
+                .map(|arg| {
+                    snapshot_applied_arg_with_params(
+                        arg,
+                        types,
+                        interner,
+                        Some(resolver),
+                        module_identity,
+                        &[],
+                    )
+                })
+                .collect::<FileInterfaceResult<Vec<_>>>()?,
+            domain: snapshot_space_domain_with_identity(
+                domain,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?,
+        }),
+        Some(radix_types::SpaceBinderFiber::Family {
+            root_def_id,
+            generic_args,
+            dependent_domain,
+            binder_param_index,
+            binder_param_ty,
+            ..
+        }) => Some(InterfaceSpaceBinderFiber::Family {
+            root: snapshot_nominal_descriptor(
+                *root_def_id,
+                InterfaceNominalKind::Space,
+                interner,
+                Some(resolver),
+                module_identity,
+            )?,
+            generic_args: generic_args
+                .iter()
+                .map(|arg| {
+                    snapshot_applied_arg_with_params(
+                        arg,
+                        types,
+                        interner,
+                        Some(resolver),
+                        module_identity,
+                        &[],
+                    )
+                })
+                .collect::<FileInterfaceResult<Vec<_>>>()?,
+            dependent_domain: dependent_domain
+                .as_ref()
+                .map(|dep| {
+                    snapshot_dependent_space_with_identity(
+                        dep,
+                        types,
+                        interner,
+                        resolver,
+                        module_identity,
+                    )
+                })
+                .transpose()?,
+            binder_param_index: *binder_param_index,
+            binder_param_ty: snapshot_interface_type_inner(
+                *binder_param_ty,
+                types,
+                interner,
+                Some(resolver),
+                module_identity,
+            )?,
+        }),
+        Some(radix_types::SpaceBinderFiber::Nested) => Some(InterfaceSpaceBinderFiber::Nested),
+    };
+    Ok(InterfaceSpaceBinder {
+        op: spec.op,
+        domain,
+        binder_name: interner.resolve(spec.binder_name).to_owned(),
+        body,
+        body_fiber,
+        span: spec.span,
+    })
+}
+
+fn import_space_bound_binder(
+    binder: InterfaceSpaceBoundBinder,
+    value_param_defs: &[DefId],
+    axis_defs: &[DefId],
+    max_axis_order: Option<u32>,
+) -> FileInterfaceResult<radix_types::SpaceBoundBinder> {
+    match binder {
+        InterfaceSpaceBoundBinder::ValueParam { index } => {
+            let Some(&def_id) = value_param_defs.get(index as usize) else {
+                return Err(FileInterfaceError::UnboundFamilyBinder { index });
+            };
+            Ok(radix_types::SpaceBoundBinder::ValueParam { def_id, index })
+        }
+        InterfaceSpaceBoundBinder::Axis { order } => {
+            if max_axis_order.is_some_and(|limit| order >= limit) {
+                return Err(FileInterfaceError::UnboundFamilyBinder { index: order });
+            }
+            let Some(&def_id) = axis_defs.get(order as usize) else {
+                return Err(FileInterfaceError::UnboundFamilyBinder { index: order });
+            };
+            Ok(radix_types::SpaceBoundBinder::Axis { def_id, order })
+        }
+    }
+}
+
+fn import_space_bound_expr(
+    expr: &InterfaceSpaceBoundExpr,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    resolver: &Resolver,
+    interface_identity: Option<&InterfaceLibraryIdentity>,
+    value_param_defs: &[DefId],
+    axis_defs: &[DefId],
+    max_axis_order: Option<u32>,
+) -> FileInterfaceResult<radix_types::SpaceBoundExpr> {
+    use radix_types::SpaceBoundExpr;
+    match expr {
+        InterfaceSpaceBoundExpr::Value(value) => {
+            import_space_axis_value(value, types, interner, resolver, interface_identity)
+                .map(SpaceBoundExpr::Value)
+        }
+        InterfaceSpaceBoundExpr::Binder(binder) => {
+            import_space_bound_binder(*binder, value_param_defs, axis_defs, max_axis_order)
+                .map(SpaceBoundExpr::Binder)
+        }
+        InterfaceSpaceBoundExpr::Projection { binder, steps, ty } => {
+            if steps.is_empty() {
+                return Err(FileInterfaceError::SpaceRefinementInvalid);
+            }
+            let binder =
+                import_space_bound_binder(*binder, value_param_defs, axis_defs, max_axis_order)?;
+            let steps = steps
+                .iter()
+                .map(|step| match step {
+                    InterfaceSpacePredicateProjectionStep::Axis { order, name } => {
+                        SpacePredicateProjectionStep::Axis {
+                            order: *order,
+                            name: interner.intern(name),
+                        }
+                    }
+                    InterfaceSpacePredicateProjectionStep::Method { order, name } => {
+                        SpacePredicateProjectionStep::Method {
+                            order: *order,
+                            name: interner.intern(name),
+                        }
+                    }
+                })
+                .collect();
+            let ty = import_interface_type_with_identity(
+                ty,
+                types,
+                interner,
+                resolver,
+                interface_identity,
+            )?;
+            Ok(SpaceBoundExpr::Projection { binder, steps, ty })
+        }
+        InterfaceSpaceBoundExpr::Unary { op, operand } => Ok(SpaceBoundExpr::Unary {
+            op: *op,
+            operand: Box::new(import_space_bound_expr(
+                operand,
+                types,
+                interner,
+                resolver,
+                interface_identity,
+                value_param_defs,
+                axis_defs,
+                max_axis_order,
+            )?),
+        }),
+        InterfaceSpaceBoundExpr::Binary { op, lhs, rhs } => Ok(SpaceBoundExpr::Binary {
+            op: *op,
+            lhs: Box::new(import_space_bound_expr(
+                lhs,
+                types,
+                interner,
+                resolver,
+                interface_identity,
+                value_param_defs,
+                axis_defs,
+                max_axis_order,
+            )?),
+            rhs: Box::new(import_space_bound_expr(
+                rhs,
+                types,
+                interner,
+                resolver,
+                interface_identity,
+                value_param_defs,
+                axis_defs,
+                max_axis_order,
+            )?),
+        }),
+        InterfaceSpaceBoundExpr::InRange {
+            value,
+            start,
+            end,
+            inclusive,
+            step,
+            negated,
+        } => Ok(SpaceBoundExpr::InRange {
+            value: Box::new(import_space_bound_expr(
+                value,
+                types,
+                interner,
+                resolver,
+                interface_identity,
+                value_param_defs,
+                axis_defs,
+                max_axis_order,
+            )?),
+            start: Box::new(import_space_bound_expr(
+                start,
+                types,
+                interner,
+                resolver,
+                interface_identity,
+                value_param_defs,
+                axis_defs,
+                max_axis_order,
+            )?),
+            end: Box::new(import_space_bound_expr(
+                end,
+                types,
+                interner,
+                resolver,
+                interface_identity,
+                value_param_defs,
+                axis_defs,
+                max_axis_order,
+            )?),
+            inclusive: *inclusive,
+            step: *step,
+            negated: *negated,
+        }),
+        InterfaceSpaceBoundExpr::InList {
+            value,
+            elements,
+            negated,
+        } => Ok(SpaceBoundExpr::InList {
+            value: Box::new(import_space_bound_expr(
+                value,
+                types,
+                interner,
+                resolver,
+                interface_identity,
+                value_param_defs,
+                axis_defs,
+                max_axis_order,
+            )?),
+            elements: elements
+                .iter()
+                .map(|elem| {
+                    import_space_bound_expr(
+                        elem,
+                        types,
+                        interner,
+                        resolver,
+                        interface_identity,
+                        value_param_defs,
+                        axis_defs,
+                        max_axis_order,
+                    )
+                })
+                .collect::<FileInterfaceResult<Vec<_>>>()?,
+            negated: *negated,
+        }),
+    }
+}
+
+/// Import a portable [`InterfaceDependentSpace`] into consumer-local arenas, validating that
+/// every value-parameter and strictly-earlier-axis binder index is in bounds.
+///
+/// # Errors
+/// Returns [`FileInterfaceError::UnboundFamilyBinder`] or [`FileInterfaceError::SpaceRefinementInvalid`]
+/// when binder indices are stale, cyclic, or out of range.
+pub fn import_dependent_space_with_identity(
+    snapshot: &InterfaceDependentSpace,
+    space_def_id: DefId,
+    value_param_defs: &[DefId],
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    resolver: &mut Resolver,
+    interface_identity: Option<&InterfaceLibraryIdentity>,
+) -> FileInterfaceResult<radix_types::DependentSpaceSpec> {
+    use radix_types::DependentAxisDomain;
+    let axis_defs: Vec<DefId> = (0..snapshot.axes.len())
+        .map(|_| resolver.fresh_def_id())
+        .collect();
+    let mut axes = Vec::with_capacity(snapshot.axes.len());
+    for (order_usize, axis) in snapshot.axes.iter().enumerate() {
+        let order =
+            u32::try_from(order_usize).map_err(|_| FileInterfaceError::SpaceRefinementInvalid)?;
+        let ty = import_interface_type_with_identity(
+            &axis.ty,
+            types,
+            interner,
+            resolver,
+            interface_identity,
+        )?;
+        let domain = match &axis.domain {
+            InterfaceDependentAxisDomain::Values(values) => DependentAxisDomain::Values(
+                values
+                    .iter()
+                    .map(|expr| {
+                        import_space_bound_expr(
+                            expr,
+                            types,
+                            interner,
+                            resolver,
+                            interface_identity,
+                            value_param_defs,
+                            &axis_defs,
+                            Some(order),
+                        )
+                    })
+                    .collect::<FileInterfaceResult<Vec<_>>>()?,
+            ),
+            InterfaceDependentAxisDomain::IntRange {
+                start,
+                end,
+                inclusive,
+                step,
+            } => DependentAxisDomain::IntRange {
+                start: import_space_bound_expr(
+                    start,
+                    types,
+                    interner,
+                    resolver,
+                    interface_identity,
+                    value_param_defs,
+                    &axis_defs,
+                    Some(order),
+                )?,
+                end: import_space_bound_expr(
+                    end,
+                    types,
+                    interner,
+                    resolver,
+                    interface_identity,
+                    value_param_defs,
+                    &axis_defs,
+                    Some(order),
+                )?,
+                inclusive: *inclusive,
+                step: *step,
+            },
+            InterfaceDependentAxisDomain::Space(source) => {
+                DependentAxisDomain::Space(import_space_ref_with_identity(
+                    source,
+                    types,
+                    interner,
+                    Some(resolver),
+                    interface_identity,
+                )?)
+            }
+        };
+        let mut deps = Vec::with_capacity(axis.deps.len());
+        for &dep in &axis.deps {
+            let resolved =
+                import_space_bound_binder(dep, value_param_defs, &axis_defs, Some(order))?;
+            deps.push(resolved.def_id());
+        }
+        axes.push(radix_types::DependentAxisSpec {
+            def_id: axis_defs[order_usize],
+            name: interner.intern(&axis.name),
+            order,
+            ty,
+            domain,
+            deps,
+        });
+    }
+    let predicate = import_space_bound_expr(
+        &snapshot.predicate,
+        types,
+        interner,
+        resolver,
+        interface_identity,
+        value_param_defs,
+        &axis_defs,
+        None,
+    )?;
+    let mut value_param_deps = Vec::with_capacity(snapshot.value_param_deps.len());
+    for &index in &snapshot.value_param_deps {
+        let Some(&def_id) = value_param_defs.get(index as usize) else {
+            return Err(FileInterfaceError::UnboundFamilyBinder { index });
+        };
+        value_param_deps.push(def_id);
+    }
+    Ok(radix_types::DependentSpaceSpec {
+        space_def_id,
+        type_param_names: snapshot
+            .type_param_names
+            .iter()
+            .map(|name| interner.intern(name))
+            .collect(),
+        axes,
+        predicate,
+        value_param_deps,
     })
 }
 

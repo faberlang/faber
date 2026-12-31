@@ -574,6 +574,7 @@ fn make_geom_interface() -> (FileInterface, BTreeMap<String, VisibilityTier>) {
             mapping: None,
             domain: None,
             family: None,
+            binder: None,
         }),
     });
     let exports = BTreeMap::from([("Grid".to_owned(), VisibilityTier::Public)]);

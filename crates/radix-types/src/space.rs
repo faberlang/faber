@@ -6755,7 +6755,50 @@ impl TypeTable {
                 }
             }
         }
-        for domain in self.space_domains.values_mut() {
+        fn bound_expr(
+            expr: &mut crate::space_dependent::SpaceBoundExpr,
+            remap: &mut impl FnMut(LexSymbol) -> LexSymbol,
+        ) {
+            use crate::space_dependent::SpaceBoundExpr;
+            match expr {
+                SpaceBoundExpr::Value(v) => value(v, remap),
+                SpaceBoundExpr::Binder(_) => {}
+                SpaceBoundExpr::Projection { steps, .. } => {
+                    for step in steps {
+                        match step {
+                            SpacePredicateProjectionStep::Axis { name, .. }
+                            | SpacePredicateProjectionStep::Method { name, .. } => {
+                                *name = remap(*name);
+                            }
+                        }
+                    }
+                }
+                SpaceBoundExpr::Unary { operand, .. } => bound_expr(operand, remap),
+                SpaceBoundExpr::Binary { lhs, rhs, .. } => {
+                    bound_expr(lhs, remap);
+                    bound_expr(rhs, remap);
+                }
+                SpaceBoundExpr::InRange {
+                    value, start, end, ..
+                } => {
+                    bound_expr(value, remap);
+                    bound_expr(start, remap);
+                    bound_expr(end, remap);
+                }
+                SpaceBoundExpr::InList {
+                    value, elements, ..
+                } => {
+                    bound_expr(value, remap);
+                    for element in elements {
+                        bound_expr(element, remap);
+                    }
+                }
+            }
+        }
+        fn domain_spec(
+            domain: &mut SpaceDomainSpec,
+            remap: &mut impl FnMut(LexSymbol) -> LexSymbol,
+        ) {
             for name in &mut domain.type_param_names {
                 *name = remap(*name);
             }
@@ -6764,12 +6807,12 @@ impl TypeTable {
                 match &mut axis.domain {
                     SpaceAxisDomain::Values(values) => {
                         for v in values {
-                            value(v, &mut remap);
+                            value(v, remap);
                         }
                     }
                     SpaceAxisDomain::IntRange { start, end, .. } => {
-                        value(start, &mut remap);
-                        value(end, &mut remap);
+                        value(start, remap);
+                        value(end, remap);
                     }
                     SpaceAxisDomain::Space(_) => {}
                 }
@@ -6780,11 +6823,88 @@ impl TypeTable {
                     *name = remap(*name);
                 }
             }
-            predicate(&mut domain.predicate, &mut remap);
+            predicate(&mut domain.predicate, remap);
+        }
+        fn dependent_spec(
+            dep: &mut crate::space_dependent::DependentSpaceSpec,
+            remap: &mut impl FnMut(LexSymbol) -> LexSymbol,
+        ) {
+            use crate::space_dependent::DependentAxisDomain;
+            for name in &mut dep.type_param_names {
+                *name = remap(*name);
+            }
+            for axis in &mut dep.axes {
+                axis.name = remap(axis.name);
+                match &mut axis.domain {
+                    DependentAxisDomain::Values(values) => {
+                        for expr in values {
+                            bound_expr(expr, remap);
+                        }
+                    }
+                    DependentAxisDomain::IntRange { start, end, .. } => {
+                        bound_expr(start, remap);
+                        bound_expr(end, remap);
+                    }
+                    DependentAxisDomain::Space(_) => {}
+                }
+            }
+            bound_expr(&mut dep.predicate, remap);
+        }
+        fn binder_spec(
+            binder: &mut SpaceBinderSpec,
+            remap: &mut impl FnMut(LexSymbol) -> LexSymbol,
+        ) {
+            binder.binder_name = remap(binder.binder_name);
+            match binder.body_fiber.as_mut() {
+                Some(SpaceBinderFiber::ConstantDomain { domain, .. }) => {
+                    domain_spec(domain, remap);
+                }
+                Some(SpaceBinderFiber::Family {
+                    dependent_domain: Some(dep),
+                    ..
+                }) => {
+                    dependent_spec(dep, remap);
+                }
+                _ => {}
+            }
+        }
+        for domain in self.space_domains.values_mut() {
+            domain_spec(domain, &mut remap);
         }
         for mapping in self.space_mappings.values_mut() {
             for name in &mut mapping.type_param_names {
                 *name = remap(*name);
+            }
+        }
+        for binder in self.space_binders.values_mut() {
+            binder_spec(binder, &mut remap);
+        }
+        for binder in self.space_binder_exprs.values_mut() {
+            binder_spec(binder, &mut remap);
+        }
+        for family in self.space_families.values_mut() {
+            for param in &mut family.params {
+                param.name = remap(param.name);
+            }
+            for param in &mut family.value_params {
+                param.name = remap(param.name);
+            }
+            if let Some(domain) = &mut family.constant_domain {
+                domain_spec(domain, &mut remap);
+            }
+            if let Some(dep) = &mut family.dependent_domain {
+                dependent_spec(dep, &mut remap);
+            }
+        }
+        for dep in self.space_dependent_domains.values_mut() {
+            dependent_spec(dep, &mut remap);
+        }
+        for body in self.space_method_bodies.values_mut() {
+            predicate(body, &mut remap);
+        }
+        for witness in self.space_applications.values_mut() {
+            if let Some(domain) = &mut witness.constant_domain {
+                domain_spec(domain, &mut remap);
             }
         }
         for refinement in self.space_refinements.values_mut() {
@@ -6823,6 +6943,14 @@ impl TypeTable {
         self.space_families.insert(id, spec);
         self.invalidate_equals_memo();
         self.invalidate_assignability_memo();
+    }
+
+    /// Remove checked signature and equivalence metadata for a space family or partial alias.
+    pub fn remove_space_family(&mut self, id: DefId) -> Option<SpaceFamilySpec> {
+        let removed = self.space_families.remove(&id);
+        self.invalidate_equals_memo();
+        self.invalidate_assignability_memo();
+        removed
     }
 
     /// Register a checked dependent sum or product binder declaration (`#4425`).

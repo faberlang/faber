@@ -1012,6 +1012,7 @@ fn space_semantic_digest_invalidates_on_axis_method_order_and_derived_changes() 
                     mapping: None,
                     domain: None,
                     family: None,
+                    binder: None,
                 }),
             });
             iface
@@ -1113,6 +1114,7 @@ fn space_method_size_bindings_roundtrip_and_change_digest() {
                     )),
                 }),
                 family: None,
+                binder: None,
             }),
         });
         DeclarationSummary::from_file_interface(
@@ -1197,6 +1199,7 @@ fn mapping_operands_survive_summary_and_change_digest() {
                     alias: None,
                 }),
                 family: None,
+                binder: None,
             }),
         });
         DeclarationSummary::from_file_interface(
@@ -1318,6 +1321,7 @@ fn relation_operands_survive_summary_and_change_digest() {
                     right: Box::new(right),
                 }),
                 family: None,
+                binder: None,
             }),
         });
         DeclarationSummary::from_file_interface(module_id("spaces", "1", "root", "rel.fab"), &iface)
@@ -1361,6 +1365,7 @@ fn relation_operands_survive_summary_and_change_digest() {
                 relation: None,
                 mapping: Some(mapping),
                 family: None,
+                binder: None,
             }),
         });
         DeclarationSummary::from_file_interface(module_id("spaces", "1", "root", "rel.fab"), &iface)
@@ -1492,7 +1497,9 @@ fn family_semantic_digest_alpha_invariant_and_bound_sensitive() {
                     ],
                     value_params,
                     constant_domain: None,
+                    dependent_domain: None,
                 }),
+                binder: None,
             }),
         });
         let summary = DeclarationSummary::from_file_interface(
