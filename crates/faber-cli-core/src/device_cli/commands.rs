@@ -19,20 +19,18 @@ use radix::services::{CheckCommand, DiagnosticMode};
 /// Run a cluster worker daemon (`faber worker --config ...` or `faber worker --join ...`).
 pub fn cmd_worker(args: &WorkerArgs) {
     let result = if let Some(config) = &args.config {
-        faber_device_runtime::cluster::run_worker_file(config)
+        faber_cluster_runtime::run_worker_file(config)
     } else if let Some(join) = &args.join {
         let device = args.device.clone().unwrap_or_else(|| "cuda".to_owned());
-        faber_device_runtime::cluster::run_worker_join(
-            &faber_device_runtime::cluster::WorkerJoinOptions {
-                join: join.clone(),
-                device,
-                bind: args.bind.clone(),
-                token_file: args.token_file.clone(),
-                local_partitions: args.local_partitions,
-                join_timeout_ms: args.join_timeout_ms,
-                partition_budget_bytes: args.partition_budget_bytes,
-            },
-        )
+        faber_cluster_runtime::run_worker_join(&faber_cluster_runtime::WorkerJoinOptions {
+            join: join.clone(),
+            device,
+            bind: args.bind.clone(),
+            token_file: args.token_file.clone(),
+            local_partitions: args.local_partitions,
+            join_timeout_ms: args.join_timeout_ms,
+            partition_budget_bytes: args.partition_budget_bytes,
+        })
     } else {
         Err("either --config <FILE> or --join <HOST:PORT> is required".to_owned())
     };
@@ -45,8 +43,8 @@ pub fn cmd_worker(args: &WorkerArgs) {
 /// Run a recursive sub-cluster controller daemon (`faber controller ...`).
 pub fn cmd_controller(args: &ControllerArgs) {
     let device = args.device.clone().unwrap_or_else(|| "cuda".to_owned());
-    let result = faber_device_runtime::cluster::run_controller(
-        &faber_device_runtime::cluster::ControllerJoinOptions {
+    let result =
+        faber_cluster_runtime::run_controller(&faber_cluster_runtime::ControllerJoinOptions {
             join: args.join.clone(),
             listen: args.listen.clone(),
             mesh_slice: args.mesh_slice.clone(),
@@ -55,8 +53,7 @@ pub fn cmd_controller(args: &ControllerArgs) {
             token_file: args.token_file.clone(),
             rank: args.rank,
             join_timeout_ms: args.join_timeout_ms,
-        },
-    );
+        });
     if let Err(error) = result {
         eprintln!("controller: {error}");
         std::process::exit(1);

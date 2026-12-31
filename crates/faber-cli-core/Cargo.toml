@@ -59,6 +59,7 @@ radix-runtime-contract = { path = "../radix-runtime-contract" }
 faber-leaf = { path = "../faber-leaf" }
 faber-stdlib-bundle = { path = "../faber-stdlib-bundle" }
 faber-emitter-protocol = { path = "../faber-emitter-protocol" }
+faber-cluster-runtime = { path = "../faber-cluster-runtime", default-features = false, optional = true }
 faber-device-runtime = { path = "../faber-device-runtime", default-features = false, optional = true }
 # `faber agent` (spike): in-process compiler-route host + generated agent library.
 faber-compiler-host = { path = "../faber-compiler-host", optional = true }
@@ -98,15 +99,15 @@ radix-semantic = { path = "../radix-semantic" }
 radix-target = { path = "../radix-target" }
 
 [features]
-private-tests = ["faber-device-runtime?/private-tests"]
+private-tests = ["faber-device-runtime?/private-tests", "faber-cluster-runtime?/private-tests"]
 # `faber agent`: run the generated native/agent loop with compiler
 # services answered in-process by faber-compiler-host (spike).
 agent = ["dep:faber-compiler-host", "dep:faber-gen-agent"]
 # Enables test-only arena allocation counters in `faber-host-clif` for CLIF allocation probes.
 clif-test-counters = ["faber-host-clif?/test-counters"]
 default = ["run", "prebuilt-clif-runtime", "hir-faber", "hir-fhir"]
-device-runtime = ["dep:faber-device-runtime", "faber-device-runtime?/device-runtime"]
-test-device = ["device-runtime", "faber-device-runtime?/test-device"]
+device-runtime = ["dep:faber-device-runtime", "faber-device-runtime?/device-runtime", "dep:faber-cluster-runtime", "faber-cluster-runtime?/device-runtime"]
+test-device = ["device-runtime", "faber-device-runtime?/test-device", "faber-cluster-runtime?/test-device"]
 # Marker feature mirrored from the outer `faber` facade; the archive itself is
 # supplied by `faber-clif-std` via `package::clif_std::register_prebuilt_clif_std`.
 prebuilt-clif-runtime = []
@@ -131,7 +132,7 @@ hir-faber = ["radix/hir-faber", "dep:radix-hir-faber"]
 hir-fhir = ["radix/hir-fhir", "faber-emitter-protocol/hir-fhir"]
 # RP5: the package-MIR/FMIR subset uses the façade's matching target feature.
 mir-fmir = ["radix/mir-fmir"]
-mir-metal = ["radix/mir-metal", "faber-device-runtime?/mir-metal"]
+mir-metal = ["radix/mir-metal", "faber-device-runtime?/mir-metal", "faber-cluster-runtime?/mir-metal"]
 # AMD through KIR: external `faber-emit-amd` plugin (LLVM IR + HSACO via clang/ld.lld).
 kir-amdgcn = ["device", "faber-device-runtime?/kir-amdgcn"]
 # AMD through the direct gfx942 mode of `faber-emit-amd`: the HSACO code object is the
@@ -139,13 +140,13 @@ kir-amdgcn = ["device", "faber-device-runtime?/kir-amdgcn"]
 # An explicit opt-in that selects this producer for the AMDGCN target and never
 # falls back to `kir-amdgcn`.
 kir-amdgcn-direct = ["device", "faber-device-runtime?/kir-amdgcn-direct"]
-mir-clif = ["radix/mir-clif", "dep:faber-host-clif", "dep:radix-mir-clif", "faber-device-runtime?/mir-clif"]
+mir-clif = ["radix/mir-clif", "dep:faber-host-clif", "dep:radix-mir-clif", "faber-device-runtime?/mir-clif", "faber-cluster-runtime?/mir-clif"]
 # Feature-granularity axes: `faber run` executes host, CPU, GPU, and cluster programs in-process
 # on the Cranelift JIT and in-tree `faber-device-runtime`; `faber test` runs host and CPU device
 # cases directly in-process.
-run = ["mir-clif", "mir-metal", "device", "device-runtime", "test-device", "faber-emitter-protocol/run", "faber-device-runtime?/run", "dep:radix-mir-values", "dep:proba"]
-kir = ["dep:radix-kir", "dep:radix-kir-lower", "faber-emitter-protocol/kir", "faber-device-runtime?/kir"]
-device = ["radix/device", "kir", "faber-emitter-protocol/device", "faber-device-runtime?/device"]
+run = ["mir-clif", "mir-metal", "device", "device-runtime", "test-device", "faber-emitter-protocol/run", "faber-device-runtime?/run", "faber-cluster-runtime?/run", "dep:radix-mir-values", "dep:proba"]
+kir = ["dep:radix-kir", "dep:radix-kir-lower", "faber-emitter-protocol/kir", "faber-device-runtime?/kir", "faber-cluster-runtime?/kir"]
+device = ["radix/device", "kir", "faber-emitter-protocol/device", "faber-device-runtime?/device", "faber-cluster-runtime?/device"]
 # `faber emit --target lir`. Follows radix-lir-lower: MIR lane plus the LIR crates.
 lir = ["radix/lir", "faber-emitter-protocol/lir", "faber-device-runtime?/lir"]
 

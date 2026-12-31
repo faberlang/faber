@@ -172,7 +172,7 @@ pub fn run_default_kernel_package(
     rendering: &FailureRendering,
     package_prep: bool,
     stats_reporter: Option<JitStatsReporter>,
-    cluster: Option<&faber_device_runtime::cluster::ClusterTopology>,
+    cluster: Option<&faber_cluster_runtime::ClusterTopology>,
 ) -> DefaultKernelRoute {
     match run_clif_jit_on_device(
         config,
@@ -283,7 +283,7 @@ enum Route<'a> {
         /// Optional device report emitted after the JIT host completes its final flush.
         stats_reporter: Option<JitStatsReporter>,
         /// Optional validated GPU cluster topology replacing local device discovery.
-        cluster: Option<&'a faber_device_runtime::cluster::ClusterTopology>,
+        cluster: Option<&'a faber_cluster_runtime::ClusterTopology>,
     },
 }
 
@@ -482,7 +482,10 @@ fn run_clif_jit_on_device_with(
                 Route::Default {
                     cluster: Some(topology),
                     ..
-                } => AdmittedDeviceSession::open_cluster_topology(&input_path, (*topology).clone()),
+                } => faber_cluster_runtime::open_cluster_topology_session(
+                    &input_path,
+                    (*topology).clone(),
+                ),
                 _ => open_selected_device_session(&input_path, selection, shape),
             };
             let mut admitted = match admitted {

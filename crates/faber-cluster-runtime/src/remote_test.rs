@@ -1,6 +1,6 @@
 #![cfg(feature = "private-tests")]
 use super::*;
-use crate::cluster::config::{MemberConfig, PartitionConfig};
+use crate::config::{MemberConfig, PartitionConfig};
 use radix_device_core::runtime::{BindingWriteRange, LaunchSpan, Layout, SlabSpec};
 
 struct TestChildGuard(Option<std::process::Child>);

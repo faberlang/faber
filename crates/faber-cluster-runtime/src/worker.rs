@@ -28,7 +28,7 @@
 
 use super::config::{ClusterWorkerConfig, PartitionConfig, WorkerDeviceKind, executable_digest};
 use super::partition_table::PartitionTable;
-use crate::device::cpu_engine::{CpuImage, CpuLaneEngine};
+use faber_device_runtime::device::cpu_engine::{CpuImage, CpuLaneEngine};
 use radix_device_cluster as wire;
 use radix_device_core::{
     HostError,
@@ -1178,7 +1178,7 @@ impl WorkerState {
                 if let Some((kernel, reason)) = image.interpreted_kernels().into_iter().next() {
                     return Err(format!(
                         "{}: refusing to run kernel `{kernel}` on the interpreted lane engine: {reason}",
-                        crate::exit_status::LANE_INTERPRETER_CODE
+                        faber_device_runtime::exit_status::LANE_INTERPRETER_CODE
                     )
                     .into());
                 }

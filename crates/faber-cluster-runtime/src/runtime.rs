@@ -19,7 +19,7 @@
 
 use super::client::{ClusterConfig, WorkerClient, WorkerProcess};
 use super::local::LocalClient;
-use crate::device::cpu_engine::CpuLaneEngine;
+use faber_device_runtime::device::cpu_engine::CpuLaneEngine;
 use radix_device_cluster as wire;
 use radix_device_core::backend::DeviceClass;
 use radix_device_core::cluster_plan as plan;

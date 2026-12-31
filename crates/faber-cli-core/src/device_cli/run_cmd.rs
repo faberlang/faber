@@ -235,7 +235,7 @@ pub fn cmd_run(args: &RunArgs) {
         {
             fn validate_gpu_cluster_options(
                 args: &RunArgs,
-                topology: &faber_device_runtime::cluster::ClusterTopology,
+                topology: &faber_cluster_runtime::ClusterTopology,
             ) -> Result<(), Box<Diagnostic>> {
                 if let Some(target) = args.target
                     && target != crate::cli_surface::RunTarget::ClifJit
@@ -349,7 +349,7 @@ pub fn cmd_run(args: &RunArgs) {
                     );
                     exit_status::exit_for_run_diagnostic(diagnostic.as_ref());
                 }
-                let env_options = faber_device_runtime::cluster::EnvBootstrapOptions {
+                let env_options = faber_cluster_runtime::EnvBootstrapOptions {
                     cli_device: args
                         .device
                         .map(|choice| choice.selection().spelling().to_owned()),
@@ -365,7 +365,7 @@ pub fn cmd_run(args: &RunArgs) {
                     worker_port: args.worker_port,
                     advertise_addr: args.advertise_addr.clone(),
                 };
-                match faber_device_runtime::cluster::ClusterTopology::validate_env(&env_options) {
+                match faber_cluster_runtime::ClusterTopology::validate_env(&env_options) {
                     Ok(true) => {}
                     Ok(false) => {
                         crate::engine_route::refuse_host_interpreter(
@@ -383,7 +383,7 @@ pub fn cmd_run(args: &RunArgs) {
                         exit_status::exit_for_run_diagnostic(&diagnostic);
                     }
                 }
-                match faber_device_runtime::cluster::ClusterTopology::from_env(&env_options) {
+                match faber_cluster_runtime::ClusterTopology::from_env(&env_options) {
                     Ok(topology) => topology,
                     Err(detail) => {
                         let diagnostic = env_bootstrap_error(&detail);
@@ -397,7 +397,7 @@ pub fn cmd_run(args: &RunArgs) {
                     }
                 }
             } else {
-                match faber_device_runtime::cluster::ClusterTopology::read(cluster_path) {
+                match faber_cluster_runtime::ClusterTopology::read(cluster_path) {
                     Ok(topology) => topology,
                     Err(detail) => {
                         let diagnostic = exit_status::usage_diagnostic_error(format!(
@@ -438,7 +438,7 @@ pub fn cmd_run(args: &RunArgs) {
                 diagnostic_mode,
                 &effective_diagnostic_policy,
             );
-            drop(faber_device_runtime::cluster::ClusterTopology::take_staged());
+            drop(faber_cluster_runtime::ClusterTopology::take_staged());
             if let Some(reason) = &fallback {
                 crate::engine_route::refuse_host_interpreter(reason);
             }
@@ -746,28 +746,26 @@ fn default_engine_route(
         let stats_requested = args.requests_run_stats();
 
         let device = {
-            let cluster = match faber_device_runtime::cluster::ClusterTopology::take_staged() {
+            let cluster = match faber_cluster_runtime::ClusterTopology::take_staged() {
                 Some(topology) => Some(topology),
                 None => match args.cluster.as_deref() {
-                    Some(path) => {
-                        match faber_device_runtime::cluster::ClusterTopology::read(path) {
-                            Ok(topology) => Some(topology),
-                            Err(detail) => {
-                                let diagnostic = exit_status::usage_diagnostic_error(format!(
-                                    "invalid cluster configuration `{}`: {detail}",
-                                    path.display()
-                                ))
-                                .with_arg("issue", "E_CLUSTER_CONFIG");
-                                eprint_run_diagnostics(
-                                    std::slice::from_ref(&diagnostic),
-                                    diagnostic_mode,
-                                    None,
-                                    eprint_route_diagnostics,
-                                );
-                                exit_status::exit_for_run_diagnostic(&diagnostic);
-                            }
+                    Some(path) => match faber_cluster_runtime::ClusterTopology::read(path) {
+                        Ok(topology) => Some(topology),
+                        Err(detail) => {
+                            let diagnostic = exit_status::usage_diagnostic_error(format!(
+                                "invalid cluster configuration `{}`: {detail}",
+                                path.display()
+                            ))
+                            .with_arg("issue", "E_CLUSTER_CONFIG");
+                            eprint_run_diagnostics(
+                                std::slice::from_ref(&diagnostic),
+                                diagnostic_mode,
+                                None,
+                                eprint_route_diagnostics,
+                            );
+                            exit_status::exit_for_run_diagnostic(&diagnostic);
                         }
-                    }
+                    },
                     None => None,
                 },
             };
@@ -925,7 +923,7 @@ fn default_engine_route(
                         ),
                     >
             });
-            faber_device_runtime::cluster::KernelDeviceRouting {
+            faber_cluster_runtime::KernelDeviceRouting {
                 stats_reporter,
                 cluster,
             }
@@ -1545,7 +1543,7 @@ struct DeviceKernelRouting<'a> {
     package_prep: Option<crate::engine_route::HostFallback>,
     rendering: &'a package::FailureRendering,
     stats: bool,
-    device: faber_device_runtime::cluster::KernelDeviceRouting,
+    device: faber_cluster_runtime::KernelDeviceRouting,
 }
 
 #[allow(clippy::too_many_arguments)]

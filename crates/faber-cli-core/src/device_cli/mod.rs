@@ -22,9 +22,10 @@ mod cross_entropy_integer_device_test;
 pub use faber_device_runtime::device::metal_schedule;
 
 pub use clif_device::device_test_hooks;
+pub use faber_cluster_runtime as cluster;
 pub use faber_device_runtime::{
-    cluster, device, device_kernels_metal, host_factory, prepared_cpu, receipt, registry_source,
-    session, system_registry,
+    device, device_kernels_metal, host_factory, prepared_cpu, receipt, registry_source, session,
+    system_registry,
 };
 
 /// Validate `--allow`, `--warn`, and `--deny` selectors identically to `faber`.

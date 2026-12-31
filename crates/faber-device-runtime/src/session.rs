@@ -106,29 +106,6 @@ impl AdmittedDeviceSession {
         self.session.set_gpu_timing(enabled);
     }
 
-    /// Open a validated cluster topology (GPU or CPU) into an `AdmittedDeviceSession` without
-    /// printing its discovery receipt.
-    pub fn open_cluster(
-        input: &Path,
-        config: crate::cluster::client::ClusterConfig,
-    ) -> Result<Self, Vec<Diagnostic>> {
-        let admit_start = Instant::now();
-        let (opened, receipt) = crate::cluster::open::open(config)
-            .map_err(|error| vec![host_error_diagnostic(&error)])?;
-        Self::admit_opened(input, opened, receipt, admit_start)
-    }
-
-    pub fn open_cluster_topology(
-        input: &Path,
-        topology: crate::cluster::ClusterTopology,
-    ) -> Result<Self, Vec<Diagnostic>> {
-        let admit_start = Instant::now();
-        let (opened, receipt) = topology
-            .open()
-            .map_err(|error| vec![host_error_diagnostic(&error)])?;
-        Self::admit_opened(input, opened, receipt, admit_start)
-    }
-
     pub fn admit_opened(
         input: &Path,
         opened: radix_device_core::registry::OpenedDevice,

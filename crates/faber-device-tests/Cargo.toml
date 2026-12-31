@@ -44,6 +44,7 @@ kir-amdgcn = ["faber/kir-amdgcn", "faber-device-runtime/kir-amdgcn"]
 faber = { path = "../faber" }
 
 [dev-dependencies]
+faber-cluster-runtime = { path = "../faber-cluster-runtime" }
 faber-device-runtime = { path = "../faber-device-runtime" }
 faber-emit-metal = { path = "../../emitters-rs/metal" }
 handroll = { path = "../handroll" }

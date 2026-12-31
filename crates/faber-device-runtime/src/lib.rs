@@ -6,7 +6,6 @@
 #![allow(clippy::result_large_err)]
 
 pub use radix_device_amd;
-pub use radix_device_cluster;
 pub use radix_device_core;
 pub use radix_device_cpu;
 pub use radix_device_cuda;
@@ -16,8 +15,6 @@ pub use radix_device_metal;
 /// Translation of discovery and admission facts into a neutral capability provider.
 pub mod capability_provider;
 
-/// Explicit cluster configuration, worker service, and package execution over opened workers.
-pub mod cluster;
 /// Device program orchestration, image compilation, KIR printing, and session dispatch.
 pub mod device;
 /// KIR inspection and target printer output (compile-time only).
