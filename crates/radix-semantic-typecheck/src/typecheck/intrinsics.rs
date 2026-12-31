@@ -1181,14 +1181,16 @@ pub(super) fn check_intrinsic_method_call(
         }
     }
     if let Type::Space(id) = checker.types.get(payload_ty).clone()
-        && let Some(spec) = checker.types.space_binder(id)
+        && let Some(spec) = checker.types.space_binder(id).cloned()
     {
         let allowed = match entry.faber_name {
             "longitudo" => true,
-            "ordinalis" => {
-                spec.op == radix_syntax::SpaceBinderOp::Product
-                    && checker.host_bound_space_supported()
-            }
+            "ordinalis" => match spec.op {
+                radix_syntax::SpaceBinderOp::Product => checker.host_bound_space_supported(),
+                radix_syntax::SpaceBinderOp::Sum => {
+                    spec.sum_point_member_space().is_some() && checker.host_bound_space_supported()
+                }
+            },
             _ => false,
         };
         if !allowed {
@@ -1201,19 +1203,25 @@ pub(super) fn check_intrinsic_method_call(
             return Some(checker.error_type);
         }
     }
-    if let Type::Point(space_ref) = checker.types.get(payload_ty).clone()
-        && radix_types::space_mapping::is_product_binder_ref(&space_ref, checker.types)
-        && (entry.receiver != IntrinsicReceiver::Point
-            || entry.faber_name != "ordinalis"
-            || !checker.host_bound_space_supported())
+    if entry.receiver == IntrinsicReceiver::Point
+        && let Type::Point(space_ref) = checker.types.get(payload_ty).clone()
+        && let Some(spec) = checker.types.resolve_space_binder_spec(&space_ref).cloned()
     {
-        checker.error_id(
-            SemanticErrorKind::TypeMismatch,
-            radix_diagnostics::DiagnosticId::SpaceBinderLiveUnsupported,
-            span,
-        );
-        checker.typecheck_call_arg_exprs(args);
-        return Some(checker.error_type);
+        let allowed = entry.faber_name == "ordinalis"
+            && checker.host_bound_space_supported()
+            && match spec.op {
+                radix_syntax::SpaceBinderOp::Product => true,
+                radix_syntax::SpaceBinderOp::Sum => spec.sum_point_member_space().is_some(),
+            };
+        if !allowed {
+            checker.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SpaceBinderLiveUnsupported,
+                span,
+            );
+            checker.typecheck_call_arg_exprs(args);
+            return Some(checker.error_type);
+        }
     }
     if matches!(checker.types.get(payload_ty), Type::Space(id) if checker.types.space_relation(*id).is_some())
     {
@@ -3940,6 +3948,40 @@ fn resolve_return_type(
                 {
                     return mapping_ordinal_return_type(checker, &space_ref);
                 }
+                if checker
+                    .types
+                    .resolve_space_binder_spec(&space_ref)
+                    .is_some_and(|spec| spec.op == radix_syntax::SpaceBinderOp::Sum)
+                {
+                    use radix_types::space_mapping::{MappingNumericError, numeric_count};
+                    let count = match numeric_count(&space_ref, checker.types) {
+                        Ok(count) => count,
+                        Err(reason) => {
+                            let diagnostic = match reason {
+                                MappingNumericError::BudgetExceeded => {
+                                    radix_diagnostics::DiagnosticId::SpaceCountBudgetExceeded
+                                }
+                                MappingNumericError::Unresolved => {
+                                    radix_diagnostics::DiagnosticId::SpaceCountUnresolved
+                                }
+                                MappingNumericError::DeferredPredicate => {
+                                    radix_diagnostics::DiagnosticId::SpaceCountPredicateDeferred
+                                }
+                            };
+                            checker.error_id(SemanticErrorKind::TypeMismatch, diagnostic, span);
+                            return checker.error_type;
+                        }
+                    };
+                    if count.to_u128().is_some_and(|n| n <= i64::MAX as u128) {
+                        return checker.number_type();
+                    }
+                    let width = match u16::try_from(count.bit_len()) {
+                        Ok(64) => NumericWidth::U64,
+                        Ok(bits) => NumericWidth::UnsignedBits(bits),
+                        Err(_) => NumericWidth::Inf,
+                    };
+                    return checker.types.sized_numeric(Primitive::Int, width);
+                }
                 if let Ok(Some(spec)) = checker.types.resolve_space_ref_domain(&space_ref) {
                     return space_domain_int_return_type(
                         checker,
@@ -3954,11 +3996,11 @@ fn resolve_return_type(
                     .sized_numeric(Primitive::Int, NumericWidth::Inf);
             }
             if entry.receiver == IntrinsicReceiver::Space
-                && matches!(entry.faber_name, "capacitas" | "longitudo")
+                && matches!(entry.faber_name, "capacitas" | "longitudo" | "ordinalis")
                 && let Some(Type::Space(id)) = ctx.receiver_ty.map(|ty| checker.types.get(ty))
                 && (checker.types.space_mapping(*id).is_some()
                     || checker.types.space_relation(*id).is_some()
-                    || (entry.faber_name == "longitudo"
+                    || (matches!(entry.faber_name, "longitudo" | "ordinalis")
                         && checker.types.space_binder(*id).is_some()))
             {
                 let id = *id;

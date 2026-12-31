@@ -201,9 +201,9 @@ pub use space::{
 };
 /// Normalized dependent space bounds re-exported from [`space_dependent`].
 pub use space_dependent::{
-    DependentAxisDomain, DependentAxisSpec, DependentSpaceMetrics, DependentSpaceSpec,
-    SpaceBoundBinder, SpaceBoundExpr, SpaceDependentEvalError, bound_expr_to_size_index,
-    eval_space_bound_expr,
+    DEPENDENT_SUM_PREFIX_BUDGET, DependentAxisDomain, DependentAxisSpec, DependentSpaceMetrics,
+    DependentSpaceSpec, DependentSumError, DependentSumPrefixTable, SpaceBoundBinder,
+    SpaceBoundExpr, SpaceDependentEvalError, bound_expr_to_size_index, eval_space_bound_expr,
 };
 /// Semantic type carriers, arena storage, and type-family catalogs, defined in `types.rs`.
 pub use types::{

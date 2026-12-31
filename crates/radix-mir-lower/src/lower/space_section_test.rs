@@ -247,25 +247,25 @@ fn bad() {
     );
     assert!(over_budget.is_err(), "expected bounded failure for over-budget fiber counts");
 
-    // Dependent sum (∑) operations stay refused (owned by #4426).
-    let (sum_analysis, _) = analyze_with_target(
+    // Host dependent sum (∑) lookup is admitted by #4426; nested sums remain refused.
+    let (nested_sum_analysis, _) = analyze_with_target(
         r#"
-space Team { axis unsigned id ∈ exclusive 3 }
-space Roster(point<Team> t) { axis unsigned slot ∈ exclusive 4 }
-space All = ∑ t ∈ Team { Roster(t) }
+space Team { axis unsigned id ∈ exclusive 2 }
+space Slot { axis unsigned s ∈ exclusive 2 }
+space Nested = ∑ t ∈ Team { ∑ u ∈ Team { Slot } }
 fn bad() {
-    let point<All> p ← All[0]
+    let point<Nested> p ← Nested[0]
 }
 "#,
         Target::MirClif,
     );
     assert!(
-        sum_analysis
+        nested_sum_analysis
             .diagnostics
             .iter()
             .any(|d| d.diagnostic_id == Some(DiagnosticId::SpaceBinderLiveUnsupported)),
-        "expected SpaceBinderLiveUnsupported for dependent sum lookup, got: {:?}",
-        sum_analysis.diagnostics
+        "expected SpaceBinderLiveUnsupported for nested dependent sum lookup, got: {:?}",
+        nested_sum_analysis.diagnostics
     );
 
     // Non-host source emitter and device targets refuse live section operations.

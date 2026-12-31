@@ -1694,6 +1694,24 @@ pub struct SpaceBinderSpec {
     pub span: (u32, u32),
 }
 
+impl SpaceBinderSpec {
+    /// Return the fiber [`SpaceRef`] used for the stored payload field of a
+    /// dependent sum (`∑`) point, or `None` for products and nested binders.
+    #[must_use]
+    pub fn sum_point_member_space(&self) -> Option<&SpaceRef> {
+        if self.op != radix_syntax::SpaceBinderOp::Sum {
+            return None;
+        }
+        match self.body_fiber.as_ref()? {
+            SpaceBinderFiber::Constant(fiber_ref) => Some(fiber_ref),
+            SpaceBinderFiber::ConstantDomain { .. } | SpaceBinderFiber::Family { .. } => {
+                Some(&self.body)
+            }
+            SpaceBinderFiber::Nested => None,
+        }
+    }
+}
+
 /// Resolved fiber descriptor for a dependent binder body (`#4425`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpaceBinderFiber {
@@ -6861,6 +6879,24 @@ impl TypeTable {
     #[must_use]
     pub fn is_binder_ref(&self, space: &SpaceRef) -> bool {
         self.resolve_space_binder_spec(space).is_some() || matches!(space, SpaceRef::Binder { .. })
+    }
+
+    /// Whether a reference directly denotes a dependent sum (`∑`) binder.
+    #[must_use]
+    pub fn is_dependent_sum_ref(&self, space: &SpaceRef) -> bool {
+        self.resolve_space_binder_spec(space)
+            .is_some_and(|spec| spec.op == radix_syntax::SpaceBinderOp::Sum)
+    }
+
+    /// Return `[base_point_ty, member_point_ty]` for a tagged dependent sum (`∑`)
+    /// point when both constituent point types are already interned in this table.
+    #[must_use]
+    pub fn dependent_sum_point_fields(&self, space: &SpaceRef) -> Option<[TypeId; 2]> {
+        let spec = self.resolve_space_binder_spec(space)?;
+        let member_space = spec.sum_point_member_space()?;
+        let base_ty = self.find_equal(&Type::Point(spec.domain.clone()))?;
+        let member_ty = self.find_equal(&Type::Point(member_space.clone()))?;
+        Some([base_ty, member_ty])
     }
 
     /// Look up checked metadata for a space family or partial alias.

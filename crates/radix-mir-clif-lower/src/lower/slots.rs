@@ -708,6 +708,17 @@ impl FunctionLower<'_, '_> {
                             .ok_or_else(|| Decline::new("mapping point index"))?;
                         Ok(MirType::semantic(fields[index]))
                     }
+                    Type::Point(space_ref)
+                        if super::dependent_sum_point_fields(self.state.input.types, space_ref)
+                            .is_some() =>
+                    {
+                        let fields =
+                            super::dependent_sum_point_fields(self.state.input.types, space_ref)
+                                .ok_or_else(|| Decline::new("dependent sum point payload type"))?;
+                        let index = super::mapping_point_index(index)
+                            .ok_or_else(|| Decline::new("dependent sum point index"))?;
+                        Ok(MirType::semantic(fields[index]))
+                    }
                     Type::Tuple(_) => match radix_mir_core::ty::tuple_index_projection(
                         index,
                         ty,

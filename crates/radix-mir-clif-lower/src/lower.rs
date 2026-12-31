@@ -75,6 +75,13 @@ pub(crate) fn mapping_point_fields(types: &TypeTable) -> Option<[TypeId; 2]> {
     ])
 }
 
+pub(crate) fn dependent_sum_point_fields(
+    types: &TypeTable,
+    space: &SpaceRef,
+) -> Option<[TypeId; 2]> {
+    types.dependent_sum_point_fields(space)
+}
+
 fn mapping_point_index(index: &MirOperand) -> Option<usize> {
     match index {
         MirOperand::Constant(MirConstant::Int(0) | MirConstant::UInt(0)) => Some(0),
@@ -850,6 +857,10 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             if is_compact_point_space_ref(table, space_ref) {
                 mapping_point_fields(table)
                     .ok_or_else(|| Decline::new("mapping point payload type"))?;
+            } else if let Some([base_ty, member_ty]) = dependent_sum_point_fields(table, space_ref)
+            {
+                rep_of(table, MirType::semantic(base_ty))?;
+                rep_of(table, MirType::semantic(member_ty))?;
             } else if let Some(axes) = table.space_ref_axes(space_ref) {
                 for (_, axis_ty) in axes {
                     rep_of(table, MirType::semantic(axis_ty))?;

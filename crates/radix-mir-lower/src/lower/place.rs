@@ -466,6 +466,9 @@ impl FunctionBuilder<'_> {
             .ty
             .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
         {
+            if self.is_dependent_sum_expr(object) {
+                return self.lower_dependent_sum_lookup(object, index, expr);
+            }
             if self.is_dependent_space_expr(object) {
                 return self.lower_dependent_space_lookup(object, index, expr);
             }
@@ -1792,6 +1795,12 @@ impl FunctionBuilder<'_> {
                     let operand = self.lower_field(object, *name, expr)?;
                     return Some(self.materialize_operand_place(operand, ty, expr.span));
                 }
+                if let Some(obj_ty) = object.ty
+                    && let Type::Point(space_ref) = self.normalized_type(obj_ty)
+                    && self.types.is_dependent_sum_ref(space_ref)
+                {
+                    return self.lower_dependent_sum_field_place(object, *name, expr);
+                }
                 let mut place = self.lower_projectable_place(object)?;
                 place
                     .projections
@@ -1828,7 +1837,9 @@ impl FunctionBuilder<'_> {
                     .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
                 {
                     let ty = self.expr_ty(expr)?;
-                    let value = if self.is_dependent_space_expr(object) {
+                    let value = if self.is_dependent_sum_expr(object) {
+                        self.lower_dependent_sum_lookup(object, index, expr)?
+                    } else if self.is_dependent_space_expr(object) {
                         self.lower_dependent_space_lookup(object, index, expr)?
                     } else {
                         self.lower_space_lookup(object, index, expr)?

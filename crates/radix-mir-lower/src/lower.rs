@@ -114,6 +114,7 @@ pub mod space;
 mod space_dependent;
 mod space_mapping;
 mod space_query;
+mod space_sum;
 
 pub use space::{SpaceLoweringDescriptor, SpaceLoweringRefError};
 mod stmt;

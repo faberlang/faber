@@ -324,9 +324,7 @@ fn itera_apud_coordinates(
             if types.space_mapping(*def_id).is_some()
                 || types.space_dependent_domain(*def_id).is_some()
                 || types.space_family(*def_id).is_some()
-                || types
-                    .space_binder(*def_id)
-                    .is_some_and(|spec| spec.op == radix_syntax::SpaceBinderOp::Product)
+                || types.space_binder(*def_id).is_some()
             {
                 return if has_coordinates {
                     IteraApud::RequiresIndexed
@@ -2508,16 +2506,21 @@ impl TypeChecker<'_> {
         if let Type::Space(id) = self.types.get(dispatch_ty).clone()
             && let Some(spec) = self.types.space_binder(id)
         {
-            if spec.op == radix_syntax::SpaceBinderOp::Product && self.host_bound_space_supported()
-            {
-                self.types
-                    .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
-            } else {
-                self.error_id(
-                    SemanticErrorKind::TypeMismatch,
-                    radix_diagnostics::DiagnosticId::SpaceBinderLiveUnsupported,
-                    iter.span,
-                );
+            match spec.op {
+                radix_syntax::SpaceBinderOp::Product if self.host_bound_space_supported() => {
+                    self.types
+                        .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
+                }
+                radix_syntax::SpaceBinderOp::Sum
+                    if spec.sum_point_member_space().is_some()
+                        && self.host_bound_space_supported() => {}
+                _ => {
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::SpaceBinderLiveUnsupported,
+                        iter.span,
+                    );
+                }
             }
         }
 

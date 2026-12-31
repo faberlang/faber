@@ -1198,13 +1198,29 @@ impl TypeChecker<'_> {
         self.types.intern(Type::Space(spec.root_def_id))
     }
 
-    /// Return `true` when `def_id` is a dependent-axis space or family that is not
-    /// supported for live operations on non-host/device targets.
+    /// Return `true` when `def_id` is a dependent-axis space, family, or dependent
+    /// binder that is not supported for live operations on non-host/device targets.
     pub(super) fn check_dependent_space_host_admission(
         &mut self,
         def_id: DefId,
         span: Span,
     ) -> bool {
+        if let Some(spec) = self.types.space_binder(def_id) {
+            let allowed = self.host_bound_space_supported()
+                && match spec.op {
+                    radix_syntax::SpaceBinderOp::Sum => spec.sum_point_member_space().is_some(),
+                    radix_syntax::SpaceBinderOp::Product => true,
+                };
+            if !allowed {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    DiagnosticId::SpaceBinderLiveUnsupported,
+                    span,
+                );
+                return false;
+            }
+            return true;
+        }
         if self.types.space_dependent_domain(def_id).is_none()
             && self.types.space_family(def_id).is_none()
         {

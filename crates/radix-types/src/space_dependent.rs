@@ -1438,6 +1438,158 @@ fn enumerate_axis_domain_values(
     }
 }
 
+/// Maximum number of base-fiber prefix entries allowed when building or streaming
+/// a bounded dependent sum (`∑ t ∈ B { F(t) }`) layout (`#4426`).
+pub const DEPENDENT_SUM_PREFIX_BUDGET: usize = 4096;
+
+/// Errors raised when constructing or querying a bounded dependent sum prefix table (`#4426`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DependentSumError {
+    /// Base fiber count exceeded [`DEPENDENT_SUM_PREFIX_BUDGET`] (or caller limit).
+    PrefixBudgetExceeded {
+        /// Requested number of base fibers.
+        fibers: usize,
+        /// Configured maximum number of base fibers.
+        budget: usize,
+    },
+    /// Cumulative prefix offset overflowed `u128` (or `i64` for host-indexed sums).
+    PrefixOverflow,
+    /// Global ordinal was at or past the end of the dependent sum.
+    OutOfRange {
+        /// Requested global ordinal.
+        ordinal: u128,
+        /// Total admitted member count across all fibers.
+        total: u128,
+    },
+    /// Base ordinal or local fiber ordinal was invalid (e.g., empty fiber or past-end local ordinal).
+    InvalidBaseMemberPairing {
+        /// Base fiber ordinal.
+        base_ordinal: usize,
+        /// Requested local ordinal inside the fiber.
+        local_ordinal: u128,
+        /// Admitted member count of the fiber (when `base_ordinal` is in range).
+        fiber_len: Option<u128>,
+    },
+    /// Prefix table invariants were violated.
+    UnsupportedDomain,
+}
+
+/// Bounded prefix-offset table for a finite dependent sum (`∑ t ∈ B { F(t) }`) (`#4426`).
+///
+/// `offsets` has length `fiber_count + 1` with `offsets[0] == 0`,
+/// `offsets[k + 1] == offsets[k] + |F(b_k)|`, and `offsets[fiber_count] == total`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependentSumPrefixTable {
+    offsets: Vec<u128>,
+}
+
+impl DependentSumPrefixTable {
+    /// Build a prefix table from per-fiber admitted counts, enforcing `max_entries`
+    /// and checked `u128` prefix addition.
+    ///
+    /// # Errors
+    /// Returns [`DependentSumError::PrefixBudgetExceeded`] when `fiber_counts.len() > max_entries`,
+    /// or [`DependentSumError::PrefixOverflow`] when cumulative addition overflows `u128`.
+    pub fn from_fiber_counts(
+        fiber_counts: &[u128],
+        max_entries: usize,
+    ) -> Result<Self, DependentSumError> {
+        if fiber_counts.len() > max_entries {
+            return Err(DependentSumError::PrefixBudgetExceeded {
+                fibers: fiber_counts.len(),
+                budget: max_entries,
+            });
+        }
+        let mut offsets = Vec::with_capacity(fiber_counts.len() + 1);
+        offsets.push(0);
+        let mut running: u128 = 0;
+        for &count in fiber_counts {
+            running = running
+                .checked_add(count)
+                .ok_or(DependentSumError::PrefixOverflow)?;
+            offsets.push(running);
+        }
+        Ok(Self { offsets })
+    }
+
+    /// Build a prefix table enforcing both `max_entries` and signed `i64` host-index range.
+    ///
+    /// # Errors
+    /// Returns [`DependentSumError::PrefixBudgetExceeded`] or [`DependentSumError::PrefixOverflow`].
+    pub fn from_fiber_counts_i64(
+        fiber_counts: &[u128],
+        max_entries: usize,
+    ) -> Result<Self, DependentSumError> {
+        let table = Self::from_fiber_counts(fiber_counts, max_entries)?;
+        if table.total() > i64::MAX as u128 {
+            return Err(DependentSumError::PrefixOverflow);
+        }
+        Ok(table)
+    }
+
+    /// Total admitted member count across all fibers.
+    #[must_use]
+    pub fn total(&self) -> u128 {
+        self.offsets.last().copied().unwrap_or(0)
+    }
+
+    /// Prefix offsets slice (`len == fiber_count + 1`).
+    #[must_use]
+    pub fn offsets(&self) -> &[u128] {
+        &self.offsets
+    }
+
+    /// Recover `(base_ordinal, local_ordinal)` for `global_ordinal`, skipping empty fibers.
+    ///
+    /// # Errors
+    /// Returns [`DependentSumError::OutOfRange`] when `global_ordinal >= self.total()`.
+    pub fn lookup(&self, global_ordinal: u128) -> Result<(usize, u128), DependentSumError> {
+        let total = self.total();
+        if global_ordinal >= total {
+            return Err(DependentSumError::OutOfRange {
+                ordinal: global_ordinal,
+                total,
+            });
+        }
+        // Binary search for the rightmost offset <= global_ordinal; because empty fibers
+        // duplicate offsets, `partition_point(|&o| o <= g) - 1` always lands on a nonempty fiber.
+        let idx = self.offsets.partition_point(|&off| off <= global_ordinal) - 1;
+        Ok((idx, global_ordinal - self.offsets[idx]))
+    }
+
+    /// Compute the compact global ordinal for `(base_ordinal, local_ordinal)`.
+    ///
+    /// # Errors
+    /// Returns [`DependentSumError::InvalidBaseMemberPairing`] when `base_ordinal` is out
+    /// of range, the fiber is empty, or `local_ordinal >= fiber_len`.
+    pub fn inverse(
+        &self,
+        base_ordinal: usize,
+        local_ordinal: u128,
+    ) -> Result<u128, DependentSumError> {
+        if base_ordinal + 1 >= self.offsets.len() {
+            return Err(DependentSumError::InvalidBaseMemberPairing {
+                base_ordinal,
+                local_ordinal,
+                fiber_len: None,
+            });
+        }
+        let start = self.offsets[base_ordinal];
+        let end = self.offsets[base_ordinal + 1];
+        let fiber_len = end - start;
+        if local_ordinal >= fiber_len {
+            return Err(DependentSumError::InvalidBaseMemberPairing {
+                base_ordinal,
+                local_ordinal,
+                fiber_len: Some(fiber_len),
+            });
+        }
+        start
+            .checked_add(local_ordinal)
+            .ok_or(DependentSumError::PrefixOverflow)
+    }
+}
+
 /// Convert a normalized [`SpaceBoundExpr`] into an [`IndexId`] when it uses only
 /// compile-time integer leaves and linear `size` arithmetic.
 #[must_use]

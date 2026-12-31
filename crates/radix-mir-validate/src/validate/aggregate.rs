@@ -262,6 +262,37 @@ impl Validator<'_, '_> {
             self.validate_mapping_point_aggregate(scope, items, span);
             return;
         }
+        if let Some([base_ty, member_ty]) =
+            self.context.types.dependent_sum_point_fields(&space_ref)
+        {
+            if items.len() != 2 {
+                self.error(
+                    span,
+                    "dependent sum point aggregate expects base and member",
+                );
+            }
+            for (index, item) in items.iter().enumerate() {
+                let (operand, spread) = unpack_aggregate_item(item);
+                let found = self.validate_operand(scope, operand, span);
+                if spread {
+                    self.error(span, "dependent sum point aggregate spread is unsupported");
+                }
+                let expected = match index {
+                    0 => Some(MirType::semantic(base_ty)),
+                    1 => Some(MirType::semantic(member_ty)),
+                    _ => None,
+                };
+                if let (Some(found), Some(expected)) = (found, expected) {
+                    self.require_assignable(
+                        found,
+                        expected,
+                        span,
+                        "dependent sum point aggregate field type mismatch",
+                    );
+                }
+            }
+            return;
+        }
         let Some(axis_tys): Option<Vec<MirType>> =
             self.context.types.space_ref_axes(&space_ref).map(|axes| {
                 axes.into_iter()

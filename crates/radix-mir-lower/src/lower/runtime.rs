@@ -506,30 +506,46 @@ impl FunctionBuilder<'_> {
         {
             let name = self.resolve_method_name(method)?.to_owned();
             if let Some(binder_spec) = self.types.space_binder(def_id) {
-                if binder_spec.op != radix_syntax::SpaceBinderOp::Product {
-                    self.errors
-                        .push(MirError::not_yet(expr.span, "dependent binder space introspection"));
-                    return None;
-                }
-                if name == "ordinalis" {
-                    let [arg] = args else {
-                        self.errors
-                            .push(MirError::validation(expr.span, "section point ordinal arity mismatch"));
-                        return None;
-                    };
-                    return self.lower_mapping_inverse(&arg.expr, expr);
-                }
-                if name == "longitudo" {
-                    let layout = self.section_layout_checked(&radix_types::SpaceRef::Named(def_id), expr.span)?;
-                    let Some(count) = layout.total_count else {
-                        self.errors.push(MirError::not_yet(
-                            expr.span,
-                            "section count is unavailable for numeric materialization",
-                        ));
-                        return None;
-                    };
-                    let ty = self.expr_ty(expr)?;
-                    return Some(self.lower_space_count_constant(&count, ty, expr.span));
+                match binder_spec.op {
+                    radix_syntax::SpaceBinderOp::Product => {
+                        if name == "ordinalis" {
+                            let [arg] = args else {
+                                self.errors
+                                    .push(MirError::validation(expr.span, "section point ordinal arity mismatch"));
+                                return None;
+                            };
+                            return self.lower_mapping_inverse(&arg.expr, expr);
+                        }
+                        if name == "longitudo" {
+                            let layout =
+                                self.section_layout_checked(&radix_types::SpaceRef::Named(def_id), expr.span)?;
+                            let Some(count) = layout.total_count else {
+                                self.errors.push(MirError::not_yet(
+                                    expr.span,
+                                    "section count is unavailable for numeric materialization",
+                                ));
+                                return None;
+                            };
+                            let ty = self.expr_ty(expr)?;
+                            return Some(self.lower_space_count_constant(&count, ty, expr.span));
+                        }
+                    }
+                    radix_syntax::SpaceBinderOp::Sum => match name.as_str() {
+                        "longitudo" => return self.lower_dependent_sum_length(def_id, expr),
+                        "ordinalis" => {
+                            let [arg] = args else {
+                                self.errors
+                                    .push(MirError::validation(expr.span, "dependent sum ordinal arity mismatch"));
+                                return None;
+                            };
+                            return self.lower_dependent_sum_ordinal(
+                                &radix_types::SpaceRef::Named(def_id),
+                                &arg.expr,
+                                expr,
+                            );
+                        }
+                        _ => {}
+                    },
                 }
                 self.errors
                     .push(MirError::not_yet(expr.span, "dependent binder space introspection"));
@@ -730,6 +746,14 @@ impl FunctionBuilder<'_> {
                     return self.lower_mapping_right_fiber(receiver, &args[0].expr, &space_ref, expr);
                 }
                 if args.is_empty() && matches!(name.as_str(), "ordinalis" | "indices" | "paria") {
+                    if self.types.is_dependent_sum_ref(&space_ref) {
+                        if name == "ordinalis" {
+                            return self.lower_dependent_sum_ordinal(&space_ref, receiver, expr);
+                        }
+                        self.errors
+                            .push(MirError::not_yet(expr.span, "dependent sum point query"));
+                        return None;
+                    }
                     if radix_types::space_mapping::is_mapping_ref(&space_ref, self.types)
                         || radix_types::space_mapping::is_direct_relation_ref(&space_ref, self.types)
                         || radix_types::space_mapping::is_product_binder_ref(&space_ref, self.types)

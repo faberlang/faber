@@ -594,6 +594,25 @@ impl Validator<'_, '_> {
             }
             Type::Tuple(_) => self.project_index_tuple(base_ty, index, span),
             Type::Point(space_ref) => {
+                if let Some([base_ty, member_ty]) =
+                    self.context.types.dependent_sum_point_fields(&space_ref)
+                {
+                    return match index.map(|(operand, _)| operand) {
+                        Some(MirOperand::Constant(MirConstant::Int(0))) => {
+                            Some(MirType::semantic(base_ty))
+                        }
+                        Some(MirOperand::Constant(MirConstant::Int(1))) => {
+                            Some(MirType::semantic(member_ty))
+                        }
+                        _ => {
+                            self.error(
+                                span,
+                                "dependent sum point projection requires constant base or member index",
+                            );
+                            None
+                        }
+                    };
+                }
                 let mut scratch = self.context.types.as_table().clone();
                 if !matches!(
                     radix_types::space_mapping::mapping_operands(&space_ref, &mut scratch),
@@ -1060,6 +1079,15 @@ impl Validator<'_, '_> {
                     MirProjection::Index(_) | MirProjection::ProvenIndex(_)
                 ) {
                     if let Type::Point(space) = self.type_kind(base_ty).clone() {
+                        if self
+                            .context
+                            .types
+                            .dependent_sum_point_fields(&space)
+                            .is_some()
+                        {
+                            // Dependent sum points admit literal indices 0 (base) and 1 (member).
+                            return;
+                        }
                         let mut scratch = self.context.types.as_table().clone();
                         if matches!(
                             radix_types::space_mapping::mapping_operands(&space, &mut scratch),
