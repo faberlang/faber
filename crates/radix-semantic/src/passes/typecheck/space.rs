@@ -427,7 +427,9 @@ impl TypeChecker<'_> {
         self.with_space_member_scope(&type_params, |tc| {
             tc.validate_numeric_type_param_defaults(&type_params);
             if hir_contains_relation(derived, tc.types) {
-                if let Some(reference) = hir_space_reference(derived) {
+                if tc.check_relation_operands(derived)
+                    && let Some(reference) = hir_space_reference(derived)
+                {
                     tc.types.register_space_relation(space_def_id, reference);
                 }
                 return;
@@ -547,6 +549,31 @@ impl TypeChecker<'_> {
         let reference = hir_space_reference(expr)?;
         self.resolve_and_check_hir_space_expr_inner(expr, None, Some(&reference))?;
         Some(reference)
+    }
+
+    fn check_relation_operands(&mut self, expr: &mut HirSpaceExpr) -> bool {
+        match &mut expr.kind {
+            HirSpaceExprKind::Relation { left, right }
+            | HirSpaceExprKind::Binary { left, right, .. }
+            | HirSpaceExprKind::Mapping {
+                domain: left,
+                codomain: right,
+            } => {
+                let left_ok = self.check_relation_operands(left);
+                let right_ok = self.check_relation_operands(right);
+                left_ok && right_ok
+            }
+            HirSpaceExprKind::Paren(inner) => self.check_relation_operands(inner),
+            HirSpaceExprKind::Named {
+                def_id: Some(id), ..
+            } if self.types.space_relation(*id).is_some() => true,
+            HirSpaceExprKind::Specialize { base, .. }
+                if hir_contains_relation(base, self.types) =>
+            {
+                self.check_relation_operands(base)
+            }
+            _ => self.check_mapping_operand(expr).is_some(),
+        }
     }
 
     /// Validate any [`Type::Point`] references nested inside `ty`, including specialized
@@ -3589,6 +3616,23 @@ pub fn reconstruct_space_domains_from_hir(
                     continue;
                 }
                 if hir_contains_relation(derived, types) {
+                    let size_params = space
+                        .type_params
+                        .iter()
+                        .filter(|p| p.kind == radix_syntax::GenericParamKind::Size)
+                        .map(|p| (p.def_id, p.name))
+                        .collect();
+                    let numeric_params =
+                        super::item::numeric_type_param_families(&space.type_params);
+                    reconstruct_mapping_refinements(
+                        derived,
+                        &size_params,
+                        &numeric_params,
+                        &env,
+                        types,
+                        resolver,
+                        error_type,
+                    );
                     if let Some(reference) = hir_space_reference(derived) {
                         types.register_space_relation(def_id, reference);
                     }
@@ -3966,7 +4010,16 @@ fn reconstruct_mapping_refinements(
     error_type: TypeId,
 ) {
     match &expr.kind {
-        HirSpaceExprKind::Mapping { domain, codomain } => {
+        HirSpaceExprKind::Mapping { domain, codomain }
+        | HirSpaceExprKind::Relation {
+            left: domain,
+            right: codomain,
+        }
+        | HirSpaceExprKind::Binary {
+            left: domain,
+            right: codomain,
+            ..
+        } => {
             reconstruct_mapping_refinements(
                 domain,
                 size_params,

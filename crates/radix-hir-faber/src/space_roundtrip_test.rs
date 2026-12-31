@@ -130,6 +130,87 @@ fn space_expr_shape(interner: &Interner, expr: &HirSpaceExpr) -> String {
 }
 
 #[test]
+fn relation_type_diagnostic_spelling_groups_mixed_operators() {
+    let mut types = TypeTable::new();
+    let a = SpaceRef::Named(DefId(USER_DEF_ID_BASE));
+    let b = SpaceRef::Named(DefId(USER_DEF_ID_BASE + 1));
+    let relation = SpaceRef::Relation {
+        left: Box::new(a.clone()),
+        right: Box::new(b.clone()),
+    };
+    for space in [
+        SpaceRef::Mapping {
+            domain: Box::new(a.clone()),
+            codomain: Box::new(relation.clone()),
+        },
+        SpaceRef::Binary {
+            left: Box::new(relation),
+            op: SpaceBinOp::Product,
+            right: Box::new(b),
+        },
+    ] {
+        let ty = types.point(space);
+        let spelling = radix_semantic::format_faber_type(ty, &types, &Interner::default(), &|id| {
+            if id.0 == USER_DEF_ID_BASE {
+                "A".into()
+            } else {
+                "B".into()
+            }
+        });
+        let pack = load_pack("la");
+        let result = radix_parser::parse(lex_with_locale_pack(
+            &format!("functio f({spelling} p) {{}}\n"),
+            &pack,
+        ));
+        assert!(result.success(), "{spelling}: {:?}", result.errors);
+    }
+}
+
+#[test]
+fn relation_refined_endpoint_preserves_predicate() {
+    use radix_semantic::file_interface::{InterfaceSpaceRef, snapshot_space_ref};
+    let fixture = radix_semantic::test_support::analyze_ok_la(
+        "spatium A { axis magnitudo x ∈ [0, 1] }\nspatium B {}\nspatium R = A { cum x ≡ 1 } ↔ B\n",
+    );
+    let item = fixture.result.hir.as_ref().unwrap().items.iter().find(|item| {
+        matches!(&item.kind, HirItemKind::Space(space) if fixture.interner.resolve(space.name) == "R")
+    }).unwrap();
+    let types = &fixture.result.types;
+    let reference = types.space_relation(item.def_id).unwrap();
+    let SpaceRef::Relation { left, .. } = reference else {
+        panic!("relation");
+    };
+    let SpaceRef::Refine { span, .. } = left.as_ref() else {
+        panic!("refinement");
+    };
+    assert!(types.space_refinement(*span).is_some());
+    let mut restored = TypeTable::from_snapshot(types.snapshot()).unwrap();
+    radix_semantic::reconstruct_space_domains_from_hir(
+        fixture.result.hir.as_ref().unwrap(),
+        &mut restored,
+        &fixture.result.resolver,
+    );
+    let Some(SpaceRef::Relation { left, .. }) = restored.space_relation(item.def_id) else {
+        panic!("restored relation");
+    };
+    let SpaceRef::Refine { span, .. } = left.as_ref() else {
+        panic!("restored refinement");
+    };
+    assert!(restored.space_refinement(*span).is_some());
+    let snapshot = snapshot_space_ref(
+        reference,
+        types,
+        &fixture.interner,
+        Some(&fixture.result.resolver),
+        None,
+    )
+    .unwrap();
+    assert!(
+        matches!(snapshot, InterfaceSpaceRef::Relation { left, .. } if matches!(*left, InterfaceSpaceRef::Refine { predicate: Some(_), .. }))
+    );
+}
+
+#[test]
 fn space_relation_export_import_refuses_live_use() {
     use radix_semantic::file_interface::{
         FileExport, FileExportKind, FileInterface, InterfaceSpaceExport,
