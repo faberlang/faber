@@ -1161,10 +1161,19 @@ pub fn reconstruct_unit_space_domains_with_providers(
             domain = domain_from_file_interface(iface, &canonical_name);
             relation = iface
                 .exports
-                .values()
-                .find_map(|export| match &export.kind {
-                    FileExportKind::Space(space) if space.name == canonical_name => space.relation.clone(),
+                .get(&canonical_name)
+                .and_then(|export| match &export.kind {
+                    FileExportKind::Space(space) => space.relation.clone(),
                     _ => None,
+                })
+                .or_else(|| {
+                    iface
+                        .exports
+                        .values()
+                        .find_map(|export| match &export.kind {
+                            FileExportKind::Space(space) if space.name == canonical_name => space.relation.clone(),
+                            _ => None,
+                        })
                 });
             mapping = iface
                 .exports
@@ -1216,7 +1225,10 @@ pub fn reconstruct_unit_space_domains_with_providers(
     }
 
     let mut installed_relations = Vec::new();
-    for (surface, _, _, relation) in &pending {
+    for (surface, mapping, domain, relation) in &pending {
+        if mapping.is_some() || domain.is_some() {
+            continue;
+        }
         if let Some(relation) = relation
             && let Ok(reference) = crate::file_interface::import_space_ref_with_identity(
                 relation,
@@ -1224,6 +1236,10 @@ pub fn reconstruct_unit_space_domains_with_providers(
                 interner,
                 Some(resolver),
                 surface.identity.as_ref(),
+            )
+            && matches!(
+                reference,
+                radix_types::SpaceRef::Relation { .. } | radix_types::SpaceRef::Named(_)
             )
         {
             types.register_space_relation(surface.space_def_id, reference);
@@ -1233,7 +1249,10 @@ pub fn reconstruct_unit_space_domains_with_providers(
 
     // Install mappings before domains so hash-map order never hides a mapping-valued axis target.
     let mut installed_mappings = Vec::new();
-    for (surface, mapping, _, _) in &pending {
+    for (surface, mapping, _, relation) in &pending {
+        if relation.is_some() {
+            continue;
+        }
         let Some(mapping) = mapping else {
             continue;
         };
@@ -1283,7 +1302,10 @@ pub fn reconstruct_unit_space_domains_with_providers(
     }
 
     let mut installed_domains = Vec::new();
-    for (surface, _, domain, _) in &pending {
+    for (surface, _, domain, relation) in &pending {
+        if relation.is_some() {
+            continue;
+        }
         let Some(domain) = domain else {
             continue;
         };

@@ -1015,19 +1015,40 @@ impl Resolver {
                         && space.mapping.is_none()
                         && space.axes.is_empty()
                         && space.methods.is_empty()
+                        && space.params.is_empty()
+                        && matches!(
+                            reference,
+                            radix_types::SpaceRef::Relation { .. }
+                                | radix_types::SpaceRef::Named(_)
+                        )
                         && !portable_mapping_has_cycle(ctx.interface, &space.name) =>
                 {
                     ctx.types.register_space_relation(space_def_id, reference);
                 }
-                _ => skipped.push(FileInterfaceSkippedExport::new(
-                    ctx.namespace_name,
-                    projected.export_identity.as_ref(),
-                    None,
-                    projected.member_kind,
-                    member,
-                    projected.projected_members.clone(),
-                    "invalid relation space shape",
-                )),
+                Ok(_) => {
+                    skipped.push(FileInterfaceSkippedExport::new(
+                        ctx.namespace_name,
+                        projected.export_identity.as_ref(),
+                        None,
+                        projected.member_kind,
+                        member,
+                        projected.projected_members.clone(),
+                        "invalid relation space shape",
+                    ));
+                    return;
+                }
+                Err(err) => {
+                    skipped.push(FileInterfaceSkippedExport::from_error(
+                        ctx.namespace_name,
+                        projected.export_identity.as_ref(),
+                        None,
+                        projected.member_kind,
+                        member,
+                        projected.projected_members.clone(),
+                        &err,
+                    ));
+                    return;
+                }
             }
         }
         if let Some(mapping) = &space.mapping {
@@ -1076,6 +1097,7 @@ impl Resolver {
                 Ok(mapping)
                     if space.is_derived
                         && space.domain.is_none()
+                        && space.relation.is_none()
                         && space.axes.is_empty()
                         && space.methods.is_empty()
                         && !portable_mapping_has_cycle(ctx.interface, &space.name)

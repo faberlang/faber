@@ -2683,3 +2683,392 @@ fn field_consumer_import_rebinds_domain_preserves_contract_and_rejects_dangling_
         }) if name == "MissingPatch"
     ));
 }
+
+#[test]
+fn relation_interface_roundtrip_and_corrupt_operand_refusals() {
+    use crate::file_interface::{
+        InterfaceIndexSnapshot, InterfaceSpaceAxisDomain, InterfaceSpaceAxisValue,
+        InterfaceSpaceDomain, InterfaceSpaceDomainAxis, InterfaceSpaceMapping,
+        InterfaceSpacePredicateExpr, InterfaceSpaceRef,
+    };
+    use radix_syntax::SpaceBinOp;
+    use radix_types::{SpacePredicateBinOp, SpaceRef};
+
+    let prov_id = module_identity("relprov");
+    let peer_id = module_identity("relpeer");
+    let named_space = |identity: &InterfaceLibraryIdentity, name: &str| {
+        InterfaceSpaceRef::Named(InterfaceNominalType {
+            kind: InterfaceNominalKind::Space,
+            kind_guessed: false,
+            name: name.into(),
+            identity: Some(identity.clone()),
+        })
+    };
+    let domain_for = |axis_name: &str, values: Vec<u64>| InterfaceSpaceDomain {
+        type_param_names: vec![],
+        axes: vec![InterfaceSpaceDomainAxis {
+            name: axis_name.into(),
+            origin: None,
+            ty: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
+            domain: InterfaceSpaceAxisDomain::Values(
+                values
+                    .into_iter()
+                    .map(|v| InterfaceSpaceAxisValue::Int(i128::from(v)))
+                    .collect(),
+            ),
+            extent: InterfaceIndexSnapshot::Literal(2),
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: vec![],
+        predicate: InterfaceSpacePredicateExpr::Value(InterfaceSpaceAxisValue::Bool(true)),
+    };
+    let export_space = |name: &str,
+                        params: Vec<InterfaceGenericParam>,
+                        domain: Option<InterfaceSpaceDomain>,
+                        mapping: Option<InterfaceSpaceMapping>,
+                        relation: Option<InterfaceSpaceRef>| FileExport {
+        name: name.into(),
+        kind: FileExportKind::Space(InterfaceSpaceExport {
+            name: name.into(),
+            params,
+            axes: vec![],
+            methods: vec![],
+            is_derived: domain.is_none(),
+            domain,
+            mapping,
+            relation,
+        }),
+    };
+    let a = named_space(&prov_id, "A");
+    let b = named_space(&prov_id, "B");
+    let bit = named_space(&prov_id, "Bit");
+    let missing = named_space(&prov_id, "Missing");
+    let refined_pred = |axis: u32, rhs: i128| InterfaceSpacePredicateExpr::Binary {
+        op: SpacePredicateBinOp::NotEq,
+        lhs: Box::new(InterfaceSpacePredicateExpr::Axis(axis)),
+        rhs: Box::new(InterfaceSpacePredicateExpr::Value(
+            InterfaceSpaceAxisValue::Int(rhs),
+        )),
+    };
+    let a_refined = InterfaceSpaceRef::Refine {
+        base: Box::new(a.clone()),
+        span: (10, 24),
+        predicate: Some(Box::new(refined_pred(0, 1))),
+    };
+
+    let mut prov = FileInterface::new().with_identity(prov_id.clone());
+    prov.insert(export_space(
+        "A",
+        vec![],
+        Some(domain_for("x", vec![0, 1, 2])),
+        None,
+        None,
+    ));
+    prov.insert(export_space(
+        "B",
+        vec![],
+        Some(domain_for("y", vec![0, 1])),
+        None,
+        None,
+    ));
+    prov.insert(export_space(
+        "Bit",
+        vec![],
+        Some(domain_for("v", vec![0, 1])),
+        None,
+        None,
+    ));
+    // Valid relations: repeated, swapped, refined, and alias.
+    prov.insert(export_space(
+        "SelfRel",
+        vec![],
+        None,
+        None,
+        Some(InterfaceSpaceRef::Relation {
+            left: Box::new(a.clone()),
+            right: Box::new(a.clone()),
+        }),
+    ));
+    prov.insert(export_space(
+        "AB",
+        vec![],
+        None,
+        None,
+        Some(InterfaceSpaceRef::Relation {
+            left: Box::new(a.clone()),
+            right: Box::new(b.clone()),
+        }),
+    ));
+    prov.insert(export_space(
+        "BA",
+        vec![],
+        None,
+        None,
+        Some(InterfaceSpaceRef::Relation {
+            left: Box::new(b.clone()),
+            right: Box::new(a.clone()),
+        }),
+    ));
+    prov.insert(export_space(
+        "RefinedAB",
+        vec![],
+        None,
+        None,
+        Some(InterfaceSpaceRef::Relation {
+            left: Box::new(a_refined.clone()),
+            right: Box::new(b.clone()),
+        }),
+    ));
+    prov.insert(export_space(
+        "AliasAB",
+        vec![],
+        None,
+        None,
+        Some(named_space(&prov_id, "AB")),
+    ));
+    // Representation mapping (must remain distinct from relation).
+    prov.insert(export_space(
+        "RepMap",
+        vec![],
+        None,
+        Some(InterfaceSpaceMapping {
+            type_param_names: vec![],
+            domain: InterfaceSpaceRef::Binary {
+                left: Box::new(a.clone()),
+                op: SpaceBinOp::Product,
+                right: Box::new(b.clone()),
+            },
+            codomain: bit.clone(),
+            alias: None,
+        }),
+        None,
+    ));
+    // Corrupt relation exports.
+    prov.insert(export_space(
+        "BadMappingInRel",
+        vec![],
+        None,
+        None,
+        Some(InterfaceSpaceRef::Mapping {
+            domain: Box::new(InterfaceSpaceRef::Binary {
+                left: Box::new(a.clone()),
+                op: SpaceBinOp::Product,
+                right: Box::new(b.clone()),
+            }),
+            codomain: Box::new(bit.clone()),
+        }),
+    ));
+    prov.insert(export_space(
+        "BadPlainInRel",
+        vec![],
+        None,
+        None,
+        Some(a.clone()),
+    ));
+    prov.insert(export_space(
+        "BadMissingEndpoint",
+        vec![],
+        None,
+        None,
+        Some(InterfaceSpaceRef::Relation {
+            left: Box::new(a.clone()),
+            right: Box::new(missing),
+        }),
+    ));
+    prov.insert(export_space(
+        "BadMissingPredicate",
+        vec![],
+        None,
+        None,
+        Some(InterfaceSpaceRef::Relation {
+            left: Box::new(InterfaceSpaceRef::Refine {
+                base: Box::new(a.clone()),
+                span: (1, 9),
+                predicate: None,
+            }),
+            right: Box::new(b.clone()),
+        }),
+    ));
+    prov.insert(export_space(
+        "BadBothMapping",
+        vec![],
+        None,
+        Some(InterfaceSpaceMapping {
+            type_param_names: vec![],
+            domain: a.clone(),
+            codomain: b.clone(),
+            alias: None,
+        }),
+        Some(InterfaceSpaceRef::Relation {
+            left: Box::new(a.clone()),
+            right: Box::new(b.clone()),
+        }),
+    ));
+    prov.insert(export_space(
+        "BadBothDomain",
+        vec![],
+        Some(domain_for("z", vec![0, 1])),
+        None,
+        Some(InterfaceSpaceRef::Relation {
+            left: Box::new(a.clone()),
+            right: Box::new(b.clone()),
+        }),
+    ));
+    prov.insert(export_space(
+        "BadParams",
+        vec![InterfaceGenericParam {
+            name: "N".into(),
+            kind: radix_syntax::GenericParamKind::Size,
+            default: None,
+            domain: None,
+            domain_named: false,
+        }],
+        None,
+        None,
+        Some(InterfaceSpaceRef::Relation {
+            left: Box::new(a.clone()),
+            right: Box::new(b.clone()),
+        }),
+    ));
+    prov.insert(export_space(
+        "BadRefinedAxis",
+        vec![],
+        None,
+        None,
+        Some(InterfaceSpaceRef::Relation {
+            left: Box::new(InterfaceSpaceRef::Refine {
+                base: Box::new(a.clone()),
+                span: (5, 19),
+                predicate: Some(Box::new(refined_pred(99, 1))),
+            }),
+            right: Box::new(b.clone()),
+        }),
+    ));
+    prov.insert(export_space(
+        "RelCycleA",
+        vec![],
+        None,
+        None,
+        Some(named_space(&peer_id, "RelCycleB")),
+    ));
+
+    let mut peer = FileInterface::new().with_identity(peer_id.clone());
+    peer.insert(export_space(
+        "RelCycleB",
+        vec![],
+        None,
+        None,
+        Some(named_space(&prov_id, "RelCycleA")),
+    ));
+
+    let mut resolver = Resolver::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let skipped = resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([("relprov".into(), prov), ("relpeer".into(), peer)]),
+            &mut interner,
+            &mut types,
+        )
+        .expect("install relation interfaces");
+
+    let lookup_def = |ns: &str, name: &str, interner: &mut Interner| {
+        let ns_sym = interner.intern(ns);
+        let name_sym = interner.intern(name);
+        match resolver
+            .imported_interfaces
+            .file_interfaces
+            .get(&ns_sym)
+            .and_then(|iface| iface.exports.get(&name_sym))
+        {
+            Some(ImportedFileExport::Type(ty)) => ty.def_id.expect("def_id"),
+            other => panic!("expected {ns}.{name}, got {other:?}"),
+        }
+    };
+
+    let a_def = lookup_def("relprov", "A", &mut interner);
+    let b_def = lookup_def("relprov", "B", &mut interner);
+    let self_def = lookup_def("relprov", "SelfRel", &mut interner);
+    let ab_def = lookup_def("relprov", "AB", &mut interner);
+    let ba_def = lookup_def("relprov", "BA", &mut interner);
+    let refined_def = lookup_def("relprov", "RefinedAB", &mut interner);
+    let alias_def = lookup_def("relprov", "AliasAB", &mut interner);
+    let rep_def = lookup_def("relprov", "RepMap", &mut interner);
+
+    assert_eq!(
+        types.space_relation(self_def),
+        Some(&SpaceRef::Relation {
+            left: Box::new(SpaceRef::Named(a_def)),
+            right: Box::new(SpaceRef::Named(a_def)),
+        })
+    );
+    assert_eq!(
+        types.space_relation(ab_def),
+        Some(&SpaceRef::Relation {
+            left: Box::new(SpaceRef::Named(a_def)),
+            right: Box::new(SpaceRef::Named(b_def)),
+        })
+    );
+    assert_eq!(
+        types.space_relation(ba_def),
+        Some(&SpaceRef::Relation {
+            left: Box::new(SpaceRef::Named(b_def)),
+            right: Box::new(SpaceRef::Named(a_def)),
+        })
+    );
+    assert_ne!(types.space_relation(ab_def), types.space_relation(ba_def));
+    assert_eq!(
+        types.space_relation(alias_def),
+        Some(&SpaceRef::Named(ab_def))
+    );
+    assert!(types.space_mapping(ab_def).is_none());
+    assert!(types.space_relation(rep_def).is_none());
+    assert!(types.space_mapping(rep_def).is_some());
+
+    let Some(SpaceRef::Relation { left, right }) = types.space_relation(refined_def) else {
+        panic!("expected RefinedAB relation");
+    };
+    assert_eq!(right.as_ref(), &SpaceRef::Named(b_def));
+    let SpaceRef::Refine { base, span } = left.as_ref() else {
+        panic!("expected refined left endpoint");
+    };
+    assert_eq!(base.as_ref(), &SpaceRef::Named(a_def));
+    assert!(
+        types.space_refinement(*span).is_some(),
+        "refined endpoint predicate must survive import"
+    );
+
+    for rejected in [
+        "BadMappingInRel",
+        "BadPlainInRel",
+        "BadMissingEndpoint",
+        "BadMissingPredicate",
+        "BadBothMapping",
+        "BadBothDomain",
+        "BadParams",
+        "BadRefinedAxis",
+        "RelCycleA",
+        "RelCycleB",
+    ] {
+        assert!(
+            skipped.iter().any(|s| s.export == rejected),
+            "expected corrupt relation export {rejected} to be skipped, got {skipped:?}"
+        );
+        let ns = if rejected == "RelCycleB" {
+            "relpeer"
+        } else {
+            "relprov"
+        };
+        let def = lookup_def(ns, rejected, &mut interner);
+        assert!(
+            types.space_relation(def).is_none(),
+            "corrupt relation export {rejected} must not remain registered"
+        );
+        if rejected == "BadBothMapping" {
+            assert!(
+                types.space_mapping(def).is_none(),
+                "mixed relation+mapping export must not register mapping"
+            );
+        }
+    }
+}

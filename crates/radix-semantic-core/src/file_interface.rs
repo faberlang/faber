@@ -2108,6 +2108,80 @@ fn snapshot_applied_arg(
     }
 }
 
+fn space_ref_refinements_present(space: &radix_types::SpaceRef, types: &TypeTable) -> bool {
+    use radix_types::SpaceRef;
+    match space {
+        SpaceRef::Apply { .. } => false,
+        SpaceRef::Named(_) => true,
+        SpaceRef::Specialize { base, .. } => space_ref_refinements_present(base, types),
+        SpaceRef::Refine { base, span } => {
+            types.space_refinement(*span).is_some() && space_ref_refinements_present(base, types)
+        }
+        SpaceRef::Mapping {
+            domain: left,
+            codomain: right,
+        }
+        | SpaceRef::Binary { left, right, .. }
+        | SpaceRef::Relation { left, right } => {
+            space_ref_refinements_present(left, types)
+                && space_ref_refinements_present(right, types)
+        }
+    }
+}
+
+fn interface_space_ref_refinements_present(space: &InterfaceSpaceRef) -> bool {
+    match space {
+        InterfaceSpaceRef::Named(_) => true,
+        InterfaceSpaceRef::Specialize { base, .. } => interface_space_ref_refinements_present(base),
+        InterfaceSpaceRef::Refine {
+            base, predicate, ..
+        } => predicate.is_some() && interface_space_ref_refinements_present(base),
+        InterfaceSpaceRef::Mapping {
+            domain: left,
+            codomain: right,
+        }
+        | InterfaceSpaceRef::Binary { left, right, .. }
+        | InterfaceSpaceRef::Relation { left, right } => {
+            interface_space_ref_refinements_present(left)
+                && interface_space_ref_refinements_present(right)
+        }
+    }
+}
+
+fn is_distinct_relation_target(
+    space: &radix_types::SpaceRef,
+    types: &TypeTable,
+    allow_deferred: bool,
+    initial_def_id: DefId,
+) -> bool {
+    let mut current = space;
+    let mut seen = handroll::FxHashSet::default();
+    seen.insert(initial_def_id);
+    for _ in 0..128 {
+        match current {
+            radix_types::SpaceRef::Relation { .. } => return true,
+            radix_types::SpaceRef::Named(target) => {
+                if !seen.insert(*target) {
+                    return false;
+                }
+                if let Some(next) = types.space_relation(*target) {
+                    current = next;
+                } else {
+                    return allow_deferred
+                        && types.space_domain(*target).is_none()
+                        && types.space_mapping(*target).is_none();
+                }
+            }
+            radix_types::SpaceRef::Specialize { .. }
+            | radix_types::SpaceRef::Refine { .. }
+            | radix_types::SpaceRef::Mapping { .. }
+            | radix_types::SpaceRef::Binary { .. }
+            | radix_types::SpaceRef::Apply { .. } => return false,
+        }
+    }
+    false
+}
+
 /// Snapshot a space reference with portable nominal identities.
 ///
 /// # Errors
@@ -2119,25 +2193,6 @@ pub fn snapshot_space_ref(
     resolver: Option<&Resolver>,
     module_identity: Option<&InterfaceLibraryIdentity>,
 ) -> FileInterfaceResult<InterfaceSpaceRef> {
-    fn refinements_present(space: &radix_types::SpaceRef, types: &TypeTable) -> bool {
-        use radix_types::SpaceRef;
-        match space {
-            SpaceRef::Apply { .. } => false,
-            SpaceRef::Named(_) => true,
-            SpaceRef::Specialize { base, .. } => refinements_present(base, types),
-            SpaceRef::Refine { base, span } => {
-                types.space_refinement(*span).is_some() && refinements_present(base, types)
-            }
-            SpaceRef::Mapping {
-                domain: left,
-                codomain: right,
-            }
-            | SpaceRef::Binary { left, right, .. }
-            | SpaceRef::Relation { left, right } => {
-                refinements_present(left, types) && refinements_present(right, types)
-            }
-        }
-    }
     if space.has_application() {
         return Err(FileInterfaceError::FamilyWitnessUnsupported);
     }
@@ -2206,7 +2261,9 @@ pub fn snapshot_space_ref(
             )?),
         }),
         radix_types::SpaceRef::Relation { left, right } => {
-            if !refinements_present(left, types) || !refinements_present(right, types) {
+            if !space_ref_refinements_present(left, types)
+                || !space_ref_refinements_present(right, types)
+            {
                 return Err(FileInterfaceError::SpaceRefinementInvalid);
             }
             Ok(InterfaceSpaceRef::Relation {
@@ -2905,10 +2962,17 @@ fn import_space_ref_inner(
             domain: Box::new(import_space_ref_inner(domain, types, interner, ctx)?),
             codomain: Box::new(import_space_ref_inner(codomain, types, interner, ctx)?),
         }),
-        InterfaceSpaceRef::Relation { left, right } => Ok(radix_types::SpaceRef::Relation {
-            left: Box::new(import_space_ref_inner(left, types, interner, ctx)?),
-            right: Box::new(import_space_ref_inner(right, types, interner, ctx)?),
-        }),
+        InterfaceSpaceRef::Relation { left, right } => {
+            if !interface_space_ref_refinements_present(left)
+                || !interface_space_ref_refinements_present(right)
+            {
+                return Err(FileInterfaceError::SpaceRefinementInvalid);
+            }
+            Ok(radix_types::SpaceRef::Relation {
+                left: Box::new(import_space_ref_inner(left, types, interner, ctx)?),
+                right: Box::new(import_space_ref_inner(right, types, interner, ctx)?),
+            })
+        }
         InterfaceSpaceRef::Binary { left, op, right } => Ok(radix_types::SpaceRef::Binary {
             left: Box::new(import_space_ref_inner(left, types, interner, ctx)?),
             op: *op,
@@ -3044,6 +3108,9 @@ fn validate_space_ref_inner(
                 active.remove(def_id);
                 ok
             } else if let Some(relation) = types.space_relation(*def_id).cloned() {
+                if !is_distinct_relation_target(&relation, types, allow_deferred, *def_id) {
+                    return false;
+                }
                 if !active.insert(*def_id) {
                     return false;
                 }
@@ -3139,9 +3206,15 @@ fn validate_space_ref_inner(
             }
             true
         }
-        radix_types::SpaceRef::Binary { left, right, .. }
-        | radix_types::SpaceRef::Relation { left, right } => {
+        radix_types::SpaceRef::Binary { left, right, .. } => {
             validate_space_ref_inner(left, types, allow_deferred, false, active, depth + 1)
+                && validate_space_ref_inner(right, types, allow_deferred, false, active, depth + 1)
+        }
+        radix_types::SpaceRef::Relation { left, right } => {
+            (allow_deferred
+                || (space_ref_refinements_present(left, types)
+                    && space_ref_refinements_present(right, types)))
+                && validate_space_ref_inner(left, types, allow_deferred, false, active, depth + 1)
                 && validate_space_ref_inner(right, types, allow_deferred, false, active, depth + 1)
         }
     }
