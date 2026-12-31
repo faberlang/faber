@@ -183,6 +183,8 @@ intrinsic_ids! {
     Ordinal => "ordinalis",
     Indices => "indices",
     Pairs => "paria",
+    LeftFiber => "fibra_sinistra",
+    RightFiber => "fibra_dextra",
     Compose => "compone",
     Lower => "lower",
     Greater => "maior",
@@ -458,6 +460,9 @@ pub enum IntrinsicReturnKind {
     /// Ordered immutable list of `record<left: point<L>, right: point<R>>` true pairs of a
     /// binary relation point in canonical right-fastest order.
     RelationPairs,
+    /// Ordered immutable list of opposite-endpoint points for a fixed-endpoint fiber of a
+    /// binary relation or the inverse image (`right_fiber`) of a finite mapping.
+    RelationFiber,
     /// The `iuncta<tensor<T, S'>, tensor<u32, S'>>` pair carrying per-slice tensor top-k
     /// values and zero-based axis-local `u32` indices, distinct from list [`Self::TopKPair`].
     TensorTopkPair,
@@ -1919,6 +1924,22 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         CodegenOnly
     ),
     intrinsic!(Point, "paria", 0, &[], RelationPairs, CodegenOnly),
+    intrinsic!(
+        Point,
+        "fibra_sinistra",
+        1,
+        &[IntrinsicParamKind::SpacePoint],
+        RelationFiber,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Point,
+        "fibra_dextra",
+        1,
+        &[IntrinsicParamKind::SpacePoint],
+        RelationFiber,
+        CodegenOnly
+    ),
     intrinsic!(
         Point,
         "compone",

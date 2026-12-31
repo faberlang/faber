@@ -2032,3 +2032,152 @@ fn dot_check(vector<f64, size 3> x, vector<f64, size 3> y) → f64 ∴ x ⋅ y
     );
     assert!(dot_ok.success(), "{:?}", dot_ok.result.diagnostics);
 }
+
+#[test]
+fn relation_and_mapping_fibers_typecheck_subdomains_and_reject_mismatches() {
+    let prefix = r#"
+space A { axis u64 i ∈ 0 ‥ 3 }
+space SubA = A { without i ≡ 1 }
+space SameSizeA { axis u64 i ∈ 0 ‥ 3 }
+space B { axis u64 j ∈ 0 ‥ 2 }
+space SubB = B { without j ≡ 0 }
+space SameSizeB { axis u64 j ∈ 0 ‥ 2 }
+space AB = A ↔ B
+space SubAB = SubA ↔ B
+space MapAB = A → B
+"#;
+    // Positive: exact keys, subdomain witnesses, and mapping right_fiber.
+    let ok = analyze_ok_en(&format!(
+        r#"{prefix}
+fn ok(
+    point<AB> r,
+    point<SubAB> sr,
+    point<MapAB> f,
+    point<A> a,
+    point<SubA> sa,
+    point<B> b,
+    point<SubB> sb
+) → signed {{
+    let list<point<B>> lf ← r.left_fiber(a)
+    let list<point<B>> slf ← r.left_fiber(sa)
+    let list<point<A>> rf ← r.right_fiber(b)
+    let list<point<A>> srf ← r.right_fiber(sb)
+    let list<point<A>> mrf ← f.right_fiber(b)
+    let list<point<A>> msrf ← f.right_fiber(sb)
+    let list<point<B>> sub_lf ← sr.left_fiber(sa)
+    return lf.length() + slf.length() + rf.length() + srf.length() + mrf.length() + msrf.length() + sub_lf.length()
+}}
+"#
+    ));
+    assert!(ok.success(), "{:?}", ok.result.diagnostics);
+
+    // Negative: equal-size distinct domains, swapped endpoints, superdomain keys,
+    // non-point keys, explicit type args, left_fiber on mapping, ordinary points.
+    for (label, body, expected_diag) in [
+        (
+            "left_fiber_swapped_endpoint",
+            "fn bad(point<AB> r, point<B> b) → signed { return r.left_fiber(b).length() }",
+            DiagnosticId::SpaceRelationNotProvable,
+        ),
+        (
+            "right_fiber_swapped_endpoint",
+            "fn bad(point<AB> r, point<A> a) → signed { return r.right_fiber(a).length() }",
+            DiagnosticId::SpaceRelationNotProvable,
+        ),
+        (
+            "left_fiber_same_size_distinct",
+            "fn bad(point<AB> r, point<SameSizeA> x) → signed { return r.left_fiber(x).length() }",
+            DiagnosticId::SpaceRelationNotProvable,
+        ),
+        (
+            "right_fiber_same_size_distinct",
+            "fn bad(point<AB> r, point<SameSizeB> y) → signed { return r.right_fiber(y).length() }",
+            DiagnosticId::SpaceRelationNotProvable,
+        ),
+        (
+            "left_fiber_superdomain",
+            "fn bad(point<SubAB> sr, point<A> a) → signed { return sr.left_fiber(a).length() }",
+            DiagnosticId::SpaceRelationNotProvable,
+        ),
+        (
+            "mapping_right_fiber_same_size_distinct",
+            "fn bad(point<MapAB> f, point<SameSizeB> y) → signed { return f.right_fiber(y).length() }",
+            DiagnosticId::SpaceRelationNotProvable,
+        ),
+        (
+            "mapping_right_fiber_domain_key",
+            "fn bad(point<MapAB> f, point<A> a) → signed { return f.right_fiber(a).length() }",
+            DiagnosticId::SpaceRelationNotProvable,
+        ),
+        (
+            "mapping_left_fiber_rejected",
+            "fn bad(point<MapAB> f, point<A> a) → signed { return f.left_fiber(a).length() }",
+            DiagnosticId::SpaceMappingNotImplemented,
+        ),
+        (
+            "scalar_key",
+            "fn bad(point<AB> r) → signed { return r.left_fiber(0).length() }",
+            DiagnosticId::SemanticArgumentTypeMismatch011,
+        ),
+        (
+            "explicit_type_arg",
+            "fn bad(point<AB> r, point<A> a) → signed { return r.left_fiber<bool>(a).length() }",
+            DiagnosticId::IntrinsicMethodTypeArgs,
+        ),
+        (
+            "ordinary_point_left_fiber",
+            "fn bad(point<A> a) → signed { return a.left_fiber(a).length() }",
+            DiagnosticId::UnknownMethod,
+        ),
+        (
+            "ordinary_point_right_fiber",
+            "fn bad(point<A> a) → signed { return a.right_fiber(a).length() }",
+            DiagnosticId::UnknownMethod,
+        ),
+    ] {
+        let bad = analyze_source_en(&format!("{prefix}\n{body}"));
+        expect_error_diag(&bad, expected_diag);
+        assert!(!bad.success(), "{label} must fail");
+    }
+
+    // Wrong arity on fiber methods.
+    for call in ["r.left_fiber()", "r.right_fiber()", "r.left_fiber(a, a)"] {
+        let bad = analyze_source_en(&format!(
+            "{prefix}\nfn bad(point<AB> r, point<A> a) → signed {{ return {call}.length() }}"
+        ));
+        assert!(!bad.success(), "wrong arity `{call}` must fail");
+    }
+
+    // Ruling 7: fiber names are reserved on spaces/relations, free on unrelated classes.
+    for method in ["left_fiber", "right_fiber"] {
+        let collision = analyze_source_en(&format!(
+            r#"
+space S {{
+    axis unsigned i ∈ 0 ‥ 2
+    fn {method}() → signed ∴ 0
+}}
+"#
+        ));
+        expect_error_diag(&collision, DiagnosticId::SpaceIntrinsicMethodCollision);
+    }
+
+    // Latin spellings `fibra_sinistra` and `fibra_dextra`.
+    let la_src = r#"
+spatium A { axis u64 i ∈ 0 ‥ 3 }
+spatium B { axis u64 j ∈ 0 ‥ 2 }
+spatium AB = A ↔ B
+spatium MapAB = A → B
+functio proba(punctum<AB> r, punctum<MapAB> f, punctum<A> a, punctum<B> b) → signatus {
+    sit lista<punctum<B>> lf ← r.fibra_sinistra(a)
+    sit lista<punctum<A>> rf ← r.fibra_dextra(b)
+    sit lista<punctum<A>> mf ← f.fibra_dextra(b)
+    redde lf.longitudo() + rf.longitudo() + mf.longitudo()
+}
+"#;
+    let res = crate::test_support::analyze_source_la(la_src);
+    assert!(
+        res.success(),
+        "la fiber check failed: {:?}",
+        res.result.diagnostics
+    );
+}

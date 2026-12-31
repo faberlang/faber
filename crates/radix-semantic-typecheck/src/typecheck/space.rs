@@ -332,6 +332,122 @@ impl TypeChecker<'_> {
             right: Box::new(right_ops.right),
         })
     }
+
+    /// Typecheck fixed-endpoint fibers `r.left_fiber(a)` / `r.right_fiber(b)` on
+    /// binary relations and inverse images `f.right_fiber(b)` on bounded finite mappings.
+    ///
+    /// Accepts any key whose domain is a provable subset (`⊆`) of the fixed endpoint,
+    /// preserving the opposite endpoint's typed point projection and rejecting
+    /// equal-size distinct domains or superdomains before lowering/traversal.
+    pub(in crate::typecheck) fn check_relation_or_mapping_fiber(
+        &mut self,
+        receiver_payload_ty: TypeId,
+        explicit_type_args: &[TypeId],
+        args: &mut [radix_hir::HirCallArg],
+        span: Span,
+        is_right_fiber: bool,
+    ) -> TypeId {
+        let Type::Point(space_ref) = self.types.get(receiver_payload_ty).clone() else {
+            self.typecheck_call_arg_exprs(args);
+            self.undefined_member(DiagnosticId::UnknownMethod, span);
+            return self.error_type;
+        };
+        let (fixed_domain, opposite_domain) =
+            if radix_types::space_mapping::is_direct_relation_ref(&space_ref, self.types) {
+                if !self.require_relation_operation_ref(&space_ref, span) {
+                    self.typecheck_call_arg_exprs(args);
+                    return self.error_type;
+                }
+                let Ok(Some(ops)) =
+                    radix_types::space_mapping::relation_operands(&space_ref, self.types)
+                else {
+                    self.typecheck_call_arg_exprs(args);
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        DiagnosticId::SpaceRelationNotImplemented,
+                        span,
+                    );
+                    return self.error_type;
+                };
+                if is_right_fiber {
+                    (ops.right, ops.left)
+                } else {
+                    (ops.left, ops.right)
+                }
+            } else if radix_types::space_mapping::is_mapping_ref(&space_ref, self.types) {
+                if !is_right_fiber {
+                    self.typecheck_call_arg_exprs(args);
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        DiagnosticId::SpaceMappingNotImplemented,
+                        span,
+                    );
+                    return self.error_type;
+                }
+                if !self.require_mapping_operation_ref(&space_ref, span) {
+                    self.typecheck_call_arg_exprs(args);
+                    return self.error_type;
+                }
+                let Ok(Some(ops)) =
+                    radix_types::space_mapping::mapping_operands(&space_ref, self.types)
+                else {
+                    self.typecheck_call_arg_exprs(args);
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        DiagnosticId::SpaceMappingNotImplemented,
+                        span,
+                    );
+                    return self.error_type;
+                };
+                (ops.codomain, ops.domain)
+            } else {
+                self.typecheck_call_arg_exprs(args);
+                self.undefined_member(DiagnosticId::UnknownMethod, span);
+                return self.error_type;
+            };
+        if self.reject_explicit_type_args_on_dynamic_callee(
+            explicit_type_args,
+            args,
+            span,
+            DiagnosticId::CalleeTypeArgsUnsupported,
+        ) {
+            return self.error_type;
+        }
+        let [arg] = args else {
+            self.typecheck_call_arg_exprs(args);
+            self.wrong_arity(DiagnosticId::WrongNumberOfArguments, span);
+            return self.error_type;
+        };
+        let arg_ty = self.check_expr(&mut arg.expr);
+        let arg_ty = self.value_carrier_type(arg_ty);
+        let arg_ty = self.types.peel_access_marker(arg_ty).1;
+        let arg_ty = self.resolve_inferred_type(arg_ty);
+        if arg_ty == self.error_type {
+            return self.error_type;
+        }
+        let Type::Point(key_space) = self.types.get(arg_ty).clone() else {
+            self.invalid_operand_types(DiagnosticId::SemanticArgumentTypeMismatch011, arg.span);
+            return self.error_type;
+        };
+        if self.types.space_ref_subset(&key_space, &fixed_domain) != Some(true) {
+            self.error_id_with_args(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceRelationNotProvable,
+                arg.span,
+                &[("op", "⊆".to_owned())],
+            );
+            return self.error_type;
+        }
+        let _ = self.types.primitive(Primitive::Bool);
+        let _ = self.types.primitive(Primitive::Int);
+        let _ = self.types.primitive(Primitive::Void);
+        let _ = self
+            .types
+            .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
+        let elem_ty = self.types.point(opposite_domain);
+        self.types.array(elem_ty)
+    }
+
     /// Type two named space operands without treating a space as an ordinary value.
     pub(in crate::typecheck) fn check_space_relation_operands(
         &mut self,

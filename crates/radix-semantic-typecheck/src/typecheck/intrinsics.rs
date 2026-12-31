@@ -1217,6 +1217,8 @@ pub(super) fn check_intrinsic_method_call(
                 entry.faber_name,
                 "ordinalis"
                     | "paria"
+                    | "fibra_sinistra"
+                    | "fibra_dextra"
                     | "conversa"
                     | "unio"
                     | "intersectio"
@@ -1237,7 +1239,15 @@ pub(super) fn check_intrinsic_method_call(
             checker.typecheck_call_arg_exprs(args);
             return Some(checker.error_type);
         }
-    } else if entry.receiver == IntrinsicReceiver::Point && entry.faber_name == "paria" {
+    } else if entry.receiver == IntrinsicReceiver::Point
+        && (entry.faber_name == "paria"
+            || (matches!(entry.faber_name, "fibra_sinistra" | "fibra_dextra")
+                && !matches!(
+                    checker.types.get(payload_ty),
+                    Type::Point(space_ref)
+                        if radix_types::space_mapping::is_mapping_ref(space_ref, checker.types)
+                )))
+    {
         checker.undefined_member(radix_diagnostics::DiagnosticId::UnknownMethod, span);
         checker.typecheck_call_arg_exprs(args);
         return Some(checker.error_type);
@@ -1279,7 +1289,7 @@ pub(super) fn check_intrinsic_method_call(
         && let Type::Point(space_ref) = checker.types.get(payload_ty).clone()
         && radix_types::space_mapping::is_mapping_ref(&space_ref, checker.types)
     {
-        if entry.faber_name != "ordinalis" {
+        if !matches!(entry.faber_name, "ordinalis" | "fibra_dextra") {
             checker.error_id(
                 SemanticErrorKind::TypeMismatch,
                 radix_diagnostics::DiagnosticId::SpaceMappingNotImplemented,
@@ -1402,6 +1412,18 @@ pub(super) fn check_intrinsic_method_call(
         && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Compose)
     {
         return Some(checker.check_relation_compose(payload_ty, explicit_type_args, args, span));
+    }
+    if entry.receiver == IntrinsicReceiver::Point
+        && let Some(id) = IntrinsicId::from_canonical_key(entry.faber_name)
+        && matches!(id, IntrinsicId::LeftFiber | IntrinsicId::RightFiber)
+    {
+        return Some(checker.check_relation_or_mapping_fiber(
+            payload_ty,
+            explicit_type_args,
+            args,
+            span,
+            id == IntrinsicId::RightFiber,
+        ));
     }
     if let IntrinsicMirKind::WordBit(op) = entry.mir_kind {
         return Some(super::intrinsics_word_bit::check_word_bit_intrinsic(
@@ -1807,6 +1829,7 @@ impl CollectionCallback {
             | R::ArrayInt
             | R::TopKPair
             | R::RelationPairs
+            | R::RelationFiber
             | R::TensorTopkPair
             | R::ArrayValue
             | R::SetInner
@@ -4171,7 +4194,10 @@ fn resolve_return_type(
                 .sized_numeric(Primitive::Int, NumericWidth::Inf);
             checker.types.array(pair_ty)
         }
-        IntrinsicReturnKind::TensorTopkPair => checker.error_type,
+        // WHY: `check_relation_or_mapping_fiber` intercepts fiber calls before recipe resolution.
+        IntrinsicReturnKind::RelationFiber | IntrinsicReturnKind::TensorTopkPair => {
+            checker.error_type
+        }
         IntrinsicReturnKind::SinCosPair => {
             let Some(receiver) = ctx.receiver_ty else {
                 return checker.error_type;
