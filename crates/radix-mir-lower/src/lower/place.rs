@@ -472,11 +472,7 @@ impl FunctionBuilder<'_> {
             .ty
             .is_some_and(|ty| matches!(self.normalized_type(self.types.peel_access_marker(ty).1), Type::Field { .. }))
         {
-            self.errors.push(MirError::unsupported(
-                expr.span,
-                "domain-indexed field access lowering is not implemented yet",
-            ));
-            return None;
+            return self.lower_field_index_read(object, index, expr);
         }
         let object_is_coordinate = object
             .ty
@@ -1835,11 +1831,9 @@ impl FunctionBuilder<'_> {
                 if object.ty.is_some_and(|ty| {
                     matches!(self.normalized_type(self.types.peel_access_marker(ty).1), Type::Field { .. })
                 }) {
-                    self.errors.push(MirError::unsupported(
-                        expr.span,
-                        "domain-indexed field access lowering is not implemented yet",
-                    ));
-                    return None;
+                    let ty = self.expr_ty(expr)?;
+                    let value = self.lower_field_index_read(object, index, expr)?;
+                    return Some(self.materialize_operand_place(value, ty, expr.span));
                 }
                 if self.is_tensor_window(expr) {
                     let value = self.lower_index(object, index, expr)?;

@@ -32,6 +32,9 @@ impl FunctionBuilder<'_> {
         if let Some(result) = self.lower_tensor_bracket_set(lhs, rhs, expr.span) {
             return Some(result);
         }
+        if let Some(result) = self.lower_field_index_set(lhs, rhs, expr.span) {
+            return Some(result);
+        }
         if let Some(result) = self.lower_union_field_assign(lhs, rhs, expr.span) {
             return result.ok();
         }
@@ -366,7 +369,7 @@ impl FunctionBuilder<'_> {
                 }) {
                     self.errors.push(MirError::unsupported(
                         expr.span,
-                        "domain-indexed field access lowering is not implemented yet",
+                        "domain-indexed field assignment place lowering requires direct assignment",
                     ));
                     return None;
                 }

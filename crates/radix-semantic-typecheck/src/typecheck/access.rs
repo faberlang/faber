@@ -1702,6 +1702,12 @@ impl TypeChecker<'_> {
         let key_label = self.field_space_display_name(&key_domain);
         match self.types.prove_field_key_domain(&key_domain, field_domain) {
             Ok(()) => {
+                // Ensure the host coordinate-list wrapper (`list<signed>`) exists
+                // in the type table for MIR lowering of compact field accesses (`#4442`).
+                if layout == radix_types::FieldLayout::Compact {
+                    let int_ty = self.number_type();
+                    let _ = self.types.array(int_ty);
+                }
                 if let Some(expr) = index_expr
                     && let Some(coords) = self.known_point_coords(expr)
                 {

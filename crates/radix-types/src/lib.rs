@@ -185,14 +185,14 @@ pub use schema_subset::{
 };
 /// Typed space axis domain specifications, defined in `space.rs`.
 pub use space::{
-    DecodedSpacePoint, DensePosition, EXACT_COUNT_BUDGET, FieldAddress, FieldTranslateError,
-    ImportedSpaceRefinementKey, MemberOrdinal, PointStoreCompatibility, SpaceApplicationWitness,
-    SpaceAxisDomain, SpaceAxisSpec, SpaceAxisValue, SpaceCapacityError, SpaceCardinality,
-    SpaceCardinalityUnknownReason, SpaceCoordinateCodec, SpaceDecodeError, SpaceDenseLayout,
-    SpaceDomainMetrics, SpaceDomainSpec, SpaceFamilyCompatibility, SpaceFamilyParam,
-    SpaceFamilySpec, SpaceFamilyValueParam, SpaceMethodSpec, SpacePointValue, SpacePredicateBinOp,
-    SpacePredicateEvalError, SpacePredicateExpr, SpacePredicateProjectionStep, SpacePredicateUnOp,
-    SpaceSpecializeError, SpaceWitnessArg,
+    CompactScalarFieldKind, DecodedSpacePoint, DensePosition, EXACT_COUNT_BUDGET, FieldAddress,
+    FieldTranslateError, ImportedSpaceRefinementKey, MemberOrdinal, PointStoreCompatibility,
+    SpaceApplicationWitness, SpaceAxisDomain, SpaceAxisSpec, SpaceAxisValue, SpaceCapacityError,
+    SpaceCardinality, SpaceCardinalityUnknownReason, SpaceCoordinateCodec, SpaceDecodeError,
+    SpaceDenseLayout, SpaceDomainMetrics, SpaceDomainSpec, SpaceFamilyCompatibility,
+    SpaceFamilyParam, SpaceFamilySpec, SpaceFamilyValueParam, SpaceMethodSpec, SpacePointValue,
+    SpacePredicateBinOp, SpacePredicateEvalError, SpacePredicateExpr, SpacePredicateProjectionStep,
+    SpacePredicateUnOp, SpaceSpecializeError, SpaceWitnessArg, compact_scalar_field_kind,
 };
 /// Semantic type carriers, arena storage, and type-family catalogs, defined in `types.rs`.
 pub use types::{

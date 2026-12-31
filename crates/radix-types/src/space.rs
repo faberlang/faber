@@ -626,6 +626,93 @@ pub enum PointStoreCompatibility {
     Incompatible,
 }
 
+/// Native dense scalar element kinds admitted by initial compact scalar fields
+/// on the host runtime (`#4442`).
+///
+/// Excludes boxed/widened elements (`f16`, `bf16`, `i8`, `i16`, `u16`, complex,
+/// text), decimals, bit-packed integers/floats, and bounded mapping points (`#4444`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CompactScalarFieldKind {
+    /// IEEE binary32 (`4` bytes, `4`-byte aligned).
+    F32,
+    /// IEEE binary64 (`8` bytes, `8`-byte aligned).
+    F64,
+    /// Signed 32-bit integer (`4` bytes, `4`-byte aligned).
+    I32,
+    /// Signed 64-bit integer (`8` bytes, `8`-byte aligned).
+    I64,
+    /// Unsigned 8-bit integer (`1` byte, `1`-byte aligned).
+    U8,
+    /// Unsigned 32-bit integer (`4` bytes, `4`-byte aligned).
+    U32,
+    /// Unsigned 64-bit integer (`8` bytes, `8`-byte aligned).
+    U64,
+    /// Boolean byte (`1` byte, `1`-byte aligned; strictly `0` or `1`).
+    Bool,
+}
+
+impl CompactScalarFieldKind {
+    /// Element storage size in bytes.
+    #[must_use]
+    pub const fn elem_bytes(self) -> u64 {
+        match self {
+            Self::U8 | Self::Bool => 1,
+            Self::F32 | Self::I32 | Self::U32 => 4,
+            Self::F64 | Self::I64 | Self::U64 => 8,
+        }
+    }
+
+    /// Required element backing alignment in bytes.
+    #[must_use]
+    pub const fn elem_align(self) -> u64 {
+        self.elem_bytes()
+    }
+}
+
+/// Classify a field element type as one of the native dense scalar kinds
+/// supported by compact host field views (`#4442`).
+#[must_use]
+pub fn compact_scalar_field_kind(
+    types: &TypeTable,
+    element: TypeId,
+) -> Option<CompactScalarFieldKind> {
+    use crate::{BitsWidth, NumericWidth, Primitive, Type};
+    let mut current = types.peel_access_marker(element).1;
+    loop {
+        match types.get(current) {
+            Type::Alias(_, inner) => current = types.peel_access_marker(*inner).1,
+            Type::Primitive(Primitive::Bool) => return Some(CompactScalarFieldKind::Bool),
+            Type::Primitive(Primitive::Float) => return Some(CompactScalarFieldKind::F64),
+            Type::Primitive(Primitive::Int | Primitive::Signed) => {
+                return Some(CompactScalarFieldKind::I64);
+            }
+            Type::Primitive(Primitive::Unsigned) => return Some(CompactScalarFieldKind::U64),
+            Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => {
+                return Some(CompactScalarFieldKind::F32);
+            }
+            Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => {
+                return Some(CompactScalarFieldKind::F64);
+            }
+            Type::SizedNumeric(Primitive::Int, NumericWidth::I32) => {
+                return Some(CompactScalarFieldKind::I32);
+            }
+            Type::SizedNumeric(Primitive::Int, NumericWidth::I64) => {
+                return Some(CompactScalarFieldKind::I64);
+            }
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U8) | Type::Bits(BitsWidth::B8) => {
+                return Some(CompactScalarFieldKind::U8);
+            }
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U32) | Type::Bits(BitsWidth::B32) => {
+                return Some(CompactScalarFieldKind::U32);
+            }
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U64) | Type::Bits(BitsWidth::B64) => {
+                return Some(CompactScalarFieldKind::U64);
+            }
+            _ => return None,
+        }
+    }
+}
+
 /// Translated physical address in a field's backing layout for a key interpreted
 /// in the field's receiving domain `D` (never in a narrower subset `Sub`).
 #[derive(Debug, Clone, PartialEq, Eq)]

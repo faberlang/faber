@@ -48,6 +48,8 @@ pub(in crate::lower) struct ShapeLoweringFacts {
     /// Unresolved compatible point-store membership obligations (Ruling 4).
     pub(in crate::lower) point_membership_checks:
         FxHashMap<radix_hir::HirId, radix_hir::shape_obligations::PointStoreObligation>,
+    /// Checked domain-to-layout translation facts for field index reads/writes (`#4441`).
+    pub(in crate::lower) field_accesses: FxHashMap<radix_hir::HirId, radix_hir::shape_obligations::FieldAccessFact>,
 }
 
 impl ShapeLoweringFacts {
@@ -65,6 +67,7 @@ impl ShapeLoweringFacts {
             exact_host_exprs: obligations.exact_host_exprs.clone(),
             exact_host_locals: obligations.exact_host_locals.clone(),
             point_membership_checks: obligations.point_membership_checks.clone(),
+            field_accesses: obligations.field_accesses.clone(),
         }
     }
 }

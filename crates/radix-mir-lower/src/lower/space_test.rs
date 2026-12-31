@@ -4121,24 +4121,150 @@ fn holds(point<Rel> r, point<Left> a, point<Right> b) → bool {
 }
 
 #[test]
-fn writable_field_assignment_refuses_mir_lowering_without_index_projection() {
+fn compact_scalar_field_read_write_and_view_lower_to_mir() {
+    let source = r#"
+space Worker { axis u32 id ∈ [10, 20, 30] without id ≡ 20 }
+space Empty { axis u32 id ∈ [1, 2] without id ≻ 0 }
+fn demo(mut tensor<f32, [2]> buf, point<Worker> p, f32 v) → f32 {
+    do {
+        mut field<Worker, f32> wf ← buf ↦ field<Worker, f32>
+        wf[p] ← v
+        return wf[p]
+    } catch err {
+        return 0.0
+    }
+}
+fn empty_view(tensor<f32, [0]> buf) → bool {
+    do {
+        let field<Empty, f32> ef ← buf ↦ field<Empty, f32>
+        return true
+    } catch err {
+        return false
+    }
+}
+"#;
+    let unit = lower_source_to_mir(source);
+    let demo = find_mir_function(&unit, "demo");
+    let has_convert = unit.validated.program().functions.iter().any(|f| {
+        f.blocks.iter().any(|b| {
+            b.statements.iter().any(|s| {
+                matches!(
+                    &s.kind,
+                    MirStatementKind::RuntimeCall { call, .. }
+                        if matches!(call.intrinsic, MirIntrinsic::Convert(_))
+                )
+            })
+        })
+    });
+    let has_try_call = demo
+        .blocks
+        .iter()
+        .any(|b| matches!(&b.terminator.kind, MirTerminatorKind::TryCall { .. }));
+    let has_get = demo.blocks.iter().any(|b| {
+        b.statements.iter().any(|s| {
+            matches!(
+                &s.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorGet)
+            )
+        })
+    });
+    let has_set = demo.blocks.iter().any(|b| {
+        b.statements.iter().any(|s| {
+            matches!(
+                &s.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorSet)
+            )
+        })
+    });
+    assert!(has_convert, "expected validated compact field view conversion");
+    assert!(
+        has_try_call,
+        "expected TryCall routing for checked compact field view inside catch"
+    );
+    assert!(has_get, "expected TensorGet for compact field read");
+    assert!(has_set, "expected TensorSet for compact field write");
+}
+
+#[test]
+fn masked_field_access_stays_explicitly_refused_on_mir() {
     let source = r#"
 space Worker { axis u32 id ∈ [10, 20, 30] }
-fn write_field(mut field<Worker, f32> op, point<Worker> p, f32 v) {
-    op[p] ← v
+fn read_masked(field<Worker, f32, via masked> op, point<Worker> p) → f32 {
+    return op[p]
 }
 "#;
     let err = try_lower_source_to_mir(source, crate::lower::MirLoweringOptions::default())
-        .expect_err("writable field assignment must refuse MIR lowering before #4442");
+        .expect_err("masked field lowering is out of scope until #4443");
     assert!(
-        err.iter().any(|e| {
-            e.message == "unsupported MIR lowering: domain-indexed field access lowering is not implemented yet"
-                && e.issue.starts_with("unsupported_mir_lowering_")
-        }),
-        "expected MirError::unsupported for domain-indexed field access lowering, got: {err:?}"
+        err.iter()
+            .any(|e| e.message.contains("masked domain-indexed field access")),
+        "expected explicit masked field refusal, got: {err:?}"
+    );
+}
+
+#[test]
+fn device_compact_field_access_stays_refused_before_device_lowering() {
+    let source = r#"
+space Worker { axis u32 id ∈ [10, 20, 30] }
+@ kernel
+fn read_device(field<Worker, f32> op, point<Worker> p) → f32 {
+    return op[p]
+}
+"#;
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("en locale pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "parse failed: {:?}", parsed.errors);
+    let program = parsed.program.as_ref().expect("parsed program");
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
+    assert!(
+        !analysis.success(),
+        "device kernel with field parameter must stay refused until #4458-#4460"
     );
     assert!(
-        !err.iter().any(|e| e.message.contains("index projection")),
-        "writable field assignment must not fall through to raw index projection: {err:?}"
+        analysis
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::KernelExtentUnproven)),
+        "expected KernelExtentUnproven refusal, got: {:?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn compact_field_subset_key_uses_parent_domain_ordinal() {
+    let source = r#"
+space Worker { axis u32 id ∈ [10, 20, 30] }
+space Senior = Worker { without id ≡ 20 }
+fn read_parent(field<Worker, f32> op) → f32 {
+    let point<Senior> s ← Senior[1]
+    return op[s]
+}
+"#;
+    let unit = lower_source_to_mir(source);
+    let func = find_mir_function(&unit, "read_parent");
+    let has_parent_ordinal_2 = func.blocks.iter().any(|b| {
+        b.statements.iter().any(|s| {
+            matches!(
+                &s.kind,
+                MirStatementKind::Construct { aggregate, .. }
+                    if aggregate.kind == MirAggregateKind::Array
+                        && matches!(
+                            &aggregate.fields,
+                            MirAggregateFields::Ordered(items)
+                                if matches!(
+                                    items.as_slice(),
+                                    [MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(2)))]
+                                )
+                        )
+            )
+        })
+    });
+    assert!(
+        has_parent_ordinal_2,
+        "expected Senior[1] (id=30) to translate to parent compact ordinal 2, not local ordinal 1"
     );
 }

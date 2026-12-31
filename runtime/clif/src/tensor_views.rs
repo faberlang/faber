@@ -722,3 +722,126 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_select(
     // SAFETY: live arena; operand handles stay rooted across collection.
     unsafe { register(arena, Tensor::contiguous(alloc, shape, cells, None), &roots) }
 }
+
+/// Validate a rank-1 contiguous dense scalar tensor backing for a zero-copy compact
+/// field view without allocating:
+/// `(handle, expected_kind, expected_len, elem_bytes, elem_align) -> handle` (or `0` on failure).
+///
+/// # Safety
+///
+/// `arena` is live. Invalid or stale handles return `0` with a failure message rather
+/// than trapping or dereferencing uninitialized storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_validate_compact_field(
+    arena: *const Arena,
+    handle: i64,
+    expected_kind: i64,
+    expected_len: i64,
+    elem_bytes: i64,
+    elem_align: i64,
+) -> i64 {
+    let fail = |msg: &'static str| -> i64 {
+        // SAFETY: live arena; failure message is consumed immediately on the zero-handle branch.
+        unsafe { host(arena) }.compact_field_failure = Some(msg);
+        0
+    };
+    let Some(expected_len_usize) = usize::try_from(expected_len).ok() else {
+        return fail("compact field length overflows host index range");
+    };
+    let Some(elem_bytes_usize) = usize::try_from(elem_bytes).ok().filter(|&b| b > 0) else {
+        return fail("compact field element size is invalid");
+    };
+    let Some(elem_align_usize) = usize::try_from(elem_align)
+        .ok()
+        .filter(|&a| a.is_power_of_two())
+    else {
+        return fail("compact field element alignment is invalid");
+    };
+    let Some(total_bytes) = expected_len_usize.checked_mul(elem_bytes_usize) else {
+        return fail("compact field byte count overflows");
+    };
+    if isize::try_from(total_bytes).is_err() {
+        return fail("compact field byte count overflows host address range");
+    }
+    let Some(want_kind) = DenseKind::from_code(expected_kind) else {
+        return fail("compact field element kind is unsupported");
+    };
+    // SAFETY: live arena for the call.
+    let registry = unsafe { host(arena) };
+    let Some(index) = registry.live(handle) else {
+        return fail("compact field backing tensor is not initialized or live");
+    };
+    let Some(TensorSlot::Dense(tensor)) = registry.entries[index].tensor.as_deref() else {
+        return fail("compact field backing tensor must use dense scalar storage");
+    };
+    if tensor.lanes.is_some() || tensor.edges.is_some() {
+        return fail("compact field backing tensor must be plain dense storage");
+    }
+    if tensor.kind() != want_kind {
+        return fail("compact field backing tensor element kind mismatch");
+    }
+    if tensor.offset != 0
+        || tensor.shape.as_slice() != [expected_len]
+        || tensor.strides.as_slice() != [1]
+    {
+        return fail("compact field backing tensor extent or stride mismatch");
+    }
+    let Ok(cells) = tensor.cells.try_borrow() else {
+        return fail("compact field backing tensor is mutably borrowed");
+    };
+    let aligned_and_sized = match (want_kind, &*cells) {
+        (DenseKind::F32, Cells::F32(values, _)) => {
+            values.len() == expected_len_usize
+                && (values.as_ptr() as usize).is_multiple_of(elem_align_usize)
+        }
+        (DenseKind::F64, Cells::F64(values, _)) => {
+            values.len() == expected_len_usize
+                && (values.as_ptr() as usize).is_multiple_of(elem_align_usize)
+        }
+        (DenseKind::I32, Cells::I32(values, _)) => {
+            values.len() == expected_len_usize
+                && (values.as_ptr() as usize).is_multiple_of(elem_align_usize)
+        }
+        (DenseKind::I64, Cells::I64(values, _)) => {
+            values.len() == expected_len_usize
+                && (values.as_ptr() as usize).is_multiple_of(elem_align_usize)
+        }
+        (DenseKind::U8, Cells::U8(values, _)) => {
+            values.len() == expected_len_usize
+                && (values.as_ptr() as usize).is_multiple_of(elem_align_usize)
+        }
+        (DenseKind::U32, Cells::U32(values, _)) => {
+            values.len() == expected_len_usize
+                && (values.as_ptr() as usize).is_multiple_of(elem_align_usize)
+        }
+        (DenseKind::U64, Cells::U64(values)) => {
+            values.len() == expected_len_usize
+                && (values.as_ptr() as usize).is_multiple_of(elem_align_usize)
+        }
+        (DenseKind::Bool, Cells::Bool(values, _)) => {
+            values.len() == expected_len_usize
+                && (values.as_ptr() as usize).is_multiple_of(elem_align_usize)
+                && values.iter().all(|&b| b <= 1)
+        }
+        _ => false,
+    };
+    if !aligned_and_sized {
+        return fail("compact field backing storage failed length, alignment, or value check");
+    }
+    handle
+}
+
+/// The message of the latest compact field view validation failure: () -> text handle.
+///
+/// # Safety
+///
+/// `arena` is live for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_compact_field_failure(arena: *const Arena) -> i64 {
+    // SAFETY: live arena for the call.
+    let message = unsafe { host(arena) }
+        .compact_field_failure
+        .take()
+        .unwrap_or("compact field backing validation failed");
+    text_new(arena, message.as_bytes()) as i64
+}

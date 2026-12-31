@@ -82,6 +82,7 @@ mod conversio_route;
 mod discerne;
 /// HIR-shape dispatch and expression visitor hooks; operations mutate the function builder.
 pub mod expr;
+mod field;
 mod fractus_potentia;
 mod item;
 mod kernel_call_body;

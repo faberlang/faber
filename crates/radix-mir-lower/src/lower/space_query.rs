@@ -369,7 +369,7 @@ impl FunctionBuilder<'_> {
         self.lower_space_point_query_operand_inner(descriptor, value, point_ty, result_ty, span, false, 0, true)
     }
 
-    fn lower_space_point_query_operand(
+    pub(super) fn lower_space_point_query_operand(
         &mut self,
         descriptor: &SpaceLoweringDescriptor,
         value: MirOperand,

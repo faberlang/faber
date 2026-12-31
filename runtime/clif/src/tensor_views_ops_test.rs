@@ -2,14 +2,16 @@
 //! method-lift, and elementary map exports.
 
 use super::{
-    __faber_clif_v1_sparse_nonzero_count, __faber_clif_v1_tensor_arithmetic,
-    __faber_clif_v1_tensor_copy_into, __faber_clif_v1_tensor_create, __faber_clif_v1_tensor_expand,
-    __faber_clif_v1_tensor_flatten, __faber_clif_v1_tensor_from_flat, __faber_clif_v1_tensor_get,
+    __faber_clif_v1_compact_field_failure, __faber_clif_v1_sparse_nonzero_count,
+    __faber_clif_v1_tensor_arithmetic, __faber_clif_v1_tensor_copy_into,
+    __faber_clif_v1_tensor_create, __faber_clif_v1_tensor_expand, __faber_clif_v1_tensor_flatten,
+    __faber_clif_v1_tensor_from_flat, __faber_clif_v1_tensor_get,
     __faber_clif_v1_tensor_limes_builtin, __faber_clif_v1_tensor_map,
     __faber_clif_v1_tensor_materialize, __faber_clif_v1_tensor_method, __faber_clif_v1_tensor_rank,
     __faber_clif_v1_tensor_reshape, __faber_clif_v1_tensor_select, __faber_clif_v1_tensor_shape,
     __faber_clif_v1_tensor_shift, __faber_clif_v1_tensor_slice, __faber_clif_v1_tensor_slice_nd,
-    __faber_clif_v1_tensor_whole_eq, TAG_BOOL, TAG_FLOAT, TAG_FLOAT32, TAG_INT,
+    __faber_clif_v1_tensor_validate_compact_field, __faber_clif_v1_tensor_whole_eq, TAG_BOOL,
+    TAG_FLOAT, TAG_FLOAT32, TAG_INT,
 };
 use crate::{Arena, List, TAG_TENSOR, list_new_from, list_ref};
 
@@ -202,5 +204,129 @@ fn select_arithmetic_method_and_elementary_map_agree_with_jit_carrier_rules() {
             __faber_clif_v1_tensor_get(arena, dest, int_list(arena, &[1, 1])) as u64,
         );
         assert_eq!(cell, 17.5);
+    }
+}
+
+#[test]
+fn compact_field_validator_checks_reuse_zero_kind_length_and_overflow() {
+    let arena = arena();
+    let f32_buf = f32_tensor(arena, &[2], &[0.0, 30.5]);
+    let empty_buf = f32_tensor(arena, &[0], &[]);
+    let i64_buf = i64_tensor(arena, &[2], &[0, 30]);
+    let rank2_buf = f32_tensor(arena, &[1, 2], &[0.0, 30.5]);
+
+    // SAFETY: live arena and registered tensor handles.
+    unsafe {
+        // Zero-copy backing reuse: validator returns the exact same handle.
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, f32_buf, 0, 2, 4, 4),
+            f32_buf
+        );
+        // Valid zero in slot 0 reads back as 0.0 (not treated as hole/uninitialized).
+        assert_eq!(
+            f64::from_bits(
+                __faber_clif_v1_tensor_get(arena, f32_buf, int_list(arena, &[0])) as u64
+            ),
+            0.0
+        );
+        // Empty domain compact view (length 0) succeeds.
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, empty_buf, 0, 0, 4, 4),
+            empty_buf
+        );
+        // Matching i64 dense scalar view succeeds.
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, i64_buf, 3, 2, 8, 8),
+            i64_buf
+        );
+
+        // Mutating through the returned view handle updates the backing tensor directly.
+        super::__faber_clif_v1_tensor_set_index_unchecked(
+            arena,
+            f32_buf,
+            1,
+            99.25_f64.to_bits() as i64,
+        );
+        assert_eq!(
+            f64::from_bits(
+                __faber_clif_v1_tensor_get(arena, f32_buf, int_list(arena, &[1])) as u64
+            ),
+            99.25
+        );
+
+        // Refuse uninitialized/invalid handle (0 and bogus generation).
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, 0, 0, 2, 4, 4),
+            0
+        );
+        assert_ne!(__faber_clif_v1_compact_field_failure(arena), 0);
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, 0x00ff_ffff, 0, 2, 4, 4),
+            0
+        );
+        assert_ne!(__faber_clif_v1_compact_field_failure(arena), 0);
+
+        // Refuse wrong element kind (i64 tensor when f32 expected).
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, i64_buf, 0, 2, 4, 4),
+            0
+        );
+        assert_ne!(__faber_clif_v1_compact_field_failure(arena), 0);
+
+        // Refuse invalid length and rank != 1.
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, f32_buf, 0, 3, 4, 4),
+            0
+        );
+        assert_ne!(__faber_clif_v1_compact_field_failure(arena), 0);
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, rank2_buf, 0, 2, 4, 4),
+            0
+        );
+        assert_ne!(__faber_clif_v1_compact_field_failure(arena), 0);
+
+        // Refuse negative length, byte-count overflow, invalid element size, and bad alignment.
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, f32_buf, 0, -1, 4, 4),
+            0
+        );
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, f32_buf, 0, i64::MAX, 8, 8),
+            0
+        );
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, f32_buf, 0, 2, 0, 4),
+            0
+        );
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, f32_buf, 0, 2, 4, 3),
+            0
+        );
+
+        // Refuse invalid bool byte value (2).
+        let bad_bool_cells = [(TAG_BOOL, 0), (TAG_BOOL, 1)];
+        let bool_buf = __faber_clif_v1_tensor_from_flat(
+            arena,
+            list_new_from(arena, &bad_bool_cells),
+            int_list(arena, &[2]),
+            7,
+            TAG_BOOL,
+            0,
+            0,
+        );
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, bool_buf, 7, 2, 1, 1),
+            bool_buf
+        );
+        if let super::TensorSlot::Dense(tensor) = super::host(arena).slot(bool_buf) {
+            if let super::Cells::Bool(values, _) = &mut *tensor.cells.borrow_mut() {
+                values[1] = 2;
+            }
+        }
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, bool_buf, 7, 2, 1, 1),
+            0
+        );
+        assert_ne!(__faber_clif_v1_compact_field_failure(arena), 0);
     }
 }

@@ -556,6 +556,8 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(tensor_bytes, __faber_clif_v1_tensor_to_packed_bytes),
         sym!(tensor, __faber_clif_v1_tensor_from_flat),
         sym!(tensor, __faber_clif_v1_tensor_flat_failure),
+        sym!(tensor, __faber_clif_v1_tensor_validate_compact_field),
+        sym!(tensor, __faber_clif_v1_compact_field_failure),
         sym!(tensor, __faber_clif_v1_tensor_narrow_checked),
         sym!(tensor, __faber_clif_v1_tensor_store),
         sym!(tensor, __faber_clif_v1_tensor_narrow_failure),

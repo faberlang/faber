@@ -793,7 +793,27 @@ impl<'a> ClifCapability<'a> {
                 Type::Primitive(Primitive::Int | Primitive::Signed)
             ))
             .then(|| gap_not_yet!("interval", "interval value")),
-            Type::Field { .. } => Some(gap_not_yet!("field", "domain-indexed field")),
+            Type::Field {
+                domain,
+                element,
+                layout,
+            } => {
+                if *layout != radix_types::FieldLayout::Compact {
+                    Some(gap_not_yet!("masked_field", "masked domain-indexed field"))
+                } else if radix_types::compact_scalar_field_kind(self.types, *element).is_none() {
+                    Some(gap_not_yet!(
+                        "field_element",
+                        "domain-indexed field element"
+                    ))
+                } else if radix_types::space_mapping::is_mapping_ref(domain, self.types) {
+                    Some(gap_not_yet!(
+                        "field_mapping_domain",
+                        "mapping domain-indexed field"
+                    ))
+                } else {
+                    None
+                }
+            }
             Type::Vector(element, _) => self.type_gap(MirType::semantic(*element)),
             // Register matrices are row-major lists addressed by literal cells; a shape that is
             // not two literal axes has no list extent to lower.
@@ -1367,7 +1387,30 @@ impl<'a> ClifCapability<'a> {
             }
             _ => false,
         };
+        let compact_field_view = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && matches!(
+                        self.types.get(self.resolve_alias(
+                            self.types.peel_access_marker(conversion.source_ty.semantic_id()).1
+                        )),
+                        Type::Tensor(_, _)
+                    )
+                    && matches!(
+                        self.types.get(self.resolve_alias(
+                            self.types.peel_access_marker(conversion.target_ty.semantic_id()).1
+                        )),
+                        Type::Field {
+                            domain,
+                            element,
+                            layout: radix_types::FieldLayout::Compact,
+                        } if radix_types::compact_scalar_field_kind(self.types, *element).is_some()
+                            && !radix_types::space_mapping::is_mapping_ref(domain, self.types)
+                    )
+        );
         matrix
+            || compact_field_view
             || renders_text
             || sermo_materialization
             || numeric

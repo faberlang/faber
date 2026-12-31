@@ -61,6 +61,8 @@ mod bytes;
 mod channel;
 /// Collection, tensor, and rectangular-literal conversions.
 mod collection;
+/// Compact domain-indexed scalar field view conversions (`#4442`).
+mod field;
 
 // Stable refusal labels owned by this module. Diagnostics carry an `issue`
 // argument for locale rendering and structured assertions; delegated checks
@@ -1700,6 +1702,16 @@ impl TypeChecker<'_> {
         }
         if let Some(result_ty) = self.check_collection_family_rows(
             source,
+            source_ty,
+            target_resolved,
+            target_carrier,
+            params,
+            recovery.as_deref_mut(),
+            span,
+        ) {
+            return result_ty;
+        }
+        if let Some(result_ty) = self.check_compact_field_conversion(
             source_ty,
             target_resolved,
             target_carrier,
