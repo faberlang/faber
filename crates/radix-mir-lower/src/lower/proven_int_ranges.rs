@@ -50,6 +50,9 @@ pub(in crate::lower) struct ShapeLoweringFacts {
         FxHashMap<radix_hir::HirId, radix_hir::shape_obligations::PointStoreObligation>,
     /// Checked domain-to-layout translation facts for field index reads/writes (`#4441`).
     pub(in crate::lower) field_accesses: FxHashMap<radix_hir::HirId, radix_hir::shape_obligations::FieldAccessFact>,
+    /// Verified lane-to-storage disjointness proofs for field accesses inside
+    /// `thread lane` loops (`#4458`).
+    pub(in crate::lower) field_lane_proofs: FxHashMap<radix_hir::HirId, radix_hir::shape_obligations::FieldLaneProof>,
 }
 
 impl ShapeLoweringFacts {
@@ -68,6 +71,7 @@ impl ShapeLoweringFacts {
             exact_host_locals: obligations.exact_host_locals.clone(),
             point_membership_checks: obligations.point_membership_checks.clone(),
             field_accesses: obligations.field_accesses.clone(),
+            field_lane_proofs: obligations.field_lane_proofs.clone(),
         }
     }
 }

@@ -41,12 +41,12 @@ mod calls;
 mod ends;
 mod ownership;
 
-#[cfg(test)]
-use ownership::RowOwnership;
 #[doc(hidden)]
 pub use ownership::WrittenAccesses;
 use ownership::{
-    InterleavedContext, classify_row, lane_invariant, lane_terms_only, read_in_certified_row,
+    FieldAccessInfo, FieldStorageUnit, FieldWriteVerdict, InterleavedContext, RowOwnership,
+    classify_field_lane_write, classify_row, field_storage_unit, lane_invariant, lane_terms_only,
+    read_in_certified_field, read_in_certified_row,
 };
 
 use crate::{SemanticError, SemanticErrorKind, Type, TypeId, TypeTable};
@@ -685,6 +685,23 @@ impl Aliases {
                 entries: None,
                 ..
             } => self.facts(inner, types, interner),
+            // Zero-copy field views (`tensor<T, [N]> ↦ field<D, T>`) share their
+            // backing tensor's storage root so aliased views collide under the
+            // same root (`#4458`).
+            HirExpressionKind::Conversion {
+                source,
+                target: HirConversionTarget::Type(target),
+                route: None,
+                recovery: None,
+                implicit: None,
+                ..
+            } if matches!(
+                types.get(types.peel_access_marker(*target).1),
+                Type::Field { .. }
+            ) =>
+            {
+                self.facts(source, types, interner)
+            }
             // A range bracket names its base storage through the kept window, so a store
             // through it (`scratch[[0 ‥ 8]][[2]] ← x`) proves the same address as a direct
             // base store. A view this model cannot express stays unknown, refusing the write.
@@ -841,7 +858,7 @@ fn param_root(
     shared: &mut Option<Root>,
 ) -> Option<Root> {
     let (_, inner) = types.peel_access_marker(param.ty);
-    if !matches!(types.get(inner), Type::Tensor(_, _)) {
+    if !matches!(types.get(inner), Type::Tensor(_, _) | Type::Field { .. }) {
         return None;
     }
     let own = matches!(param.mode, HirParamMode::From) || types.is_own_view(param.ty);
@@ -1051,7 +1068,8 @@ fn is_aggregate(
     types.binds_by_sharing(ty)
         || matches!(
             types.get(ty),
-            Type::Struct(_)
+            Type::Field { .. }
+                | Type::Struct(_)
                 | Type::Interface(_)
                 | Type::Applied(..)
                 | Type::Param(_)
@@ -1816,10 +1834,71 @@ struct LoopCtx {
     owned: FxHashSet<DefId>,
     /// Provenance of the element source, used to compare writes against the implicit fetch.
     source: Facts,
+    /// When this lane iterates over a `spatium` domain, its point binder and domain identity.
+    space_binder: Option<(DefId, radix_types::SpaceRef)>,
+}
+
+/// Resolve a `SpaceRef` directly from a loop source expression (named or specialized).
+fn space_ref_from_source(
+    source: &HirExpression,
+    types: &TypeTable,
+) -> Option<radix_types::SpaceRef> {
+    if let HirExpressionKind::SpaceSpecialize { space } = &source.kind {
+        return space.to_space_ref();
+    }
+    let mut ty = types.peel_access_marker(source.ty?).1;
+    loop {
+        match types.get(ty) {
+            Type::Alias(_, inner) => ty = types.peel_access_marker(*inner).1,
+            Type::Space(def) => return Some(radix_types::SpaceRef::Named(*def)),
+            _ => return None,
+        }
+    }
+}
+
+/// Whether `ty` refers to a `spatium` domain value (immutable metadata, not mutable storage).
+fn is_space_object(ty: Option<TypeId>, types: &TypeTable) -> bool {
+    let Some(ty) = ty else {
+        return false;
+    };
+    let mut current = types.peel_access_marker(ty).1;
+    loop {
+        match types.get(current) {
+            Type::Alias(_, inner) => current = types.peel_access_marker(*inner).1,
+            Type::Space(_) => return true,
+            _ => return false,
+        }
+    }
+}
+
+/// Extract static domain/layout/element metadata when `ty` is a `Type::Field`.
+fn field_access_info(ty: Option<TypeId>, types: &TypeTable) -> Option<FieldAccessInfo> {
+    let mut current = types.peel_access_marker(ty?).1;
+    loop {
+        match types.get(current) {
+            Type::Alias(_, inner) => current = types.peel_access_marker(*inner).1,
+            Type::Field {
+                domain,
+                element,
+                layout,
+            } => {
+                return Some(FieldAccessInfo {
+                    field_domain: domain.clone(),
+                    layout: *layout,
+                    element: *element,
+                });
+            }
+            _ => return None,
+        }
+    }
 }
 
 /// One access snapshot; later checks must use the loop/range context at the access, not at exit.
 struct Access {
+    /// Source HIR node ID of the index expression, when known (used for `FieldLaneProof` keys).
+    hir_id: Option<radix_hir::HirId>,
+    /// Field metadata when this access indexes a `Type::Field`.
+    field_info: Option<FieldAccessInfo>,
     /// Possible backing roots, already substituted through any helper-call frame.
     facts: Facts,
     /// Components in caller terms before view transforms. `None` includes a whole-storage read
@@ -2029,6 +2108,8 @@ impl BodyProof<'_> {
     /// View-to-storage mapping waits until each possible root is considered separately.
     fn push_access(
         &mut self,
+        hir_id: Option<radix_hir::HirId>,
+        field_info: Option<FieldAccessInfo>,
         facts: Facts,
         coords: Option<Vec<Coordinate>>,
         write: bool,
@@ -2056,6 +2137,8 @@ impl BodyProof<'_> {
             }
         });
         self.accesses.push(Access {
+            hir_id,
+            field_info,
             facts,
             coords,
             write,
@@ -2078,7 +2161,7 @@ impl BodyProof<'_> {
     /// coordinates, even when the binder is unused.
     fn fetch(&mut self, source: &HirExpression, coords: Vec<Coordinate>) {
         let facts = self.facts_of(source);
-        self.push_access(facts, Some(coords), false, source.span);
+        self.push_access(None, None, facts, Some(coords), false, source.span);
     }
 
     /// A nested `filum` loop composes its coordinates after the enclosing
@@ -2224,10 +2307,12 @@ impl BodyProof<'_> {
         let mut owned = Owned::default();
         owned.visit_block(body);
         owned.defs.insert(binding);
+        let space_binder = space_ref_from_source(source, self.types).map(|space| (binding, space));
         self.loops.push(LoopCtx {
             coords,
             owned: owned.defs,
             source: self.facts_of(source),
+            space_binder,
         });
         self.stack.push(self.loops.len() - 1);
     }
@@ -2253,14 +2338,20 @@ impl BodyProof<'_> {
     /// Record a storage operation; no index is a whole-value access, not the lane's own index.
     fn access(
         &mut self,
+        hir_id: Option<radix_hir::HirId>,
         object: &HirExpression,
         index: Option<&HirExpression>,
         write: bool,
         span: Span,
     ) {
         let facts = self.facts_of(object);
+        let field_info = if index.is_some() {
+            field_access_info(object.ty, self.types)
+        } else {
+            None
+        };
         let coords = index.and_then(|index| coordinates(self.current(), index));
-        self.push_access(facts, coords, write, span);
+        self.push_access(hir_id, field_info, facts, coords, write, span);
     }
 
     /// Visit address construction for nested indices/effects without a spurious whole-value read.
@@ -2285,7 +2376,7 @@ impl BodyProof<'_> {
             HirExpressionKind::Index(object, index) => {
                 // Record the store once; address construction may still contain reads of other
                 // indexed storage, and evaluating the index may itself have effects.
-                self.access(object, Some(index), true, target.span);
+                self.access(Some(target.id), object, Some(index), true, target.span);
                 self.receiver(object);
                 self.visit_expr(index);
             }
@@ -2342,10 +2433,22 @@ impl BodyProof<'_> {
         };
         match id {
             Some(radix_intrinsics::IntrinsicId::Get) if args.len() == 1 => {
-                self.access(receiver, Some(&args[0].expr), false, expr.span);
+                self.access(
+                    Some(expr.id),
+                    receiver,
+                    Some(&args[0].expr),
+                    false,
+                    expr.span,
+                );
             }
             Some(radix_intrinsics::IntrinsicId::Set) if args.len() == 2 => {
-                self.access(receiver, Some(&args[0].expr), true, expr.span);
+                self.access(
+                    Some(expr.id),
+                    receiver,
+                    Some(&args[0].expr),
+                    true,
+                    expr.span,
+                );
             }
             Some(
                 radix_intrinsics::IntrinsicId::Transpose
@@ -2446,10 +2549,12 @@ impl HirVisitor for BodyProof<'_> {
                 // A component of a register-class value is no storage access,
                 // nor is an element of a fixed-array field of a record: the
                 // array is part of the record's own bytes, read as a value.
+                // Domain lookups (`D[k]`) read immutable space metadata, not storage.
                 if !is_register_value(object.ty, self.types)
                     && !is_record_array_field(object, self.types)
+                    && !is_space_object(object.ty, self.types)
                 {
-                    self.access(object, Some(index), false, expr.span);
+                    self.access(Some(expr.id), object, Some(index), false, expr.span);
                 }
                 self.receiver(object);
                 self.visit_expr(index);
@@ -2457,7 +2562,7 @@ impl HirVisitor for BodyProof<'_> {
             HirExpressionKind::Path(_) | HirExpressionKind::Field(_, _)
                 if !self.scope.reads.suppressed() && self.is_storage(expr.ty) =>
             {
-                self.access(expr, None, false, expr.span);
+                self.access(Some(expr.id), expr, None, false, expr.span);
                 if let HirExpressionKind::Field(object, _) = &expr.kind {
                     self.receiver(object);
                 }
@@ -2740,7 +2845,12 @@ struct ProveInput<'a, 'm> {
     numeric_params: &'a FxHashMap<Symbol, radix_syntax::NumericParamKind>,
 }
 
-fn prove(input: ProveInput<'_, '_>) -> Vec<SemanticError> {
+fn prove(
+    input: ProveInput<'_, '_>,
+) -> (
+    Vec<SemanticError>,
+    FxHashMap<radix_hir::HirId, radix_hir::shape_obligations::FieldLaneProof>,
+) {
     let mut proof = BodyProof::new(
         input.aliases,
         input.module,
@@ -2750,9 +2860,9 @@ fn prove(input: ProveInput<'_, '_>) -> Vec<SemanticError> {
         ISSUE,
     );
     collect_accesses(&mut proof, &input);
-    let writes = discover_writes(&mut proof, &input);
-    validate_reads(&mut proof, &writes);
-    proof.errors
+    let (writes, mut field_lane_proofs) = discover_writes(&mut proof, &input);
+    validate_reads(&mut proof, &writes, &mut field_lane_proofs);
+    (proof.errors, field_lane_proofs)
 }
 
 fn collect_accesses(proof: &mut BodyProof<'_>, input: &ProveInput<'_, '_>) {
@@ -2848,7 +2958,10 @@ fn collect_accesses(proof: &mut BodyProof<'_>, input: &ProveInput<'_, '_>) {
 fn discover_writes(
     proof: &mut BodyProof<'_>,
     input: &ProveInput<'_, '_>,
-) -> FxHashMap<Root, WrittenAccesses> {
+) -> (
+    FxHashMap<Root, WrittenAccesses>,
+    FxHashMap<radix_hir::HirId, radix_hir::shape_obligations::FieldLaneProof>,
+) {
     let ProveInput {
         source,
         aliases,
@@ -2858,8 +2971,18 @@ fn discover_writes(
     // Discover every shared write before checking reads: a read can precede a conflicting store,
     // or sit in a different branch, and still interfere with another concurrently running lane.
     let mut writes: FxHashMap<Root, WrittenAccesses> = FxHashMap::default();
+    let mut field_write_candidates: Vec<(
+        Root,
+        radix_hir::HirId,
+        radix_hir::shape_obligations::FieldLaneProof,
+    )> = Vec::new();
+    let mut invalid_field_hirs: FxHashSet<radix_hir::HirId> = FxHashSet::default();
+    let mut conflicted_roots: FxHashSet<Root> = FxHashSet::default();
     for access in proof.accesses.iter().filter(|a| a.write) {
         if access.facts.unknown || access.facts.storage.is_empty() {
+            if let Some(hir_id) = access.hir_id {
+                invalid_field_hirs.insert(hir_id);
+            }
             proof
                 .errors
                 .push(issue(ISSUE, access.span, "unknown_storage_identity"));
@@ -2873,6 +2996,63 @@ fn discover_writes(
                 .coords
                 .clone()
                 .and_then(|coords| mapped(storage, coords));
+            if let Some(field_info) = access.field_info.as_ref() {
+                let (ownership, valid, packed_conflict) = match classify_field_lane_write(
+                    &proof.loops,
+                    access,
+                    field_info,
+                    physical.as_deref(),
+                    types,
+                ) {
+                    FieldWriteVerdict::Certified(cert) => {
+                        if let Some(hir_id) = access.hir_id {
+                            field_write_candidates.push((
+                                storage.root,
+                                hir_id,
+                                cert.to_hir_proof(true),
+                            ));
+                        }
+                        (Some(RowOwnership::FieldKey(cert)), true, false)
+                    }
+                    FieldWriteVerdict::PackedWordConflict => (None, false, true),
+                    FieldWriteVerdict::NotOwnCoordinate => (None, false, false),
+                };
+                if packed_conflict {
+                    if let Some(hir_id) = access.hir_id {
+                        invalid_field_hirs.insert(hir_id);
+                    }
+                    conflicted_roots.insert(storage.root);
+                    proof
+                        .errors
+                        .push(issue(ISSUE, access.span, "packed_word_rmw_conflict"));
+                } else if !valid {
+                    if let Some(hir_id) = access.hir_id {
+                        invalid_field_hirs.insert(hir_id);
+                    }
+                    conflicted_roots.insert(storage.root);
+                    proof
+                        .errors
+                        .push(issue(ISSUE, access.span, "write_not_own_coordinate"));
+                }
+                if let Some(physical) = physical {
+                    let writes_for_root = writes.entry(storage.root).or_default();
+                    if writes_for_root.record(physical, ownership, None) {
+                        if let Some(hir_id) = access.hir_id {
+                            invalid_field_hirs.insert(hir_id);
+                        }
+                        conflicted_roots.insert(storage.root);
+                        proof.errors.push(issue(
+                            ISSUE,
+                            access.span,
+                            "inconsistent_written_coordinate",
+                        ));
+                    }
+                } else if let Some(hir_id) = access.hir_id {
+                    invalid_field_hirs.insert(hir_id);
+                    conflicted_roots.insert(storage.root);
+                }
+                continue;
+            }
             // Components every lane shares do not tell lanes apart; within the
             // remaining components, lane-invariant offsets shift every lane by
             // the same amount (preserving injectivity), so the lane-varying
@@ -2985,6 +3165,7 @@ fn discover_writes(
             if let Some(physical) = physical {
                 let writes_for_root = writes.entry(storage.root).or_default();
                 if writes_for_root.record(physical, ownership, lane_permutation) {
+                    conflicted_roots.insert(storage.root);
                     proof
                         .errors
                         .push(issue(ISSUE, access.span, "inconsistent_written_coordinate"));
@@ -3006,24 +3187,73 @@ fn discover_writes(
                 .push(issue(ISSUE, span, "write_not_own_coordinate"));
         }
     }
-    writes
+    let mut field_lane_proofs = FxHashMap::default();
+    for (root, hir_id, lane_proof) in field_write_candidates {
+        if invalid_field_hirs.contains(&hir_id) || conflicted_roots.contains(&root) {
+            continue;
+        }
+        if matches!(
+            writes.get(&root).and_then(|w| w.ownership.as_ref()),
+            Some(RowOwnership::FieldKey(_))
+        ) {
+            field_lane_proofs.insert(hir_id, lane_proof);
+        }
+    }
+    (writes, field_lane_proofs)
 }
 
-fn validate_reads(proof: &mut BodyProof<'_>, writes: &FxHashMap<Root, WrittenAccesses>) {
+fn validate_reads(
+    proof: &mut BodyProof<'_>,
+    writes: &FxHashMap<Root, WrittenAccesses>,
+    field_lane_proofs: &mut FxHashMap<
+        radix_hir::HirId,
+        radix_hir::shape_obligations::FieldLaneProof,
+    >,
+) {
     // With no shared writes, unknown read provenance cannot introduce a read/write conflict.
     // Once a shared root is written, all reads of that root must agree with its recorded address;
     // reads used as counted-loop bounds are stricter because they select lane control flow.
     for access in proof.accesses.iter().filter(|a| !a.write) {
+        let mut field_read_ok = access.field_info.is_some()
+            && !access.facts.unknown
+            && !access.facts.storage.is_empty();
         if writes.is_empty() {
+            if field_read_ok
+                && let Some(field_info) = access.field_info.as_ref()
+                && let Some(hir_id) = access.hir_id
+                && let Some((_, loop_domain)) = proof
+                    .loops
+                    .get(access.owner)
+                    .and_then(|ctx| ctx.space_binder.as_ref())
+            {
+                let (independent_element, packed_bits) =
+                    match field_storage_unit(proof.types, field_info.element) {
+                        FieldStorageUnit::IndependentElement => (true, None),
+                        FieldStorageUnit::PackedWordRmw { bits } => (false, Some(bits)),
+                    };
+                field_lane_proofs.insert(
+                    hir_id,
+                    radix_hir::shape_obligations::FieldLaneProof {
+                        loop_domain: loop_domain.clone(),
+                        field_domain: field_info.field_domain.clone(),
+                        layout: field_info.layout,
+                        is_write: false,
+                        independent_element,
+                        packed_bits,
+                    },
+                );
+            }
             continue;
         }
         if access.facts.unknown || access.facts.storage.is_empty() {
+            field_read_ok = false;
             proof
                 .errors
                 .push(issue(ISSUE, access.span, "unknown_read_storage_identity"));
         }
         for storage in &access.facts.storage {
             if access.bound && writes.contains_key(&storage.root) {
+                field_read_ok = false;
                 proof
                     .errors
                     .push(issue(ISSUE, access.span, "written_storage_neighbor_read"));
@@ -3034,6 +3264,29 @@ fn validate_reads(proof: &mut BodyProof<'_>, writes: &FxHashMap<Root, WrittenAcc
                     .coords
                     .clone()
                     .and_then(|coords| mapped(storage, coords));
+                if let Some(RowOwnership::FieldKey(cert)) = &written.ownership {
+                    // For a field-certified written root, NEVER fall back to raw
+                    // `written.coordinates.contains(physical)`: a raw backing read
+                    // (`buf[p]`) or shifted view read (`other_view[p]`) shares the
+                    // same root and must fail closed.
+                    if !read_in_certified_field(
+                        cert,
+                        access.field_info.as_ref(),
+                        physical.as_deref(),
+                        proof.types,
+                    ) {
+                        field_read_ok = false;
+                        proof.errors.push(issue(
+                            ISSUE,
+                            access.span,
+                            "written_storage_neighbor_read",
+                        ));
+                    }
+                    continue;
+                }
+                if access.field_info.is_some() {
+                    field_read_ok = false;
+                }
                 let recorded = physical
                     .as_ref()
                     .is_some_and(|physical| written.coordinates.contains(physical));
@@ -3056,11 +3309,37 @@ fn validate_reads(proof: &mut BodyProof<'_>, writes: &FxHashMap<Root, WrittenAcc
                         })
                     });
                 if !recorded && !certified {
+                    field_read_ok = false;
                     proof
                         .errors
                         .push(issue(ISSUE, access.span, "written_storage_neighbor_read"));
                 }
             }
+        }
+        if field_read_ok
+            && let Some(field_info) = access.field_info.as_ref()
+            && let Some(hir_id) = access.hir_id
+            && let Some((_, loop_domain)) = proof
+                .loops
+                .get(access.owner)
+                .and_then(|ctx| ctx.space_binder.as_ref())
+        {
+            let (independent_element, packed_bits) =
+                match field_storage_unit(proof.types, field_info.element) {
+                    FieldStorageUnit::IndependentElement => (true, None),
+                    FieldStorageUnit::PackedWordRmw { bits } => (false, Some(bits)),
+                };
+            field_lane_proofs.insert(
+                hir_id,
+                radix_hir::shape_obligations::FieldLaneProof {
+                    loop_domain: loop_domain.clone(),
+                    field_domain: field_info.field_domain.clone(),
+                    layout: field_info.layout,
+                    is_write: false,
+                    independent_element,
+                    packed_bits,
+                },
+            );
         }
     }
 }
@@ -3083,6 +3362,8 @@ struct Loops<'a> {
     numeric_params: &'a FxHashMap<Symbol, radix_syntax::NumericParamKind>,
     /// Independence findings for each nest, followed by that nest's statement-exit findings.
     errors: Vec<SemanticError>,
+    /// Verified lane-to-storage disjointness proofs for field accesses (`#4458`).
+    field_lane_proofs: FxHashMap<radix_hir::HirId, radix_hir::shape_obligations::FieldLaneProof>,
 }
 impl HirVisitor for Loops<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
@@ -3115,7 +3396,7 @@ impl HirVisitor for Loops<'_> {
             lockstep
         {
             let extra_bindings: Vec<DefId> = bindings[1..].iter().map(|(def, _)| *def).collect();
-            self.errors.extend(prove(ProveInput {
+            let (errors, proofs) = prove(ProveInput {
                 body,
                 source: &sources[0],
                 aligned: &sources[1..],
@@ -3130,7 +3411,9 @@ impl HirVisitor for Loops<'_> {
                 types: self.types,
                 interner: self.interner,
                 numeric_params: self.numeric_params,
-            }));
+            });
+            self.errors.extend(errors);
+            self.field_lane_proofs.extend(proofs);
             let mut ends = ends::Ends::for_lane(expr.id, filum.domain);
             ends.visit_block(body);
             self.errors.extend(ends.errors);
@@ -3145,7 +3428,7 @@ impl HirVisitor for Loops<'_> {
             ..
         } = &expr.kind
         {
-            self.errors.extend(prove(ProveInput {
+            let (errors, proofs) = prove(ProveInput {
                 body,
                 source: iter,
                 aligned: &[],
@@ -3160,7 +3443,9 @@ impl HirVisitor for Loops<'_> {
                 types: self.types,
                 interner: self.interner,
                 numeric_params: self.numeric_params,
-            }));
+            });
+            self.errors.extend(errors);
+            self.field_lane_proofs.extend(proofs);
             let mut ends = ends::Ends::for_lane(expr.id, filum.domain);
             ends.visit_block(body);
             self.errors.extend(ends.errors);
@@ -3205,6 +3490,8 @@ struct Scopes<'a> {
     interner: &'a Interner,
     /// Body findings in declaration/entry traversal order; none of these are warnings.
     errors: Vec<SemanticError>,
+    /// Verified lane-to-storage disjointness proofs for field accesses (`#4458`).
+    field_lane_proofs: FxHashMap<radix_hir::HirId, radix_hir::shape_obligations::FieldLaneProof>,
 }
 impl Scopes<'_> {
     /// Build flow-insensitive aliases once for a relevant body, then check lane nests and helper
@@ -3241,9 +3528,11 @@ impl Scopes<'_> {
             interner: self.interner,
             numeric_params,
             errors: Vec::new(),
+            field_lane_proofs: FxHashMap::default(),
         };
         loops.visit_block(body);
         self.errors.extend(loops.errors);
+        self.field_lane_proofs.extend(loops.field_lane_proofs);
         self.errors.extend(calls::reduction_term_errors(
             body,
             &aliases,
@@ -3483,7 +3772,27 @@ impl HirVisitor for NestedGroups {
     }
 }
 
+/// Output of [`check_with_proofs`]: diagnostics plus verified field-lane
+/// disjointness proofs carried forward into MIR lowering (`#4458`).
+pub struct ThreadIndependenceReport {
+    pub errors: Vec<SemanticError>,
+    pub field_lane_proofs:
+        FxHashMap<radix_hir::HirId, radix_hir::shape_obligations::FieldLaneProof>,
+}
+
 pub fn check_with_resolver(
+    hir: &HirModule,
+    types: &TypeTable,
+    interner: &Interner,
+    target: Target,
+    resolver: Option<&crate::scope::Resolver>,
+    lanes: Option<&crate::RadixLaneMetadata>,
+    edge_policies: Option<&radix_hir::TensorEdgePolicyTable>,
+) -> Vec<SemanticError> {
+    check_with_proofs(hir, types, interner, target, resolver, lanes, edge_policies).errors
+}
+
+pub fn check_with_proofs(
     hir: &HirModule,
     types: &TypeTable,
     interner: &Interner,
@@ -3491,11 +3800,14 @@ pub fn check_with_resolver(
     resolver: Option<&crate::scope::Resolver>,
     lanes: Option<&crate::RadixLaneMetadata>,
     edge_policies: Option<&radix_hir::TensorEdgePolicyTable>,
-) -> Vec<SemanticError> {
+) -> ThreadIndependenceReport {
     let mut nested_groups = NestedGroups::default();
     nested_groups.visit_program(hir);
     if !nested_groups.errors.is_empty() {
-        return nested_groups.errors;
+        return ThreadIndependenceReport {
+            errors: nested_groups.errors,
+            field_lane_proofs: FxHashMap::default(),
+        };
     }
     let mut module = Module::build_with_resolver(hir, types, interner, resolver, edge_policies);
     if let Some(lanes) = lanes {
@@ -3510,6 +3822,7 @@ pub fn check_with_resolver(
         types,
         interner,
         errors: Vec::new(),
+        field_lane_proofs: FxHashMap::default(),
     };
     for item in &hir.items {
         scopes.visit_item(item);
@@ -3520,7 +3833,10 @@ pub fn check_with_resolver(
     let mut thread_returns = ThreadReturns::default();
     thread_returns.visit_program(hir);
     scopes.errors.extend(thread_returns.errors);
-    scopes.errors
+    ThreadIndependenceReport {
+        errors: scopes.errors,
+        field_lane_proofs: scopes.field_lane_proofs,
+    }
 }
 
 #[cfg(test)]

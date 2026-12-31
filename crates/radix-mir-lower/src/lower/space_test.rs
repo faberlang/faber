@@ -5227,3 +5227,85 @@ fn bad(point<Rel> r, point<Rel> s) → unsigned {
         "expected MirError::not_yet for over-budget relation composition, got: {err:?}"
     );
 }
+
+#[test]
+fn field_lane_proof_carries_through_mir_lowering_for_filtered_subset() {
+    let source = r#"
+space Worker { axis u32 id ∈ [10, 20, 30, 40] }
+space Senior = Worker { without id ≡ 20 }
+fn update_senior(field<Worker, f32> prev, mut field<Worker, f32> dst) {
+    for from Senior thread lane let p {
+        dst[p] ← prev[p]
+    }
+}
+fn run_update() {
+    let tensor<f32, [4]> src_buf ← [10.0, 20.0, 30.0, 40.0] ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> dst_buf ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    do {
+        let field<Worker, f32> prev ← src_buf ↦ field<Worker, f32>
+        mut field<Worker, f32> dst ← dst_buf ↦ field<Worker, f32>
+        update_senior(prev, mut dst)
+        assert dst[Worker[0]] ≡ 10.0
+        assert dst[Worker[1]] ≡ 2.0
+        assert dst[Worker[2]] ≡ 30.0
+        assert dst[Worker[3]] ≡ 40.0
+    } catch err {
+        assert false
+    }
+}
+"#;
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("en locale pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "parse failed: {:?}", parsed.errors);
+    let program = parsed.program.as_ref().expect("parsed program");
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
+    assert!(analysis.success(), "semantic failed: {:?}", analysis.diagnostics);
+    assert_eq!(
+        analysis.shape_obligations.field_lane_proofs.len(),
+        2,
+        "expected write + gather read field lane proofs: {:?}",
+        analysis.shape_obligations.field_lane_proofs
+    );
+    let unit = lower_source_to_mir(source);
+    let update_fn = find_mir_function(&unit, "update_senior");
+    let has_get = update_fn.blocks.iter().any(|b| {
+        b.statements.iter().any(|s| {
+            matches!(
+                &s.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorGet)
+            )
+        })
+    });
+    let has_set = update_fn.blocks.iter().any(|b| {
+        b.statements.iter().any(|s| {
+            matches!(
+                &s.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorSet)
+            )
+        })
+    });
+    assert!(has_get, "expected TensorGet for field gather read in update_senior");
+    assert!(has_set, "expected TensorSet for field write in update_senior");
+    let run_fn = find_mir_function(&unit, "run_update");
+    let calls_update = |callee: &MirCallee| match callee {
+        MirCallee::Function(id) => *id == update_fn.id,
+        MirCallee::Definition { source, .. } => Some(*source) == update_fn.source,
+        _ => false,
+    };
+    assert!(
+        run_fn.blocks.iter().any(|b| {
+            b.statements
+                .iter()
+                .any(|s| matches!(&s.kind, MirStatementKind::Call { callee, .. } if calls_update(callee)))
+                || matches!(
+                    &b.terminator.kind,
+                    MirTerminatorKind::TryCall { callee, .. } if calls_update(callee)
+                )
+        }),
+        "expected run_update to call update_senior"
+    );
+}

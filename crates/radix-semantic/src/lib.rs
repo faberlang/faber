@@ -778,7 +778,7 @@ pub fn analyze_with_cli(
         }
     }
     if !diagnostics.iter().any(SemanticError::is_error) {
-        diagnostics.extend(passes::thread_independence::check_with_resolver(
+        let report = passes::thread_independence::check_with_proofs(
             proof_hir.as_ref().unwrap_or(&hir),
             &types,
             interner,
@@ -786,7 +786,9 @@ pub fn analyze_with_cli(
             Some(&resolver),
             Some(&radix_lanes),
             Some(&tensor_edge_policies),
-        ));
+        );
+        diagnostics.extend(report.errors);
+        shape_obligations.field_lane_proofs = report.field_lane_proofs;
     }
     // Module constant evaluation needs finished types and must replace
     // initializers before later passes or backends consume them. Ordinary

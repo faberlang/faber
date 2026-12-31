@@ -63,6 +63,28 @@ pub struct FieldAccessFact {
     pub translated_address: Option<radix_types::FieldAddress>,
 }
 
+/// Proven lane-to-storage disjointness certificate for a field access inside
+/// a `thread lane` loop (`#4458`).
+///
+/// Carries only domain/layout metadata and physical write-unit evidence — never
+/// live backing handles or pointers (`#4445`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldLaneProof {
+    /// Iteration domain of the enclosing `thread lane` space loop.
+    pub loop_domain: SpaceRef,
+    /// Receiving field domain (`field<field_domain, T, via layout>`).
+    pub field_domain: SpaceRef,
+    /// Static backing layout (`Compact` vs `Masked`).
+    pub layout: radix_types::FieldLayout,
+    /// `true` when the access is a proven-disjoint lane write.
+    pub is_write: bool,
+    /// `true` when each element occupies an independent physical storage cell;
+    /// `false` for bit-packed storage proven to touch distinct 32-bit words.
+    pub independent_element: bool,
+    /// Element bit width for packed storage, or `None` for independent cells.
+    pub packed_bits: Option<u8>,
+}
+
 /// Equality required between two dimension expressions at a runtime boundary.
 ///
 /// Both IDs must belong to the accompanying type table's index arena. This is an obligation,
@@ -191,4 +213,11 @@ pub struct ShapeObligationTable {
     ///
     /// Consumed by field lowering (`#4442`); wire decode leaves this empty.
     pub field_accesses: FxHashMap<HirId, FieldAccessFact>,
+    /// Lane-to-storage disjointness proofs for field accesses inside `thread lane`
+    /// loops, keyed by the `Index` expression's `HirId` (`#4458`).
+    ///
+    /// Populated by `thread_independence` and carried into MIR lowering while
+    /// device session ABI binding remains deferred to `#4459`. Wire decode leaves
+    /// this empty.
+    pub field_lane_proofs: FxHashMap<HirId, FieldLaneProof>,
 }

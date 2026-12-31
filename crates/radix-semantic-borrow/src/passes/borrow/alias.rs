@@ -315,6 +315,9 @@ impl BorrowChecker<'_> {
         &mut self,
         init: &HirExpression,
     ) -> (Option<PlaceKey>, Vec<PlaceKey>) {
+        // Zero-copy field view conversions (`tensor<T, [N]> ↦ field<D, T>`)
+        // share their source tensor's backing storage root (`#4458`).
+        let init = self.unwrap_field_view_conversion(init);
         let element_storage = self
             .element_read_root_def_id(init)
             .map(|root| self.element_storage_names(root))
@@ -335,6 +338,31 @@ impl BorrowChecker<'_> {
             sources.into_iter().map(|id| (id, Vec::new())).collect()
         };
         (place, sources)
+    }
+
+    /// Unwrap zero-copy `↦ field<...>` view conversions so field views retain
+    /// alias provenance to their backing tensor storage.
+    pub(super) fn unwrap_field_view_conversion<'e>(
+        &self,
+        mut expr: &'e HirExpression,
+    ) -> &'e HirExpression {
+        while let HirExpressionKind::Conversion {
+            source,
+            target: radix_hir::HirConversionTarget::Type(target),
+            route: None,
+            recovery: None,
+            implicit: None,
+            ..
+        } = &expr.kind
+        {
+            let (_, inner) = self.types.peel_access_marker(*target);
+            if matches!(self.types.get(inner), Type::Field { .. }) {
+                expr = source;
+            } else {
+                break;
+            }
+        }
+        expr
     }
 
     /// Expand `sources` through existing `bind_alias_roots` and merge into `local`'s row.
