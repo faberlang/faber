@@ -20,7 +20,7 @@ use super::{
     LaneParamTable, NarrowSlots, ScopeTransitionError, SlotExemptions, TensorEntryPolicy,
     TerminatorEdgeDecision, TerminatorEdgeKind, ThrowChannel, WholeTensorShiftSlots,
 };
-use crate::device::result_aggregation::ResultAggregationSlots;
+use crate::device::ResultAggregationSlots;
 use crate::device::safe::dead_artifact::FoldArtifactSlots;
 use crate::device::safe::dead_const_copy::DeadConstCopySlots;
 use crate::device::safe::{

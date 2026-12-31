@@ -26,7 +26,7 @@ use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use handroll::{FxHashMap, FxHashSet};
-use radix_mir::MirFunctionId;
+use radix_mir_core::MirFunctionId;
 
 use super::{Decline, ProgramInput, cranelift_error, lower_module, lower_module_entries};
 

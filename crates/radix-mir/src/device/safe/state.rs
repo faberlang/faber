@@ -18,7 +18,7 @@ use super::{
     SHAPE_ASYNC_GENERATOR_DEVICE_FN, SHAPE_DEVICE_MULTI_BLOCK_CFG, SHAPE_FAILABLE_DEVICE_FN,
     SHAPE_RETURN_ERROR_DEVICE_TERMINATOR, SHAPE_TRY_CALL, SLUG_ABI, SLUG_LAYOUT, SLUG_POLICY,
 };
-use crate::device::result_aggregation::ResultAggregationSlots;
+use crate::device::ResultAggregationSlots;
 use crate::literal_indexed_access::MirSlot;
 use crate::{CapabilityGap, Lowerability, MirLocalId, MirPlace, MirPlaceBase, MirTempId};
 

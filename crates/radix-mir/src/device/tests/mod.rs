@@ -55,10 +55,10 @@ fn tuple_of_one_ty(types: &mut TypeTable, element: MirType) -> MirType {
 /// A device context marking `MirFunctionId(0)` as a device kernel (the
 /// target-entry gate's routing surface).
 fn kernel_device_context() -> MirDeviceContext {
-    MirDeviceContext {
-        by_function_id: FxHashMap::from_iter([(MirFunctionId(0), MirDeviceRole::Kernel)]),
-        ..MirDeviceContext::default()
-    }
+    MirDeviceContext::from_function_roles(FxHashMap::from_iter([(
+        MirFunctionId(0),
+        MirDeviceRole::Kernel,
+    )]))
 }
 
 /// A kernel-surface `i64` type (the `LayerNorm` axis const's slot type).

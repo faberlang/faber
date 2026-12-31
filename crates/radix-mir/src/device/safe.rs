@@ -36,7 +36,7 @@ use state::{
     TerminatorEdgeKind, ThrowChannel, WholeTensorShiftSlots, place_base_slot,
 };
 
-use super::roles::MirDeviceContext;
+use super::MirDeviceContext;
 use crate::Lowerability;
 use crate::class_param::ClassParamUse;
 use crate::literal_indexed_access::{LiteralIndexedAccessPlan, MirSlot};
@@ -567,11 +567,10 @@ impl<'a> DeviceSafeClassifier<'a> {
             }
         }
         SlotExemptions {
-            result_aggregation:
-                crate::device::result_aggregation::multi_output_result_aggregation_slots(
-                    function,
-                    self.types(),
-                ),
+            result_aggregation: crate::device::multi_output_result_aggregation_slots(
+                function,
+                self.types(),
+            ),
             dead_fold_artifacts: dead_fold_artifact_slots(function, self.types()),
             dead_const_copies: dead_non_kernel_scalar_const_slots(function, self.layouts()),
             literal_indexed_access: LiteralIndexedAccessPlan::for_function(function, self.types()),

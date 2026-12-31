@@ -3,7 +3,7 @@
 use crate::lower::conversion_payload::label;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{BlockArg, InstBuilder, Value, types};
-use radix_mir::{MirConversion, MirOperand, MirPlace};
+use radix_mir_core::{MirConversion, MirOperand, MirPlace};
 use radix_types::{IndexExpr, Primitive, Type, TypeId, TypeTable};
 
 use super::convert::Failure;

@@ -8,7 +8,7 @@
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::types;
 use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Value};
-use radix_mir::{
+use radix_mir_core::{
     MirCollectionOp, MirConstant, MirFunction, MirIntrinsic, MirLocalId, MirOperand, MirPlace,
     MirPlaceBase, MirRuntimeCall, MirStatementKind, MirTempId, MirTerminatorKind, MirValueKind,
 };
@@ -24,17 +24,17 @@ impl KernelLowerer<'_, '_> {
     pub(super) fn lower_thread_reduce(
         &mut self,
         destination: Option<&MirPlace>,
-        op: &radix_mir::MirFilumReduceOp,
+        op: &radix_mir_core::MirFilumReduceOp,
         args: &[MirOperand],
     ) -> Result<(), String> {
-        use radix_mir::MirReduceOp;
+        use radix_mir_core::MirReduceOp;
         if op.ordered {
             return Err(
                 "ordered thread reduction is not supported by the native CPU kernel route"
                     .to_owned(),
             );
         }
-        if op.form == radix_mir::MirFilumForm::Declared {
+        if op.form == radix_mir_core::MirFilumForm::Declared {
             return self.lower_declared_sum(destination, op, args);
         }
         if op.group.is_some() {
@@ -82,7 +82,7 @@ impl KernelLowerer<'_, '_> {
         }
 
         let round_f32 = rounds_f32(self.types, op.term_ty);
-        let blocked_float_reduce = op.form == radix_mir::MirFilumForm::Grid
+        let blocked_float_reduce = op.form == radix_mir_core::MirFilumForm::Grid
             && matches!(op.op, MirReduceOp::Sum | MirReduceOp::Product)
             && matches!(
                 self.types.get(op.term_ty.semantic_id()),
@@ -433,11 +433,11 @@ impl KernelLowerer<'_, '_> {
     pub(super) fn lower_grouped_reduce(
         &mut self,
         destination: Option<&MirPlace>,
-        op: &radix_mir::MirFilumReduceOp,
+        op: &radix_mir_core::MirFilumReduceOp,
         args: &[MirOperand],
     ) -> Result<(), String> {
         use super::super::grouped::{OP_COUNT, OP_MAX, OP_MIN, OP_SUM};
-        use radix_mir::MirReduceOp;
+        use radix_mir_core::MirReduceOp;
         let group = op.group.as_ref().ok_or("kernel grouped reduce metadata")?;
         let grouped = self
             .grouped
@@ -820,13 +820,13 @@ impl KernelLowerer<'_, '_> {
     /// value on ties, with a number beating NaN).
     pub(super) fn emit_grouped_inline_fold(
         &mut self,
-        op: radix_mir::MirReduceOp,
+        op: radix_mir_core::MirReduceOp,
         float: bool,
         slots: GroupedInlineSlots,
         bucket: Value,
         value: Value,
     ) -> Result<(), String> {
-        use radix_mir::MirReduceOp;
+        use radix_mir_core::MirReduceOp;
         let out_of_range =
             self.builder
                 .ins()
@@ -988,12 +988,12 @@ impl KernelLowerer<'_, '_> {
     /// number beats NaN.
     pub(super) fn combine_float(
         &mut self,
-        op: radix_mir::MirReduceOp,
+        op: radix_mir_core::MirReduceOp,
         previous: Value,
         next: Value,
         round_f32: bool,
     ) -> Result<Value, String> {
-        use radix_mir::MirReduceOp;
+        use radix_mir_core::MirReduceOp;
         Ok(match op {
             MirReduceOp::Sum => {
                 let sum = self.builder.ins().fadd(previous, next);
@@ -1016,11 +1016,11 @@ impl KernelLowerer<'_, '_> {
     /// Integer combine with the checked add/product posture.
     pub(super) fn combine_int(
         &mut self,
-        op: radix_mir::MirReduceOp,
+        op: radix_mir_core::MirReduceOp,
         previous: Value,
         next: Value,
     ) -> Result<Value, String> {
-        use radix_mir::MirReduceOp;
+        use radix_mir_core::MirReduceOp;
         Ok(match op {
             MirReduceOp::Sum => {
                 let (sum, overflow) = self.builder.ins().sadd_overflow(previous, next);

@@ -4,7 +4,7 @@
 //! low 64 bits, while a saturating store must compare the exact signed result
 //! against the destination's mathematical bounds before narrowing.
 
-use radix_mir::MirConversionFlavor;
+use radix_mir_core::MirConversionFlavor;
 
 use super::{
     FunctionLower, InstBuilder, IntCC, Lowered, MirBinOp, MirIntrinsic, MirOperand, MirPlace,

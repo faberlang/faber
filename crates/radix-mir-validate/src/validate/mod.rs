@@ -25,8 +25,6 @@
 //! and native backend apply their own policies after this boundary.
 
 mod aggregate;
-mod context;
-mod error;
 mod intrinsic;
 mod link;
 mod stmt;
@@ -35,12 +33,13 @@ mod type_checks;
 mod validator;
 mod value;
 
-/// Companion type, symbol, declaration, and representation metadata from `context`.
-pub use context::*;
-/// Validation diagnostics and callable signatures from `error`.
-pub use error::*;
 /// Link-time companion metadata checks.
 pub use link::*;
+/// Companion type, symbol, declaration, and representation metadata from `context`.
+pub use radix_mir_core::validate::context::*;
+/// Validation diagnostics and callable signatures from `error`.
+pub use radix_mir_core::validate::error::*;
+pub(crate) use radix_mir_core::validate::{context, error};
 /// Borrowed validation entry points and owned proof-token transitions from `validator`.
 pub use validator::*;
 

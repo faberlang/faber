@@ -33,7 +33,7 @@ use radix_lir::{
     BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, FloatBinOp, ImportId, Inst, IntBinOp,
     MemFlags, Op, Term, TrapKind, Ty, ValId,
 };
-use radix_mir::{
+use radix_mir_core::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirBinOp, MirBlockId, MirComplexPart,
     MirConstant, MirConversion, MirOperand, MirPlace, MirProjection, MirSwitchCase, MirType,
     MirUnOp,
@@ -760,8 +760,8 @@ impl FnLowerer<'_> {
             }
         };
         let ty_opt = match base.base {
-            radix_mir::MirPlaceBase::Local(id) => self.local_tys.get(&id).copied(),
-            radix_mir::MirPlaceBase::Temp(id) => self.temp_tys.get(&id).copied(),
+            radix_mir_core::MirPlaceBase::Local(id) => self.local_tys.get(&id).copied(),
+            radix_mir_core::MirPlaceBase::Temp(id) => self.temp_tys.get(&id).copied(),
         };
         let fmt = ty_opt
             .and_then(|t| self.types.complex_float_format(t))
@@ -2529,8 +2529,8 @@ impl FnLowerer<'_> {
     fn interval_operand_is_u64(&self, op: &MirOperand) -> bool {
         let Some(ty_id) = (match op {
             MirOperand::Place(place) if place.projections.is_empty() => match place.base {
-                radix_mir::MirPlaceBase::Local(id) => self.local_tys.get(&id).copied(),
-                radix_mir::MirPlaceBase::Temp(id) => self.temp_tys.get(&id).copied(),
+                radix_mir_core::MirPlaceBase::Local(id) => self.local_tys.get(&id).copied(),
+                radix_mir_core::MirPlaceBase::Temp(id) => self.temp_tys.get(&id).copied(),
             },
             MirOperand::Temp(id) => self.temp_tys.get(id).copied(),
             _ => None,
@@ -3212,7 +3212,7 @@ impl FnLowerer<'_> {
                 let slot = site
                     .slot
                     .and_then(|sym| self.interner.map(|i| i.resolve(sym)));
-                radix_mir::store_trap::store_trap_suffix(
+                radix_mir_core::store_trap::store_trap_suffix(
                     site,
                     slot,
                     &fmt.format_spelling("decimal"),

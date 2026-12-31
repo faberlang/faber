@@ -12,10 +12,12 @@ radix-air = { path = "../radix-air" }
 radix-codegen-shared = { path = "../radix-codegen-shared" }
 radix-hir = { path = "../radix-hir" }
 radix-lexer = { path = "../radix-lexer" }
-radix-mir = { path = "../radix-mir" }
+radix-mir-core = { path = "../radix-mir-core" }
+radix-mir-validate = { path = "../radix-mir-validate" }
 radix-types = { path = "../radix-types" }
 
 [dev-dependencies]
+radix-mir = { path = "../radix-mir" }
 radix-semantic = { path = "../radix-semantic" }
 radix-kir = { path = "../radix-kir" }
 radix-kir-lower = { path = "../radix-kir-lower" }

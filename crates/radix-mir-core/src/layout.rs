@@ -747,24 +747,24 @@ pub struct MirLayoutTable {
     missing_facts: FxHashMap<TypeId, (String, LayoutFacts)>,
 }
 
+#[doc(hidden)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct MirLayoutSnapshot {
+pub struct MirLayoutSnapshot {
     kinds: Vec<MirLayoutKind>,
     by_type: FxHashMap<TypeId, MirLayoutId>,
 }
 
 impl MirLayoutTable {
-    pub(crate) fn snapshot(&self) -> MirLayoutSnapshot {
+    #[doc(hidden)]
+    pub fn snapshot(&self) -> MirLayoutSnapshot {
         MirLayoutSnapshot {
             kinds: self.layouts.iter().map(|row| row.kind).collect(),
             by_type: self.by_type.clone(),
         }
     }
 
-    pub(crate) fn from_snapshot(
-        types: &TypeTable,
-        snapshot: MirLayoutSnapshot,
-    ) -> Result<Self, String> {
+    #[doc(hidden)]
+    pub fn from_snapshot(types: &TypeTable, snapshot: MirLayoutSnapshot) -> Result<Self, String> {
         if snapshot.by_type.iter().any(|(ty, id)| {
             ty.0 as usize >= types.type_count() || id.0 as usize >= snapshot.kinds.len()
         }) {
@@ -782,13 +782,15 @@ impl MirLayoutTable {
         Ok(table)
     }
 
-    pub(crate) fn layout_count(&self) -> usize {
+    #[doc(hidden)]
+    pub fn layout_count(&self) -> usize {
         self.layouts.len()
     }
 
     // Layouts can be supplied independently of the type arena. Check every stored
     // type handle before a decoded document is allowed to use that context.
-    pub(crate) fn invalid_type_reference(&self, type_count: usize) -> Option<TypeId> {
+    #[doc(hidden)]
+    pub fn invalid_type_reference(&self, type_count: usize) -> Option<TypeId> {
         self.by_type
             .keys()
             .chain(self.missing_facts.keys())

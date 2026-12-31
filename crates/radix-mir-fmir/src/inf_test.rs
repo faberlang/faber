@@ -5,7 +5,7 @@
 
 use radix_hir::DefId;
 use radix_lexer::Span;
-use radix_mir::{
+use radix_mir_core::{
     MirBlock, MirBlockId, MirConstant, MirFunction, MirFunctionId, MirOperand, MirProgram,
     MirScalarLayout, MirSermoOp, MirTerminator, MirTerminatorKind, MirType,
 };

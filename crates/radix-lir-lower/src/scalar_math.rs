@@ -15,7 +15,7 @@ use radix_lir::{
     BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, FloatBinOp, ImportId, Inst, IntBinOp,
     MemFlags, Op, RoundingMode, Term, TrapKind, Ty, ValId,
 };
-use radix_mir::{
+use radix_mir_core::{
     MirCollectionOp, MirConstant, MirConversion, MirOperand, MirPlace, MirPlaceBase, MirType,
 };
 use radix_types::{DecimalFormat, FloatFormat, FloatPolicy, MirMathFunction, Type, TypeId};

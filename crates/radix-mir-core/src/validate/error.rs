@@ -82,7 +82,8 @@ pub struct MirValidationError {
 impl MirValidationError {
     /// Build a failure whose issue is derived from the complete message, including any values.
     /// The caller chooses the span; no source lookup or diagnostic emission occurs.
-    pub(crate) fn new(span: Span, message: impl Into<String>) -> Self {
+    #[doc(hidden)]
+    pub fn new(span: Span, message: impl Into<String>) -> Self {
         let message = message.into();
         let issue = validation_issue(&message);
         Self {
@@ -95,11 +96,8 @@ impl MirValidationError {
     /// Build a failure with a caller-selected issue, preserving it verbatim.
     /// Use this when diagnostic wording must not determine the machine-readable identity;
     /// empty issues are not rejected here.
-    pub(crate) fn with_issue(
-        span: Span,
-        issue: impl Into<String>,
-        message: impl Into<String>,
-    ) -> Self {
+    #[doc(hidden)]
+    pub fn with_issue(span: Span, issue: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             issue: issue.into(),

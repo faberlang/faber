@@ -2,7 +2,7 @@
 //!
 //! A grouped reduction folds every term into the bucket its keys name. The fold law, kept from
 //! the retired MIR interpreter's grid fold: a float `sum` bucket is the exact sum
-//! of its terms rounded once (`radix_mir::ExactF64Sum`); an integer `sum` adds with overflow
+//! of its terms rounded once (`radix_mir_core::ExactF64Sum`); an integer `sum` adds with overflow
 //! checks; `count` adds one per true term; `max`/`min` seed a bucket with its first term and keep
 //! the earlier value on ties, a number beating NaN. Exact float sums need arbitrary-precision bins,
 //! so the compiled body keeps its buckets here and calls `faber_grouped_add_f64` for float sums;
@@ -16,7 +16,7 @@
 //! The JIT links these by address, so they carry no exported symbol names.
 
 use handroll::FxHashMap;
-use radix_mir::ExactF64Sum;
+use radix_mir_core::ExactF64Sum;
 
 /// The reduction operator a state folds with.
 pub(super) const OP_SUM: i32 = 0;

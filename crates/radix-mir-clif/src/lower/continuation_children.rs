@@ -2,8 +2,8 @@
 use super::{Decline, Lowered, Slot, place_slot};
 use crate::lower::conversation::one_shot_sermo_handles;
 use handroll::FxHashSet;
-use radix_mir::visit::{MirVisitor, walk_operand, walk_place};
-use radix_mir::{
+use radix_mir_core::visit::{MirVisitor, walk_operand, walk_place};
+use radix_mir_core::{
     MirBlockId, MirFunction, MirIntrinsic, MirOperand, MirPlace, MirSermoOp, MirStatementKind,
     MirValueKind,
 };
@@ -64,7 +64,8 @@ pub(in crate::lower) fn analyze(function: &MirFunction) -> Lowered<Ownership> {
     if opens.len() > 1
         || (!opens.is_empty()
             && function.blocks.iter().any(|b| {
-                radix_mir::visit::terminator_successors(&b.terminator.kind).contains(&MirBlockId(0))
+                radix_mir_core::visit::terminator_successors(&b.terminator.kind)
+                    .contains(&MirBlockId(0))
             }))
     {
         return Err(Decline::new("continuation unsupported dynamic scope"));

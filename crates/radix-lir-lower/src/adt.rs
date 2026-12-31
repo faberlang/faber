@@ -13,7 +13,7 @@ use radix_lir::{
     BitOp, Block, BlockHint, CmpOp, Constant, Inst, MemFlags, Op, SwitchCase, Term, TrapKind, Ty,
     ValId,
 };
-use radix_mir::{
+use radix_mir_core::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirBinOp, MirConstant, MirOperand,
     MirPlace, MirPlaceBase, MirProjection, MirTypeCheckOp,
 };
@@ -447,7 +447,7 @@ impl FnLowerer<'_> {
     pub(crate) fn peek_operand_repr(
         &self,
         op: &MirOperand,
-        block_vals: &std::collections::HashMap<radix_mir::MirValueId, LoweredValue>,
+        block_vals: &std::collections::HashMap<radix_mir_core::MirValueId, LoweredValue>,
     ) -> Option<ValueRepr> {
         match op {
             MirOperand::Constant(MirConstant::Nil) => Some(ValueRepr::Nil),
@@ -469,7 +469,7 @@ impl FnLowerer<'_> {
                     let ty = *self.block_val_tys.get(id)?;
                     match crate::layout::classify_repr_with_channels(
                         self.mir_ctx,
-                        radix_mir::MirType::semantic(ty),
+                        radix_mir_core::MirType::semantic(ty),
                         &self.name,
                         self.channel_handles,
                     )
@@ -625,7 +625,7 @@ impl FnLowerer<'_> {
                             let val_ty = next_ty?;
                             crate::layout::classify_repr_with_channels(
                                 self.mir_ctx,
-                                radix_mir::MirType::semantic(val_ty),
+                                radix_mir_core::MirType::semantic(val_ty),
                                 &self.name,
                                 self.channel_handles,
                             )

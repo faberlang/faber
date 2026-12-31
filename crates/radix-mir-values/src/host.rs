@@ -24,7 +24,7 @@
 use super::{MapKey, RunnerError, Value};
 use handroll::FxHashMap;
 use radix_lexer::{Interner, Span};
-use radix_mir::{MirProvider, MirProviderKind};
+use radix_mir_core::{MirProvider, MirProviderKind};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::{self, BufRead, IsTerminal, Read, Write};

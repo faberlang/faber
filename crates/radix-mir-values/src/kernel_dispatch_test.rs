@@ -1,6 +1,6 @@
 use super::*;
 use crate::value::Value;
-use radix_mir::MirFunctionId;
+use radix_mir_core::MirFunctionId;
 use std::cell::RefCell;
 use std::rc::Rc;
 

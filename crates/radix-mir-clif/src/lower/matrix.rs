@@ -22,7 +22,7 @@ pub(super) fn shape(table: &TypeTable, ty: TypeId) -> Option<(u8, u8)> {
     let Type::Matrix(_, shape) = table.get(table.peel_access_marker(ty).1) else {
         return None;
     };
-    radix_mir::matrix_shape::literal_matrix_shape(*shape, table)
+    radix_mir_core::matrix_shape::literal_matrix_shape(*shape, table)
 }
 
 /// Matrix/list conversions preserve element identity, or round plain float cells.

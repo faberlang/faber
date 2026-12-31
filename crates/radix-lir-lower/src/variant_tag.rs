@@ -8,7 +8,7 @@ use crate::FnLowerer;
 use crate::aggregate::LocalStorage;
 use crate::layout::{AggregateLayoutKind, PhysicalLayout, peel_aliases};
 use radix_hir::DefId;
-use radix_mir::{
+use radix_mir_core::{
     MirBlockId, MirCallee, MirFunction, MirIntrinsic, MirLocalId, MirOperand, MirPlaceBase,
     MirStatementKind, MirTempId, MirTerminatorKind, MirUnOp, MirValueKind,
 };

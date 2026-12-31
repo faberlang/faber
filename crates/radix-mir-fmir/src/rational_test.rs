@@ -1,10 +1,10 @@
 use radix_hir::DefId;
 use radix_lexer::Span;
-use radix_mir::{
+use radix_mir_core::{
     MirBlock, MirBlockId, MirConstant, MirFunction, MirFunctionId, MirOperand, MirProgram,
     MirScalarLayout, MirTerminator, MirTerminatorKind, MirType, MirValidationContext,
-    validate_program,
 };
+use radix_mir_validate::validate_program;
 use radix_types::TypeTable;
 
 #[test]

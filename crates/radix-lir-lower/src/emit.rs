@@ -12,7 +12,7 @@ use radix_lir::{
     BitOp, BlockHint, BlockId, CmpOp, Constant, ConvertOp, FloatBinOp, Inst, IntOvfOp, Op,
     RoundingMode, SwitchCase, Term, TrapKind, Ty, ValId,
 };
-use radix_mir::{
+use radix_mir_core::{
     MirBinOp, MirBlockId, MirConstant, MirConversionFlavor, MirIntrinsic, MirOperand, MirPlace,
     MirRuntimeCall, MirSwitchCase,
 };
@@ -886,7 +886,7 @@ impl FnLowerer<'_> {
         &mut self,
         destination: &Option<MirPlace>,
         call: &MirRuntimeCall,
-        previous: Option<&radix_mir::MirStatement>,
+        previous: Option<&radix_mir_core::MirStatement>,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<Option<Term>, LowerError> {
@@ -1070,7 +1070,7 @@ impl FnLowerer<'_> {
     fn lower_convert(
         &mut self,
         destination: &Option<MirPlace>,
-        conv: &radix_mir::MirConversion,
+        conv: &radix_mir_core::MirConversion,
         args: &[MirOperand],
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
@@ -1109,7 +1109,7 @@ impl FnLowerer<'_> {
         let resolved_source = peel_aliases(self.mir_ctx, source_ty).unwrap_or(source_ty);
         let Some(src_info) = super::classify_type(
             self.types,
-            radix_mir::MirType::semantic(resolved_source),
+            radix_mir_core::MirType::semantic(resolved_source),
             &self.name,
         )?
         else {
@@ -1117,7 +1117,7 @@ impl FnLowerer<'_> {
         };
         let Some(dst_info) = super::classify_type(
             self.types,
-            radix_mir::MirType::semantic(resolved_target),
+            radix_mir_core::MirType::semantic(resolved_target),
             &self.name,
         )?
         else {
@@ -1268,7 +1268,8 @@ impl FnLowerer<'_> {
             .slot
             .and_then(|sym| self.interner.map(|interner| interner.resolve(sym)));
         let ty_marker = self.store_target_marker(target_ty, dst_info);
-        let mut suffix = radix_mir::store_trap::store_trap_suffix(site, slot, &ty_marker, false);
+        let mut suffix =
+            radix_mir_core::store_trap::store_trap_suffix(site, slot, &ty_marker, false);
         if integer_overflow {
             suffix.push_str(" (integer overflow)");
         }
@@ -1333,12 +1334,16 @@ impl FnLowerer<'_> {
         self.emit_select(insts, Ty::F64, above, hi_c, raised)
     }
 
-    fn float_policy_trap_suffix(&self, conv: &radix_mir::MirConversion, display: &str) -> String {
+    fn float_policy_trap_suffix(
+        &self,
+        conv: &radix_mir_core::MirConversion,
+        display: &str,
+    ) -> String {
         if let Some(site) = conv.store.as_ref() {
             let slot = site
                 .slot
                 .and_then(|sym| self.interner.map(|interner| interner.resolve(sym)));
-            radix_mir::store_trap::store_trap_suffix(site, slot, display, false)
+            radix_mir_core::store_trap::store_trap_suffix(site, slot, display, false)
         } else {
             format!(" does not fit in `{display}`")
         }
@@ -1411,7 +1416,7 @@ impl FnLowerer<'_> {
         stored_val: ValId,
         stored_info: ScalarInfo,
         target_ty: TypeId,
-        conv: &radix_mir::MirConversion,
+        conv: &radix_mir_core::MirConversion,
     ) -> Result<ValId, LowerError> {
         let resolved = peel_aliases(self.mir_ctx, target_ty).unwrap_or(target_ty);
         let f64_info = super::scalar(Ty::F64, ScalarPolicy::Float, 64);
@@ -1489,7 +1494,7 @@ impl FnLowerer<'_> {
                     let slot = site
                         .slot
                         .and_then(|sym| self.interner.map(|interner| interner.resolve(sym)));
-                    let suffix = radix_mir::store_trap::store_trap_suffix(
+                    let suffix = radix_mir_core::store_trap::store_trap_suffix(
                         site,
                         slot,
                         &width.faber_marker(),
@@ -1717,7 +1722,7 @@ impl FnLowerer<'_> {
         src: ValId,
         src_info: ScalarInfo,
         dst_info: ScalarInfo,
-        conv: &radix_mir::MirConversion,
+        conv: &radix_mir_core::MirConversion,
     ) -> Result<ValId, LowerError> {
         if (src_info.is_raw_bits() && dst_info.ty.is_float()
             || src_info.ty.is_float() && dst_info.is_raw_bits())

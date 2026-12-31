@@ -28,7 +28,7 @@ use radix_abi::{
 };
 use radix_hir::DefId;
 use radix_lir::{Block, CmpOp, Constant, ConvertOp, ImportId, Inst, MemFlags, Op, Ty, ValId};
-use radix_mir::{MirConversion, MirOperand, MirPlace, MirStructFieldDefaults, MirType};
+use radix_mir_core::{MirConversion, MirOperand, MirPlace, MirStructFieldDefaults, MirType};
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{InstansPrecision, Primitive, Type, TypeId};
 
@@ -65,7 +65,7 @@ impl ImportTable {
 }
 
 fn valor_instans_precision_code(
-    mir_ctx: &radix_mir::MirValidationContext<'_>,
+    mir_ctx: &radix_mir_core::MirValidationContext<'_>,
     raw_ty: TypeId,
 ) -> Option<i32> {
     let peeled = peel_aliases(mir_ctx, raw_ty)?;

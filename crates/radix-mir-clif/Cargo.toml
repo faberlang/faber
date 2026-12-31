@@ -23,11 +23,14 @@ radix-hir = { path = "../radix-hir" }
 radix-clif-shared = { path = "../radix-clif-shared" }
 radix-kir-math = { path = "../radix-kir-math" }
 radix-lexer = { path = "../radix-lexer" }
-radix-mir = { path = "../radix-mir" }
+radix-mir-abi = { path = "../radix-mir-abi" }
+radix-mir-core = { path = "../radix-mir-core" }
+radix-mir-validate = { path = "../radix-mir-validate" }
 radix-runtime-contract = { path = "../radix-runtime-contract" }
 radix-types = { path = "../radix-types" }
 
 [dev-dependencies]
+radix-mir = { path = "../radix-mir" }
 radix-mir-values = { path = "../radix-mir-values" }
 tempfile = "3"
 radix-kir-lower = { path = "../radix-kir-lower" }

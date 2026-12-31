@@ -15,8 +15,8 @@
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
 use radix_lexer::Symbol;
-use radix_mir::visit::{MirVisitor, terminator_successors, walk_operand, walk_place};
-use radix_mir::{
+use radix_mir_core::visit::{MirVisitor, terminator_successors, walk_operand, walk_place};
+use radix_mir_core::{
     MirAggregateFields, MirAggregateKind, MirBlock, MirBlockId, MirCallee, MirFunction,
     MirIntrinsic, MirLocalId, MirOperand, MirPlace, MirPlaceBase, MirStatement, MirStatementKind,
     MirTempId, MirTerminator, MirTerminatorKind, MirType, MirValueId, MirValueKind,
@@ -327,7 +327,7 @@ fn is_supported_int_field(types: &TypeTable, ty: MirType) -> bool {
 fn validate_aggregate_schema(
     types: &TypeTable,
     structs: &StructMeta,
-    aggregate: &radix_mir::MirAggregate,
+    aggregate: &radix_mir_core::MirAggregate,
 ) -> Result<(DefId, [EligiblePairField; 2], bool), PairRejectReason> {
     let MirAggregateKind::Struct(def) = aggregate.kind else {
         return Err(PairRejectReason::NotNamedStruct);
@@ -389,7 +389,7 @@ fn validate_aggregate_schema(
 }
 
 fn find_unique_named_operand(
-    supplied: &[radix_mir::MirNamedOperand],
+    supplied: &[radix_mir_core::MirNamedOperand],
     name: Symbol,
 ) -> Option<&MirOperand> {
     let mut found = supplied.iter().filter(|item| item.name == name);
@@ -580,7 +580,7 @@ fn term_mention_count(term: &MirTerminator, target: SlotId) -> usize {
     check.count
 }
 
-fn aggregate_mentions_slot(aggregate: &radix_mir::MirAggregate, target: SlotId) -> bool {
+fn aggregate_mentions_slot(aggregate: &radix_mir_core::MirAggregate, target: SlotId) -> bool {
     let mut check = SlotMentionCheck { target, count: 0 };
     check.visit_aggregate(aggregate);
     check.count != 0
@@ -770,7 +770,7 @@ fn operand_is_direct_field_read(
     if SlotId::from_base(&place.base) != carrier {
         return None;
     }
-    let [radix_mir::MirProjection::Field(sym)] = place.projections.as_slice() else {
+    let [radix_mir_core::MirProjection::Field(sym)] = place.projections.as_slice() else {
         return None;
     };
     if *sym == field_syms[0] {

@@ -13,8 +13,8 @@ use radix_lexer::{Interner, string_literal::decode_textus_literal};
 use radix_lir::{
     Block, BlockHint, CmpOp, Constant, ConvertOp, Inst, Op, Term, TrapKind, Ty, ValId,
 };
-use radix_mir::visit::{MirVisitor, walk_aggregate, walk_value};
-use radix_mir::{
+use radix_mir_core::visit::{MirVisitor, walk_aggregate, walk_value};
+use radix_mir_core::{
     MirBlockId, MirConstant, MirFunction, MirFunctionId, MirIntrinsic, MirLocalId, MirOperand,
     MirPlace, MirPlaceBase, MirProgram, MirStatementKind, MirTempId, MirTerminatorKind,
     MirValidationContext, MirValue, MirValueKind,
@@ -117,7 +117,7 @@ impl MirVisitor for OperandCollector {
 fn is_channel_type(
     ctx: &MirValidationContext<'_>,
     channel_handles: &HashSet<TypeId>,
-    ty: radix_mir::MirType,
+    ty: radix_mir_core::MirType,
 ) -> bool {
     peel_aliases(ctx, ty.semantic_id()).is_some_and(|id| channel_handles.contains(&id))
 }
@@ -325,8 +325,8 @@ pub(crate) fn analyze_channel_handlers(
                             && let Some(dst) = ChannelSlot::from_place(dst_place)
                         {
                             match op {
-                                radix_mir::MirSermoOp::SendView
-                                | radix_mir::MirSermoOp::ReceiveView => {
+                                radix_mir_core::MirSermoOp::SendView
+                                | radix_mir_core::MirSermoOp::ReceiveView => {
                                     let origin = call
                                         .args
                                         .first()
@@ -732,7 +732,7 @@ impl FnLowerer<'_> {
             return Err(refuse("runtime-call-channel", &self.name));
         };
         let route_text = match (route_op, self.interner) {
-            (MirOperand::Constant(radix_mir::MirConstant::String(sym)), Some(interner)) => {
+            (MirOperand::Constant(radix_mir_core::MirConstant::String(sym)), Some(interner)) => {
                 Some(decode_textus_literal(interner.resolve(*sym)))
             }
             _ => None,
@@ -825,7 +825,7 @@ impl FnLowerer<'_> {
     pub(crate) fn lower_channel_set_opener(
         &mut self,
         args: &[MirOperand],
-        previous: Option<&radix_mir::MirStatement>,
+        previous: Option<&radix_mir_core::MirStatement>,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
@@ -893,7 +893,7 @@ impl FnLowerer<'_> {
                         [ValueRepr::Handle(HandleKind::Text)]
                     )
                     && !sig.param_by_ref.first().copied().unwrap_or(false)
-                    && conv.flavor == radix_mir::MirConversionFlavor::Runtime
+                    && conv.flavor == radix_mir_core::MirConversionFlavor::Runtime
                     && matches!(
                         repr(conv.source_ty),
                         Ok(ValueRepr::Handle(HandleKind::Text))
@@ -1499,7 +1499,7 @@ impl FnLowerer<'_> {
     pub(crate) fn lower_channel_op_dest(
         &mut self,
         destination: &Option<MirPlace>,
-        op: &radix_mir::MirSermoOp,
+        op: &radix_mir_core::MirSermoOp,
         args: &[MirOperand],
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
@@ -1514,7 +1514,7 @@ impl FnLowerer<'_> {
         &mut self,
         scrut: ValId,
         info: ScalarInfo,
-        cases: &[radix_mir::MirSwitchCase],
+        cases: &[radix_mir_core::MirSwitchCase],
         default_bb: radix_lir::BlockId,
         cursor: &mut BlockCursor,
     ) -> Result<Term, LowerError> {
@@ -1777,7 +1777,7 @@ impl FnLowerer<'_> {
                 | radix_types::Type::Set(k) => {
                     let kr = crate::layout::classify_repr_with_channels(
                         self.mir_ctx,
-                        radix_mir::MirType::semantic(*k),
+                        radix_mir_core::MirType::semantic(*k),
                         &self.name,
                         self.channel_handles,
                     )?;

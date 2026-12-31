@@ -120,8 +120,8 @@ fn public_boundary_keeps_scatter_fact_validation() {
             update_cols: WireScatterExtent::Literal(1),
             result_rows: WireScatterExtent::Literal(1),
             result_cols: WireScatterExtent::Literal(1),
-            ids_layout: radix_mir::MirScalarLayout::U32,
-            element_layout: radix_mir::MirScalarLayout::F32,
+            ids_layout: radix_mir_core::MirScalarLayout::U32,
+            element_layout: radix_mir_core::MirScalarLayout::F32,
         }),
         resources: vec![],
         launch: WireKernelLaunchPlan {
@@ -141,7 +141,7 @@ fn public_boundary_keeps_scatter_fact_validation() {
         unreachable!()
     };
     facts.update_rows = WireScatterExtent::Literal(1);
-    facts.ids_layout = radix_mir::MirScalarLayout::I32;
+    facts.ids_layout = radix_mir_core::MirScalarLayout::I32;
     let error =
         admit_device_section_with_compat(&image, &default_compatibility_table()).unwrap_err();
     assert!(

@@ -22,8 +22,8 @@ use radix_lir::{
     Block, BlockHint, CmpOp, Constant, ConvertOp, DataId, Entry, EntryKind, ImportId, Inst,
     IntBinOp, MemFlags, Op, Term, TrapKind, Ty, ValId,
 };
-use radix_mir::visit::{MirVisitor, walk_callee, walk_operand, walk_program, walk_value};
-use radix_mir::{
+use radix_mir_core::visit::{MirVisitor, walk_callee, walk_operand, walk_program, walk_value};
+use radix_mir_core::{
     MirAggregate, MirAggregateFields, MirBinOp, MirCallee, MirConstant, MirConversion, MirFunction,
     MirFunctionId, MirOperand, MirPlace, MirProgram, MirSermoOp, MirType, MirValue, MirValueKind,
 };
@@ -104,7 +104,7 @@ fn is_explicit_number_entry(
 }
 
 /// Locate the program's explicit synthetic entry (`EntryKind::Main`), matching
-/// `radix_mir::MirNames::explicit_entry_function`.
+/// `radix_mir_core::MirNames::explicit_entry_function`.
 pub(crate) fn find_explicit_main(program: &MirProgram, types: &TypeTable) -> Option<MirFunctionId> {
     let mut collector = ReferencedFunctions::default();
     walk_program(&mut collector, program);
@@ -188,7 +188,7 @@ pub(crate) fn assign_function_names(
 }
 
 /// Select the program's explicit synthetic entry (`EntryKind::Main`), matching
-/// `radix_mir::MirNames::explicit_entry_function`, plus `EntryKind::Export` entries
+/// `radix_mir_core::MirNames::explicit_entry_function`, plus `EntryKind::Export` entries
 /// for authored named functions using the shared disambiguated function names.
 pub(crate) fn collect_entries(
     program: &MirProgram,
@@ -666,8 +666,9 @@ impl FnLowerer<'_> {
                 }
                 MirOperand::Place(_) => *base_place = crate::aggregate::PhysicalOrigin::Unknown,
                 MirOperand::Temp(t) => {
-                    *base_place =
-                        crate::aggregate::PhysicalOrigin::Place(radix_mir::MirPlaceBase::Temp(*t))
+                    *base_place = crate::aggregate::PhysicalOrigin::Place(
+                        radix_mir_core::MirPlaceBase::Temp(*t),
+                    )
                 }
                 _ => {}
             }
@@ -1348,7 +1349,7 @@ impl FnLowerer<'_> {
         addr: ValId,
         layout: &PhysicalLayout,
         opt_ty: Option<TypeId>,
-        base_place: Option<&radix_mir::MirPlaceBase>,
+        base_place: Option<&radix_mir_core::MirPlaceBase>,
         ctx: DisplayCtx,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,

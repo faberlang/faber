@@ -14,7 +14,7 @@ use radix_lir::{
     BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, Inst, IntBinOp, MemFlags, Op, Term,
     TrapKind, Ty, ValId,
 };
-use radix_mir::{
+use radix_mir_core::{
     MirAggregateItem, MirCollectionOp, MirConversion, MirConversionFlavor, MirOperand, MirPlace,
     MirType,
 };
@@ -2211,7 +2211,7 @@ impl FnLowerer<'_> {
     pub(crate) fn runtime_array_info_for_dest(
         &self,
         destination: &Option<MirPlace>,
-        block_vals: &std::collections::HashMap<radix_mir::MirValueId, LoweredValue>,
+        block_vals: &std::collections::HashMap<radix_mir_core::MirValueId, LoweredValue>,
     ) -> Result<RuntimeArrayInfo, LowerError> {
         if let Some(place) = destination.as_ref()
             && let Some(ValueRepr::RuntimeArray(info)) =

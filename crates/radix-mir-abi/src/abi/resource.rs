@@ -1239,7 +1239,7 @@ const ERR_RUNTIME_SHAPED_BYTE_LEN: &str =
 ///
 /// The value is reserved, not a literal allocation count. `u64::MAX` is not the marker and remains
 /// subject to ordinary checked byte-length overflow.
-pub const RUNTIME_SHAPED_ELEMENT_COUNT: u64 = u64::MAX - 1;
+pub use radix_mir_core::RUNTIME_SHAPED_ELEMENT_COUNT;
 
 impl MirKernelResource {
     /// Test whether the count equals [`RUNTIME_SHAPED_ELEMENT_COUNT`].

@@ -28,7 +28,7 @@ use cranelift_module::{Linkage, Module, default_libcall_names};
 use handroll::FxHashMap;
 use radix_lexer::Interner;
 use radix_lexer::Symbol;
-use radix_mir::{
+use radix_mir_core::{
     MirBinOp, MirBlockId, MirCollectionOp, MirConstant, MirConversion, MirConversionFlavor,
     MirFunction, MirIntrinsic, MirLocalId, MirOperand, MirPlace, MirPlaceBase, MirProjection,
     MirRuntimeCall, MirStatementKind, MirTempId, MirTerminatorKind, MirType, MirUnOp, MirValue,
@@ -227,13 +227,16 @@ struct GroupedNeeds {
 
 /// Whether a grouped reduction op folds inline through [`super::grouped::faber_grouped_slots`]
 /// instead of calling `faber_grouped_add_*` per term. Exact float sums keep the helper call.
-const fn grouped_uses_inline_fold(op: radix_mir::MirReduceOp, float: bool) -> bool {
+const fn grouped_uses_inline_fold(op: radix_mir_core::MirReduceOp, float: bool) -> bool {
     matches!(
         (op, float),
         (
-            radix_mir::MirReduceOp::Sum | radix_mir::MirReduceOp::Count,
+            radix_mir_core::MirReduceOp::Sum | radix_mir_core::MirReduceOp::Count,
             false
-        ) | (radix_mir::MirReduceOp::Max | radix_mir::MirReduceOp::Min, _)
+        ) | (
+            radix_mir_core::MirReduceOp::Max | radix_mir_core::MirReduceOp::Min,
+            _
+        )
     )
 }
 
@@ -243,7 +246,7 @@ struct GroupedNeedsCollector<'a> {
     needs: GroupedNeeds,
 }
 
-impl radix_mir::visit::MirVisitor for GroupedNeedsCollector<'_> {
+impl radix_mir_core::visit::MirVisitor for GroupedNeedsCollector<'_> {
     fn visit_runtime_call(&mut self, call: &MirRuntimeCall) {
         match &call.intrinsic {
             MirIntrinsic::Scan(op) => {
@@ -258,7 +261,7 @@ impl radix_mir::visit::MirVisitor for GroupedNeedsCollector<'_> {
             }
             MirIntrinsic::ThreadReduce(op) => {
                 let float = carrier_of(self.types, op.term_ty).is_ok_and(Carrier::is_float);
-                if op.form == radix_mir::MirFilumForm::Declared {
+                if op.form == radix_mir_core::MirFilumForm::Declared {
                     if float {
                         self.needs.add_f64 = true;
                     } else {
@@ -276,7 +279,7 @@ impl radix_mir::visit::MirVisitor for GroupedNeedsCollector<'_> {
             }
             _ => {}
         }
-        radix_mir::visit::walk_runtime_call(self, call);
+        radix_mir_core::visit::walk_runtime_call(self, call);
     }
 }
 
@@ -422,7 +425,7 @@ fn build_module(request: &LaneKernelRequest<'_>) -> Result<BuiltChunk, String> {
     collector.visit_function(function);
     let captured = helper_tensor_bindings(function, request);
     let mut term_ids = FxHashMap::<
-        radix_mir::MirFunctionId,
+        radix_mir_core::MirFunctionId,
         (
             cranelift_module::FuncId,
             bool,
@@ -466,7 +469,7 @@ fn build_module(request: &LaneKernelRequest<'_>) -> Result<BuiltChunk, String> {
     let mut ctx = module.make_context();
     ctx.func.signature = signature;
     // Import each helper into the chunk function before the builder owns it.
-    let mut term_refs = FxHashMap::<radix_mir::MirFunctionId, TermRef>::default();
+    let mut term_refs = FxHashMap::<radix_mir_core::MirFunctionId, TermRef>::default();
     for (term_id, (func_id, faults, params, result, takes_args)) in &term_ids {
         let func = module.declare_func_in_func(*func_id, &mut ctx.func);
         term_refs.insert(
@@ -682,10 +685,10 @@ enum EntryKind {
 /// Collects the term functions a kernel body reduces over, in first-use order.
 #[derive(Default)]
 struct TermCollector {
-    functions: Vec<radix_mir::MirFunctionId>,
+    functions: Vec<radix_mir_core::MirFunctionId>,
 }
 
-impl radix_mir::visit::MirVisitor for TermCollector {
+impl radix_mir_core::visit::MirVisitor for TermCollector {
     /// Record every helper a grid reduction calls: its term and, for a grouped reduction, each
     /// group key, all passed as function constants among its operands.
     fn visit_runtime_call(&mut self, call: &MirRuntimeCall) {
@@ -694,14 +697,14 @@ impl radix_mir::visit::MirVisitor for TermCollector {
             MirIntrinsic::ThreadReduce(_) | MirIntrinsic::Scan(_)
         ) {
             for operand in &call.args {
-                if let radix_mir::MirOperand::Constant(MirConstant::Function(id)) = operand
+                if let radix_mir_core::MirOperand::Constant(MirConstant::Function(id)) = operand
                     && !self.functions.contains(id)
                 {
                     self.functions.push(*id);
                 }
             }
         }
-        radix_mir::visit::walk_runtime_call(self, call);
+        radix_mir_core::visit::walk_runtime_call(self, call);
     }
 }
 
@@ -729,7 +732,7 @@ struct KernelLoweringInputs<'a, 'r> {
     function: &'a MirFunction,
     pointer: types::Type,
     entry_kind: EntryKind,
-    term_refs: FxHashMap<radix_mir::MirFunctionId, TermRef>,
+    term_refs: FxHashMap<radix_mir_core::MirFunctionId, TermRef>,
     libm: LibmRefs,
     grouped: Option<GroupedRefs>,
     internal_tensors: FxHashMap<MirLocalId, usize>,
@@ -746,7 +749,7 @@ struct KernelLowerer<'a, 'f> {
     recoverable: &'a [(u32, String)],
     /// The fault-record slot of each checked run-time site (a conversion
     /// without a default, a panic), by block and statement position; see
-    /// `radix_mir::checked_sites`. A lane that fails one leaves through the
+    /// `radix_mir_core::checked_sites`. A lane that fails one leaves through the
     /// record exit with that slot, and the host raises the site's outcome.
     checked: FxHashMap<(usize, usize), u32>,
     /// Site exits are filled after all body edges have been emitted. Switching away from an
@@ -790,7 +793,7 @@ struct KernelLowerer<'a, 'f> {
     /// [`Self::cell_read_base`]). A lane grid keeps the launch snapshot.
     scratch_policy: ScratchPolicy,
     /// Compiled internal term functions by their MIR id.
-    term_refs: FxHashMap<radix_mir::MirFunctionId, TermRef>,
+    term_refs: FxHashMap<radix_mir_core::MirFunctionId, TermRef>,
     /// The libm imports available to this function's body.
     libm: LibmRefs,
     /// The grouped-reduction bucket helpers; `None` in an internal helper.
@@ -989,7 +992,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             bindings: &request.bindings,
             params: request.params.as_slice(),
             recoverable: request.recoverable.as_slice(),
-            checked: radix_mir::checked_sites(function, request.types)
+            checked: radix_mir_abi::checked_sites(function, request.types)
                 .into_iter()
                 .zip(request.checked_slots.iter().copied())
                 .map(|(site, slot)| ((site.block, site.statement), slot))
@@ -1417,9 +1420,9 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             MirValueKind::TensorExtent { tensor, axis } => self.eval_tensor_extent(tensor, *axis),
             MirValueKind::Unary { op, operand } => self.lower_unary(*op, operand, value.ty),
             MirValueKind::Binary { op, lhs, rhs } => self.lower_binary(*op, lhs, rhs, value.ty),
-            MirValueKind::Option(radix_mir::MirOptionOp::Unwrap {
+            MirValueKind::Option(radix_mir_core::MirOptionOp::Unwrap {
                 value,
-                mode: radix_mir::MirOptionUnwrapMode::Assume,
+                mode: radix_mir_core::MirOptionUnwrapMode::Assume,
             }) => self
                 .present_reads
                 .get(&operand_slot(value).ok_or("kernel option operand")?)
@@ -1536,8 +1539,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 if place.projections.len() != 1
                     || !matches!(
                         place.projections[0],
-                        radix_mir::MirProjection::Index(_)
-                            | radix_mir::MirProjection::ProvenIndex(_)
+                        radix_mir_core::MirProjection::Index(_)
+                            | radix_mir_core::MirProjection::ProvenIndex(_)
                     )
                 {
                     return Ok(false);
@@ -2243,8 +2246,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 if place.projections.len() != 1
                     || !matches!(
                         place.projections[0],
-                        radix_mir::MirProjection::Index(_)
-                            | radix_mir::MirProjection::ProvenIndex(_)
+                        radix_mir_core::MirProjection::Index(_)
+                            | radix_mir_core::MirProjection::ProvenIndex(_)
                     )
                 {
                     return None;
@@ -3212,7 +3215,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         if let MirPlaceBase::Local(local) = place.base
             && let Some(fields) = self.genus_params.get(&local)
         {
-            let [radix_mir::MirProjection::Field(name)] = place.projections.as_slice() else {
+            let [radix_mir_core::MirProjection::Field(name)] = place.projections.as_slice() else {
                 return Err("kernel genus parameter projection".to_owned());
             };
             return fields
@@ -3801,7 +3804,7 @@ fn wide_d64_temps(function: &MirFunction, types: &TypeTable) -> FxHashMap<MirTem
 fn helper_tensor_bindings(
     function: &MirFunction,
     request: &LaneKernelRequest<'_>,
-) -> FxHashMap<radix_mir::MirFunctionId, Vec<Option<usize>>> {
+) -> FxHashMap<radix_mir_core::MirFunctionId, Vec<Option<usize>>> {
     let tensor_params: FxHashMap<MirLocalId, usize> = request
         .params
         .iter()

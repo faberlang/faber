@@ -60,8 +60,8 @@ fn validate_air_document(text: &str) -> Result<(), String> {
 fn validate_air_document(_text: &str) -> Result<(), String> {
     Err("AIR preparation is unavailable".to_owned())
 }
-pub const MIR_SCHEMA: u32 = radix_mir::sexp::SCHEMA_VERSION as u32;
-pub const PACKAGE_MIR_SCHEMA: u32 = radix_mir::sexp::serde_codec::ARENA_SCHEMA_VERSION as u32;
+pub const MIR_SCHEMA: u32 = radix_mir_core::MIR_SEXP_SCHEMA_VERSION as u32;
+pub const PACKAGE_MIR_SCHEMA: u32 = radix_mir_core::MIR_ARENA_SCHEMA_VERSION as u32;
 #[cfg(feature = "lir")]
 pub const LIR_SCHEMA: u32 = radix_lir::sexp::SCHEMA_VERSION as u32;
 // Without the LIR lane the builtin preparation route refuses the request; this value only

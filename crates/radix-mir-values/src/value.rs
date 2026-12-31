@@ -61,7 +61,7 @@ use crate::tensor_edge::{
 use handroll::{FxHashMap, FxHashSet, Magnus};
 use radix_hir::DefId;
 use radix_lexer::{Interner, Span, Symbol};
-use radix_mir::{MirBinOp, MirClosureEnvironmentId, MirFunctionId};
+use radix_mir_core::{MirBinOp, MirClosureEnvironmentId, MirFunctionId};
 use radix_runtime_contract::display::{display_bivalens, display_fractus, display_text_payload};
 use radix_runtime_contract::display_tokens::DisplayTokens;
 use radix_runtime_contract::instans::{Instans, InstansPraecisio};

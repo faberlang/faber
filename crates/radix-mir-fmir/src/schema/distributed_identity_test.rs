@@ -33,8 +33,8 @@ use radix_kir_lower::distributed::{
     PlanVersion, TransferDirection, TransferId, TransferOperation, TransportPath,
     encode_logical_plan,
 };
-use radix_mir::MirType;
-use radix_mir::layout::MirTensorStorageLayout;
+use radix_mir_core::MirType;
+use radix_mir_core::layout::MirTensorStorageLayout;
 use radix_types::TypeId;
 
 // -----------------------------------------------------------------------

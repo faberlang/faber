@@ -14,7 +14,7 @@ use radix_air::{
     AirCompanionRelation,
 };
 use radix_hir::DefId;
-use radix_mir::{
+use radix_mir_core::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirFunction, MirOperand,
     MirPlace, MirPlaceBase, MirStatementKind, MirTerminatorKind, MirType,
 };
@@ -561,12 +561,12 @@ fn resolve_boundary_error(
 fn expected_gradient_local(
     proof: &AirToMirBackwardValidationProof,
     index: usize,
-) -> radix_mir::MirLocalId {
+) -> radix_mir_core::MirLocalId {
     proof
         .gradient_locals
         .get(index)
         .copied()
-        .unwrap_or(radix_mir::MirLocalId(u32::MAX))
+        .unwrap_or(radix_mir_core::MirLocalId(u32::MAX))
 }
 
 fn operand_matches_expected_gradient(
@@ -648,9 +648,9 @@ fn operand_types(function: &MirFunction) -> OperandTypes {
 }
 
 struct OperandTypes {
-    locals: FxHashMap<radix_mir::MirLocalId, MirType>,
-    temps: FxHashMap<radix_mir::MirTempId, MirType>,
-    values: FxHashMap<radix_mir::MirValueId, MirType>,
+    locals: FxHashMap<radix_mir_core::MirLocalId, MirType>,
+    temps: FxHashMap<radix_mir_core::MirTempId, MirType>,
+    values: FxHashMap<radix_mir_core::MirValueId, MirType>,
 }
 
 fn operand_ty(operand: &MirOperand, tys: &OperandTypes, types: &TypeTable) -> Option<MirType> {
@@ -662,27 +662,26 @@ fn operand_ty(operand: &MirOperand, tys: &OperandTypes, types: &TypeTable) -> Op
         MirOperand::Temp(temp) => tys.temps.get(temp).copied(),
         MirOperand::Value(value) => tys.values.get(value).copied(),
         MirOperand::Constant(constant) => Some(MirType::semantic(match constant {
-            radix_mir::MirConstant::Int(_) => types.primitive(Primitive::Int),
-            radix_mir::MirConstant::UInt(_) => types
+            radix_mir_core::MirConstant::Int(_) => types.primitive(Primitive::Int),
+            radix_mir_core::MirConstant::UInt(_) => types
                 .find_sized_numeric(Primitive::Int, NumericWidth::U64)
                 .unwrap_or_else(|| types.primitive(Primitive::Int)),
-            radix_mir::MirConstant::Bool(_) => types.primitive(Primitive::Bool),
-            radix_mir::MirConstant::Nil => types.primitive(Primitive::None),
-            radix_mir::MirConstant::Unit => types.primitive(Primitive::Void),
-            radix_mir::MirConstant::String(_) => types.primitive(Primitive::String),
-            radix_mir::MirConstant::Ascii(_) => types.primitive(Primitive::Ascii),
-            radix_mir::MirConstant::Bytes(_) => types.primitive(Primitive::Bytes),
-            radix_mir::MirConstant::Regex { .. } => types.primitive(Primitive::Regex),
+            radix_mir_core::MirConstant::Bool(_) => types.primitive(Primitive::Bool),
+            radix_mir_core::MirConstant::Nil => types.primitive(Primitive::None),
+            radix_mir_core::MirConstant::Unit => types.primitive(Primitive::Void),
+            radix_mir_core::MirConstant::String(_) => types.primitive(Primitive::String),
+            radix_mir_core::MirConstant::Ascii(_) => types.primitive(Primitive::Ascii),
+            radix_mir_core::MirConstant::Bytes(_) => types.primitive(Primitive::Bytes),
+            radix_mir_core::MirConstant::Regex { .. } => types.primitive(Primitive::Regex),
             // A shape-size scalar is a float-sized compile-time value.
-            radix_mir::MirConstant::Float(_) | radix_mir::MirConstant::ShapeSize { .. } => {
-                types.primitive(Primitive::Float)
-            }
+            radix_mir_core::MirConstant::Float(_)
+            | radix_mir_core::MirConstant::ShapeSize { .. } => types.primitive(Primitive::Float),
             // `Function` values and host-only `inf` (ruling 39) are never
             // differentiable operands.
-            radix_mir::MirConstant::Function(_)
-            | radix_mir::MirConstant::Magnus(_)
-            | radix_mir::MirConstant::Decimal { .. }
-            | radix_mir::MirConstant::Rational { .. } => return None,
+            radix_mir_core::MirConstant::Function(_)
+            | radix_mir_core::MirConstant::Magnus(_)
+            | radix_mir_core::MirConstant::Decimal { .. }
+            | radix_mir_core::MirConstant::Rational { .. } => return None,
         })),
         MirOperand::Place(_) => None,
     }

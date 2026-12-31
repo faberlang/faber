@@ -58,6 +58,6 @@ pub(crate) fn words_tensor_conversion(
         return None;
     };
     let facts = packed_word_element(table, *tensor_element)?;
-    radix_mir::list_tensor_conversion::literal_tensor_dims(target, table)?;
+    radix_mir_core::list_tensor_conversion::literal_tensor_dims(target, table)?;
     Some(facts)
 }

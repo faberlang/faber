@@ -28,8 +28,8 @@ use radix_lir::{
     FuncId, Function, Inst, IntBinOp, MemFlags, Op, Ordering, Sig, SlotId, SlotKind, StackSlot,
     Term, TrapKind, Ty, ValId,
 };
-use radix_mir::visit::{MirVisitor, walk_operand, walk_place};
-use radix_mir::{
+use radix_mir_core::visit::{MirVisitor, walk_operand, walk_place};
+use radix_mir_core::{
     MirAtomicOp, MirBlockId, MirCallee, MirCollectionOp, MirCursorStream, MirEligibilityScopeOp,
     MirFunction, MirFunctionId, MirIntrinsic, MirOperand, MirPlace, MirPlaceBase, MirProgram,
     MirProjection, MirStatementKind, MirTempId, MirTerminatorKind, MirType, MirValidationContext,
@@ -241,7 +241,7 @@ pub(crate) fn stepped_walk_temps(function: &MirFunction) -> BTreeMap<MirTempId, 
                     }
                 }
                 MirStatementKind::Assign { value, .. } => match &value.kind {
-                    radix_mir::MirValueKind::Operand(MirOperand::Place(place)) => {
+                    radix_mir_core::MirValueKind::Operand(MirOperand::Place(place)) => {
                         element_read_temp(place)
                     }
                     _ => None,

@@ -4,8 +4,8 @@
 //! outside the entry-reachable set, so a direct call cannot hide an element operation.
 
 use handroll::FxHashMap;
-use radix_mir::visit::MirVisitor;
-use radix_mir::{
+use radix_mir_core::visit::MirVisitor;
+use radix_mir_core::{
     MirAggregateFields, MirAggregateKind, MirCallee, MirFunction, MirIntrinsic, MirOperand,
     MirPlace, MirPlaceBase, MirProgram, MirSermoOp, MirStatementKind, MirTerminatorKind, MirType,
     MirValueId, MirValueKind,
@@ -66,7 +66,7 @@ impl MirVisitor for Uses<'_> {
         if self.place_type(place).is_some() {
             self.count += 1;
         }
-        radix_mir::visit::walk_place(self, place);
+        radix_mir_core::visit::walk_place(self, place);
     }
     fn visit_operand(&mut self, operand: &MirOperand) {
         if matches!(operand, MirOperand::Temp(_) | MirOperand::Value(_))
@@ -74,7 +74,7 @@ impl MirVisitor for Uses<'_> {
         {
             self.count += 1;
         }
-        radix_mir::visit::walk_operand(self, operand);
+        radix_mir_core::visit::walk_operand(self, operand);
     }
 }
 
@@ -132,7 +132,7 @@ pub(crate) fn safe_program(
         }
         if f.params.iter().any(|p| {
             opaque_map(types, p.ty).is_some()
-                && (p.mode != radix_mir::MirParamMode::Owned
+                && (p.mode != radix_mir_core::MirParamMode::Owned
                     || device.is_some_and(|route| route.dispatch_targets.contains(&f.id)))
         }) {
             return false;
@@ -223,7 +223,7 @@ pub(crate) fn safe_program(
                             if arg_ty.is_some() || param_ty.is_some() {
                                 if arg_ty.is_none()
                                     || arg_ty != param_ty
-                                    || param.mode != radix_mir::MirParamMode::Owned
+                                    || param.mode != radix_mir_core::MirParamMode::Owned
                                 {
                                     return false;
                                 }

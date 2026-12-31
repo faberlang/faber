@@ -12,7 +12,7 @@ impl KernelLowerer<'_, '_> {
     pub(super) fn lower_sum_scan(
         &mut self,
         destination: Option<&MirPlace>,
-        op: &radix_mir::MirScanOp,
+        op: &radix_mir_core::MirScanOp,
         args: &[MirOperand],
     ) -> Result<(), String> {
         if op.ordered {
@@ -20,7 +20,7 @@ impl KernelLowerer<'_, '_> {
                 "ordered thread scan is not supported by the native CPU kernel route".to_owned(),
             );
         }
-        if op.op != radix_mir::MirReduceOp::Sum {
+        if op.op != radix_mir_core::MirReduceOp::Sum {
             return Err("kernel native scan requires a sum".to_owned());
         }
         let float_sum = carrier_of(self.types, op.result_element_ty)?.is_float();
@@ -175,7 +175,7 @@ impl KernelLowerer<'_, '_> {
             bucket = self.builder.ins().iadd(scaled, key);
         }
         let state = self.builder.use_var(self.grouped_state);
-        if op.total == radix_mir::MirScanTotal::Exclusive {
+        if op.total == radix_mir_core::MirScanTotal::Exclusive {
             self.store_scan_prefix(grouped, state, bucket, &target, linear, float_sum)?;
         }
         let add = if float_sum {
@@ -188,7 +188,7 @@ impl KernelLowerer<'_, '_> {
         let status = self.builder.inst_results(call)[0];
         let failed = self.builder.ins().icmp_imm_u(IntCC::NotEqual, status, 0);
         self.branch_if(failed, self.fatal_arithmetic);
-        if op.total == radix_mir::MirScanTotal::Inclusive {
+        if op.total == radix_mir_core::MirScanTotal::Inclusive {
             self.store_scan_prefix(grouped, state, bucket, &target, linear, float_sum)?;
         } else if !float_sum {
             self.check_scan_prefix(grouped, state, bucket, &target)?;

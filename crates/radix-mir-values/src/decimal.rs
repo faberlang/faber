@@ -20,7 +20,7 @@
 use super::RunnerError;
 use crate::value::round_half_even_quotient;
 use radix_lexer::Span;
-use radix_mir::MirBinOp;
+use radix_mir_core::MirBinOp;
 use radix_runtime_contract::trap::text as trap_text;
 use std::cmp::Ordering;
 

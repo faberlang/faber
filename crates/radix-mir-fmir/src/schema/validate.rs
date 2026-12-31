@@ -271,13 +271,13 @@ fn validate_wire_scatter_add_facts(
 
 /// The wire spelling of a scatter-add carrier layout: IDs are unsigned `u32`,
 /// and updates/result share one supported floating-point carrier.
-fn scatter_layout_spelling(layout: radix_mir::MirScalarLayout) -> &'static str {
+fn scatter_layout_spelling(layout: radix_mir_core::MirScalarLayout) -> &'static str {
     match layout {
-        radix_mir::MirScalarLayout::U32 => "u32",
-        radix_mir::MirScalarLayout::F16 => "f16",
-        radix_mir::MirScalarLayout::Bf16 => "bf16",
-        radix_mir::MirScalarLayout::F32 => "f32",
-        radix_mir::MirScalarLayout::F64 => "f64",
+        radix_mir_core::MirScalarLayout::U32 => "u32",
+        radix_mir_core::MirScalarLayout::F16 => "f16",
+        radix_mir_core::MirScalarLayout::Bf16 => "bf16",
+        radix_mir_core::MirScalarLayout::F32 => "f32",
+        radix_mir_core::MirScalarLayout::F64 => "f64",
         // The plan law admits only u32 ids and the float carriers above; any
         // other layout is named by this spelling so admission still refuses it
         // at the fact-law check.

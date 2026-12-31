@@ -12,7 +12,7 @@ use radix_lir::{
     BitOp, BlockHint, CmpOp, Constant, ConvertOp, ImportId, Inst, IntBinOp, IntOvfOp, Op, Term,
     TrapKind, Ty, ValId,
 };
-use radix_mir::{
+use radix_mir_core::{
     MirBinOp, MirConstant, MirFunction, MirIntrinsic, MirOperand, MirStatementKind, MirTempId,
     MirUnOp, MirValidationContext, MirValueKind,
 };
@@ -103,17 +103,18 @@ pub(crate) fn extend_wide_exact_slots(
             }
         }
     };
-    let disqualify_place_indices = |place: &radix_mir::MirPlace, disq: &mut HashSet<SlotKey>| {
-        for proj in &place.projections {
-            if let Some(idx) = proj.index_operand()
-                && let Some(slot) = slot_of_op(idx)
-            {
-                disq.insert(slot);
+    let disqualify_place_indices =
+        |place: &radix_mir_core::MirPlace, disq: &mut HashSet<SlotKey>| {
+            for proj in &place.projections {
+                if let Some(idx) = proj.index_operand()
+                    && let Some(slot) = slot_of_op(idx)
+                {
+                    disq.insert(slot);
+                }
             }
-        }
-    };
+        };
     let disqualify_value =
-        |value: &radix_mir::MirValue, disq: &mut HashSet<SlotKey>| match &value.kind {
+        |value: &radix_mir_core::MirValue, disq: &mut HashSet<SlotKey>| match &value.kind {
             MirValueKind::Operand(op) => disqualify_op(op, disq),
             MirValueKind::Unary { operand, .. } => disqualify_op(operand, disq),
             MirValueKind::Binary { lhs, rhs, .. } => {
@@ -123,16 +124,16 @@ pub(crate) fn extend_wide_exact_slots(
             MirValueKind::TensorExtent { tensor, .. } => disqualify_op(tensor, disq),
             MirValueKind::Closure(_) => {}
             MirValueKind::Option(opt) => match opt {
-                radix_mir::MirOptionOp::None => {}
-                radix_mir::MirOptionOp::Some(op)
-                | radix_mir::MirOptionOp::IsNil(op)
-                | radix_mir::MirOptionOp::IsNotNil(op)
-                | radix_mir::MirOptionOp::Unwrap { value: op, .. } => disqualify_op(op, disq),
-                radix_mir::MirOptionOp::Coalesce { value, fallback } => {
+                radix_mir_core::MirOptionOp::None => {}
+                radix_mir_core::MirOptionOp::Some(op)
+                | radix_mir_core::MirOptionOp::IsNil(op)
+                | radix_mir_core::MirOptionOp::IsNotNil(op)
+                | radix_mir_core::MirOptionOp::Unwrap { value: op, .. } => disqualify_op(op, disq),
+                radix_mir_core::MirOptionOp::Coalesce { value, fallback } => {
                     disqualify_op(value, disq);
                     disqualify_op(fallback, disq);
                 }
-                radix_mir::MirOptionOp::Chain { base, .. } => disqualify_op(base, disq),
+                radix_mir_core::MirOptionOp::Chain { base, .. } => disqualify_op(base, disq),
             },
         };
     for block in &func.blocks {
@@ -254,13 +255,13 @@ pub(crate) fn extend_wide_exact_slots(
             }
         }
         match &block.terminator.kind {
-            radix_mir::MirTerminatorKind::Return(Some(op))
-            | radix_mir::MirTerminatorKind::ReturnError(op)
-            | radix_mir::MirTerminatorKind::Branch { condition: op, .. }
-            | radix_mir::MirTerminatorKind::Switch { value: op, .. } => {
+            radix_mir_core::MirTerminatorKind::Return(Some(op))
+            | radix_mir_core::MirTerminatorKind::ReturnError(op)
+            | radix_mir_core::MirTerminatorKind::Branch { condition: op, .. }
+            | radix_mir_core::MirTerminatorKind::Switch { value: op, .. } => {
                 disqualify_op(op, &mut disqualified);
             }
-            radix_mir::MirTerminatorKind::TryCall {
+            radix_mir_core::MirTerminatorKind::TryCall {
                 destination,
                 args,
                 error_place,
@@ -282,9 +283,9 @@ pub(crate) fn extend_wide_exact_slots(
                     disqualify_op(arg, &mut disqualified);
                 }
             }
-            radix_mir::MirTerminatorKind::Return(None)
-            | radix_mir::MirTerminatorKind::Goto(_)
-            | radix_mir::MirTerminatorKind::Unreachable => {}
+            radix_mir_core::MirTerminatorKind::Return(None)
+            | radix_mir_core::MirTerminatorKind::Goto(_)
+            | radix_mir_core::MirTerminatorKind::Unreachable => {}
         }
     }
 
@@ -377,7 +378,7 @@ impl FnLowerer<'_> {
         lo: i128,
         hi: i128,
         resolved_target: TypeId,
-        conv: &radix_mir::MirConversion,
+        conv: &radix_mir_core::MirConversion,
         overflow_trap: ScalarOverflowTrap<'_>,
     ) -> Result<ValId, LowerError> {
         let names = self.param_names(&conv.params)?;
@@ -965,7 +966,7 @@ impl FnLowerer<'_> {
         op: MirBinOp,
         lhs_op: &MirOperand,
         rhs_op: &MirOperand,
-        value_ty: radix_mir::MirType,
+        value_ty: radix_mir_core::MirType,
         dst_info: ScalarInfo,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
@@ -1076,9 +1077,9 @@ impl FnLowerer<'_> {
     /// ranged trapping float, matching `radix-mir-clif`'s `FLOAT_STORE_MESSAGE` format).
     pub(super) fn try_lower_ranged_or_policy_float_convert(
         &mut self,
-        destination: &Option<radix_mir::MirPlace>,
-        conv: &radix_mir::MirConversion,
-        args: &[radix_mir::MirOperand],
+        destination: &Option<radix_mir_core::MirPlace>,
+        conv: &radix_mir_core::MirConversion,
+        args: &[radix_mir_core::MirOperand],
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<bool, LowerError> {
@@ -1134,7 +1135,7 @@ impl FnLowerer<'_> {
             .unwrap_or(conv.source_ty.semantic_id());
         let Some(src_info) = super::classify_type(
             self.types,
-            radix_mir::MirType::semantic(source_ty),
+            radix_mir_core::MirType::semantic(source_ty),
             &self.name,
         )
         .ok()
@@ -1143,7 +1144,7 @@ impl FnLowerer<'_> {
         };
         let Some(dst_info) = super::classify_type(
             self.types,
-            radix_mir::MirType::semantic(target_ty),
+            radix_mir_core::MirType::semantic(target_ty),
             &self.name,
         )
         .ok()
@@ -1277,9 +1278,9 @@ impl FnLowerer<'_> {
     #[allow(clippy::too_many_arguments)]
     fn try_lower_trapping_ranged_int_recovery(
         &mut self,
-        destination: &Option<radix_mir::MirPlace>,
-        conv: &radix_mir::MirConversion,
-        args: &[radix_mir::MirOperand],
+        destination: &Option<radix_mir_core::MirPlace>,
+        conv: &radix_mir_core::MirConversion,
+        args: &[radix_mir_core::MirOperand],
         lo: i128,
         hi: i128,
         target_ty: TypeId,
@@ -1290,7 +1291,7 @@ impl FnLowerer<'_> {
             .unwrap_or(conv.source_ty.semantic_id());
         let Some(src_info) = super::classify_type(
             self.types,
-            radix_mir::MirType::semantic(source_ty),
+            radix_mir_core::MirType::semantic(source_ty),
             &self.name,
         )
         .ok()
@@ -1299,7 +1300,7 @@ impl FnLowerer<'_> {
         };
         let Some(dst_info) = super::classify_type(
             self.types,
-            radix_mir::MirType::semantic(target_ty),
+            radix_mir_core::MirType::semantic(target_ty),
             &self.name,
         )
         .ok()
@@ -1375,16 +1376,16 @@ impl FnLowerer<'_> {
     #[allow(clippy::too_many_arguments)]
     fn try_lower_signed_to_u128_recovery(
         &mut self,
-        destination: &Option<radix_mir::MirPlace>,
-        conv: &radix_mir::MirConversion,
-        args: &[radix_mir::MirOperand],
+        destination: &Option<radix_mir_core::MirPlace>,
+        conv: &radix_mir_core::MirConversion,
+        args: &[radix_mir_core::MirOperand],
         target_ty: TypeId,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<bool, LowerError> {
         let Some(dst_info) = super::classify_type(
             self.types,
-            radix_mir::MirType::semantic(target_ty),
+            radix_mir_core::MirType::semantic(target_ty),
             &self.name,
         )
         .ok()
@@ -1401,7 +1402,7 @@ impl FnLowerer<'_> {
             .unwrap_or(conv.source_ty.semantic_id());
         let Some(src_info) = super::classify_type(
             self.types,
-            radix_mir::MirType::semantic(source_ty),
+            radix_mir_core::MirType::semantic(source_ty),
             &self.name,
         )
         .ok()

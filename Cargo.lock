@@ -1100,7 +1100,7 @@ dependencies = [
  "radix-kir",
  "radix-lexer",
  "radix-lir",
- "radix-mir",
+ "radix-mir-core",
  "serde",
  "serde_json",
 ]
@@ -1946,6 +1946,8 @@ dependencies = [
  "radix-lexer",
  "radix-mir",
  "radix-mir-clif",
+ "radix-mir-core",
+ "radix-mir-validate",
  "radix-semantic",
  "radix-types",
 ]
@@ -2325,6 +2327,8 @@ dependencies = [
  "radix-lir-oracle",
  "radix-mir",
  "radix-mir-clif",
+ "radix-mir-core",
+ "radix-mir-validate",
  "radix-runtime-contract",
  "radix-types",
 ]
@@ -2381,8 +2385,25 @@ dependencies = [
  "handroll",
  "radix-hir",
  "radix-lexer",
+ "radix-mir-abi",
+ "radix-mir-core",
+ "radix-mir-validate",
  "radix-runtime-contract",
  "radix-sexp",
+ "radix-types",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "radix-mir-abi"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-hir",
+ "radix-lexer",
+ "radix-mir-core",
+ "radix-runtime-contract",
  "radix-types",
  "serde",
  "serde_json",
@@ -2406,11 +2427,27 @@ dependencies = [
  "radix-kir-oracle",
  "radix-lexer",
  "radix-mir",
+ "radix-mir-abi",
+ "radix-mir-core",
+ "radix-mir-validate",
  "radix-mir-values",
  "radix-runtime-contract",
  "radix-types",
  "target-lexicon",
  "tempfile",
+]
+
+[[package]]
+name = "radix-mir-core"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-hir",
+ "radix-lexer",
+ "radix-runtime-contract",
+ "radix-types",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2423,7 +2460,9 @@ dependencies = [
  "radix-kir",
  "radix-kir-lower",
  "radix-lexer",
- "radix-mir",
+ "radix-mir-abi",
+ "radix-mir-core",
+ "radix-mir-validate",
  "radix-types",
  "serde",
  "serde_json",
@@ -2460,6 +2499,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "radix-mir-validate"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-hir",
+ "radix-lexer",
+ "radix-mir-abi",
+ "radix-mir-core",
+ "radix-runtime-contract",
+ "radix-types",
+]
+
+[[package]]
 name = "radix-mir-values"
 version = "0.84.0"
 dependencies = [
@@ -2468,7 +2520,7 @@ dependencies = [
  "radix-codegen-shared",
  "radix-hir",
  "radix-lexer",
- "radix-mir",
+ "radix-mir-core",
  "radix-runtime-contract",
  "radix-types",
  "regex",

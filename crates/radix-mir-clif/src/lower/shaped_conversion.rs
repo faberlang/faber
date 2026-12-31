@@ -1,7 +1,7 @@
 //! Host materialization of a MIR shaped cast. The loop is over logical cells,
 //! not physical storage, so a view and a contiguous input have the same result.
 
-use radix_mir::MirConversionFlavor;
+use radix_mir_core::MirConversionFlavor;
 use radix_types::shaped_conversion::{ShapedFamily, parts};
 
 use super::{

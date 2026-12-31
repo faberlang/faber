@@ -27,7 +27,8 @@ mod grouped;
 mod lower;
 
 use radix_lexer::{Interner, Symbol};
-use radix_mir::{MirFunctionId, MirLocalId, ValidatedMir};
+use radix_mir_core::{MirFunctionId, MirLocalId};
+use radix_mir_validate::ValidatedMir;
 use radix_types::TypeTable;
 
 pub use radix_clif_shared::abi;
@@ -119,7 +120,7 @@ pub struct LaneKernelRequest<'a> {
     /// `(word index, thrown text)` recoverable pairs in reflection order.
     pub recoverable: Vec<(u32, String)>,
     /// The fault-record word index of each checked run-time site, in
-    /// `radix_mir::checked_sites` order.
+    /// `radix_mir_core::checked_sites` order.
     pub checked_slots: Vec<u32>,
 }
 

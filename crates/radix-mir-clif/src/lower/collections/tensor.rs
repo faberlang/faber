@@ -10,7 +10,7 @@ use crate::lower::{
     types,
 };
 use handroll::FxHashSet;
-use radix_mir::{
+use radix_mir_core::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirIntrinsic,
     MirPlaceBase, MirProjection, MirStatement, MirStatementKind, MirTempId,
 };
@@ -1531,7 +1531,7 @@ impl FunctionLower<'_, '_> {
                 Err(_)
                     if matches!(
                         argument,
-                        MirOperand::Constant(radix_mir::MirConstant::UInt(_))
+                        MirOperand::Constant(radix_mir_core::MirConstant::UInt(_))
                     ) =>
                 {
                     self.builder.ins().iconst(types::I32, abi::TAG_U64)
@@ -1554,7 +1554,7 @@ impl FunctionLower<'_, '_> {
     pub(in crate::lower) fn tensor_shape_size(
         &mut self,
         destination: Option<&MirPlace>,
-        expression: &radix_mir::MirShapeExpr,
+        expression: &radix_mir_core::MirShapeExpr,
         args: &[MirOperand],
         return_ty: MirType,
     ) -> Lowered<()> {

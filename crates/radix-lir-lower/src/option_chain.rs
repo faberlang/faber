@@ -18,7 +18,7 @@ use radix_lir::{
     BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, Inst, IntBinOp, MemFlags, Op, Term, Ty,
     ValId,
 };
-use radix_mir::{MirCallee, MirOperand, MirOptionChainLink, MirType};
+use radix_mir_core::{MirCallee, MirOperand, MirOptionChainLink, MirType};
 use radix_types::{Type, TypeId};
 
 impl FnLowerer<'_> {
@@ -1379,7 +1379,7 @@ impl FnLowerer<'_> {
 
     fn invoke_direct_chain_call(
         &mut self,
-        fn_id: radix_mir::MirFunctionId,
+        fn_id: radix_mir_core::MirFunctionId,
         args: &[MirOperand],
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,

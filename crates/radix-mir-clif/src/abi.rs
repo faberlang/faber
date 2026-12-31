@@ -3331,7 +3331,7 @@ pub mod device {
     /// inside one code instead of one sparse member per width, so every admitted K (unsigned
     /// 1..=63, signed 2..=63) has a collision-free code. `None` outside the admitted widths
     /// (`i0`, `i1`, `u0` and 64+-bit spellings have no packed carrier here), exactly the widths
-    /// `radix_mir::non_native_int_width` admits.
+    /// `radix_mir_core::non_native_int_width` admits.
     #[must_use]
     pub const fn packed_kind_code(bits: u8, signed: bool) -> Option<i64> {
         let admitted = match (signed, bits) {
@@ -4332,8 +4332,8 @@ pub mod device {
     }
 }
 
-fn encode_shape_expr(bytes: &mut Vec<u8>, expression: &radix_mir::MirShapeExpr) -> Option<()> {
-    use radix_mir::MirShapeExpr;
+fn encode_shape_expr(bytes: &mut Vec<u8>, expression: &radix_mir_core::MirShapeExpr) -> Option<()> {
+    use radix_mir_core::MirShapeExpr;
     match expression {
         MirShapeExpr::Literal(value) => {
             bytes.push(0);
@@ -4382,12 +4382,12 @@ fn encode_shape_expr(bytes: &mut Vec<u8>, expression: &radix_mir::MirShapeExpr) 
 /// `4` affine (child, `i128` offset), `5` exact divide (child, `u64` divisor). Field-axis
 /// expressions (`tensor.field[a, b].axis n`) have no opcode: callers first rewrite them as
 /// tensor axes of projected operands with [`project_shape_check`], so the bridge only ever
-/// receives tensor handles. The decoder reconstructs [`radix_mir::MirShapeExpr`] values and
+/// receives tensor handles. The decoder reconstructs [`radix_mir_core::MirShapeExpr`] values and
 /// evaluates them with the runner's own expression evaluator, keeping failure semantics
 /// oracle-exact.
 ///
 /// Returns `None` for a field-axis expression, which callers treat as a named decline.
-pub(crate) fn encode_shape_check(check: &radix_mir::MirShapeCheck) -> Option<Vec<u8>> {
+pub(crate) fn encode_shape_check(check: &radix_mir_core::MirShapeCheck) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     let relations = u32::try_from(check.relations.len()).ok()?;
     let bindings = u32::try_from(check.size_bindings.len()).ok()?;
@@ -4413,9 +4413,9 @@ pub(crate) fn encode_shape_check(check: &radix_mir::MirShapeCheck) -> Option<Vec
 /// never the record that carried them. Returns `None` when a field path starts from an
 /// operand that names no storage (a constant or SSA value), which has no place to project.
 pub(crate) fn project_shape_check(
-    check: &radix_mir::MirShapeCheck,
+    check: &radix_mir_core::MirShapeCheck,
     args: &[MirOperand],
-) -> Option<(radix_mir::MirShapeCheck, Vec<MirOperand>)> {
+) -> Option<(radix_mir_core::MirShapeCheck, Vec<MirOperand>)> {
     let mut operands = ShapeOperands {
         source: args,
         keys: Vec::new(),
@@ -4425,7 +4425,7 @@ pub(crate) fn project_shape_check(
         .relations
         .iter()
         .map(|relation| {
-            Some(radix_mir::MirShapeRelation {
+            Some(radix_mir_core::MirShapeRelation {
                 left: operands.rewrite(&relation.left)?,
                 right: operands.rewrite(&relation.right)?,
             })
@@ -4435,14 +4435,14 @@ pub(crate) fn project_shape_check(
         .size_bindings
         .iter()
         .map(|binding| {
-            Some(radix_mir::MirShapeBinding {
+            Some(radix_mir_core::MirShapeBinding {
                 parameter: binding.parameter,
                 witness: operands.rewrite(&binding.witness)?,
             })
         })
         .collect::<Option<Vec<_>>>()?;
     Some((
-        radix_mir::MirShapeCheck {
+        radix_mir_core::MirShapeCheck {
             relations,
             size_bindings,
         },
@@ -4452,9 +4452,9 @@ pub(crate) fn project_shape_check(
 
 /// [`project_shape_check`] for the single extent of a shape-size read.
 pub(crate) fn project_shape_size(
-    expression: &radix_mir::MirShapeExpr,
+    expression: &radix_mir_core::MirShapeExpr,
     args: &[MirOperand],
-) -> Option<(radix_mir::MirShapeExpr, Vec<MirOperand>)> {
+) -> Option<(radix_mir_core::MirShapeExpr, Vec<MirOperand>)> {
     let mut operands = ShapeOperands {
         source: args,
         keys: Vec::new(),
@@ -4464,7 +4464,7 @@ pub(crate) fn project_shape_size(
     Some((expression, operands.projected))
 }
 
-use radix_mir::{MirOperand, MirPlace, MirPlaceBase, MirProjection};
+use radix_mir_core::{MirOperand, MirPlace, MirPlaceBase, MirProjection};
 
 /// The operand list a projected shape check reads, built in first-use order.
 struct ShapeOperands<'a> {
@@ -4510,8 +4510,11 @@ impl ShapeOperands<'_> {
     }
 
     /// The same extent with every operand reference renumbered and every field axis projected.
-    fn rewrite(&mut self, expression: &radix_mir::MirShapeExpr) -> Option<radix_mir::MirShapeExpr> {
-        use radix_mir::MirShapeExpr;
+    fn rewrite(
+        &mut self,
+        expression: &radix_mir_core::MirShapeExpr,
+    ) -> Option<radix_mir_core::MirShapeExpr> {
+        use radix_mir_core::MirShapeExpr;
         Some(match expression {
             MirShapeExpr::Literal(value) => MirShapeExpr::Literal(*value),
             MirShapeExpr::ScalarArgument { argument } => MirShapeExpr::ScalarArgument {
@@ -4551,7 +4554,7 @@ impl ShapeOperands<'_> {
 /// format of a check with no relations and one binding, so one decoder serves both symbols.
 ///
 /// Returns `None` for a field-axis expression, which callers treat as a named decline.
-pub(crate) fn encode_shape_size(expression: &radix_mir::MirShapeExpr) -> Option<Vec<u8>> {
+pub(crate) fn encode_shape_size(expression: &radix_mir_core::MirShapeExpr) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&0u32.to_le_bytes()); // relations
     bytes.extend_from_slice(&1u32.to_le_bytes()); // bindings

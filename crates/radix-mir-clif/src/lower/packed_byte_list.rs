@@ -4,7 +4,7 @@
 //! hot push, length, indexed read, and indexed write paths stay aligned with the
 //! runtime contract on 64-bit hosts without duplicating magic offsets.
 
-use radix_mir::{
+use radix_mir_core::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirCollectionOp, MirOperand, MirPlace,
 };
 use radix_types::{BitsWidth, NumericWidth, Primitive, Type};

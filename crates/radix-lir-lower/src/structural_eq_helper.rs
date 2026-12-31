@@ -5,7 +5,7 @@ use crate::layout::{HandleKind, ImportTable, PhysicalLayout, ValueRepr};
 use crate::{BlockCursor, DataTable, FnLowerer, FnSigInfo, LowerConfig, LowerError, ScalarInfo};
 use radix_hir::DefId;
 use radix_lir::{Block, BlockHint, CallConv, FuncId, Function, Sig, Term, Ty, ValId};
-use radix_mir::{
+use radix_mir_core::{
     MirClosureEnvironment, MirClosureEnvironmentId, MirFunctionId, MirValidationContext,
 };
 use radix_types::{TypeId, TypeTable};
@@ -599,19 +599,19 @@ fn build_panic_format_helper(
 }
 
 /// Stable hashable key for a `MirPlaceBase` (`Local` vs `Temp`).
-pub(crate) fn record_base_key(base: &radix_mir::MirPlaceBase) -> (u8, u32) {
+pub(crate) fn record_base_key(base: &radix_mir_core::MirPlaceBase) -> (u8, u32) {
     match base {
-        radix_mir::MirPlaceBase::Local(id) => (0, id.0),
-        radix_mir::MirPlaceBase::Temp(id) => (1, id.0),
+        radix_mir_core::MirPlaceBase::Local(id) => (0, id.0),
+        radix_mir_core::MirPlaceBase::Temp(id) => (1, id.0),
     }
 }
 
 /// Infer unambiguous written field order for anonymous `Record` places without altering layout.
 pub(crate) fn collect_record_field_orders(
-    func: &radix_mir::MirFunction,
+    func: &radix_mir_core::MirFunction,
 ) -> HashMap<(u8, u32), Vec<radix_lexer::Symbol>> {
     use radix_lexer::Symbol;
-    use radix_mir::{
+    use radix_mir_core::{
         MirAggregateFields, MirAggregateKind, MirOperand, MirStatementKind, MirValueId,
         MirValueKind,
     };
@@ -701,7 +701,7 @@ pub(crate) fn collect_record_field_orders(
                 _ => {}
             }
         }
-        if let radix_mir::MirTerminatorKind::TryCall {
+        if let radix_mir_core::MirTerminatorKind::TryCall {
             destination,
             error_place,
             ..

@@ -54,17 +54,17 @@ use radix_kir_lower::kernel_plan::{
     RowSoftmaxBatch, RowSoftmaxMask, RowSoftmaxPlan, ScatterAddPlan, SharedMemoryLayout,
     SsmConv1dPlan, SsmScanPlan, TransposePlan,
 };
-use radix_mir::MirType;
 #[cfg(feature = "kir")]
-use radix_mir::abi::{
+use radix_mir_abi::abi::{
     MirKernelDispatchSize, MirKernelResourceAccess, MirKernelWorkgroupCount, MirWorkgroupSize,
 };
 #[cfg(feature = "kir")]
-use radix_mir::abi::{PackedStorageLayout, ReducedProjection};
+use radix_mir_abi::abi::{PackedStorageLayout, ReducedProjection};
+use radix_mir_core::MirType;
 #[cfg(feature = "kir")]
-use radix_mir::layout::MirTensorStorageLayout;
+use radix_mir_core::layout::MirTensorStorageLayout;
 #[cfg(feature = "kir")]
-use radix_mir::{MirFunctionId, MirScalarLayout};
+use radix_mir_core::{MirFunctionId, MirScalarLayout};
 #[cfg(feature = "kir")]
 use radix_types::TypeId;
 

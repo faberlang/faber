@@ -17,7 +17,7 @@ use radix_lir::{
     Block, BlockHint, CmpOp, Constant, ConvertOp, Inst, IntBinOp, MemFlags, Op, Term, TrapKind, Ty,
     ValId,
 };
-use radix_mir::{
+use radix_mir_core::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirBinOp, MirCollectionOp, MirConversion,
     MirOperand, MirPlace, MirType,
 };
@@ -1567,7 +1567,7 @@ impl FnLowerer<'_> {
         &mut self,
         bad: ValId,
         ok_ptr: ValId,
-        conv: &radix_mir::MirConversion,
+        conv: &radix_mir_core::MirConversion,
         dst_repr: &ValueRepr,
         kind: HandleKind,
         msg: &str,

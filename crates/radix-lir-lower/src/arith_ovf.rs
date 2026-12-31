@@ -9,7 +9,7 @@ use super::div_mod::{ConstInt, const_int_operand};
 use super::proven_range::intersect_i128;
 use super::{BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarOverflowTrap, StoreTrapInfo};
 use radix_lir::{Block, Inst, IntBinOp, IntOvfOp, Op, Ty, ValId};
-use radix_mir::{MirBinOp, MirIntRange, MirOperand};
+use radix_mir_core::{MirBinOp, MirIntRange, MirOperand};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ExactBound {

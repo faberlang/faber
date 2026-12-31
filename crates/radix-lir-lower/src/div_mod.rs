@@ -10,7 +10,7 @@ use super::{
 use radix_lir::{
     BitOp, Block, BlockHint, CmpOp, ConvertOp, Inst, IntBinOp, Op, Term, TrapKind, Ty, ValId,
 };
-use radix_mir::{MirBinOp, MirConstant, MirIntRange, MirOperand};
+use radix_mir_core::{MirBinOp, MirConstant, MirIntRange, MirOperand};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ConstInt {

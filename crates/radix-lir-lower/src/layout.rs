@@ -74,11 +74,11 @@ use radix_abi::{
 use radix_hir::DefId;
 use radix_lexer::{Span, Symbol};
 use radix_lir::{CallConv, DataId, DataObject, Import, ImportId, Sig, Ty};
-use radix_mir::generic::{
+use radix_mir_core::generic::{
     ExistingTypeIndex, MirGenericBindings, MirShapeBindings,
     instantiate_existing_generic_type_with_index,
 };
-use radix_mir::{MirType, MirValidationContext, resolve_struct_layout};
+use radix_mir_core::{MirType, MirValidationContext, resolve_struct_layout};
 use radix_types::{AppliedArg, NumericWidth, Primitive, Type, TypeId};
 use std::collections::{HashMap, HashSet};
 

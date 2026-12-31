@@ -39,7 +39,8 @@ pub mod recipe_shape;
 mod reflection;
 mod resource;
 mod result;
-pub(crate) use result::coordinate_tuple;
+#[doc(hidden)]
+pub use result::coordinate_tuple;
 mod signature;
 #[cfg(test)]
 #[path = "mod_test.rs"]
@@ -82,7 +83,7 @@ pub use signature::{
 pub use throw_sites::{ThrowSite, throw_sites};
 
 /// Builtin/axis vocabulary owned by `radix-types` and also exposed at the crate root.
-pub use crate::{MirKernelAxis, MirKernelBuiltin};
+pub use radix_mir_core::{MirKernelAxis, MirKernelBuiltin};
 
 /// Callable/runtime and aggregate reflection carriers; owned by `types.rs`.
 pub use types::*;

@@ -25,7 +25,9 @@ use radix_lir::{
     BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, ImportId, Inst, IntBinOp, MemFlags, Op,
     Term, Ty, ValId,
 };
-use radix_mir::{MirBinOp, MirConversion, MirOperand, MirPlace, MirValidationContext, MirValueId};
+use radix_mir_core::{
+    MirBinOp, MirConversion, MirOperand, MirPlace, MirValidationContext, MirValueId,
+};
 use radix_types::{InstansPrecision, IntPolicy, Primitive, Type, TypeId};
 
 impl ImportTable {
@@ -763,7 +765,7 @@ impl FnLowerer<'_> {
                 .slot
                 .and_then(|sym| this.interner.map(|i| i.resolve(sym)));
             let mut suffix =
-                radix_mir::store_trap::store_trap_suffix(site, slot, &trap_name, false);
+                radix_mir_core::store_trap::store_trap_suffix(site, slot, &trap_name, false);
             if overflow {
                 suffix.push_str(" (integer overflow)");
             }

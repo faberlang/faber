@@ -11,12 +11,14 @@ radix-abi = { path = "../radix-abi" }
 radix-hir = { path = "../radix-hir" }
 radix-lexer = { path = "../radix-lexer" }
 radix-lir = { path = "../radix-lir" }
-radix-mir = { path = "../radix-mir" }
+radix-mir-core = { path = "../radix-mir-core" }
+radix-mir-validate = { path = "../radix-mir-validate" }
 radix-runtime-contract = { path = "../radix-runtime-contract" }
 radix-types = { path = "../radix-types" }
 
 [dev-dependencies]
 radix-lir-oracle = { path = "../radix-lir-oracle" }
+radix-mir = { path = "../radix-mir" }
 radix-mir-clif = { path = "../radix-mir-clif" }
 
 [lints]

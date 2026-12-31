@@ -23,7 +23,7 @@
 //! Input identities and function-object layout must be coherent: indirect calls do not validate
 //! the object's tags or the code pointer's signature. Final object/JIT assembly lives in `jit.rs`.
 
-use radix_mir::{MirClosureValue, MirOperand};
+use radix_mir_core::{MirClosureValue, MirOperand};
 
 use super::{
     AbiParam, Decline, FuncId, FunctionBuilder, FunctionBuilderContext, FunctionLower, InstBuilder,

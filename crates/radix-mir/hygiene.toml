@@ -6,8 +6,7 @@ exclude_path_suffixes = [
 [budgets]
 unwrap = 0
 expect = 0
-    # WHY: MirCompanionMap::insert is a documented `# Panics` entry point.
-panic = 1
+panic = 0
 unreachable = 0
 todo = 0
 unimplemented = 0

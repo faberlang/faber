@@ -294,7 +294,7 @@ impl FunctionLower<'_, '_> {
                 else {
                     continue;
                 };
-                let Some(radix_mir::MirOperand::Place(error_place)) = call.args.first() else {
+                let Some(radix_mir_core::MirOperand::Place(error_place)) = call.args.first() else {
                     return Err(Decline::new("device block without an error place"));
                 };
                 omnia |= opens_omnia;
@@ -375,7 +375,7 @@ impl FunctionLower<'_, '_> {
             .device
             .blocks
             .sites()
-            .map(<[(radix_mir::MirBlockId, MirPlace)]>::to_vec)
+            .map(<[(radix_mir_core::MirBlockId, MirPlace)]>::to_vec)
             .ok_or_else(|| Decline::new("device block routing state"))?;
         let route = self.builder.create_block();
         let resume = self.builder.create_block();

@@ -259,8 +259,8 @@ impl FunctionLower<'_, '_> {
             }
             if let (MirProjection::ComplexPart(part), Rep::Complex) = (projection, current_rep) {
                 let sym = match part {
-                    radix_mir::MirComplexPart::Real => &abi::COMPLEX_RE,
-                    radix_mir::MirComplexPart::Imag => &abi::COMPLEX_IM,
+                    radix_mir_core::MirComplexPart::Real => &abi::COMPLEX_RE,
+                    radix_mir_core::MirComplexPart::Imag => &abi::COMPLEX_IM,
                 };
                 current = self
                     .call_runtime(sym, &[current])?

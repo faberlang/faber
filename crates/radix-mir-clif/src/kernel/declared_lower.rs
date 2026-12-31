@@ -8,17 +8,19 @@ use super::{
     types,
 };
 use cranelift_codegen::ir::BlockArg;
-use radix_mir::MirShapedCompare;
+use radix_mir_core::MirShapedCompare;
 use radix_types::shaped_compare::{ShapedCompareBroadcast, ShapedCompareOp};
 
 impl KernelLowerer<'_, '_> {
     pub(super) fn lower_declared_sum(
         &mut self,
         destination: Option<&MirPlace>,
-        op: &radix_mir::MirFilumReduceOp,
+        op: &radix_mir_core::MirFilumReduceOp,
         args: &[MirOperand],
     ) -> Result<(), String> {
-        if op.op != radix_mir::MirReduceOp::Sum || op.group.is_some() || op.term_captures.is_some()
+        if op.op != radix_mir_core::MirReduceOp::Sum
+            || op.group.is_some()
+            || op.term_captures.is_some()
         {
             return Err("kernel declared reduction requires an inline sum".to_owned());
         }
@@ -408,7 +410,7 @@ impl KernelLowerer<'_, '_> {
 /// exposes one writable f64 disjoint from that input.
 #[allow(clippy::cast_ptr_alignment)] // The caller's snapshot may be unaligned; checked before the cast below.
 unsafe extern "C" fn dense_f32_sum(input: *const u8, count: usize, output: *mut f64) -> i32 {
-    let mut sum = radix_mir::ExactF64Sum::default();
+    let mut sum = radix_mir_core::ExactF64Sum::default();
     if count != 0 {
         if input.cast::<f32>().is_aligned() {
             // SAFETY: alignment is checked and the caller validated the byte span.

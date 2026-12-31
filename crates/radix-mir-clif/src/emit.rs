@@ -22,8 +22,9 @@
 //! errors, while `crates/faber/src/package/clif_build.rs` and `clif_jit.rs` own linking or launch.
 
 use radix_lexer::Interner;
-use radix_mir::names::MirNames;
-use radix_mir::{MirProgram, MirType, ValidatedMir};
+use radix_mir_core::names::MirNames;
+use radix_mir_core::{MirProgram, MirType};
+use radix_mir_validate::ValidatedMir;
 use radix_types::vocabulary::{CapabilityGap, Lowerability};
 use radix_types::{Type, TypeTable};
 
@@ -154,7 +155,7 @@ impl ClifError {
 /// symbol handles still refer to the original program and caller-supplied interner.
 struct Prepared {
     /// Selected MIR function ID, or no executable body (entry shims are still emitted).
-    entry: Option<radix_mir::MirFunctionId>,
+    entry: Option<radix_mir_core::MirFunctionId>,
     /// Display words in true, false, none, tuple order.
     tokens: [String; 4],
     /// Original types plus any optional types needed by the copied metadata.
@@ -177,7 +178,7 @@ fn prepare(
     interner: &Interner,
     device: Option<&DeviceRoute>,
     object_runtime: bool,
-    explicit_entry: Option<radix_mir::MirFunctionId>,
+    explicit_entry: Option<radix_mir_core::MirFunctionId>,
 ) -> Result<Prepared, ClifError> {
     let program = validated.program();
     let types = validated.validation().types.as_table();
@@ -342,8 +343,8 @@ fn prepare_metadata(validated: &ValidatedMir<'_>) -> (TypeTable, StructMeta) {
 pub fn emit_library_object(
     validated: &ValidatedMir<'_>,
     interner: &Interner,
-    exports: &[(radix_mir::MirFunctionId, String)],
-    imports: &[(radix_mir::MirFunctionId, String)],
+    exports: &[(radix_mir_core::MirFunctionId, String)],
+    imports: &[(radix_mir_core::MirFunctionId, String)],
     target: &str,
 ) -> Result<ClifLibraryObject, ClifError> {
     for (id, _) in exports {
@@ -565,7 +566,7 @@ pub fn emit_jit_function(
     interner: &Interner,
     runtime: &[(&str, *const u8)],
     device: Option<&DeviceRoute>,
-    function: radix_mir::MirFunctionId,
+    function: radix_mir_core::MirFunctionId,
 ) -> Result<JitProgram, ClifError> {
     emit_jit_inner(validated, interner, runtime, device, Some(function))
 }
@@ -587,7 +588,7 @@ pub fn emit_jit_functions(
     interner: &Interner,
     runtime: &[(&str, *const u8)],
     device: Option<&DeviceRoute>,
-    functions: &[radix_mir::MirFunctionId],
+    functions: &[radix_mir_core::MirFunctionId],
 ) -> Result<JitBundle, ClifError> {
     if let Lowerability::Rejected(gaps) =
         classify_clif_reachable_entries(validated, functions, interner, device)
@@ -596,7 +597,7 @@ pub fn emit_jit_functions(
     }
     let (table, mut structs) = prepare_metadata(validated);
     exclude_uncapable_static_routes(validated, interner, device, false, &mut structs);
-    let entries: Vec<(radix_mir::MirFunctionId, [String; 4])> = functions
+    let entries: Vec<(radix_mir_core::MirFunctionId, [String; 4])> = functions
         .iter()
         .copied()
         .map(|id| (id, display_tokens(validated, id)))
@@ -627,7 +628,7 @@ fn emit_jit_inner(
     interner: &Interner,
     runtime: &[(&str, *const u8)],
     device: Option<&DeviceRoute>,
-    entry_override: Option<radix_mir::MirFunctionId>,
+    entry_override: Option<radix_mir_core::MirFunctionId>,
 ) -> Result<JitProgram, ClifError> {
     let prepared = prepare(validated, interner, device, false, entry_override)?;
     // Lowering consumes borrowed metadata synchronously; the finished image owns its emitted
@@ -669,7 +670,7 @@ pub fn emit_jit_value(
     validated: &ValidatedMir<'_>,
     interner: &Interner,
     runtime: &[(&str, *const u8)],
-    function: radix_mir::MirFunctionId,
+    function: radix_mir_core::MirFunctionId,
 ) -> Result<JitProgram, ClifError> {
     let prepared = prepare(validated, interner, None, false, Some(function))?;
     let input = ProgramInput {
@@ -737,8 +738,8 @@ fn admits_none(table: &TypeTable, ty: radix_types::TypeId) -> bool {
 fn optional_params(
     program: &MirProgram,
     table: &mut TypeTable,
-) -> handroll::FxHashMap<(radix_mir::MirFunctionId, usize), MirType> {
-    use radix_mir::{
+) -> handroll::FxHashMap<(radix_mir_core::MirFunctionId, usize), MirType> {
+    use radix_mir_core::{
         MirCallee, MirConstant, MirOperand, MirPlaceBase, MirStatementKind, MirTerminatorKind,
     };
     let mut found = handroll::FxHashMap::default();
@@ -763,7 +764,9 @@ fn optional_params(
                     && place.projections.is_empty()
                     && matches!(
                         value.kind,
-                        radix_mir::MirValueKind::Operand(MirOperand::Constant(MirConstant::Nil))
+                        radix_mir_core::MirValueKind::Operand(MirOperand::Constant(
+                            MirConstant::Nil
+                        ))
                     )
                 {
                     match place.base {
@@ -792,7 +795,7 @@ fn optional_params(
             }
             _ => false,
         };
-        let mut calls: Vec<(radix_mir::MirFunctionId, &[MirOperand])> = Vec::new();
+        let mut calls: Vec<(radix_mir_core::MirFunctionId, &[MirOperand])> = Vec::new();
         // A source definition can name several specialized bodies. Without one unique
         // candidate, attributing omitted arguments to a particular signature would guess.
         let resolve = |callee: &MirCallee| match callee {
@@ -856,7 +859,10 @@ fn optional_params(
 /// The selected entry alone supplies this program-wide runtime setting; per-function words
 /// are not installed when individual function bodies are entered. An existing token set is
 /// copied verbatim, including any empty strings; only an absent set triggers the defaults.
-fn display_tokens(validated: &ValidatedMir<'_>, entry: radix_mir::MirFunctionId) -> [String; 4] {
+fn display_tokens(
+    validated: &ValidatedMir<'_>,
+    entry: radix_mir_core::MirFunctionId,
+) -> [String; 4] {
     let table = &validated.validation().display_tokens;
     match table.for_function(entry) {
         Some(tokens) => [
@@ -906,7 +912,7 @@ pub fn emit_program(
     program: &MirProgram,
     types: &TypeTable,
     interner: &Interner,
-    entry: Option<radix_mir::MirFunctionId>,
+    entry: Option<radix_mir_core::MirFunctionId>,
     tokens: [String; 4],
     structs: &StructMeta,
 ) -> Result<ClifObject, ClifError> {
@@ -924,7 +930,7 @@ pub fn emit_program_with_device(
     program: &MirProgram,
     types: &TypeTable,
     interner: &Interner,
-    entry: Option<radix_mir::MirFunctionId>,
+    entry: Option<radix_mir_core::MirFunctionId>,
     tokens: [String; 4],
     structs: &StructMeta,
     device: Option<&crate::capability::DeviceRoute>,
@@ -945,7 +951,7 @@ pub fn emit_program_with_cli_help(
     program: &MirProgram,
     types: &TypeTable,
     interner: &Interner,
-    entry: Option<radix_mir::MirFunctionId>,
+    entry: Option<radix_mir_core::MirFunctionId>,
     tokens: [String; 4],
     structs: &StructMeta,
     device: Option<&crate::capability::DeviceRoute>,
@@ -970,7 +976,7 @@ pub fn emit_program_with_cli_help(
 mod tests {
     use super::{ClifError, admits_none, optional_of};
     use crate::lower::decline_not_yet;
-    use radix_mir::MirType;
+    use radix_mir_core::MirType;
     use radix_types::{Primitive, Type, TypeTable};
 
     /// A named late decline keeps its construct slug; `Decline::new` uses the subset fallback.

@@ -27,7 +27,7 @@
 
 use handroll::FxHashMap;
 use radix_lexer::Interner;
-use radix_mir::{MirFunction, MirFunctionId, MirIntrinsic, MirSermoOp, MirValidationContext};
+use radix_mir_core::{MirFunction, MirFunctionId, MirIntrinsic, MirSermoOp, MirValidationContext};
 use std::time::{Duration, Instant};
 
 /// Maximum retained activation-segment or intrinsic-duration samples per aggregate row. All
@@ -285,11 +285,12 @@ impl StatsCollector {
     /// Prepare function-name lookup using coherent program, type, external-identity and symbol
     /// data. No timing rows are created until execution is observed.
     pub fn new(
-        program: &radix_mir::MirProgram,
+        program: &radix_mir_core::MirProgram,
         context: &MirValidationContext<'_>,
         interner: &Interner,
     ) -> Self {
-        let names = radix_mir::names::MirNames::new(program, context.types.as_table(), interner);
+        let names =
+            radix_mir_core::names::MirNames::new(program, context.types.as_table(), interner);
         let function_names = program
             .functions
             .iter()
@@ -437,7 +438,7 @@ impl StatsCollector {
 /// spelling is an aggregation label, not a guarantee of uniqueness across function IDs.
 fn function_key(
     function: &MirFunction,
-    names: &radix_mir::names::MirNames<'_>,
+    names: &radix_mir_core::names::MirNames<'_>,
     context: &MirValidationContext<'_>,
 ) -> FunctionKey {
     if let Some(identity) = function

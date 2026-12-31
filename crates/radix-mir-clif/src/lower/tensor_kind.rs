@@ -94,7 +94,7 @@ pub(crate) fn packed_tensor_kind_code(table: &TypeTable, element: TypeId) -> Opt
     match table.get(element) {
         Type::Alias(_, inner) => packed_tensor_kind_code(table, *inner),
         Type::SizedNumeric(Primitive::Int, width) => {
-            let (bits, signed) = radix_mir::non_native_int_width(*width)?;
+            let (bits, signed) = radix_mir_core::non_native_int_width(*width)?;
             abi::device::packed_kind_code(bits, signed)
         }
         Type::Bits(BitsWidth::Width(bits)) if (1..=63).contains(bits) =>

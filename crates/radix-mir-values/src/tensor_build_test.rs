@@ -5,7 +5,7 @@ use super::{
 use crate::dense::DenseKind;
 use crate::value::Value;
 use radix_lexer::Symbol;
-use radix_mir::MirShapeExpr;
+use radix_mir_core::MirShapeExpr;
 use std::cell::RefCell;
 use std::rc::Rc;
 

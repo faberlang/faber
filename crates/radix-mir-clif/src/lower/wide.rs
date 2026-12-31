@@ -85,7 +85,7 @@ pub(super) fn arithmetic(op: MirBinOp) -> bool {
 
 /// Whether a conversion reads a raw 64-bit pattern or a byte list as `u64`, whose upper half no
 /// `i64` carries.
-fn bits_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool {
+fn bits_to_u64(table: &TypeTable, conversion: &radix_mir_core::MirConversion) -> bool {
     let target_is_u64 = super::is_trapping_u64(resolve(table, conversion.target_ty.semantic_id()));
     conversion.store.is_none()
         && ((matches!(
@@ -104,7 +104,7 @@ fn bits_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool
 }
 
 /// A decimal/other-radix text parsed into a full-range `u64` exact carrier.
-fn text_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool {
+fn text_to_u64(table: &TypeTable, conversion: &radix_mir_core::MirConversion) -> bool {
     conversion.store.is_none()
         && matches!(
             resolve(table, conversion.source_ty.semantic_id()),
@@ -114,7 +114,7 @@ fn text_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool
 }
 
 /// Whether a conversion preserves the full value of a modular `u64` in an exact `u64` slot.
-fn wrapping_u64_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool {
+fn wrapping_u64_to_u64(table: &TypeTable, conversion: &radix_mir_core::MirConversion) -> bool {
     conversion.store.is_none()
         && super::wrapping_u64_to_u64(
             table,
@@ -127,7 +127,7 @@ fn wrapping_u64_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion)
 /// integer: a consumer that keeps the full value, so it ends the exact flow without narrowing it.
 fn exact_u64_consumer(
     table: &TypeTable,
-    statement: &radix_mir::MirStatement,
+    statement: &radix_mir_core::MirStatement,
     slots: &handroll::FxHashSet<Slot>,
     values: &handroll::FxHashSet<MirValueId>,
 ) -> bool {
@@ -161,14 +161,14 @@ fn exact_u64_consumer(
         hit: false,
     };
     if let Some(operand) = &conversion.recovery {
-        radix_mir::visit::MirVisitor::visit_operand(&mut recovery, operand);
+        radix_mir_core::visit::MirVisitor::visit_operand(&mut recovery, operand);
     }
     !recovery.hit
 }
 
 /// Whether a conversion hands the exact `u64` to the unbounded integer, whose lowering reads the
 /// wide carrier whole, so the conversion consumes the exact value without narrowing it.
-fn u64_to_unbounded_int(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool {
+fn u64_to_unbounded_int(table: &TypeTable, conversion: &radix_mir_core::MirConversion) -> bool {
     matches!(
         resolve(table, conversion.target_ty.semantic_id()),
         Type::SizedNumeric(Primitive::Int, NumericWidth::Inf)
@@ -178,7 +178,7 @@ fn u64_to_unbounded_int(table: &TypeTable, conversion: &radix_mir::MirConversion
 }
 
 /// Whether a runtime call is a checked store of a `u64` or wide integer into a slot carried as `u64` (`c ↑`).
-fn u64_store_convert(table: &TypeTable, call: &radix_mir::MirRuntimeCall) -> bool {
+fn u64_store_convert(table: &TypeTable, call: &radix_mir_core::MirRuntimeCall) -> bool {
     let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
         return false;
     };
@@ -458,7 +458,7 @@ fn pattern_call_consumer(
             values,
             hit: false,
         };
-        radix_mir::visit::MirVisitor::visit_operand(&mut reads, arg);
+        radix_mir_core::visit::MirVisitor::visit_operand(&mut reads, arg);
         !reads.hit || (facts.param(id, index) && !matches!(arg, MirOperand::Constant(_)))
     })
 }
@@ -475,7 +475,7 @@ pub(super) fn returns_tracked(function: &MirFunction, slots: &handroll::FxHashSe
             values: &values,
             hit: false,
         };
-        radix_mir::visit::MirVisitor::visit_operand(&mut reads, operand);
+        radix_mir_core::visit::MirVisitor::visit_operand(&mut reads, operand);
         reads.hit
     })
 }
@@ -520,7 +520,7 @@ pub(super) fn u64_pattern_param(
                 values: &values,
                 hit: false,
             };
-            radix_mir::visit::MirVisitor::visit_stmt(&mut reads, statement);
+            radix_mir_core::visit::MirVisitor::visit_stmt(&mut reads, statement);
             if reads.hit && !exact_u64_consumer(table, statement, &slots, &values) {
                 return false;
             }
@@ -530,7 +530,7 @@ pub(super) fn u64_pattern_param(
             values: &values,
             hit: false,
         };
-        radix_mir::visit::MirVisitor::visit_terminator(&mut reads, &block.terminator);
+        radix_mir_core::visit::MirVisitor::visit_terminator(&mut reads, &block.terminator);
         if reads.hit {
             return false;
         }
@@ -640,7 +640,7 @@ struct TrackedReads<'a> {
     hit: bool,
 }
 
-impl radix_mir::visit::MirVisitor for TrackedReads<'_> {
+impl radix_mir_core::visit::MirVisitor for TrackedReads<'_> {
     fn visit_operand(&mut self, operand: &MirOperand) {
         match operand {
             MirOperand::Place(place) => {
@@ -650,7 +650,7 @@ impl radix_mir::visit::MirVisitor for TrackedReads<'_> {
             MirOperand::Value(id) => self.hit |= self.values.contains(id),
             MirOperand::Constant(_) => {}
         }
-        radix_mir::visit::walk_operand(self, operand);
+        radix_mir_core::visit::walk_operand(self, operand);
     }
 }
 
@@ -688,7 +688,7 @@ pub(super) fn bit_pattern_flow(
                     values: &values,
                     hit: false,
                 };
-                radix_mir::visit::MirVisitor::visit_stmt(&mut reads, statement);
+                radix_mir_core::visit::MirVisitor::visit_stmt(&mut reads, statement);
                 if !reads.hit {
                     continue;
                 }
@@ -734,7 +734,7 @@ pub(super) fn bit_pattern_flow(
                     values: &values,
                     hit: false,
                 };
-                radix_mir::visit::MirVisitor::visit_place(&mut destination_reads, place);
+                radix_mir_core::visit::MirVisitor::visit_place(&mut destination_reads, place);
                 if destination_reads.hit {
                     return None;
                 }
@@ -777,7 +777,7 @@ pub(super) fn bit_pattern_flow(
                 values: &values,
                 hit: false,
             };
-            radix_mir::visit::MirVisitor::visit_terminator(&mut reads, &block.terminator);
+            radix_mir_core::visit::MirVisitor::visit_terminator(&mut reads, &block.terminator);
             if reads.hit {
                 let consumed = match &block.terminator.kind {
                     // A function that returns the exact value hands over its pattern.
@@ -840,7 +840,7 @@ pub(super) fn bit_pattern_flow(
 }
 
 /// Whether a runtime conversion exposes an exact `u64` as its same-width b64 pattern.
-fn wide_u64_bits_consumer(table: &TypeTable, statement: &radix_mir::MirStatement) -> bool {
+fn wide_u64_bits_consumer(table: &TypeTable, statement: &radix_mir_core::MirStatement) -> bool {
     let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
         return false;
     };
@@ -858,7 +858,7 @@ fn wide_u64_bits_consumer(table: &TypeTable, statement: &radix_mir::MirStatement
 }
 
 /// Whether a formatter consumes an exact integer through a wide display path.
-fn wide_text_consumer(statement: &radix_mir::MirStatement) -> bool {
+fn wide_text_consumer(statement: &radix_mir_core::MirStatement) -> bool {
     matches!(
         &statement.kind,
         MirStatementKind::RuntimeCall { call, .. }
@@ -919,7 +919,7 @@ fn wide_int_destination(table: &TypeTable, function: &MirFunction, place: &MirPl
 fn exact_integer_list_sum(
     table: &TypeTable,
     function: &MirFunction,
-    call: &radix_mir::MirRuntimeCall,
+    call: &radix_mir_core::MirRuntimeCall,
 ) -> bool {
     if !matches!(
         call.intrinsic,

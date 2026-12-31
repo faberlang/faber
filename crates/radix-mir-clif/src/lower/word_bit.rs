@@ -12,7 +12,7 @@
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{InstBuilder, Value, types};
 use cranelift_frontend::FunctionBuilder;
-use radix_mir::{MirConstant, MirOperand, MirPlace, MirType};
+use radix_mir_core::{MirConstant, MirOperand, MirPlace, MirType};
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{BitsWidth, NumericWidth, Primitive, Type, TypeId, TypeTable, WordBitOp};
 

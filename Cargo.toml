@@ -36,6 +36,9 @@ members = [
 
     "crates/radix-codegen-shared",
     "crates/radix-hir-faber",
+    "crates/radix-mir-core",
+    "crates/radix-mir-abi",
+    "crates/radix-mir-validate",
     "crates/radix-mir",
     "crates/radix-mir-lower",
     "crates/radix-mir-values",
@@ -161,6 +164,9 @@ default-members = [
     "crates/radix-air-nodes",
     "crates/radix-codegen-shared",
     "crates/radix-hir-faber",
+    "crates/radix-mir-core",
+    "crates/radix-mir-abi",
+    "crates/radix-mir-validate",
     "crates/radix-mir",
     "crates/radix-mir-lower",
     "crates/radix-mir-values",
@@ -243,6 +249,15 @@ opt-level = 1
 # executable 450 -> 255 CPU-s. Under a loaded machine that CPU cost is what
 # pushed the executable past the stage-4b 600 s timeout. Debug assertions and
 # overflow checks stay on.
+[profile.dev.package.radix-mir-core]
+opt-level = 1
+
+[profile.dev.package.radix-mir-abi]
+opt-level = 1
+
+[profile.dev.package.radix-mir-validate]
+opt-level = 1
+
 [profile.dev.package.radix-mir]
 opt-level = 1
 

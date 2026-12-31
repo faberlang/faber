@@ -223,7 +223,7 @@ fn session_input_slot_round_trips_with_its_cadence() {
 fn scatter_add_standalone_facts_round_trip_and_reject_invalid() {
     use super::{WireScatterAddFacts, WireScatterExtent};
     use radix_kir_lower::kernel_plan::{PlanDim, ScatterAddPlan};
-    use radix_mir::MirScalarLayout;
+    use radix_mir_core::MirScalarLayout;
 
     for extent in [PlanDim::Literal(0), PlanDim::Literal(3), PlanDim::Runtime] {
         let plan = ScatterAddPlan {

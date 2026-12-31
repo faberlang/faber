@@ -1954,7 +1954,8 @@ impl FunctionLower<'_, '_> {
                 self.tensor_shape_size(destination, expression, &call.args, call.return_ty)
             }
             MirIntrinsic::Provider(provider)
-                if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Process)
+                if provider.kind
+                    == MirProviderKind::Kernel(radix_mir_core::KernelModule::Process)
                     && provider.module.is_empty()
                     && self.state.input.interner.resolve(provider.name)
                         == radix_runtime_contract::clif_cli::DISPATCH_PROVIDER =>
@@ -1978,7 +1979,8 @@ impl FunctionLower<'_, '_> {
                 self.define_result(destination, index, Rep::Int)
             }
             MirIntrinsic::Provider(provider)
-                if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Process)
+                if provider.kind
+                    == MirProviderKind::Kernel(radix_mir_core::KernelModule::Process)
                     && provider.module.is_empty()
                     && matches!(
                         self.state.input.interner.resolve(provider.name),
@@ -2012,7 +2014,8 @@ impl FunctionLower<'_, '_> {
                 self.define_result(destination, record, Rep::Record)
             }
             MirIntrinsic::Provider(provider)
-                if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Process)
+                if provider.kind
+                    == MirProviderKind::Kernel(radix_mir_core::KernelModule::Process)
                     && self.state.input.interner.resolve(provider.name) == "argv" =>
             {
                 let Some(destination) = destination else {

@@ -12,7 +12,7 @@ handroll = { path = "../handroll" }
 radix-codegen-shared = { path = "../radix-codegen-shared" }
 radix-hir = { path = "../radix-hir" }
 radix-lexer = { path = "../radix-lexer" }
-radix-mir = { path = "../radix-mir" }
+radix-mir-core = { path = "../radix-mir-core" }
 radix-runtime-contract = { path = "../radix-runtime-contract" }
 radix-types = { path = "../radix-types" }
 regex = "1"

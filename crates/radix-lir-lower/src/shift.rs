@@ -8,7 +8,7 @@ use super::{
     signed_max_constant, signed_min_constant, unsigned_max_constant, zero_constant,
 };
 use radix_lir::{BitOp, Block, CmpOp, Constant, ConvertOp, Inst, Op, TrapKind, Ty, ValId};
-use radix_mir::{MirBinOp, MirIntRange};
+use radix_mir_core::{MirBinOp, MirIntRange};
 
 const fn is_wrapping_policy(policy: ScalarPolicy) -> bool {
     matches!(

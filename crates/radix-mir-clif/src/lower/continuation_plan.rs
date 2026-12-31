@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Decline, Lowered, Rep, Slot, rep_of, wide_limbs};
-use radix_mir::visit::{MirVisitor, walk_operand, walk_place};
-use radix_mir::{
+use radix_mir_core::visit::{MirVisitor, walk_operand, walk_place};
+use radix_mir_core::{
     MirAggregateKind, MirBlockId, MirFunction, MirIntrinsic, MirOperand, MirParamMode, MirPlace,
     MirProjection, MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirValueId,
 };
@@ -126,11 +126,11 @@ pub(super) fn plan(
     let mut unspilled = Vec::new();
     for (slot, ty) in locals
         .into_iter()
-        .map(|(id, ty)| (Slot::Local(radix_mir::MirLocalId(id)), ty))
+        .map(|(id, ty)| (Slot::Local(radix_mir_core::MirLocalId(id)), ty))
         .chain(
             temps
                 .into_iter()
-                .map(|(id, ty)| (Slot::Temp(radix_mir::MirTempId(id)), ty)),
+                .map(|(id, ty)| (Slot::Temp(radix_mir_core::MirTempId(id)), ty)),
         )
     {
         let rep = rep_of(types, ty)?;
@@ -305,7 +305,7 @@ pub(super) fn plan(
 /// Treat projected destinations and all terminator destinations as reads: this
 /// can decline extra shapes, but cannot hide a value needed after resumption.
 pub(super) fn slot_live_after_yield(
-    blocks: &BTreeMap<u32, &radix_mir::MirBlock>,
+    blocks: &BTreeMap<u32, &radix_mir_core::MirBlock>,
     point: &ResumePoint,
     slot: Slot,
 ) -> bool {
@@ -323,7 +323,7 @@ pub(super) fn slot_live_after_yield(
             // CLIF treats this lexical storage marker as a no-op; it does not
             // require the handle's value to survive suspension.
             if matches!(&statement.kind, MirStatementKind::RuntimeCall { destination: None, call }
-                if matches!(call.intrinsic, MirIntrinsic::Channel(radix_mir::MirSermoOp::ReleaseStorage)) && call.args.len() == 1)
+                if matches!(call.intrinsic, MirIntrinsic::Channel(radix_mir_core::MirSermoOp::ReleaseStorage)) && call.args.len() == 1)
             {
                 continue;
             }
@@ -364,7 +364,7 @@ pub(super) fn slot_live_after_yield(
             return true;
         }
         pending.extend(
-            radix_mir::visit::terminator_successors(&block.terminator.kind)
+            radix_mir_core::visit::terminator_successors(&block.terminator.kind)
                 .into_iter()
                 .map(|next| (next.0, 0)),
         );
@@ -383,8 +383,8 @@ fn statement_destination(statement: &MirStatement) -> Option<&MirPlace> {
 
 fn place_slot(place: &MirPlace) -> Slot {
     match place.base {
-        radix_mir::MirPlaceBase::Temp(id) => Slot::Temp(id),
-        radix_mir::MirPlaceBase::Local(id) => Slot::Local(id),
+        radix_mir_core::MirPlaceBase::Temp(id) => Slot::Temp(id),
+        radix_mir_core::MirPlaceBase::Local(id) => Slot::Local(id),
     }
 }
 

@@ -10,7 +10,7 @@ use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, refuse};
 use radix_lir::{
     BitOp, Block, Constant, ConvertOp, Inst, IntBinOp, MemFlags, Op, SlotId, Ty, ValId,
 };
-use radix_mir::{
+use radix_mir_core::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBlock, MirConstant,
     MirOperand, MirPlace, MirPlaceBase, MirProjection, MirStatementKind, MirTerminatorKind,
     MirValueId, MirValueKind,
@@ -156,18 +156,18 @@ pub(crate) fn collect_referenced_value_ids(block: &MirBlock) -> HashSet<MirValue
                     }
                     MirValueKind::Closure(c) => collect_operand_val_ids(&c.environment, &mut ids),
                     MirValueKind::Option(opt) => match opt {
-                        radix_mir::MirOptionOp::None => {}
-                        radix_mir::MirOptionOp::Some(op)
-                        | radix_mir::MirOptionOp::IsNil(op)
-                        | radix_mir::MirOptionOp::IsNotNil(op)
-                        | radix_mir::MirOptionOp::Unwrap { value: op, .. } => {
+                        radix_mir_core::MirOptionOp::None => {}
+                        radix_mir_core::MirOptionOp::Some(op)
+                        | radix_mir_core::MirOptionOp::IsNil(op)
+                        | radix_mir_core::MirOptionOp::IsNotNil(op)
+                        | radix_mir_core::MirOptionOp::Unwrap { value: op, .. } => {
                             collect_operand_val_ids(op, &mut ids);
                         }
-                        radix_mir::MirOptionOp::Coalesce { value, fallback } => {
+                        radix_mir_core::MirOptionOp::Coalesce { value, fallback } => {
                             collect_operand_val_ids(value, &mut ids);
                             collect_operand_val_ids(fallback, &mut ids);
                         }
-                        radix_mir::MirOptionOp::Chain { base, .. } => {
+                        radix_mir_core::MirOptionOp::Chain { base, .. } => {
                             collect_operand_val_ids(base, &mut ids);
                         }
                     },
@@ -474,7 +474,7 @@ impl FnLowerer<'_> {
         };
         crate::layout::classify_repr_with_channels(
             self.mir_ctx,
-            radix_mir::MirType::semantic(*val_ty),
+            radix_mir_core::MirType::semantic(*val_ty),
             &self.name,
             self.channel_handles,
         )

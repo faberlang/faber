@@ -27,7 +27,7 @@ use crate::exact_int::int_value;
 use crate::value::Value;
 use handroll::{Magnus, MagnusError};
 use radix_lexer::Span;
-use radix_mir::MirBinOp;
+use radix_mir_core::MirBinOp;
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::NumericWidth;
 use std::cmp::Ordering;

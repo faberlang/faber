@@ -8,7 +8,7 @@ use crate::lower::{
     Value, packed_tensor_kind_code, rep_of, resolve, tensor_kind_code, tensor_store_kind_code,
     types,
 };
-use radix_mir::{MirConstant, MirShapedCompare};
+use radix_mir_core::{MirConstant, MirShapedCompare};
 use radix_runtime_contract::scaled_contraction::{QUOTIENT_GROUP_WIDTH, ScaledOrientationCode};
 use radix_types::routed_contraction::RoutedContraction;
 use radix_types::scaled_contraction::{GroupWidth, ScaledContraction, ScaledOrientation};
@@ -53,7 +53,7 @@ fn scaled_weight_element_supported(types: &TypeTable, element: TypeId) -> bool {
             Primitive::Float,
             NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32 | NumericWidth::F64,
         ) => true,
-        Type::SizedNumeric(Primitive::Int, width) => radix_mir::non_native_int_width(*width)
+        Type::SizedNumeric(Primitive::Int, width) => radix_mir_core::non_native_int_width(*width)
             .and_then(|(bits, signed)| abi::device::packed_kind_code(bits, signed))
             .is_some(),
         _ => false,
@@ -1329,7 +1329,7 @@ impl FunctionLower<'_, '_> {
 
 /// Extract the compile-time axis and policy before packing indexed bridge operands.
 fn indexed_row_constants(code: i64, args: &[MirOperand]) -> Option<(i64, i64)> {
-    use radix_mir::MirConstant;
+    use radix_mir_core::MirConstant;
     let (axis, policy) = match (code, args) {
         (10, [_, _, MirOperand::Constant(MirConstant::Int(axis))]) => (*axis, 0),
         (
@@ -1455,12 +1455,12 @@ pub(super) fn tensor_lift_op_code(op: MirLiftOp) -> Option<i64> {
 /// Select the tensor lift runtime symbol. Only legacy arithmetic methods preserve
 /// unrounded intermediates; other collection operations retain the lifted width policy.
 pub(super) fn tensor_lift_symbol(
-    intrinsic: &radix_mir::MirIntrinsic,
+    intrinsic: &radix_mir_core::MirIntrinsic,
     op_code: i64,
 ) -> &'static RuntimeSymbol {
     if matches!(
         intrinsic,
-        radix_mir::MirIntrinsic::Collection(
+        radix_mir_core::MirIntrinsic::Collection(
             MirCollectionOp::TensorAdd
                 | MirCollectionOp::TensorSub
                 | MirCollectionOp::TensorMul

@@ -69,7 +69,7 @@ impl ModuleState<'_> {
                 .statements
                 .iter()
                 .find_map(|statement| {
-                    let radix_mir::MirStatementKind::RuntimeCall {
+                    let radix_mir_core::MirStatementKind::RuntimeCall {
                         destination: Some(place),
                         call,
                     } = &statement.kind
@@ -77,16 +77,19 @@ impl ModuleState<'_> {
                         return None;
                     };
                     let slot = match place.base {
-                        radix_mir::MirPlaceBase::Local(id) => super::Slot::Local(id),
-                        radix_mir::MirPlaceBase::Temp(id) => super::Slot::Temp(id),
+                        radix_mir_core::MirPlaceBase::Local(id) => super::Slot::Local(id),
+                        radix_mir_core::MirPlaceBase::Temp(id) => super::Slot::Temp(id),
                     };
                     if slot != child.open
-                        || !matches!(call.intrinsic, radix_mir::MirIntrinsic::ChannelOpen)
+                        || !matches!(call.intrinsic, radix_mir_core::MirIntrinsic::ChannelOpen)
                     {
                         return None;
                     }
-                    let [radix_mir::MirOperand::Constant(radix_mir::MirConstant::String(symbol))] =
-                        call.args.as_slice()
+                    let [
+                        radix_mir_core::MirOperand::Constant(radix_mir_core::MirConstant::String(
+                            symbol,
+                        )),
+                    ] = call.args.as_slice()
                     else {
                         return None;
                     };

@@ -10,7 +10,7 @@ use radix_abi::TRAP_KIND_PROGRAM_LOGIC;
 use radix_lir::{
     BitOp, Block, CmpOp, Constant, ConvertOp, FloatBinOp, Inst, IntOvfOp, Op, TrapKind, Ty, ValId,
 };
-use radix_mir::{
+use radix_mir_core::{
     MirBinOp, MirBlock, MirBlockId, MirConstant, MirFunction, MirIntrinsic, MirLocalId, MirOperand,
     MirPlace, MirPlaceBase, MirRuntimeCall, MirStatementKind, MirTempId, MirTerminatorKind,
     MirUnOp, MirValidationContext, MirValue, MirValueKind,
@@ -177,7 +177,7 @@ pub(crate) fn compute_wrapping_temps(
     types: &TypeTable,
 ) -> HashMap<MirTempId, NumericWidth> {
     let mut map = HashMap::new();
-    for region in radix_mir::wrapping_store_regions(func, types) {
+    for region in radix_mir_core::wrapping_store_regions(func, types) {
         for temp in region.temps {
             map.entry(temp).or_insert(region.width);
         }

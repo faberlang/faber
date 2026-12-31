@@ -23,7 +23,7 @@
 //! `(i64::MAX + 1) - 1`) and exact arithmetic/store trap diagnostics remain
 //! bit-for-bit identical.
 
-use radix_mir::visit::{MirVisitor, walk_operand, walk_place, walk_stmt, walk_terminator};
+use radix_mir_core::visit::{MirVisitor, walk_operand, walk_place, walk_stmt, walk_terminator};
 
 use super::arith::positive_power_of_two_shift;
 use super::{
