@@ -129,10 +129,20 @@ fn space_expr_shape(interner: &Interner, expr: &HirSpaceExpr) -> String {
 fn family_declaration_roundtrip_en_la() {
     let source = "\
 space Team {\n    axis unsigned id ∈ exclusive 2\n}\n\
-space Worker<space T, size N>(point<T> team) {\n    axis unsigned slot ∈ exclusive N\n}\n";
+space Worker<space T, size N>(point<T> team) {\n    axis unsigned slot ∈ exclusive N\n}\n\
+space Staff = Worker<Team, size 8>\n\
+fn use(point<Team> team, point<Worker<Team, size 8>(team)> worker) → void {}\n";
     let (latin, _, _) = analyze_and_emit(source, "en", "la", FormatStyle::Common);
     assert!(
         latin.contains("spatium Worker<spatium T, magnitudo N>(punctum<T> team)"),
+        "{latin}"
+    );
+    assert!(
+        latin.contains("spatium Staff = Worker<Team, magnitudo 8>"),
+        "{latin}"
+    );
+    assert!(
+        latin.contains("punctum<Worker<Team, magnitudo 8>(team)> worker"),
         "{latin}"
     );
     let (english, _, _) = analyze_and_emit(&latin, "la", "en", FormatStyle::Common);
@@ -144,10 +154,17 @@ space Worker<space T, size N>(point<T> team) {\n    axis unsigned slot ∈ exclu
 
 #[test]
 fn point_type_witness_roundtrip_en_la() {
-    let source = "space Worker<point P, size N>(P team) { axis unsigned slot ∈ exclusive N }\n";
+    let source = "\
+space Team { axis unsigned id ∈ exclusive 2 }\n\
+space Worker<point P, size N>(P team) { axis unsigned slot ∈ exclusive N }\n\
+space Staff = Worker<point<Team>, size 8>\n";
     let (latin, _, _) = analyze_and_emit(source, "en", "la", FormatStyle::Common);
     assert!(
         latin.contains("spatium Worker<punctum P, magnitudo N>(P team)"),
+        "{latin}"
+    );
+    assert!(
+        latin.contains("spatium Staff = Worker<punctum<Team>, magnitudo 8>"),
         "{latin}"
     );
     let (english, _, _) = analyze_and_emit(&latin, "la", "en", FormatStyle::Common);
@@ -155,6 +172,29 @@ fn point_type_witness_roundtrip_en_la() {
         english.contains("space Worker<point P, size N>(P team)"),
         "{english}"
     );
+    assert!(
+        english.contains("space Staff = Worker<point<Team>, size 8>"),
+        "{english}"
+    );
+}
+
+#[test]
+fn family_witness_does_not_make_space_a_value_type() {
+    let source = "\
+space Team { axis unsigned id ∈ exclusive 2 }\n\
+fn use(Team team) → void {}\n";
+    let pack = load_pack("en");
+    let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(
+        &parsed.program.take().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(!analysis.success());
+    assert!(format!("{:?}", analysis.diagnostics).contains("SpaceRequiresPointType"));
 }
 
 #[test]
@@ -206,6 +246,39 @@ fn use(point<Staff> worker) → void {}\n";
         "{:?}",
         analysis.diagnostics
     );
+}
+
+#[test]
+fn family_aliases_remain_partial_through_space_algebra() {
+    for derived in ["Staff × Team", "Staff → Team", "Staff { with true }"] {
+        let source = format!(
+            "\
+space Team {{ axis unsigned id ∈ exclusive 2 }}\n\
+space Worker<size N>(point<Team> team) {{ axis unsigned slot ∈ exclusive N }}\n\
+space Staff = Worker<size 8>\n\
+space Mixed = {derived}\n\
+fn use(point<Mixed> member) → void {{}}\n"
+        );
+        let pack = load_pack("en");
+        let mut parsed = radix_parser::parse(lex_with_locale_pack(&source, &pack));
+        assert!(parsed.success(), "{derived}: {:?}", parsed.errors);
+        let mut config = radix_semantic::PassConfig::base();
+        config.locale_pack = Some(pack);
+        let analysis = radix_semantic::analyze(
+            &parsed.program.take().unwrap(),
+            &config,
+            &mut parsed.interner,
+        );
+        assert!(
+            !analysis.success(),
+            "{derived} was accepted as a point domain"
+        );
+        assert!(
+            format!("{:?}", analysis.diagnostics).contains("SpaceFamilyPartial"),
+            "{derived}: {:?}",
+            analysis.diagnostics
+        );
+    }
 }
 
 #[test]

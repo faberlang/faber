@@ -1162,6 +1162,23 @@ impl Lowerer<'_> {
         lowered
     }
 
+    /// Retain named domains as domain witnesses in space specialization slots.
+    /// Kind compatibility is checked by the later family generic work.
+    pub(super) fn retain_space_witness_args(
+        &mut self,
+        written: &[GenericArgExpr],
+        args: &mut [AppliedArg],
+    ) {
+        for (source, result) in written.iter().zip(args) {
+            if matches!(result, AppliedArg::Type(_))
+                && let Some(path) = source.bare_path()
+                && let Some(id) = self.resolver.resolve_space_path_def_id(path)
+            {
+                *result = AppliedArg::Type(self.types.space(id));
+            }
+        }
+    }
+
     /// Retain a generic size argument in the enclosing authored type form.
     fn capture_applied_size_form(&mut self, index: IndexId) {
         if let Some(frame) = self.form_frames.last_mut() {
@@ -3349,7 +3366,7 @@ impl Lowerer<'_> {
                 let Some(base_ref) = base_ref else {
                     return (None, None);
                 };
-                let lowered_args = match &base_ref {
+                let mut lowered_args = match &base_ref {
                     radix_types::SpaceRef::Named(base_def) => {
                         match self.lower_declared_applied_args(*base_def, args) {
                             Some(args) => args,
@@ -3358,6 +3375,7 @@ impl Lowerer<'_> {
                     }
                     _ => args.iter().map(|arg| self.lower_applied_arg(arg)).collect(),
                 };
+                self.retain_space_witness_args(args, &mut lowered_args);
                 let hir = base_hir.map(|base_hir| {
                     wrap(
                         self,

@@ -3218,6 +3218,26 @@ pub enum GenericArgExpr {
     Range(RangeArgExpr),
 }
 
+impl GenericArgExpr {
+    /// A bare, unmodified name or qualified path, before kind resolution.
+    #[must_use]
+    pub fn bare_path(&self) -> Option<&[Ident]> {
+        match self {
+            Self::Name(name) => Some(std::slice::from_ref(name)),
+            Self::Type(ty) if ty.mode.is_none() && !ty.nullable && ty.iuncta_label.is_none() => {
+                match &ty.kind {
+                    TypeExprKind::Named(name, args) if args.is_empty() => {
+                        Some(std::slice::from_ref(name))
+                    }
+                    TypeExprKind::Qualified(path, args) if args.is_empty() => Some(path),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
 /// The range argument of a ranged store policy (`lo‥hi` or `lo…hi`).
 ///
 /// Both ends are always written. `∞` and `-∞` mean no bound on that side.

@@ -41,7 +41,13 @@ impl TypeChecker<'_> {
                     def_id: Some(id), ..
                 } => families.contains(id),
                 HirSpaceExprKind::Paren(inner)
-                | HirSpaceExprKind::Specialize { base: inner, .. } => partial(inner, families),
+                | HirSpaceExprKind::Specialize { base: inner, .. }
+                | HirSpaceExprKind::Refine { base: inner, .. } => partial(inner, families),
+                HirSpaceExprKind::Binary { left, right, .. }
+                | HirSpaceExprKind::Mapping {
+                    domain: left,
+                    codomain: right,
+                } => partial(left, families) || partial(right, families),
                 _ => false,
             }
         }

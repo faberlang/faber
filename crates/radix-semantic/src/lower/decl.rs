@@ -1847,7 +1847,7 @@ impl Lowerer<'_> {
             },
             radix_syntax::SpaceExprKind::Specialize { base, args } => {
                 let lowered_base = self.lower_space_expr_inner(base, validate_args);
-                let lowered_args = match (&lowered_base.kind, validate_args) {
+                let mut lowered_args = match (&lowered_base.kind, validate_args) {
                     (
                         HirSpaceExprKind::Named {
                             def_id: Some(base_def),
@@ -1861,6 +1861,7 @@ impl Lowerer<'_> {
                         }),
                     _ => args.iter().map(|arg| self.lower_applied_arg(arg)).collect(),
                 };
+                self.retain_space_witness_args(args, &mut lowered_args);
                 HirSpaceExprKind::Specialize {
                     base: Box::new(lowered_base),
                     args: lowered_args,

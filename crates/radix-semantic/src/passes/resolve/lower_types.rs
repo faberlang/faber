@@ -656,7 +656,14 @@ fn lower_space_expr_to_ref(
             };
             let lowered_args = args
                 .iter()
-                .map(|arg| super::named_types::lower_applied_arg(arg, resolver, interner, types))
+                .map(|arg| {
+                    if let Some(path) = arg.bare_path()
+                        && let Some(def_id) = resolver.resolve_space_path_def_id(path)
+                    {
+                        return Ok(radix_types::AppliedArg::Type(types.space(def_id)));
+                    }
+                    super::named_types::lower_applied_arg(arg, resolver, interner, types)
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Some(radix_types::SpaceRef::Specialize {
                 base: Box::new(base_ref),
