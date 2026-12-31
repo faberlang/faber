@@ -53,9 +53,12 @@ fn dense_scalar_kind(code: i64) -> Option<DenseKind> {
     }
 }
 
-/// Validate a rank-1 contiguous dense scalar tensor backing for a zero-copy compact
+/// Validate a rank-1 contiguous dense tensor backing for a zero-copy compact
 /// field view without allocating:
-/// `(handle, expected_kind, expected_len, elem_bytes, elem_align) -> handle` (or `0` on failure).
+/// `(handle, expected_kind, expected_len, elem_bytes, elem_align, cardinality_limit) -> handle`
+/// (or `0` on failure).
+/// When `cardinality_limit` is nonzero, the backing must be `u8`, `u32`, or `u64` and
+/// every stored ordinal must be strictly less than `cardinality_limit as u64`.
 ///
 /// # Safety
 /// The arena is live. Invalid or stale handles return `0` with a failure message.
@@ -66,6 +69,7 @@ pub(super) unsafe extern "C" fn tensor_validate_compact_field(
     expected_len: i64,
     elem_bytes: i64,
     elem_align: i64,
+    cardinality_limit: i64,
 ) -> i64 {
     // SAFETY: arena is live for this call.
     let arena = unsafe { &*arena };
@@ -98,6 +102,13 @@ pub(super) unsafe extern "C" fn tensor_validate_compact_field(
         let Some(want_kind) = dense_scalar_kind(expected_kind) else {
             return fail(state, "compact field element kind is unsupported");
         };
+        let limit = cardinality_limit as u64;
+        if limit != 0 && !matches!(want_kind, DenseKind::U8 | DenseKind::U32 | DenseKind::U64) {
+            return fail(
+                state,
+                "compact field cardinality limit requires unsigned integer backing",
+            );
+        }
         let Some(tensor_rc) = state.tensors.get(handle) else {
             return fail(
                 state,
@@ -140,14 +151,17 @@ pub(super) unsafe extern "C" fn tensor_validate_compact_field(
             DenseKind::U8 => tensor.data.with_slice::<u8, _>(|values| {
                 values.len() == expected_len_usize
                     && (values.as_ptr() as usize).is_multiple_of(elem_align_usize)
+                    && (limit == 0 || values.iter().all(|&v| u64::from(v) < limit))
             }),
             DenseKind::U32 => tensor.data.with_slice::<u32, _>(|values| {
                 values.len() == expected_len_usize
                     && (values.as_ptr() as usize).is_multiple_of(elem_align_usize)
+                    && (limit == 0 || values.iter().all(|&v| u64::from(v) < limit))
             }),
             DenseKind::U64 => tensor.data.with_slice::<u64, _>(|values| {
                 values.len() == expected_len_usize
                     && (values.as_ptr() as usize).is_multiple_of(elem_align_usize)
+                    && (limit == 0 || values.iter().all(|&v| v < limit))
             }),
             DenseKind::Bool => tensor.data.with_slice::<bool, _>(|values| {
                 values.len() == expected_len_usize

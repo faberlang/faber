@@ -1145,6 +1145,9 @@ pub fn field_element_supported(types: &TypeTable, element: TypeId) -> bool {
         Type::PolicyFloat(radix_types::FloatPolicy::Trapping, radix_types::NumericWidth::F32) => {
             true
         }
+        // Finite mapping specs are registered during typecheck, after type lowering;
+        // bounded mapping-point admission is enforced there (`#4444`).
+        Type::Point(_) => true,
         _ => crate::numeric_width::is_tensor_numeric_element(types, element),
     }
 }

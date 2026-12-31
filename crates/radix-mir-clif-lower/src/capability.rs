@@ -798,7 +798,15 @@ impl<'a> ClifCapability<'a> {
                 element,
                 layout,
             } => {
-                if radix_types::compact_scalar_field_kind(self.types, *element).is_none() {
+                let element_supported = match layout {
+                    radix_types::FieldLayout::Compact => {
+                        radix_types::compact_field_element_kind(self.types, *element).is_some()
+                    }
+                    radix_types::FieldLayout::Masked => {
+                        radix_types::compact_scalar_field_kind(self.types, *element).is_some()
+                    }
+                };
+                if !element_supported {
                     Some(gap_not_yet!(
                         "field_element",
                         "domain-indexed field element"
@@ -1415,7 +1423,8 @@ impl<'a> ClifCapability<'a> {
                             domain,
                             element,
                             layout: radix_types::FieldLayout::Compact,
-                        } if radix_types::compact_scalar_field_kind(self.types, *element).is_some()
+                        } if radix_types::compact_field_element_kind(self.types, *element)
+                            .is_some()
                             && !radix_types::space_mapping::is_mapping_ref(domain, self.types)
                     )
         );

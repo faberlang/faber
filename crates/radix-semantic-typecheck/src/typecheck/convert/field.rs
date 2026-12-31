@@ -1,21 +1,26 @@
 //! Explicit conversion checks for compact and rectangular masked domain-indexed
-//! scalar fields (`#4442`, `#4443`).
+//! fields (`#4442`, `#4443`, `#4444`).
 //!
 //! Admits:
 //! - `tensor<T, [N]> ↦ field<D, T>` and `tensor<T, [N]> ↦ field<D, T, via compact>`
+//!   for native dense scalar elements matching `T` exactly (`#4442`), or bounded
+//!   finite mapping points `point<M>` backed by an exact fixed-width unsigned
+//!   integer carrier (`u8`, `u32`, or `u64`, `#4444`),
 //! - `record<values: tensor<T, S>, valid: tensor<bool, S>> ↦ field<D, T, via masked>`
-//! - `field<D, T, via masked> ↦ record<values: tensor<T, S>, valid: tensor<bool, S>>`
+//!   and `field<D, T, via masked> ↦ record<values: tensor<T, S>, valid: tensor<bool, S>>`
+//!   for native dense scalar elements (`#4443`).
 //!
-//! Bounded mapping elements (`#4444`) and plain-tensor-to-masked-field conversions
-//! remain explicitly refused.
+//! Plain-tensor-to-masked-field conversions, masked mapping-point fields, and
+//! device/KIR mapping-point field lowering (`#4460`) remain explicitly refused.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
 use super::*;
 use radix_diagnostics::DiagnosticId;
 use radix_types::{
-    CompactScalarFieldKind, FieldLayout, MaskedFieldDomainError, SpaceCardinality,
-    compact_scalar_field_kind, masked_field_domain_shape,
+    CompactFieldElementKind, CompactScalarFieldKind, FieldLayout, MaskedFieldDomainError,
+    SpaceCardinality, compact_field_element_kind, compact_scalar_field_kind,
+    masked_field_domain_shape,
 };
 
 impl TypeChecker<'_> {
@@ -103,7 +108,7 @@ impl TypeChecker<'_> {
         element: TypeId,
         span: radix_lexer::Span,
     ) -> TypeId {
-        let Some(kind) = compact_scalar_field_kind(self.types, element) else {
+        let Some(kind) = compact_field_element_kind(self.types, element) else {
             self.error_id(
                 SemanticErrorKind::TypeMismatch,
                 DiagnosticId::FieldElementUnsupported,
@@ -117,9 +122,7 @@ impl TypeChecker<'_> {
         };
         let src_elem_resolved = self.peel_nominal_aliases(self.resolve_inferred_type(src_elem));
         let dst_elem_resolved = self.peel_nominal_aliases(self.resolve_inferred_type(element));
-        if compact_scalar_field_kind(self.types, src_elem_resolved) != Some(kind)
-            || !self.types.equals(src_elem_resolved, dst_elem_resolved)
-        {
+        if !kind.matches_backing_element(self.types, src_elem_resolved, dst_elem_resolved) {
             self.error_id(
                 SemanticErrorKind::TypeMismatch,
                 DiagnosticId::FieldElementUnsupported,
@@ -152,9 +155,18 @@ impl TypeChecker<'_> {
             );
             return self.error_type;
         }
+        // Ensure carrier/host helper types exist in the type table for MIR lowering
+        // of bounded mapping-point element packing/unpacking (`#4444`).
+        if let CompactFieldElementKind::MappingPoint(mapping) = kind {
+            let _ = self
+                .types
+                .sized_numeric(Primitive::Int, mapping.carrier.numeric_width());
+            let _ = self.types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+            let _ = self.types.primitive(Primitive::Bool);
+        }
         // Runtime checks (dynamic extent, live handle, dense kind, stride/offset,
-        // byte-count overflow, alignment, and bool 0/1 validity) use the conversion
-        // failure channel (`⇥` / `do { ... } catch`).
+        // byte-count overflow, alignment, bool 0/1 validity, and canonical mapping
+        // ordinal bounds) use the conversion failure channel (`⇥` / `do { ... } catch`).
         self.check_conversion_failure_channel(source_ty, target_resolved, span);
         target_resolved
     }
@@ -385,7 +397,7 @@ impl TypeChecker<'_> {
     fn check_compact_field_domain_length(
         &mut self,
         domain: &radix_types::SpaceRef,
-        kind: CompactScalarFieldKind,
+        kind: CompactFieldElementKind,
         span: radix_lexer::Span,
     ) -> Option<u64> {
         if radix_types::space_mapping::is_mapping_ref(domain, self.types) {

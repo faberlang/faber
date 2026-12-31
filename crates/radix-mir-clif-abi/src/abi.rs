@@ -4097,13 +4097,16 @@ pub mod device {
         params: &[],
         ret: Some(Ptr),
     };
-    /// Validate an initialized rank-1 contiguous dense scalar tensor backing for a zero-copy
+    /// Validate an initialized rank-1 contiguous dense tensor backing for a zero-copy
     /// compact field view without allocating:
-    /// `(handle, expected_kind, expected_len, elem_bytes, elem_align) -> handle` (or `0` on failure).
+    /// `(handle, expected_kind, expected_len, elem_bytes, elem_align, cardinality_limit) -> handle`
+    /// (or `0` on failure).
+    /// When `cardinality_limit` is nonzero, the backing must be an unsigned integer kind
+    /// (`u8`, `u32`, or `u64`) and every element must satisfy `value < cardinality_limit as u64`.
     /// On failure, records the error text for [`COMPACT_FIELD_FAILURE`].
     pub const TENSOR_VALIDATE_COMPACT_FIELD: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_validate_compact_field",
-        params: &[I64, I64, I64, I64, I64],
+        params: &[I64, I64, I64, I64, I64, I64],
         ret: Some(I64),
     };
     /// The message of the latest [`TENSOR_VALIDATE_COMPACT_FIELD`] failure: () -> text handle.

@@ -1018,7 +1018,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             domain,
             element,
             layout: radix_types::FieldLayout::Compact,
-        } if radix_types::compact_scalar_field_kind(table, *element).is_some()
+        } if radix_types::compact_field_element_kind(table, *element).is_some()
             && !radix_types::space_mapping::is_mapping_ref(domain, table) =>
         {
             Ok(Rep::Tensor)

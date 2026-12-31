@@ -854,6 +854,117 @@ pub fn masked_field_domain_layout(
     })
 }
 
+/// Element kinds admitted by compact host field views (`#4442`, `#4444`):
+/// native dense scalars or bounded finite mapping points stored as canonical
+/// fixed-width unsigned ordinals while preserving nominal `point<M>` identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CompactFieldElementKind {
+    /// Native dense scalar cell (`#4442`).
+    Scalar(CompactScalarFieldKind),
+    /// Bounded finite mapping point packed into an unsigned dense carrier (`#4444`).
+    MappingPoint(crate::space_mapping_point::BoundedMappingPointElement),
+}
+
+impl CompactFieldElementKind {
+    /// Element storage size in bytes.
+    #[must_use]
+    pub const fn elem_bytes(self) -> u64 {
+        match self {
+            Self::Scalar(kind) => kind.elem_bytes(),
+            Self::MappingPoint(mapping) => mapping.carrier.elem_bytes(),
+        }
+    }
+
+    /// Required element backing alignment in bytes.
+    #[must_use]
+    pub const fn elem_align(self) -> u64 {
+        match self {
+            Self::Scalar(kind) => kind.elem_align(),
+            Self::MappingPoint(mapping) => mapping.carrier.elem_align(),
+        }
+    }
+
+    /// Native dense backing scalar kind for runtime validation.
+    #[must_use]
+    pub const fn backing_scalar_kind(self) -> CompactScalarFieldKind {
+        match self {
+            Self::Scalar(kind) => kind,
+            Self::MappingPoint(mapping) => match mapping.carrier {
+                crate::space_mapping_point::MappingPointCarrier::U8 => CompactScalarFieldKind::U8,
+                crate::space_mapping_point::MappingPointCarrier::U32 => CompactScalarFieldKind::U32,
+                crate::space_mapping_point::MappingPointCarrier::U64 => CompactScalarFieldKind::U64,
+            },
+        }
+    }
+
+    /// Runtime validation bound for `TENSOR_VALIDATE_COMPACT_FIELD`.
+    /// Returns `0` when no upper-bound scan is required.
+    #[must_use]
+    pub const fn validation_cardinality_limit(self) -> u64 {
+        match self {
+            Self::Scalar(_) => 0,
+            Self::MappingPoint(mapping) => mapping.validation_cardinality_limit(),
+        }
+    }
+
+    /// Verify that a backing tensor's element type matches this field element's
+    /// required storage representation without weakening domain identity.
+    #[must_use]
+    pub fn matches_backing_element(
+        self,
+        types: &TypeTable,
+        src_elem: TypeId,
+        dst_elem: TypeId,
+    ) -> bool {
+        match self {
+            Self::Scalar(kind) => {
+                compact_scalar_field_kind(types, src_elem) == Some(kind)
+                    && types.equals(src_elem, dst_elem)
+            }
+            Self::MappingPoint(mapping) => {
+                crate::space_mapping_point::is_exact_mapping_carrier_type(
+                    types,
+                    src_elem,
+                    mapping.carrier,
+                )
+            }
+        }
+    }
+}
+
+/// Classify a field element type as a host-supported compact scalar or bounded
+/// finite mapping point element (`#4442`, `#4444`).
+#[must_use]
+pub fn compact_field_element_kind(
+    types: &TypeTable,
+    element: TypeId,
+) -> Option<CompactFieldElementKind> {
+    if let Some(kind) = compact_scalar_field_kind(types, element) {
+        return Some(CompactFieldElementKind::Scalar(kind));
+    }
+    crate::space_mapping_point::bounded_mapping_point_element(types, element)
+        .map(CompactFieldElementKind::MappingPoint)
+}
+
+/// Return the physical element type stored inside a compact field's backing tensor:
+/// `element` itself for dense scalars, or the already-interned fixed-width unsigned
+/// carrier (`u8`/`u32`/`u64`) for bounded mapping points.
+#[must_use]
+pub fn compact_field_carrier_type(types: &TypeTable, element: TypeId) -> Option<TypeId> {
+    match compact_field_element_kind(types, element)? {
+        CompactFieldElementKind::Scalar(_) => Some(element),
+        CompactFieldElementKind::MappingPoint(mapping) => {
+            let width = mapping.carrier.numeric_width();
+            types
+                .find_sized_numeric(crate::Primitive::Int, width)
+                .or_else(|| {
+                    (mapping.carrier == crate::space_mapping_point::MappingPointCarrier::U64)
+                        .then(|| types.primitive(crate::Primitive::Unsigned))
+                })
+        }
+    }
+}
+
 /// Translated physical address in a field's backing layout for a key interpreted
 /// in the field's receiving domain `D` (never in a narrower subset `Sub`).
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -5,6 +5,194 @@
 //! so selecting a small point never materializes the cardinality of its space.
 
 use crate::space_count::SpaceCount;
+use crate::space_mapping::is_mapping_ref;
+use crate::space_mapping_device::{
+    MappingCarrierWidth, MappingDeviceClass, MappingSource, classify_mapping,
+};
+use crate::{NumericWidth, Primitive, Type, TypeId, TypeTable};
+
+/// Existing fixed-width dense unsigned tensor carrier for a bounded mapping point
+/// stored as a compact field element (`#4444`).
+///
+/// Reuses native dense unsigned storage (`u8`, `u32`, `u64`). `u16` is widened
+/// to `u32` because host dense tensor storage has no native `u16` array kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MappingPointCarrier {
+    /// Native dense `u8` (`1` byte, `1`-byte aligned, ordinals `0..=255`).
+    U8,
+    /// Native dense `u32` (`4` bytes, `4`-byte aligned, ordinals `0..=u32::MAX`).
+    U32,
+    /// Native dense `u64` (`8` bytes, `8`-byte aligned, ordinals `0..=u64::MAX`).
+    U64,
+}
+
+impl MappingPointCarrier {
+    /// Select the smallest existing dense unsigned tensor carrier covering `width`.
+    #[must_use]
+    pub const fn from_carrier_width(width: MappingCarrierWidth) -> Self {
+        match width {
+            MappingCarrierWidth::U8 => Self::U8,
+            MappingCarrierWidth::U16 | MappingCarrierWidth::U32 => Self::U32,
+            MappingCarrierWidth::U64 => Self::U64,
+        }
+    }
+
+    /// Storage size of one element in bytes.
+    #[must_use]
+    pub const fn elem_bytes(self) -> u64 {
+        match self {
+            Self::U8 => 1,
+            Self::U32 => 4,
+            Self::U64 => 8,
+        }
+    }
+
+    /// Required backing alignment of one element in bytes.
+    #[must_use]
+    pub const fn elem_align(self) -> u64 {
+        self.elem_bytes()
+    }
+
+    /// Corresponding fixed-width unsigned integer width.
+    #[must_use]
+    pub const fn numeric_width(self) -> NumericWidth {
+        match self {
+            Self::U8 => NumericWidth::U8,
+            Self::U32 => NumericWidth::U32,
+            Self::U64 => NumericWidth::U64,
+        }
+    }
+
+    /// Total number of distinct bit patterns representable by this carrier (`2^bits`).
+    #[must_use]
+    pub const fn capacity(self) -> u128 {
+        match self {
+            Self::U8 => 1_u128 << 8,
+            Self::U32 => 1_u128 << 32,
+            Self::U64 => 1_u128 << 64,
+        }
+    }
+}
+
+/// Verified canonical packing contract for a bounded finite mapping point stored
+/// as a compact field element (`field<D, point<M>>`, `#4444`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct BoundedMappingPointElement {
+    /// Exact number of admitted mapping points (`1..=2^64`).
+    pub cardinality: u128,
+    /// Existing fixed-width dense unsigned tensor carrier holding each ordinal.
+    pub carrier: MappingPointCarrier,
+}
+
+impl BoundedMappingPointElement {
+    /// Exclusive upper bound on canonical ordinals when `cardinality <= u64::MAX`.
+    ///
+    /// Returns `None` when `cardinality == 2^64`, where every `u64` value is canonical.
+    #[must_use]
+    pub const fn exclusive_upper_bound(self) -> Option<u64> {
+        if self.cardinality <= u64::MAX as u128 {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "guarded by cardinality <= u64::MAX as u128"
+            )]
+            Some(self.cardinality as u64)
+        } else {
+            None
+        }
+    }
+
+    /// Whether the fixed-width carrier contains unused (noncanonical) bit patterns.
+    #[must_use]
+    pub const fn has_unused_bit_patterns(self) -> bool {
+        self.cardinality < self.carrier.capacity()
+    }
+
+    /// Runtime validation bound for `TENSOR_VALIDATE_COMPACT_FIELD`: `0` when every
+    /// bit pattern of the carrier is canonical, otherwise the exact exclusive upper
+    /// bound (`1..=u64::MAX`).
+    #[must_use]
+    pub const fn validation_cardinality_limit(self) -> u64 {
+        if self.has_unused_bit_patterns() {
+            match self.exclusive_upper_bound() {
+                Some(limit) => limit,
+                None => 0,
+            }
+        } else {
+            0
+        }
+    }
+
+    /// Test whether a raw carrier ordinal is canonical for this mapping domain.
+    #[must_use]
+    pub const fn is_canonical_ordinal(self, raw: u64) -> bool {
+        match self.exclusive_upper_bound() {
+            Some(limit) => raw < limit,
+            None => true,
+        }
+    }
+}
+
+/// Classify a field element type as a bounded finite mapping point packable into
+/// an existing fixed-width dense unsigned tensor carrier (`#4444`).
+///
+/// Empty mapping spaces, oversized (`> 2^64`) spaces, unknown/symbolic extents,
+/// unresolved operands, and non-mapping point spaces return `None`.
+#[must_use]
+pub fn bounded_mapping_point_element(
+    types: &TypeTable,
+    element: TypeId,
+) -> Option<BoundedMappingPointElement> {
+    let mut current = types.peel_access_marker(element).1;
+    let space_ref = loop {
+        match types.get(current) {
+            Type::Alias(_, inner) => current = types.peel_access_marker(*inner).1,
+            Type::Point(space_ref) => break space_ref,
+            _ => return None,
+        }
+    };
+    if !is_mapping_ref(space_ref, types) {
+        return None;
+    }
+    match classify_mapping(space_ref, MappingSource::OrdinalTable, types) {
+        MappingDeviceClass::BoundedOrdinalTable(layout) => Some(BoundedMappingPointElement {
+            cardinality: layout.cardinality,
+            carrier: MappingPointCarrier::from_carrier_width(layout.carrier),
+        }),
+        MappingDeviceClass::Singleton { .. } => Some(BoundedMappingPointElement {
+            cardinality: 1,
+            carrier: MappingPointCarrier::U8,
+        }),
+        MappingDeviceClass::Empty { .. }
+        | MappingDeviceClass::OversizedCarrier { .. }
+        | MappingDeviceClass::UnknownExtent
+        | MappingDeviceClass::ClosureBacked
+        | MappingDeviceClass::UnresolvedOperands => None,
+    }
+}
+
+/// Test whether `ty` (after peeling access markers and aliases) is the exact
+/// unsigned integer tensor element type required for `carrier`.
+///
+/// Rejects raw bitstrings (`b8`/`b32`/`b64`), signed integers, floats, and
+/// mismatched widths so canonical ordinal storage stays explicitly typed.
+#[must_use]
+pub fn is_exact_mapping_carrier_type(
+    types: &TypeTable,
+    ty: TypeId,
+    carrier: MappingPointCarrier,
+) -> bool {
+    let mut current = types.peel_access_marker(ty).1;
+    loop {
+        match types.get(current) {
+            Type::Alias(_, inner) => current = types.peel_access_marker(*inner).1,
+            Type::SizedNumeric(Primitive::Int, width) => {
+                return *width == carrier.numeric_width();
+            }
+            Type::Primitive(Primitive::Unsigned) => return carrier == MappingPointCarrier::U64,
+            _ => return false,
+        }
+    }
+}
 
 /// An invalid mapping or input ordinal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

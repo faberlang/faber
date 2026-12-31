@@ -5309,3 +5309,167 @@ fn run_update() {
         "expected run_update to call update_senior"
     );
 }
+
+#[test]
+fn compact_mapping_point_field_lowers_checked_read_write_and_application() {
+    let source = r#"
+space Cell { axis u32 i ∈ exclusive 8 }
+space Bit { axis u32 b ∈ exclusive 2 }
+space Tri { axis u32 t ∈ exclusive 3 }
+space Board = Cell → Bit
+space TriMap = Tri → Tri
+space Patch { axis u32 s ∈ exclusive 2 }
+
+fn make_and_project(tensor<u8, [2]> buf, point<Patch> p, point<Cell> c) → point<Bit> {
+    do {
+        let field<Patch, point<Board>> boards ← buf ↦ field<Patch, point<Board>>
+        return boards[p](c)
+    } catch err {
+        return Bit[0]
+    }
+}
+
+fn write_board(mut field<Patch, point<Board>> boards, point<Patch> p, point<Board> b) {
+    boards[p] ← b
+}
+
+fn read_tri(field<Patch, point<TriMap>> tris, point<Patch> p) → point<TriMap> {
+    return tris[p]
+}
+
+fn write_tri(mut field<Patch, point<TriMap>> tris, point<Patch> p, point<TriMap> t) {
+    tris[p] ← t
+}
+"#;
+    let unit = lower_source_to_mir(source);
+    let has_collection_op = |func_name: &str, op: MirCollectionOp| {
+        find_mir_function(&unit, func_name).blocks.iter().any(|b| {
+            b.statements.iter().any(|s| {
+                matches!(
+                    &s.kind,
+                    MirStatementKind::RuntimeCall { call, .. }
+                        if call.intrinsic == MirIntrinsic::Collection(op)
+                )
+            })
+        })
+    };
+    assert!(has_collection_op("make_and_project", MirCollectionOp::TensorGet));
+    assert!(has_collection_op("write_board", MirCollectionOp::TensorSet));
+    assert!(has_collection_op("read_tri", MirCollectionOp::TensorGet));
+    assert!(has_collection_op("write_tri", MirCollectionOp::TensorSet));
+
+    // Full u8 domain (Board = 256) skips redundant canonicality panic on read,
+    // while partial u8 domain (TriMap = 27) emits a canonicality bound check.
+    let has_canonical_check_branch = |func_name: &str| {
+        find_mir_function(&unit, func_name).blocks.iter().any(|b| {
+            b.statements.iter().any(|s| {
+                matches!(
+                    &s.kind,
+                    MirStatementKind::RuntimeCall { call, .. }
+                        if call.intrinsic == MirIntrinsic::Panic
+                )
+            })
+        })
+    };
+    assert!(has_canonical_check_branch("read_tri"));
+    assert!(has_canonical_check_branch("write_tri"));
+
+    // Write order stays receiver -> key -> RHS even for mapping-point elements.
+    let order_src = r#"
+space Cell { axis u32 i ∈ exclusive 8 }
+space Bit { axis u32 b ∈ exclusive 2 }
+space Board = Cell → Bit
+space Patch { axis u32 s ∈ exclusive 2 }
+fn recv(field<Patch, point<Board>> f) → field<Patch, point<Board>> { return f }
+fn recv_mut(mut field<Patch, point<Board>> f) → mut field<Patch, point<Board>> { return f }
+fn key_fn(point<Patch> p) → point<Patch> { return p }
+fn rhs_fn(point<Board> b) → point<Board> { return b }
+fn read_order(field<Patch, point<Board>> f, point<Patch> p) → point<Board> {
+    return recv(f)[key_fn(p)]
+}
+fn write_order(mut field<Patch, point<Board>> f, point<Patch> p, point<Board> b) {
+    recv_mut(mut f)[key_fn(p)] ← rhs_fn(b)
+}
+"#;
+    let order_unit = lower_source_to_mir(order_src);
+    let call_names = |func_name: &str| -> Vec<String> {
+        let func = find_mir_function(&order_unit, func_name);
+        let mut names = Vec::new();
+        let mut record_callee = |callee: &MirCallee| {
+            let target = match callee {
+                MirCallee::Function(id) => order_unit
+                    .validated
+                    .program()
+                    .functions
+                    .iter()
+                    .find(|f| f.id == *id),
+                MirCallee::Definition { source, .. } => order_unit
+                    .validated
+                    .program()
+                    .functions
+                    .iter()
+                    .find(|f| f.source == Some(*source)),
+                _ => None,
+            };
+            if let Some(sym) = target.and_then(|f| f.name) {
+                names.push(order_unit.interner.resolve(sym).to_owned());
+            }
+        };
+        let mut queue = std::collections::VecDeque::new();
+        if let Some(entry) = func.blocks.first() {
+            queue.push_back(entry.id);
+        }
+        let mut visited = std::collections::BTreeSet::new();
+        while let Some(block_id) = queue.pop_front() {
+            if !visited.insert(block_id) {
+                continue;
+            }
+            let Some(block) = func.blocks.iter().find(|b| b.id == block_id) else {
+                continue;
+            };
+            for stmt in &block.statements {
+                if let MirStatementKind::Call { callee, .. } = &stmt.kind {
+                    record_callee(callee);
+                }
+            }
+            match &block.terminator.kind {
+                MirTerminatorKind::TryCall { callee, ok_block, .. } => {
+                    record_callee(callee);
+                    queue.push_back(*ok_block);
+                }
+                MirTerminatorKind::Goto(next) => queue.push_back(*next),
+                MirTerminatorKind::Branch { then_block, else_block, .. } => {
+                    queue.push_back(*then_block);
+                    queue.push_back(*else_block);
+                }
+                _ => {}
+            }
+        }
+        names
+    };
+    assert_eq!(call_names("read_order"), vec!["recv", "key_fn"]);
+    assert_eq!(call_names("write_order"), vec!["recv_mut", "key_fn", "rhs_fn"]);
+
+    // Device kernel refusal remains intact (#4460).
+    let device_src = r#"
+space Cell { axis u32 i ∈ exclusive 8 }
+space Bit { axis u32 b ∈ exclusive 2 }
+space Board = Cell → Bit
+space Patch { axis u32 s ∈ exclusive 2 }
+@ kernel
+fn read_device(field<Patch, point<Board>> f, point<Patch> p) → point<Board> {
+    return f[p]
+}
+"#;
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("en locale pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(device_src, &pack));
+    assert!(parsed.errors.is_empty(), "parse failed: {:?}", parsed.errors);
+    let program = parsed.program.as_ref().expect("parsed program");
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
+    assert!(
+        !analysis.success(),
+        "device kernel with mapping-point field parameter must stay refused until #4460"
+    );
+}

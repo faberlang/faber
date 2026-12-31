@@ -1588,3 +1588,121 @@ functio f(ratio<values: tensor<insignatus, [3]>> obs) {
     );
     expect_diagnostic(&missing_field, DiagnosticId::FieldLayoutInvalid);
 }
+
+#[test]
+fn compact_mapping_point_field_preserves_domain_identity_and_carrier_rules() {
+    let ok = analyze_ok_la(
+        r#"
+spatium Cell { axis u32 i ∈ ante 8 }
+spatium Bit { axis u32 b ∈ ante 2 }
+spatium Nbhd { axis u32 n ∈ ante 8 }
+spatium Tri { axis u32 t ∈ ante 3 }
+spatium Nine { axis u32 n ∈ ante 9 }
+spatium Board = Cell → Bit
+spatium Rule = Nbhd → Bit
+spatium TriMap = Tri → Tri
+spatium BigMap = Nine → Bit
+spatium Patch { axis u32 s ∈ ante 2 }
+functio valida(
+    varia tensor<u8, [2]> boards_buf,
+    tensor<u8, [2]> rules_buf,
+    tensor<u8, [2]> tris_buf,
+    tensor<u32, [2]> big_buf,
+    punctum<Patch> p,
+    punctum<Board> b
+) → bivalens {
+    fac {
+        varia ager<Patch, punctum<Board>> boards ← boards_buf ↦ ager<Patch, punctum<Board>>
+        sit ager<Patch, punctum<Rule>> rules ← rules_buf ↦ ager<Patch, punctum<Rule>>
+        sit ager<Patch, punctum<TriMap>> tris ← tris_buf ↦ ager<Patch, punctum<TriMap>>
+        sit ager<Patch, punctum<BigMap>> bigs ← big_buf ↦ ager<Patch, punctum<BigMap>>
+        boards[p] ← b
+        sit punctum<Board> read_b ← boards[p]
+        sit punctum<Rule> read_r ← rules[p]
+        sit punctum<TriMap> read_t ← tris[p]
+        sit punctum<BigMap> read_big ← bigs[p]
+        redde verum
+    } cape err {
+        redde falsum
+    }
+}
+"#,
+    );
+    assert!(ok.result.success());
+
+    // Mismatched board vs rule domain type on write must be rejected.
+    let mismatch_write = analyze_source_la(
+        r#"
+spatium Cell { axis u32 i ∈ ante 8 }
+spatium Bit { axis u32 b ∈ ante 2 }
+spatium Nbhd { axis u32 n ∈ ante 8 }
+spatium Board = Cell → Bit
+spatium Rule = Nbhd → Bit
+spatium Patch { axis u32 s ∈ ante 2 }
+functio f(varia ager<Patch, punctum<Board>> boards, punctum<Patch> p, punctum<Rule> r) {
+    boards[p] ← r
+}
+"#,
+    );
+    assert!(
+        !mismatch_write.result.success(),
+        "writing point<Rule> into field<Patch, point<Board>> must fail typecheck"
+    );
+
+    // Wrong carrier width (u32 for 256-member Board, u8 for 512-member BigMap, u16, b8, i64).
+    let wrong_carriers = [
+        ("u32_for_board", "tensor<u32, [2]>", "Board"),
+        ("i64_for_board", "tensor<i64, [2]>", "Board"),
+        ("u16_for_big", "tensor<u16, [2]>", "BigMap"),
+        ("u8_for_big", "tensor<u8, [2]>", "BigMap"),
+        ("b8_for_board", "tensor<b8, [2]>", "Board"),
+    ];
+    for (label, tensor_ty, elem_space) in wrong_carriers {
+        let src = format!(
+            r#"
+spatium Cell {{ axis u32 i ∈ ante 8 }}
+spatium Bit {{ axis u32 b ∈ ante 2 }}
+spatium Nine {{ axis u32 n ∈ ante 9 }}
+spatium Board = Cell → Bit
+spatium BigMap = Nine → Bit
+spatium Patch {{ axis u32 s ∈ ante 2 }}
+functio f({tensor_ty} buf) {{
+    fac {{ sit ager<Patch, punctum<{elem_space}>> x ← buf ↦ ager<Patch, punctum<{elem_space}>> }} cape err {{}}
+}}
+"#
+        );
+        let parsed = analyze_source_la(&src);
+        expect_diagnostic(&parsed, DiagnosticId::FieldElementUnsupported);
+        let _ = label;
+    }
+
+    // Masked mapping-point field stays refused (#4443).
+    let masked = analyze_source_la(
+        r#"
+spatium Cell { axis u32 i ∈ ante 8 }
+spatium Bit { axis u32 b ∈ ante 2 }
+spatium Board = Cell → Bit
+spatium Patch { axis u32 s ∈ ante 2 }
+functio f(tensor<u8, [2]> buf) {
+    fac {
+        sit ager<Patch, punctum<Board>, via masked> x ← buf ↦ ager<Patch, punctum<Board>, via masked>
+    } cape err {}
+}
+"#,
+    );
+    expect_diagnostic(&masked, DiagnosticId::FieldOperationNotImplemented);
+
+    // Oversized mapping (> 2^64) stays refused.
+    let oversized = analyze_source_la(
+        r#"
+spatium Big { axis u32 i ∈ ante 65 }
+spatium Bit { axis u32 b ∈ ante 2 }
+spatium Huge = Big → Bit
+spatium Patch { axis u32 s ∈ ante 2 }
+functio f(tensor<u64, [2]> buf) {
+    fac { sit ager<Patch, punctum<Huge>> x ← buf ↦ ager<Patch, punctum<Huge>> } cape err {}
+}
+"#,
+    );
+    expect_diagnostic(&oversized, DiagnosticId::FieldElementUnsupported);
+}
