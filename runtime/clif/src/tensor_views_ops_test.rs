@@ -219,7 +219,7 @@ fn compact_field_validator_checks_reuse_zero_kind_length_and_overflow() {
     unsafe {
         // Zero-copy backing reuse: validator returns the exact same handle.
         assert_eq!(
-            __faber_clif_v1_tensor_validate_compact_field(arena, f32_buf, 0, 2, 4, 4),
+            __faber_clif_v1_tensor_validate_compact_field(arena, f32_buf, 0, 2, 4, 4, 0),
             f32_buf
         );
         // Valid zero in slot 0 reads back as 0.0 (not treated as hole/uninitialized).
@@ -231,12 +231,12 @@ fn compact_field_validator_checks_reuse_zero_kind_length_and_overflow() {
         );
         // Empty domain compact view (length 0) succeeds.
         assert_eq!(
-            __faber_clif_v1_tensor_validate_compact_field(arena, empty_buf, 0, 0, 4, 4),
+            __faber_clif_v1_tensor_validate_compact_field(arena, empty_buf, 0, 0, 4, 4, 0),
             empty_buf
         );
         // Matching i64 dense scalar view succeeds.
         assert_eq!(
-            __faber_clif_v1_tensor_validate_compact_field(arena, i64_buf, 3, 2, 8, 8),
+            __faber_clif_v1_tensor_validate_compact_field(arena, i64_buf, 3, 2, 8, 8, 0),
             i64_buf
         );
 
@@ -256,50 +256,50 @@ fn compact_field_validator_checks_reuse_zero_kind_length_and_overflow() {
 
         // Refuse uninitialized/invalid handle (0 and bogus generation).
         assert_eq!(
-            __faber_clif_v1_tensor_validate_compact_field(arena, 0, 0, 2, 4, 4),
+            __faber_clif_v1_tensor_validate_compact_field(arena, 0, 0, 2, 4, 4, 0),
             0
         );
         assert_ne!(__faber_clif_v1_compact_field_failure(arena), 0);
         assert_eq!(
-            __faber_clif_v1_tensor_validate_compact_field(arena, 0x00ff_ffff, 0, 2, 4, 4),
+            __faber_clif_v1_tensor_validate_compact_field(arena, 0x00ff_ffff, 0, 2, 4, 4, 0),
             0
         );
         assert_ne!(__faber_clif_v1_compact_field_failure(arena), 0);
 
         // Refuse wrong element kind (i64 tensor when f32 expected).
         assert_eq!(
-            __faber_clif_v1_tensor_validate_compact_field(arena, i64_buf, 0, 2, 4, 4),
+            __faber_clif_v1_tensor_validate_compact_field(arena, i64_buf, 0, 2, 4, 4, 0),
             0
         );
         assert_ne!(__faber_clif_v1_compact_field_failure(arena), 0);
 
         // Refuse invalid length and rank != 1.
         assert_eq!(
-            __faber_clif_v1_tensor_validate_compact_field(arena, f32_buf, 0, 3, 4, 4),
+            __faber_clif_v1_tensor_validate_compact_field(arena, f32_buf, 0, 3, 4, 4, 0),
             0
         );
         assert_ne!(__faber_clif_v1_compact_field_failure(arena), 0);
         assert_eq!(
-            __faber_clif_v1_tensor_validate_compact_field(arena, rank2_buf, 0, 2, 4, 4),
+            __faber_clif_v1_tensor_validate_compact_field(arena, rank2_buf, 0, 2, 4, 4, 0),
             0
         );
         assert_ne!(__faber_clif_v1_compact_field_failure(arena), 0);
 
         // Refuse negative length, byte-count overflow, invalid element size, and bad alignment.
         assert_eq!(
-            __faber_clif_v1_tensor_validate_compact_field(arena, f32_buf, 0, -1, 4, 4),
+            __faber_clif_v1_tensor_validate_compact_field(arena, f32_buf, 0, -1, 4, 4, 0),
             0
         );
         assert_eq!(
-            __faber_clif_v1_tensor_validate_compact_field(arena, f32_buf, 0, i64::MAX, 8, 8),
+            __faber_clif_v1_tensor_validate_compact_field(arena, f32_buf, 0, i64::MAX, 8, 8, 0),
             0
         );
         assert_eq!(
-            __faber_clif_v1_tensor_validate_compact_field(arena, f32_buf, 0, 2, 0, 4),
+            __faber_clif_v1_tensor_validate_compact_field(arena, f32_buf, 0, 2, 0, 4, 0),
             0
         );
         assert_eq!(
-            __faber_clif_v1_tensor_validate_compact_field(arena, f32_buf, 0, 2, 4, 3),
+            __faber_clif_v1_tensor_validate_compact_field(arena, f32_buf, 0, 2, 4, 3, 0),
             0
         );
 
@@ -315,7 +315,7 @@ fn compact_field_validator_checks_reuse_zero_kind_length_and_overflow() {
             0,
         );
         assert_eq!(
-            __faber_clif_v1_tensor_validate_compact_field(arena, bool_buf, 7, 2, 1, 1),
+            __faber_clif_v1_tensor_validate_compact_field(arena, bool_buf, 7, 2, 1, 1, 0),
             bool_buf
         );
         if let super::TensorSlot::Dense(tensor) = super::host(arena).slot(bool_buf) {
@@ -324,7 +324,19 @@ fn compact_field_validator_checks_reuse_zero_kind_length_and_overflow() {
             }
         }
         assert_eq!(
-            __faber_clif_v1_tensor_validate_compact_field(arena, bool_buf, 7, 2, 1, 1),
+            __faber_clif_v1_tensor_validate_compact_field(arena, bool_buf, 7, 2, 1, 1, 0),
+            0
+        );
+        assert_ne!(__faber_clif_v1_compact_field_failure(arena), 0);
+
+        // Refuse nonzero cardinality limit on non-unsigned backing kinds (f32, bool).
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, f32_buf, 0, 2, 4, 4, 2),
+            0
+        );
+        assert_ne!(__faber_clif_v1_compact_field_failure(arena), 0);
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, bool_buf, 7, 2, 1, 1, 2),
             0
         );
         assert_ne!(__faber_clif_v1_compact_field_failure(arena), 0);
@@ -540,5 +552,96 @@ fn tensor_validate_masked_field_checks_shape_mask_kinds_and_alignment() {
             0
         );
         assert_ne!(__faber_clif_v1_masked_field_failure(arena), 0);
+    }
+}
+
+#[test]
+fn compact_field_validator_checks_canonical_mapping_cardinality_limits() {
+    let arena = arena();
+    unsafe {
+        let u8_cells = [(TAG_INT, 0), (TAG_INT, 26), (TAG_INT, 27)];
+        let u8_buf = __faber_clif_v1_tensor_from_flat(
+            arena,
+            list_new_from(arena, &u8_cells),
+            int_list(arena, &[3]),
+            4, // DENSE_KIND_U8
+            TAG_INT,
+            0,
+            0,
+        );
+        // Full u8 (limit=0) accepts all bytes including 27.
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, u8_buf, 4, 3, 1, 1, 0),
+            u8_buf
+        );
+        // Cardinality 27 rejects element 27.
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, u8_buf, 4, 3, 1, 1, 27),
+            0
+        );
+        assert_ne!(__faber_clif_v1_compact_field_failure(arena), 0);
+        // Cardinality 28 accepts 0, 26, and 27.
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, u8_buf, 4, 3, 1, 1, 28),
+            u8_buf
+        );
+
+        let u32_cells = [(TAG_INT, 0), (TAG_INT, 511), (TAG_INT, 512)];
+        let u32_buf = __faber_clif_v1_tensor_from_flat(
+            arena,
+            list_new_from(arena, &u32_cells),
+            int_list(arena, &[3]),
+            5, // DENSE_KIND_U32
+            TAG_INT,
+            0,
+            0,
+        );
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, u32_buf, 5, 3, 4, 4, 512),
+            0
+        );
+        assert_ne!(__faber_clif_v1_compact_field_failure(arena), 0);
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(arena, u32_buf, 5, 3, 4, 4, 513),
+            u32_buf
+        );
+
+        // u64 cardinality limit > i64::MAX compares as unsigned.
+        let high_val = (1_u64 << 63) + 10;
+        let u64_cells = [(super::TAG_U64, 0), (super::TAG_U64, high_val as i64)];
+        let u64_buf = __faber_clif_v1_tensor_from_flat(
+            arena,
+            list_new_from(arena, &u64_cells),
+            int_list(arena, &[2]),
+            6, // DENSE_KIND_U64
+            super::TAG_U64,
+            0,
+            0,
+        );
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(
+                arena,
+                u64_buf,
+                6,
+                2,
+                8,
+                8,
+                high_val as i64
+            ),
+            0
+        );
+        assert_ne!(__faber_clif_v1_compact_field_failure(arena), 0);
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_compact_field(
+                arena,
+                u64_buf,
+                6,
+                2,
+                8,
+                8,
+                (high_val + 1) as i64
+            ),
+            u64_buf
+        );
     }
 }

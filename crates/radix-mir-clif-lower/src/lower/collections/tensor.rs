@@ -373,7 +373,13 @@ impl FunctionLower<'_, '_> {
             Type::Tensor(element, _) | Type::Sparse(element, _) => Ok(*element),
             Type::Field {
                 element,
-                layout: radix_types::FieldLayout::Compact | radix_types::FieldLayout::Masked,
+                layout: radix_types::FieldLayout::Compact,
+                ..
+            } => radix_types::compact_field_carrier_type(self.state.input.types, *element)
+                .ok_or_else(|| Decline::new("compact field backing carrier type")),
+            Type::Field {
+                element,
+                layout: radix_types::FieldLayout::Masked,
                 ..
             } if radix_types::compact_scalar_field_kind(self.state.input.types, *element)
                 .is_some() =>
@@ -490,8 +496,12 @@ impl FunctionLower<'_, '_> {
                             Type::Tensor(element, _) => Some(*element),
                             Type::Field {
                                 element,
-                                layout:
-                                    radix_types::FieldLayout::Compact | radix_types::FieldLayout::Masked,
+                                layout: radix_types::FieldLayout::Compact,
+                                ..
+                            } => radix_types::compact_field_carrier_type(table, *element),
+                            Type::Field {
+                                element,
+                                layout: radix_types::FieldLayout::Masked,
                                 ..
                             } if radix_types::compact_scalar_field_kind(table, *element)
                                 .is_some() =>
@@ -1429,7 +1439,7 @@ impl FunctionLower<'_, '_> {
         let Some(destination) = destination else {
             return Err(Decline::new("compact field view conversion destination"));
         };
-        let Some(kind) = radix_types::compact_scalar_field_kind(self.state.input.types, element)
+        let Some(kind) = radix_types::compact_field_element_kind(self.state.input.types, element)
         else {
             return Err(crate::lower::decline_not_yet!(
                 "field_element",
@@ -1464,7 +1474,7 @@ impl FunctionLower<'_, '_> {
             .map_err(|_| Decline::new("compact field element size overflow"))?;
         let elem_align = i64::try_from(kind.elem_align())
             .map_err(|_| Decline::new("compact field element alignment overflow"))?;
-        let kind_code = match kind {
+        let kind_code = match kind.backing_scalar_kind() {
             radix_types::CompactScalarFieldKind::F32 => abi::device::DENSE_KIND_F32,
             radix_types::CompactScalarFieldKind::F64 => abi::device::DENSE_KIND_F64,
             radix_types::CompactScalarFieldKind::I32 => abi::device::DENSE_KIND_I32,
@@ -1474,15 +1484,21 @@ impl FunctionLower<'_, '_> {
             radix_types::CompactScalarFieldKind::U64 => abi::device::DENSE_KIND_U64,
             radix_types::CompactScalarFieldKind::Bool => abi::device::DENSE_KIND_BOOL,
         };
+        #[expect(
+            clippy::cast_possible_wrap,
+            reason = "runtime interprets cardinality_limit as u64 bit pattern"
+        )]
+        let cardinality_limit = kind.validation_cardinality_limit() as i64;
         let handle = self.tensor_receiver(argument, "compact field view receiver")?;
         let kind_val = self.builder.ins().iconst(types::I64, kind_code);
         let len_val = self.builder.ins().iconst(types::I64, expected_len);
         let bytes_val = self.builder.ins().iconst(types::I64, elem_bytes);
         let align_val = self.builder.ins().iconst(types::I64, elem_align);
+        let limit_val = self.builder.ins().iconst(types::I64, cardinality_limit);
         let validated = self
             .call_runtime(
                 &abi::device::TENSOR_VALIDATE_COMPACT_FIELD,
-                &[handle, kind_val, len_val, bytes_val, align_val],
+                &[handle, kind_val, len_val, bytes_val, align_val, limit_val],
             )?
             .ok_or_else(|| Decline::new("compact field view validation result"))?;
         let zero = self.builder.ins().iconst(types::I64, 0);

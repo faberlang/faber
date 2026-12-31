@@ -257,6 +257,11 @@ fn compact_scalar_field_local_is_capable_and_other_field_forms_are_refused() {
         element: mapping_point_elem,
         layout: radix_types::FieldLayout::Compact,
     }));
+    let masked_mapping_point_field = MirType::semantic(types.intern(Type::Field {
+        domain: domain.clone(),
+        element: mapping_point_elem,
+        layout: radix_types::FieldLayout::Masked,
+    }));
     let f16_field = MirType::semantic(types.intern(Type::Field {
         domain,
         element: f16_elem,
@@ -304,13 +309,17 @@ fn compact_scalar_field_local_is_capable_and_other_field_forms_are_refused() {
     );
 
     let point_verdict = classify_with_types(&make_program(mapping_point_field), &types);
-    let point_gaps = point_verdict.gaps();
     assert!(
-        point_gaps
-            .iter()
-            .any(|g| g.slug() == "clif_field_element_not_yet"),
-        "mapping-point element must stay refused (#4444): {point_gaps:?}"
+        point_verdict.gaps().is_empty(),
+        "compact bounded mapping-point field must be admitted on CLIF (#4444): {:?}",
+        point_verdict.gaps()
     );
+
+    let masked_point_verdict =
+        classify_with_types(&make_program(masked_mapping_point_field), &types);
+    let masked_point_gaps = masked_point_verdict.gaps();
+    assert_eq!(masked_point_gaps.len(), 1);
+    assert_eq!(masked_point_gaps[0].slug(), "clif_field_element_not_yet");
 
     let f16_verdict = classify_with_types(&make_program(f16_field), &types);
     let f16_gaps = f16_verdict.gaps();

@@ -542,3 +542,453 @@ fn compact_scalar_field_mismatched_length_fails_on_clif_runtime() {
         "unexpected stderr: {stderr}"
     );
 }
+
+fn register_exclusive_axis_space(
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    id: DefId,
+    axis_name: &str,
+    count: u64,
+) -> SpaceRef {
+    let int_ty = types.primitive(Primitive::Int);
+    let extent = types.intern_index(IndexExpr::Literal(count));
+    types.register_space_domain(
+        id,
+        SpaceDomainSpec {
+            space_def_id: id,
+            type_param_names: vec![],
+            axes: vec![SpaceAxisSpec {
+                name: interner.intern(axis_name),
+                def_id: DefId(id.0 + 100),
+                origin: None,
+                order: 0,
+                ty: int_ty,
+                domain: SpaceAxisDomain::IntRange {
+                    start: SpaceAxisValue::Int(0),
+                    end: SpaceAxisValue::Int(i128::from(count)),
+                    inclusive: false,
+                    step: 1,
+                },
+                extent,
+                requires_runtime_uniqueness_check: false,
+            }],
+            predicate: SpacePredicateExpr::Value(SpaceAxisValue::Bool(true)),
+            methods: vec![],
+        },
+    );
+    SpaceRef::Named(id)
+}
+
+fn register_mapping_space(
+    types: &mut TypeTable,
+    id: DefId,
+    domain: SpaceRef,
+    codomain: SpaceRef,
+) -> radix_types::TypeId {
+    types.register_space_mapping(
+        id,
+        radix_types::space::SpaceMappingSpec {
+            type_param_names: vec![],
+            domain,
+            codomain,
+            alias: None,
+        },
+    );
+    types.intern(Type::Point(SpaceRef::Named(id)))
+}
+
+fn push_tensor_from_flat_u8(
+    statements: &mut Vec<MirStatement>,
+    temps: &mut Vec<MirTemp>,
+    types: &mut TypeTable,
+    next_temp: &mut u32,
+    values: &[u8],
+) -> (u32, MirType) {
+    let u8_ty = types.sized_numeric(Primitive::Int, NumericWidth::U8);
+    let list_elem_ty = MirType::semantic(types.array(u8_ty));
+    let int_ty = types.primitive(Primitive::Int);
+    let shape_list_ty = MirType::semantic(types.array(int_ty));
+    let t_ty = tensor_1d_ty(types, u8_ty, values.len() as u64);
+
+    let flat_id = *next_temp;
+    *next_temp += 1;
+    let shape_id = *next_temp;
+    *next_temp += 1;
+    let tensor_id = *next_temp;
+    *next_temp += 1;
+
+    temps.extend([
+        temp(flat_id, list_elem_ty),
+        temp(shape_id, shape_list_ty),
+        temp(tensor_id, t_ty),
+    ]);
+    statements.extend([
+        statement(MirStatementKind::Construct {
+            destination: MirPlace::temp(MirTempId(flat_id)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Array,
+                ty: list_elem_ty,
+                fields: MirAggregateFields::Ordered(
+                    values
+                        .iter()
+                        .map(|&v| {
+                            MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(
+                                i64::from(v),
+                            )))
+                        })
+                        .collect(),
+                ),
+            },
+        }),
+        statement(MirStatementKind::Construct {
+            destination: MirPlace::temp(MirTempId(shape_id)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Array,
+                ty: shape_list_ty,
+                fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(
+                    MirOperand::Constant(MirConstant::Int(values.len() as i64)),
+                )]),
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(tensor_id))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat),
+                args: vec![
+                    MirOperand::Constant(MirConstant::Int(0)),
+                    MirOperand::Temp(MirTempId(flat_id)),
+                    MirOperand::Temp(MirTempId(shape_id)),
+                ],
+                return_ty: t_ty,
+            },
+        }),
+    ]);
+    (tensor_id, t_ty)
+}
+
+fn emit_assert_int_eq(
+    blocks: &mut Vec<MirBlock>,
+    mut stmts: Vec<MirStatement>,
+    temps: &mut Vec<MirTemp>,
+    types: &TypeTable,
+    interner: &mut Interner,
+    next_temp: &mut u32,
+    cur_block: u32,
+    next_block: &mut u32,
+    actual_id: u32,
+    expected: i64,
+    msg: &str,
+) -> u32 {
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    let never_ty = MirType::semantic(types.primitive(Primitive::Never));
+    let eq_id = *next_temp;
+    *next_temp += 1;
+    temps.push(temp(eq_id, bool_ty));
+    stmts.push(assign(
+        MirPlace::temp(MirTempId(eq_id)),
+        eq_id,
+        bool_ty,
+        binary(
+            MirBinOp::Eq,
+            MirOperand::Temp(MirTempId(actual_id)),
+            MirOperand::Constant(MirConstant::Int(expected)),
+        ),
+    ));
+    let ok_block = *next_block;
+    let fail_block = ok_block + 1;
+    *next_block = fail_block + 1;
+    blocks.push(block(
+        cur_block,
+        stmts,
+        MirTerminatorKind::Branch {
+            condition: MirOperand::Temp(MirTempId(eq_id)),
+            then_block: MirBlockId(ok_block),
+            else_block: MirBlockId(fail_block),
+        },
+    ));
+    let sym = interner.intern(msg);
+    blocks.push(block(
+        fail_block,
+        vec![statement(MirStatementKind::RuntimeCall {
+            destination: None,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Panic,
+                args: vec![MirOperand::Constant(MirConstant::String(sym))],
+                return_ty: never_ty,
+            },
+        })],
+        MirTerminatorKind::Unreachable,
+    ));
+    ok_block
+}
+
+#[test]
+fn compact_mapping_point_field_roundtrips_boards_rules_and_partial_domain_on_clif() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let _inf_ty = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+    let u8_id = types.sized_numeric(Primitive::Int, NumericWidth::U8);
+    let u8_ty = MirType::semantic(u8_id);
+
+    let cell = register_exclusive_axis_space(&mut types, &mut interner, DefId(600), "cell", 8);
+    let bit = register_exclusive_axis_space(&mut types, &mut interner, DefId(601), "bit", 2);
+    let nbhd = register_exclusive_axis_space(&mut types, &mut interner, DefId(602), "nbhd", 8);
+    let tri = register_exclusive_axis_space(&mut types, &mut interner, DefId(603), "tri", 3);
+    let board_slot =
+        register_exclusive_axis_space(&mut types, &mut interner, DefId(604), "slot", 256);
+    let rule_slot =
+        register_exclusive_axis_space(&mut types, &mut interner, DefId(605), "rslot", 2);
+    let tri_slot =
+        register_exclusive_axis_space(&mut types, &mut interner, DefId(606), "tslot", 27);
+
+    let board_pt = register_mapping_space(&mut types, DefId(610), cell, bit.clone());
+    let rule_pt = register_mapping_space(&mut types, DefId(611), nbhd, bit);
+    let tri_pt = register_mapping_space(&mut types, DefId(612), tri.clone(), tri);
+
+    let board_field_ty = MirType::semantic(types.intern(Type::Field {
+        domain: board_slot,
+        element: board_pt,
+        layout: FieldLayout::Compact,
+    }));
+    let rule_field_ty = MirType::semantic(types.intern(Type::Field {
+        domain: rule_slot,
+        element: rule_pt,
+        layout: FieldLayout::Compact,
+    }));
+    let tri_field_ty = MirType::semantic(types.intern(Type::Field {
+        domain: tri_slot,
+        element: tri_pt,
+        layout: FieldLayout::Compact,
+    }));
+
+    let mut temps = Vec::new();
+    let mut blocks = Vec::new();
+    let mut stmts = Vec::new();
+    let mut next_temp = 1;
+    let mut cur_block = 0;
+    let mut next_block = 1;
+
+    let all_boards: Vec<u8> = (0..=255).collect();
+    let (board_buf_id, board_buf_ty) = push_tensor_from_flat_u8(
+        &mut stmts,
+        &mut temps,
+        &mut types,
+        &mut next_temp,
+        &all_boards,
+    );
+    let (rule_buf_id, rule_buf_ty) = push_tensor_from_flat_u8(
+        &mut stmts,
+        &mut temps,
+        &mut types,
+        &mut next_temp,
+        &[0, 255],
+    );
+    let all_tris: Vec<u8> = (0..27).collect();
+    let (tri_buf_id, tri_buf_ty) = push_tensor_from_flat_u8(
+        &mut stmts,
+        &mut temps,
+        &mut types,
+        &mut next_temp,
+        &all_tris,
+    );
+
+    let board_view_id = next_temp;
+    next_temp += 1;
+    let rule_view_id = next_temp;
+    next_temp += 1;
+    let tri_view_id = next_temp;
+    next_temp += 1;
+    temps.extend([
+        temp(board_view_id, board_field_ty),
+        temp(rule_view_id, rule_field_ty),
+        temp(tri_view_id, tri_field_ty),
+    ]);
+
+    for (dst, dst_ty, src, src_ty) in [
+        (board_view_id, board_field_ty, board_buf_id, board_buf_ty),
+        (rule_view_id, rule_field_ty, rule_buf_id, rule_buf_ty),
+        (tri_view_id, tri_field_ty, tri_buf_id, tri_buf_ty),
+    ] {
+        stmts.push(statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(dst))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: src_ty,
+                    target_ty: dst_ty,
+                    params: vec![],
+                    recovery: None,
+                    recovery_block: None,
+                    struct_defaults: vec![],
+                }),
+                args: vec![MirOperand::Temp(MirTempId(src))],
+                return_ty: dst_ty,
+            },
+        }));
+    }
+
+    // Verify all 256 boards read back identically.
+    for ordinal in 0..256_i64 {
+        let got = push_coord_get(
+            &mut stmts,
+            &mut temps,
+            &mut types,
+            &mut next_temp,
+            board_view_id,
+            ordinal,
+            u8_ty,
+        );
+        cur_block = emit_assert_int_eq(
+            &mut blocks,
+            stmts,
+            &mut temps,
+            &types,
+            &mut interner,
+            &mut next_temp,
+            cur_block,
+            &mut next_block,
+            got,
+            ordinal,
+            "board ordinal mismatch",
+        );
+        stmts = Vec::new();
+    }
+
+    // Verify rule 0 (first) and rule 255 (last).
+    for (slot, expected) in [(0_i64, 0_i64), (1_i64, 255_i64)] {
+        let got = push_coord_get(
+            &mut stmts,
+            &mut temps,
+            &mut types,
+            &mut next_temp,
+            rule_view_id,
+            slot,
+            u8_ty,
+        );
+        cur_block = emit_assert_int_eq(
+            &mut blocks,
+            stmts,
+            &mut temps,
+            &types,
+            &mut interner,
+            &mut next_temp,
+            cur_block,
+            &mut next_block,
+            got,
+            expected,
+            "rule ordinal mismatch",
+        );
+        stmts = Vec::new();
+    }
+
+    // Verify all 27 canonical TriMap ordinals (0..=26 in u8 with 27..=255 unused).
+    for ordinal in 0..27_i64 {
+        let got = push_coord_get(
+            &mut stmts,
+            &mut temps,
+            &mut types,
+            &mut next_temp,
+            tri_view_id,
+            ordinal,
+            u8_ty,
+        );
+        cur_block = emit_assert_int_eq(
+            &mut blocks,
+            stmts,
+            &mut temps,
+            &types,
+            &mut interner,
+            &mut next_temp,
+            cur_block,
+            &mut next_block,
+            got,
+            ordinal,
+            "tri ordinal mismatch",
+        );
+        stmts = Vec::new();
+    }
+
+    blocks.push(block(cur_block, stmts, MirTerminatorKind::Return(None)));
+    let program = standalone_program(&types, temps, blocks);
+    let run = build_and_run(
+        "compact-mapping-field-host",
+        &program,
+        &types,
+        &mut interner,
+    );
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+#[test]
+fn compact_mapping_point_field_rejects_noncanonical_payload_on_clif_runtime() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let _inf_ty = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+
+    let tri = register_exclusive_axis_space(&mut types, &mut interner, DefId(620), "tri", 3);
+    let tri_slot = register_exclusive_axis_space(&mut types, &mut interner, DefId(621), "tslot", 3);
+    let tri_pt = register_mapping_space(&mut types, DefId(622), tri.clone(), tri);
+    let tri_field_ty = MirType::semantic(types.intern(Type::Field {
+        domain: tri_slot,
+        element: tri_pt,
+        layout: FieldLayout::Compact,
+    }));
+
+    let mut temps = Vec::new();
+    let mut stmts = Vec::new();
+    let mut next_temp = 1;
+    // 27 is the first unused/noncanonical bit pattern for a 27-member mapping in u8.
+    let (bad_buf_id, bad_buf_ty) = push_tensor_from_flat_u8(
+        &mut stmts,
+        &mut temps,
+        &mut types,
+        &mut next_temp,
+        &[0, 26, 27],
+    );
+    let view_id = next_temp;
+    temps.push(temp(view_id, tri_field_ty));
+    stmts.push(statement(MirStatementKind::RuntimeCall {
+        destination: Some(MirPlace::temp(MirTempId(view_id))),
+        call: MirRuntimeCall {
+            intrinsic: MirIntrinsic::Convert(MirConversion {
+                store: None,
+                flavor: MirConversionFlavor::Runtime,
+                source_ty: bad_buf_ty,
+                target_ty: tri_field_ty,
+                params: vec![],
+                recovery: None,
+                recovery_block: None,
+                struct_defaults: vec![],
+            }),
+            args: vec![MirOperand::Temp(MirTempId(bad_buf_id))],
+            return_ty: tri_field_ty,
+        },
+    }));
+
+    let program = standalone_program(
+        &types,
+        temps,
+        vec![block(0, stmts, MirTerminatorKind::Return(None))],
+    );
+    let run = build_and_run(
+        "compact-mapping-field-noncanonical",
+        &program,
+        &types,
+        &mut interner,
+    );
+    assert!(
+        !run.status.success(),
+        "noncanonical mapping ordinal 27 must fail at runtime; stdout={}",
+        String::from_utf8_lossy(&run.stdout)
+    );
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.contains("compact field backing storage failed length, alignment, or value check"),
+        "unexpected stderr: {stderr}"
+    );
+}

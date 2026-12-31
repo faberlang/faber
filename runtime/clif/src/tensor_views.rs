@@ -723,9 +723,12 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_select(
     unsafe { register(arena, Tensor::contiguous(alloc, shape, cells, None), &roots) }
 }
 
-/// Validate a rank-1 contiguous dense scalar tensor backing for a zero-copy compact
+/// Validate a rank-1 contiguous dense tensor backing for a zero-copy compact
 /// field view without allocating:
-/// `(handle, expected_kind, expected_len, elem_bytes, elem_align) -> handle` (or `0` on failure).
+/// `(handle, expected_kind, expected_len, elem_bytes, elem_align, cardinality_limit) -> handle`
+/// (or `0` on failure).
+/// When `cardinality_limit` is nonzero, the backing must be `u8`, `u32`, or `u64` and
+/// every stored ordinal must be strictly less than `cardinality_limit as u64`.
 ///
 /// # Safety
 ///
@@ -739,6 +742,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_validate_compact_field(
     expected_len: i64,
     elem_bytes: i64,
     elem_align: i64,
+    cardinality_limit: i64,
 ) -> i64 {
     let fail = |msg: &'static str| -> i64 {
         // SAFETY: live arena; failure message is consumed immediately on the zero-handle branch.
@@ -766,6 +770,10 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_validate_compact_field(
     let Some(want_kind) = DenseKind::from_code(expected_kind) else {
         return fail("compact field element kind is unsupported");
     };
+    let limit = cardinality_limit as u64;
+    if limit != 0 && !matches!(want_kind, DenseKind::U8 | DenseKind::U32 | DenseKind::U64) {
+        return fail("compact field cardinality limit requires unsigned integer backing");
+    }
     // SAFETY: live arena for the call.
     let registry = unsafe { host(arena) };
     let Some(index) = registry.live(handle) else {
@@ -806,17 +814,22 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_validate_compact_field(
             values.len() == expected_len_usize
                 && (values.as_ptr() as usize).is_multiple_of(elem_align_usize)
         }
-        (DenseKind::U8, Cells::U8(values, _)) => {
+        (DenseKind::U8, Cells::U8(values, sparse)) => {
             values.len() == expected_len_usize
                 && (values.as_ptr() as usize).is_multiple_of(elem_align_usize)
+                && (limit == 0
+                    || (sparse.is_empty() && values.iter().all(|&v| u64::from(v) < limit)))
         }
-        (DenseKind::U32, Cells::U32(values, _)) => {
+        (DenseKind::U32, Cells::U32(values, sparse)) => {
             values.len() == expected_len_usize
                 && (values.as_ptr() as usize).is_multiple_of(elem_align_usize)
+                && (limit == 0
+                    || (sparse.is_empty() && values.iter().all(|&v| u64::from(v) < limit)))
         }
         (DenseKind::U64, Cells::U64(values)) => {
             values.len() == expected_len_usize
                 && (values.as_ptr() as usize).is_multiple_of(elem_align_usize)
+                && (limit == 0 || values.iter().all(|&v| v < limit))
         }
         (DenseKind::Bool, Cells::Bool(values, _)) => {
             values.len() == expected_len_usize

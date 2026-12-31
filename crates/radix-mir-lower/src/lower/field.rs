@@ -1,28 +1,38 @@
-//! Compact and rectangular masked domain-indexed scalar field lowering (`#4442`, `#4443`).
+//! Compact and rectangular masked domain-indexed field lowering (`#4442`, `#4443`, `#4444`).
 //!
 //! Lowers checked zero-copy:
 //! - compact scalar field views (`tensor<T, [N]> ↦ field<D, T>`)
-//! - rectangular masked field views bridging space-map observation records
+//! - compact bounded finite mapping-point field views (`tensor<u8|u32|u64, [N]> ↦ field<D, point<M>>`, `#4444`)
+//! - rectangular masked scalar field views bridging space-map observation records
 //!   (`record<values: tensor<T, S>, valid: tensor<bool, S>> ↦ field<D, T, via masked>`
 //!    and `field<D, T, via masked> ↦ record<values: tensor<T, S>, valid: tensor<bool, S>>`)
 //! and keyed reads/writes (`f[p]`, `f[p] ← v`) directly against the backing storage
 //! with no implicit copy per access. Keys are always interpreted in the field's
 //! receiving domain `D` (never a narrower subset `Sub`).
 //!
+//! Bounded finite mapping point elements (`field<D, point<M>>`, `#4444`) pack
+//! canonical mapping ordinals into an existing fixed-width dense unsigned tensor
+//! carrier (`u8`, `u32`, or `u64`), preserve nominal `point<M>` identity, reject
+//! noncanonical unused bit patterns on formation/read/write, and invert bounded
+//! closure points (or fail explicitly on unsupported inversion) so closure
+//! handles never enter tensor buffers.
+//!
 //! Out-of-scope field surfaces remain explicitly refused:
-//! - bounded mapping-point elements (`#4444`),
+//! - masked mapping-point fields,
 //! - device/KIR field lowering (`#4458`–`#4460`).
 
 use super::expr::HirExpressionLoweringVisitor;
 use super::space::SpaceLoweringDescriptor;
 use super::{
     FunctionBuilder, HirExpression, HirExpressionKind, MirAggregateFields, MirAggregateItem, MirAggregateKind,
-    MirCollectionOp, MirConstant, MirError, MirIntrinsic, MirLocalDecl, MirOperand, MirPlace, MirRuntimeCall,
-    MirStatement, MirStatementKind, MirType, Primitive, Span, Type, TypeId,
+    MirBinOp, MirCollectionOp, MirConstant, MirError, MirIntrinsic, MirLocalDecl, MirOperand, MirPlace, MirRuntimeCall,
+    MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirValueKind, Primitive, Span, Type, TypeId,
+    inf_literal_constant,
 };
 use radix_types::{
-    CompactScalarFieldKind, EXACT_COUNT_BUDGET, FieldAddress, FieldLayout, MaskedFieldDomainError, SpaceCardinality,
-    SpaceRef, compact_scalar_field_kind, masked_field_domain_shape,
+    CompactFieldElementKind, CompactScalarFieldKind, EXACT_COUNT_BUDGET, FieldAddress, FieldLayout,
+    MaskedFieldDomainError, SpaceCardinality, SpaceRef, compact_field_carrier_type, compact_field_element_kind,
+    compact_scalar_field_kind, masked_field_domain_shape,
 };
 
 impl FunctionBuilder<'_> {
@@ -85,13 +95,11 @@ impl FunctionBuilder<'_> {
             return false;
         };
         let Type::Tensor(src_elem, src_shape) = source_norm else {
-            self.errors.push(MirError::unsupported(
-                span,
-                "compact field view source must be a rank-1 scalar tensor",
-            ));
+            self.errors
+                .push(MirError::unsupported(span, "compact field view source must be a rank-1 tensor"));
             return false;
         };
-        if compact_scalar_field_kind(self.types, *src_elem) != Some(kind) || !self.types.equals(*src_elem, element) {
+        if !kind.matches_backing_element(self.types, *src_elem, element) {
             self.errors
                 .push(MirError::unsupported(span, "compact field view element type mismatch"));
             return false;
@@ -178,7 +186,7 @@ impl FunctionBuilder<'_> {
         true
     }
 
-    /// Lower a keyed read `f[p]` on a compact or masked scalar field without copying.
+    /// Lower a keyed read `f[p]` on a compact or masked field without copying.
     pub(super) fn lower_field_index_read(
         &mut self,
         object: &HirExpression,
@@ -207,7 +215,16 @@ impl FunctionBuilder<'_> {
             self.errors.push(MirError::unsupported(expr.span, message));
             return None;
         }
-        let descriptor = self.require_supported_field_descriptor(&domain, element, layout, expr.span)?;
+        let (kind, descriptor) = match layout {
+            FieldLayout::Compact => {
+                let (kind, descriptor) = self.require_supported_compact_field(&domain, element, expr.span)?;
+                (kind, descriptor)
+            }
+            FieldLayout::Masked => {
+                let (kind, _, descriptor) = self.require_supported_masked_field(&domain, element, expr.span)?;
+                (CompactFieldElementKind::Scalar(kind), descriptor)
+            }
+        };
         let elem_ty = self
             .expr_ty(expr)
             .unwrap_or_else(|| MirType::semantic(element));
@@ -219,15 +236,46 @@ impl FunctionBuilder<'_> {
             }
             FieldLayout::Masked => self.lower_field_indices(&descriptor, index, expr.id, expr.span)?,
         };
-        Some(self.runtime_call_value(
-            MirIntrinsic::Collection(MirCollectionOp::TensorGet),
-            vec![receiver, coord],
-            elem_ty,
-            expr.span,
-        ))
+        match kind {
+            CompactFieldElementKind::Scalar(_) => Some(self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                vec![receiver, coord],
+                elem_ty,
+                expr.span,
+            )),
+            CompactFieldElementKind::MappingPoint(mapping) => {
+                let Some(carrier_id) = compact_field_carrier_type(self.types, element) else {
+                    self.errors
+                        .push(MirError::missing_type(expr.span, "mapping field carrier integer type"));
+                    return None;
+                };
+                let Some(inf_ty) = self.mapping_inf() else {
+                    self.errors
+                        .push(MirError::missing_type(expr.span, "mapping field ordinal inf type"));
+                    return None;
+                };
+                let carrier_ty = MirType::semantic(carrier_id);
+                let raw = self.runtime_call_value(
+                    MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                    vec![receiver, coord],
+                    carrier_ty,
+                    expr.span,
+                );
+                let ord_inf = self.convert_space_operand(raw, carrier_id, inf_ty, expr.span)?;
+                if mapping.has_unused_bit_patterns() {
+                    self.check_mapping_ordinal_canonical(ord_inf.clone(), mapping.cardinality, expr.span);
+                }
+                Some(self.mapping_construct(ord_inf, elem_ty, expr.span))
+            }
+        }
     }
 
-    /// Lower a keyed write `lhs[p] ← rhs` on a compact or masked scalar field in place.
+    /// Lower a keyed write `lhs[p] ← rhs` on a compact or masked field in place.
+    ///
+    /// Preserves receiver-before-key-before-RHS evaluation order. For compact bounded
+    /// mapping-point elements, extracts the canonical ordinal (inverting bounded
+    /// closures or refusing unsupported inversion) before storing into the dense
+    /// unsigned carrier tensor.
     ///
     /// Returns `None` if `lhs` is not indexing a `Type::Field`.
     pub(super) fn lower_field_index_set(
@@ -261,16 +309,50 @@ impl FunctionBuilder<'_> {
             self.errors.push(MirError::unsupported(span, message));
             return None;
         }
-        let descriptor = self.require_supported_field_descriptor(&domain, element, layout, span)?;
+        let (kind, descriptor) = match layout {
+            FieldLayout::Compact => self.require_supported_compact_field(&domain, element, span)?,
+            FieldLayout::Masked => {
+                let (kind, _, descriptor) = self.require_supported_masked_field(&domain, element, span)?;
+                (CompactFieldElementKind::Scalar(kind), descriptor)
+            }
+        };
         let receiver = self.lower_expr_value(object)?;
-        let coord = match layout {
+        let (coord, value) = match layout {
             FieldLayout::Compact => {
                 let ordinal = self.lower_field_ordinal(&descriptor, index, lhs.id, span)?;
-                self.lower_single_coord_array(ordinal, span)?
+                let value = match kind {
+                    CompactFieldElementKind::Scalar(_) => self.lower_expr_value(rhs)?,
+                    CompactFieldElementKind::MappingPoint(mapping) => {
+                        let Some(carrier_id) = compact_field_carrier_type(self.types, element) else {
+                            self.errors
+                                .push(MirError::missing_type(span, "mapping field carrier integer type"));
+                            return None;
+                        };
+                        let Some(inf_ty) = self.mapping_inf() else {
+                            self.errors
+                                .push(MirError::missing_type(span, "mapping field ordinal inf type"));
+                            return None;
+                        };
+                        let rhs_ty = self.expr_ty(rhs)?;
+                        let rhs_val = self.lower_expr_value(rhs)?;
+                        let ord_inf = self.lower_mapping_ordinal_operand(rhs_val, rhs_ty, span)?;
+                        if mapping.has_unused_bit_patterns() {
+                            self.check_mapping_ordinal_canonical(ord_inf.clone(), mapping.cardinality, span);
+                        }
+                        self.convert_space_operand(ord_inf, inf_ty.semantic_id(), MirType::semantic(carrier_id), span)?
+                    }
+                };
+                // Construct the 1-element coordinate wrapper immediately before TensorSet so
+                // CLIF lowers it to the stack-allocated TENSOR_SET_COORDS fast path even when
+                // mapping-point extraction introduces control-flow blocks above.
+                (self.lower_single_coord_array(ordinal, span)?, value)
             }
-            FieldLayout::Masked => self.lower_field_indices(&descriptor, index, lhs.id, span)?,
+            FieldLayout::Masked => {
+                let coord = self.lower_field_indices(&descriptor, index, lhs.id, span)?;
+                let value = self.lower_expr_value(rhs)?;
+                (coord, value)
+            }
         };
-        let value = self.lower_expr_value(rhs)?;
         let vacuum = MirType::semantic(self.types.primitive(Primitive::Void));
         Some(self.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::TensorSet),
@@ -280,32 +362,67 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    fn require_supported_field_descriptor(
-        &mut self,
-        domain: &SpaceRef,
-        element: TypeId,
-        layout: FieldLayout,
-        span: Span,
-    ) -> Option<SpaceLoweringDescriptor> {
-        match layout {
-            FieldLayout::Compact => self
-                .require_supported_compact_field(domain, element, span)
-                .map(|(_, descriptor)| descriptor),
-            FieldLayout::Masked => self
-                .require_supported_masked_field(domain, element, span)
-                .map(|(_, _, descriptor)| descriptor),
-        }
+    /// Reject a noncanonical mapping-point ordinal (`< 0` or `>= cardinality`) before
+    /// constructing a typed `point<M>` or writing into a fixed-width carrier buffer.
+    fn check_mapping_ordinal_canonical(&mut self, ord_inf: MirOperand, cardinality: u128, span: Span) {
+        let Some(inf_ty) = self.mapping_inf() else {
+            self.errors
+                .push(MirError::missing_type(span, "mapping field ordinal inf type"));
+            return;
+        };
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let zero = self.assign_temp(
+            MirValueKind::Operand(MirOperand::Constant(inf_literal_constant("0"))),
+            inf_ty,
+            span,
+        );
+        let limit = self.assign_temp(
+            MirValueKind::Operand(MirOperand::Constant(inf_literal_constant(&cardinality.to_string()))),
+            inf_ty,
+            span,
+        );
+        let nonneg_block = self.fresh_block(span);
+        let ok_block = self.fresh_block(span);
+        let trap_block = self.fresh_block(span);
+        let nonneg = self.binary_temp(MirBinOp::GtEq, ord_inf.clone(), zero, bool_ty, span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: nonneg, then_block: nonneg_block, else_block: trap_block },
+            span,
+        );
+        self.switch_to(nonneg_block);
+        let in_bounds = self.binary_temp(MirBinOp::Lt, ord_inf, limit, bool_ty, span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: in_bounds, then_block: ok_block, else_block: trap_block },
+            span,
+        );
+        self.switch_to(trap_block);
+        let never = MirType::semantic(self.types.primitive(Primitive::Never));
+        self.append_stmt(MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: None,
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Panic,
+                    args: vec![MirOperand::Constant(MirConstant::String(
+                        self.context.diagnostics.point_membership_failed,
+                    ))],
+                    return_ty: never,
+                },
+            },
+            span,
+        });
+        self.terminate_current(MirTerminatorKind::Unreachable, span);
+        self.switch_to(ok_block);
     }
 
-    /// Validate that a field is a host-supported compact scalar field with an exact,
+    /// Validate that a field is a host-supported compact field with an exact,
     /// non-overflowing host cardinality.
     fn require_supported_compact_field(
         &mut self,
         domain: &SpaceRef,
         element: TypeId,
         span: Span,
-    ) -> Option<(CompactScalarFieldKind, SpaceLoweringDescriptor)> {
-        let Some(kind) = compact_scalar_field_kind(self.types, element) else {
+    ) -> Option<(CompactFieldElementKind, SpaceLoweringDescriptor)> {
+        let Some(kind) = compact_field_element_kind(self.types, element) else {
             self.errors.push(MirError::unsupported(
                 span,
                 "domain-indexed field element lowering is not implemented yet",
