@@ -813,6 +813,36 @@ unsafe extern "C" fn inf_binary(host: *mut ClifJitHost, left: *const u8, right: 
     unsafe { &*host }.inner.lock().unwrap().alloc_integer(value)
 }
 
+unsafe extern "C" fn inf_shift(
+    host: *mut ClifJitHost,
+    value: *const u8,
+    count: *const u8,
+    direction: i32,
+) -> *const u8 {
+    let value = unsafe { &*value.cast::<radix_types::Magnus>() };
+    let count = unsafe { &*count.cast::<radix_types::Magnus>() };
+    assert!(!count.is_negative(), "negative inf shift count");
+    let shifted = match direction {
+        0 => {
+            if value.is_zero() {
+                radix_types::Magnus::zero()
+            } else {
+                let count = count.to_u64().expect("inf shift count too large");
+                value
+                    .shl_within(count, 1 << 31)
+                    .expect("inf left shift exceeded ceiling")
+            }
+        }
+        1 => value.shr(count.to_u64().unwrap_or(u64::MAX)),
+        other => panic!("unexpected inf shift direction {other}"),
+    };
+    unsafe { &*host }
+        .inner
+        .lock()
+        .unwrap()
+        .alloc_integer(shifted)
+}
+
 unsafe extern "C" fn inf_compare(_host: *mut ClifJitHost, left: *const u8, right: *const u8) -> i32 {
     let a = unsafe { &*left.cast::<radix_types::Magnus>() };
     let b = unsafe { &*right.cast::<radix_types::Magnus>() };
@@ -1549,6 +1579,7 @@ pub(crate) fn clif_jit_symbols() -> Vec<(&'static str, *const u8)> {
         (abi::INF_TEXT.name, inf_text as *const u8),
         (abi::INF_RETAIN.name, inf_ref as *const u8),
         (abi::INF_BINARY.name, inf_binary as *const u8),
+        (abi::INF_SHIFT.name, inf_shift as *const u8),
         (abi::INF_COMPARE.name, inf_compare as *const u8),
         (abi::INF_NEGATIVE.name, inf_negative as *const u8),
         (abi::INF_TO_INT.name, inf_to_int as *const u8),

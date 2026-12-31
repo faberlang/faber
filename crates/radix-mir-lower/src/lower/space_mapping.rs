@@ -2080,6 +2080,198 @@ impl FunctionBuilder<'_> {
         let one = self.mapping_constant(&SpaceCount::ONE, inf, expr.span);
         Some(self.binary_temp(MirBinOp::Eq, digit, one, boolean, expr.span))
     }
+
+    fn relation_indexed_payload(&mut self, value: MirOperand, point_ty: MirType, span: Span) -> MirOperand {
+        let relation_place = self.assign_temp_place(MirValueKind::Operand(value), point_ty, span);
+        let mut tag = relation_place.clone();
+        tag.projections
+            .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(0))));
+        let mut payload = relation_place;
+        payload
+            .projections
+            .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(1))));
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let indexed = self.fresh_block(span);
+        let trap = self.fresh_block(span);
+        let is_indexed = self.binary_temp(
+            MirBinOp::Eq,
+            MirOperand::Place(tag),
+            MirOperand::Constant(MirConstant::Int(0)),
+            boolean,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_indexed, then_block: indexed, else_block: trap },
+            span,
+        );
+        self.switch_to(trap);
+        self.mapping_trap(span);
+        self.switch_to(indexed);
+        MirOperand::Place(payload)
+    }
+
+    pub(super) fn lower_relation_converse(
+        &mut self,
+        receiver: &HirExpression,
+        space: &radix_types::SpaceRef,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        if self.is_device_lowering() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "device relation converse"));
+            return None;
+        }
+        let (_, left_count, right_count) = self.relation_info(space, expr.span)?;
+        let Some(inf) = self.mapping_inf() else {
+            self.errors
+                .push(MirError::not_yet(expr.span, "relation converse requires inf type"));
+            return None;
+        };
+        let receiver_ty = self.expr_ty(receiver)?;
+        let receiver_val = self.lower_expr_value(receiver)?;
+        let payload = self.relation_indexed_payload(receiver_val, receiver_ty, expr.span);
+        let result_ty = self.expr_ty(expr)?;
+        if left_count == SpaceCount::ZERO || right_count == SpaceCount::ZERO {
+            let zero = self.mapping_constant(&SpaceCount::ZERO, inf, expr.span);
+            return Some(self.mapping_construct(zero, result_ty, expr.span));
+        }
+        if left_count == SpaceCount::ONE || right_count == SpaceCount::ONE {
+            return Some(self.mapping_construct(payload, result_ty, expr.span));
+        }
+        let pair_count = &left_count * &right_count;
+        let last = pair_count.checked_sub(&SpaceCount::ONE)?;
+        let zero = self.mapping_constant(&SpaceCount::ZERO, inf, expr.span);
+        let one = self.mapping_constant(&SpaceCount::ONE, inf, expr.span);
+        let last_const = self.mapping_constant(&last, inf, expr.span);
+        let left_const = self.mapping_constant(&left_count, inf, expr.span);
+        let right_const = self.mapping_constant(&right_count, inf, expr.span);
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let rem = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: rem, name: None, ty: inf, mutable: true, span: expr.span });
+        self.assign(MirPlace::local(rem), payload, inf, expr.span);
+        let in_shift = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: in_shift, name: None, ty: inf, mutable: true, span: expr.span });
+        self.assign(MirPlace::local(in_shift), zero.clone(), inf, expr.span);
+        let acc = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: acc, name: None, ty: inf, mutable: true, span: expr.span });
+        self.assign(MirPlace::local(acc), zero.clone(), inf, expr.span);
+        let cond_block = self.fresh_block(expr.span);
+        let test_bit = self.fresh_block(expr.span);
+        let set_bit = self.fresh_block(expr.span);
+        let step_block = self.fresh_block(expr.span);
+        let done_block = self.fresh_block(expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(cond_block), expr.span);
+        self.switch_to(cond_block);
+        let is_zero = self.binary_temp(
+            MirBinOp::Eq,
+            MirOperand::Place(MirPlace::local(rem)),
+            zero.clone(),
+            boolean,
+            expr.span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_zero, then_block: done_block, else_block: test_bit },
+            expr.span,
+        );
+        self.switch_to(test_bit);
+        let lsb = self.binary_temp(
+            MirBinOp::BitAnd,
+            MirOperand::Place(MirPlace::local(rem)),
+            one.clone(),
+            inf,
+            expr.span,
+        );
+        let is_set = self.binary_temp(MirBinOp::Eq, lsb, one.clone(), boolean, expr.span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_set, then_block: set_bit, else_block: step_block },
+            expr.span,
+        );
+        self.switch_to(set_bit);
+        let in_k = self.binary_temp(
+            MirBinOp::Sub,
+            last_const.clone(),
+            MirOperand::Place(MirPlace::local(in_shift)),
+            inf,
+            expr.span,
+        );
+        let row = self.binary_temp(MirBinOp::Div, in_k.clone(), right_const.clone(), inf, expr.span);
+        let col = self.binary_temp(MirBinOp::Mod, in_k, right_const, inf, expr.span);
+        let out_row_offset = self.binary_temp(MirBinOp::Mul, col, left_const, inf, expr.span);
+        let out_k = self.binary_temp(MirBinOp::Add, out_row_offset, row, inf, expr.span);
+        let out_shift = self.binary_temp(MirBinOp::Sub, last_const, out_k, inf, expr.span);
+        let mask = self.binary_temp(MirBinOp::Shl, one.clone(), out_shift, inf, expr.span);
+        let next_acc = self.binary_temp(MirBinOp::BitOr, MirOperand::Place(MirPlace::local(acc)), mask, inf, expr.span);
+        self.assign(MirPlace::local(acc), next_acc, inf, expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(step_block), expr.span);
+        self.switch_to(step_block);
+        let next_rem = self.binary_temp(
+            MirBinOp::Shr,
+            MirOperand::Place(MirPlace::local(rem)),
+            one.clone(),
+            inf,
+            expr.span,
+        );
+        self.assign(MirPlace::local(rem), next_rem, inf, expr.span);
+        let next_shift =
+            self.binary_temp(MirBinOp::Add, MirOperand::Place(MirPlace::local(in_shift)), one, inf, expr.span);
+        self.assign(MirPlace::local(in_shift), next_shift, inf, expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(cond_block), expr.span);
+        self.switch_to(done_block);
+        Some(self.mapping_construct(MirOperand::Place(MirPlace::local(acc)), result_ty, expr.span))
+    }
+
+    pub(super) fn lower_relation_pointwise(
+        &mut self,
+        receiver: &HirExpression,
+        other: &HirExpression,
+        space: &radix_types::SpaceRef,
+        op_name: &str,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        if self.is_device_lowering() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "device relation pointwise operation"));
+            return None;
+        }
+        let (_, left_count, right_count) = self.relation_info(space, expr.span)?;
+        let Some(inf) = self.mapping_inf() else {
+            self.errors
+                .push(MirError::not_yet(expr.span, "relation pointwise operation requires inf type"));
+            return None;
+        };
+        let lhs_ty = self.expr_ty(receiver)?;
+        let lhs_val = self.lower_expr_value(receiver)?;
+        let lhs_ord = self.relation_indexed_payload(lhs_val, lhs_ty, expr.span);
+        let rhs_ty = self.expr_ty(other)?;
+        let rhs_val = self.lower_expr_value(other)?;
+        let rhs_ord = self.relation_indexed_payload(rhs_val, rhs_ty, expr.span);
+        let result_ty = self.expr_ty(expr)?;
+        if left_count == SpaceCount::ZERO || right_count == SpaceCount::ZERO {
+            let zero = self.mapping_constant(&SpaceCount::ZERO, inf, expr.span);
+            return Some(self.mapping_construct(zero, result_ty, expr.span));
+        }
+        let result_ord = match op_name {
+            "unio" => self.binary_temp(MirBinOp::BitOr, lhs_ord, rhs_ord, inf, expr.span),
+            "intersectio" => self.binary_temp(MirBinOp::BitAnd, lhs_ord, rhs_ord, inf, expr.span),
+            "differentia" => {
+                // Keep arithmetic non-negative in `0 .. 2^(m*n)`: `(a ^ b) & a` is `a \ b`.
+                let diff = self.binary_temp(MirBinOp::BitXor, lhs_ord.clone(), rhs_ord, inf, expr.span);
+                self.binary_temp(MirBinOp::BitAnd, diff, lhs_ord, inf, expr.span)
+            }
+            _ => {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "unsupported relation pointwise operation"));
+                return None;
+            }
+        };
+        Some(self.mapping_construct(result_ord, result_ty, expr.span))
+    }
 }
 
 #[derive(Clone, Copy)]

@@ -820,6 +820,13 @@ impl TypeTable {
     /// Structural equality for computational space references inside [`Type::Point`].
     #[must_use]
     pub fn space_refs_equal(&self, a: &SpaceRef, b: &SpaceRef) -> bool {
+        if let (Some((a_left, a_right)), Some((b_left, b_right))) = (
+            self.direct_relation_endpoints(a),
+            self.direct_relation_endpoints(b),
+        ) {
+            return self.space_refs_equal(a_left, b_left)
+                && self.space_refs_equal(a_right, b_right);
+        }
         match (a, b) {
             (SpaceRef::Apply { span: a_span, .. }, SpaceRef::Apply { span: b_span, .. }) => {
                 self.space_application_compatibility(*a_span, *b_span)

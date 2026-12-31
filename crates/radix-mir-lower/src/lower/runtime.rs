@@ -657,26 +657,45 @@ impl FunctionBuilder<'_> {
                 .normalized_type(self.method_receiver_payload_id(ty))
                 .clone()
         {
-            if args.is_empty()
-                && let Some(name) = self.resolve_method_name(method).map(str::to_owned)
-                && matches!(name.as_str(), "ordinalis" | "indices")
-            {
-                if radix_types::space_mapping::is_mapping_ref(&space_ref, self.types)
-                    || radix_types::space_mapping::is_direct_relation_ref(&space_ref, self.types)
-                {
-                    if name == "ordinalis" {
-                        return self.lower_mapping_inverse(receiver, expr);
+            if let Some(name) = self.resolve_method_name(method).map(str::to_owned) {
+                if radix_types::space_mapping::is_direct_relation_ref(&space_ref, self.types) {
+                    match name.as_str() {
+                        "ordinalis" if args.is_empty() => {
+                            return self.lower_mapping_inverse(receiver, expr);
+                        }
+                        "conversa" if args.is_empty() => {
+                            return self.lower_relation_converse(receiver, &space_ref, expr);
+                        }
+                        "unio" | "intersectio" | "differentia" if args.len() == 1 => {
+                            return self.lower_relation_pointwise(
+                                receiver,
+                                &args[0].expr,
+                                &space_ref,
+                                name.as_str(),
+                                expr,
+                            );
+                        }
+                        _ => {}
                     }
-                    self.errors
-                        .push(MirError::not_yet(expr.span, "unsupported mapping-space operation"));
-                    return None;
                 }
-                let Ok(Some(domain)) = self.types.resolve_space_ref_domain_readonly(&space_ref) else {
-                    self.errors
-                        .push(MirError::not_yet(expr.span, "space point query requires a concrete domain"));
-                    return None;
-                };
-                return self.lower_space_point_query_dispatch(&domain, receiver, expr, name == "indices");
+                if args.is_empty() && matches!(name.as_str(), "ordinalis" | "indices") {
+                    if radix_types::space_mapping::is_mapping_ref(&space_ref, self.types)
+                        || radix_types::space_mapping::is_direct_relation_ref(&space_ref, self.types)
+                    {
+                        if name == "ordinalis" {
+                            return self.lower_mapping_inverse(receiver, expr);
+                        }
+                        self.errors
+                            .push(MirError::not_yet(expr.span, "unsupported mapping-space operation"));
+                        return None;
+                    }
+                    let Ok(Some(domain)) = self.types.resolve_space_ref_domain_readonly(&space_ref) else {
+                        self.errors
+                            .push(MirError::not_yet(expr.span, "space point query requires a concrete domain"));
+                        return None;
+                    };
+                    return self.lower_space_point_query_dispatch(&domain, receiver, expr, name == "indices");
+                }
             }
             if let Ok(Some(domain)) = self.types.resolve_space_ref_domain_readonly(&space_ref)
                 && let Some(axis) = domain.axis(method)

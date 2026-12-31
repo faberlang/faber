@@ -148,6 +148,87 @@ impl TypeChecker<'_> {
             }
         }
     }
+
+    /// Type relation-only `point` intrinsics (`conversa`, `unio`, `intersectio`, `differentia`).
+    ///
+    /// Converse swaps ordered endpoints (`A ↔ B` → `B ↔ A`). Pointwise Boolean
+    /// operations require provably equivalent ordered endpoints under domain
+    /// identity, never numeric cardinality alone.
+    pub(in crate::typecheck) fn check_relation_point_intrinsic(
+        &mut self,
+        canonical: &str,
+        payload_ty: TypeId,
+        space_ref: &SpaceRef,
+        args: &mut [radix_hir::HirCallArg],
+        span: Span,
+    ) -> TypeId {
+        let Ok(Some(operands)) =
+            radix_types::space_mapping::relation_operands(space_ref, self.types)
+        else {
+            self.typecheck_call_arg_exprs(args);
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceRelationNotImplemented,
+                span,
+            );
+            return self.error_type;
+        };
+        if canonical == "conversa" {
+            return self.types.point(SpaceRef::Relation {
+                left: Box::new(operands.right),
+                right: Box::new(operands.left),
+            });
+        }
+        let [arg] = args else {
+            self.typecheck_call_arg_exprs(args);
+            return self.error_type;
+        };
+        let arg_ty = self.check_expr_with_expected(&mut arg.expr, None);
+        let arg_carrier = self.value_carrier_type(arg_ty);
+        let arg_payload = self.types.peel_access_marker(arg_carrier).1;
+        let arg_resolved = self.resolve_inferred_type(arg_payload);
+        if matches!(self.types.get(arg_resolved), Type::Error) {
+            return self.error_type;
+        }
+        let Type::Point(other_space) = self.types.get(arg_resolved).clone() else {
+            self.invalid_operand_types(DiagnosticId::TypeMismatch, arg.span);
+            return self.error_type;
+        };
+        if !self.types.is_relation_ref(&other_space) {
+            self.invalid_operand_types(DiagnosticId::TypeMismatch, arg.span);
+            return self.error_type;
+        }
+        if !radix_types::space_mapping::is_direct_relation_ref(&other_space, self.types)
+            || !self.require_relation_operation_ref(&other_space, arg.span)
+        {
+            return self.error_type;
+        }
+        let Ok(Some(other_operands)) =
+            radix_types::space_mapping::relation_operands(&other_space, self.types)
+        else {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceRelationNotImplemented,
+                arg.span,
+            );
+            return self.error_type;
+        };
+        let left_eq = self.types.space_ref_relation(
+            &operands.left,
+            &other_operands.left,
+            radix_types::space::SpaceRelation::Equal,
+        );
+        let right_eq = self.types.space_ref_relation(
+            &operands.right,
+            &other_operands.right,
+            radix_types::space::SpaceRelation::Equal,
+        );
+        if left_eq != Some(true) || right_eq != Some(true) {
+            self.invalid_operand_types(DiagnosticId::TypeMismatch, arg.span);
+            return self.error_type;
+        }
+        payload_ty
+    }
     /// Type two named space operands without treating a space as an ordinary value.
     pub(in crate::typecheck) fn check_space_relation_operands(
         &mut self,

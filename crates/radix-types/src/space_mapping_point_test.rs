@@ -178,3 +178,46 @@ fn relation_points_handle_empty_wide_and_asymmetric_self_domains() {
         Ok(false)
     );
 }
+
+#[test]
+fn relation_space_refs_equal_resolves_ordered_aliases_only() {
+    use crate::{DefId, SpaceRef, TypeTable};
+
+    let mut types = TypeTable::new();
+    let left = SpaceRef::Named(DefId(1));
+    let right = SpaceRef::Named(DefId(2));
+    let same_len = SpaceRef::Named(DefId(3));
+    let rel_inline = SpaceRef::Relation {
+        left: Box::new(left.clone()),
+        right: Box::new(right.clone()),
+    };
+    let rev_inline = SpaceRef::Relation {
+        left: Box::new(right.clone()),
+        right: Box::new(left.clone()),
+    };
+    let other_inline = SpaceRef::Relation {
+        left: Box::new(same_len.clone()),
+        right: Box::new(right.clone()),
+    };
+    let curried = SpaceRef::Mapping {
+        domain: Box::new(left.clone()),
+        codomain: Box::new(right.clone()),
+    };
+    types.register_space_relation(DefId(10), rel_inline.clone());
+    types.register_space_relation(DefId(11), SpaceRef::Named(DefId(10)));
+    types.register_space_relation(DefId(12), rev_inline.clone());
+    types.register_space_relation(DefId(13), SpaceRef::Named(DefId(14)));
+    types.register_space_relation(DefId(14), SpaceRef::Named(DefId(13)));
+
+    assert!(types.space_refs_equal(&SpaceRef::Named(DefId(10)), &SpaceRef::Named(DefId(11))));
+    assert!(types.space_refs_equal(&SpaceRef::Named(DefId(10)), &rel_inline));
+    assert!(types.space_refs_equal(&SpaceRef::Named(DefId(12)), &rev_inline));
+    assert!(!types.space_refs_equal(&SpaceRef::Named(DefId(10)), &SpaceRef::Named(DefId(12))));
+    assert!(!types.space_refs_equal(&rel_inline, &other_inline));
+    assert!(!types.space_refs_equal(&SpaceRef::Named(DefId(10)), &curried));
+    assert!(
+        types
+            .direct_relation_endpoints(&SpaceRef::Named(DefId(13)))
+            .is_none()
+    );
+}

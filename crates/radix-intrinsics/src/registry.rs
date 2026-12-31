@@ -112,6 +112,7 @@ intrinsic_ids! {
     Matches => "consentit",
     Contains => "continet",
     Control => "control",
+    Converse => "conversa",
     Cos => "cos",
     Cosh => "cosh",
     CountNonzero => "count_nonzero",
@@ -1887,6 +1888,31 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     ),
     intrinsic!(Point, "ordinalis", 0, &[], Int, CodegenOnly),
     intrinsic!(Point, "indices", 0, &[], ArrayInner, CodegenOnly),
+    intrinsic!(Point, "conversa", 0, &[], SameAsReceiver, CodegenOnly),
+    intrinsic!(
+        Point,
+        "unio",
+        1,
+        &[IntrinsicParamKind::ReceiverSelf],
+        SameAsReceiver,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Point,
+        "intersectio",
+        1,
+        &[IntrinsicParamKind::ReceiverSelf],
+        SameAsReceiver,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Point,
+        "differentia",
+        1,
+        &[IntrinsicParamKind::ReceiverSelf],
+        SameAsReceiver,
+        CodegenOnly
+    ),
     intrinsic!(
         Tensor,
         "reshape",

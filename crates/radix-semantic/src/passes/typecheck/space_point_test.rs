@@ -1649,3 +1649,132 @@ fn bad() → unsigned ∴ HugeRel.length()
     );
     expect_error_diag(&huge_len, DiagnosticId::SpaceCountBudgetExceeded);
 }
+
+#[test]
+fn relation_converse_and_pointwise_ops_check_endpoint_identity() {
+    analyze_ok_en(
+        r#"
+space Left { axis size i ∈ 0 ‥ 3 }
+space Right { axis size j ∈ 0 ‥ 2 }
+space Filtered = Left { without i ≡ 1 }
+space Rel = Left ↔ Right
+space Rev = Right ↔ Left
+space RelAlias = Rel
+space FilteredSelf = Filtered ↔ Filtered
+space InlineFilteredSelf = Left { without i ≡ 1 } ↔ Left { without i ≡ 1 }
+
+fn ops_ok(
+    point<Rel> r,
+    point<RelAlias> alias_r,
+    point<Left ↔ Right> inline_r,
+    point<FilteredSelf> fs,
+    point<InlineFilteredSelf> ifs
+) → bool {
+    let point<Rev> rt ← r.converse()
+    let point<Rel> back ← rt.converse()
+    let point<Rel> u ← r.union(alias_r).union(inline_r)
+    let point<Rel> i ← r.intersection(alias_r)
+    let point<Rel> d ← r.difference(alias_r)
+    let point<FilteredSelf> fu ← fs.union(ifs)
+    return back ≡ r and u ≡ r and i ≡ r and d ≡ Rel[0] and fu ≡ fs
+}
+
+class Dialogue {
+    let string topic
+    fn converse() → string { return self.topic }
+}
+"#,
+    );
+
+    let _ = analyze_ok_la(
+        r#"
+spatium Sinister { axis magnitudo i ∈ 0 ‥ 3 }
+spatium Dexter { axis magnitudo j ∈ 0 ‥ 2 }
+spatium Rel = Sinister ↔ Dexter
+spatium Rev = Dexter ↔ Sinister
+
+functio probat(punctum<Rel> r, punctum<Rel> s) → bivalens {
+    sit punctum<Rev> rt ← r.conversa()
+    sit punctum<Rel> u ← r.unio(s)
+    sit punctum<Rel> i ← r.intersectio(s)
+    sit punctum<Rel> d ← r.differentia(s)
+    redde rt.conversa() ≡ r et u ≡ r.unio(s) et i ≡ r.intersectio(s) et d ≡ r.differentia(s)
+}
+"#,
+    );
+
+    let prefix = r#"
+space Bit { axis bool value ∈ [false, true] }
+space Left { axis size i ∈ 0 ‥ 3 }
+space Right { axis size j ∈ 0 ‥ 2 }
+space SameLen { axis size i ∈ 0 ‥ 3 }
+space Rel = Left ↔ Right
+space Rev = Right ↔ Left
+space SameLenRel = SameLen ↔ Right
+space Curried = Left → (Right → Bit)
+space NestedRel = Rel ↔ Right
+"#;
+
+    // Swapped, equal-size distinct, curried map, and non-point operands must be refused.
+    for (label, body) in [
+        (
+            "union_swapped",
+            "fn bad(point<Rel> r, point<Rev> s) → point<Rel> { return r.union(s) }",
+        ),
+        (
+            "inter_swapped",
+            "fn bad(point<Rel> r, point<Rev> s) → point<Rel> { return r.intersection(s) }",
+        ),
+        (
+            "diff_swapped",
+            "fn bad(point<Rel> r, point<Rev> s) → point<Rel> { return r.difference(s) }",
+        ),
+        (
+            "union_equal_size_distinct",
+            "fn bad(point<Rel> r, point<SameLenRel> s) → point<Rel> { return r.union(s) }",
+        ),
+        (
+            "union_curried_map",
+            "fn bad(point<Rel> r, point<Curried> s) → point<Rel> { return r.union(s) }",
+        ),
+        (
+            "union_scalar",
+            "fn bad(point<Rel> r) → point<Rel> { return r.union(0) }",
+        ),
+    ] {
+        let unit = analyze_source_en(&format!("{prefix}\n{body}"));
+        expect_error_diag(&unit, DiagnosticId::TypeMismatch);
+        assert!(!unit.success(), "{label} must be rejected");
+    }
+
+    // Explicit type args rejected.
+    let targs = analyze_source_en(&format!(
+        "{prefix}\nfn bad(point<Rel> r) → point<Rel> {{ return r.union<bool>(r) }}"
+    ));
+    expect_error_diag(&targs, DiagnosticId::IntrinsicMethodTypeArgs);
+
+    // Ordinary space points and nested relations refuse relation-only intrinsics.
+    for body in [
+        "fn bad(point<Left> p) → point<Left> { return p.converse() }",
+        "fn bad(point<Left> p) → point<Left> { return p.union(p) }",
+        "fn bad(point<NestedRel> r) → point<Right ↔ Rel> { return r.converse() }",
+    ] {
+        let unit = analyze_source_en(&format!("{prefix}\n{body}"));
+        expect_error_diag(&unit, DiagnosticId::SpaceRelationNotImplemented);
+    }
+
+    // Mapping points refuse relation-only intrinsics with SpaceMappingNotImplemented.
+    let map_bad = analyze_source_en(&format!(
+        "{prefix}\nfn bad(point<Curried> c) → point<Curried> {{ return c.converse() }}"
+    ));
+    expect_error_diag(&map_bad, DiagnosticId::SpaceMappingNotImplemented);
+
+    // Tensor transpose glyph on relation point stays refused (never hijacks tensor transpose).
+    let transpose_glyph = analyze_source_en(&format!(
+        "{prefix}\nfn bad(point<Rel> r) → point<Rev> {{ return r⊺ }}"
+    ));
+    expect_error_diag(
+        &transpose_glyph,
+        DiagnosticId::GlyphTransposeOperandsUnsupported,
+    );
+}
