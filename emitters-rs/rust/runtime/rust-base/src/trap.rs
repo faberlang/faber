@@ -289,8 +289,8 @@ fn unwinds() -> bool {
     !EXIT_ON_TRAP.load(Ordering::Relaxed) || ISOLATED.with(|depth| depth.get() > 0)
 }
 
-#[cfg(test)]
-pub(crate) fn isolated_depth_for_test() -> usize {
+#[doc(hidden)]
+pub fn isolated_depth_for_test() -> usize {
     ISOLATED.with(Cell::get)
 }
 

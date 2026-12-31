@@ -9,12 +9,9 @@ pub mod ascii;
 pub mod ascii_bounded;
 #[cfg(feature = "regex")]
 pub mod char_classification;
-pub mod contract;
 pub mod cursor_stream;
 pub mod dec;
 pub mod display;
-pub mod exact;
-mod exact_wide;
 pub mod failable;
 pub mod float;
 pub mod format;
@@ -42,7 +39,6 @@ pub mod queue_stack;
 #[cfg(feature = "regex")]
 pub mod regex;
 pub mod sparsa;
-pub mod stdout;
 pub mod tensor;
 mod tensor_edge;
 mod tensor_edge_policy;
@@ -52,9 +48,10 @@ pub mod textus;
 pub mod textus_bounded;
 #[cfg(feature = "leaf")]
 mod timer;
-pub mod trap;
 pub mod valor;
 pub mod zero;
+
+pub use faber_rt_rust_base::{contract, exact, stdout, trap};
 
 pub use arena::{Arena, ArenaHandle};
 pub use ascii::Ascii;

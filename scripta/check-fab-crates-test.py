@@ -363,6 +363,31 @@ crates/sample-host/
             self.assertIn("crates/sample-fab/build.rs", res.stderr)
             self.assertIn("native/sample/faber.toml", res.stderr)
 
+    def test_accepts_faber_rt_rust_base_runtime_dep(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build_valid_fixture(root)
+            rt_base = root / "emitters-rs" / "rust" / "runtime" / "rust-base"
+            write_text(
+                rt_base / "Cargo.toml",
+                '[package]\nname = "faber-rt-rust-base"\nversion = "0.1.0"\nedition = "2024"\n',
+            )
+            rt_base_path = rt_dep_path(root, "sample").replace("runtime/rust", "runtime/rust-base")
+            write_text(
+                root / "crates" / "sample-fab" / "Cargo.toml",
+                f"""\
+[package]
+name = "sample-fab"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+faber = {{ package = "faber-rt-rust-base", path = "{rt_base_path}" }}
+""",
+            )
+            res = run_checker(root)
+            self.assertEqual(res.returncode, 0, res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

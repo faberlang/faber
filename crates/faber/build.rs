@@ -355,6 +355,8 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
     println!("cargo:rerun-if-changed={}", clif_root.display());
     let leaf_root = repo_root.join("crates/faber-leaf");
     println!("cargo:rerun-if-changed={}", leaf_root.display());
+    let leaf_routes_root = repo_root.join("crates/faber-leaf-routes");
+    println!("cargo:rerun-if-changed={}", leaf_routes_root.display());
     let wire_root = repo_root.join("crates/faber-channel-wire");
     println!("cargo:rerun-if-changed={}", wire_root.display());
     let manifest = clif_root.join("Cargo.toml");
@@ -391,6 +393,9 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
     }
     if leaf_root.is_dir() {
         collect_runtime_files(&leaf_root, &mut clif_files);
+    }
+    if leaf_routes_root.is_dir() {
+        collect_runtime_files(&leaf_routes_root, &mut clif_files);
     }
     if wire_root.is_dir() {
         collect_runtime_files(&wire_root, &mut clif_files);
@@ -458,6 +463,7 @@ const RUNTIME_ROOTS: &[&str] = &[
     "runtime/rust",
     "crates/radix-abi",
     "crates/faber-channel-wire",
+    "crates/faber-leaf-routes",
     "crates/faber-leaf",
 ];
 

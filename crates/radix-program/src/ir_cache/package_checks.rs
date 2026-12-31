@@ -917,7 +917,7 @@ fn collect_unknown_call_diagnostics(
     for use_site in use_sites {
         if !route_table.serves(&use_site.route)
             && !radix_module::semantic::passes::routes::ad_route_is_reserved(&use_site.route)
-            && !faber_leaf::is_route(&use_site.route)
+            && !faber_leaf_routes::is_route(&use_site.route)
         {
             diagnostics.push(unknown_route_diagnostic(
                 path,

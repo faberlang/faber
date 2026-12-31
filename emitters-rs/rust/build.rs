@@ -26,6 +26,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=runtime/rust");
+    println!("cargo:rerun-if-changed=runtime/rust-base");
 
     let mut entries = Vec::new();
     collect(
@@ -33,6 +34,15 @@ fn main() {
         "runtime/rust/src",
         &mut entries,
     );
+    collect(
+        &root.join("runtime/rust-base/src"),
+        "runtime/rust-base/src",
+        &mut entries,
+    );
+    entries.push((
+        "runtime/rust-base/Cargo.toml".to_owned(),
+        root.join("runtime/rust-base/Cargo.toml"),
+    ));
     let leaf = faber_leaf_dir(&root);
     println!(
         "cargo:rerun-if-changed={}",
@@ -43,6 +53,25 @@ fn main() {
     entries.push((
         "crates/faber-leaf/Cargo.toml".to_owned(),
         leaf.join("Cargo.toml"),
+    ));
+
+    let leaf_routes = root.join("../../crates/faber-leaf-routes");
+    println!(
+        "cargo:rerun-if-changed={}",
+        leaf_routes.join("Cargo.toml").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
+        leaf_routes.join("src").display()
+    );
+    collect(
+        &leaf_routes.join("src"),
+        "crates/faber-leaf-routes/src",
+        &mut entries,
+    );
+    entries.push((
+        "crates/faber-leaf-routes/Cargo.toml".to_owned(),
+        leaf_routes.join("Cargo.toml"),
     ));
 
     let wire = root.join("../../crates/faber-channel-wire");

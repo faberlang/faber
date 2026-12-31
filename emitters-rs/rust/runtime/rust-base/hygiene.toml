@@ -1,0 +1,15 @@
+subtract_self_expect = false
+companion_convention = false
+exclude_path_suffixes = [
+]
+
+[budgets]
+unwrap = 100
+expect = 100
+panic = 100
+unreachable = 100
+todo = 0
+unimplemented = 0
+let_underscore = 100
+inline_test_modules = 100
+test_attr_in_production = 100
