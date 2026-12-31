@@ -182,6 +182,7 @@ intrinsic_ids! {
     Capacity => "capacitas",
     Ordinal => "ordinalis",
     Indices => "indices",
+    Pairs => "paria",
     Lower => "lower",
     Greater => "maior",
     Uppercase => "maiuscula",
@@ -453,6 +454,9 @@ pub enum IntrinsicReturnKind {
     /// The `iuncta<lista<T>, lista<numerus>>` pair carrying a stable top-k selection's
     /// values and source indices.
     TopKPair,
+    /// Ordered immutable list of `record<left: point<L>, right: point<R>>` true pairs of a
+    /// binary relation point in canonical right-fastest order.
+    RelationPairs,
     /// The `iuncta<tensor<T, S'>, tensor<u32, S'>>` pair carrying per-slice tensor top-k
     /// values and zero-based axis-local `u32` indices, distinct from list [`Self::TopKPair`].
     TensorTopkPair,
@@ -1913,6 +1917,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         SameAsReceiver,
         CodegenOnly
     ),
+    intrinsic!(Point, "paria", 0, &[], RelationPairs, CodegenOnly),
     intrinsic!(
         Tensor,
         "reshape",

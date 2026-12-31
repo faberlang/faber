@@ -663,6 +663,9 @@ impl FunctionBuilder<'_> {
                         "ordinalis" if args.is_empty() => {
                             return self.lower_mapping_inverse(receiver, expr);
                         }
+                        "paria" if args.is_empty() => {
+                            return self.lower_relation_pairs(receiver, expr);
+                        }
                         "conversa" if args.is_empty() => {
                             return self.lower_relation_converse(receiver, &space_ref, expr);
                         }
@@ -678,7 +681,7 @@ impl FunctionBuilder<'_> {
                         _ => {}
                     }
                 }
-                if args.is_empty() && matches!(name.as_str(), "ordinalis" | "indices") {
+                if args.is_empty() && matches!(name.as_str(), "ordinalis" | "indices" | "paria") {
                     if radix_types::space_mapping::is_mapping_ref(&space_ref, self.types)
                         || radix_types::space_mapping::is_direct_relation_ref(&space_ref, self.types)
                     {
@@ -687,6 +690,11 @@ impl FunctionBuilder<'_> {
                         }
                         self.errors
                             .push(MirError::not_yet(expr.span, "unsupported mapping-space operation"));
+                        return None;
+                    }
+                    if name == "paria" {
+                        self.errors
+                            .push(MirError::not_yet(expr.span, "relation pairs require a direct relation point"));
                         return None;
                     }
                     let Ok(Some(domain)) = self.types.resolve_space_ref_domain_readonly(&space_ref) else {

@@ -1819,3 +1819,14 @@ fn range_receiver_declares_no_failable_method() {
         );
     }
 }
+
+#[test]
+fn relation_paria_row_is_allocating_and_non_mutating() {
+    let row = lookup_method(IntrinsicReceiver::Point, "paria", 0)
+        .expect("expected Point paria intrinsic row");
+    assert_eq!(row.mir_kind, IntrinsicMirKind::CodegenOnly);
+    assert_eq!(row.return_kind, IntrinsicReturnKind::RelationPairs);
+    assert!(is_allocating_intrinsic(row));
+    assert!(!is_mutating_receiver(row));
+    assert!(lookup_method(IntrinsicReceiver::Point, "paria", 1).is_none());
+}

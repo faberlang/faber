@@ -607,6 +607,56 @@ unsafe extern "C" fn list_len(_: *mut ClifJitHost, list: *const c_void) -> i64 {
     i64::try_from(list.backing.len()).unwrap_or(i64::MAX)
 }
 
+unsafe fn jit_cell_eq(tag: i32, left: i64, right: i64) -> bool {
+    let wide = i64::from(tag);
+    if wide == abi::TAG_LIST || wide == abi::TAG_TUPLE {
+        // SAFETY: nested list/tuple payloads are live `JitList` pointers.
+        return unsafe { list_eq(std::ptr::null_mut(), left as *const c_void, right as *const c_void) } != 0;
+    }
+    if wide == abi::TAG_INF {
+        // SAFETY: `TAG_INF` payloads are live `Magnus` handles owned by the JIT host.
+        return unsafe { inf_compare(std::ptr::null_mut(), left as *const u8, right as *const u8) } == 0;
+    }
+    if wide == abi::TAG_STRUCT {
+        if left == right {
+            return true;
+        }
+        if left == 0 || right == 0 {
+            return false;
+        }
+        // SAFETY: both pointers came from `record_new`.
+        let (l, r) = unsafe { (&*(left as *const JitRecord), &*(right as *const JitRecord)) };
+        return l.backing.len() == r.backing.len()
+            && l.backing
+                .iter()
+                .zip(&r.backing)
+                .all(|(a, b)| a.tag == b.tag && unsafe { jit_cell_eq(a.tag, a.bits, b.bits) });
+    }
+    left == right
+}
+
+unsafe extern "C" fn list_reversed(host: *mut ClifJitHost, list: *const c_void) -> *mut c_void {
+    // SAFETY: list came from `list_new`.
+    let src = unsafe { &*list.cast::<JitList>() };
+    let mut out = JitList::new_boxed();
+    out.backing = src.backing.iter().copied().rev().collect();
+    out.sync();
+    let ptr: *mut JitList = &raw mut *out;
+    // SAFETY: JIT passes a live host.
+    unsafe { &*host }.inner.lock().unwrap().lists.push(out);
+    ptr.cast()
+}
+
+unsafe extern "C" fn list_contains(_: *mut ClifJitHost, list: *const c_void, tag: i32, bits: i64) -> i8 {
+    // SAFETY: list came from `list_new`.
+    let list = unsafe { &*list.cast::<JitList>() };
+    i8::from(
+        list.backing
+            .iter()
+            .any(|cell| cell.tag == tag && unsafe { jit_cell_eq(tag, cell.bits, bits) }),
+    )
+}
+
 unsafe extern "C" fn list_eq(_: *mut ClifJitHost, left: *const c_void, right: *const c_void) -> u8 {
     if left == right {
         return 1;
@@ -620,21 +670,7 @@ unsafe extern "C" fn list_eq(_: *mut ClifJitHost, left: *const c_void, right: *c
         return 0;
     }
     for (a, b) in left.backing.iter().zip(&right.backing) {
-        if a.tag != b.tag {
-            return 0;
-        }
-        let tag = i64::from(a.tag);
-        if tag == abi::TAG_LIST || tag == abi::TAG_TUPLE {
-            // SAFETY: nested list/tuple payloads are live `JitList` pointers.
-            if unsafe { list_eq(std::ptr::null_mut(), a.bits as *const c_void, b.bits as *const c_void) } == 0 {
-                return 0;
-            }
-        } else if tag == abi::TAG_INF {
-            // SAFETY: `TAG_INF` payloads are live `Magnus` handles owned by the JIT host.
-            if unsafe { inf_compare(std::ptr::null_mut(), a.bits as *const u8, b.bits as *const u8) } != 0 {
-                return 0;
-            }
-        } else if a.bits != b.bits {
+        if a.tag != b.tag || !unsafe { jit_cell_eq(a.tag, a.bits, b.bits) } {
             return 0;
         }
     }
@@ -1528,6 +1564,8 @@ pub(crate) fn clif_jit_symbols() -> Vec<(&'static str, *const u8)> {
         (abi::LIST_GET.name, list_get as *const u8),
         (abi::LIST_SET.name, list_set as *const u8),
         (abi::LIST_LEN.name, list_len as *const u8),
+        (abi::LIST_REVERSED.name, list_reversed as *const u8),
+        (abi::LIST_CONTAINS.name, list_contains as *const u8),
         (abi::LIST_EQ.name, list_eq as *const u8),
         (abi::F16_TO_BITS.name, f16_to_bits as *const u8),
         (abi::F16_FROM_BITS.name, f16_from_bits as *const u8),

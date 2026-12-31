@@ -689,6 +689,7 @@ pub fn is_allocating_intrinsic(entry: &MethodIntrinsic) -> bool {
                 | IntrinsicReturnKind::ArrayKey
                 | IntrinsicReturnKind::ArrayValue
                 | IntrinsicReturnKind::SetInner
+                | IntrinsicReturnKind::RelationPairs
         ),
         IntrinsicMirKind::Atomic(_)
         | IntrinsicMirKind::HigherOrderAll
