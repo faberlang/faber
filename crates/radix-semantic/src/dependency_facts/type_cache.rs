@@ -269,6 +269,12 @@ fn extract_direct_type_info(types: &TypeTable, types_len: usize, ty: TypeId) -> 
             push(*inner, &mut out);
         }
         Type::Point(space) => collect_space_ref_deps(space, types_len, &mut out),
+        Type::Field {
+            domain, element, ..
+        } => {
+            collect_space_ref_deps(domain, types_len, &mut out);
+            push(*element, &mut out);
+        }
         Type::Array(inner)
         | Type::Set(inner)
         | Type::Promise(inner)

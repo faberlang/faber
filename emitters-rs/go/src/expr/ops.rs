@@ -4311,7 +4311,12 @@ fn nil_test_for_value(
     }
     let ty = value.ty?;
     let nil_comparable = match normalize_receiver_type(codegen.types.get(ty), codegen.types) {
-        Type::Space(_) | Type::Point(_) | Type::Rational | Type::Option(_) | Type::Param(_) => {
+        Type::Space(_)
+        | Type::Point(_)
+        | Type::Field { .. }
+        | Type::Rational
+        | Type::Option(_)
+        | Type::Param(_) => {
             return None;
         }
         Type::Primitive(Primitive::Unknown | Primitive::Value | Primitive::Regex) => return None,

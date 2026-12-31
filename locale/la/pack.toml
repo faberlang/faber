@@ -262,6 +262,7 @@ causal = "causal"
 # Computational spaces and typed points (contextual).
 spatium = "spatium"
 punctum = "punctum"
+ager = "ager"
 sine = "sine"
 
 [types]
@@ -8858,6 +8859,22 @@ help = "utere condicione numerabili vel numerum dilatum inspice"
 [diagnostics.E2044]
 message = "methodus `{spatium}` `{name}` cum methodo intrinseca reservata confligit"
 help = "muta nomen `{name}` ne methodum insitam `{spatium}` aut `{punctum}` obumbret"
+
+[diagnostics.E2045]
+message = "elementum agri debet esse scalar tensoris admissum"
+help = "utere elemento numerico, bitico, logico aut textualis tensoribus accommodato"
+
+[diagnostics.E2046]
+message = "dispositio agri invalida"
+help = "utere `via compact` aut `via masked`"
+
+[diagnostics.E2047]
+message = "dominium agri spatium nominare debet"
+help = "declara dominium ut spatium et eius nomine, si opus est specializato, utere"
+
+[diagnostics.E2048]
+message = "accessus indicatus agri nondum effectus est"
+help = "utere tensore ordinario aut observatione tabulae donec accessus agri praesto sit"
 
 [diagnostics.E2008]
 message = "typus exitus invalidus `{ty}` pro methodo `{spatium}` `{method}`"

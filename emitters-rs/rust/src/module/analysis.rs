@@ -295,7 +295,8 @@ pub(super) fn type_contains_unresolved_hole(type_id: TypeId, types: &TypeTable) 
             | Type::SymbolicUnsigned { .. }
             | Type::SymbolicBits { .. }
             | Type::SymbolicDecimal { .. } => true,
-            Type::Array(inner)
+            Type::Field { element: inner, .. }
+            | Type::Array(inner)
             | Type::Option(inner)
             | Type::Ref(_, inner)
             | Type::Set(inner)

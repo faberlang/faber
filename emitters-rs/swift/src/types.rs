@@ -138,6 +138,7 @@ pub fn type_to_swift(
     type_id: TypeId,
 ) -> Result<String, CodegenError> {
     match codegen.types.get(type_id) {
+        Type::Field { .. } => Err(CodegenError::not_yet("domain-indexed field has no target lowering", vec![radix_diagnostics::DiagnosticArg::new("issue", "field_target_unsupported")])),
         Type::Space(_) | Type::Point(_) => Err(radix_codegen_shared::space_loop_unsupported(radix_target::Target::HirSwift)),
         Type::Primitive(prim) => primitive_to_swift(*prim),
         Type::TensorEdgePolicy(_) => Err(not_yet("TensorEdgePolicyMarker")),

@@ -341,6 +341,20 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
             )
         }
         Type::Rational => "ratio".to_owned(),
+        Type::Field {
+            domain,
+            element,
+            layout,
+        } => format!(
+            "ager<{}, {}{}>",
+            format_space_ref(domain, types, interner, resolve_def),
+            format_faber_type(*element, types, interner, resolve_def),
+            if *layout == radix_types::FieldLayout::Masked {
+                ", via masked"
+            } else {
+                ""
+            }
+        ),
         Type::Error => "<error>".to_owned(),
     }
 }

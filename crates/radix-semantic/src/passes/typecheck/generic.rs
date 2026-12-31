@@ -1994,6 +1994,29 @@ impl TypeChecker<'_> {
     ) -> TypeId {
         let resolved = self.resolve_inferred_type(ty);
         match self.types.get(resolved).clone() {
+            Type::Field {
+                domain,
+                element,
+                layout,
+            } => {
+                let domain = self.substitute_field_domain(
+                    domain,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
+                let element = self.substitute_type_params_with_policies(
+                    element,
+                    vars,
+                    shape_vars,
+                    policy_vars,
+                );
+                self.types.intern(Type::Field {
+                    domain,
+                    element,
+                    layout,
+                })
+            }
             Type::Param(sym) => *vars.entry(sym).or_insert_with(|| self.fresh_infer()),
             Type::Array(inner) => {
                 let inner =
@@ -2360,6 +2383,83 @@ impl TypeChecker<'_> {
                 self.types.intern(Type::Alias(def, inner))
             }
             _ => ty,
+        }
+    }
+
+    fn substitute_field_domain(
+        &mut self,
+        domain: radix_types::SpaceRef,
+        vars: &mut FxHashMap<Symbol, TypeId>,
+        mut shape_vars: Option<&mut FxHashMap<Symbol, IndexId>>,
+        policy_vars: Option<&FxHashMap<Symbol, radix_types::GenericPolicyArg>>,
+    ) -> radix_types::SpaceRef {
+        use radix_types::{AppliedArg, SpaceRef};
+        match domain {
+            SpaceRef::Named(id) => SpaceRef::Named(id),
+            SpaceRef::Specialize { base, args } => {
+                let base = Box::new(self.substitute_field_domain(
+                    *base,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                ));
+                let bindings: Vec<_> = policy_vars
+                    .map(|map| map.iter().map(|(&k, &v)| (k, v)).collect())
+                    .unwrap_or_default();
+                let args =
+                    args.into_iter()
+                        .map(|arg| match arg {
+                            AppliedArg::Type(ty) => {
+                                AppliedArg::Type(self.substitute_type_params_with_policies(
+                                    ty,
+                                    vars,
+                                    shape_vars.as_deref_mut(),
+                                    policy_vars,
+                                ))
+                            }
+                            AppliedArg::Size(index) => AppliedArg::Size(
+                                self.substitute_index_params(index, vars, shape_vars.as_deref()),
+                            ),
+                            AppliedArg::Policy(policy) => AppliedArg::Policy(
+                                self.resolve_policy(policy.substitute_bindings(&bindings)),
+                            ),
+                        })
+                        .collect();
+                SpaceRef::Specialize { base, args }
+            }
+            SpaceRef::Refine { base, span } => SpaceRef::Refine {
+                base: Box::new(self.substitute_field_domain(*base, vars, shape_vars, policy_vars)),
+                span,
+            },
+            SpaceRef::Mapping { domain, codomain } => SpaceRef::Mapping {
+                domain: Box::new(self.substitute_field_domain(
+                    *domain,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                )),
+                codomain: Box::new(self.substitute_field_domain(
+                    *codomain,
+                    vars,
+                    shape_vars,
+                    policy_vars,
+                )),
+            },
+            SpaceRef::Binary { left, op, right } => SpaceRef::Binary {
+                left: Box::new(self.substitute_field_domain(
+                    *left,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                )),
+                op,
+                right: Box::new(self.substitute_field_domain(
+                    *right,
+                    vars,
+                    shape_vars,
+                    policy_vars,
+                )),
+            },
         }
     }
 

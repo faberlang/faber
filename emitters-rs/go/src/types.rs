@@ -27,6 +27,15 @@ use radix_types::{DefId, Primitive, Type, TypeId, TypeTable};
 #[allow(clippy::too_many_lines)]
 pub fn type_to_go(codegen: &GoCodegen<'_>, type_id: TypeId) -> Result<String, CodegenError> {
     Ok(match codegen.types.get(type_id) {
+        Type::Field { .. } => {
+            return Err(CodegenError::not_yet(
+                "domain-indexed field has no target lowering",
+                vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "field_target_unsupported",
+                )],
+            ));
+        }
         Type::Space(_) | Type::Point(_) => {
             return Err(radix_codegen_shared::space_loop_unsupported(
                 radix_target::Target::HirGo,
@@ -622,6 +631,15 @@ pub(crate) fn zero_value_to_go(
     type_id: TypeId,
 ) -> Result<String, CodegenError> {
     Ok(match codegen.types.get(type_id) {
+        Type::Field { .. } => {
+            return Err(CodegenError::not_yet(
+                "domain-indexed field has no target lowering",
+                vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "field_target_unsupported",
+                )],
+            ));
+        }
         Type::Space(_) | Type::Point(_) => {
             return Err(radix_codegen_shared::space_loop_unsupported(
                 radix_target::Target::HirGo,

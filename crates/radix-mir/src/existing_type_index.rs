@@ -346,7 +346,7 @@ fn structural_type_bucket(types: &TypeTable, ty: &Type) -> Option<u64> {
             elems.len().hash(&mut hasher);
         }
         Type::Space(_) => {}
-        Type::Point(space) => {
+        Type::Point(space) | Type::Field { domain: space, .. } => {
             fn hash_space(types: &TypeTable, space: &radix_types::SpaceRef, hasher: &mut FxHasher) {
                 std::mem::discriminant(space).hash(hasher);
                 match space {
@@ -384,6 +384,9 @@ fn structural_type_bucket(types: &TypeTable, ty: &Type) -> Option<u64> {
                 }
             }
             hash_space(types, space, &mut hasher);
+            if let Type::Field { layout, .. } = ty {
+                layout.hash(&mut hasher);
+            }
         }
     }
     Some(hasher.finish())

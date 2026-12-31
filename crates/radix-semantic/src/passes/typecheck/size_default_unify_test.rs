@@ -134,6 +134,37 @@ fn bounded_wrappers() -> Vec<(&'static str, fn(&mut TypeTable, TypeId, IndexId) 
 }
 
 #[test]
+fn field_substitution_updates_domain_and_element() {
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut interner = Interner::new();
+    let t = interner.intern("T");
+    let n = interner.intern("N");
+    let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
+    let element = checker.types.intern(Type::Param(t));
+    let size = checker.types.intern_index(IndexExpr::Param(n));
+    let concrete = checker.types.primitive(Primitive::Float);
+    let four = checker.types.intern_index(IndexExpr::Literal(4));
+    let domain = radix_types::SpaceRef::Specialize {
+        base: Box::new(radix_types::SpaceRef::Named(radix_hir::DefId(500))),
+        args: vec![radix_types::AppliedArg::Size(size)],
+    };
+    let field = checker.types.intern(Type::Field {
+        domain,
+        element,
+        layout: radix_syntax::FieldLayout::Masked,
+    });
+    let mut vars = FxHashMap::default();
+    vars.insert(t, concrete);
+    let mut sizes = FxHashMap::default();
+    sizes.insert(n, four);
+    let result = checker.substitute_type_params(field, &mut vars, Some(&mut sizes));
+    assert!(
+        matches!(checker.types.get(result), Type::Field { domain: radix_types::SpaceRef::Specialize { args, .. }, element, layout: radix_syntax::FieldLayout::Masked } if *element == concrete && args == &vec![radix_types::AppliedArg::Size(four)])
+    );
+}
+
+#[test]
 fn substitute_type_params_rebuilds_every_container_variant() {
     for (name, wrap) in unbounded_wrappers() {
         let mut types = TypeTable::new();

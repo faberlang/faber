@@ -1250,6 +1250,7 @@ impl Validator<'_, '_> {
             | Type::RangedArray { element: inner, .. }
             | Type::BoundedQueue { element: inner, .. }
             | Type::BoundedStack { element: inner, .. } => self.validate_type_id(inner, span, seen),
+            Type::Field { element, .. } => self.validate_type_id(element, span, seen),
             Type::Heap {
                 element, capacity, ..
             } => {

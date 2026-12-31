@@ -1210,6 +1210,12 @@ pub fn walk_type_expr<V: Visitor>(visitor: &mut V, ty: &TypeExpr) {
             walk_figura_expr(visitor, scale);
         }
         TypeExprKind::Point(space) => visitor.visit_space_expr(space),
+        TypeExprKind::Field {
+            domain, element, ..
+        } => {
+            visitor.visit_space_expr(domain);
+            visitor.visit_type_expr(element);
+        }
     }
 }
 

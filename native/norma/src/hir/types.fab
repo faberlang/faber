@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-# Views into the validated, ordered schema-177 interner, index arena, and type arena.
+# Views into the validated, ordered schema-178 interner, index arena, and type arena.
 # Decodes all 60 radix_types::Type variants and all 12 IndexExpr / 14 RuntimeExtentId variants.
 import from "faber:hir/envelope"
 import from "faber:ir/wire"
@@ -311,6 +311,11 @@ union TypeNode {
     },
     Point {
         SpaceRef space
+    },
+    Field {
+        SpaceRef domain
+        envelope.TypeId element
+        string layout
     }
 }
 
@@ -1192,6 +1197,12 @@ fn decode_symbolic_type(Tables tables, signed node, string tag) → TypeNode ∪
 
     if tag ≡ "symbolic-decimal" then return variant SymbolicDecimal { width = index_ref(tables, child(tree, node, 1)), scale = index_ref(tables, child(tree, node, 2)) }
 
+    return null
+}
+
+fn decode_domain_type(Tables tables, signed node, string tag) → TypeNode ∪ none ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+
     if tag ≡ "space" {
         shape(tree, node, tag, 2)
         return variant Space { definition = envelope.decode_def(tree, child(tree, node, 1), tables.artifact.owner) }
@@ -1200,6 +1211,17 @@ fn decode_symbolic_type(Tables tables, signed node, string tag) → TypeNode ∪
     if tag ≡ "point" {
         shape(tree, node, tag, 2)
         return variant Point { space = decode_space_ref_at(tables, child(tree, node, 1), 0) }
+    }
+
+    if tag ≡ "field" {
+        shape(tree, node, tag, 4)
+        let SpaceRef domain ← decode_space_ref_at(tables, child(tree, node, 1), 0)
+        let envelope.TypeId element ← type_ref(tables, child(tree, node, 2))
+        let string layout ← tag_at(tree, child(tree, node, 3))
+
+        if layout ∉ ["compact", "masked"] then throw variant Malformed { reason = "unknown field layout", node = node }
+
+        return variant Field { domain = domain, element = element, layout = layout }
     }
 
     return null
@@ -1214,7 +1236,11 @@ fn decode_basic_type(Tables tables, signed node, string tag) → TypeNode ∪ no
 
     if nominal ⊭ none then return nominal
 
-    return decode_symbolic_type(tables, node, tag)
+    let TypeNode ∪ none symbolic ← decode_symbolic_type(tables, node, tag)
+
+    if symbolic ⊭ none then return symbolic
+
+    return decode_domain_type(tables, node, tag)
 }
 
 fn decode_aggregate_type(Tables tables, signed node, string tag) → TypeNode ∪ none ⇥ envelope.HirError {
@@ -1299,7 +1325,7 @@ fn nth_child(sexp.Tree tree, signed parent, signed idx) → signed ⇥ envelope.
 
 fn make_envelope_doc(string table_sexp) → string {
     let string resolved_table ← table_sexp.replace("@", "\u{0023}")
-    let string pre ← «(artifact (header 177 2343621345650358680) (source "abc123" "test.faber") (interner "Salve, Munde!") »
+    let string pre ← «(artifact (header 178 16669894699418484886) (source "abc123" "test.faber") (interner "Salve, Munde!") »
     let string mid ← « (resolved-generic-calls) (tensor-edge-policies (calls) (shifted-expressions) (shifted-view-expressions) (shifted-bindings) (shifted-view-bindings) (checked-call-contexts) (function-requirements) (provider-impls) (ordering-comparisons) (word-routes)) (shape-obligations (calls) (call-size-bindings) (functions) (stores) (function-size-bindings) (proven-indexes)) (provenance) (kernel-requirements) (discard-exprs) (module (items) (block (statements (statement 0 (span 0 0) (expr (expression 2 (span 0 0) 5 (output print (arguments (expression 1 (span 0 0) 0 (literal (string "Salve, Munde!"))))))))) @nil (span 0 0) (discipline @false @false @false) @nil @nil) (annotations) @nil @false) (presentation (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 0)) implicit @nil) (exprs (marks) (payloads)) (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords)) (bindings (discards) (destructures) (modifiers)) (decls (dmarks) (ordered-enums) (variant-paths)) (authored-types) (reduction-preludes) (test-hooks)) @nil (resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles)) (libraries (bindings) (items) (exports) (reexports)) (function-facts (entries) @nil) (resolved-uses) (lanes) (gpu-builtins) (providers) (contract-roles (ordering @nil) (ordering-bindings) (closing @nil) (sinking @nil) (sinking-bindings)) (kernel-eligibility) (display-tokens "true" "false" "none" "tuple") @nil (deprecations (module @nil) (policies) (definitions) (members)) (stamp 42) (portable-policy "") (callable-discipline) (conversion-policy-verdicts) (local-constant-facts))»
     return pre + resolved_table + mid.replace("@", "\u{0023}")
 }
@@ -1339,6 +1365,29 @@ fn assert_bits_node(sexp.Tree tree, signed node, string want_tag, string want_bi
 }
 
 describe "hir types provenance and type_of" {
+    test "type_of decodes the field domain, element and layout" {
+        let string doc ← "(type-table (next-index-var 0) (unspecified-shape @nil) (authored-bits 0) (authored-page-width @f) (indices) (types (primitive bool) (field (named (def user 2)) 0 masked)))"
+        do {
+            let types.Tables tables ← make_tables(doc, 1)
+            let types.TypeNode value ← types.type_of(tables, envelope.TypeId { owner = tables.artifact.owner, index = 1 })
+
+            match value {
+                case Field let domain, element, layout {
+                    assert element.index ≡ 0
+                    assert layout ≡ "masked"
+                    match domain {
+                        case Named let definition then assert definition.raw ≡ 4098
+                        case _ then assert false
+                    }
+                }
+                case _ then assert false
+            }
+        }
+        catch err {
+            assert false
+        }
+    }
+
     test "provenance defaults when table_node is negative" {
         do {
             let types.Tables tables ← empty_tables(-1)

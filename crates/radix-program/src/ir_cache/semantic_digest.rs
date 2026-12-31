@@ -2326,6 +2326,22 @@ fn write_type<S: SemanticFrameSink>(
             write_u8(sink, 43)?;
             write_space_ref(sink, space)
         }
+        SummaryType::Field {
+            domain,
+            element,
+            layout,
+        } => {
+            write_u8(sink, 44)?;
+            write_space_ref(sink, domain)?;
+            write_type(sink, element)?;
+            write_u8(
+                sink,
+                match layout {
+                    radix_types::FieldLayout::Compact => 0,
+                    radix_types::FieldLayout::Masked => 1,
+                },
+            )
+        }
     }
 }
 

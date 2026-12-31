@@ -1451,13 +1451,15 @@ pub enum KeywordId {
     Spatium,
     /// Canonical registry key `punctum` (en `point`; contextual).
     Punctum,
+    /// Domain-indexed field type (en `field`).
+    Ager,
     /// Canonical registry key `sine` (en `without`; contextual).
     Sine,
 }
 
 impl KeywordId {
     /// Every canonical keyword identity in [`KEYWORD_SPECS`] declaration order.
-    pub const ALL: [Self; 239] = [
+    pub const ALL: [Self; 240] = [
         Self::Discretio,
         Self::Fixum,
         Self::Functio,
@@ -1696,6 +1698,7 @@ impl KeywordId {
         Self::Nega,
         Self::Spatium,
         Self::Punctum,
+        Self::Ager,
         Self::Sine,
     ];
 
@@ -1941,6 +1944,7 @@ impl KeywordId {
             Self::Nega => "nega",
             Self::Spatium => "spatium",
             Self::Punctum => "punctum",
+            Self::Ager => "ager",
             Self::Sine => "sine",
         }
     }
@@ -4017,6 +4021,13 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     KeywordSpec {
         id: KeywordId::Punctum,
         text: "punctum",
+        token_kind: None,
+        scope: KeywordScope::Contextual(TYPE_NAME_OR_CONSTRUCTOR),
+        category: KeywordKind::TypeOperation,
+    },
+    KeywordSpec {
+        id: KeywordId::Ager,
+        text: "ager",
         token_kind: None,
         scope: KeywordScope::Contextual(TYPE_NAME_OR_CONSTRUCTOR),
         category: KeywordKind::TypeOperation,

@@ -163,6 +163,24 @@ pub fn encode_type(value: &Type, interner: &Interner) -> Result<Sexp, HirArtifac
         Type::SymbolicDecimal { width, scale } => node("symbolic-decimal", [ix(width), ix(scale)]),
         Type::Space(def_id) => node("space", [encode_def_id(*def_id)?]),
         Type::Point(space_ref) => node("point", [encode_space_ref(space_ref, interner)?]),
+        Type::Field {
+            domain,
+            element,
+            layout,
+        } => node(
+            "field",
+            [
+                encode_space_ref(domain, interner)?,
+                ty(element),
+                Sexp::Symbol(
+                    match layout {
+                        radix_syntax::FieldLayout::Compact => "compact",
+                        radix_syntax::FieldLayout::Masked => "masked",
+                    }
+                    .to_owned(),
+                ),
+            ],
+        ),
     })
 }
 
@@ -317,6 +335,15 @@ pub fn decode_type(value: &Sexp, interner: &mut Interner) -> Result<Type, HirArt
         },
         ("space", [def_id]) => Type::Space(decode_def_id(def_id)?),
         ("point", [space_ref]) => Type::Point(decode_space_ref(space_ref, interner)?),
+        ("field", [domain, element, layout]) => Type::Field {
+            domain: decode_space_ref(domain, interner)?,
+            element: ty(element)?,
+            layout: match layout {
+                Sexp::Symbol(word) if word == "compact" => radix_syntax::FieldLayout::Compact,
+                Sexp::Symbol(word) if word == "masked" => radix_syntax::FieldLayout::Masked,
+                _ => return Err(invalid("unknown field layout")),
+            },
+        },
         _ => return Err(invalid("unexpected type tag or arity")),
     })
 }

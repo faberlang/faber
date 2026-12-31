@@ -692,6 +692,58 @@ pub(crate) fn import_semantic_type_basic(
         return existing;
     }
     let imported_ty = match source.get(ty).clone() {
+        Type::Field {
+            domain,
+            element,
+            layout,
+        } => {
+            fn import_domain(
+                source: &TypeTable,
+                target: &mut TypeTable,
+                domain: radix_types::SpaceRef,
+                imported: &mut HashMap<TypeId, TypeId>,
+            ) -> radix_types::SpaceRef {
+                use radix_types::SpaceRef;
+                match domain {
+                    SpaceRef::Named(id) => SpaceRef::Named(id),
+                    SpaceRef::Specialize { base, args } => SpaceRef::Specialize {
+                        base: Box::new(import_domain(source, target, *base, imported)),
+                        args: args
+                            .into_iter()
+                            .map(|arg| match arg {
+                                AppliedArg::Type(ty) => AppliedArg::Type(
+                                    import_semantic_type_basic(source, target, ty, imported),
+                                ),
+                                AppliedArg::Size(index) => {
+                                    AppliedArg::Size(import_index_expr_basic(source, target, index))
+                                }
+                                AppliedArg::Policy(policy) => AppliedArg::Policy(policy),
+                            })
+                            .collect(),
+                    },
+                    SpaceRef::Refine { base, span } => SpaceRef::Refine {
+                        base: Box::new(import_domain(source, target, *base, imported)),
+                        span,
+                    },
+                    SpaceRef::Mapping { domain, codomain } => SpaceRef::Mapping {
+                        domain: Box::new(import_domain(source, target, *domain, imported)),
+                        codomain: Box::new(import_domain(source, target, *codomain, imported)),
+                    },
+                    SpaceRef::Binary { left, op, right } => SpaceRef::Binary {
+                        left: Box::new(import_domain(source, target, *left, imported)),
+                        op,
+                        right: Box::new(import_domain(source, target, *right, imported)),
+                    },
+                }
+            }
+            let domain = import_domain(source, target, domain, imported);
+            let element = import_semantic_type_basic(source, target, element, imported);
+            target.intern(Type::Field {
+                domain,
+                element,
+                layout,
+            })
+        }
         Type::Rational => target.intern(Type::Rational),
         Type::Primitive(primitive) => target.primitive(primitive),
         Type::TensorEdgePolicy(policy) => target.tensor_edge_policy(policy),
@@ -1128,7 +1180,49 @@ impl CallTypeUnifier<'_> {
 }
 
 fn type_contains_symbolic(ty: TypeId, types: &TypeTable, require_concrete_sizes: bool) -> bool {
+    fn domain_contains_symbolic(
+        domain: &radix_types::SpaceRef,
+        types: &TypeTable,
+        require_concrete_sizes: bool,
+    ) -> bool {
+        use radix_types::SpaceRef;
+        match domain {
+            SpaceRef::Named(_) => false,
+            SpaceRef::Specialize { base, args } => {
+                domain_contains_symbolic(base, types, require_concrete_sizes)
+                    || args.iter().any(|arg| match arg {
+                        AppliedArg::Type(ty) => {
+                            type_contains_symbolic(*ty, types, require_concrete_sizes)
+                        }
+                        AppliedArg::Size(index) => {
+                            require_concrete_sizes && index_contains_symbolic(*index, types)
+                        }
+                        AppliedArg::Policy(policy) => matches!(
+                            policy,
+                            GenericPolicyArg::Param(_) | GenericPolicyArg::Infer(_)
+                        ),
+                    })
+            }
+            SpaceRef::Refine { base, .. } => {
+                domain_contains_symbolic(base, types, require_concrete_sizes)
+            }
+            SpaceRef::Mapping {
+                domain: left,
+                codomain: right,
+            }
+            | SpaceRef::Binary { left, right, .. } => {
+                domain_contains_symbolic(left, types, require_concrete_sizes)
+                    || domain_contains_symbolic(right, types, require_concrete_sizes)
+            }
+        }
+    }
     match types.get(ty) {
+        Type::Field {
+            element, domain, ..
+        } => {
+            type_contains_symbolic(*element, types, require_concrete_sizes)
+                || domain_contains_symbolic(domain, types, require_concrete_sizes)
+        }
         Type::Param(_) | Type::Infer(_) | Type::InferUnion(_) | Type::MarkerHole { .. } => true,
         Type::Array(inner)
         | Type::Queue(inner)

@@ -339,6 +339,54 @@ impl Parser {
                 ));
             }
             TypeExprKind::UnionHole
+        } else if matches!(self.peek().kind, TokenKind::Ident(sym)
+            if self.expected_keyword_surface_for_hint("ager").as_deref() == Some(self.interner.resolve(sym)))
+            && self.peek_at(1).kind == TokenKind::LtAscii
+        {
+            self.advance();
+            self.advance();
+            let domain = Box::new(self.parse_space_expr()?);
+            self.expect_issue(&TokenKind::Comma, DiagnosticId::TypeArgumentsEnd)?;
+            let element = Box::new(self.parse_type()?);
+            let explicit_layout = self.eat(&TokenKind::Comma);
+            let layout = if explicit_layout {
+                if !self.check_keyword_ident(TokenKind::Via) {
+                    return Err(ParseError::from_id(
+                        DiagnosticId::FieldLayoutInvalid,
+                        ParseErrorKind::TypeInvalid,
+                        self.current_span(),
+                    ));
+                }
+                self.advance();
+                if !matches!(self.peek().kind, TokenKind::Ident(_)) {
+                    return Err(ParseError::from_id(
+                        DiagnosticId::FieldLayoutInvalid,
+                        ParseErrorKind::TypeInvalid,
+                        self.current_span(),
+                    ));
+                }
+                let name = self.parse_ident()?;
+                match self.interner.resolve(name.name) {
+                    "compact" => radix_syntax::FieldLayout::Compact,
+                    "masked" => radix_syntax::FieldLayout::Masked,
+                    _ => {
+                        return Err(ParseError::from_id(
+                            DiagnosticId::FieldLayoutInvalid,
+                            ParseErrorKind::TypeInvalid,
+                            name.span,
+                        ));
+                    }
+                }
+            } else {
+                radix_syntax::FieldLayout::Compact
+            };
+            self.expect_issue(&TokenKind::GtAscii, DiagnosticId::TypeArgumentsEnd)?;
+            TypeExprKind::Field {
+                domain,
+                element,
+                layout,
+                explicit_layout,
+            }
         } else if self.is_keyword_key(radix_lexer::KeywordId::Punctum)
             && self.peek_at(1).kind == TokenKind::LtAscii
         {

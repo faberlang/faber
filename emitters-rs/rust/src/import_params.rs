@@ -1602,6 +1602,19 @@ fn remap_type(
             let space = remap_space_ref(space, from_types, to_types, remap);
             to_types.point(space)
         }
+        Type::Field {
+            domain,
+            element,
+            layout,
+        } => {
+            let domain = remap_space_ref(domain, from_types, to_types, remap);
+            let element = remap_type(*element, from_types, to_types, remap);
+            to_types.intern(Type::Field {
+                domain,
+                element,
+                layout: *layout,
+            })
+        }
         Type::TensorEdgePolicy(policy) => to_types.tensor_edge_policy(*policy),
         Type::Primitive(primitive) => to_types.primitive(*primitive),
         Type::SizedNumeric(primitive, width) => to_types.sized_numeric(*primitive, *width),

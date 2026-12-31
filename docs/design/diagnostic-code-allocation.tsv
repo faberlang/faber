@@ -2130,3 +2130,7 @@ E2041	SpaceCountBudgetExceeded	Error			active
 E2042	SpaceCountUnresolved	Error			active
 E2043	SpaceCountPredicateDeferred	Error			active
 E2044	SpaceIntrinsicMethodCollision	Error			active
+E2045	FieldElementUnsupported	Error			active
+E2046	FieldLayoutInvalid	Error			active
+E2047	FieldDomainInvalid	Error			active
+E2048	FieldOperationNotImplemented	Error			active

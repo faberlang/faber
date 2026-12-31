@@ -967,6 +967,12 @@ pub enum InterfaceTypeSnapshot {
     ),
     /// Typed point in a computational space (`punctum<S>` / `point<S>`).
     Point(Box<InterfaceSpaceRef>),
+    /// Domain-indexed field signature without live backing.
+    Field {
+        domain: Box<InterfaceSpaceRef>,
+        element: Box<InterfaceTypeSnapshot>,
+        layout: radix_syntax::FieldLayout,
+    },
 }
 
 /// Portable representation of a computational space reference inside [`InterfaceTypeSnapshot::Point`].
@@ -1252,7 +1258,8 @@ impl InterfaceCallable {
                     | InterfaceTypeSnapshot::Intersection(..)
                     | InterfaceTypeSnapshot::Tuple(..)
                     | InterfaceTypeSnapshot::BuiltinNominal(..)
-                    | InterfaceTypeSnapshot::Point(..) => false,
+                    | InterfaceTypeSnapshot::Point(..)
+                    | InterfaceTypeSnapshot::Field { .. } => false,
                 };
                 contract.body == InterfaceBodyChannel::Source
                     && self.is_pure
@@ -2054,6 +2061,27 @@ fn snapshot_interface_type_inner(
             resolver,
             module_identity,
         )?))),
+        Type::Field {
+            domain,
+            element,
+            layout,
+        } => Ok(InterfaceTypeSnapshot::Field {
+            domain: Box::new(snapshot_space_ref(
+                domain,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?),
+            element: Box::new(snapshot_interface_type_inner(
+                *element,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?),
+            layout: *layout,
+        }),
         Type::Alias(_, aliased) => {
             snapshot_interface_type_inner(*aliased, types, interner, resolver, module_identity)
         }
@@ -2694,6 +2722,19 @@ fn import_interface_type_inner(
         InterfaceTypeSnapshot::Point(space) => {
             let space = import_space_ref_inner(space, types, interner, ctx)?;
             Ok(types.point(space))
+        }
+        InterfaceTypeSnapshot::Field {
+            domain,
+            element,
+            layout,
+        } => {
+            let domain = import_space_ref_inner(domain, types, interner, ctx)?;
+            let element = import_interface_type_inner(element, types, interner, ctx)?;
+            Ok(types.intern(Type::Field {
+                domain,
+                element,
+                layout: *layout,
+            }))
         }
     }
 }

@@ -188,7 +188,7 @@ impl TypeTable {
     #[allow(clippy::cast_possible_truncation)]
     pub(super) fn intern_unmarked(&mut self, ty: Type) -> TypeId {
         let ty = Self::canonicalize_for_intern(ty);
-        if let Type::Point(space) = &ty {
+        if let Type::Point(space) | Type::Field { domain: space, .. } = &ty {
             crate::space::collect_space_refinement_spans(
                 space,
                 &mut self.reserved_space_refinements,
@@ -700,7 +700,7 @@ impl TypeTable {
             .map(|index| IndexId(index as u32));
         let mut reserved_space_refinements = FxHashSet::default();
         for ty in &snapshot.types {
-            if let Type::Point(space) = ty {
+            if let Type::Point(space) | Type::Field { domain: space, .. } = ty {
                 crate::space::collect_space_refinement_spans(
                     space,
                     &mut reserved_space_refinements,
@@ -854,7 +854,7 @@ impl TypeTable {
                 Type::Union(members) | Type::Tuple(members) | Type::Intersection(members) => {
                     members.iter().any(|member| child(*member, seen))
                 }
-                Type::Point(space) => {
+                Type::Point(space) | Type::Field { domain: space, .. } => {
                     fn space_visit(
                         types: &TypeTable,
                         space: &SpaceRef,
@@ -876,6 +876,7 @@ impl TypeTable {
                         }
                     }
                     space_visit(types, space, seen)
+                        || matches!(types.get(id), Type::Field { element, .. } if child(*element, seen))
                 }
                 Type::Rational
                 | Type::Primitive(_)

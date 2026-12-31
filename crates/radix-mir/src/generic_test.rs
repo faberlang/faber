@@ -1033,6 +1033,53 @@ fn instantiate_generic_type_with_shapes_substitutes_tensor_shape() {
 }
 
 #[test]
+fn instantiate_field_preserves_layout_and_substitutes_domain_and_element() {
+    let mut types = TypeTable::new();
+    let element = types.intern(Type::Param(Symbol(91)));
+    let extent = types.intern_index(IndexExpr::Param(Symbol(92)));
+    let domain = radix_types::SpaceRef::Specialize {
+        base: Box::new(radix_types::SpaceRef::Named(DefId(90))),
+        args: vec![radix_types::AppliedArg::Size(extent)],
+    };
+    let field = types.intern(Type::Field {
+        domain,
+        element,
+        layout: radix_types::FieldLayout::Masked,
+    });
+    assert!(type_contains_param(&types, field));
+    let scalar = types.primitive(Primitive::Float);
+    let size = types.intern_index(IndexExpr::Literal(8));
+    let mut generic = MirGenericBindings::default();
+    generic.insert(Symbol(91), MirType::semantic(scalar));
+    let mut shapes = MirShapeBindings::default();
+    shapes.insert(Symbol(92), size);
+    let resolved = instantiate_generic_type_with_shapes(
+        &mut types,
+        MirType::semantic(field),
+        &generic,
+        &shapes,
+        Span::default(),
+    )
+    .expect("field substitution must resolve");
+    let Type::Field {
+        domain,
+        element,
+        layout,
+    } = types.get(resolved.semantic_id())
+    else {
+        panic!("resolved type is not a field");
+    };
+    assert_eq!(*element, scalar);
+    assert_eq!(*layout, radix_types::FieldLayout::Masked);
+    assert!(
+        matches!(domain, radix_types::SpaceRef::Specialize { base, args }
+        if **base == radix_types::SpaceRef::Named(DefId(90))
+            && args == &[radix_types::AppliedArg::Size(size)])
+    );
+    assert!(!type_contains_param(&types, resolved.semantic_id()));
+}
+
+#[test]
 fn witness_binds_shape_params_through_tuple_elements() {
     let mut types = TypeTable::new();
     let element = f32_ty(&mut types);

@@ -1037,6 +1037,37 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
             return;
         }
         match types.get(ty) {
+            Type::Field { domain, element, .. } => {
+                fn visit_space(
+                    types: &TypeTable,
+                    space: &radix_types::SpaceRef,
+                    st: &mut FxHashSet<TypeId>,
+                    si: &mut FxHashSet<IndexId>,
+                    out: &mut Vec<DefId>,
+                ) {
+                    use radix_types::SpaceRef;
+                    match space {
+                        SpaceRef::Named(_) => {}
+                        SpaceRef::Specialize { base, args } => {
+                            visit_space(types, base, st, si, out);
+                            for arg in args {
+                                match arg {
+                                    AppliedArg::Type(id) => visit_type(types, *id, st, si, out),
+                                    AppliedArg::Size(id) => visit_index(types, *id, si, out),
+                                    AppliedArg::Policy(_) => {}
+                                }
+                            }
+                        }
+                        SpaceRef::Refine { base, .. } => visit_space(types, base, st, si, out),
+                        SpaceRef::Mapping { domain: left, codomain: right } | SpaceRef::Binary { left, right, .. } => {
+                            visit_space(types, left, st, si, out);
+                            visit_space(types, right, st, si, out);
+                        }
+                    }
+                }
+                visit_space(types, domain, seen_types, seen_indices, output);
+                visit_type(types, *element, seen_types, seen_indices, output);
+            }
             Type::Array(element)
             | Type::Queue(element)
             | Type::Stack(element)
