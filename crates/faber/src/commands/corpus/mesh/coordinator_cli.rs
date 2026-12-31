@@ -9,6 +9,7 @@ use super::check_gpu_ir::GpuIrChecker;
 use super::check_rust::{RuntimeCacheSpec, RustChecker};
 use super::coordinator::{self, COORD_NODE_ID, CoordinatorConfig};
 use super::coordinator_spawn::{ExternalWorkerPaths, LocalSpawnConfig, discover_repo_root};
+use super::judge::TargetSummary;
 use super::protocol::Tier;
 use super::target_worker::{self, TargetChecker, TlsOptions, WorkerConnectConfig};
 use crate::cli::{CorpusRunArgs, CorpusWorkerArgs};
@@ -223,6 +224,20 @@ pub(crate) fn execute_mesh(args: &CorpusRunArgs) {
     let result = coordinator::run_coordinator(manifest_set.cases, cfg, stdout.lock(), Some(cancel))
         .unwrap_or_else(|err| fail_config(&err));
     print_mesh_summary(&result, started.elapsed());
+    let exit_code = exit_code_for_summaries(&result.summaries);
+    if exit_code != 0 {
+        std::process::exit(exit_code);
+    }
+}
+
+/// Process exit status matching `unified::exit_code_for_summary`: nonzero when any target failed.
+#[must_use]
+pub(crate) fn exit_code_for_summaries(summaries: &[TargetSummary]) -> i32 {
+    if summaries.iter().any(|s| s.failed > 0) {
+        faber_cli::exit_status::FAILURE
+    } else {
+        0
+    }
 }
 
 /// Execute `faber corpus worker ...`.

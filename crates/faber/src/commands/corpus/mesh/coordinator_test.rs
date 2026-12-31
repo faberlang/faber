@@ -9,7 +9,8 @@ use crate::commands::corpus::mesh::coordinator::{
     CoordEndpointInfo, CoordinatorConfig, run_coordinator,
 };
 use crate::commands::corpus::mesh::coordinator_cli::{
-    DEFAULT_MESH_TARGETS, build_tls_options, expand_targets, parse_ws_headers, validate_mesh_args,
+    DEFAULT_MESH_TARGETS, build_tls_options, exit_code_for_summaries, expand_targets,
+    parse_ws_headers, validate_mesh_args,
 };
 use crate::commands::corpus::mesh::coordinator_spawn::{
     ExternalWorkerPaths, LocalSpawnConfig, WorkerLaunchKind, plan_local_workers, respawn_spec,
@@ -488,6 +489,14 @@ fn coordinator_e2e_loopback_orders_jsonl_splits_legs_and_shuts_down_cleanly() {
     assert_eq!(res.leaked_registrations, 0);
     assert!(!res.broken_pipe);
     assert!(res.workers_registered >= 2);
+    assert_eq!(res.summaries.len(), 3, "one summary per target");
+    assert_eq!(exit_code_for_summaries(&res.summaries), 0);
+    let mut failing = res.summaries.clone();
+    failing[0].failed = 1;
+    assert_eq!(
+        exit_code_for_summaries(&failing),
+        faber_cli::exit_status::FAILURE
+    );
     assert_eq!(tw_stats.advertised_targets, vec!["rust"]);
     assert_eq!(
         seen_files
