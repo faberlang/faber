@@ -38,7 +38,7 @@ impl DiskCacheRecord {
     }
 }
 
-pub(super) fn ensure_cached_runtime(
+pub(in crate::commands::corpus::mesh) fn ensure_cached_runtime(
     spec: &RuntimeCacheSpec,
     version_sig: &str,
     need_norma: bool,

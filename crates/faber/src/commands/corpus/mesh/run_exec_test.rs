@@ -343,7 +343,7 @@ fn timeout_kills_process_group_and_rejects_path_traversal() {
     assert!(started.elapsed() < Duration::from_secs(5));
 
     #[cfg(unix)]
-    if let Ok(raw) = fs::read_to_string(&pid_file)
+    if let Ok(raw) = std::fs::read_to_string(&pid_file)
         && let Ok(pid) = raw.trim().parse::<libc::pid_t>()
     {
         // Wait briefly for kernel reap after process-group SIGTERM/SIGKILL.
@@ -635,4 +635,71 @@ fn coordinator_dispatches_run_tier_to_run_checker_and_judges_oracles() {
     assert_eq!(res.summaries[0].passed, 3);
     assert_eq!(res.summaries[0].failed, 0);
     assert_eq!(res.summaries[0].tier, Tier::Run);
+}
+
+#[test]
+fn go_and_ts_runtime_imports_and_bounded_file_oracle_capture_work() {
+    let checker = default_checker();
+
+    if has_cap(&checker, "go") {
+        let go_rt_req = req(
+            "go-rt",
+            "go",
+            "main.go",
+            ArtifactContent::Text(
+                "package main\nimport (\n\t\"fmt\"\n\t_ \"faber/rt\"\n)\nfunc main() { fmt.Println(\"go-rt-ok\") }\n".to_owned(),
+            ),
+            vec![],
+            None,
+            30_000,
+        );
+        let resp = TargetRunner::run(&checker, &go_rt_req);
+        assert!(
+            resp.ok,
+            "go faber/rt failed: phase={} diag={} stderr={}",
+            resp.phase,
+            resp.diagnostics,
+            String::from_utf8_lossy(&resp.stderr)
+        );
+        assert_eq!(resp.stdout, b"go-rt-ok\n");
+    }
+
+    if has_cap(&checker, "ts") {
+        let ts_rt_req = req(
+            "ts-rt",
+            "ts",
+            "main.ts",
+            ArtifactContent::Text(
+                "import { display } from \"@faber/runtime\";\nconsole.log(typeof display);\n"
+                    .to_owned(),
+            ),
+            vec![],
+            None,
+            30_000,
+        );
+        let resp = TargetRunner::run(&checker, &ts_rt_req);
+        assert!(
+            resp.ok,
+            "ts @faber/runtime failed: phase={} diag={} stderr={}",
+            resp.phase,
+            resp.diagnostics,
+            String::from_utf8_lossy(&resp.stderr)
+        );
+        assert_eq!(resp.stdout, b"object\n");
+    }
+
+    // Bounded capture skips oversized file-oracle outputs without reading the entire file.
+    let dir = tempfile::tempdir().unwrap();
+    let big = dir.path().join("big.bin");
+    let small = dir.path().join("small.bin");
+    std::fs::write(&big, vec![b'x'; 256]).unwrap();
+    std::fs::write(&small, b"ok").unwrap();
+    let collected = collect_output_files(
+        dir.path(),
+        &["big.bin".to_owned(), "small.bin".to_owned()],
+        64,
+    );
+    assert_eq!(collected.len(), 1);
+    assert_eq!(collected[0].path, "small.bin");
+    assert_eq!(collected[0].content.as_bytes(), b"ok");
 }

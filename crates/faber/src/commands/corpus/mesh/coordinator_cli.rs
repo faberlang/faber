@@ -349,9 +349,20 @@ fn build_checkers(
                 ));
             }
         }
-        let runtimes = repo_root
+        let mut runtimes = repo_root
             .as_deref()
             .map_or_else(RunRuntimeConfig::default, RunRuntimeConfig::from_repo_root);
+        if let (Some(dir), Some(root)) = (cache_dir, repo_root.as_deref())
+            && root.join("emitters-rs/rust/runtime/rust").is_dir()
+        {
+            let norma = root.join("crates/faber-gen-norma");
+            runtimes.rust_cache = Some(RuntimeCacheSpec {
+                cache_dir: dir.join("rust-runtime"),
+                runtime_crate_dir: root.join("emitters-rs/rust/runtime/rust"),
+                norma_crate_dir: norma.is_dir().then_some(norma),
+                features: Vec::new(),
+            });
+        }
         return Ok(vec![Box::new(RunChecker::probe_targets(
             &enabled, runtimes,
         ))]);

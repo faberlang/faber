@@ -5,9 +5,10 @@
 //! route events by job ID through a shared dispatcher, pipe bounded `stdin` followed by EOF,
 //! enforce deadlines with process-group cancellation, and acknowledge every exited tombstone.
 
-use super::check_rust::{RuntimeLibs, safe_join_relative};
+use super::check_rust::safe_join_relative;
 use super::protocol::{ArtifactContent, ArtifactFile};
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 use std::time::Instant;
 
@@ -311,50 +312,6 @@ pub(super) fn fmt_build_err(code: Option<i32>, sig: i32, stderr: &[u8], stdout: 
     format!("{}… (truncated)", &t[..end])
 }
 
-pub(super) fn rust_cmd(
-    bin: &str,
-    out_bin: &Path,
-    entry: &Path,
-    faber_rs: bool,
-    norma_rs: bool,
-    rt: Option<&RuntimeLibs>,
-) -> Result<Vec<String>, String> {
-    let mut cmd: Vec<String> = [bin, "--edition", "2021", "--crate-type", "bin", "-o"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    cmd.push(out_bin.display().to_string());
-    if faber_rs || norma_rs {
-        let libs = rt
-            .filter(|l| l.is_valid(norma_rs))
-            .ok_or_else(|| "prebuilt rust runtime `.rlib` artifacts unavailable".to_owned())?;
-        cmd.extend([
-            "-L".into(),
-            format!("dependency={}", libs.deps_dir.display()),
-            "--extern".into(),
-            format!("faber={}", libs.faber_rlib.display()),
-        ]);
-        if norma_rs && let Some(n) = &libs.norma_rlib {
-            cmd.extend([
-                "--extern".into(),
-                format!("faber_gen_norma={}", n.display()),
-            ]);
-        }
-        cmd.extend(
-            libs.linked_paths
-                .iter()
-                .flat_map(|p| ["-L".into(), p.clone()]),
-        );
-        cmd.extend(
-            libs.linked_libs
-                .iter()
-                .flat_map(|l| ["-l".into(), l.clone()]),
-        );
-    }
-    cmd.push(entry.display().to_string());
-    Ok(cmd)
-}
-
 pub(super) fn collect_output_files(
     files_dir: &Path,
     expected: &[String],
@@ -362,13 +319,30 @@ pub(super) fn collect_output_files(
 ) -> Vec<ArtifactFile> {
     let (mut out, mut used) = (Vec::new(), 0usize);
     for rel in expected {
-        let Ok(bytes) =
-            safe_join_relative(files_dir, rel).and_then(|p| fs::read(p).map_err(|e| e.to_string()))
-        else {
+        let Ok(path) = safe_join_relative(files_dir, rel) else {
             continue;
         };
-        if used.saturating_add(bytes.len()) > max_total_bytes {
-            break;
+        let rem = max_total_bytes.saturating_sub(used);
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        let Ok(rem_u64) = u64::try_from(rem) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() > rem_u64 {
+            continue;
+        }
+        let Ok(file) = fs::File::open(&path) else {
+            continue;
+        };
+        let mut bytes = Vec::new();
+        if file
+            .take(rem_u64.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .is_err()
+            || bytes.len() > rem
+        {
+            continue;
         }
         used = used.saturating_add(bytes.len());
         out.push(ArtifactFile {

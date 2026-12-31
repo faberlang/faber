@@ -28,6 +28,7 @@ pub(super) mod judge;
 pub(super) mod protocol;
 pub(super) mod run_exec;
 pub(super) mod run_exec_pool;
+pub(super) mod run_exec_stage;
 pub(super) mod scheduler;
 pub(super) mod target_worker;
 pub(super) mod target_worker_pool;

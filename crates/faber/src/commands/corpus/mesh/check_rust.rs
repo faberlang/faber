@@ -19,7 +19,7 @@ use super::protocol::{
 };
 use super::target_worker::{TargetChecker, error_response, ok_response, timeout_response};
 use super::target_worker_pool::elapsed_ms;
-use check_rust_cache::ensure_cached_runtime;
+pub(super) use check_rust_cache::ensure_cached_runtime;
 #[cfg(test)]
 use check_rust_cache::runtime_cache_key;
 use check_rust_support::{RunOutcome, compact_diagnostics, probe_rustc, run_rustc};
