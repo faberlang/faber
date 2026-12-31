@@ -357,7 +357,3 @@ registerProcessor('faber-compute', FaberCompute);
 #[cfg(test)]
 #[path = "browser_compute_test.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "browser_compute_vox_proof_test.rs"]
-mod vox_proof_tests;

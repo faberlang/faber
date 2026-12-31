@@ -21,14 +21,14 @@
 //! and launch package-supplied device code in-process through system drivers; selecting
 //! a device is not a memory-safety guarantee for untrusted package code.
 
-use radix::module::diagnostics::Diagnostic;
-use radix::program::mir::DeviceSelection;
 use radix_device_core::backend::{DeviceBackend, DeviceClass};
 use radix_device_core::error::HostError;
 use radix_device_core::policy::BudgetRequest;
 use radix_device_core::registry::{
     DeviceRegistry, DeviceSelection as RegistrySelection, OpenedDevice,
 };
+use radix_diagnostics::Diagnostic;
+use radix_types::DeviceSelection;
 
 use crate::system_registry::CpuDeviceShape;
 
@@ -47,7 +47,7 @@ pub const E_NO_DEVICE_PROGRAM: &str = "E_NO_DEVICE_PROGRAM";
 pub fn host_error_diagnostic(error: &HostError) -> Diagnostic {
     error.args.iter().fold(
         Diagnostic::from_id_bridged_with_message(
-            radix::module::diagnostics::DiagnosticId::PackageBuildFailed,
+            radix_diagnostics::DiagnosticId::PackageBuildFailed,
             &error.message,
         )
         .with_arg("issue", error.code.clone())
@@ -78,7 +78,7 @@ const fn registry_selection(selection: DeviceSelection) -> RegistrySelection {
 /// Refuse an explicit GPU before discovery when there is no device program.
 fn no_device_program(selection: DeviceSelection) -> Diagnostic {
     Diagnostic::from_id_bridged_with_message(
-        radix::module::diagnostics::DiagnosticId::NoDeviceProgram,
+        radix_diagnostics::DiagnosticId::NoDeviceProgram,
         format!(
             "package has no device program; the explicitly selected device `{}` requires one",
             selection.spelling()
@@ -96,7 +96,7 @@ pub const E_AMD_PARTITIONS: &str = "E_AMD_PARTITIONS";
 #[must_use]
 pub fn amd_partitions_refusal(partitions: u32) -> Diagnostic {
     Diagnostic::from_id_bridged_with_message(
-        radix::module::diagnostics::DiagnosticId::AmdPartitionsUnsupported,
+        radix_diagnostics::DiagnosticId::AmdPartitionsUnsupported,
         format!(
             "`--device amd` does not support `--partitions {partitions}`: spanning one logical device across several AMD GPUs is not built; use one partition"
         ),

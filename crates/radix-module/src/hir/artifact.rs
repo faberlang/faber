@@ -27,6 +27,7 @@
 //! analyzed carrier to codegen or MIR lowering under the selected target's own gates.
 
 use crate::driver::AnalyzedModule;
+#[cfg(feature = "mir-core")]
 use crate::driver::GraphicsSourceFacts;
 use crate::semantic::{
     AnnotationContractMetadata, CaptureFact, CaptureMode, FunctionFact, FunctionFactTable, FunctionProvenanceTable,
@@ -523,6 +524,7 @@ pub(crate) fn reconstruct_unit_with_kernel_facts(
         gpu_builtins,
         tensor_edge_policies,
         map_kernel_eligibility(artifact.kernel_eligibility),
+        #[cfg(feature = "mir-core")]
         GraphicsSourceFacts::default(),
         Vec::new(), // diagnostics
     );

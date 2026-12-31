@@ -271,7 +271,7 @@ fn a2_spanned_selection() -> String {
             let target = radix_kir::Target::nvptx_sm80();
             let mut results = Vec::new();
             for (function, unit) in &image.kernels {
-                let kernel = kernel_name(lowered, *function);
+                let kernel = kernel_name(lowered.into(), *function);
                 if !["stage1", "stage2", "potential", "init_state", "depth_plane"]
                     .contains(&kernel.as_str())
                 {

@@ -9,7 +9,6 @@ publish = false
 [dependencies]
 radix-amd = { path = "../radix-amd" }
 radix-kir = { path = "../../../../crates/radix-kir" }
-radix-kir-math = { path = "../../../../crates/radix-kir-math" }
 
 [dev-dependencies]
 radix-kir-llvm = { path = "../radix-kir-llvm" }

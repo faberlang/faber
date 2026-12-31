@@ -391,6 +391,17 @@ pub struct LoweredMirUnit<'a> {
     pub display_tokens: radix_runtime_contract::display_tokens::DisplayTokens,
 }
 
+impl<'b, 'a: 'b> From<&'b LoweredMirUnit<'a>> for radix_mir::device::MirDeviceUnitView<'b, 'a> {
+    fn from(unit: &'b LoweredMirUnit<'a>) -> Self {
+        Self {
+            validated: &unit.validated,
+            interner: &unit.interner,
+            companions: &unit.companions,
+            device_function_metadata: &unit.device_function_metadata,
+        }
+    }
+}
+
 impl LoweredMirUnit<'_> {
     /// Consume the carrier and return a replacement only after the patch passes validation.
     ///

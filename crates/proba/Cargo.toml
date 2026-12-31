@@ -7,6 +7,11 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 # Proba reads compiler analysis (HIR test metadata) and owns no pipeline or engine.
+radix-hir = { path = "../radix-hir" }
+radix-lexer = { path = "../radix-lexer" }
+radix-syntax = { path = "../radix-syntax" }
+
+[dev-dependencies]
 radix = { path = "../radix", default-features = false }
 
 [lints]

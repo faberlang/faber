@@ -47,9 +47,9 @@ use crate::device::image::{GenusArg, ResourceSource};
 /// dispatcher's inherent `deliver_faults`, not a second fault-record format.
 pub use fault::{Delivered, FaultKind, FaultSite};
 use fault::{FaultChannel, Reservation};
-use radix::module::lexer::Span;
-use radix::module::semantic::TypeTable;
 pub use radix_device_core::error::DeviceRefusalClass;
+use radix_lexer::Span;
+use radix_types::TypeTable;
 // `E_DEVICE_INTERNAL` and `E_DEVICE_UNSUPPORTED_NOT_YET` are read by the
 // in-crate dispatcher test module, not by the shipping build.
 #[allow(unused_imports)]
@@ -156,11 +156,11 @@ use crate::device::element::ScalarKind;
 #[cfg(test)]
 use crate::device::element::typed_upload_bytes;
 #[cfg(test)]
-use radix::module::semantic::Type;
-#[cfg(test)]
 use radix_mir::{MAX_STRUCT_LAYOUT_BYTES, MirDeviceViewElement, MirScalarLayout, MirStructLayout};
 #[cfg(test)]
 use radix_mir_values::dense::DenseKind;
+#[cfg(test)]
+use radix_types::Type;
 #[cfg(test)]
 use radix_types::{NumericWidth, Primitive};
 
@@ -849,7 +849,7 @@ pub struct SessionKernelDispatcher {
     /// Per kernel entry, host argument `(param_index, field)` origins matching `unit.resources`.
     resource_sources: BTreeMap<String, Arc<[Option<ResourceSource>]>>,
     /// Interner for the field names of genus layouts.
-    interner: Option<radix::module::lexer::Interner>,
+    interner: Option<radix_lexer::Interner>,
     /// Row layout of each record element type a kernel resource names,
     /// resolved by the run route (`resolve_struct_layout`; a `TypeTable`
     /// cannot see struct fields). Its size is the element width; it also

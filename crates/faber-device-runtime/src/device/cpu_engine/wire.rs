@@ -35,7 +35,7 @@ use super::{
     tensor_rank,
 };
 use handroll::{FxHashMap, FxHashSet};
-use radix::module::lexer::Symbol;
+use radix_lexer::Symbol;
 use radix_mir::abi::LaneWriteSelector;
 use radix_mir::{MirInterner, MirProgram, MirType, MirValidationContext};
 use radix_types::{TypeId, TypeTableSnapshot};
@@ -955,7 +955,7 @@ impl ValidationWire {
             .collect();
         for [true_, false_, none, tuple] in self.display_tokens {
             context.display_tokens.tokens.push(
-                radix::module::runtime_contract::display_tokens::DisplayTokens {
+                radix_runtime_contract::display_tokens::DisplayTokens {
                     true_,
                     false_,
                     none,

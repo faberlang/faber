@@ -12,9 +12,10 @@ workspace = true
 [dependencies]
 faber-leaf = { path = "../faber-leaf" }
 faber-emitter-protocol = { path = "../faber-emitter-protocol", default-features = false, features = ["hir-fhir"] }
-radix = { path = "../radix", default-features = false }
-radix-codegen-shared = { path = "../radix-codegen-shared" }
-radix-hir-fhir = { path = "../radix-hir-fhir" }
+radix-diagnostics = { path = "../radix-diagnostics" }
+radix-hir = { path = "../radix-hir" }
+radix-lexer = { path = "../radix-lexer" }
+radix-runtime-contract = { path = "../radix-runtime-contract" }
 radix-types = { path = "../radix-types" }
 radix-mir = { path = "../radix-mir" }
 radix-mir-fmir = { path = "../radix-mir-fmir" }
@@ -23,8 +24,6 @@ radix-mir-clif = { path = "../radix-mir-clif", optional = true }
 radix-kir = { path = "../radix-kir" }
 radix-kir-lower = { path = "../radix-kir-lower" }
 radix-kir-clif = { path = "../radix-kir-clif", optional = true }
-radix-lir = { path = "../radix-lir", optional = true }
-radix-runtime-contract = { path = "../radix-runtime-contract" }
 handroll = { path = "../handroll" }
 radix-device-core = { path = "../radix-device-core" }
 radix-device-cluster = { path = "../radix-device-cluster" }
@@ -42,8 +41,8 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 radix-device-metal = { path = "../radix-device-metal" }
 
 [dev-dependencies]
-radix-hir = { path = "../radix-hir" }
-radix-lexer = { path = "../radix-lexer" }
+radix = { path = "../radix", default-features = false, features = ["device", "mir-clif", "hir-fhir"] }
+radix-codegen-shared = { path = "../radix-codegen-shared" }
 radix-mir-lower = { path = "../radix-mir-lower" }
 radix-parser = { path = "../radix-parser" }
 radix-semantic = { path = "../radix-semantic" }
@@ -54,11 +53,11 @@ radix-kir-oracle = { path = "../radix-kir-oracle" }
 default = ["run", "device", "device-runtime", "kir", "mir-clif", "mir-metal", "test-device", "private-tests"]
 device-runtime = []
 kir = ["faber-emitter-protocol/kir"]
-device = ["radix/device", "faber-emitter-protocol/device", "kir"]
-mir-metal = ["radix/mir-metal"]
-mir-clif = ["radix/mir-clif", "dep:radix-kir-clif", "dep:radix-mir-clif"]
-hir-fhir = ["radix/hir-fhir", "faber-emitter-protocol/hir-fhir"]
-lir = ["radix/lir", "faber-emitter-protocol/lir", "dep:radix-lir"]
+device = ["faber-emitter-protocol/device", "kir"]
+mir-metal = []
+mir-clif = ["dep:radix-kir-clif", "dep:radix-mir-clif"]
+hir-fhir = ["faber-emitter-protocol/hir-fhir"]
+lir = ["faber-emitter-protocol/lir"]
 kir-amdgcn = ["device"]
 kir-amdgcn-direct = ["device"]
 run = ["device", "device-runtime", "mir-clif", "mir-metal", "test-device", "faber-emitter-protocol/run"]

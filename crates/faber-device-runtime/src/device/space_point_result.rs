@@ -1,7 +1,7 @@
 //! Reconstruct a typed point from a winning dense-space position.
 
 #[cfg(test)]
-use radix::module::lexer::Interner;
+use radix_lexer::Interner;
 use radix_mir_values::Value;
 use radix_types::space::{EXACT_COUNT_BUDGET, MAX_NESTED_SPACE_DEPTH};
 use radix_types::{

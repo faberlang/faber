@@ -39,7 +39,7 @@ use radix_kir::Target;
 pub fn kir_quantized_units(
     units: &[radix_kir_lower::KernelUnit],
     emissions: &std::collections::BTreeMap<String, radix_kir_lower::KernelEmission>,
-    types: &radix::module::semantic::TypeTable,
+    types: &radix_types::TypeTable,
     metadata: &radix_mir::device::MirDeviceFunctionMetadataMap,
     determinism: radix_kir::Determinism,
     device: (DeviceClass, DeviceCapabilities),

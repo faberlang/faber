@@ -26,7 +26,7 @@ use radix_mir::{MirOperand, MirPlace, MirPlaceBase, MirStatementKind, MirType};
 
 /// The number of axes of the tensor type `ty`, when it is a tensor of a known
 /// shape.
-fn tensor_rank(types: &radix::module::semantic::TypeTable, ty: MirType) -> Option<u8> {
+fn tensor_rank(types: &radix_types::TypeTable, ty: MirType) -> Option<u8> {
     use radix_types::{IndexExpr, Type};
     let Type::Tensor(_, shape) = types.get(ty.semantic_id()) else {
         return None;
@@ -51,7 +51,7 @@ fn tensor_rank(types: &radix::module::semantic::TypeTable, ty: MirType) -> Optio
 /// body's matrix call reads (the right one through its resident transpose).
 fn operand_ranks(
     emission: &KernelEmission,
-    types: &radix::module::semantic::TypeTable,
+    types: &radix_types::TypeTable,
 ) -> Option<OperandRanks> {
     let function = &emission.function;
     let local_ty = |id| {
@@ -119,7 +119,7 @@ fn operand_ranks(
 pub fn kir_product_units(
     units: &[radix_kir_lower::KernelUnit],
     emissions: &std::collections::BTreeMap<String, radix_kir_lower::KernelEmission>,
-    types: &radix::module::semantic::TypeTable,
+    types: &radix_types::TypeTable,
     metadata: &radix_mir::device::MirDeviceFunctionMetadataMap,
     determinism: radix_kir::Determinism,
     _providers_none: bool,

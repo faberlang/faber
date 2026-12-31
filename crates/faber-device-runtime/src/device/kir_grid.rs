@@ -47,7 +47,7 @@ pub fn kir_grid_units(
     emissions: &std::collections::BTreeMap<String, KernelEmission>,
     functions: &[radix_mir::MirFunction],
     context: &radix_mir::MirValidationContext<'_>,
-    types: &radix::module::semantic::TypeTable,
+    types: &radix_types::TypeTable,
     metadata: &radix_mir::device::MirDeviceFunctionMetadataMap,
     determinism: radix_kir::Determinism,
     device: (DeviceClass, DeviceCapabilities),

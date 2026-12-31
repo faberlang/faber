@@ -1,4 +1,5 @@
-use super::*;
+use radix_browser_compute::wasm_glue::*;
+use radix_module::diagnostics::DiagnosticId;
 use std::fs;
 
 fn leb(mut n: usize) -> Vec<u8> {

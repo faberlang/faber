@@ -87,6 +87,62 @@ pub enum KernelLowering {
     Host,
 }
 
+/// Requested kernel execution posture, distinct from actual backend availability or admission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DeviceSelection {
+    /// Defer backend choice to the consuming product's capability policy.
+    Auto,
+    /// Explicit sequential host reference execution, never an implicit fallback from a GPU.
+    Interpreter,
+    /// Explicit CPU request.
+    Cpu,
+    /// Explicit Metal request.
+    Metal,
+    /// Explicit CUDA request.
+    Cuda,
+    /// Explicit AMD request.
+    Amd,
+}
+
+impl DeviceSelection {
+    /// Parse a selection from its stable spelling (`auto` / `interpreter` /
+    /// `cpu` / `metal` / `cuda` / `amd`).
+    #[must_use]
+    pub fn from_spelling(spelling: &str) -> Option<Self> {
+        match spelling {
+            "auto" => Some(Self::Auto),
+            "interpreter" => Some(Self::Interpreter),
+            "cpu" => Some(Self::Cpu),
+            "metal" => Some(Self::Metal),
+            "cuda" => Some(Self::Cuda),
+            "amd" => Some(Self::Amd),
+            _ => None,
+        }
+    }
+
+    /// Return the stable command/diagnostic spelling accepted by `from_spelling`.
+    #[must_use]
+    pub const fn spelling(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Interpreter => "interpreter",
+            Self::Cpu => "cpu",
+            Self::Metal => "metal",
+            Self::Cuda => "cuda",
+            Self::Amd => "amd",
+        }
+    }
+
+    /// Return the source-lowering posture associated with this request.
+    #[must_use]
+    pub const fn kernel_lowering(self) -> KernelLowering {
+        match self {
+            Self::Interpreter | Self::Cpu => KernelLowering::Host,
+            Self::Auto | Self::Metal | Self::Cuda | Self::Amd => KernelLowering::Device,
+        }
+    }
+}
+
 impl MirKernelBuiltin {
     /// Lane count of vector-valued builtins (`global_invocation_id`, `workgroup_id`, and
     /// `local_invocation_id`), with components ordered X, Y, Z.

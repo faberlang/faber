@@ -12,7 +12,6 @@ cranelift-codegen = { version = "=0.136.2", default-features = false, features =
 cranelift-frontend = "=0.136.2"
 cranelift-jit = "=0.136.2"
 cranelift-module = "=0.136.2"
-cranelift-native = "=0.136.2"
 radix-clif-shared = { path = "../radix-clif-shared" }
 radix-kir = { path = "../radix-kir" }
 radix-kir-math = { path = "../radix-kir-math" }

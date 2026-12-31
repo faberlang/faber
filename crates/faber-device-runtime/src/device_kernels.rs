@@ -1,8 +1,6 @@
 //! Device compiler inspection: per-profile KIR dumps and target printer output.
 
-use radix::module::Config;
-use radix::module::diagnostics::Diagnostic;
-use radix::module::mir::LoweredMirUnit;
+use radix_diagnostics::Diagnostic;
 use radix_kir::printer::{Printed, Printer};
 use radix_kir::{Program, Target, TargetKind};
 use radix_kir_lower::device_program::{
@@ -10,11 +8,12 @@ use radix_kir_lower::device_program::{
 };
 use radix_kir_lower::kir_build::program::BuiltDeviceProgram;
 use radix_kir_lower::kir_build::{group_options, resident_transpose_policy, shared_gemv_limit};
+use radix_mir::device::MirDeviceUnitView;
 use std::fmt::Write as _;
 
 /// Map compiler config determinism setting to KIR determinism mode.
-pub fn determinism(config: &Config) -> radix_kir::Determinism {
-    if config.deterministic_kernels {
+pub fn determinism(deterministic_kernels: bool) -> radix_kir::Determinism {
+    if deterministic_kernels {
         radix_kir::Determinism::Deterministic
     } else {
         radix_kir::Determinism::Bounded
@@ -23,14 +22,14 @@ pub fn determinism(config: &Config) -> radix_kir::Determinism {
 
 /// Build the device program under explicit options.
 fn build_kernels_with_options(
-    lowered: &LoweredMirUnit<'_>,
+    lowered: MirDeviceUnitView<'_, '_>,
     options: DeviceProgramBuildOptions,
 ) -> Result<Option<BuiltDeviceProgram>, Vec<Diagnostic>> {
     radix_kir_lower::kir_build::program::device_program_with_emissions(
-        &lowered.validated,
-        &lowered.interner,
-        &lowered.companions,
-        &lowered.device_function_metadata,
+        lowered.validated,
+        lowered.interner,
+        lowered.companions,
+        lowered.device_function_metadata,
         &options,
         None,
     )
@@ -40,11 +39,12 @@ fn build_kernels_with_options(
 ///
 /// # Errors
 /// Returns device-program construction diagnostics.
-pub fn render(
-    lowered: &LoweredMirUnit<'_>,
+pub fn render<'b, 'a: 'b>(
+    lowered: impl Into<MirDeviceUnitView<'b, 'a>>,
     determinism: radix_kir::Determinism,
     targets: &[Target],
 ) -> Result<String, Vec<Diagnostic>> {
+    let lowered = lowered.into();
     let mut groups: Vec<(
         Option<SharedInputGemvGridLimit>,
         ResidentTransposePolicy,
@@ -80,8 +80,8 @@ pub fn render(
         for (unit, emission) in device.kernels.iter().zip(emissions.iter()) {
             writeln!(output, "kernel {}", unit.entry).ok();
             match radix_kir_lower::profile::lower_kernel(
-                &lowered.validated,
-                &lowered.device_function_metadata,
+                lowered.validated,
+                lowered.device_function_metadata,
                 unit,
                 emission,
                 target,
@@ -169,10 +169,11 @@ pub fn render_printed(printed: &Printed) -> String {
 
 /// Emit PTX for every lowered device kernel in an already-lowered unit.
 #[cfg(feature = "device")]
-pub fn emit_ptx_lowered(
-    lowered: &LoweredMirUnit<'_>,
+pub fn emit_ptx_lowered<'b, 'a: 'b>(
+    lowered: impl Into<MirDeviceUnitView<'b, 'a>>,
     determinism: radix_kir::Determinism,
 ) -> Result<String, Vec<Diagnostic>> {
+    let lowered = lowered.into();
     let Some(target) = Target::builtin(&radix_kir::target::TargetId::new("nvptx-sm80")) else {
         return Err(vec![Diagnostic::codegen_error(
             "missing built-in NVPTX profile",
@@ -209,8 +210,8 @@ pub fn emit_ptx_lowered(
             ))]
         };
         let classes = radix_kir_lower::profile::lower_kernel(
-            &lowered.validated,
-            &lowered.device_function_metadata,
+            lowered.validated,
+            lowered.device_function_metadata,
             unit,
             emission,
             &target,

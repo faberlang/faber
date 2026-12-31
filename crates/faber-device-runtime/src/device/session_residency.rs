@@ -867,7 +867,7 @@ impl SessionKernelDispatcher {
     pub fn set_genus_layouts(
         &mut self,
         genus: BTreeMap<String, Vec<GenusArg>>,
-        interner: radix::module::lexer::Interner,
+        interner: radix_lexer::Interner,
     ) {
         self.genus = genus
             .into_iter()

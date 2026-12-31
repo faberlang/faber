@@ -24,7 +24,7 @@ use radix_kir_lower::KernelUnit;
 fn is_packed_tensor(
     unit: &KernelUnit,
     signature: &radix_mir::MirKernelSignature,
-    types: &radix::module::semantic::TypeTable,
+    types: &radix_types::TypeTable,
     binding: u32,
 ) -> bool {
     let Some(unit_resource) = unit
@@ -86,7 +86,7 @@ pub fn check_bindings(
     unit: &KernelUnit,
     signature: &radix_mir::MirKernelSignature,
     program: &radix_kir::Program,
-    types: &radix::module::semantic::TypeTable,
+    types: &radix_types::TypeTable,
 ) -> Result<(), String> {
     let cells = lane_resource_elems(unit, types);
     let binding_of = |name: &str| -> Option<u32> {

@@ -222,83 +222,18 @@ pub struct PackageMirArtifact {
     entry: PathBuf,
 }
 
-/// Requested kernel execution posture, distinct from actual backend availability or admission.
-///
-/// Selection-aware source runner routes force host-form lowering for a reference/CPU override.
-/// Loaded-image routes cannot re-lower: these requests only choose runner policy there. GPU
-/// execution belongs to the product's in-process device session, not these FMIR runner routes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DeviceSelection {
-    /// Defer backend choice to the consuming product's capability policy. Does not probe here;
-    /// runner routes admit this only for images without a device section and refuse kernels.
-    Auto,
-    /// Explicit sequential host reference execution, never an implicit fallback from a GPU.
-    Interpreter,
-    /// Explicit CPU request. A product device session may use workers; these package runner
-    /// routes execute sequentially and request host-form kernels when lowering source.
-    Cpu,
-    /// Explicit Metal request; runner-only routes reject it rather than silently use the CPU.
-    Metal,
-    /// Explicit CUDA request; runner-only routes reject it rather than silently use the CPU.
-    Cuda,
-    /// Explicit AMD request; runner-only routes reject it rather than silently use the CPU.
-    Amd,
-}
+pub use radix_types::DeviceSelection;
 
-impl DeviceSelection {
-    /// Parse a selection from its stable spelling (`auto` / `interpreter` /
-    /// `cpu` / `metal` / `cuda` / `amd`). Matching is exact and case-sensitive; an unknown or empty
-    /// spelling returns `None`, not `Auto`. No capability probe is performed.
-    #[must_use]
-    pub fn from_spelling(spelling: &str) -> Option<Self> {
-        match spelling {
-            "auto" => Some(Self::Auto),
-            "interpreter" => Some(Self::Interpreter),
-            "cpu" => Some(Self::Cpu),
-            "metal" => Some(Self::Metal),
-            "cuda" => Some(Self::Cuda),
-            "amd" => Some(Self::Amd),
-            _ => None,
-        }
-    }
-
-    /// Return the stable command/diagnostic spelling accepted by `from_spelling`.
-    /// This reports the request, not a resolved or available backend.
-    #[must_use]
-    pub const fn spelling(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Interpreter => "interpreter",
-            Self::Cpu => "cpu",
-            Self::Metal => "metal",
-            Self::Cuda => "cuda",
-            Self::Amd => "amd",
-        }
-    }
-
-    /// Return the source-lowering posture associated with this request.
-    ///
-    /// Reference/CPU requests select ordinary host functions; other requests select device form.
-    /// This does not mutate config or MIR. Source selection-aware routes apply the host override;
-    /// image routes cannot re-lower, and other callers must apply it themselves.
-    #[must_use]
-    pub const fn kernel_lowering(self) -> radix_types::KernelLowering {
-        match self {
-            Self::Interpreter | Self::Cpu => radix_types::KernelLowering::Host,
-            Self::Auto | Self::Metal | Self::Cuda | Self::Amd => {
-                radix_types::KernelLowering::Device
-            }
-        }
-    }
-
-    /// Select the runner's kernel policy: execute only for explicit reference/CPU requests.
-    /// This does not admit a device image or change already-lowered MIR; routes check separately.
-    #[must_use]
-    pub const fn kernel_policy(self) -> RunnerKernelPolicy {
-        match self {
-            Self::Interpreter | Self::Cpu => RunnerKernelPolicy::Execute,
-            Self::Auto | Self::Metal | Self::Cuda | Self::Amd => RunnerKernelPolicy::Refuse,
-        }
+/// Select the runner's kernel policy: execute only for explicit reference/CPU requests.
+/// This does not admit a device image or change already-lowered MIR; routes check separately.
+#[must_use]
+pub const fn selection_kernel_policy(selection: DeviceSelection) -> RunnerKernelPolicy {
+    match selection {
+        DeviceSelection::Interpreter | DeviceSelection::Cpu => RunnerKernelPolicy::Execute,
+        DeviceSelection::Auto
+        | DeviceSelection::Metal
+        | DeviceSelection::Cuda
+        | DeviceSelection::Amd => RunnerKernelPolicy::Refuse,
     }
 }
 

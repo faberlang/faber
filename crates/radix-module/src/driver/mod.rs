@@ -1288,14 +1288,14 @@ pub fn partition_record_json(session: &Session, name: &str, source: &str) -> Res
 
 /// Keep the cloned interner used by target emitters in lockstep with MIR-only
 /// symbols that lowering may intern for synthesized format templates.
-#[cfg(feature = "mir-core")]
+#[cfg(all(feature = "mir-core", any(test, feature = "mir-clif", feature = "kir-lower")))]
 fn prepare_mir_lowering_interner(analysis: &mut AnalyzedModule) {
     crate::mir::prepare_mir_lowering_interner(&mut analysis.interner);
 }
 
 /// Run ordinary target lowering with default MIR options and optional AIR companions.
 #[cfg_attr(not(feature = "device"), allow(unused_variables))]
-#[cfg(feature = "mir-core")]
+#[cfg(all(feature = "mir-core", any(test, feature = "kir-lower")))]
 fn lower_mir_with_context_for_target(
     analysis: &mut AnalyzedModule,
     no_fuse: bool,

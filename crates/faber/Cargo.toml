@@ -61,7 +61,6 @@ radix-lir = { path = "../radix-lir" }
 radix-kir = { path = "../radix-kir", optional = true }
 radix-kir-lower = { path = "../radix-kir-lower", optional = true }
 radix-mir-fmir = { path = "../radix-mir-fmir" }
-radix-kir-clif = { path = "../radix-kir-clif", optional = true }
 radix-mir-clif = { path = "../radix-mir-clif", optional = true }
 radix-mir-values = { path = "../radix-mir-values", optional = true }
 proba = { path = "../proba", default-features = false, optional = true }
@@ -76,10 +75,6 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 # Embedded reader-locale packs: gzip via flate2 (already in the workspace lock
 # through zip's deflate backend). Build-time compressor + runtime decoder.
 flate2 = "1"
-# The TS product wrapper scans emitted declaration names with the lexer's own
-# identifier continuation class (XID), so a Hindi or Thai name carrying
-# combining marks is never truncated at the mark.
-unicode-ident = "1"
 
 # `faber update`: public release lookup, verified archive download, and the
 # versioned install layout. HTTP(S) rides the shared `faber-leaf` client
@@ -181,7 +176,7 @@ kir-amdgcn = ["device", "faber-device-runtime?/kir-amdgcn"]
 # An explicit opt-in that selects this producer for the AMDGCN target and never
 # falls back to `kir-amdgcn`.
 kir-amdgcn-direct = ["device", "faber-device-runtime?/kir-amdgcn-direct"]
-mir-clif = ["radix/mir-clif", "dep:faber-host-clif", "dep:radix-kir-clif", "dep:radix-mir-clif", "faber-device-runtime?/mir-clif"]
+mir-clif = ["radix/mir-clif", "dep:faber-host-clif", "dep:radix-mir-clif", "faber-device-runtime?/mir-clif"]
 # Feature-granularity axes: `faber run` executes host, CPU, GPU, and cluster programs in-process
 # on the Cranelift JIT and in-tree `faber-device-runtime`; `faber test` runs host and CPU device
 # cases directly in-process.

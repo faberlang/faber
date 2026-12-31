@@ -1232,7 +1232,7 @@ impl UnitJitPlan {
             let prepared_image = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 faber_device_runtime::prepared_cpu::prepare_cpu_device_image(
                     input,
-                    lowered,
+                    *lowered,
                     validated,
                     *workers,
                     *deterministic_kernels,

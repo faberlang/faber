@@ -23,11 +23,9 @@
 #[path = "mod_test.rs"]
 mod tests;
 
-use radix::hir::{DefId, HirItemKind, HirModule, HirTestMetadata, HirTestModifier};
-use radix::lexer::Interner;
-use radix::module::syntax::{
-    DescribeDecl, Program, StmtKind, TestCase as AstTestCase, TestModifier,
-};
+use radix_hir::{DefId, HirItemKind, HirModule, HirTestMetadata, HirTestModifier};
+use radix_lexer::{Interner, Span};
+use radix_syntax::{DescribeDecl, Program, StmtKind, TestCase as AstTestCase, TestModifier};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 /// Conjunctive, case-sensitive language-level filters supplied by the package or CLI layer.
@@ -66,7 +64,7 @@ pub struct TestCase {
     /// This is display metadata, not a normalized filesystem path.
     pub suite_path: String,
     /// Source byte range copied from test metadata, interpreted in the originating source unit.
-    pub span: radix::lexer::Span,
+    pub span: Span,
     /// Resolved modifiers in metadata order; empty means no modifiers.
     /// Inventory preserves values, including unsupported or invalid execution requests.
     pub modifiers: Vec<ProbaModifierView>,

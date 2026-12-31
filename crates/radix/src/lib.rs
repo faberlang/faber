@@ -104,6 +104,10 @@ pub mod cli {
 /// behavior. Feature-gated modules expose possible routes, not blanket package support: use
 /// `artifact_plan` and the relevant product seams to establish the requested route.
 pub mod program {
+    /// Browser-product compute asset generation.
+    pub use radix_browser_compute::browser_compute;
+    /// Browser application Wasm import validation and glue generation.
+    pub use radix_browser_compute::wasm_glue;
     /// Module discovery/preparation, path-aware analysis/compilation, and library/locale lookup
     /// owned by [`radix_module::program`]. Supply source matching the path's import context.
     ///
@@ -126,15 +130,11 @@ pub mod program {
     /// The same compiler entry point and result type as [`crate::module`], owned by
     /// [`radix_module`]; re-exporting them here does not change their path/string behavior.
     pub use radix_module::{CompileResult, Compiler};
-    /// Browser-product compute asset generation.
-    pub use radix_program::browser_compute;
     /// Package MIR linking, arena remapping, validation, image, and runner APIs in
     /// `radix_program::mir`. Individual consumers remain gated by their own features and
     /// capabilities; exposing this namespace alone is not permission to execute an image.
     #[cfg(any(feature = "mir-fmir", feature = "mir-clif", feature = "device"))]
     pub use radix_program::mir;
-    /// Browser application Wasm import validation and glue generation.
-    pub use radix_program::wasm_glue;
     /// Package inputs and graph/metadata/dispatch namespaces owned by [`radix_program`].
     /// `PackageFile` keeps parsed source with its interner, reader context, and bindings;
     /// `LibraryImportBinding` identifies a resolved source import, not an emitted artifact.

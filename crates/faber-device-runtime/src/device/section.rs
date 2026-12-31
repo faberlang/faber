@@ -28,7 +28,6 @@
 
 // Keep packaging dependencies explicit: construction and wire projection are sibling modules,
 // while shared MIR and FMIR types are imported through the device module's common vocabulary.
-use radix::program::mir::DeviceSelection;
 use radix_kir_lower::ExecutorPlanExtension;
 use radix_kir_lower::device_program_plans::executor_plan_extension;
 use radix_mir_fmir::FmirExecutorPlanSection;
@@ -36,6 +35,7 @@ use radix_mir_fmir::schema::{
     ExecutorPlanAdmissionError, WireDeviceProgram, WireDeviceResource, WireExecutorPlanSource,
     WireExecutorPlanV2, WireLaunchBinding, WireRuntimeSource, admit_executor_plan_v2,
 };
+use radix_types::DeviceSelection;
 
 use super::{
     BTreeMap, DEVICE_RUN_PLAN_VERSION, DeviceProgram, DeviceSemantics, Diagnostic,

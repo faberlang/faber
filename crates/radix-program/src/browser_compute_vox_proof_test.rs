@@ -1,4 +1,4 @@
-use super::*;
+use radix_browser_compute::browser_compute::*;
 use std::f64::consts::PI;
 use std::fs;
 use std::process::Command;
@@ -1176,7 +1176,7 @@ fn vox_five_vowel_faber_corpus_executes_and_matches_native_and_browser_host() {
     let output = Command::new(exe)
         .env(CHILD_ENV, "1")
         .arg("--exact")
-        .arg("browser_compute::vox_proof_tests::vox_five_vowel_faber_corpus_executes_and_matches_native_and_browser_host")
+        .arg("browser_compute_vox_proof_test::vox_five_vowel_faber_corpus_executes_and_matches_native_and_browser_host")
         .arg("--nocapture")
         .output()
         .expect("spawn vox corpus child");
