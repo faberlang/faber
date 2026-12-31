@@ -674,6 +674,12 @@ impl FunctionBuilder<'_> {
                         "paria" if args.is_empty() => {
                             return self.lower_relation_pairs(receiver, expr);
                         }
+                        "fibra_sinistra" if args.len() == 1 => {
+                            return self.lower_relation_fiber(receiver, &args[0].expr, &space_ref, false, expr);
+                        }
+                        "fibra_dextra" if args.len() == 1 => {
+                            return self.lower_relation_fiber(receiver, &args[0].expr, &space_ref, true, expr);
+                        }
                         "conversa" if args.is_empty() => {
                             return self.lower_relation_converse(receiver, &space_ref, expr);
                         }
@@ -691,6 +697,12 @@ impl FunctionBuilder<'_> {
                         }
                         _ => {}
                     }
+                }
+                if name == "fibra_dextra"
+                    && args.len() == 1
+                    && radix_types::space_mapping::is_mapping_ref(&space_ref, self.types)
+                {
+                    return self.lower_mapping_right_fiber(receiver, &args[0].expr, &space_ref, expr);
                 }
                 if args.is_empty() && matches!(name.as_str(), "ordinalis" | "indices" | "paria") {
                     if radix_types::space_mapping::is_mapping_ref(&space_ref, self.types)

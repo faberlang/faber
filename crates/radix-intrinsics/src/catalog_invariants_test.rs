@@ -1830,3 +1830,18 @@ fn relation_paria_row_is_allocating_and_non_mutating() {
     assert!(!is_mutating_receiver(row));
     assert!(lookup_method(IntrinsicReceiver::Point, "paria", 1).is_none());
 }
+
+#[test]
+fn relation_fiber_rows_are_allocating_and_non_mutating() {
+    for name in ["fibra_sinistra", "fibra_dextra"] {
+        let row = lookup_method(IntrinsicReceiver::Point, name, 1)
+            .unwrap_or_else(|| panic!("expected Point {name} intrinsic row"));
+        assert_eq!(row.mir_kind, IntrinsicMirKind::CodegenOnly);
+        assert_eq!(row.return_kind, IntrinsicReturnKind::RelationFiber);
+        assert_eq!(row.params, &[IntrinsicParamKind::SpacePoint]);
+        assert!(is_allocating_intrinsic(row));
+        assert!(!is_mutating_receiver(row));
+        assert!(lookup_method(IntrinsicReceiver::Point, name, 0).is_none());
+        assert!(lookup_method(IntrinsicReceiver::Point, name, 2).is_none());
+    }
+}

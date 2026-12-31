@@ -2003,6 +2003,14 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(span, "relation key requires a resolved space domain"));
             return None;
         };
+        if spec.predicate.constant_bool(Some(self.types)) != Some(true) {
+            let key_place = match &value {
+                MirOperand::Place(place) => place.clone(),
+                other => self.assign_temp_place(MirValueKind::Operand(other.clone()), key_ty, span),
+            };
+            self.emit_space_membership_check_with_trap(&spec, &key_place, span, 0)?;
+            return self.lower_space_member_ordinal_operand(&spec, MirOperand::Place(key_place), key_ty, span);
+        }
         self.lower_space_member_ordinal_operand(&spec, value, key_ty, span)
     }
 
@@ -2940,7 +2948,798 @@ impl FunctionBuilder<'_> {
         self.mapping_check_ordinal(final_ord.clone(), &out_pair_count, &SpaceCount::from(2), expr.span)?;
         Some(self.mapping_construct(final_ord, result_ty, expr.span))
     }
+
+    fn check_endpoint_scan_budget(
+        &mut self,
+        label: &str,
+        endpoint: &radix_types::SpaceRef,
+        count: &SpaceCount,
+        issue: &'static str,
+        span: Span,
+    ) -> bool {
+        if count
+            .to_u128()
+            .is_none_or(|n| n > RELATION_PAIRS_SCAN_LIMIT)
+        {
+            self.errors.push(MirError {
+                message: format!(
+                    "{label} fiber scan requires {count} positions; host limit is {RELATION_PAIRS_SCAN_LIMIT}"
+                ),
+                issue: issue.to_owned(),
+                span,
+                definition_span: None,
+            });
+            return false;
+        }
+        let Ok(Some(spec)) = self.types.resolve_space_ref_domain_readonly(endpoint) else {
+            return true;
+        };
+        if spec.predicate.constant_bool(Some(self.types)) == Some(true) {
+            return true;
+        }
+        if let Ok(wide) = radix_types::space::SpaceWideExtentLayout::from_spec(&spec, self.types)
+            && wide.capacity > SpaceCount::from(RELATION_PAIRS_SCAN_LIMIT)
+        {
+            self.errors.push(MirError {
+                message: format!(
+                    "{label} fiber scan requires dense capacity {}; host limit is {RELATION_PAIRS_SCAN_LIMIT}",
+                    wide.capacity
+                ),
+                issue: issue.to_owned(),
+                span,
+                definition_span: None,
+            });
+            return false;
+        }
+        true
+    }
+
+    fn init_fiber_list(&mut self, result_ty: MirType, span: Span) -> MirLocalId {
+        let empty = self.construct_temp(
+            MirAggregateKind::Array,
+            MirAggregateFields::Ordered(Vec::new()),
+            result_ty,
+            span,
+        );
+        let list_local = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: list_local, name: None, ty: result_ty, mutable: true, span });
+        self.assign(MirPlace::local(list_local), empty, result_ty, span);
+        list_local
+    }
+
+    fn append_endpoint_point_to_list(
+        &mut self,
+        list_local: MirLocalId,
+        endpoint: &radix_types::SpaceRef,
+        ordinal: MirOperand,
+        inf: MirType,
+        elem_ty: MirType,
+        span: Span,
+    ) -> Option<()> {
+        let elem = self.lower_endpoint_point(endpoint, ordinal, inf, elem_ty, span)?;
+        let void_ty = MirType::semantic(self.types.primitive(Primitive::Void));
+        self.runtime_call_to_place(
+            None,
+            MirIntrinsic::Collection(MirCollectionOp::Append),
+            vec![MirOperand::Place(MirPlace::local(list_local)), elem],
+            void_ty,
+            span,
+        );
+        Some(())
+    }
+
+    fn reverse_fiber_list(&mut self, list_local: MirLocalId, result_ty: MirType, span: Span) -> MirOperand {
+        self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::Reverse),
+            vec![MirOperand::Place(MirPlace::local(list_local))],
+            result_ty,
+            span,
+        )
+    }
+
+    /// Emit an ascending loop appending every admitted member of `endpoint` in `[start, end)`.
+    fn emit_append_endpoint_range(
+        &mut self,
+        list_local: MirLocalId,
+        endpoint: &radix_types::SpaceRef,
+        start: &SpaceCount,
+        end: &SpaceCount,
+        inf: MirType,
+        elem_ty: MirType,
+        span: Span,
+    ) -> Option<()> {
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let idx = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: idx, name: None, ty: inf, mutable: true, span });
+        let start_val = self.mapping_constant(start, inf, span);
+        self.assign(MirPlace::local(idx), start_val, inf, span);
+        let limit_val = self.mapping_constant(end, inf, span);
+        let one = self.mapping_constant(&SpaceCount::ONE, inf, span);
+        let cond = self.fresh_block(span);
+        let body = self.fresh_block(span);
+        let done = self.fresh_block(span);
+        self.terminate_current(MirTerminatorKind::Goto(cond), span);
+        self.switch_to(cond);
+        let more = self.binary_temp(MirBinOp::Lt, MirOperand::Place(MirPlace::local(idx)), limit_val, boolean, span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: more, then_block: body, else_block: done },
+            span,
+        );
+        self.switch_to(body);
+        self.append_endpoint_point_to_list(
+            list_local,
+            endpoint,
+            MirOperand::Place(MirPlace::local(idx)),
+            inf,
+            elem_ty,
+            span,
+        )?;
+        let next = self.binary_temp(MirBinOp::Add, MirOperand::Place(MirPlace::local(idx)), one, inf, span);
+        self.assign(MirPlace::local(idx), next, inf, span);
+        self.terminate_current(MirTerminatorKind::Goto(cond), span);
+        self.switch_to(done);
+        Some(())
+    }
+
+    /// Lower fixed-endpoint relation fibers `r.left_fiber(a)` (`fibra_sinistra`)
+    /// and `r.right_fiber(b)` (`fibra_dextra`) to an immutable snapshot list of
+    /// opposite-endpoint points in inherited compact order.
+    ///
+    /// Validates the relation tag and fixed-key membership before entering the
+    /// scan loop so mismatched keys and holes trap even on empty opposites.
+    pub(super) fn lower_relation_fiber(
+        &mut self,
+        receiver: &HirExpression,
+        key_expr: &HirExpression,
+        space: &radix_types::SpaceRef,
+        is_right_fiber: bool,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        if self.is_device_lowering() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "device relation fiber"));
+            return None;
+        }
+        let info = self.relation_operands_checked(space, expr.span)?;
+        let mut scratch = self.types.clone();
+        let left_count_res = numeric_count(&info.left, &mut scratch);
+        let right_count_res = numeric_count(&info.right, &mut scratch);
+        let Some(inf) = self.mapping_inf() else {
+            self.errors
+                .push(MirError::not_yet(expr.span, "relation fiber requires inf type"));
+            return None;
+        };
+        let result_ty = self.expr_ty(expr)?;
+        let Type::Array(elem_ty_id) = self.normalized_type(result_ty.semantic_id()).clone() else {
+            self.errors
+                .push(MirError::validation(expr.span, "relation fiber result must be a list"));
+            return None;
+        };
+        let elem_ty = MirType::semantic(elem_ty_id);
+        let recv_ty = self.expr_ty(receiver)?;
+        let recv_val = self.lower_expr_value(receiver)?;
+        let payload = self.relation_indexed_payload(recv_val, recv_ty, expr.span);
+        let payload = self.assign_temp(MirValueKind::Operand(payload), inf, expr.span);
+        let (fixed_ref, opposite_ref, opposite_count_res, opposite_label) = if is_right_fiber {
+            (&info.right, &info.left, &left_count_res, "left")
+        } else {
+            (&info.left, &info.right, &right_count_res, "right")
+        };
+        let key_ty = self.expr_ty(key_expr)?;
+        let key_val = self.lower_expr_value(key_expr)?;
+        let key_ord = self.lower_endpoint_ordinal(fixed_ref, key_val, key_ty, key_expr.span)?;
+        let key_ord = self.assign_temp(MirValueKind::Operand(key_ord), inf, key_expr.span);
+        let list_local = self.init_fiber_list(result_ty, expr.span);
+        if matches!(opposite_count_res, Ok(n) if *n == SpaceCount::ZERO) {
+            return Some(MirOperand::Place(MirPlace::local(list_local)));
+        }
+        let (Ok(left_count), Ok(right_count)) = (left_count_res, right_count_res) else {
+            self.errors.push(MirError::not_yet(
+                expr.span,
+                "relation fiber requires materializable endpoint counts",
+            ));
+            return None;
+        };
+        let opposite_count = if is_right_fiber { &left_count } else { &right_count };
+        if !self.check_endpoint_scan_budget(
+            opposite_label,
+            opposite_ref,
+            opposite_count,
+            "relation_fiber_scan_budget",
+            expr.span,
+        ) {
+            return None;
+        }
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let zero = self.mapping_constant(&SpaceCount::ZERO, inf, expr.span);
+        let one = self.mapping_constant(&SpaceCount::ONE, inf, expr.span);
+        let two = self.mapping_constant(&SpaceCount::from(2), inf, expr.span);
+        let (q_init, bit_step) = if is_right_fiber {
+            let last_r = right_count.checked_sub(&SpaceCount::ONE)?;
+            let last_r_const = self.mapping_constant(&last_r, inf, expr.span);
+            let col_shift = self.binary_temp(MirBinOp::Sub, last_r_const, key_ord, inf, expr.span);
+            let col_div = self.mapping_pow2_runtime(col_shift, inf, expr.span);
+            let q = self.binary_temp(MirBinOp::Div, payload, col_div, inf, expr.span);
+            let r_const = self.mapping_constant(&right_count, inf, expr.span);
+            let row_step = self.mapping_pow2_runtime(r_const, inf, expr.span);
+            (q, row_step)
+        } else {
+            let last_l = left_count.checked_sub(&SpaceCount::ONE)?;
+            let last_l_const = self.mapping_constant(&last_l, inf, expr.span);
+            let r_const = self.mapping_constant(&right_count, inf, expr.span);
+            let row_dist = self.binary_temp(MirBinOp::Sub, last_l_const, key_ord, inf, expr.span);
+            let row_shift = self.binary_temp(MirBinOp::Mul, row_dist, r_const, inf, expr.span);
+            let row_div = self.mapping_pow2_runtime(row_shift, inf, expr.span);
+            let q = self.binary_temp(MirBinOp::Div, payload, row_div, inf, expr.span);
+            (q, two.clone())
+        };
+        let quotient = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: quotient, name: None, ty: inf, mutable: true, span: expr.span });
+        self.assign(MirPlace::local(quotient), q_init, inf, expr.span);
+        let remaining = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: remaining, name: None, ty: inf, mutable: true, span: expr.span });
+        let rem_init = self.mapping_constant(opposite_count, inf, expr.span);
+        self.assign(MirPlace::local(remaining), rem_init, inf, expr.span);
+        let elem_idx = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: elem_idx, name: None, ty: inf, mutable: true, span: expr.span });
+        let last_elem = opposite_count.checked_sub(&SpaceCount::ONE)?;
+        let last_elem_const = self.mapping_constant(&last_elem, inf, expr.span);
+        self.assign(MirPlace::local(elem_idx), last_elem_const, inf, expr.span);
+
+        let cond = self.fresh_block(expr.span);
+        let check_bits = self.fresh_block(expr.span);
+        let step = self.fresh_block(expr.span);
+        let emit = self.fresh_block(expr.span);
+        let advance = self.fresh_block(expr.span);
+        let done = self.fresh_block(expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(cond), expr.span);
+        self.switch_to(cond);
+        let has_rem = self.binary_temp(
+            MirBinOp::Gt,
+            MirOperand::Place(MirPlace::local(remaining)),
+            zero.clone(),
+            boolean,
+            expr.span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: has_rem, then_block: check_bits, else_block: done },
+            expr.span,
+        );
+        self.switch_to(check_bits);
+        let has_bits = self.binary_temp(
+            MirBinOp::Gt,
+            MirOperand::Place(MirPlace::local(quotient)),
+            zero,
+            boolean,
+            expr.span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: has_bits, then_block: step, else_block: done },
+            expr.span,
+        );
+        self.switch_to(step);
+        let bit = self.binary_temp(MirBinOp::Mod, MirOperand::Place(MirPlace::local(quotient)), two, inf, expr.span);
+        let next_q = self.binary_temp(
+            MirBinOp::Div,
+            MirOperand::Place(MirPlace::local(quotient)),
+            bit_step,
+            inf,
+            expr.span,
+        );
+        self.assign(MirPlace::local(quotient), next_q, inf, expr.span);
+        let is_set = self.binary_temp(MirBinOp::Eq, bit, one.clone(), boolean, expr.span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_set, then_block: emit, else_block: advance },
+            expr.span,
+        );
+        self.switch_to(emit);
+        self.append_endpoint_point_to_list(
+            list_local,
+            opposite_ref,
+            MirOperand::Place(MirPlace::local(elem_idx)),
+            inf,
+            elem_ty,
+            expr.span,
+        )?;
+        self.terminate_current(MirTerminatorKind::Goto(advance), expr.span);
+        self.switch_to(advance);
+        let next_idx = self.binary_temp(
+            MirBinOp::Sub,
+            MirOperand::Place(MirPlace::local(elem_idx)),
+            one.clone(),
+            inf,
+            expr.span,
+        );
+        self.assign(MirPlace::local(elem_idx), next_idx, inf, expr.span);
+        let next_rem = self.binary_temp(
+            MirBinOp::Sub,
+            MirOperand::Place(MirPlace::local(remaining)),
+            one,
+            inf,
+            expr.span,
+        );
+        self.assign(MirPlace::local(remaining), next_rem, inf, expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(cond), expr.span);
+        self.switch_to(done);
+        Some(self.reverse_fiber_list(list_local, result_ty, expr.span))
+    }
+
+    /// Lower `f.right_fiber(b)` (`f.fibra_dextra(b)`) on a bounded finite mapping
+    /// `f: A → B`, returning an immutable snapshot list of all `a ∈ A` with `f(a) ≡ b`
+    /// in `A`'s compact order. Supports both indexed ordinal-backed and closure-backed
+    /// mappings without forcing closure ordinal inversion.
+    pub(super) fn lower_mapping_right_fiber(
+        &mut self,
+        receiver: &HirExpression,
+        key_expr: &HirExpression,
+        space: &radix_types::SpaceRef,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        if self.is_device_lowering() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "device mapping inverse image"));
+            return None;
+        }
+        let (info, inputs, outputs) = self.mapping_info(space, expr.span)?;
+        let Some(inf) = self.mapping_inf() else {
+            self.errors
+                .push(MirError::not_yet(expr.span, "mapping inverse image requires inf type"));
+            return None;
+        };
+        let result_ty = self.expr_ty(expr)?;
+        let Type::Array(elem_ty_id) = self.normalized_type(result_ty.semantic_id()).clone() else {
+            self.errors
+                .push(MirError::validation(expr.span, "mapping inverse image result must be a list"));
+            return None;
+        };
+        let elem_ty = MirType::semantic(elem_ty_id);
+        let recv_ty = self.expr_ty(receiver)?;
+        let recv_val = self.lower_expr_value(receiver)?;
+        let func_place = self.assign_temp_place(MirValueKind::Operand(recv_val), recv_ty, expr.span);
+        let mut tag_place = func_place.clone();
+        tag_place
+            .projections
+            .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(0))));
+        let mut payload_place = func_place;
+        payload_place
+            .projections
+            .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(1))));
+        let key_ty = self.expr_ty(key_expr)?;
+        let key_val = self.lower_expr_value(key_expr)?;
+        let target_ord = self.lower_endpoint_ordinal(&info.codomain, key_val, key_ty, key_expr.span)?;
+        let target_ord = self.assign_temp(MirValueKind::Operand(target_ord), inf, key_expr.span);
+        let result_local = self.init_fiber_list(result_ty, expr.span);
+        if inputs == SpaceCount::ZERO {
+            return Some(MirOperand::Place(MirPlace::local(result_local)));
+        }
+        if !self.check_endpoint_scan_budget("mapping", &info.domain, &inputs, "relation_fiber_scan_budget", expr.span) {
+            return None;
+        }
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let indexed_block = self.fresh_block(expr.span);
+        let closure_block = self.fresh_block(expr.span);
+        let done_block = self.fresh_block(expr.span);
+        let is_indexed = self.binary_temp(
+            MirBinOp::Eq,
+            MirOperand::Place(tag_place.clone()),
+            MirOperand::Constant(MirConstant::Int(0)),
+            boolean,
+            expr.span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_indexed, then_block: indexed_block, else_block: closure_block },
+            expr.span,
+        );
+
+        // Indexed ordinal-backed mapping inverse image.
+        self.switch_to(indexed_block);
+        let payload = MirOperand::Place(payload_place.clone());
+        match &outputs {
+            MappingOutputs::Exact(out_count) if out_count == &SpaceCount::ONE => {
+                self.emit_append_endpoint_range(
+                    result_local,
+                    &info.domain,
+                    &SpaceCount::ZERO,
+                    &inputs,
+                    inf,
+                    elem_ty,
+                    expr.span,
+                )?;
+                self.terminate_current(MirTerminatorKind::Goto(done_block), expr.span);
+            }
+            MappingOutputs::AtLeastSmallBound => {
+                self.mapping_check_small_ordinal(payload.clone(), expr.span)?;
+                let zero = self.mapping_constant(&SpaceCount::ZERO, inf, expr.span);
+                let last = inputs.checked_sub(&SpaceCount::ONE)?;
+                let last_const = self.mapping_constant(&last, inf, expr.span);
+                let prefix_block = self.fresh_block(expr.span);
+                let check_last = self.fresh_block(expr.span);
+                let emit_last = self.fresh_block(expr.span);
+                let is_zero_target = self.binary_temp(MirBinOp::Eq, target_ord.clone(), zero, boolean, expr.span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch {
+                        condition: is_zero_target,
+                        then_block: prefix_block,
+                        else_block: check_last,
+                    },
+                    expr.span,
+                );
+                self.switch_to(prefix_block);
+                self.emit_append_endpoint_range(
+                    result_local,
+                    &info.domain,
+                    &SpaceCount::ZERO,
+                    &last,
+                    inf,
+                    elem_ty,
+                    expr.span,
+                )?;
+                self.terminate_current(MirTerminatorKind::Goto(check_last), expr.span);
+                self.switch_to(check_last);
+                let last_matches = self.binary_temp(MirBinOp::Eq, payload, target_ord.clone(), boolean, expr.span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch {
+                        condition: last_matches,
+                        then_block: emit_last,
+                        else_block: done_block,
+                    },
+                    expr.span,
+                );
+                self.switch_to(emit_last);
+                self.append_endpoint_point_to_list(result_local, &info.domain, last_const, inf, elem_ty, expr.span)?;
+                self.terminate_current(MirTerminatorKind::Goto(done_block), expr.span);
+            }
+            MappingOutputs::Exact(out_count) => {
+                let scratch_list = self.init_fiber_list(result_ty, expr.span);
+                let zero = self.mapping_constant(&SpaceCount::ZERO, inf, expr.span);
+                let one = self.mapping_constant(&SpaceCount::ONE, inf, expr.span);
+                let base = self.mapping_constant(out_count, inf, expr.span);
+                let last = inputs.checked_sub(&SpaceCount::ONE)?;
+                let last_const = self.mapping_constant(&last, inf, expr.span);
+                let rem_init = self.mapping_constant(&inputs, inf, expr.span);
+                let target_is_zero =
+                    self.binary_temp(MirBinOp::Eq, target_ord.clone(), zero.clone(), boolean, expr.span);
+                let quotient = self.next_local_id();
+                self.storage.locals.push(MirLocalDecl {
+                    id: quotient,
+                    name: None,
+                    ty: inf,
+                    mutable: true,
+                    span: expr.span,
+                });
+                self.assign(MirPlace::local(quotient), payload, inf, expr.span);
+                let remaining = self.next_local_id();
+                self.storage.locals.push(MirLocalDecl {
+                    id: remaining,
+                    name: None,
+                    ty: inf,
+                    mutable: true,
+                    span: expr.span,
+                });
+                self.assign(MirPlace::local(remaining), rem_init, inf, expr.span);
+                let elem_idx = self.next_local_id();
+                self.storage.locals.push(MirLocalDecl {
+                    id: elem_idx,
+                    name: None,
+                    ty: inf,
+                    mutable: true,
+                    span: expr.span,
+                });
+                self.assign(MirPlace::local(elem_idx), last_const, inf, expr.span);
+
+                let cond = self.fresh_block(expr.span);
+                let check_early = self.fresh_block(expr.span);
+                let step = self.fresh_block(expr.span);
+                let emit = self.fresh_block(expr.span);
+                let advance = self.fresh_block(expr.span);
+                let finish_rev = self.fresh_block(expr.span);
+                self.terminate_current(MirTerminatorKind::Goto(cond), expr.span);
+                self.switch_to(cond);
+                let has_rem = self.binary_temp(
+                    MirBinOp::Gt,
+                    MirOperand::Place(MirPlace::local(remaining)),
+                    zero.clone(),
+                    boolean,
+                    expr.span,
+                );
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: has_rem, then_block: check_early, else_block: finish_rev },
+                    expr.span,
+                );
+                // Early stop at quotient == 0 is valid only when target_ord != 0;
+                // leading zeros match target_ord == 0.
+                self.switch_to(check_early);
+                let has_q = self.binary_temp(
+                    MirBinOp::Gt,
+                    MirOperand::Place(MirPlace::local(quotient)),
+                    zero,
+                    boolean,
+                    expr.span,
+                );
+                let keep_going = self.binary_temp(MirBinOp::Or, target_is_zero, has_q, boolean, expr.span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: keep_going, then_block: step, else_block: finish_rev },
+                    expr.span,
+                );
+                self.switch_to(step);
+                let digit = self.binary_temp(
+                    MirBinOp::Mod,
+                    MirOperand::Place(MirPlace::local(quotient)),
+                    base.clone(),
+                    inf,
+                    expr.span,
+                );
+                let next_q = self.binary_temp(
+                    MirBinOp::Div,
+                    MirOperand::Place(MirPlace::local(quotient)),
+                    base,
+                    inf,
+                    expr.span,
+                );
+                self.assign(MirPlace::local(quotient), next_q, inf, expr.span);
+                let matched = self.binary_temp(MirBinOp::Eq, digit, target_ord.clone(), boolean, expr.span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: matched, then_block: emit, else_block: advance },
+                    expr.span,
+                );
+                self.switch_to(emit);
+                self.append_endpoint_point_to_list(
+                    scratch_list,
+                    &info.domain,
+                    MirOperand::Place(MirPlace::local(elem_idx)),
+                    inf,
+                    elem_ty,
+                    expr.span,
+                )?;
+                self.terminate_current(MirTerminatorKind::Goto(advance), expr.span);
+                self.switch_to(advance);
+                let next_idx = self.binary_temp(
+                    MirBinOp::Sub,
+                    MirOperand::Place(MirPlace::local(elem_idx)),
+                    one.clone(),
+                    inf,
+                    expr.span,
+                );
+                self.assign(MirPlace::local(elem_idx), next_idx, inf, expr.span);
+                let next_rem = self.binary_temp(
+                    MirBinOp::Sub,
+                    MirOperand::Place(MirPlace::local(remaining)),
+                    one,
+                    inf,
+                    expr.span,
+                );
+                self.assign(MirPlace::local(remaining), next_rem, inf, expr.span);
+                self.terminate_current(MirTerminatorKind::Goto(cond), expr.span);
+                self.switch_to(finish_rev);
+                let reversed = self.reverse_fiber_list(scratch_list, result_ty, expr.span);
+                self.assign(MirPlace::local(result_local), reversed, result_ty, expr.span);
+                self.terminate_current(MirTerminatorKind::Goto(done_block), expr.span);
+            }
+        }
+
+        // Closure-backed mapping inverse image (ascending compact order, no ordinal inversion).
+        self.switch_to(closure_block);
+        self.emit_mapping_closure_fiber_loop(
+            result_local,
+            &info,
+            &inputs,
+            tag_place,
+            payload_place,
+            target_ord,
+            inf,
+            elem_ty,
+            expr.span,
+        )?;
+        self.terminate_current(MirTerminatorKind::Goto(done_block), expr.span);
+        self.switch_to(done_block);
+        Some(MirOperand::Place(MirPlace::local(result_local)))
+    }
+
+    fn emit_mapping_closure_fiber_loop(
+        &mut self,
+        result_local: MirLocalId,
+        info: &SpaceMappingOperands,
+        inputs: &SpaceCount,
+        tag: MirPlace,
+        payload: MirPlace,
+        target_ord: MirOperand,
+        inf: MirType,
+        elem_ty: MirType,
+        span: Span,
+    ) -> Option<()> {
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let zero = self.mapping_constant(&SpaceCount::ZERO, inf, span);
+        let one = self.mapping_constant(&SpaceCount::ONE, inf, span);
+        let limit = self.mapping_constant(inputs, inf, span);
+        let idx = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: idx, name: None, ty: inf, mutable: true, span });
+        self.assign(MirPlace::local(idx), zero.clone(), inf, span);
+        let cond = self.fresh_block(span);
+        let body = self.fresh_block(span);
+        let compare = self.fresh_block(span);
+        let emit = self.fresh_block(span);
+        let advance = self.fresh_block(span);
+        let done = self.fresh_block(span);
+        self.terminate_current(MirTerminatorKind::Goto(cond), span);
+        self.switch_to(cond);
+        let more = self.binary_temp(MirBinOp::Lt, MirOperand::Place(MirPlace::local(idx)), limit, boolean, span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: more, then_block: body, else_block: done },
+            span,
+        );
+        self.switch_to(body);
+        let key =
+            self.lower_endpoint_point(&info.domain, MirOperand::Place(MirPlace::local(idx)), inf, elem_ty, span)?;
+        let key_place = self.assign_temp_place(MirValueKind::Operand(key), elem_ty, span);
+        let digit = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: digit, name: None, ty: inf, mutable: true, span });
+        let identity = self.fresh_block(span);
+        let next = self.fresh_block(span);
+        let is_identity = self.binary_temp(
+            MirBinOp::Eq,
+            MirOperand::Place(tag.clone()),
+            MirOperand::Constant(MirConstant::Int(1)),
+            boolean,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_identity, then_block: identity, else_block: next },
+            span,
+        );
+        self.switch_to(identity);
+        if let Some(value) = self.mapping_inverse_identity_digit(info, &key_place, idx, span) {
+            self.assign(MirPlace::local(digit), value, inf, span);
+            self.terminate_current(MirTerminatorKind::Goto(compare), span);
+        } else {
+            self.mapping_inverse_refusal(span);
+        }
+        self.switch_to(next);
+        let constant = self.fresh_block(span);
+        let mut next = self.fresh_block(span);
+        let is_constant = self.binary_temp(
+            MirBinOp::Eq,
+            MirOperand::Place(tag.clone()),
+            MirOperand::Constant(MirConstant::Int(2)),
+            boolean,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_constant, then_block: constant, else_block: next },
+            span,
+        );
+        self.switch_to(constant);
+        self.assign(MirPlace::local(digit), MirOperand::Place(payload.clone()), inf, span);
+        self.terminate_current(MirTerminatorKind::Goto(compare), span);
+        if let Ok(Some(spec)) = self.types.resolve_space_ref_domain_readonly(&info.domain) {
+            for (axis_index, axis) in spec.axes.iter().enumerate() {
+                if !matches!(self.types.get(axis.ty), Type::Primitive(Primitive::Bool)) {
+                    continue;
+                }
+                self.switch_to(next);
+                let branch = self.fresh_block(span);
+                next = self.fresh_block(span);
+                let axis_tag = i64::try_from(axis_index).ok()?.checked_add(3)?;
+                let matches = self.binary_temp(
+                    MirBinOp::Eq,
+                    MirOperand::Place(tag.clone()),
+                    MirOperand::Constant(MirConstant::Int(axis_tag)),
+                    boolean,
+                    span,
+                );
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: matches, then_block: branch, else_block: next },
+                    span,
+                );
+                self.switch_to(branch);
+                let mut field = key_place.clone();
+                field.projections.push(MirProjection::Field(axis.name));
+                let yes = self.fresh_block(span);
+                let no = self.fresh_block(span);
+                let selected = self.next_local_id();
+                self.storage
+                    .locals
+                    .push(MirLocalDecl { id: selected, name: None, ty: inf, mutable: true, span });
+                let decode = self.fresh_block(span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: MirOperand::Place(field), then_block: yes, else_block: no },
+                    span,
+                );
+                self.switch_to(yes);
+                let base = self.mapping_constant(&SpaceCount::from(1_u128 << 65), inf, span);
+                let yes_code = self.binary_temp(MirBinOp::Div, MirOperand::Place(payload.clone()), base, inf, span);
+                self.assign(MirPlace::local(selected), yes_code, inf, span);
+                self.terminate_current(MirTerminatorKind::Goto(decode), span);
+                self.switch_to(no);
+                let base = self.mapping_constant(&SpaceCount::from(1_u128 << 65), inf, span);
+                let no_code = self.binary_temp(MirBinOp::Mod, MirOperand::Place(payload.clone()), base, inf, span);
+                self.assign(MirPlace::local(selected), no_code, inf, span);
+                self.terminate_current(MirTerminatorKind::Goto(decode), span);
+                self.switch_to(decode);
+                let is_id_leaf = self.binary_temp(
+                    MirBinOp::Eq,
+                    MirOperand::Place(MirPlace::local(selected)),
+                    zero.clone(),
+                    boolean,
+                    span,
+                );
+                let id_leaf = self.fresh_block(span);
+                let const_leaf = self.fresh_block(span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: is_id_leaf, then_block: id_leaf, else_block: const_leaf },
+                    span,
+                );
+                self.switch_to(id_leaf);
+                if let Some(value) = self.mapping_inverse_identity_digit(info, &key_place, idx, span) {
+                    self.assign(MirPlace::local(digit), value, inf, span);
+                    self.terminate_current(MirTerminatorKind::Goto(compare), span);
+                } else {
+                    self.mapping_inverse_refusal(span);
+                }
+                self.switch_to(const_leaf);
+                let leaf_ord = self.binary_temp(
+                    MirBinOp::Sub,
+                    MirOperand::Place(MirPlace::local(selected)),
+                    one.clone(),
+                    inf,
+                    span,
+                );
+                self.assign(MirPlace::local(digit), leaf_ord, inf, span);
+                self.terminate_current(MirTerminatorKind::Goto(compare), span);
+            }
+        }
+        self.switch_to(next);
+        self.mapping_trap(span);
+        self.switch_to(compare);
+        let matched = self.binary_temp(
+            MirBinOp::Eq,
+            MirOperand::Place(MirPlace::local(digit)),
+            target_ord,
+            boolean,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: matched, then_block: emit, else_block: advance },
+            span,
+        );
+        self.switch_to(emit);
+        let void_ty = MirType::semantic(self.types.primitive(Primitive::Void));
+        self.runtime_call_to_place(
+            None,
+            MirIntrinsic::Collection(MirCollectionOp::Append),
+            vec![
+                MirOperand::Place(MirPlace::local(result_local)),
+                MirOperand::Place(key_place),
+            ],
+            void_ty,
+            span,
+        );
+        self.terminate_current(MirTerminatorKind::Goto(advance), span);
+        self.switch_to(advance);
+        let next_idx = self.binary_temp(MirBinOp::Add, MirOperand::Place(MirPlace::local(idx)), one, inf, span);
+        self.assign(MirPlace::local(idx), next_idx, inf, span);
+        self.terminate_current(MirTerminatorKind::Goto(cond), span);
+        self.switch_to(done);
+        Some(())
+    }
 }
+
+#[cfg(test)]
+#[path = "relation_fiber_test.rs"]
+mod relation_fiber_test;
 
 #[cfg(test)]
 #[path = "relation_pairs_test.rs"]
