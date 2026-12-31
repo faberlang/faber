@@ -311,3 +311,14 @@ mod device_metal_case_test;
 ))]
 #[path = "rank5_lane_view_test.rs"]
 mod rank5_lane_view_test;
+
+#[cfg(all(
+    test,
+    feature = "run",
+    feature = "device",
+    feature = "device-runtime",
+    feature = "mir-clif",
+    feature = "mir-metal"
+))]
+#[path = "track7_metal_qualification_test.rs"]
+mod track7_metal_qualification_test;

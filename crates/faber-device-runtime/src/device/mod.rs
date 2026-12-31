@@ -173,7 +173,7 @@ pub mod section;
 #[cfg(feature = "device-runtime")]
 pub(super) mod space_point_result;
 #[cfg(feature = "device-runtime")]
-pub use space_point_result::VirtualPointResult;
+pub use space_point_result::{SpacePointResultError, VirtualPointResult};
 #[cfg(feature = "device-runtime")]
 pub mod session_dispatch;
 #[cfg(feature = "device-runtime")]
