@@ -1544,7 +1544,14 @@ fn nested_winner_metal_and_cpu_kir_parity_and_msl_inspection() {
     );
 }
 
-fn inspect_corpus_metal_admission(rel_dir: &str) {
+struct CorpusAdmissionSummary {
+    cpu_admitted: Vec<String>,
+    cpu_refused: Vec<(MirFunctionId, String)>,
+    cpu_not_yet: Vec<(String, String)>,
+    metal_refused: Vec<(MirFunctionId, String)>,
+}
+
+fn inspect_corpus_metal_admission(rel_dir: &str) -> CorpusAdmissionSummary {
     let src_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../")
         .join(rel_dir)
@@ -1577,8 +1584,8 @@ fn inspect_corpus_metal_admission(rel_dir: &str) {
     std::fs::write(&entry, clean).expect("write stripped corpus source");
     let config = Config::default().with_target(CodegenTarget::MirStepper);
     let target = Target::cranelift();
-    let result = crate::package::mir::with_lowered_package_mir(&config, &entry, |lowered| {
-        let Some((device_prog, _, _, emissions)) = device_program_with_emissions(
+    crate::package::mir::with_lowered_package_mir(&config, &entry, |lowered| {
+        let (device_prog, _, _, emissions) = device_program_with_emissions(
             &lowered.validated,
             &lowered.interner,
             &lowered.companions,
@@ -1586,17 +1593,15 @@ fn inspect_corpus_metal_admission(rel_dir: &str) {
             &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
             None,
         )
-        .expect("device program") else {
-            eprintln!("CORPUS_ADMISSION package={rel_dir} device_program=none");
-            return;
-        };
+        .unwrap_or_else(|e| panic!("device program for {rel_dir}: {e:?}"))
+        .unwrap_or_else(|| panic!("{rel_dir} produced no device program"));
         let emissions_map: BTreeMap<String, radix_kir_lower::KernelEmission> = device_prog
             .kernels
             .iter()
             .zip(emissions)
             .map(|(u, e)| (u.entry.clone(), e))
             .collect();
-        let mut sink = ModuleSink::default();
+        let mut sink = ModuleSink::cpu(Vec::new());
         let mut units = kir_session_units(
             KirProgram {
                 units: &device_prog.kernels,
@@ -1614,31 +1619,82 @@ fn inspect_corpus_metal_admission(rel_dir: &str) {
             },
             &mut sink,
         )
-        .expect("kir_session_units cpu");
+        .unwrap_or_else(|e| panic!("kir_session_units cpu for {rel_dir}: {e}"));
         let owned: BTreeSet<String> = device_prog
             .kernels
             .iter()
             .map(|u| u.entry.clone())
             .collect();
         refuse_unlaunched_kir_owned(&mut units, &device_prog.kernels, &owned);
+        let cpu_admitted: Vec<String> = units.units.keys().cloned().collect();
+        let cpu_refused = units.refused.clone();
+        let cpu_not_yet: Vec<(String, String)> = units
+            .not_yet
+            .iter()
+            .map(|(k, reason, _)| (k.clone(), reason.clone()))
+            .collect();
         eprintln!(
-            "CORPUS_CPU_ADMISSION package={rel_dir} target={} admitted={:?} refused={:?} not_yet={:?}",
-            target.id,
-            units.units.keys().collect::<Vec<_>>(),
-            units.refused,
-            units.not_yet
+            "CORPUS_CPU_ADMISSION package={rel_dir} target={} admitted={cpu_admitted:?} refused={cpu_refused:?} not_yet={cpu_not_yet:?}",
+            target.id
         );
         // Check Metal target-width admission directly via `metal_refused_kernels`.
         let metal_refused = super::metal_refused_kernels(lowered);
         eprintln!("CORPUS_METAL_REFUSED package={rel_dir} refused={metal_refused:?}");
-    });
-    if let Err(diags) = result {
-        eprintln!("CORPUS_ADMISSION package={rel_dir} lower_err={diags:?}");
-    }
+        CorpusAdmissionSummary {
+            cpu_admitted,
+            cpu_refused,
+            cpu_not_yet,
+            metal_refused,
+        }
+    })
+    .unwrap_or_else(|diags| panic!("lower {rel_dir}: {diags:?}"))
 }
 
 #[test]
 fn corpus_metal_admission_and_msl_inspection() {
-    inspect_corpus_metal_admission("corpus/device/automaton-ring-kir");
-    inspect_corpus_metal_admission("corpus/device/virtual-space-parity");
+    let ring = inspect_corpus_metal_admission("corpus/device/automaton-ring-kir");
+    assert!(
+        !ring.cpu_admitted.is_empty(),
+        "automaton-ring-kir must admit CPU KIR kernels"
+    );
+    assert!(
+        ring.cpu_refused.is_empty(),
+        "automaton-ring-kir unexpected CPU refusals: {:?}",
+        ring.cpu_refused
+    );
+    assert!(
+        ring.cpu_not_yet.is_empty(),
+        "automaton-ring-kir unexpected CPU not_yet: {:?}",
+        ring.cpu_not_yet
+    );
+    assert!(
+        ring.metal_refused.iter().any(|(_, reason)| {
+            reason.contains("ring_init")
+                && reason.contains("i64")
+                && reason.contains("no native Metal lane")
+        }),
+        "automaton-ring-kir must refuse `ring_init` for i64 on Metal, got: {:?}",
+        ring.metal_refused
+    );
+
+    let vspace = inspect_corpus_metal_admission("corpus/device/virtual-space-parity");
+    assert!(
+        !vspace.cpu_admitted.is_empty(),
+        "virtual-space-parity must admit CPU KIR kernels"
+    );
+    assert!(
+        vspace.cpu_refused.is_empty(),
+        "virtual-space-parity unexpected CPU refusals: {:?}",
+        vspace.cpu_refused
+    );
+    assert!(
+        vspace.cpu_not_yet.is_empty(),
+        "virtual-space-parity unexpected CPU not_yet: {:?}",
+        vspace.cpu_not_yet
+    );
+    assert!(
+        vspace.metal_refused.is_empty(),
+        "virtual-space-parity unexpected Metal refusals: {:?}",
+        vspace.metal_refused
+    );
 }
