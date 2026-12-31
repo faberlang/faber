@@ -24,12 +24,14 @@ fn consumer_matches_full_binary_and_repeated_registration() -> Result<(), Box<dy
         c: faber_emit_c::build::corpus_cached_runtime,
         invalidate_c: faber_emit_c::build::corpus_invalidate_pch,
         go: || None,
+        rust_norma: faber_emit_rust::embedded_norma_crate_dir,
     };
     assert!(std::ptr::fn_addr_eq(cache.c, expected.c));
     assert!(std::ptr::fn_addr_eq(
         cache.invalidate_c,
         expected.invalidate_c
     ));
+    assert!(std::ptr::fn_addr_eq(cache.rust_norma, expected.rust_norma));
     faber_bundle::register();
     assert_eq!(faber_emitter_api::registered_targets(), consumer);
     assert!(std::ptr::eq(

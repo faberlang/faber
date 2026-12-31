@@ -71,8 +71,8 @@ pub(crate) struct RustChecker {
     toolchain_id: Option<String>,
     version_sig: Option<String>,
     runtime: RuntimeSource,
-    /// Caches only successful runtime resolutions so transient build errors never poison the worker.
-    cached_runtime: Mutex<Option<RuntimeLibs>>,
+    /// Caches runtime resolution (including the first build error) so subsequent jobs fail fast.
+    cached_runtime: Mutex<Option<Result<RuntimeLibs, String>>>,
 }
 
 impl RustChecker {
@@ -122,18 +122,35 @@ impl RustChecker {
                     .cached_runtime
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
-                if let Some(libs) = guard.as_ref()
-                    && libs.is_valid(need_norma)
-                {
-                    return Ok(Some(libs.clone()));
+                let build_norma = spec.norma_crate_dir.is_some();
+                match guard.as_ref() {
+                    Some(Ok(libs)) if libs.is_valid(need_norma) => {
+                        return Ok(Some(libs.clone()));
+                    }
+                    Some(Ok(libs)) if !build_norma && libs.is_valid(false) => {
+                        return Err("cached runtime `.rlib` artifacts are incomplete".to_owned());
+                    }
+                    Some(Err(err)) => return Err(err.clone()),
+                    _ => {}
                 }
                 let sig = self.version_sig.as_deref().unwrap_or("");
-                let build_norma = spec.norma_crate_dir.is_some();
-                let libs = ensure_cached_runtime(spec, sig, build_norma)?;
+                let libs = match ensure_cached_runtime(spec, sig, build_norma) {
+                    Ok(libs) => libs,
+                    Err(err) => {
+                        *guard = Some(Err(err.clone()));
+                        return Err(err);
+                    }
+                };
                 if !libs.is_valid(need_norma) {
-                    return Err("cached runtime `.rlib` artifacts are incomplete".to_owned());
+                    let err = "cached runtime `.rlib` artifacts are incomplete".to_owned();
+                    if libs.is_valid(false) {
+                        *guard = Some(Ok(libs));
+                    } else {
+                        *guard = Some(Err(err.clone()));
+                    }
+                    return Err(err);
                 }
-                *guard = Some(libs.clone());
+                *guard = Some(Ok(libs.clone()));
                 Ok(Some(libs))
             }
         }

@@ -13,7 +13,7 @@ use faber_leaf::{Arg, Reply};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// First mesh node ID assigned to locally spawned workers (well below bridge `64_999`).
+/// First mesh node ID assigned to locally spawned workers (well below coordinator `65_000` and bridge `65_001`).
 pub(crate) const FIRST_LOCAL_WORKER_NODE_ID: u16 = 100;
 
 /// Kind of worker launched by the coordinator.
@@ -529,8 +529,9 @@ fn push_opt_path(argv: &mut Vec<String>, flag: &str, path: Option<&Path>) {
 }
 
 fn alloc_node_id(next_id: &mut u16, coord_node_id: u16) -> Result<u16, String> {
+    let limit = super::coordinator::COORD_NODE_ID.min(coord_node_id);
     let id = *next_id;
-    if id >= coord_node_id || id == u16::MAX {
+    if id >= limit || id == u16::MAX {
         return Err("exhausted local mesh worker node IDs".to_owned());
     }
     *next_id = id.saturating_add(1);

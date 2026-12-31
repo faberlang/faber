@@ -319,6 +319,7 @@ fn single_file_single_frontend_analysis_and_zero_reanalyses() {
         {
             let basic = calls_for("basic").pop().unwrap();
             assert_eq!(basic.input_kind, "document");
+            assert!(basic.doc_has_hir, "basic document missing +++ sexp hir");
             assert!(basic.doc_has_mir, "basic document missing +++ sexp mir");
         }
     }
@@ -427,6 +428,29 @@ fn multi_file_product_package_uses_build_files_and_marks_single_file_only_na() {
         assert_eq!(o.phase, "not-applicable", "{t}");
         assert!(!compiled.response.artifacts.iter().any(|a| a.target == t));
     }
+    assert!(
+        calls_for("basic").is_empty(),
+        "basic must not be invoked on multi-file packages"
+    );
+
+    // Multi-file package requesting only `basic` short-circuits before view/qualify/MIR lowering.
+    let basic_only_req = make_request(&entry.id, &["basic"]);
+    let basic_only_set = manifest::load_single_manifest(dir.path(), &["basic"])
+        .unwrap_or_else(|e| panic!("manifest load failed: {e}"));
+    let basic_only = compile_case(
+        &basic_only_req,
+        &basic_only_set.cases[0],
+        &CompileStageConfig::new("cpu"),
+    );
+    assert_eq!(basic_only.shared_mir_lowerings, 0);
+    let bo = basic_only
+        .response
+        .outcomes
+        .iter()
+        .find(|o| o.target == "basic")
+        .unwrap();
+    assert!(bo.ok);
+    assert_eq!(bo.phase, "not-applicable");
 }
 
 #[test]

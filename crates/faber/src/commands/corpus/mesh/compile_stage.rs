@@ -499,6 +499,7 @@ pub(super) fn compile_case(
     let mut dispatched_reanalyses: u64 = 0;
 
     // Phase 1: HIR targets (measured to guarantee dispatched_reanalyses == 0).
+    let mut hir_doc_nowiden: Option<Result<String, String>> = None;
     let ((), hir_counts) = analyze::phase_counts::measure(|| {
         fan_out_hir_targets(
             &graph,
@@ -507,6 +508,7 @@ pub(super) fn compile_case(
             req.tier,
             is_multi_file,
             &applicable,
+            &mut hir_doc_nowiden,
             &mut artifacts,
             &mut outcomes,
         );
@@ -529,6 +531,7 @@ pub(super) fn compile_case(
                 req.tier,
                 is_multi_file,
                 &applicable,
+                &mut hir_doc_nowiden,
                 &mut artifacts,
                 &mut outcomes,
                 #[cfg(feature = "lir")]

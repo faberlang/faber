@@ -10,6 +10,7 @@ pub struct RuntimeCache {
     ) -> Option<(PathBuf, Option<PathBuf>)>,
     pub invalidate_c: fn(&Path, &Path),
     pub go: fn() -> Option<PathBuf>,
+    pub rust_norma: fn(&Path) -> Option<PathBuf>,
 }
 
 static PROVIDER: OnceLock<RuntimeCache> = OnceLock::new();

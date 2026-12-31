@@ -26,21 +26,40 @@ use std::time::Instant;
 pub(super) fn fan_out_mir_targets(
     mut graph: AnalyzedProgram,
     lib_cache: Option<radix::program::library::LibraryInterfaceCache>,
-    _canonical_entry: &Path,
-    #[cfg_attr(not(feature = "kir"), allow(unused_variables))] cfg: &Config,
+    canonical_entry: &Path,
+    cfg: &Config,
     tier: Tier,
     is_multi_file: bool,
     applicable: &[&TargetContract],
+    hir_doc_nowiden: &mut Option<Result<String, String>>,
     #[cfg_attr(not(any(feature = "lir", feature = "kir")), allow(unused_variables))]
     artifacts: &mut Vec<TargetArtifactSet>,
     outcomes: &mut Vec<PreJudgedOutcome>,
     #[cfg(feature = "lir")] shared_lir_out: &mut Option<radix_lir::Program>,
 ) -> u64 {
-    let targets: Vec<&TargetContract> = applicable
+    let mut targets: Vec<&TargetContract> = applicable
         .iter()
         .copied()
         .filter(|c| is_mir_or_below_target(&c.target))
         .collect();
+    if is_multi_file {
+        targets.retain(|c| {
+            if c.target == "basic" {
+                outcomes.push(PreJudgedOutcome {
+                    target: c.target.clone(),
+                    ok: true,
+                    phase: "not-applicable".to_owned(),
+                    refusal_class: None,
+                    refusal_feature: None,
+                    diagnostics: "single-file-only target on multi-file package".to_owned(),
+                    timing_ms: 0,
+                });
+                false
+            } else {
+                true
+            }
+        });
+    }
     if targets.is_empty() {
         return 0;
     }
@@ -56,6 +75,21 @@ pub(super) fn fan_out_mir_targets(
             ));
         }
         return 0;
+    }
+    if !is_multi_file && targets.iter().any(|c| c.target == "basic") && hir_doc_nowiden.is_none() {
+        if let Some(entry_key) = graph.entry.as_ref() {
+            let entry_unit = &graph.nodes[entry_key].analysis;
+            let entry_str = canonical_entry.display().to_string();
+            *hir_doc_nowiden = Some(
+                radix::services::prepare_portable_hir_package_document(
+                    &entry_str, entry_unit, cfg, false,
+                )
+                .map(|d| d.text)
+                .map_err(|d| render_case_diagnostics(&d, cfg)),
+            );
+        } else {
+            *hir_doc_nowiden = Some(Err("missing package entry".to_owned()));
+        }
     }
     if let Err(diags) = qualify::qualify_program(&mut graph, &native_cfg) {
         let text = render_case_diagnostics(&diags, &native_cfg);
@@ -99,7 +133,14 @@ pub(super) fn fan_out_mir_targets(
             fan_out_kir_targets(lowered, cfg, tier, &targets, artifacts, outcomes);
             #[cfg(not(feature = "kir"))]
             emit_unavailable_kir_outcomes(&targets, outcomes);
-            fan_out_mir_doc_targets(lowered, tier, is_multi_file, &targets, artifacts, outcomes);
+            fan_out_mir_doc_targets(
+                lowered,
+                tier,
+                hir_doc_nowiden.as_ref(),
+                &targets,
+                artifacts,
+                outcomes,
+            );
         },
     );
     match res {
@@ -159,7 +200,7 @@ fn emit_unavailable_kir_outcomes(
 fn fan_out_mir_doc_targets(
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
     tier: Tier,
-    is_multi_file: bool,
+    hir_doc_nowiden: Option<&Result<String, String>>,
     targets: &[&TargetContract],
     artifacts: &mut Vec<TargetArtifactSet>,
     outcomes: &mut Vec<PreJudgedOutcome>,
@@ -172,21 +213,9 @@ fn fan_out_mir_doc_targets(
     if doc_targets.is_empty() {
         return;
     }
-    let mut mir_doc: Option<Result<String, String>> = None;
+    let mut mir_body: Option<Result<String, String>> = None;
     for name in doc_targets {
         let t0 = Instant::now();
-        if name == "basic" && is_multi_file {
-            outcomes.push(PreJudgedOutcome {
-                target: name.to_owned(),
-                ok: true,
-                phase: "not-applicable".to_owned(),
-                refusal_class: None,
-                refusal_feature: None,
-                diagnostics: "single-file-only target on multi-file package".to_owned(),
-                timing_ms: 0,
-            });
-            continue;
-        }
         let Some(emitter) = faber_emitter_api::get(name) else {
             outcomes.push(outcome_fail(
                 name,
@@ -197,26 +226,47 @@ fn fan_out_mir_doc_targets(
             ));
             continue;
         };
-        let doc = mir_doc.get_or_insert_with(|| {
+        let body = mir_body.get_or_insert_with(|| {
             radix_mir::sexp::serde_codec::encode_arena_document(
                 lowered.validated.program(),
                 lowered.validated.validation(),
             )
-            .map(|body| format!("+++ toml\n\n+++ sexp mir\n{body}\n"))
             .map_err(|err| err.to_string())
         });
-        let doc = match doc {
+        let body = match body {
             Ok(text) => text,
             Err(msg) => {
                 outcomes.push(outcome_from_emit_err(name, "mir", msg, elapsed_ms(t0)));
                 continue;
             }
         };
+        let doc = if name == "basic" {
+            let hir_doc = match hir_doc_nowiden {
+                Some(Ok(text)) => text,
+                Some(Err(msg)) => {
+                    outcomes.push(outcome_from_emit_err(name, "emit", msg, elapsed_ms(t0)));
+                    continue;
+                }
+                None => {
+                    outcomes.push(outcome_fail(
+                        name,
+                        "emit",
+                        None,
+                        "missing portable HIR document for basic target".to_owned(),
+                        elapsed_ms(t0),
+                    ));
+                    continue;
+                }
+            };
+            format!("{}\n\n+++ sexp mir\n{body}\n", hir_doc.trim_end())
+        } else {
+            format!("+++ toml\n\n+++ sexp mir\n{body}\n")
+        };
         match execute_emitter_isolated(
             emitter,
             EmitterRequest {
                 verb: EmitterVerb::Emit,
-                input: EmitterInput::Document(doc),
+                input: EmitterInput::Document(&doc),
                 options: EmitterOptions::default(),
             },
         ) {

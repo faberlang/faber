@@ -303,7 +303,7 @@ fn runtime_libs_wiring_and_ready_cache_reuse() {
 }
 
 #[test]
-fn cache_key_tracks_sibling_manifest_path_dep_and_retries_after_transient_error() {
+fn cache_key_tracks_sibling_manifest_path_dep_and_caches_build_error() {
     let dir = tempfile::tempdir().unwrap();
     let dep = dir.path().join("sibling-dep");
     let rt = dir.path().join("runtime");
@@ -335,12 +335,12 @@ fn cache_key_tracks_sibling_manifest_path_dep_and_retries_after_transient_error(
     let key_after = runtime_cache_key(&spec, &sig).unwrap();
     assert_ne!(key_before, key_after);
 
-    // Transient failure (temporarily missing runtime dir) must not poison RustChecker;
-    // restoring the dir and populating ready.json later recovers cleanly.
+    // First cache build failure is cached in memory so subsequent jobs fail fast
+    // without re-invoking Cargo on every corpus case.
     let rt_bak = dir.path().join("runtime-bak");
     fs::rename(&rt, &rt_bak).unwrap();
     let checker = RustChecker::with_runtime_cache(spec.clone());
-    assert!(checker.resolve_runtime(false).is_err());
+    let first_err = checker.resolve_runtime(false).unwrap_err();
     fs::rename(&rt_bak, &rt).unwrap();
 
     let deps_dir = dir.path().join("deps");
@@ -349,7 +349,7 @@ fn cache_key_tracks_sibling_manifest_path_dep_and_retries_after_transient_error(
     fs::write(&faber_rlib, b"stub").unwrap();
     let libs = RuntimeLibs {
         deps_dir,
-        faber_rlib: faber_rlib.clone(),
+        faber_rlib,
         norma_rlib: None,
         linked_paths: vec![],
         linked_libs: vec![],
@@ -358,8 +358,53 @@ fn cache_key_tracks_sibling_manifest_path_dep_and_retries_after_transient_error(
     fs::create_dir_all(&slot).unwrap();
     fs::write(slot.join("ready.json"), serde_json::to_vec(&libs).unwrap()).unwrap();
 
-    let recovered = checker.resolve_runtime(false).unwrap().unwrap();
-    assert_eq!(recovered.faber_rlib, faber_rlib);
+    let second_err = checker.resolve_runtime(false).unwrap_err();
+    assert_eq!(second_err, first_err);
+}
+
+#[test]
+fn real_cargo_cache_build_without_norma_builds_faber_cleanly() {
+    let dir = tempfile::tempdir().unwrap();
+    let rt = dir.path().join("rt");
+    fs::create_dir_all(rt.join("src")).unwrap();
+    fs::write(
+        rt.join("Cargo.toml"),
+        "[package]\nname = \"faber\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    fs::write(rt.join("src/lib.rs"), "pub fn answer() -> i32 { 42 }\n").unwrap();
+
+    let spec = RuntimeCacheSpec {
+        cache_dir: dir.path().join("cache"),
+        runtime_crate_dir: rt,
+        norma_crate_dir: None,
+        features: vec![],
+    };
+    let checker = RustChecker::with_runtime_cache(spec);
+    let req = text_request(
+        "faber-only",
+        "main.rs",
+        vec![("main.rs", "fn main() { let _ = faber::answer(); }\n")],
+        vec![],
+        30_000,
+    );
+    let resp = checker.check(&req);
+    assert!(
+        resp.ok,
+        "expected faber-only cached check ok, got: {}",
+        resp.diagnostics
+    );
+    assert_eq!(resp.exit_code, Some(0));
+
+    // A Norma-referencing job must fail without poisoning the valid faber cache.
+    let norma_err = checker.resolve_runtime(true).unwrap_err();
+    assert!(norma_err.contains("incomplete"), "got: {norma_err}");
+    let resp2 = checker.check(&req);
+    assert!(
+        resp2.ok,
+        "expected subsequent faber-only check to stay ok, got: {}",
+        resp2.diagnostics
+    );
 }
 
 #[test]

@@ -355,11 +355,12 @@ fn build_checkers(
         if let (Some(dir), Some(root)) = (cache_dir, repo_root.as_deref())
             && root.join("emitters-rs/rust/runtime/rust").is_dir()
         {
-            let norma = root.join("crates/faber-gen-norma");
+            let norma_crate_dir = faber_cli::runtime_cache::provider()
+                .and_then(|p| (p.rust_norma)(&dir.join("rust-norma")));
             runtimes.rust_cache = Some(RuntimeCacheSpec {
                 cache_dir: dir.join("rust-runtime"),
                 runtime_crate_dir: root.join("emitters-rs/rust/runtime/rust"),
-                norma_crate_dir: norma.is_dir().then_some(norma),
+                norma_crate_dir,
                 features: Vec::new(),
             });
         }
@@ -386,11 +387,12 @@ fn build_checkers(
     if rust {
         let c = match (cache_dir, repo_root.as_deref()) {
             (Some(dir), Some(root)) if root.join("emitters-rs/rust/runtime/rust").is_dir() => {
-                let norma = root.join("crates/faber-gen-norma");
+                let norma_crate_dir = faber_cli::runtime_cache::provider()
+                    .and_then(|p| (p.rust_norma)(&dir.join("rust-norma")));
                 RustChecker::with_runtime_cache(RuntimeCacheSpec {
                     cache_dir: dir.join("rust-runtime"),
                     runtime_crate_dir: root.join("emitters-rs/rust/runtime/rust"),
-                    norma_crate_dir: norma.is_dir().then_some(norma),
+                    norma_crate_dir,
                     features: Vec::new(),
                 })
             }

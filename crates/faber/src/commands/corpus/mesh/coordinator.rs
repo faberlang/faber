@@ -35,7 +35,9 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 pub(crate) const COORD_NODE_ID: u16 = 65_000;
-pub(crate) const LOCAL_BRIDGE_NODE_ID: u16 = 64_999;
+/// Strictly greater than [`COORD_NODE_ID`] so `coord (65_000) -> bridge (65_001)` satisfies the
+/// non-WS `dialer < listener` tie-breaker while local workers (`100..64_999`) also stay below it.
+pub(crate) const LOCAL_BRIDGE_NODE_ID: u16 = 65_001;
 const MAX_BATCH: usize = 64;
 const DEFAULT_MAX_COMPILE_RESPAWNS: u32 = 3;
 const IDLE_TICK: Duration = Duration::from_millis(50);
