@@ -255,6 +255,9 @@ impl Validator<'_, '_> {
         ) || radix_types::space_mapping::is_direct_relation_ref(
             &space_ref,
             self.context.types.as_table(),
+        ) || radix_types::space_mapping::is_product_binder_ref(
+            &space_ref,
+            self.context.types.as_table(),
         ) {
             self.validate_mapping_point_aggregate(scope, items, span);
             return;

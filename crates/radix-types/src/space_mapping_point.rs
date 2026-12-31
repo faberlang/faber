@@ -301,6 +301,114 @@ pub fn relation_contains_pair(
     Ok(output_ordinal(&pair_count, &two, ordinal, &pair)? == SpaceCount::ONE)
 }
 
+/// Test a mixed-radix section ordinal without expanding the full product cardinality.
+///
+/// An empty base (`radices` empty) has exactly one section (ordinal `0`).
+/// Any empty fiber (`radix == 0`) yields zero sections regardless of other fibers.
+#[must_use]
+pub fn section_contains_ordinal(radices: &[SpaceCount], ordinal: &SpaceCount) -> bool {
+    if radices.iter().any(|radix| *radix == SpaceCount::ZERO) {
+        return false;
+    }
+    let mut product = SpaceCount::ONE;
+    for radix in radices {
+        let Some(next) = capped_product(&product, radix, ordinal) else {
+            return true;
+        };
+        product = next;
+    }
+    ordinal < &product
+}
+
+/// Read the fiber output ordinal at `input` from a mixed-radix section ordinal.
+///
+/// The last base member changes fastest, matching [`output_ordinal`]. Products of
+/// trailing radices are capped at `ordinal`, so small ordinals never materialize
+/// the full section cardinality.
+///
+/// # Errors
+/// Returns [`MappingPointError::MappingOutOfBounds`] if `ordinal` is outside the
+/// section space (including when any fiber is empty), or
+/// [`MappingPointError::InputOutOfBounds`] if `input >= radices.len()`.
+pub fn section_output_ordinal(
+    radices: &[SpaceCount],
+    ordinal: &SpaceCount,
+    input: usize,
+) -> Result<SpaceCount, MappingPointError> {
+    if !section_contains_ordinal(radices, ordinal) {
+        return Err(MappingPointError::MappingOutOfBounds);
+    }
+    let radix = radices
+        .get(input)
+        .ok_or(MappingPointError::InputOutOfBounds)?;
+    let mut suffix = SpaceCount::ONE;
+    for trailing in &radices[input + 1..] {
+        let Some(next) = capped_product(&suffix, trailing, ordinal) else {
+            return Ok(SpaceCount::ZERO);
+        };
+        suffix = next;
+    }
+    let (quotient, _) = ordinal
+        .div_rem(&suffix)
+        .ok_or(MappingPointError::MappingOutOfBounds)?;
+    let (_, digit) = quotient
+        .div_rem(radix)
+        .ok_or(MappingPointError::MappingOutOfBounds)?;
+    Ok(digit)
+}
+
+/// Encode per-base fiber ordinals into a mixed-radix section ordinal.
+///
+/// The last base member changes fastest: for radices `[2, 3, 4]`, digits
+/// `(1, 2, 3)` encode to `((1 * 3) + 2) * 4 + 3 = 23`. Empty `radices` and
+/// `digits` encode the unique empty section as `0`.
+///
+/// # Errors
+/// Returns [`MappingPointError::InputOutOfBounds`] if `digits.len() != radices.len()`
+/// or any digit is not strictly smaller than its corresponding fiber radix
+/// (including any empty fiber of radix `0`).
+pub fn section_encode_ordinal(
+    radices: &[SpaceCount],
+    digits: &[SpaceCount],
+) -> Result<SpaceCount, MappingPointError> {
+    if digits.len() != radices.len() {
+        return Err(MappingPointError::InputOutOfBounds);
+    }
+    let mut ordinal = SpaceCount::ZERO;
+    for (radix, digit) in radices.iter().zip(digits) {
+        if digit >= radix {
+            return Err(MappingPointError::InputOutOfBounds);
+        }
+        ordinal = &(&ordinal * radix) + digit;
+    }
+    Ok(ordinal)
+}
+
+/// Decode a mixed-radix section ordinal into all per-base fiber ordinals.
+///
+/// # Errors
+/// Returns [`MappingPointError::MappingOutOfBounds`] if `ordinal` is outside the
+/// section space (including when any fiber is empty).
+pub fn section_decode_digits(
+    radices: &[SpaceCount],
+    ordinal: &SpaceCount,
+) -> Result<Vec<SpaceCount>, MappingPointError> {
+    if !section_contains_ordinal(radices, ordinal) {
+        return Err(MappingPointError::MappingOutOfBounds);
+    }
+    let mut digits = Vec::with_capacity(radices.len());
+    let mut remaining = ordinal.clone();
+    for radix in radices.iter().rev() {
+        let (quotient, digit) = remaining
+            .div_rem(radix)
+            .ok_or(MappingPointError::MappingOutOfBounds)?;
+        digits.push(digit);
+        remaining = quotient;
+    }
+    digits.reverse();
+    Ok(digits)
+}
+
 // Return None exactly when the power exceeds limit. Each intermediate stays at
 // most limit (apart from one bounded multiplication), even for huge exponents.
 fn power_at_most(

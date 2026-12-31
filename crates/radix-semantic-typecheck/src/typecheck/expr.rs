@@ -324,6 +324,9 @@ fn itera_apud_coordinates(
             if types.space_mapping(*def_id).is_some()
                 || types.space_dependent_domain(*def_id).is_some()
                 || types.space_family(*def_id).is_some()
+                || types
+                    .space_binder(*def_id)
+                    .is_some_and(|spec| spec.op == radix_syntax::SpaceBinderOp::Product)
             {
                 return if has_coordinates {
                     IteraApud::RequiresIndexed
@@ -2501,6 +2504,21 @@ impl TypeChecker<'_> {
         {
             self.types
                 .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
+        }
+        if let Type::Space(id) = self.types.get(dispatch_ty).clone()
+            && let Some(spec) = self.types.space_binder(id)
+        {
+            if spec.op == radix_syntax::SpaceBinderOp::Product && self.host_bound_space_supported()
+            {
+                self.types
+                    .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
+            } else {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::SpaceBinderLiveUnsupported,
+                    iter.span,
+                );
+            }
         }
 
         // Array loop binders lower to numeric projections of a hidden element.

@@ -3758,6 +3758,275 @@ impl FunctionBuilder<'_> {
         self.switch_to(done);
         Some(())
     }
+
+    pub(in crate::lower) fn section_layout_checked(
+        &mut self,
+        space: &radix_types::SpaceRef,
+        span: Span,
+    ) -> Option<radix_types::space_mapping::SectionLayout> {
+        match radix_types::space_mapping::section_layout_readonly(space, self.types) {
+            Ok(Some(layout)) => Some(layout),
+            Err(radix_types::space_mapping::MappingCountError::BudgetExceeded) => {
+                self.errors
+                    .push(MirError::not_yet(span, "section fiber count exceeds host budget"));
+                None
+            }
+            Ok(None) | Err(_) => {
+                self.errors.push(MirError::not_yet(
+                    span,
+                    "section operation requires resolved finite fiber counts",
+                ));
+                None
+            }
+        }
+    }
+
+    fn section_host_layout_u64(
+        &mut self,
+        space: &radix_types::SpaceRef,
+        span: Span,
+    ) -> Option<(radix_types::space_mapping::SectionLayout, u64)> {
+        let layout = self.section_layout_checked(space, span)?;
+        let Some(total) = layout.total_count_u64() else {
+            self.errors
+                .push(MirError::not_yet(span, "section cardinality exceeds host u64 limit"));
+            return None;
+        };
+        Some((layout, total))
+    }
+
+    fn section_check_ordinal(&mut self, ordinal: MirOperand, total: u64, span: Span) -> Option<()> {
+        let inf = self.mapping_inf()?;
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let zero = self.mapping_constant(&SpaceCount::ZERO, inf, span);
+        let limit = self.mapping_constant(&SpaceCount::from(u128::from(total)), inf, span);
+        let check_upper = self.fresh_block(span);
+        let trap = self.fresh_block(span);
+        let done = self.fresh_block(span);
+        let nonneg = self.binary_temp(MirBinOp::GtEq, ordinal.clone(), zero, bool_ty, span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: nonneg, then_block: check_upper, else_block: trap },
+            span,
+        );
+        self.switch_to(check_upper);
+        let in_bounds = self.binary_temp(MirBinOp::Lt, ordinal, limit, bool_ty, span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: in_bounds, then_block: done, else_block: trap },
+            span,
+        );
+        self.switch_to(trap);
+        self.mapping_trap(span);
+        self.switch_to(done);
+        Some(())
+    }
+
+    /// Lower `P[k]` for a bounded dependent product / section binder (`∏`).
+    pub(super) fn lower_section_lookup(
+        &mut self,
+        space: &radix_types::SpaceRef,
+        index: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        if self.is_device_lowering() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "device section point lookup"));
+            return None;
+        }
+        let (_, total) = self.section_host_layout_u64(space, expr.span)?;
+        let inf = self.mapping_inf()?;
+        let source_ty = self.expr_ty(index)?;
+        let value = self.lower_expr_value(index)?;
+        let value = self.assign_temp(MirValueKind::Operand(value), source_ty, index.span);
+        let ordinal = self.convert_space_operand(value, source_ty.semantic_id(), inf, index.span)?;
+        let ordinal = self.assign_temp(MirValueKind::Operand(ordinal), inf, expr.span);
+        self.section_check_ordinal(ordinal.clone(), total, expr.span)?;
+        let point_ty = self.expr_ty(expr)?;
+        Some(self.mapping_construct(ordinal, point_ty, expr.span))
+    }
+
+    /// Extract the mixed-radix fiber digit at `key_ord` using last-base-member-fastest order.
+    fn lower_section_digit(
+        &mut self,
+        payload: MirOperand,
+        key_ord: MirOperand,
+        radices: &[SpaceCount],
+        suffixes: &[u64],
+        span: Span,
+    ) -> Option<MirOperand> {
+        let inf = self.mapping_inf()?;
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let zero = self.mapping_constant(&SpaceCount::ZERO, inf, span);
+        let k_const = self.mapping_constant(&SpaceCount::from(radices.len() as u128), inf, span);
+        let check_upper = self.fresh_block(span);
+        let trap = self.fresh_block(span);
+        let dispatch = self.fresh_block(span);
+        let nonneg = self.binary_temp(MirBinOp::GtEq, key_ord.clone(), zero.clone(), boolean, span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: nonneg, then_block: check_upper, else_block: trap },
+            span,
+        );
+        self.switch_to(check_upper);
+        let in_range = self.binary_temp(MirBinOp::Lt, key_ord.clone(), k_const, boolean, span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: in_range, then_block: dispatch, else_block: trap },
+            span,
+        );
+        self.switch_to(trap);
+        self.mapping_trap(span);
+        self.switch_to(dispatch);
+        // Singleton fibers (`radix == 1`) always yield digit 0; with total <= u64::MAX,
+        // at most 64 fibers have `radix > 1`.
+        let digit_local = self.alloc_point_coord_local(inf, zero, span);
+        let done = self.fresh_block(span);
+        for (idx, (radix, &suffix)) in radices.iter().zip(suffixes).enumerate() {
+            if *radix <= SpaceCount::ONE {
+                continue;
+            }
+            let hit = self.fresh_block(span);
+            let miss = self.fresh_block(span);
+            let idx_const = self.mapping_constant(&SpaceCount::from(idx as u128), inf, span);
+            let matches = self.binary_temp(MirBinOp::Eq, key_ord.clone(), idx_const, boolean, span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: matches, then_block: hit, else_block: miss },
+                span,
+            );
+            self.switch_to(hit);
+            let shifted = if suffix == 1 {
+                payload.clone()
+            } else {
+                let suffix_const = self.mapping_constant(&SpaceCount::from(u128::from(suffix)), inf, span);
+                self.binary_temp(MirBinOp::Div, payload.clone(), suffix_const, inf, span)
+            };
+            let radix_const = self.mapping_constant(radix, inf, span);
+            let digit = self.binary_temp(MirBinOp::Mod, shifted, radix_const, inf, span);
+            self.assign(MirPlace::local(digit_local), digit, inf, span);
+            self.terminate_current(MirTerminatorKind::Goto(done), span);
+            self.switch_to(miss);
+        }
+        self.terminate_current(MirTerminatorKind::Goto(done), span);
+        self.switch_to(done);
+        Some(MirOperand::Place(MirPlace::local(digit_local)))
+    }
+
+    fn lower_section_base_key_ordinal(
+        &mut self,
+        base_domain: &radix_types::SpaceRef,
+        value: MirOperand,
+        key_ty: MirType,
+        span: Span,
+    ) -> Option<MirOperand> {
+        if radix_types::space_mapping::is_mapping_ref(base_domain, self.types)
+            || is_direct_relation_ref(base_domain, self.types)
+        {
+            return self.lower_mapping_ordinal_operand(value, key_ty, span);
+        }
+        let Ok(Some(spec)) = self.types.resolve_space_ref_domain_readonly(base_domain) else {
+            self.errors
+                .push(MirError::not_yet(span, "section key requires a resolved base space domain"));
+            return None;
+        };
+        self.lower_space_member_ordinal_operand(&spec, value, key_ty, span)
+    }
+
+    fn lower_section_fiber_point(
+        &mut self,
+        body_fiber: &radix_types::SpaceBinderFiber,
+        key_local: MirLocalId,
+        key_ty: MirType,
+        digit: MirOperand,
+        result_ty: MirType,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let inf = self.mapping_inf()?;
+        match body_fiber {
+            radix_types::SpaceBinderFiber::Constant(fiber_ref) => {
+                if radix_types::space_mapping::is_mapping_ref(fiber_ref, self.types)
+                    || is_direct_relation_ref(fiber_ref, self.types)
+                {
+                    return Some(self.mapping_construct(digit, result_ty, span));
+                }
+                let Ok(Some(spec)) = self.types.resolve_space_ref_domain_readonly(fiber_ref) else {
+                    self.errors.push(MirError::not_yet(
+                        span,
+                        "section application requires a resolved constant fiber domain",
+                    ));
+                    return None;
+                };
+                self.lower_space_lookup_operand(&spec, digit, inf, result_ty, span)
+            }
+            radix_types::SpaceBinderFiber::ConstantDomain { domain, .. } => {
+                self.lower_space_lookup_operand(domain, digit, inf, result_ty, span)
+            }
+            radix_types::SpaceBinderFiber::Family {
+                dependent_domain: Some(dep_spec),
+                binder_param_def_id: Some(param_def_id),
+                ..
+            } => {
+                let mut env = FxHashMap::default();
+                env.insert(*param_def_id, (key_local, key_ty.semantic_id()));
+                self.lower_dependent_spec_lookup(dep_spec, env, digit, inf, result_ty, span)
+            }
+            _ => {
+                self.errors
+                    .push(MirError::not_yet(span, "unsupported section fiber"));
+                None
+            }
+        }
+    }
+
+    /// Lower `s(b)` for a bounded dependent product section (`∏`) using the mixed-radix host codec.
+    pub(super) fn lower_section_application(
+        &mut self,
+        callee: &HirExpression,
+        args: &[HirCallArg],
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        if self.is_device_lowering() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "device section application"));
+            return None;
+        }
+        let callee_ty = self.expr_ty(callee)?;
+        let Type::Point(space) = self.normalized_type(callee_ty.semantic_id()).clone() else {
+            return None;
+        };
+        let (layout, total) = self.section_host_layout_u64(&space, expr.span)?;
+        let [key_arg] = args else {
+            self.errors
+                .push(MirError::validation(expr.span, "section application arity mismatch"));
+            return None;
+        };
+        if layout.radices.is_empty() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "application of empty section base"));
+            return None;
+        }
+        if total == 0 {
+            self.errors
+                .push(MirError::not_yet(expr.span, "application of empty section product"));
+            return None;
+        }
+        let Some(suffixes) = layout.suffix_products_u64() else {
+            self.errors
+                .push(MirError::not_yet(expr.span, "section cardinality exceeds host u64 limit"));
+            return None;
+        };
+        let section_val = self.lower_expr_value(callee)?;
+        let payload = self.relation_indexed_payload(section_val, callee_ty, expr.span);
+        self.section_check_ordinal(payload.clone(), total, expr.span)?;
+        let key_ty = self.expr_ty(&key_arg.expr)?;
+        let key_val = self.lower_expr_value(&key_arg.expr)?;
+        let key_local = self.alloc_point_coord_local(key_ty, key_val, key_arg.expr.span);
+        let key_ord = self.lower_section_base_key_ordinal(
+            &layout.base_domain,
+            MirOperand::Place(MirPlace::local(key_local)),
+            key_ty,
+            key_arg.expr.span,
+        )?;
+        let digit = self.lower_section_digit(payload, key_ord, &layout.radices, &suffixes, expr.span)?;
+        let result_ty = self.expr_ty(expr)?;
+        self.lower_section_fiber_point(&layout.body_fiber, key_local, key_ty, digit, result_ty, expr.span)
+    }
 }
 
 #[cfg(test)]
@@ -3767,6 +4036,10 @@ mod relation_fiber_test;
 #[cfg(test)]
 #[path = "relation_pairs_test.rs"]
 mod relation_pairs_test;
+
+#[cfg(test)]
+#[path = "space_section_test.rs"]
+mod space_section_test;
 
 #[derive(Clone, Copy)]
 enum ClosureLeaf {

@@ -1180,8 +1180,32 @@ pub(super) fn check_intrinsic_method_call(
             return Some(checker.error_type);
         }
     }
-    if matches!(checker.types.get(payload_ty), Type::Space(id) if checker.types.space_binder(*id).is_some())
-        && entry.faber_name != "longitudo"
+    if let Type::Space(id) = checker.types.get(payload_ty).clone()
+        && let Some(spec) = checker.types.space_binder(id)
+    {
+        let allowed = match entry.faber_name {
+            "longitudo" => true,
+            "ordinalis" => {
+                spec.op == radix_syntax::SpaceBinderOp::Product
+                    && checker.host_bound_space_supported()
+            }
+            _ => false,
+        };
+        if !allowed {
+            checker.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SpaceBinderLiveUnsupported,
+                span,
+            );
+            checker.typecheck_call_arg_exprs(args);
+            return Some(checker.error_type);
+        }
+    }
+    if let Type::Point(space_ref) = checker.types.get(payload_ty).clone()
+        && radix_types::space_mapping::is_product_binder_ref(&space_ref, checker.types)
+        && (entry.receiver != IntrinsicReceiver::Point
+            || entry.faber_name != "ordinalis"
+            || !checker.host_bound_space_supported())
     {
         checker.error_id(
             SemanticErrorKind::TypeMismatch,
@@ -3896,7 +3920,11 @@ fn resolve_return_type(
                 && entry.faber_name == "ordinalis"
                 && let Some(Type::Space(id)) = ctx.receiver_ty.map(|ty| checker.types.get(ty))
                 && (checker.types.space_mapping(*id).is_some()
-                    || checker.types.space_relation(*id).is_some())
+                    || checker.types.space_relation(*id).is_some()
+                    || checker
+                        .types
+                        .space_binder(*id)
+                        .is_some_and(|spec| spec.op == radix_syntax::SpaceBinderOp::Product))
             {
                 let id = *id;
                 return mapping_ordinal_return_type(checker, &radix_types::SpaceRef::Named(id));
@@ -3908,6 +3936,7 @@ fn resolve_return_type(
             {
                 if radix_types::space_mapping::is_mapping_ref(&space_ref, checker.types)
                     || radix_types::space_mapping::is_direct_relation_ref(&space_ref, checker.types)
+                    || radix_types::space_mapping::is_product_binder_ref(&space_ref, checker.types)
                 {
                     return mapping_ordinal_return_type(checker, &space_ref);
                 }

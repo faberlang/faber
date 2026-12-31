@@ -61,10 +61,11 @@ pub(crate) fn is_mapping_space_ref(types: &TypeTable, space: &SpaceRef) -> bool 
     }
 }
 
-/// Mapping and binary relation points carry an internal tag and arbitrary-precision ordinal, not axes.
+/// Mapping, binary relation, and dependent product section points carry an internal tag and arbitrary-precision ordinal, not axes.
 pub(crate) fn is_compact_point_space_ref(types: &TypeTable, space: &SpaceRef) -> bool {
     is_mapping_space_ref(types, space)
         || radix_types::space_mapping::is_direct_relation_ref(space, types)
+        || radix_types::space_mapping::is_product_binder_ref(space, types)
 }
 
 pub(crate) fn mapping_point_fields(types: &TypeTable) -> Option<[TypeId; 2]> {
