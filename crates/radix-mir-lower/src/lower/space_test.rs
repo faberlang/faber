@@ -4119,3 +4119,26 @@ fn holds(point<Rel> r, point<Left> a, point<Right> b) → bool {
         "expected MirError::not_yet for relation application, got: {err:?}"
     );
 }
+
+#[test]
+fn writable_field_assignment_refuses_mir_lowering_without_index_projection() {
+    let source = r#"
+space Worker { axis u32 id ∈ [10, 20, 30] }
+fn write_field(mut field<Worker, f32> op, point<Worker> p, f32 v) {
+    op[p] ← v
+}
+"#;
+    let err = try_lower_source_to_mir(source, crate::lower::MirLoweringOptions::default())
+        .expect_err("writable field assignment must refuse MIR lowering before #4442");
+    assert!(
+        err.iter().any(|e| {
+            e.message == "unsupported MIR lowering: domain-indexed field access lowering is not implemented yet"
+                && e.issue.starts_with("unsupported_mir_lowering_")
+        }),
+        "expected MirError::unsupported for domain-indexed field access lowering, got: {err:?}"
+    );
+    assert!(
+        !err.iter().any(|e| e.message.contains("index projection")),
+        "writable field assignment must not fall through to raw index projection: {err:?}"
+    );
+}

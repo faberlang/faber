@@ -43,6 +43,26 @@ pub struct PointStoreObligation {
     pub span: Span,
 }
 
+/// Checked domain-to-layout translation fact for a field index read or write.
+///
+/// Keyed by the enclosing `HirExpressionKind::Index` expression's `HirId`.
+/// Preserves the key domain, receiving field domain, static layout, write flag,
+/// and statically translated [`radix_types::FieldAddress`] when key coordinates
+/// are known at compile time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldAccessFact {
+    /// Static domain carried by the key expression (`point<key_domain>`).
+    pub key_domain: SpaceRef,
+    /// Receiving field domain (`field<field_domain, T, via layout>`).
+    pub field_domain: SpaceRef,
+    /// Backing layout of the field.
+    pub layout: radix_types::FieldLayout,
+    /// `true` when this index expression is an assignment place (write).
+    pub is_write: bool,
+    /// Statically translated target address inside `field_domain`, when known.
+    pub translated_address: Option<radix_types::FieldAddress>,
+}
+
 /// Equality required between two dimension expressions at a runtime boundary.
 ///
 /// Both IDs must belong to the accompanying type table's index arena. This is an obligation,
@@ -166,4 +186,9 @@ pub struct ShapeObligationTable {
     /// Not yet serialized in the portable `radix-hir-fhir` wire schema (persistence
     /// tracked in `#4410`); wire decode leaves this empty.
     pub point_membership_checks: FxHashMap<HirId, PointStoreObligation>,
+    /// Checked field indexing/write translation facts keyed by the `Index`
+    /// expression's `HirId` (`#4441`).
+    ///
+    /// Consumed by field lowering (`#4442`); wire decode leaves this empty.
+    pub field_accesses: FxHashMap<HirId, FieldAccessFact>,
 }

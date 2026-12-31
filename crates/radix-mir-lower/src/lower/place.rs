@@ -468,6 +468,16 @@ impl FunctionBuilder<'_> {
         {
             return self.lower_space_lookup(object, index, expr);
         }
+        if object
+            .ty
+            .is_some_and(|ty| matches!(self.normalized_type(self.types.peel_access_marker(ty).1), Type::Field { .. }))
+        {
+            self.errors.push(MirError::unsupported(
+                expr.span,
+                "domain-indexed field access lowering is not implemented yet",
+            ));
+            return None;
+        }
         let object_is_coordinate = object
             .ty
             .is_some_and(|ty| radix_semantic_core::tensor_bracket::is_coordinate_bracket_receiver(self.types, ty));
@@ -1821,6 +1831,15 @@ impl FunctionBuilder<'_> {
                     let ty = self.expr_ty(expr)?;
                     let value = self.lower_space_lookup(object, index, expr)?;
                     return Some(self.materialize_operand_place(value, ty, expr.span));
+                }
+                if object.ty.is_some_and(|ty| {
+                    matches!(self.normalized_type(self.types.peel_access_marker(ty).1), Type::Field { .. })
+                }) {
+                    self.errors.push(MirError::unsupported(
+                        expr.span,
+                        "domain-indexed field access lowering is not implemented yet",
+                    ));
+                    return None;
                 }
                 if self.is_tensor_window(expr) {
                     let value = self.lower_index(object, index, expr)?;

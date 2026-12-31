@@ -188,8 +188,10 @@ impl BorrowChecker<'_> {
                 }
                 _ => {
                     return Some(
-                        matches!(self.types.get(inner), Type::Tensor(_, _))
-                            || self.field_type_is_shared(ty),
+                        matches!(
+                            self.types.get(inner),
+                            Type::Tensor(_, _) | Type::Field { .. }
+                        ) || self.field_type_is_shared(ty),
                     );
                 }
             }

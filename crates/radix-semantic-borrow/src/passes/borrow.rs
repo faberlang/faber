@@ -412,7 +412,10 @@ impl<'a> BorrowChecker<'a> {
                         .map(|field| RecordField {
                             name: field.name,
                             ty: field.ty,
-                            tensor: matches!(self.types.get(field.ty), Type::Tensor(_, _)),
+                            tensor: matches!(
+                                self.types.get(field.ty),
+                                Type::Tensor(_, _) | Type::Field { .. }
+                            ),
                             mutable: field.modifier == Some(radix_syntax::FieldModifier::Mut)
                                 || self.types.is_mut_view(field.ty),
                         })
@@ -462,7 +465,10 @@ impl<'a> BorrowChecker<'a> {
                     .map(|field| RecordField {
                         name: field.name,
                         ty: field.ty,
-                        tensor: matches!(self.types.get(field.ty), Type::Tensor(_, _)),
+                        tensor: matches!(
+                            self.types.get(field.ty),
+                            Type::Tensor(_, _) | Type::Field { .. }
+                        ),
                         mutable: field.modifier == Some(radix_syntax::FieldModifier::Mut)
                             || self.types.is_mut_view(field.ty),
                     })
@@ -574,7 +580,10 @@ impl<'a> BorrowChecker<'a> {
                 .bindings
                 .set_flag(param.def_id, BindingFlags::UNMARKED_PARAM);
             self.own.note_unmarked_param(param.def_id);
-            if matches!(self.types.get(inner), Type::Tensor(_, _)) {
+            if matches!(
+                self.types.get(inner),
+                Type::Tensor(_, _) | Type::Field { .. }
+            ) {
                 self.body
                     .bindings
                     .set_flag(param.def_id, BindingFlags::NONMUT_TENSOR_PARAM);

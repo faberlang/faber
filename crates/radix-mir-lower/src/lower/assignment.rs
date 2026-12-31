@@ -361,6 +361,15 @@ impl FunctionBuilder<'_> {
                 Some((place, ty))
             }
             HirExpressionKind::Index(object, index) => {
+                if object.ty.is_some_and(|ty| {
+                    matches!(self.normalized_type(self.types.peel_access_marker(ty).1), Type::Field { .. })
+                }) {
+                    self.errors.push(MirError::unsupported(
+                        expr.span,
+                        "domain-indexed field access lowering is not implemented yet",
+                    ));
+                    return None;
+                }
                 // A device kernel slice target composes into its base, so use the shared
                 // projectable path rather than projecting the slice expression again.
                 if self.is_device_kernel_entry_lowering() && self.device_range_bracket_receiver(object).is_some() {

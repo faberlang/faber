@@ -8900,6 +8900,18 @@ help = "praebe vinculum immutabile quod parametro testis et dominio familiae dec
 message = "valor familiae spatiorum ambitum testis immutabilis sui effugit"
 help = "tene valorem intra ambitum testis aut redde eum sub parametro a vocante possesso"
 
+[diagnostics.E2055]
+message = "clavis agri debet esse punctum"
+help = "indica agrum per `punctum<D>` ad `{spatium}` vel subspatium probatum pertinens"
+
+[diagnostics.E2056]
+message = "dominium clavis `{key}` cum dominio agri `{spatium}` non congruit"
+help = "utere puncto ex `{spatium}` vel subspatio probato potius quam dominio alieno aut discrepante"
+
+[diagnostics.E2057]
+message = "probari non potest clavem ex `{key}` ad dominium agri `{spatium}` pertinere"
+help = "converte vel coarta clavem ad subspatium probatum ex `{spatium}` antequam agrum indicas"
+
 [diagnostics.E2008]
 message = "typus exitus invalidus `{ty}` pro methodo `{spatium}` `{method}`"
 help = "redde typum valoris concretum ut `{magnitudo}`, integrum, fractum, bivalens, aut textum"

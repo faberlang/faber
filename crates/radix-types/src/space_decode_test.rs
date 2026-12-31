@@ -2374,3 +2374,202 @@ fn wide_extent_layout_round_trips_small_ring_and_224_bit_mapping_products() {
     assert_eq!(resolved.capacity, cap);
     assert!(resolved.try_to_dense().is_none());
 }
+
+#[test]
+fn field_translation_maps_subset_ordinal_and_preserves_nested_domains() {
+    use crate::space::{FieldAddress, FieldTranslateError, MemberOrdinal, SpacePointValue};
+    use crate::{FieldLayout, SpaceRef, USER_DEF_ID_BASE};
+
+    let mut types = TypeTable::new();
+    let u_ty = types.primitive(Primitive::Unsigned);
+    let id_sym = Symbol(700);
+    let who_sym = Symbol(701);
+
+    let worker_def = DefId(USER_DEF_ID_BASE + 900);
+    let worker_ref = SpaceRef::Named(worker_def);
+    let worker_pt = types.point(worker_ref.clone());
+    let worker_spec = SpaceDomainSpec {
+        space_def_id: worker_def,
+        type_param_names: Vec::new(),
+        axes: vec![SpaceAxisSpec {
+            def_id: DefId(USER_DEF_ID_BASE + 901),
+            origin: None,
+            name: id_sym,
+            order: 0,
+            ty: u_ty,
+            domain: SpaceAxisDomain::Values(vec![
+                SpaceAxisValue::Int(10),
+                SpaceAxisValue::Int(20),
+                SpaceAxisValue::Int(30),
+            ]),
+            extent: types.intern_index(IndexExpr::Literal(3)),
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    types.register_space_domain(worker_def, worker_spec.clone());
+
+    let senior_def = DefId(USER_DEF_ID_BASE + 902);
+    let senior_ref = SpaceRef::Named(senior_def);
+    let mut senior_spec = worker_spec.clone();
+    senior_spec.space_def_id = senior_def;
+    senior_spec.predicate = SpacePredicateExpr::Binary {
+        op: SpacePredicateBinOp::NotEq,
+        lhs: Box::new(SpacePredicateExpr::Axis(0)),
+        rhs: Box::new(SpacePredicateExpr::Value(SpaceAxisValue::Int(20))),
+    };
+    types.register_space_domain(senior_def, senior_spec.clone());
+
+    // Equal-sized distinct domain with identical coordinate values [10, 20, 30].
+    let other_def = DefId(USER_DEF_ID_BASE + 903);
+    let other_ref = SpaceRef::Named(other_def);
+    let mut other_spec = worker_spec.clone();
+    other_spec.space_def_id = other_def;
+    other_spec.axes[0].def_id = DefId(USER_DEF_ID_BASE + 904);
+    types.register_space_domain(other_def, other_spec);
+
+    // Filtered subdomain local ordinal 1 (id = 30) translates to parent position 2, never 1.
+    assert_eq!(
+        types.translate_field_key_ordinal(
+            &senior_ref,
+            MemberOrdinal(0),
+            &worker_ref,
+            FieldLayout::Compact,
+        ),
+        Ok(FieldAddress::CompactOrdinal(MemberOrdinal(0)))
+    );
+    assert_eq!(
+        types.translate_field_key_ordinal(
+            &senior_ref,
+            MemberOrdinal(1),
+            &worker_ref,
+            FieldLayout::Compact,
+        ),
+        Ok(FieldAddress::CompactOrdinal(MemberOrdinal(2)))
+    );
+    assert_eq!(
+        types.translate_field_key_ordinal(
+            &senior_ref,
+            MemberOrdinal(1),
+            &worker_ref,
+            FieldLayout::Masked,
+        ),
+        Ok(FieldAddress::MaskedPosition {
+            dense_position: DensePosition(2),
+            axis_indices: vec![2],
+        })
+    );
+
+    // Excluded member (id = 20) and out-of-range local ordinal (2) are rejected.
+    assert_eq!(
+        types.translate_field_coords(
+            &senior_ref,
+            &[SpaceAxisValue::Int(20)],
+            &worker_ref,
+            FieldLayout::Compact,
+        ),
+        Err(FieldTranslateError::InvalidMembership)
+    );
+    assert_eq!(
+        types.translate_field_key_ordinal(
+            &senior_ref,
+            MemberOrdinal(2),
+            &worker_ref,
+            FieldLayout::Compact,
+        ),
+        Err(FieldTranslateError::InvalidMembership)
+    );
+
+    // Same-sized unrelated domain is rejected as IncompatibleDomain.
+    assert_eq!(
+        types.prove_field_key_domain(&other_ref, &worker_ref),
+        Err(FieldTranslateError::IncompatibleDomain)
+    );
+    assert_eq!(
+        types.translate_field_key_ordinal(
+            &other_ref,
+            MemberOrdinal(1),
+            &worker_ref,
+            FieldLayout::Compact,
+        ),
+        Err(FieldTranslateError::IncompatibleDomain)
+    );
+
+    // Compatible parent-to-subset transport without proof is rejected as UnprovedTransport.
+    assert_eq!(
+        types.prove_field_key_domain(&worker_ref, &senior_ref),
+        Err(FieldTranslateError::UnprovedTransport)
+    );
+
+    // Nested axis carrying a point<Worker> coordinate preserves its original domain.
+    let outer_def = DefId(USER_DEF_ID_BASE + 905);
+    let outer_ref = SpaceRef::Named(outer_def);
+    let outer_spec = SpaceDomainSpec {
+        space_def_id: outer_def,
+        type_param_names: Vec::new(),
+        axes: vec![SpaceAxisSpec {
+            def_id: DefId(USER_DEF_ID_BASE + 906),
+            origin: None,
+            name: who_sym,
+            order: 0,
+            ty: worker_pt,
+            domain: SpaceAxisDomain::Space(worker_ref.clone()),
+            extent: types.intern_index(IndexExpr::Literal(3)),
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    types.register_space_domain(outer_def, outer_spec.clone());
+
+    // Valid subset nested coordinate (Senior, id = 30) translates to Worker slot 2.
+    let valid_nested = SpaceAxisValue::Point(SpacePointValue {
+        space: senior_ref.clone(),
+        coordinates: vec![SpaceAxisValue::Int(30)],
+    });
+    assert_eq!(
+        types.translate_field_coords(
+            &outer_ref,
+            std::slice::from_ref(&valid_nested),
+            &outer_ref,
+            FieldLayout::Compact,
+        ),
+        Ok(FieldAddress::CompactOrdinal(MemberOrdinal(2)))
+    );
+
+    // Nested coordinate excluded in its original Senior domain (id = 20) must NOT
+    // launder through parent Worker in either field translation or codec encoding.
+    let laundered_nested = SpaceAxisValue::Point(SpacePointValue {
+        space: senior_ref,
+        coordinates: vec![SpaceAxisValue::Int(20)],
+    });
+    assert_eq!(
+        types.translate_field_coords(
+            &outer_ref,
+            std::slice::from_ref(&laundered_nested),
+            &outer_ref,
+            FieldLayout::Compact,
+        ),
+        Err(FieldTranslateError::InvalidMembership)
+    );
+    assert!(matches!(
+        outer_spec.encode_coordinates(&[laundered_nested], &types),
+        Err(SpaceDecodeError::CoordinateNotInDomain { axis_order: 0, .. })
+    ));
+
+    // Same-sized unrelated nested domain is rejected without losing domain identity.
+    let wrong_nested = SpaceAxisValue::Point(SpacePointValue {
+        space: other_ref,
+        coordinates: vec![SpaceAxisValue::Int(30)],
+    });
+    assert_eq!(
+        types.translate_field_coords(
+            &outer_ref,
+            std::slice::from_ref(&wrong_nested),
+            &outer_ref,
+            FieldLayout::Compact,
+        ),
+        Err(FieldTranslateError::NestedDomainMismatch { axis_order: 0 })
+    );
+}

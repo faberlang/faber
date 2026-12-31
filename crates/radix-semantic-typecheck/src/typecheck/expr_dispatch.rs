@@ -342,6 +342,7 @@ impl TypeChecker<'_> {
                 // An index read whose components are all proven records its
                 // proof, keyed by node id, for the shape-obligation discharge.
                 self.record_index_proof(expr.id, object, index);
+                self.record_field_access_fact(expr.id, object, index, false);
                 ty
             }
             HirExpressionKind::OptionalChain(object, chain) => {
