@@ -1683,6 +1683,8 @@ pub(crate) struct TensorHost {
     flat_failure: Option<(usize, usize)>,
     /// The latest compact field view validation failure, for the conversion's failure text.
     compact_field_failure: Option<&'static str>,
+    /// The latest masked field view validation failure, for the conversion's failure text.
+    masked_field_failure: Option<&'static str>,
     /// The latest checked integer narrowing's out-of-range message, for its failure text.
     narrow_failure: Option<String>,
     /// The root frames generated code publishes handles in.
@@ -1699,6 +1701,7 @@ impl TensorHost {
             survivors: 0,
             flat_failure: None,
             compact_field_failure: None,
+            masked_field_failure: None,
             narrow_failure: None,
             roots: RootStack::new(alloc),
         }
@@ -1863,12 +1866,13 @@ pub use window::__faber_clif_v1_tensor_slice_view_copy_into;
 #[path = "tensor_views.rs"]
 mod views;
 pub use views::{
-    __faber_clif_v1_compact_field_failure, __faber_clif_v1_sparse_nonzero_count,
-    __faber_clif_v1_tensor_expand, __faber_clif_v1_tensor_limes_builtin,
-    __faber_clif_v1_tensor_materialize, __faber_clif_v1_tensor_rank,
-    __faber_clif_v1_tensor_reshape, __faber_clif_v1_tensor_select, __faber_clif_v1_tensor_shift,
-    __faber_clif_v1_tensor_slice, __faber_clif_v1_tensor_slice_nd,
-    __faber_clif_v1_tensor_validate_compact_field, __faber_clif_v1_tensor_whole_eq,
+    __faber_clif_v1_compact_field_failure, __faber_clif_v1_masked_field_failure,
+    __faber_clif_v1_sparse_nonzero_count, __faber_clif_v1_tensor_expand,
+    __faber_clif_v1_tensor_limes_builtin, __faber_clif_v1_tensor_materialize,
+    __faber_clif_v1_tensor_rank, __faber_clif_v1_tensor_reshape, __faber_clif_v1_tensor_select,
+    __faber_clif_v1_tensor_shift, __faber_clif_v1_tensor_slice, __faber_clif_v1_tensor_slice_nd,
+    __faber_clif_v1_tensor_validate_compact_field, __faber_clif_v1_tensor_validate_masked_field,
+    __faber_clif_v1_tensor_whole_eq,
 };
 
 #[path = "tensor_ops.rs"]

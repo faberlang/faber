@@ -127,16 +127,40 @@ impl FunctionLower<'_, '_> {
         if conversion.flavor == radix_mir_core::MirConversionFlavor::Shaped {
             return self.shaped_convert(destination, conversion, argument);
         }
-        if conversion.store.is_none()
-            && shape.is_none()
-            && witness_bounds.is_none()
-            && let Type::Field {
-                domain,
-                element,
-                layout: radix_types::FieldLayout::Compact,
-            } = resolve(self.state.input.types, conversion.target_ty.semantic_id()).clone()
-        {
-            return self.compact_field_view_convert(destination, argument, &domain, element);
+        if conversion.store.is_none() && shape.is_none() && witness_bounds.is_none() {
+            match resolve(self.state.input.types, conversion.target_ty.semantic_id()).clone() {
+                Type::Field {
+                    domain,
+                    element,
+                    layout: radix_types::FieldLayout::Compact,
+                } => {
+                    return self.compact_field_view_convert(
+                        destination,
+                        argument,
+                        &domain,
+                        element,
+                    );
+                }
+                Type::Field {
+                    domain,
+                    element,
+                    layout: radix_types::FieldLayout::Masked,
+                } => {
+                    return self.masked_field_view_convert(destination, argument, &domain, element);
+                }
+                Type::Record(_)
+                    if matches!(
+                        resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+                        Type::Field {
+                            layout: radix_types::FieldLayout::Masked,
+                            ..
+                        }
+                    ) =>
+                {
+                    return self.masked_field_to_record_convert(destination, argument);
+                }
+                _ => {}
+            }
         }
         // A checked sized view (a `WINDOW` descriptor) is the same borrowed carrier as a
         // `ref list<b8, size N>` parameter: decode and copy-out read it through the window.

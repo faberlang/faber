@@ -713,6 +713,146 @@ pub fn compact_scalar_field_kind(
     }
 }
 
+/// Positional layout and packed validity bitmask for a concrete rectangular
+/// masked domain-indexed field (`#4443`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MaskedFieldDomainLayout {
+    /// Base rectangular extents in declared axis order (length = rank >= 1).
+    pub shape: Vec<u64>,
+    /// Product of `shape` (number of dense positions in the rectangular base).
+    pub capacity: u64,
+    /// LSB-first packed validity bitmask of length `capacity.div_ceil(8)`.
+    pub mask_bits: Vec<u8>,
+}
+
+/// Errors returned when validating a domain for rectangular masked field layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaskedFieldDomainError {
+    /// Function/mapping spaces have no rectangular positional layout.
+    MappingDomain,
+    /// Unresolved, dependent/ragged, or non-concrete domain.
+    NotPositional,
+    /// Shape/capacity exceeds `EXACT_COUNT_BUDGET`, host index width, or byte count overflows.
+    LayoutInvalid,
+}
+
+fn check_masked_field_shape_from_spec(
+    types: &TypeTable,
+    spec: &SpaceDomainSpec,
+    kind: CompactScalarFieldKind,
+) -> Result<(Vec<u64>, u64), MaskedFieldDomainError> {
+    if spec.axes.is_empty() {
+        return Err(MaskedFieldDomainError::NotPositional);
+    }
+    let metrics = spec
+        .metrics_with_budget(types, EXACT_COUNT_BUDGET)
+        .map_err(|_| MaskedFieldDomainError::LayoutInvalid)?;
+    let mut shape = Vec::with_capacity(metrics.shape.len());
+    let mut capacity: u64 = 1;
+    for dim in metrics.shape {
+        let Some(dim_u64) = dim else {
+            return Err(MaskedFieldDomainError::LayoutInvalid);
+        };
+        if i64::try_from(dim_u64).is_err() {
+            return Err(MaskedFieldDomainError::LayoutInvalid);
+        }
+        capacity = capacity
+            .checked_mul(dim_u64)
+            .ok_or(MaskedFieldDomainError::LayoutInvalid)?;
+        shape.push(dim_u64);
+    }
+    if i64::try_from(capacity).is_err() || u128::from(capacity) > EXACT_COUNT_BUDGET {
+        return Err(MaskedFieldDomainError::LayoutInvalid);
+    }
+    let byte_ok = usize::try_from(capacity)
+        .ok()
+        .and_then(|n| n.checked_mul(usize::try_from(kind.elem_bytes()).ok()?))
+        .is_some_and(|bytes| isize::try_from(bytes).is_ok());
+    if !byte_ok {
+        return Err(MaskedFieldDomainError::LayoutInvalid);
+    }
+    Ok((shape, capacity))
+}
+
+fn resolve_positional_masked_spec(
+    types: &TypeTable,
+    domain: &SpaceRef,
+) -> Result<SpaceDomainSpec, MaskedFieldDomainError> {
+    if crate::space_mapping::is_mapping_ref(domain, types) {
+        return Err(MaskedFieldDomainError::MappingDomain);
+    }
+    if let SpaceRef::Named(id) = domain
+        && types
+            .space_dependent_domain(*id)
+            .is_some_and(|dep| dep.has_axis_domain_dependency())
+    {
+        return Err(MaskedFieldDomainError::NotPositional);
+    }
+    if let SpaceRef::Specialize { base, .. } = domain
+        && let SpaceRef::Named(base_id) = base.as_ref()
+        && let Some(family) = types.space_family(*base_id)
+        && family
+            .dependent_domain
+            .as_ref()
+            .is_some_and(|dep| dep.has_axis_domain_dependency())
+    {
+        return Err(MaskedFieldDomainError::NotPositional);
+    }
+    match types.resolve_space_ref_domain_readonly(domain) {
+        Ok(Some(spec)) => Ok(spec),
+        _ => Err(MaskedFieldDomainError::NotPositional),
+    }
+}
+
+/// Validate a domain's positional rectangular shape for a masked field without
+/// enumerating its per-position mask bits (`#4443`).
+///
+/// # Errors
+/// Returns [`MaskedFieldDomainError`] for mapping, dependent/ragged, non-concrete,
+/// or overflowing domains.
+pub fn masked_field_domain_shape(
+    types: &TypeTable,
+    domain: &SpaceRef,
+    kind: CompactScalarFieldKind,
+) -> Result<Vec<u64>, MaskedFieldDomainError> {
+    let spec = resolve_positional_masked_spec(types, domain)?;
+    let (shape, _) = check_masked_field_shape_from_spec(types, &spec, kind)?;
+    Ok(shape)
+}
+
+/// Compute the positional rectangular shape and LSB-first packed validity bitmask
+/// for a masked field domain (`#4443`).
+///
+/// # Errors
+/// Returns [`MaskedFieldDomainError`] for mapping, dependent/ragged, non-concrete,
+/// overflowing, or statically undecodable domains.
+pub fn masked_field_domain_layout(
+    types: &TypeTable,
+    domain: &SpaceRef,
+    kind: CompactScalarFieldKind,
+) -> Result<MaskedFieldDomainLayout, MaskedFieldDomainError> {
+    let spec = resolve_positional_masked_spec(types, domain)?;
+    let (shape, capacity) = check_masked_field_shape_from_spec(types, &spec, kind)?;
+    let byte_len = usize::try_from(capacity)
+        .map_err(|_| MaskedFieldDomainError::LayoutInvalid)?
+        .div_ceil(8);
+    let mut mask_bits = vec![0u8; byte_len];
+    for pos in 0..capacity {
+        let point = spec
+            .decode_dense_position(DensePosition(u128::from(pos)), types)
+            .map_err(|_| MaskedFieldDomainError::LayoutInvalid)?;
+        if point.is_member {
+            let idx = usize::try_from(pos).map_err(|_| MaskedFieldDomainError::LayoutInvalid)?;
+            mask_bits[idx >> 3] |= 1u8 << (idx & 7);
+        }
+    }
+    Ok(MaskedFieldDomainLayout {
+        shape,
+        capacity,
+        mask_bits,
+    })
+}
+
 /// Translated physical address in a field's backing layout for a key interpreted
 /// in the field's receiving domain `D` (never in a narrower subset `Sub`).
 #[derive(Debug, Clone, PartialEq, Eq)]

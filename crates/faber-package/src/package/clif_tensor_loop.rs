@@ -1,8 +1,8 @@
-//! Host loop backing, fixed-coordinate fallback, and compact field view symbols for the JIT.
+//! Host loop backing, fixed-coordinate fallback, and compact/masked field view symbols for the JIT.
 use super::{Arena, cells, device, with_bridge};
 use radix_mir_values::dense::DenseKind;
 
-pub(super) fn symbols() -> [(&'static str, *const u8); 6] {
+pub(super) fn symbols() -> [(&'static str, *const u8); 8] {
     [
         (
             device::TENSOR_F64_LOOP_BASE.name,
@@ -27,6 +27,14 @@ pub(super) fn symbols() -> [(&'static str, *const u8); 6] {
         (
             device::COMPACT_FIELD_FAILURE.name,
             compact_field_failure as *const u8,
+        ),
+        (
+            device::TENSOR_VALIDATE_MASKED_FIELD.name,
+            tensor_validate_masked_field as *const u8,
+        ),
+        (
+            device::MASKED_FIELD_FAILURE.name,
+            masked_field_failure as *const u8,
         ),
     ]
 }
@@ -170,6 +178,238 @@ pub(super) unsafe extern "C" fn compact_field_failure(arena: *const Arena) -> i6
             .compact_field_failure
             .take()
             .unwrap_or("compact field backing validation failed")
+    });
+    super::text_cell(message.as_bytes())
+}
+
+fn check_contiguous_row_major_strides(shape: &[i64], strides: &[isize]) -> bool {
+    if shape.len() != strides.len() {
+        return false;
+    }
+    let mut expected = 1_isize;
+    for (&dim, &stride) in shape.iter().rev().zip(strides.iter().rev()) {
+        if stride != expected {
+            return false;
+        }
+        let Ok(dim_isize) = isize::try_from(dim) else {
+            return false;
+        };
+        let Some(next) = expected.checked_mul(dim_isize) else {
+            return false;
+        };
+        expected = next;
+    }
+    true
+}
+
+fn check_dense_scalar_data(
+    data: &radix_mir_values::dense::DenseCell,
+    want_kind: DenseKind,
+    expected_len: usize,
+    elem_align: usize,
+) -> bool {
+    match want_kind {
+        DenseKind::F32 => data.with_slice::<f32, _>(|values| {
+            values.len() == expected_len && (values.as_ptr() as usize).is_multiple_of(elem_align)
+        }),
+        DenseKind::F64 => data.with_slice::<f64, _>(|values| {
+            values.len() == expected_len && (values.as_ptr() as usize).is_multiple_of(elem_align)
+        }),
+        DenseKind::I32 => data.with_slice::<i32, _>(|values| {
+            values.len() == expected_len && (values.as_ptr() as usize).is_multiple_of(elem_align)
+        }),
+        DenseKind::I64 => data.with_slice::<i64, _>(|values| {
+            values.len() == expected_len && (values.as_ptr() as usize).is_multiple_of(elem_align)
+        }),
+        DenseKind::U8 => data.with_slice::<u8, _>(|values| {
+            values.len() == expected_len && (values.as_ptr() as usize).is_multiple_of(elem_align)
+        }),
+        DenseKind::U32 => data.with_slice::<u32, _>(|values| {
+            values.len() == expected_len && (values.as_ptr() as usize).is_multiple_of(elem_align)
+        }),
+        DenseKind::U64 => data.with_slice::<u64, _>(|values| {
+            values.len() == expected_len && (values.as_ptr() as usize).is_multiple_of(elem_align)
+        }),
+        DenseKind::Bool => data.with_slice::<bool, _>(|values| {
+            values.len() == expected_len && (values.as_ptr() as usize).is_multiple_of(elem_align)
+        }),
+        _ => None,
+    }
+    .unwrap_or(false)
+}
+
+/// Validate an observation record's `(values, valid)` dense scalar tensors for a
+/// zero-copy rectangular masked field view without allocating:
+/// `(values_handle, valid_handle, expected_kind, elem_bytes, elem_align, shape_ptr, shape_len, mask_ptr, mask_len) -> 1|0`.
+///
+/// # Safety
+/// The arena is live. When `shape_len > 0`, `shape_ptr` points to `shape_len` initialized
+/// `i64` words. When `mask_len > 0`, `mask_ptr` points to `mask_len` initialized bytes.
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe extern "C" fn tensor_validate_masked_field(
+    arena: *const Arena,
+    values_handle: i64,
+    valid_handle: i64,
+    expected_kind: i64,
+    elem_bytes: i64,
+    elem_align: i64,
+    shape_ptr: *const i64,
+    shape_len: i64,
+    mask_ptr: *const u8,
+    mask_len: i64,
+) -> i64 {
+    // SAFETY: arena is live for this call.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        let fail = |state: &mut super::BridgeState, msg: &'static str| -> i64 {
+            state.masked_field_failure = Some(msg);
+            0
+        };
+        let Some(rank) = usize::try_from(shape_len).ok().filter(|&r| r > 0) else {
+            return fail(state, "masked field rank must be at least 1");
+        };
+        if shape_ptr.is_null() {
+            return fail(state, "masked field shape pointer is null");
+        }
+        // SAFETY: caller guarantees `shape_ptr` covers `rank` initialized `i64` words.
+        let expected_shape = unsafe { std::slice::from_raw_parts(shape_ptr, rank) };
+        let mut expected_capacity: usize = 1;
+        for &dim in expected_shape {
+            let Some(dim_usize) = usize::try_from(dim).ok() else {
+                return fail(
+                    state,
+                    "masked field extent is negative or overflows host index range",
+                );
+            };
+            let Some(next) = expected_capacity.checked_mul(dim_usize) else {
+                return fail(state, "masked field capacity overflows host index range");
+            };
+            expected_capacity = next;
+        }
+        let Some(elem_bytes_usize) = usize::try_from(elem_bytes).ok().filter(|&b| b > 0) else {
+            return fail(state, "masked field element size is invalid");
+        };
+        let Some(elem_align_usize) = usize::try_from(elem_align)
+            .ok()
+            .filter(|&a| a.is_power_of_two())
+        else {
+            return fail(state, "masked field element alignment is invalid");
+        };
+        let Some(total_bytes) = expected_capacity.checked_mul(elem_bytes_usize) else {
+            return fail(state, "masked field byte count overflows");
+        };
+        if isize::try_from(total_bytes).is_err() {
+            return fail(
+                state,
+                "masked field byte count overflows host address range",
+            );
+        }
+        let expected_mask_len = expected_capacity.div_ceil(8);
+        let Some(mask_len_usize) = usize::try_from(mask_len).ok() else {
+            return fail(state, "masked field mask length is invalid");
+        };
+        if mask_len_usize != expected_mask_len {
+            return fail(state, "masked field mask length mismatch");
+        }
+        let expected_mask: &[u8] = if mask_len_usize == 0 {
+            &[]
+        } else {
+            if mask_ptr.is_null() {
+                return fail(state, "masked field mask pointer is null");
+            }
+            // SAFETY: caller guarantees `mask_ptr` covers `mask_len_usize` initialized bytes.
+            unsafe { std::slice::from_raw_parts(mask_ptr, mask_len_usize) }
+        };
+        let Some(want_kind) = dense_scalar_kind(expected_kind) else {
+            return fail(state, "masked field element kind is unsupported");
+        };
+        let Some(values_rc) = state.tensors.get(values_handle) else {
+            return fail(
+                state,
+                "masked field values tensor is not initialized or live",
+            );
+        };
+        let Ok(values_tensor) = values_rc.try_borrow() else {
+            return fail(state, "masked field values tensor is mutably borrowed");
+        };
+        if !values_tensor.is_dense_row_major()
+            || values_tensor.offset != 0
+            || values_tensor.shape.as_slice() != expected_shape
+            || !check_contiguous_row_major_strides(expected_shape, values_tensor.strides.as_slice())
+        {
+            return fail(state, "masked field values tensor shape or stride mismatch");
+        }
+        if values_tensor.data.kind() != Some(want_kind) {
+            return fail(state, "masked field values tensor element kind mismatch");
+        }
+        if !check_dense_scalar_data(
+            &values_tensor.data,
+            want_kind,
+            expected_capacity,
+            elem_align_usize,
+        ) {
+            return fail(
+                state,
+                "masked field values storage failed length, alignment, or value check",
+            );
+        }
+        let Some(valid_rc) = state.tensors.get(valid_handle) else {
+            return fail(
+                state,
+                "masked field valid mask tensor is not initialized or live",
+            );
+        };
+        let Ok(valid_tensor) = valid_rc.try_borrow() else {
+            return fail(state, "masked field valid mask tensor is mutably borrowed");
+        };
+        if !valid_tensor.is_dense_row_major()
+            || valid_tensor.offset != 0
+            || valid_tensor.shape.as_slice() != expected_shape
+            || !check_contiguous_row_major_strides(expected_shape, valid_tensor.strides.as_slice())
+        {
+            return fail(
+                state,
+                "masked field valid mask tensor shape or stride mismatch",
+            );
+        }
+        if valid_tensor.data.kind() != Some(DenseKind::Bool) {
+            return fail(
+                state,
+                "masked field valid mask tensor element kind must be bool",
+            );
+        }
+        let mask_ok = valid_tensor
+            .data
+            .with_slice::<bool, _>(|valid_values| {
+                valid_values.len() == expected_capacity
+                    && valid_values.iter().enumerate().all(|(pos, &actual)| {
+                        let expected = ((expected_mask[pos >> 3] >> (pos & 7)) & 1) != 0;
+                        actual == expected
+                    })
+            })
+            .unwrap_or(false);
+        if !mask_ok {
+            return fail(
+                state,
+                "masked field validity mask does not agree with domain membership",
+            );
+        }
+        1
+    })
+}
+
+/// The message of the latest masked field view validation failure: () -> text handle.
+///
+/// # Safety
+/// The arena is live for this call.
+pub(super) unsafe extern "C" fn masked_field_failure(arena: *const Arena) -> i64 {
+    // SAFETY: arena is live for this call.
+    let arena = unsafe { &*arena };
+    let message = with_bridge(arena, |state| {
+        state
+            .masked_field_failure
+            .take()
+            .unwrap_or("masked field backing validation failed")
     });
     super::text_cell(message.as_bytes())
 }
