@@ -786,7 +786,9 @@ fn unknown_missing_and_invalid_schema_versions_are_refused() {
         Err(DeclarationSummaryError::InvalidVersion { .. })
     ));
     assert!(matches!(
-        DeclarationSummary::from_canonical_json(r#"{"schema_version":6,"unexpected":true}"#),
+        DeclarationSummary::from_canonical_json(&format!(
+            r#"{{"schema_version":{DECLARATION_SUMMARY_SCHEMA_VERSION},"unexpected":true}}"#
+        )),
         Err(DeclarationSummaryError::InvalidEncoding { .. })
     ));
 
@@ -1009,6 +1011,8 @@ fn space_export_roundtrips_preserving_axis_and_method_order() {
                 domain: None,
                 domain_named: false,
             }],
+            witness_kinds: vec![],
+            value_params: vec![],
             axes: vec![
                 InterfaceSpaceAxis {
                     name: "row".to_owned(),
@@ -1027,6 +1031,7 @@ fn space_export_roundtrips_preserving_axis_and_method_order() {
             relation: None,
             mapping: None,
             domain: None,
+            family: None,
         }),
     });
     iface
@@ -1088,12 +1093,15 @@ fn field_consumer_summary_roundtrips_and_rejects_stale_schema_and_dangling_domai
         kind: FileExportKind::Space(InterfaceSpaceExport {
             name: "Grid".to_owned(),
             params: vec![size_n.clone()],
+            witness_kinds: vec![],
+            value_params: vec![],
             axes: vec![],
             methods: vec![],
             is_derived: false,
             relation: None,
             mapping: None,
             domain: None,
+            family: None,
         }),
     });
     iface.insert(FileExport {
@@ -1242,5 +1250,130 @@ fn field_consumer_summary_roundtrips_and_rejects_stale_schema_and_dangling_domai
     assert!(
         d_resolver.namespace_file_function(d_ns, d_fn).is_none(),
         "dangling field consumer must not be installed"
+    );
+}
+
+#[test]
+fn family_summary_roundtrips_and_rejects_unbound_or_stale_payloads() {
+    use radix_module::syntax::{GenericParamKind, SpaceBinderOp, SpaceParamKind};
+    use radix_semantic_core::file_interface::{
+        InterfaceAppliedArg, InterfaceGenericParam, InterfaceIndexSnapshot, InterfaceNominalKind,
+        InterfaceNominalType, InterfaceSpaceExport, InterfaceSpaceFamily,
+        InterfaceSpaceFamilyParam, InterfaceSpaceRef, InterfaceSpaceValueParam,
+    };
+
+    let identity = radix_semantic_core::file_interface::InterfaceLibraryIdentity {
+        provider: "fam".to_owned(),
+        package: Some("fam".to_owned()),
+        module_path: vec!["worker".to_owned()],
+    };
+    let mut iface = FileInterface::new().with_identity(identity.clone());
+    let root = InterfaceNominalType {
+        kind: InterfaceNominalKind::Space,
+        name: "Worker".to_owned(),
+        identity: Some(identity),
+        kind_guessed: false,
+    };
+    let value_params = vec![InterfaceSpaceValueParam {
+        name: "team".to_owned(),
+        ty: InterfaceTypeSnapshot::Point(Box::new(InterfaceSpaceRef::Param { index: 0 })),
+        used: true,
+    }];
+    iface.insert(FileExport {
+        name: "Staff".to_owned(),
+        kind: FileExportKind::Space(InterfaceSpaceExport {
+            name: "Staff".to_owned(),
+            params: vec![
+                InterfaceGenericParam::new("T", GenericParamKind::Type),
+                InterfaceGenericParam::new("P", GenericParamKind::Type),
+            ],
+            witness_kinds: vec![Some(SpaceParamKind::Space), Some(SpaceParamKind::Point)],
+            value_params: value_params.clone(),
+            axes: vec![],
+            methods: vec![],
+            is_derived: true,
+            domain: None,
+            mapping: None,
+            relation: Some(InterfaceSpaceRef::Binder {
+                op: SpaceBinderOp::Sum,
+                domain: Box::new(InterfaceSpaceRef::Param { index: 0 }),
+                body: Box::new(InterfaceSpaceRef::BinderVar { depth: 0 }),
+                span: (0, 20),
+            }),
+            family: Some(InterfaceSpaceFamily {
+                root,
+                partial_args: vec![InterfaceAppliedArg::Size(InterfaceIndexSnapshot::Literal(
+                    8,
+                ))],
+                params: vec![
+                    InterfaceSpaceFamilyParam {
+                        name: "T".to_owned(),
+                        kind: Some(SpaceParamKind::Space),
+                        is_size: false,
+                    },
+                    InterfaceSpaceFamilyParam {
+                        name: "P".to_owned(),
+                        kind: Some(SpaceParamKind::Point),
+                        is_size: false,
+                    },
+                ],
+                value_params,
+                constant_domain: None,
+            }),
+        }),
+    });
+
+    let summary = DeclarationSummary::from_file_interface(
+        module_id("fam", "1.0.0", "root", "worker.fab"),
+        &iface,
+    )
+    .expect("build family summary");
+    let json = summary.to_canonical_json().expect("encode family summary");
+    let decoded = DeclarationSummary::from_canonical_json(&json).expect("decode family summary");
+    assert_eq!(decoded, summary);
+
+    // Reject stale schema version.
+    let stale_json = json.replace(
+        &format!("\"schema_version\":{DECLARATION_SUMMARY_SCHEMA_VERSION}"),
+        &format!(
+            "\"schema_version\":{}",
+            DECLARATION_SUMMARY_SCHEMA_VERSION - 1
+        ),
+    );
+    assert!(DeclarationSummary::from_canonical_json(&stale_json).is_err());
+
+    // Reject unbound positional Param index.
+    let mut bad_param: serde_json::Value = serde_json::from_str(&json).expect("parse json");
+    bad_param["exports"]["Staff"]["kind"]["space"]["value_params"][0]["ty"]["space"]["index"] =
+        serde_json::json!(9);
+    assert!(
+        DeclarationSummary::from_canonical_json(&serde_json::to_string(&bad_param).unwrap())
+            .is_err()
+    );
+
+    // Reject unbound De Bruijn BinderVar depth.
+    let mut bad_binder: serde_json::Value = serde_json::from_str(&json).expect("parse json");
+    bad_binder["exports"]["Staff"]["kind"]["space"]["relation"]["body"]["depth"] =
+        serde_json::json!(1);
+    assert!(
+        DeclarationSummary::from_canonical_json(&serde_json::to_string(&bad_binder).unwrap())
+            .is_err()
+    );
+
+    // Reject inverted binder span.
+    let mut bad_span: serde_json::Value = serde_json::from_str(&json).expect("parse json");
+    bad_span["exports"]["Staff"]["kind"]["space"]["relation"]["span"] = serde_json::json!([20, 10]);
+    assert!(
+        DeclarationSummary::from_canonical_json(&serde_json::to_string(&bad_span).unwrap())
+            .is_err()
+    );
+
+    // Reject witness_kinds disagreeing with family.params.
+    let mut bad_witness: serde_json::Value = serde_json::from_str(&json).expect("parse json");
+    bad_witness["exports"]["Staff"]["kind"]["space"]["witness_kinds"][0] =
+        serde_json::json!("Point");
+    assert!(
+        DeclarationSummary::from_canonical_json(&serde_json::to_string(&bad_witness).unwrap())
+            .is_err()
     );
 }

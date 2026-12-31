@@ -61,7 +61,7 @@ use super::{
 };
 
 /// Schema version of the semantic interface digest framing contract.
-pub const SEMANTIC_DIGEST_SCHEMA_VERSION: u32 = 5;
+pub const SEMANTIC_DIGEST_SCHEMA_VERSION: u32 = 6;
 
 const SEMANTIC_DIGEST_DOMAIN_V1: &[u8] = b"faber.ir-cache.semantic-digest.v1\0";
 
@@ -1236,6 +1236,22 @@ fn write_space<S: SemanticFrameSink>(
 ) -> Result<(), SemanticDigestError> {
     write_str(sink, &space.name)?;
     write_slice(sink, &space.params, write_generic_param)?;
+    write_slice(sink, &space.witness_kinds, |s, kind| {
+        write_u8(
+            s,
+            match kind {
+                None => 0,
+                Some(radix_module::syntax::SpaceParamKind::Space) => 1,
+                Some(radix_module::syntax::SpaceParamKind::Point) => 2,
+            },
+        )
+    })?;
+    // Value-parameter identity is structural (type + usage flag), not parameter spelling,
+    // so alpha-renaming preserves the digest while type/usage/bound edits invalidate it.
+    write_slice(sink, &space.value_params, |s, param| {
+        write_type(s, &param.ty)?;
+        write_bool(s, param.used)
+    })?;
     write_slice(sink, &space.axes, |s, axis: &SummarySpaceAxis| {
         write_str(s, &axis.name)?;
         write_type(s, &axis.ty)
@@ -1254,6 +1270,27 @@ fn write_space<S: SemanticFrameSink>(
         write_space_ref(sink, &mapping.domain)?;
         write_space_ref(sink, &mapping.codomain)?;
         write_opt(sink, mapping.alias.as_ref(), write_space_ref)
+    })?;
+    write_opt(sink, space.family.as_ref(), |sink, family| {
+        write_nominal_type(sink, &family.root)?;
+        write_slice(sink, &family.partial_args, write_applied_arg)?;
+        // Witness kinds and size flags participate; param names are alpha-erased.
+        write_slice(sink, &family.params, |s, param| {
+            write_u8(
+                s,
+                match param.kind {
+                    None => 0,
+                    Some(radix_module::syntax::SpaceParamKind::Space) => 1,
+                    Some(radix_module::syntax::SpaceParamKind::Point) => 2,
+                },
+            )?;
+            write_bool(s, param.is_size)
+        })?;
+        write_slice(sink, &family.value_params, |s, param| {
+            write_type(s, &param.ty)?;
+            write_bool(s, param.used)
+        })?;
+        write_opt(sink, family.constant_domain.as_ref(), write_space_domain)
     })
 }
 
@@ -2380,6 +2417,28 @@ fn write_space_ref<S: SemanticFrameSink>(
             write_u8(sink, 5)?;
             write_space_ref(sink, left)?;
             write_space_ref(sink, right)
+        }
+        super::declaration_summary::SummarySpaceRef::Param { index } => {
+            write_u8(sink, 6)?;
+            write_u32(sink, *index)
+        }
+        super::declaration_summary::SummarySpaceRef::Binder {
+            op, domain, body, ..
+        } => {
+            write_u8(sink, 7)?;
+            write_u8(
+                sink,
+                match op {
+                    radix_module::syntax::SpaceBinderOp::Sum => 0,
+                    radix_module::syntax::SpaceBinderOp::Product => 1,
+                },
+            )?;
+            write_space_ref(sink, domain)?;
+            write_space_ref(sink, body)
+        }
+        super::declaration_summary::SummarySpaceRef::BinderVar { depth } => {
+            write_u8(sink, 8)?;
+            write_u32(sink, *depth)
         }
         super::declaration_summary::SummarySpaceRef::Binary { left, op, right } => {
             write_u8(sink, 3)?;

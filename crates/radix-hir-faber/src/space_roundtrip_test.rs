@@ -430,12 +430,15 @@ fn space_relation_export_import_refuses_live_use() {
             kind: FileExportKind::Space(InterfaceSpaceExport {
                 name,
                 params: vec![],
+                witness_kinds: vec![],
+                value_params: vec![],
                 axes: vec![],
                 methods: vec![],
                 is_derived: space.derived.is_some(),
                 domain,
                 mapping: None,
                 relation,
+                family: None,
             }),
         });
     }

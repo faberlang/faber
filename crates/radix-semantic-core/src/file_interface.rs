@@ -533,6 +533,44 @@ pub struct InterfaceSpaceDomain {
     pub predicate: InterfaceSpacePredicateExpr,
 }
 
+/// Portable generic/witness parameter of an exported space family.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InterfaceSpaceFamilyParam {
+    /// Declared parameter spelling (used for diagnostics and display).
+    pub name: String,
+    /// Explicit `space`/`point` witness kind when authored.
+    pub kind: Option<radix_syntax::SpaceParamKind>,
+    /// Whether this parameter is a compile-time `size` witness.
+    pub is_size: bool,
+}
+
+/// Portable immutable value parameter of an exported space family.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InterfaceSpaceValueParam {
+    /// Declared parameter spelling (used for diagnostics and display).
+    pub name: String,
+    /// Declared parameter type, with generic `space T` witnesses encoded as
+    /// [`InterfaceSpaceRef::Param`] rather than producer `DefId`s or nominal names.
+    pub ty: InterfaceTypeSnapshot,
+    /// Whether the family body references this value parameter.
+    pub used: bool,
+}
+
+/// Portable checked signature and partial-alias metadata for an exported space family.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InterfaceSpaceFamily {
+    /// Canonical root family declaration identity (never a producer `DefId`).
+    pub root: InterfaceNominalType,
+    /// Pre-bound generic/size/witness arguments accumulated by partial specialization aliases.
+    pub partial_args: Vec<InterfaceAppliedArg>,
+    /// Remaining generic/witness parameters awaiting specialization at this family head.
+    pub params: Vec<InterfaceSpaceFamilyParam>,
+    /// Remaining immutable value parameters awaiting application.
+    pub value_params: Vec<InterfaceSpaceValueParam>,
+    /// Checked domain when independent of all value arguments (after generic specialization).
+    pub constant_domain: Option<InterfaceSpaceDomain>,
+}
+
 /// Portable contract for an exported `spatium` declaration.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InterfaceSpaceExport {
@@ -540,6 +578,11 @@ pub struct InterfaceSpaceExport {
     pub name: String,
     /// Ordered generic parameters (`typus`/`magnitudo`); empty when non-generic.
     pub params: Vec<InterfaceGenericParam>,
+    /// Declaration-ordered `space`/`point` witness kinds parallel to `params`.
+    /// Empty when no witness kinds are attached.
+    pub witness_kinds: Vec<Option<radix_syntax::SpaceParamKind>>,
+    /// Immutable value parameters awaiting application; empty for non-family spaces.
+    pub value_params: Vec<InterfaceSpaceValueParam>,
     /// Ordered coordinate axes in declaration order; empty for derived spaces.
     pub axes: Vec<InterfaceSpaceAxis>,
     /// Zero-argument methods in declaration order; empty for derived spaces.
@@ -552,6 +595,8 @@ pub struct InterfaceSpaceExport {
     pub mapping: Option<InterfaceSpaceMapping>,
     /// Ordered descriptor for a declared relation domain.
     pub relation: Option<InterfaceSpaceRef>,
+    /// Portable space-family / partial-alias contract, when this declaration is parameterized.
+    pub family: Option<InterfaceSpaceFamily>,
 }
 
 /// Portable mapping operands and alias identity.
@@ -953,6 +998,28 @@ pub enum InterfaceSpaceRef {
         left: Box<InterfaceSpaceRef>,
         /// Right endpoint.
         right: Box<InterfaceSpaceRef>,
+    },
+    /// Positional reference to an enclosing generic `space T` witness parameter.
+    /// Avoids persisting producer `DefId`s or colliding with shadowed top-level names.
+    Param {
+        /// Zero-based index into the enclosing family's generic parameter list.
+        index: u32,
+    },
+    /// Dependent sum (`∑`) or product (`∏`) binder with alpha-invariant scope.
+    Binder {
+        /// Whether this binder is a dependent sum (`∑`) or product (`∏`).
+        op: radix_syntax::SpaceBinderOp,
+        /// Base domain space reference (evaluated outside the binder scope).
+        domain: Box<InterfaceSpaceRef>,
+        /// Fiber domain space reference (evaluated inside the binder scope).
+        body: Box<InterfaceSpaceRef>,
+        /// Source interval `(start, end)`.
+        span: (u32, u32),
+    },
+    /// De Bruijn reference to an enclosing [`Self::Binder`] (`0` = innermost).
+    BinderVar {
+        /// Zero-based binder depth relative to the enclosing `Binder` stack.
+        depth: u32,
     },
 }
 
@@ -1612,6 +1679,13 @@ pub enum FileInterfaceError {
     SpaceRefinementInvalid,
     /// Dependent family witnesses are not yet portable across file interfaces.
     FamilyWitnessUnsupported,
+    /// A serialized family parameter or dependent binder reference is out of bounds.
+    UnboundFamilyBinder {
+        /// Unbound positional parameter index or De Bruijn binder depth.
+        index: u32,
+    },
+    /// A space export's `witness_kinds` vector disagrees with its generic parameters.
+    InvalidWitnessKinds,
     /// An attached callable eligibility proof fails its exact signature/body-channel requirements.
     /// This does not mean the body was analyzed and rejected; import only checks contract shape.
     EligibilityContractInvalid,
@@ -1704,11 +1778,24 @@ pub fn snapshot_interface_type_with_identity(
     snapshot_interface_type_inner(type_id, types, interner, Some(resolver), module_identity)
 }
 
-/// Recursively remove arena references while propagating nominal-resolution context to every child.
-///
-/// This walk follows aliases rather than exporting alias definition IDs. It assumes finite,
-/// coherent type/index graphs and does not memoize nodes; repeated subtypes produce repeated owned
-/// snapshots.
+pub fn snapshot_interface_type_with_params(
+    type_id: TypeId,
+    types: &TypeTable,
+    interner: &Interner,
+    resolver: &Resolver,
+    module_identity: Option<&InterfaceLibraryIdentity>,
+    space_param_defs: &[DefId],
+) -> FileInterfaceResult<InterfaceTypeSnapshot> {
+    snapshot_interface_type_in_params(
+        type_id,
+        types,
+        interner,
+        Some(resolver),
+        module_identity,
+        space_param_defs,
+    )
+}
+
 fn snapshot_interface_type_inner(
     type_id: TypeId,
     types: &TypeTable,
@@ -1716,30 +1803,43 @@ fn snapshot_interface_type_inner(
     resolver: Option<&Resolver>,
     module_identity: Option<&InterfaceLibraryIdentity>,
 ) -> FileInterfaceResult<InterfaceTypeSnapshot> {
+    snapshot_interface_type_in_params(type_id, types, interner, resolver, module_identity, &[])
+}
+
+/// Recursively remove arena references while propagating nominal-resolution context and enclosing
+/// `space T` witness parameter definitions to every child.
+///
+/// This walk follows aliases rather than exporting alias definition IDs. It assumes finite,
+/// coherent type/index graphs and does not memoize nodes; repeated subtypes produce repeated owned
+/// snapshots.
+fn snapshot_interface_type_in_params(
+    type_id: TypeId,
+    types: &TypeTable,
+    interner: &Interner,
+    resolver: Option<&Resolver>,
+    module_identity: Option<&InterfaceLibraryIdentity>,
+    space_param_defs: &[DefId],
+) -> FileInterfaceResult<InterfaceTypeSnapshot> {
+    let rec = |id: TypeId| {
+        snapshot_interface_type_in_params(
+            id,
+            types,
+            interner,
+            resolver,
+            module_identity,
+            space_param_defs,
+        )
+    };
     match types.get(type_id) {
         Type::Primitive(primitive) => Ok(InterfaceTypeSnapshot::Primitive(*primitive)),
         Type::TensorEdgePolicy(policy) => Ok(InterfaceTypeSnapshot::TensorEdgePolicy(*policy)),
-        Type::Array(element) => Ok(InterfaceTypeSnapshot::Array(Box::new(
-            snapshot_interface_type_inner(*element, types, interner, resolver, module_identity)?,
-        ))),
+        Type::Array(element) => Ok(InterfaceTypeSnapshot::Array(Box::new(rec(*element)?))),
         Type::BoundedArray { element, capacity } => Ok(InterfaceTypeSnapshot::BoundedArray(
-            Box::new(snapshot_interface_type_inner(
-                *element,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
+            Box::new(rec(*element)?),
             snapshot_interface_index(*capacity, types, interner)?,
         )),
         Type::RangedArray { element, min, max } => Ok(InterfaceTypeSnapshot::RangedArray {
-            element: Box::new(snapshot_interface_type_inner(
-                *element,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
+            element: Box::new(rec(*element)?),
             min: *min,
             max: *max,
         }),
@@ -1747,187 +1847,70 @@ fn snapshot_interface_type_inner(
             Box::new(InterfaceTypeSnapshot::Bits(radix_types::BitsWidth::B8)),
             snapshot_interface_index(*capacity, types, interner)?,
         )),
-        Type::Queue(element) => Ok(InterfaceTypeSnapshot::Queue(Box::new(
-            snapshot_interface_type_inner(*element, types, interner, resolver, module_identity)?,
-        ))),
+        Type::Queue(element) => Ok(InterfaceTypeSnapshot::Queue(Box::new(rec(*element)?))),
         Type::BoundedQueue { element, capacity } => Ok(InterfaceTypeSnapshot::BoundedQueue(
-            Box::new(snapshot_interface_type_inner(
-                *element,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
+            Box::new(rec(*element)?),
             snapshot_interface_index(*capacity, types, interner)?,
         )),
-        Type::Stack(element) => Ok(InterfaceTypeSnapshot::Stack(Box::new(
-            snapshot_interface_type_inner(*element, types, interner, resolver, module_identity)?,
-        ))),
+        Type::Stack(element) => Ok(InterfaceTypeSnapshot::Stack(Box::new(rec(*element)?))),
         Type::Heap {
             element,
             capacity,
             direction,
         } => Ok(InterfaceTypeSnapshot::Heap(
-            Box::new(snapshot_interface_type_inner(
-                *element,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
+            Box::new(rec(*element)?),
             capacity
                 .map(|index| snapshot_interface_index(index, types, interner))
                 .transpose()?,
             *direction,
         )),
         Type::BoundedStack { element, capacity } => Ok(InterfaceTypeSnapshot::BoundedStack(
-            Box::new(snapshot_interface_type_inner(
-                *element,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
+            Box::new(rec(*element)?),
             snapshot_interface_index(*capacity, types, interner)?,
         )),
         Type::Ledger(key, value) => Ok(InterfaceTypeSnapshot::Ledger(
-            Box::new(snapshot_interface_type_inner(
-                *key,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
-            Box::new(snapshot_interface_type_inner(
-                *value,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
+            Box::new(rec(*key)?),
+            Box::new(rec(*value)?),
         )),
         Type::Map(key, value) => Ok(InterfaceTypeSnapshot::Map(
-            Box::new(snapshot_interface_type_inner(
-                *key,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
-            Box::new(snapshot_interface_type_inner(
-                *value,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
+            Box::new(rec(*key)?),
+            Box::new(rec(*value)?),
         )),
         Type::Record(fields) => fields
             .iter()
-            .map(|(name, field_ty)| {
-                Ok((
-                    interner.resolve(*name).to_owned(),
-                    snapshot_interface_type_inner(
-                        *field_ty,
-                        types,
-                        interner,
-                        resolver,
-                        module_identity,
-                    )?,
-                ))
-            })
+            .map(|(name, field_ty)| Ok((interner.resolve(*name).to_owned(), rec(*field_ty)?)))
             .collect::<FileInterfaceResult<BTreeMap<_, _>>>()
             .map(InterfaceTypeSnapshot::Record),
-        Type::Set(element) => Ok(InterfaceTypeSnapshot::Set(Box::new(
-            snapshot_interface_type_inner(*element, types, interner, resolver, module_identity)?,
-        ))),
-        Type::Promise(inner) => Ok(InterfaceTypeSnapshot::Promissum(Box::new(
-            snapshot_interface_type_inner(*inner, types, interner, resolver, module_identity)?,
-        ))),
+        Type::Set(element) => Ok(InterfaceTypeSnapshot::Set(Box::new(rec(*element)?))),
+        Type::Promise(inner) => Ok(InterfaceTypeSnapshot::Promissum(Box::new(rec(*inner)?))),
         Type::PromiseFailable(success, alternate) => Ok(InterfaceTypeSnapshot::PromissumFailable(
-            Box::new(snapshot_interface_type_inner(
-                *success,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
-            Box::new(snapshot_interface_type_inner(
-                *alternate,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
+            Box::new(rec(*success)?),
+            Box::new(rec(*alternate)?),
         )),
-        Type::Cursor(inner) => Ok(InterfaceTypeSnapshot::Cursor(Box::new(
-            snapshot_interface_type_inner(*inner, types, interner, resolver, module_identity)?,
-        ))),
+        Type::Cursor(inner) => Ok(InterfaceTypeSnapshot::Cursor(Box::new(rec(*inner)?))),
         Type::AsyncCursor(item, alternate) => Ok(InterfaceTypeSnapshot::AsyncCursor(
-            Box::new(snapshot_interface_type_inner(
-                *item,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
-            Box::new(snapshot_interface_type_inner(
-                *alternate,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
+            Box::new(rec(*item)?),
+            Box::new(rec(*alternate)?),
         )),
         Type::Tensor(element, shape) => Ok(InterfaceTypeSnapshot::Tensor(
-            Box::new(snapshot_interface_type_inner(
-                *element,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
+            Box::new(rec(*element)?),
             snapshot_interface_index(*shape, types, interner)?,
         )),
         Type::Vector(element, width) => Ok(InterfaceTypeSnapshot::Vector(
-            Box::new(snapshot_interface_type_inner(
-                *element,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
+            Box::new(rec(*element)?),
             snapshot_interface_index(*width, types, interner)?,
         )),
         Type::Matrix(element, shape) => Ok(InterfaceTypeSnapshot::Matrix(
-            Box::new(snapshot_interface_type_inner(
-                *element,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
+            Box::new(rec(*element)?),
             snapshot_interface_index(*shape, types, interner)?,
         )),
         Type::Sparse(element, shape) => Ok(InterfaceTypeSnapshot::Sparsa(
-            Box::new(snapshot_interface_type_inner(
-                *element,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
+            Box::new(rec(*element)?),
             snapshot_interface_index(*shape, types, interner)?,
         )),
-        Type::Atomic(element) => Ok(InterfaceTypeSnapshot::Atomic(Box::new(
-            snapshot_interface_type_inner(*element, types, interner, resolver, module_identity)?,
-        ))),
-        Type::Complex(element) => Ok(InterfaceTypeSnapshot::Complex(Box::new(
-            snapshot_interface_type_inner(*element, types, interner, resolver, module_identity)?,
-        ))),
-        Type::Range(bound, _) => Ok(InterfaceTypeSnapshot::Intervallum(Box::new(
-            snapshot_interface_type_inner(*bound, types, interner, resolver, module_identity)?,
-        ))),
+        Type::Atomic(element) => Ok(InterfaceTypeSnapshot::Atomic(Box::new(rec(*element)?))),
+        Type::Complex(element) => Ok(InterfaceTypeSnapshot::Complex(Box::new(rec(*element)?))),
+        Type::Range(bound, _) => Ok(InterfaceTypeSnapshot::Intervallum(Box::new(rec(*bound)?))),
         Type::SizedNumeric(primitive, width) => {
             Ok(InterfaceTypeSnapshot::SizedNumeric(*primitive, *width))
         }
@@ -1957,18 +1940,10 @@ fn snapshot_interface_type_inner(
         | Type::SymbolicDecimal { .. } => Err(FileInterfaceError::InferenceTypeUnsupported),
         Type::PolicyFloat(policy, width) => Ok(InterfaceTypeSnapshot::PolicyFloat(*policy, *width)),
         Type::SizedInstant(precision) => Ok(InterfaceTypeSnapshot::SizedInstans(*precision)),
-        Type::Option(inner) => Ok(InterfaceTypeSnapshot::Option(Box::new(
-            snapshot_interface_type_inner(*inner, types, interner, resolver, module_identity)?,
-        ))),
+        Type::Option(inner) => Ok(InterfaceTypeSnapshot::Option(Box::new(rec(*inner)?))),
         Type::Ref(mutability, inner) => Ok(InterfaceTypeSnapshot::Ref(
             *mutability,
-            Box::new(snapshot_interface_type_inner(
-                *inner,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
+            Box::new(rec(*inner)?),
         )),
         Type::Struct(def_id) => snapshot_nominal_type(
             *def_id,
@@ -1998,37 +1973,33 @@ fn snapshot_interface_type_inner(
             resolver,
             module_identity,
         ),
-        Type::Point(space) => Ok(InterfaceTypeSnapshot::Point(Box::new(snapshot_space_ref(
-            space,
-            types,
-            interner,
-            resolver,
-            module_identity,
-        )?))),
+        Type::Point(space) => Ok(InterfaceTypeSnapshot::Point(Box::new(
+            snapshot_space_ref_with_params(
+                space,
+                types,
+                interner,
+                resolver,
+                module_identity,
+                space_param_defs,
+            )?,
+        ))),
         Type::Field {
             domain,
             element,
             layout,
         } => Ok(InterfaceTypeSnapshot::Field {
-            domain: Box::new(snapshot_space_ref(
+            domain: Box::new(snapshot_space_ref_with_params(
                 domain,
                 types,
                 interner,
                 resolver,
                 module_identity,
+                space_param_defs,
             )?),
-            element: Box::new(snapshot_interface_type_inner(
-                *element,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
+            element: Box::new(rec(*element)?),
             layout: *layout,
         }),
-        Type::Alias(_, aliased) => {
-            snapshot_interface_type_inner(*aliased, types, interner, resolver, module_identity)
-        }
+        Type::Alias(_, aliased) => rec(*aliased),
         Type::Func(sig) => Ok(InterfaceTypeSnapshot::Func(
             snapshot_interface_callable_inner(sig, types, interner, resolver, module_identity)?,
         )),
@@ -2036,15 +2007,18 @@ fn snapshot_interface_type_inner(
             interner.resolve(*name).to_owned(),
         )),
         Type::Applied(base, args) => Ok(InterfaceTypeSnapshot::Applied(
-            Box::new(snapshot_interface_type_inner(
-                *base,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
+            Box::new(rec(*base)?),
             args.iter()
-                .map(|arg| snapshot_applied_arg(arg, types, interner, resolver, module_identity))
+                .map(|arg| {
+                    snapshot_applied_arg_with_params(
+                        arg,
+                        types,
+                        interner,
+                        resolver,
+                        module_identity,
+                        space_param_defs,
+                    )
+                })
                 .collect::<FileInterfaceResult<Vec<_>>>()?,
         )),
         Type::Infer(_)
@@ -2054,23 +2028,17 @@ fn snapshot_interface_type_inner(
         | Type::BoundedAscii { .. } => Err(FileInterfaceError::InferenceTypeUnsupported),
         Type::Union(members) => members
             .iter()
-            .map(|member| {
-                snapshot_interface_type_inner(*member, types, interner, resolver, module_identity)
-            })
+            .map(|member| rec(*member))
             .collect::<FileInterfaceResult<Vec<_>>>()
             .map(InterfaceTypeSnapshot::Union),
         Type::Intersection(members) => members
             .iter()
-            .map(|member| {
-                snapshot_interface_type_inner(*member, types, interner, resolver, module_identity)
-            })
+            .map(|member| rec(*member))
             .collect::<FileInterfaceResult<Vec<_>>>()
             .map(InterfaceTypeSnapshot::Intersection),
         Type::Tuple(elements) => elements
             .iter()
-            .map(|element| {
-                snapshot_interface_type_inner(*element, types, interner, resolver, module_identity)
-            })
+            .map(|element| rec(*element))
             .collect::<FileInterfaceResult<Vec<_>>>()
             .map(InterfaceTypeSnapshot::Tuple),
         Type::Rational => Err(FileInterfaceError::RationalTypeUnsupported),
@@ -2078,18 +2046,24 @@ fn snapshot_interface_type_inner(
     }
 }
 
-fn snapshot_applied_arg(
+fn snapshot_applied_arg_with_params(
     arg: &radix_types::AppliedArg,
     types: &TypeTable,
     interner: &Interner,
     resolver: Option<&Resolver>,
     module_identity: Option<&InterfaceLibraryIdentity>,
+    space_param_defs: &[DefId],
 ) -> FileInterfaceResult<InterfaceAppliedArg> {
     match arg {
-        radix_types::AppliedArg::Type(id) => {
-            snapshot_interface_type_inner(*id, types, interner, resolver, module_identity)
-                .map(InterfaceAppliedArg::Type)
-        }
+        radix_types::AppliedArg::Type(id) => snapshot_interface_type_in_params(
+            *id,
+            types,
+            interner,
+            resolver,
+            module_identity,
+            space_param_defs,
+        )
+        .map(InterfaceAppliedArg::Type),
         radix_types::AppliedArg::Size(index) => {
             snapshot_interface_index(*index, types, interner).map(InterfaceAppliedArg::Size)
         }
@@ -2131,19 +2105,29 @@ fn space_ref_refinements_present(space: &radix_types::SpaceRef, types: &TypeTabl
 
 fn interface_space_ref_refinements_present(space: &InterfaceSpaceRef) -> bool {
     match space {
-        InterfaceSpaceRef::Named(_) => true,
+        InterfaceSpaceRef::Named(_)
+        | InterfaceSpaceRef::Param { .. }
+        | InterfaceSpaceRef::BinderVar { .. } => true,
         InterfaceSpaceRef::Specialize { base, .. } => interface_space_ref_refinements_present(base),
         InterfaceSpaceRef::Refine {
             base, predicate, ..
         } => predicate.is_some() && interface_space_ref_refinements_present(base),
-        InterfaceSpaceRef::Mapping {
-            domain: left,
-            codomain: right,
+        InterfaceSpaceRef::Binder { domain, body, .. }
+        | InterfaceSpaceRef::Mapping {
+            domain,
+            codomain: body,
         }
-        | InterfaceSpaceRef::Binary { left, right, .. }
-        | InterfaceSpaceRef::Relation { left, right } => {
-            interface_space_ref_refinements_present(left)
-                && interface_space_ref_refinements_present(right)
+        | InterfaceSpaceRef::Binary {
+            left: domain,
+            right: body,
+            ..
+        }
+        | InterfaceSpaceRef::Relation {
+            left: domain,
+            right: body,
+        } => {
+            interface_space_ref_refinements_present(domain)
+                && interface_space_ref_refinements_present(body)
         }
     }
 }
@@ -2194,14 +2178,67 @@ pub fn snapshot_space_ref(
     resolver: Option<&Resolver>,
     module_identity: Option<&InterfaceLibraryIdentity>,
 ) -> FileInterfaceResult<InterfaceSpaceRef> {
+    snapshot_space_ref_with_params(space, types, interner, resolver, module_identity, &[])
+}
+
+/// Snapshot a space reference while remapping enclosing `space T` witness parameter
+/// definitions to positional [`InterfaceSpaceRef::Param`] indices.
+///
+/// # Errors
+/// Returns an error when any referenced type, nominal, or unindexed family witness
+/// cannot be snapshotted.
+pub fn snapshot_space_ref_with_params(
+    space: &radix_types::SpaceRef,
+    types: &TypeTable,
+    interner: &Interner,
+    resolver: Option<&Resolver>,
+    module_identity: Option<&InterfaceLibraryIdentity>,
+    space_param_defs: &[DefId],
+) -> FileInterfaceResult<InterfaceSpaceRef> {
     if space.has_application() {
         return Err(FileInterfaceError::FamilyWitnessUnsupported);
     }
     match space {
-        radix_types::SpaceRef::Apply { .. } | radix_types::SpaceRef::Binder { .. } => {
-            Err(FileInterfaceError::FamilyWitnessUnsupported)
+        radix_types::SpaceRef::Apply { .. } => Err(FileInterfaceError::FamilyWitnessUnsupported),
+        radix_types::SpaceRef::Binder {
+            op,
+            domain,
+            body,
+            span,
+        } => {
+            if span.0 > span.1 {
+                return Err(FileInterfaceError::SpaceRefinementInvalid);
+            }
+            if body.has_application() {
+                return Err(FileInterfaceError::FamilyWitnessUnsupported);
+            }
+            Ok(InterfaceSpaceRef::Binder {
+                op: *op,
+                domain: Box::new(snapshot_space_ref_with_params(
+                    domain,
+                    types,
+                    interner,
+                    resolver,
+                    module_identity,
+                    space_param_defs,
+                )?),
+                body: Box::new(snapshot_space_ref_with_params(
+                    body,
+                    types,
+                    interner,
+                    resolver,
+                    module_identity,
+                    space_param_defs,
+                )?),
+                span: *span,
+            })
         }
         radix_types::SpaceRef::Named(def_id) => {
+            if let Some(pos) = space_param_defs.iter().position(|id| id == def_id) {
+                let index =
+                    u32::try_from(pos).map_err(|_| FileInterfaceError::FamilyWitnessUnsupported)?;
+                return Ok(InterfaceSpaceRef::Param { index });
+            }
             Ok(InterfaceSpaceRef::Named(snapshot_nominal_descriptor(
                 *def_id,
                 InterfaceNominalKind::Space,
@@ -2211,25 +2248,36 @@ pub fn snapshot_space_ref(
             )?))
         }
         radix_types::SpaceRef::Specialize { base, args } => Ok(InterfaceSpaceRef::Specialize {
-            base: Box::new(snapshot_space_ref(
+            base: Box::new(snapshot_space_ref_with_params(
                 base,
                 types,
                 interner,
                 resolver,
                 module_identity,
+                space_param_defs,
             )?),
             args: args
                 .iter()
-                .map(|arg| snapshot_applied_arg(arg, types, interner, resolver, module_identity))
+                .map(|arg| {
+                    snapshot_applied_arg_with_params(
+                        arg,
+                        types,
+                        interner,
+                        resolver,
+                        module_identity,
+                        space_param_defs,
+                    )
+                })
                 .collect::<FileInterfaceResult<Vec<_>>>()?,
         }),
         radix_types::SpaceRef::Refine { base, span } => Ok(InterfaceSpaceRef::Refine {
-            base: Box::new(snapshot_space_ref(
+            base: Box::new(snapshot_space_ref_with_params(
                 base,
                 types,
                 interner,
                 resolver,
                 module_identity,
+                space_param_defs,
             )?),
             span: *span,
             predicate: types
@@ -2248,19 +2296,21 @@ pub fn snapshot_space_ref(
                 .transpose()?,
         }),
         radix_types::SpaceRef::Mapping { domain, codomain } => Ok(InterfaceSpaceRef::Mapping {
-            domain: Box::new(snapshot_space_ref(
+            domain: Box::new(snapshot_space_ref_with_params(
                 domain,
                 types,
                 interner,
                 resolver,
                 module_identity,
+                space_param_defs,
             )?),
-            codomain: Box::new(snapshot_space_ref(
+            codomain: Box::new(snapshot_space_ref_with_params(
                 codomain,
                 types,
                 interner,
                 resolver,
                 module_identity,
+                space_param_defs,
             )?),
         }),
         radix_types::SpaceRef::Relation { left, right } => {
@@ -2270,39 +2320,307 @@ pub fn snapshot_space_ref(
                 return Err(FileInterfaceError::SpaceRefinementInvalid);
             }
             Ok(InterfaceSpaceRef::Relation {
-                left: Box::new(snapshot_space_ref(
+                left: Box::new(snapshot_space_ref_with_params(
                     left,
                     types,
                     interner,
                     resolver,
                     module_identity,
+                    space_param_defs,
                 )?),
-                right: Box::new(snapshot_space_ref(
+                right: Box::new(snapshot_space_ref_with_params(
                     right,
                     types,
                     interner,
                     resolver,
                     module_identity,
+                    space_param_defs,
                 )?),
             })
         }
         radix_types::SpaceRef::Binary { left, op, right } => Ok(InterfaceSpaceRef::Binary {
-            left: Box::new(snapshot_space_ref(
+            left: Box::new(snapshot_space_ref_with_params(
                 left,
                 types,
                 interner,
                 resolver,
                 module_identity,
+                space_param_defs,
             )?),
             op: *op,
-            right: Box::new(snapshot_space_ref(
+            right: Box::new(snapshot_space_ref_with_params(
                 right,
                 types,
                 interner,
                 resolver,
                 module_identity,
+                space_param_defs,
             )?),
         }),
+    }
+}
+
+/// Snapshot a checked [`radix_types::SpaceFamilySpec`] into a portable
+/// [`InterfaceSpaceFamily`] without persisting producer `DefId`s.
+///
+/// # Errors
+/// Returns [`FileInterfaceError`] if the root nominal, any partial generic argument,
+/// value parameter type, or constant domain cannot be snapshotted.
+pub fn snapshot_space_family_with_identity(
+    spec: &radix_types::SpaceFamilySpec,
+    types: &TypeTable,
+    interner: &Interner,
+    resolver: &Resolver,
+    module_identity: Option<&InterfaceLibraryIdentity>,
+) -> FileInterfaceResult<InterfaceSpaceFamily> {
+    let root = snapshot_nominal_descriptor(
+        spec.root_def_id,
+        InterfaceNominalKind::Space,
+        interner,
+        Some(resolver),
+        module_identity,
+    )?;
+    let space_param_defs: Vec<DefId> = spec.params.iter().map(|param| param.def_id).collect();
+    let partial_args = spec
+        .partial_args
+        .iter()
+        .map(|arg| {
+            snapshot_applied_arg_with_params(
+                arg,
+                types,
+                interner,
+                Some(resolver),
+                module_identity,
+                &space_param_defs,
+            )
+        })
+        .collect::<FileInterfaceResult<Vec<_>>>()?;
+    let params = spec
+        .params
+        .iter()
+        .map(|param| InterfaceSpaceFamilyParam {
+            name: interner.resolve(param.name).to_owned(),
+            kind: param.kind,
+            is_size: param.is_size,
+        })
+        .collect();
+    let value_params = spec
+        .value_params
+        .iter()
+        .map(|param| {
+            Ok(InterfaceSpaceValueParam {
+                name: interner.resolve(param.name).to_owned(),
+                ty: snapshot_interface_type_in_params(
+                    param.ty,
+                    types,
+                    interner,
+                    Some(resolver),
+                    module_identity,
+                    &space_param_defs,
+                )?,
+                used: param.used,
+            })
+        })
+        .collect::<FileInterfaceResult<Vec<_>>>()?;
+    let constant_domain = spec
+        .constant_domain
+        .as_ref()
+        .map(|domain| {
+            snapshot_space_domain_with_identity(domain, types, interner, resolver, module_identity)
+        })
+        .transpose()?;
+    Ok(InterfaceSpaceFamily {
+        root,
+        partial_args,
+        params,
+        value_params,
+        constant_domain,
+    })
+}
+
+/// Validate that `witness_kinds` agrees with `params`.
+///
+/// An empty `witness_kinds` vector is accepted for non-family or legacy exports.
+/// Otherwise its length must equal `params.len()` and every `Some(_)` entry must
+/// correspond to a [`GenericParamKind::Type`] parameter.
+///
+/// # Errors
+/// Returns [`FileInterfaceError::InvalidWitnessKinds`] on any mismatch.
+pub fn validate_space_export_witnesses(
+    params: &[InterfaceGenericParam],
+    witness_kinds: &[Option<radix_syntax::SpaceParamKind>],
+) -> FileInterfaceResult<()> {
+    if witness_kinds.is_empty() {
+        return Ok(());
+    }
+    if witness_kinds.len() != params.len() {
+        return Err(FileInterfaceError::InvalidWitnessKinds);
+    }
+    for (param, kind) in params.iter().zip(witness_kinds) {
+        if kind.is_some() && param.kind != GenericParamKind::Type {
+            return Err(FileInterfaceError::InvalidWitnessKinds);
+        }
+    }
+    Ok(())
+}
+
+/// Validate that every [`InterfaceSpaceRef::Param`] index is within `space_param_count`
+/// and every [`InterfaceSpaceRef::BinderVar`] depth is within the enclosing `Binder` stack.
+///
+/// # Errors
+/// Returns [`FileInterfaceError::UnboundFamilyBinder`] or
+/// [`FileInterfaceError::SpaceRefinementInvalid`] on invalid indices or inverted spans.
+pub fn validate_interface_space_ref_binders(
+    space: &InterfaceSpaceRef,
+    space_param_count: usize,
+    binder_depth: u32,
+) -> FileInterfaceResult<()> {
+    match space {
+        InterfaceSpaceRef::Named(_) => Ok(()),
+        InterfaceSpaceRef::Param { index } => {
+            if (*index as usize) >= space_param_count {
+                return Err(FileInterfaceError::UnboundFamilyBinder { index: *index });
+            }
+            Ok(())
+        }
+        InterfaceSpaceRef::BinderVar { depth } => {
+            if *depth >= binder_depth {
+                return Err(FileInterfaceError::UnboundFamilyBinder { index: *depth });
+            }
+            Ok(())
+        }
+        InterfaceSpaceRef::Binder {
+            domain, body, span, ..
+        } => {
+            if span.0 > span.1 {
+                return Err(FileInterfaceError::SpaceRefinementInvalid);
+            }
+            validate_interface_space_ref_binders(domain, space_param_count, binder_depth)?;
+            let next_depth =
+                binder_depth
+                    .checked_add(1)
+                    .ok_or(FileInterfaceError::UnboundFamilyBinder {
+                        index: binder_depth,
+                    })?;
+            validate_interface_space_ref_binders(body, space_param_count, next_depth)
+        }
+        InterfaceSpaceRef::Specialize { base, args } => {
+            validate_interface_space_ref_binders(base, space_param_count, binder_depth)?;
+            for arg in args {
+                if let InterfaceAppliedArg::Type(ty) = arg {
+                    validate_interface_type_binders(ty, space_param_count, binder_depth)?;
+                }
+            }
+            Ok(())
+        }
+        InterfaceSpaceRef::Refine { base, span, .. } => {
+            if span.0 > span.1 {
+                return Err(FileInterfaceError::SpaceRefinementInvalid);
+            }
+            validate_interface_space_ref_binders(base, space_param_count, binder_depth)
+        }
+        InterfaceSpaceRef::Mapping { domain, codomain } => {
+            validate_interface_space_ref_binders(domain, space_param_count, binder_depth)?;
+            validate_interface_space_ref_binders(codomain, space_param_count, binder_depth)
+        }
+        InterfaceSpaceRef::Binary { left, right, .. }
+        | InterfaceSpaceRef::Relation { left, right } => {
+            validate_interface_space_ref_binders(left, space_param_count, binder_depth)?;
+            validate_interface_space_ref_binders(right, space_param_count, binder_depth)
+        }
+    }
+}
+
+fn validate_interface_type_binders(
+    ty: &InterfaceTypeSnapshot,
+    space_param_count: usize,
+    binder_depth: u32,
+) -> FileInterfaceResult<()> {
+    match ty {
+        InterfaceTypeSnapshot::Point(space) => {
+            validate_interface_space_ref_binders(space, space_param_count, binder_depth)
+        }
+        InterfaceTypeSnapshot::Field {
+            domain, element, ..
+        } => {
+            validate_interface_space_ref_binders(domain, space_param_count, binder_depth)?;
+            validate_interface_type_binders(element, space_param_count, binder_depth)
+        }
+        InterfaceTypeSnapshot::Array(inner)
+        | InterfaceTypeSnapshot::BoundedArray(inner, _)
+        | InterfaceTypeSnapshot::RangedArray { element: inner, .. }
+        | InterfaceTypeSnapshot::Queue(inner)
+        | InterfaceTypeSnapshot::BoundedQueue(inner, _)
+        | InterfaceTypeSnapshot::Stack(inner)
+        | InterfaceTypeSnapshot::BoundedStack(inner, _)
+        | InterfaceTypeSnapshot::Heap(inner, _, _)
+        | InterfaceTypeSnapshot::Set(inner)
+        | InterfaceTypeSnapshot::Promissum(inner)
+        | InterfaceTypeSnapshot::Cursor(inner)
+        | InterfaceTypeSnapshot::Tensor(inner, _)
+        | InterfaceTypeSnapshot::Vector(inner, _)
+        | InterfaceTypeSnapshot::Matrix(inner, _)
+        | InterfaceTypeSnapshot::Sparsa(inner, _)
+        | InterfaceTypeSnapshot::Atomic(inner)
+        | InterfaceTypeSnapshot::Complex(inner)
+        | InterfaceTypeSnapshot::Intervallum(inner)
+        | InterfaceTypeSnapshot::Option(inner)
+        | InterfaceTypeSnapshot::Ref(_, inner) => {
+            validate_interface_type_binders(inner, space_param_count, binder_depth)
+        }
+        InterfaceTypeSnapshot::Map(a, b)
+        | InterfaceTypeSnapshot::Ledger(a, b)
+        | InterfaceTypeSnapshot::PromissumFailable(a, b)
+        | InterfaceTypeSnapshot::AsyncCursor(a, b) => {
+            validate_interface_type_binders(a, space_param_count, binder_depth)?;
+            validate_interface_type_binders(b, space_param_count, binder_depth)
+        }
+        InterfaceTypeSnapshot::Record(fields) => {
+            for field_ty in fields.values() {
+                validate_interface_type_binders(field_ty, space_param_count, binder_depth)?;
+            }
+            Ok(())
+        }
+        InterfaceTypeSnapshot::Union(items)
+        | InterfaceTypeSnapshot::Intersection(items)
+        | InterfaceTypeSnapshot::Tuple(items) => {
+            for item in items {
+                validate_interface_type_binders(item, space_param_count, binder_depth)?;
+            }
+            Ok(())
+        }
+        InterfaceTypeSnapshot::Applied(base, args) => {
+            validate_interface_type_binders(base, space_param_count, binder_depth)?;
+            for arg in args {
+                if let InterfaceAppliedArg::Type(ty) = arg {
+                    validate_interface_type_binders(ty, space_param_count, binder_depth)?;
+                }
+            }
+            Ok(())
+        }
+        InterfaceTypeSnapshot::Func(callable) => {
+            for param in &callable.params {
+                validate_interface_type_binders(&param.ty, space_param_count, binder_depth)?;
+            }
+            validate_interface_type_binders(&callable.ret, space_param_count, binder_depth)?;
+            if let Some(err) = &callable.err {
+                validate_interface_type_binders(err, space_param_count, binder_depth)?;
+            }
+            Ok(())
+        }
+        InterfaceTypeSnapshot::Primitive(_)
+        | InterfaceTypeSnapshot::TensorEdgePolicy(_)
+        | InterfaceTypeSnapshot::SizedNumeric(_, _)
+        | InterfaceTypeSnapshot::Bits(_)
+        | InterfaceTypeSnapshot::Pages(_)
+        | InterfaceTypeSnapshot::ModularWord(_)
+        | InterfaceTypeSnapshot::SaturatingWord(_)
+        | InterfaceTypeSnapshot::RangedInt { .. }
+        | InterfaceTypeSnapshot::PolicyFloat(_, _)
+        | InterfaceTypeSnapshot::SizedInstans(_)
+        | InterfaceTypeSnapshot::Param(_)
+        | InterfaceTypeSnapshot::BuiltinNominal(_)
+        | InterfaceTypeSnapshot::Nominal(_) => Ok(()),
     }
 }
 
@@ -2379,10 +2697,7 @@ pub fn import_contract_ref_with_resolver(
         snapshot,
         types,
         interner,
-        ImportContext {
-            resolver: Some(resolver),
-            interface_identity: None,
-        },
+        ImportContext::new(Some(resolver), None),
     )?;
     let contract_ref = match types.get(ty) {
         Type::Interface(contract) => Some(radix_types::ContractRef {
@@ -2476,6 +2791,24 @@ fn snapshot_nominal_type(
 pub struct ImportContext<'a> {
     pub resolver: Option<&'a Resolver>,
     pub interface_identity: Option<&'a InterfaceLibraryIdentity>,
+    pub space_param_defs: &'a [DefId],
+    pub binder_depth: u32,
+}
+
+impl<'a> ImportContext<'a> {
+    /// Construct a default import context with no active space-parameter or binder scope.
+    #[must_use]
+    pub const fn new(
+        resolver: Option<&'a Resolver>,
+        interface_identity: Option<&'a InterfaceLibraryIdentity>,
+    ) -> Self {
+        Self {
+            resolver,
+            interface_identity,
+            space_param_defs: &[],
+            binder_depth: 0,
+        }
+    }
 }
 
 pub fn import_interface_type(
@@ -2483,13 +2816,32 @@ pub fn import_interface_type(
     types: &mut TypeTable,
     interner: &mut Interner,
 ) -> FileInterfaceResult<TypeId> {
+    import_interface_type_inner(snapshot, types, interner, ImportContext::new(None, None))
+}
+
+/// Rebuild a snapshot using consumer-local `space T` witness parameter definitions so
+/// positional [`InterfaceSpaceRef::Param`] indices never collide with shadowed top-level names.
+///
+/// # Errors
+/// Returns [`FileInterfaceError::UnboundFamilyBinder`] if a positional parameter or binder
+/// depth is out of bounds, or propagates any other type-import error.
+pub fn import_interface_type_with_params(
+    snapshot: &InterfaceTypeSnapshot,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    resolver: &Resolver,
+    interface_identity: Option<&InterfaceLibraryIdentity>,
+    space_param_defs: &[DefId],
+) -> FileInterfaceResult<TypeId> {
     import_interface_type_inner(
         snapshot,
         types,
         interner,
         ImportContext {
-            resolver: None,
-            interface_identity: None,
+            resolver: Some(resolver),
+            interface_identity,
+            space_param_defs,
+            binder_depth: 0,
         },
     )
 }
@@ -2541,10 +2893,7 @@ pub fn import_interface_type_with_identity(
         snapshot,
         types,
         interner,
-        ImportContext {
-            resolver: Some(resolver),
-            interface_identity,
-        },
+        ImportContext::new(Some(resolver), interface_identity),
     )
 }
 
@@ -2827,7 +3176,11 @@ fn interface_space_ref_identity<'a>(
             let codomain_id = interface_space_ref_identity(codomain);
             domain_id.filter(|id| Some(*id) == codomain_id)
         }
-        InterfaceSpaceRef::Binary { .. } | InterfaceSpaceRef::Relation { .. } => None,
+        InterfaceSpaceRef::Binary { .. }
+        | InterfaceSpaceRef::Relation { .. }
+        | InterfaceSpaceRef::Param { .. }
+        | InterfaceSpaceRef::Binder { .. }
+        | InterfaceSpaceRef::BinderVar { .. } => None,
     }
 }
 
@@ -2872,9 +3225,33 @@ pub fn import_space_ref_with_identity(
         space,
         types,
         interner,
+        ImportContext::new(resolver, interface_identity),
+    )
+}
+
+/// Import a portable space reference while remapping [`InterfaceSpaceRef::Param`] indices
+/// to consumer-local `space T` witness parameter definitions.
+///
+/// # Errors
+/// Returns [`FileInterfaceError::UnboundFamilyBinder`] for out-of-range parameter or
+/// binder indices, or propagates any nominal/refinement import failure.
+pub fn import_space_ref_with_params(
+    space: &InterfaceSpaceRef,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    resolver: Option<&Resolver>,
+    interface_identity: Option<&InterfaceLibraryIdentity>,
+    space_param_defs: &[DefId],
+) -> FileInterfaceResult<radix_types::SpaceRef> {
+    import_space_ref_inner(
+        space,
+        types,
+        interner,
         ImportContext {
             resolver,
             interface_identity,
+            space_param_defs,
+            binder_depth: 0,
         },
     )
 }
@@ -2894,6 +3271,47 @@ fn import_space_ref_inner(
                     kind: InterfaceNominalKind::Space,
                 }),
             }
+        }
+        InterfaceSpaceRef::Param { index } => ctx
+            .space_param_defs
+            .get(*index as usize)
+            .copied()
+            .map(radix_types::SpaceRef::Named)
+            .ok_or(FileInterfaceError::UnboundFamilyBinder { index: *index }),
+        InterfaceSpaceRef::BinderVar { depth } => {
+            if *depth >= ctx.binder_depth {
+                Err(FileInterfaceError::UnboundFamilyBinder { index: *depth })
+            } else {
+                Err(FileInterfaceError::FamilyWitnessUnsupported)
+            }
+        }
+        InterfaceSpaceRef::Binder {
+            op,
+            domain,
+            body,
+            span,
+        } => {
+            if span.0 > span.1 {
+                return Err(FileInterfaceError::SpaceRefinementInvalid);
+            }
+            let domain = import_space_ref_inner(domain, types, interner, ctx)?;
+            let next_depth =
+                ctx.binder_depth
+                    .checked_add(1)
+                    .ok_or(FileInterfaceError::UnboundFamilyBinder {
+                        index: ctx.binder_depth,
+                    })?;
+            let body_ctx = ImportContext {
+                binder_depth: next_depth,
+                ..ctx
+            };
+            let body = import_space_ref_inner(body, types, interner, body_ctx)?;
+            Ok(radix_types::SpaceRef::Binder {
+                op: *op,
+                domain: Box::new(domain),
+                body: Box::new(body),
+                span: *span,
+            })
         }
         InterfaceSpaceRef::Specialize { base, args } => Ok(radix_types::SpaceRef::Specialize {
             base: Box::new(import_space_ref_inner(base, types, interner, ctx)?),
@@ -3558,7 +3976,7 @@ fn snapshot_interface_index(
 /// Formal parameter/axis positions are copied as coordinates, not resolved to local definitions
 /// here. Owned field-path names are re-interned; the consumer's later callable analysis interprets
 /// them.
-fn import_interface_index(
+pub(crate) fn import_interface_index(
     snapshot: &InterfaceIndexSnapshot,
     types: &mut TypeTable,
     interner: &mut Interner,

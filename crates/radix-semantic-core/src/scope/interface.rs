@@ -156,17 +156,26 @@ pub fn portable_mapping_has_cycle(iface: &FileInterface, name: &str) -> bool {
                 }
                 visit(iface, &nominal.name, active, depth + 1, budget)
             }
+            InterfaceSpaceRef::Param { .. } | InterfaceSpaceRef::BinderVar { .. } => false,
             InterfaceSpaceRef::Specialize { base, .. } | InterfaceSpaceRef::Refine { base, .. } => {
                 visit_ref(iface, base, active, depth + 1, budget)
             }
-            InterfaceSpaceRef::Mapping { domain, codomain } => {
-                visit_ref(iface, domain, active, depth + 1, budget)
-                    || visit_ref(iface, codomain, active, depth + 1, budget)
+            InterfaceSpaceRef::Binder { domain, body, .. }
+            | InterfaceSpaceRef::Mapping {
+                domain,
+                codomain: body,
             }
-            InterfaceSpaceRef::Binary { left, right, .. }
-            | InterfaceSpaceRef::Relation { left, right } => {
-                visit_ref(iface, left, active, depth + 1, budget)
-                    || visit_ref(iface, right, active, depth + 1, budget)
+            | InterfaceSpaceRef::Binary {
+                left: domain,
+                right: body,
+                ..
+            }
+            | InterfaceSpaceRef::Relation {
+                left: domain,
+                right: body,
+            } => {
+                visit_ref(iface, domain, active, depth + 1, budget)
+                    || visit_ref(iface, body, active, depth + 1, budget)
             }
         }
     }
@@ -710,6 +719,15 @@ impl Resolver {
             && !self.declarations.spaces.contains_key(def_id)
         {
             self.ensure_space_metadata(*def_id);
+            if !space.witness_kinds.is_empty()
+                && crate::file_interface::validate_space_export_witnesses(
+                    &space.params,
+                    &space.witness_kinds,
+                )
+                .is_ok()
+            {
+                self.register_space_witness_kinds(*def_id, space.witness_kinds.clone());
+            }
             if space.is_derived {
                 self.register_space_derived(*def_id, Vec::new());
             }
@@ -1134,7 +1152,69 @@ impl Resolver {
                 }
             }
         }
+        if let Err(err) = crate::file_interface::validate_space_export_witnesses(
+            &space.params,
+            &space.witness_kinds,
+        ) {
+            skipped.push(FileInterfaceSkippedExport::from_error(
+                ctx.namespace_name,
+                projected.export_identity.as_ref(),
+                None,
+                projected.member_kind,
+                member,
+                projected.projected_members.clone(),
+                &err,
+            ));
+            return;
+        }
+        if let Some(family) = &space.family {
+            if let Err(err) = self.try_install_space_family_snapshot(
+                space_def_id,
+                space,
+                family,
+                ctx.types,
+                ctx.interner,
+                imported.identity.as_ref(),
+            ) {
+                skipped.push(FileInterfaceSkippedExport::from_error(
+                    ctx.namespace_name,
+                    projected.export_identity.as_ref(),
+                    None,
+                    projected.member_kind,
+                    member,
+                    projected.projected_members.clone(),
+                    &err,
+                ));
+                return;
+            }
+        } else if !space.value_params.is_empty() {
+            let space_param_defs: Vec<DefId> =
+                space.params.iter().map(|_| self.fresh_def_id()).collect();
+            for param in &space.value_params {
+                if let Err(err) = crate::file_interface::import_interface_type_with_params(
+                    &param.ty,
+                    ctx.types,
+                    ctx.interner,
+                    self,
+                    imported.identity.as_ref(),
+                    &space_param_defs,
+                ) {
+                    skipped.push(FileInterfaceSkippedExport::from_error(
+                        ctx.namespace_name,
+                        projected.export_identity.as_ref(),
+                        None,
+                        projected.member_kind,
+                        member,
+                        projected.projected_members.clone(),
+                        &err,
+                    ));
+                    return;
+                }
+            }
+        }
         if let Some(domain) = &space.domain
+            && space.family.is_none()
+            && space.value_params.is_empty()
             && let Err(err) = self.try_install_space_domain_snapshot_with_identity(
                 space_def_id,
                 domain,
@@ -1153,6 +1233,174 @@ impl Resolver {
                 &err,
             ));
         }
+    }
+
+    /// Install a portable [`crate::file_interface::InterfaceSpaceFamily`] into the consumer's
+    /// arenas, allocating fresh consumer-local `DefId`s for every generic witness parameter and
+    /// value parameter so shadowed names in different consumers never collide.
+    fn try_install_space_family_snapshot(
+        &mut self,
+        space_def_id: DefId,
+        space: &crate::file_interface::InterfaceSpaceExport,
+        family: &crate::file_interface::InterfaceSpaceFamily,
+        types: &mut TypeTable,
+        interner: &mut radix_lexer::Interner,
+        interface_identity: Option<&InterfaceLibraryIdentity>,
+    ) -> Result<(), crate::file_interface::FileInterfaceError> {
+        let root_ref = crate::file_interface::import_space_ref_with_identity(
+            &crate::file_interface::InterfaceSpaceRef::Named(family.root.clone()),
+            types,
+            interner,
+            Some(self),
+            interface_identity,
+        )?;
+        let radix_types::SpaceRef::Named(root_def_id) = root_ref else {
+            return Err(
+                crate::file_interface::FileInterfaceError::NominalTypeUnsupported {
+                    kind: crate::file_interface::InterfaceNominalKind::Space,
+                },
+            );
+        };
+        if !space.witness_kinds.is_empty()
+            && space.witness_kinds.len() == family.params.len()
+            && space
+                .witness_kinds
+                .iter()
+                .zip(&family.params)
+                .any(|(expected, actual)| *expected != actual.kind)
+        {
+            return Err(crate::file_interface::FileInterfaceError::InvalidWitnessKinds);
+        }
+        let mut space_param_defs = Vec::with_capacity(family.params.len());
+        let mut params = Vec::with_capacity(family.params.len());
+        for param in &family.params {
+            if param.kind.is_some() && param.is_size {
+                return Err(crate::file_interface::FileInterfaceError::InvalidWitnessKinds);
+            }
+            let def_id = self.fresh_def_id();
+            let name = interner.intern(&param.name);
+            space_param_defs.push(def_id);
+            params.push(radix_types::SpaceFamilyParam {
+                def_id,
+                name,
+                kind: param.kind,
+                is_size: param.is_size,
+            });
+        }
+        let mut partial_args = Vec::with_capacity(family.partial_args.len());
+        for arg in &family.partial_args {
+            let lowered = match arg {
+                crate::file_interface::InterfaceAppliedArg::Type(ty) => {
+                    radix_types::AppliedArg::Type(
+                        crate::file_interface::import_interface_type_with_params(
+                            ty,
+                            types,
+                            interner,
+                            self,
+                            interface_identity,
+                            &space_param_defs,
+                        )?,
+                    )
+                }
+                crate::file_interface::InterfaceAppliedArg::Size(index) => {
+                    radix_types::AppliedArg::Size(crate::file_interface::import_interface_index(
+                        index, types, interner,
+                    )?)
+                }
+                crate::file_interface::InterfaceAppliedArg::Via(policy) => {
+                    radix_types::AppliedArg::Policy(match policy {
+                        crate::file_interface::InterfacePolicyArg::Policy(name) => {
+                            radix_types::GenericPolicyArg::Policy(interner.intern(name))
+                        }
+                        crate::file_interface::InterfacePolicyArg::Param(name) => {
+                            radix_types::GenericPolicyArg::Param(interner.intern(name))
+                        }
+                    })
+                }
+            };
+            partial_args.push(lowered);
+        }
+        let mut value_params = Vec::with_capacity(family.value_params.len());
+        for param in &family.value_params {
+            let ty = crate::file_interface::import_interface_type_with_params(
+                &param.ty,
+                types,
+                interner,
+                self,
+                interface_identity,
+                &space_param_defs,
+            )?;
+            let def_id = self.fresh_def_id();
+            let name = interner.intern(&param.name);
+            value_params.push(radix_types::SpaceFamilyValueParam {
+                def_id,
+                name,
+                ty,
+                used: param.used,
+            });
+        }
+        let constant_domain = if let Some(snapshot) = &family.constant_domain {
+            let parts = crate::file_interface::import_space_domain_parts_with_identity(
+                snapshot,
+                types,
+                interner,
+                self,
+                interface_identity,
+            )?;
+            let mut axes = Vec::with_capacity(parts.axes.len());
+            let mut axis_defs_by_order = Vec::with_capacity(parts.axes.len());
+            for axis in parts.axes {
+                let def_id = self.fresh_def_id();
+                axis_defs_by_order.push(def_id);
+                axes.push(radix_types::SpaceAxisSpec {
+                    def_id,
+                    origin: axis.origin,
+                    name: axis.name,
+                    order: axis.order,
+                    ty: axis.ty,
+                    domain: axis.domain,
+                    extent: axis.extent,
+                    requires_runtime_uniqueness_check: axis.requires_runtime_uniqueness_check,
+                });
+            }
+            let methods = parts
+                .methods
+                .into_iter()
+                .map(|method| radix_types::SpaceMethodSpec {
+                    def_id: self.fresh_def_id(),
+                    origin: method.origin,
+                    name: method.name,
+                    order: method.order,
+                    return_ty: method.return_ty,
+                    axis_deps: method
+                        .axis_deps
+                        .into_iter()
+                        .filter_map(|ord| axis_defs_by_order.get(ord as usize).copied())
+                        .collect(),
+                    size_bindings: method.size_bindings,
+                })
+                .collect();
+            Some(radix_types::SpaceDomainSpec {
+                space_def_id: root_def_id,
+                type_param_names: parts.type_param_names,
+                axes,
+                methods,
+                predicate: parts.predicate,
+            })
+        } else {
+            None
+        };
+        types.register_space_family(
+            space_def_id,
+            radix_types::SpaceFamilySpec {
+                root_def_id,
+                partial_args,
+                params,
+                value_params,
+                constant_domain,
+            },
+        );
+        Ok(())
     }
 
     fn revalidate_installed_space_domains<'a>(

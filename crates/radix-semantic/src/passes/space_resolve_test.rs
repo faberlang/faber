@@ -549,6 +549,8 @@ fn make_geom_interface() -> (FileInterface, BTreeMap<String, VisibilityTier>) {
                 domain: None,
                 domain_named: false,
             }],
+            witness_kinds: vec![],
+            value_params: vec![],
             axes: vec![
                 InterfaceSpaceAxis {
                     name: "row".to_owned(),
@@ -571,6 +573,7 @@ fn make_geom_interface() -> (FileInterface, BTreeMap<String, VisibilityTier>) {
             relation: None,
             mapping: None,
             domain: None,
+            family: None,
         }),
     });
     let exports = BTreeMap::from([("Grid".to_owned(), VisibilityTier::Public)]);

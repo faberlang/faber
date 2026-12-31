@@ -3036,7 +3036,7 @@ impl<'a> BodyHasher<'a> {
                 self.hash_space_expr(inner);
             }
             HirSpaceExprKind::Apply { base, args } => {
-                self.tag(7);
+                self.tag(8);
                 self.hash_space_expr(base);
                 self.hash_usize(args.len());
                 for arg in args {
@@ -3051,7 +3051,7 @@ impl<'a> BodyHasher<'a> {
                 domain,
                 body,
             } => {
-                self.tag(8);
+                self.tag(9);
                 self.tag(match op {
                     radix_module::syntax::SpaceBinderOp::Sum => 0,
                     radix_module::syntax::SpaceBinderOp::Product => 1,

@@ -882,7 +882,7 @@ fn injected_serialization_failures_fail_closed_and_never_hash_error_text() {
     ));
 
     // Also verify schema version constant matches the current framing contract.
-    assert_eq!(SEMANTIC_DIGEST_SCHEMA_VERSION, 5);
+    assert_eq!(SEMANTIC_DIGEST_SCHEMA_VERSION, 6);
     assert_eq!(
         SummaryConstValue::FloatBits(0.0_f64.to_bits()),
         SummaryConstValue::FloatBits(0)
@@ -1003,12 +1003,15 @@ fn space_semantic_digest_invalidates_on_axis_method_order_and_derived_changes() 
                 kind: FileExportKind::Space(InterfaceSpaceExport {
                     name: "Grid".to_owned(),
                     params: Vec::new(),
+                    witness_kinds: Vec::new(),
+                    value_params: Vec::new(),
                     axes,
                     methods,
                     is_derived,
                     relation: None,
                     mapping: None,
                     domain: None,
+                    family: None,
                 }),
             });
             iface
@@ -1079,6 +1082,8 @@ fn space_method_size_bindings_roundtrip_and_change_digest() {
             kind: FileExportKind::Space(InterfaceSpaceExport {
                 name: "Product".into(),
                 params: vec![],
+                witness_kinds: vec![],
+                value_params: vec![],
                 axes: vec![],
                 methods: vec![],
                 is_derived: true,
@@ -1107,6 +1112,7 @@ fn space_method_size_bindings_roundtrip_and_change_digest() {
                         true,
                     )),
                 }),
+                family: None,
             }),
         });
         DeclarationSummary::from_file_interface(
@@ -1174,6 +1180,8 @@ fn mapping_operands_survive_summary_and_change_digest() {
             kind: FileExportKind::Space(InterfaceSpaceExport {
                 name: "Maps".into(),
                 params: vec![],
+                witness_kinds: vec![],
+                value_params: vec![],
                 axes: vec![],
                 methods: vec![],
                 is_derived: true,
@@ -1188,6 +1196,7 @@ fn mapping_operands_survive_summary_and_change_digest() {
                     },
                     alias: None,
                 }),
+                family: None,
             }),
         });
         DeclarationSummary::from_file_interface(
@@ -1297,6 +1306,8 @@ fn relation_operands_survive_summary_and_change_digest() {
             kind: FileExportKind::Space(InterfaceSpaceExport {
                 name: "Rel".into(),
                 params: vec![],
+                witness_kinds: vec![],
+                value_params: vec![],
                 axes: vec![],
                 methods: vec![],
                 is_derived: true,
@@ -1306,6 +1317,7 @@ fn relation_operands_survive_summary_and_change_digest() {
                     left: Box::new(left),
                     right: Box::new(right),
                 }),
+                family: None,
             }),
         });
         DeclarationSummary::from_file_interface(module_id("spaces", "1", "root", "rel.fab"), &iface)
@@ -1340,12 +1352,15 @@ fn relation_operands_survive_summary_and_change_digest() {
             kind: FileExportKind::Space(InterfaceSpaceExport {
                 name: "Rel".into(),
                 params: vec![],
+                witness_kinds: vec![],
+                value_params: vec![],
                 axes: vec![],
                 methods: vec![],
                 is_derived: true,
                 domain: None,
                 relation: None,
                 mapping: Some(mapping),
+                family: None,
             }),
         });
         DeclarationSummary::from_file_interface(module_id("spaces", "1", "root", "rel.fab"), &iface)
@@ -1408,5 +1423,106 @@ fn relation_operands_survive_summary_and_change_digest() {
     assert_ne!(
         d_ab, d_curry,
         "relation must not share digest with A -> (B -> Bit)"
+    );
+}
+
+#[test]
+fn family_semantic_digest_alpha_invariant_and_bound_sensitive() {
+    use radix_module::syntax::{GenericParamKind, SpaceParamKind};
+    use radix_semantic_core::file_interface::{
+        InterfaceAppliedArg, InterfaceGenericParam, InterfaceIndexSnapshot,
+        InterfaceLibraryIdentity, InterfaceNominalKind, InterfaceNominalType, InterfaceSpaceExport,
+        InterfaceSpaceFamily, InterfaceSpaceFamilyParam, InterfaceSpaceRef,
+        InterfaceSpaceValueParam,
+    };
+
+    let build = |space_param: &str,
+                 point_param: &str,
+                 val_param: &str,
+                 first_kind: SpaceParamKind,
+                 bound: u64| {
+        let identity = InterfaceLibraryIdentity {
+            provider: "fam".into(),
+            package: Some("fam".into()),
+            module_path: vec!["worker".into()],
+        };
+        let mut iface = FileInterface::new().with_identity(identity.clone());
+        let value_params = vec![InterfaceSpaceValueParam {
+            name: val_param.into(),
+            ty: InterfaceTypeSnapshot::Point(Box::new(InterfaceSpaceRef::Param { index: 0 })),
+            used: true,
+        }];
+        iface.insert(FileExport {
+            name: "Staff".into(),
+            kind: FileExportKind::Space(InterfaceSpaceExport {
+                name: "Staff".into(),
+                params: vec![
+                    InterfaceGenericParam::new(space_param, GenericParamKind::Type),
+                    InterfaceGenericParam::new(point_param, GenericParamKind::Type),
+                ],
+                witness_kinds: vec![Some(first_kind), Some(SpaceParamKind::Point)],
+                value_params: value_params.clone(),
+                axes: vec![],
+                methods: vec![],
+                is_derived: true,
+                domain: None,
+                mapping: None,
+                relation: None,
+                family: Some(InterfaceSpaceFamily {
+                    root: InterfaceNominalType {
+                        kind: InterfaceNominalKind::Space,
+                        name: "Worker".into(),
+                        identity: Some(identity),
+                        kind_guessed: false,
+                    },
+                    partial_args: vec![InterfaceAppliedArg::Size(InterfaceIndexSnapshot::Literal(
+                        bound,
+                    ))],
+                    params: vec![
+                        InterfaceSpaceFamilyParam {
+                            name: space_param.into(),
+                            kind: Some(first_kind),
+                            is_size: false,
+                        },
+                        InterfaceSpaceFamilyParam {
+                            name: point_param.into(),
+                            kind: Some(SpaceParamKind::Point),
+                            is_size: false,
+                        },
+                    ],
+                    value_params,
+                    constant_domain: None,
+                }),
+            }),
+        });
+        let summary = DeclarationSummary::from_file_interface(
+            module_id("fam", "1", "root", "worker.fab"),
+            &iface,
+        )
+        .unwrap();
+        let DigestFreshness::Provable(digest) =
+            crate::ir_cache::semantic_digest::compute_semantic_digest(&summary)
+        else {
+            panic!("expected provable family digest");
+        };
+        digest
+    };
+
+    let base = build("T", "P", "team", SpaceParamKind::Space, 8);
+    let alpha_renamed_value = build("T", "P", "cohort", SpaceParamKind::Space, 8);
+    let swapped_kind = build("T", "P", "team", SpaceParamKind::Point, 8);
+    let edited_bound = build("T", "P", "team", SpaceParamKind::Space, 16);
+
+    assert_eq!(
+        base, alpha_renamed_value,
+        "alpha-renaming value parameter must preserve semantic digest"
+    );
+    assert_ne!(
+        base, swapped_kind,
+        "swapping space vs point witness kind must change semantic digest"
+    );
+    assert_ne!(
+        base, edited_bound,
+        "editing partial specialization bound must change semantic digest"
     );
 }
