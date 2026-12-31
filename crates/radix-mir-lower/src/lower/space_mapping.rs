@@ -15,6 +15,11 @@ use radix_types::space_mapping_device::{
 // whenever the exact output radix is known to be at least this large.
 const SMALL_ORDINAL_BOUND: u128 = 1_u128 << 64;
 
+/// Maximum admitted pair-grid positions (and constrained endpoint dense positions)
+/// scanned when materializing `r.pairs()` on the host. Covers `Worker ↔ Worker`
+/// (`32 × 32 = 1024`) while refusing unaffordable dense scans before execution.
+pub(in crate::lower) const RELATION_PAIRS_SCAN_LIMIT: u128 = 4_096;
+
 enum MappingOutputs {
     Exact(SpaceCount),
     AtLeastSmallBound,
@@ -2272,7 +2277,252 @@ impl FunctionBuilder<'_> {
         };
         Some(self.mapping_construct(result_ord, result_ty, expr.span))
     }
+
+    fn check_relation_pairs_budget(
+        &mut self,
+        info: &SpaceRelationOperands,
+        left_count: &SpaceCount,
+        right_count: &SpaceCount,
+        span: Span,
+    ) -> bool {
+        let pair_count = left_count * right_count;
+        if pair_count
+            .to_u128()
+            .is_none_or(|n| n > RELATION_PAIRS_SCAN_LIMIT)
+        {
+            self.errors.push(MirError {
+                message: format!(
+                    "relation pairs scan requires {pair_count} pair positions; host limit is {RELATION_PAIRS_SCAN_LIMIT}"
+                ),
+                issue: "relation_pairs_scan_budget".to_owned(),
+                span,
+                definition_span: None,
+            });
+            return false;
+        }
+        for (label, endpoint) in [("left", &info.left), ("right", &info.right)] {
+            let Ok(Some(spec)) = self.types.resolve_space_ref_domain_readonly(endpoint) else {
+                continue;
+            };
+            if spec.predicate.constant_bool(Some(self.types)) == Some(true) {
+                continue;
+            }
+            if let Ok(wide) = radix_types::space::SpaceWideExtentLayout::from_spec(&spec, self.types)
+                && wide.capacity > SpaceCount::from(RELATION_PAIRS_SCAN_LIMIT)
+            {
+                self.errors.push(MirError {
+                    message: format!(
+                        "relation pairs scan requires {label} endpoint dense capacity {}; host limit is {RELATION_PAIRS_SCAN_LIMIT}",
+                        wide.capacity
+                    ),
+                    issue: "relation_pairs_scan_budget".to_owned(),
+                    span,
+                    definition_span: None,
+                });
+                return false;
+            }
+        }
+        true
+    }
+
+    fn lower_endpoint_point(
+        &mut self,
+        endpoint: &radix_types::SpaceRef,
+        ordinal: MirOperand,
+        inf: MirType,
+        point_ty: MirType,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let mut scratch = self.types.clone();
+        if mapping_operands(endpoint, &mut scratch)
+            .ok()
+            .flatten()
+            .is_some()
+            || is_direct_relation_ref(endpoint, self.types)
+        {
+            return Some(self.mapping_construct(ordinal, point_ty, span));
+        }
+        let Ok(Some(spec)) = self.types.resolve_space_ref_domain_readonly(endpoint) else {
+            self.errors.push(MirError::not_yet(
+                span,
+                "relation pairs endpoint requires a resolved space domain",
+            ));
+            return None;
+        };
+        self.lower_space_lookup_operand(&spec, ordinal, inf, point_ty, span)
+    }
+
+    /// Lower `r.pairs()` / `r.paria()` to an immutable snapshot list of
+    /// `record<left: point<L>, right: point<R>>` in canonical right-fastest order.
+    ///
+    /// Walks the relation ordinal LSB-to-MSB with an early stop at `quotient == 0`
+    /// (`O(min(|L|·|R|, bit_length(ord(r))))` divisions by 2, never `2^(|L|·|R|)`),
+    /// decodes endpoint points only for true bits, and reverses once at the end.
+    pub(super) fn lower_relation_pairs(
+        &mut self,
+        receiver: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        if self.is_device_lowering() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "device relation pairs"));
+            return None;
+        }
+        let recv_ty = self.expr_ty(receiver)?;
+        let recv_payload_id = self.method_receiver_payload_id(recv_ty.semantic_id());
+        let Type::Point(space) = self.normalized_type(recv_payload_id).clone() else {
+            return None;
+        };
+        let (info, left_count, right_count) = self.relation_info(&space, expr.span)?;
+        let empty_endpoint = left_count == SpaceCount::ZERO || right_count == SpaceCount::ZERO;
+        if !empty_endpoint && !self.check_relation_pairs_budget(&info, &left_count, &right_count, expr.span) {
+            return None;
+        }
+        let result_ty = self.expr_ty(expr)?;
+        let Type::Array(pair_ty_id) = self.normalized_type(result_ty.semantic_id()).clone() else {
+            self.errors
+                .push(MirError::validation(expr.span, "relation pairs result must be a list"));
+            return None;
+        };
+        let pair_ty = MirType::semantic(pair_ty_id);
+        let Type::Record(fields) = self.normalized_type(pair_ty_id).clone() else {
+            self.errors
+                .push(MirError::validation(expr.span, "relation pairs element must be a record"));
+            return None;
+        };
+        let left_sym = self.context.interner?.lookup("left")?;
+        let right_sym = self.context.interner?.lookup("right")?;
+        let left_ty = MirType::semantic(*fields.get(&left_sym)?);
+        let right_ty = MirType::semantic(*fields.get(&right_sym)?);
+        let Some(inf) = self.mapping_inf() else {
+            self.errors
+                .push(MirError::not_yet(expr.span, "relation pairs require inf type"));
+            return None;
+        };
+        let relation = self.lower_expr_value(receiver)?;
+        let payload = self.relation_indexed_payload(relation, MirType::semantic(recv_payload_id), expr.span);
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let empty = self.construct_temp(
+            MirAggregateKind::Array,
+            MirAggregateFields::Ordered(Vec::new()),
+            result_ty,
+            expr.span,
+        );
+        if empty_endpoint {
+            return Some(empty);
+        }
+        let pair_count = &left_count * &right_count;
+        let last_pair = pair_count.checked_sub(&SpaceCount::ONE)?;
+        let pairs_local = self.next_local_id();
+        self.storage.locals.push(MirLocalDecl {
+            id: pairs_local,
+            name: None,
+            ty: result_ty,
+            mutable: true,
+            span: expr.span,
+        });
+        self.assign(MirPlace::local(pairs_local), empty, result_ty, expr.span);
+        let quotient = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: quotient, name: None, ty: inf, mutable: true, span: expr.span });
+        self.assign(MirPlace::local(quotient), payload, inf, expr.span);
+        let pair_idx = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: pair_idx, name: None, ty: inf, mutable: true, span: expr.span });
+        let last_const = self.mapping_constant(&last_pair, inf, expr.span);
+        self.assign(MirPlace::local(pair_idx), last_const, inf, expr.span);
+        let zero = self.mapping_constant(&SpaceCount::ZERO, inf, expr.span);
+        let one = self.mapping_constant(&SpaceCount::ONE, inf, expr.span);
+        let two = self.mapping_constant(&SpaceCount::from(2), inf, expr.span);
+        let right_count_const = self.mapping_constant(&right_count, inf, expr.span);
+        let condition = self.fresh_block(expr.span);
+        let step = self.fresh_block(expr.span);
+        let emit_pair = self.fresh_block(expr.span);
+        let advance = self.fresh_block(expr.span);
+        let done = self.fresh_block(expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(condition), expr.span);
+        self.switch_to(condition);
+        let has_bits = self.binary_temp(
+            MirBinOp::Gt,
+            MirOperand::Place(MirPlace::local(quotient)),
+            zero,
+            boolean,
+            expr.span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: has_bits, then_block: step, else_block: done },
+            expr.span,
+        );
+        self.switch_to(step);
+        let bit = self.binary_temp(
+            MirBinOp::Mod,
+            MirOperand::Place(MirPlace::local(quotient)),
+            two.clone(),
+            inf,
+            expr.span,
+        );
+        let next_q = self.binary_temp(MirBinOp::Div, MirOperand::Place(MirPlace::local(quotient)), two, inf, expr.span);
+        self.assign(MirPlace::local(quotient), next_q, inf, expr.span);
+        let is_set = self.binary_temp(MirBinOp::Eq, bit, one.clone(), boolean, expr.span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_set, then_block: emit_pair, else_block: advance },
+            expr.span,
+        );
+        self.switch_to(emit_pair);
+        let left_ord = self.binary_temp(
+            MirBinOp::Div,
+            MirOperand::Place(MirPlace::local(pair_idx)),
+            right_count_const.clone(),
+            inf,
+            expr.span,
+        );
+        let right_ord = self.binary_temp(
+            MirBinOp::Mod,
+            MirOperand::Place(MirPlace::local(pair_idx)),
+            right_count_const,
+            inf,
+            expr.span,
+        );
+        let left_pt = self.lower_endpoint_point(&info.left, left_ord, inf, left_ty, expr.span)?;
+        let right_pt = self.lower_endpoint_point(&info.right, right_ord, inf, right_ty, expr.span)?;
+        let pair_val = self.construct_named_aggregate(
+            super::aggregate::NamedAggregateKind::Record,
+            vec![
+                MirNamedOperand { name: left_sym, value: left_pt },
+                MirNamedOperand { name: right_sym, value: right_pt },
+            ],
+            pair_ty,
+            expr.span,
+        );
+        let void_ty = MirType::semantic(self.types.primitive(Primitive::Void));
+        self.runtime_call_to_place(
+            None,
+            MirIntrinsic::Collection(MirCollectionOp::Append),
+            vec![MirOperand::Place(MirPlace::local(pairs_local)), pair_val],
+            void_ty,
+            expr.span,
+        );
+        self.terminate_current(MirTerminatorKind::Goto(advance), expr.span);
+        self.switch_to(advance);
+        let next_idx =
+            self.binary_temp(MirBinOp::Sub, MirOperand::Place(MirPlace::local(pair_idx)), one, inf, expr.span);
+        self.assign(MirPlace::local(pair_idx), next_idx, inf, expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(condition), expr.span);
+        self.switch_to(done);
+        Some(self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::Reverse),
+            vec![MirOperand::Place(MirPlace::local(pairs_local))],
+            result_ty,
+            expr.span,
+        ))
+    }
 }
+
+#[cfg(test)]
+#[path = "relation_pairs_test.rs"]
+mod relation_pairs_test;
 
 #[derive(Clone, Copy)]
 enum ClosureLeaf {

@@ -1675,6 +1675,16 @@ impl Lowerer<'_> {
                 }
                 let args = self.lower_call_args(&call.args);
                 if args.is_empty() {
+                    // Relation `pairs()`/`paria()` returns `record<left, right>` pairs;
+                    // pre-intern the synthesized field names so typecheck lookup finds them.
+                    let surface = self.interner.resolve(name);
+                    let pairs_surface = self
+                        .locale_pack
+                        .map_or("paria", |pack| pack.intrinsic_surface("paria"));
+                    if surface == "paria" || surface == pairs_surface {
+                        self.interner.intern("left");
+                        self.interner.intern("right");
+                    }
                     // Rounding methods are the glyph twins; typecheck rewrites a
                     // resolved float rounding method to the glyph marker, and destination-driven
                     // integer conversions carry a `via` hint, so pre-intern both.

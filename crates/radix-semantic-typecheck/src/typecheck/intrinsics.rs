@@ -1176,7 +1176,7 @@ pub(super) fn check_intrinsic_method_call(
         if entry.receiver != IntrinsicReceiver::Point
             || !matches!(
                 entry.faber_name,
-                "ordinalis" | "conversa" | "unio" | "intersectio" | "differentia"
+                "ordinalis" | "paria" | "conversa" | "unio" | "intersectio" | "differentia"
             )
             || !radix_types::space_mapping::is_direct_relation_ref(&space_ref, checker.types)
         {
@@ -1192,6 +1192,10 @@ pub(super) fn check_intrinsic_method_call(
             checker.typecheck_call_arg_exprs(args);
             return Some(checker.error_type);
         }
+    } else if entry.receiver == IntrinsicReceiver::Point && entry.faber_name == "paria" {
+        checker.undefined_member(radix_diagnostics::DiagnosticId::UnknownMethod, span);
+        checker.typecheck_call_arg_exprs(args);
+        return Some(checker.error_type);
     } else if entry.receiver == IntrinsicReceiver::Point
         && matches!(
             entry.faber_name,
@@ -1752,6 +1756,7 @@ impl CollectionCallback {
             | R::ArrayKey
             | R::ArrayInt
             | R::TopKPair
+            | R::RelationPairs
             | R::TensorTopkPair
             | R::ArrayValue
             | R::SetInner
@@ -4069,6 +4074,37 @@ fn resolve_return_type(
             let number = checker.number_type();
             let indices = checker.types.array(number);
             checker.types.intern(Type::Tuple(vec![values, indices]))
+        }
+        IntrinsicReturnKind::RelationPairs => {
+            let Some(Type::Point(space_ref)) =
+                ctx.receiver_ty.map(|ty| checker.types.get(ty).clone())
+            else {
+                return checker.error_type;
+            };
+            let Some((left_sym, right_sym)) = checker
+                .interner
+                .and_then(|interner| Some((interner.lookup("left")?, interner.lookup("right")?)))
+            else {
+                return checker.error_type;
+            };
+            let Ok(Some(operands)) =
+                radix_types::space_mapping::relation_operands(&space_ref, checker.types)
+            else {
+                return checker.error_type;
+            };
+            let left_pt = checker.types.intern(Type::Point(operands.left));
+            let right_pt = checker.types.intern(Type::Point(operands.right));
+            let mut fields = handroll::FxHashMap::default();
+            fields.insert(left_sym, left_pt);
+            fields.insert(right_sym, right_pt);
+            let pair_ty = checker.types.intern(Type::Record(fields));
+            let _ = checker.types.primitive(Primitive::Bool);
+            let _ = checker.types.primitive(Primitive::Int);
+            let _ = checker.types.primitive(Primitive::Void);
+            let _ = checker
+                .types
+                .sized_numeric(Primitive::Int, NumericWidth::Inf);
+            checker.types.array(pair_ty)
         }
         IntrinsicReturnKind::TensorTopkPair => checker.error_type,
         IntrinsicReturnKind::SinCosPair => {

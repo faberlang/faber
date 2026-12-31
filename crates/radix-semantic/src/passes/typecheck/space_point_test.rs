@@ -1778,3 +1778,96 @@ space NestedRel = Rel ↔ Right
         DiagnosticId::GlyphTransposeOperandsUnsupported,
     );
 }
+
+#[test]
+fn relation_pairs_typecheck_ruling7_and_source_target_refusals() {
+    let prefix = r#"
+space Left { axis unsigned i ∈ 0 ‥ 3 }
+space SameLen { axis unsigned i ∈ 0 ‥ 3 }
+space Right { axis unsigned j ∈ 0 ‥ 2 }
+space Rel = Left ↔ Right
+space SelfRel = Left ↔ Left
+space OtherRel = SameLen ↔ Right
+space NestedRel = Rel ↔ Right
+"#;
+
+    // Distinct left/right projections, endpoint identities, self-relations, and bounded queries.
+    let ok = analyze_source_en(&format!(
+        r#"{prefix}
+fn ok(point<Rel> r, point<SelfRel> s, point<OtherRel> o) → bool {{
+    let _ ps ← r.pairs()
+    let _ sp ← s.pairs()
+    let _ op ← o.pairs()
+    let point<Left> l ← ps[0].left
+    let point<Right> ri ← ps[0].right
+    let point<Left> sl ← sp[0].left
+    let point<Left> sr ← sp[0].right
+    let point<SameLen> ol ← op[0].left
+    return ps.length() ≽ 0 and l.ordinal() ≽ 0 and ri.ordinal() ≽ 0 and sl.ordinal() ≢ sr.ordinal() and ol.ordinal() ≽ 0
+}}
+"#
+    ));
+    assert!(ok.success(), "{:?}", ok.result.diagnostics);
+
+    // Endpoint identities stay distinct: SameLen cannot compare against Left.
+    let bad_endpoint = analyze_source_en(&format!(
+        r#"{prefix}
+fn bad(point<Rel> r, point<OtherRel> o) → bool {{
+    return r.pairs()[0].left ≡ o.pairs()[0].left
+}}
+"#
+    ));
+    expect_error_diag(&bad_endpoint, DiagnosticId::EqualityExactTypesRequired);
+
+    // Non-relation point rejects .pairs() with UnknownMethod.
+    let non_rel = analyze_source_en(&format!(
+        "{prefix}\nfn bad(point<Left> a) → signed ∴ a.pairs().length()"
+    ));
+    expect_error_diag(&non_rel, DiagnosticId::UnknownMethod);
+
+    // Wrong arity on .pairs() rejected.
+    let bad_arity = analyze_source_en(&format!(
+        "{prefix}\nfn bad(point<Rel> r, point<Left> a) → signed ∴ r.pairs(a).length()"
+    ));
+    assert!(!bad_arity.success(), "{:?}", bad_arity.result.diagnostics);
+
+    // Nested relation endpoint remains refused.
+    let nested = analyze_source_en(&format!(
+        "{prefix}\nfn bad(point<NestedRel> r) → signed ∴ r.pairs().length()"
+    ));
+    expect_error_diag(&nested, DiagnosticId::SpaceRelationNotImplemented);
+
+    // Ruling 7: space method colliding with `pairs` is rejected; ordinary class retains it.
+    let reserved = analyze_source_en(
+        r#"
+space S {
+    axis unsigned x ∈ 0 ‥ 2
+    fn pairs() → signed ∴ 0
+}
+"#,
+    );
+    expect_error_diag(&reserved, DiagnosticId::SpaceIntrinsicMethodCollision);
+    let class_ok = analyze_source_en(
+        r#"
+class Dialogue {
+    let string topic
+    fn pairs() → string { return self.topic }
+}
+"#,
+    );
+    assert!(class_ok.success(), "{:?}", class_ok.result.diagnostics);
+
+    // Latin spelling `paria()` typechecks identically.
+    let la_ok = analyze_source_la(
+        r#"
+spatium Sinistra { axis insignatus i ∈ 0 ‥ 3 }
+spatium Dextra { axis insignatus j ∈ 0 ‥ 2 }
+spatium Rel = Sinistra ↔ Dextra
+functio ok(punctum<Rel> r) → signatus {
+    sit _ ps ← r.paria()
+    redde ps.longitudo()
+}
+"#,
+    );
+    assert!(la_ok.success(), "{:?}", la_ok.result.diagnostics);
+}
