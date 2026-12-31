@@ -159,6 +159,29 @@ pub fn is_mapping_ref(space: &SpaceRef, types: &TypeTable) -> bool {
     }
 }
 
+/// Whether `space` directly denotes a binary relation space (following named
+/// aliases), rather than a mapping or product that merely contains one.
+#[must_use]
+pub fn is_direct_relation_ref(space: &SpaceRef, types: &TypeTable) -> bool {
+    let mut current = space;
+    for _ in 0..128 {
+        match current {
+            SpaceRef::Relation { .. } => return true,
+            SpaceRef::Named(id) => match types.space_relation(*id) {
+                Some(next) => current = next,
+                None => return false,
+            },
+            SpaceRef::Specialize { .. }
+            | SpaceRef::Refine { .. }
+            | SpaceRef::Binary { .. }
+            | SpaceRef::Mapping { .. }
+            | SpaceRef::Apply { .. }
+            | SpaceRef::Binder { .. } => return false,
+        }
+    }
+    false
+}
+
 /// Resolve a mapping without expanding its input points.
 ///
 /// `None` means the reference is not a known mapping. Any specialized predicate

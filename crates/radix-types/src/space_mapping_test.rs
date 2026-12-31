@@ -823,4 +823,15 @@ fn relation_operands_and_member_counts_preserve_order_and_budget() {
         member_count(&SpaceRef::Named(DefId(314)), &mut types, &mut arena),
         Err(MappingCountError::Recursion)
     );
+
+    // Direct relation classification excludes mappings over relations and cycles.
+    assert!(is_direct_relation_ref(&SpaceRef::Named(DefId(310)), &types));
+    assert!(is_direct_relation_ref(&SpaceRef::Named(DefId(311)), &types));
+    assert!(!is_direct_relation_ref(&rel_codomain, &types));
+    assert!(!is_direct_relation_ref(
+        &SpaceRef::Named(DefId(314)),
+        &types
+    ));
+    assert!(!is_direct_relation_ref(&three, &types));
+    assert!(!is_mapping_ref(&SpaceRef::Named(DefId(310)), &types));
 }

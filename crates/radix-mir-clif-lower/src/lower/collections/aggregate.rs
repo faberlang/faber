@@ -202,7 +202,7 @@ impl FunctionLower<'_, '_> {
         else {
             return Err(crate::lower::decline_not_yet!("point_type", "point type"));
         };
-        if super::super::is_mapping_space_ref(self.state.input.types, space_ref) {
+        if super::super::is_compact_point_space_ref(self.state.input.types, space_ref) {
             let fields = super::super::mapping_point_fields(self.state.input.types)
                 .ok_or_else(|| Decline::new("mapping point payload type"))?;
             let MirAggregateFields::Ordered(items) = &aggregate.fields else {

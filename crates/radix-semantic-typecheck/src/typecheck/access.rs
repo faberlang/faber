@@ -482,7 +482,9 @@ impl TypeChecker<'_> {
                 self.types
                     .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
             }
-            if self.types.space_mapping(def_id).is_some() {
+            if self.types.space_mapping(def_id).is_some()
+                || self.types.space_relation(def_id).is_some()
+            {
                 self.types
                     .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
             }
@@ -1513,7 +1515,7 @@ impl TypeChecker<'_> {
             &object.kind,
             HirExpressionKind::Path(def_id) if self.access_state.kernel_slice_bindings.contains(def_id)
         );
-        let obj_ty = if let Some(ty) = self.space_method_source_type(object) {
+        let obj_ty = if let Some(ty) = self.space_value_source_type(object) {
             object.ty = Some(ty);
             ty
         } else {
@@ -1522,6 +1524,13 @@ impl TypeChecker<'_> {
         if let Type::Space(id) = self.types.get(obj_ty).clone()
             && self.types.space_mapping(id).is_some()
             && !self.require_mapping_operation(id, object.span)
+        {
+            self.check_expr(index);
+            return self.error_type;
+        }
+        if let Type::Space(id) = self.types.get(obj_ty).clone()
+            && self.types.space_relation(id).is_some()
+            && !self.require_relation_operation(id, object.span)
         {
             self.check_expr(index);
             return self.error_type;

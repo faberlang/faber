@@ -57,6 +57,62 @@ pub fn output_ordinal(
     Ok(digit)
 }
 
+/// Test a canonical binary relation ordinal without expanding `2^(left * right)`.
+#[must_use]
+pub fn relation_contains_ordinal(
+    left_count: &SpaceCount,
+    right_count: &SpaceCount,
+    ordinal: &SpaceCount,
+) -> bool {
+    let pair_count = left_count * right_count;
+    contains_ordinal(&pair_count, &SpaceCount::from(2), ordinal)
+}
+
+/// Map two admitted endpoint ordinals to their canonical right-fastest pair ordinal.
+///
+/// The two sides are validated against their own counts independently, so
+/// duplicate axis names or self-relations (`A ↔ A`) never flatten together.
+///
+/// # Errors
+/// Returns [`MappingPointError::InputOutOfBounds`] if either endpoint ordinal is
+/// outside its domain.
+pub fn relation_pair_ordinal(
+    left_count: &SpaceCount,
+    right_count: &SpaceCount,
+    left: &SpaceCount,
+    right: &SpaceCount,
+) -> Result<SpaceCount, MappingPointError> {
+    if left >= left_count || right >= right_count {
+        return Err(MappingPointError::InputOutOfBounds);
+    }
+    Ok(&(left * right_count) + right)
+}
+
+/// Test whether ordered pair `(left, right)` holds in the canonical relation `ordinal`.
+///
+/// Matches the curried Boolean oracle `A → (B → Bit)` in right-fastest order
+/// without materializing `2^(left * right)` or allocating a pair table.
+///
+/// # Errors
+/// Returns [`MappingPointError::MappingOutOfBounds`] if `ordinal` exceeds the
+/// relation space, or [`MappingPointError::InputOutOfBounds`] if either endpoint
+/// ordinal is outside its domain.
+pub fn relation_contains_pair(
+    left_count: &SpaceCount,
+    right_count: &SpaceCount,
+    ordinal: &SpaceCount,
+    left: &SpaceCount,
+    right: &SpaceCount,
+) -> Result<bool, MappingPointError> {
+    let pair_count = left_count * right_count;
+    let two = SpaceCount::from(2);
+    if !contains_ordinal(&pair_count, &two, ordinal) {
+        return Err(MappingPointError::MappingOutOfBounds);
+    }
+    let pair = relation_pair_ordinal(left_count, right_count, left, right)?;
+    Ok(output_ordinal(&pair_count, &two, ordinal, &pair)? == SpaceCount::ONE)
+}
+
 // Return None exactly when the power exceeds limit. Each intermediate stays at
 // most limit (apart from one bounded multiplication), even for huge exponents.
 fn power_at_most(

@@ -61,6 +61,12 @@ pub(crate) fn is_mapping_space_ref(types: &TypeTable, space: &SpaceRef) -> bool 
     }
 }
 
+/// Mapping and binary relation points carry an internal tag and arbitrary-precision ordinal, not axes.
+pub(crate) fn is_compact_point_space_ref(types: &TypeTable, space: &SpaceRef) -> bool {
+    is_mapping_space_ref(types, space)
+        || radix_types::space_mapping::is_direct_relation_ref(space, types)
+}
+
 pub(crate) fn mapping_point_fields(types: &TypeTable) -> Option<[TypeId; 2]> {
     Some([
         types.primitive(Primitive::Int),
@@ -840,7 +846,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             Ok(Rep::Tuple)
         }
         Type::Point(space_ref) => {
-            if is_mapping_space_ref(table, space_ref) {
+            if is_compact_point_space_ref(table, space_ref) {
                 mapping_point_fields(table)
                     .ok_or_else(|| Decline::new("mapping point payload type"))?;
             } else if let Some(domain) = table.space_ref_base_domain(space_ref) {

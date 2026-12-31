@@ -1113,15 +1113,42 @@ pub(super) fn check_intrinsic_method_call(
         } => (entry, canonical, deprecated),
     };
     if matches!(checker.types.get(payload_ty), Type::Space(id) if checker.types.space_relation(*id).is_some())
-        || matches!(checker.types.get(payload_ty), Type::Point(space) if checker.types.is_relation_ref(space))
     {
-        checker.error_id(
-            SemanticErrorKind::TypeMismatch,
-            radix_diagnostics::DiagnosticId::SpaceRelationNotImplemented,
-            span,
-        );
-        checker.typecheck_call_arg_exprs(args);
-        return Some(checker.error_type);
+        if !matches!(entry.faber_name, "capacitas" | "longitudo" | "ordinalis") {
+            checker.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SpaceRelationNotImplemented,
+                span,
+            );
+            checker.typecheck_call_arg_exprs(args);
+            return Some(checker.error_type);
+        }
+        if let Type::Space(id) = checker.types.get(payload_ty).clone()
+            && !checker.require_relation_operation(id, span)
+        {
+            checker.typecheck_call_arg_exprs(args);
+            return Some(checker.error_type);
+        }
+    }
+    if let Type::Point(space_ref) = checker.types.get(payload_ty).clone()
+        && checker.types.is_relation_ref(&space_ref)
+    {
+        if entry.receiver != IntrinsicReceiver::Point
+            || entry.faber_name != "ordinalis"
+            || !radix_types::space_mapping::is_direct_relation_ref(&space_ref, checker.types)
+        {
+            checker.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SpaceRelationNotImplemented,
+                span,
+            );
+            checker.typecheck_call_arg_exprs(args);
+            return Some(checker.error_type);
+        }
+        if !checker.require_relation_operation_ref(&space_ref, span) {
+            checker.typecheck_call_arg_exprs(args);
+            return Some(checker.error_type);
+        }
     }
     if matches!(checker.types.get(payload_ty), Type::Space(id) if checker.types.space_mapping(*id).is_some())
         && !matches!(entry.faber_name, "capacitas" | "longitudo" | "ordinalis")
@@ -3717,7 +3744,8 @@ fn resolve_return_type(
             if entry.receiver == IntrinsicReceiver::Space
                 && entry.faber_name == "ordinalis"
                 && let Some(Type::Space(id)) = ctx.receiver_ty.map(|ty| checker.types.get(ty))
-                && checker.types.space_mapping(*id).is_some()
+                && (checker.types.space_mapping(*id).is_some()
+                    || checker.types.space_relation(*id).is_some())
             {
                 let id = *id;
                 return mapping_ordinal_return_type(checker, &radix_types::SpaceRef::Named(id));
@@ -3727,7 +3755,9 @@ fn resolve_return_type(
                 && let Some(Type::Point(space_ref)) =
                     ctx.receiver_ty.map(|ty| checker.types.get(ty).clone())
             {
-                if radix_types::space_mapping::is_mapping_ref(&space_ref, checker.types) {
+                if radix_types::space_mapping::is_mapping_ref(&space_ref, checker.types)
+                    || radix_types::space_mapping::is_direct_relation_ref(&space_ref, checker.types)
+                {
                     return mapping_ordinal_return_type(checker, &space_ref);
                 }
                 if let Ok(Some(spec)) = checker.types.resolve_space_ref_domain(&space_ref) {
@@ -3746,7 +3776,8 @@ fn resolve_return_type(
             if entry.receiver == IntrinsicReceiver::Space
                 && matches!(entry.faber_name, "capacitas" | "longitudo")
                 && let Some(Type::Space(id)) = ctx.receiver_ty.map(|ty| checker.types.get(ty))
-                && checker.types.space_mapping(*id).is_some()
+                && (checker.types.space_mapping(*id).is_some()
+                    || checker.types.space_relation(*id).is_some())
             {
                 let id = *id;
                 use radix_types::space_mapping::{MappingNumericError, numeric_count};

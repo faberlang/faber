@@ -3,7 +3,10 @@ use super::*;
 use radix_hir::HirCallArg;
 
 use radix_types::space_count::SpaceCount;
-use radix_types::space_mapping::{SpaceMappingOperands, count_at_least, mapping_operands, numeric_count};
+use radix_types::space_mapping::{
+    SpaceMappingOperands, SpaceRelationOperands, count_at_least, is_direct_relation_ref, mapping_operands,
+    numeric_count, relation_operands,
+};
 use radix_types::space_mapping_device::{
     BoundedMappingLayout, MappingDeviceClass, MappingDigitStrategy, MappingSource, classify_mapping,
 };
@@ -1039,6 +1042,11 @@ impl FunctionBuilder<'_> {
             if let Some(ty) = point.ty
                 && let Type::Point(space) = self.normalized_type(ty).clone()
             {
+                if is_direct_relation_ref(&space, self.types) {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "device relation point ordinal"));
+                    return None;
+                }
                 let class = classify_mapping(&space, MappingSource::OrdinalTable, self.types);
                 if class.is_admitted_device_ordinal_table() {
                     if self.device.lane.is_some() {
@@ -1890,6 +1898,187 @@ impl FunctionBuilder<'_> {
         self.terminate_current(MirTerminatorKind::Goto(condition), span);
         self.switch_to(done);
         Some(self.binary_temp(MirBinOp::Mod, MirOperand::Place(MirPlace::local(quotient)), base, inf, span))
+    }
+
+    fn relation_info(
+        &mut self,
+        space: &radix_types::SpaceRef,
+        span: Span,
+    ) -> Option<(SpaceRelationOperands, SpaceCount, SpaceCount)> {
+        let mut types = self.types.clone();
+        let Ok(Some(info)) = relation_operands(space, &mut types) else {
+            self.errors
+                .push(MirError::not_yet(span, "relation operation requires resolved endpoints"));
+            return None;
+        };
+        if !info.refinements.is_empty()
+            || self.types.is_relation_ref(&info.left)
+            || self.types.is_relation_ref(&info.right)
+        {
+            self.errors
+                .push(MirError::not_yet(span, "nested or refined relation operation"));
+            return None;
+        }
+        let types_len = self.types.type_count();
+        let indices_len = self.types.index_count();
+        if !info.left.refs_in_bounds(types_len, indices_len) || !info.right.refs_in_bounds(types_len, indices_len) {
+            self.errors
+                .push(MirError::not_yet(span, "relation operation requires retained endpoint types"));
+            return None;
+        }
+        let left_count = numeric_count(&info.left, &mut types);
+        let right_count = numeric_count(&info.right, &mut types);
+        // An empty endpoint yields a unique empty relation (cardinality 1, ordinal 0)
+        // even when the opposite endpoint count cannot be materialized.
+        if matches!(&left_count, Ok(n) if *n == SpaceCount::ZERO)
+            || matches!(&right_count, Ok(n) if *n == SpaceCount::ZERO)
+        {
+            return Some((info, SpaceCount::ZERO, SpaceCount::ZERO));
+        }
+        match (left_count, right_count) {
+            (Ok(left), Ok(right)) => Some((info, left, right)),
+            _ => {
+                self.errors.push(MirError::not_yet(
+                    span,
+                    "relation operation requires materializable endpoint counts",
+                ));
+                None
+            }
+        }
+    }
+
+    pub(super) fn lower_relation_lookup(
+        &mut self,
+        space: &radix_types::SpaceRef,
+        index: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        if self.is_device_lowering() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "device relation point lookup"));
+            return None;
+        }
+        let (_, left_count, right_count) = self.relation_info(space, expr.span)?;
+        let inf = self.mapping_inf()?;
+        let source_ty = self.expr_ty(index)?;
+        let value = self.lower_expr_value(index)?;
+        let value = self.assign_temp(MirValueKind::Operand(value), source_ty, index.span);
+        let ordinal = self.convert_space_operand(value, source_ty.semantic_id(), inf, index.span)?;
+        let ordinal = self.assign_temp(MirValueKind::Operand(ordinal), inf, expr.span);
+        let pair_count = &left_count * &right_count;
+        self.mapping_check_ordinal(ordinal.clone(), &pair_count, &SpaceCount::from(2), expr.span)?;
+        let point_ty = self.expr_ty(expr)?;
+        Some(self.mapping_construct(ordinal, point_ty, expr.span))
+    }
+
+    fn lower_endpoint_ordinal(
+        &mut self,
+        endpoint: &radix_types::SpaceRef,
+        value: MirOperand,
+        key_ty: MirType,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let mut scratch = self.types.clone();
+        let is_mapping = match mapping_operands(endpoint, &mut scratch) {
+            Ok(value) => value.is_some(),
+            Err(_) => {
+                self.errors
+                    .push(MirError::not_yet(span, "relation key requires resolved endpoint"));
+                return None;
+            }
+        };
+        if is_mapping {
+            return self.lower_mapping_ordinal_operand(value, key_ty, span);
+        }
+        if is_direct_relation_ref(endpoint, self.types) {
+            return self.lower_mapping_ordinal_operand(value, key_ty, span);
+        }
+        let Ok(Some(spec)) = self.types.resolve_space_ref_domain_readonly(endpoint) else {
+            self.errors
+                .push(MirError::not_yet(span, "relation key requires a resolved space domain"));
+            return None;
+        };
+        self.lower_space_member_ordinal_operand(&spec, value, key_ty, span)
+    }
+
+    pub(super) fn lower_relation_application(
+        &mut self,
+        callee: &HirExpression,
+        args: &[HirCallArg],
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        if self.is_device_lowering() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "device relation application"));
+            return None;
+        }
+        let callee_ty = self.expr_ty(callee)?;
+        let Type::Point(space) = self.normalized_type(callee_ty.semantic_id()).clone() else {
+            return None;
+        };
+        let (info, left_count, right_count) = self.relation_info(&space, expr.span)?;
+        let [left_arg, right_arg] = args else {
+            self.errors
+                .push(MirError::validation(expr.span, "relation application arity mismatch"));
+            return None;
+        };
+        if left_count == SpaceCount::ZERO || right_count == SpaceCount::ZERO {
+            self.errors
+                .push(MirError::not_yet(expr.span, "application of empty relation domain"));
+            return None;
+        }
+        let Some(inf) = self.mapping_inf() else {
+            self.errors
+                .push(MirError::not_yet(expr.span, "relation application requires inf type"));
+            return None;
+        };
+        let relation = self.lower_expr_value(callee)?;
+        let relation_place = self.assign_temp_place(MirValueKind::Operand(relation), callee_ty, expr.span);
+        let mut tag = relation_place.clone();
+        tag.projections
+            .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(0))));
+        let mut payload = relation_place;
+        payload
+            .projections
+            .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(1))));
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let indexed = self.fresh_block(expr.span);
+        let trap = self.fresh_block(expr.span);
+        let is_indexed = self.binary_temp(
+            MirBinOp::Eq,
+            MirOperand::Place(tag),
+            MirOperand::Constant(MirConstant::Int(0)),
+            boolean,
+            expr.span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_indexed, then_block: indexed, else_block: trap },
+            expr.span,
+        );
+        self.switch_to(trap);
+        self.mapping_trap(expr.span);
+        self.switch_to(indexed);
+        let left_ty = self.expr_ty(&left_arg.expr)?;
+        let left_value = self.lower_expr_value(&left_arg.expr)?;
+        let left_ord = self.lower_endpoint_ordinal(&info.left, left_value, left_ty, left_arg.expr.span)?;
+        let right_ty = self.expr_ty(&right_arg.expr)?;
+        let right_value = self.lower_expr_value(&right_arg.expr)?;
+        let right_ord = self.lower_endpoint_ordinal(&info.right, right_value, right_ty, right_arg.expr.span)?;
+        // Right-fastest canonical pair ordinal: left_ord * |right| + right_ord.
+        // Each endpoint is lowered independently so self-relations never collide axis names.
+        let right_count_const = self.mapping_constant(&right_count, inf, expr.span);
+        let row_offset = self.binary_temp(MirBinOp::Mul, left_ord, right_count_const, inf, expr.span);
+        let pair_ordinal = self.binary_temp(MirBinOp::Add, row_offset, right_ord, inf, expr.span);
+        let pair_count = &left_count * &right_count;
+        let digit = self.mapping_digit(
+            MirOperand::Place(payload),
+            pair_ordinal,
+            &pair_count,
+            &SpaceCount::from(2),
+            expr.span,
+        )?;
+        let one = self.mapping_constant(&SpaceCount::ONE, inf, expr.span);
+        Some(self.binary_temp(MirBinOp::Eq, digit, one, boolean, expr.span))
     }
 }
 

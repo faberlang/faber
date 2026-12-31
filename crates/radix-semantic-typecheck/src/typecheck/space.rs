@@ -110,6 +110,44 @@ impl TypeChecker<'_> {
             }
         }
     }
+
+    /// Refuse relation operations when their ordered endpoints are unresolved,
+    /// carry unsupported scoped refinements, or nest another relation.
+    pub(in crate::typecheck) fn require_relation_operation(
+        &mut self,
+        id: DefId,
+        span: Span,
+    ) -> bool {
+        self.require_relation_operation_ref(&SpaceRef::Named(id), span)
+    }
+
+    /// Refuse relation operations on a [`SpaceRef`] when its endpoints cannot
+    /// yet be lowered by compact host relation carriers.
+    pub(in crate::typecheck) fn require_relation_operation_ref(
+        &mut self,
+        space: &SpaceRef,
+        span: Span,
+    ) -> bool {
+        match radix_types::space_mapping::relation_operands(space, self.types) {
+            Ok(Some(operands))
+                if operands.refinements.is_empty()
+                    && !self.types.is_relation_ref(&operands.left)
+                    && !self.types.is_relation_ref(&operands.right) =>
+            {
+                self.types
+                    .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
+                true
+            }
+            _ => {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    DiagnosticId::SpaceRelationNotImplemented,
+                    span,
+                );
+                false
+            }
+        }
+    }
     /// Type two named space operands without treating a space as an ordinary value.
     pub(in crate::typecheck) fn check_space_relation_operands(
         &mut self,

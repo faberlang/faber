@@ -1569,7 +1569,83 @@ space MapToRel = Left → (Left ↔ Right)
     let rel_cmp = analyze_source_en(&format!("{prefix}\nfn bad() → bool ∴ Rel ≡ Rev"));
     expect_error_diag(&rel_cmp, DiagnosticId::SpaceRelationNotImplemented);
 
-    // Relation intrinsics remain refused until #4432.
-    let rel_len = analyze_source_en(&format!("{prefix}\nfn bad() → unsigned ∴ Rel.length()"));
-    expect_error_diag(&rel_len, DiagnosticId::SpaceRelationNotImplemented);
+    // Unimplemented relation intrinsics and space set comparisons stay refused.
+    let rel_rank = analyze_source_en(&format!("{prefix}\nfn bad() → signed ∴ Rel.rank()"));
+    expect_error_diag(&rel_rank, DiagnosticId::SpaceRelationNotImplemented);
+    let rel_indices = analyze_source_en(&format!(
+        "{prefix}\nfn bad(point<Rel> r) → list<signed> ∴ r.indices()"
+    ));
+    expect_error_diag(&rel_indices, DiagnosticId::SpaceRelationNotImplemented);
+    let rel_for = analyze_source_en(&format!(
+        "{prefix}\nfn bad() {{ for from Rel let r {{ }} }}"
+    ));
+    expect_error_diag(&rel_for, DiagnosticId::SpaceRelationNotImplemented);
+
+    // Compact relation operations (#4432) typecheck cleanly.
+    let rel_ops = analyze_source_en(&format!(
+        r#"{prefix}
+space Bit {{ axis bool value ∈ [false, true] }}
+space Curried = Left → (Right → Bit)
+space HugeA {{
+    axis size a ∈ 0 ‥ 100000000000000
+    axis size b ∈ 0 ‥ 100000000000000
+}}
+space HugeB {{
+    axis size c ∈ 0 ‥ 100000000000000
+    axis size d ∈ 0 ‥ 100000000000000
+}}
+space HugeRel = HugeA ↔ HugeB
+fn ok(point<Rel> r1, point<Rel> r2, point<Left> a, point<Right> b) → bool {{
+    let unsigned n ← Rel.length()
+    let point<Rel> picked ← Rel[38]
+    let unsigned o1 ← Rel.ordinal(picked)
+    let unsigned o2 ← r1.ordinal()
+    return n ≡ 64 and o1 ≡ 38 and o2 ≽ 0 and r1 ≡ r2 and r1 ≢ picked and picked(a, b)
+}}
+"#
+    ));
+    assert!(rel_ops.success(), "{:?}", rel_ops.result.diagnostics);
+
+    // Equal-size distinct domains, swapped endpoints, and curried maps cannot be compared as equal.
+    for (label, expr) in [
+        (
+            "swapped",
+            "fn bad(point<Rel> a, point<Rev> b) → bool ∴ a ≡ b",
+        ),
+        (
+            "equal_size_distinct",
+            "fn bad(point<Left ↔ Right> a, point<SameLen ↔ Right> b) → bool ∴ a ≡ b",
+        ),
+        (
+            "curried_map",
+            "space Bit { axis bool value ∈ [false, true] }\nspace Curried = Left → (Right → Bit)\nfn bad(point<Rel> a, point<Curried> b) → bool ∴ a ≡ b",
+        ),
+    ] {
+        let diag = analyze_source_en(&format!("{prefix}\n{expr}"));
+        expect_error_diag(&diag, DiagnosticId::EqualityExactTypesRequired);
+        assert!(!diag.success(), "{label} must reject equality");
+    }
+
+    // Nested relation endpoint remains refused.
+    let nested_ep = analyze_source_en(&format!(
+        "{prefix}\nspace NestedRel = Rel ↔ Right\nfn bad(point<NestedRel> r) → unsigned ∴ r.ordinal()"
+    ));
+    expect_error_diag(&nested_ep, DiagnosticId::SpaceRelationNotImplemented);
+
+    // Huge unmaterializable relation count reports SpaceCountBudgetExceeded.
+    let huge_len = analyze_source_en(
+        r#"
+space HugeA {
+    axis size a ∈ 0 ‥ 100000000000000
+    axis size b ∈ 0 ‥ 100000000000000
+}
+space HugeB {
+    axis size c ∈ 0 ‥ 100000000000000
+    axis size d ∈ 0 ‥ 100000000000000
+}
+space HugeRel = HugeA ↔ HugeB
+fn bad() → unsigned ∴ HugeRel.length()
+"#,
+    );
+    expect_error_diag(&huge_len, DiagnosticId::SpaceCountBudgetExceeded);
 }

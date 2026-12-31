@@ -454,7 +454,7 @@ fn space_relation_export_import_refuses_live_use() {
         .map(|name| (name.to_owned(), VisibilityTier::Public))
         .collect();
     let used = analyze_source_with_import_contract_la(
-        "importa ex \"./rel\" g\nfunctio f() → signatus { redde g.R.longitudo() }\n",
+        "importa ex \"./rel\" g\nfunctio f() → signatus { redde g.R.rank() }\n",
         BTreeMap::from([("g".to_owned(), exports)]),
         BTreeMap::from([("g".to_owned(), iface)]),
     );
@@ -470,8 +470,8 @@ fn space_relation_export_import_refuses_live_use() {
 fn space_relation_live_use_is_refused() {
     let pack = load_pack("en");
     for source in [
-        "space A {}\nspace R = A ↔ A\nfn f() → unsigned { return R.length() }\n",
-        "space A {}\nfn f(point<A ↔ A> p) → unsigned { return p.ordinal() }\n",
+        "space A {}\nspace R = A ↔ A\nfn f() → signed { return R.rank() }\n",
+        "space A {}\nfn f(point<A ↔ A> p) → list<signed> { return p.indices() }\n",
     ] {
         let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
         assert!(parsed.success(), "{:?}", parsed.errors);

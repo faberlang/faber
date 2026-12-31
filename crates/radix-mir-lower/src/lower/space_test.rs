@@ -4102,21 +4102,248 @@ fn narrow_device(point<Worker> worker) → u32 {
 }
 
 #[test]
-fn relation_application_fails_closed_at_mir_lowering() {
+fn relation_points_roundtrip_all_64_against_curried_oracle_via_clif_jit() {
     let source = r#"
-space Left { axis size i ∈ 0 ‥ 3 }
-space Right { axis size j ∈ 0 ‥ 2 }
+space Bit { axis bool value ∈ [false, true] }
+space Left { axis unsigned i ∈ 0 ‥ 3 }
+space Right { axis unsigned j ∈ 0 ‥ 2 }
 space Rel = Left ↔ Right
-fn holds(point<Rel> r, point<Left> a, point<Right> b) → bool {
-    return r(a, b)
+space Curried = Left → (Right → Bit)
+
+fn demo() → signed {
+    if Rel.length() ≢ 64 { return 1 }
+    if Rel.capacity() ≢ 64 { return 2 }
+    if Curried.length() ≢ 64 { return 3 }
+    for range 0 ‥ 64 let k {
+        let point<Rel> r ← Rel[k]
+        let point<Rel> r_copy ← Rel[k]
+        let point<Curried> c ← Curried[k]
+        if Rel.ordinal(r) ≢ k { return 4 }
+        if r.ordinal() ≢ k { return 5 }
+        if r_copy.ordinal() ≢ k { return 12 }
+        if ¬(r ≡ r_copy) { return 6 }
+        if r ≢ r_copy { return 7 }
+        if k ≻ 0 {
+            let point<Rel> prev ← Rel[k - 1]
+            if ¬(r ≢ prev) { return 8 }
+            if r ≡ prev { return 9 }
+        }
+        for range 0 ‥ 3 let i {
+            let point<Left> a ← Left[i]
+            let point<Right → Bit> row ← c(a)
+            for range 0 ‥ 2 let j {
+                let point<Right> b ← Right[j]
+                let bool expected ← row(b).value
+                if r(a, b) ≢ expected { return 100 + k }
+                if Rel[k](a, b) ≢ expected { return 200 + k }
+            }
+        }
+    }
+    return 0
 }
 "#;
-    let err = try_lower_source_to_mir(source, crate::lower::MirLoweringOptions::default())
-        .expect_err("relation application lowering is out of scope until #4432");
+    let lowered = lower_source_to_mir(source);
+    let demo = find_mir_function(&lowered, "demo");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
+}
+
+#[test]
+fn relation_points_empty_self_filtered_and_wide_execute_via_clif_jit() {
+    let source = r#"
+space Empty { axis unsigned e ∈ 0 ‥ 0 }
+space Tag { axis unsigned code ∈ 0 ‥ 3 }
+space Big { axis size x ∈ 0 ‥ 5000 }
+space HugeMap = Big → Tag
+space LeftEmpty = Empty ↔ HugeMap
+space RightEmpty = HugeMap ↔ Empty
+space EmptyBoth = Empty ↔ Empty
+
+space Node { axis unsigned id ∈ [0, 2, 5] }
+space SelfRel = Node ↔ Node
+
+space Left { axis unsigned i ∈ 0 ‥ 3 }
+space Filtered = Left { without i ≡ 1 }
+space FilteredSelf = Filtered ↔ Filtered
+space InlineFilteredSelf = Left { without i ≡ 1 } ↔ Left { without i ≡ 1 }
+
+space Worker {
+    axis unsigned team ∈ exclusive 4
+    axis unsigned slot ∈ exclusive 8
+}
+space WorkerRel = Worker ↔ Worker
+
+fn pow2(unsigned n) → inf {
+    mut inf acc ← 1
+    for range 0 ‥ n {
+        acc ← acc * 2
+    }
+    return acc
+}
+
+fn bit_at(signed value, signed shift) → bool {
+    mut signed rem ← value
+    for range 0 ‥ shift {
+        rem ← rem / 2
+    }
+    return (rem % 2) ≡ 1
+}
+
+fn demo() → signed {
+    # Empty sides: single relation, ordinal 0, even opposite unmaterializable domains.
+    if LeftEmpty.length() ≢ 1 { return 1 }
+    if RightEmpty.length() ≢ 1 { return 2 }
+    if EmptyBoth.length() ≢ 1 { return 3 }
+    let point<LeftEmpty> le ← LeftEmpty[0]
+    let point<RightEmpty> re ← RightEmpty[0]
+    if le.ordinal() ≢ 0 { return 4 }
+    if LeftEmpty.ordinal(le) ≢ 0 { return 5 }
+    if re.ordinal() ≢ 0 { return 6 }
+    if ¬(le ≡ LeftEmpty[0]) { return 7 }
+
+    # Asymmetric self-relation (duplicate axis name `id`), including present zero (0, 0).
+    if SelfRel.length() ≢ 512 { return 8 }
+    let point<Node> n0 ← Node[0]
+    let point<Node> n1 ← Node[1]
+    if n0.id ≢ 0 { return 9 }
+    let point<SelfRel> r_00 ← SelfRel[256]
+    let point<SelfRel> r_01 ← SelfRel[128]
+    let point<SelfRel> r_10 ← SelfRel[32]
+    let point<SelfRel> r_empty ← SelfRel[0]
+    if r_00.ordinal() ≢ 256 { return 10 }
+    if ¬r_00(n0, n0) { return 11 }
+    if r_empty(n0, n0) { return 12 }
+    if ¬r_01(n0, n1) { return 13 }
+    if r_01(n1, n0) { return 14 }
+    if ¬r_10(n1, n0) { return 15 }
+    if r_10(n0, n1) { return 16 }
+    if ¬(r_01 ≢ r_10) { return 17 }
+
+    # Filtered endpoints (named and inline) use compact admitted ordinals.
+    if FilteredSelf.length() ≢ 16 { return 18 }
+    if InlineFilteredSelf.length() ≢ 16 { return 19 }
+    for range 0 ‥ 16 let k {
+        let point<FilteredSelf> rf ← FilteredSelf[k]
+        let point<InlineFilteredSelf> ri ← InlineFilteredSelf[k]
+        if rf.ordinal() ≢ k { return 20 }
+        if ri.ordinal() ≢ k { return 21 }
+        for range 0 ‥ 2 let i {
+            for range 0 ‥ 2 let j {
+                let bool bit ← bit_at(k, 3 - (i * 2 + j))
+                if rf(Filtered[i], Filtered[j]) ≢ bit { return 22 }
+                if ri(Filtered[i], Filtered[j]) ≢ bit { return 23 }
+            }
+        }
+    }
+
+    # Wide ordinals (Worker ↔ Worker, 1024 pairs) & value equality independent of storage address.
+    let inf hi_a ← pow2(1023) + 1
+    let inf hi_b ← pow2(1023) + 1
+    let point<WorkerRel> wa ← WorkerRel[hi_a]
+    let point<WorkerRel> wb ← WorkerRel[hi_b]
+    let point<WorkerRel> wc ← WorkerRel[hi_a - 1]
+    if wa.ordinal() ≢ hi_a { return 24 }
+    if wb.ordinal() ≢ hi_b { return 25 }
+    if ¬(wa ≡ wb) { return 26 }
+    if wa ≢ wb { return 27 }
+    if ¬(wa ≢ wc) { return 28 }
+    if ¬wa(Worker[0], Worker[0]) { return 29 }
+    if wa(Worker[0], Worker[1]) { return 30 }
+    if wa(Worker[31], Worker[30]) { return 31 }
+    if ¬wa(Worker[31], Worker[31]) { return 32 }
+
+    # Small legal query on the wide relation works without expanding 2^1024.
+    let point<WorkerRel> small ← WorkerRel[1]
+    if small.ordinal() ≢ 1 { return 33 }
+    if small(Worker[0], Worker[0]) { return 34 }
+    if ¬small(Worker[31], Worker[31]) { return 35 }
+    return 0
+}
+"#;
+    let lowered = lower_source_to_mir(source);
+    let demo = find_mir_function(&lowered, "demo");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
+}
+
+#[test]
+fn relation_points_reject_past_end_and_device_lowering() {
+    let source = r#"
+space Empty { axis unsigned e ∈ 0 ‥ 0 }
+space Left { axis unsigned i ∈ 0 ‥ 3 }
+space Right { axis unsigned j ∈ 0 ‥ 2 }
+space Rel = Left ↔ Right
+space EmptyRel = Empty ↔ Right
+
+fn small_ok() {
+    let point<Rel> r ← Rel[38]
+    assert r.ordinal() ≡ 38
+}
+
+fn past_end_rel() {
+    let point<Rel> _r ← Rel[64]
+}
+
+fn negative_rel() {
+    let point<Rel> _r ← Rel[-1]
+}
+
+fn past_end_empty() {
+    let point<EmptyRel> _r ← EmptyRel[1]
+}
+
+fn negative_empty() {
+    let point<EmptyRel> _r ← EmptyRel[-1]
+}
+"#;
+    let lowered = lower_source_to_mir(source);
+    let small = find_mir_function(&lowered, "small_ok");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, small.id);
+    assert!(stdout.is_empty());
+    for name in ["past_end_rel", "negative_rel", "past_end_empty", "negative_empty"] {
+        let func = find_mir_function(&lowered, name);
+        let outcome =
+            crate::clif_jit_test::run_clif_jit_function_catch_abort(&lowered.validated, &lowered.interner, func.id);
+        assert!(outcome.is_err(), "{name} must trap at runtime");
+    }
+
+    // Device lowering explicitly refuses live relation lookup, inversion, and application.
+    let device_lookup = r#"
+space Left { axis unsigned i ∈ 0 ‥ 3 }
+space Right { axis unsigned j ∈ 0 ‥ 2 }
+space Rel = Left ↔ Right
+kernel k() → u64 {
+    return Rel[0].ordinal()
+}
+"#;
+    let options = crate::lower::MirLoweringOptions {
+        kernel_lowering: crate::lower::KernelLowering::Device,
+        ..crate::lower::MirLoweringOptions::default()
+    };
+    let err =
+        try_lower_source_to_mir(device_lookup, options).expect_err("device relation lookup/ordinal must be refused");
     assert!(
         err.iter()
-            .any(|e| e.message.contains("relation application") && e.issue.ends_with("_not_yet")),
-        "expected MirError::not_yet for relation application, got: {err:?}"
+            .any(|e| e.message.contains("device relation point ordinal") && e.issue.ends_with("_not_yet")),
+        "expected MirError::not_yet for device relation point ordinal, got: {err:?}"
+    );
+    let device_apply = r#"
+space Left { axis unsigned i ∈ 0 ‥ 3 }
+space Right { axis unsigned j ∈ 0 ‥ 2 }
+space Rel = Left ↔ Right
+kernel k(point<Rel> r, point<Left> a, point<Right> b) → u64 {
+    return when r(a, b) then 1 else 0
+}
+"#;
+    let options = crate::lower::MirLoweringOptions {
+        kernel_lowering: crate::lower::KernelLowering::Device,
+        ..crate::lower::MirLoweringOptions::default()
+    };
+    let err = try_lower_source_to_mir(device_apply, options).expect_err("device relation application must be refused");
+    assert!(
+        err.iter()
+            .any(|e| e.message.contains("device relation application") && e.issue.ends_with("_not_yet")),
+        "expected MirError::not_yet for device relation application, got: {err:?}"
     );
 }
 
