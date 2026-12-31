@@ -82,6 +82,14 @@ fn field_type_head_is_localized_and_layout_is_checked() {
                 parsed.errors
             );
         }
+        for args in ["", "A", "A,"] {
+            let missing = format!("{function} f({head}<{args}> x) {{}}\n");
+            let parsed = radix_parser::parse(lex_with_locale_pack(&missing, &pack));
+            assert!(
+                !parsed.success(),
+                "missing field argument accepted: {missing}"
+            );
+        }
         let annotation = if locale == "en" {
             "@ annotation { target = field }\nclass Meta {}"
         } else {
