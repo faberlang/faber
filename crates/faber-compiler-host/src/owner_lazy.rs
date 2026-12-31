@@ -310,7 +310,11 @@ impl<T, E: Clone, C: Clone> LazyOwner<T, E, C> {
                     Ok(LazyClaim::Waiting)
                 }
             },
-            None => Ok(LazyClaim::Start(self.start_attempt(&mut state, key, None)?)),
+            None => Ok(LazyClaim::Start(self.start_attempt(
+                &mut state,
+                key,
+                Some(std::thread::current().id()),
+            )?)),
         }
     }
 

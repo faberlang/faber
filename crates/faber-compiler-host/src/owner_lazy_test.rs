@@ -845,3 +845,46 @@ fn close_nowait_disposes_late_ok_and_reentrant_close_avoids_deadlock() {
     assert!(final_report.is_clean());
     assert_eq!(final_report.confirmed_entries, 1);
 }
+
+#[test]
+fn close_and_same_thread_lookup_with_unrun_claim_guard_do_not_hang() {
+    let (types, parent, _) = fixture_with_holes();
+    let domain = OwnerDomain::new(&types, parent.clone(), 16).unwrap();
+    let (owner, destroyed) = make_owner(&domain);
+    let key_3 = owner
+        .key(&domain, &parent, &[SpaceAxisValue::Int(3)])
+        .unwrap();
+
+    let guard = match owner.claim_attempt(&key_3).unwrap() {
+        LazyClaim::Start(guard) => guard,
+        _ => panic!("expected Start"),
+    };
+
+    // Same-thread re-entry against an unrun guard returns RecursiveInit instead of hanging.
+    assert_eq!(
+        owner.get_or_init(&key_3, |_, _| panic!("must not start second factory")),
+        Err(LazyOwnerError::RecursiveInit)
+    );
+    let ticket = owner.new_waiter().unwrap();
+    assert_eq!(
+        owner.wait_attempt(&key_3, &ticket),
+        Err(LazyOwnerError::RecursiveInit)
+    );
+
+    // close() on the claiming thread with an unrun guard returns unconfirmed promptly.
+    let report = owner.close();
+    assert!(!report.is_clean());
+    assert_eq!(report.confirmed_entries, 0);
+    assert_eq!(report.unconfirmed.len(), 1);
+    assert_eq!(report.unconfirmed[0].key.as_ref(), Some(&key_3));
+    assert!(guard.cancel_token().is_cancelled());
+    assert!(!owner.confirm_unconfirmed(&key_3));
+
+    // Dropping the unrun guard clears unconfirmed with no leaked entry.
+    drop(guard);
+    assert!(destroyed.lock().unwrap().is_empty());
+    let settled = owner.report().unwrap();
+    assert!(settled.is_clean());
+    assert_eq!(settled.confirmed_entries, 0);
+    assert!(settled.unconfirmed.is_empty());
+}
