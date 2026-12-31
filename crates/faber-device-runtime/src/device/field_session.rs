@@ -892,3 +892,7 @@ impl SessionKernelDispatcher {
 #[cfg(all(test, feature = "mir-clif"))]
 #[path = "field_session_test.rs"]
 mod field_session_test;
+
+#[cfg(all(test, feature = "mir-clif"))]
+#[path = "automaton_ring_kir_test.rs"]
+mod automaton_ring_kir_test;

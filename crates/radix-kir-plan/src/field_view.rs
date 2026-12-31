@@ -215,16 +215,22 @@ impl ScalarFieldViewDescriptor {
                     input_count,
                     output_radix,
                     digit_order,
-                } => (
-                    MappingPointCarrier::U8,
-                    1,
-                    input_count
+                } => {
+                    let input_count = input_count
                         .and_then(|c| c.to_u128())
                         .and_then(|v| u64::try_from(v).ok())
-                        .unwrap_or(0),
-                    output_radix.and_then(|c| c.to_u128()).unwrap_or(1),
-                    digit_order,
-                ),
+                        .ok_or(ScalarFieldViewError::UnsupportedElement)?;
+                    let output_radix = output_radix
+                        .and_then(|c| c.to_u128())
+                        .ok_or(ScalarFieldViewError::UnsupportedElement)?;
+                    (
+                        MappingPointCarrier::U8,
+                        1,
+                        input_count,
+                        output_radix,
+                        digit_order,
+                    )
+                }
                 MappingDeviceClass::OversizedCarrier { .. } => {
                     return Err(ScalarFieldViewError::OversizedMappingCarrier);
                 }

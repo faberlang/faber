@@ -19,6 +19,7 @@ cases = [
     "attention-source",
     "air-lane-vjp",
     "air-select-vjp",
+    "automaton-ring-kir",
     "c2-device-scalar",
     "c2-device-smoke",
     "c4-byte-vector-param",

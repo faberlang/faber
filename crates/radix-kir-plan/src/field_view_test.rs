@@ -467,3 +467,95 @@ fn mapping_point_field_descriptor_validates_carriers_bounds_digests_and_refusals
         Err(ScalarFieldViewError::MappingDomain)
     );
 }
+
+#[test]
+fn singleton_mapping_refuses_unknown_or_oversized_counts() {
+    use radix_types::space_mapping_device::MappingSource;
+
+    let mut types = TypeTable::new();
+    let u8_ty = types.sized_numeric(Primitive::Int, NumericWidth::U8);
+    let lane_dom = register_range_space(&mut types, 500, 501, 4);
+    let unit = register_range_space(&mut types, 502, 503, 1);
+    let empty = register_range_space(&mut types, 504, 505, 0);
+    let bit = register_range_space(&mut types, 506, 507, 2);
+    let cell65 = register_range_space(&mut types, 508, 509, 65);
+    let cell129 = register_range_space(&mut types, 510, 511, 129);
+
+    // Huge codomain (> 128-bit inline budget) from empty domain: output_radix is None -> refused.
+    let huge_cod = register_mapping_space(&mut types, 520, cell129.clone(), bit.clone());
+    let empty_to_huge = register_mapping_space(&mut types, 521, empty, huge_cod);
+    let empty_to_huge_pt = types.point(empty_to_huge);
+    assert_eq!(
+        ScalarFieldViewDescriptor::from_mapping_point_domain(
+            &types,
+            &lane_dom,
+            empty_to_huge_pt,
+            Some(u8_ty),
+            MappingSource::OrdinalTable,
+            FieldLayout::Compact,
+            20,
+            1,
+            true,
+        ),
+        Err(ScalarFieldViewError::UnsupportedElement)
+    );
+
+    // Huge domain (> 128-bit inline budget) into unit codomain: input_count is None -> refused.
+    let huge_dom = register_mapping_space(&mut types, 522, cell129, bit);
+    let huge_to_unit = register_mapping_space(&mut types, 523, huge_dom, unit.clone());
+    let huge_to_unit_pt = types.point(huge_to_unit);
+    assert_eq!(
+        ScalarFieldViewDescriptor::from_mapping_point_domain(
+            &types,
+            &lane_dom,
+            huge_to_unit_pt,
+            Some(u8_ty),
+            MappingSource::OrdinalTable,
+            FieldLayout::Compact,
+            21,
+            1,
+            true,
+        ),
+        Err(ScalarFieldViewError::UnsupportedElement)
+    );
+
+    // Domain > u64::MAX (2^65) into unit codomain: input_count overflows u64 -> refused.
+    let wide_bit = register_range_space(&mut types, 512, 513, 2);
+    let wide_dom = register_mapping_space(&mut types, 524, cell65, wide_bit);
+    let wide_to_unit = register_mapping_space(&mut types, 525, wide_dom, unit.clone());
+    let wide_to_unit_pt = types.point(wide_to_unit);
+    assert_eq!(
+        ScalarFieldViewDescriptor::from_mapping_point_domain(
+            &types,
+            &lane_dom,
+            wide_to_unit_pt,
+            Some(u8_ty),
+            MappingSource::OrdinalTable,
+            FieldLayout::Compact,
+            22,
+            1,
+            true,
+        ),
+        Err(ScalarFieldViewError::UnsupportedElement)
+    );
+
+    // Ordinary small singleton (4 -> 1) still succeeds with exact counts (4, 1) and limit 1.
+    let small_to_unit = register_mapping_space(&mut types, 526, lane_dom.clone(), unit);
+    let small_to_unit_pt = types.point(small_to_unit);
+    let desc = ScalarFieldViewDescriptor::from_mapping_point_domain(
+        &types,
+        &lane_dom,
+        small_to_unit_pt,
+        Some(u8_ty),
+        MappingSource::OrdinalTable,
+        FieldLayout::Compact,
+        23,
+        1,
+        true,
+    )
+    .expect("small singleton succeeds");
+    let payload = desc.mapping_payload.expect("singleton payload");
+    assert_eq!(payload.cardinality_limit, 1);
+    assert_eq!(payload.input_count, 4);
+    assert_eq!(payload.output_radix, 1);
+}

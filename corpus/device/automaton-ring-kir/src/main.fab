@@ -1,0 +1,325 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
+
+# Exhaustive 8-cell ring automaton transition field on CPU KIR (#4462).
+#
+# Stores all 256 rules x 256 boards = 65,536 packed u8 successors in flat
+# rule-major order (`idx = rule * 256 + board`) using `LastInputFastest`
+# digit orientation (matching `corpus/behavior/automaton-ring-oracle`):
+#   - cell i (0..8) sits at bit (7 - i) of the 8-bit board byte.
+#   - pattern p = left * 4 + center * 2 + right sits at bit (7 - p) of rule.
+#   - Wolfram rule code = reverse_bits_8(rule_ord).
+#
+# Iterates 8 doubling rounds (gen 1 -> 2 -> 4 -> 8 -> 16 -> 32 -> 64 -> 128
+# -> 256) by immutable reads from `src` and disjoint writes to `dst` across
+# double-buffered `buf_a` / `buf_b`, keeping the host scalar oracle separate.
+# Also checks a partial-tile subset kernel (250 active lanes in a 256-slot
+# buffer) proving in-bounds guarding and unique coverage with untouched tail.
+@ public
+kernel ring_init(mut tensor<u8, [65536]> dst) → void {
+    for from dst at [idx] thread lane {
+        let wrapping<u32> rule ← ((idx ⇒ 8) ∧ 255) ↦ wrapping<u32>
+        let wrapping<u32> board ← (idx ∧ 255) ↦ wrapping<u32>
+        mut wrapping<u32> next ← 0
+
+        for range 0 ‥ 8 let i {
+            let wrapping<u32> ii ← (i ↦ wrapping<u32>) ∧ 7
+            let wrapping<u32> left_shift ← 7 - ((ii + 7) ∧ 7)
+            let wrapping<u32> center_shift ← 7 - ii
+            let wrapping<u32> right_shift ← 7 - ((ii + 1) ∧ 7)
+            let wrapping<u32> left ← (board ⇒ left_shift) ∧ 1
+            let wrapping<u32> center ← (board ⇒ center_shift) ∧ 1
+            let wrapping<u32> right ← (board ⇒ right_shift) ∧ 1
+            let wrapping<u32> pat ← left * 4 + center * 2 + right
+            let wrapping<u32> out_bit ← (rule ⇒ (7 - pat)) ∧ 1
+            next ← next ∨ (out_bit ⇐ center_shift)
+        }
+
+        dst[[idx]] ← (next ∧ 255) ↦ u8 ⊥ 0
+    }
+}
+
+@ public
+kernel ring_double(tensor<u8, [65536]> src, mut tensor<u8, [65536]> dst) → void {
+    for from src at [idx] thread lane let mid {
+        let i64 rule_base ← idx ∧ 65280
+        let i64 next_idx ← rule_base ∨ ((mid ↦ i64) ∧ 255)
+
+        if next_idx ≽ 0 and next_idx ≺ 65536 {
+            dst[[idx]] ← src[[next_idx]]
+        }
+    }
+}
+
+@ public
+kernel ring_copy_snapshot(tensor<u8, [65536]> src, mut tensor<u8, [65536]> dst) → void {
+    for from src at [idx] thread lane let val {
+        dst[[idx]] ← val
+    }
+}
+
+# Partial-tile coverage probe: 250 active entries inside a 256-slot buffer.
+# Slots 250..256 remain untouched at their sentinel value (0xAA = 170).
+@ public
+kernel partial_tile_cover(tensor<u8, [256]> src, mut tensor<u8, [256]> dst, mut tensor<u32, [256]> hits) → void {
+    for from src at [idx] thread lane let val {
+        if idx ≺ 250 {
+            dst[[idx]] ← val
+            hits[[idx]] ← hits[[idx]] + 1
+        }
+    }
+}
+
+# --- Independent host scalar oracle (plain integer shifts/masks only) ---
+fn bit_at_msb(unsigned bits, unsigned idx) → unsigned {
+    return (bits ⇒ (7 - idx)) ∧ 1
+}
+
+fn step_scalar(unsigned rule_bits, unsigned board_bits) → unsigned {
+    mut unsigned next ← 0
+
+    for exclusive 8 let i {
+        let unsigned left ← bit_at_msb(board_bits, (i + 7) % 8)
+        let unsigned center ← bit_at_msb(board_bits, i)
+        let unsigned right ← bit_at_msb(board_bits, (i + 1) % 8)
+        let unsigned pat ← left * 4 + center * 2 + right
+        let unsigned out_bit ← bit_at_msb(rule_bits, pat)
+        next ← next ∨ (out_bit ⇐ (7 - i))
+    }
+
+    return next
+}
+
+fn reverse_bits_8(unsigned x) → unsigned {
+    mut unsigned rev ← 0
+
+    for exclusive 8 let i {
+        let unsigned b ← (x ⇒ i) ∧ 1
+        rev ← rev ∨ (b ⇐ (7 - i))
+    }
+
+    return rev
+}
+
+fn step_scalar_n(unsigned rule_bits, unsigned board_bits, unsigned steps) → unsigned {
+    mut unsigned cur ← board_bits
+
+    for exclusive steps {
+        cur ← step_scalar(rule_bits, cur)
+    }
+
+    return cur
+}
+
+fn check_gen1_and_build_host(tensor<u8, [65536]> gen1) → list<u8> {
+    mut list<u8> host_a ← []
+
+    for exclusive 256 let r {
+        let signed base ↤ r * 256 ⊥ 0
+
+        for exclusive 256 let b {
+            let signed idx ← base + (b ↦ signed ⊥ 0)
+            let unsigned got ↤ gen1[[idx]] ⊥ 0
+            let unsigned exp ← step_scalar(r, b)
+            assert got ≡ exp
+            host_a.append(exp ↦ u8 ⊥ 0)
+        }
+    }
+
+    return host_a
+}
+
+fn double_host_round(list<u8> src, mut list<u8> dst) → void {
+    for exclusive 256 let r {
+        let signed base ↤ r * 256 ⊥ 0
+
+        for exclusive 256 let b {
+            let signed idx ← base + (b ↦ signed ⊥ 0)
+            let signed mid ↤ src[idx] ⊥ 0
+            dst[idx] ← src[base + mid]
+        }
+    }
+}
+
+fn verify_pinned_direct_256(tensor<u8, [65536]> gen256) → void {
+    for from [0, 15, 51, 85, 118, 255] let pinned_r {
+        let signed r_base ↤ pinned_r * 256 ⊥ 0
+
+        for from [0, 1, 2, 42, 85, 128, 170, 255] let sample_b {
+            let unsigned got ↤ gen256[[r_base + (sample_b ↦ signed ⊥ 0)]] ⊥ 0
+            assert got ≡ step_scalar_n(pinned_r ↦ unsigned ⊥ 0, sample_b ↦ unsigned ⊥ 0, 256)
+        }
+    }
+}
+
+fn sum_rule_row(tensor<u8, [65536]> table, unsigned rule_ord) → unsigned {
+    let signed base ↤ rule_ord * 256 ⊥ 0
+    mut unsigned total ← 0
+
+    for exclusive 256 let b {
+        total ← total + (table[[base + (b ↦ signed ⊥ 0)]] ↦ unsigned ⊥ 0)
+    }
+
+    return total
+}
+
+fn check_gen256_all(tensor<u8, [65536]> gen256, mut list<u8> gen1_host) → record<checked: unsigned, r110_sum: unsigned, shift_sum: unsigned> {
+    # Independent host scalar oracle for all 65,536 gen-256 outcomes:
+    # double the independent host gen-1 table 8 times on the host, then
+    # cross-check all 65,536 entries against the CPU KIR output.
+    mut list<u8> host_b ← []
+
+    for exclusive 65536 {
+        host_b.append(0)
+    }
+
+    for exclusive 8 let round {
+        if round % 2 ≡ 0 {
+            double_host_round(gen1_host, mut host_b)
+        }
+        else {
+            double_host_round(host_b, mut gen1_host)
+        }
+    }
+
+    mut unsigned checked ← 0
+
+    for exclusive 256 let r {
+        let signed base ↤ r * 256 ⊥ 0
+
+        for exclusive 256 let b {
+            let signed idx ← base + (b ↦ signed ⊥ 0)
+            let unsigned got ↤ gen256[[idx]] ⊥ 0
+            let unsigned exp_host ↤ gen1_host[idx] ⊥ 0
+            assert got ≡ exp_host
+            checked ← checked + 1
+        }
+    }
+
+    verify_pinned_direct_256(gen256)
+    let unsigned r110_ord ← reverse_bits_8(110)
+    return _ { checked ← checked, r110_sum ← sum_rule_row(gen256, r110_ord), shift_sum ← sum_rule_row(gen256, 85) }
+}
+
+fn check_pinned_rules(tensor<u8, [65536]> gen1, tensor<u8, [65536]> gen256) → void {
+    # Shift-left: LastInputFastest 85 (Wolfram 170).
+    assert reverse_bits_8(85) ≡ 170
+    assert gen1[[85 * 256 + 1]] ≡ 2
+    assert gen1[[85 * 256 + 128]] ≡ 1
+
+    # Shift-right: LastInputFastest 15 (Wolfram 240).
+    assert reverse_bits_8(15) ≡ 240
+    assert gen1[[15 * 256 + 1]] ≡ 128
+    assert gen1[[15 * 256 + 128]] ≡ 64
+
+    # Identity: LastInputFastest 51 (Wolfram 204).
+    assert reverse_bits_8(51) ≡ 204
+
+    # Rule 110: LastInputFastest 118 (Wolfram 110).
+    assert reverse_bits_8(110) ≡ 118
+
+    for exclusive 256 let b {
+        let signed bi ↤ b ⊥ 0
+
+        # Shift-left and shift-right have period 8, so gen 256 is identity.
+        assert gen256[[85 * 256 + bi]] ≡ b ↦ u8 ⊥ 0
+        assert gen256[[15 * 256 + bi]] ≡ b ↦ u8 ⊥ 0
+
+        # Identity rule fixes every board at gen 1 and gen 256.
+        assert gen1[[51 * 256 + bi]] ≡ b ↦ u8 ⊥ 0
+        assert gen256[[51 * 256 + bi]] ≡ b ↦ u8 ⊥ 0
+
+        # Constant rules 0 and 255 collapse every board.
+        assert gen1[[0 * 256 + bi]] ≡ 0
+        assert gen256[[0 * 256 + bi]] ≡ 0
+        assert gen1[[255 * 256 + bi]] ≡ 255
+        assert gen256[[255 * 256 + bi]] ≡ 255
+    }
+}
+
+fn verify_snapshot_unchanged(tensor<u8, [65536]> snap_gen1, tensor<u8, [65536]> gen256) → void {
+    # Shift-left on Board[1] stays 2 in the retained gen-1 snapshot even after gen 256.
+    assert snap_gen1[[85 * 256 + 1]] ≡ 2
+    assert gen256[[85 * 256 + 1]] ≡ 1
+    assert snap_gen1[[15 * 256 + 1]] ≡ 128
+    assert gen256[[15 * 256 + 1]] ≡ 1
+    assert snap_gen1[[0 * 256 + 7]] ≡ 0
+    assert snap_gen1[[255 * 256 + 7]] ≡ 255
+}
+
+fn verify_partial_tile() → unsigned {
+    mut list<u8> src_list ← []
+    mut list<u8> dst_list ← []
+    mut list<u32> hit_list ← []
+
+    for exclusive 256 let i {
+        src_list.append((i ∧ 255) ↦ u8 ⊥ 0)
+        dst_list.append(170)
+        hit_list.append(0)
+    }
+
+    do {
+        let tensor<u8, [256]> src ↤ src_list
+        mut tensor<u8, [256]> dst ↤ dst_list
+        mut tensor<u32, [256]> hits ↤ hit_list
+        partial_tile_cover(src, mut dst, mut hits)
+
+        mut unsigned covered ← 0
+
+        for exclusive 256 let i {
+            let signed idx ↤ i ⊥ 0
+
+            if i ≺ 250 {
+                assert dst[[idx]] ≡ (i ∧ 255) ↦ u8 ⊥ 0
+                assert hits[[idx]] ≡ 1
+                covered ← covered + 1
+            }
+            else {
+                assert dst[[idx]] ≡ 170
+                assert hits[[idx]] ≡ 0
+            }
+        }
+
+        return covered
+    }
+    catch err {
+        panic "partial tile buffer conversion failed"
+    }
+}
+
+main {
+    mut tensor<u8, [65536]> buf_a ← tensor<u8, [65536]> {}
+    mut tensor<u8, [65536]> buf_b ← tensor<u8, [65536]> {}
+    mut tensor<u8, [65536]> snap_gen1 ← tensor<u8, [65536]> {}
+
+    # Gen 1 across all 256 rules x 256 boards on CPU KIR.
+    ring_init(mut buf_a)
+    ring_copy_snapshot(buf_a, mut snap_gen1)
+
+    # 8 doubling rounds: gen 1 -> 2 -> 4 -> 8 -> 16 -> 32 -> 64 -> 128 -> 256.
+    # No host reads occur inside this loop.
+    for exclusive 8 let round {
+        if round % 2 ≡ 0 {
+            ring_double(buf_a, mut buf_b)
+        }
+        else {
+            ring_double(buf_b, mut buf_a)
+        }
+    }
+
+    # Verify gen-1 snapshot and final gen-256 table outside the doubling loop.
+    mut list<u8> gen1_host ← check_gen1_and_build_host(snap_gen1)
+    let unsigned gen1_checked ← gen1_host.length()
+    let _ summary ← check_gen256_all(buf_a, mut gen1_host)
+    check_pinned_rules(snap_gen1, buf_a)
+    verify_snapshot_unchanged(snap_gen1, buf_a)
+    let unsigned partial_covered ← verify_partial_tile()
+
+    console.out ⇇ "§ § § § §\n"(gen1_checked, summary.checked, summary.r110_sum, summary.shift_sum, partial_covered)
+}
+
++++ text stdout
+65536 65536 35190 32640 250
