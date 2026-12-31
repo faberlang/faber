@@ -215,7 +215,8 @@ main {
 "#,
     );
     let template = workspace.path().join("common/worker");
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/h264-encoder");
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../faber/tests/fixtures/h264-encoder");
     for name in [
         "bits",
         "cavlc",

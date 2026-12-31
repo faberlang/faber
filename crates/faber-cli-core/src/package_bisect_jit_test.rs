@@ -10,22 +10,22 @@ fn list_bisect_executes_both_bounds_on_clif() {
     let cases = [
         (
             "en",
-            include_str!("../tests/fixtures/list-bisect-jit/default-en/main.fab"),
+            include_str!("../../faber/tests/fixtures/list-bisect-jit/default-en/main.fab"),
             "1\n0\n4\n0\n",
         ),
         (
             "en",
-            include_str!("../tests/fixtures/list-bisect-jit/position-en/main.fab"),
+            include_str!("../../faber/tests/fixtures/list-bisect-jit/position-en/main.fab"),
             "1\n3\n0\n4\n0\n4\n1\nnone\n1\n0\n0\n",
         ),
         (
             "en",
-            include_str!("../tests/fixtures/list-bisect-jit/float-order-en/main.fab"),
+            include_str!("../../faber/tests/fixtures/list-bisect-jit/float-order-en/main.fab"),
             "1\n2\n2\n3\n4\n5\n1\n3\n",
         ),
         (
             "la",
-            include_str!("../tests/fixtures/list-bisect-jit/position-la/main.fab"),
+            include_str!("../../faber/tests/fixtures/list-bisect-jit/position-la/main.fab"),
             "1\n3\n0\n4\n1\nnihil\n1\n0\n0\n",
         ),
     ];

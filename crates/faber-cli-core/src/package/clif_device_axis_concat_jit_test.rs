@@ -3,7 +3,7 @@
 //! bridge (`tensor_concat` / `tensor_slice_axis` in this module), and a non-axis extent
 //! mismatch ends the run with the shared executor's message, as the interpreter reports it.
 
-#[path = "../../tests/support/console_sink.rs"]
+#[path = "../../../faber/tests/support/console_sink.rs"]
 mod console_sink;
 
 use super::*;

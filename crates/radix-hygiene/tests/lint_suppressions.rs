@@ -8,7 +8,7 @@ use std::path::PathBuf;
 fn extended_tensor_arithmetic_has_no_lint_suppressions() {
     // Cargo runs integration tests in the package directory. Avoid embedding the
     // build checkout's absolute path in binaries reused by a shared target cache.
-    let path = PathBuf::from("../../crates/faber/src/package/clif_device_lift.rs");
+    let path = PathBuf::from("../../crates/faber-cli-core/src/package/clif_device_lift.rs");
     let source = std::fs::read_to_string(path).expect("read tensor bridge");
     let (_, operators) = source
         .split_once("/// Apply one elementwise operator over a tensor")

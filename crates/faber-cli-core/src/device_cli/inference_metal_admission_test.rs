@@ -217,11 +217,11 @@ fn inference_metal_admission() {
     let mut entries: Vec<(&str, PathBuf)> = vec![
         (
             "runtime_rowops",
-            manifest_dir.join("tests/fixtures/runtime_rowops.fab"),
+            manifest_dir.join("../faber/tests/fixtures/runtime_rowops.fab"),
         ),
         (
             "runtime_rowops_rank3",
-            manifest_dir.join("tests/fixtures/runtime_rowops_rank3.fab"),
+            manifest_dir.join("../faber/tests/fixtures/runtime_rowops_rank3.fab"),
         ),
     ];
     for (name, source) in [

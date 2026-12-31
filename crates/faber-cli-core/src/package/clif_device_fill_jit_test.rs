@@ -1,6 +1,6 @@
 //! End-to-end host tensor Fill through the JIT and registered bridge.
 
-#[path = "../../tests/support/console_sink.rs"]
+#[path = "../../../faber/tests/support/console_sink.rs"]
 mod console_sink;
 
 use super::*;

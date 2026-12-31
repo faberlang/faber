@@ -75,6 +75,7 @@ members = [
     # copy is not imported. faber itself is a default member; corpus-matrix
     # stays opt-in behind explicit `-p` selection.
     "crates/faber",
+    "crates/faber-cli-core",
     "crates/faber-stdlib-bundle",
     "crates/faber-clif-std",
     "crates/faber-bundle",
@@ -189,6 +190,7 @@ default-members = [
     "crates/radix-lsp",
     "crates/radix-mcp",
     "crates/faber",
+    "crates/faber-cli-core",
     "crates/faber-stdlib-bundle",
     "crates/faber-clif-std",
 ]
