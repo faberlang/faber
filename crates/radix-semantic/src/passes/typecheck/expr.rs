@@ -2809,6 +2809,14 @@ impl TypeChecker<'_> {
             );
             return Some(self.error_type);
         }
+        if self.types.space_relation(space_def).is_some() {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SpaceRelationNotImplemented,
+                iter.span,
+            );
+            return Some(self.error_type);
+        }
         if !allow_mapping && self.types.space_mapping(space_def).is_some() {
             self.error_id(
                 SemanticErrorKind::TypeMismatch,

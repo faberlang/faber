@@ -518,7 +518,7 @@ impl UseVisitor<'_> {
                 self.record_local(def_id, ResolvedUseKind::TypeRef);
                 Vec::new()
             }
-            Type::Point(space) => {
+            Type::Point(space) | Type::Field { domain: space, .. } => {
                 fn collect_space_defs(
                     space: &radix_types::SpaceRef,
                     collector: &mut UseVisitor<'_>,
@@ -539,7 +539,7 @@ impl UseVisitor<'_> {
                         radix_types::SpaceRef::Refine { base, .. } | radix_types::SpaceRef::Apply { base, .. } => {
                             collect_space_defs(base, collector, children);
                         }
-                        radix_types::SpaceRef::Mapping { domain: left, codomain: right } | radix_types::SpaceRef::Binary { left, right, .. } => {
+                        radix_types::SpaceRef::Mapping { domain: left, codomain: right } | radix_types::SpaceRef::Binary { left, right, .. } | radix_types::SpaceRef::Relation { left, right } => {
                             collect_space_defs(left, collector, children);
                             collect_space_defs(right, collector, children);
                         }
@@ -547,6 +547,7 @@ impl UseVisitor<'_> {
                 }
                 let mut children = Vec::new();
                 collect_space_defs(&space, self, &mut children);
+                if let Type::Field { element, .. } = self.types.get(ty) { children.push(*element); }
                 children
             }
             Type::Alias(def_id, inner) => {

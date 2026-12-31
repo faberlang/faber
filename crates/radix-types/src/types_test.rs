@@ -34,11 +34,23 @@ fn family_witness_types_do_not_prove_equality_or_assignment() {
     };
     let point = types.point(space.clone());
     let wrapped = types.array(point);
+    let relation = crate::SpaceRef::Relation {
+        left: Box::new(space.clone()),
+        right: Box::new(crate::SpaceRef::Named(DefId(101))),
+    };
+    let element = types.primitive(Primitive::Int);
+    let field = types.intern(Type::Field {
+        domain: relation,
+        element,
+        layout: crate::FieldLayout::Compact,
+    });
     assert!(!types.space_refs_equal(&space, &space));
     assert_eq!(types.space_ref_subset(&space, &space), None);
     assert!(!types.is_assignable(point, point));
     assert!(!types.equals(wrapped, wrapped));
     assert!(!types.is_assignable(wrapped, wrapped));
+    assert!(!types.equals(field, field));
+    assert!(!types.is_assignable(field, field));
     let plain = types.primitive(Primitive::Int);
     assert!(types.equals(plain, plain));
     assert!(types.is_assignable(plain, plain));

@@ -119,6 +119,8 @@ SHARED_CANONICAL_KEYWORD_PAIRS = (
     frozenset(("varia", "in")),
     frozenset(("ante", "scan_exclusive")),
     frozenset(("usque", "scan_inclusive")),
+    # The annotation attachment target and contextual field type head occupy disjoint slots.
+    frozenset(("field", "ager")),
 )
 
 # Cross-family intrinsic pairs permitted to share a spelling (disjoint receiver

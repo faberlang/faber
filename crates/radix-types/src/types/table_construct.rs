@@ -736,6 +736,16 @@ impl TypeTable {
                     && self.space_refs_equal(a_codomain, b_codomain)
             }
             (
+                SpaceRef::Relation {
+                    left: a_left,
+                    right: a_right,
+                },
+                SpaceRef::Relation {
+                    left: b_left,
+                    right: b_right,
+                },
+            ) => self.space_refs_equal(a_left, b_left) && self.space_refs_equal(a_right, b_right),
+            (
                 SpaceRef::Binary {
                     left: a_left,
                     op: a_op,

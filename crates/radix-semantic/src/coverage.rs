@@ -415,7 +415,7 @@ fn type_children(ty: &Type) -> Vec<TypeId> {
         | Type::Enum(_)
         | Type::Interface(_)
         | Type::Space(_) => Vec::new(),
-        Type::Point(space) => {
+        Type::Point(space) | Type::Field { domain: space, .. } => {
             fn collect_space_children(space: &radix_types::SpaceRef, out: &mut Vec<TypeId>) {
                 match space {
                     radix_types::SpaceRef::Named(_) => {}
@@ -435,7 +435,8 @@ fn type_children(ty: &Type) -> Vec<TypeId> {
                         domain: left,
                         codomain: right,
                     }
-                    | radix_types::SpaceRef::Binary { left, right, .. } => {
+                    | radix_types::SpaceRef::Binary { left, right, .. }
+                    | radix_types::SpaceRef::Relation { left, right } => {
                         collect_space_children(left, out);
                         collect_space_children(right, out);
                     }
@@ -443,6 +444,9 @@ fn type_children(ty: &Type) -> Vec<TypeId> {
             }
             let mut out = Vec::new();
             collect_space_children(space, &mut out);
+            if let Type::Field { element, .. } = ty {
+                out.push(*element);
+            }
             out
         }
         Type::Array(element)

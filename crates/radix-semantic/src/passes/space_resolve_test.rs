@@ -62,6 +62,35 @@ fn expect_diagnostic<'a>(
 }
 
 #[test]
+fn relation_space_retains_ordered_endpoints_and_refuses_use() {
+    let fixture = analyze_ok_la(
+        "spatium A {}\nspatium B {}\nspatium R = A ↔ B\nspatium S = B ↔ A\nfunctio f(punctum<A ↔ B> x) {}\n",
+    );
+    let (a, _) = find_space(&fixture, "A");
+    let (b, _) = find_space(&fixture, "B");
+    let (r, _) = find_space(&fixture, "R");
+    let (s, _) = find_space(&fixture, "S");
+    assert_eq!(
+        fixture.result.types.space_relation(r),
+        Some(&SpaceRef::Relation {
+            left: Box::new(SpaceRef::Named(a)),
+            right: Box::new(SpaceRef::Named(b))
+        })
+    );
+    assert_eq!(
+        fixture.result.types.space_relation(s),
+        Some(&SpaceRef::Relation {
+            left: Box::new(SpaceRef::Named(b)),
+            right: Box::new(SpaceRef::Named(a))
+        })
+    );
+    let used = analyze_source_la(
+        "spatium A {}\nspatium R = A ↔ A\nfunctio f() → signatus { redde R.longitudo() }\n",
+    );
+    expect_diagnostic(&used, DiagnosticId::SpaceRelationNotImplemented);
+}
+
+#[test]
 fn function_space_retains_named_and_nested_operands() {
     let fixture = analyze_ok_la(
         "spatium A {}\nspatium B {}\nspatium F = A → B\nspatium G = A → F\nfunctio f(punctum<A → B> x) {}\n",
@@ -217,6 +246,50 @@ fn find_space<'a>(fixture: &'a AnalyzedFixture, name: &str) -> (DefId, &'a HirSp
     panic!("space `{name}` not found in HIR");
 }
 
+#[test]
+fn field_type_preserves_domain_element_and_layout_identity() {
+    let fixture = analyze_ok_la(
+        "spatium A { axis magnitudo n ∈ ante 4 }\nspatium B { axis magnitudo n ∈ ante 4 }\nfunctio f(ager<A, f32> a, ager<B, f32> b, ager<A, f32, via masked> c, ager<A, f64> d, ager<A, f32, via compact> e) {}\n",
+    );
+    let hir = fixture.result.hir.as_ref().unwrap();
+    let f = hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(f) if fixture.interner.resolve(f.name) == "f" => Some(f),
+            _ => None,
+        })
+        .unwrap();
+    let types = &fixture.result.types;
+    let ids: Vec<_> = f.params.iter().map(|p| p.ty).collect();
+    assert!(types.equals(ids[0], ids[4]));
+    for other in &ids[1..4] {
+        assert!(!types.equals(ids[0], *other));
+        assert!(!types.is_assignable(ids[0], *other));
+    }
+}
+
+#[test]
+fn field_type_rejects_non_scalar_payloads() {
+    let fixture = analyze_source_la("spatium A {}\nfunctio f(ager<A, lista<f32>> x) {}\n");
+    expect_diagnostic(&fixture, DiagnosticId::FieldElementUnsupported);
+}
+
+#[test]
+fn field_type_rejects_unnamed_domain_expression() {
+    let fixture =
+        analyze_source_la("spatium A {}\nspatium B {}\nfunctio f(ager<A × B, f32> x) {}\n");
+    expect_diagnostic(&fixture, DiagnosticId::FieldDomainInvalid);
+}
+
+#[test]
+fn field_type_refuses_unimplemented_indexing() {
+    let fixture = analyze_source_la(
+        "spatium A {}\nfunctio f(ager<A, f32> x, punctum<A> p) → f32 { redde x[p] }\n",
+    );
+    expect_diagnostic(&fixture, DiagnosticId::FieldOperationNotImplemented);
+}
+
 fn make_geom_interface() -> (FileInterface, BTreeMap<String, VisibilityTier>) {
     let mut interface = FileInterface::new();
     interface.identity = Some(InterfaceLibraryIdentity {
@@ -254,6 +327,7 @@ fn make_geom_interface() -> (FileInterface, BTreeMap<String, VisibilityTier>) {
                 ret: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
             }],
             is_derived: false,
+            relation: None,
             mapping: None,
             domain: None,
         }),

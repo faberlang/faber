@@ -766,6 +766,47 @@ fn derived_expr<'a>(result: &'a ParseResult) -> &'a radix_syntax::SpaceExpr {
 }
 
 #[test]
+fn space_relation_operands_and_chains_en_la() {
+    use radix_syntax::SpaceExprKind;
+    for (source, result) in [
+        ("space R = A ↔\n B\n", parse_en("space R = A ↔\n B\n")),
+        ("spatium R = A ↔\n B\n", parse_la("spatium R = A ↔\n B\n")),
+    ] {
+        let SpaceExprKind::Relation { left, right } = &derived_expr(&result).kind else {
+            panic!("expected relation");
+        };
+        assert_eq!(slice_span(source, left.span), "A");
+        assert_eq!(slice_span(source, right.span), "B");
+    }
+    for (source, glyph) in [
+        ("space R = A ↔ B ↔ C", "↔"),
+        ("space R = A ↔ B → C", "→"),
+        ("space R = A → B ↔ C", "↔"),
+        ("space R = A → B → C ↔ D", "↔"),
+        ("spatium R = A ↔ B → C", "→"),
+    ] {
+        let result = if source.starts_with("space") {
+            parse_en(source)
+        } else {
+            parse_la(source)
+        };
+        let error = result
+            .errors
+            .iter()
+            .find(|e| e.diagnostic_id == Some(DiagnosticId::SpaceRelationChain))
+            .expect("chain diagnostic");
+        assert_eq!(slice_span(source, error.span), glyph);
+    }
+    for source in [
+        "space R = (A ↔ B) → C",
+        "space R = A ↔ (B → C)",
+        "space R = A ↔ A",
+    ] {
+        assert!(parse_en(source).success(), "{source}");
+    }
+}
+
+#[test]
 fn space_mapping_operands_spans_and_locale_parity() {
     use radix_syntax::SpaceExprKind;
     for (source, result) in [
@@ -942,6 +983,9 @@ fn space_point_algebra_binary_precedence_and_associativity() {
                     render(interner, domain),
                     render(interner, codomain)
                 )
+            }
+            SpaceExprKind::Relation { left, right } => {
+                format!("({} ↔ {})", render(interner, left), render(interner, right))
             }
             SpaceExprKind::Binary { left, op, right } => {
                 let sym = match op {

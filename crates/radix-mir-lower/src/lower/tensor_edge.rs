@@ -702,6 +702,7 @@ pub(super) fn portable_tensor_edge_type_identity(
         | Type::MarkerHole { .. }
         | Type::Space(_)
         | Type::Point(_)
+        | Type::Field { .. }
         | Type::Error => return None,
     };
     Some(identity)

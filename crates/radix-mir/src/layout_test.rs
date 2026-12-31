@@ -193,7 +193,8 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
         | Type::InferUnion(_)
         | Type::MarkerHole { .. }
         | Type::Error
-        | Type::TensorEdgePolicy(_) => Bucket::Internal,
+        | Type::TensorEdgePolicy(_)
+        | Type::Field { .. } => Bucket::Internal,
         Type::Rational => Bucket::Physical,
         Type::Alias(_, _) => panic!("alias is transparent; pinned separately, not a census row"),
         // Float policy cells have physical layouts, but are pinned by their own tests rather

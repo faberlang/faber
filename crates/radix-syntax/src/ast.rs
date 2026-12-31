@@ -948,13 +948,6 @@ pub enum SpaceExprKind {
         /// Applied generic arguments in source order.
         args: Vec<GenericArgExpr>,
     },
-    /// Postfix value application (`Staff(team)`).
-    Apply {
-        /// Applied family.
-        base: Box<SpaceExpr>,
-        /// Authored runtime witness expressions.
-        args: SpaceArguments,
-    },
     /// Postfix inline constraint refinement (`Patches { with edge ≼ 4 }`).
     Refine {
         /// Base space expression being refined.
@@ -977,6 +970,20 @@ pub enum SpaceExprKind {
         domain: Box<SpaceExpr>,
         /// Output space.
         codomain: Box<SpaceExpr>,
+    },
+    /// Directed binary relation domain with ordered endpoints.
+    Relation {
+        /// Left endpoint.
+        left: Box<SpaceExpr>,
+        /// Right endpoint.
+        right: Box<SpaceExpr>,
+    },
+    /// Postfix value application (`Staff(team)`).
+    Apply {
+        /// Applied family.
+        base: Box<SpaceExpr>,
+        /// Authored runtime witness expressions.
+        args: SpaceArguments,
     },
 }
 
@@ -3576,6 +3583,26 @@ pub enum TypeExprKind {
     },
     /// Typed point in a computational space: `punctum<S>` (en `point<S>`).
     Point(Box<SpaceExpr>),
+    /// A domain-indexed scalar field and its static storage layout.
+    Field {
+        /// Receiving domain.
+        domain: Box<SpaceExpr>,
+        /// Stored scalar type.
+        element: Box<TypeExpr>,
+        /// Static layout; compact is the default.
+        layout: FieldLayout,
+        /// Whether a layout was explicitly written.
+        explicit_layout: bool,
+    },
+}
+
+/// Static storage contract of a domain-indexed field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FieldLayout {
+    /// Dense compact ordinals.
+    Compact,
+    /// Rectangular storage with a validity mask.
+    Masked,
 }
 
 /// A written function type with ordered parameter types and separate success/error channels.

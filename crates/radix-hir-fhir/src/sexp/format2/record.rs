@@ -484,6 +484,11 @@ pub(super) const RECORD_SCHEMAS: &[RecordSchema] = &[
         optional: &[],
     },
     RecordSchema {
+        tag: "space-relation",
+        required: &["left", "right"],
+        optional: &[],
+    },
+    RecordSchema {
         tag: "space-binary",
         required: &["left", "op", "right"],
         optional: &[],

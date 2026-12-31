@@ -130,7 +130,7 @@ pub(super) fn check_arena(
                 | Type::SymbolicDecimal { .. }
                 | Type::Space(_)
                 | Type::Error => {}
-                Type::Point(space) => {
+                Type::Point(space) | Type::Field { domain: space, .. } => {
                     fn add_space(
                         space: &radix_types::SpaceRef,
                         add: &mut impl FnMut(radix_types::TypeId),
@@ -151,13 +151,17 @@ pub(super) fn check_arena(
                                 domain: left,
                                 codomain: right,
                             }
-                            | radix_types::SpaceRef::Binary { left, right, .. } => {
+                            | radix_types::SpaceRef::Binary { left, right, .. }
+                            | radix_types::SpaceRef::Relation { left, right } => {
                                 add_space(left, add);
                                 add_space(right, add);
                             }
                         }
                     }
                     add_space(space, &mut add);
+                    if let Type::Field { element, .. } = ty {
+                        add(*element);
+                    }
                 }
             }
             ids

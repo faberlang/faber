@@ -209,7 +209,8 @@ fn endian_read_width_bytes(ty: &Type) -> Option<usize> {
         | Type::SymbolicBits { .. }
         | Type::SymbolicDecimal { .. }
         | Type::Space(_)
-        | Type::Point(_) => None,
+        | Type::Point(_)
+        | Type::Field { .. } => None,
     }
 }
 
@@ -759,7 +760,8 @@ fn numeric_fact(ty: &Type) -> Option<NumericFact> {
         | Type::SymbolicBits { .. }
         | Type::SymbolicDecimal { .. }
         | Type::Space(_)
-        | Type::Point(_) => None,
+        | Type::Point(_)
+        | Type::Field { .. } => None,
     }
 }
 
@@ -2919,7 +2921,8 @@ impl TypeChecker<'_> {
             | Type::SymbolicBits { .. }
             | Type::SymbolicDecimal { .. }
             | Type::Space(_)
-            | Type::Point(_) => None,
+            | Type::Point(_)
+            | Type::Field { .. } => None,
         }
     }
 
@@ -3037,7 +3040,8 @@ impl TypeChecker<'_> {
                 | Type::SymbolicBits { .. }
                 | Type::SymbolicDecimal { .. }
                 | Type::Space(_)
-                | Type::Point(_) => None,
+                | Type::Point(_)
+                | Type::Field { .. } => None,
             }
         } else if target_is_value {
             match self.types.get(source_resolved) {
@@ -3108,7 +3112,8 @@ impl TypeChecker<'_> {
                 | Type::SymbolicBits { .. }
                 | Type::SymbolicDecimal { .. }
                 | Type::Space(_)
-                | Type::Point(_) => None,
+                | Type::Point(_)
+                | Type::Field { .. } => None,
             }
         } else {
             None
@@ -3266,7 +3271,8 @@ impl TypeChecker<'_> {
             | Type::SymbolicBits { .. }
             | Type::SymbolicDecimal { .. }
             | Type::Space(_)
-            | Type::Point(_) => false,
+            | Type::Point(_)
+            | Type::Field { .. } => false,
         }
     }
 
@@ -3385,7 +3391,8 @@ impl TypeChecker<'_> {
             | Type::SymbolicBits { .. }
             | Type::SymbolicDecimal { .. }
             | Type::Space(_)
-            | Type::Point(_) => false,
+            | Type::Point(_)
+            | Type::Field { .. } => false,
         }
     }
 
@@ -3590,7 +3597,8 @@ impl TypeChecker<'_> {
             | Type::SymbolicBits { .. }
             | Type::SymbolicDecimal { .. }
             | Type::Space(_)
-            | Type::Point(_) => None,
+            | Type::Point(_)
+            | Type::Field { .. } => None,
         }
     }
 
@@ -3888,7 +3896,8 @@ impl TypeChecker<'_> {
             | Type::SymbolicBits { .. }
             | Type::SymbolicDecimal { .. }
             | Type::Space(_)
-            | Type::Point(_) => None,
+            | Type::Point(_)
+            | Type::Field { .. } => None,
         }
     }
 
@@ -4077,7 +4086,8 @@ impl TypeChecker<'_> {
             | Type::SymbolicBits { .. }
             | Type::SymbolicDecimal { .. }
             | Type::Space(_)
-            | Type::Point(_) => return None,
+            | Type::Point(_)
+            | Type::Field { .. } => return None,
         };
         let resolved_capacity = self.resolve_index(capacity);
         let IndexExpr::Literal(capacity) = self.types.get_index(resolved_capacity) else {
@@ -4286,7 +4296,8 @@ impl TypeChecker<'_> {
             | Type::SymbolicBits { .. }
             | Type::SymbolicDecimal { .. }
             | Type::Space(_)
-            | Type::Point(_) => false,
+            | Type::Point(_)
+            | Type::Field { .. } => false,
         }
     }
 
@@ -4395,7 +4406,8 @@ impl TypeChecker<'_> {
             | Type::Complex(_)
             | Type::SymbolicBits { .. }
             | Type::Space(_)
-            | Type::Point(_) => PrimitiveConversionFamily::Other,
+            | Type::Point(_)
+            | Type::Field { .. } => PrimitiveConversionFamily::Other,
         }
     }
 
@@ -4467,7 +4479,8 @@ impl TypeChecker<'_> {
             | Type::SymbolicBits { .. }
             | Type::SymbolicDecimal { .. }
             | Type::Space(_)
-            | Type::Point(_) => false,
+            | Type::Point(_)
+            | Type::Field { .. } => false,
         }
     }
 
@@ -4622,7 +4635,8 @@ impl TypeChecker<'_> {
                 | Type::SymbolicBits { .. }
                 | Type::SymbolicDecimal { .. }
                 | Type::Space(_)
-                | Type::Point(_) => {}
+                | Type::Point(_)
+                | Type::Field { .. } => {}
             }
         }
 
@@ -4835,7 +4849,8 @@ impl TypeChecker<'_> {
             | Type::SymbolicBits { .. }
             | Type::SymbolicDecimal { .. }
             | Type::Space(_)
-            | Type::Point(_) => false,
+            | Type::Point(_)
+            | Type::Field { .. } => false,
         }
     }
 
@@ -5010,7 +5025,8 @@ impl TypeChecker<'_> {
             | Type::SymbolicBits { .. }
             | Type::SymbolicDecimal { .. }
             | Type::Space(_)
-            | Type::Point(_) => None,
+            | Type::Point(_)
+            | Type::Field { .. } => None,
         }
     }
 

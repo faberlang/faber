@@ -2935,7 +2935,8 @@ pub(crate) fn type_needs_faber_zero(ty: TypeId, types: &TypeTable) -> bool {
                 space_ref_contains_type_param(domain, types, seen)
                     || space_ref_contains_type_param(codomain, types, seen)
             }
-            radix_types::SpaceRef::Binary { left, right, .. } => {
+            radix_types::SpaceRef::Binary { left, right, .. }
+            | radix_types::SpaceRef::Relation { left, right } => {
                 space_ref_contains_type_param(left, types, seen)
                     || space_ref_contains_type_param(right, types, seen)
             }

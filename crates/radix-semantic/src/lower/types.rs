@@ -303,6 +303,12 @@ impl Lowerer<'_> {
             TypeExprKind::ParamWords { count } => self.lower_param_words_type(count),
             TypeExprKind::ParamPages { count } => self.lower_param_pages_type(count),
             TypeExprKind::Point(space) => self.lower_point_type(space),
+            TypeExprKind::Field {
+                domain,
+                element,
+                layout,
+                explicit_layout,
+            } => self.lower_field_type(domain, element, *layout, *explicit_layout),
             TypeExprKind::Atomic(elem) => self.lower_atomic_type(elem),
             TypeExprKind::AsyncCursor(item, alternate) => {
                 let item = self.lower_nested_type(item);
@@ -3238,6 +3244,51 @@ impl Lowerer<'_> {
         }
     }
 
+    fn lower_field_type(
+        &mut self,
+        domain: &radix_syntax::SpaceExpr,
+        element: &TypeExpr,
+        layout: radix_syntax::FieldLayout,
+        explicit_layout: bool,
+    ) -> TypeId {
+        if !crate::passes::resolve::field_domain_supported(domain) {
+            self.error(radix_diagnostics::DiagnosticId::FieldDomainInvalid);
+            return self.types.intern(Type::Error);
+        }
+        let saved_frames = std::mem::take(&mut self.form_frames);
+        let capture_hir = !saved_frames.is_empty();
+        let (domain_ref, domain_hir) = self.lower_space_expr_to_ref_and_hir(domain, capture_hir);
+        self.form_frames = saved_frames;
+        if let Some(hir) = domain_hir
+            && let Some(frame) = self.form_frames.last_mut()
+        {
+            frame
+                .args
+                .push(radix_hir::HirTypeFormArg::Space(Box::new(hir)));
+        }
+        let element = self.lower_nested_type(element);
+        if !crate::passes::resolve::field_element_supported(self.types, element) {
+            self.error(radix_diagnostics::DiagnosticId::FieldElementUnsupported);
+            return self.types.intern(Type::Error);
+        }
+        if explicit_layout {
+            let spelling = match layout {
+                radix_syntax::FieldLayout::Compact => "compact",
+                radix_syntax::FieldLayout::Masked => "masked",
+            };
+            let symbol = self.interner.intern(spelling);
+            self.capture_applied_policy_form(radix_types::GenericPolicyArg::Policy(symbol));
+        }
+        match domain_ref {
+            Some(domain) => self.types.intern(Type::Field {
+                domain,
+                element,
+                layout,
+            }),
+            None => self.types.intern(Type::Error),
+        }
+    }
+
     fn lower_point_type(&mut self, space: &radix_syntax::SpaceExpr) -> TypeId {
         // Save and detach the enclosing `form_frames` stack so `lower_declared_applied_args`,
         // `lower_annotations`, and predicate `lower_expr` inside the space expression neither
@@ -3275,6 +3326,31 @@ impl Lowerer<'_> {
             span: space.span,
         };
         match &space.kind {
+            radix_syntax::SpaceExprKind::Relation { left, right } => {
+                let (left_ref, left_hir) = self.lower_space_expr_to_ref_and_hir(left, capture_hir);
+                let (right_ref, right_hir) =
+                    self.lower_space_expr_to_ref_and_hir(right, capture_hir);
+                let (Some(left_ref), Some(right_ref)) = (left_ref, right_ref) else {
+                    return (None, None);
+                };
+                let hir = match (left_hir, right_hir) {
+                    (Some(left), Some(right)) => Some(wrap(
+                        self,
+                        radix_hir::HirSpaceExprKind::Relation {
+                            left: Box::new(left),
+                            right: Box::new(right),
+                        },
+                    )),
+                    _ => None,
+                };
+                (
+                    Some(radix_types::SpaceRef::Relation {
+                        left: Box::new(left_ref),
+                        right: Box::new(right_ref),
+                    }),
+                    hir,
+                )
+            }
             radix_syntax::SpaceExprKind::Mapping { domain, codomain } => {
                 let (domain_ref, domain_hir) =
                     self.lower_space_expr_to_ref_and_hir(domain, capture_hir);

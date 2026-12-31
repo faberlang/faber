@@ -260,6 +260,12 @@ impl DeprecationUseChecker<'_> {
                 }
             }
             TypeExprKind::Point(space) => self.walk_space_expr(space),
+            TypeExprKind::Field {
+                domain, element, ..
+            } => {
+                self.walk_space_expr(domain);
+                self.walk_type_expr(element);
+            }
             TypeExprKind::Infer
             | TypeExprKind::UnionHole
             | TypeExprKind::FieldListHole
@@ -290,7 +296,8 @@ impl DeprecationUseChecker<'_> {
                 domain: left,
                 codomain: right,
             }
-            | radix_syntax::SpaceExprKind::Binary { left, right, .. } => {
+            | radix_syntax::SpaceExprKind::Binary { left, right, .. }
+            | radix_syntax::SpaceExprKind::Relation { left, right } => {
                 self.walk_space_expr(left);
                 self.walk_space_expr(right);
             }

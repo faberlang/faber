@@ -163,6 +163,15 @@ fn write_missing_else_return(
     };
 
     match normalize_receiver_type(codegen.types.get(result_ty), codegen.types) {
+        Type::Field { .. } => {
+            return Err(CodegenError::not_yet(
+                "domain-indexed field has no target lowering",
+                vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "field_target_unsupported",
+                )],
+            ));
+        }
         Type::Space(_) | Type::Point(_) => {
             return Err(radix_codegen_shared::space_loop_unsupported(
                 radix_target::Target::HirGo,

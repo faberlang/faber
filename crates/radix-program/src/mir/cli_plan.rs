@@ -1394,7 +1394,8 @@ pub(super) fn intern_param_symbols(
                 domain: left,
                 codomain: right,
             }
-            | SpaceRef::Binary { left, right, .. } => {
+            | SpaceRef::Binary { left, right, .. }
+            | SpaceRef::Relation { left, right } => {
                 space_policy_symbols(left, symbols);
                 space_policy_symbols(right, symbols);
             }
@@ -1422,7 +1423,7 @@ pub(super) fn intern_param_symbols(
                     }
                 }
             }
-            Type::Point(space) => {
+            Type::Point(space) | Type::Field { domain: space, .. } => {
                 let mut symbols = Vec::new();
                 space_policy_symbols(space, &mut symbols);
                 for symbol in symbols {
@@ -1840,13 +1841,7 @@ pub(super) fn import_semantic_type_with_nominal(
                 .unwrap_or(def);
             target.intern(Type::Space(remapped))
         }
-        Type::Point(space) => {
-            if space.has_application() {
-                if let Some(ctx) = nominal {
-                    ctx.unmapped_space_refinement.set(true);
-                }
-                return target.intern(Type::Error);
-            }
+        original @ (Type::Point(_) | Type::Field { .. }) => {
             fn remap_space_ref(
                 source: &TypeTable,
                 target: &mut TypeTable,
@@ -1946,6 +1941,16 @@ pub(super) fn import_semantic_type_with_nominal(
                             )),
                         }
                     }
+                    radix_types::SpaceRef::Relation { left, right } => {
+                        radix_types::SpaceRef::Relation {
+                            left: Box::new(remap_space_ref(
+                                source, target, *left, imported, nominal,
+                            )),
+                            right: Box::new(remap_space_ref(
+                                source, target, *right, imported, nominal,
+                            )),
+                        }
+                    }
                     radix_types::SpaceRef::Binary { left, op, right } => {
                         radix_types::SpaceRef::Binary {
                             left: Box::new(remap_space_ref(
@@ -1959,13 +1964,38 @@ pub(super) fn import_semantic_type_with_nominal(
                     }
                 }
             }
+            let space = match &original {
+                Type::Point(space) | Type::Field { domain: space, .. } => space.clone(),
+                _ => unreachable!(),
+            };
+            if space.has_application() {
+                if let Some(ctx) = nominal {
+                    ctx.unmapped_space_refinement.set(true);
+                }
+                return target.intern(Type::Error);
+            }
             let space = remap_space_ref(source, target, space, imported, nominal);
             if nominal.is_some_and(|ctx| ctx.unmapped_space_refinement.get()) {
                 // The caller will report a refusal. Do not intern a source-local key into
                 // the destination arena while it is deciding whether the import is used.
                 target.intern(Type::Error)
             } else {
-                target.point(space)
+                match original {
+                    Type::Point(_) => target.point(space),
+                    Type::Field {
+                        element, layout, ..
+                    } => {
+                        let element = import_semantic_type_with_nominal(
+                            source, target, element, imported, nominal,
+                        );
+                        target.intern(Type::Field {
+                            domain: space,
+                            element,
+                            layout,
+                        })
+                    }
+                    _ => unreachable!(),
+                }
             }
         }
         other @ (Type::Infer(_) | Type::InferUnion(_) | Type::MarkerHole { .. } | Type::Error) => {

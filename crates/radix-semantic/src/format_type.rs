@@ -504,7 +504,7 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
             .collect::<Vec<_>>()
             .join(" ∩ "),
         Type::Space(def_id) => resolve_def(*def_id),
-        Type::Point(space) => {
+        Type::Point(space) | Type::Field { domain: space, .. } => {
             fn format_space_ref(
                 space: &radix_types::SpaceRef,
                 types: &TypeTable,
@@ -546,6 +546,11 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
                         let r = format_space_ref(codomain, types, interner, via, resolve_def, rec);
                         format!("({l}) → {r}")
                     }
+                    radix_types::SpaceRef::Relation { left, right } => {
+                        let l = format_space_ref(left, types, interner, via, resolve_def, rec);
+                        let r = format_space_ref(right, types, interner, via, resolve_def, rec);
+                        format!("(({l}) ↔ ({r}))")
+                    }
                     radix_types::SpaceRef::Binary { left, op, right } => {
                         let l = format_space_ref(left, types, interner, via, resolve_def, rec);
                         let r = format_space_ref(right, types, interner, via, resolve_def, rec);
@@ -567,10 +572,28 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
                 &resolve_def,
                 &rec,
             );
-            let punctum = locale_pack.map_or("punctum", |pack| {
-                pack.contextual_keyword_surface(radix_lexer::KeywordId::Punctum.canonical_key())
-            });
-            format!("{punctum}<{inner}>")
+            match ty {
+                Type::Field {
+                    element, layout, ..
+                } => {
+                    let head =
+                        locale_pack.map_or("ager", |pack| pack.contextual_keyword_surface("ager"));
+                    let suffix = if *layout == radix_syntax::FieldLayout::Masked {
+                        format!(", {} masked", kw_word(TokenKind::Via))
+                    } else {
+                        String::new()
+                    };
+                    format!("{head}<{inner}, {}{suffix}>", rec(*element))
+                }
+                _ => {
+                    let punctum = locale_pack.map_or("punctum", |pack| {
+                        pack.contextual_keyword_surface(
+                            radix_lexer::KeywordId::Punctum.canonical_key(),
+                        )
+                    });
+                    format!("{punctum}<{inner}>")
+                }
+            }
         }
         Type::Error => "<error>".to_owned(),
     }

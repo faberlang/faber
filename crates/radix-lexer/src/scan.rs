@@ -600,6 +600,7 @@ impl<'a> Lexer<'a> {
             '⊐' => TokenKind::SquareAbove,
             '⊒' => TokenKind::SquareAboveEq,
             '→' => TokenKind::Arrow,
+            '↔' => TokenKind::RelationArrow,
             '⇥' => TokenKind::ExitArrow,
             // Default channel: `↦ T ⊥ value`. Same glyph in every locale.
             '⊥' => TokenKind::UpTack,

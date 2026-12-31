@@ -907,7 +907,7 @@ fn type_contains_param(
         | Type::MarkerHole { .. }
         | Type::Rational
         | Type::Error => false,
-        Type::Point(space) => {
+        Type::Point(space) | Type::Field { domain: space, .. } => {
             fn space_contains(
                 types: &TypeTable,
                 space: &radix_types::SpaceRef,
@@ -926,13 +926,14 @@ fn type_contains_param(
                         space_contains(types, base, symbol, seen)
                     }
                     radix_types::SpaceRef::Mapping { domain: left, codomain: right }
-                    | radix_types::SpaceRef::Binary { left, right, .. } => {
+                    | radix_types::SpaceRef::Binary { left, right, .. } | radix_types::SpaceRef::Relation { left, right } => {
                         space_contains(types, left, symbol, seen)
                             || space_contains(types, right, symbol, seen)
                     }
                 }
             }
             space_contains(types, space, symbol, seen)
+                || matches!(types.get(ty), Type::Field { element, .. } if type_contains_param(types, *element, symbol, seen))
         }
     }
 }

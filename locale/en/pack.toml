@@ -270,6 +270,7 @@ causal = "causal"
 # Computational spaces and typed points (contextual).
 spatium = "space"
 punctum = "point"
+ager = "field"
 sine = "without"
 
 [types]
@@ -9083,6 +9084,14 @@ help = "write `∴` followed by a single expression instead of a block or omitte
 message = "expected a `{spatium}` expression"
 help = "provide a space name, specialization, refinement, or set expression (`×`, `∩`, `∪`, `∖`)"
 
+[diagnostics.E2045]
+message = "relation domain operators require explicit grouping"
+help = "parenthesize chained `↔` operators and mixtures of `↔` and `→`"
+
+[diagnostics.E2046]
+message = "relation domain operations are not implemented"
+help = "relation domains can be written in declarations and point annotations, but cannot yet be used at runtime"
+
 [diagnostics.E1991]
 message = "expected `)` to close parenthesized `{spatium}` expression"
 help = "add `)` after the grouped space expression"
@@ -9175,11 +9184,27 @@ help = "use a countable constraint or inspect the deferred count"
 message = "`{spatium}` method `{name}` conflicts with a reserved intrinsic method"
 help = "rename `{name}` so it does not shadow the built-in `{spatium}` or `{punctum}` method"
 
-[diagnostics.E2045]
+[diagnostics.E2047]
+message = "field element must be a supported tensor scalar"
+help = "use a tensor-storable numeric, bit, boolean, or text element"
+
+[diagnostics.E2048]
+message = "invalid field layout"
+help = "use `via compact` or `via masked`"
+
+[diagnostics.E2049]
+message = "field domain must name a space"
+help = "declare the domain as a space and use its name, optionally specialized"
+
+[diagnostics.E2050]
+message = "field indexing is not implemented yet"
+help = "use an ordinary tensor or map observation until field access is available"
+
+[diagnostics.E2051]
 message = "a space family needs its value arguments before it denotes a point domain"
 help = "apply the family to immutable witnesses in scope"
 
-[diagnostics.E2046]
+[diagnostics.E2052]
 message = "live operations on applied space families are not yet supported"
 help = "use the family only in declarations and type annotations"
 

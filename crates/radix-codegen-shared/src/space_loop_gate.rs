@@ -14,11 +14,13 @@ use radix_types::{SpaceRef, Type, TypeId, TypeTable};
 
 fn mapping_space(types: &TypeTable, space: &SpaceRef) -> bool {
     match space {
-        SpaceRef::Named(id) => types.space_mapping(*id).is_some(),
+        SpaceRef::Named(id) => {
+            types.space_mapping(*id).is_some() || types.space_relation(*id).is_some()
+        }
         SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => {
             mapping_space(types, base)
         }
-        SpaceRef::Mapping { .. } => true,
+        SpaceRef::Mapping { .. } | SpaceRef::Relation { .. } => true,
         SpaceRef::Binary { .. } | SpaceRef::Apply { .. } => false,
     }
 }
@@ -83,6 +85,19 @@ pub fn reject_space_loop(
             | Target::HirTypeScript
     ) {
         return Ok(());
+    }
+    if crate::symbolic_int_gate::types_in_hir(hir, types, |ty| {
+        matches!(ty, Type::Field { .. }).then_some(())
+    })
+    .is_some()
+    {
+        return Err(CodegenError::not_yet(
+            format!("field values are not supported on the {target} target"),
+            vec![
+                DiagnosticArg::new("issue", "field_target_unsupported"),
+                DiagnosticArg::new("target", target.as_str()),
+            ],
+        ));
     }
     if function_space_use_in_hir(hir, types).is_some() {
         return Err(CodegenError::not_yet(

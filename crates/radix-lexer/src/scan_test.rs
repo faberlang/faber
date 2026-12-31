@@ -1164,6 +1164,29 @@ fn lexes_arrow_shift_operators() {
 }
 
 #[test]
+fn lexes_relation_arrow_without_affecting_adjacent_glyphs() {
+    let result = lex("A↔B → C ∈ D ← E ⊺");
+    assert!(result.errors.is_empty());
+    let kinds: Vec<_> = result.tokens.iter().map(|token| &token.kind).collect();
+    assert!(matches!(
+        kinds.as_slice(),
+        [
+            TokenKind::Ident(_),
+            TokenKind::RelationArrow,
+            TokenKind::Ident(_),
+            TokenKind::Arrow,
+            TokenKind::Ident(_),
+            TokenKind::ElementOf,
+            TokenKind::Ident(_),
+            TokenKind::Assign,
+            TokenKind::Ident(_),
+            TokenKind::Transpose,
+            TokenKind::Eof
+        ]
+    ));
+}
+
+#[test]
 fn lexes_space_mapping_arrow_without_whitespace() {
     for source in ["A→B ↦ C ⇒ D", "A → B ↦ C ⇒ D"] {
         let result = lex(source);

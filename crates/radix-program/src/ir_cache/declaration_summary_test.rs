@@ -786,7 +786,7 @@ fn unknown_missing_and_invalid_schema_versions_are_refused() {
         Err(DeclarationSummaryError::InvalidVersion { .. })
     ));
     assert!(matches!(
-        DeclarationSummary::from_canonical_json(r#"{"schema_version":5,"unexpected":true}"#),
+        DeclarationSummary::from_canonical_json(r#"{"schema_version":6,"unexpected":true}"#),
         Err(DeclarationSummaryError::InvalidEncoding { .. })
     ));
 
@@ -1024,6 +1024,7 @@ fn space_export_roundtrips_preserving_axis_and_method_order() {
                 ret: InterfaceTypeSnapshot::Primitive(Primitive::Int),
             }],
             is_derived: false,
+            relation: None,
             mapping: None,
             domain: None,
         }),

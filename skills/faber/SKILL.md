@@ -98,11 +98,20 @@ All examples use `en` (the product default).
 
 ### Space-domain queries
 
+A field signature names a domain and a tensor-storable scalar: `field<Patch, f32>`
+(Latin `ager<Patch, f32>`). Compact layout is the default; `via compact` and
+`via masked` spell the static layout explicitly. Domain, element, and layout
+are part of the type, so equal-size domains do not make fields interchangeable.
+Field formation and keyed access are not yet implemented; ordinary tensors and
+space `map` observation records retain their existing behavior.
+
 A concrete declared space name denotes a finite domain when used as an iteration source or as the receiver of its domain queries. It is not a class static-method receiver. Spaces and tensors remain distinct; moving between them requires an explicit mapping or conversion.
 
 For a concrete domain `Patches`, `Patches.rank()` returns the axis count, `Patches.shape()` the positional extents, `Patches.capacity()` the dense rectangular capacity, and `Patches.length()` the number of members. `Patches[i]` returns the member at compact ordinal `i`, trapping if it does not exist. `Patches.ordinal(p)` returns a member point's compact ordinal; `Patches.indices(p)` returns its positional axis indices. The argument must belong to that domain, or be a point whose domain is proven to be a subset. Holes change compact ordinals without changing the remaining positional indices.
 
 In a space expression, `D → C` is the finite space of total functions from admitted points of `D` to admitted points of `C`. It binds below space algebra and associates right. `Pixel × Bit` has six pairs when there are three pixels and two colors. `Pixel → Bit` has eight images. A `point<Pixel → Bit>` applies to a `point<Pixel>` with `image(pixel)`. Mapping ordinals encode output ordinals in input order, with the last input changing fastest. `Bit → Bit` has tables `00, 01, 10, 11`.
+
+`A ↔ B` names a directed relation domain with ordered endpoints in a space expression or point annotation. It shares the `→` precedence tier; parenthesize chains containing `↔` or mixtures of `↔` and `→`. Relation operations are not yet implemented and are refused.
 
 CLIF host mapping points can come from an ordinal or a closure proved total and deterministic. The current proof admits capture-free identity, in-bounds constant codomain lookups, and a single conditional on a Boolean input axis with proven branches. It refuses arbitrary calls, captures, unchecked lookups and nested conditionals. Inverting a closure with `.ordinal()` evaluates its inputs and has a separate budget. It permits at most 256 admitted inputs and, for nonempty inputs, 256 dense positions. The input count times the codomain-count bit length may not exceed 4096. Exceeding the budget or using an unsupported input domain traps. Direct closure application can still work. Mapping values on other targets are subject to target admission.
 

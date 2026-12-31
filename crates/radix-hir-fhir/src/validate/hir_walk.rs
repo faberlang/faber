@@ -665,7 +665,8 @@ pub(super) fn validate_space_expr(
             domain: left,
             codomain: right,
         }
-        | radix_hir::HirSpaceExprKind::Binary { left, right, .. } => {
+        | radix_hir::HirSpaceExprKind::Binary { left, right, .. }
+        | radix_hir::HirSpaceExprKind::Relation { left, right } => {
             validate_space_expr(left, checks)?;
             validate_space_expr(right, checks)?;
         }

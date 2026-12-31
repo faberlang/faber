@@ -163,6 +163,24 @@ pub fn encode_type(value: &Type, interner: &Interner) -> Result<Sexp, HirArtifac
         Type::SymbolicDecimal { width, scale } => node("symbolic-decimal", [ix(width), ix(scale)]),
         Type::Space(def_id) => node("space", [encode_def_id(*def_id)?]),
         Type::Point(space_ref) => node("point", [encode_space_ref(space_ref, interner)?]),
+        Type::Field {
+            domain,
+            element,
+            layout,
+        } => node(
+            "field",
+            [
+                encode_space_ref(domain, interner)?,
+                ty(element),
+                Sexp::Symbol(
+                    match layout {
+                        radix_syntax::FieldLayout::Compact => "compact",
+                        radix_syntax::FieldLayout::Masked => "masked",
+                    }
+                    .to_owned(),
+                ),
+            ],
+        ),
     })
 }
 
@@ -317,6 +335,15 @@ pub fn decode_type(value: &Sexp, interner: &mut Interner) -> Result<Type, HirArt
         },
         ("space", [def_id]) => Type::Space(decode_def_id(def_id)?),
         ("point", [space_ref]) => Type::Point(decode_space_ref(space_ref, interner)?),
+        ("field", [domain, element, layout]) => Type::Field {
+            domain: decode_space_ref(domain, interner)?,
+            element: ty(element)?,
+            layout: match layout {
+                Sexp::Symbol(word) if word == "compact" => radix_syntax::FieldLayout::Compact,
+                Sexp::Symbol(word) if word == "masked" => radix_syntax::FieldLayout::Masked,
+                _ => return Err(invalid("unknown field layout")),
+            },
+        },
         _ => return Err(invalid("unexpected type tag or arity")),
     })
 }
@@ -355,6 +382,13 @@ fn encode_space_ref(
                 encode_space_ref(base, interner)?,
                 encode_u64(u64::from(span.0)),
                 encode_u64(u64::from(span.1)),
+            ],
+        ),
+        SpaceRef::Relation { left, right } => node(
+            "relation",
+            [
+                encode_space_ref(left, interner)?,
+                encode_space_ref(right, interner)?,
             ],
         ),
         SpaceRef::Mapping { domain, codomain } => node(
@@ -420,6 +454,10 @@ fn decode_space_ref(
                 span: (start, end),
             }
         }
+        ("relation", [left, right]) => SpaceRef::Relation {
+            left: Box::new(decode_space_ref(left, interner)?),
+            right: Box::new(decode_space_ref(right, interner)?),
+        },
         ("mapping", [domain, codomain]) => SpaceRef::Mapping {
             domain: Box::new(decode_space_ref(domain, interner)?),
             codomain: Box::new(decode_space_ref(codomain, interner)?),

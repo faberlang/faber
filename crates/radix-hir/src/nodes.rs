@@ -1570,6 +1570,13 @@ pub enum HirSpaceExprKind {
         /// Output space.
         codomain: Box<HirSpaceExpr>,
     },
+    /// Directed relation domain with ordered endpoint syntax.
+    Relation {
+        /// Left endpoint.
+        left: Box<HirSpaceExpr>,
+        /// Right endpoint.
+        right: Box<HirSpaceExpr>,
+    },
     /// Application of a family to scoped value witnesses.
     Apply {
         /// Family expression.
@@ -1615,6 +1622,10 @@ impl HirSpaceExpr {
                     codomain: Box::new(codomain.to_space_ref()?),
                 })
             }
+            HirSpaceExprKind::Relation { left, right } => Some(radix_types::SpaceRef::Relation {
+                left: Box::new(left.to_space_ref()?),
+                right: Box::new(right.to_space_ref()?),
+            }),
         }
     }
 }

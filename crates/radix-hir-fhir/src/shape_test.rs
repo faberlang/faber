@@ -25,6 +25,7 @@ fn mapping_space_variant_is_directly_reflected() {
             "Refine",
             "Binary",
             "Mapping",
+            "Relation",
             "Apply"
         ]
     );
@@ -39,7 +40,7 @@ fn mapping_space_variant_is_directly_reflected() {
     assert_eq!(fields[0].value, Format::TypeName("HirSpaceExpr".into()));
     assert_eq!(fields[1].name, "codomain");
     assert_eq!(fields[1].value, Format::TypeName("HirSpaceExpr".into()));
-    let apply = variants.get(&6).expect("Apply is appended at wire index 6");
+    let apply = variants.get(&7).expect("Apply is appended at wire index 7");
     let VariantFormat::Struct(fields) = &apply.value else {
         panic!("Apply must have named fields");
     };
@@ -50,6 +51,18 @@ fn mapping_space_variant_is_directly_reflected() {
             .collect::<Vec<_>>(),
         ["base", "args"]
     );
+
+    let relation = variants
+        .get(&6)
+        .expect("Relation is appended at wire index 6");
+    let VariantFormat::Struct(fields) = &relation.value else {
+        panic!("Relation must have named fields");
+    };
+    assert_eq!(fields.len(), 2);
+    assert_eq!(fields[0].name, "left");
+    assert_eq!(fields[0].value, Format::TypeName("HirSpaceExpr".into()));
+    assert_eq!(fields[1].name, "right");
+    assert_eq!(fields[1].value, Format::TypeName("HirSpaceExpr".into()));
 
     // The current artifact-root tracer does not reach this enum: it leaves
     // HirItemKind with only the provisional Function variant. Consequently
@@ -62,6 +75,8 @@ fn mapping_space_variant_is_directly_reflected() {
             panic!("artifact HirSpaceExprKind must be an enum");
         };
         assert_eq!(artifact_variants.get(&5), Some(mapping));
+        assert_eq!(artifact_variants.get(&6), Some(relation));
+        assert_eq!(artifact_variants.get(&7), Some(apply));
     }
 }
 
@@ -71,7 +86,7 @@ fn space_ref_apply_is_appended_to_wire_shape() {
     let Some(ContainerFormat::Enum(variants)) = registry.get("SpaceRef") else {
         panic!("SpaceRef must be an enum");
     };
-    let apply = variants.get(&5).expect("Apply is appended at wire index 5");
+    let apply = variants.get(&6).expect("Apply is appended at wire index 6");
     assert_eq!(apply.name, "Apply");
     let VariantFormat::Struct(fields) = &apply.value else {
         panic!("Apply must have named fields");
@@ -82,6 +97,31 @@ fn space_ref_apply_is_appended_to_wire_shape() {
             .map(|field| field.name.as_str())
             .collect::<Vec<_>>(),
         ["base", "span"]
+    );
+}
+
+#[test]
+fn relation_space_ref_is_appended_and_ordered() {
+    let registry = trace_registry::<radix_types::SpaceRef>().expect("trace space ref");
+    let Some(ContainerFormat::Enum(variants)) = registry.get("SpaceRef") else {
+        panic!("SpaceRef must be an enum");
+    };
+    let relation = variants.get(&5).expect("Relation is appended at index 5");
+    assert_eq!(relation.name, "Relation");
+    let VariantFormat::Struct(fields) = &relation.value else {
+        panic!("Relation must have named fields");
+    };
+    assert_eq!(
+        fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect::<Vec<_>>(),
+        ["left", "right"]
+    );
+    assert!(
+        fields
+            .iter()
+            .all(|field| field.value == Format::TypeName("SpaceRef".into()))
     );
 }
 

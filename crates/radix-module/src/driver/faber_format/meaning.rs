@@ -266,6 +266,11 @@ pub(super) fn space_ref_debug(space: &SpaceRef, types: &TypeTable) -> String {
                 space_ref_debug(codomain, types)
             )
         }
+        SpaceRef::Relation { left, right } => format!(
+            "Relation {{ left: {}, right: {} }}",
+            space_ref_debug(left, types),
+            space_ref_debug(right, types)
+        ),
         SpaceRef::Binary { left, op, right } => {
             format!(
                 "Binary {{ left: {}, op: {:?}, right: {} }}",
@@ -1248,6 +1253,9 @@ impl<'a> Canonicalizer<'a> {
                 // Space references keep raw handles for canonicalization and replace
                 // refinement source spans with their normalized predicates (see `space_ref_debug`).
                 Type::Point(space) => format!("Point({})", space_ref_debug(space, types)),
+                Type::Field { domain, element, layout } => {
+                    format!("Field({}, {element:?}, {layout:?})", space_ref_debug(domain, types))
+                }
                 Type::Space(def_id) => format!("Space(DefId({}))", def_id.0),
                 ty => format!("{ty:?}"),
             }

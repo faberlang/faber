@@ -693,6 +693,16 @@ pub fn type_to_rust(codegen: &RustCodegen<'_>, type_id: TypeId, types: &TypeTabl
             let capacity = crate::figura::format_figura(*capacity, types, codegen.interner());
             format!("faber::OctetiN<{capacity}>")
         }
+        Type::Field { .. } => {
+            codegen.record_deferred_error(CodegenError::not_yet(
+                "domain-indexed field has no target lowering",
+                vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "field_target_unsupported",
+                )],
+            ));
+            String::new()
+        }
         Type::Space(_) | Type::Point(_) => {
             codegen.record_deferred_error(radix_codegen_shared::space_loop_unsupported(
                 radix_target::Target::HirRust,
@@ -1178,6 +1188,7 @@ fn partial_eq_support(
         | Type::Intersection(_)
         | Type::Space(_)
         | Type::Point(_)
+        | Type::Field { .. }
         | Type::Error => false,
     }
 }

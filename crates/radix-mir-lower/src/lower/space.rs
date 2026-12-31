@@ -1842,7 +1842,9 @@ fn all_space_ref_refinements_recorded(types: &TypeTable, space: &SpaceRef) -> bo
         SpaceRef::Refine { base, span } => {
             types.space_refinement(*span).is_some() && all_space_ref_refinements_recorded(types, base)
         }
-        SpaceRef::Mapping { domain: left, codomain: right } | SpaceRef::Binary { left, right, .. } => {
+        SpaceRef::Mapping { domain: left, codomain: right }
+        | SpaceRef::Binary { left, right, .. }
+        | SpaceRef::Relation { left, right } => {
             all_space_ref_refinements_recorded(types, left) && all_space_ref_refinements_recorded(types, right)
         }
     }
@@ -1859,7 +1861,7 @@ fn collect_hir_space_refine_constraints<'a>(space: &'a HirSpaceExpr, out: &mut V
             collect_hir_space_refine_constraints(base, out);
             out.push(constraints);
         }
-        HirSpaceExprKind::Binary { .. } | HirSpaceExprKind::Mapping { .. } => {}
+        HirSpaceExprKind::Binary { .. } | HirSpaceExprKind::Mapping { .. } | HirSpaceExprKind::Relation { .. } => {}
     }
 }
 

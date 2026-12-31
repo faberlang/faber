@@ -106,7 +106,8 @@ fn visit_type_indices(
 ) {
     use radix_types::Type;
     match types.get(ty) {
-        Type::Array(elem)
+        Type::Field { element: elem, .. }
+        | Type::Array(elem)
         | Type::Queue(elem)
         | Type::Stack(elem)
         | Type::Set(elem)

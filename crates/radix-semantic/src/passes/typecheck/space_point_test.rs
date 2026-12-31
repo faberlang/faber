@@ -33,6 +33,18 @@ fn analyze_ok_en(source: &str) -> AnalyzedFixture {
 }
 
 #[test]
+fn field_domain_specialization_checks_axis_bounds() {
+    let good = analyze_source_en(
+        "space Small<size Side> { axis u8 row ∈ 0 … Side }\nfn f(field<Small<size 3>, f32> x) {}\n",
+    );
+    assert!(good.success(), "{:?}", good.result.diagnostics);
+    let bad = analyze_source_en(
+        "space Small<size Side> { axis u8 row ∈ 0 … Side }\nfn f(field<Small<size 300>, f32> x) {}\n",
+    );
+    expect_error_diag(&bad, DiagnosticId::SpaceSpecializationInvalid);
+}
+
+#[test]
 fn mapping_point_application_types_and_inverse() {
     analyze_ok_en(
         r#"

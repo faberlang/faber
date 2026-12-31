@@ -100,6 +100,7 @@ pub use decimal_format::DecimalFormat;
 pub use device_mode::DeviceMode;
 /// Parameterized binary floating-point format; see [`float_format`].
 pub use float_format::FloatFormat;
+pub use radix_syntax::FieldLayout;
 
 /// Forward AIR unroll origin facts recorded by HIR transforms, defined in
 /// `air_forward_origins.rs`.

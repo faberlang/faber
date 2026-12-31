@@ -59,7 +59,7 @@ mod fork_control;
 mod go_target_diagnostics_test;
 mod isolation;
 mod manifest;
-mod mesh;
+pub(crate) mod mesh;
 #[cfg(target_os = "macos")]
 mod metal_dispatch;
 #[cfg(target_os = "macos")]

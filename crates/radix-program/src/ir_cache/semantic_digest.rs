@@ -61,7 +61,7 @@ use super::{
 };
 
 /// Schema version of the semantic interface digest framing contract.
-pub const SEMANTIC_DIGEST_SCHEMA_VERSION: u32 = 4;
+pub const SEMANTIC_DIGEST_SCHEMA_VERSION: u32 = 5;
 
 const SEMANTIC_DIGEST_DOMAIN_V1: &[u8] = b"faber.ir-cache.semantic-digest.v1\0";
 
@@ -1246,6 +1246,7 @@ fn write_space<S: SemanticFrameSink>(
     })?;
     write_bool(sink, space.is_derived)?;
     write_opt(sink, space.domain.as_ref(), write_space_domain)?;
+    write_opt(sink, space.relation.as_ref(), write_space_ref)?;
     write_opt(sink, space.mapping.as_ref(), |sink, mapping| {
         write_slice(sink, &mapping.type_param_names, |sink, name| {
             write_str(sink, name)
@@ -2326,6 +2327,22 @@ fn write_type<S: SemanticFrameSink>(
             write_u8(sink, 43)?;
             write_space_ref(sink, space)
         }
+        SummaryType::Field {
+            domain,
+            element,
+            layout,
+        } => {
+            write_u8(sink, 44)?;
+            write_space_ref(sink, domain)?;
+            write_type(sink, element)?;
+            write_u8(
+                sink,
+                match layout {
+                    radix_types::FieldLayout::Compact => 0,
+                    radix_types::FieldLayout::Masked => 1,
+                },
+            )
+        }
     }
 }
 
@@ -2358,6 +2375,11 @@ fn write_space_ref<S: SemanticFrameSink>(
             write_u8(sink, 4)?;
             write_space_ref(sink, domain)?;
             write_space_ref(sink, codomain)
+        }
+        super::declaration_summary::SummarySpaceRef::Relation { left, right } => {
+            write_u8(sink, 5)?;
+            write_space_ref(sink, left)?;
+            write_space_ref(sink, right)
         }
         super::declaration_summary::SummarySpaceRef::Binary { left, op, right } => {
             write_u8(sink, 3)?;

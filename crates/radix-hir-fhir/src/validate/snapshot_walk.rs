@@ -357,7 +357,10 @@ pub(super) fn validate_type(
         radix_types::Type::Space(def_id) => {
             checks.check_def_with_kinds(*def_id, &[ExternalDefKind::Space], "type space")?;
         }
-        radix_types::Type::Point(space) => {
+        radix_types::Type::Point(space) | radix_types::Type::Field { domain: space, .. } => {
+            if let radix_types::Type::Field { element, .. } = ty {
+                checks.check_type(*element)?;
+            }
             fn check_space_ref(
                 space: &radix_types::SpaceRef,
                 checks: &IntegrityChecks<'_>,
@@ -405,7 +408,8 @@ pub(super) fn validate_type(
                         domain: left,
                         codomain: right,
                     }
-                    | radix_types::SpaceRef::Binary { left, right, .. } => {
+                    | radix_types::SpaceRef::Binary { left, right, .. }
+                    | radix_types::SpaceRef::Relation { left, right } => {
                         check_space_ref(left, checks)?;
                         check_space_ref(right, checks)
                     }

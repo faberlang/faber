@@ -116,6 +116,15 @@ impl TypeChecker<'_> {
         let Type::Point(space) = self.types.get(payload).clone() else {
             return None;
         };
+        if self.types.is_relation_ref(&space) {
+            self.typecheck_call_arg_exprs(args);
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SpaceRelationNotImplemented,
+                span,
+            );
+            return Some(self.error_type);
+        }
         let operands = match radix_types::space_mapping::mapping_operands(&space, self.types) {
             Ok(Some(operands)) => operands,
             Ok(None) => return None,

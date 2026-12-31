@@ -1847,6 +1847,11 @@ fn space_expr_shape(analysis: &AnalyzedModule, space: &HirSpaceExpr, active: &mu
             space_expr_shape(analysis, domain, active),
             space_expr_shape(analysis, codomain, active)
         ),
+        HirSpaceExprKind::Relation { left, right } => format!(
+            "relation<{};{}>",
+            space_expr_shape(analysis, left, active),
+            space_expr_shape(analysis, right, active)
+        ),
     }
 }
 
@@ -1880,6 +1885,11 @@ pub(super) fn space_ref_shape(analysis: &AnalyzedModule, space: &SpaceRef, activ
             "mapping<{};{}>",
             space_ref_shape(analysis, domain, active),
             space_ref_shape(analysis, codomain, active)
+        ),
+        SpaceRef::Relation { left, right } => format!(
+            "relation<{};{}>",
+            space_ref_shape(analysis, left, active),
+            space_ref_shape(analysis, right, active)
         ),
         SpaceRef::Binary { left, op, right } => format!(
             "binary<{};{:?};{}>",
@@ -2418,6 +2428,11 @@ pub(super) fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, a
         Type::Rational => "rational".to_owned(),
         Type::Space(def_id) => format!("space<{}>", declaration_name(analysis, *def_id)),
         Type::Point(space) => format!("point<{}>", space_ref_shape(analysis, space, active)),
+        Type::Field { domain, element, layout } => format!(
+            "field<{}, {}, {layout:?}>",
+            space_ref_shape(analysis, domain, active),
+            canonical_type_shape(analysis, *element, active)
+        ),
         Type::Error => "error".to_owned(),
     };
     active.remove(&type_id.0);

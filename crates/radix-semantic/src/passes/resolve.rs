@@ -73,8 +73,8 @@ use radix_syntax::{Program, StmtKind, TypeParam};
 
 pub(crate) use expr::est_target_variant;
 pub(crate) use lower_types::{
-    validate_param_bits_indices, validate_param_decimal_indices, validate_param_float_indices,
-    validate_param_int_indices,
+    field_domain_supported, field_element_supported, validate_param_bits_indices,
+    validate_param_decimal_indices, validate_param_float_indices, validate_param_int_indices,
 };
 pub(crate) use named_types::{intervallum_step_index, is_integer_intervallum_bound};
 #[cfg(test)]
@@ -249,7 +249,8 @@ fn collect_space_expr_deps(
             domain: left,
             codomain: right,
         }
-        | radix_syntax::SpaceExprKind::Binary { left, right, .. } => {
+        | radix_syntax::SpaceExprKind::Binary { left, right, .. }
+        | radix_syntax::SpaceExprKind::Relation { left, right } => {
             collect_space_expr_deps(resolver, left, deps);
             collect_space_expr_deps(resolver, right, deps);
         }
@@ -724,6 +725,8 @@ pub(crate) fn lowering_diagnostic_id(issue: &'static str) -> radix_diagnostics::
         }
         "tensor_element_never" => DiagnosticId::TensorElementNever,
         "tensor_element_rational" => DiagnosticId::TensorElementRational,
+        "field_element_unsupported" => DiagnosticId::FieldElementUnsupported,
+        "field_domain_invalid" => DiagnosticId::FieldDomainInvalid,
         "tensor_incomplete" => DiagnosticId::SemanticTensorIncomplete,
         "tensor_missing_figura" => DiagnosticId::SemanticTensorMissingShape,
         WidthLowerIssue::TRAPPING_WORD_WIDTH_REQUIRED => DiagnosticId::TrappingWordWidthRequired,

@@ -51,6 +51,7 @@ impl TypeTable {
             tensor_permutations: FxHashMap::default(),
             space_domains: FxHashMap::default(),
             space_mappings: FxHashMap::default(),
+            space_relations: FxHashMap::default(),
             space_refinements: FxHashMap::default(),
             imported_space_refinements: FxHashMap::default(),
             reserved_space_refinements: FxHashSet::default(),
@@ -188,11 +189,12 @@ impl TypeTable {
     /// interned modular-word width for the O(1) backend probe.
     #[allow(clippy::cast_possible_truncation)]
     pub(super) fn intern_unmarked(&mut self, ty: Type) -> TypeId {
-        if matches!(&ty, Type::Point(space) if space.has_application()) {
+        if matches!(&ty, Type::Point(space) | Type::Field { domain: space, .. } if space.has_application())
+        {
             self.has_family_applications = true;
         }
         let ty = Self::canonicalize_for_intern(ty);
-        if let Type::Point(space) = &ty {
+        if let Type::Point(space) | Type::Field { domain: space, .. } = &ty {
             crate::space::collect_space_refinement_spans(
                 space,
                 &mut self.reserved_space_refinements,
@@ -704,7 +706,7 @@ impl TypeTable {
             .map(|index| IndexId(index as u32));
         let mut reserved_space_refinements = FxHashSet::default();
         for ty in &snapshot.types {
-            if let Type::Point(space) = ty {
+            if let Type::Point(space) | Type::Field { domain: space, .. } = ty {
                 crate::space::collect_space_refinement_spans(
                     space,
                     &mut reserved_space_refinements,
@@ -714,7 +716,7 @@ impl TypeTable {
         let has_family_applications = snapshot
             .types
             .iter()
-            .any(|ty| matches!(ty, Type::Point(space) if space.has_application()));
+            .any(|ty| matches!(ty, Type::Point(space) | Type::Field { domain: space, .. } if space.has_application()));
         Ok(Self {
             types: snapshot.types,
             has_family_applications,
@@ -763,6 +765,7 @@ impl TypeTable {
             tensor_permutations: FxHashMap::default(),
             space_domains: FxHashMap::default(),
             space_mappings: FxHashMap::default(),
+            space_relations: FxHashMap::default(),
             space_refinements: FxHashMap::default(),
             imported_space_refinements: FxHashMap::default(),
             reserved_space_refinements,
@@ -863,7 +866,7 @@ impl TypeTable {
                 Type::Union(members) | Type::Tuple(members) | Type::Intersection(members) => {
                     members.iter().any(|member| child(*member, seen))
                 }
-                Type::Point(space) => {
+                Type::Point(space) | Type::Field { domain: space, .. } => {
                     fn space_visit(
                         types: &TypeTable,
                         space: &SpaceRef,
@@ -879,12 +882,13 @@ impl TypeTable {
                             }
                             SpaceRef::Refine { base, .. } | SpaceRef::Apply { base, .. } => space_visit(types, base, seen),
                             SpaceRef::Mapping { domain: left, codomain: right }
-                            | SpaceRef::Binary { left, right, .. } => {
+                            | SpaceRef::Binary { left, right, .. } | SpaceRef::Relation { left, right } => {
                                 space_visit(types, left, seen) || space_visit(types, right, seen)
                             }
                         }
                     }
                     space_visit(types, space, seen)
+                        || matches!(types.get(id), Type::Field { element, .. } if child(*element, seen))
                 }
                 Type::Rational
                 | Type::Primitive(_)
@@ -929,6 +933,7 @@ impl TypeTable {
         if !matches!(
             self.get(id),
             Type::Point(_)
+                | Type::Field { .. }
                 | Type::Array(_)
                 | Type::Queue(_)
                 | Type::Stack(_)
@@ -987,13 +992,15 @@ impl TypeTable {
                         domain: left,
                         codomain: right,
                     }
-                    | SpaceRef::Binary { left, right, .. } => {
+                    | SpaceRef::Binary { left, right, .. }
+                    | SpaceRef::Relation { left, right } => {
                         space_visit(types, left, seen) || space_visit(types, right, seen)
                     }
                 }
             }
             match types.get(id) {
                 Type::Point(space) => space_visit(types, space, seen),
+                Type::Field { domain, element, .. } => space_visit(types, domain, seen) || child(*element, seen),
                 Type::Array(t) | Type::Queue(t) | Type::Stack(t) | Type::Set(t)
                 | Type::Promise(t) | Type::Cursor(t) | Type::Atomic(t) | Type::Complex(t)
                 | Type::Range(t, _) | Type::Option(t) | Type::Ref(_, t) | Type::Alias(_, t)

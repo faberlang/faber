@@ -1108,6 +1108,17 @@ pub(super) fn check_intrinsic_method_call(
             deprecated,
         } => (entry, canonical, deprecated),
     };
+    if matches!(checker.types.get(payload_ty), Type::Space(id) if checker.types.space_relation(*id).is_some())
+        || matches!(checker.types.get(payload_ty), Type::Point(space) if checker.types.is_relation_ref(space))
+    {
+        checker.error_id(
+            SemanticErrorKind::TypeMismatch,
+            radix_diagnostics::DiagnosticId::SpaceRelationNotImplemented,
+            span,
+        );
+        checker.typecheck_call_arg_exprs(args);
+        return Some(checker.error_type);
+    }
     if matches!(checker.types.get(payload_ty), Type::Space(id) if checker.types.space_mapping(*id).is_some())
         && !matches!(entry.faber_name, "capacitas" | "longitudo" | "ordinalis")
     {

@@ -216,7 +216,8 @@ impl TsNeedsWalker<'_> {
             }
             // Shaped carriers live in the runtime package. Type and expression
             // spelling records namespace imports; only child helper needs remain.
-            Type::Tensor(elem, _)
+            Type::Field { element: elem, .. }
+            | Type::Tensor(elem, _)
             | Type::Vector(elem, _)
             | Type::Matrix(elem, _)
             | Type::Sparse(elem, _)

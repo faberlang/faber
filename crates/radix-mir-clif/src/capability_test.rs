@@ -192,6 +192,33 @@ fn text_local_is_capable() {
 }
 
 #[test]
+fn field_local_is_explicitly_refused() {
+    let mut types = TypeTable::new();
+    let element = types.primitive(Primitive::Float);
+    let field = MirType::semantic(types.intern(Type::Field {
+        domain: radix_types::SpaceRef::Named(radix_hir::DefId(42)),
+        element,
+        layout: radix_types::FieldLayout::Compact,
+    }));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, field)],
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Void),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let verdict = classify_with_types(&program, &types);
+    let gaps = verdict.gaps();
+    assert_eq!(gaps.len(), 1, "one field gap expected: {gaps:?}");
+    assert_eq!(gaps[0].slug(), "clif_field_not_yet");
+    assert_eq!(gaps[0].shape(), "domain-indexed field");
+}
+
+#[test]
 fn scalar_text_one_and_map_of_scalar_text_one_are_capable() {
     let mut types = TypeTable::new();
     let one = types.intern_index(radix_types::IndexExpr::Literal(1));

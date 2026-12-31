@@ -154,6 +154,7 @@ fn is_arena_boundary_scalar_inner(
         | Type::SymbolicDecimal { .. }
         | Type::Space(_)
         | Type::Point(_)
+        | Type::Field { .. }
         | Type::Rational => false,
     }
 }
@@ -714,6 +715,7 @@ impl<'a> PromotabilityState<'a> {
             Type::Interface(_) => Promotability::Forbidden("interface"),
             Type::Space(_) => Promotability::Forbidden("space"),
             Type::Point(_) => Promotability::Promotable,
+            Type::Field { .. } => Promotability::Forbidden("field"),
             Type::Func(_) => Promotability::Forbidden("closure or function value"),
             Type::Promise(_) | Type::PromiseFailable(_, _) => Promotability::Forbidden("promise"),
             Type::Cursor(_) | Type::AsyncCursor(_, _) => Promotability::Forbidden("cursor"),
@@ -799,6 +801,7 @@ fn find_forbidden_input_inner(
         | Type::SymbolicDecimal { .. }
         | Type::Space(_)
         | Type::Point(_)
+        | Type::Field { .. }
         | Type::Rational => None,
         Type::Alias(_, inner)
         | Type::Ref(_, inner)

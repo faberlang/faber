@@ -1134,7 +1134,8 @@ fn named_space_def<'a>(
             SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => {
                 resolve(base, member_owner)
             }
-            SpaceRef::Mapping { .. } | SpaceRef::Apply { .. } => SpaceMemberLookup::Missing,
+            SpaceRef::Mapping { .. } | SpaceRef::Relation { .. } => SpaceMemberLookup::Missing,
+            SpaceRef::Apply { .. } => SpaceMemberLookup::Missing,
             SpaceRef::Binary { left, op, right } => {
                 let left = resolve(left, member_owner);
                 let right = resolve(right, member_owner);

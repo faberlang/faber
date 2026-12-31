@@ -617,6 +617,8 @@ pub struct InterfaceSpaceExport {
     pub domain: Option<InterfaceSpaceDomain>,
     /// Portable semantic mapping identity, when this declaration denotes a function space.
     pub mapping: Option<InterfaceSpaceMapping>,
+    /// Ordered descriptor for a declared relation domain.
+    pub relation: Option<InterfaceSpaceRef>,
 }
 
 /// Portable mapping operands and alias identity.
@@ -967,6 +969,12 @@ pub enum InterfaceTypeSnapshot {
     ),
     /// Typed point in a computational space (`punctum<S>` / `point<S>`).
     Point(Box<InterfaceSpaceRef>),
+    /// Domain-indexed field signature without live backing.
+    Field {
+        domain: Box<InterfaceSpaceRef>,
+        element: Box<InterfaceTypeSnapshot>,
+        layout: radix_syntax::FieldLayout,
+    },
 }
 
 /// Portable representation of a computational space reference inside [`InterfaceTypeSnapshot::Point`].
@@ -1004,6 +1012,13 @@ pub enum InterfaceSpaceRef {
         /// Binary space operator.
         op: radix_syntax::SpaceBinOp,
         /// Right operand.
+        right: Box<InterfaceSpaceRef>,
+    },
+    /// Directed relation with ordered endpoints.
+    Relation {
+        /// Left endpoint.
+        left: Box<InterfaceSpaceRef>,
+        /// Right endpoint.
         right: Box<InterfaceSpaceRef>,
     },
 }
@@ -1252,7 +1267,8 @@ impl InterfaceCallable {
                     | InterfaceTypeSnapshot::Intersection(..)
                     | InterfaceTypeSnapshot::Tuple(..)
                     | InterfaceTypeSnapshot::BuiltinNominal(..)
-                    | InterfaceTypeSnapshot::Point(..) => false,
+                    | InterfaceTypeSnapshot::Point(..)
+                    | InterfaceTypeSnapshot::Field { .. } => false,
                 };
                 contract.body == InterfaceBodyChannel::Source
                     && self.is_pure
@@ -2056,6 +2072,27 @@ fn snapshot_interface_type_inner(
             resolver,
             module_identity,
         )?))),
+        Type::Field {
+            domain,
+            element,
+            layout,
+        } => Ok(InterfaceTypeSnapshot::Field {
+            domain: Box::new(snapshot_space_ref(
+                domain,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?),
+            element: Box::new(snapshot_interface_type_inner(
+                *element,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?),
+            layout: *layout,
+        }),
         Type::Alias(_, aliased) => {
             snapshot_interface_type_inner(*aliased, types, interner, resolver, module_identity)
         }
@@ -2149,6 +2186,28 @@ pub fn snapshot_space_ref(
     resolver: Option<&Resolver>,
     module_identity: Option<&InterfaceLibraryIdentity>,
 ) -> FileInterfaceResult<InterfaceSpaceRef> {
+    fn refinements_present(space: &radix_types::SpaceRef, types: &TypeTable) -> bool {
+        use radix_types::SpaceRef;
+        match space {
+            SpaceRef::Apply { .. } => false,
+            SpaceRef::Named(_) => true,
+            SpaceRef::Specialize { base, .. } => refinements_present(base, types),
+            SpaceRef::Refine { base, span } => {
+                types.space_refinement(*span).is_some() && refinements_present(base, types)
+            }
+            SpaceRef::Mapping {
+                domain: left,
+                codomain: right,
+            }
+            | SpaceRef::Binary { left, right, .. }
+            | SpaceRef::Relation { left, right } => {
+                refinements_present(left, types) && refinements_present(right, types)
+            }
+        }
+    }
+    if space.has_application() {
+        return Err(FileInterfaceError::FamilyWitnessUnsupported);
+    }
     match space {
         radix_types::SpaceRef::Apply { .. } => Err(FileInterfaceError::FamilyWitnessUnsupported),
         radix_types::SpaceRef::Named(def_id) => {
@@ -2213,6 +2272,27 @@ pub fn snapshot_space_ref(
                 module_identity,
             )?),
         }),
+        radix_types::SpaceRef::Relation { left, right } => {
+            if !refinements_present(left, types) || !refinements_present(right, types) {
+                return Err(FileInterfaceError::SpaceRefinementInvalid);
+            }
+            Ok(InterfaceSpaceRef::Relation {
+                left: Box::new(snapshot_space_ref(
+                    left,
+                    types,
+                    interner,
+                    resolver,
+                    module_identity,
+                )?),
+                right: Box::new(snapshot_space_ref(
+                    right,
+                    types,
+                    interner,
+                    resolver,
+                    module_identity,
+                )?),
+            })
+        }
         radix_types::SpaceRef::Binary { left, op, right } => Ok(InterfaceSpaceRef::Binary {
             left: Box::new(snapshot_space_ref(
                 left,
@@ -2698,6 +2778,19 @@ fn import_interface_type_inner(
             let space = import_space_ref_inner(space, types, interner, ctx)?;
             Ok(types.point(space))
         }
+        InterfaceTypeSnapshot::Field {
+            domain,
+            element,
+            layout,
+        } => {
+            let domain = import_space_ref_inner(domain, types, interner, ctx)?;
+            let element = import_interface_type_inner(element, types, interner, ctx)?;
+            Ok(types.intern(Type::Field {
+                domain,
+                element,
+                layout: *layout,
+            }))
+        }
     }
 }
 
@@ -2741,7 +2834,7 @@ fn interface_space_ref_identity<'a>(
             let codomain_id = interface_space_ref_identity(codomain);
             domain_id.filter(|id| Some(*id) == codomain_id)
         }
-        InterfaceSpaceRef::Binary { .. } => None,
+        InterfaceSpaceRef::Binary { .. } | InterfaceSpaceRef::Relation { .. } => None,
     }
 }
 
@@ -2879,6 +2972,10 @@ fn import_space_ref_inner(
             domain: Box::new(import_space_ref_inner(domain, types, interner, ctx)?),
             codomain: Box::new(import_space_ref_inner(codomain, types, interner, ctx)?),
         }),
+        InterfaceSpaceRef::Relation { left, right } => Ok(radix_types::SpaceRef::Relation {
+            left: Box::new(import_space_ref_inner(left, types, interner, ctx)?),
+            right: Box::new(import_space_ref_inner(right, types, interner, ctx)?),
+        }),
         InterfaceSpaceRef::Binary { left, op, right } => Ok(radix_types::SpaceRef::Binary {
             left: Box::new(import_space_ref_inner(left, types, interner, ctx)?),
             op: *op,
@@ -3013,6 +3110,20 @@ fn validate_space_ref_inner(
                 };
                 active.remove(def_id);
                 ok
+            } else if let Some(relation) = types.space_relation(*def_id).cloned() {
+                if !active.insert(*def_id) {
+                    return false;
+                }
+                let ok = validate_space_ref_inner(
+                    &relation,
+                    types,
+                    allow_deferred,
+                    false,
+                    active,
+                    depth + 1,
+                );
+                active.remove(def_id);
+                ok
             } else if let Some(spec) = types.space_domain(*def_id).cloned() {
                 if !active.insert(*def_id) {
                     return false;
@@ -3046,6 +3157,16 @@ fn validate_space_ref_inner(
                 )
         }
         radix_types::SpaceRef::Specialize { base, .. } => {
+            if types.is_relation_ref(base) {
+                return validate_space_ref_inner(
+                    base,
+                    types,
+                    allow_deferred,
+                    false,
+                    active,
+                    depth + 1,
+                );
+            }
             if radix_types::space_mapping::is_mapping_ref(base, types) {
                 match radix_types::space_mapping::mapping_operands(source, types) {
                     Ok(Some(operands)) => {
@@ -3085,7 +3206,8 @@ fn validate_space_ref_inner(
             }
             true
         }
-        radix_types::SpaceRef::Binary { left, right, .. } => {
+        radix_types::SpaceRef::Binary { left, right, .. }
+        | radix_types::SpaceRef::Relation { left, right } => {
             validate_space_ref_inner(left, types, allow_deferred, false, active, depth + 1)
                 && validate_space_ref_inner(right, types, allow_deferred, false, active, depth + 1)
         }

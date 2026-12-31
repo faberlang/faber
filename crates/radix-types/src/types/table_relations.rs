@@ -548,6 +548,18 @@ impl TypeTable {
             | (Type::Interface(a_def), Type::Interface(b_def))
             | (Type::Space(a_def), Type::Space(b_def)) => a_def == b_def,
             (Type::Point(a_space), Type::Point(b_space)) => self.space_refs_equal(a_space, b_space),
+            (
+                Type::Field {
+                    domain: a,
+                    element: ae,
+                    layout: al,
+                },
+                Type::Field {
+                    domain: b,
+                    element: be,
+                    layout: bl,
+                },
+            ) => al == bl && self.space_refs_equal(a, b) && self.equals(*ae, *be),
             (Type::Alias(_, a_inner), _) => self.type_equal_with_seen(self.get(*a_inner), b, seen),
             (_, Type::Alias(_, b_inner)) => self.type_equal_with_seen(a, self.get(*b_inner), seen),
             (Type::Func(a_sig), Type::Func(b_sig)) => {

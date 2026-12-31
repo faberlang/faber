@@ -435,7 +435,8 @@ impl AirPurityChecker<'_> {
                             domain: left,
                             codomain: right,
                         }
-                        | radix_hir::HirSpaceExprKind::Binary { left, right, .. } => {
+                        | radix_hir::HirSpaceExprKind::Binary { left, right, .. }
+                        | radix_hir::HirSpaceExprKind::Relation { left, right } => {
                             check_space(checker, left);
                             check_space(checker, right);
                         }

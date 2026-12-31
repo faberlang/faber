@@ -826,6 +826,7 @@ impl<'a> DeviceSafeClassifier<'a> {
             | Type::SymbolicDecimal { .. }
             | Type::Struct(_)
             | Type::Space(_)
+            | Type::Field { .. }
             | Type::Point(_) => {
                 self.machine
                     .record_policy(format!("device aggregate value type {semantic:?}"));

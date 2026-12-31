@@ -1231,6 +1231,7 @@ fn layout_kind_for_type(
         | Type::SymbolicDecimal { .. }
         | Type::Space(_) => LayoutResolution::Resolved(MirLayoutKind::OpaqueHandle),
         Type::Point(_) => LayoutResolution::Resolved(physical_aggregate(MirAggregateFamily::Point)),
+        Type::Field { .. } => LayoutResolution::NoLayout,
     };
     visiting.remove(&ty);
     memo.insert(ty, kind.clone());

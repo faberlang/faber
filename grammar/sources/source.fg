@@ -39,6 +39,7 @@ role_table = [
   "literal",
   "range",
   "reduction_head",
+  "relation_domain",
   "return_type",
   "rounding",
   "separator",
@@ -236,6 +237,13 @@ codepoint = "U+2192"
 unicode_name = "RIGHTWARDS ARROW"
 role = "return_type"
 claiming_slots = ["function_type", "return_clause", "space_expr"]
+
+[[glyphs]]
+glyph = "↔"
+codepoint = "U+2194"
+unicode_name = "LEFT RIGHT ARROW"
+role = "relation_domain"
+claiming_slots = ["space_expr"]
 
 [[glyphs]]
 glyph = "↓"
@@ -706,16 +714,6 @@ source_refs = ["EBNF.md:760", "EBNF.md:779"]
 # they do not add a glyph to the grammar registry.
 [[findings]]
 kind = "corpus-stray"
-glyph = "↔"
-codepoint = "U+2194"
-unicode_name = "LEFT RIGHT ARROW"
-source = "radix/corpus/**/*.fab"
-occurrences = 22
-status = "not-claimed"
-note = "Corpus prose uses ↔ for bidirectional conversion; no EBNF production claims it."
-
-[[findings]]
-kind = "corpus-stray"
 glyph = "−"
 codepoint = "U+2212"
 unicode_name = "MINUS SIGN"
@@ -916,6 +914,7 @@ tree_sitter_missing = []
 # | Type | `nihil` | none (the null type; design note) |
 # | Type | `own` | owned |
 # | Type | `punctum` | typed point in a computational space (en `point`; contextual) |
+# | Type | `ager` | domain-indexed field type (en `field`; contextual) |
 # | Iteration | `ab` | range iteration |
 # | Iteration | `ante` | zero-start exclusive (en `exclusive`) |
 # | Iteration | `ex` | for-of / import from / reduction source |
@@ -1591,13 +1590,15 @@ space_constraint   := ('cum' | 'sine') expression
 #   2. Product (`×`)
 #   3. Intersection (`∩`)
 #   4. Union (`∪`) and Difference (`∖`, U+2216), same precedence, left-associative
-#   5. Function space (`→`), right-associative
-# Binary operators (`×`, `∩`, `∪`, `∖`, `→`) permit multiline continuations; a
+#   5. Function space (`→`, right-associative) and relation domain (`↔`)
+# Parenthesize chains containing `↔`. Binary operators permit multiline continuations; a
 # postfix `space_refinement` opens on the same line (`NO_NEWLINE '{' ... '}'`).
 # Existing tensor `×` (`multiplicative_expr`) and type `∪`/`∩` (`type_annotation`)
 # keep their readings outside space-expression slots.
 @status planned
-space_expr         := space_union_expr ('→' space_expr)?
+space_expr         := space_union_expr (('→' space_mapping_tail) | ('↔' space_union_expr))?
+@status planned
+space_mapping_tail := space_union_expr ('→' space_mapping_tail)?
 @status planned
 space_union_expr   := space_inter_expr (('∪' | '∖') space_inter_expr)*
 @status planned
@@ -1663,13 +1664,15 @@ intersection_type := owned_type ('∩' owned_type)*
 owned_type      := ('de' | 'varia' | 'own' | 'copy')? base_type
 # In type position `(` opens a function type, not a grouping.
 # Put access markers on each union member (`de A ∪ B`).
-base_type       := hole_type | function_type | param_int_type | param_float_type | param_decimal_type | param_bits_type | bounded_text_type | width_type_sugar | ratio_type | punctum_type | 'magnitudo' | 'flumen' '<' type_annotation alternate_exit_clause? '>' | failable_promissum_type | qualified_type type_arguments?
+base_type       := hole_type | function_type | param_int_type | param_float_type | param_decimal_type | param_bits_type | bounded_text_type | width_type_sugar | ratio_type | punctum_type | ager_type | 'magnitudo' | 'flumen' '<' type_annotation alternate_exit_clause? '>' | failable_promissum_type | qualified_type type_arguments?
 # `punctum<S>` (en `point<S>`) is the typed point over space `S` (#3026).
 # `punctum` is contextual: claimed in type position when followed by `<`
 # and as a braced constructor head `punctum<S> { ... }` via `typed_constructor`;
 # calls (`point(x)`, `point<T>(x)`) and ordinary identifiers keep their readings.
 @status planned
 punctum_type    := 'punctum' '<' space_expr '>'
+# The optional layout identifier is `compact` or `masked` in both core locales.
+ager_type       := 'ager' '<' space_expr ',' type_annotation (',' 'via' IDENTIFIER)? '>'
 # Parameterized signed and unsigned integers; width bounds are checked during lowering.
 param_int_type := ('signatus' | 'insignatus') '[' figura ']'
 # Parameterized binary float: `fractus[E, M]` (shorthand for `fractus[1, E, M]`) or

@@ -42,6 +42,77 @@ fn load_pack(locale: &str) -> LocalePack {
     LocalePack::from_toml_path(workspace_locale_pack_path(locale)).expect("locale pack")
 }
 
+#[test]
+fn field_type_roundtrips_layout_and_specialized_domain_in_both_locales() {
+    let source = r#"
+space Patch<size Side> {
+    axis unsigned edge ∈ exclusive Side
+}
+
+space Other {
+    axis unsigned edge ∈ exclusive 4
+}
+
+fn fields(field<Patch<size 4>, f32> a, field<Other, f32, via masked> b, field<Other, f32, via compact> c) → void {}
+"#;
+    let (en, _, _) = analyze_and_emit(source, "en", "en", FormatStyle::Preserve);
+    let (la, _, _) = analyze_and_emit(source, "en", "la", FormatStyle::Preserve);
+    assert!(en.contains("field<Patch<size 4>, f32>"), "{en}");
+    assert!(en.contains("field<Other, f32, via masked>"), "{en}");
+    assert!(en.contains("field<Other, f32, via compact>"), "{en}");
+    assert!(la.contains("ager<Patch<magnitudo 4>, f32>"), "{la}");
+    assert!(la.contains("ager<Other, f32, via masked>"), "{la}");
+    assert!(la.contains("ager<Other, f32, via compact>"), "{la}");
+    let (again, _, _) = analyze_and_emit(&la, "la", "en", FormatStyle::Preserve);
+    assert_eq!(en, again);
+}
+
+#[test]
+fn field_type_head_is_localized_and_layout_is_checked() {
+    for (locale, head, wrong) in [("en", "field", "ager"), ("la", "ager", "field")] {
+        let pack = load_pack(locale);
+        let function = if locale == "en" { "fn" } else { "functio" };
+        for suffix in ["via invalid", "via"] {
+            let bad = format!("{function} f({head}<A, f32, {suffix}> x) {{}}\n");
+            let parsed = radix_parser::parse(lex_with_locale_pack(&bad, &pack));
+            assert!(
+                parsed.errors.iter().any(|e| e.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::FieldLayoutInvalid)),
+                "{:?}",
+                parsed.errors
+            );
+        }
+        for args in ["", "A", "A,"] {
+            let missing = format!("{function} f({head}<{args}> x) {{}}\n");
+            let parsed = radix_parser::parse(lex_with_locale_pack(&missing, &pack));
+            assert!(
+                !parsed.success(),
+                "missing field argument accepted: {missing}"
+            );
+        }
+        let annotation = if locale == "en" {
+            "@ annotation { target = field }\nclass Meta {}"
+        } else {
+            "@ annotatio { target = field }\ngenus Meta {}"
+        };
+        let parsed = radix_parser::parse(lex_with_locale_pack(annotation, &pack));
+        assert!(parsed.success(), "{:?}", parsed.errors);
+        let space = if locale == "en" { "space" } else { "spatium" };
+        let foreign = format!("{space} A {{}}\n{function} f({wrong}<A, f32> x) {{}}\n");
+        let mut parsed = radix_parser::parse(lex_with_locale_pack(&foreign, &pack));
+        if parsed.success() {
+            let mut config = radix_semantic::PassConfig::base();
+            config.locale_pack = Some(pack);
+            let analysis = radix_semantic::analyze(
+                parsed.program.as_ref().unwrap(),
+                &config,
+                &mut parsed.interner,
+            );
+            assert!(!analysis.success(), "wrong locale accepted: {foreign}");
+        }
+    }
+}
+
 fn analyze_and_emit(
     source: &str,
     from_locale: &str,
@@ -91,6 +162,11 @@ fn space_expr_shape(interner: &Interner, expr: &HirSpaceExpr) -> String {
             space_expr_shape(interner, domain),
             space_expr_shape(interner, codomain)
         ),
+        HirSpaceExprKind::Relation { left, right } => format!(
+            "({} ↔ {})",
+            space_expr_shape(interner, left),
+            space_expr_shape(interner, right)
+        ),
         HirSpaceExprKind::Specialize { base, .. } => {
             format!("{}<..>", space_expr_shape(interner, base))
         }
@@ -126,66 +202,95 @@ fn space_expr_shape(interner: &Interner, expr: &HirSpaceExpr) -> String {
 }
 
 #[test]
-fn family_declaration_roundtrip_en_la() {
-    let source = "\
-space Team {\n    axis unsigned id ∈ exclusive 2\n}\n\
-space Worker<space T, size N>(point<T> team) {\n    axis unsigned slot ∈ exclusive N\n}\n\
-space Staff = Worker<Team, size 8>\n\
-fn use(point<Team> team, point<Worker<Team, size 8>(team)> worker) → void {}\n";
-    let (latin, _, _) = analyze_and_emit(source, "en", "la", FormatStyle::Common);
-    assert!(
-        latin.contains("spatium Worker<spatium T, magnitudo N>(punctum<T> team)"),
-        "{latin}"
+fn relation_type_diagnostic_spelling_groups_mixed_operators() {
+    let mut types = TypeTable::new();
+    let a = SpaceRef::Named(DefId(USER_DEF_ID_BASE));
+    let b = SpaceRef::Named(DefId(USER_DEF_ID_BASE + 1));
+    let relation = SpaceRef::Relation {
+        left: Box::new(a.clone()),
+        right: Box::new(b.clone()),
+    };
+    for space in [
+        SpaceRef::Mapping {
+            domain: Box::new(a.clone()),
+            codomain: Box::new(relation.clone()),
+        },
+        SpaceRef::Binary {
+            left: Box::new(relation),
+            op: SpaceBinOp::Product,
+            right: Box::new(b),
+        },
+    ] {
+        let ty = types.point(space);
+        let spelling = radix_semantic::format_faber_type(ty, &types, &Interner::default(), &|id| {
+            if id.0 == USER_DEF_ID_BASE {
+                "A".into()
+            } else {
+                "B".into()
+            }
+        });
+        let pack = load_pack("la");
+        let result = radix_parser::parse(lex_with_locale_pack(
+            &format!("functio f({spelling} p) {{}}\n"),
+            &pack,
+        ));
+        assert!(result.success(), "{spelling}: {:?}", result.errors);
+    }
+}
+
+#[test]
+fn relation_refined_endpoint_preserves_predicate() {
+    use radix_semantic::file_interface::{InterfaceSpaceRef, snapshot_space_ref};
+    let fixture = radix_semantic::test_support::analyze_ok_la(
+        "spatium A { axis magnitudo x ∈ [0, 1] }\nspatium B {}\nspatium R = A { cum x ≡ 1 } ↔ B\n",
     );
-    assert!(
-        latin.contains("spatium Staff = Worker<Team, magnitudo 8>"),
-        "{latin}"
+    let item = fixture.result.hir.as_ref().unwrap().items.iter().find(|item| {
+        matches!(&item.kind, HirItemKind::Space(space) if fixture.interner.resolve(space.name) == "R")
+    }).unwrap();
+    let types = &fixture.result.types;
+    let reference = types.space_relation(item.def_id).unwrap();
+    let SpaceRef::Relation { left, .. } = reference else {
+        panic!("relation");
+    };
+    let SpaceRef::Refine { span, .. } = left.as_ref() else {
+        panic!("refinement");
+    };
+    assert!(types.space_refinement(*span).is_some());
+    let mut restored = TypeTable::from_snapshot(types.snapshot()).unwrap();
+    radix_semantic::reconstruct_space_domains_from_hir(
+        fixture.result.hir.as_ref().unwrap(),
+        &mut restored,
+        &fixture.result.resolver,
     );
+    let Some(SpaceRef::Relation { left, .. }) = restored.space_relation(item.def_id) else {
+        panic!("restored relation");
+    };
+    let SpaceRef::Refine { span, .. } = left.as_ref() else {
+        panic!("restored refinement");
+    };
+    assert!(restored.space_refinement(*span).is_some());
+    let snapshot = snapshot_space_ref(
+        reference,
+        types,
+        &fixture.interner,
+        Some(&fixture.result.resolver),
+        None,
+    )
+    .unwrap();
     assert!(
-        latin.contains("punctum<Worker<Team, magnitudo 8>(team)> worker"),
-        "{latin}"
-    );
-    let (english, _, _) = analyze_and_emit(&latin, "la", "en", FormatStyle::Common);
-    assert!(
-        english.contains("space Worker<space T, size N>(point<T> team)"),
-        "{english}"
+        matches!(snapshot, InterfaceSpaceRef::Relation { left, .. } if matches!(*left, InterfaceSpaceRef::Refine { predicate: Some(_), .. }))
     );
 }
 
 #[test]
-fn point_type_witness_roundtrip_en_la() {
-    let source = "\
-space Team { axis unsigned id ∈ exclusive 2 }\n\
-space Worker<point P, size N>(P team) { axis unsigned slot ∈ exclusive N }\n\
-space Staff = Worker<point<Team>, size 8>\n";
-    let (latin, _, _) = analyze_and_emit(source, "en", "la", FormatStyle::Common);
-    assert!(
-        latin.contains("spatium Worker<punctum P, magnitudo N>(P team)"),
-        "{latin}"
-    );
-    assert!(
-        latin.contains("spatium Staff = Worker<punctum<Team>, magnitudo 8>"),
-        "{latin}"
-    );
-    let (english, _, _) = analyze_and_emit(&latin, "la", "en", FormatStyle::Common);
-    assert!(
-        english.contains("space Worker<point P, size N>(P team)"),
-        "{english}"
-    );
-    assert!(
-        english.contains("space Staff = Worker<point<Team>, size 8>"),
-        "{english}"
-    );
-}
-
-#[test]
-fn family_witness_does_not_make_space_a_value_type() {
-    let source = "\
-space Team { axis unsigned id ∈ exclusive 2 }\n\
-fn use(Team team) → void {}\n";
+fn relation_refined_point_annotation_roundtrips() {
+    let source =
+        "space A { axis size x ∈ [0, 1] }\nspace B {}\nfn f(point<A { with x ≡ 1 } ↔ B> p) {}\n";
+    let (once, _, _) = analyze_and_emit(source, "en", "en", FormatStyle::Common);
+    let (twice, _, _) = analyze_and_emit(&once, "en", "en", FormatStyle::Common);
+    assert_eq!(once, twice);
     let pack = load_pack("en");
     let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
-    assert!(parsed.success(), "{:?}", parsed.errors);
     let mut config = radix_semantic::PassConfig::base();
     config.locale_pack = Some(pack);
     let analysis = radix_semantic::analyze(
@@ -193,143 +298,232 @@ fn use(Team team) → void {}\n";
         &config,
         &mut parsed.interner,
     );
-    assert!(!analysis.success());
-    assert!(format!("{:?}", analysis.diagnostics).contains("SpaceRequiresPointType"));
-}
-
-#[test]
-fn family_alias_and_point_application_roundtrip_en_la() {
-    let source = "\
-space Team {\n    axis unsigned id ∈ exclusive 2\n}\n\
-space Worker<size N>(point<Team> team) {\n    axis unsigned slot ∈ exclusive N\n}\n\
-space Staff = Worker<size 8>\n\
-fn use(point<Team> team, point<(Staff(team) × Team)> worker) → void {}\n";
-    let (latin, _, _) = analyze_and_emit(source, "en", "la", FormatStyle::Common);
+    let function = analysis
+        .hir
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(f) => Some(f),
+            _ => None,
+        })
+        .unwrap();
+    let radix_types::Type::Point(space @ SpaceRef::Relation { left, .. }) =
+        analysis.types.get(function.params[0].ty)
+    else {
+        panic!("point relation");
+    };
+    let SpaceRef::Refine { span, .. } = left.as_ref() else {
+        panic!("refined endpoint");
+    };
     assert!(
-        latin.contains("spatium Staff = Worker<magnitudo 8>"),
-        "{latin}"
-    );
-    assert!(
-        latin.contains("punctum<(Staff(team) × Team)> worker"),
-        "{latin}"
-    );
-    let (english, _, _) = analyze_and_emit(&latin, "la", "en", FormatStyle::Common);
-    assert!(
-        english.contains("point<(Staff(team) × Team)> worker"),
-        "{english}"
-    );
-}
-
-#[test]
-fn partial_family_is_not_a_point_domain() {
-    let source = "\
-space Team { axis unsigned id ∈ exclusive 2 }\n\
-space Worker<size N>(point<Team> team) { axis unsigned slot ∈ exclusive N }\n\
-space Staff = Worker<size 8>\n\
-fn use(point<Staff> worker) → void {}\n";
-    let pack = load_pack("en");
-    let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
-    assert!(parsed.success(), "{:?}", parsed.errors);
-    let mut config = radix_semantic::PassConfig::base();
-    config.locale_pack = Some(pack);
-    let analysis = radix_semantic::analyze(
-        &parsed.program.take().unwrap(),
-        &config,
-        &mut parsed.interner,
-    );
-    assert!(
-        !analysis.success(),
-        "partial family was accepted as a point domain"
-    );
-    assert!(
-        format!("{:?}", analysis.diagnostics).contains("SpaceFamilyPartial"),
-        "{:?}",
+        analysis.types.space_refinement(*span).is_some(),
+        "ty {:?}, forms {:?}, diagnostics {:?}",
+        function.params[0].ty,
+        analysis.presentation.authored_types,
         analysis.diagnostics
     );
+    let snapshot = radix_semantic::file_interface::snapshot_space_ref(
+        space,
+        &analysis.types,
+        &parsed.interner,
+        Some(&analysis.resolver),
+        None,
+    )
+    .unwrap();
+    assert!(
+        matches!(snapshot, radix_semantic::file_interface::InterfaceSpaceRef::Relation { left, .. } if matches!(*left, radix_semantic::file_interface::InterfaceSpaceRef::Refine { predicate: Some(_), .. }))
+    );
+    let restored = TypeTable::from_snapshot(analysis.types.snapshot()).unwrap();
+    assert!(matches!(
+        radix_semantic::file_interface::snapshot_space_ref(
+            space,
+            &restored,
+            &parsed.interner,
+            Some(&analysis.resolver),
+            None
+        ),
+        Err(radix_semantic::file_interface::FileInterfaceError::SpaceRefinementInvalid)
+    ));
+    let invalid = source.replace("x ≡ 1", "x ≡ true");
+    let pack = load_pack("en");
+    let mut parsed = radix_parser::parse(lex_with_locale_pack(&invalid, &pack));
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let invalid = radix_semantic::analyze(
+        &parsed.program.take().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(!invalid.success());
 }
 
 #[test]
-fn family_aliases_remain_partial_through_space_algebra() {
-    for derived in ["Staff × Team", "Staff → Team", "Staff { with true }"] {
-        let source = format!(
-            "\
-space Team {{ axis unsigned id ∈ exclusive 2 }}\n\
-space Worker<size N>(point<Team> team) {{ axis unsigned slot ∈ exclusive N }}\n\
-space Staff = Worker<size 8>\n\
-space Mixed = {derived}\n\
-fn use(point<Mixed> member) → void {{}}\n"
-        );
-        let pack = load_pack("en");
-        let mut parsed = radix_parser::parse(lex_with_locale_pack(&source, &pack));
-        assert!(parsed.success(), "{derived}: {:?}", parsed.errors);
+fn space_relation_export_import_refuses_live_use() {
+    use radix_semantic::file_interface::{
+        FileExport, FileExportKind, FileInterface, InterfaceSpaceExport,
+        snapshot_space_domain_with_identity, snapshot_space_ref,
+    };
+    use radix_semantic::passes::visibility_annotation::VisibilityTier;
+    use radix_semantic::test_support::{analyze_ok_la, analyze_source_with_import_contract_la};
+    use std::collections::BTreeMap;
+
+    let producer = analyze_ok_la("spatium A {}\nspatium B {}\nspatium R = A ↔ B\n");
+    let mut iface = FileInterface::new();
+    for item in &producer.result.hir.as_ref().unwrap().items {
+        let HirItemKind::Space(space) = &item.kind else {
+            continue;
+        };
+        let name = producer.interner.resolve(space.name).to_owned();
+        let types = &producer.result.types;
+        let resolver = &producer.result.resolver;
+        let domain = types.space_domain(item.def_id).map(|value| {
+            snapshot_space_domain_with_identity(value, types, &producer.interner, resolver, None)
+                .unwrap()
+        });
+        let relation = types.space_relation(item.def_id).map(|value| {
+            snapshot_space_ref(value, types, &producer.interner, Some(resolver), None).unwrap()
+        });
+        iface.insert(FileExport {
+            name: name.clone(),
+            kind: FileExportKind::Space(InterfaceSpaceExport {
+                name,
+                params: vec![],
+                axes: vec![],
+                methods: vec![],
+                is_derived: space.derived.is_some(),
+                domain,
+                mapping: None,
+                relation,
+            }),
+        });
+    }
+    let exports = ["A", "B", "R"]
+        .into_iter()
+        .map(|name| (name.to_owned(), VisibilityTier::Public))
+        .collect();
+    let fixture = analyze_source_with_import_contract_la(
+        "importa ex \"./rel\" g\nfunctio f(punctum<g.R> p) {}\n",
+        BTreeMap::from([("g".to_owned(), exports)]),
+        BTreeMap::from([("g".to_owned(), iface.clone())]),
+    );
+    assert!(fixture.success(), "{:?}", fixture.result.diagnostics);
+    let exports = ["A", "B", "R"]
+        .into_iter()
+        .map(|name| (name.to_owned(), VisibilityTier::Public))
+        .collect();
+    let used = analyze_source_with_import_contract_la(
+        "importa ex \"./rel\" g\nfunctio f() → signatus { redde g.R.longitudo() }\n",
+        BTreeMap::from([("g".to_owned(), exports)]),
+        BTreeMap::from([("g".to_owned(), iface)]),
+    );
+    assert!(
+        used.result.diagnostics.iter().any(|d| d.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::SpaceRelationNotImplemented)),
+        "{:?}",
+        used.result.diagnostics
+    );
+}
+
+#[test]
+fn space_relation_live_use_is_refused() {
+    let pack = load_pack("en");
+    for source in [
+        "space A {}\nspace R = A ↔ A\nfn f() → unsigned { return R.length() }\n",
+        "space A {}\nfn f(point<A ↔ A> p) → unsigned { return p.ordinal() }\n",
+    ] {
+        let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
+        assert!(parsed.success(), "{:?}", parsed.errors);
         let mut config = radix_semantic::PassConfig::base();
-        config.locale_pack = Some(pack);
+        config.locale_pack = Some(pack.clone());
         let analysis = radix_semantic::analyze(
             &parsed.program.take().unwrap(),
             &config,
             &mut parsed.interner,
         );
         assert!(
-            !analysis.success(),
-            "{derived} was accepted as a point domain"
-        );
-        assert!(
-            format!("{:?}", analysis.diagnostics).contains("SpaceFamilyPartial"),
-            "{derived}: {:?}",
+            analysis.diagnostics.iter().any(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::SpaceRelationNotImplemented)),
+            "{:?}",
             analysis.diagnostics
         );
     }
 }
 
 #[test]
-fn partial_family_has_no_live_count() {
-    let source = "\
-space Team { axis unsigned id ∈ exclusive 2 }\n\
-space Worker<size N>(point<Team> team) { axis unsigned slot ∈ exclusive N }\n\
-space Staff = Worker<size 8>\n\
-fn count() → unsigned { return Staff.length() }\n";
-    let pack = load_pack("en");
-    let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
-    assert!(parsed.success(), "{:?}", parsed.errors);
-    let mut config = radix_semantic::PassConfig::base();
-    config.locale_pack = Some(pack);
-    let analysis = radix_semantic::analyze(
-        &parsed.program.take().unwrap(),
-        &config,
-        &mut parsed.interner,
-    );
-    assert!(
-        !analysis.success(),
-        "partial family was accepted as a countable domain"
-    );
+fn space_relation_analyzed_roundtrip_en_la() {
+    for (locale, source) in [
+        (
+            "en",
+            "space A {}\nspace B {}\nspace R = A ↔ B\nspace S = (A → B) ↔ A\nfn f(point<A ↔ B> p) {}\n",
+        ),
+        (
+            "la",
+            "spatium A {}\nspatium B {}\nspatium R = A ↔ B\nspatium S = (A → B) ↔ A\nfunctio f(punctum<A ↔ B> p) {}\n",
+        ),
+    ] {
+        let (once, _, _) = analyze_and_emit(source, locale, locale, FormatStyle::Common);
+        let (twice, _, _) = analyze_and_emit(&once, locale, locale, FormatStyle::Common);
+        assert_eq!(once, twice);
+        assert!(once.contains("A ↔ B"), "{once}");
+        assert!(once.contains("(A → B) ↔ A"), "{once}");
+    }
 }
 
 #[test]
-fn applied_family_live_point_operation_is_refused() {
-    let source = "\
-space Team { axis unsigned id ∈ exclusive 2 }\n\
-space Worker<size N>(point<Team> team) { axis unsigned slot ∈ exclusive N }\n\
-space Staff = Worker<size 8>\n\
-fn ordinal(point<Team> team, point<Staff(team)> worker) → unsigned { return worker.ordinal() }\n";
-    let pack = load_pack("en");
-    let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
-    assert!(parsed.success(), "{:?}", parsed.errors);
-    let mut config = radix_semantic::PassConfig::base();
-    config.locale_pack = Some(pack);
-    let analysis = radix_semantic::analyze(
-        &parsed.program.take().unwrap(),
-        &config,
-        &mut parsed.interner,
-    );
-    assert!(
-        !analysis.success(),
-        "live family point operation was accepted"
-    );
-    assert!(
-        format!("{:?}", analysis.diagnostics).contains("SpaceFamilyLiveUnsupported"),
-        "{:?}",
-        analysis.diagnostics
-    );
+fn space_relation_hir_format_and_reparse_en_la() {
+    let mut interner = Interner::default();
+    let a = HirSpaceExpr {
+        id: HirId(0),
+        span: Span::default(),
+        kind: HirSpaceExprKind::Named {
+            def_id: None,
+            path: vec![interner.intern("A")],
+        },
+    };
+    let b = HirSpaceExpr {
+        id: HirId(0),
+        span: Span::default(),
+        kind: HirSpaceExprKind::Named {
+            def_id: None,
+            path: vec![interner.intern("B")],
+        },
+    };
+    let relation = HirSpaceExpr {
+        id: HirId(0),
+        span: Span::default(),
+        kind: HirSpaceExprKind::Relation {
+            left: Box::new(a.clone()),
+            right: Box::new(b.clone()),
+        },
+    };
+    let mapping = HirSpaceExpr {
+        id: HirId(0),
+        span: Span::default(),
+        kind: HirSpaceExprKind::Mapping {
+            domain: Box::new(a),
+            codomain: Box::new(relation.clone()),
+        },
+    };
+    let types = TypeTable::new();
+    let codegen = FaberCodegen::new(&types, &interner);
+    for locale in ["en", "la"] {
+        let pack = load_pack(locale);
+        let surface = Surface(PackSurface::locale(&pack));
+        for (expr, expected) in [(&relation, "A ↔ B"), (&mapping, "A → (A ↔ B)")] {
+            let mut writer = radix_codegen_shared::CodeWriter::new();
+            codegen.write_space_expr(expr, &Default::default(), &surface, &mut writer);
+            let emitted = writer.finish();
+            assert_eq!(emitted, expected);
+            let keyword = if locale == "en" { "space" } else { "spatium" };
+            let parsed = radix_parser::parse(lex_with_locale_pack(
+                &format!("{keyword} S = {emitted}\n"),
+                &pack,
+            ));
+            assert!(parsed.success(), "{:?}", parsed.errors);
+        }
+    }
 }
 
 #[test]
@@ -431,6 +625,11 @@ fn space_ref_shape(
             "[{} → {}]",
             space_ref_shape(names, interner, domain),
             space_ref_shape(names, interner, codomain)
+        ),
+        SpaceRef::Relation { left, right } => format!(
+            "[{} ↔ {}]",
+            space_ref_shape(names, interner, left),
+            space_ref_shape(names, interner, right)
         ),
         SpaceRef::Binary { left, op, right } => {
             let op_s = match op {
@@ -1491,4 +1690,215 @@ space Grid<size Width> {
         let (back, _, _) = analyze_and_emit(&la, "la", "en", style);
         assert_eq!(back, en, "{style:?} en → la → en must match en → en");
     }
+}
+#[test]
+fn family_declaration_roundtrip_en_la() {
+    let source = "\
+space Team {\n    axis unsigned id ∈ exclusive 2\n}\n\
+space Worker<space T, size N>(point<T> team) {\n    axis unsigned slot ∈ exclusive N\n}\n\
+space Staff = Worker<Team, size 8>\n\
+fn use(point<Team> team, point<Worker<Team, size 8>(team)> worker) → void {}\n";
+    let (latin, _, _) = analyze_and_emit(source, "en", "la", FormatStyle::Common);
+    assert!(
+        latin.contains("spatium Worker<spatium T, magnitudo N>(punctum<T> team)"),
+        "{latin}"
+    );
+    assert!(
+        latin.contains("spatium Staff = Worker<Team, magnitudo 8>"),
+        "{latin}"
+    );
+    assert!(
+        latin.contains("punctum<Worker<Team, magnitudo 8>(team)> worker"),
+        "{latin}"
+    );
+    let (english, _, _) = analyze_and_emit(&latin, "la", "en", FormatStyle::Common);
+    assert!(
+        english.contains("space Worker<space T, size N>(point<T> team)"),
+        "{english}"
+    );
+}
+
+#[test]
+fn point_type_witness_roundtrip_en_la() {
+    let source = "\
+space Team { axis unsigned id ∈ exclusive 2 }\n\
+space Worker<point P, size N>(P team) { axis unsigned slot ∈ exclusive N }\n\
+space Staff = Worker<point<Team>, size 8>\n";
+    let (latin, _, _) = analyze_and_emit(source, "en", "la", FormatStyle::Common);
+    assert!(
+        latin.contains("spatium Worker<punctum P, magnitudo N>(P team)"),
+        "{latin}"
+    );
+    assert!(
+        latin.contains("spatium Staff = Worker<punctum<Team>, magnitudo 8>"),
+        "{latin}"
+    );
+    let (english, _, _) = analyze_and_emit(&latin, "la", "en", FormatStyle::Common);
+    assert!(
+        english.contains("space Worker<point P, size N>(P team)"),
+        "{english}"
+    );
+    assert!(
+        english.contains("space Staff = Worker<point<Team>, size 8>"),
+        "{english}"
+    );
+}
+
+#[test]
+fn family_witness_does_not_make_space_a_value_type() {
+    let source = "\
+space Team { axis unsigned id ∈ exclusive 2 }\n\
+fn use(Team team) → void {}\n";
+    let pack = load_pack("en");
+    let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(
+        &parsed.program.take().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(!analysis.success());
+    assert!(format!("{:?}", analysis.diagnostics).contains("SpaceRequiresPointType"));
+}
+
+#[test]
+fn family_alias_and_point_application_roundtrip_en_la() {
+    let source = "\
+space Team {\n    axis unsigned id ∈ exclusive 2\n}\n\
+space Worker<size N>(point<Team> team) {\n    axis unsigned slot ∈ exclusive N\n}\n\
+space Staff = Worker<size 8>\n\
+fn use(point<Team> team, point<(Staff(team) × Team)> worker) → void {}\n";
+    let (latin, _, _) = analyze_and_emit(source, "en", "la", FormatStyle::Common);
+    assert!(
+        latin.contains("spatium Staff = Worker<magnitudo 8>"),
+        "{latin}"
+    );
+    assert!(
+        latin.contains("punctum<(Staff(team) × Team)> worker"),
+        "{latin}"
+    );
+    let (english, _, _) = analyze_and_emit(&latin, "la", "en", FormatStyle::Common);
+    assert!(
+        english.contains("point<(Staff(team) × Team)> worker"),
+        "{english}"
+    );
+}
+
+#[test]
+fn partial_family_is_not_a_point_domain() {
+    let source = "\
+space Team { axis unsigned id ∈ exclusive 2 }\n\
+space Worker<size N>(point<Team> team) { axis unsigned slot ∈ exclusive N }\n\
+space Staff = Worker<size 8>\n\
+fn use(point<Staff> worker) → void {}\n";
+    let pack = load_pack("en");
+    let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(
+        &parsed.program.take().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(
+        !analysis.success(),
+        "partial family was accepted as a point domain"
+    );
+    assert!(
+        format!("{:?}", analysis.diagnostics).contains("SpaceFamilyPartial"),
+        "{:?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn family_aliases_remain_partial_through_space_algebra() {
+    for derived in [
+        "Staff × Team",
+        "Staff → Team",
+        "Staff ↔ Team",
+        "Staff { with true }",
+    ] {
+        let source = format!(
+            "\
+space Team {{ axis unsigned id ∈ exclusive 2 }}\n\
+space Worker<size N>(point<Team> team) {{ axis unsigned slot ∈ exclusive N }}\n\
+space Staff = Worker<size 8>\n\
+space Mixed = {derived}\n\
+fn use(point<Mixed> member) → void {{}}\n"
+        );
+        let pack = load_pack("en");
+        let mut parsed = radix_parser::parse(lex_with_locale_pack(&source, &pack));
+        assert!(parsed.success(), "{derived}: {:?}", parsed.errors);
+        let mut config = radix_semantic::PassConfig::base();
+        config.locale_pack = Some(pack);
+        let analysis = radix_semantic::analyze(
+            &parsed.program.take().unwrap(),
+            &config,
+            &mut parsed.interner,
+        );
+        assert!(
+            !analysis.success(),
+            "{derived} was accepted as a point domain"
+        );
+        assert!(
+            format!("{:?}", analysis.diagnostics).contains("SpaceFamilyPartial"),
+            "{derived}: {:?}",
+            analysis.diagnostics
+        );
+    }
+}
+
+#[test]
+fn partial_family_has_no_live_count() {
+    let source = "\
+space Team { axis unsigned id ∈ exclusive 2 }\n\
+space Worker<size N>(point<Team> team) { axis unsigned slot ∈ exclusive N }\n\
+space Staff = Worker<size 8>\n\
+fn count() → unsigned { return Staff.length() }\n";
+    let pack = load_pack("en");
+    let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(
+        &parsed.program.take().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(
+        !analysis.success(),
+        "partial family was accepted as a countable domain"
+    );
+}
+
+#[test]
+fn applied_family_live_point_operation_is_refused() {
+    let source = "\
+space Team { axis unsigned id ∈ exclusive 2 }\n\
+space Worker<size N>(point<Team> team) { axis unsigned slot ∈ exclusive N }\n\
+space Staff = Worker<size 8>\n\
+fn ordinal(point<Team> team, point<Staff(team)> worker) → unsigned { return worker.ordinal() }\n";
+    let pack = load_pack("en");
+    let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(
+        &parsed.program.take().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(
+        !analysis.success(),
+        "live family point operation was accepted"
+    );
+    assert!(
+        format!("{:?}", analysis.diagnostics).contains("SpaceFamilyLiveUnsupported"),
+        "{:?}",
+        analysis.diagnostics
+    );
 }

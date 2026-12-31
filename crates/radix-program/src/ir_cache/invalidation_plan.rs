@@ -2256,6 +2256,9 @@ fn compute_space_bodies_digest(
                 HirSpaceExprKind::Mapping { .. } => {
                     self.hasher.update(&[6]);
                 }
+                HirSpaceExprKind::Relation { .. } => {
+                    self.hasher.update(&[7]);
+                }
             }
             walk_space_expr(self, space);
         }

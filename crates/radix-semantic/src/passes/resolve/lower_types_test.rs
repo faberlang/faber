@@ -503,3 +503,22 @@ fn rational_capability_declaration_lowering_rejects_all_shaped_elements() {
         );
     }
 }
+#[test]
+fn field_element_admission_peels_aliases_and_limits_bits() {
+    let mut types = crate::TypeTable::new();
+    let boolean = types.primitive(crate::Primitive::Bool);
+    let alias = types.intern(crate::Type::Alias(radix_hir::DefId(123), boolean));
+    let bits64 = types.intern(crate::Type::Bits(radix_types::BitsWidth::B64));
+    let bits128 = types.intern(crate::Type::Bits(radix_types::BitsWidth::Width(128)));
+    let text = types.primitive(crate::Primitive::String);
+    let policy = types.intern(crate::Type::ModularWord(radix_types::NumericWidth::U16));
+    let unsupported_policy = types.intern(crate::Type::ModularWord(
+        radix_types::NumericWidth::UnsignedBits(7),
+    ));
+    assert!(super::field_element_supported(&types, alias));
+    assert!(super::field_element_supported(&types, bits64));
+    assert!(!super::field_element_supported(&types, bits128));
+    assert!(super::field_element_supported(&types, text));
+    assert!(super::field_element_supported(&types, policy));
+    assert!(!super::field_element_supported(&types, unsupported_policy));
+}

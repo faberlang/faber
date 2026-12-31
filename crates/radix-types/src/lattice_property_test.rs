@@ -629,6 +629,7 @@ impl TypeName for Type {
             Type::Rational => "rational",
             Type::Space(_) => "space",
             Type::Point(_) => "point",
+            Type::Field { .. } => "field",
             Type::Error => "error",
         }
     }

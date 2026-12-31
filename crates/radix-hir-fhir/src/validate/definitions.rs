@@ -436,7 +436,8 @@ pub(super) fn collect_space_expr_defs(
             domain: left,
             codomain: right,
         }
-        | radix_hir::HirSpaceExprKind::Binary { left, right, .. } => {
+        | radix_hir::HirSpaceExprKind::Binary { left, right, .. }
+        | radix_hir::HirSpaceExprKind::Relation { left, right } => {
             collect_space_expr_defs(left, registry);
             collect_space_expr_defs(right, registry);
         }

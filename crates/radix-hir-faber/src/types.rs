@@ -647,6 +647,21 @@ impl super::FaberCodegen<'_> {
                 let inner = self.format_space_ref(space, names, surface);
                 format!("{punctum}<{inner}>")
             }
+            Type::Field {
+                domain,
+                element,
+                layout,
+            } => {
+                let head = surface.contextual_keyword(radix_lexer::KeywordId::Ager);
+                let inner = self.format_space_ref(domain, names, surface);
+                let element = self.type_to_faber(*element, names, surface);
+                let suffix = if *layout == radix_syntax::FieldLayout::Masked {
+                    format!(", {} masked", surface.keyword(TokenKind::Via))
+                } else {
+                    String::new()
+                };
+                format!("{head}<{inner}, {element}{suffix}>")
+            }
         }
     }
 
@@ -697,11 +712,28 @@ impl super::FaberCodegen<'_> {
             }
             radix_types::SpaceRef::Mapping { domain, codomain } => {
                 let l = self.format_space_ref_prec(domain, 1, names, surface);
-                let r = self.format_space_ref_prec(codomain, 0, names, surface);
+                let r = self.format_space_ref_prec(
+                    codomain,
+                    u8::from(matches!(
+                        codomain.as_ref(),
+                        radix_types::SpaceRef::Relation { .. }
+                    )),
+                    names,
+                    surface,
+                );
                 if parent_prec > 0 {
                     format!("({l} → {r})")
                 } else {
                     format!("{l} → {r}")
+                }
+            }
+            radix_types::SpaceRef::Relation { left, right } => {
+                let l = self.format_space_ref_prec(left, 1, names, surface);
+                let r = self.format_space_ref_prec(right, 1, names, surface);
+                if parent_prec > 0 {
+                    format!("({l} ↔ {r})")
+                } else {
+                    format!("{l} ↔ {r}")
                 }
             }
             radix_types::SpaceRef::Binary { left, op, right } => {
@@ -1940,6 +1972,36 @@ impl super::FaberCodegen<'_> {
                     [] => Ok(self.type_to_faber(form.ty, names, surface)),
                     _ => Err(malformed_type_form(
                         "point type form expects a single space argument".to_owned(),
+                    )),
+                }
+            }
+            Type::Field { layout, .. } => {
+                let head = surface.contextual_keyword(radix_lexer::KeywordId::Ager);
+                match form.args.as_slice() {
+                    [HirTypeFormArg::Space(space), HirTypeFormArg::Type(element)]
+                    | [
+                        HirTypeFormArg::Space(space),
+                        HirTypeFormArg::Type(element),
+                        HirTypeFormArg::Policy(_),
+                    ] => {
+                        let mut writer = radix_codegen_shared::CodeWriter::new();
+                        self.write_space_expr(space, names, surface, &mut writer);
+                        let element = self.type_form_to_faber(element, names, surface)?;
+                        let suffix = if form.args.len() == 3 {
+                            let word = if *layout == radix_syntax::FieldLayout::Masked {
+                                "masked"
+                            } else {
+                                "compact"
+                            };
+                            format!(", {} {word}", surface.keyword(TokenKind::Via))
+                        } else {
+                            String::new()
+                        };
+                        Ok(format!("{head}<{}, {element}{suffix}>", writer.finish()))
+                    }
+                    [] => Ok(self.type_to_faber(form.ty, names, surface)),
+                    _ => Err(malformed_type_form(
+                        "field type form expects a domain and element".to_owned(),
                     )),
                 }
             }

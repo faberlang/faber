@@ -50,7 +50,7 @@ use serde::{Deserialize, Serialize};
 use super::{LogicalModuleId, Sha256Hex, StoreContractError};
 
 /// Schema version of the internal v1 declaration summary payload.
-pub const DECLARATION_SUMMARY_SCHEMA_VERSION: u32 = 5;
+pub const DECLARATION_SUMMARY_SCHEMA_VERSION: u32 = 6;
 
 const INTERNAL_PROVIDER_NAME: &str = "ir-cache";
 const SUMMARY_PKG_DOMAIN_V1: &[u8] = b"faber.ir-cache.declaration-summary.pkg.v1\0";
@@ -928,6 +928,9 @@ pub struct SummarySpaceExport {
     /// Portable function-space identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mapping: Option<SummarySpaceMapping>,
+    /// Portable relation descriptor with ordered endpoints.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation: Option<SummarySpaceRef>,
 }
 
 /// Portable function-space operands.
@@ -1844,6 +1847,15 @@ pub enum SummaryType {
         /// Referenced space expression.
         space: Box<SummarySpaceRef>,
     },
+    /// Domain-indexed field signature.
+    Field {
+        /// Receiving domain.
+        domain: Box<SummarySpaceRef>,
+        /// Scalar payload.
+        element: Box<SummaryType>,
+        /// Static backing layout.
+        layout: radix_types::FieldLayout,
+    },
 }
 
 /// Portable space reference inside a declaration summary.
@@ -1885,6 +1897,13 @@ pub enum SummarySpaceRef {
         /// Operator.
         op: radix_module::syntax::SpaceBinOp,
         /// Right operand.
+        right: Box<SummarySpaceRef>,
+    },
+    /// Directed relation with ordered endpoints.
+    Relation {
+        /// Left endpoint.
+        left: Box<SummarySpaceRef>,
+        /// Right endpoint.
         right: Box<SummarySpaceRef>,
     },
 }
@@ -2144,6 +2163,15 @@ impl BuildContext<'_> {
             InterfaceTypeSnapshot::Point(space) => SummaryType::Point {
                 space: Box::new(self.build_space_ref(label, space)),
             },
+            InterfaceTypeSnapshot::Field {
+                domain,
+                element,
+                layout,
+            } => SummaryType::Field {
+                domain: Box::new(self.build_space_ref(label, domain)),
+                element: Box::new(self.build_type(label, element)),
+                layout: *layout,
+            },
         }
     }
 
@@ -2205,6 +2233,12 @@ impl BuildContext<'_> {
                 SummarySpaceRef::Binary {
                     left: Box::new(self.build_space_ref(label, left)),
                     op: *op,
+                    right: Box::new(self.build_space_ref(label, right)),
+                }
+            }
+            radix_semantic::file_interface::InterfaceSpaceRef::Relation { left, right } => {
+                SummarySpaceRef::Relation {
+                    left: Box::new(self.build_space_ref(label, left)),
                     right: Box::new(self.build_space_ref(label, right)),
                 }
             }
@@ -2940,6 +2974,10 @@ impl DeclarationSummary {
                             })
                             .collect(),
                         is_derived: space.is_derived,
+                        relation: space
+                            .relation
+                            .as_ref()
+                            .map(|relation| ctx.build_space_ref(export_name, relation)),
                         mapping: space.mapping.as_ref().map(|mapping| SummarySpaceMapping {
                             type_param_names: mapping.type_param_names.clone(),
                             domain: ctx.build_space_ref(export_name, &mapping.domain),
@@ -3471,6 +3509,7 @@ impl DeclarationSummary {
                             })
                             .collect(),
                         is_derived: space.is_derived,
+                        relation: space.relation.as_ref().map(rebuild_space_ref),
                         domain: space.domain.as_ref().map(rebuild_space_domain),
                         mapping: space.mapping.as_ref().map(|mapping| {
                             radix_semantic::file_interface::InterfaceSpaceMapping {
@@ -4379,6 +4418,15 @@ fn rebuild_type(ty: &SummaryType) -> InterfaceTypeSnapshot {
         SummaryType::Point { space } => {
             InterfaceTypeSnapshot::Point(Box::new(rebuild_space_ref(space)))
         }
+        SummaryType::Field {
+            domain,
+            element,
+            layout,
+        } => InterfaceTypeSnapshot::Field {
+            domain: Box::new(rebuild_space_ref(domain)),
+            element: Box::new(rebuild_type(element)),
+            layout: *layout,
+        },
     }
 }
 
@@ -4435,6 +4483,12 @@ fn rebuild_space_ref(space: &SummarySpaceRef) -> radix_semantic::file_interface:
             radix_semantic::file_interface::InterfaceSpaceRef::Binary {
                 left: Box::new(rebuild_space_ref(left)),
                 op: *op,
+                right: Box::new(rebuild_space_ref(right)),
+            }
+        }
+        SummarySpaceRef::Relation { left, right } => {
+            radix_semantic::file_interface::InterfaceSpaceRef::Relation {
+                left: Box::new(rebuild_space_ref(left)),
                 right: Box::new(rebuild_space_ref(right)),
             }
         }

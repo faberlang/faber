@@ -90,7 +90,10 @@ pub fn is_mapping_ref(space: &SpaceRef, types: &TypeTable) -> bool {
         SpaceRef::Mapping { .. } => true,
         SpaceRef::Named(id) => types.space_mapping(*id).is_some(),
         SpaceRef::Specialize { base, .. } => is_mapping_ref(base, types),
-        SpaceRef::Refine { .. } | SpaceRef::Binary { .. } | SpaceRef::Apply { .. } => false,
+        SpaceRef::Refine { .. }
+        | SpaceRef::Binary { .. }
+        | SpaceRef::Relation { .. }
+        | SpaceRef::Apply { .. } => false,
     }
 }
 
@@ -190,7 +193,10 @@ pub fn mapping_operands(
                 active.remove(id);
                 result
             }
-            SpaceRef::Refine { .. } | SpaceRef::Binary { .. } | SpaceRef::Apply { .. } => Ok(None),
+            SpaceRef::Refine { .. }
+            | SpaceRef::Binary { .. }
+            | SpaceRef::Relation { .. }
+            | SpaceRef::Apply { .. } => Ok(None),
         }
     }
     let mut refinements = FxHashMap::default();
@@ -256,7 +262,7 @@ fn count_ref(
         return Ok(*cached);
     }
     let result = match space {
-        SpaceRef::Apply { .. } => Ok(None),
+        SpaceRef::Apply { .. } | SpaceRef::Relation { .. } => Ok(None),
         SpaceRef::Mapping { domain, codomain } => count_mapping(
             domain,
             codomain,
@@ -442,7 +448,7 @@ fn resolve_domain(
     }
     match space {
         SpaceRef::Named(id) => Ok(types.space_domain(*id).cloned()),
-        SpaceRef::Mapping { .. } | SpaceRef::Apply { .. } => Ok(None),
+        SpaceRef::Mapping { .. } | SpaceRef::Relation { .. } | SpaceRef::Apply { .. } => Ok(None),
         SpaceRef::Specialize { base, args } => {
             let Some(domain) = resolve_domain(base, types, overlay, depth + 1)? else {
                 return Ok(None);
@@ -683,6 +689,24 @@ fn substitute_ref(
                 span: *span,
             }
         }
+        SpaceRef::Relation { left, right } => SpaceRef::Relation {
+            left: Box::new(substitute_ref(
+                left,
+                types,
+                subst,
+                overlay,
+                visited,
+                depth + 1,
+            )?),
+            right: Box::new(substitute_ref(
+                right,
+                types,
+                subst,
+                overlay,
+                visited,
+                depth + 1,
+            )?),
+        },
         SpaceRef::Binary { left, op, right } => SpaceRef::Binary {
             left: Box::new(substitute_ref(
                 left,

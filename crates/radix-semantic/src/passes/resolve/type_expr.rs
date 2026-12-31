@@ -56,6 +56,12 @@ pub(super) fn resolve_type_expr(
     match &ty.kind {
         TypeExprKind::Infer | TypeExprKind::FieldListHole | TypeExprKind::UnionHole => {}
         TypeExprKind::Point(space) => resolve_space_expr(resolver, interner, space, errors),
+        TypeExprKind::Field {
+            domain, element, ..
+        } => {
+            resolve_space_expr(resolver, interner, domain, errors);
+            resolve_type_expr(resolver, interner, element, errors);
+        }
         TypeExprKind::Vector(elem, figura) => {
             resolve_vector_type_expr(resolver, interner, ty, elem, figura, errors);
         }
@@ -1436,7 +1442,8 @@ pub(super) fn resolve_space_expr(
             resolve_space_expr(resolver, interner, left, errors);
             resolve_space_expr(resolver, interner, right, errors);
         }
-        radix_syntax::SpaceExprKind::Binary { left, right, .. } => {
+        radix_syntax::SpaceExprKind::Binary { left, right, .. }
+        | radix_syntax::SpaceExprKind::Relation { left, right } => {
             resolve_space_expr(resolver, interner, left, errors);
             resolve_space_expr(resolver, interner, right, errors);
         }

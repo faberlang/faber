@@ -373,6 +373,41 @@ fn collect_type_projection_symbols(
         return;
     }
     match types.get(ty) {
+        Type::Field { domain, element, .. } => {
+            fn visit_space(
+                types: &TypeTable,
+                interner: &Interner,
+                space: &radix_types::SpaceRef,
+                seen: &mut FxHashSet<TypeId>,
+                out: &mut Vec<Symbol>,
+            ) {
+                use radix_types::{AppliedArg, SpaceRef};
+                match space {
+                    SpaceRef::Named(_) => {}
+                    SpaceRef::Specialize { base, args } => {
+                        visit_space(types, interner, base, seen, out);
+                        for arg in args {
+                            match arg {
+                                AppliedArg::Type(id) => {
+                                    collect_type_projection_symbols(types, interner, *id, seen, out)
+                                }
+                                AppliedArg::Size(id) => collect_index_projection_symbols(types, interner, *id, out),
+                                AppliedArg::Policy(_) => {}
+                            }
+                        }
+                    }
+                    SpaceRef::Refine { base, .. } => visit_space(types, interner, base, seen, out),
+                    SpaceRef::Mapping { domain: left, codomain: right }
+                    | SpaceRef::Binary { left, right, .. }
+                    | SpaceRef::Relation { left, right } => {
+                        visit_space(types, interner, left, seen, out);
+                        visit_space(types, interner, right, seen, out);
+                    }
+                }
+            }
+            visit_space(types, interner, domain, seen, out);
+            collect_type_projection_symbols(types, interner, *element, seen, out);
+        }
         Type::Tensor(inner, shape)
         | Type::Vector(inner, shape)
         | Type::Matrix(inner, shape)

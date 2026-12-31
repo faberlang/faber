@@ -609,7 +609,8 @@ pub fn walk_space_expr<V: Visitor>(visitor: &mut V, space: &SpaceExpr) {
             domain: left,
             codomain: right,
         }
-        | SpaceExprKind::Binary { left, right, .. } => {
+        | SpaceExprKind::Binary { left, right, .. }
+        | SpaceExprKind::Relation { left, right } => {
             visitor.visit_space_expr(left);
             visitor.visit_space_expr(right);
         }
@@ -1220,6 +1221,12 @@ pub fn walk_type_expr<V: Visitor>(visitor: &mut V, ty: &TypeExpr) {
             walk_figura_expr(visitor, scale);
         }
         TypeExprKind::Point(space) => visitor.visit_space_expr(space),
+        TypeExprKind::Field {
+            domain, element, ..
+        } => {
+            visitor.visit_space_expr(domain);
+            visitor.visit_type_expr(element);
+        }
     }
 }
 

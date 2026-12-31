@@ -2879,6 +2879,40 @@ fn validate_type_form(
                         check_index,
                     )?;
                 }
+                radix_types::Type::Field {
+                    domain, element, ..
+                } => {
+                    if level.0 != 0 || !(2..=3).contains(&form.args.len()) {
+                        return Err(type_presentation_issue("field_shape", site));
+                    }
+                    let radix_hir::HirTypeFormArg::Space(space) = &form.args[0] else {
+                        return Err(type_presentation_issue("field_domain_kind", site));
+                    };
+                    validate_space_expr_matches_ref(
+                        space,
+                        domain,
+                        site,
+                        check_symbol,
+                        check_def,
+                        check_type,
+                        check_index,
+                    )?;
+                    validate_type_arg(
+                        &form.args[1],
+                        *element,
+                        site,
+                        root_slot,
+                        types,
+                        named_defs,
+                        alias_params,
+                        named_defaults,
+                        conversation,
+                        check_symbol,
+                        check_def,
+                        check_type,
+                        check_index,
+                    )?;
+                }
                 radix_types::Type::Struct(_)
                 | radix_types::Type::Enum(_)
                 | radix_types::Type::Interface(_)
@@ -3008,6 +3042,7 @@ pub(super) fn validate_authored_type_records(
                 &authored.site,
             ));
         }
+        validate_field_layouts(&authored.form, &authored.site, artifact)?;
         validate_type_form(
             &authored.form,
             &authored.site,
@@ -3173,6 +3208,32 @@ fn validate_space_expr_matches_ref(
             )
         }
         (
+            radix_hir::HirSpaceExprKind::Relation { left, right },
+            radix_types::SpaceRef::Relation {
+                left: expected_left,
+                right: expected_right,
+            },
+        ) => {
+            validate_space_expr_matches_ref(
+                left,
+                expected_left,
+                site,
+                check_symbol,
+                check_def,
+                check_type,
+                check_index,
+            )?;
+            validate_space_expr_matches_ref(
+                right,
+                expected_right,
+                site,
+                check_symbol,
+                check_def,
+                check_type,
+                check_index,
+            )
+        }
+        (
             radix_hir::HirSpaceExprKind::Binary { left, op, right },
             radix_types::SpaceRef::Binary {
                 left: expected_left,
@@ -3201,4 +3262,35 @@ fn validate_space_expr_matches_ref(
         }
         _ => Err(type_presentation_issue("space_witness_mismatch", site)),
     }
+}
+
+fn validate_field_layouts(
+    form: &radix_hir::HirTypeForm,
+    site: &radix_hir::HirTypeSite,
+    artifact: &HirArtifact,
+) -> Result<(), HirArtifactError> {
+    if let Some(radix_types::Type::Field { layout, .. }) =
+        artifact.types.types().get(form.ty.0 as usize)
+    {
+        let expected = match layout {
+            radix_syntax::FieldLayout::Compact => "compact",
+            radix_syntax::FieldLayout::Masked => "masked",
+        };
+        match form.args.as_slice() {
+            [_, _] if *layout == radix_syntax::FieldLayout::Compact => {}
+            [
+                _,
+                _,
+                radix_hir::HirTypeFormArg::Policy(radix_types::GenericPolicyArg::Policy(symbol)),
+            ] if artifact.interner.get(symbol.0 as usize).map(String::as_str) == Some(expected) => {
+            }
+            _ => return Err(type_presentation_issue("field_layout_mismatch", site)),
+        }
+    }
+    for arg in &form.args {
+        if let radix_hir::HirTypeFormArg::Type(child) = arg {
+            validate_field_layouts(child, site, artifact)?;
+        }
+    }
+    Ok(())
 }

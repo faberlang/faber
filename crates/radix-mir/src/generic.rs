@@ -1876,7 +1876,10 @@ fn instantiate_type_id<W: InstantiateWalk>(
             };
             resolve_type(types, &Type::Func(sig), span, index)
         }
-        Type::Point(space) => {
+        Type::Point(ref space)
+        | Type::Field {
+            domain: ref space, ..
+        } => {
             fn instantiate_space<W: InstantiateWalk>(
                 types: &mut W,
                 space: &radix_types::SpaceRef,
@@ -1940,6 +1943,12 @@ fn instantiate_type_id<W: InstantiateWalk>(
                             )?),
                         })
                     }
+                    radix_types::SpaceRef::Relation { left, right } => {
+                        Ok(radix_types::SpaceRef::Relation {
+                            left: Box::new(instantiate_space(types, left, env, span, index)?),
+                            right: Box::new(instantiate_space(types, right, env, span, index)?),
+                        })
+                    }
                     radix_types::SpaceRef::Binary { left, op, right } => {
                         let left = instantiate_space(types, left, env, span, index)?;
                         let right = instantiate_space(types, right, env, span, index)?;
@@ -1951,8 +1960,19 @@ fn instantiate_type_id<W: InstantiateWalk>(
                     }
                 }
             }
-            let space = instantiate_space(types, &space, env, span, index)?;
-            resolve_type(types, &Type::Point(space), span, index)
+            let space = instantiate_space(types, space, env, span, index)?;
+            let result = match types.get(ty) {
+                Type::Point(_) => Type::Point(space),
+                Type::Field {
+                    element, layout, ..
+                } => Type::Field {
+                    domain: space,
+                    element: instantiate_type_id(types, element, env, span, index)?,
+                    layout,
+                },
+                _ => unreachable!(),
+            };
+            resolve_type(types, &result, span, index)
         }
         Type::Rational
         | Type::Primitive(_)
@@ -2552,6 +2572,18 @@ fn type_matches_candidate(types: &TypeTable, id: TypeId, candidate: &Type) -> bo
         (Type::Param(a), Type::Param(b)) => a == b,
         (Type::Infer(a), Type::Infer(b)) => a == b,
         (Type::Point(a), Type::Point(b)) => types.space_refs_equal(a, b),
+        (
+            Type::Field {
+                domain: a,
+                element: ae,
+                layout: al,
+            },
+            Type::Field {
+                domain: b,
+                element: be,
+                layout: bl,
+            },
+        ) => al == bl && types.space_refs_equal(a, b) && types.equals(*ae, *be),
         (Type::Error, Type::Error) => true,
         _ => false,
     }
@@ -2725,7 +2757,7 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
         Type::Union(members) | Type::Intersection(members) => members
             .iter()
             .any(|member| type_contains_param_inner(types, *member, seen)),
-        Type::Point(space) => {
+        Type::Point(space) | Type::Field { domain: space, .. } => {
             fn space_contains_param(
                 types: &TypeTable,
                 space: &radix_types::SpaceRef,
@@ -2757,13 +2789,15 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
                         domain: left,
                         codomain: right,
                     }
-                    | radix_types::SpaceRef::Binary { left, right, .. } => {
+                    | radix_types::SpaceRef::Binary { left, right, .. }
+                    | radix_types::SpaceRef::Relation { left, right } => {
                         space_contains_param(types, left, seen)
                             || space_contains_param(types, right, seen)
                     }
                 }
             }
             space_contains_param(types, space, seen)
+                || matches!(ty, Type::Field { element, .. } if type_contains_param_inner(types, *element, seen))
         }
         Type::Rational
         | Type::Primitive(_)
