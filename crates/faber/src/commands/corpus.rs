@@ -754,6 +754,9 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
         Some(CorpusCommand::Show(show_args)) => embedded::cmd_show(show_args),
         Some(CorpusCommand::Emit(emit_args)) => embedded::cmd_emit(emit_args),
         Some(CorpusCommand::Run(run_args)) => cmd_corpus_run(run_args),
+        Some(CorpusCommand::Worker(worker_args)) => {
+            mesh::coordinator_cli::execute_worker(worker_args);
+        }
         None => cmd_corpus_run(&args.run),
     }
 }
@@ -839,15 +842,19 @@ fn cmd_corpus_run(args: &CorpusRunArgs) {
         fail_unavailable("resident Metal corpus requires macOS");
         return;
     }
+    if args.mesh {
+        mesh::coordinator_cli::execute_mesh(args);
+        return;
+    }
     if args.unified {
         unified::execute(args);
         return;
     }
     if !args.targets.is_empty() {
-        fail_usage("--targets applies only with --unified");
+        fail_usage("--targets applies only with --unified or --mesh");
     }
     if args.cache_dir.is_some() {
-        fail_usage("--cache-dir applies only with --unified");
+        fail_usage("--cache-dir applies only with --unified or --mesh");
     }
     // Checked before anything else, ahead of every target's dispatch.
     if let Some(message) = device_misuse(&args.device, &args.target) {

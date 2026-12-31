@@ -891,6 +891,8 @@ pub enum CorpusCommand {
     Emit(CorpusEmitArgs),
     /// Verify the embedded corpus or a corpus path/suite on disk
     Run(CorpusRunArgs),
+    /// Run a standalone FCH1 check-tier corpus target worker connecting to a coordinator
+    Worker(CorpusWorkerArgs),
 }
 
 /// Shared metadata filters for `faber corpus list` and `faber corpus search`.
@@ -1057,16 +1059,152 @@ pub struct CorpusRunArgs {
     #[arg(long, value_name = "PATH", requires = "static_preflight")]
     pub static_preflight_helper: Option<PathBuf>,
 
-    /// Comma-separated targets for `--unified` (defaults to `isa,clif-jit,c,go`). Rejected unless
-    /// `--unified` is also passed.
+    /// Comma-separated targets for `--unified` or `--mesh` (supports `all` under `--mesh`).
+    /// Rejected unless `--unified` or `--mesh` is also passed.
     #[arg(long = "targets", value_name = "TARGET,...", value_delimiter = ',')]
     pub targets: Vec<String>,
 
-    /// Opt-in incremental HIR cache directory for `--unified` (`#3006`). Skips redundant package
-    /// analysis on verified cache hits while executing every requested target independently.
-    /// Rejected unless `--unified` is also passed.
+    /// Opt-in incremental HIR cache directory for `--unified` or `--mesh` (`#3006`). Skips
+    /// redundant package analysis on verified cache hits while executing every requested target
+    /// independently. Rejected unless `--unified` or `--mesh` is also passed.
     #[arg(long = "cache-dir", value_name = "DIR")]
     pub cache_dir: Option<PathBuf>,
+
+    /// Opt-in FCH1 mesh-reactor coordinator loop (`faber corpus --mesh`). Cannot be combined
+    /// with `--unified`.
+    #[arg(long)]
+    pub mesh: bool,
+
+    /// Verification tier for `--mesh` (`check` or `run`).
+    #[arg(long, value_name = "TIER", default_value = "check", requires = "mesh")]
+    pub tier: String,
+
+    /// Number of local compile workers for `--mesh` (defaults to `min(available_parallelism, 8)`).
+    #[arg(
+        long = "mesh-workers",
+        alias = "workers",
+        value_name = "N",
+        requires = "mesh"
+    )]
+    pub mesh_workers: Option<usize>,
+
+    /// Bind endpoint for `--mesh` (`unix://`, `tcp://`, `tls://`, `ws://`, `wss://`).
+    /// Defaults to a private ephemeral Unix socket under a per-run temp directory.
+    #[arg(long, value_name = "ADDR", requires = "mesh")]
+    pub listen: Option<String>,
+
+    /// TLS CA certificate path for `--mesh` (`tls://` / `wss://`).
+    #[arg(long = "tls-ca", value_name = "PATH", requires = "mesh")]
+    pub tls_ca: Option<PathBuf>,
+
+    /// TLS certificate path for `--mesh` (`tls://` / `wss://`).
+    #[arg(long = "tls-cert", value_name = "PATH", requires = "mesh")]
+    pub tls_cert: Option<PathBuf>,
+
+    /// TLS private key path for `--mesh` (`tls://` / `wss://`).
+    #[arg(long = "tls-key", value_name = "PATH", requires = "mesh")]
+    pub tls_key: Option<PathBuf>,
+
+    /// Expected TLS server name override for `--mesh` (`tls://` / `wss://`).
+    #[arg(long = "tls-server-name", value_name = "NAME", requires = "mesh")]
+    pub tls_server_name: Option<String>,
+
+    /// Pinned TLS peer fingerprint for `--mesh` (repeatable).
+    #[arg(long = "tls-pinned-peer", value_name = "HASH", requires = "mesh")]
+    pub tls_pinned_peers: Vec<String>,
+
+    /// Custom WebSocket HTTP Upgrade header for `--mesh` (`KEY=VALUE`, repeatable).
+    #[arg(long = "ws-header", value_name = "KEY=VALUE", requires = "mesh")]
+    pub ws_headers: Vec<String>,
+
+    /// Optional directory receiving per-target `<target>.jsonl` leg files under `--mesh`.
+    #[arg(long = "out-dir", value_name = "DIR", requires = "mesh")]
+    pub out_dir: Option<PathBuf>,
+
+    /// Grace window (ms) waiting for workers to register before refusing unavailable targets.
+    #[arg(
+        long = "wait-workers-ms",
+        value_name = "MS",
+        default_value_t = 2_000,
+        requires = "mesh"
+    )]
+    pub wait_workers_ms: u64,
+
+    /// Do not spawn local compile or target workers; wait only for external/remote workers.
+    #[arg(long = "no-local-workers", requires = "mesh")]
+    pub no_local_workers: bool,
+
+    /// Optional path to the external native FCH1 C/Go check worker binary.
+    #[arg(long = "c-go-worker", value_name = "PATH", requires = "mesh")]
+    pub c_go_worker: Option<PathBuf>,
+
+    /// Optional path to the external native FCH1 TypeScript check worker script or binary.
+    #[arg(long = "ts-worker", value_name = "PATH", requires = "mesh")]
+    pub ts_worker: Option<PathBuf>,
+
+    /// Optional path to the external native FCH1 Python check worker script or binary.
+    #[arg(long = "python-worker", value_name = "PATH", requires = "mesh")]
+    pub python_worker: Option<PathBuf>,
+}
+
+/// Arguments for `faber corpus worker`.
+#[derive(clap::Args, Debug)]
+pub struct CorpusWorkerArgs {
+    /// Coordinator endpoint (`unix://`, `tcp://`, `tls://`, `ws://`, `wss://`).
+    #[arg(long, value_name = "ADDR")]
+    pub connect: String,
+
+    /// Comma-separated built-in targets to serve (`rust,swift,metal,llvm,wgsl,cuda,amd,stablehlo`).
+    #[arg(long, value_name = "TARGET,...", value_delimiter = ',')]
+    pub targets: Vec<String>,
+
+    /// Unique worker ID advertising `corpus:w/<worker-id>`.
+    #[arg(long = "worker-id", value_name = "ID")]
+    pub worker_id: Option<String>,
+
+    /// Mesh node ID (`< coord-node-id` for non-WS transports).
+    #[arg(long = "node-id", value_name = "U16")]
+    pub node_id: Option<u16>,
+
+    /// Coordinator mesh node ID (defaults to `65000`).
+    #[arg(long = "coord-node-id", value_name = "U16")]
+    pub coord_node_id: Option<u16>,
+
+    /// Concurrent job slots hosted by this worker.
+    #[arg(long, value_name = "N", default_value_t = 1)]
+    pub slots: usize,
+
+    /// Verification tier (`check` or `run`).
+    #[arg(long, value_name = "TIER", default_value = "check")]
+    pub tier: String,
+
+    /// Optional cache directory for prebuilt runtime artifacts (`rust`, `swift`).
+    #[arg(long = "cache-dir", value_name = "DIR")]
+    pub cache_dir: Option<PathBuf>,
+
+    /// TLS CA certificate path (`tls://` / `wss://`).
+    #[arg(long = "tls-ca", value_name = "PATH")]
+    pub tls_ca: Option<PathBuf>,
+
+    /// TLS certificate path (`tls://` / `wss://`).
+    #[arg(long = "tls-cert", value_name = "PATH")]
+    pub tls_cert: Option<PathBuf>,
+
+    /// TLS private key path (`tls://` / `wss://`).
+    #[arg(long = "tls-key", value_name = "PATH")]
+    pub tls_key: Option<PathBuf>,
+
+    /// Expected TLS server name override (`tls://` / `wss://`).
+    #[arg(long = "tls-server-name", value_name = "NAME")]
+    pub tls_server_name: Option<String>,
+
+    /// Pinned TLS peer fingerprint (repeatable).
+    #[arg(long = "tls-pinned-peer", value_name = "HASH")]
+    pub tls_pinned_peers: Vec<String>,
+
+    /// Custom WebSocket HTTP Upgrade header (`KEY=VALUE`, repeatable).
+    #[arg(long = "ws-header", value_name = "KEY=VALUE")]
+    pub ws_headers: Vec<String>,
 }
 
 /// Library inspection and verification commands.
