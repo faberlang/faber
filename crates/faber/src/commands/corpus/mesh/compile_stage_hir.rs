@@ -44,6 +44,8 @@ pub(super) fn default_ext(target: &str) -> &'static str {
         "llvm" | "amd" => "ll",
         "metal" => "metal",
         "cuda" => "ptx",
+        "sexp" => "rkt",
+        "stablehlo" => "mlir",
         "hir" | "fhir" | "mir" | "lir" | "kir" => "fab",
         _ => "out",
     }
@@ -346,17 +348,7 @@ pub(super) fn fan_out_hir_targets(
                 .map_err(|d| render_expanded_diagnostics(&d))
             });
             match doc {
-                Ok(text) => {
-                    artifacts.push(TargetArtifactSet {
-                        target: name.to_owned(),
-                        entry: format!("main.{}", default_ext(name)),
-                        files: vec![ArtifactFile {
-                            path: format!("main.{}", default_ext(name)),
-                            content: ArtifactContent::Text(text.clone()),
-                        }],
-                    });
-                    outcomes.push(outcome_ok(name, "emit", elapsed_ms(t0)));
-                }
+                Ok(_) => outcomes.push(outcome_ok(name, "emit", elapsed_ms(t0))),
                 Err(msg) => outcomes.push(outcome_from_emit_err(name, "emit", msg, elapsed_ms(t0))),
             }
             continue;
@@ -373,7 +365,11 @@ pub(super) fn fan_out_hir_targets(
         };
         #[cfg(feature = "hir-fhir")]
         {
-            let res = if is_multi_file {
+            enum HirEmitOutput {
+                Artifact(TargetArtifactSet),
+                Bytes(Vec<u8>),
+            }
+            let res: Result<HirEmitOutput, String> = if is_multi_file {
                 let slot = if widen {
                     &mut mf_widen
                 } else {
@@ -390,7 +386,7 @@ pub(super) fn fan_out_hir_targets(
                                         input: EmitterInput::PackageDir(dir.path()),
                                         options: EmitterOptions::default(),
                                     })
-                                    .map(|p| p.bytes)
+                                    .map(|p| HirEmitOutput::Bytes(p.bytes))
                                     .map_err(|e| {
                                         String::from_utf8_lossy(&e.to_stderr_bytes()).into_owned()
                                     })
@@ -407,20 +403,57 @@ pub(super) fn fan_out_hir_targets(
                                     String::from_utf8_lossy(&e.to_stderr_bytes()).into_owned()
                                 })
                                 .and_then(|p| {
-                                    artifacts.push(parse_package_files_v1(&p.bytes, name)?);
-                                    Ok(Vec::new())
+                                    parse_package_files_v1(&p.bytes, name)
+                                        .map(HirEmitOutput::Artifact)
                                 })
                         } else {
                             let pair = (clone_pkg(pkg), arts.clone());
                             emitter
                                 .execute(EmitterRequest::emit_sealed_ir(&pair))
-                                .map(|p| p.bytes)
+                                .map(|p| HirEmitOutput::Bytes(p.bytes))
                                 .map_err(|e| {
                                     String::from_utf8_lossy(&e.to_stderr_bytes()).into_owned()
                                 })
                         }
                     }
                     Err(msg) => Err(msg.clone()),
+                }
+            } else if name == "stablehlo" {
+                #[cfg(feature = "device")]
+                {
+                    std::fs::read_to_string(canonical_entry)
+                        .map_err(|e| format!("cannot read AIR source: {e}"))
+                        .and_then(|source| {
+                            radix::services::emit_portable_air_document(
+                                &entry_str,
+                                &source,
+                                cfg.clone(),
+                            )
+                            .map_err(|d| d.join("\n"))
+                        })
+                        .and_then(|air| {
+                            emitter
+                                .execute(EmitterRequest {
+                                    verb: EmitterVerb::Emit,
+                                    input: EmitterInput::Document(&air.text),
+                                    options: EmitterOptions::default(),
+                                })
+                                .map(|p| HirEmitOutput::Bytes(p.bytes))
+                                .map_err(|e| {
+                                    String::from_utf8_lossy(&e.to_stderr_bytes()).into_owned()
+                                })
+                        })
+                }
+                #[cfg(not(feature = "device"))]
+                {
+                    outcomes.push(outcome_fail(
+                        name,
+                        "emit",
+                        Some(RefusalClass::Never),
+                        "stablehlo emitter unavailable: built without `device` feature".to_owned(),
+                        elapsed_ms(t0),
+                    ));
+                    continue;
                 }
             } else if SINGLE_FILE_ONLY_HIR_TARGETS.contains(&name) || name == "wasm" {
                 let doc = doc_nowiden.get_or_insert_with(|| {
@@ -437,7 +470,7 @@ pub(super) fn fan_out_hir_targets(
                             input: EmitterInput::Document(text),
                             options: EmitterOptions::default(),
                         })
-                        .map(|p| p.bytes)
+                        .map(|p| HirEmitOutput::Bytes(p.bytes))
                         .map_err(|e| String::from_utf8_lossy(&e.to_stderr_bytes()).into_owned()),
                     Err(msg) => Err(msg.clone()),
                 }
@@ -456,38 +489,40 @@ pub(super) fn fan_out_hir_targets(
                 match art {
                     Ok(a) => emitter
                         .execute(EmitterRequest::emit_sealed_ir(a))
-                        .map(|p| p.bytes)
+                        .map(|p| HirEmitOutput::Bytes(p.bytes))
                         .map_err(|e| String::from_utf8_lossy(&e.to_stderr_bytes()).into_owned()),
                     Err(msg) => Err(msg.clone()),
                 }
             };
             match res {
-                Ok(bytes) => {
-                    if tier == Tier::Check && in_process_check::is_artifact_check_target(name) {
-                        outcomes.push(in_process_check::check_outcome(
-                            name,
-                            "check",
-                            in_process_check::verify_emitted_artifact(name, &bytes),
-                            elapsed_ms(t0),
-                        ));
-                    } else {
-                        if !bytes.is_empty() {
-                            let file = format!("main.{}", default_ext(name));
-                            let content = match String::from_utf8(bytes) {
-                                Ok(s) => ArtifactContent::Text(s),
-                                Err(e) => ArtifactContent::Bytes(e.into_bytes()),
-                            };
-                            artifacts.push(TargetArtifactSet {
-                                target: name.to_owned(),
-                                entry: file.clone(),
-                                files: vec![ArtifactFile {
-                                    path: file,
-                                    content,
-                                }],
-                            });
-                        }
-                        outcomes.push(outcome_ok(name, "emit", elapsed_ms(t0)));
-                    }
+                Ok(HirEmitOutput::Artifact(set)) => artifacts.push(set),
+                Ok(HirEmitOutput::Bytes(bytes))
+                    if tier == Tier::Check && in_process_check::is_artifact_check_target(name) =>
+                {
+                    outcomes.push(in_process_check::check_outcome(
+                        name,
+                        "check",
+                        in_process_check::verify_emitted_artifact(name, &bytes),
+                        elapsed_ms(t0),
+                    ));
+                }
+                Ok(HirEmitOutput::Bytes(bytes)) if bytes.is_empty() => {
+                    outcomes.push(outcome_ok(name, "emit", elapsed_ms(t0)));
+                }
+                Ok(HirEmitOutput::Bytes(bytes)) => {
+                    let file = format!("main.{}", default_ext(name));
+                    let content = match String::from_utf8(bytes) {
+                        Ok(s) => ArtifactContent::Text(s),
+                        Err(e) => ArtifactContent::Bytes(e.into_bytes()),
+                    };
+                    artifacts.push(TargetArtifactSet {
+                        target: name.to_owned(),
+                        entry: file.clone(),
+                        files: vec![ArtifactFile {
+                            path: file,
+                            content,
+                        }],
+                    });
                 }
                 Err(msg) => {
                     outcomes.push(outcome_from_emit_err(name, "emit", &msg, elapsed_ms(t0)))

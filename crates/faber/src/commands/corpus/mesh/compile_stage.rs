@@ -40,7 +40,16 @@ use std::time::Instant;
 pub(super) const BUILD_FILES_TARGETS: &[&str] = &["c", "ts", "go", "python"];
 /// Single-file-only Stage-2 / Document HIR emitters (`supports_package: false`).
 pub(super) const SINGLE_FILE_ONLY_HIR_TARGETS: &[&str] = &[
-    "wgsl", "basic", "fortran", "haskell", "odin", "pascal", "cobol", "evm", "blood",
+    "wgsl",
+    "basic",
+    "fortran",
+    "haskell",
+    "odin",
+    "pascal",
+    "cobol",
+    "evm",
+    "blood",
+    "stablehlo",
 ];
 
 /// Configuration passed into [`compile_case`].
@@ -225,6 +234,7 @@ pub(super) fn is_mir_or_below_target(target: &str) -> bool {
             | "metal"
             | "cuda"
             | "amd"
+            | "sexp"
     )
 }
 
@@ -285,20 +295,42 @@ pub(super) fn compile_case(
             ));
             continue;
         };
-        if matches!(
-            contract.applicability_on_device(&stage_cfg.device),
-            TargetApplicability::Applicable
-        ) {
-            applicable.push(contract);
+        match contract.applicability_on_device(&stage_cfg.device) {
+            TargetApplicability::Applicable => applicable.push(contract),
+            TargetApplicability::NotApplicable { reason } => outcomes.push(PreJudgedOutcome {
+                target: name.to_owned(),
+                ok: true,
+                phase: "not-applicable".to_owned(),
+                refusal_class: None,
+                refusal_feature: None,
+                diagnostics: reason.unwrap_or("not applicable").to_owned(),
+                timing_ms: 0,
+            }),
         }
     }
 
-    if applicable.is_empty()
-        || (entry.test_only
-            && applicable
-                .iter()
-                .all(|c| matches!(c.outcome, ResolvedOutcome::Pass)))
+    if entry.test_only
+        && applicable
+            .iter()
+            .all(|c| matches!(c.outcome, ResolvedOutcome::Pass))
     {
+        for c in applicable {
+            outcomes.push(PreJudgedOutcome {
+                target: c.target.clone(),
+                ok: true,
+                phase: "not-applicable".to_owned(),
+                refusal_class: None,
+                refusal_feature: None,
+                diagnostics: "test-only case".to_owned(),
+                timing_ms: 0,
+            });
+        }
+        return finish_case(
+            req, artifacts, outcomes, 0, 0, 0, 0, false, None, started, None,
+        );
+    }
+
+    if applicable.is_empty() {
         return finish_case(
             req, artifacts, outcomes, 0, 0, 0, 0, false, None, started, None,
         );
@@ -440,6 +472,24 @@ pub(super) fn compile_case(
         });
         shared_mir_lowerings = mir_count;
         dispatched_reanalyses += mir_counts.modules_analyzed;
+    }
+
+    // Defensively close any applicable target not routed into outcomes or artifacts.
+    for c in &applicable {
+        let handled = outcomes.iter().any(|o| o.target == c.target)
+            || artifacts.iter().any(|a| a.target == c.target);
+        if !handled {
+            outcomes.push(outcome_fail(
+                &c.target,
+                "emit",
+                Some(RefusalClass::Never),
+                format!(
+                    "{} emitter unavailable: unsupported in mesh compile stage",
+                    c.target
+                ),
+                0,
+            ));
+        }
     }
 
     finish_case(

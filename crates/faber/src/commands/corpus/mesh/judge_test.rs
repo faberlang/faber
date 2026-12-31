@@ -338,3 +338,26 @@ fn not_applicable_and_jsonl_case_and_summary_rows_match_schema() {
     assert_eq!(sum_json["failed"], 0);
     assert_eq!(sum_json["status"], "pass");
 }
+
+#[test]
+fn judge_pre_judged_respects_not_applicable_phase() {
+    let mut contract = base_contract("wgsl");
+    contract.outcome = ResolvedOutcome::Rejects;
+    contract.reject_tokens = vec!["E9999".to_owned()];
+    let outcome = PreJudgedOutcome {
+        target: "wgsl".to_owned(),
+        ok: true,
+        phase: "not-applicable".to_owned(),
+        refusal_class: None,
+        refusal_feature: None,
+        diagnostics: "single-file-only target on multi-file package".to_owned(),
+        timing_ms: 0,
+    };
+    let verdict = judge_pre_judged("case-na", None, &contract, Tier::Check, &outcome);
+    assert_eq!(verdict.status, CaseStatus::NotApplicable);
+    assert_eq!(verdict.phase, "not-applicable");
+    assert_eq!(
+        verdict.reason.as_deref(),
+        Some("single-file-only target on multi-file package")
+    );
+}

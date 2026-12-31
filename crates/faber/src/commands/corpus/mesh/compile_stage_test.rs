@@ -260,6 +260,14 @@ fn single_file_single_frontend_analysis_and_zero_reanalyses() {
     assert!(!compiled.cache_hit);
 
     for t in targets {
+        let in_outcomes = compiled.response.outcomes.iter().any(|o| o.target == t);
+        let in_artifacts = compiled.response.artifacts.iter().any(|a| a.target == t);
+        assert_ne!(
+            in_outcomes, in_artifacts,
+            "target {t} must appear in exactly one of outcomes ({in_outcomes}) or artifacts ({in_artifacts})"
+        );
+    }
+    for t in ["hir", "wasm", "basic", "mir", "clif-jit"] {
         let o = compiled
             .response
             .outcomes
@@ -267,6 +275,20 @@ fn single_file_single_frontend_analysis_and_zero_reanalyses() {
             .find(|o| o.target == t)
             .unwrap_or_else(|| panic!("missing outcome for {t}"));
         assert!(o.ok, "target {t} failed: {}", o.diagnostics);
+        assert!(
+            !compiled.response.artifacts.iter().any(|a| a.target == t),
+            "in-process target {t} must not also emit Stage-2 artifact"
+        );
+    }
+    for t in ["c", "python", "go", "rust", "swift", "ts", "wgsl"] {
+        assert!(
+            compiled.response.artifacts.iter().any(|a| a.target == t),
+            "Stage-2 target {t} missing artifact"
+        );
+        assert!(
+            !compiled.response.outcomes.iter().any(|o| o.target == t),
+            "Stage-2 target {t} must not emit premature outcome"
+        );
     }
 
     #[cfg(feature = "hir-fhir")]
@@ -349,16 +371,42 @@ fn multi_file_product_package_uses_build_files_and_marks_single_file_only_na() {
             .find(|a| a.target == t)
             .unwrap();
         assert_eq!(set.files.len(), 2, "{t}");
+        assert!(
+            !compiled.response.outcomes.iter().any(|o| o.target == t),
+            "Stage-2 target {t} must not emit premature outcome"
+        );
     }
     for t in ["rust", "swift"] {
         let call = calls_for(t).pop().unwrap();
         assert_eq!(call.verb, "emit", "{t}");
         assert_eq!(call.input_kind, "sealed_package", "{t}");
+        assert!(
+            compiled.response.artifacts.iter().any(|a| a.target == t),
+            "Stage-2 target {t} missing artifact"
+        );
+        assert!(
+            !compiled.response.outcomes.iter().any(|o| o.target == t),
+            "Stage-2 target {t} must not emit premature outcome"
+        );
     }
     let wasm_call = calls_for("wasm").pop().unwrap();
     assert_eq!(wasm_call.verb, "emit");
     assert_eq!(wasm_call.input_kind, "package_dir");
     assert!(wasm_call.has_package_json);
+    assert!(
+        compiled
+            .response
+            .outcomes
+            .iter()
+            .any(|o| o.target == "wasm")
+    );
+    assert!(
+        !compiled
+            .response
+            .artifacts
+            .iter()
+            .any(|a| a.target == "wasm")
+    );
 
     for t in ["wgsl", "basic", "roundtrip"] {
         let o = compiled
@@ -368,6 +416,7 @@ fn multi_file_product_package_uses_build_files_and_marks_single_file_only_na() {
             .find(|o| o.target == t)
             .unwrap();
         assert_eq!(o.phase, "not-applicable", "{t}");
+        assert!(!compiled.response.artifacts.iter().any(|a| a.target == t));
     }
 }
 
@@ -453,20 +502,31 @@ fn lir_and_kir_targets_always_emit_one_outcome_each() {
 
     assert_eq!(compiled.dispatched_reanalyses, 0);
     for t in targets {
-        let matches: Vec<_> = compiled
+        let out_count = compiled
             .response
             .outcomes
             .iter()
             .filter(|o| o.target == t)
-            .collect();
+            .count();
+        let art_count = compiled
+            .response
+            .artifacts
+            .iter()
+            .filter(|a| a.target == t)
+            .count();
         assert_eq!(
-            matches.len(),
+            out_count + art_count,
             1,
-            "expected exactly one outcome for target `{t}`, got {matches:?}"
+            "expected exactly one outcome or artifact for target `{t}`, got out={out_count} art={art_count}"
         );
         #[cfg(not(feature = "lir"))]
         if matches!(t, "lir" | "isa" | "llvm" | "wasm32") {
-            let o = matches[0];
+            let o = compiled
+                .response
+                .outcomes
+                .iter()
+                .find(|o| o.target == t)
+                .unwrap();
             assert!(!o.ok, "{t} should report unavailable without `lir` feature");
             assert_eq!(o.phase, "emit", "{t}");
             assert_eq!(o.refusal_class.as_deref(), Some("never"), "{t}");
@@ -478,7 +538,12 @@ fn lir_and_kir_targets_always_emit_one_outcome_each() {
         }
         #[cfg(not(feature = "kir"))]
         if matches!(t, "kir" | "metal" | "cuda" | "amd") {
-            let o = matches[0];
+            let o = compiled
+                .response
+                .outcomes
+                .iter()
+                .find(|o| o.target == t)
+                .unwrap();
             assert!(!o.ok, "{t} should report unavailable without `kir` feature");
             assert_eq!(o.phase, "emit", "{t}");
             assert_eq!(o.refusal_class.as_deref(), Some("never"), "{t}");
@@ -486,6 +551,106 @@ fn lir_and_kir_targets_always_emit_one_outcome_each() {
                 o.diagnostics.contains("without `kir` feature"),
                 "{t}: {}",
                 o.diagnostics
+            );
+        }
+    }
+}
+
+#[test]
+fn stage1_artifacts_dispatch_through_scheduler_to_stage2_workers() {
+    use crate::commands::corpus::mesh::protocol::{
+        MAX_WIRE_PAYLOAD_BYTES, RegisterRequest, TargetCapability, WorkerKind,
+        compile_worker_route, worker_route,
+    };
+    use crate::commands::corpus::mesh::scheduler::{
+        MeshScheduler, SchedulerAction, SchedulerConfig,
+    };
+    use std::time::Instant;
+
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_mock_emitters();
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("dispatch.fab");
+    fs::write(
+        &path,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    let signed _x ← 1\n}\n",
+    )
+    .unwrap();
+
+    for (tier, targets, expected_stage2) in [
+        (Tier::Check, vec!["hir", "python"], vec!["python"]),
+        (
+            Tier::Run,
+            vec!["hir", "python", "wasm"],
+            vec!["python", "wasm"],
+        ),
+    ] {
+        let set = manifest::load_single_manifest(&path, &targets)
+            .unwrap_or_else(|e| panic!("manifest load failed: {e}"));
+        let entry = set.cases[0].clone();
+        let target_names: Vec<String> = targets.iter().map(|s| (*s).to_owned()).collect();
+        let mut sched = MeshScheduler::new(
+            vec![entry.clone()],
+            SchedulerConfig::default_for(tier, target_names.clone(), 1),
+        );
+        sched.on_worker_registered(RegisterRequest {
+            protocol_version: crate::commands::corpus::mesh::protocol::PROTOCOL_VERSION,
+            worker_id: "c-1".to_owned(),
+            node_id: "1".to_owned(),
+            route: compile_worker_route("c-1"),
+            kind: WorkerKind::Compile,
+            slots: 2,
+            max_inflight_bytes: MAX_WIRE_PAYLOAD_BYTES as u64,
+            capabilities: Vec::new(),
+        });
+        sched.on_worker_registered(RegisterRequest {
+            protocol_version: crate::commands::corpus::mesh::protocol::PROTOCOL_VERSION,
+            worker_id: "t-1".to_owned(),
+            node_id: "2".to_owned(),
+            route: worker_route("t-1"),
+            kind: WorkerKind::Target,
+            slots: 4,
+            max_inflight_bytes: MAX_WIRE_PAYLOAD_BYTES as u64,
+            capabilities: expected_stage2
+                .iter()
+                .map(|t| TargetCapability {
+                    target: (*t).to_owned(),
+                    tiers: vec![tier],
+                    toolchain_id: "mock".to_owned(),
+                    max_payload_bytes: MAX_WIRE_PAYLOAD_BYTES as u64,
+                })
+                .collect(),
+        });
+        let now = Instant::now();
+        let actions = sched.poll_actions(now);
+        let (compile_req_id, compile_req) = actions
+            .into_iter()
+            .find_map(|a| match a {
+                SchedulerAction::DispatchCompile {
+                    req_id, request, ..
+                } => Some((req_id, request)),
+                _ => None,
+            })
+            .expect("expected DispatchCompile");
+        let compiled = compile_case(&compile_req, &entry, &CompileStageConfig::new("cpu"));
+        for t in &targets {
+            let in_o = compiled.response.outcomes.iter().any(|o| o.target == *t);
+            let in_a = compiled.response.artifacts.iter().any(|a| a.target == *t);
+            assert_ne!(in_o, in_a, "{tier:?} target {t} violated disjointness");
+        }
+        sched.on_compile_complete(compile_req_id, compiled.response);
+        let dispatched: Vec<String> = sched
+            .poll_actions(now)
+            .into_iter()
+            .filter_map(|a| match a {
+                SchedulerAction::DispatchTarget { target, .. } => Some(target),
+                _ => None,
+            })
+            .collect();
+        for t in expected_stage2 {
+            assert!(
+                dispatched.iter().any(|d| d == t),
+                "{tier:?}: expected DispatchTarget for `{t}`, got {dispatched:?}"
             );
         }
     }

@@ -217,6 +217,14 @@ pub(crate) fn judge_pre_judged(
             rc: None,
             rf: None,
         }
+    } else if o.phase == "not-applicable" {
+        Out {
+            st: CaseStatus::NotApplicable,
+            ph: "not-applicable".into(),
+            msg: (!o.diagnostics.is_empty()).then(|| o.diagnostics.clone()),
+            rc: None,
+            rf: None,
+        }
     } else {
         judge_compile(
             c,
