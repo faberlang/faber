@@ -496,6 +496,9 @@ pub struct DependentSpaceMetrics {
     pub capacity: Option<SpaceCount>,
     /// Exact admitted member count (respecting filters and inner filtered sources).
     pub cardinality: SpaceCardinality,
+    /// Number of candidate member steps enumerated while computing `cardinality`.
+    /// Zero when resolved in O(1) without enumerating candidates.
+    pub enumerated_steps: u128,
 }
 
 /// Failure while substituting or evaluating a [`DependentSpaceSpec`] at application.
@@ -771,11 +774,21 @@ impl DependentSpaceSpec {
             let domain = self.instantiate(value_bindings, types)?;
             let metrics: SpaceDomainMetrics = domain.metrics_with_budget(types, budget)?;
             let shape = metrics.shape.into_iter().collect();
+            let enumerated_steps = if domain.predicate.constant_bool(Some(types)).is_none() {
+                metrics
+                    .capacity
+                    .as_ref()
+                    .and_then(SpaceCount::to_u128)
+                    .unwrap_or(budget.saturating_add(1))
+            } else {
+                0
+            };
             return Ok(DependentSpaceMetrics {
                 rank: metrics.rank,
                 shape,
                 capacity: metrics.capacity,
                 cardinality: metrics.cardinality,
+                enumerated_steps,
             });
         }
 
@@ -807,6 +820,7 @@ impl DependentSpaceSpec {
             shape: None,
             capacity: None,
             cardinality,
+            enumerated_steps: steps,
         })
     }
 }

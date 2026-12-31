@@ -71,14 +71,18 @@ fn collect_apply_exprs_from_space(
         | HirSpaceExprKind::Refine { base: inner, .. } => {
             collect_apply_exprs_from_space(inner, out);
         }
-        HirSpaceExprKind::Mapping {
-            domain: left,
-            codomain: right,
-        }
-        | HirSpaceExprKind::Binder {
+        HirSpaceExprKind::Binder {
             domain: left,
             body: right,
             ..
+        } => {
+            out.insert((expr.span.start, expr.span.end), expr.clone());
+            collect_apply_exprs_from_space(left, out);
+            collect_apply_exprs_from_space(right, out);
+        }
+        HirSpaceExprKind::Mapping {
+            domain: left,
+            codomain: right,
         }
         | HirSpaceExprKind::Binary { left, right, .. }
         | HirSpaceExprKind::Relation { left, right } => {
@@ -541,7 +545,7 @@ impl TypeChecker<'_> {
         true
     }
 
-    fn resolve_family_spec_from_hir(
+    pub(super) fn resolve_family_spec_from_hir(
         &mut self,
         expr: &HirSpaceExpr,
         span: Span,

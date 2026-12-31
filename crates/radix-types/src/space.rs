@@ -422,7 +422,8 @@ impl SpaceAxisDomain {
                         | Err(
                             crate::space_mapping::MappingCountError::Specialize(_)
                             | crate::space_mapping::MappingCountError::Recursion
-                            | crate::space_mapping::MappingCountError::ExpressionLimit,
+                            | crate::space_mapping::MappingCountError::ExpressionLimit
+                            | crate::space_mapping::MappingCountError::BudgetExceeded,
                         ) => Ok(types.unspecified_shape()),
                         Err(
                             crate::space_mapping::MappingCountError::Arithmetic(err)
@@ -1560,6 +1561,59 @@ pub struct SpaceApplicationWitness {
     pub dependent_value_args: Vec<usize>,
     /// Checked local domain when independent of all value arguments (after generic specialization).
     pub constant_domain: Option<SpaceDomainSpec>,
+}
+
+/// Checked descriptor for a dependent sum (`∑ t ∈ B { F(t) }`) or dependent
+/// product / section (`∏ t ∈ B { F(t) }`) space expression (`#4425`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpaceBinderSpec {
+    /// Whether this binder is a dependent sum (`∑`) or product (`∏`).
+    pub op: radix_syntax::SpaceBinderOp,
+    /// Resolved base domain space reference (`B`).
+    pub domain: SpaceRef,
+    /// Resolved binder parameter identity (`t`).
+    pub binder_def_id: DefId,
+    /// Binder parameter name in the matching interner.
+    pub binder_name: LexSymbol,
+    /// Fiber domain reference (`F(t)` or constant `C`).
+    pub body: SpaceRef,
+    /// Resolved fiber classification (constant domain/ref, dependent family, or nested binder).
+    pub body_fiber: Option<SpaceBinderFiber>,
+    /// Source span `(start, end)` of the binder expression.
+    pub span: (u32, u32),
+}
+
+/// Resolved fiber descriptor for a dependent binder body (`#4425`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpaceBinderFiber {
+    /// Constant fiber space reference independent of the binder variable.
+    Constant(SpaceRef),
+    /// Family whose definition is provably independent of its value parameter.
+    ConstantDomain {
+        /// Canonical root family declaration identity.
+        root_def_id: DefId,
+        /// Pre-bound generic/size arguments accumulated through partial aliases.
+        generic_args: Vec<AppliedArg>,
+        /// Specialized local domain shared by all base points.
+        domain: SpaceDomainSpec,
+    },
+    /// Dependent family applied directly to the binder variable (`t`).
+    Family {
+        /// Canonical root family declaration identity.
+        root_def_id: DefId,
+        /// Pre-bound generic/size arguments accumulated through partial aliases.
+        generic_args: Vec<AppliedArg>,
+        /// Normalized dependent domain specification (already specialized for `generic_args`).
+        dependent_domain: Option<crate::space_dependent::DependentSpaceSpec>,
+        /// Value parameter definition receiving the binder point.
+        binder_param_def_id: Option<DefId>,
+        /// Value parameter index receiving the binder point.
+        binder_param_index: usize,
+        /// Value parameter type expected for the binder point.
+        binder_param_ty: TypeId,
+    },
+    /// Nested dependent binder body (`∑`/`∏` inside `∑`/`∏`).
+    Nested,
 }
 
 /// Explicit three-valued compatibility result for dependent space references.
@@ -6066,6 +6120,9 @@ impl TypeTable {
     /// Unknown or incompatible domains return `None` rather than granting containment.
     #[must_use]
     pub fn space_ref_subset(&self, source: &SpaceRef, destination: &SpaceRef) -> Option<bool> {
+        if self.space_refs_equal(source, destination) {
+            return Some(true);
+        }
         if let (SpaceRef::Apply { span: a_span, .. }, SpaceRef::Apply { span: b_span, .. }) =
             (source, destination)
         {
@@ -6077,9 +6134,6 @@ impl TypeTable {
         }
         if source.has_application() || destination.has_application() {
             return None;
-        }
-        if self.space_refs_equal(source, destination) {
-            return Some(true);
         }
         if let (Some((sl, sr)), Some((dl, dr))) = (
             self.direct_relation_endpoints(source),
@@ -6486,6 +6540,9 @@ impl TypeTable {
         self.space_domains.clone_from(&other.space_domains);
         self.space_mappings.clone_from(&other.space_mappings);
         self.space_relations.clone_from(&other.space_relations);
+        self.space_binders.clone_from(&other.space_binders);
+        self.space_binder_exprs
+            .clone_from(&other.space_binder_exprs);
         self.space_families.clone_from(&other.space_families);
         self.space_dependent_domains
             .clone_from(&other.space_dependent_domains);
@@ -6623,6 +6680,8 @@ impl TypeTable {
         !self.space_domains.is_empty()
             || !self.space_mappings.is_empty()
             || !self.space_relations.is_empty()
+            || !self.space_binders.is_empty()
+            || !self.space_binder_exprs.is_empty()
             || !self.space_families.is_empty()
             || !self.space_dependent_domains.is_empty()
             || !self.space_method_bodies.is_empty()
@@ -6635,6 +6694,62 @@ impl TypeTable {
         self.space_families.insert(id, spec);
         self.invalidate_equals_memo();
         self.invalidate_assignability_memo();
+    }
+
+    /// Register a checked dependent sum or product binder declaration (`#4425`).
+    pub fn register_space_binder(&mut self, id: DefId, spec: SpaceBinderSpec) {
+        collect_space_refinement_spans(&spec.domain, &mut self.reserved_space_refinements);
+        collect_space_refinement_spans(&spec.body, &mut self.reserved_space_refinements);
+        self.space_binders.insert(id, spec);
+        self.invalidate_equals_memo();
+        self.invalidate_assignability_memo();
+    }
+
+    /// Look up a declared dependent sum or product binder descriptor.
+    #[must_use]
+    pub fn space_binder(&self, id: DefId) -> Option<&SpaceBinderSpec> {
+        self.space_binders.get(&id)
+    }
+
+    /// Remove a declared dependent sum or product binder descriptor.
+    pub fn remove_space_binder(&mut self, id: DefId) -> Option<SpaceBinderSpec> {
+        let removed = self.space_binders.remove(&id);
+        self.invalidate_equals_memo();
+        self.invalidate_assignability_memo();
+        removed
+    }
+
+    /// Register an inline dependent binder anchor keyed by source span `(start, end)`.
+    pub fn register_space_binder_expr(&mut self, span: (u32, u32), spec: SpaceBinderSpec) {
+        self.has_family_applications = true;
+        collect_space_refinement_spans(&spec.domain, &mut self.reserved_space_refinements);
+        collect_space_refinement_spans(&spec.body, &mut self.reserved_space_refinements);
+        self.space_binder_exprs.insert(span, spec);
+        self.invalidate_equals_memo();
+        self.invalidate_assignability_memo();
+    }
+
+    /// Look up an inline dependent binder descriptor by source span.
+    #[must_use]
+    pub fn space_binder_expr(&self, span: (u32, u32)) -> Option<&SpaceBinderSpec> {
+        self.space_binder_exprs.get(&span)
+    }
+
+    /// Resolve a [`SpaceRef`] to its registered [`SpaceBinderSpec`], if it directly
+    /// denotes a dependent sum or product binder.
+    #[must_use]
+    pub fn resolve_space_binder_spec(&self, space: &SpaceRef) -> Option<&SpaceBinderSpec> {
+        match space {
+            SpaceRef::Named(id) => self.space_binders.get(id),
+            SpaceRef::Binder { span, .. } => self.space_binder_exprs.get(span),
+            _ => None,
+        }
+    }
+
+    /// Whether a reference directly denotes a declared or inline dependent binder.
+    #[must_use]
+    pub fn is_binder_ref(&self, space: &SpaceRef) -> bool {
+        self.resolve_space_binder_spec(space).is_some() || matches!(space, SpaceRef::Binder { .. })
     }
 
     /// Look up checked metadata for a space family or partial alias.

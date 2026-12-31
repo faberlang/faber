@@ -79,6 +79,9 @@ fn inspect_spaces(
             }
             Ok(Some(SpaceMemberCount::UnknownPredicate)) => "deferred predicate".to_owned(),
             Ok(None) => "unresolved domain or extent".to_owned(),
+            Err(radix_types::space_mapping::MappingCountError::BudgetExceeded) => {
+                "budget exceeded (exceeds count budget)".to_owned()
+            }
             Err(error) => format!("unavailable ({error:?})"),
         };
         writeln!(out, "{name}: {summary}")?;

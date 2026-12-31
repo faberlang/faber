@@ -8,8 +8,10 @@ use handroll::{FxHashMap, FxHashSet};
 use radix_lexer::Symbol;
 
 use crate::space::{
-    SpaceAxisDomain, SpaceCapacityError, SpaceCardinality, SpaceDomainSpec, SpacePredicateExpr,
-    SpaceSetError, SpaceSpecializeError, substitute_index_expr,
+    DensePosition, EXACT_COUNT_BUDGET, SpaceAxisDomain, SpaceAxisValue, SpaceBinderFiber,
+    SpaceBinderSpec, SpaceCapacityError, SpaceCardinality, SpaceCardinalityUnknownReason,
+    SpaceDomainSpec, SpacePointValue, SpacePredicateExpr, SpaceSetError, SpaceSpecializeError,
+    substitute_index_expr,
 };
 use crate::space_count::SpaceCount;
 use crate::space_expr::{SpaceExprArena, SpaceExprId, SpaceExprLimit, SpaceMemberCount};
@@ -36,8 +38,10 @@ pub fn numeric_count(
     types: &mut TypeTable,
 ) -> Result<SpaceCount, MappingNumericError> {
     let mut arena = SpaceExprArena::default();
-    let count =
-        member_count(space, types, &mut arena).map_err(|_| MappingNumericError::Unresolved)?;
+    let count = member_count(space, types, &mut arena).map_err(|err| match err {
+        MappingCountError::BudgetExceeded => MappingNumericError::BudgetExceeded,
+        _ => MappingNumericError::Unresolved,
+    })?;
     match count {
         Some(SpaceMemberCount::Exact(id)) if arena.is_concrete(id) => arena
             .materialize(id, NUMERIC_COUNT_BITS)
@@ -69,6 +73,8 @@ pub enum MappingCountError {
     Recursion,
     /// Symbolic expression resource limit reached.
     ExpressionLimit,
+    /// Enumerating fibers for a non-constant dependent binder exceeded the count budget.
+    BudgetExceeded,
 }
 
 /// The two point domains of a mapping after resolving named aliases and size arguments.
@@ -348,7 +354,22 @@ fn count_ref(
         return Ok(*cached);
     }
     let result = match space {
-        SpaceRef::Apply { .. } | SpaceRef::Binder { .. } => Ok(None),
+        SpaceRef::Apply { .. } => Ok(None),
+        SpaceRef::Binder { span, .. } => match types.space_binder_expr(*span).cloned() {
+            Some(spec) => count_binder(&spec, types, arena, active, overlay, memo, depth + 1),
+            None => Ok(None),
+        },
+        SpaceRef::Named(id) if types.space_binder(*id).is_some() => {
+            let Some(spec) = types.space_binder(*id).cloned() else {
+                return Ok(None);
+            };
+            if !active.insert(*id) {
+                return Err(MappingCountError::Recursion);
+            }
+            let result = count_binder(&spec, types, arena, active, overlay, memo, depth + 1);
+            active.remove(id);
+            result
+        }
         SpaceRef::Relation { left, right } => {
             count_relation(left, right, types, arena, active, overlay, memo, depth + 1)
         }
@@ -500,6 +521,186 @@ fn count_ref(
         memo.insert(space.clone(), value);
     }
     result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn count_binder(
+    spec: &SpaceBinderSpec,
+    types: &mut TypeTable,
+    arena: &mut SpaceExprArena,
+    active: &mut FxHashSet<DefId>,
+    overlay: &FxHashMap<(u32, u32), SpacePredicateExpr>,
+    memo: &mut FxHashMap<SpaceRef, Option<SpaceMemberCount>>,
+    depth: usize,
+) -> Result<Option<SpaceMemberCount>, MappingCountError> {
+    if depth >= 128 {
+        return Err(MappingCountError::Recursion);
+    }
+    let Some(base_count) = count_ref(&spec.domain, types, arena, active, overlay, memo, depth)?
+    else {
+        return Ok(None);
+    };
+    let Some(body_fiber) = &spec.body_fiber else {
+        return Ok(None);
+    };
+    match body_fiber {
+        SpaceBinderFiber::Constant(fiber_ref) => {
+            let Some(fiber_count) =
+                count_ref(fiber_ref, types, arena, active, overlay, memo, depth)?
+            else {
+                // Empty base still determines constant sum (0) and constant product (1).
+                return if matches!(base_count, SpaceMemberCount::Exact(b) if arena.materialize(b, 1) == Some(SpaceCount::ZERO))
+                {
+                    let val = match spec.op {
+                        radix_syntax::SpaceBinderOp::Sum => SpaceCount::ZERO,
+                        radix_syntax::SpaceBinderOp::Product => SpaceCount::ONE,
+                    };
+                    Ok(Some(SpaceMemberCount::Exact(arena.constant(val)?)))
+                } else {
+                    Ok(None)
+                };
+            };
+            Ok(Some(arena.constant_dependent_count(
+                spec.op,
+                base_count,
+                fiber_count,
+            )?))
+        }
+        SpaceBinderFiber::ConstantDomain { domain, .. } => {
+            let Some(fiber_count) =
+                count_domain_inner(domain, types, arena, active, overlay, memo, depth)?
+            else {
+                return if matches!(base_count, SpaceMemberCount::Exact(b) if arena.materialize(b, 1) == Some(SpaceCount::ZERO))
+                {
+                    let val = match spec.op {
+                        radix_syntax::SpaceBinderOp::Sum => SpaceCount::ZERO,
+                        radix_syntax::SpaceBinderOp::Product => SpaceCount::ONE,
+                    };
+                    Ok(Some(SpaceMemberCount::Exact(arena.constant(val)?)))
+                } else {
+                    Ok(None)
+                };
+            };
+            Ok(Some(arena.constant_dependent_count(
+                spec.op,
+                base_count,
+                fiber_count,
+            )?))
+        }
+        SpaceBinderFiber::Family {
+            dependent_domain,
+            binder_param_def_id,
+            ..
+        } => {
+            match base_count {
+                SpaceMemberCount::UnknownPredicate => {
+                    return Ok(Some(SpaceMemberCount::UnknownPredicate));
+                }
+                SpaceMemberCount::Exact(id) if !arena.is_concrete(id) => {
+                    return Ok(None);
+                }
+                SpaceMemberCount::Exact(id) => {
+                    let Some(base_n) = arena.materialize(id, 64).and_then(|c| c.to_u128()) else {
+                        return Err(MappingCountError::BudgetExceeded);
+                    };
+                    if base_n == 0 {
+                        let empty_val = match spec.op {
+                            radix_syntax::SpaceBinderOp::Sum => SpaceCount::ZERO,
+                            radix_syntax::SpaceBinderOp::Product => SpaceCount::ONE,
+                        };
+                        return Ok(Some(SpaceMemberCount::Exact(arena.constant(empty_val)?)));
+                    }
+                    if base_n > EXACT_COUNT_BUDGET {
+                        return Err(MappingCountError::BudgetExceeded);
+                    }
+                }
+            }
+            let Some(dep_spec) = dependent_domain else {
+                return Ok(None);
+            };
+            let Some(binder_param_def_id) = *binder_param_def_id else {
+                return Ok(None);
+            };
+            let Some(base_domain) = resolve_domain(&spec.domain, types, overlay, depth)? else {
+                return Ok(None);
+            };
+            let Some(capacity) = base_domain
+                .capacity(types)
+                .map_err(MappingCountError::Capacity)?
+            else {
+                return Ok(None);
+            };
+            let Some(total_pos) = capacity.to_u128() else {
+                return Err(MappingCountError::BudgetExceeded);
+            };
+            if total_pos > EXACT_COUNT_BUDGET {
+                return Err(MappingCountError::BudgetExceeded);
+            }
+            let admitted_points = {
+                let codec = base_domain
+                    .coordinate_codec(types)
+                    .map_err(|_| MappingCountError::ExpressionLimit)?;
+                let mut points = Vec::new();
+                for pos in 0..total_pos {
+                    let point = codec
+                        .decode_position(DensePosition(pos))
+                        .map_err(|_| MappingCountError::ExpressionLimit)?;
+                    if point.is_member {
+                        points.push(point.coordinates);
+                    }
+                }
+                points
+            };
+            if admitted_points.is_empty() {
+                let empty_val = match spec.op {
+                    radix_syntax::SpaceBinderOp::Sum => SpaceCount::ZERO,
+                    radix_syntax::SpaceBinderOp::Product => SpaceCount::ONE,
+                };
+                return Ok(Some(SpaceMemberCount::Exact(arena.constant(empty_val)?)));
+            }
+            let mut remaining = EXACT_COUNT_BUDGET.saturating_sub(total_pos);
+            let mut fibers = Vec::with_capacity(admitted_points.len());
+            for coordinates in admitted_points {
+                let mut env = FxHashMap::default();
+                env.insert(
+                    binder_param_def_id,
+                    SpaceAxisValue::Point(SpacePointValue {
+                        space: spec.domain.clone(),
+                        coordinates,
+                    }),
+                );
+                let metrics = dep_spec
+                    .metrics_with_values_and_budget(&env, types, remaining)
+                    .map_err(|_| MappingCountError::ExpressionLimit)?;
+                match metrics.cardinality {
+                    SpaceCardinality::Exact(count) => {
+                        // Charge actual enumerated candidate steps (capacity for filtered
+                        // rectangular fibers, step count for ragged domains) rather than
+                        // admitted cardinality alone.
+                        if metrics.enumerated_steps > remaining {
+                            return Err(MappingCountError::BudgetExceeded);
+                        }
+                        remaining = remaining.saturating_sub(metrics.enumerated_steps);
+                        fibers.push(SpaceMemberCount::Exact(arena.constant(count)?));
+                    }
+                    SpaceCardinality::Unknown {
+                        reason: SpaceCardinalityUnknownReason::BudgetExceeded { .. },
+                    } => {
+                        return Err(MappingCountError::BudgetExceeded);
+                    }
+                    SpaceCardinality::Unknown { .. } => {
+                        fibers.push(SpaceMemberCount::UnknownPredicate);
+                    }
+                }
+            }
+            let folded = match spec.op {
+                radix_syntax::SpaceBinderOp::Sum => arena.dependent_sum_count(&fibers)?,
+                radix_syntax::SpaceBinderOp::Product => arena.dependent_product_count(&fibers)?,
+            };
+            Ok(Some(folded))
+        }
+        SpaceBinderFiber::Nested => Ok(None),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

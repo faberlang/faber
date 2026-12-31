@@ -44,16 +44,12 @@ impl TypeChecker<'_> {
                 | HirSpaceExprKind::Specialize { base: inner, .. }
                 | HirSpaceExprKind::Refine { base: inner, .. } => partial(inner, families),
                 HirSpaceExprKind::Binary { left, right, .. }
-                | HirSpaceExprKind::Binder {
-                    domain: left,
-                    body: right,
-                    ..
-                }
                 | HirSpaceExprKind::Relation { left, right }
                 | HirSpaceExprKind::Mapping {
                     domain: left,
                     codomain: right,
                 } => partial(left, families) || partial(right, families),
+                HirSpaceExprKind::Binder { .. } => false,
                 _ => false,
             }
         }
@@ -558,6 +554,7 @@ impl TypeChecker<'_> {
             && self.types.space_dependent_domain(def_id).is_none()
             && self.types.space_mapping(def_id).is_none()
             && self.types.space_relation(def_id).is_none()
+            && self.types.space_binder(def_id).is_none()
             && self.types.space_family(def_id).is_none()
     }
 
@@ -762,10 +759,13 @@ impl TypeChecker<'_> {
         }
         let type_params = space.type_params.clone();
         let space_name = space.name;
-        // Dependent sum and product binders are retained for declaration and
-        // round-trip fidelity; typing, count evaluation, and lowering are
-        // deferred to #4425–#4427.
         if hir_contains_binder(derived) {
+            self.with_space_member_scope(&type_params, |tc| {
+                tc.validate_numeric_type_param_defaults(&type_params);
+                if let Some(spec) = tc.check_binder_expr(derived) {
+                    tc.types.register_space_binder(space_def_id, spec);
+                }
+            });
             return true;
         }
         self.with_space_member_scope(&type_params, |tc| {
@@ -809,6 +809,8 @@ impl TypeChecker<'_> {
                         && self.types.space_domain(*def_id).is_none()
                         && self.types.space_mapping(*def_id).is_none()
                         && self.types.space_relation(*def_id).is_none()
+                        && self.types.space_binder(*def_id).is_none()
+                        && self.types.space_family(*def_id).is_none()
                 })
             }
             HirSpaceExprKind::Named { def_id: None, .. } => true,
@@ -886,6 +888,127 @@ impl TypeChecker<'_> {
                 None
             }
         }
+    }
+
+    fn check_binder_expr(
+        &mut self,
+        expr: &mut HirSpaceExpr,
+    ) -> Option<radix_types::SpaceBinderSpec> {
+        let expr_span = (expr.span.start, expr.span.end);
+        let HirSpaceExprKind::Binder {
+            op,
+            binder_def_id,
+            binder,
+            domain,
+            body,
+            ..
+        } = &mut expr.kind
+        else {
+            return None;
+        };
+        let op = *op;
+        let binder_def_id = *binder_def_id;
+        let binder_name = *binder;
+        let domain_ref = hir_space_reference(domain)?;
+        self.validate_space_ref(&domain_ref, domain.span);
+        if matches!(&domain.kind, HirSpaceExprKind::Named { def_id: Some(id), .. } if self.family_spaces.contains(id))
+        {
+            return None;
+        }
+        let domain_point_ty = self.types.point(domain_ref.clone());
+        let body_ref = hir_space_reference(body)?;
+        let body_fiber = match &mut body.kind {
+            HirSpaceExprKind::Apply { base, args } => {
+                let empty = FxHashSet::default();
+                let Some(family_spec) = self.resolve_family_spec_from_hir(base, body.span, &empty)
+                else {
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        DiagnosticId::SpaceFamilyWitnessMismatch,
+                        body.span,
+                    );
+                    return None;
+                };
+                if !family_spec.params.is_empty() || args.len() != family_spec.value_params.len() {
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        DiagnosticId::SpaceFamilyWitnessMismatch,
+                        body.span,
+                    );
+                    return None;
+                }
+                if args.len() == 1
+                    && let HirExpressionKind::Path(arg_def) = args[0].kind
+                    && arg_def == binder_def_id
+                {
+                    let expected_param = &family_spec.value_params[0];
+                    if !self.types.is_assignable(domain_point_ty, expected_param.ty) {
+                        self.error_id(
+                            SemanticErrorKind::TypeMismatch,
+                            DiagnosticId::SpaceFamilyWitnessMismatch,
+                            args[0].span,
+                        );
+                        return None;
+                    }
+                    if let Some(const_domain) = family_spec.constant_domain {
+                        Some(radix_types::SpaceBinderFiber::ConstantDomain {
+                            root_def_id: family_spec.root_def_id,
+                            generic_args: family_spec.partial_args,
+                            domain: const_domain,
+                        })
+                    } else {
+                        Some(radix_types::SpaceBinderFiber::Family {
+                            root_def_id: family_spec.root_def_id,
+                            generic_args: family_spec.partial_args,
+                            dependent_domain: family_spec.dependent_domain,
+                            binder_param_def_id: Some(expected_param.def_id),
+                            binder_param_index: 0,
+                            binder_param_ty: expected_param.ty,
+                        })
+                    }
+                } else {
+                    let references_binder = args
+                        .iter()
+                        .any(|arg| matches!(arg.kind, HirExpressionKind::Path(def) if def == binder_def_id));
+                    if references_binder {
+                        self.error_id(
+                            SemanticErrorKind::TypeMismatch,
+                            DiagnosticId::SpaceBinderLiveUnsupported,
+                            body.span,
+                        );
+                        return None;
+                    }
+                    self.validate_space_ref(&body_ref, body.span);
+                    Some(radix_types::SpaceBinderFiber::Constant(body_ref.clone()))
+                }
+            }
+            HirSpaceExprKind::Binder { .. } => {
+                let _ = self.check_binder_expr(body)?;
+                Some(radix_types::SpaceBinderFiber::Nested)
+            }
+            _ => {
+                if matches!(&body.kind, HirSpaceExprKind::Named { def_id: Some(id), .. } if self.family_spaces.contains(id))
+                {
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        DiagnosticId::SpaceFamilyPartial,
+                        body.span,
+                    );
+                    return None;
+                }
+                self.validate_space_ref(&body_ref, body.span);
+                Some(radix_types::SpaceBinderFiber::Constant(body_ref.clone()))
+            }
+        };
+        Some(radix_types::SpaceBinderSpec {
+            op,
+            domain: domain_ref,
+            binder_def_id,
+            binder_name,
+            body: body_ref,
+            body_fiber,
+            span: expr_span,
+        })
     }
 
     fn check_mapping_operand(&mut self, expr: &mut HirSpaceExpr) -> Option<SpaceRef> {
@@ -1102,6 +1225,29 @@ impl TypeChecker<'_> {
         } = space_ref
         {
             self.validate_space_application_ref(base, *app_span, span);
+            return;
+        }
+        if let SpaceRef::Binder {
+            span: binder_span, ..
+        } = space_ref
+        {
+            if self.types.space_binder_expr(*binder_span).is_some() {
+                return;
+            }
+            if let Some(mut authored) = self
+                .presentation
+                .authored_space_exprs_by_span
+                .get(binder_span)
+                .cloned()
+                && let Some(spec) = self.check_binder_expr(&mut authored)
+            {
+                self.types.register_space_binder_expr(*binder_span, spec);
+            }
+            return;
+        }
+        if let SpaceRef::Named(id) = space_ref
+            && self.types.space_binder(*id).is_some()
+        {
             return;
         }
         fn contains_mapping(space: &SpaceRef, types: &TypeTable) -> bool {

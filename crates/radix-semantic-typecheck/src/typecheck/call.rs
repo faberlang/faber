@@ -176,6 +176,148 @@ impl TypeChecker<'_> {
         Some(self.check_instantiated_call_marked(&sig, &[], args, span, expected, None))
     }
 
+    /// Type a dependent product section application (`s(t)` yields `point<Fiber(t)>`).
+    /// Dependent sums are tagged pairs and cannot be called as sections.
+    fn check_section_point_call(
+        &mut self,
+        space: &radix_types::SpaceRef,
+        explicit_type_args: &[TypeId],
+        args: &mut [HirCallArg],
+        span: radix_lexer::Span,
+    ) -> Option<TypeId> {
+        let spec = self.types.resolve_space_binder_spec(space).cloned()?;
+        if spec.op != radix_syntax::SpaceBinderOp::Product {
+            self.typecheck_call_arg_exprs(args);
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SpaceBinderLiveUnsupported,
+                span,
+            );
+            return Some(self.error_type);
+        }
+        if self.reject_explicit_type_args_on_dynamic_callee(
+            explicit_type_args,
+            args,
+            span,
+            radix_diagnostics::DiagnosticId::CalleeTypeArgsUnsupported,
+        ) {
+            return Some(self.error_type);
+        }
+        let domain_ty = self.types.point(spec.domain.clone());
+        let unit = self.types.primitive(Primitive::Void);
+        let sig = FuncSig {
+            type_params: Vec::new(),
+            params: vec![ParamType {
+                ty: domain_ty,
+                mode: SemanticParamMode::Owned,
+                optional: false,
+                sponte: false,
+            }],
+            ret: unit,
+            err: None,
+            is_async: false,
+            is_generator: false,
+            is_capturing: false,
+            is_pure: true,
+            is_readonly: true,
+            is_static: false,
+        };
+        let checked = self.check_instantiated_call_marked(&sig, &[], args, span, None, None);
+        if checked == self.error_type || args.len() != 1 {
+            return Some(self.error_type);
+        }
+        let Some(body_fiber) = spec.body_fiber else {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SpaceBinderLiveUnsupported,
+                span,
+            );
+            return Some(self.error_type);
+        };
+        match body_fiber {
+            radix_types::SpaceBinderFiber::Constant(fiber_ref) => Some(self.types.point(fiber_ref)),
+            radix_types::SpaceBinderFiber::ConstantDomain {
+                root_def_id,
+                generic_args,
+                domain,
+            } => {
+                let app_span = (span.start, span.end);
+                self.types.register_space_application(
+                    app_span,
+                    radix_types::SpaceApplicationWitness {
+                        root_def_id,
+                        generic_args,
+                        value_args: Vec::new(),
+                        dependent_value_args: Vec::new(),
+                        constant_domain: Some(domain),
+                    },
+                );
+                Some(self.types.point(radix_types::SpaceRef::Apply {
+                    base: Box::new(radix_types::SpaceRef::Named(root_def_id)),
+                    span: app_span,
+                }))
+            }
+            radix_types::SpaceBinderFiber::Family {
+                root_def_id,
+                generic_args,
+                binder_param_index,
+                ..
+            } => {
+                let arg_expr = &args[0].expr;
+                let HirExpressionKind::Path(arg_def) = arg_expr.kind else {
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::SpaceFamilyWitnessMismatch,
+                        arg_expr.span,
+                    );
+                    return Some(self.error_type);
+                };
+                let Some(binding) = self.lookup_binding(arg_def) else {
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::SpaceFamilyWitnessMismatch,
+                        arg_expr.span,
+                    );
+                    return Some(self.error_type);
+                };
+                if binding.mutable {
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::SpaceFamilyWitnessMismatch,
+                        arg_expr.span,
+                    );
+                    return Some(self.error_type);
+                }
+                let app_span = (span.start, span.end);
+                self.types.register_space_application(
+                    app_span,
+                    radix_types::SpaceApplicationWitness {
+                        root_def_id,
+                        generic_args,
+                        value_args: vec![radix_types::SpaceWitnessArg {
+                            def_id: arg_def,
+                            ty: binding.ty,
+                        }],
+                        dependent_value_args: vec![binder_param_index],
+                        constant_domain: None,
+                    },
+                );
+                Some(self.types.point(radix_types::SpaceRef::Apply {
+                    base: Box::new(radix_types::SpaceRef::Named(root_def_id)),
+                    span: app_span,
+                }))
+            }
+            radix_types::SpaceBinderFiber::Nested => {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::SpaceBinderLiveUnsupported,
+                    span,
+                );
+                Some(self.error_type)
+            }
+        }
+    }
+
     /// Type a finite mapping or relation point as an application, without changing its HIR call form.
     fn check_mapping_point_call(
         &mut self,
@@ -190,6 +332,10 @@ impl TypeChecker<'_> {
         let Type::Point(space) = self.types.get(payload).clone() else {
             return None;
         };
+        if let Some(result) = self.check_section_point_call(&space, explicit_type_args, args, span)
+        {
+            return Some(result);
+        }
         if let Some(result) =
             self.check_relation_point_call(&space, explicit_type_args, args, span, expected)
         {
