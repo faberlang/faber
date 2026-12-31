@@ -990,7 +990,7 @@ fn param_has_default_changes_semantic_digest() {
 
 #[test]
 fn space_semantic_digest_invalidates_on_axis_method_order_and_derived_changes() {
-    use radix_semantic::file_interface::{
+    use radix_semantic_core::file_interface::{
         InterfaceSpaceAxis, InterfaceSpaceExport, InterfaceSpaceMethod,
     };
 
@@ -1068,7 +1068,7 @@ fn space_semantic_digest_invalidates_on_axis_method_order_and_derived_changes() 
 
 #[test]
 fn space_method_size_bindings_roundtrip_and_change_digest() {
-    use radix_semantic::file_interface::{
+    use radix_semantic_core::file_interface::{
         InterfaceIndexSnapshot, InterfaceSpaceAxisValue, InterfaceSpaceDomain,
         InterfaceSpaceDomainMethod, InterfaceSpaceExport, InterfaceSpacePredicateExpr,
     };
@@ -1149,7 +1149,7 @@ fn space_method_size_bindings_roundtrip_and_change_digest() {
 
 #[test]
 fn mapping_operands_survive_summary_and_change_digest() {
-    use radix_semantic::file_interface::{
+    use radix_semantic_core::file_interface::{
         InterfaceNominalKind, InterfaceNominalType, InterfaceSpaceExport, InterfaceSpaceMapping,
         InterfaceSpaceRef,
     };
@@ -1157,11 +1157,13 @@ fn mapping_operands_survive_summary_and_change_digest() {
         InterfaceSpaceRef::Named(InterfaceNominalType {
             kind: InterfaceNominalKind::Space,
             name: name.into(),
-            identity: Some(radix_semantic::file_interface::InterfaceLibraryIdentity {
-                provider: "spaces".into(),
-                package: None,
-                module_path: vec!["grid".into()],
-            }),
+            identity: Some(
+                radix_semantic_core::file_interface::InterfaceLibraryIdentity {
+                    provider: "spaces".into(),
+                    package: None,
+                    module_path: vec!["grid".into()],
+                },
+            ),
             kind_guessed: false,
         })
     };

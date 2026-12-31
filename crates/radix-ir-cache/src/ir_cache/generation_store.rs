@@ -1480,10 +1480,7 @@ impl GenerationStore {
         }
     }
 
-    pub(crate) fn acquire_commit_lock(
-        &self,
-        canonical_root: &Path,
-    ) -> Result<File, GenerationStoreError> {
+    pub fn acquire_commit_lock(&self, canonical_root: &Path) -> Result<File, GenerationStoreError> {
         let lock_path = self.commit_lock_path();
         let expected_canonical = canonical_root.join(COMMIT_LOCK_FILE_NAME);
         let prior_meta = match fs::symlink_metadata(&lock_path) {

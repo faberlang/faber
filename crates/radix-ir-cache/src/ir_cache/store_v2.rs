@@ -1026,7 +1026,8 @@ impl V2StoreError {
         }
     }
 
-    pub(super) fn from_maintenance_error(error: MaintenanceError) -> Self {
+    #[doc(hidden)]
+    pub fn from_maintenance_error(error: MaintenanceError) -> Self {
         match error {
             MaintenanceError::GenerationStore(err) => Self::from_generation_error(err),
             MaintenanceError::BlobStore(err) => Self::BlobStore(err),
@@ -3639,7 +3640,8 @@ fn acquire_exclusive_with_retry(file: &File, lock_path: &Path) -> Result<(), V2S
 
 /// Classify a non-contention OS advisory locking error so callers fail closed and bypass caching
 /// when reliable OS locking is unavailable.
-pub(super) fn classify_lock_error(
+#[doc(hidden)]
+pub fn classify_lock_error(
     lock_path: &Path,
     label: &'static str,
     error: &io::Error,
@@ -3715,7 +3717,3 @@ fn write_head_v2_file(
     guard.disarm();
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "store_v2_test.rs"]
-mod store_v2_test;

@@ -33,7 +33,7 @@ use radix_module::driver::{
 };
 use radix_module::locale::LocalePack;
 use radix_module::syntax::DiagnosticDirectiveLevel;
-use radix_semantic::ScopedPolicyDirective;
+use radix_semantic_core::ScopedPolicyDirective;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -2416,7 +2416,3 @@ fn hash_opt_u32(hasher: &mut handroll::Sha256, value: Option<u32>) {
         None => hasher.update(&[0]),
     }
 }
-
-#[cfg(test)]
-#[path = "diagnostic_replay_test.rs"]
-mod diagnostic_replay_test;

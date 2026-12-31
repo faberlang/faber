@@ -42,7 +42,7 @@ const INPUT_FINGERPRINT_DOMAIN_V1: &[u8] = b"faber.ir-cache.input-fingerprint.v1
 const NORMA_IDENTITY_DOMAIN_V1: &[u8] = b"faber.ir-cache.norma-identity.v1\0";
 const LOCKED_PROVIDER_ROOT_DOMAIN_V1: &[u8] = b"faber.ir-cache.locked-provider-root.v1\0";
 const TARGET_DIR_NAME: &str = "target";
-pub(super) const EXTERNAL_TEMPLATE_ROOT: &str = "<external>";
+pub const EXTERNAL_TEMPLATE_ROOT: &str = "<external>";
 const LOCKED_ROOT_LABEL: &str = "locked";
 const LIBRARY_HOME_EXPLICIT_LABEL: &str = "library_home:explicit";
 const LIBRARY_HOME_MANAGED_LABEL: &str = "library_home:managed";
@@ -1323,7 +1323,6 @@ fn collect_dir_source_digests(
                     maximum: MAX_PACKAGE_SOURCE_FILES as u64,
                 });
             }
-            #[cfg(test)]
             crate::read_observer::record(crate::read_observer::Kind::Fingerprint, &path);
             let bytes = fs::read(&path).map_err(|error| InputFingerprintError::Io {
                 path: normalize_display_path(&path),
@@ -1419,7 +1418,8 @@ fn capture_templates(
     Ok(out)
 }
 
-pub(super) fn capture_search_roots(resolver: &LibraryResolver) -> Vec<LibrarySearchRootSnapshot> {
+#[doc(hidden)]
+pub fn capture_search_roots(resolver: &LibraryResolver) -> Vec<LibrarySearchRootSnapshot> {
     let mut roots = Vec::new();
     let locked = resolver.locked_packages();
     if !locked.is_empty() {
@@ -1856,7 +1856,6 @@ fn capture_imports_and_libraries(
     while let Some((provider, root_path, lib_sources)) = pending_library_scans.pop_front() {
         for rel_path in lib_sources {
             let file_abs = normalize_path(&root_path.join(&rel_path));
-            #[cfg(test)]
             crate::read_observer::record(crate::read_observer::Kind::Fingerprint, &file_abs);
             let bytes = fs::read(&file_abs).map_err(|error| InputFingerprintError::Io {
                 path: normalize_display_path(&file_abs),
@@ -2246,7 +2245,8 @@ pub(super) fn locate_library_resolution_source(
     (rank, label, candidate)
 }
 
-fn locate_library_resolution_with_home(
+#[doc(hidden)]
+pub fn locate_library_resolution_with_home(
     provider: &str,
     search_roots: &[LibrarySearchRootSnapshot],
     negative_lookups: &mut BTreeMap<String, NegativeLookupRecord>,
@@ -2293,7 +2293,8 @@ fn locate_library_resolution_with_home(
     (search_roots.len(), "unknown".to_owned(), None, None)
 }
 
-pub(super) fn record_all_library_absent_slots(
+#[doc(hidden)]
+pub fn record_all_library_absent_slots(
     provider: &str,
     search_roots: &[LibrarySearchRootSnapshot],
     negative_lookups: &mut BTreeMap<String, NegativeLookupRecord>,
@@ -2700,7 +2701,6 @@ fn diff_imports(
 }
 
 fn hash_file_bytes(path: &Path) -> Result<Sha256Hex, InputFingerprintError> {
-    #[cfg(test)]
     crate::read_observer::record(crate::read_observer::Kind::Fingerprint, path);
     let bytes = fs::read(path).map_err(|error| InputFingerprintError::Io {
         path: normalize_display_path(path),
@@ -2782,7 +2782,3 @@ pub(super) fn hash_str_set(hasher: &mut handroll::Sha256, set: &BTreeSet<String>
         hash_len_prefixed_str(hasher, item);
     }
 }
-
-#[cfg(test)]
-#[path = "input_fingerprint_test.rs"]
-mod input_fingerprint_test;

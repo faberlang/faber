@@ -3264,7 +3264,3 @@ fn compare_surface_maps(
         }
     }
 }
-
-#[cfg(test)]
-#[path = "import_contract_test.rs"]
-mod import_contract_test;

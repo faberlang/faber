@@ -1298,7 +1298,3 @@ fn diff_extra_facts(
         }
     }
 }
-
-#[cfg(test)]
-#[path = "exact_hit_test.rs"]
-mod exact_hit_test;

@@ -7,6 +7,7 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 faber-leaf-routes = { path = "../faber-leaf-routes" }
+radix-ir-cache = { path = "../radix-ir-cache", default-features = false }
 # Private compiler workspace (local org layout). Not published with this crate.
 # radix-program sits above the radix facade and composes its existing
 # single-unit analysis/codegen — never a second pipeline (package-api.md §5).
@@ -48,13 +49,11 @@ handroll = { path = "../handroll" }
 # RP5: the moved mir test-support summaries decode FMIR images (postcard wire
 # format); faber's package test suite consumes the summaries as a dependent.
 postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
-# IR cache v2 blob envelope compression (Q5): Zstd level 1 (default features
-# disabled to drop legacy/arrays/zdict_builder bloat).
-zstd = { version = "0.13", default-features = false }
 
 radix-hir-fhir = { path = "../radix-hir-fhir", optional = true }
 
 [dev-dependencies]
+zstd = { version = "0.13", default-features = false }
 radix-browser-compute = { path = "../radix-browser-compute" }
 radix-hir = { path = "../radix-hir" }
 wasmparser = "0.261"
@@ -94,17 +93,18 @@ full-targets = [
 package-mir = [
     "radix-module/mir-core",
     "radix-program-core/package-mir",
+    "radix-ir-cache/package-mir",
     "dep:radix-mir-fmir",
     "dep:radix-mir",
     "dep:radix-mir-lower",
     "dep:radix-mir-values",
 ]
 hir-faber = ["radix-module/hir-faber", "radix-program-core/hir-faber"]
-hir-fhir = ["radix-module/hir-fhir", "radix-program-core/hir-fhir", "dep:radix-hir-fhir"]
+hir-fhir = ["radix-module/hir-fhir", "radix-program-core/hir-fhir", "radix-ir-cache/hir-fhir", "dep:radix-hir-fhir"]
 mir-fmir = ["package-mir", "radix-module/mir-fmir"]
 mir-metal = ["radix-module/mir-metal"]
 mir-clif = ["package-mir", "radix-module/mir-clif", "radix-program-core/mir-clif", "dep:radix-mir-clif", "dep:radix-mir-values"]
-device = ["package-mir", "radix-module/device"]
+device = ["package-mir", "radix-module/device", "radix-ir-cache/device"]
 
 [lints]
 workspace = true
