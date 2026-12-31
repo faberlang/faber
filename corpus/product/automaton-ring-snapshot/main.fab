@@ -1,0 +1,140 @@
++++ toml
+[case]
+category = "package"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "./domain"
+import from "faber:console"
+
+fn bit_at_msb(unsigned bits, unsigned idx) → unsigned {
+    return (bits ⇒ (7 - idx)) ∧ 1
+}
+
+fn step_scalar(unsigned rule_bits, unsigned board_bits) → unsigned {
+    mut unsigned next ← 0
+
+    for exclusive 8 let i {
+        let unsigned left ← bit_at_msb(board_bits, (i + 7) % 8)
+        let unsigned center ← bit_at_msb(board_bits, i)
+        let unsigned right ← bit_at_msb(board_bits, (i + 1) % 8)
+        let unsigned pat ← left * 4 + center * 2 + right
+        let unsigned out_bit ← bit_at_msb(rule_bits, pat)
+        next ← next ∨ (out_bit ⇐ (7 - i))
+    }
+
+    return next
+}
+
+fn make_rule_buf(unsigned rule_ord) → tensor<u8, [256]> {
+    mut list<u8> flat ← []
+
+    for exclusive 256 let b {
+        let unsigned next_u ← step_scalar(rule_ord, b)
+        flat.append(next_u ↦ u8 ⊥ 0)
+    }
+
+    do {
+        return flat ↦ tensor<u8, [256]>
+    }
+    catch err {
+        panic "failed to build imported rule buffer"
+    }
+}
+
+fn copy_board_buf(tensor<u8, [256]> src) → tensor<u8, [256]> {
+    mut list<u8> flat ← []
+
+    for exclusive 256 let i {
+        let signed idx ← i ↦ signed ⊥ 0
+        flat.append(src[[idx]])
+    }
+
+    do {
+        return flat ↦ tensor<u8, [256]>
+    }
+    catch err {
+        panic "failed to copy imported board buffer"
+    }
+}
+
+fn verify_imported_snapshot_swap() → unsigned {
+    # Shift-left rule ordinal 85 (Wolfram 170): period 8 on an 8-cell ring.
+    # Note: `let` avoids W0026 because `tensor ↦ mut field<...>` currently does
+    # not enforce deep mutability tracking on the source tensor binding (tracked
+    # in docs/verification/automaton-ring-oracle.md).
+    let tensor<u8, [256]> buf_a ← make_rule_buf(85)
+    let tensor<u8, [256]> snap_buf ← copy_board_buf(buf_a)
+
+    # Mutate live buffer via imported field write helper.
+    do {
+        mut field<domain.BoardSlot, point<domain.Board>> live ←
+            buf_a ↦ field<domain.BoardSlot, point<domain.Board>>
+        domain.write_transition(mut live, domain.BoardSlot[1], domain.Board[99])
+        assert domain.read_transition(live, domain.BoardSlot[1]) ≡ 99
+    }
+    catch err {
+        panic "failed imported field mutation"
+    }
+
+    # Retained snapshot must still observe the pre-swap gen-1 value (Board[2]).
+    do {
+        let field<domain.BoardSlot, point<domain.Board>> snap ←
+            snap_buf ↦ field<domain.BoardSlot, point<domain.Board>>
+        assert domain.read_transition(snap, domain.BoardSlot[1]) ≡ 2
+        assert domain.read_transition(snap, domain.BoardSlot[128]) ≡ 1
+    }
+    catch err {
+        panic "failed imported snapshot check"
+    }
+
+    return 256
+}
+
+fn verify_imported_masked_bridge() → unsigned {
+    let record<values: tensor<unsigned, [8]>, valid: tensor<bool, [8]>> obs ←
+        map from domain.RingSample at [i] let p → unsigned {
+            return p.index
+        }
+
+    do {
+        let field<domain.RingSample, unsigned, via masked> mf ←
+            obs ↦ field<domain.RingSample, unsigned, via masked>
+        assert mf[domain.RingSample[0]] ≡ 0
+        assert mf[domain.RingSample[3]] ≡ 4
+    }
+    catch err {
+        panic "failed imported masked field check"
+    }
+
+    return domain.RingSample.length()
+}
+
+main {
+    let unsigned table_len ← verify_imported_snapshot_swap()
+    let unsigned sample_len ← verify_imported_masked_bridge()
+    console.out ⇇ "§ §\n"(table_len, sample_len)
+}
+
++++ text stdout
+256 7

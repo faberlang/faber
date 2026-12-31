@@ -1,0 +1,53 @@
++++ faber
+@ public
+space Cell {
+    axis unsigned index ∈ exclusive 8
+}
+
+@ public
+space Bit {
+    axis unsigned value ∈ exclusive 2
+}
+
+@ public
+space Nbhd {
+    axis unsigned pattern ∈ exclusive 8
+}
+
+@ public
+space Board = Cell → Bit
+
+@ public
+space Rule = Nbhd → Bit
+
+@ public
+space BoardSlot {
+    axis unsigned slot ∈ exclusive 256
+}
+
+@ public
+space RingSample {
+    axis unsigned index ∈ exclusive 8
+
+    without index ≡ 3
+}
+
+@ public
+fn board_ordinal_u8(point<Board> b) → u8 {
+    return b.ordinal() ↦ u8 ⊥ 0
+}
+
+@ public
+fn board_ordinal_unsigned(point<Board> b) → unsigned {
+    return b.ordinal() ↦ unsigned ⊥ 0
+}
+
+@ public
+fn read_transition(field<BoardSlot, point<Board>> table, point<BoardSlot> slot) → unsigned {
+    return board_ordinal_unsigned(table[slot])
+}
+
+@ public
+fn write_transition(mut field<BoardSlot, point<Board>> table, point<BoardSlot> slot, point<Board> next_board) → void {
+    table[slot] ← next_board
+}
