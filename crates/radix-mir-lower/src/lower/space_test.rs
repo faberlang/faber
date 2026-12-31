@@ -4415,19 +4415,173 @@ fn empty_view(tensor<f32, [0]> buf) → bool {
 }
 
 #[test]
-fn masked_field_access_stays_explicitly_refused_on_mir() {
+fn masked_field_observation_bridge_lowers_with_source_positions_and_eval_order() {
+    let source = r#"
+space Worker { axis u32 id ∈ [10, 20, 30] without id ≡ 20 }
+space Senior = Worker { without id ≡ 10 }
+fn recv(field<Worker, signed, via masked> op) → field<Worker, signed, via masked> { return op }
+fn recv_mut(mut field<Worker, signed, via masked> op) → mut field<Worker, signed, via masked> { return op }
+fn key_fn(point<Worker> p) → point<Worker> { return p }
+fn rhs_fn(signed v) → signed { return v }
+fn roundtrip(record<values: tensor<signed, [3]>, valid: tensor<bool, [3]>> obs) → record<values: tensor<signed, [3]>, valid: tensor<bool, [3]>> {
+    do {
+        let field<Worker, signed, via masked> mf ← obs ↦ field<Worker, signed, via masked>
+        return mf ↦ record<values: tensor<signed, [3]>, valid: tensor<bool, [3]>>
+    } catch err {
+        return obs
+    }
+}
+fn read_order(field<Worker, signed, via masked> op, point<Worker> p) → signed {
+    return recv(op)[key_fn(p)]
+}
+fn write_order(mut field<Worker, signed, via masked> op, point<Worker> p, signed v) {
+    recv_mut(mut op)[key_fn(p)] ← rhs_fn(v)
+}
+"#;
+    let unit = lower_source_to_mir(source);
+    let rt = find_mir_function(&unit, "roundtrip");
+    let has_convert = unit.validated.program().functions.iter().any(|f| {
+        f.blocks.iter().any(|b| {
+            b.statements.iter().any(|s| {
+                matches!(
+                    &s.kind,
+                    MirStatementKind::RuntimeCall { call, .. }
+                        if matches!(call.intrinsic, MirIntrinsic::Convert(_))
+                )
+            })
+        })
+    });
+    let has_try_call = rt
+        .blocks
+        .iter()
+        .any(|b| matches!(&b.terminator.kind, MirTerminatorKind::TryCall { .. }));
+    assert!(has_convert, "expected explicit masked field conversion in MIR");
+    assert!(
+        has_try_call,
+        "expected TryCall routing for checked masked field view inside catch"
+    );
+
+    let call_names = |func_name: &str| -> Vec<String> {
+        let func = find_mir_function(&unit, func_name);
+        let mut names = Vec::new();
+        let mut record_callee = |callee: &MirCallee| {
+            let target = match callee {
+                MirCallee::Function(id) => unit
+                    .validated
+                    .program()
+                    .functions
+                    .iter()
+                    .find(|f| f.id == *id),
+                MirCallee::Definition { source, .. } => unit
+                    .validated
+                    .program()
+                    .functions
+                    .iter()
+                    .find(|f| f.source == Some(*source)),
+                _ => None,
+            };
+            if let Some(sym) = target.and_then(|f| f.name) {
+                names.push(unit.interner.resolve(sym).to_owned());
+            }
+        };
+        let mut queue = std::collections::VecDeque::new();
+        if let Some(entry) = func.blocks.first() {
+            queue.push_back(entry.id);
+        }
+        let mut visited = std::collections::BTreeSet::new();
+        while let Some(block_id) = queue.pop_front() {
+            if !visited.insert(block_id) {
+                continue;
+            }
+            let Some(block) = func.blocks.iter().find(|b| b.id == block_id) else {
+                continue;
+            };
+            for stmt in &block.statements {
+                if let MirStatementKind::Call { callee, .. } = &stmt.kind {
+                    record_callee(callee);
+                }
+            }
+            match &block.terminator.kind {
+                MirTerminatorKind::TryCall { callee, ok_block, .. } => {
+                    record_callee(callee);
+                    queue.push_back(*ok_block);
+                }
+                MirTerminatorKind::Goto(next) => queue.push_back(*next),
+                MirTerminatorKind::Branch { then_block, else_block, .. } => {
+                    queue.push_back(*then_block);
+                    queue.push_back(*else_block);
+                }
+                _ => {}
+            }
+        }
+        names
+    };
+    assert_eq!(call_names("read_order"), vec!["recv", "key_fn"]);
+    assert_eq!(call_names("write_order"), vec!["recv_mut", "key_fn", "rhs_fn"]);
+}
+
+#[test]
+fn masked_field_subset_key_uses_parent_source_position() {
     let source = r#"
 space Worker { axis u32 id ∈ [10, 20, 30] }
-fn read_masked(field<Worker, f32, via masked> op, point<Worker> p) → f32 {
+space Senior = Worker { without id ≡ 20 }
+fn read_parent(field<Worker, signed, via masked> op) → signed {
+    let point<Senior> s ← Senior[1]
+    return op[s]
+}
+"#;
+    let unit = lower_source_to_mir(source);
+    let func = find_mir_function(&unit, "read_parent");
+    let has_parent_position_2 = func.blocks.iter().any(|b| {
+        b.statements.iter().any(|s| {
+            matches!(
+                &s.kind,
+                MirStatementKind::Construct { aggregate, .. }
+                    if aggregate.kind == MirAggregateKind::Array
+                        && matches!(
+                            &aggregate.fields,
+                            MirAggregateFields::Ordered(items)
+                                if matches!(
+                                    items.as_slice(),
+                                    [MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(2)))]
+                                )
+                        )
+            )
+        })
+    });
+    assert!(
+        has_parent_position_2,
+        "expected Senior[1] (id=30) to translate to parent masked source position [2], not local [1]"
+    );
+}
+
+#[test]
+fn device_masked_field_access_stays_refused_before_device_lowering() {
+    let source = r#"
+space Worker { axis u32 id ∈ [10, 20, 30] }
+@ kernel
+fn read_device(field<Worker, f32, via masked> op, point<Worker> p) → f32 {
     return op[p]
 }
 "#;
-    let err = try_lower_source_to_mir(source, crate::lower::MirLoweringOptions::default())
-        .expect_err("masked field lowering is out of scope until #4443");
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("en locale pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "parse failed: {:?}", parsed.errors);
+    let program = parsed.program.as_ref().expect("parsed program");
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
     assert!(
-        err.iter()
-            .any(|e| e.message.contains("masked domain-indexed field access")),
-        "expected explicit masked field refusal, got: {err:?}"
+        !analysis.success(),
+        "device kernel with masked field parameter must stay refused until #4458-#4460"
+    );
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::KernelExtentUnproven)),
+        "expected KernelExtentUnproven refusal, got: {:?}",
+        analysis.diagnostics
     );
 }
 

@@ -845,3 +845,226 @@ pub unsafe extern "C" fn __faber_clif_v1_compact_field_failure(arena: *const Are
         .unwrap_or("compact field backing validation failed");
     text_new(arena, message.as_bytes()) as i64
 }
+
+fn check_contiguous_row_major_strides(shape: &[i64], strides: &[isize]) -> bool {
+    if shape.len() != strides.len() {
+        return false;
+    }
+    let mut expected = 1_isize;
+    for (&dim, &stride) in shape.iter().rev().zip(strides.iter().rev()) {
+        if stride != expected {
+            return false;
+        }
+        let Ok(dim_isize) = isize::try_from(dim) else {
+            return false;
+        };
+        let Some(next) = expected.checked_mul(dim_isize) else {
+            return false;
+        };
+        expected = next;
+    }
+    true
+}
+
+fn check_dense_scalar_buffer(
+    tensor: &Tensor,
+    want_kind: DenseKind,
+    expected_len: usize,
+    elem_align: usize,
+) -> bool {
+    let Ok(cells) = tensor.cells.try_borrow() else {
+        return false;
+    };
+    match (want_kind, &*cells) {
+        (DenseKind::F32, Cells::F32(values, _)) => {
+            values.len() == expected_len && (values.as_ptr() as usize).is_multiple_of(elem_align)
+        }
+        (DenseKind::F64, Cells::F64(values, _)) => {
+            values.len() == expected_len && (values.as_ptr() as usize).is_multiple_of(elem_align)
+        }
+        (DenseKind::I32, Cells::I32(values, _)) => {
+            values.len() == expected_len && (values.as_ptr() as usize).is_multiple_of(elem_align)
+        }
+        (DenseKind::I64, Cells::I64(values, _)) => {
+            values.len() == expected_len && (values.as_ptr() as usize).is_multiple_of(elem_align)
+        }
+        (DenseKind::U8, Cells::U8(values, _)) => {
+            values.len() == expected_len && (values.as_ptr() as usize).is_multiple_of(elem_align)
+        }
+        (DenseKind::U32, Cells::U32(values, _)) => {
+            values.len() == expected_len && (values.as_ptr() as usize).is_multiple_of(elem_align)
+        }
+        (DenseKind::U64, Cells::U64(values)) => {
+            values.len() == expected_len && (values.as_ptr() as usize).is_multiple_of(elem_align)
+        }
+        (DenseKind::Bool, Cells::Bool(values, _)) => {
+            values.len() == expected_len
+                && (values.as_ptr() as usize).is_multiple_of(elem_align)
+                && values.iter().all(|&b| b <= 1)
+        }
+        _ => false,
+    }
+}
+
+/// Validate an observation record's `(values, valid)` dense scalar tensors for a
+/// zero-copy rectangular masked field view without allocating:
+/// `(values_handle, valid_handle, expected_kind, elem_bytes, elem_align, shape_ptr, shape_len, mask_ptr, mask_len) -> 1|0`.
+///
+/// # Safety
+///
+/// `arena` is live. When `shape_len > 0`, `shape_ptr` points to `shape_len` initialized
+/// `i64` words. When `mask_len > 0`, `mask_ptr` points to `mask_len` initialized bytes.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_validate_masked_field(
+    arena: *const Arena,
+    values_handle: i64,
+    valid_handle: i64,
+    expected_kind: i64,
+    elem_bytes: i64,
+    elem_align: i64,
+    shape_ptr: *const i64,
+    shape_len: i64,
+    mask_ptr: *const u8,
+    mask_len: i64,
+) -> i64 {
+    let fail = |msg: &'static str| -> i64 {
+        // SAFETY: live arena; failure message is consumed immediately on the zero branch.
+        unsafe { host(arena) }.masked_field_failure = Some(msg);
+        0
+    };
+    let Some(rank) = usize::try_from(shape_len).ok().filter(|&r| r > 0) else {
+        return fail("masked field rank must be at least 1");
+    };
+    if shape_ptr.is_null() {
+        return fail("masked field shape pointer is null");
+    }
+    // SAFETY: caller guarantees `shape_ptr` covers `rank` initialized `i64` words.
+    let expected_shape = unsafe { std::slice::from_raw_parts(shape_ptr, rank) };
+    let mut expected_capacity: usize = 1;
+    for &dim in expected_shape {
+        let Some(dim_usize) = usize::try_from(dim).ok() else {
+            return fail("masked field extent is negative or overflows host index range");
+        };
+        let Some(next) = expected_capacity.checked_mul(dim_usize) else {
+            return fail("masked field capacity overflows host index range");
+        };
+        expected_capacity = next;
+    }
+    let Some(elem_bytes_usize) = usize::try_from(elem_bytes).ok().filter(|&b| b > 0) else {
+        return fail("masked field element size is invalid");
+    };
+    let Some(elem_align_usize) = usize::try_from(elem_align)
+        .ok()
+        .filter(|&a| a.is_power_of_two())
+    else {
+        return fail("masked field element alignment is invalid");
+    };
+    let Some(total_bytes) = expected_capacity.checked_mul(elem_bytes_usize) else {
+        return fail("masked field byte count overflows");
+    };
+    if isize::try_from(total_bytes).is_err() {
+        return fail("masked field byte count overflows host address range");
+    }
+    let expected_mask_len = expected_capacity.div_ceil(8);
+    let Some(mask_len_usize) = usize::try_from(mask_len).ok() else {
+        return fail("masked field mask length is invalid");
+    };
+    if mask_len_usize != expected_mask_len {
+        return fail("masked field mask length mismatch");
+    }
+    let expected_mask: &[u8] = if mask_len_usize == 0 {
+        &[]
+    } else {
+        if mask_ptr.is_null() {
+            return fail("masked field mask pointer is null");
+        }
+        // SAFETY: caller guarantees `mask_ptr` covers `mask_len_usize` initialized bytes.
+        unsafe { std::slice::from_raw_parts(mask_ptr, mask_len_usize) }
+    };
+    let Some(want_kind) = DenseKind::from_code(expected_kind) else {
+        return fail("masked field element kind is unsupported");
+    };
+    // SAFETY: live arena for the call.
+    let registry = unsafe { host(arena) };
+    let Some(values_idx) = registry.live(values_handle) else {
+        return fail("masked field values tensor is not initialized or live");
+    };
+    let Some(TensorSlot::Dense(values_tensor)) = registry.entries[values_idx].tensor.as_deref()
+    else {
+        return fail("masked field values tensor must use dense scalar storage");
+    };
+    if values_tensor.lanes.is_some() || values_tensor.edges.is_some() {
+        return fail("masked field values tensor must use plain dense storage");
+    }
+    if values_tensor.kind() != want_kind {
+        return fail("masked field values tensor element kind mismatch");
+    }
+    if values_tensor.offset != 0
+        || values_tensor.shape.as_slice() != expected_shape
+        || !check_contiguous_row_major_strides(expected_shape, values_tensor.strides.as_slice())
+    {
+        return fail("masked field values tensor shape or stride mismatch");
+    }
+    if !check_dense_scalar_buffer(
+        values_tensor,
+        want_kind,
+        expected_capacity,
+        elem_align_usize,
+    ) {
+        return fail("masked field values storage failed length, alignment, or value check");
+    }
+    let Some(valid_idx) = registry.live(valid_handle) else {
+        return fail("masked field valid mask tensor is not initialized or live");
+    };
+    let Some(TensorSlot::Dense(valid_tensor)) = registry.entries[valid_idx].tensor.as_deref()
+    else {
+        return fail("masked field valid mask tensor must use dense bool storage");
+    };
+    if valid_tensor.lanes.is_some() || valid_tensor.edges.is_some() {
+        return fail("masked field valid mask tensor must use plain dense storage");
+    }
+    if valid_tensor.kind() != DenseKind::Bool {
+        return fail("masked field valid mask tensor element kind must be bool");
+    }
+    if valid_tensor.offset != 0
+        || valid_tensor.shape.as_slice() != expected_shape
+        || !check_contiguous_row_major_strides(expected_shape, valid_tensor.strides.as_slice())
+    {
+        return fail("masked field valid mask tensor shape or stride mismatch");
+    }
+    let Ok(valid_cells) = valid_tensor.cells.try_borrow() else {
+        return fail("masked field valid mask tensor is mutably borrowed");
+    };
+    let Cells::Bool(valid_bytes, _) = &*valid_cells else {
+        return fail("masked field valid mask tensor must use bool storage");
+    };
+    if valid_bytes.len() != expected_capacity {
+        return fail("masked field valid mask length mismatch");
+    }
+    for (pos, &actual) in valid_bytes.iter().enumerate() {
+        if actual > 1 {
+            return fail("masked field valid mask contains noncanonical boolean byte");
+        }
+        let expected = ((expected_mask[pos >> 3] >> (pos & 7)) & 1) != 0;
+        if (actual != 0) != expected {
+            return fail("masked field validity mask does not agree with domain membership");
+        }
+    }
+    1
+}
+
+/// The message of the latest masked field view validation failure: () -> text handle.
+///
+/// # Safety
+///
+/// `arena` is live for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_masked_field_failure(arena: *const Arena) -> i64 {
+    // SAFETY: live arena for the call.
+    let message = unsafe { host(arena) }
+        .masked_field_failure
+        .take()
+        .unwrap_or("masked field backing validation failed");
+    text_new(arena, message.as_bytes()) as i64
+}

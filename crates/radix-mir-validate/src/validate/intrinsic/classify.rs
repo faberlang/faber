@@ -56,7 +56,7 @@ impl Validator<'_, '_> {
                 Type::Tensor(element, _) | Type::Matrix(element, _) => return Some(*element),
                 Type::Field {
                     element,
-                    layout: radix_types::FieldLayout::Compact,
+                    layout: radix_types::FieldLayout::Compact | radix_types::FieldLayout::Masked,
                     ..
                 } if radix_types::compact_scalar_field_kind(
                     self.context.types.as_table(),
@@ -80,7 +80,7 @@ impl Validator<'_, '_> {
                 Type::Tensor(_, _) => return Some(false),
                 Type::Field {
                     element,
-                    layout: radix_types::FieldLayout::Compact,
+                    layout: radix_types::FieldLayout::Compact | radix_types::FieldLayout::Masked,
                     ..
                 } if radix_types::compact_scalar_field_kind(
                     self.context.types.as_table(),

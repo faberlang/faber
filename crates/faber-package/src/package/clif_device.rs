@@ -785,6 +785,8 @@ struct BridgeState {
     flat_failure: Option<(usize, usize)>,
     /// The latest compact field view validation failure, read back on the zero-handle branch.
     compact_field_failure: Option<&'static str>,
+    /// The latest masked field view validation failure, read back on the zero-status branch.
+    masked_field_failure: Option<&'static str>,
     /// The message of the latest checked integer narrowing's out-of-range cell, read back by
     /// generated code to word the conversion failure.
     narrow_failure: Option<String>,
@@ -1298,6 +1300,7 @@ pub fn install_device_host_bridge(
             rendering,
             flat_failure: None,
             compact_field_failure: None,
+            masked_field_failure: None,
             narrow_failure: None,
             value_specs: specs,
             device_hooks,

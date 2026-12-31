@@ -373,7 +373,7 @@ impl FunctionLower<'_, '_> {
             Type::Tensor(element, _) | Type::Sparse(element, _) => Ok(*element),
             Type::Field {
                 element,
-                layout: radix_types::FieldLayout::Compact,
+                layout: radix_types::FieldLayout::Compact | radix_types::FieldLayout::Masked,
                 ..
             } if radix_types::compact_scalar_field_kind(self.state.input.types, *element)
                 .is_some() =>
@@ -490,7 +490,8 @@ impl FunctionLower<'_, '_> {
                             Type::Tensor(element, _) => Some(*element),
                             Type::Field {
                                 element,
-                                layout: radix_types::FieldLayout::Compact,
+                                layout:
+                                    radix_types::FieldLayout::Compact | radix_types::FieldLayout::Masked,
                                 ..
                             } if radix_types::compact_scalar_field_kind(table, *element)
                                 .is_some() =>
@@ -1499,8 +1500,161 @@ impl FunctionLower<'_, '_> {
         self.define_result(destination, Some(value), Rep::Tensor)
     }
 
+    /// Validate an observation record's `(values, valid)` backing as a zero-copy
+    /// rectangular masked field view (`record<values: tensor<T, S>, valid: tensor<bool, S>>
+    /// ↦ field<D, T, via masked>`), returning the exact same record handle on success.
+    pub(in crate::lower) fn masked_field_view_convert(
+        &mut self,
+        destination: Option<&MirPlace>,
+        argument: &MirOperand,
+        domain: &radix_types::SpaceRef,
+        element: TypeId,
+    ) -> Lowered<()> {
+        let Some(destination) = destination else {
+            return Err(Decline::new("masked field view conversion destination"));
+        };
+        let Some(kind) = radix_types::compact_scalar_field_kind(self.state.input.types, element)
+        else {
+            return Err(crate::lower::decline_not_yet!(
+                "field_element",
+                "domain-indexed field element"
+            ));
+        };
+        let layout = radix_types::masked_field_domain_layout(self.state.input.types, domain, kind)
+            .map_err(|err| match err {
+                radix_types::MaskedFieldDomainError::MappingDomain => {
+                    crate::lower::decline_not_yet!(
+                        "field_mapping_domain",
+                        "mapping domain-indexed field"
+                    )
+                }
+                radix_types::MaskedFieldDomainError::NotPositional => {
+                    crate::lower::decline_not_yet!(
+                        "masked_field_domain",
+                        "masked domain-indexed field requires a positional rectangular domain"
+                    )
+                }
+                radix_types::MaskedFieldDomainError::LayoutInvalid => {
+                    Decline::new("masked field domain layout exceeds host budget")
+                }
+            })?;
+        let elem_bytes = i64::try_from(kind.elem_bytes())
+            .map_err(|_| Decline::new("masked field element size overflow"))?;
+        let elem_align = i64::try_from(kind.elem_align())
+            .map_err(|_| Decline::new("masked field element alignment overflow"))?;
+        let kind_code = match kind {
+            radix_types::CompactScalarFieldKind::F32 => abi::device::DENSE_KIND_F32,
+            radix_types::CompactScalarFieldKind::F64 => abi::device::DENSE_KIND_F64,
+            radix_types::CompactScalarFieldKind::I32 => abi::device::DENSE_KIND_I32,
+            radix_types::CompactScalarFieldKind::I64 => abi::device::DENSE_KIND_I64,
+            radix_types::CompactScalarFieldKind::U8 => abi::device::DENSE_KIND_U8,
+            radix_types::CompactScalarFieldKind::U32 => abi::device::DENSE_KIND_U32,
+            radix_types::CompactScalarFieldKind::U64 => abi::device::DENSE_KIND_U64,
+            radix_types::CompactScalarFieldKind::Bool => abi::device::DENSE_KIND_BOOL,
+        };
+        let (record, rep) = self.scalar(argument)?;
+        if rep != Rep::Record {
+            return Err(Decline::new("masked field view receiver must be a record"));
+        }
+        // `slots.rs::anonymous_fields` sorts record fields alphabetically:
+        // slot 0 = "valid", slot 1 = "values".
+        let valid_handle = self.inline_record_get(record, 0)?;
+        let values_handle = self.inline_record_get(record, 1)?;
+        let mut shape_vals = Vec::with_capacity(layout.shape.len());
+        for dim in layout.shape {
+            let dim_i64 =
+                i64::try_from(dim).map_err(|_| Decline::new("masked field extent overflow"))?;
+            shape_vals.push(self.builder.ins().iconst(types::I64, dim_i64));
+        }
+        let (shape_ptr, shape_len) = self.lower_word_array(&shape_vals)?;
+        let ptr_ty = self.state.pointer;
+        let (mask_ptr, mask_len) = if layout.mask_bits.is_empty() {
+            (
+                self.builder.ins().iconst(ptr_ty, 0),
+                self.builder.ins().iconst(types::I64, 0),
+            )
+        } else {
+            let data = self.state.string_data(&layout.mask_bits)?;
+            let global = self
+                .state
+                .module
+                .declare_data_in_func(data, self.builder.func);
+            (
+                self.builder.ins().symbol_value(ptr_ty, global),
+                self.builder
+                    .ins()
+                    .iconst(types::I64, layout.mask_bits.len() as i64),
+            )
+        };
+        let kind_val = self.builder.ins().iconst(types::I64, kind_code);
+        let bytes_val = self.builder.ins().iconst(types::I64, elem_bytes);
+        let align_val = self.builder.ins().iconst(types::I64, elem_align);
+        let ok = self
+            .call_runtime(
+                &abi::device::TENSOR_VALIDATE_MASKED_FIELD,
+                &[
+                    values_handle,
+                    valid_handle,
+                    kind_val,
+                    bytes_val,
+                    align_val,
+                    shape_ptr,
+                    shape_len,
+                    mask_ptr,
+                    mask_len,
+                ],
+            )?
+            .ok_or_else(|| Decline::new("masked field view validation result"))?;
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let failed = self.builder.ins().icmp(IntCC::Equal, ok, zero);
+        let value = self.finish_conversion(
+            record,
+            Some((
+                failed,
+                convert::Failure::Call(&abi::device::MASKED_FIELD_FAILURE, "record", "field"),
+            )),
+            None,
+            Rep::Record,
+            None,
+        )?;
+        self.define_result(destination, Some(value), Rep::Record)
+    }
+
+    /// Expose a validated rectangular masked field's underlying observation record
+    /// (`field<D, T, via masked> ↦ record<values: tensor<T, S>, valid: tensor<bool, S>>`).
+    pub(in crate::lower) fn masked_field_to_record_convert(
+        &mut self,
+        destination: Option<&MirPlace>,
+        argument: &MirOperand,
+    ) -> Lowered<()> {
+        let Some(destination) = destination else {
+            return Err(Decline::new(
+                "masked field to record conversion destination",
+            ));
+        };
+        let (record, rep) = self.scalar(argument)?;
+        if rep != Rep::Record {
+            return Err(Decline::new("masked field receiver must be a record"));
+        }
+        self.define_result(destination, Some(record), Rep::Record)
+    }
+
     fn tensor_receiver(&mut self, operand: &MirOperand, reason: &'static str) -> Lowered<Value> {
         let (handle, rep) = self.scalar(operand)?;
+        if rep == Rep::Record
+            && let Ok(ty) = self.operand_type(operand)
+            && matches!(
+                resolve(self.state.input.types, ty.semantic_id()),
+                Type::Field {
+                    layout: radix_types::FieldLayout::Masked,
+                    ..
+                }
+            )
+        {
+            // `slots.rs::anonymous_fields` sorts record fields alphabetically:
+            // slot 0 = "valid", slot 1 = "values".
+            return self.inline_record_get(handle, 1);
+        }
         if rep != Rep::Tensor {
             return Err(Decline::new(reason));
         }

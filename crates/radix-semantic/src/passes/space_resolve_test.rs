@@ -1491,3 +1491,97 @@ functio f(tensor<f32, [3]> buf) {
     );
     expect_diagnostic(&unhandled, DiagnosticId::FailableConversionRequiresHandler);
 }
+
+#[test]
+fn masked_field_observation_bridge_accepts_valid_and_rejects_invalid_shapes() {
+    let ok = analyze_ok_la(
+        r#"
+spatium Grid {
+    axis magnitudo x ∈ [2, 4, 8]
+    axis magnitudo y ∈ [1, 3, 4]
+    sine x ≡ 4 et y ≡ 3
+}
+functio roundtrip(ratio<values: tensor<insignatus, [3, 3]>, valid: tensor<bivalens, [3, 3]>> obs) → ratio<values: tensor<insignatus, [3, 3]>, valid: tensor<bivalens, [3, 3]>> {
+    fac {
+        sit ager<Grid, insignatus, via masked> mf ← obs ↦ ager<Grid, insignatus, via masked>
+        redde mf ↦ ratio<values: tensor<insignatus, [3, 3]>, valid: tensor<bivalens, [3, 3]>>
+    } cape err {
+        redde obs
+    }
+}
+"#,
+    );
+    assert!(ok.result.success());
+
+    // Wrong axis order/shape ([2, 3] vs [3, 2] with equal capacity 6).
+    let wrong_shape = analyze_source_la(
+        r#"
+spatium Rect {
+    axis magnitudo r ∈ ante 3
+    axis magnitudo c ∈ ante 2
+}
+functio f(ratio<values: tensor<insignatus, [2, 3]>, valid: tensor<bivalens, [2, 3]>> obs) {
+    fac { sit ager<Rect, insignatus, via masked> x ← obs ↦ ager<Rect, insignatus, via masked> } cape err {}
+}
+"#,
+    );
+    expect_diagnostic(&wrong_shape, DiagnosticId::FieldLayoutInvalid);
+
+    // Unpadded 1-D input for 2-D rectangular domain.
+    let unpadded = analyze_source_la(
+        r#"
+spatium Rect {
+    axis magnitudo r ∈ ante 3
+    axis magnitudo c ∈ ante 2
+}
+functio f(ratio<values: tensor<insignatus, [5]>, valid: tensor<bivalens, [5]>> obs) {
+    fac { sit ager<Rect, insignatus, via masked> x ← obs ↦ ager<Rect, insignatus, via masked> } cape err {}
+}
+"#,
+    );
+    expect_diagnostic(&unpadded, DiagnosticId::FieldLayoutInvalid);
+
+    // Wrong valid mask element type (u8 instead of bool).
+    let bad_mask_ty = analyze_source_la(
+        r#"
+spatium Grid { axis magnitudo x ∈ ante 3 }
+functio f(ratio<values: tensor<insignatus, [3]>, valid: tensor<u8, [3]>> obs) {
+    fac { sit ager<Grid, insignatus, via masked> x ← obs ↦ ager<Grid, insignatus, via masked> } cape err {}
+}
+"#,
+    );
+    expect_diagnostic(&bad_mask_ty, DiagnosticId::FieldLayoutInvalid);
+
+    // Wrong values element type (f64 instead of i64).
+    let bad_val_ty = analyze_source_la(
+        r#"
+spatium Grid { axis magnitudo x ∈ ante 3 }
+functio f(ratio<values: tensor<f64, [3]>, valid: tensor<bivalens, [3]>> obs) {
+    fac { sit ager<Grid, insignatus, via masked> x ← obs ↦ ager<Grid, insignatus, via masked> } cape err {}
+}
+"#,
+    );
+    expect_diagnostic(&bad_val_ty, DiagnosticId::FieldElementUnsupported);
+
+    // Unhandled failable conversion without catch or error channel.
+    let unhandled = analyze_source_la(
+        r#"
+spatium Grid { axis magnitudo x ∈ ante 3 }
+functio f(ratio<values: tensor<insignatus, [3]>, valid: tensor<bivalens, [3]>> obs) {
+    sit ager<Grid, insignatus, via masked> x ← obs ↦ ager<Grid, insignatus, via masked>
+}
+"#,
+    );
+    expect_diagnostic(&unhandled, DiagnosticId::FailableConversionRequiresHandler);
+
+    // Missing required record field (`valid`).
+    let missing_field = analyze_source_la(
+        r#"
+spatium Grid { axis magnitudo x ∈ ante 3 }
+functio f(ratio<values: tensor<insignatus, [3]>> obs) {
+    fac { sit ager<Grid, insignatus, via masked> x ← obs ↦ ager<Grid, insignatus, via masked> } cape err {}
+}
+"#,
+    );
+    expect_diagnostic(&missing_field, DiagnosticId::FieldLayoutInvalid);
+}

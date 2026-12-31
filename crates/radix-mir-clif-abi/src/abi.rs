@@ -4113,6 +4113,22 @@ pub mod device {
         params: &[],
         ret: Some(Ptr),
     };
+    /// Validate an initialized observation record's `(values, valid)` dense scalar tensors for a
+    /// zero-copy rectangular masked field view without allocating:
+    /// `(values_handle, valid_handle, expected_kind, elem_bytes, elem_align, shape_ptr, shape_len, mask_ptr, mask_len) -> 1|0`.
+    /// On failure, returns `0` and records the error text for [`MASKED_FIELD_FAILURE`].
+    pub const TENSOR_VALIDATE_MASKED_FIELD: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_validate_masked_field",
+        params: &[I64, I64, I64, I64, I64, Ptr, I64, Ptr, I64],
+        ret: Some(I64),
+    };
+    /// The message of the latest [`TENSOR_VALIDATE_MASKED_FIELD`] failure: () -> text handle.
+    /// Read only on the failure path.
+    pub const MASKED_FIELD_FAILURE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_masked_field_failure",
+        params: &[],
+        ret: Some(Ptr),
+    };
     /// Narrow a tensor under a new fixed-width integer kind: (source handle, target element kind
     /// code) -> handle. A fitting tensor returns its fresh handle; the first cell that does not
     /// fit returns the zero handle and records the message op 104 of [`TENSOR_MAP`] would trap
@@ -5127,6 +5143,8 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_FLAT_FAILURE,
     device::TENSOR_VALIDATE_COMPACT_FIELD,
     device::COMPACT_FIELD_FAILURE,
+    device::TENSOR_VALIDATE_MASKED_FIELD,
+    device::MASKED_FIELD_FAILURE,
     device::TENSOR_NARROW_CHECKED,
     device::TENSOR_NARROW_FAILURE,
     device::TENSOR_STORE,

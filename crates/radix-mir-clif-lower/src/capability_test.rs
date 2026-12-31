@@ -197,6 +197,33 @@ fn compact_scalar_field_local_is_capable_and_other_field_forms_are_refused() {
     let f64_elem = types.primitive(Primitive::Float);
     let f16_elem = types.sized_numeric(Primitive::Float, NumericWidth::F16);
     let domain = radix_types::SpaceRef::Named(radix_hir::DefId(42));
+    let axis_extent = types.intern_index(radix_types::IndexExpr::Literal(3));
+    types.register_space_domain(
+        radix_hir::DefId(42),
+        radix_types::SpaceDomainSpec {
+            space_def_id: radix_hir::DefId(42),
+            type_param_names: vec![],
+            axes: vec![radix_types::SpaceAxisSpec {
+                name: radix_lexer::Interner::new().intern("id"),
+                def_id: radix_hir::DefId(142),
+                origin: None,
+                order: 0,
+                ty: types.primitive(Primitive::Int),
+                domain: radix_types::SpaceAxisDomain::Values(vec![
+                    radix_types::SpaceAxisValue::Int(10),
+                    radix_types::SpaceAxisValue::Int(20),
+                    radix_types::SpaceAxisValue::Int(30),
+                ]),
+                extent: axis_extent,
+                requires_runtime_uniqueness_check: false,
+            }],
+            predicate: radix_types::SpacePredicateExpr::Value(radix_types::SpaceAxisValue::Bool(
+                true,
+            )),
+            methods: vec![],
+        },
+    );
+    let unregistered_domain = radix_types::SpaceRef::Named(radix_hir::DefId(77));
     let mapping_id = radix_hir::DefId(99);
     types.register_space_mapping(
         mapping_id,
@@ -217,6 +244,11 @@ fn compact_scalar_field_local_is_capable_and_other_field_forms_are_refused() {
     }));
     let masked = MirType::semantic(types.intern(Type::Field {
         domain: domain.clone(),
+        element: f64_elem,
+        layout: radix_types::FieldLayout::Masked,
+    }));
+    let masked_unregistered = MirType::semantic(types.intern(Type::Field {
+        domain: unregistered_domain,
         element: f64_elem,
         layout: radix_types::FieldLayout::Masked,
     }));
@@ -258,9 +290,18 @@ fn compact_scalar_field_local_is_capable_and_other_field_forms_are_refused() {
     );
 
     let masked_verdict = classify_with_types(&make_program(masked), &types);
-    let masked_gaps = masked_verdict.gaps();
-    assert_eq!(masked_gaps.len(), 1);
-    assert_eq!(masked_gaps[0].slug(), "clif_masked_field_not_yet");
+    assert!(
+        masked_verdict.gaps().is_empty(),
+        "positional rectangular masked scalar field must be admitted on CLIF (#4443): {:?}",
+        masked_verdict.gaps()
+    );
+    let masked_unreg_verdict = classify_with_types(&make_program(masked_unregistered), &types);
+    let masked_unreg_gaps = masked_unreg_verdict.gaps();
+    assert_eq!(masked_unreg_gaps.len(), 1);
+    assert_eq!(
+        masked_unreg_gaps[0].slug(),
+        "clif_masked_field_domain_not_yet"
+    );
 
     let point_verdict = classify_with_types(&make_program(mapping_point_field), &types);
     let point_gaps = point_verdict.gaps();

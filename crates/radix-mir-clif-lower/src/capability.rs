@@ -800,9 +800,7 @@ impl<'a> ClifCapability<'a> {
                 element,
                 layout,
             } => {
-                if *layout != radix_types::FieldLayout::Compact {
-                    Some(gap_not_yet!("masked_field", "masked domain-indexed field"))
-                } else if radix_types::compact_scalar_field_kind(self.types, *element).is_none() {
+                if radix_types::compact_scalar_field_kind(self.types, *element).is_none() {
                     Some(gap_not_yet!(
                         "field_element",
                         "domain-indexed field element"
@@ -812,6 +810,18 @@ impl<'a> ClifCapability<'a> {
                         "field_mapping_domain",
                         "mapping domain-indexed field"
                     ))
+                } else if *layout == radix_types::FieldLayout::Masked {
+                    let kind = radix_types::compact_scalar_field_kind(self.types, *element);
+                    kind.and_then(|k| {
+                        radix_types::masked_field_domain_shape(self.types, domain, k)
+                            .err()
+                            .map(|_| {
+                                gap_not_yet!(
+                                    "masked_field_domain",
+                                    "masked domain-indexed field requires a positional rectangular domain"
+                                )
+                            })
+                    })
                 } else {
                     None
                 }
@@ -1411,8 +1421,38 @@ impl<'a> ClifCapability<'a> {
                             && !radix_types::space_mapping::is_mapping_ref(domain, self.types)
                     )
         );
+        let masked_field_view = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && {
+                        let src = self.types.get(self.resolve_alias(
+                            self.types.peel_access_marker(conversion.source_ty.semantic_id()).1
+                        ));
+                        let dst = self.types.get(self.resolve_alias(
+                            self.types.peel_access_marker(conversion.target_ty.semantic_id()).1
+                        ));
+                        let is_masked_field = |ty: &Type| match ty {
+                            Type::Field {
+                                domain,
+                                element,
+                                layout: radix_types::FieldLayout::Masked,
+                            } => radix_types::compact_scalar_field_kind(self.types, *element)
+                                .is_some_and(|kind| {
+                                    radix_types::masked_field_domain_shape(
+                                        self.types, domain, kind,
+                                    )
+                                    .is_ok()
+                                }),
+                            _ => false,
+                        };
+                        (matches!(src, Type::Record(_)) && is_masked_field(dst))
+                            || (is_masked_field(src) && matches!(dst, Type::Record(_)))
+                    }
+        );
         matrix
             || compact_field_view
+            || masked_field_view
             || renders_text
             || sermo_materialization
             || numeric

@@ -2,16 +2,16 @@
 //! method-lift, and elementary map exports.
 
 use super::{
-    __faber_clif_v1_compact_field_failure, __faber_clif_v1_sparse_nonzero_count,
-    __faber_clif_v1_tensor_arithmetic, __faber_clif_v1_tensor_copy_into,
-    __faber_clif_v1_tensor_create, __faber_clif_v1_tensor_expand, __faber_clif_v1_tensor_flatten,
-    __faber_clif_v1_tensor_from_flat, __faber_clif_v1_tensor_get,
+    __faber_clif_v1_compact_field_failure, __faber_clif_v1_masked_field_failure,
+    __faber_clif_v1_sparse_nonzero_count, __faber_clif_v1_tensor_arithmetic,
+    __faber_clif_v1_tensor_copy_into, __faber_clif_v1_tensor_create, __faber_clif_v1_tensor_expand,
+    __faber_clif_v1_tensor_flatten, __faber_clif_v1_tensor_from_flat, __faber_clif_v1_tensor_get,
     __faber_clif_v1_tensor_limes_builtin, __faber_clif_v1_tensor_map,
     __faber_clif_v1_tensor_materialize, __faber_clif_v1_tensor_method, __faber_clif_v1_tensor_rank,
     __faber_clif_v1_tensor_reshape, __faber_clif_v1_tensor_select, __faber_clif_v1_tensor_shape,
     __faber_clif_v1_tensor_shift, __faber_clif_v1_tensor_slice, __faber_clif_v1_tensor_slice_nd,
-    __faber_clif_v1_tensor_validate_compact_field, __faber_clif_v1_tensor_whole_eq, TAG_BOOL,
-    TAG_FLOAT, TAG_FLOAT32, TAG_INT,
+    __faber_clif_v1_tensor_validate_compact_field, __faber_clif_v1_tensor_validate_masked_field,
+    __faber_clif_v1_tensor_whole_eq, TAG_BOOL, TAG_FLOAT, TAG_FLOAT32, TAG_INT,
 };
 use crate::{Arena, List, TAG_TENSOR, list_new_from, list_ref};
 
@@ -328,5 +328,217 @@ fn compact_field_validator_checks_reuse_zero_kind_length_and_overflow() {
             0
         );
         assert_ne!(__faber_clif_v1_compact_field_failure(arena), 0);
+    }
+}
+
+#[test]
+fn tensor_validate_masked_field_checks_shape_mask_kinds_and_alignment() {
+    let arena = arena();
+    let val_cells = [
+        (TAG_INT, 0), // real zero (admitted!)
+        (TAG_INT, 12),
+        (TAG_INT, 16),
+        (TAG_INT, 16),
+        (TAG_INT, 0), // excluded hole
+        (TAG_INT, 64),
+        (TAG_INT, 64),
+        (TAG_INT, 192),
+        (TAG_INT, 256),
+    ];
+    let valid_cells = [
+        (TAG_BOOL, 1), // admitted real zero
+        (TAG_BOOL, 1),
+        (TAG_BOOL, 1),
+        (TAG_BOOL, 1),
+        (TAG_BOOL, 0), // hole at [1, 1] (dense pos 4)
+        (TAG_BOOL, 1),
+        (TAG_BOOL, 1),
+        (TAG_BOOL, 1),
+        (TAG_BOOL, 1),
+    ];
+    // 9 positions, bit 4 cleared -> byte 0 = 0b1110_1111 = 0xef, byte 1 = 0x01
+    let expected_mask = [0xef_u8, 0x01_u8];
+    let shape_3x3 = [3_i64, 3_i64];
+    let shape_2x3 = [2_i64, 3_i64];
+    let shape_3x2 = [3_i64, 2_i64];
+    // SAFETY: live arena for the duration of the test.
+    unsafe {
+        let values = __faber_clif_v1_tensor_from_flat(
+            arena,
+            list_new_from(arena, &val_cells),
+            int_list(arena, &[3, 3]),
+            3, // I64
+            TAG_INT,
+            0,
+            0,
+        );
+        let valid = __faber_clif_v1_tensor_from_flat(
+            arena,
+            list_new_from(arena, &valid_cells),
+            int_list(arena, &[3, 3]),
+            7, // Bool
+            TAG_BOOL,
+            0,
+            0,
+        );
+        // Valid 3x3 masked backing with real zero at [0, 0] and hole at [1, 1].
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_masked_field(
+                arena,
+                values,
+                valid,
+                3,
+                8,
+                8,
+                shape_3x3.as_ptr(),
+                2,
+                expected_mask.as_ptr(),
+                2,
+            ),
+            1
+        );
+        // Incompatible mask: hole marked valid.
+        let wrong_mask = [0xff_u8, 0x01_u8];
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_masked_field(
+                arena,
+                values,
+                valid,
+                3,
+                8,
+                8,
+                shape_3x3.as_ptr(),
+                2,
+                wrong_mask.as_ptr(),
+                2,
+            ),
+            0
+        );
+        assert_ne!(__faber_clif_v1_masked_field_failure(arena), 0);
+        // Wrong shape order ([2, 3] vs [3, 2], same capacity 6).
+        let six_vals = &val_cells[..6];
+        let six_valid = &valid_cells[..6];
+        let v_3x2 = __faber_clif_v1_tensor_from_flat(
+            arena,
+            list_new_from(arena, six_vals),
+            int_list(arena, &[3, 2]),
+            3,
+            TAG_INT,
+            0,
+            0,
+        );
+        let m_3x2 = __faber_clif_v1_tensor_from_flat(
+            arena,
+            list_new_from(arena, six_valid),
+            int_list(arena, &[3, 2]),
+            7,
+            TAG_BOOL,
+            0,
+            0,
+        );
+        let mask_6 = [0xef_u8];
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_masked_field(
+                arena,
+                v_3x2,
+                m_3x2,
+                3,
+                8,
+                8,
+                shape_2x3.as_ptr(),
+                2,
+                mask_6.as_ptr(),
+                1,
+            ),
+            0
+        );
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_masked_field(
+                arena,
+                v_3x2,
+                m_3x2,
+                3,
+                8,
+                8,
+                shape_3x2.as_ptr(),
+                2,
+                mask_6.as_ptr(),
+                1,
+            ),
+            1
+        );
+        // Wrong values kind (expect f32 = 0 when i64 = 3).
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_masked_field(
+                arena,
+                values,
+                valid,
+                0,
+                4,
+                4,
+                shape_3x3.as_ptr(),
+                2,
+                expected_mask.as_ptr(),
+                2,
+            ),
+            0
+        );
+        // Zero-length axis shape [0] with empty mask.
+        let empty_shape = [0_i64];
+        let empty_v = __faber_clif_v1_tensor_from_flat(
+            arena,
+            list_new_from(arena, &[]),
+            int_list(arena, &[0]),
+            3,
+            TAG_INT,
+            0,
+            0,
+        );
+        let empty_m = __faber_clif_v1_tensor_from_flat(
+            arena,
+            list_new_from(arena, &[]),
+            int_list(arena, &[0]),
+            7,
+            TAG_BOOL,
+            0,
+            0,
+        );
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_masked_field(
+                arena,
+                empty_v,
+                empty_m,
+                3,
+                8,
+                8,
+                empty_shape.as_ptr(),
+                1,
+                std::ptr::null(),
+                0,
+            ),
+            1
+        );
+        // Noncanonical bool byte (2) rejected.
+        if let super::TensorSlot::Dense(tensor) = super::host(arena).slot(valid) {
+            if let super::Cells::Bool(values, _) = &mut *tensor.cells.borrow_mut() {
+                values[4] = 2;
+            }
+        }
+        assert_eq!(
+            __faber_clif_v1_tensor_validate_masked_field(
+                arena,
+                values,
+                valid,
+                3,
+                8,
+                8,
+                shape_3x3.as_ptr(),
+                2,
+                expected_mask.as_ptr(),
+                2,
+            ),
+            0
+        );
+        assert_ne!(__faber_clif_v1_masked_field_failure(arena), 0);
     }
 }
