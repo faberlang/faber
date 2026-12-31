@@ -376,6 +376,13 @@ fn encode_space_ref(
                 encode_u64(u64::from(span.1)),
             ],
         ),
+        SpaceRef::Relation { left, right } => node(
+            "relation",
+            [
+                encode_space_ref(left, interner)?,
+                encode_space_ref(right, interner)?,
+            ],
+        ),
         SpaceRef::Mapping { domain, codomain } => node(
             "mapping",
             [
@@ -428,6 +435,10 @@ fn decode_space_ref(
                 span: (start, end),
             }
         }
+        ("relation", [left, right]) => SpaceRef::Relation {
+            left: Box::new(decode_space_ref(left, interner)?),
+            right: Box::new(decode_space_ref(right, interner)?),
+        },
         ("mapping", [domain, codomain]) => SpaceRef::Mapping {
             domain: Box::new(decode_space_ref(domain, interner)?),
             codomain: Box::new(decode_space_ref(codomain, interner)?),

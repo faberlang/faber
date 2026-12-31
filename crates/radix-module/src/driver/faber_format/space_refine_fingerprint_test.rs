@@ -379,6 +379,32 @@ fn projection_steps_and_types_distinguish_format_fingerprints() {
 }
 
 #[test]
+fn relation_domains_format_idempotently_en_and_la() {
+    use crate::driver::{FormatStyle, reemit_faber};
+    use crate::locale::workspace_locale_pack_path;
+    for (locale, source) in [
+        ("en", "space A {}\nspace B {}\nspace R = A ↔ B\nfn f(point<(A → B) ↔ A> p) {}\n"),
+        (
+            "la",
+            "spatium A {}\nspatium B {}\nspatium R = A ↔ B\nfunctio f(punctum<(A → B) ↔ A> p) {}\n",
+        ),
+    ] {
+        let pack = LocalePack::from_toml_path(workspace_locale_pack_path(locale)).unwrap();
+        let session = Session::new(
+            Config::default()
+                .with_resolved_locale_pack(pack.clone())
+                .with_format_style(FormatStyle::Common),
+        );
+        let once = reemit_faber(&session, &pack, "relation.fab", source);
+        assert!(once.success(), "{:?}", once.diagnostics);
+        let code = once.output.unwrap().code;
+        let twice = reemit_faber(&session, &pack, "relation.fab", &code);
+        assert!(twice.success(), "{:?}", twice.diagnostics);
+        assert_eq!(code, twice.output.unwrap().code);
+    }
+}
+
+#[test]
 fn composite_mapping_corpus_formats_idempotently_en_and_la() {
     use crate::driver::{FormatStyle, reemit_faber};
     use crate::locale::workspace_locale_pack_path;

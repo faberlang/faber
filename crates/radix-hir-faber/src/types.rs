@@ -706,11 +706,28 @@ impl super::FaberCodegen<'_> {
             }
             radix_types::SpaceRef::Mapping { domain, codomain } => {
                 let l = self.format_space_ref_prec(domain, 1, names, surface);
-                let r = self.format_space_ref_prec(codomain, 0, names, surface);
+                let r = self.format_space_ref_prec(
+                    codomain,
+                    u8::from(matches!(
+                        codomain.as_ref(),
+                        radix_types::SpaceRef::Relation { .. }
+                    )),
+                    names,
+                    surface,
+                );
                 if parent_prec > 0 {
                     format!("({l} → {r})")
                 } else {
                     format!("{l} → {r}")
+                }
+            }
+            radix_types::SpaceRef::Relation { left, right } => {
+                let l = self.format_space_ref_prec(left, 1, names, surface);
+                let r = self.format_space_ref_prec(right, 1, names, surface);
+                if parent_prec > 0 {
+                    format!("({l} ↔ {r})")
+                } else {
+                    format!("{l} ↔ {r}")
                 }
             }
             radix_types::SpaceRef::Binary { left, op, right } => {

@@ -948,6 +948,13 @@ pub enum SpaceExprKind {
         /// Output space.
         codomain: Box<SpaceExpr>,
     },
+    /// Directed binary relation domain with ordered endpoints.
+    Relation {
+        /// Left endpoint.
+        left: Box<SpaceExpr>,
+        /// Right endpoint.
+        right: Box<SpaceExpr>,
+    },
 }
 
 /// One ordered typed coordinate axis in a `spatium` declaration.

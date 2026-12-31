@@ -1054,3 +1054,144 @@ fn authored_field_layout_roundtrips_and_rejects_mismatch() {
     artifact.interner[masked.0 as usize] = "compact".to_owned();
     assert!(validate_hir_artifact_with_external_defs(&artifact, &external).is_err());
 }
+#[test]
+fn relation_space_roundtrips_order_and_validates_point_forms() {
+    let provider = DefId(USER_DEF_ID_BASE + 900);
+    let (mut artifact, ext, local, _, _) = sample_space_fixture(provider);
+    let mut types = TypeTable::from_snapshot(artifact.types.clone()).unwrap();
+    let relation = SpaceRef::Relation {
+        left: Box::new(SpaceRef::Named(provider)),
+        right: Box::new(SpaceRef::Named(local)),
+    };
+    let relation_ty = types.point(relation.clone());
+    artifact.types = types.snapshot();
+    let HirItemKind::Space(sub) = &mut artifact.hir.items[1].kind else {
+        panic!("space")
+    };
+    let HirSpaceExprKind::Refine { base, .. } = &mut sub.derived.as_mut().unwrap().kind else {
+        panic!("refine")
+    };
+    let HirSpaceExprKind::Specialize { base, .. } = &mut base.kind else {
+        panic!("specialize")
+    };
+    let HirSpaceExprKind::Paren(inner) = &mut base.kind else {
+        panic!("paren")
+    };
+    let HirSpaceExprKind::Binary { left, right, .. } = &inner.kind else {
+        panic!("binary")
+    };
+    inner.kind = HirSpaceExprKind::Relation {
+        left: left.clone(),
+        right: right.clone(),
+    };
+    let authored = (**inner).clone();
+    let fn_def = artifact.hir.items[2].def_id;
+    let HirItemKind::Function(function) = &mut artifact.hir.items[2].kind else {
+        panic!("function")
+    };
+    function.ret_ty = Some(relation_ty);
+    artifact.presentation.authored_types = vec![radix_hir::HirAuthoredTypeUse {
+        site: radix_hir::HirTypeSite {
+            owner: radix_hir::HirOwnerRef::Def(fn_def),
+            slot: radix_hir::HirTypeSlot::Return,
+        },
+        form: radix_hir::HirTypeForm {
+            ty: relation_ty,
+            head: radix_hir::HirTypeFormHead::Semantic(radix_syntax::TypeFormLevel::LONG),
+            args: vec![radix_hir::HirTypeFormArg::Space(Box::new(authored))],
+            label: None,
+        },
+    }];
+    validate_hir_artifact_with_external_defs(&artifact, &ext).expect("relation validates");
+    let text = encode_sexp(&artifact).unwrap();
+    assert!(text.contains("relation"));
+    let decoded = decode_sexp_with_external_defs(&text, &ext).unwrap();
+    assert_eq!(decoded.hir, artifact.hir);
+    assert_eq!(
+        decoded.presentation.authored_types,
+        artifact.presentation.authored_types
+    );
+    let restored = TypeTable::from_snapshot(decoded.types).unwrap();
+    assert_eq!(restored.get(relation_ty), &Type::Point(relation));
+    let canonical = encode_canonical_sexp(&artifact).unwrap();
+    assert_eq!(
+        decode_canonical_sexp_with_external_defs(&canonical, &ext)
+            .unwrap()
+            .artifact
+            .hir,
+        artifact.hir
+    );
+    let bfab = encode_canonical_bfab(&artifact).unwrap();
+    assert_eq!(
+        decode_canonical_bfab_with_external_defs(&bfab, &ext)
+            .unwrap()
+            .artifact
+            .hir,
+        artifact.hir
+    );
+    let bytes = postcard::to_allocvec(&artifact).unwrap();
+    let decoded: HirArtifact = postcard::from_bytes(&bytes).unwrap();
+    assert_eq!(decoded.hir, artifact.hir);
+    if let HirItemKind::Space(grid) = &mut artifact.hir.items[0].kind {
+        let int_ty = grid.axes[0].ty;
+        grid.axes[0].domain = lit_int(1, int_ty, 8, Span::new(10, 14));
+        grid.axes[1].domain = lit_int(4, int_ty, 16, Span::new(20, 25));
+    }
+    let text = encode_format2_sexp(&artifact).unwrap();
+    assert!(text.contains("space-relation"));
+    parse_text(&text).unwrap();
+
+    let mut swapped = artifact.clone();
+    let radix_hir::HirTypeFormArg::Space(expr) =
+        &mut swapped.presentation.authored_types[0].form.args[0]
+    else {
+        panic!("space form")
+    };
+    let HirSpaceExprKind::Relation { left, right } = &mut expr.kind else {
+        panic!("relation")
+    };
+    std::mem::swap(left, right);
+    assert!(matches!(
+        validate_hir_artifact_with_external_defs(&swapped, &ext),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "space_witness_mismatch",
+            ..
+        })
+    ));
+
+    let mut missing = artifact.clone();
+    let HirItemKind::Space(sub) = &mut missing.hir.items[1].kind else {
+        panic!("space")
+    };
+    let HirSpaceExprKind::Refine { base, .. } = &mut sub.derived.as_mut().unwrap().kind else {
+        panic!("refine")
+    };
+    let HirSpaceExprKind::Specialize { base, .. } = &mut base.kind else {
+        panic!("specialize")
+    };
+    let HirSpaceExprKind::Paren(inner) = &mut base.kind else {
+        panic!("paren")
+    };
+    let HirSpaceExprKind::Relation { right, .. } = &mut inner.kind else {
+        panic!("relation")
+    };
+    let HirSpaceExprKind::Named { def_id, .. } = &mut right.kind else {
+        panic!("named")
+    };
+    *def_id = Some(DefId(USER_DEF_ID_BASE + 999));
+    assert!(validate_hir_artifact_with_external_defs(&missing, &ext).is_err());
+
+    let mut missing_ref = artifact.clone();
+    let mut types = TypeTable::from_snapshot(missing_ref.types.clone()).unwrap();
+    let bad_ty = types.point(SpaceRef::Relation {
+        left: Box::new(SpaceRef::Named(provider)),
+        right: Box::new(SpaceRef::Named(DefId(USER_DEF_ID_BASE + 999))),
+    });
+    missing_ref.types = types.snapshot();
+    let HirItemKind::Function(function) = &mut missing_ref.hir.items[2].kind else {
+        panic!("function")
+    };
+    function.ret_ty = Some(bad_ty);
+    missing_ref.presentation.authored_types.clear();
+    assert!(validate_hir_artifact_with_external_defs(&missing_ref, &ext).is_err());
+}

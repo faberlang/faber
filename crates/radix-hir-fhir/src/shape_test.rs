@@ -24,7 +24,8 @@ fn mapping_space_variant_is_directly_reflected() {
             "Specialize",
             "Refine",
             "Binary",
-            "Mapping"
+            "Mapping",
+            "Relation"
         ]
     );
     let mapping = variants
@@ -39,6 +40,18 @@ fn mapping_space_variant_is_directly_reflected() {
     assert_eq!(fields[1].name, "codomain");
     assert_eq!(fields[1].value, Format::TypeName("HirSpaceExpr".into()));
 
+    let relation = variants
+        .get(&6)
+        .expect("Relation is appended at wire index 6");
+    let VariantFormat::Struct(fields) = &relation.value else {
+        panic!("Relation must have named fields");
+    };
+    assert_eq!(fields.len(), 2);
+    assert_eq!(fields[0].name, "left");
+    assert_eq!(fields[0].value, Format::TypeName("HirSpaceExpr".into()));
+    assert_eq!(fields[1].name, "right");
+    assert_eq!(fields[1].value, Format::TypeName("HirSpaceExpr".into()));
+
     // The current artifact-root tracer does not reach this enum: it leaves
     // HirItemKind with only the provisional Function variant. Consequently
     // the schema-174 artifact hash pin is unchanged; this direct trace proves
@@ -50,7 +63,33 @@ fn mapping_space_variant_is_directly_reflected() {
             panic!("artifact HirSpaceExprKind must be an enum");
         };
         assert_eq!(artifact_variants.get(&5), Some(mapping));
+        assert_eq!(artifact_variants.get(&6), Some(relation));
     }
+}
+
+#[test]
+fn relation_space_ref_is_appended_and_ordered() {
+    let registry = trace_registry::<radix_types::SpaceRef>().expect("trace space ref");
+    let Some(ContainerFormat::Enum(variants)) = registry.get("SpaceRef") else {
+        panic!("SpaceRef must be an enum");
+    };
+    let relation = variants.get(&5).expect("Relation is appended at index 5");
+    assert_eq!(relation.name, "Relation");
+    let VariantFormat::Struct(fields) = &relation.value else {
+        panic!("Relation must have named fields");
+    };
+    assert_eq!(
+        fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect::<Vec<_>>(),
+        ["left", "right"]
+    );
+    assert!(
+        fields
+            .iter()
+            .all(|field| field.value == Format::TypeName("SpaceRef".into()))
+    );
 }
 
 #[derive(Serialize, Deserialize)]

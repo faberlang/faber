@@ -1834,6 +1834,11 @@ fn space_expr_shape(analysis: &AnalyzedModule, space: &HirSpaceExpr, active: &mu
             space_expr_shape(analysis, domain, active),
             space_expr_shape(analysis, codomain, active)
         ),
+        HirSpaceExprKind::Relation { left, right } => format!(
+            "relation<{};{}>",
+            space_expr_shape(analysis, left, active),
+            space_expr_shape(analysis, right, active)
+        ),
     }
 }
 
@@ -1866,6 +1871,11 @@ pub(super) fn space_ref_shape(analysis: &AnalyzedModule, space: &SpaceRef, activ
             "mapping<{};{}>",
             space_ref_shape(analysis, domain, active),
             space_ref_shape(analysis, codomain, active)
+        ),
+        SpaceRef::Relation { left, right } => format!(
+            "relation<{};{}>",
+            space_ref_shape(analysis, left, active),
+            space_ref_shape(analysis, right, active)
         ),
         SpaceRef::Binary { left, op, right } => format!(
             "binary<{};{:?};{}>",

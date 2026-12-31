@@ -263,6 +263,11 @@ pub(super) fn space_ref_debug(space: &SpaceRef, types: &TypeTable) -> String {
                 space_ref_debug(codomain, types)
             )
         }
+        SpaceRef::Relation { left, right } => format!(
+            "Relation {{ left: {}, right: {} }}",
+            space_ref_debug(left, types),
+            space_ref_debug(right, types)
+        ),
         SpaceRef::Binary { left, op, right } => {
             format!(
                 "Binary {{ left: {}, op: {:?}, right: {} }}",

@@ -102,15 +102,16 @@ faber-gen-agent = { path = "../../emitters-gen/agent", optional = true }
 # from an explicit table. `faber build --target clif` uses only its embedded archive.
 faber-host-clif = { path = "../../runtime/clif", optional = true }
 
+# Native object structural verification (`in_process_check_object.rs`) across all hosts.
+object = { version = "0.39", default-features = false, features = ["read", "std"] }
+# Full Wasm 1.0/binary validation (`in_process_check_binary.rs`), already locked at 0.261.
+wasmparser = "0.261"
 # libc: process control and load average (`clif_cases`, `perf`).
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"
-
-[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
-object = { version = "0.39", default-features = false, features = ["read", "std"] }
 
 [build-dependencies]
 zstd = { version = "0.13", default-features = false }

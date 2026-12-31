@@ -539,7 +539,7 @@ impl UseVisitor<'_> {
                         radix_types::SpaceRef::Refine { base, .. } => {
                             collect_space_defs(base, collector, children);
                         }
-                        radix_types::SpaceRef::Mapping { domain: left, codomain: right } | radix_types::SpaceRef::Binary { left, right, .. } => {
+                        radix_types::SpaceRef::Mapping { domain: left, codomain: right } | radix_types::SpaceRef::Binary { left, right, .. } | radix_types::SpaceRef::Relation { left, right } => {
                             collect_space_defs(left, collector, children);
                             collect_space_defs(right, collector, children);
                         }

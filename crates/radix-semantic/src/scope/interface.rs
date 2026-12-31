@@ -162,7 +162,8 @@ fn portable_mapping_has_cycle(iface: &FileInterface, name: &str) -> bool {
                 visit_ref(iface, domain, active, depth + 1, budget)
                     || visit_ref(iface, codomain, active, depth + 1, budget)
             }
-            InterfaceSpaceRef::Binary { left, right, .. } => {
+            InterfaceSpaceRef::Binary { left, right, .. }
+            | InterfaceSpaceRef::Relation { left, right } => {
                 visit_ref(iface, left, active, depth + 1, budget)
                     || visit_ref(iface, right, active, depth + 1, budget)
             }
@@ -179,11 +180,11 @@ fn portable_mapping_has_cycle(iface: &FileInterface, name: &str) -> bool {
             return true;
         }
         *budget -= 1;
-        let Some(mapping) = iface
+        let Some(space) = iface
             .exports
             .values()
             .find_map(|export| match &export.kind {
-                FileExportKind::Space(space) if space.name == name => space.mapping.as_ref(),
+                FileExportKind::Space(space) if space.name == name => Some(space),
                 _ => None,
             })
         else {
@@ -192,12 +193,18 @@ fn portable_mapping_has_cycle(iface: &FileInterface, name: &str) -> bool {
         if !active.insert(name.to_owned()) {
             return true;
         }
-        let cycle = if let Some(alias) = &mapping.alias {
-            visit_ref(iface, alias, active, depth + 1, budget)
-        } else {
-            visit_ref(iface, &mapping.domain, active, depth + 1, budget)
-                || visit_ref(iface, &mapping.codomain, active, depth + 1, budget)
-        };
+        let cycle = space
+            .relation
+            .as_ref()
+            .is_some_and(|relation| visit_ref(iface, relation, active, depth + 1, budget))
+            || space.mapping.as_ref().is_some_and(|mapping| {
+                if let Some(alias) = &mapping.alias {
+                    visit_ref(iface, alias, active, depth + 1, budget)
+                } else {
+                    visit_ref(iface, &mapping.domain, active, depth + 1, budget)
+                        || visit_ref(iface, &mapping.codomain, active, depth + 1, budget)
+                }
+            });
         active.remove(name);
         cycle
     }
@@ -992,6 +999,36 @@ impl Resolver {
                 sym.ty = Some(ret);
             }
         }
+        if let Some(relation) = &space.relation {
+            let value = crate::file_interface::import_space_ref_with_identity(
+                relation,
+                ctx.types,
+                ctx.interner,
+                Some(self),
+                imported.identity.as_ref(),
+            );
+            match value {
+                Ok(reference)
+                    if space.is_derived
+                        && space.domain.is_none()
+                        && space.mapping.is_none()
+                        && space.axes.is_empty()
+                        && space.methods.is_empty()
+                        && !portable_mapping_has_cycle(ctx.interface, &space.name) =>
+                {
+                    ctx.types.register_space_relation(space_def_id, reference);
+                }
+                _ => skipped.push(FileInterfaceSkippedExport::new(
+                    ctx.namespace_name,
+                    projected.export_identity.as_ref(),
+                    None,
+                    projected.member_kind,
+                    member,
+                    projected.projected_members.clone(),
+                    "invalid relation space shape",
+                )),
+            }
+        }
         if let Some(mapping) = &space.mapping {
             let imported = (|| {
                 let domain = crate::file_interface::import_space_ref_with_identity(
@@ -1117,7 +1154,7 @@ impl Resolver {
                 let FileExportKind::Space(space) = &export.kind else {
                     continue;
                 };
-                if space.domain.is_none() && space.mapping.is_none() {
+                if space.domain.is_none() && space.mapping.is_none() && space.relation.is_none() {
                     continue;
                 }
                 let Ok(projected) = project_top_level_member(
@@ -1146,6 +1183,7 @@ impl Resolver {
                     space_def_id,
                     space.mapping.is_some(),
                     space.domain.is_some(),
+                    space.relation.is_some(),
                 ));
             }
         }
@@ -1155,12 +1193,28 @@ impl Resolver {
         let mut removed_mapping = true;
         while removed_mapping {
             removed_mapping = false;
-            for &(namespace_name, member, ref projected, space_def_id, has_mapping, _) in &entries {
-                if !has_mapping || types.space_mapping(space_def_id).is_none() {
+            for &(
+                namespace_name,
+                member,
+                ref projected,
+                space_def_id,
+                has_mapping,
+                _,
+                has_relation,
+            ) in &entries
+            {
+                if !(has_mapping && types.space_mapping(space_def_id).is_some())
+                    && !(has_relation && types.space_relation(space_def_id).is_some())
+                {
                     continue;
                 }
                 if !crate::file_interface::validate_space_mapping_ref(space_def_id, types, false) {
-                    types.remove_space_mapping(space_def_id);
+                    if has_mapping {
+                        types.remove_space_mapping(space_def_id);
+                    }
+                    if has_relation {
+                        types.remove_space_relation(space_def_id);
+                    }
                     removed_mapping = true;
                     skipped.push(FileInterfaceSkippedExport::from_error(
                         namespace_name,
@@ -1180,7 +1234,8 @@ impl Resolver {
         let mut removed_domain = true;
         while removed_domain {
             removed_domain = false;
-            for &(namespace_name, member, ref projected, space_def_id, _, has_domain) in &entries {
+            for &(namespace_name, member, ref projected, space_def_id, _, has_domain, _) in &entries
+            {
                 if !has_domain {
                     continue;
                 }

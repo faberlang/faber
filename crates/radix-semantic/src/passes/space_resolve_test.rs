@@ -62,6 +62,35 @@ fn expect_diagnostic<'a>(
 }
 
 #[test]
+fn relation_space_retains_ordered_endpoints_and_refuses_use() {
+    let fixture = analyze_ok_la(
+        "spatium A {}\nspatium B {}\nspatium R = A ↔ B\nspatium S = B ↔ A\nfunctio f(punctum<A ↔ B> x) {}\n",
+    );
+    let (a, _) = find_space(&fixture, "A");
+    let (b, _) = find_space(&fixture, "B");
+    let (r, _) = find_space(&fixture, "R");
+    let (s, _) = find_space(&fixture, "S");
+    assert_eq!(
+        fixture.result.types.space_relation(r),
+        Some(&SpaceRef::Relation {
+            left: Box::new(SpaceRef::Named(a)),
+            right: Box::new(SpaceRef::Named(b))
+        })
+    );
+    assert_eq!(
+        fixture.result.types.space_relation(s),
+        Some(&SpaceRef::Relation {
+            left: Box::new(SpaceRef::Named(b)),
+            right: Box::new(SpaceRef::Named(a))
+        })
+    );
+    let used = analyze_source_la(
+        "spatium A {}\nspatium R = A ↔ A\nfunctio f() → signatus { redde R.longitudo() }\n",
+    );
+    expect_diagnostic(&used, DiagnosticId::SpaceRelationNotImplemented);
+}
+
+#[test]
 fn function_space_retains_named_and_nested_operands() {
     let fixture = analyze_ok_la(
         "spatium A {}\nspatium B {}\nspatium F = A → B\nspatium G = A → F\nfunctio f(punctum<A → B> x) {}\n",
@@ -298,6 +327,7 @@ fn make_geom_interface() -> (FileInterface, BTreeMap<String, VisibilityTier>) {
                 ret: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
             }],
             is_derived: false,
+            relation: None,
             mapping: None,
             domain: None,
         }),

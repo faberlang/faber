@@ -169,10 +169,61 @@ impl Parser {
 
     fn parse_space_mapping_expr(&mut self) -> Result<SpaceExpr, ParseError> {
         let domain = self.parse_space_union_expr()?;
+        if self.eat(&TokenKind::RelationArrow) {
+            let right = self.parse_space_union_expr()?;
+            if self.check(&TokenKind::Arrow) || self.check(&TokenKind::RelationArrow) {
+                return Err(ParseError::from_id(
+                    DiagnosticId::SpaceRelationChain,
+                    ParseErrorKind::Expected,
+                    self.current_span(),
+                ));
+            }
+            let span = domain.span.merge(right.span);
+            return Ok(SpaceExpr {
+                kind: SpaceExprKind::Relation {
+                    left: Box::new(domain),
+                    right: Box::new(right),
+                },
+                span,
+            });
+        }
         if !self.eat(&TokenKind::Arrow) {
             return Ok(domain);
         }
-        let codomain = self.parse_space_expr()?;
+        let start = self.current_span();
+        let codomain = self.nested(
+            ParseErrorKind::TypeInvalid,
+            start,
+            Self::parse_space_mapping_tail,
+        )?;
+        let span = domain.span.merge(codomain.span);
+        Ok(SpaceExpr {
+            kind: SpaceExprKind::Mapping {
+                domain: Box::new(domain),
+                codomain: Box::new(codomain),
+            },
+            span,
+        })
+    }
+
+    fn parse_space_mapping_tail(&mut self) -> Result<SpaceExpr, ParseError> {
+        let domain = self.parse_space_union_expr()?;
+        if self.check(&TokenKind::RelationArrow) {
+            return Err(ParseError::from_id(
+                DiagnosticId::SpaceRelationChain,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            ));
+        }
+        if !self.eat(&TokenKind::Arrow) {
+            return Ok(domain);
+        }
+        let start = self.current_span();
+        let codomain = self.nested(
+            ParseErrorKind::TypeInvalid,
+            start,
+            Self::parse_space_mapping_tail,
+        )?;
         let span = domain.span.merge(codomain.span);
         Ok(SpaceExpr {
             kind: SpaceExprKind::Mapping {

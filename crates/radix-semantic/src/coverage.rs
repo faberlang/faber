@@ -434,7 +434,8 @@ fn type_children(ty: &Type) -> Vec<TypeId> {
                         domain: left,
                         codomain: right,
                     }
-                    | radix_types::SpaceRef::Binary { left, right, .. } => {
+                    | radix_types::SpaceRef::Binary { left, right, .. }
+                    | radix_types::SpaceRef::Relation { left, right } => {
                         collect_space_children(left, out);
                         collect_space_children(right, out);
                     }

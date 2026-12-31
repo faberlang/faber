@@ -1026,6 +1026,39 @@ pub fn reconstruct_unit_space_domains_with_providers(
         })
     }
 
+    fn relation_from_provider(
+        provider: &ProviderUnit,
+        canonical_name: &str,
+        identity: Option<&InterfaceLibraryIdentity>,
+    ) -> Option<crate::file_interface::InterfaceSpaceRef> {
+        let id = provider
+            .hir
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                HirItemKind::Space(space) if provider.interner.resolve(space.name) == canonical_name => {
+                    Some(item.def_id)
+                }
+                _ => None,
+            })
+            .or_else(|| {
+                provider
+                    .resolver
+                    .imported_space_surfaces()
+                    .iter()
+                    .find(|surface| provider.interner.resolve(surface.canonical_name) == canonical_name)
+                    .map(|surface| surface.space_def_id)
+            })?;
+        crate::file_interface::snapshot_space_ref(
+            provider.types.space_relation(id)?,
+            &provider.types,
+            &provider.interner,
+            Some(&provider.resolver),
+            identity,
+        )
+        .ok()
+    }
+
     fn provider_matches_exports(provider: &ProviderUnit, surface_names: &[String]) -> bool {
         if surface_names.is_empty() {
             return true;
@@ -1093,7 +1126,10 @@ pub fn reconstruct_unit_space_domains_with_providers(
 
     let mut pending = Vec::new();
     for surface in resolver.imported_space_surfaces() {
-        if types.space_domain(surface.space_def_id).is_some() || types.space_mapping(surface.space_def_id).is_some() {
+        if types.space_domain(surface.space_def_id).is_some()
+            || types.space_mapping(surface.space_def_id).is_some()
+            || types.space_relation(surface.space_def_id).is_some()
+        {
             continue;
         }
         let ns_name = interner.resolve(surface.namespace).to_owned();
@@ -1106,6 +1142,7 @@ pub fn reconstruct_unit_space_domains_with_providers(
 
         let mut mapping = None;
         let mut domain = None;
+        let mut relation = None;
         if let Some(iface) = spec_by_ns
             .get(&ns_name)
             .and_then(|spec| extra_file_interfaces.get(spec))
@@ -1119,6 +1156,13 @@ pub fn reconstruct_unit_space_domains_with_providers(
             })
         {
             domain = domain_from_file_interface(iface, &canonical_name);
+            relation = iface
+                .exports
+                .values()
+                .find_map(|export| match &export.kind {
+                    FileExportKind::Space(space) if space.name == canonical_name => space.relation.clone(),
+                    _ => None,
+                });
             mapping = iface
                 .exports
                 .get(&canonical_name)
@@ -1139,6 +1183,7 @@ pub fn reconstruct_unit_space_domains_with_providers(
 
         if domain.is_none()
             && mapping.is_none()
+            && relation.is_none()
             && let Some(CarriedProviderUnit::Unit(arc)) = spec_by_ns
                 .get(&ns_name)
                 .and_then(|spec| provider_units.units.get(spec))
@@ -1147,27 +1192,45 @@ pub fn reconstruct_unit_space_domains_with_providers(
             let guard = arc.lock().expect("provider unit mutex poisoned");
             domain = snapshot_from_provider(&guard, &canonical_name, surface.identity.as_ref());
             mapping = mapping_from_provider(&guard, &canonical_name, surface.identity.as_ref());
+            relation = relation_from_provider(&guard, &canonical_name, surface.identity.as_ref());
         }
 
-        if domain.is_none() && mapping.is_none() {
+        if domain.is_none() && mapping.is_none() && relation.is_none() {
             for arc in &flat_providers {
                 let guard = arc.lock().expect("provider unit mutex poisoned");
                 if provider_matches_exports(&guard, &export_surface_names) {
                     domain = snapshot_from_provider(&guard, &canonical_name, surface.identity.as_ref());
                     mapping = mapping_from_provider(&guard, &canonical_name, surface.identity.as_ref());
-                    if domain.is_some() || mapping.is_some() {
+                    relation = relation_from_provider(&guard, &canonical_name, surface.identity.as_ref());
+                    if domain.is_some() || mapping.is_some() || relation.is_some() {
                         break;
                     }
                 }
             }
         }
 
-        pending.push((surface, mapping, domain));
+        pending.push((surface, mapping, domain, relation));
+    }
+
+    let mut installed_relations = Vec::new();
+    for (surface, _, _, relation) in &pending {
+        if let Some(relation) = relation
+            && let Ok(reference) = crate::file_interface::import_space_ref_with_identity(
+                relation,
+                types,
+                interner,
+                Some(resolver),
+                surface.identity.as_ref(),
+            )
+        {
+            types.register_space_relation(surface.space_def_id, reference);
+            installed_relations.push(surface.space_def_id);
+        }
     }
 
     // Install mappings before domains so hash-map order never hides a mapping-valued axis target.
     let mut installed_mappings = Vec::new();
-    for (surface, mapping, _) in &pending {
+    for (surface, mapping, _, _) in &pending {
         let Some(mapping) = mapping else {
             continue;
         };
@@ -1217,7 +1280,7 @@ pub fn reconstruct_unit_space_domains_with_providers(
     }
 
     let mut installed_domains = Vec::new();
-    for (surface, _, domain) in &pending {
+    for (surface, _, domain, _) in &pending {
         let Some(domain) = domain else {
             continue;
         };
@@ -1238,6 +1301,14 @@ pub fn reconstruct_unit_space_domains_with_providers(
     let mut removed_mapping = true;
     while removed_mapping {
         removed_mapping = false;
+        for &space_def_id in &installed_relations {
+            if types.space_relation(space_def_id).is_some()
+                && !crate::file_interface::validate_space_mapping_ref(space_def_id, types, false)
+            {
+                types.remove_space_relation(space_def_id);
+                removed_mapping = true;
+            }
+        }
         for &space_def_id in &installed_mappings {
             if types.space_mapping(space_def_id).is_none() {
                 continue;

@@ -2445,6 +2445,20 @@ impl TypeChecker<'_> {
                     policy_vars,
                 )),
             },
+            SpaceRef::Relation { left, right } => SpaceRef::Relation {
+                left: Box::new(self.substitute_field_domain(
+                    *left,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                )),
+                right: Box::new(self.substitute_field_domain(
+                    *right,
+                    vars,
+                    shape_vars,
+                    policy_vars,
+                )),
+            },
             SpaceRef::Binary { left, op, right } => SpaceRef::Binary {
                 left: Box::new(self.substitute_field_domain(
                     *left,

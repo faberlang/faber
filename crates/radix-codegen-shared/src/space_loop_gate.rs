@@ -14,11 +14,13 @@ use radix_types::{SpaceRef, Type, TypeId, TypeTable};
 
 fn mapping_space(types: &TypeTable, space: &SpaceRef) -> bool {
     match space {
-        SpaceRef::Named(id) => types.space_mapping(*id).is_some(),
+        SpaceRef::Named(id) => {
+            types.space_mapping(*id).is_some() || types.space_relation(*id).is_some()
+        }
         SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => {
             mapping_space(types, base)
         }
-        SpaceRef::Mapping { .. } => true,
+        SpaceRef::Mapping { .. } | SpaceRef::Relation { .. } => true,
         SpaceRef::Binary { .. } => false,
     }
 }

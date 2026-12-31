@@ -53,6 +53,13 @@ pub enum SpaceRef {
         /// Right operand.
         right: Box<SpaceRef>,
     },
+    /// Directed relation domain with ordered endpoint identities.
+    Relation {
+        /// Left endpoint.
+        left: Box<SpaceRef>,
+        /// Right endpoint.
+        right: Box<SpaceRef>,
+    },
 }
 
 impl SpaceRef {
@@ -74,7 +81,8 @@ impl SpaceRef {
                 domain: left,
                 codomain: right,
             }
-            | Self::Binary { left, right, .. } => {
+            | Self::Binary { left, right, .. }
+            | Self::Relation { left, right } => {
                 left.refs_in_bounds(types_len, indices_len)
                     && right.refs_in_bounds(types_len, indices_len)
             }

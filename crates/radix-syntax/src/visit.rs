@@ -599,7 +599,8 @@ pub fn walk_space_expr<V: Visitor>(visitor: &mut V, space: &SpaceExpr) {
             domain: left,
             codomain: right,
         }
-        | SpaceExprKind::Binary { left, right, .. } => {
+        | SpaceExprKind::Binary { left, right, .. }
+        | SpaceExprKind::Relation { left, right } => {
             visitor.visit_space_expr(left);
             visitor.visit_space_expr(right);
         }

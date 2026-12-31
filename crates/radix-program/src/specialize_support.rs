@@ -729,6 +729,10 @@ pub(crate) fn import_semantic_type_basic(
                         domain: Box::new(import_domain(source, target, *domain, imported)),
                         codomain: Box::new(import_domain(source, target, *codomain, imported)),
                     },
+                    SpaceRef::Relation { left, right } => SpaceRef::Relation {
+                        left: Box::new(import_domain(source, target, *left, imported)),
+                        right: Box::new(import_domain(source, target, *right, imported)),
+                    },
                     SpaceRef::Binary { left, op, right } => SpaceRef::Binary {
                         left: Box::new(import_domain(source, target, *left, imported)),
                         op,
@@ -1210,7 +1214,8 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable, require_concrete_sizes:
                 domain: left,
                 codomain: right,
             }
-            | SpaceRef::Binary { left, right, .. } => {
+            | SpaceRef::Binary { left, right, .. }
+            | SpaceRef::Relation { left, right } => {
                 domain_contains_symbolic(left, types, require_concrete_sizes)
                     || domain_contains_symbolic(right, types, require_concrete_sizes)
             }

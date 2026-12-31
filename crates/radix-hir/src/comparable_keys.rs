@@ -566,7 +566,8 @@ impl<'a> ComparableParamCollector<'a> {
                             domain: left,
                             codomain: right,
                         }
-                        | radix_types::SpaceRef::Binary { left, right, .. } => {
+                        | radix_types::SpaceRef::Binary { left, right, .. }
+                        | radix_types::SpaceRef::Relation { left, right } => {
                             collect_space_ref(collector, left);
                             collect_space_ref(collector, right);
                         }

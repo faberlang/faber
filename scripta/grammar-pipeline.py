@@ -1352,7 +1352,7 @@ GLYPH_ROLE_BASELINE: dict[str, str] = {
     "@": "annotation", "§": "template_hole", "«": "string_delimiter", "∼": "unary", "¬": "unary",
     "¶": "format", "⋅": "tensor_product", "»": "string_delimiter", "×": "tensor_product",
     "÷": "arithmetic", "ⅈ": "imaginary", "π": "literal", "‥": "range", "…": "range",
-    "←": "assignment", "↑": "increment", "→": "return_type", "↓": "increment",
+    "←": "assignment", "↑": "increment", "→": "return_type", "↓": "increment", "↔": "relation_domain",
     "↞": "assignment", "↠": "conversion", "↢": "await_assignment", "↤": "assignment",
     "↦": "conversion", "⇇": "transfer", "⇐": "shift", "⇒": "shift",
     "⇥": "alternate_exit", "∀": "reduction_head", "∃": "reduction_head", "∇": "gradient",

@@ -1668,7 +1668,8 @@ fn contains_unresolved_type(
                         domain: left,
                         codomain: right,
                     }
-                    | radix_types::SpaceRef::Binary { left, right, .. } => {
+                    | radix_types::SpaceRef::Binary { left, right, .. }
+                    | radix_types::SpaceRef::Relation { left, right } => {
                         space_unresolved(left, types, seen, require_concrete_sizes)
                             || space_unresolved(right, types, seen, require_concrete_sizes)
                     }
@@ -3122,6 +3123,24 @@ fn substitute_field_domain(
             )),
             codomain: Box::new(substitute_field_domain(
                 *codomain,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            )),
+        },
+        SpaceRef::Relation { left, right } => SpaceRef::Relation {
+            left: Box::new(substitute_field_domain(
+                *left,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            )),
+            right: Box::new(substitute_field_domain(
+                *right,
                 type_map,
                 index_map,
                 policy_bindings,

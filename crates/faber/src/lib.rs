@@ -231,6 +231,18 @@ where
         }
         return true;
     }
+    if args.get(1).map(std::ffi::OsString::as_os_str)
+        == Some(std::ffi::OsStr::new("--internal-corpus-compile-worker"))
+    {
+        if !allow(CliInvocation::InternalCorpusWorker) {
+            return false;
+        }
+        if let Err(error) = commands::corpus::mesh::compile_worker::run_from_args(&args[2..]) {
+            eprintln!("corpus compile worker: {error}");
+            std::process::exit(1);
+        }
+        return true;
+    }
     restore_default_sigpipe();
     // The CLIF runtime is linked into this binary; hand its entry points to the compiler so
     // build-time `praefixum` evaluation runs on the Cranelift JIT with the linked runtime.
