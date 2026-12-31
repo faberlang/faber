@@ -1116,6 +1116,70 @@ impl TypeChecker<'_> {
                 Some(radix_types::SpaceBinderFiber::Constant(body_ref.clone()))
             }
         };
+        if op == radix_syntax::SpaceBinderOp::Sum {
+            // Register the binder body's `SpaceRef::Apply` anchor under its own bound
+            // parameter witness so `point<F(t)>` is reflexively self-equal in `find_equal`
+            // and MIR validation without weakening Revised Ruling 8 for distinct witnesses.
+            if let SpaceRef::Apply {
+                span: body_span, ..
+            } = &body_ref
+            {
+                match &body_fiber {
+                    Some(radix_types::SpaceBinderFiber::ConstantDomain {
+                        root_def_id,
+                        generic_args,
+                        domain,
+                    }) => {
+                        self.types.register_space_application(
+                            *body_span,
+                            radix_types::SpaceApplicationWitness {
+                                root_def_id: *root_def_id,
+                                generic_args: generic_args.clone(),
+                                value_args: Vec::new(),
+                                dependent_value_args: Vec::new(),
+                                constant_domain: Some(domain.clone()),
+                            },
+                        );
+                    }
+                    Some(radix_types::SpaceBinderFiber::Family {
+                        root_def_id,
+                        generic_args,
+                        binder_param_index,
+                        ..
+                    }) => {
+                        self.types.register_space_application(
+                            *body_span,
+                            radix_types::SpaceApplicationWitness {
+                                root_def_id: *root_def_id,
+                                generic_args: generic_args.clone(),
+                                value_args: vec![radix_types::SpaceWitnessArg {
+                                    def_id: binder_def_id,
+                                    ty: domain_point_ty,
+                                }],
+                                dependent_value_args: vec![*binder_param_index],
+                                constant_domain: None,
+                            },
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            // Intern constituent point types so MIR validation and CLIF lowering
+            // can resolve tagged sum fields immutably without mutating TypeTable.
+            let _ = self.types.point(domain_ref.clone());
+            match &body_fiber {
+                Some(radix_types::SpaceBinderFiber::Constant(fiber_ref)) => {
+                    let _ = self.types.point(fiber_ref.clone());
+                }
+                Some(
+                    radix_types::SpaceBinderFiber::ConstantDomain { .. }
+                    | radix_types::SpaceBinderFiber::Family { .. },
+                ) => {
+                    let _ = self.types.point(body_ref.clone());
+                }
+                Some(radix_types::SpaceBinderFiber::Nested) | None => {}
+            }
+        }
         Some(radix_types::SpaceBinderSpec {
             op,
             domain: domain_ref,

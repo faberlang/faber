@@ -902,7 +902,9 @@ impl FunctionBuilder<'_> {
                         .ty
                         .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
                 {
-                    if self.is_dependent_space_expr(iter) {
+                    if self.is_dependent_sum_expr(iter) {
+                        self.lower_dependent_sum_itera(coordinates, binding, name, iter, body, expr, target_id)?;
+                    } else if self.is_dependent_space_expr(iter) {
                         self.lower_dependent_space_itera(coordinates, binding, name, iter, body, expr, target_id)?;
                     } else {
                         self.lower_space_itera(coordinates, binding, name, iter, body, expr, target_id, None)?;

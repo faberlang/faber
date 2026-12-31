@@ -35,7 +35,7 @@ pub(super) enum DependentSpaceSource {
 }
 
 /// Pre-evaluated runtime representation of one axis domain in the current binder environment.
-enum EvaluatedAxisDomain {
+pub(super) enum EvaluatedAxisDomain {
     Values {
         elems: Vec<MirLocalId>,
     },
@@ -58,7 +58,7 @@ impl EvaluatedAxisDomain {
 }
 
 /// Action executed for each admitted point at the innermost axis level.
-enum DependentVisitAction<'a> {
+pub(super) enum DependentVisitAction<'a> {
     Loop {
         binding: DefId,
         point_ty: MirType,
@@ -78,6 +78,38 @@ enum DependentVisitAction<'a> {
         remaining_local: MirLocalId,
         result_local: MirLocalId,
         point_ty: MirType,
+        found_block: MirBlockId,
+    },
+    SumLoop {
+        base_local: MirLocalId,
+        member_ty: MirType,
+        point_ty: MirType,
+        point_local: MirLocalId,
+        body: &'a HirBlock,
+        guard_prelude_len: usize,
+        guard: Option<&'a radix_hir::HirLoopGuard>,
+        filter: Option<&'a HirExpression>,
+        loop_expr_id: radix_hir::HirId,
+        target_id: Option<radix_hir::ControlTargetId>,
+    },
+    SumLookup {
+        base_local: MirLocalId,
+        member_ty: MirType,
+        remaining_local: MirLocalId,
+        running_local: MirLocalId,
+        result_local: MirLocalId,
+        point_ty: MirType,
+        found_block: MirBlockId,
+    },
+    SumOrdinalCount {
+        offset_local: MirLocalId,
+    },
+    SumOrdinalFind {
+        member_place: MirPlace,
+        fiber_axes: Vec<(radix_lexer::Symbol, TypeId)>,
+        offset_local: MirLocalId,
+        local_ord_local: MirLocalId,
+        result_local: MirLocalId,
         found_block: MirBlockId,
     },
 }
@@ -666,7 +698,7 @@ impl FunctionBuilder<'_> {
 
     /// Pre-evaluate and duplicate-check any `Values` axis that does not depend on
     /// earlier axes so duplicate errors fire even when another axis is empty (`n = 0`).
-    fn pre_evaluate_non_ragged_values_axes(
+    pub(super) fn pre_evaluate_non_ragged_values_axes(
         &mut self,
         spec: &DependentSpaceSpec,
         env: &FxHashMap<DefId, (MirLocalId, TypeId)>,
@@ -1036,7 +1068,7 @@ impl FunctionBuilder<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn lower_dependent_axis_level(
+    pub(super) fn lower_dependent_axis_level(
         &mut self,
         spec: &DependentSpaceSpec,
         axis_index: usize,
@@ -1159,6 +1191,102 @@ impl FunctionBuilder<'_> {
                     );
                     self.assign(MirPlace::local(*remaining_local), next, int_ty, span);
                     self.terminate_current(MirTerminatorKind::Goto(skip), span);
+                }
+                DependentVisitAction::SumLoop {
+                    base_local,
+                    member_ty,
+                    point_ty,
+                    point_local,
+                    body,
+                    guard_prelude_len,
+                    guard,
+                    filter,
+                    loop_expr_id,
+                    target_id,
+                } => {
+                    let fields = axis_locals
+                        .iter()
+                        .map(|opt| opt.map(|l| MirAggregateItem::Operand(MirOperand::Place(MirPlace::local(l)))))
+                        .collect::<Option<Vec<_>>>()?;
+                    let member_val = self.construct_temp(
+                        MirAggregateKind::Point,
+                        MirAggregateFields::Ordered(fields),
+                        *member_ty,
+                        span,
+                    );
+                    let sum_val = self.construct_temp(
+                        MirAggregateKind::Point,
+                        MirAggregateFields::Ordered(vec![
+                            MirAggregateItem::Operand(MirOperand::Place(MirPlace::local(*base_local))),
+                            MirAggregateItem::Operand(member_val),
+                        ]),
+                        *point_ty,
+                        span,
+                    );
+                    self.assign(MirPlace::local(*point_local), sum_val, *point_ty, span);
+                    self.scopes.breakables.push(BreakableContext {
+                        lane_exit: None,
+                        perge_target: Some(skip),
+                        rumpe_target: outer_after,
+                        rumpe_used: false,
+                        resource_depth: self.scopes.resource_scopes.len(),
+                        hir_id: Some(*loop_expr_id),
+                        target_id: *target_id,
+                    });
+                    let res = self.lower_guarded_loop_body(body, *guard_prelude_len, *guard, *filter);
+                    self.scopes.breakables.pop();
+                    res?;
+                    self.terminate_open_current(MirTerminatorKind::Goto(skip), span);
+                }
+                DependentVisitAction::SumLookup {
+                    base_local,
+                    member_ty,
+                    remaining_local,
+                    running_local,
+                    result_local,
+                    point_ty,
+                    found_block,
+                } => {
+                    let fields = axis_locals
+                        .iter()
+                        .map(|opt| opt.map(|l| MirAggregateItem::Operand(MirOperand::Place(MirPlace::local(l)))))
+                        .collect::<Option<Vec<_>>>()?;
+                    self.emit_sum_lookup_step(
+                        *base_local,
+                        fields,
+                        *member_ty,
+                        *remaining_local,
+                        *running_local,
+                        *result_local,
+                        *point_ty,
+                        *found_block,
+                        skip,
+                        span,
+                    )?;
+                }
+                DependentVisitAction::SumOrdinalCount { offset_local } => {
+                    self.emit_sum_checked_inc_or_trap(*offset_local, span);
+                    self.terminate_current(MirTerminatorKind::Goto(skip), span);
+                }
+                DependentVisitAction::SumOrdinalFind {
+                    member_place,
+                    fiber_axes,
+                    offset_local,
+                    local_ord_local,
+                    result_local,
+                    found_block,
+                } => {
+                    self.emit_sum_ordinal_find_step(
+                        axis_locals,
+                        member_place,
+                        fiber_axes,
+                        *offset_local,
+                        *local_ord_local,
+                        *result_local,
+                        *found_block,
+                        skip,
+                        span,
+                    )?;
                 }
             }
             self.switch_to(skip);

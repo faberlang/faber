@@ -922,6 +922,9 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
             && let Type::Point(space) = self.normalized_type(obj_ty)
             && self.types.is_binder_ref(space)
         {
+            if self.types.is_dependent_sum_ref(space) {
+                return self.lower_dependent_sum_field_read(object, name, expr);
+            }
             self.errors
                 .push(MirError::not_yet(expr.span, "dependent sum projection"));
             return None;

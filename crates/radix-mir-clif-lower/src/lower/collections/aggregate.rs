@@ -210,6 +210,14 @@ impl FunctionLower<'_, '_> {
             };
             return self.construct_tuple_fields(destination, items, &fields);
         }
+        if let Some(fields) =
+            super::super::dependent_sum_point_fields(self.state.input.types, space_ref)
+        {
+            let MirAggregateFields::Ordered(items) = &aggregate.fields else {
+                return Err(Decline::new("dependent sum point fields"));
+            };
+            return self.construct_tuple_fields(destination, items, &fields);
+        }
         let Some(axes) = self.state.input.types.space_ref_axes(space_ref) else {
             return Err(crate::lower::decline_not_yet!(
                 "point_domain",

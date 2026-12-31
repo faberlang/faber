@@ -1572,16 +1572,21 @@ impl TypeChecker<'_> {
         }
         if let Type::Space(id) = self.types.get(obj_ty).clone()
             && let Some(spec) = self.types.space_binder(id)
-            && (spec.op != radix_syntax::SpaceBinderOp::Product
-                || !self.host_bound_space_supported())
         {
-            self.check_expr(index);
-            self.error_id(
-                SemanticErrorKind::TypeMismatch,
-                radix_diagnostics::DiagnosticId::SpaceBinderLiveUnsupported,
-                object.span,
-            );
-            return self.error_type;
+            let allowed = self.host_bound_space_supported()
+                && match spec.op {
+                    radix_syntax::SpaceBinderOp::Product => true,
+                    radix_syntax::SpaceBinderOp::Sum => spec.sum_point_member_space().is_some(),
+                };
+            if !allowed {
+                self.check_expr(index);
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::SpaceBinderLiveUnsupported,
+                    object.span,
+                );
+                return self.error_type;
+            }
         }
         if self
             .tensor_policy
