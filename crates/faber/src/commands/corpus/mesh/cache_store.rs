@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-const CACHE_META_SCHEMA: u32 = 1;
+const CACHE_META_SCHEMA: u32 = 2;
 const SNAPSHOT_SLOT: &str = "snapshot.bfab";
 const META_SLOT: &str = "meta.json";
 
@@ -34,7 +34,6 @@ pub(super) struct CacheMeta {
     policy_digest: Sha256Hex,
     diag_policy_digest: Sha256Hex,
     pub(super) manifest_digest: Option<String>,
-    #[serde(default)]
     pub(super) manifest_backed: bool,
     pub(super) providers: BTreeMap<String, QualifiedProviderEvidence>,
     pub(super) multi_provider: bool,
