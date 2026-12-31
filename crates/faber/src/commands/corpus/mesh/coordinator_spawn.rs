@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 
 /// First mesh node ID assigned to locally spawned workers (well below coordinator `65_000` and bridge `65_001`).
 pub(crate) const FIRST_LOCAL_WORKER_NODE_ID: u16 = 100;
+/// Grace period before `processus:pool_cancel` escalates from `SIGTERM` to `SIGKILL`.
+const COMPILE_CANCEL_GRACE_MS: i64 = 150;
 
 /// Kind of worker launched by the coordinator.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -372,6 +374,16 @@ pub(crate) fn spawn_worker(s: &LocalWorkerSpec) -> Result<(), String> {
     ];
     drop(leaf("processus:pool_spawn", &args).map_err(|e| format!("spawn `{}`: {e}", s.proc_id))?);
     Ok(())
+}
+
+pub(crate) fn cancel_worker(proc_id: &str) {
+    drop(leaf(
+        "processus:pool_cancel",
+        &[
+            Arg::Str(proc_id.to_owned()),
+            Arg::Int(COMPILE_CANCEL_GRACE_MS),
+        ],
+    ));
 }
 
 pub(crate) fn ack_worker_exit(proc_id: &str) {

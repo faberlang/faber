@@ -332,6 +332,22 @@ pub(super) fn fan_out_hir_targets(
             ));
             continue;
         }
+        if !matches!(name, "hir" | "fhir" | "roundtrip" | "faber" | "air")
+            && let Err(diag) = radix::program::analyze::preflight_external_emitter(
+                graph,
+                name,
+                &format!("faber-emit-{name}"),
+            )
+        {
+            let text = render_case_diagnostics(&[diag], cfg);
+            outcomes.push(outcome_from_emit_err(
+                name,
+                "qualify",
+                &text,
+                elapsed_ms(t0),
+            ));
+            continue;
+        }
         if let Some(outcome) =
             in_process_check::check_special_hir_target(name, tier, canonical_entry, entry_unit, cfg)
         {

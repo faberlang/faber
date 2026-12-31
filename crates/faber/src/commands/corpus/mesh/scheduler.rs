@@ -430,7 +430,7 @@ impl MeshScheduler {
         self.inflight.values().map(|j| j.deadline).min()
     }
 
-    pub(crate) fn on_tick(&mut self, now: Instant) -> Vec<SchedulerAction> {
+    pub(crate) fn drain_expired(&mut self, now: Instant) -> Vec<SchedulerAction> {
         let expired: Vec<u64> = self
             .inflight
             .iter()
@@ -451,6 +451,11 @@ impl MeshScheduler {
                 );
             }
         }
+        out
+    }
+
+    pub(crate) fn on_tick(&mut self, now: Instant) -> Vec<SchedulerAction> {
+        let mut out = self.drain_expired(now);
         out.extend(self.poll_actions(now));
         out
     }

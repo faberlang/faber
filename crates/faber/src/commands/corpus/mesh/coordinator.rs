@@ -115,6 +115,7 @@ enum CallKind {
 enum SpawnStatus {
     Starting,
     Registered,
+    Killing,
     Exited,
 }
 
@@ -324,8 +325,12 @@ fn run_event_loop<W: Write>(
         }
         let now = Instant::now();
         state.maybe_finish_discovery(now);
-        let actions = state.scheduler.on_tick(now);
-        state.execute_actions(actions);
+        // Evict any timed-out local compile workers before polling new dispatches so retried
+        // work lands on healthy replicas without burning an extra attempt on a dying socket.
+        let cancels = state.scheduler.drain_expired(now);
+        state.execute_actions(cancels);
+        let dispatches = state.scheduler.poll_actions(now);
+        state.execute_actions(dispatches);
         flush_verdicts_and_summaries(state, sink, &[])?;
         if state.broken_pipe || state.scheduler.is_done() {
             break;
@@ -414,7 +419,7 @@ impl ReactorState {
                         request.encode_arg(),
                     );
                 }
-                SchedulerAction::CancelCall { req_id, .. } => {
+                SchedulerAction::CancelCall { req_id, worker_id } => {
                     self.pending_calls.remove(&req_id);
                     if let Ok(rid) = i64::try_from(req_id) {
                         drop(leaf(
@@ -422,6 +427,7 @@ impl ReactorState {
                             &[Arg::Int(self.coord_handle), Arg::Int(rid)],
                         ));
                     }
+                    self.kill_timed_out_compile_worker(&worker_id);
                 }
             }
         }
@@ -570,11 +576,40 @@ impl ReactorState {
         count
     }
 
+    fn kill_timed_out_compile_worker(&mut self, worker_id: &str) {
+        let Some(proc_id) = self.worker_to_proc.get(worker_id).cloned() else {
+            return;
+        };
+        let Some(will_respawn) = self.procs.get_mut(&proc_id).and_then(|t| {
+            let is_compile = matches!(t.spec.kind, WorkerLaunchKind::Compile);
+            let live = matches!(t.status, SpawnStatus::Starting | SpawnStatus::Registered);
+            if !is_compile || !live {
+                return None;
+            }
+            t.status = SpawnStatus::Killing;
+            let limit = COORD_NODE_ID.min(t.spec.coord_node_id);
+            Some(
+                !self.stop
+                    && t.respawns_used < self.max_compile_respawns
+                    && self.next_worker_node_id < limit,
+            )
+        }) else {
+            return;
+        };
+        coordinator_spawn::cancel_worker(&proc_id);
+        if will_respawn {
+            // Hold `resolve_unavailable` until `on_worker_exit` spawns the replacement.
+            self.scheduler.set_discovery_pending();
+        }
+        self.scheduler.on_worker_disconnected(worker_id);
+    }
+
     fn on_worker_exit(&mut self, proc_id: &str, exit_code: i64, signal: i64) {
         coordinator_spawn::ack_worker_exit(proc_id);
         let Some((worker_id, candidate)) = self.procs.get_mut(proc_id).map(|t| {
+            let was_killing = t.status == SpawnStatus::Killing;
             t.status = SpawnStatus::Exited;
-            let crashed = exit_code != 0 || signal != 0;
+            let crashed = exit_code != 0 || signal != 0 || was_killing;
             let is_compile = matches!(t.spec.kind, WorkerLaunchKind::Compile);
             let cand = (crashed && is_compile && t.respawns_used < self.max_compile_respawns)
                 .then(|| (t.spec.clone(), t.respawns_used + 1));
@@ -584,9 +619,9 @@ impl ReactorState {
         };
         let prev_discovery_done = self.discovery_done;
         let will_attempt_respawn = !self.stop
-            && candidate
-                .as_ref()
-                .is_some_and(|(orig, _)| self.next_worker_node_id < orig.coord_node_id);
+            && candidate.as_ref().is_some_and(|(orig, _)| {
+                self.next_worker_node_id < COORD_NODE_ID.min(orig.coord_node_id)
+            });
         if will_attempt_respawn {
             // Hold `resolve_unavailable` while the crashed compile worker respawns.
             self.scheduler.set_discovery_pending();
@@ -596,7 +631,7 @@ impl ReactorState {
         if !self.stop
             && !self.scheduler.is_done()
             && let Some((orig, attempt)) = candidate
-            && self.next_worker_node_id < orig.coord_node_id
+            && self.next_worker_node_id < COORD_NODE_ID.min(orig.coord_node_id)
         {
             let nid = self.next_worker_node_id;
             self.next_worker_node_id = nid.saturating_add(1);

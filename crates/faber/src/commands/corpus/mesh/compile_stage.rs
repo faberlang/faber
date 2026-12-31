@@ -491,11 +491,19 @@ pub(super) fn compile_case(
         );
     }
 
-    let is_multi_file = graph.spec.manifest_backed
-        || graph
-            .nodes
-            .keys()
-            .any(|id| !graph.imports.local_edges(id).is_empty());
+    // Ignore synthetic external-provider edges inserted by V2Store multi-provider reconstruction
+    // under `.carried/`; only real local package edges make a case multi-file.
+    let is_multi_file = (!canonical_entry.is_file() && graph.spec.manifest_backed)
+        || graph.nodes.keys().any(|id| {
+            graph.imports.local_edges(id).iter().any(|(_, tid)| {
+                graph.nodes.get(tid).is_some_and(|target| {
+                    !target
+                        .path
+                        .components()
+                        .any(|c| c.as_os_str() == ".carried")
+                })
+            })
+        });
     let mut dispatched_reanalyses: u64 = 0;
 
     // Phase 1: HIR targets (measured to guarantee dispatched_reanalyses == 0).
