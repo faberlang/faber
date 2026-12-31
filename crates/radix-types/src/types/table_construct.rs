@@ -690,6 +690,9 @@ impl TypeTable {
     /// Structural equality for computational space references inside [`Type::Point`].
     #[must_use]
     pub fn space_refs_equal(&self, a: &SpaceRef, b: &SpaceRef) -> bool {
+        if a.has_application() || b.has_application() {
+            return false;
+        }
         match (a, b) {
             (SpaceRef::Named(a_def), SpaceRef::Named(b_def)) => a_def == b_def,
             (

@@ -1639,6 +1639,7 @@ fn contains_unresolved_type(
             ) -> bool {
                 match space {
                     radix_types::SpaceRef::Named(_) => false,
+                    radix_types::SpaceRef::Apply { .. } => true,
                     radix_types::SpaceRef::Specialize { base, args } => {
                         space_unresolved(base, types, seen, require_concrete_sizes)
                             || args.iter().any(|arg| match arg {
@@ -3071,6 +3072,7 @@ fn substitute_field_domain(
 ) -> radix_types::SpaceRef {
     use radix_types::{AppliedArg, SpaceRef};
     match domain {
+        apply @ SpaceRef::Apply { .. } => apply,
         SpaceRef::Named(id) => SpaceRef::Named(id),
         SpaceRef::Specialize { base, args } => SpaceRef::Specialize {
             base: Box::new(substitute_field_domain(

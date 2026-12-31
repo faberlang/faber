@@ -508,8 +508,29 @@ pub(super) fn validate_item_kind(
         }
         HirItemKind::Space(space) => {
             checks.check_symbol(space.name)?;
-            for tp in &space.type_params {
+            if space.witness_kinds.len() != space.type_params.len() {
+                return Err(HirArtifactError::MalformedSnapshot {
+                    kind: "hir",
+                    detail: "space witness kind count does not match type parameters".to_owned(),
+                });
+            }
+            for (tp, witness) in space.type_params.iter().zip(&space.witness_kinds) {
+                if witness.is_some() && tp.kind != radix_syntax::GenericParamKind::Type {
+                    return Err(HirArtifactError::MalformedSnapshot {
+                        kind: "hir",
+                        detail: "space witness marker requires a type parameter".to_owned(),
+                    });
+                }
                 validate_type_param(tp, checks)?;
+            }
+            for param in &space.value_params {
+                checks.check_def(param.def_id)?;
+                checks.check_symbol(param.name)?;
+                checks.check_type(param.ty)?;
+                if let Some(init) = &param.default {
+                    validate_point_value(Some(param.ty), init, checks)?;
+                    validate_expr(init, checks)?;
+                }
             }
             if let Some(derived) = &space.derived {
                 validate_space_expr(derived, checks)?;
@@ -605,6 +626,12 @@ pub(super) fn validate_space_expr(
         }
         radix_hir::HirSpaceExprKind::Paren(inner) => {
             validate_space_expr(inner, checks)?;
+        }
+        radix_hir::HirSpaceExprKind::Apply { base, args } => {
+            validate_space_expr(base, checks)?;
+            for arg in args {
+                validate_expr(arg, checks)?;
+            }
         }
         radix_hir::HirSpaceExprKind::Specialize { base, args } => {
             validate_space_expr(base, checks)?;

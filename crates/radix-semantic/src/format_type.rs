@@ -515,6 +515,10 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
             ) -> String {
                 match space {
                     radix_types::SpaceRef::Named(def_id) => resolve_def(*def_id),
+                    radix_types::SpaceRef::Apply { base, .. } => format!(
+                        "{}(…)",
+                        format_space_ref(base, types, interner, via, resolve_def, rec)
+                    ),
                     radix_types::SpaceRef::Specialize { base, args } => {
                         let base_str =
                             format_space_ref(base, types, interner, via, resolve_def, rec);

@@ -427,7 +427,8 @@ fn type_children(ty: &Type) -> Vec<TypeId> {
                             }
                         }
                     }
-                    radix_types::SpaceRef::Refine { base, .. } => {
+                    radix_types::SpaceRef::Refine { base, .. }
+                    | radix_types::SpaceRef::Apply { base, .. } => {
                         collect_space_children(base, out);
                     }
                     radix_types::SpaceRef::Mapping {

@@ -2230,6 +2230,8 @@ define_diagnostic_registry! {
     (FieldLayoutInvalid, "E2048", Error),
     (FieldDomainInvalid, "E2049", Error),
     (FieldOperationNotImplemented, "E2050", Error),
+    (SpaceFamilyPartial, "E2051", Error),
+    (SpaceFamilyLiveUnsupported, "E2052", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

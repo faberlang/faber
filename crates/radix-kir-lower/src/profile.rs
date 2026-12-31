@@ -454,6 +454,8 @@ fn mapping_space(space: &radix_types::SpaceRef, types: &radix_types::TypeTable) 
         radix_types::SpaceRef::Specialize { base, .. }
         | radix_types::SpaceRef::Refine { base, .. } => mapping_space(base, types),
         radix_types::SpaceRef::Mapping { .. } => true,
+        // Route unresolved applications through mapping admission, which refuses them.
+        radix_types::SpaceRef::Apply { .. } => true,
         radix_types::SpaceRef::Binary { .. } | radix_types::SpaceRef::Relation { .. } => false,
     }
 }

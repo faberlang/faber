@@ -79,7 +79,7 @@ class Envelope {
     let OwnerId owner
     let bool spans_folded = false
     let string wire_family = "legacy"
-    let signed format_version = 179
+    let signed format_version = 180
     let list<string> requires = []
 }
 
@@ -90,10 +90,10 @@ class HeaderInfo {
 }
 
 # Active HIR wire identity. Kept as exported accessors beside header admission
-# so callers can inspect either legacy schema 179 or canonical format 1.
+# so callers can inspect either legacy schema 180 or canonical format 1.
 @ public
 fn schema_version() → signed {
-    return 179
+    return 180
 }
 
 @ public
@@ -1243,6 +1243,14 @@ fn space_ref_shape(sexp.Tree tree, signed id, signed depth) → void ⇥ wire.Wi
 
         if start ≻ end then throw variant Invalid { reason = "invalid space refine span", node = id }
     }
+    elif stag ≡ "apply" {
+        wire.expect_arity(tree, id, 4)
+        space_ref_shape(tree, wire.child(tree, id, 1), depth + 1)
+        let signed start ← parse_small_uint(tree, wire.child(tree, id, 2), 4294967295)
+        let signed end ← parse_small_uint(tree, wire.child(tree, id, 3), 4294967295)
+
+        if start ≻ end then throw variant Invalid { reason = "invalid space application span", node = id }
+    }
     elif stag ≡ "binary" {
         wire.expect_arity(tree, id, 4)
         space_ref_shape(tree, wire.child(tree, id, 1), depth + 1)
@@ -2377,6 +2385,12 @@ fn space_expr_kind_shape(sexp.Tree tree, signed kind, bool folded, signed depth)
         space_expr_shape(tree, wire.child(tree, kind, 1), folded, depth + 1)
         space_args_shape(tree, wire.child(tree, kind, 2))
     }
+    elif ktag ≡ "apply" {
+        wire.expect_arity(tree, kind, 3)
+        space_expr_shape(tree, wire.child(tree, kind, 1), folded, depth + 1)
+        tagged(tree, kind, 2, "args", -1)
+        rows(tree, kind, 2, "expression", 5)
+    }
     elif ktag ≡ "refine" {
         wire.expect_arity(tree, kind, 3)
         space_expr_shape(tree, wire.child(tree, kind, 1), folded, depth + 1)
@@ -2456,8 +2470,30 @@ fn space_method_row(sexp.Tree tree, signed method, bool folded) → void ⇥ wir
     definition_rows(tree, method, 7)
 }
 
+fn space_witness_shape(sexp.Tree tree, signed kind) → void ⇥ wire.WireError {
+    let signed types ← wire.child(tree, kind, 2)
+    let signed count ← wire.arity(tree, types)
+    tagged(tree, kind, 9, "witness-kinds", count)
+    let signed witnesses ← wire.child(tree, kind, 9)
+
+    for range 1 ‥ count let i {
+        let signed witness ← wire.child(tree, witnesses, i)
+
+        if is_nil(tree, witness) then continue
+
+        let string label ← wire.symbol(tree, wire.child(tree, witness, 0))
+
+        if label ∉ ["space", "point"] then throw variant Invalid { reason = "invalid space witness kind", node = witness }
+
+        wire.expect_arity(tree, witness, 1)
+    }
+
+    tagged(tree, kind, 10, "value-params", -1)
+    rows(tree, kind, 10, "parameter", 9)
+}
+
 fn space_decl_shape(sexp.Tree tree, signed kind, bool folded) → void ⇥ wire.WireError {
-    wire.expect_arity(tree, kind, 9)
+    wire.expect_arity(tree, kind, 11)
     wire.string_atom(tree, wire.child(tree, kind, 1))
     tagged(tree, kind, 2, "type-params", -1)
     let signed derived ← wire.child(tree, kind, 3)
@@ -2489,6 +2525,7 @@ fn space_decl_shape(sexp.Tree tree, signed kind, bool folded) → void ⇥ wire.
     }
 
     space_lookup_rows(tree, wire.child(tree, kind, 8), "method-lookup")
+    space_witness_shape(tree, kind)
 }
 
 fn module_rows(sexp.Tree tree, signed module, bool folded) → void ⇥ wire.WireError {
@@ -4978,7 +5015,7 @@ import from "./envelope" let envelope
 import from "faber:sexp" let sexp
 
 fn hir_fixture() → string {
-    return "(\n  artifact\n  (header 179 1102591725344453730)\n  (source \"abc123\" \"test.faber\")\n  (interner \"Salve, Munde!\")\n  (\n    type-table\n    (next-index-var 0)\n    (unspecified-shape " + "#nil)\n    (authored-bits 0)\n    (authored-page-width " + "#f)\n    (indices)\n    (\n      types\n      (primitive string)\n      (primitive int)\n      (primitive float)\n      (primitive bool)\n      (primitive none)\n      (primitive void)\n      (primitive never)\n      (primitive unknown)\n      (primitive bytes)\n      (primitive regex)\n      (primitive match)\n      (primitive json)\n      (primitive value)\n      (primitive ascii)\n      (primitive instant)\n      (primitive signed)\n      (primitive unsigned)\n      (primitive decimal)\n    )\n  )\n  (resolved-generic-calls)\n  (\n    tensor-edge-policies\n    (calls)\n    (shifted-expressions)\n    (shifted-view-expressions)\n    (shifted-bindings)\n    (shifted-view-bindings)\n    (checked-call-contexts)\n    (function-requirements)\n    (provider-impls)\n    (ordering-comparisons)\n    (word-routes)\n  )\n  (\n    shape-obligations\n    (calls)\n    (call-size-bindings)\n    (functions)\n    (stores)\n    (function-size-bindings)\n    (proven-indexes)\n  )\n  (provenance)\n  (kernel-requirements)\n  (discard-exprs)\n  (\n    module\n    (items)\n    (\n      block\n      (\n        statements\n        (\n          statement\n          0\n          (span 0 0)\n          (\n            expr\n            (\n              expression\n              2\n              (span 0 0)\n              5\n              (\n                output\n                print\n                (\n                  arguments\n                  (\n                    expression\n                    1\n                    (span 0 0)\n                    0\n                    (literal (string \"Salve, Munde!\"))\n                  )\n                )\n              )\n            )\n          )\n        )\n      )\n      " + "#nil\n      (span 0 0)\n      (discipline " + "#false " + "#false " + "#false)\n      " + "#nil\n      " + "#nil\n    )\n    (annotations)\n    " + "#nil\n    " + "#false\n  )\n  (\n    presentation\n    (\n      trivia\n      (owners)\n      (attachments)\n      (block-ends)\n      (program-end 0 (span 0 0))\n      implicit\n      " + "#nil\n    )\n    (exprs (marks) (payloads))\n    (\n      loops\n      (conv-binders)\n      (axis-sugar)\n      (scan-conversions)\n      (range-coords)\n    )\n    (bindings (discards) (destructures) (modifiers))\n    (decls (dmarks) (ordered-enums) (variant-paths))\n    (authored-types)\n    (reduction-preludes)\n    (test-hooks)\n  )\n  " + "#nil\n  (\n    resolver\n    (namespace-exports)\n    (file-interfaces)\n    (symbols)\n    (imported-nominal-types)\n    (ambiguous-nominal-types)\n    (conversions)\n    (module-bindings)\n    (shader-roles)\n  )\n  (libraries (bindings) (items) (exports) (reexports))\n  (function-facts (entries) " + "#nil)\n  (resolved-uses)\n  (lanes)\n  (gpu-builtins)\n  (providers)\n  (\n    contract-roles\n    (ordering " + "#nil)\n    (ordering-bindings)\n    (closing " + "#nil)\n    (sinking " + "#nil)\n    (sinking-bindings)\n  )\n  (kernel-eligibility)\n  (display-tokens \"true\" \"false\" \"none\" \"tuple\")\n  " + "#nil\n  (deprecations (module " + "#nil) (policies) (definitions) (members))\n  (stamp 42)\n  (portable-policy \"\")\n  (callable-discipline)\n  (conversion-policy-verdicts)\n  (local-constant-facts)\n)\n"
+    return "(\n  artifact\n  (header 180 1102591725344453730)\n  (source \"abc123\" \"test.faber\")\n  (interner \"Salve, Munde!\")\n  (\n    type-table\n    (next-index-var 0)\n    (unspecified-shape " + "#nil)\n    (authored-bits 0)\n    (authored-page-width " + "#f)\n    (indices)\n    (\n      types\n      (primitive string)\n      (primitive int)\n      (primitive float)\n      (primitive bool)\n      (primitive none)\n      (primitive void)\n      (primitive never)\n      (primitive unknown)\n      (primitive bytes)\n      (primitive regex)\n      (primitive match)\n      (primitive json)\n      (primitive value)\n      (primitive ascii)\n      (primitive instant)\n      (primitive signed)\n      (primitive unsigned)\n      (primitive decimal)\n    )\n  )\n  (resolved-generic-calls)\n  (\n    tensor-edge-policies\n    (calls)\n    (shifted-expressions)\n    (shifted-view-expressions)\n    (shifted-bindings)\n    (shifted-view-bindings)\n    (checked-call-contexts)\n    (function-requirements)\n    (provider-impls)\n    (ordering-comparisons)\n    (word-routes)\n  )\n  (\n    shape-obligations\n    (calls)\n    (call-size-bindings)\n    (functions)\n    (stores)\n    (function-size-bindings)\n    (proven-indexes)\n  )\n  (provenance)\n  (kernel-requirements)\n  (discard-exprs)\n  (\n    module\n    (items)\n    (\n      block\n      (\n        statements\n        (\n          statement\n          0\n          (span 0 0)\n          (\n            expr\n            (\n              expression\n              2\n              (span 0 0)\n              5\n              (\n                output\n                print\n                (\n                  arguments\n                  (\n                    expression\n                    1\n                    (span 0 0)\n                    0\n                    (literal (string \"Salve, Munde!\"))\n                  )\n                )\n              )\n            )\n          )\n        )\n      )\n      " + "#nil\n      (span 0 0)\n      (discipline " + "#false " + "#false " + "#false)\n      " + "#nil\n      " + "#nil\n    )\n    (annotations)\n    " + "#nil\n    " + "#false\n  )\n  (\n    presentation\n    (\n      trivia\n      (owners)\n      (attachments)\n      (block-ends)\n      (program-end 0 (span 0 0))\n      implicit\n      " + "#nil\n    )\n    (exprs (marks) (payloads))\n    (\n      loops\n      (conv-binders)\n      (axis-sugar)\n      (scan-conversions)\n      (range-coords)\n    )\n    (bindings (discards) (destructures) (modifiers))\n    (decls (dmarks) (ordered-enums) (variant-paths))\n    (authored-types)\n    (reduction-preludes)\n    (test-hooks)\n  )\n  " + "#nil\n  (\n    resolver\n    (namespace-exports)\n    (file-interfaces)\n    (symbols)\n    (imported-nominal-types)\n    (ambiguous-nominal-types)\n    (conversions)\n    (module-bindings)\n    (shader-roles)\n  )\n  (libraries (bindings) (items) (exports) (reexports))\n  (function-facts (entries) " + "#nil)\n  (resolved-uses)\n  (lanes)\n  (gpu-builtins)\n  (providers)\n  (\n    contract-roles\n    (ordering " + "#nil)\n    (ordering-bindings)\n    (closing " + "#nil)\n    (sinking " + "#nil)\n    (sinking-bindings)\n  )\n  (kernel-eligibility)\n  (display-tokens \"true\" \"false\" \"none\" \"tuple\")\n  " + "#nil\n  (deprecations (module " + "#nil) (policies) (definitions) (members))\n  (stamp 42)\n  (portable-policy \"\")\n  (callable-discipline)\n  (conversion-policy-verdicts)\n  (local-constant-facts)\n)\n"
 }
 
 
@@ -5169,14 +5206,14 @@ fn decode_identity_status(string source) → string {
     }
 }
 
-describe "schema 179 identity gate and payload validation" {
-    test "advertises and admits schema 179 and rejects stale, future, mismatched, and unsupported headers" {
-        assert envelope.schema_version() ≡ 179
+describe "schema 180 identity gate and payload validation" {
+    test "advertises and admits schema 180 and rejects stale, future, mismatched, and unsupported headers" {
+        assert envelope.schema_version() ≡ 180
         assert envelope.shape_hash() ≡ "1102591725344453730"
         let string fixture ← hir_fixture()
-        let string live_header ← "(header 179 1102591725344453730)"
-        assert decode_identity_status(fixture) ≡ "ok:legacy:179"
-        assert decode_identity_status(fixture.replace(live_header, "(header 179 001102591725344453730)")) ≡ "ok:legacy:179"
+        let string live_header ← "(header 180 1102591725344453730)"
+        assert decode_identity_status(fixture) ≡ "ok:legacy:180"
+        assert decode_identity_status(fixture.replace(live_header, "(header 180 001102591725344453730)")) ≡ "ok:legacy:180"
         assert decode_identity_status(fixture.replace(live_header, "(header 169 8636301201451487047)")) ≡ "unsupported-schema"
         assert decode_identity_status(fixture.replace(live_header, "(header 171 8886903966102475540)")) ≡ "unsupported-schema"
         assert decode_identity_status(fixture.replace(live_header, "(header 172 8886903966102475540)")) ≡ "unsupported-schema"
@@ -5185,11 +5222,12 @@ describe "schema 179 identity gate and payload validation" {
         assert decode_identity_status(fixture.replace(live_header, "(header 176 13998333498519506865)")) ≡ "unsupported-schema"
         assert decode_identity_status(fixture.replace(live_header, "(header 177 2343621345650358680)")) ≡ "unsupported-schema"
         assert decode_identity_status(fixture.replace(live_header, "(header 178 9948451955429106386)")) ≡ "unsupported-schema"
-        assert decode_identity_status(fixture.replace(live_header, "(header 180 1102591725344453730)")) ≡ "unsupported-schema"
-        assert decode_identity_status(fixture.replace(live_header, "(header 179 8636301201451487047)")) ≡ "unsupported-shape"
-        assert decode_identity_status(fixture.replace(live_header, "(header 179 1102591725344453729)")) ≡ "unsupported-shape"
-        assert decode_identity_status(fixture.replace(live_header, "(header 179 1102591725344453731)")) ≡ "unsupported-shape"
-        assert decode_identity_status(fixture.replace(live_header, "(header 179 99999999999999999999)")) ≡ "malformed:invalid HIR shape"
+        assert decode_identity_status(fixture.replace(live_header, "(header 179 1102591725344453730)")) ≡ "unsupported-schema"
+        assert decode_identity_status(fixture.replace(live_header, "(header 181 1102591725344453730)")) ≡ "unsupported-schema"
+        assert decode_identity_status(fixture.replace(live_header, "(header 180 8636301201451487047)")) ≡ "unsupported-shape"
+        assert decode_identity_status(fixture.replace(live_header, "(header 180 1102591725344453729)")) ≡ "unsupported-shape"
+        assert decode_identity_status(fixture.replace(live_header, "(header 180 1102591725344453731)")) ≡ "unsupported-shape"
+        assert decode_identity_status(fixture.replace(live_header, "(header 180 99999999999999999999)")) ≡ "malformed:invalid HIR shape"
         assert decode_identity_status("(hir (format 1) (requires (future-v99)))") ≡ "unsupported-feature:unsupported HIR feature(s): future-v99"
     }
 
@@ -5218,9 +5256,17 @@ describe "schema 179 identity gate and payload validation" {
         assert result(with_field.replace("(field (named", "(field (bogus")) ≡ "invalid space ref"
     }
 
+    test "validates anchored family application references" {
+        let string fixture ← hir_fixture()
+        let string applied ← fixture.replace("(primitive decimal)", "(primitive decimal) (point (apply (named (def user 0)) 2 9))")
+        assert result(applied) ≡ "ok"
+        assert result(applied.replace("2 9)", "9 2)")) ≡ "invalid space application span"
+        assert result(applied.replace("2 9)", "2)")) ≡ "wrong arity"
+    }
+
     test "validates space declarations, nominal kind space, and file-interface space exports" {
         let string fixture ← hir_fixture()
-        let string space_item ← «(item 0 (def user 0) (annotations) (space "Grid" (type-params) ~nil (axes (axis (def user 1) "x" 1 (expression 0 (span 0 0) 1 (literal (int 1))) (annotations) 0 (span 0 0))) (axis-lookup (entry "x" (def user 1))) (constraints (constraint with (annotations) (expression 1 (span 0 0) 3 (literal (bool ~true))) (span 0 0))) (methods (method (def user 2) "m" 1 (expression 2 (span 0 0) 1 (literal (int 0))) (annotations) (span 0 0) (axis-deps (def user 1)))) (method-lookup (entry "m" (def user 2)))) (span 0 0))».replace("~", "#")
+        let string space_item ← «(item 0 (def user 0) (annotations) (space "Grid" (type-params) ~nil (axes (axis (def user 1) "x" 1 (expression 0 (span 0 0) 1 (literal (int 1))) (annotations) 0 (span 0 0))) (axis-lookup (entry "x" (def user 1))) (constraints (constraint with (annotations) (expression 1 (span 0 0) 3 (literal (bool ~true))) (span 0 0))) (methods (method (def user 2) "m" 1 (expression 2 (span 0 0) 1 (literal (int 0))) (annotations) (span 0 0) (axis-deps (def user 1)))) (method-lookup (entry "m" (def user 2))) (witness-kinds) (value-params)) (span 0 0))».replace("~", "#")
         assert result(fixture.replace("module\n    (items)", "module\n    (items " + space_item + ")")) ≡ "ok"
         assert result(fixture.replace("module\n    (items)", "module\n    (items " + space_item.replace("(axis-lookup (entry \"x\" (def user 1)))", "(axis-lookup (entry \"x\" (def user 1)) (entry \"x\" (def user 2)))") + ")")) ≡ "duplicate lookup entry in space"
         assert result(fixture.replace("module\n    (items)", "module\n    (items " + space_item.replace("(constraint with", "(constraint maybe") + ")")) ≡ "invalid space constraint polarity"
@@ -5269,5 +5315,14 @@ describe "schema 179 identity gate and payload validation" {
         assert result(fixture.replace("(authored-types)", valid_mapping.replace(codomain_expr, ""))) ≡ "wrong arity"
         assert result(fixture.replace("(authored-types)", valid_mapping.replace(codomain_expr, "(bogus 2)"))) ≡ "wrong tag"
         assert result(fixture.replace("(authored-types)", valid_mapping.replace("(named (def user 0)", "(bogus (def user 0)"))) ≡ "invalid space expr kind"
+    }
+
+    test "validates family expressions within authored point types" {
+        let string fixture ← hir_fixture()
+        let string base ← «(space-expr 1 (named (def user 0) (path "Staff")) (span 0 5))»
+        let string witness ← «(expression 2 (span 6 10) 1 (path (def user 1)))»
+        let string authored ← «(authored-types (authored (site (def hir-synthetic 0) (parameter 0)) (form 1 (semantic 0) (args (space (space-expr 3 (apply § (args §)) (span 0 11)))) ~nil)))»(base, witness).replace("~", "#")
+        assert result(fixture.replace("(authored-types)", authored)) ≡ "ok"
+        assert result(fixture.replace("(authored-types)", authored.replace(witness, "(bad 2)"))) ≡ "wrong tag"
     }
 }

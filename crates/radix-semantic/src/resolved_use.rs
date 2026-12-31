@@ -536,7 +536,7 @@ impl UseVisitor<'_> {
                                 }
                             }
                         }
-                        radix_types::SpaceRef::Refine { base, .. } => {
+                        radix_types::SpaceRef::Refine { base, .. } | radix_types::SpaceRef::Apply { base, .. } => {
                             collect_space_defs(base, collector, children);
                         }
                         radix_types::SpaceRef::Mapping { domain: left, codomain: right } | radix_types::SpaceRef::Binary { left, right, .. } | radix_types::SpaceRef::Relation { left, right } => {

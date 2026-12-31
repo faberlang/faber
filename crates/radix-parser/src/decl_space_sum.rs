@@ -71,15 +71,59 @@ impl Parser {
     /// space-method     := 'functio' ident '(' ')' '→' ('magnitudo' | type) '∴' expr
     /// ```
     pub(super) fn parse_space_decl(&mut self) -> Result<StmtKind, ParseError> {
+        let mut added = Vec::new();
+        let saved_value_bindings = self.null_type_value_bindings.clone();
+        let result = self.parse_space_decl_scoped(&mut added);
+        self.null_type_value_bindings = saved_value_bindings;
+        for name in added {
+            self.declared_type_names.remove(&name);
+        }
+        result
+    }
+
+    fn parse_space_decl_scoped(&mut self, added: &mut Vec<String>) -> Result<StmtKind, ParseError> {
         self.advance(); // consume `spatium` / `space`
         let name = self.parse_decl_name()?;
-        let type_params = self.parse_generic_params()?;
+        let type_params = self.parse_generic_params_scoped(added, true)?;
+        let value_params = if self.eat(&TokenKind::LParen) {
+            let params = self.parse_param_list()?;
+            self.expect_issue(
+                &TokenKind::RParen,
+                DiagnosticId::FunctionDeclarationParametersEnd,
+            )?;
+            if params.is_empty() {
+                return Err(ParseError::from_id(
+                    DiagnosticId::ExpectedIdentifier,
+                    ParseErrorKind::DeclarationInvalid,
+                    self.previous_span(),
+                ));
+            }
+            if let Some(param) = params.iter().find(|param| {
+                param.sponte
+                    || param.is_rest
+                    || param.mode != AstParamMode::Owned
+                    || param.ty.mode.is_some()
+                    || param.alias.is_some()
+                    || param.default.is_some()
+                    || self.interner.resolve(param.name.name) == "?"
+            }) {
+                return Err(ParseError::from_id(
+                    DiagnosticId::ExpectedIdentifier,
+                    ParseErrorKind::DeclarationInvalid,
+                    param.span,
+                ));
+            }
+            params
+        } else {
+            Vec::new()
+        };
 
         if self.eat(&TokenKind::Eq) {
             let derived = self.parse_space_expr()?;
             return Ok(StmtKind::Space(SpaceDecl {
                 name,
                 type_params,
+                value_params,
                 derived: Some(derived),
                 axes: Vec::new(),
                 constraints: Vec::new(),
@@ -126,6 +170,7 @@ impl Parser {
             return Ok(StmtKind::Space(SpaceDecl {
                 name,
                 type_params,
+                value_params,
                 derived: None,
                 axes,
                 constraints,
@@ -141,6 +186,7 @@ impl Parser {
         Ok(StmtKind::Space(SpaceDecl {
             name,
             type_params,
+            value_params,
             derived: None,
             axes,
             constraints,
@@ -308,6 +354,23 @@ impl Parser {
                     kind: SpaceExprKind::Specialize {
                         base: Box::new(expr),
                         args,
+                    },
+                    span,
+                };
+            } else if !self.raw_newline_before_next_word() && self.eat(&TokenKind::LParen) {
+                let mut args = Vec::new();
+                while !self.check(&TokenKind::RParen) && !self.is_at_end() {
+                    args.push(self.parse_expression()?);
+                    if !self.consume_item_separator(&TokenKind::RParen, "call_arguments")? {
+                        break;
+                    }
+                }
+                self.expect_issue(&TokenKind::RParen, DiagnosticId::CallArgumentsEnd)?;
+                let span = expr.span.merge(self.previous_span());
+                expr = SpaceExpr {
+                    kind: SpaceExprKind::Apply {
+                        base: Box::new(expr),
+                        args: SpaceArguments(std::sync::Arc::new(args)),
                     },
                     span,
                 };

@@ -557,6 +557,10 @@ pub fn walk_space_decl<V: Visitor>(visitor: &mut V, decl: &SpaceDecl) {
     for param in &decl.type_params {
         walk_type_param(visitor, param);
     }
+    for param in &decl.value_params {
+        visitor.visit_type_expr(&param.ty);
+        visitor.visit_ident(&param.name);
+    }
     if let Some(derived) = &decl.derived {
         visitor.visit_space_expr(derived);
     }
@@ -587,6 +591,12 @@ pub fn walk_space_expr<V: Visitor>(visitor: &mut V, space: &SpaceExpr) {
             visitor.visit_space_expr(base);
             for arg in args {
                 walk_generic_arg_expr(visitor, arg);
+            }
+        }
+        SpaceExprKind::Apply { base, args } => {
+            visitor.visit_space_expr(base);
+            for arg in args.0.iter() {
+                visitor.visit_expr(arg);
             }
         }
         SpaceExprKind::Refine { base, refinement } => {

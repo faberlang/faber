@@ -1525,10 +1525,11 @@ pub(super) fn define_generic_param(
     param: &radix_syntax::TypeParam,
     errors: &mut Vec<SemanticError>,
 ) {
-    let kind = match param.kind {
-        radix_syntax::GenericParamKind::Type => SymbolKind::TypeParam,
-        radix_syntax::GenericParamKind::Size => SymbolKind::IndexParam,
-        radix_syntax::GenericParamKind::Policy => SymbolKind::PolicyParam,
+    let kind = match (param.kind, param.space_kind) {
+        (_, Some(radix_syntax::SpaceParamKind::Space)) => SymbolKind::Space,
+        (radix_syntax::GenericParamKind::Type, _) => SymbolKind::TypeParam,
+        (radix_syntax::GenericParamKind::Size, _) => SymbolKind::IndexParam,
+        (radix_syntax::GenericParamKind::Policy, _) => SymbolKind::PolicyParam,
     };
     define_symbol(
         resolver,
@@ -1648,6 +1649,10 @@ fn resolve_space_decl(
     }
     resolve_generic_bounds(resolver, interner, &decl.type_params, errors);
     resolve_generic_type_defaults(resolver, interner, &decl.type_params, errors);
+
+    for param in &decl.value_params {
+        resolve_func_param(resolver, interner, param, false, errors);
+    }
 
     let mut seen_axes = handroll::FxHashSet::default();
     for axis in &decl.axes {

@@ -138,6 +138,88 @@ fn single_space<'a>(result: &'a ParseResult) -> &'a SpaceDecl {
 }
 
 #[test]
+fn family_declarations_and_applications_in_both_locales() {
+    use radix_syntax::{SpaceExprKind, SpaceParamKind};
+    for (source, latin) in [
+        (
+            "space Worker<space T, point P, size N>(point<T> team, P owner) { axis unsigned slot ∈ exclusive N }",
+            false,
+        ),
+        (
+            "spatium Worker<spatium T, punctum P, magnitudo N>(punctum<T> team, P owner) { axis insignatus slot ∈ ante N }",
+            true,
+        ),
+    ] {
+        let parsed = if latin {
+            parse_la(source)
+        } else {
+            parse_en(source)
+        };
+        let space = single_space(&parsed);
+        assert_eq!(space.type_params[0].space_kind, Some(SpaceParamKind::Space));
+        assert_eq!(space.type_params[1].space_kind, Some(SpaceParamKind::Point));
+        assert_eq!(space.type_params[2].kind, GenericParamKind::Size);
+        assert_eq!(space.value_params.len(), 2);
+    }
+    for (source, latin) in [
+        (
+            "space S = (Worker<size 8>(team) × Other) → Staff(team)",
+            false,
+        ),
+        (
+            "spatium S = (Worker<magnitudo 8>(team) × Other) → Staff(team)",
+            true,
+        ),
+    ] {
+        let parsed = if latin {
+            parse_la(source)
+        } else {
+            parse_en(source)
+        };
+        let space = single_space(&parsed);
+        let SpaceExprKind::Mapping { domain, codomain } = &space.derived.as_ref().unwrap().kind
+        else {
+            panic!("mapping")
+        };
+        assert!(matches!(domain.kind, SpaceExprKind::Paren(_)));
+        assert!(matches!(codomain.kind, SpaceExprKind::Apply { .. }));
+    }
+    for (source, latin) in [
+        ("space S = Worker<point<Team>, size 8>(team)", false),
+        ("spatium S = Worker<punctum<Team>, magnitudo 8>(team)", true),
+    ] {
+        let parsed = if latin {
+            parse_la(source)
+        } else {
+            parse_en(source)
+        };
+        let space = single_space(&parsed);
+        assert!(matches!(
+            space.derived.as_ref().unwrap().kind,
+            SpaceExprKind::Apply { .. }
+        ));
+    }
+}
+
+#[test]
+fn family_point_type_and_malformed_binders() {
+    for source in [
+        "fn use(point<Staff(team)> p) → void {}",
+        "space Bad<size N, space T> {}",
+        "space Bad<space> {}",
+        "space Bad() {}",
+        "space Bad(point<Team> team coalesce null) {}",
+    ] {
+        let result = parse_en(source);
+        if source.starts_with("fn ") {
+            assert!(result.success(), "{:?}", result.errors);
+        } else {
+            assert!(!result.success(), "unexpected success for {source}");
+        }
+    }
+}
+
+#[test]
 fn parses_patch_space_example_en() {
     let source = "\
 space Patch<size Side> {
@@ -891,6 +973,7 @@ fn space_point_algebra_binary_precedence_and_associativity() {
             SpaceExprKind::Specialize { base, .. } => {
                 format!("{}<..>", render(interner, base))
             }
+            SpaceExprKind::Apply { base, .. } => format!("{}(..)", render(interner, base)),
             SpaceExprKind::Refine { base, .. } => {
                 format!("{}{{..}}", render(interner, base))
             }

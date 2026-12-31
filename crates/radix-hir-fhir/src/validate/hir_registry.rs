@@ -470,6 +470,12 @@ pub(crate) fn collect_hir_registry_for_hir<'a>(
             | radix_hir::HirSpaceExprKind::Specialize { base: inner, .. } => {
                 collect_space_expr_ids(inner, registry);
             }
+            radix_hir::HirSpaceExprKind::Apply { base, args } => {
+                collect_space_expr_ids(base, registry);
+                for arg in args {
+                    collect_expr(arg, registry);
+                }
+            }
             radix_hir::HirSpaceExprKind::Refine { base, constraints } => {
                 collect_space_expr_ids(base, registry);
                 for constraint in constraints {
@@ -567,6 +573,11 @@ pub(crate) fn collect_hir_registry_for_hir<'a>(
                 }
             }
             radix_hir::HirItemKind::Space(space) => {
+                for param in &space.value_params {
+                    if let Some(init) = &param.default {
+                        collect_expr(init, &mut registry);
+                    }
+                }
                 if let Some(derived) = &space.derived {
                     collect_space_expr_ids(derived, &mut registry);
                 }

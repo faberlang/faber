@@ -90,7 +90,10 @@ pub fn is_mapping_ref(space: &SpaceRef, types: &TypeTable) -> bool {
         SpaceRef::Mapping { .. } => true,
         SpaceRef::Named(id) => types.space_mapping(*id).is_some(),
         SpaceRef::Specialize { base, .. } => is_mapping_ref(base, types),
-        SpaceRef::Refine { .. } | SpaceRef::Binary { .. } | SpaceRef::Relation { .. } => false,
+        SpaceRef::Refine { .. }
+        | SpaceRef::Binary { .. }
+        | SpaceRef::Relation { .. }
+        | SpaceRef::Apply { .. } => false,
     }
 }
 
@@ -190,9 +193,10 @@ pub fn mapping_operands(
                 active.remove(id);
                 result
             }
-            SpaceRef::Refine { .. } | SpaceRef::Binary { .. } | SpaceRef::Relation { .. } => {
-                Ok(None)
-            }
+            SpaceRef::Refine { .. }
+            | SpaceRef::Binary { .. }
+            | SpaceRef::Relation { .. }
+            | SpaceRef::Apply { .. } => Ok(None),
         }
     }
     let mut refinements = FxHashMap::default();
@@ -258,7 +262,7 @@ fn count_ref(
         return Ok(*cached);
     }
     let result = match space {
-        SpaceRef::Relation { .. } => Ok(None),
+        SpaceRef::Apply { .. } | SpaceRef::Relation { .. } => Ok(None),
         SpaceRef::Mapping { domain, codomain } => count_mapping(
             domain,
             codomain,
@@ -444,7 +448,7 @@ fn resolve_domain(
     }
     match space {
         SpaceRef::Named(id) => Ok(types.space_domain(*id).cloned()),
-        SpaceRef::Mapping { .. } | SpaceRef::Relation { .. } => Ok(None),
+        SpaceRef::Mapping { .. } | SpaceRef::Relation { .. } | SpaceRef::Apply { .. } => Ok(None),
         SpaceRef::Specialize { base, args } => {
             let Some(domain) = resolve_domain(base, types, overlay, depth + 1)? else {
                 return Ok(None);
@@ -605,6 +609,17 @@ fn substitute_ref(
         return Err(MappingCountError::Recursion);
     }
     Ok(match space {
+        SpaceRef::Apply { base, span } => SpaceRef::Apply {
+            base: Box::new(substitute_ref(
+                base,
+                types,
+                subst,
+                overlay,
+                visited,
+                depth + 1,
+            )?),
+            span: *span,
+        },
         SpaceRef::Named(id) => SpaceRef::Named(*id),
         SpaceRef::Mapping { domain, codomain } => SpaceRef::Mapping {
             domain: Box::new(substitute_ref(

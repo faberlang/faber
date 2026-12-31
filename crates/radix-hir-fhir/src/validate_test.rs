@@ -3648,6 +3648,8 @@ fn validate_hir_artifact_accepts_derived_space_with_inline_refine() {
         kind: HirItemKind::Space(HirSpaceDecl {
             name: base_sym,
             type_params: Vec::new(),
+            witness_kinds: Vec::new(),
+            value_params: Vec::new(),
             derived: None,
             axes: vec![HirSpaceAxis {
                 def_id: axis_def,
@@ -3673,6 +3675,8 @@ fn validate_hir_artifact_accepts_derived_space_with_inline_refine() {
         kind: HirItemKind::Space(HirSpaceDecl {
             name: derived_sym,
             type_params: Vec::new(),
+            witness_kinds: Vec::new(),
+            value_params: Vec::new(),
             derived: Some(HirSpaceExpr {
                 id: HirId(21),
                 kind: HirSpaceExprKind::Refine {
@@ -3757,6 +3761,8 @@ fn validate_allows_unresolved_family_pattern_only_in_non_executable_authored_bod
         kind: HirItemKind::Space(radix_hir::HirSpaceDecl {
             name: radix_lexer::Symbol(0),
             type_params: Vec::new(),
+            witness_kinds: Vec::new(),
+            value_params: Vec::new(),
             derived: None,
             axes: Vec::new(),
             axis_lookup: Default::default(),

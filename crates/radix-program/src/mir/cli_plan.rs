@@ -1387,7 +1387,9 @@ pub(super) fn intern_param_symbols(
                     }
                 }
             }
-            SpaceRef::Refine { base, .. } => space_policy_symbols(base, symbols),
+            SpaceRef::Refine { base, .. } | SpaceRef::Apply { base, .. } => {
+                space_policy_symbols(base, symbols)
+            }
             SpaceRef::Mapping {
                 domain: left,
                 codomain: right,
@@ -1848,6 +1850,10 @@ pub(super) fn import_semantic_type_with_nominal(
                 nominal: Option<&NominalImportContext<'_>>,
             ) -> radix_types::SpaceRef {
                 match space {
+                    radix_types::SpaceRef::Apply { base, span } => radix_types::SpaceRef::Apply {
+                        base: Box::new(remap_space_ref(source, target, *base, imported, nominal)),
+                        span,
+                    },
                     radix_types::SpaceRef::Named(def) => {
                         let remapped = nominal
                             .and_then(|ctx| ctx.nominal_map.get(&def))
@@ -1962,6 +1968,12 @@ pub(super) fn import_semantic_type_with_nominal(
                 Type::Point(space) | Type::Field { domain: space, .. } => space.clone(),
                 _ => unreachable!(),
             };
+            if space.has_application() {
+                if let Some(ctx) = nominal {
+                    ctx.unmapped_space_refinement.set(true);
+                }
+                return target.intern(Type::Error);
+            }
             let space = remap_space_ref(source, target, space, imported, nominal);
             if nominal.is_some_and(|ctx| ctx.unmapped_space_refinement.get()) {
                 // The caller will report a refusal. Do not intern a source-local key into

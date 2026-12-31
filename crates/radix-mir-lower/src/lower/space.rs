@@ -1836,7 +1836,9 @@ impl FunctionBuilder<'_> {
 fn all_space_ref_refinements_recorded(types: &TypeTable, space: &SpaceRef) -> bool {
     match space {
         SpaceRef::Named(_) => true,
-        SpaceRef::Specialize { base, .. } => all_space_ref_refinements_recorded(types, base),
+        SpaceRef::Specialize { base, .. } | SpaceRef::Apply { base, .. } => {
+            all_space_ref_refinements_recorded(types, base)
+        }
         SpaceRef::Refine { base, span } => {
             types.space_refinement(*span).is_some() && all_space_ref_refinements_recorded(types, base)
         }
@@ -1852,7 +1854,7 @@ fn collect_hir_space_refine_constraints<'a>(space: &'a HirSpaceExpr, out: &mut V
     match &space.kind {
         HirSpaceExprKind::Named { .. } => {}
         HirSpaceExprKind::Paren(inner) => collect_hir_space_refine_constraints(inner, out),
-        HirSpaceExprKind::Specialize { base, .. } => {
+        HirSpaceExprKind::Specialize { base, .. } | HirSpaceExprKind::Apply { base, .. } => {
             collect_hir_space_refine_constraints(base, out);
         }
         HirSpaceExprKind::Refine { base, constraints } => {

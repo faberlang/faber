@@ -1420,6 +1420,12 @@ pub struct HirSpaceDecl {
     /// Declared generic parameters in source order.
     pub type_params: Vec<HirTypeParam>,
 
+    /// Witness markers corresponding to `type_params`.
+    pub witness_kinds: Vec<Option<radix_syntax::SpaceParamKind>>,
+
+    /// Immutable family value parameters in declaration order.
+    pub value_params: Vec<HirParam>,
+
     /// Derived domain algebra expression (`spatium Name = space_expr`), when present.
     pub derived: Option<HirSpaceExpr>,
 
@@ -1571,6 +1577,13 @@ pub enum HirSpaceExprKind {
         /// Right endpoint.
         right: Box<HirSpaceExpr>,
     },
+    /// Application of a family to scoped value witnesses.
+    Apply {
+        /// Family expression.
+        base: Box<HirSpaceExpr>,
+        /// Authored argument expressions.
+        args: Vec<HirExpression>,
+    },
 }
 
 impl HirSpaceExpr {
@@ -1584,6 +1597,10 @@ impl HirSpaceExpr {
             } => Some(radix_types::SpaceRef::Named(*id)),
             HirSpaceExprKind::Named { def_id: None, .. } => None,
             HirSpaceExprKind::Paren(inner) => inner.to_space_ref(),
+            HirSpaceExprKind::Apply { base, .. } => Some(radix_types::SpaceRef::Apply {
+                base: Box::new(base.to_space_ref()?),
+                span: (self.span.start, self.span.end),
+            }),
             HirSpaceExprKind::Specialize { base, args } => {
                 Some(radix_types::SpaceRef::Specialize {
                     base: Box::new(base.to_space_ref()?),

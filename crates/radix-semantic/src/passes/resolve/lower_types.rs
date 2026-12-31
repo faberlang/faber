@@ -675,13 +675,29 @@ fn lower_space_expr_to_ref(
         radix_syntax::SpaceExprKind::Paren(inner) => {
             lower_space_expr_to_ref(inner, resolver, interner, types)
         }
+        radix_syntax::SpaceExprKind::Apply { base, .. } => {
+            let Some(base) = lower_space_expr_to_ref(base, resolver, interner, types)? else {
+                return Ok(None);
+            };
+            Ok(Some(radix_types::SpaceRef::Apply {
+                base: Box::new(base),
+                span: (space.span.start, space.span.end),
+            }))
+        }
         radix_syntax::SpaceExprKind::Specialize { base, args } => {
             let Some(base_ref) = lower_space_expr_to_ref(base, resolver, interner, types)? else {
                 return Ok(None);
             };
             let lowered_args = args
                 .iter()
-                .map(|arg| super::named_types::lower_applied_arg(arg, resolver, interner, types))
+                .map(|arg| {
+                    if let Some(path) = arg.bare_path()
+                        && let Some(def_id) = resolver.resolve_space_path_def_id(path)
+                    {
+                        return Ok(radix_types::AppliedArg::Type(types.space(def_id)));
+                    }
+                    super::named_types::lower_applied_arg(arg, resolver, interner, types)
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Some(radix_types::SpaceRef::Specialize {
                 base: Box::new(base_ref),

@@ -311,6 +311,9 @@ pub fn walk_space<V: HirVisitor>(visitor: &mut V, space: &HirSpaceDecl) {
     for type_param in &space.type_params {
         visitor.visit_type_param(type_param);
     }
+    for param in &space.value_params {
+        visitor.visit_param(param);
+    }
     if let Some(derived) = &space.derived {
         visitor.visit_space_expr(derived);
     }
@@ -357,6 +360,12 @@ pub fn walk_space_expr<V: HirVisitor>(visitor: &mut V, space: &HirSpaceExpr) {
         HirSpaceExprKind::Named { .. } => {}
         HirSpaceExprKind::Paren(inner) | HirSpaceExprKind::Specialize { base: inner, .. } => {
             visitor.visit_space_expr(inner);
+        }
+        HirSpaceExprKind::Apply { base, args } => {
+            visitor.visit_space_expr(base);
+            for arg in args {
+                visitor.visit_expr(arg);
+            }
         }
         HirSpaceExprKind::Refine { base, constraints } => {
             visitor.visit_space_expr(base);
@@ -1381,6 +1390,9 @@ pub fn walk_space_mut<V: HirVisitorMut>(visitor: &mut V, space: &mut HirSpaceDec
     for type_param in &mut space.type_params {
         visitor.visit_type_param_mut(type_param);
     }
+    for param in &mut space.value_params {
+        visitor.visit_param_mut(param);
+    }
     if let Some(derived) = &mut space.derived {
         visitor.visit_space_expr_mut(derived);
     }
@@ -1430,6 +1442,12 @@ pub fn walk_space_expr_mut<V: HirVisitorMut>(visitor: &mut V, space: &mut HirSpa
         HirSpaceExprKind::Named { .. } => {}
         HirSpaceExprKind::Paren(inner) | HirSpaceExprKind::Specialize { base: inner, .. } => {
             visitor.visit_space_expr_mut(inner);
+        }
+        HirSpaceExprKind::Apply { base, args } => {
+            visitor.visit_space_expr_mut(base);
+            for arg in args {
+                visitor.visit_expr_mut(arg);
+            }
         }
         HirSpaceExprKind::Refine { base, constraints } => {
             visitor.visit_space_expr_mut(base);

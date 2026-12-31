@@ -8884,6 +8884,14 @@ help = "declara dominium ut spatium et eius nomine, si opus est specializato, ut
 message = "accessus indicatus agri nondum effectus est"
 help = "utere tensore ordinario aut observatione tabulae donec accessus agri praesto sit"
 
+[diagnostics.E2051]
+message = "familia spatiorum argumentis valorum indiget antequam dominium punctorum denotet"
+help = "applica familiam testibus immutabilibus in ambitu"
+
+[diagnostics.E2052]
+message = "operationes vivae familiarum spatiorum applicatarum nondum sustinentur"
+help = "utere familia tantum in declarationibus et annotationibus typorum"
+
 [diagnostics.E2008]
 message = "typus exitus invalidus `{ty}` pro methodo `{spatium}` `{method}`"
 help = "redde typum valoris concretum ut `{magnitudo}`, integrum, fractum, bivalens, aut textum"

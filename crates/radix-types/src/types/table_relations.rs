@@ -235,6 +235,9 @@ impl TypeTable {
     /// [`type_equal`](Self::type_equal) for existing pairs.
     #[must_use]
     pub fn equals(&self, a: TypeId, b: TypeId) -> bool {
+        if self.contains_family_application(a) || self.contains_family_application(b) {
+            return false;
+        }
         if a == b {
             return true;
         }
@@ -789,6 +792,9 @@ impl TypeTable {
     #[must_use]
     #[allow(clippy::match_same_arms)]
     pub fn is_assignable(&self, from: TypeId, to: TypeId) -> bool {
+        if self.contains_family_application(from) || self.contains_family_application(to) {
+            return false;
+        }
         if self.equals(from, to) {
             return true;
         }

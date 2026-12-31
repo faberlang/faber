@@ -240,6 +240,7 @@ fn collect_space_expr_deps(
             }
         }
         radix_syntax::SpaceExprKind::Paren(inner)
+        | radix_syntax::SpaceExprKind::Apply { base: inner, .. }
         | radix_syntax::SpaceExprKind::Specialize { base: inner, .. }
         | radix_syntax::SpaceExprKind::Refine { base: inner, .. } => {
             collect_space_expr_deps(resolver, inner, deps);

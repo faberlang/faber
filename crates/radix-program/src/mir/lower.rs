@@ -1675,7 +1675,9 @@ fn rehome_space_refinement_spans(
         use radix_types::SpaceRef;
         match space {
             SpaceRef::Named(_) => {}
-            SpaceRef::Specialize { base, .. } => collect_ref(base, spans),
+            SpaceRef::Specialize { base, .. } | SpaceRef::Apply { base, .. } => {
+                collect_ref(base, spans)
+            }
             SpaceRef::Refine { base, span } => {
                 spans.insert(*span);
                 collect_ref(base, spans);

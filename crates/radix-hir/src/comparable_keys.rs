@@ -559,7 +559,8 @@ impl<'a> ComparableParamCollector<'a> {
                                 }
                             }
                         }
-                        radix_types::SpaceRef::Refine { base, .. } => {
+                        radix_types::SpaceRef::Refine { base, .. }
+                        | radix_types::SpaceRef::Apply { base, .. } => {
                             collect_space_ref(collector, base);
                         }
                         radix_types::SpaceRef::Mapping {

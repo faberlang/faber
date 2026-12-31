@@ -424,6 +424,8 @@ pub(super) const RECORD_SCHEMAS: &[RecordSchema] = &[
             "method-lookup",
             "methods",
             "type-params",
+            "value-params",
+            "witness-kinds",
         ],
     },
     RecordSchema {
@@ -460,6 +462,11 @@ pub(super) const RECORD_SCHEMAS: &[RecordSchema] = &[
         tag: "space-paren",
         required: &["expr"],
         optional: &[],
+    },
+    RecordSchema {
+        tag: "space-apply",
+        required: &["base"],
+        optional: &["args"],
     },
     RecordSchema {
         tag: "space-specialize",

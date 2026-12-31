@@ -21,7 +21,7 @@ fn mapping_space(types: &TypeTable, space: &SpaceRef) -> bool {
             mapping_space(types, base)
         }
         SpaceRef::Mapping { .. } | SpaceRef::Relation { .. } => true,
-        SpaceRef::Binary { .. } => false,
+        SpaceRef::Binary { .. } | SpaceRef::Apply { .. } => false,
     }
 }
 

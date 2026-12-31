@@ -9200,6 +9200,14 @@ help = "declare the domain as a space and use its name, optionally specialized"
 message = "field indexing is not implemented yet"
 help = "use an ordinary tensor or map observation until field access is available"
 
+[diagnostics.E2051]
+message = "a space family needs its value arguments before it denotes a point domain"
+help = "apply the family to immutable witnesses in scope"
+
+[diagnostics.E2052]
+message = "live operations on applied space families are not yet supported"
+help = "use the family only in declarations and type annotations"
+
 [diagnostics.E2008]
 message = "invalid result type `{ty}` for `{spatium}` method `{method}`"
 help = "return a concrete value type such as `{magnitudo}`, an integer, float, boolean, or text type"

@@ -717,6 +717,9 @@ pub(crate) struct TypeChecker<'a> {
     pub(crate) tensor_policy: TensorEdgePolicyState,
     /// `FlowRefinementTables` sub-table; see [`state::FlowRefinementTables`].
     pub(crate) flow: FlowRefinementTables,
+
+    /// Local value-parameter families and aliases that still await values.
+    pub(crate) family_spaces: FxHashSet<DefId>,
 }
 
 /// Test convenience entry point using the Rust target policy and no interner.
@@ -1181,6 +1184,7 @@ impl<'a> TypeChecker<'a> {
                 point_expr_coords: FxHashMap::default(),
                 assert_stack: CheckerAssertStack::default(),
             },
+            family_spaces: FxHashSet::default(),
             index_infer,
             policy_infer: radix_types::policy_inference::PolicyInference::default(),
             pending_policy_calls: Vec::new(),
@@ -1431,6 +1435,7 @@ impl<'a> TypeChecker<'a> {
             .max(radix_types::HIR_SYNTHETIC_DEF_ID_BASE);
         self.reject_json_annotations_on_site(&hir.entry_annotations, "incipit");
         self.collect_ad_route_types(hir);
+        self.collect_family_spaces(hir);
         field_walk_specialize::mark_field_walk_templates(hir, self.types);
         let local_spaces: FxHashSet<DefId> = hir
             .items

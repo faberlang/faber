@@ -368,7 +368,8 @@ fn structural_type_bucket(types: &TypeTable, ty: &Type) -> Option<u64> {
                             }
                         }
                     }
-                    radix_types::SpaceRef::Refine { base, span } => {
+                    radix_types::SpaceRef::Refine { base, span }
+                    | radix_types::SpaceRef::Apply { base, span } => {
                         hash_space(types, base, hasher);
                         span.hash(hasher);
                     }

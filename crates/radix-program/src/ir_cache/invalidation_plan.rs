@@ -2137,6 +2137,22 @@ fn compute_space_bodies_digest(
             self.hash_sym(space.name);
             self.hasher
                 .update(&(space.type_params.len() as u64).to_be_bytes());
+            self.hasher
+                .update(&(space.witness_kinds.len() as u64).to_be_bytes());
+            for kind in &space.witness_kinds {
+                let tag = match kind {
+                    None => 0,
+                    Some(radix_module::syntax::SpaceParamKind::Space) => 1,
+                    Some(radix_module::syntax::SpaceParamKind::Point) => 2,
+                };
+                self.hasher.update(&[tag]);
+            }
+            self.hasher
+                .update(&(space.value_params.len() as u64).to_be_bytes());
+            for param in &space.value_params {
+                self.hash_sym(param.name);
+                self.hash_type(param.ty);
+            }
             for tp in &space.type_params {
                 self.hash_sym(tp.name);
                 let kind_tag = match tp.kind {
@@ -2216,6 +2232,10 @@ fn compute_space_bodies_digest(
                 }
                 HirSpaceExprKind::Paren(_) => {
                     self.hasher.update(&[2]);
+                }
+                HirSpaceExprKind::Apply { args, .. } => {
+                    self.hasher.update(&[7]);
+                    self.hasher.update(&(args.len() as u64).to_be_bytes());
                 }
                 HirSpaceExprKind::Specialize { args, .. } => {
                     self.hasher.update(&[3]);
@@ -2361,7 +2381,7 @@ fn compute_space_bodies_digest(
     }
 
     let mut hasher = handroll::Sha256::new();
-    hasher.update(b"faber.ir-cache.space-bodies.v1\0");
+    hasher.update(b"faber.ir-cache.space-bodies.v2\0");
     hasher.update(&(spaces.len() as u64).to_be_bytes());
     let mut visitor = SpaceBodyHasher {
         hasher,

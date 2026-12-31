@@ -1447,6 +1447,17 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
+        self.write_generic_params_with_witnesses(params, &[], names, surface, writer);
+    }
+
+    fn write_generic_params_with_witnesses(
+        &self,
+        params: &[HirTypeParam],
+        witnesses: &[Option<radix_syntax::SpaceParamKind>],
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
         if params.is_empty() {
             return;
         }
@@ -1454,6 +1465,14 @@ impl super::FaberCodegen<'_> {
         for (i, param) in params.iter().enumerate() {
             if i > 0 {
                 writer.write(", ");
+            }
+            if let Some(Some(kind)) = witnesses.get(i) {
+                let keyword = match kind {
+                    radix_syntax::SpaceParamKind::Space => radix_lexer::KeywordId::Spatium,
+                    radix_syntax::SpaceParamKind::Point => radix_lexer::KeywordId::Punctum,
+                };
+                writer.write(surface.contextual_keyword(keyword));
+                writer.write(" ");
             }
             match param.kind {
                 GenericParamKind::Type => {
@@ -1628,7 +1647,18 @@ impl super::FaberCodegen<'_> {
         writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Spatium));
         writer.write(" ");
         writer.write(&self.symbol_to_string(space.name));
-        self.write_generic_params(&space.type_params, names, surface, writer);
+        self.write_generic_params_with_witnesses(
+            &space.type_params,
+            &space.witness_kinds,
+            names,
+            surface,
+            writer,
+        );
+        if !space.value_params.is_empty() {
+            writer.write("(");
+            self.write_param_list(&space.value_params, names, surface, writer);
+            writer.write(")");
+        }
 
         if let Some(derived) = &space.derived {
             writer.write(" = ");
@@ -1810,6 +1840,17 @@ impl super::FaberCodegen<'_> {
                     self.write_space_applied_arg(arg, names, surface, writer);
                 }
                 writer.write(">");
+            }
+            HirSpaceExprKind::Apply { base, args } => {
+                self.write_space_expr_prec(base, 4, names, surface, writer);
+                writer.write("(");
+                for (index, arg) in args.iter().enumerate() {
+                    if index > 0 {
+                        writer.write(", ");
+                    }
+                    self.write_expr(arg, names, surface, writer);
+                }
+                writer.write(")");
             }
             HirSpaceExprKind::Refine { base, constraints } => {
                 self.write_space_expr_prec(base, 4, names, surface, writer);

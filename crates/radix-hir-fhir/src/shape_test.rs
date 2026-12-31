@@ -25,7 +25,8 @@ fn mapping_space_variant_is_directly_reflected() {
             "Refine",
             "Binary",
             "Mapping",
-            "Relation"
+            "Relation",
+            "Apply"
         ]
     );
     let mapping = variants
@@ -39,6 +40,17 @@ fn mapping_space_variant_is_directly_reflected() {
     assert_eq!(fields[0].value, Format::TypeName("HirSpaceExpr".into()));
     assert_eq!(fields[1].name, "codomain");
     assert_eq!(fields[1].value, Format::TypeName("HirSpaceExpr".into()));
+    let apply = variants.get(&7).expect("Apply is appended at wire index 7");
+    let VariantFormat::Struct(fields) = &apply.value else {
+        panic!("Apply must have named fields");
+    };
+    assert_eq!(
+        fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect::<Vec<_>>(),
+        ["base", "args"]
+    );
 
     let relation = variants
         .get(&6)
@@ -64,7 +76,28 @@ fn mapping_space_variant_is_directly_reflected() {
         };
         assert_eq!(artifact_variants.get(&5), Some(mapping));
         assert_eq!(artifact_variants.get(&6), Some(relation));
+        assert_eq!(artifact_variants.get(&7), Some(apply));
     }
+}
+
+#[test]
+fn space_ref_apply_is_appended_to_wire_shape() {
+    let registry = trace_registry::<radix_types::SpaceRef>().expect("trace space reference");
+    let Some(ContainerFormat::Enum(variants)) = registry.get("SpaceRef") else {
+        panic!("SpaceRef must be an enum");
+    };
+    let apply = variants.get(&6).expect("Apply is appended at wire index 6");
+    assert_eq!(apply.name, "Apply");
+    let VariantFormat::Struct(fields) = &apply.value else {
+        panic!("Apply must have named fields");
+    };
+    assert_eq!(
+        fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect::<Vec<_>>(),
+        ["base", "span"]
+    );
 }
 
 #[test]

@@ -1168,6 +1168,23 @@ impl Lowerer<'_> {
         lowered
     }
 
+    /// Retain named domains as domain witnesses in space specialization slots.
+    /// Kind compatibility is checked by the later family generic work.
+    pub(super) fn retain_space_witness_args(
+        &mut self,
+        written: &[GenericArgExpr],
+        args: &mut [AppliedArg],
+    ) {
+        for (source, result) in written.iter().zip(args) {
+            if matches!(result, AppliedArg::Type(_))
+                && let Some(path) = source.bare_path()
+                && let Some(id) = self.resolver.resolve_space_path_def_id(path)
+            {
+                *result = AppliedArg::Type(self.types.space(id));
+            }
+        }
+    }
+
     /// Retain a generic size argument in the enclosing authored type form.
     fn capture_applied_size_form(&mut self, index: IndexId) {
         if let Some(frame) = self.form_frames.last_mut() {
@@ -3361,7 +3378,13 @@ impl Lowerer<'_> {
                 )
             }
             radix_syntax::SpaceExprKind::Named(path) => {
-                let def_id = self.resolver.resolve_space_path_def_id(path);
+                let def_id = self.resolver.resolve_space_path_def_id(path).or_else(|| {
+                    if let [ident] = path.as_slice() {
+                        self.lexical_type_param(ident.name).map(|(id, _)| id)
+                    } else {
+                        None
+                    }
+                });
                 let Some(def_id) = def_id else {
                     return (None, None);
                 };
@@ -3387,12 +3410,39 @@ impl Lowerer<'_> {
                 });
                 (inner_ref, hir)
             }
+            radix_syntax::SpaceExprKind::Apply { base, args } => {
+                let (base_ref, base_hir) = self.lower_space_expr_to_ref_and_hir(base, capture_hir);
+                let Some(base_ref) = base_ref else {
+                    return (None, None);
+                };
+                let hir = base_hir.map(|base| {
+                    let args = args
+                        .0
+                        .iter()
+                        .map(|arg| super::expr::lower_expr(self, arg))
+                        .collect();
+                    wrap(
+                        self,
+                        radix_hir::HirSpaceExprKind::Apply {
+                            base: Box::new(base),
+                            args,
+                        },
+                    )
+                });
+                (
+                    Some(radix_types::SpaceRef::Apply {
+                        base: Box::new(base_ref),
+                        span: (space.span.start, space.span.end),
+                    }),
+                    hir,
+                )
+            }
             radix_syntax::SpaceExprKind::Specialize { base, args } => {
                 let (base_ref, base_hir) = self.lower_space_expr_to_ref_and_hir(base, capture_hir);
                 let Some(base_ref) = base_ref else {
                     return (None, None);
                 };
-                let lowered_args = match &base_ref {
+                let mut lowered_args = match &base_ref {
                     radix_types::SpaceRef::Named(base_def) => {
                         match self.lower_declared_applied_args(*base_def, args) {
                             Some(args) => args,
@@ -3401,6 +3451,7 @@ impl Lowerer<'_> {
                     }
                     _ => args.iter().map(|arg| self.lower_applied_arg(arg)).collect(),
                 };
+                self.retain_space_witness_args(args, &mut lowered_args);
                 let hir = base_hir.map(|base_hir| {
                     wrap(
                         self,

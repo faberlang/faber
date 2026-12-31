@@ -395,6 +395,15 @@ pub(super) fn validate_type(
                         Ok(())
                     }
                     radix_types::SpaceRef::Refine { base, .. } => check_space_ref(base, checks),
+                    radix_types::SpaceRef::Apply { base, span } => {
+                        if span.0 > span.1 {
+                            return Err(HirArtifactError::MalformedSnapshot {
+                                kind: "types",
+                                detail: "invalid space application span".to_owned(),
+                            });
+                        }
+                        check_space_ref(base, checks)
+                    }
                     radix_types::SpaceRef::Mapping {
                         domain: left,
                         codomain: right,

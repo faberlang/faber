@@ -282,6 +282,7 @@ impl DeprecationUseChecker<'_> {
         match &space.kind {
             radix_syntax::SpaceExprKind::Named(_) => {}
             radix_syntax::SpaceExprKind::Paren(inner) => self.walk_space_expr(inner),
+            radix_syntax::SpaceExprKind::Apply { base, .. } => self.walk_space_expr(base),
             radix_syntax::SpaceExprKind::Specialize { base, args } => {
                 self.walk_space_expr(base);
                 for arg in args {

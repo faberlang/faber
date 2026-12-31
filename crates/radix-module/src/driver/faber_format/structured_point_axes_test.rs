@@ -71,3 +71,32 @@ fn structured_point_conformance_fixtures_format_idempotently() {
         }
     }
 }
+
+#[test]
+fn family_witness_format_is_idempotent_and_revalidation_rejects_swaps() {
+    use super::compile::revalidate_emitted_output;
+    use crate::driver::{AnalyzeRequest, ModuleImportContract, analyze_source};
+
+    let source = "\
+space Team { axis unsigned id ∈ exclusive 2 }\n\
+space Worker<size N>(point<Team> team) { axis unsigned slot ∈ exclusive N }\n\
+space Staff = Worker<size 8>\n\
+fn use(point<Team> first, point<Team> second, point<Staff(first)> a, point<Staff(second)> b) → void {}\n";
+    let path = PathBuf::from("family-format.fab");
+    let once = format_once(&path, source, "en", FormatStyle::Common);
+    let twice = format_once(&path, &once, "en", FormatStyle::Common);
+    assert_eq!(once, twice);
+
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap();
+    let session = Session::new(Config::default().with_resolved_locale_pack(pack.clone()));
+    let analysis = analyze_source(
+        &session,
+        "family-format.fab",
+        source,
+        AnalyzeRequest { cli_program: None, contract: ModuleImportContract::default() },
+    )
+    .expect("original analysis");
+    let tampered = once.replace("Staff(first)", "Staff(second)");
+    assert_ne!(tampered, once);
+    assert!(revalidate_emitted_output(&session, "family-format.fab", &tampered, &analysis, &pack).is_err());
+}
