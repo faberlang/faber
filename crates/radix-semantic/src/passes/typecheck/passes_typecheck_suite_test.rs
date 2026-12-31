@@ -778,6 +778,8 @@ mod space_axis_type_test;
 mod space_coordinate_range_test;
 #[path = "space_decode_test.rs"]
 mod space_decode_test;
+#[path = "space_dependent_test.rs"]
+mod space_dependent_test;
 #[path = "space_domain_metrics_test.rs"]
 mod space_domain_metrics_test;
 #[path = "space_family_test.rs"]

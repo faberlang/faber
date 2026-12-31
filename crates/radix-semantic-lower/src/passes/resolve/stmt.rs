@@ -1664,8 +1664,19 @@ fn resolve_space_decl(
     }
 
     let mut seen_axes = handroll::FxHashSet::default();
-    for axis in &decl.axes {
-        if !seen_axes.insert(axis.name.name) {
+    let all_axis_defs: Vec<(radix_lexer::Symbol, DefId)> = decl
+        .axes
+        .iter()
+        .enumerate()
+        .filter_map(|(_, axis)| {
+            let id = space_def_id?;
+            let def_id = resolver.space_axis_def_id(id, axis.name.name)?;
+            Some((axis.name.name, def_id))
+        })
+        .collect();
+    for (axis_idx, axis) in decl.axes.iter().enumerate() {
+        let is_new_axis = seen_axes.insert(axis.name.name);
+        if !is_new_axis {
             errors.push(
                 SemanticError::from_id(
                     radix_diagnostics::DiagnosticId::SpaceDuplicateAxis,
@@ -1676,7 +1687,30 @@ fn resolve_space_decl(
             );
         }
         resolve_type_expr(resolver, interner, &axis.ty, errors);
-        resolve_space_axis_domain(resolver, interner, &axis.ty, &axis.domain, errors);
+        let later_axes: handroll::FxHashMap<radix_lexer::Symbol, DefId> = all_axis_defs
+            .iter()
+            .skip(axis_idx)
+            .filter(|(name, _)| resolver.lookup(*name).is_none())
+            .copied()
+            .collect();
+        resolve_space_axis_domain(
+            resolver,
+            interner,
+            &axis.ty,
+            &axis.domain,
+            &later_axes,
+            errors,
+        );
+        if is_new_axis
+            && let Some(id) = space_def_id
+            && let Some(axis_def_id) = resolver.space_axis_def_id(id, axis.name.name)
+        {
+            let _ = resolver.bind_name_in_current_scope(
+                axis.name.name,
+                axis_def_id,
+                SymbolKind::SpaceAxis,
+            );
+        }
     }
 
     if let Some(derived) = &decl.derived {
@@ -1726,13 +1760,15 @@ fn resolve_space_decl(
 }
 
 /// Resolve an axis domain expression, accepting named ordinary spaces for point axes
-/// without triggering `name_not_value`, and diagnosing absent or non-space names at
-/// the authored span when the axis declares a `point<...>` coordinate type.
+/// without triggering `name_not_value`, diagnosing absent or non-space names at
+/// the authored span when the axis declares a `point<...>` coordinate type, and
+/// rejecting self or forward axis references (`#4421`) at their exact spans.
 fn resolve_space_axis_domain(
     resolver: &mut Resolver,
     interner: &Interner,
     axis_ty: &TypeExpr,
     domain: &Expr,
+    later_axes: &handroll::FxHashMap<radix_lexer::Symbol, DefId>,
     errors: &mut Vec<SemanticError>,
 ) {
     if let Some(namespace) = space_operand_namespace(resolver, domain) {
@@ -1778,5 +1814,50 @@ fn resolve_space_axis_domain(
             }
         }
     }
+    if !later_axes.is_empty() {
+        let mut finder = ForwardAxisRefFinder {
+            later_axes,
+            found: Vec::new(),
+        };
+        radix_syntax::Visitor::visit_expr(&mut finder, domain);
+        if !finder.found.is_empty() {
+            for (name, span) in finder.found {
+                errors.push(
+                    SemanticError::from_id(
+                        radix_diagnostics::DiagnosticId::SpaceDerivedCycle,
+                        SemanticErrorKind::CircularDependency,
+                        span,
+                    )
+                    .with_arg("name", interner.resolve(name)),
+                );
+            }
+            // Temporarily bind unresolved self/later axes so `resolve_expr` does not
+            // emit redundant undefined-variable diagnostics alongside `E1999`.
+            resolver.enter_scope(ScopeKind::Module);
+            for (&name, &def_id) in later_axes {
+                let _ = resolver.bind_name_in_current_scope(name, def_id, SymbolKind::SpaceAxis);
+            }
+            resolve_expr(resolver, interner, domain, errors);
+            resolver.exit_scope();
+            return;
+        }
+    }
     resolve_expr(resolver, interner, domain, errors);
+}
+
+struct ForwardAxisRefFinder<'a> {
+    later_axes: &'a handroll::FxHashMap<radix_lexer::Symbol, DefId>,
+    found: Vec<(radix_lexer::Symbol, radix_lexer::Span)>,
+}
+
+impl radix_syntax::Visitor for ForwardAxisRefFinder<'_> {
+    fn visit_expr(&mut self, expr: &Expr) {
+        if let ExprKind::Ident(ident) = &expr.kind
+            && self.later_axes.contains_key(&ident.name)
+        {
+            self.found.push((ident.name, ident.span));
+            return;
+        }
+        radix_syntax::walk_expr(self, expr);
+    }
 }

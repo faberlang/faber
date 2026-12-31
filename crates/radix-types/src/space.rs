@@ -1311,6 +1311,8 @@ pub struct SpaceFamilySpec {
     /// Checked domain when the family body does not depend on any value parameter
     /// (may still retain generic `size` parameters substituted through `partial_args`).
     pub constant_domain: Option<SpaceDomainSpec>,
+    /// Normalized dependent body when the family references value parameters or earlier axes.
+    pub dependent_domain: Option<crate::space_dependent::DependentSpaceSpec>,
 }
 
 /// Checked scoped evidence attached to a [`SpaceRef::Apply`] anchor.
@@ -4997,7 +4999,7 @@ fn compute_capacity_from_shape(
     Ok(Some(product))
 }
 
-fn resolve_predicate_value(
+pub(crate) fn resolve_predicate_value(
     value: &SpaceAxisValue,
     types: Option<&TypeTable>,
 ) -> Result<SpaceAxisValue, SpacePredicateEvalError> {
@@ -5021,7 +5023,7 @@ fn resolve_predicate_value(
     }
 }
 
-fn eval_predicate_expr(
+pub(crate) fn eval_predicate_expr(
     expr: &SpacePredicateExpr,
     coords: &[SpaceAxisValue],
     types: Option<&TypeTable>,
@@ -5291,7 +5293,7 @@ fn eval_predicate_expr_partial(
     }
 }
 
-fn eval_predicate_binary(
+pub(crate) fn eval_predicate_binary(
     op: SpacePredicateBinOp,
     lhs: &SpaceAxisValue,
     rhs: &SpaceAxisValue,
@@ -5468,7 +5470,7 @@ fn eval_predicate_order(
     })
 }
 
-fn values_equal(
+pub(crate) fn values_equal(
     lhs: &SpaceAxisValue,
     rhs: &SpaceAxisValue,
     types: Option<&TypeTable>,
@@ -6387,6 +6389,47 @@ impl TypeTable {
     #[must_use]
     pub fn space_family(&self, id: DefId) -> Option<&SpaceFamilySpec> {
         self.space_families.get(&id)
+    }
+
+    /// Register a normalized dependent body for a non-family space whose later axes
+    /// depend on strictly earlier axes (`#4421`).
+    pub fn register_space_dependent_domain(
+        &mut self,
+        id: DefId,
+        spec: crate::space_dependent::DependentSpaceSpec,
+    ) {
+        self.space_dependent_domains.insert(id, spec);
+    }
+
+    /// Look up a normalized dependent body for a non-family space declaration.
+    #[must_use]
+    pub fn space_dependent_domain(
+        &self,
+        id: DefId,
+    ) -> Option<&crate::space_dependent::DependentSpaceSpec> {
+        self.space_dependent_domains.get(&id)
+    }
+
+    /// Register the normalized pure body of a validated zero-argument `spatium` method
+    /// so dependent bounds referencing `p.method()` can evaluate deterministically (`#4421`).
+    pub fn register_space_method_body(
+        &mut self,
+        space_def_id: DefId,
+        method_order: u32,
+        body: SpacePredicateExpr,
+    ) {
+        self.space_method_bodies
+            .insert((space_def_id, method_order), body);
+    }
+
+    /// Look up the normalized pure body of a validated zero-argument `spatium` method.
+    #[must_use]
+    pub fn space_method_body(
+        &self,
+        space_def_id: DefId,
+        method_order: u32,
+    ) -> Option<&SpacePredicateExpr> {
+        self.space_method_bodies.get(&(space_def_id, method_order))
     }
 
     /// Register scoped witness evidence for a [`SpaceRef::Apply`] source anchor.

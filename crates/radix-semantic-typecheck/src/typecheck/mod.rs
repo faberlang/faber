@@ -167,6 +167,8 @@ mod rational;
 mod sort_expr;
 /// Typed finite axis domains and specialization for computational spaces.
 pub mod space;
+/// Normalization and validation for finite dependent space bounds.
+mod space_dependent;
 /// Scoped family witness registration, compatibility, and escape checks.
 mod space_family;
 mod words;
