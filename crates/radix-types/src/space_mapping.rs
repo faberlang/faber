@@ -1078,6 +1078,358 @@ fn substitute_ref(
     })
 }
 
+/// Whether `space` directly denotes a dependent product / section binder (`∏`).
+#[must_use]
+pub fn is_product_binder_ref(space: &SpaceRef, types: &TypeTable) -> bool {
+    types
+        .resolve_space_binder_spec(space)
+        .is_some_and(|spec| spec.op == radix_syntax::SpaceBinderOp::Product)
+}
+
+/// Resolved mixed-radix host layout for a bounded dependent product (`∏`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionLayout {
+    /// Base domain reference (`B`).
+    pub base_domain: SpaceRef,
+    /// Resolved fiber classification for decoding `s(b)`.
+    pub body_fiber: SpaceBinderFiber,
+    /// Per-base-member fiber cardinalities `[|F(b_0)|, ..., |F(b_{k-1})|]`
+    /// in compact base-ordinal order.
+    pub radices: Vec<SpaceCount>,
+    /// Exact product of `radices` when within [`NUMERIC_COUNT_BITS`].
+    /// `None` indicates the product exceeds the numeric materialization budget.
+    pub total_count: Option<SpaceCount>,
+}
+
+impl SectionLayout {
+    /// Return the exact section cardinality when it fits in `u64`.
+    #[must_use]
+    pub fn total_count_u64(&self) -> Option<u64> {
+        self.total_count
+            .as_ref()
+            .and_then(SpaceCount::to_u128)
+            .and_then(|value| u64::try_from(value).ok())
+    }
+
+    /// Compute trailing mixed-radix suffix products when every radix and suffix fits in `u64`.
+    ///
+    /// Callers must check for an empty fiber (`total_count == Some(0)`) first.
+    #[must_use]
+    pub fn suffix_products_u64(&self) -> Option<Vec<u64>> {
+        let mut suffixes = vec![1_u64; self.radices.len()];
+        let mut running = 1_u64;
+        for (idx, radix) in self.radices.iter().enumerate().rev() {
+            suffixes[idx] = running;
+            let r = u64::try_from(radix.to_u128()?).ok()?;
+            running = running.checked_mul(r)?;
+        }
+        Some(suffixes)
+    }
+}
+
+/// Resolve a bounded product binder's mixed-radix fiber layout without mutating `types`.
+///
+/// Charges base candidate positions and fiber enumeration steps against
+/// [`EXACT_COUNT_BUDGET`], matching [`member_count`]. Returns `Ok(None)` for
+/// non-product binders, nested binders, or unresolved/deferred counts.
+///
+/// # Errors
+/// Returns [`MappingCountError::BudgetExceeded`] when enumerating fibers exceeds
+/// [`EXACT_COUNT_BUDGET`], or [`MappingCountError::Recursion`] /
+/// [`MappingCountError::ExpressionLimit`] on malformed/excessive graphs.
+pub fn section_layout_readonly(
+    space: &SpaceRef,
+    types: &TypeTable,
+) -> Result<Option<SectionLayout>, MappingCountError> {
+    let Some(spec) = types.resolve_space_binder_spec(space).cloned() else {
+        return Ok(None);
+    };
+    if spec.op != radix_syntax::SpaceBinderOp::Product {
+        return Ok(None);
+    }
+    let Some(body_fiber) = spec.body_fiber else {
+        return Ok(None);
+    };
+    if matches!(body_fiber, SpaceBinderFiber::Nested) {
+        return Ok(None);
+    }
+    let Some(base_domain) = types
+        .resolve_space_ref_domain_readonly(&spec.domain)
+        .map_err(|err| MappingCountError::Specialize(err))?
+    else {
+        return Ok(None);
+    };
+    let Some(base_capacity) = base_domain
+        .capacity(types)
+        .map_err(MappingCountError::Capacity)?
+    else {
+        return Ok(None);
+    };
+    let Some(total_pos) = base_capacity.to_u128() else {
+        return Err(MappingCountError::BudgetExceeded);
+    };
+    if total_pos > EXACT_COUNT_BUDGET {
+        return Err(MappingCountError::BudgetExceeded);
+    }
+    let admitted_points =
+        if base_domain.predicate.constant_bool(Some(types)) == Some(true) && total_pos == 0 {
+            Vec::new()
+        } else {
+            let codec = base_domain
+                .coordinate_codec(types)
+                .map_err(|_| MappingCountError::ExpressionLimit)?;
+            let mut points = Vec::new();
+            for pos in 0..total_pos {
+                let point = codec
+                    .decode_position(DensePosition(pos))
+                    .map_err(|_| MappingCountError::ExpressionLimit)?;
+                if point.is_member {
+                    points.push(point.coordinates);
+                }
+            }
+            points
+        };
+    if admitted_points.is_empty() {
+        return Ok(Some(SectionLayout {
+            base_domain: spec.domain,
+            body_fiber,
+            radices: Vec::new(),
+            total_count: Some(SpaceCount::ONE),
+        }));
+    }
+    let mut remaining = EXACT_COUNT_BUDGET.saturating_sub(total_pos);
+    let radices = match &body_fiber {
+        SpaceBinderFiber::Constant(fiber_ref) => {
+            let Some(fiber_count) =
+                readonly_space_count(fiber_ref, types, &mut FxHashSet::default(), remaining, 0)?
+            else {
+                return Ok(None);
+            };
+            vec![fiber_count; admitted_points.len()]
+        }
+        SpaceBinderFiber::ConstantDomain { domain, .. } => {
+            let Some((fiber_count, _)) = readonly_domain_count(domain, types, remaining)? else {
+                return Ok(None);
+            };
+            vec![fiber_count; admitted_points.len()]
+        }
+        SpaceBinderFiber::Family {
+            dependent_domain,
+            binder_param_def_id,
+            ..
+        } => {
+            let Some(dep_spec) = dependent_domain else {
+                return Ok(None);
+            };
+            let Some(binder_param_def_id) = *binder_param_def_id else {
+                return Ok(None);
+            };
+            let mut radices = Vec::with_capacity(admitted_points.len());
+            for coordinates in admitted_points {
+                let mut env = FxHashMap::default();
+                env.insert(
+                    binder_param_def_id,
+                    SpaceAxisValue::Point(SpacePointValue {
+                        space: spec.domain.clone(),
+                        coordinates,
+                    }),
+                );
+                let metrics = dep_spec
+                    .metrics_with_values_and_budget_readonly(&env, types, remaining)
+                    .map_err(|_| MappingCountError::ExpressionLimit)?;
+                match metrics.cardinality {
+                    SpaceCardinality::Exact(count) => {
+                        if metrics.enumerated_steps > remaining {
+                            return Err(MappingCountError::BudgetExceeded);
+                        }
+                        remaining = remaining.saturating_sub(metrics.enumerated_steps);
+                        radices.push(count);
+                    }
+                    SpaceCardinality::Unknown {
+                        reason: SpaceCardinalityUnknownReason::BudgetExceeded { .. },
+                    } => {
+                        return Err(MappingCountError::BudgetExceeded);
+                    }
+                    SpaceCardinality::Unknown { .. } => return Ok(None),
+                }
+            }
+            radices
+        }
+        SpaceBinderFiber::Nested => return Ok(None),
+    };
+    let total_count = section_total_count(&radices);
+    Ok(Some(SectionLayout {
+        base_domain: spec.domain,
+        body_fiber,
+        radices,
+        total_count,
+    }))
+}
+
+fn section_total_count(radices: &[SpaceCount]) -> Option<SpaceCount> {
+    if radices.iter().any(|r| *r == SpaceCount::ZERO) {
+        return Some(SpaceCount::ZERO);
+    }
+    let mut product = SpaceCount::ONE;
+    for radix in radices {
+        if *radix == SpaceCount::ONE {
+            continue;
+        }
+        if u64::from(product.bit_len()).saturating_add(u64::from(radix.bit_len()))
+            > NUMERIC_COUNT_BITS.saturating_add(1)
+        {
+            return None;
+        }
+        product = &product * radix;
+        if u64::from(product.bit_len()) > NUMERIC_COUNT_BITS {
+            return None;
+        }
+    }
+    Some(product)
+}
+
+fn readonly_domain_count(
+    domain: &SpaceDomainSpec,
+    types: &TypeTable,
+    remaining: u128,
+) -> Result<Option<(SpaceCount, u128)>, MappingCountError> {
+    let metrics = domain
+        .metrics_with_budget(types, remaining)
+        .map_err(MappingCountError::Capacity)?;
+    let steps = if domain.predicate.constant_bool(Some(types)).is_none() {
+        metrics
+            .capacity
+            .as_ref()
+            .and_then(SpaceCount::to_u128)
+            .unwrap_or_else(|| remaining.saturating_add(1))
+    } else {
+        0
+    };
+    match metrics.cardinality {
+        SpaceCardinality::Exact(count) => {
+            if steps > remaining {
+                return Err(MappingCountError::BudgetExceeded);
+            }
+            Ok(Some((count, steps)))
+        }
+        SpaceCardinality::Unknown {
+            reason: SpaceCardinalityUnknownReason::BudgetExceeded { .. },
+        } => Err(MappingCountError::BudgetExceeded),
+        SpaceCardinality::Unknown { .. } => Ok(None),
+    }
+}
+
+fn readonly_bounded_pow(base: &SpaceCount, exp: &SpaceCount) -> Option<SpaceCount> {
+    if *exp == SpaceCount::ZERO {
+        return Some(SpaceCount::ONE);
+    }
+    if *base == SpaceCount::ZERO {
+        return Some(SpaceCount::ZERO);
+    }
+    if *base == SpaceCount::ONE {
+        return Some(SpaceCount::ONE);
+    }
+    let mut result = SpaceCount::ONE;
+    let mut factor = base.clone();
+    let mut remaining = exp.clone();
+    let two = SpaceCount::from(2);
+    while remaining != SpaceCount::ZERO {
+        let (half, bit) = remaining.div_rem(&two)?;
+        if bit != SpaceCount::ZERO {
+            if u64::from(result.bit_len()).saturating_add(u64::from(factor.bit_len()))
+                > NUMERIC_COUNT_BITS.saturating_add(1)
+            {
+                return None;
+            }
+            result = &result * &factor;
+            if u64::from(result.bit_len()) > NUMERIC_COUNT_BITS {
+                return None;
+            }
+        }
+        remaining = half;
+        if remaining != SpaceCount::ZERO {
+            if u64::from(factor.bit_len()).saturating_mul(2) > NUMERIC_COUNT_BITS.saturating_add(1)
+            {
+                return None;
+            }
+            factor = &factor * &factor;
+        }
+    }
+    Some(result)
+}
+
+fn readonly_space_count(
+    space: &SpaceRef,
+    types: &TypeTable,
+    active: &mut FxHashSet<DefId>,
+    remaining: u128,
+    depth: usize,
+) -> Result<Option<SpaceCount>, MappingCountError> {
+    if depth >= 128 {
+        return Err(MappingCountError::Recursion);
+    }
+    match space {
+        SpaceRef::Named(id) => {
+            if !active.insert(*id) {
+                return Err(MappingCountError::Recursion);
+            }
+            let result = if let Some(mapping) = types.space_mapping(*id) {
+                if let Some(alias) = &mapping.alias {
+                    readonly_space_count(alias, types, active, remaining, depth + 1)
+                } else {
+                    match (
+                        readonly_space_count(&mapping.domain, types, active, remaining, depth + 1)?,
+                        readonly_space_count(
+                            &mapping.codomain,
+                            types,
+                            active,
+                            remaining,
+                            depth + 1,
+                        )?,
+                    ) {
+                        (Some(d), Some(c)) => Ok(readonly_bounded_pow(&c, &d)),
+                        _ => Ok(None),
+                    }
+                }
+            } else if let Some(relation) = types.space_relation(*id) {
+                readonly_space_count(relation, types, active, remaining, depth + 1)
+            } else if let Some(domain) = types.space_domain(*id) {
+                Ok(readonly_domain_count(domain, types, remaining)?.map(|(count, _)| count))
+            } else {
+                Ok(None)
+            };
+            active.remove(id);
+            result
+        }
+        SpaceRef::Mapping { domain, codomain } => {
+            let Some(d) = readonly_space_count(domain, types, active, remaining, depth + 1)? else {
+                return Ok(None);
+            };
+            let Some(c) = readonly_space_count(codomain, types, active, remaining, depth + 1)?
+            else {
+                return Ok(None);
+            };
+            Ok(readonly_bounded_pow(&c, &d))
+        }
+        SpaceRef::Relation { left, right } => {
+            let Some(l) = readonly_space_count(left, types, active, remaining, depth + 1)? else {
+                return Ok(None);
+            };
+            let Some(r) = readonly_space_count(right, types, active, remaining, depth + 1)? else {
+                return Ok(None);
+            };
+            Ok(readonly_bounded_pow(&SpaceCount::from(2), &(&l * &r)))
+        }
+        _ => match types.resolve_space_ref_domain_readonly(space) {
+            Ok(Some(domain)) => {
+                Ok(readonly_domain_count(&domain, types, remaining)?.map(|(count, _)| count))
+            }
+            Ok(None) => Ok(None),
+            Err(err) => Err(MappingCountError::Specialize(err)),
+        },
+    }
+}
+
 #[cfg(test)]
 #[path = "space_mapping_test.rs"]
 mod tests;

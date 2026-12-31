@@ -186,7 +186,7 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
         let spec = self.types.resolve_space_binder_spec(space).cloned()?;
-        if spec.op != radix_syntax::SpaceBinderOp::Product {
+        if spec.op != radix_syntax::SpaceBinderOp::Product || !self.host_bound_space_supported() {
             self.typecheck_call_arg_exprs(args);
             self.error_id(
                 SemanticErrorKind::TypeMismatch,

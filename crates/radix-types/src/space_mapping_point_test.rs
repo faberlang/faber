@@ -458,3 +458,148 @@ fn bounded_mapping_point_element_selects_existing_dense_carriers() {
         MappingPointCarrier::U64
     ));
 }
+
+#[test]
+fn section_mixed_radix_codec_roundtrips_all_24_and_last_fastest() {
+    let radices = [count(2), count(3), count(4)];
+    let mut seen = Vec::with_capacity(24);
+    for ordinal in 0..24 {
+        let ord = count(ordinal);
+        assert!(section_contains_ordinal(&radices, &ord));
+        let d0 = section_output_ordinal(&radices, &ord, 0).unwrap();
+        let d1 = section_output_ordinal(&radices, &ord, 1).unwrap();
+        let d2 = section_output_ordinal(&radices, &ord, 2).unwrap();
+        let expected_d0 = ordinal / 12;
+        let expected_d1 = (ordinal / 4) % 3;
+        let expected_d2 = ordinal % 4;
+        assert_eq!(d0, count(expected_d0), "ordinal={ordinal} d0");
+        assert_eq!(d1, count(expected_d1), "ordinal={ordinal} d1");
+        assert_eq!(d2, count(expected_d2), "ordinal={ordinal} d2");
+        let digits = section_decode_digits(&radices, &ord).unwrap();
+        assert_eq!(digits, vec![d0.clone(), d1.clone(), d2.clone()]);
+        assert_eq!(section_encode_ordinal(&radices, &digits), Ok(ord.clone()));
+        seen.push((expected_d0, expected_d1, expected_d2));
+    }
+    assert_eq!(seen.len(), 24);
+    assert_eq!(seen[0], (0, 0, 0));
+    assert_eq!(seen[1], (0, 0, 1));
+    assert_eq!(seen[4], (0, 1, 0));
+    assert_eq!(seen[12], (1, 0, 0));
+    assert_eq!(seen[23], (1, 2, 3));
+    assert_eq!(
+        section_encode_ordinal(&radices, &[count(1), count(2), count(3)]),
+        Ok(count(23))
+    );
+    assert!(!section_contains_ordinal(&radices, &count(24)));
+    assert_eq!(
+        section_output_ordinal(&radices, &count(24), 0),
+        Err(MappingPointError::MappingOutOfBounds)
+    );
+    assert_eq!(
+        section_output_ordinal(&radices, &count(0), 3),
+        Err(MappingPointError::InputOutOfBounds)
+    );
+    assert_eq!(
+        section_decode_digits(&radices, &count(24)),
+        Err(MappingPointError::MappingOutOfBounds)
+    );
+    assert_eq!(
+        section_encode_ordinal(&radices, &[count(1), count(3), count(0)]),
+        Err(MappingPointError::InputOutOfBounds)
+    );
+    assert_eq!(
+        section_encode_ordinal(&radices, &[count(1), count(2)]),
+        Err(MappingPointError::InputOutOfBounds)
+    );
+}
+
+#[test]
+fn section_codec_matches_function_space_for_constant_radices() {
+    let radices = [count(4), count(4), count(4)];
+    for ordinal in 0..64 {
+        let ord = count(ordinal);
+        assert_eq!(
+            section_contains_ordinal(&radices, &ord),
+            contains_ordinal(&count(3), &count(4), &ord)
+        );
+        for input in 0..3 {
+            assert_eq!(
+                section_output_ordinal(&radices, &ord, input),
+                output_ordinal(&count(3), &count(4), &ord, &count(input as u128)),
+                "ordinal={ordinal} input={input}"
+            );
+        }
+    }
+}
+
+#[test]
+fn section_codec_handles_empty_base_empty_fiber_singleton_and_oversized() {
+    // Empty base: unique empty section (count = 1, ordinal = 0).
+    let empty: [SpaceCount; 0] = [];
+    assert!(section_contains_ordinal(&empty, &count(0)));
+    assert!(!section_contains_ordinal(&empty, &count(1)));
+    assert_eq!(section_encode_ordinal(&empty, &[]), Ok(count(0)));
+    assert_eq!(section_decode_digits(&empty, &count(0)), Ok(vec![]));
+    assert_eq!(
+        section_output_ordinal(&empty, &count(0), 0),
+        Err(MappingPointError::InputOutOfBounds)
+    );
+
+    // Empty fiber: zero sections, even if another fiber is enormous.
+    let huge: SpaceCount = "30000000000000000000000000000000000000000000000000000000000"
+        .parse()
+        .unwrap();
+    for radices in [
+        vec![count(2), count(0), count(4)],
+        vec![huge.clone(), count(0)],
+        vec![count(0), huge.clone()],
+    ] {
+        assert!(!section_contains_ordinal(&radices, &count(0)));
+        assert_eq!(
+            section_output_ordinal(&radices, &count(0), 0),
+            Err(MappingPointError::MappingOutOfBounds)
+        );
+        assert_eq!(
+            section_decode_digits(&radices, &count(0)),
+            Err(MappingPointError::MappingOutOfBounds)
+        );
+    }
+    assert_eq!(
+        section_encode_ordinal(
+            &[count(2), count(0), count(4)],
+            &[count(0), count(0), count(0)]
+        ),
+        Err(MappingPointError::InputOutOfBounds)
+    );
+
+    // Singleton fibers: unique section (0, 0, 0) at ordinal 0.
+    let ones = [count(1), count(1), count(1)];
+    assert!(section_contains_ordinal(&ones, &count(0)));
+    assert!(!section_contains_ordinal(&ones, &count(1)));
+    assert_eq!(
+        section_decode_digits(&ones, &count(0)),
+        Ok(vec![count(0), count(0), count(0)])
+    );
+
+    // Oversized (> u64) mixed-radix product without expanding cardinality.
+    let oversized: Vec<SpaceCount> = (0..80)
+        .map(|i| if i == 79 { count(5) } else { count(2) })
+        .collect();
+    assert!(section_contains_ordinal(&oversized, &count(14)));
+    assert_eq!(
+        section_output_ordinal(&oversized, &count(14), 79),
+        Ok(count(4))
+    );
+    assert_eq!(
+        section_output_ordinal(&oversized, &count(14), 78),
+        Ok(count(0))
+    );
+    assert_eq!(
+        section_output_ordinal(&oversized, &count(14), 77),
+        Ok(count(1))
+    );
+    assert_eq!(
+        section_output_ordinal(&oversized, &count(14), 0),
+        Ok(count(0))
+    );
+}

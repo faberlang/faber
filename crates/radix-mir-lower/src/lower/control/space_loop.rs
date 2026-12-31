@@ -154,6 +154,26 @@ fn point_binder_is_scalar(
 
 impl FunctionBuilder<'_> {
     pub(in crate::lower) fn mapping_traversal_count(&mut self, space: DefId, span: Span) -> Option<i64> {
+        if self
+            .types
+            .space_binder(space)
+            .is_some_and(|spec| spec.op == radix_syntax::SpaceBinderOp::Product)
+        {
+            let layout = self.section_layout_checked(&radix_types::SpaceRef::Named(space), span)?;
+            return match layout
+                .total_count
+                .as_ref()
+                .and_then(radix_types::space_count::SpaceCount::to_u128)
+                .and_then(|count| i64::try_from(count).ok())
+            {
+                Some(count) => Some(count),
+                None => {
+                    self.errors
+                        .push(MirError::not_yet(span, "section cardinality exceeds host u64 limit"));
+                    None
+                }
+            };
+        }
         let mut types = self.types.clone();
         let count = radix_types::space_mapping::numeric_count(&radix_types::SpaceRef::Named(space), &mut types);
         match count
@@ -475,6 +495,13 @@ impl FunctionBuilder<'_> {
                 if self.types.space_relation(space).is_some() {
                     return self.lower_relation_lookup(&radix_types::SpaceRef::Named(space), index, expr);
                 }
+                if self
+                    .types
+                    .space_binder(space)
+                    .is_some_and(|spec| spec.op == radix_syntax::SpaceBinderOp::Product)
+                {
+                    return self.lower_section_lookup(&radix_types::SpaceRef::Named(space), index, expr);
+                }
             }
             self.errors
                 .push(MirError::not_yet(expr.span, "device space ordinal lookup"));
@@ -488,6 +515,13 @@ impl FunctionBuilder<'_> {
         }
         if self.types.space_relation(space).is_some() {
             return self.lower_relation_lookup(&radix_types::SpaceRef::Named(space), index, expr);
+        }
+        if self
+            .types
+            .space_binder(space)
+            .is_some_and(|spec| spec.op == radix_syntax::SpaceBinderOp::Product)
+        {
+            return self.lower_section_lookup(&radix_types::SpaceRef::Named(space), index, expr);
         }
         let Some(spec) = self.types.space_domain(space).cloned() else {
             self.errors
@@ -1377,7 +1411,12 @@ impl FunctionBuilder<'_> {
         let Type::Space(space) = self.normalized_type(iter.ty?).clone() else {
             return None;
         };
-        if self.types.space_mapping(space).is_some() {
+        if self.types.space_mapping(space).is_some()
+            || self
+                .types
+                .space_binder(space)
+                .is_some_and(|spec| spec.op == radix_syntax::SpaceBinderOp::Product)
+        {
             return self.lower_mapping_itera(coordinates, binding, name, space, body, expr, target_id, map_output);
         }
         let spec = match Self::resolve_loop_space_spec(iter, space, self.types) {

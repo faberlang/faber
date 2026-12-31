@@ -505,7 +505,32 @@ impl FunctionBuilder<'_> {
                 .clone()
         {
             let name = self.resolve_method_name(method)?.to_owned();
-            if self.types.space_binder(def_id).is_some() {
+            if let Some(binder_spec) = self.types.space_binder(def_id) {
+                if binder_spec.op != radix_syntax::SpaceBinderOp::Product {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "dependent binder space introspection"));
+                    return None;
+                }
+                if name == "ordinalis" {
+                    let [arg] = args else {
+                        self.errors
+                            .push(MirError::validation(expr.span, "section point ordinal arity mismatch"));
+                        return None;
+                    };
+                    return self.lower_mapping_inverse(&arg.expr, expr);
+                }
+                if name == "longitudo" {
+                    let layout = self.section_layout_checked(&radix_types::SpaceRef::Named(def_id), expr.span)?;
+                    let Some(count) = layout.total_count else {
+                        self.errors.push(MirError::not_yet(
+                            expr.span,
+                            "section count is unavailable for numeric materialization",
+                        ));
+                        return None;
+                    };
+                    let ty = self.expr_ty(expr)?;
+                    return Some(self.lower_space_count_constant(&count, ty, expr.span));
+                }
                 self.errors
                     .push(MirError::not_yet(expr.span, "dependent binder space introspection"));
                 return None;
@@ -707,6 +732,7 @@ impl FunctionBuilder<'_> {
                 if args.is_empty() && matches!(name.as_str(), "ordinalis" | "indices" | "paria") {
                     if radix_types::space_mapping::is_mapping_ref(&space_ref, self.types)
                         || radix_types::space_mapping::is_direct_relation_ref(&space_ref, self.types)
+                        || radix_types::space_mapping::is_product_binder_ref(&space_ref, self.types)
                     {
                         if name == "ordinalis" {
                             return self.lower_mapping_inverse(receiver, expr);
@@ -2114,6 +2140,9 @@ impl FunctionBuilder<'_> {
             && let Type::Point(space) = self.normalized_type(callee_ty).clone()
         {
             if self.types.is_binder_ref(&space) {
+                if radix_types::space_mapping::is_product_binder_ref(&space, self.types) {
+                    return self.lower_section_application(callee, args, expr);
+                }
                 self.errors
                     .push(MirError::not_yet(expr.span, "dependent section application"));
                 return None;

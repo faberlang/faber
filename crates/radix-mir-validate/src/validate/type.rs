@@ -601,6 +601,9 @@ impl Validator<'_, '_> {
                 ) && !radix_types::space_mapping::is_direct_relation_ref(
                     &space_ref,
                     self.context.types.as_table(),
+                ) && !radix_types::space_mapping::is_product_binder_ref(
+                    &space_ref,
+                    self.context.types.as_table(),
                 ) {
                     self.error(span, "index projection on non-mapping point");
                     return None;
@@ -1062,6 +1065,9 @@ impl Validator<'_, '_> {
                             radix_types::space_mapping::mapping_operands(&space, &mut scratch),
                             Ok(Some(_))
                         ) || radix_types::space_mapping::is_direct_relation_ref(
+                            &space,
+                            self.context.types.as_table(),
+                        ) || radix_types::space_mapping::is_product_binder_ref(
                             &space,
                             self.context.types.as_table(),
                         ) {

@@ -494,58 +494,66 @@ impl FunctionBuilder<'_> {
                 self.lower_space_lookup_operand(&spec, index_val, index_ty, point_ty, expr.span)
             }
             DependentSpaceSource::Dependent { spec, env } => {
-                let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
-                let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
-                let idx_i64 = self.convert_space_operand(index_val, index_ty.semantic_id(), int_ty, expr.span)?;
-                let remaining_local = self.alloc_point_coord_local(int_ty, idx_i64, expr.span);
-                let result_local = self.next_local_id();
-                self.storage.locals.push(MirLocalDecl {
-                    id: result_local,
-                    name: None,
-                    ty: point_ty,
-                    mutable: true,
-                    span: expr.span,
-                });
-                let mut trap_block = None;
-                let nonneg = self.binary_temp(
-                    MirBinOp::GtEq,
-                    MirOperand::Place(MirPlace::local(remaining_local)),
-                    MirOperand::Constant(MirConstant::Int(0)),
-                    bool_ty,
-                    expr.span,
-                );
-                self.emit_branch_or_trap(nonneg, &mut trap_block, expr.span);
-
-                let not_found = self.fresh_block(expr.span);
-                let found = self.fresh_block(expr.span);
-                let action =
-                    DependentVisitAction::Lookup { remaining_local, result_local, point_ty, found_block: found };
-                let mut pre_eval = self.pre_evaluate_non_ragged_values_axes(&spec, &env, expr.span)?;
-                let mut active_env = env;
-                let mut axis_locals = vec![None; spec.axes.len()];
-                self.lower_dependent_axis_level(
-                    &spec,
-                    0,
-                    &mut active_env,
-                    &mut pre_eval,
-                    &mut axis_locals,
-                    &action,
-                    not_found,
-                    expr.span,
-                )?;
-                self.terminate_open_current(MirTerminatorKind::Goto(not_found), expr.span);
-                self.switch_to(not_found);
-                self.emit_space_trap(self.context.diagnostics.point_membership_failed, expr.span);
-                self.terminate_current(MirTerminatorKind::Unreachable, expr.span);
-                if let Some(trap) = trap_block {
-                    self.switch_to(trap);
-                    self.emit_space_trap(self.context.diagnostics.point_membership_failed, expr.span);
-                    self.terminate_current(MirTerminatorKind::Unreachable, expr.span);
-                }
-                self.switch_to(found);
-                Some(MirOperand::Place(MirPlace::local(result_local)))
+                self.lower_dependent_spec_lookup(&spec, env, index_val, index_ty, point_ty, expr.span)
             }
         }
+    }
+
+    /// Lower compact ordinal lookup `spec[index]` with already bound dependent value arguments.
+    pub(super) fn lower_dependent_spec_lookup(
+        &mut self,
+        spec: &DependentSpaceSpec,
+        env: FxHashMap<DefId, (MirLocalId, TypeId)>,
+        index_val: MirOperand,
+        index_ty: MirType,
+        point_ty: MirType,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let idx_i64 = self.convert_space_operand(index_val, index_ty.semantic_id(), int_ty, span)?;
+        let remaining_local = self.alloc_point_coord_local(int_ty, idx_i64, span);
+        let result_local = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: result_local, name: None, ty: point_ty, mutable: true, span });
+        let mut trap_block = None;
+        let nonneg = self.binary_temp(
+            MirBinOp::GtEq,
+            MirOperand::Place(MirPlace::local(remaining_local)),
+            MirOperand::Constant(MirConstant::Int(0)),
+            bool_ty,
+            span,
+        );
+        self.emit_branch_or_trap(nonneg, &mut trap_block, span);
+
+        let not_found = self.fresh_block(span);
+        let found = self.fresh_block(span);
+        let action = DependentVisitAction::Lookup { remaining_local, result_local, point_ty, found_block: found };
+        let mut pre_eval = self.pre_evaluate_non_ragged_values_axes(spec, &env, span)?;
+        let mut active_env = env;
+        let mut axis_locals = vec![None; spec.axes.len()];
+        self.lower_dependent_axis_level(
+            spec,
+            0,
+            &mut active_env,
+            &mut pre_eval,
+            &mut axis_locals,
+            &action,
+            not_found,
+            span,
+        )?;
+        self.terminate_open_current(MirTerminatorKind::Goto(not_found), span);
+        self.switch_to(not_found);
+        self.emit_space_trap(self.context.diagnostics.point_membership_failed, span);
+        self.terminate_current(MirTerminatorKind::Unreachable, span);
+        if let Some(trap) = trap_block {
+            self.switch_to(trap);
+            self.emit_space_trap(self.context.diagnostics.point_membership_failed, span);
+            self.terminate_current(MirTerminatorKind::Unreachable, span);
+        }
+        self.switch_to(found);
+        Some(MirOperand::Place(MirPlace::local(result_local)))
     }
 
     /// Lower `p in Family(arg)` / `p not in Family(arg)` / `p in Triangle` on the host.

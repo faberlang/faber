@@ -499,6 +499,10 @@ impl TypeChecker<'_> {
             }
             if self.types.space_mapping(def_id).is_some()
                 || self.types.space_relation(def_id).is_some()
+                || self
+                    .types
+                    .space_binder(def_id)
+                    .is_some_and(|spec| spec.op == radix_syntax::SpaceBinderOp::Product)
             {
                 self.types
                     .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
@@ -1564,6 +1568,19 @@ impl TypeChecker<'_> {
             && !self.require_relation_operation(id, object.span)
         {
             self.check_expr(index);
+            return self.error_type;
+        }
+        if let Type::Space(id) = self.types.get(obj_ty).clone()
+            && let Some(spec) = self.types.space_binder(id)
+            && (spec.op != radix_syntax::SpaceBinderOp::Product
+                || !self.host_bound_space_supported())
+        {
+            self.check_expr(index);
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SpaceBinderLiveUnsupported,
+                object.span,
+            );
             return self.error_type;
         }
         if self
