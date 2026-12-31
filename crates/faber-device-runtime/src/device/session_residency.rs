@@ -160,6 +160,8 @@ impl SessionKernelDispatcher {
                 interner: None,
                 records,
                 residency: ResidencyTable::default(),
+                field_stamps: BTreeMap::new(),
+                field_tokens: BTreeMap::new(),
                 next_stream_token: u64::MAX,
                 output_spares: HashSet::new(),
                 partials: BTreeMap::new(),
@@ -1712,7 +1714,7 @@ impl SessionKernelDispatcher {
         )
     }
 
-    fn backing_transfer(&mut self) -> BackingTransfer<'_> {
+    pub(super) fn backing_transfer(&mut self) -> BackingTransfer<'_> {
         BackingTransfer {
             session: &mut self.session,
             settlement_proven: &mut self.settlement_proven,
@@ -1737,7 +1739,13 @@ impl SessionKernelDispatcher {
         Ok(handle)
     }
 
-    fn count_first_use(&mut self, bytes: u64, typed: bool, cleared: bool, write_api_before: u64) {
+    pub(super) fn count_first_use(
+        &mut self,
+        bytes: u64,
+        typed: bool,
+        cleared: bool,
+        write_api_before: u64,
+    ) {
         self.transfer_timing.first_use_write_api_ns = self
             .transfer_timing
             .first_use_write_api_ns
@@ -1752,7 +1760,7 @@ impl SessionKernelDispatcher {
     }
 
     /// Count an upload, or a fresh backing cleared by the device without sending bytes.
-    fn count_transfer(&mut self, bytes: u64, typed: bool, cleared: bool) {
+    pub(super) fn count_transfer(&mut self, bytes: u64, typed: bool, cleared: bool) {
         if cleared {
             self.transfers.device_cleared_bytes += bytes;
             return;
@@ -2146,7 +2154,7 @@ impl BackingSource for EncodedBacking<'_> {
 }
 
 /// Encode slab shares or fall back to whole-backing element-wise encoding.
-fn upload_encoded(
+pub(super) fn upload_encoded(
     transfer: &mut BackingTransfer<'_>,
     handle: SessionHandle,
     kind: ElementKind,
