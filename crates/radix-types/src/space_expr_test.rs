@@ -207,3 +207,132 @@ fn relation_count_laws_and_factored_huge_counts() -> Result<(), SpaceExprLimit> 
     );
     Ok(())
 }
+
+#[test]
+fn dependent_sum_and_product_folds_and_constant_reductions() -> Result<(), SpaceExprLimit> {
+    let mut arena = SpaceExprArena::default();
+    let c = |arena: &mut SpaceExprArena, n: u128| {
+        arena
+            .constant(SpaceCount::from(n))
+            .map(SpaceMemberCount::Exact)
+    };
+    let zero = c(&mut arena, 0)?;
+    let one = c(&mut arena, 1)?;
+    let two = c(&mut arena, 2)?;
+    let three = c(&mut arena, 3)?;
+    let four = c(&mut arena, 4)?;
+
+    // [2, 3, 4] -> 2+3+4 = 9 sum members, 2×3×4 = 24 sections.
+    let SpaceMemberCount::Exact(sum_234) = arena.dependent_sum_count(&[two, three, four])? else {
+        panic!("expected exact sum");
+    };
+    assert_eq!(arena.materialize(sum_234, 64), Some(SpaceCount::from(9)));
+    let SpaceMemberCount::Exact(prod_234) = arena.dependent_product_count(&[two, three, four])?
+    else {
+        panic!("expected exact product");
+    };
+    assert_eq!(arena.materialize(prod_234, 64), Some(SpaceCount::from(24)));
+
+    // Empty base -> 0 sum members, 1 unique empty section.
+    let SpaceMemberCount::Exact(empty_sum) = arena.dependent_sum_count(&[])? else {
+        panic!("expected exact empty sum");
+    };
+    assert_eq!(arena.materialize(empty_sum, 64), Some(SpaceCount::ZERO));
+    let SpaceMemberCount::Exact(empty_prod) = arena.dependent_product_count(&[])? else {
+        panic!("expected exact empty product");
+    };
+    assert_eq!(arena.materialize(empty_prod, 64), Some(SpaceCount::ONE));
+
+    // [2, 0, 4] -> 6 sum members, 0 sections.
+    let SpaceMemberCount::Exact(sum_204) = arena.dependent_sum_count(&[two, zero, four])? else {
+        panic!("expected exact sum with empty fiber");
+    };
+    assert_eq!(arena.materialize(sum_204, 64), Some(SpaceCount::from(6)));
+    let SpaceMemberCount::Exact(prod_204) = arena.dependent_product_count(&[two, zero, four])?
+    else {
+        panic!("expected exact zero product with empty fiber");
+    };
+    assert_eq!(arena.materialize(prod_204, 64), Some(SpaceCount::ZERO));
+
+    // Zero fiber annihilates product even beside an unknown predicate fiber.
+    assert_eq!(
+        arena.dependent_product_count(&[SpaceMemberCount::UnknownPredicate, zero, four])?,
+        zero
+    );
+    assert_eq!(
+        arena.dependent_sum_count(&[two, SpaceMemberCount::UnknownPredicate, four])?,
+        SpaceMemberCount::UnknownPredicate
+    );
+
+    // Singleton choices [1, 1, 1] -> 3 sum members, 1 section.
+    let SpaceMemberCount::Exact(sum_111) = arena.dependent_sum_count(&[one, one, one])? else {
+        panic!("expected exact singleton sum");
+    };
+    assert_eq!(arena.materialize(sum_111, 64), Some(SpaceCount::from(3)));
+    let SpaceMemberCount::Exact(prod_111) = arena.dependent_product_count(&[one, one, one])? else {
+        panic!("expected exact singleton product");
+    };
+    assert_eq!(arena.materialize(prod_111, 64), Some(SpaceCount::ONE));
+
+    // Unaffordable fiber counts remain factored without allocating past FOLD_BITS.
+    let base_two = arena.constant(SpaceCount::from(2))?;
+    let exp_5000 = arena.constant(SpaceCount::from(5000))?;
+    let huge = arena.power(base_two, exp_5000)?;
+    let SpaceMemberCount::Exact(huge_sum) = arena
+        .dependent_sum_count(&[SpaceMemberCount::Exact(huge), SpaceMemberCount::Exact(huge)])?
+    else {
+        panic!("expected factored huge sum");
+    };
+    assert_eq!(arena.render(huge_sum, 128)?, "((2 ^ 5000) + (2 ^ 5000))");
+    assert_eq!(arena.materialize(huge_sum, 4096), None);
+
+    let SpaceMemberCount::Exact(huge_prod) = arena
+        .dependent_product_count(&[SpaceMemberCount::Exact(huge), SpaceMemberCount::Exact(huge)])?
+    else {
+        panic!("expected factored huge product");
+    };
+    assert_eq!(arena.render(huge_prod, 128)?, "((2 ^ 5000) × (2 ^ 5000))");
+    assert_eq!(arena.materialize(huge_prod, 4096), None);
+
+    // Constant families reduce through |B|×|C| and |C|^|B| (mapping_count).
+    let SpaceMemberCount::Exact(const_sum) =
+        arena.constant_dependent_count(radix_syntax::SpaceBinderOp::Sum, three, four)?
+    else {
+        panic!("expected exact constant sum");
+    };
+    assert_eq!(arena.materialize(const_sum, 64), Some(SpaceCount::from(12)));
+    let SpaceMemberCount::Exact(const_prod) =
+        arena.constant_dependent_count(radix_syntax::SpaceBinderOp::Product, three, four)?
+    else {
+        panic!("expected exact constant product");
+    };
+    assert_eq!(
+        arena.materialize(const_prod, 64),
+        Some(SpaceCount::from(64))
+    );
+    assert_eq!(
+        arena.constant_dependent_count(
+            radix_syntax::SpaceBinderOp::Sum,
+            zero,
+            SpaceMemberCount::UnknownPredicate,
+        )?,
+        zero
+    );
+    assert_eq!(
+        arena.constant_dependent_count(
+            radix_syntax::SpaceBinderOp::Product,
+            zero,
+            SpaceMemberCount::UnknownPredicate,
+        )?,
+        one
+    );
+    assert_eq!(
+        arena.constant_dependent_count(
+            radix_syntax::SpaceBinderOp::Product,
+            SpaceMemberCount::UnknownPredicate,
+            one,
+        )?,
+        one
+    );
+    Ok(())
+}

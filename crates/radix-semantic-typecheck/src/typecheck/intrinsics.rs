@@ -1180,6 +1180,17 @@ pub(super) fn check_intrinsic_method_call(
             return Some(checker.error_type);
         }
     }
+    if matches!(checker.types.get(payload_ty), Type::Space(id) if checker.types.space_binder(*id).is_some())
+        && entry.faber_name != "longitudo"
+    {
+        checker.error_id(
+            SemanticErrorKind::TypeMismatch,
+            radix_diagnostics::DiagnosticId::SpaceBinderLiveUnsupported,
+            span,
+        );
+        checker.typecheck_call_arg_exprs(args);
+        return Some(checker.error_type);
+    }
     if matches!(checker.types.get(payload_ty), Type::Space(id) if checker.types.space_relation(*id).is_some())
     {
         if !matches!(entry.faber_name, "capacitas" | "longitudo" | "ordinalis") {
@@ -3894,7 +3905,9 @@ fn resolve_return_type(
                 && matches!(entry.faber_name, "capacitas" | "longitudo")
                 && let Some(Type::Space(id)) = ctx.receiver_ty.map(|ty| checker.types.get(ty))
                 && (checker.types.space_mapping(*id).is_some()
-                    || checker.types.space_relation(*id).is_some())
+                    || checker.types.space_relation(*id).is_some()
+                    || (entry.faber_name == "longitudo"
+                        && checker.types.space_binder(*id).is_some()))
             {
                 let id = *id;
                 use radix_types::space_mapping::{MappingNumericError, numeric_count};

@@ -228,6 +228,20 @@ impl TypeChecker<'_> {
             return;
         }
         if let Type::Point(space_ref) = self.types.get(peeled).clone()
+            && let Some(spec) = self.types.resolve_space_binder_spec(&space_ref)
+            && spec.op == radix_syntax::SpaceBinderOp::Sum
+            && self
+                .interner
+                .is_some_and(|i| matches!(i.resolve(name), "base" | "member"))
+        {
+            self.immutable_assignment_with_args(
+                radix_diagnostics::DiagnosticId::SpacePointCoordinateImmutable,
+                span,
+                &[("axis", self.member_display_name(name))],
+            );
+            return;
+        }
+        if let Type::Point(space_ref) = self.types.get(peeled).clone()
             && (self
                 .types
                 .resolve_space_ref_domain(&space_ref)
@@ -847,6 +861,11 @@ impl TypeChecker<'_> {
                 span,
             );
             return self.error_type;
+        }
+        if let Type::Point(space_ref) = self.types.get(payload).clone()
+            && let Some(spec) = self.types.resolve_space_binder_spec(&space_ref).cloned()
+        {
+            return self.project_dependent_binder_field(&spec, None, name, span);
         }
         if let Type::Point(space_ref) = self.types.get(payload).clone() {
             if let Some(domain) = self
@@ -2322,7 +2341,136 @@ impl TypeChecker<'_> {
                 }
             }
         }
+        let resolved_obj = self.resolve_inferred_type(obj_ty);
+        let (_, obj_payload) = self.types.peel_access_marker(resolved_obj);
+        if let Type::Point(space_ref) = self.types.get(obj_payload).clone()
+            && let Some(spec) = self.types.resolve_space_binder_spec(&space_ref).cloned()
+        {
+            if access == MemberAccess::Write {
+                self.immutable_assignment_with_args(
+                    radix_diagnostics::DiagnosticId::SpacePointCoordinateImmutable,
+                    object.span,
+                    &[("axis", self.member_display_name(name))],
+                );
+                return self.error_type;
+            }
+            let receiver_def = match object.kind {
+                HirExpressionKind::Path(def_id)
+                    if !self.lookup_binding(def_id).is_some_and(|b| b.mutable) =>
+                {
+                    Some(def_id)
+                }
+                _ => None,
+            };
+            return self.project_dependent_binder_field(&spec, receiver_def, name, object.span);
+        }
         self.check_field_access_from_type(obj_ty, name, object.span, access)
+    }
+
+    /// Project the base tag (`.base`) or local fiber member (`.member`) of a
+    /// tagged dependent sum point (`∑ t ∈ B { F(t) }`). Product/section points
+    /// expose neither projection.
+    fn project_dependent_binder_field(
+        &mut self,
+        spec: &radix_types::SpaceBinderSpec,
+        receiver_def: Option<DefId>,
+        name: Symbol,
+        span: radix_lexer::Span,
+    ) -> TypeId {
+        let field_name = self.interner.map(|i| i.resolve(name)).unwrap_or("");
+        if spec.op != radix_syntax::SpaceBinderOp::Sum {
+            self.undefined_member_with_args(
+                radix_diagnostics::DiagnosticId::SpacePointUnknownAxis,
+                span,
+                &[
+                    ("spatium", "∏".to_owned()),
+                    ("axis", self.member_display_name(name)),
+                ],
+            );
+            return self.error_type;
+        }
+        match field_name {
+            "base" => self.types.point(spec.domain.clone()),
+            "member" => match &spec.body_fiber {
+                Some(radix_types::SpaceBinderFiber::Constant(fiber_ref)) => {
+                    self.types.point(fiber_ref.clone())
+                }
+                Some(radix_types::SpaceBinderFiber::ConstantDomain {
+                    root_def_id,
+                    generic_args,
+                    domain,
+                }) => {
+                    let app_span = (span.start, span.end);
+                    self.types.register_space_application(
+                        app_span,
+                        radix_types::SpaceApplicationWitness {
+                            root_def_id: *root_def_id,
+                            generic_args: generic_args.clone(),
+                            value_args: Vec::new(),
+                            dependent_value_args: Vec::new(),
+                            constant_domain: Some(domain.clone()),
+                        },
+                    );
+                    self.types.point(radix_types::SpaceRef::Apply {
+                        base: Box::new(radix_types::SpaceRef::Named(*root_def_id)),
+                        span: app_span,
+                    })
+                }
+                Some(radix_types::SpaceBinderFiber::Family {
+                    root_def_id,
+                    generic_args,
+                    binder_param_index,
+                    ..
+                }) => {
+                    let Some(recv_def) = receiver_def else {
+                        self.error_id(
+                            SemanticErrorKind::TypeMismatch,
+                            radix_diagnostics::DiagnosticId::SpaceFamilyWitnessMismatch,
+                            span,
+                        );
+                        return self.error_type;
+                    };
+                    let app_span = (span.start, span.end);
+                    let base_ty = self.types.point(spec.domain.clone());
+                    self.types.register_space_application(
+                        app_span,
+                        radix_types::SpaceApplicationWitness {
+                            root_def_id: *root_def_id,
+                            generic_args: generic_args.clone(),
+                            value_args: vec![radix_types::SpaceWitnessArg {
+                                def_id: recv_def,
+                                ty: base_ty,
+                            }],
+                            dependent_value_args: vec![*binder_param_index],
+                            constant_domain: None,
+                        },
+                    );
+                    self.types.point(radix_types::SpaceRef::Apply {
+                        base: Box::new(radix_types::SpaceRef::Named(*root_def_id)),
+                        span: app_span,
+                    })
+                }
+                Some(radix_types::SpaceBinderFiber::Nested) | None => {
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::SpaceBinderLiveUnsupported,
+                        span,
+                    );
+                    self.error_type
+                }
+            },
+            _ => {
+                self.undefined_member_with_args(
+                    radix_diagnostics::DiagnosticId::SpacePointUnknownAxis,
+                    span,
+                    &[
+                        ("spatium", "∑".to_owned()),
+                        ("axis", self.member_display_name(name)),
+                    ],
+                );
+                self.error_type
+            }
+        }
     }
 
     /// Type a read through a genus name (`Tab.Z`): only a `const` member is

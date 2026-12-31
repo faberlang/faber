@@ -774,6 +774,8 @@ mod sort_expr_test;
 mod sort_key_test;
 #[path = "space_axis_type_test.rs"]
 mod space_axis_type_test;
+#[path = "space_binder_test.rs"]
+mod space_binder_test;
 #[path = "space_coordinate_range_test.rs"]
 mod space_coordinate_range_test;
 #[path = "space_decode_test.rs"]

@@ -263,6 +263,12 @@ pub struct TypeTable {
     pub(crate) space_mappings: FxHashMap<DefId, crate::space::SpaceMappingSpec>,
     /// Ordered relation syntax retained for declared relation domains.
     pub(crate) space_relations: FxHashMap<DefId, SpaceRef>,
+    /// Checked dependent sum and product binder declarations (`#4425`).
+    /// Transient per-analysis fact; serialization is tracked separately (`#4423`).
+    pub(crate) space_binders: FxHashMap<DefId, crate::space::SpaceBinderSpec>,
+    /// Checked inline dependent sum and product binder anchors keyed by span `(start, end)` (`#4425`).
+    /// Transient per-analysis fact; serialization is tracked separately (`#4423`).
+    pub(crate) space_binder_exprs: FxHashMap<(u32, u32), crate::space::SpaceBinderSpec>,
     /// Checked signatures and equivalence metadata for space families and partial aliases.
     /// Transient per-analysis fact; serialization is tracked separately (`#4423`).
     pub(crate) space_families: FxHashMap<DefId, crate::space::SpaceFamilySpec>,

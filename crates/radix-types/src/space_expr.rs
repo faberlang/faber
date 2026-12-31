@@ -34,6 +34,7 @@ pub enum SpaceMemberCount {
 enum Node {
     Constant(SpaceCount),
     Symbol(String),
+    Sum(SpaceExprId, SpaceExprId),
     Product(SpaceExprId, SpaceExprId),
     Power(SpaceExprId, SpaceExprId),
 }
@@ -95,6 +96,79 @@ impl SpaceExprArena {
         Ok(SpaceMemberCount::Exact(self.power(two, pairs)?))
     }
 
+    /// Fold fiber counts for a dependent sum (`∑ |F(b)|`).
+    /// An empty base yields `0`. An unknown fiber yields `UnknownPredicate`
+    /// rather than silently dropping its contribution.
+    pub fn dependent_sum_count(
+        &mut self,
+        fibers: &[SpaceMemberCount],
+    ) -> Result<SpaceMemberCount, SpaceExprLimit> {
+        let mut total = self.constant(SpaceCount::ZERO)?;
+        for fiber in fibers {
+            match fiber {
+                SpaceMemberCount::Exact(id) => total = self.sum(total, *id)?,
+                SpaceMemberCount::UnknownPredicate => {
+                    return Ok(SpaceMemberCount::UnknownPredicate);
+                }
+            }
+        }
+        Ok(SpaceMemberCount::Exact(total))
+    }
+
+    /// Fold fiber counts for a dependent product / section space (`∏ |F(b)|`).
+    /// An empty base yields `1` (the unique empty section). Any exact zero
+    /// fiber yields `0` even when another fiber has an unknown predicate count.
+    pub fn dependent_product_count(
+        &mut self,
+        fibers: &[SpaceMemberCount],
+    ) -> Result<SpaceMemberCount, SpaceExprLimit> {
+        let mut has_unknown = false;
+        for fiber in fibers {
+            match fiber {
+                SpaceMemberCount::Exact(id) if self.value(*id) == Some(&SpaceCount::ZERO) => {
+                    return Ok(SpaceMemberCount::Exact(self.constant(SpaceCount::ZERO)?));
+                }
+                SpaceMemberCount::UnknownPredicate => has_unknown = true,
+                SpaceMemberCount::Exact(_) => {}
+            }
+        }
+        if has_unknown {
+            return Ok(SpaceMemberCount::UnknownPredicate);
+        }
+        let mut total = self.constant(SpaceCount::ONE)?;
+        for fiber in fibers {
+            if let SpaceMemberCount::Exact(id) = fiber {
+                total = self.product(total, *id)?;
+            }
+        }
+        Ok(SpaceMemberCount::Exact(total))
+    }
+
+    /// Reduce a constant-fiber dependent binder through the existing count formulas:
+    /// `|B| × |C|` for `∑` and `|C| ^ |B|` (via [`Self::mapping_count`]) for `∏`.
+    pub fn constant_dependent_count(
+        &mut self,
+        op: radix_syntax::SpaceBinderOp,
+        base: SpaceMemberCount,
+        fiber: SpaceMemberCount,
+    ) -> Result<SpaceMemberCount, SpaceExprLimit> {
+        match op {
+            radix_syntax::SpaceBinderOp::Sum => match (base, fiber) {
+                (SpaceMemberCount::Exact(b), SpaceMemberCount::Exact(f)) => {
+                    Ok(SpaceMemberCount::Exact(self.product(b, f)?))
+                }
+                (SpaceMemberCount::Exact(b), _) if self.value(b) == Some(&SpaceCount::ZERO) => {
+                    Ok(SpaceMemberCount::Exact(self.constant(SpaceCount::ZERO)?))
+                }
+                (_, SpaceMemberCount::Exact(f)) if self.value(f) == Some(&SpaceCount::ZERO) => {
+                    Ok(SpaceMemberCount::Exact(self.constant(SpaceCount::ZERO)?))
+                }
+                _ => Ok(SpaceMemberCount::UnknownPredicate),
+            },
+            radix_syntax::SpaceBinderOp::Product => self.mapping_count(base, fiber),
+        }
+    }
+
     fn intern(&mut self, node: Node, depth: u16) -> Result<SpaceExprId, SpaceExprLimit> {
         if let Some(id) = self.intern.get(&node) {
             return Ok(*id);
@@ -105,6 +179,7 @@ impl SpaceExprArena {
         let positive = match &node {
             Node::Constant(value) => value != &SpaceCount::ZERO,
             Node::Symbol(_) => false,
+            Node::Sum(a, b) => self.positive[a.0] || self.positive[b.0],
             Node::Product(a, b) => self.positive[a.0] && self.positive[b.0],
             Node::Power(base, _) => self.positive[base.0],
         };
@@ -139,8 +214,25 @@ impl SpaceExprArena {
     fn value(&self, id: SpaceExprId) -> Option<&SpaceCount> {
         match self.node(id).ok()? {
             Node::Constant(value) => Some(value),
-            Node::Symbol(_) | Node::Product(_, _) | Node::Power(_, _) => None,
+            Node::Symbol(_) | Node::Sum(_, _) | Node::Product(_, _) | Node::Power(_, _) => None,
         }
+    }
+
+    /// Construct a factored sum, folding only when its size is bounded.
+    pub fn sum(&mut self, a: SpaceExprId, b: SpaceExprId) -> Result<SpaceExprId, SpaceExprLimit> {
+        let depth = self.depth(a, b)?;
+        if self.value(a) == Some(&SpaceCount::ZERO) {
+            return Ok(b);
+        }
+        if self.value(b) == Some(&SpaceCount::ZERO) {
+            return Ok(a);
+        }
+        if let (Some(x), Some(y)) = (self.value(a), self.value(b))
+            && let Some(value) = bounded_add(x, y, FOLD_BITS)
+        {
+            return self.constant(value);
+        }
+        self.intern(Node::Sum(a, b), depth)
     }
 
     /// Construct a factored product, folding only when its size is bounded.
@@ -223,6 +315,11 @@ impl SpaceExprArena {
                 Some(value) => self.constant(value.clone())?,
                 None => id,
             },
+            Node::Sum(a, b) => {
+                let a = self.substitute_inner(a, values, memo)?;
+                let b = self.substitute_inner(b, values, memo)?;
+                self.sum(a, b)?
+            }
             Node::Product(a, b) => {
                 let a = self.substitute_inner(a, values, memo)?;
                 let b = self.substitute_inner(b, values, memo)?;
@@ -249,7 +346,7 @@ impl SpaceExprArena {
             match self.node(id) {
                 Ok(Node::Constant(_)) => {}
                 Ok(Node::Symbol(_)) | Err(_) => return false,
-                Ok(Node::Product(a, b) | Node::Power(a, b)) => {
+                Ok(Node::Sum(a, b) | Node::Product(a, b) | Node::Power(a, b)) => {
                     pending.push(*a);
                     pending.push(*b);
                 }
@@ -283,6 +380,10 @@ impl SpaceExprArena {
         let value = match self.node(id).ok()? {
             Node::Constant(value) => value.to_u128().unwrap_or(cap).min(cap),
             Node::Symbol(_) => return None,
+            Node::Sum(a, b) => self
+                .capped_value(*a, cap, memo)?
+                .saturating_add(self.capped_value(*b, cap, memo)?)
+                .min(cap),
             Node::Product(a, b) => capped_product(
                 self.capped_value(*a, cap, memo)?,
                 self.capped_value(*b, cap, memo)?,
@@ -341,6 +442,11 @@ impl SpaceExprArena {
         let result = match self.node(id).ok()? {
             Node::Constant(value) => (value.bit_len() <= bits).then(|| value.clone()),
             Node::Symbol(_) => None,
+            Node::Sum(a, b) => {
+                let a = self.evaluate(*a, bits, memo)?;
+                let b = self.evaluate(*b, bits, memo)?;
+                bounded_add(&a, &b, bits)
+            }
             Node::Product(a, b) => {
                 let a = self.evaluate(*a, bits, memo)?;
                 let b = self.evaluate(*b, bits, memo)?;
@@ -379,6 +485,7 @@ impl SpaceExprArena {
                 append(out, &value.to_string(), max)
             }
             Node::Symbol(name) => append(out, name, max),
+            Node::Sum(a, b) => self.render_binary(*a, " + ", *b, max, out),
             Node::Product(a, b) => self.render_binary(*a, " × ", *b, max, out),
             Node::Power(a, b) => self.render_binary(*a, " ^ ", *b, max, out),
         }
@@ -410,6 +517,20 @@ fn append(out: &mut String, text: &str, max: usize) -> Result<(), SpaceExprLimit
 
 fn capped_product(a: u128, b: u128, cap: u128) -> u128 {
     a.checked_mul(b).unwrap_or(cap).min(cap)
+}
+
+fn bounded_add(a: &SpaceCount, b: &SpaceCount, bits: u64) -> Option<SpaceCount> {
+    if a == &SpaceCount::ZERO {
+        return (b.bit_len() <= bits).then(|| b.clone());
+    }
+    if b == &SpaceCount::ZERO {
+        return (a.bit_len() <= bits).then(|| a.clone());
+    }
+    if a.bit_len().max(b.bit_len()) > bits {
+        return None;
+    }
+    let result = a + b;
+    (result.bit_len() <= bits).then_some(result)
 }
 
 fn bounded_mul(a: &SpaceCount, b: &SpaceCount, bits: u64) -> Option<SpaceCount> {

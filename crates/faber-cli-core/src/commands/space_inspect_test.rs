@@ -346,3 +346,82 @@ space HugeRel = HugeA ↔ HugeB
         "{numeric}"
     );
 }
+
+#[test]
+fn reports_dependent_sum_and_product_counts_and_budgets() {
+    let source = r#"+++
+locale = "en"
++++
+space Team { axis unsigned id ∈ exclusive 3 }
+space Empty { axis unsigned id ∈ exclusive 0 }
+space Bit { axis bool b ∈ [false, true] }
+
+space Roster234(point<Team> t) {
+    axis unsigned slot ∈ exclusive 4
+    without t.id ≡ 0 and slot ≽ 2
+    without t.id ≡ 1 and slot ≽ 3
+}
+space Sum234 = ∑ t ∈ Team { Roster234(t) }
+space Prod234 = ∏ t ∈ Team { Roster234(t) }
+
+space EmptyRoster(point<Empty> t) { axis unsigned slot ∈ exclusive 4 }
+space EmptySum = ∑ t ∈ Empty { EmptyRoster(t) }
+space EmptyProd = ∏ t ∈ Empty { EmptyRoster(t) }
+
+space Roster204(point<Team> t) {
+    axis unsigned slot ∈ exclusive 4
+    without t.id ≡ 0 and slot ≽ 2
+    without t.id ≡ 1
+}
+space Sum204 = ∑ t ∈ Team { Roster204(t) }
+space Prod204 = ∏ t ∈ Team { Roster204(t) }
+
+space Single(point<Team> t) { axis unsigned slot ∈ exclusive 1 }
+space SumSingle = ∑ t ∈ Team { Single(t) }
+space ProdSingle = ∏ t ∈ Team { Single(t) }
+
+space Big { axis size i ∈ exclusive 1000000 }
+space BigDep(point<Big> t) {
+    axis unsigned slot ∈ exclusive 4
+    with slot ≺ t.i
+}
+space UnaffordableDep = ∑ t ∈ Big { BigDep(t) }
+space HugeConstProd = ∏ t ∈ Big { Bit }
+"#;
+    let mut unit = analyze_source(
+        &Session::new(Config::default()),
+        "dependent_binders.fab",
+        source,
+        AnalyzeRequest::default(),
+    )
+    .unwrap_or_else(|diags| panic!("{diags:?}"));
+    let render = |unit: &mut AnalyzedModule, numeric| {
+        let mut output = Vec::new();
+        inspect_spaces(unit, numeric, &mut output).unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    let factored = render(&mut unit, false);
+    assert!(factored.contains("Sum234: exact 9\n"), "{factored}");
+    assert!(factored.contains("Prod234: exact 24\n"), "{factored}");
+    assert!(factored.contains("EmptySum: exact 0\n"), "{factored}");
+    assert!(factored.contains("EmptyProd: exact 1\n"), "{factored}");
+    assert!(factored.contains("Sum204: exact 6\n"), "{factored}");
+    assert!(factored.contains("Prod204: exact 0\n"), "{factored}");
+    assert!(factored.contains("SumSingle: exact 3\n"), "{factored}");
+    assert!(factored.contains("ProdSingle: exact 1\n"), "{factored}");
+    assert!(
+        factored.contains("UnaffordableDep: budget exceeded (exceeds count budget)\n"),
+        "{factored}"
+    );
+    assert!(
+        factored.contains("HugeConstProd: exact (2 ^ 1000000)\n"),
+        "{factored}"
+    );
+    let numeric = render(&mut unit, true);
+    assert!(
+        numeric.contains(
+            "HugeConstProd: exact (2 ^ 1000000); numeric unavailable (exceeds 131072-bit budget)\n"
+        ),
+        "{numeric}"
+    );
+}

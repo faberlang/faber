@@ -918,6 +918,14 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
     ///
     /// A recognized initializer is lowered at each read site; no static storage is created.
     fn visit_field_expr(&mut self, object: &HirExpression, name: Symbol, expr: &HirExpression) -> Option<MirOperand> {
+        if let Some(obj_ty) = object.ty
+            && let Type::Point(space) = self.normalized_type(obj_ty)
+            && self.types.is_binder_ref(space)
+        {
+            self.errors
+                .push(MirError::not_yet(expr.span, "dependent sum projection"));
+            return None;
+        }
         // A const-member (`fixum`) read through the type name (`Tab.Z`) is the
         // field's folded initializer: statics are not instance storage, so no
         // projection exists to lower.

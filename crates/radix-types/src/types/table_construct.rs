@@ -820,12 +820,26 @@ impl TypeTable {
     /// Structural equality for computational space references inside [`Type::Point`].
     #[must_use]
     pub fn space_refs_equal(&self, a: &SpaceRef, b: &SpaceRef) -> bool {
+        let mut visited = FxHashSet::default();
+        self.space_refs_equal_inner(a, b, &mut visited, 0)
+    }
+
+    fn space_refs_equal_inner(
+        &self,
+        a: &SpaceRef,
+        b: &SpaceRef,
+        visited: &mut FxHashSet<(SpaceRef, SpaceRef)>,
+        depth: usize,
+    ) -> bool {
+        if depth >= 128 {
+            return false;
+        }
         if let (Some((a_left, a_right)), Some((b_left, b_right))) = (
             self.direct_relation_endpoints(a),
             self.direct_relation_endpoints(b),
         ) {
-            return self.space_refs_equal(a_left, b_left)
-                && self.space_refs_equal(a_right, b_right);
+            return self.space_refs_equal_inner(a_left, b_left, visited, depth + 1)
+                && self.space_refs_equal_inner(a_right, b_right, visited, depth + 1);
         }
         match (a, b) {
             (SpaceRef::Apply { span: a_span, .. }, SpaceRef::Apply { span: b_span, .. }) => {
@@ -833,6 +847,82 @@ impl TypeTable {
                     == crate::SpaceFamilyCompatibility::Equivalent
             }
             (SpaceRef::Apply { .. }, _) | (_, SpaceRef::Apply { .. }) => false,
+            (SpaceRef::Named(a_def), SpaceRef::Named(b_def)) if a_def == b_def => true,
+            (a_ref, b_ref)
+                if self.resolve_space_binder_spec(a_ref).is_some()
+                    && self.resolve_space_binder_spec(b_ref).is_some() =>
+            {
+                if !visited.insert((a_ref.clone(), b_ref.clone())) {
+                    return false;
+                }
+                let (Some(sa), Some(sb)) = (
+                    self.resolve_space_binder_spec(a_ref),
+                    self.resolve_space_binder_spec(b_ref),
+                ) else {
+                    return false;
+                };
+                if sa.op != sb.op
+                    || !self.space_refs_equal_inner(&sa.domain, &sb.domain, visited, depth + 1)
+                {
+                    return false;
+                }
+                match (&sa.body_fiber, &sb.body_fiber) {
+                    (
+                        Some(crate::SpaceBinderFiber::Constant(ca)),
+                        Some(crate::SpaceBinderFiber::Constant(cb)),
+                    ) => self.space_refs_equal_inner(ca, cb, visited, depth + 1),
+                    (
+                        Some(crate::SpaceBinderFiber::ConstantDomain { domain: da, .. }),
+                        Some(crate::SpaceBinderFiber::ConstantDomain { domain: db, .. }),
+                    ) => {
+                        let (Ok(ab), Ok(ba)) = (
+                            da.set_operation(db, radix_syntax::SpaceBinOp::Difference, self),
+                            db.set_operation(da, radix_syntax::SpaceBinOp::Difference, self),
+                        ) else {
+                            return false;
+                        };
+                        matches!(
+                            (ab.metrics(self), ba.metrics(self)),
+                            (Ok(ab_m), Ok(ba_m))
+                                if matches!(
+                                    (&ab_m.cardinality, &ba_m.cardinality),
+                                    (
+                                        crate::SpaceCardinality::Exact(l),
+                                        crate::SpaceCardinality::Exact(r)
+                                    ) if *l == crate::space_count::SpaceCount::ZERO
+                                        && *r == crate::space_count::SpaceCount::ZERO
+                                )
+                        )
+                    }
+                    (
+                        Some(crate::SpaceBinderFiber::Family {
+                            root_def_id: ra,
+                            generic_args: ga,
+                            binder_param_index: ia,
+                            ..
+                        }),
+                        Some(crate::SpaceBinderFiber::Family {
+                            root_def_id: rb,
+                            generic_args: gb,
+                            binder_param_index: ib,
+                            ..
+                        }),
+                    ) => {
+                        ra == rb
+                            && ia == ib
+                            && ga.len() == gb.len()
+                            && ga
+                                .iter()
+                                .zip(gb.iter())
+                                .all(|(x, y)| self.applied_args_equal(*x, *y))
+                    }
+                    (None, None) => {
+                        sa.span == sb.span
+                            && self.space_refs_equal_inner(&sa.body, &sb.body, visited, depth + 1)
+                    }
+                    _ => false,
+                }
+            }
             (SpaceRef::Named(a_def), SpaceRef::Named(b_def)) => a_def == b_def,
             (
                 SpaceRef::Specialize {
@@ -845,7 +935,7 @@ impl TypeTable {
                 },
             ) => {
                 a_args.len() == b_args.len()
-                    && self.space_refs_equal(a_base, b_base)
+                    && self.space_refs_equal_inner(a_base, b_base, visited, depth + 1)
                     && a_args
                         .iter()
                         .zip(b_args.iter())
@@ -860,7 +950,9 @@ impl TypeTable {
                     base: b_base,
                     span: b_span,
                 },
-            ) => a_span == b_span && self.space_refs_equal(a_base, b_base),
+            ) => {
+                a_span == b_span && self.space_refs_equal_inner(a_base, b_base, visited, depth + 1)
+            }
             (
                 SpaceRef::Mapping {
                     domain: a_domain,
@@ -871,8 +963,8 @@ impl TypeTable {
                     codomain: b_codomain,
                 },
             ) => {
-                self.space_refs_equal(a_domain, b_domain)
-                    && self.space_refs_equal(a_codomain, b_codomain)
+                self.space_refs_equal_inner(a_domain, b_domain, visited, depth + 1)
+                    && self.space_refs_equal_inner(a_codomain, b_codomain, visited, depth + 1)
             }
             (
                 SpaceRef::Relation {
@@ -883,7 +975,10 @@ impl TypeTable {
                     left: b_left,
                     right: b_right,
                 },
-            ) => self.space_refs_equal(a_left, b_left) && self.space_refs_equal(a_right, b_right),
+            ) => {
+                self.space_refs_equal_inner(a_left, b_left, visited, depth + 1)
+                    && self.space_refs_equal_inner(a_right, b_right, visited, depth + 1)
+            }
             (
                 SpaceRef::Binary {
                     left: a_left,
@@ -897,8 +992,8 @@ impl TypeTable {
                 },
             ) => {
                 a_op == b_op
-                    && self.space_refs_equal(a_left, b_left)
-                    && self.space_refs_equal(a_right, b_right)
+                    && self.space_refs_equal_inner(a_left, b_left, visited, depth + 1)
+                    && self.space_refs_equal_inner(a_right, b_right, visited, depth + 1)
             }
             _ => false,
         }

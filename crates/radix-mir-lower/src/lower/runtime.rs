@@ -505,6 +505,11 @@ impl FunctionBuilder<'_> {
                 .clone()
         {
             let name = self.resolve_method_name(method)?.to_owned();
+            if self.types.space_binder(def_id).is_some() {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "dependent binder space introspection"));
+                return None;
+            }
             if self.types.space_mapping(def_id).is_some() || self.types.space_relation(def_id).is_some() {
                 if name == "ordinalis" {
                     let [arg] = args else {
@@ -2096,6 +2101,11 @@ impl FunctionBuilder<'_> {
         if let Some(callee_ty) = callee.ty
             && let Type::Point(space) = self.normalized_type(callee_ty).clone()
         {
+            if self.types.is_binder_ref(&space) {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "dependent section application"));
+                return None;
+            }
             if radix_types::space_mapping::is_direct_relation_ref(&space, self.types) {
                 return self.lower_relation_application(callee, args, expr);
             }
