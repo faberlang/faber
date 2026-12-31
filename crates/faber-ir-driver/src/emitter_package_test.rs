@@ -1134,30 +1134,44 @@ fn faber_binary() -> PathBuf {
         return PathBuf::from(path);
     }
     static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    BUILT
-        .get_or_init(|| {
-            let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-            let mut build = std::process::Command::new(cargo);
-            build
-                .args(["build", "--quiet", "-p", "faber", "--bin", "faber-bare"])
-                .current_dir(env!("CARGO_MANIFEST_DIR"));
-            if !cfg!(debug_assertions) {
-                build.arg("--release");
-            }
-            let status = build.status().expect("spawn cargo build faber-bare");
-            assert!(status.success(), "cargo build faber-bare failed: {status}");
-            let profile = if cfg!(debug_assertions) {
-                "debug"
-            } else {
-                "release"
-            };
-            let exe = format!("faber-bare{}", std::env::consts::EXE_SUFFIX);
-            let target_dir = std::env::var_os("CARGO_TARGET_DIR")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target"));
-            target_dir.join(profile).join(exe)
-        })
-        .clone()
+    BUILT.get_or_init(build_faber_binary).clone()
+}
+
+fn build_faber_binary() -> PathBuf {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut build = std::process::Command::new(cargo);
+    build
+        .args(["build", "--quiet", "-p", "faber", "--bin", "faber-bare"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"));
+    if !cfg!(debug_assertions) {
+        build.arg("--release");
+    }
+    let status = build
+        .status()
+        .expect("spawn `cargo build -p faber --bin faber-bare`");
+    assert!(
+        status.success(),
+        "`cargo build -p faber --bin faber-bare` failed; CLI-spawning tests need a fresh binary"
+    );
+
+    // The binary sits beside `deps/` of the running test executable (this
+    // honors CARGO_TARGET_DIR, --target-dir, target-triple, and shared-target layouts).
+    let exe = std::env::current_exe().expect("current test executable");
+    let profile_dir = exe
+        .parent()
+        .and_then(Path::parent)
+        .expect("test executable lives under <target>/<profile>/deps");
+    let binary = profile_dir.join(if cfg!(windows) {
+        "faber-bare.exe"
+    } else {
+        "faber-bare"
+    });
+    assert!(
+        binary.is_file(),
+        "built faber binary not found at {}",
+        binary.display()
+    );
+    binary
 }
 
 #[cfg(all(unix, feature = "hir-fhir", feature = "run"))]
