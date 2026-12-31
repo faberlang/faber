@@ -63,7 +63,7 @@ pub(crate) fn validate_wire_program(
 fn validate_wire_permute_facts(
     wire: &WireDeviceProgram,
 ) -> Result<(), crate::error::FmirImageError> {
-    use radix_kir_lower::kernel_plan::{CollectionKernelPlan, PermutePlan};
+    use radix_kir_plan::kernel_plan::{CollectionKernelPlan, PermutePlan};
     for kernel in &wire.kernels {
         let WireCollectionKernelPlan::Permute(facts) = &kernel.plan else {
             continue;

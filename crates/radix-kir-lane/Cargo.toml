@@ -1,0 +1,33 @@
+[package]
+name = "radix-kir-lane"
+version = "0.84.0"
+edition = "2024"
+description = "User lane-kernel and term-helper MIR-to-KIR lowering"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+handroll = { path = "../handroll" }
+radix-diagnostics = { path = "../radix-diagnostics" }
+radix-hir = { path = "../radix-hir" }
+radix-kir = { path = "../radix-kir" }
+radix-kir-builders = { path = "../radix-kir-builders" }
+radix-kir-plan = { path = "../radix-kir-plan" }
+radix-lexer = { path = "../radix-lexer" }
+radix-mir = { path = "../radix-mir" }
+radix-types = { path = "../radix-types" }
+
+[dev-dependencies]
+radix-kir-clif = { path = "../radix-kir-clif" }
+radix-kir-oracle = { path = "../radix-kir-oracle" }
+radix-mir-clif = { path = "../radix-mir-clif" }
+radix-mir-lower = { path = "../radix-mir-lower" }
+radix-mir-values = { path = "../radix-mir-values" }
+radix-parser = { path = "../radix-parser" }
+radix-runtime-contract = { path = "../radix-runtime-contract" }
+radix-semantic = { path = "../radix-semantic" }
+radix-target = { path = "../radix-target" }
+serde_json = "1"
+
+[lints]
+workspace = true

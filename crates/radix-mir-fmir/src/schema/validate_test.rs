@@ -611,8 +611,8 @@ fn permute_wire_roundtrip_and_admission_reject_invalid_facts() {
     let reconstructed = super::super::distributed::wire_program_to_program(&wire).unwrap();
     assert_eq!(
         reconstructed.kernels[0].plan,
-        radix_kir_lower::kernel_plan::CollectionKernelPlan::Permute(
-            radix_kir_lower::kernel_plan::PermutePlan {
+        radix_kir_plan::kernel_plan::CollectionKernelPlan::Permute(
+            radix_kir_plan::kernel_plan::PermutePlan {
                 dims: vec![2, 3, 4],
                 map: vec![1, 2, 0],
                 elements: 24,

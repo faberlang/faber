@@ -21,7 +21,7 @@ fn training_endpoint_conflicts_are_refused() {
         assert!(matches!(
             build(&facts),
             Err(
-                super::super::DeviceProgramBuildError::AmbiguousTrainingLink {
+                crate::device_program::DeviceProgramBuildError::AmbiguousTrainingLink {
                     endpoint: "gradient input",
                     position: 1,
                     ..
@@ -37,7 +37,7 @@ fn training_endpoint_conflicts_are_refused() {
         assert!(matches!(
             build(&facts),
             Err(
-                super::super::DeviceProgramBuildError::AmbiguousTrainingLink {
+                crate::device_program::DeviceProgramBuildError::AmbiguousTrainingLink {
                     endpoint: "update output",
                     position: 0,
                     ..
@@ -53,7 +53,7 @@ fn training_endpoint_conflicts_are_refused() {
         assert!(matches!(
             build(&facts),
             Err(
-                super::super::DeviceProgramBuildError::AmbiguousTrainingLink {
+                crate::device_program::DeviceProgramBuildError::AmbiguousTrainingLink {
                     endpoint: "parameter input",
                     position: 0,
                     ..
@@ -142,7 +142,7 @@ fn record_carried_fold() {
         assert!(matches!(
             build(&facts),
             Err(
-                super::super::DeviceProgramBuildError::UnsupportedTrainingLeaf {
+                crate::device_program::DeviceProgramBuildError::UnsupportedTrainingLeaf {
                     endpoint: "gradient input",
                     ..
                 }
@@ -155,7 +155,7 @@ fn record_carried_fold() {
         assert!(matches!(
             build(&facts),
             Err(
-                super::super::DeviceProgramBuildError::UnsupportedTrainingLeaf {
+                crate::device_program::DeviceProgramBuildError::UnsupportedTrainingLeaf {
                     endpoint: "gradient input",
                     ..
                 }
@@ -174,7 +174,7 @@ fn record_carried_fold() {
         assert!(matches!(
             build(&facts),
             Err(
-                super::super::DeviceProgramBuildError::AmbiguousTrainingLink {
+                crate::device_program::DeviceProgramBuildError::AmbiguousTrainingLink {
                     endpoint: "gradient input",
                     position: 1,
                     ..
@@ -196,7 +196,7 @@ fn record_carried_fold() {
         assert!(matches!(
             build(&facts),
             Err(
-                super::super::DeviceProgramBuildError::UnsupportedTrainingLeaf {
+                crate::device_program::DeviceProgramBuildError::UnsupportedTrainingLeaf {
                     endpoint: "parameter input",
                     ..
                 }
@@ -213,7 +213,7 @@ fn record_carried_fold() {
         assert!(matches!(
             build(&facts),
             Err(
-                super::super::DeviceProgramBuildError::AmbiguousTrainingLink {
+                crate::device_program::DeviceProgramBuildError::AmbiguousTrainingLink {
                     endpoint: "parameter input",
                     position: 0,
                     ..
@@ -233,7 +233,7 @@ fn record_carried_fold() {
             facts.trainable[0].update_path = w_leaf.clone();
             assert!(matches!(
                 build(&facts),
-                Err(super::super::DeviceProgramBuildError::UnsupportedTrainingLeaf {
+                Err(crate::device_program::DeviceProgramBuildError::UnsupportedTrainingLeaf {
                     function: found,
                     endpoint: "parameter input",
                 }) if found == function
@@ -250,7 +250,7 @@ fn record_carried_fold() {
         assert!(matches!(
             build(&facts),
             Err(
-                super::super::DeviceProgramBuildError::UnsupportedTrainingLeaf {
+                crate::device_program::DeviceProgramBuildError::UnsupportedTrainingLeaf {
                     endpoint: "persistent input",
                     ..
                 }
@@ -268,7 +268,7 @@ fn record_carried_fold() {
         assert!(matches!(
             build(&facts),
             Err(
-                super::super::DeviceProgramBuildError::UnsupportedTrainingLeaf {
+                crate::device_program::DeviceProgramBuildError::UnsupportedTrainingLeaf {
                     endpoint: "gradient input",
                     ..
                 }

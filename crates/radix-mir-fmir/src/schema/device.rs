@@ -159,7 +159,7 @@ impl FmirExecutorPlanSection {
     /// remain empty. The result still uses static records, not runtime binding facts.
     #[must_use]
     #[cfg(feature = "kir")]
-    pub fn from_executor_plan(plan: &radix_kir_lower::ExecutorPlanExtension) -> Self {
+    pub fn from_executor_plan(plan: &radix_kir_plan::ExecutorPlanExtension) -> Self {
         Self {
             v: EXECUTOR_PLAN_SECTION_VERSION,
             plans: plan
@@ -219,7 +219,7 @@ impl FmirExecutorPlanSectionV2 {
     #[must_use]
     #[cfg(feature = "kir")]
     pub fn from_executor_plan(
-        plan: &radix_kir_lower::device_program_plans::ExecutorPlanExtensionV2,
+        plan: &radix_kir_plan::device_program_plans::ExecutorPlanExtensionV2,
     ) -> Self {
         let v = if plan
             .launch_bindings

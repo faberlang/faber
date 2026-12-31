@@ -1,0 +1,33 @@
+[package]
+name = "radix-kir-builders"
+version = "0.84.0"
+edition = "2024"
+description = "Pure MIR-to-KIR codegen builders, error vocabulary, and shared recipe helpers"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+handroll = { path = "../handroll" }
+radix-diagnostics = { path = "../radix-diagnostics" }
+radix-hir = { path = "../radix-hir" }
+radix-kir = { path = "../radix-kir" }
+radix-lexer = { path = "../radix-lexer" }
+radix-mir-abi = { path = "../radix-mir-abi" }
+radix-mir-core = { path = "../radix-mir-core" }
+radix-types = { path = "../radix-types" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+radix-kir-clif = { path = "../radix-kir-clif" }
+radix-kir-oracle = { path = "../radix-kir-oracle" }
+radix-mir = { path = "../radix-mir" }
+radix-mir-lower = { path = "../radix-mir-lower" }
+radix-mir-values = { path = "../radix-mir-values" }
+radix-parser = { path = "../radix-parser" }
+radix-runtime-contract = { path = "../radix-runtime-contract" }
+radix-semantic = { path = "../radix-semantic" }
+radix-target = { path = "../radix-target" }
+serde_json = "1"
+
+[lints]
+workspace = true

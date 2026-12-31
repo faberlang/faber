@@ -1,7 +1,7 @@
 // Fixture casts are small known-in-range numbers.
 #![allow(clippy::cast_possible_truncation)]
-use super::build_device_program;
-use super::constructor::cycle_from;
+use crate::device_program::build_device_program;
+use crate::device_program::cycle_from;
 use crate::device_program::{
     BufferId, BufferLifetime, BufferRole, DeviceGradientLink, DeviceProgram, DeviceProgramLifetime,
     DeviceStepSource, DeviceTrainableParam, DeviceTrainingFacts, LaunchId, ObservationCadence,
@@ -438,7 +438,7 @@ fn constructor_excludes_private_named_helpers_from_device_program() {
 fn constructor_rejects_conflicting_shapes_for_one_buffer_version() {
     let first = vec![2, 3];
     let second = vec![3, 2];
-    let error = super::constructor::reconcile_resource_shapes([
+    let error = crate::device_program::reconcile_resource_shapes([
         (BufferId(7), Some(first.as_slice())),
         (BufferId(7), None),
         (BufferId(7), Some(second.as_slice())),
@@ -446,7 +446,7 @@ fn constructor_rejects_conflicting_shapes_for_one_buffer_version() {
     .expect_err("one buffer version cannot carry contradictory shape facts");
     assert!(matches!(
         error,
-        super::constructor::DeviceProgramBuildError::BufferShape {
+        crate::device_program::DeviceProgramBuildError::BufferShape {
             buffer: BufferId(7),
             first,
             second,
@@ -820,8 +820,7 @@ fn constructor_returns_program_and_semantics_from_validated_mir() {
 fn device_program_composed_body_materializes_four_generic_children() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
-    let mut function =
-        crate::device_program_plans::tests::composed_mlp_real_lowered_function(&mut types);
+    let mut function = super::composed_mlp_real_lowered_function(&mut types);
     function.name = Some(interner.intern("composed_mlp"));
     function.shader_stage = Some(MirKernelShaderStage::Compute);
     // The fixture's collection results carry the lowering's alias type ids;
@@ -881,17 +880,18 @@ fn device_program_composed_body_materializes_four_generic_children() {
     .expect("the composed MLP body materializes through the generic path");
 
     let mut observations = Vec::new();
-    let (observed, observed_semantics) = super::build_device_program_with_options_and_observer(
-        &validated,
-        &interner,
-        &MirCompanionMap::default(),
-        None,
-        DeviceProgramLifetime::SingleRun,
-        &fixture_metadata(&validated.program().functions),
-        &super::DeviceProgramBuildOptions::default(),
-        Some(&mut |id, elapsed| observations.push((id, elapsed))),
-    )
-    .expect("observing construction preserves admission");
+    let (observed, observed_semantics) =
+        crate::device_program::build_device_program_with_options_and_observer(
+            &validated,
+            &interner,
+            &MirCompanionMap::default(),
+            None,
+            DeviceProgramLifetime::SingleRun,
+            &fixture_metadata(&validated.program().functions),
+            &crate::device_program::DeviceProgramBuildOptions::default(),
+            Some(&mut |id, elapsed| observations.push((id, elapsed))),
+        )
+        .expect("observing construction preserves admission");
     assert_eq!(observed, program, "observation must not change the image");
     assert_eq!(observed_semantics, semantics);
     assert_eq!(observations.len(), 1, "one source kernel, not four units");
@@ -1196,11 +1196,11 @@ fn constructor_splits_row_elementwise_reduction_with_buffer_dependencies() {
             _ => panic!("unexpected reduction resource"),
         })
         .collect::<Vec<_>>();
-    let error = super::launch_geometry::geometry_for_call(reduction, &shapes)
+    let error = crate::device_program::launch_geometry::geometry_for_call(reduction, &shapes)
         .expect_err("axis fold is not a single launch");
     assert_eq!(
         error.code,
-        super::launch_geometry::GEOMETRY_PLAN_NOT_COVERED
+        crate::device_program::launch_geometry::GEOMETRY_PLAN_NOT_COVERED
     );
 
     let buffer_for_local = |stage: usize, local: MirLocalId| {
@@ -2343,7 +2343,7 @@ fn in_place_update_functions(
 
 fn build_in_place_update(
     looped: bool,
-) -> Result<(DeviceProgram, DeviceSemantics), super::DeviceProgramBuildError> {
+) -> Result<(DeviceProgram, DeviceSemantics), crate::device_program::DeviceProgramBuildError> {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let functions = in_place_update_functions(&mut types, &mut interner, looped);
@@ -2427,7 +2427,7 @@ fn independent_reuse_functions(
 }
 
 fn build_independent_reuse()
--> Result<(DeviceProgram, DeviceSemantics), super::DeviceProgramBuildError> {
+-> Result<(DeviceProgram, DeviceSemantics), crate::device_program::DeviceProgramBuildError> {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let functions = independent_reuse_functions(&mut types, &mut interner, 20);
@@ -2444,7 +2444,7 @@ fn build_independent_reuse()
 }
 
 fn build_disjoint_host_order()
--> Result<(DeviceProgram, DeviceSemantics), super::DeviceProgramBuildError> {
+-> Result<(DeviceProgram, DeviceSemantics), crate::device_program::DeviceProgramBuildError> {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let functions = independent_reuse_functions(&mut types, &mut interner, 23);
@@ -2574,7 +2574,7 @@ fn sequential_buffer_reuse_orders_independent_calls_before_overwrite() {
 fn host_order_candidates_require_a_shared_buffer_with_a_write() {
     let (mut program, _) = build_independent_reuse().expect("shared-buffer fixture builds");
     assert_eq!(
-        super::constructor::host_order_candidate_pairs(&program),
+        crate::device_program::host_order_candidate_pairs(&program),
         BTreeSet::from([(LaunchId(1), LaunchId(2)), (LaunchId(2), LaunchId(1))]),
         "shared read/write access is a host-order candidate"
     );
@@ -2603,7 +2603,7 @@ fn host_order_candidates_require_a_shared_buffer_with_a_write() {
         .expect("writer overwrites old")
         .access = MirKernelResourceAccess::Read;
     assert!(
-        super::constructor::host_order_candidate_pairs(&program).is_empty(),
+        crate::device_program::host_order_candidate_pairs(&program).is_empty(),
         "read/read sharing is not an overwrite hazard"
     );
 }
@@ -2655,7 +2655,7 @@ fn caller_local_host_orders_may_form_a_nonfatal_union_cycle() {
         caller(12, "h", &[3, 1], &mut interner),
     ];
     let host_program = MirProgram { functions: hosts };
-    let wiring = super::host_wiring::collect_host_wiring(
+    let wiring = crate::device_program::host_wiring::collect_host_wiring(
         &host_program,
         &BTreeSet::from([MirFunctionId(1), MirFunctionId(2), MirFunctionId(3)]),
     );
@@ -2694,7 +2694,7 @@ fn caller_local_host_orders_may_form_a_nonfatal_union_cycle() {
         },
     ];
 
-    let order_edges = super::constructor::retained_host_order_dependencies(&program, &wiring);
+    let order_edges = crate::device_program::retained_host_order_dependencies(&program, &wiring);
     assert_eq!(
         order_edges,
         vec![
@@ -2716,7 +2716,7 @@ fn caller_local_host_orders_may_form_a_nonfatal_union_cycle() {
         ],
         "f, g, and h contribute their own retained orders"
     );
-    let launches = super::constructor::dependency_ordered_launches(&program, &[], &wiring)
+    let launches = crate::device_program::dependency_ordered_launches(&program, &[], &wiring)
         .expect("a cycle created only by unioning caller-local orders is not a refusal");
     assert_eq!(
         launches.iter().map(|launch| launch.id).collect::<Vec<_>>(),
@@ -3078,7 +3078,7 @@ fn a_mutual_overwrite_cycle_names_buffer_and_both_calls() {
         &fixture_metadata(&validated.program().functions),
     )
     .expect_err("a mutual overwrite cycle cannot be ordered");
-    let super::DeviceProgramBuildError::LaunchOrder { witness } = error else {
+    let crate::device_program::DeviceProgramBuildError::LaunchOrder { witness } = error else {
         panic!("expected a launch-order cycle, got {error:?}");
     };
     // The fixture's kernels are built from bare collection statements (no
@@ -3350,7 +3350,7 @@ fn build_training_functions(
     functions: Vec<MirFunction>,
     companions: &MirCompanionMap,
     facts: &DeviceTrainingFacts,
-) -> Result<(DeviceProgram, DeviceSemantics), super::DeviceProgramBuildError> {
+) -> Result<(DeviceProgram, DeviceSemantics), crate::device_program::DeviceProgramBuildError> {
     let validated = validated(types, functions);
     build_device_program(
         &validated,
@@ -3839,7 +3839,7 @@ fn training_persistent_reads_without_a_host_caller_fail() {
     assert!(
         matches!(
             error,
-            super::DeviceProgramBuildError::UnjoinedPersistentRead { kernel, position }
+            crate::device_program::DeviceProgramBuildError::UnjoinedPersistentRead { kernel, position }
                 if kernel == MirFunctionId(STEP_FN) && position == 0
         ),
         "expected the step's persistent slot, got {error:?}"
@@ -3900,7 +3900,7 @@ fn training_persistent_read_with_an_unknown_operand_fails() {
     assert!(
         matches!(
             error,
-            super::DeviceProgramBuildError::UnjoinedPersistentRead { kernel, position }
+            crate::device_program::DeviceProgramBuildError::UnjoinedPersistentRead { kernel, position }
                 if kernel == MirFunctionId(FORWARD_FN) && position == 1
         ),
         "expected the forward's w slot, got {error:?}"
@@ -3953,7 +3953,7 @@ fn training_persistent_read_with_a_different_host_local_fails() {
     assert!(
         matches!(
             error,
-            super::DeviceProgramBuildError::UnjoinedPersistentRead { kernel, position }
+            crate::device_program::DeviceProgramBuildError::UnjoinedPersistentRead { kernel, position }
                 if kernel == MirFunctionId(FORWARD_FN) && position == 1
         ),
         "expected the forward's w slot, got {error:?}"
@@ -4879,7 +4879,7 @@ fn lockstep_head_preserves_whole_signature_refusal() {
     .expect_err("lockstep cannot decompose a refused signature");
     assert!(matches!(
         error,
-        super::DeviceProgramBuildError::KernelAbi { detail, .. } if detail == expected
+        crate::device_program::DeviceProgramBuildError::KernelAbi { detail, .. } if detail == expected
     ));
 }
 
@@ -5352,7 +5352,7 @@ fn missing_lane_domain_error_names_the_kernel_and_call_site() {
     assert!(
         matches!(
             &error,
-            super::DeviceProgramBuildError::KernelAbi { function, .. }
+            crate::device_program::DeviceProgramBuildError::KernelAbi { function, .. }
                 if *function == MirFunctionId(1)
         ),
         "the error belongs to the selected lane kernel: {error:?}"

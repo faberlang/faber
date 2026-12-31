@@ -1244,10 +1244,7 @@ fn build_with_schedule(
     Ok(program.build())
 }
 
-/// `x`, or one where `x` is zero: a divisor the printers can prove nonzero.
-pub(crate) fn guarded(x: Expr) -> Expr {
-    select(eq(x.clone(), lit_u64(0)), lit_u64(1), x)
-}
+pub(crate) use radix_kir_builders::helpers::guarded;
 
 /// The coordinates of flat source position `position`, one `u64` per axis of
 /// a row-major source whose extents are those of buffer `source`.

@@ -309,7 +309,7 @@ fn a_conditional_continue_does_not_supply_a_linear_iteration_trace() {
     let kernels = (1..=4).map(MirFunctionId).collect();
     let wiring =
         crate::device_program::host_wiring::collect_host_wiring(validated.program(), &kernels);
-    assert!(wiring.loops.is_empty());
+    assert!(wiring.loops_is_empty());
 }
 
 #[test]

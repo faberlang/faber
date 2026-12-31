@@ -243,7 +243,7 @@ mod lane_form_test;
 
 // Representation and structural helpers retain their ownership in `radix-mir`.
 #[cfg(feature = "kir-lower")]
-pub use radix_kir_lower::{artifact_completeness, boundary_abi, device_semantics, host_partition};
+pub use radix_kir_plan::{artifact_completeness, boundary_abi, device_semantics, host_partition};
 /// Core representation, reflection vocabulary, and structural modules owned by `radix-mir`.
 pub use radix_mir::{
     DisplayTokensId, KernelModule, MirAtomicOp, MirCollectionOp, MirColorTargetFormat, MirDepthCompareFunction,
@@ -270,32 +270,32 @@ pub use lower::{
     instantiate_merged_generic_calls_with_existing_monomorphizations,
     instantiate_merged_generic_calls_with_tensor_edge_policy, lower_analyzed_unit,
 };
-/// Host boundary ABI validation and prepared-region carriers owned by `radix_kir_lower::boundary_abi`.
+/// Host boundary ABI validation and prepared-region carriers owned by `radix_kir_plan::boundary_abi`.
 #[cfg(feature = "kir-lower")]
-pub use radix_kir_lower::boundary_abi::{
+pub use radix_kir_plan::boundary_abi::{
     BoundaryAbiError, BoundaryAbiKind, BoundaryCall, HOST_CALL_ABI_VERSION, PreparedRegion, validate_boundary_abi,
 };
 // Partition, call, and preparation facts are separate gates: a partition record alone
 // does not prove that resources and reflected entrypoints form an executable artifact.
-/// Resource/entrypoint completeness facts and checks owned by `radix_kir_lower::artifact_completeness`.
+/// Resource/entrypoint completeness facts and checks owned by `radix_kir_plan::artifact_completeness`.
 #[cfg(feature = "kir-lower")]
-pub use radix_kir_lower::artifact_completeness::{
+pub use radix_kir_plan::artifact_completeness::{
     ArtifactPacketFacts, CompletenessError, EntrypointSymbolFact, LaunchDimensionFact, PreparedResourceFact,
     ReflectedKernelFact, ReflectedResourceFact, RegionPreparationFacts, check_preparation_completeness,
     derive_region_preparation_facts,
 };
-/// Typed host/device calls and execution identity owned by `radix_kir_lower::boundary_abi`.
+/// Typed host/device calls and execution identity owned by `radix_kir_plan::boundary_abi`.
 #[cfg(feature = "kir-lower")]
-pub use radix_kir_lower::boundary_abi::{
+pub use radix_kir_plan::boundary_abi::{
     CallBinding, CallBindingRole, CallFailureBehavior, ExecutionDescriptor, HostDeviceCall, MemberKernel,
     RegionArgumentLayout, derive_host_device_calls, execution_descriptor_hash,
 };
 /// Human-readable MIR dump owned by `radix-mir`; not the portable image wire format.
 pub use radix_mir::dump_program;
 // Partition records retain callsite identities and effect boundaries across artifact assembly.
-/// Partition membership, callsite, and effect records owned by `radix_kir_lower::host_partition`.
+/// Partition membership, callsite, and effect records owned by `radix_kir_plan::host_partition`.
 #[cfg(feature = "kir-lower")]
-pub use radix_kir_lower::host_partition::{
+pub use radix_kir_plan::host_partition::{
     CallsiteId, CallsiteRecord, EffectBoundaryRecord, HostPartition, HostPartitionError, PartitionMember,
     PartitionRecord, PartitionRole, RegionRecord, derive_host_partition, derive_partition_record,
     derive_partition_record_with_metadata,

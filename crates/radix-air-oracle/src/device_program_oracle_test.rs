@@ -1,5 +1,5 @@
 use super::*;
-use radix_kir_lower::kernel_plan::{
+use radix_kir_plan::kernel_plan::{
     AxisReductionPlan, CollectionKernelPlan, LayerNormalizationPlan, PlanEpsilon, RowOpDims,
     RowSoftmaxPlan, SsmConv1dPlan, SsmScanPlan,
 };
@@ -10,7 +10,7 @@ fn every_materialized_recipe_plan_has_an_oracle_classification() {
     let plans = [
         (
             CollectionKernelPlan::AxisReduction(AxisReductionPlan {
-                op: radix_kir_lower::ReduceOp::Sum,
+                op: radix_kir_plan::ReduceOp::Sum,
                 axis: 1,
                 projection: ReducedProjection {
                     axis_extent: 8,
@@ -79,7 +79,7 @@ fn shape_multiset_matches_duplicates_and_reports_leftovers() {
 #[test]
 fn data_flow_comparison_preserves_repeated_accesses() {
     let flow = DataFlowPair {
-        buffer: radix_kir_lower::device_program::BufferId(1),
+        buffer: radix_kir_plan::device_program::BufferId(1),
         version: 1,
         producer: LaunchId(1),
         consumer: LaunchId(2),
@@ -100,7 +100,7 @@ fn data_flow_comparison_preserves_repeated_accesses() {
 
 #[test]
 fn crux_entropia_plan_has_no_oracle_classification() {
-    let plan = CollectionKernelPlan::CruxEntropia(radix_kir_lower::kernel_plan::CruxEntropiaPlan {
+    let plan = CollectionKernelPlan::CruxEntropia(radix_kir_plan::kernel_plan::CruxEntropiaPlan {
         dims: RowOpDims::Literal { rows: 2, width: 4 },
         epsilon: PlanEpsilon::Dynamic,
     });
@@ -116,7 +116,7 @@ fn scan_plan_has_no_oracle_classification() {
         workgroup: 256,
         blocks_cap: 1024,
         group_count: 1,
-        partial_layout: radix_kir_lower::kernel_plan::GridReducePartialLayout::for_op(
+        partial_layout: radix_kir_plan::kernel_plan::GridReducePartialLayout::for_op(
             radix_mir::MirReduceOp::Sum,
             4,
             1,
@@ -134,7 +134,7 @@ fn scan_plan_has_no_oracle_classification() {
 
 #[test]
 fn permute_and_transpose_use_the_elementwise_plan_class() {
-    let permute = CollectionKernelPlan::Permute(radix_kir_lower::kernel_plan::PermutePlan {
+    let permute = CollectionKernelPlan::Permute(radix_kir_plan::kernel_plan::PermutePlan {
         dims: vec![2, 3, 4],
         map: vec![1, 2, 0],
         elements: 24,
@@ -144,7 +144,7 @@ fn permute_and_transpose_use_the_elementwise_plan_class() {
         expected_plan_kind(&permute),
         Ok(ExpectedKernelPlan::Elementwise)
     );
-    let transpose = CollectionKernelPlan::Transpose(radix_kir_lower::kernel_plan::TransposePlan {
+    let transpose = CollectionKernelPlan::Transpose(radix_kir_plan::kernel_plan::TransposePlan {
         m: 2,
         n: 3,
         workgroup_x: 64,

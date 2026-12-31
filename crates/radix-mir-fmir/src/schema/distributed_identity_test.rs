@@ -23,9 +23,9 @@ use super::{
     WireSemanticValueOrigin, WireStorageLayout, WireWorkgroupCount, WireWorkgroupSize,
     canonical_program_bytes, device_identity_hash, logical_distributed_plan_hash,
 };
-use radix_kir_lower::device_program::{BufferId, LaunchId};
-use radix_kir_lower::device_semantics::SemanticValueId;
-use radix_kir_lower::distributed::{
+use radix_kir_plan::device_program::{BufferId, LaunchId};
+use radix_kir_plan::device_semantics::SemanticValueId;
+use radix_kir_plan::distributed::{
     BarrierId, BarrierOperation, CollectiveId, CollectiveOperation, DeclaredPlacement,
     DeviceProgramPartition, DistributedExecutionGraph, DistributedExecutionPlan,
     ExecutionCommitBoundary, ExecutionOperation, LOGICAL_PLAN_VERSION, LaunchOperation,

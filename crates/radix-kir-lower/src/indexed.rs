@@ -15,16 +15,7 @@ use radix_kir::{
     Access, Determinism, Expr, KernelTier, Launch, OwnedWrite, Program, ScalarType, Size,
     StageSpan, Target, WriteTarget,
 };
-use radix_mir::{
-    MirCollectionOp, MirKernelResourceKind, MirStatementKind, MirTerminatorKind, MirValueKind,
-};
-
-pub(crate) fn is_indexed_op(op: MirCollectionOp) -> bool {
-    matches!(
-        op,
-        MirCollectionOp::TensorIndexedGather | MirCollectionOp::TensorIndexedScatter
-    )
-}
+use radix_mir::{MirKernelResourceKind, MirStatementKind, MirTerminatorKind, MirValueKind};
 
 fn shape(reason: &'static str) -> LowerError {
     LowerError::Shape {

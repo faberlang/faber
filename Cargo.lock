@@ -1970,7 +1970,7 @@ version = "0.84.0"
 dependencies = [
  "radix-air-nodes",
  "radix-hir",
- "radix-kir-lower",
+ "radix-kir-plan",
  "radix-mir",
  "radix-types",
 ]
@@ -2220,6 +2220,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "radix-kir-builders"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-kir",
+ "radix-kir-clif",
+ "radix-kir-oracle",
+ "radix-lexer",
+ "radix-mir",
+ "radix-mir-abi",
+ "radix-mir-core",
+ "radix-mir-lower",
+ "radix-mir-values",
+ "radix-parser",
+ "radix-runtime-contract",
+ "radix-semantic",
+ "radix-target",
+ "radix-types",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "radix-kir-clif"
 version = "0.84.0"
 dependencies = [
@@ -2233,6 +2258,31 @@ dependencies = [
  "radix-kir-math",
  "radix-kir-oracle",
  "radix-types",
+]
+
+[[package]]
+name = "radix-kir-lane"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-kir",
+ "radix-kir-builders",
+ "radix-kir-clif",
+ "radix-kir-oracle",
+ "radix-kir-plan",
+ "radix-lexer",
+ "radix-mir",
+ "radix-mir-clif",
+ "radix-mir-lower",
+ "radix-mir-values",
+ "radix-parser",
+ "radix-runtime-contract",
+ "radix-semantic",
+ "radix-target",
+ "radix-types",
+ "serde_json",
 ]
 
 [[package]]
@@ -2259,8 +2309,11 @@ dependencies = [
  "radix-diagnostics",
  "radix-hir",
  "radix-kir",
+ "radix-kir-builders",
  "radix-kir-clif",
+ "radix-kir-lane",
  "radix-kir-oracle",
+ "radix-kir-plan",
  "radix-lexer",
  "radix-mir",
  "radix-mir-clif",
@@ -2293,6 +2346,37 @@ version = "0.84.0"
 dependencies = [
  "radix-kir",
  "radix-syntax",
+]
+
+[[package]]
+name = "radix-kir-plan"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-air",
+ "radix-air-bridge",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-kir",
+ "radix-kir-builders",
+ "radix-kir-clif",
+ "radix-kir-oracle",
+ "radix-lexer",
+ "radix-mir",
+ "radix-mir-clif",
+ "radix-mir-fmir",
+ "radix-mir-lower",
+ "radix-mir-values",
+ "radix-module",
+ "radix-parser",
+ "radix-program",
+ "radix-runtime-contract",
+ "radix-semantic",
+ "radix-target",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -2458,7 +2542,7 @@ dependencies = [
  "postcard",
  "radix-hir",
  "radix-kir",
- "radix-kir-lower",
+ "radix-kir-plan",
  "radix-lexer",
  "radix-mir-abi",
  "radix-mir-core",
@@ -2551,6 +2635,7 @@ dependencies = [
  "radix-kir-clif",
  "radix-kir-lower",
  "radix-kir-oracle",
+ "radix-kir-plan",
  "radix-lexer",
  "radix-lir",
  "radix-lir-lower",

@@ -9,11 +9,11 @@ publish = false
 # The public export strips KIR and this feature; the host wire remains available.
 [features]
 default = ["kir"]
-kir = ["dep:radix-kir", "dep:radix-kir-lower"]
+kir = ["dep:radix-kir", "dep:radix-kir-plan"]
 
 [dependencies]
 radix-kir = { path = "../radix-kir", optional = true }
-radix-kir-lower = { path = "../radix-kir-lower", optional = true }
+radix-kir-plan = { path = "../radix-kir-plan", optional = true }
 radix-mir-abi = { path = "../radix-mir-abi" }
 radix-mir-core = { path = "../radix-mir-core" }
 radix-types = { path = "../radix-types" }

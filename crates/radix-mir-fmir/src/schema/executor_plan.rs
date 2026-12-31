@@ -188,7 +188,7 @@ impl WireExecutorPlan {
     /// result; this conversion does not validate names, bindings, or backend requirements.
     #[must_use]
     #[cfg(feature = "kir")]
-    pub fn from_mir(selection: &radix_kir_lower::LibrarySelection) -> Self {
+    pub fn from_mir(selection: &radix_kir_plan::LibrarySelection) -> Self {
         Self {
             kernel_index: u32::try_from(selection.kernel_index).unwrap_or(u32::MAX),
             library_entry: selection.library_entry.clone(),
@@ -438,7 +438,7 @@ impl WireExecutorPlanV2 {
     /// version separately; no version is stamped or inferred here.
     #[must_use]
     #[cfg(feature = "kir")]
-    pub fn from_mir(plan: &radix_kir_lower::device_program_plans::ExecutorPlanExtensionV2) -> Self {
+    pub fn from_mir(plan: &radix_kir_plan::device_program_plans::ExecutorPlanExtensionV2) -> Self {
         Self {
             abi_version: plan.abi_version,
             selections: plan
@@ -460,7 +460,7 @@ impl WireExecutorPlanV2 {
 /// Preserve capacity and the repeated lifetime; dtype spelling is checked later by view admission.
 #[cfg(feature = "kir")]
 fn wire_allocation(
-    allocation: &radix_kir_lower::device_program_plans::AllocationFact,
+    allocation: &radix_kir_plan::device_program_plans::AllocationFact,
 ) -> WireAllocationFact {
     WireAllocationFact {
         buffer: WireAllocationIdentity {
@@ -479,7 +479,7 @@ fn wire_allocation(
 
 /// Copy the producer's bounded view; never infer capacity or dimensions from a flattened span.
 #[cfg(feature = "kir")]
-fn wire_view(view: &radix_kir_lower::device_program_plans::ViewFact) -> WireViewFact {
+fn wire_view(view: &radix_kir_plan::device_program_plans::ViewFact) -> WireViewFact {
     WireViewFact {
         allocation: view.allocation.0,
         logical_dims: view.logical_dims.clone(),
@@ -492,7 +492,7 @@ fn wire_view(view: &radix_kir_lower::device_program_plans::ViewFact) -> WireView
 /// Preserve byte ranges and tagged sources; oversized host indices use the same selection sentinel.
 #[cfg(feature = "kir")]
 fn wire_launch_binding(
-    binding: &radix_kir_lower::device_program_plans::LaunchBinding,
+    binding: &radix_kir_plan::device_program_plans::LaunchBinding,
 ) -> WireLaunchBinding {
     WireLaunchBinding {
         kernel_index: u32::try_from(binding.kernel_index).unwrap_or(u32::MAX),
@@ -510,16 +510,16 @@ fn wire_launch_binding(
 /// Keep the source discriminant explicit so constants cannot become runtime cursors by convention.
 #[cfg(feature = "kir")]
 fn wire_source(
-    source: radix_kir_lower::device_program_plans::ExecutorPlanSource,
+    source: radix_kir_plan::device_program_plans::ExecutorPlanSource,
 ) -> WireExecutorPlanSource {
     match source {
-        radix_kir_lower::device_program_plans::ExecutorPlanSource::Constant { ty, bits } => {
+        radix_kir_plan::device_program_plans::ExecutorPlanSource::Constant { ty, bits } => {
             WireExecutorPlanSource::Constant {
                 ty: format!("{ty:?}"),
                 bits,
             }
         }
-        radix_kir_lower::device_program_plans::ExecutorPlanSource::Runtime(source) => {
+        radix_kir_plan::device_program_plans::ExecutorPlanSource::Runtime(source) => {
             WireExecutorPlanSource::Runtime {
                 source: wire_runtime_source(source),
             }
@@ -530,19 +530,19 @@ fn wire_source(
 /// Map known invocation fields exhaustively; the producer has no unknown-source fallback.
 #[cfg(feature = "kir")]
 fn wire_runtime_source(
-    source: radix_kir_lower::device_program_plans::RuntimeSource,
+    source: radix_kir_plan::device_program_plans::RuntimeSource,
 ) -> WireRuntimeSource {
     match source {
-        radix_kir_lower::device_program_plans::RuntimeSource::Position => {
+        radix_kir_plan::device_program_plans::RuntimeSource::Position => {
             WireRuntimeSource::Position
         }
-        radix_kir_lower::device_program_plans::RuntimeSource::ValidLenAfter => {
+        radix_kir_plan::device_program_plans::RuntimeSource::ValidLenAfter => {
             WireRuntimeSource::ValidLenAfter
         }
-        radix_kir_lower::device_program_plans::RuntimeSource::QueryRows => {
+        radix_kir_plan::device_program_plans::RuntimeSource::QueryRows => {
             WireRuntimeSource::QueryRows
         }
-        radix_kir_lower::device_program_plans::RuntimeSource::SequenceEpoch => {
+        radix_kir_plan::device_program_plans::RuntimeSource::SequenceEpoch => {
             WireRuntimeSource::SequenceEpoch
         }
     }
@@ -550,11 +550,11 @@ fn wire_runtime_source(
 
 /// Preserve access posture independently of initialization and observation facts.
 #[cfg(feature = "kir")]
-fn wire_buffer_role(role: radix_kir_lower::BufferRole) -> WireBufferRole {
+fn wire_buffer_role(role: radix_kir_plan::BufferRole) -> WireBufferRole {
     match role {
-        radix_kir_lower::BufferRole::Input => WireBufferRole::Input,
-        radix_kir_lower::BufferRole::Output => WireBufferRole::Output,
-        radix_kir_lower::BufferRole::InOut => WireBufferRole::InOut,
+        radix_kir_plan::BufferRole::Input => WireBufferRole::Input,
+        radix_kir_plan::BufferRole::Output => WireBufferRole::Output,
+        radix_kir_plan::BufferRole::InOut => WireBufferRole::InOut,
     }
 }
 
@@ -571,27 +571,27 @@ fn wire_storage_layout(storage: radix_mir_core::MirTensorStorageLayout) -> WireS
 
 /// Retain the producer lifetime rather than deriving it from a view or binding.
 #[cfg(feature = "kir")]
-fn wire_buffer_lifetime(lifetime: radix_kir_lower::BufferLifetime) -> WireBufferLifetime {
+fn wire_buffer_lifetime(lifetime: radix_kir_plan::BufferLifetime) -> WireBufferLifetime {
     match lifetime {
-        radix_kir_lower::BufferLifetime::PerProgram => WireBufferLifetime::PerProgram,
-        radix_kir_lower::BufferLifetime::PerStep => WireBufferLifetime::PerStep,
-        radix_kir_lower::BufferLifetime::ObservationPoint => WireBufferLifetime::ObservationPoint,
+        radix_kir_plan::BufferLifetime::PerProgram => WireBufferLifetime::PerProgram,
+        radix_kir_plan::BufferLifetime::PerStep => WireBufferLifetime::PerStep,
+        radix_kir_plan::BufferLifetime::ObservationPoint => WireBufferLifetime::ObservationPoint,
     }
 }
 
 /// Retain how storage becomes defined without performing initialization or inferring it from role.
 #[cfg(feature = "kir")]
 fn wire_initialization(
-    initialization: radix_kir_lower::device_semantics::InitializationPolicy,
+    initialization: radix_kir_plan::device_semantics::InitializationPolicy,
 ) -> WireInitializationPolicy {
     match initialization {
-        radix_kir_lower::device_semantics::InitializationPolicy::ZeroFill => {
+        radix_kir_plan::device_semantics::InitializationPolicy::ZeroFill => {
             WireInitializationPolicy::ZeroFill
         }
-        radix_kir_lower::device_semantics::InitializationPolicy::HostProvided => {
+        radix_kir_plan::device_semantics::InitializationPolicy::HostProvided => {
             WireInitializationPolicy::HostProvided
         }
-        radix_kir_lower::device_semantics::InitializationPolicy::KernelInitialized => {
+        radix_kir_plan::device_semantics::InitializationPolicy::KernelInitialized => {
             WireInitializationPolicy::KernelInitialized
         }
     }

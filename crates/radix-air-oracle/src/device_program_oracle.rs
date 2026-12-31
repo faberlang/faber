@@ -15,9 +15,9 @@
 
 use crate::independent_reference::{ExpectedCollectionOp, OriginFunctionKind};
 use crate::nodes::{AirExpr, AirFunction, AirProgram};
-use radix_kir_lower::CollectionKernelPlan;
-use radix_kir_lower::device_program::{DataFlowPair, DeviceProgram, LaunchId};
-use radix_kir_lower::device_semantics::{
+use radix_kir_plan::CollectionKernelPlan;
+use radix_kir_plan::device_program::{DataFlowPair, DeviceProgram, LaunchId};
+use radix_kir_plan::device_semantics::{
     DeviceSemantics, LosslessMirCompanionEntry, SemanticValueId, ValueGeneration,
 };
 use radix_mir::MirKernelResourceAccess;
@@ -525,7 +525,7 @@ fn check_kernel_read_write(
         .map(|value| value.id)
         .collect();
 
-    let value_of_buffer = |buffer: radix_kir_lower::device_program::BufferId| {
+    let value_of_buffer = |buffer: radix_kir_plan::device_program::BufferId| {
         semantics
             .bindings
             .iter()
@@ -1103,7 +1103,7 @@ fn consumed_by_kernel(
     semantics: &DeviceSemantics,
     shape: (TypeId, u64),
 ) -> bool {
-    let buffers: Vec<radix_kir_lower::device_program::BufferId> = semantics
+    let buffers: Vec<radix_kir_plan::device_program::BufferId> = semantics
         .values
         .iter()
         .filter(|value| (value.element_ty.semantic_id(), value.element_count) == shape)
@@ -1131,7 +1131,7 @@ fn consumed_by_kernel(
 }
 
 fn position_of(
-    launches: &[radix_kir_lower::device_program::LaunchUnit],
+    launches: &[radix_kir_plan::device_program::LaunchUnit],
     id: LaunchId,
 ) -> Option<usize> {
     launches.iter().position(|launch| launch.id == id)

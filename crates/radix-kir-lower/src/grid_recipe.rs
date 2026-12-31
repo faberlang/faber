@@ -49,7 +49,7 @@ use crate::scan::{KEY_VAR_BASE, KEY_VAR_SPAN, KeyAxis, ScanGroup};
 #[path = "grid_precondition.rs"]
 pub mod precondition;
 pub use precondition::{GridPrecondExpr, GridPrecondition, PrecondLogicOp};
-use radix_kir::ir::{Constant, FaultRecord, Rounding, StorePolicy};
+use radix_kir::ir::{Constant, FaultRecord, StorePolicy};
 use radix_kir::{
     Determinism, Expr, FAULT_FATAL_BOUNDS, FoldOp, KernelTier, Program, ScalarType, Size, Stmt,
     Target, TargetKind, VarId,
@@ -57,7 +57,7 @@ use radix_kir::{
 use radix_mir::{
     MirConstant, MirConversionFlavor, MirFilumForm, MirFunction, MirIntrinsic,
     MirKernelResourceAccess, MirKernelResourceKind, MirLocalId, MirOperand, MirPlace, MirPlaceBase,
-    MirProjection, MirReduceOp, MirRuntimeCall, MirStatement, MirStatementKind, MirTerminatorKind,
+    MirProjection, MirReduceOp, MirRuntimeCall, MirStatementKind, MirTerminatorKind,
     MirValidationContext, MirValueKind,
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -177,26 +177,9 @@ pub enum GridForm {
 /// extent binding; `fail` names the error for a binding that is not a whole
 /// slot. A binding of a non-local tensor is skipped: no call is ever checked
 /// against it.
-pub(crate) fn bound_extents<'a>(
-    statements: impl Iterator<Item = &'a MirStatement>,
-    output: Option<MirLocalId>,
-    mut fail: impl FnMut() -> LowerError,
-) -> Result<BTreeMap<Slot, (MirLocalId, u32)>, LowerError> {
-    let mut extents = BTreeMap::new();
-    for statement in statements {
-        let MirStatementKind::Assign { place, value } = &statement.kind else {
-            continue;
-        };
-        let MirValueKind::TensorExtent { tensor, axis } = &value.kind else {
-            continue;
-        };
-        let slot = binding_slot(place, output).ok_or_else(&mut fail)?;
-        if let Some(tensor) = operand_local(tensor) {
-            extents.insert(slot, (tensor, *axis));
-        }
-    }
-    Ok(extents)
-}
+pub(crate) use radix_kir_builders::helpers::{
+    binding_slot, bound_extents, constant_capture_expr, extents_are_the_sources, operand_local,
+};
 
 /// The operand bindings of a grid-reduce kernel.
 #[derive(Debug, Clone, PartialEq)]
@@ -247,10 +230,6 @@ pub struct GridOperands {
 /// temp or local that is not the output. A write into a part of a tensor, or
 /// into the output, is real work the reduction does not carry, so it is not
 /// one of these bindings.
-pub(crate) fn binding_slot(place: &MirPlace, output: Option<MirLocalId>) -> Option<Slot> {
-    let slot = slot_of_place(place)?;
-    (!matches!(slot, Slot::Local(local) if Some(local) == output)).then_some(slot)
-}
 
 /// Whether a value is data the fold carries: a source extent, a constant, or a
 /// whole-slot copy of one bound earlier. A typed local of a float literal is
@@ -369,63 +348,6 @@ pub(crate) fn output_index_from_place(
 /// literal shape, integer constants whose product is its `count` of cells.
 /// `axis_base` and `extent_count` select the contiguous source axes being folded;
 /// `count` must describe that selection, not the entire source.
-pub(crate) fn extents_are_the_sources(
-    operands: &[MirOperand],
-    extents: &BTreeMap<Slot, (MirLocalId, u32)>,
-    source: MirLocalId,
-    axis_base: u32,
-    extent_count: usize,
-    count: u64,
-) -> bool {
-    if operands.len() != extent_count {
-        return false;
-    }
-    // The selected axis range must be representable before either check looks at
-    // the operands: a literal product that happens to give `count` must not
-    // rescue a range that overflows past the last axis.
-    let axes_are_in_range = operands.iter().enumerate().all(|(index, _)| {
-        u32::try_from(index)
-            .ok()
-            .and_then(|index| axis_base.checked_add(index))
-            .is_some()
-    });
-    if !axes_are_in_range {
-        return false;
-    }
-    let bound = operands.iter().enumerate().all(|(index, operand)| {
-        let Some(axis) = u32::try_from(index)
-            .ok()
-            .and_then(|index| axis_base.checked_add(index))
-        else {
-            return false;
-        };
-        slot_of_operand(operand)
-            .and_then(|slot| extents.get(&slot))
-            .is_some_and(|extent| *extent == (source, axis))
-    });
-    let literal = || {
-        operands
-            .iter()
-            .try_fold(1_u64, |product, operand| match operand {
-                MirOperand::Constant(MirConstant::Int(extent)) => u64::try_from(*extent)
-                    .ok()
-                    .and_then(|extent| product.checked_mul(extent)),
-                _ => None,
-            })
-            == Some(count)
-    };
-    bound || (count != radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT && literal())
-}
-
-pub(crate) fn operand_local(operand: &MirOperand) -> Option<MirLocalId> {
-    match operand {
-        MirOperand::Place(MirPlace {
-            base: MirPlaceBase::Local(local),
-            projections,
-        }) if projections.is_empty() => Some(*local),
-        _ => None,
-    }
-}
 
 /// Whether `function` is a reduction term that returns its source element:
 /// the last parameter (after the coordinates), returned from the one block
@@ -498,125 +420,6 @@ fn captured_fields(
     };
     visitor.visit_function(helper);
     (!visitor.whole).then_some(visitor.fields)
-}
-
-/// Lower a compile-time scalar constant substituted for a captured kernel parameter.
-pub(crate) fn constant_capture_expr(
-    constant: &MirConstant,
-    ty: ScalarType,
-) -> Result<(Expr, ScalarType), LowerError> {
-    match (ty, constant) {
-        (ScalarType::Bool, MirConstant::Bool(value)) => {
-            Ok((Expr::Const(Constant::Bool(*value)), ScalarType::Bool))
-        }
-        (ScalarType::F32, MirConstant::Float(value)) => Ok((
-            Expr::Const(Constant::Float {
-                ty: ScalarType::F32,
-                value: *value,
-            }),
-            ScalarType::F32,
-        )),
-        (ScalarType::F16 | ScalarType::Bf16, MirConstant::Float(value)) => {
-            Ok(widened_half_constant(ty, *value))
-        }
-        (ScalarType::F64, MirConstant::Float(value)) => Ok((
-            Expr::Const(Constant::Float {
-                ty: ScalarType::F64,
-                value: *value,
-            }),
-            ScalarType::F64,
-        )),
-        (ScalarType::F32, MirConstant::Int(value)) => Ok((
-            Expr::Const(Constant::Float {
-                ty: ScalarType::F32,
-                value: *value as f64,
-            }),
-            ScalarType::F32,
-        )),
-        (ScalarType::F32, MirConstant::UInt(value)) => Ok((
-            Expr::Const(Constant::Float {
-                ty: ScalarType::F32,
-                value: *value as f64,
-            }),
-            ScalarType::F32,
-        )),
-        (ScalarType::F16 | ScalarType::Bf16, MirConstant::Int(value)) => {
-            Ok(widened_half_constant(ty, *value as f64))
-        }
-        (ScalarType::F16 | ScalarType::Bf16, MirConstant::UInt(value)) => {
-            Ok(widened_half_constant(ty, *value as f64))
-        }
-        (ScalarType::F64, MirConstant::Int(value)) => Ok((
-            Expr::Const(Constant::Float {
-                ty: ScalarType::F64,
-                value: *value as f64,
-            }),
-            ScalarType::F64,
-        )),
-        (ScalarType::F64, MirConstant::UInt(value)) => Ok((
-            Expr::Const(Constant::Float {
-                ty: ScalarType::F64,
-                value: *value as f64,
-            }),
-            ScalarType::F64,
-        )),
-        (ty, MirConstant::Int(value)) => {
-            let value = i128::from(*value);
-            let range = radix_kir::semantics::integer_range(ty)
-                .or_else(|| radix_kir::semantics::bits_width(ty).map(|w| (0, (1i128 << w) - 1)));
-            match range {
-                Some((low, high)) if (low..=high).contains(&value) => {
-                    Ok((Expr::Const(Constant::Int { ty, value }), ty))
-                }
-                _ => Err(shape(
-                    "a captured constant that does not fit its parameter type",
-                )),
-            }
-        }
-        (ty, MirConstant::UInt(value)) => {
-            let value = i128::from(*value);
-            let range = radix_kir::semantics::integer_range(ty)
-                .or_else(|| radix_kir::semantics::bits_width(ty).map(|w| (0, (1i128 << w) - 1)));
-            match range {
-                Some((low, high)) if (low..=high).contains(&value) => {
-                    Ok((Expr::Const(Constant::Int { ty, value }), ty))
-                }
-                _ => Err(shape(
-                    "a captured constant that does not fit its parameter type",
-                )),
-            }
-        }
-        _ => Err(shape(
-            "a captured constant that does not match its parameter type",
-        )),
-    }
-}
-
-/// A half scalar stored at its declared width, then widened to the f32 carrier.
-///
-/// Generic term binding does this widen from the stored half. A specialized
-/// capture has to round before it builds that carrier, or a literal the half
-/// format cannot hold (such as `1 + 2^-12`) survives into the reduction.
-fn widened_half_constant(ty: ScalarType, value: f64) -> (Expr, ScalarType) {
-    let narrowed = radix_kir::semantics::f64_to_f32(value, Rounding::NearestEven);
-    let value = f64::from(match ty {
-        ScalarType::F16 => radix_kir::semantics::half_to_f32(radix_kir::semantics::f32_to_f16(
-            narrowed,
-            Rounding::NearestEven,
-        )),
-        ScalarType::Bf16 => radix_kir::semantics::bf16_to_f32(radix_kir::semantics::f32_to_bf16(
-            narrowed,
-            Rounding::NearestEven,
-        )),
-        _ => narrowed,
-    });
-    (
-        Expr::Const(Constant::Float {
-            ty: ScalarType::F32,
-            value,
-        }),
-        ScalarType::F32,
-    )
 }
 
 /// The kernel parameters a term captures, which lead the helper's parameters:

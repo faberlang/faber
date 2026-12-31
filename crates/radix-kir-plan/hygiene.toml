@@ -1,0 +1,16 @@
+subtract_self_expect = false
+companion_convention = false
+exclude_path_suffixes = []
+
+[budgets]
+unwrap = 0
+# WHY: inherited from radix-kir-lower split (device_semantics & device_program/constructor); ratchet down only.
+expect = 4
+# WHY: inherited from radix-kir-lower split (kernel_decomposition::build_subchain_function); ratchet down only.
+panic = 1
+unreachable = 0
+todo = 0
+unimplemented = 0
+let_underscore = 0
+inline_test_modules = 0
+test_attr_in_production = 0
