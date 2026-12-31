@@ -194,8 +194,34 @@ fn collect_hashable_files(
 }
 
 // WHY: Obtainable Norma trees either lack Cargo.toml (embedded src tree) or depend on
-// `faber-rt-rust`; staging Norma rewrites the dep to `package = "faber"` at the caller's
-// `runtime_crate_dir` so Norma and user code share one `faber` runtime instance.
+// `faber-rt-rust`; staging Norma rewrites the dep to the runtime crate's real `[package] name`
+// at `runtime_crate_dir` so Norma and user code share one `faber` runtime instance.
+fn read_package_name(crate_dir: &Path) -> String {
+    let Ok(manifest) = fs::read_to_string(crate_dir.join("Cargo.toml")) else {
+        return "faber".to_owned();
+    };
+    let mut in_package = false;
+    for raw_line in manifest.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.starts_with('[') {
+            in_package = line == "[package]";
+            continue;
+        }
+        if !in_package {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("name")
+            && let Some(rhs) = rest.trim_start().strip_prefix('=')
+            && let Some(inner) = rhs.trim().strip_prefix('"')
+            && let Some(name) = inner.split('"').next()
+            && !name.is_empty()
+        {
+            return name.to_owned();
+        }
+    }
+    "faber".to_owned()
+}
+
 fn stage_norma_crate(
     source: &Path,
     staging: &Path,
@@ -205,8 +231,10 @@ fn stage_norma_crate(
     fs::create_dir_all(dir.join("src")).map_err(|e| format!("stage Norma src dir: {e}"))?;
     fs::copy(source.join("src/lib.rs"), dir.join("src/lib.rs"))
         .map_err(|e| format!("copy Norma src/lib.rs: {e}"))?;
+    let pkg_name = read_package_name(runtime_crate_dir);
     let manifest = format!(
-        "[package]\nname = \"faber-gen-norma\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nfaber = {{ package = \"faber\", path = {}, default-features = false, features = [\"leaf\", \"regex\"] }}\n",
+        "[package]\nname = \"faber-gen-norma\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nfaber = {{ package = {}, path = {}, default-features = false, features = [\"leaf\", \"regex\"] }}\n",
+        toml_string(&pkg_name),
         toml_string(&runtime_crate_dir.display().to_string()),
     );
     fs::write(dir.join("Cargo.toml"), manifest)
@@ -214,7 +242,10 @@ fn stage_norma_crate(
     Ok(dir)
 }
 
-fn render_cache_cargo_toml(spec: &RuntimeCacheSpec, staged_norma: Option<&Path>) -> String {
+pub(super) fn render_cache_cargo_toml(
+    spec: &RuntimeCacheSpec,
+    staged_norma: Option<&Path>,
+) -> String {
     let mut feats: BTreeSet<&str> = spec.features.iter().map(String::as_str).collect();
     if staged_norma.is_some() {
         feats.insert("leaf");
@@ -226,8 +257,10 @@ fn render_cache_cargo_toml(spec: &RuntimeCacheSpec, staged_norma: Option<&Path>)
         let joined: Vec<String> = feats.into_iter().map(toml_string).collect();
         format!(", features = [{}]", joined.join(", "))
     };
+    let pkg_name = read_package_name(&spec.runtime_crate_dir);
     let faber_dep = format!(
-        "faber = {{ package = \"faber\", path = {}, default-features = false{feats_part} }}\n",
+        "faber = {{ package = {}, path = {}, default-features = false{feats_part} }}\n",
+        toml_string(&pkg_name),
         toml_string(&spec.runtime_crate_dir.display().to_string())
     );
     let norma_dep = staged_norma.map_or_else(String::new, |n| {

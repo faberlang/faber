@@ -8,15 +8,14 @@ use super::super::protocol::{
     ArtifactContent, ArtifactFile, PreJudgedOutcome, TargetArtifactSet, Tier,
 };
 use super::{
-    default_ext, elapsed_ms, is_mir_or_below_target, outcome_fail, outcome_from_emit_err,
-    outcome_ok,
+    default_ext, elapsed_ms, execute_emitter_isolated, is_mir_or_below_target, outcome_fail,
+    outcome_from_emit_err, outcome_ok, render_case_diagnostics,
 };
 use faber_cli::emitter_protocol::faber_emitter_api::{
     self, EmitterInput, EmitterOptions, EmitterRequest, EmitterVerb,
 };
 use faber_cli::package;
 use radix::module::codegen::Target;
-use radix::module::diagnostics::render_expanded_diagnostics;
 use radix::module::driver::Config;
 use radix::program::analyze::AnalyzedProgram;
 use radix::program::qualify;
@@ -30,6 +29,7 @@ pub(super) fn fan_out_mir_targets(
     _canonical_entry: &Path,
     #[cfg_attr(not(feature = "kir"), allow(unused_variables))] cfg: &Config,
     tier: Tier,
+    is_multi_file: bool,
     applicable: &[&TargetContract],
     #[cfg_attr(not(any(feature = "lir", feature = "kir")), allow(unused_variables))]
     artifacts: &mut Vec<TargetArtifactSet>,
@@ -58,7 +58,7 @@ pub(super) fn fan_out_mir_targets(
         return 0;
     }
     if let Err(diags) = qualify::qualify_program(&mut graph, &native_cfg) {
-        let text = render_expanded_diagnostics(&diags);
+        let text = render_case_diagnostics(&diags, &native_cfg);
         for c in targets {
             outcomes.push(outcome_from_emit_err(&c.target, "qualify", &text, 0));
         }
@@ -99,13 +99,13 @@ pub(super) fn fan_out_mir_targets(
             fan_out_kir_targets(lowered, cfg, tier, &targets, artifacts, outcomes);
             #[cfg(not(feature = "kir"))]
             emit_unavailable_kir_outcomes(&targets, outcomes);
-            fan_out_sexp_target(lowered, &targets, artifacts, outcomes);
+            fan_out_mir_doc_targets(lowered, tier, is_multi_file, &targets, artifacts, outcomes);
         },
     );
     match res {
         Ok(()) => 1,
         Err(diags) => {
-            let text = render_expanded_diagnostics(&diags);
+            let text = render_case_diagnostics(&diags, &native_cfg);
             for c in targets {
                 outcomes.push(outcome_from_emit_err(&c.target, "mir", &text, 0));
             }
@@ -156,68 +156,98 @@ fn emit_unavailable_kir_outcomes(
     }
 }
 
-fn fan_out_sexp_target(
+fn fan_out_mir_doc_targets(
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
+    tier: Tier,
+    is_multi_file: bool,
     targets: &[&TargetContract],
     artifacts: &mut Vec<TargetArtifactSet>,
     outcomes: &mut Vec<PreJudgedOutcome>,
 ) {
-    if !targets.iter().any(|c| c.target == "sexp") {
+    let doc_targets: Vec<&str> = targets
+        .iter()
+        .map(|c| c.target.as_str())
+        .filter(|t| matches!(*t, "sexp" | "basic"))
+        .collect();
+    if doc_targets.is_empty() {
         return;
     }
-    let t0 = Instant::now();
-    let Some(emitter) = faber_emitter_api::get("sexp") else {
-        outcomes.push(outcome_fail(
-            "sexp",
-            "emit",
-            Some(RefusalClass::Never),
-            "sexp emitter unavailable".to_owned(),
-            elapsed_ms(t0),
-        ));
-        return;
-    };
-    let doc = match radix_mir::sexp::serde_codec::encode_arena_document(
-        lowered.validated.program(),
-        lowered.validated.validation(),
-    ) {
-        Ok(body) => format!("+++ sexp mir\n{body}\n"),
-        Err(err) => {
-            outcomes.push(outcome_from_emit_err(
-                "sexp",
-                "mir",
-                &err.to_string(),
+    let mut mir_doc: Option<Result<String, String>> = None;
+    for name in doc_targets {
+        let t0 = Instant::now();
+        if name == "basic" && is_multi_file {
+            outcomes.push(PreJudgedOutcome {
+                target: name.to_owned(),
+                ok: true,
+                phase: "not-applicable".to_owned(),
+                refusal_class: None,
+                refusal_feature: None,
+                diagnostics: "single-file-only target on multi-file package".to_owned(),
+                timing_ms: 0,
+            });
+            continue;
+        }
+        let Some(emitter) = faber_emitter_api::get(name) else {
+            outcomes.push(outcome_fail(
+                name,
+                "emit",
+                Some(RefusalClass::Never),
+                format!("{name} emitter unavailable"),
                 elapsed_ms(t0),
             ));
-            return;
+            continue;
+        };
+        let doc = mir_doc.get_or_insert_with(|| {
+            radix_mir::sexp::serde_codec::encode_arena_document(
+                lowered.validated.program(),
+                lowered.validated.validation(),
+            )
+            .map(|body| format!("+++ toml\n\n+++ sexp mir\n{body}\n"))
+            .map_err(|err| err.to_string())
+        });
+        let doc = match doc {
+            Ok(text) => text,
+            Err(msg) => {
+                outcomes.push(outcome_from_emit_err(name, "mir", msg, elapsed_ms(t0)));
+                continue;
+            }
+        };
+        match execute_emitter_isolated(
+            emitter,
+            EmitterRequest {
+                verb: EmitterVerb::Emit,
+                input: EmitterInput::Document(doc),
+                options: EmitterOptions::default(),
+            },
+        ) {
+            Ok(p) if name == "basic" && tier == Tier::Check => {
+                outcomes.push(in_process_check::check_outcome(
+                    name,
+                    "check",
+                    in_process_check::verify_emitted_artifact(name, &p.bytes),
+                    elapsed_ms(t0),
+                ));
+            }
+            Ok(p) if name == "sexp" && p.bytes.is_empty() => {
+                outcomes.push(outcome_ok(name, "emit", elapsed_ms(t0)));
+            }
+            Ok(p) => {
+                let file = format!("main.{}", default_ext(name));
+                let content = match String::from_utf8(p.bytes) {
+                    Ok(s) => ArtifactContent::Text(s),
+                    Err(e) => ArtifactContent::Bytes(e.into_bytes()),
+                };
+                artifacts.push(TargetArtifactSet {
+                    target: name.to_owned(),
+                    entry: file.clone(),
+                    files: vec![ArtifactFile {
+                        path: file,
+                        content,
+                    }],
+                });
+            }
+            Err(msg) => outcomes.push(outcome_from_emit_err(name, "emit", &msg, elapsed_ms(t0))),
         }
-    };
-    match emitter.execute(EmitterRequest {
-        verb: EmitterVerb::Emit,
-        input: EmitterInput::Document(&doc),
-        options: EmitterOptions::default(),
-    }) {
-        Ok(p) if p.bytes.is_empty() => outcomes.push(outcome_ok("sexp", "emit", elapsed_ms(t0))),
-        Ok(p) => {
-            let file = format!("main.{}", default_ext("sexp"));
-            let content = match String::from_utf8(p.bytes) {
-                Ok(s) => ArtifactContent::Text(s),
-                Err(e) => ArtifactContent::Bytes(e.into_bytes()),
-            };
-            artifacts.push(TargetArtifactSet {
-                target: "sexp".to_owned(),
-                entry: file.clone(),
-                files: vec![ArtifactFile {
-                    path: file,
-                    content,
-                }],
-            });
-        }
-        Err(err) => outcomes.push(outcome_from_emit_err(
-            "sexp",
-            "emit",
-            &String::from_utf8_lossy(&err.to_stderr_bytes()),
-            elapsed_ms(t0),
-        )),
     }
 }
 
@@ -292,13 +322,21 @@ fn fan_out_lir_targets(
                 options: EmitterOptions::default(),
             }
         };
-        match emitter.execute(req) {
+        match execute_emitter_isolated(emitter, req) {
             Ok(p) => {
                 if tier == Tier::Check && in_process_check::is_artifact_check_target(name) {
+                    let check = if name == "isa" {
+                        in_process_check::verify_isa_artifact(
+                            &p.bytes,
+                            !program.functions.is_empty(),
+                        )
+                    } else {
+                        in_process_check::verify_emitted_artifact(name, &p.bytes)
+                    };
                     outcomes.push(in_process_check::check_outcome(
                         name,
                         "check",
-                        in_process_check::verify_emitted_artifact(name, &p.bytes),
+                        check,
                         elapsed_ms(t0),
                     ));
                     continue;
@@ -317,8 +355,7 @@ fn fan_out_lir_targets(
                     }],
                 });
             }
-            Err(err) => {
-                let text = String::from_utf8_lossy(&err.to_stderr_bytes()).into_owned();
+            Err(text) => {
                 outcomes.push(outcome_from_emit_err(name, "emit", &text, elapsed_ms(t0)));
             }
         }
@@ -384,7 +421,7 @@ fn fan_out_kir_targets(
                 outcomes.push(outcome_from_emit_err(
                     name,
                     "kir",
-                    &render_expanded_diagnostics(&d),
+                    &render_case_diagnostics(&d, cfg),
                     elapsed_ms(t0),
                 ));
                 continue;
@@ -445,7 +482,7 @@ fn fan_out_kir_targets(
             ));
             continue;
         };
-        match emitter.execute(EmitterRequest::emit_sealed_ir(&programs)) {
+        match execute_emitter_isolated(emitter, EmitterRequest::emit_sealed_ir(&programs)) {
             Ok(p) => {
                 if tier == Tier::Check && in_process_check::is_artifact_check_target(name) {
                     outcomes.push(in_process_check::check_outcome(
@@ -470,12 +507,7 @@ fn fan_out_kir_targets(
                     }],
                 });
             }
-            Err(err) => outcomes.push(outcome_from_emit_err(
-                name,
-                "emit",
-                &String::from_utf8_lossy(&err.to_stderr_bytes()),
-                elapsed_ms(t0),
-            )),
+            Err(msg) => outcomes.push(outcome_from_emit_err(name, "emit", &msg, elapsed_ms(t0))),
         }
     }
 }

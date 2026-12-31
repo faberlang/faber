@@ -232,8 +232,9 @@ pub mod services {
     /// refresh, available with `device`. Never executes the program.
     #[cfg(feature = "device")]
     pub use radix_module::services::{
-        PortableAirOutput, air_output_for_source, air_output_for_source_with_config,
-        emit_portable_air_document, emit_standalone_air_document,
+        PortableAirOutput, StandaloneAirEmission, air_output_for_source,
+        air_output_for_source_with_config, emit_portable_air_document,
+        emit_portable_air_document_with_evidence, emit_standalone_air_document,
         emit_standalone_air_library_document, portable_air_freshness_stamp,
         refresh_portable_air_cache,
     };

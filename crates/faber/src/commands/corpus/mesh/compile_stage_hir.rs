@@ -8,14 +8,13 @@ use super::super::protocol::{
     ArtifactContent, ArtifactFile, PreJudgedOutcome, TargetArtifactSet, Tier,
 };
 use super::{
-    BUILD_FILES_TARGETS, SINGLE_FILE_ONLY_HIR_TARGETS, elapsed_ms, hir_target_flags,
-    is_hir_source_target, is_single_file_only_target, outcome_fail, outcome_from_emit_err,
-    outcome_ok, parse_package_files_v1,
+    BUILD_FILES_TARGETS, SINGLE_FILE_ONLY_HIR_TARGETS, elapsed_ms, execute_emitter_isolated,
+    hir_target_flags, is_hir_source_target, is_single_file_only_target, outcome_fail,
+    outcome_from_emit_err, outcome_ok, parse_package_files_v1, render_case_diagnostics,
 };
 use faber_cli::emitter_protocol::faber_emitter_api::{
     self, EmitterInput, EmitterOptions, EmitterRequest, EmitterVerb,
 };
-use radix::module::diagnostics::render_expanded_diagnostics;
 use radix::module::driver::Config;
 use radix::program::analyze::AnalyzedProgram;
 use std::collections::BTreeSet;
@@ -139,7 +138,7 @@ fn build_sealed_package(
                 widen,
                 Some(&omitted),
             )
-            .map_err(|d| render_expanded_diagnostics(&d))?;
+            .map_err(|d| render_case_diagnostics(&d, cfg))?;
         modules.push(EmitterModule {
             source,
             segments: id.segments.clone(),
@@ -345,7 +344,7 @@ pub(super) fn fan_out_hir_targets(
                     &entry_str, entry_unit, cfg, false,
                 )
                 .map(|d| d.text)
-                .map_err(|d| render_expanded_diagnostics(&d))
+                .map_err(|d| render_case_diagnostics(&d, cfg))
             });
             match doc {
                 Ok(_) => outcomes.push(outcome_ok(name, "emit", elapsed_ms(t0))),
@@ -380,40 +379,33 @@ pub(super) fn fan_out_hir_targets(
                     Ok((pkg, arts)) => {
                         if name == "wasm" {
                             stage_package_dir(pkg, arts).and_then(|dir| {
-                                emitter
-                                    .execute(EmitterRequest {
+                                execute_emitter_isolated(
+                                    emitter,
+                                    EmitterRequest {
                                         verb: EmitterVerb::Emit,
                                         input: EmitterInput::PackageDir(dir.path()),
                                         options: EmitterOptions::default(),
-                                    })
-                                    .map(|p| HirEmitOutput::Bytes(p.bytes))
-                                    .map_err(|e| {
-                                        String::from_utf8_lossy(&e.to_stderr_bytes()).into_owned()
-                                    })
+                                    },
+                                )
+                                .map(|p| HirEmitOutput::Bytes(p.bytes))
                             })
                         } else if BUILD_FILES_TARGETS.contains(&name) {
                             let pair = (clone_pkg(pkg), arts.clone());
-                            emitter
-                                .execute(EmitterRequest {
+                            execute_emitter_isolated(
+                                emitter,
+                                EmitterRequest {
                                     verb: EmitterVerb::BuildFiles,
                                     input: EmitterInput::SealedIr(&pair),
                                     options: EmitterOptions::default(),
-                                })
-                                .map_err(|e| {
-                                    String::from_utf8_lossy(&e.to_stderr_bytes()).into_owned()
-                                })
-                                .and_then(|p| {
-                                    parse_package_files_v1(&p.bytes, name)
-                                        .map(HirEmitOutput::Artifact)
-                                })
+                                },
+                            )
+                            .and_then(|p| {
+                                parse_package_files_v1(&p.bytes, name).map(HirEmitOutput::Artifact)
+                            })
                         } else {
                             let pair = (clone_pkg(pkg), arts.clone());
-                            emitter
-                                .execute(EmitterRequest::emit_sealed_ir(&pair))
+                            execute_emitter_isolated(emitter, EmitterRequest::emit_sealed_ir(&pair))
                                 .map(|p| HirEmitOutput::Bytes(p.bytes))
-                                .map_err(|e| {
-                                    String::from_utf8_lossy(&e.to_stderr_bytes()).into_owned()
-                                })
                         }
                     }
                     Err(msg) => Err(msg.clone()),
@@ -432,16 +424,15 @@ pub(super) fn fan_out_hir_targets(
                             .map_err(|d| d.join("\n"))
                         })
                         .and_then(|air| {
-                            emitter
-                                .execute(EmitterRequest {
+                            execute_emitter_isolated(
+                                emitter,
+                                EmitterRequest {
                                     verb: EmitterVerb::Emit,
                                     input: EmitterInput::Document(&air.text),
                                     options: EmitterOptions::default(),
-                                })
-                                .map(|p| HirEmitOutput::Bytes(p.bytes))
-                                .map_err(|e| {
-                                    String::from_utf8_lossy(&e.to_stderr_bytes()).into_owned()
-                                })
+                                },
+                            )
+                            .map(|p| HirEmitOutput::Bytes(p.bytes))
                         })
                 }
                 #[cfg(not(feature = "device"))]
@@ -461,17 +452,18 @@ pub(super) fn fan_out_hir_targets(
                         &entry_str, entry_unit, cfg, false,
                     )
                     .map(|d| d.text)
-                    .map_err(|d| render_expanded_diagnostics(&d))
+                    .map_err(|d| render_case_diagnostics(&d, cfg))
                 });
                 match doc {
-                    Ok(text) => emitter
-                        .execute(EmitterRequest {
+                    Ok(text) => execute_emitter_isolated(
+                        emitter,
+                        EmitterRequest {
                             verb: EmitterVerb::Emit,
                             input: EmitterInput::Document(text),
                             options: EmitterOptions::default(),
-                        })
-                        .map(|p| HirEmitOutput::Bytes(p.bytes))
-                        .map_err(|e| String::from_utf8_lossy(&e.to_stderr_bytes()).into_owned()),
+                        },
+                    )
+                    .map(|p| HirEmitOutput::Bytes(p.bytes)),
                     Err(msg) => Err(msg.clone()),
                 }
             } else {
@@ -484,13 +476,11 @@ pub(super) fn fan_out_hir_targets(
                     radix::services::prepare_portable_hir_package_artifact(
                         &entry_str, entry_unit, cfg, widen,
                     )
-                    .map_err(|d| render_expanded_diagnostics(&d))
+                    .map_err(|d| render_case_diagnostics(&d, cfg))
                 });
                 match art {
-                    Ok(a) => emitter
-                        .execute(EmitterRequest::emit_sealed_ir(a))
-                        .map(|p| HirEmitOutput::Bytes(p.bytes))
-                        .map_err(|e| String::from_utf8_lossy(&e.to_stderr_bytes()).into_owned()),
+                    Ok(a) => execute_emitter_isolated(emitter, EmitterRequest::emit_sealed_ir(a))
+                        .map(|p| HirEmitOutput::Bytes(p.bytes)),
                     Err(msg) => Err(msg.clone()),
                 }
             };

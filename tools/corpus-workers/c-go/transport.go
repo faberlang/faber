@@ -48,8 +48,18 @@ type DialOptions struct {
 	Timeout   time.Duration
 }
 
+// normalizeEndpoint prefixes bare absolute socket paths with unix:// so endpoints
+// returned by mesh:addr without a scheme dial cleanly.
+func normalizeEndpoint(endpoint string) string {
+	if !strings.Contains(endpoint, "://") && strings.HasPrefix(endpoint, "/") {
+		return "unix://" + endpoint
+	}
+	return endpoint
+}
+
 // dialFCH1 connects over unix://, tcp://, tls://, ws://, or wss://.
 func dialFCH1(ctx context.Context, endpoint string, opts DialOptions) (net.Conn, error) {
+	endpoint = normalizeEndpoint(endpoint)
 	u, err := url.Parse(endpoint)
 	if err != nil {
 		return nil, fmt.Errorf("parse endpoint %q: %w", endpoint, err)

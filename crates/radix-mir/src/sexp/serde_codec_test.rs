@@ -555,6 +555,9 @@ fn sexp_codec_preserves_dynamic_integer_key_kinds() {
                 fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                     f.write_str("an integer key")
                 }
+                fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<Key, E> {
+                    Ok(Key::Signed(i128::from(value)))
+                }
                 fn visit_i128<E: serde::de::Error>(self, value: i128) -> Result<Key, E> {
                     Ok(Key::Signed(value))
                 }
@@ -1054,6 +1057,9 @@ fn sexp_codec_rejects_typed_integer_aliases_in_mixed_keys() {
                 type Value = Dynamic;
                 fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                     f.write_str("an integer")
+                }
+                fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<Dynamic, E> {
+                    Ok(Dynamic::Signed(i128::from(value)))
                 }
                 fn visit_i128<E: serde::de::Error>(self, value: i128) -> Result<Dynamic, E> {
                     Ok(Dynamic::Signed(value))

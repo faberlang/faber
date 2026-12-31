@@ -15,6 +15,7 @@ struct RecordedCall {
     artifact_ptr: Option<usize>,
     has_package_json: bool,
     doc_has_hir: bool,
+    doc_has_mir: bool,
 }
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -42,9 +43,11 @@ impl InProcessEmitter for MockEmitter {
         let mut artifact_ptr = None;
         let mut has_package_json = false;
         let mut doc_has_hir = false;
+        let mut doc_has_mir = false;
         let input_kind = match request.input {
             EmitterInput::Document(doc) => {
                 doc_has_hir = doc.contains("+++ sexp hir");
+                doc_has_mir = doc.contains("+++ sexp mir");
                 "document".to_owned()
             }
             EmitterInput::PackageDir(dir) => {
@@ -84,6 +87,7 @@ impl InProcessEmitter for MockEmitter {
                 artifact_ptr,
                 has_package_json,
                 doc_has_hir,
+                doc_has_mir,
             },
         ));
         if self.build_files && request.verb == EmitterVerb::BuildFiles {
@@ -307,10 +311,15 @@ fn single_file_single_frontend_analysis_and_zero_reanalyses() {
                 "{t} must share unwidened HirArtifact with go"
             );
         }
-        for t in ["wgsl", "basic"] {
-            let call = calls_for(t).pop().unwrap();
-            assert_eq!(call.input_kind, "document");
-            assert!(call.doc_has_hir, "{t} document missing +++ sexp hir");
+        {
+            let wgsl = calls_for("wgsl").pop().unwrap();
+            assert_eq!(wgsl.input_kind, "document");
+            assert!(wgsl.doc_has_hir, "wgsl document missing +++ sexp hir");
+        }
+        {
+            let basic = calls_for("basic").pop().unwrap();
+            assert_eq!(basic.input_kind, "document");
+            assert!(basic.doc_has_mir, "basic document missing +++ sexp mir");
         }
     }
 }
@@ -654,4 +663,47 @@ fn stage1_artifacts_dispatch_through_scheduler_to_stage2_workers() {
             );
         }
     }
+}
+
+#[test]
+fn emitter_panic_is_isolated_to_panicking_target_and_refusal_formats_e1765() {
+    struct PanicEmitter;
+    impl InProcessEmitter for PanicEmitter {
+        fn target(&self) -> &'static str {
+            "panic-test"
+        }
+        fn capabilities_json(&self) -> Result<String, EmitterError> {
+            Ok("{}".to_owned())
+        }
+        fn execute(&self, _request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+            panic!("boom inside emitter");
+        }
+    }
+    let req = EmitterRequest {
+        verb: EmitterVerb::Emit,
+        input: EmitterInput::Document(""),
+        options: faber_cli::emitter_protocol::faber_emitter_api::EmitterOptions::default(),
+    };
+    let err = execute_emitter_isolated(&PanicEmitter, req).expect_err("panic must become Err");
+    assert!(
+        err.contains("emitter panicked: boom inside emitter"),
+        "unexpected panic err: {err}"
+    );
+    let outcome = outcome_from_emit_err("swift", "emit", &err, 1);
+    assert!(!outcome.ok);
+    assert_eq!(outcome.phase, "emit");
+    assert!(outcome.refusal_class.is_none());
+
+    let refusal = EmitterError::Refusal(EmitterRefusal {
+        status: 65,
+        kind: "not_yet".to_owned(),
+        category: "not_yet".to_owned(),
+        issue: "sample_not_yet".to_owned(),
+        target: "c".to_owned(),
+        shape: "sample".to_owned(),
+        message: "not yet".to_owned(),
+    });
+    let formatted = format_emitter_error(&refusal);
+    assert!(formatted.starts_with("error[E1765] codegen\n"));
+    assert!(formatted.contains("sample_not_yet"));
 }

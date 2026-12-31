@@ -337,19 +337,27 @@ fn mir_and_hir_verifiers_accept_valid_and_reject_corrupt_roundtrips() {
         "Tier::Check must not stage artifacts for in-process targets"
     );
 
-    // Tier::Run must still emit artifacts normally for `hir`.
+    // Tier::Run settles `hir` directly in Stage 1 with `phase == "emit"` (no Stage-2 worker).
     let run_compiled = compile_case(
         &make_req(&set.cases[0].id, &["hir"], Tier::Run),
         &set.cases[0],
         &CompileStageConfig::new("cpu"),
     );
+    let hir_run = run_compiled
+        .response
+        .outcomes
+        .iter()
+        .find(|o| o.target == "hir")
+        .expect("Tier::Run must record hir outcome");
+    assert!(hir_run.ok, "hir run emit failed: {}", hir_run.diagnostics);
+    assert_eq!(hir_run.phase, "emit");
     assert!(
-        run_compiled
+        !run_compiled
             .response
             .artifacts
             .iter()
             .any(|a| a.target == "hir"),
-        "Tier::Run must still emit hir artifact"
+        "Tier::Run must not stage a Stage-2 artifact for hir"
     );
 }
 
@@ -399,6 +407,20 @@ fn air_verifier_rejects_corrupt_document_or_reports_unavailable() {
         assert!(!o.ok);
         assert_eq!(o.refusal_class.as_deref(), Some("never"));
     }
+}
+
+#[cfg(feature = "device")]
+#[test]
+fn air_verifier_validates_inner_payload_on_real_snippet() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = write_single_case(
+        dir.path(),
+        "air_primal.fab",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ faber { lane = \"air\" }\nfn scale_sum(tf32[2] x) → f32 {\n    return (x + x).sum()\n}\n\nmain {\n    let tf32[2] x ← [1.0, 2.0] ↦ tf32[2]\n    let _ out ← scale_sum(x)\n}\n",
+    );
+    let o = check_air_from_source(&path, &faber_cli::package::product_locale_base());
+    assert!(o.ok, "air check failed: {}", o.diagnostics);
+    assert_eq!(o.phase, "check");
 }
 
 #[test]

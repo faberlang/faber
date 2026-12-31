@@ -444,6 +444,9 @@ pub(super) fn start_mesh_node(
 
 pub(super) fn node_bound_addr(handle: i64) -> Result<String, String> {
     match leaf("mesh:addr", &[Arg::Int(handle)])? {
+        Reply::Str(addr) if !addr.contains("://") && addr.starts_with('/') => {
+            Ok(format!("unix://{addr}"))
+        }
         Reply::Str(addr) => Ok(addr),
         _ => Err("mesh:addr returned unexpected reply".to_owned()),
     }
