@@ -3,7 +3,7 @@
 //! invokes JIT remap/transform shims, a callback reenters the bridge, materialize copies the
 //! resolved view, and an out-of-bounds remap ends the run with the interpreter's identity.
 
-#[path = "../../tests/support/console_sink.rs"]
+#[path = "../../../faber/tests/support/console_sink.rs"]
 mod console_sink;
 
 use super::*;

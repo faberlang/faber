@@ -386,7 +386,10 @@ RUNTIME_CRATE_EDGES = (("runtime/clif", "crates/radix-runtime-contract"),)
 # `extern "C"` entry points from an explicit table. This is the one edge; no
 # other crate may reach a runtime, and faber may reach no other one. Ruling:
 # operator direction 2026-10-28 (clif-jit, unit 1).
-COMPILER_CRATE_EDGES = (("crates/faber", "runtime/clif"),)
+COMPILER_CRATE_EDGES = (
+    ("crates/faber", "runtime/clif"),
+    ("crates/faber-cli-core", "runtime/clif"),
+)
 
 
 def manifest_path_deps(manifest: Path) -> list[tuple[int, str]]:

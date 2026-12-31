@@ -1004,7 +1004,7 @@ pub fn link_native_object(req: &NativeLinkRequest<'_>) -> Result<PathBuf, Diagno
     // Static archives are searched from left to right on Unix. The standard
     // library may itself reference the runtime, so place it before the runtime.
     if req.runtime_archive_override.is_none()
-        && let Some((triple, bytes)) = super::clif_std::PREBUILT_CLIF_STD
+        && let Some((triple, bytes)) = super::clif_std::prebuilt_clif_std()
         && triple == req.target_triple
     {
         let standard = stage_clif_archive(
@@ -1440,7 +1440,7 @@ pub fn link_llvm_thinlto_executable(
         link_args.push(bc.as_os_str().to_owned());
     }
     if req.runtime_archive_override.is_none()
-        && let Some((triple, bytes)) = super::clif_std::PREBUILT_CLIF_STD
+        && let Some((triple, bytes)) = super::clif_std::prebuilt_clif_std()
         && triple == req.target_triple
     {
         let standard = stage_clif_archive(

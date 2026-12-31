@@ -1,7 +1,6 @@
 subtract_self_expect = false
 companion_convention = false
-exclude_path_suffixes = [
-]
+exclude_path_suffixes = []
 
 [budgets]
 unwrap = 0

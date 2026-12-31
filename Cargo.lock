@@ -666,7 +666,84 @@ name = "faber"
 version = "1.46.0"
 dependencies = [
  "clap",
+ "faber-cli-core",
  "faber-clif-std",
+ "faber-emitter-protocol",
+ "faber-host-clif",
+ "faber-leaf",
+ "flate2",
+ "handroll",
+ "libc",
+ "postcard",
+ "proba",
+ "radix",
+ "radix-codegen-shared",
+ "radix-hir",
+ "radix-hir-fhir",
+ "radix-kir",
+ "radix-lexer",
+ "radix-lir",
+ "radix-lsp",
+ "radix-mcp",
+ "radix-mir",
+ "radix-mir-clif",
+ "radix-mir-fmir",
+ "radix-mir-lower",
+ "radix-parser",
+ "radix-program",
+ "radix-runtime-contract",
+ "radix-semantic",
+ "radix-sexp",
+ "radix-target",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "faber-bundle"
+version = "1.42.0"
+dependencies = [
+ "faber",
+ "faber-emit-amd",
+ "faber-emit-c",
+ "faber-emit-cuda",
+ "faber-emit-go",
+ "faber-emit-metal",
+ "faber-emit-python",
+ "faber-emit-rust",
+ "faber-emit-swift",
+ "faber-emit-ts",
+ "faber-emitter-api",
+ "faber-gen-agent",
+ "faber-gen-basic",
+ "faber-gen-fortran",
+ "faber-gen-haskell",
+ "faber-gen-isa",
+ "faber-gen-odin",
+ "faber-gen-pascal",
+ "faber-gen-wasm",
+ "faber-gen-wgsl",
+ "faber-rt-rust",
+ "handroll",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "faber-channel-wire"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "faber-cli-core"
+version = "1.46.0"
+dependencies = [
+ "clap",
  "faber-compiler-host",
  "faber-device-runtime",
  "faber-emitter-protocol",
@@ -714,43 +791,6 @@ dependencies = [
  "toml",
  "wasmparser 0.261.0",
  "zip",
-]
-
-[[package]]
-name = "faber-bundle"
-version = "1.42.0"
-dependencies = [
- "faber",
- "faber-emit-amd",
- "faber-emit-c",
- "faber-emit-cuda",
- "faber-emit-go",
- "faber-emit-metal",
- "faber-emit-python",
- "faber-emit-rust",
- "faber-emit-swift",
- "faber-emit-ts",
- "faber-emitter-api",
- "faber-gen-agent",
- "faber-gen-basic",
- "faber-gen-fortran",
- "faber-gen-haskell",
- "faber-gen-isa",
- "faber-gen-odin",
- "faber-gen-pascal",
- "faber-gen-wasm",
- "faber-gen-wgsl",
- "faber-rt-rust",
- "handroll",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "faber-channel-wire"
-version = "0.1.0"
-dependencies = [
- "libc",
 ]
 
 [[package]]
