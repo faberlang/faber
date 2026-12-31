@@ -2810,6 +2810,11 @@ impl TypeChecker<'_> {
             }
             _ => return None,
         };
+        // A generic `space S` witness parameter denotes a space receiver in its
+        // own function/space body without registering as a nominal space decl.
+        if self.is_space_param_def(def_id) {
+            return Some(self.types.intern(Type::Space(def_id)));
+        }
         // A bare selective-import (or test-section) binding denotes its nominal space
         // through the selective-import index; the qualified arm above already resolved
         // its nominal definition, for which this is the identity.

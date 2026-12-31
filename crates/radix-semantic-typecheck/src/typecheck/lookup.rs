@@ -491,6 +491,46 @@ impl TypeChecker<'_> {
         )
     }
 
+    /// Whether `def_id` names an active `space S` witness parameter in scope.
+    pub(super) fn is_space_param_def(&self, def_id: DefId) -> bool {
+        self.fn_scope.generics.space_params.contains(&def_id)
+    }
+
+    /// Whether `symbol` names an active `point P` type parameter in scope.
+    pub(super) fn is_point_param_symbol(&self, symbol: Symbol) -> bool {
+        self.fn_scope.generics.point_params.contains(&symbol)
+    }
+
+    /// Recognize `point P` generic type parameters through aliases and access markers.
+    pub(super) fn is_point_param_type(&self, ty: TypeId) -> bool {
+        let (_, mut payload) = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(ty));
+        while let Type::Alias(_, inner) = self.types.get(payload) {
+            payload = *inner;
+        }
+        matches!(
+            self.types.get(payload),
+            Type::Param(sym) if self.is_point_param_symbol(*sym)
+        )
+    }
+
+    /// Whether `ty` resolves (through aliases and access markers) to a concrete point
+    /// type or an active `point P` parameter.
+    pub(super) fn is_point_witness_type(&self, ty: TypeId) -> bool {
+        let (_, mut payload) = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(ty));
+        let mut seen = FxHashSet::default();
+        while seen.insert(payload) {
+            match self.types.get(payload) {
+                Type::Alias(_, inner) => payload = *inner,
+                _ => break,
+            }
+        }
+        matches!(self.types.get(payload), Type::Point(_)) || self.is_point_param_type(payload)
+    }
+
     /// Whether `ty` is an admitted numeric element for tensor, vector, or matrix positions.
     pub(super) fn is_tensor_numeric_element(&self, ty: TypeId) -> bool {
         crate::numeric_width::is_tensor_numeric_element(self.types, ty)

@@ -1168,6 +1168,81 @@ impl Lowerer<'_> {
         lowered
     }
 
+    /// Validate and lower one explicit generic argument in a `space T` or `point P` slot.
+    pub(super) fn retain_single_space_witness_arg(
+        &mut self,
+        kind: radix_syntax::SpaceParamKind,
+        source: &GenericArgExpr,
+        emit_errors: bool,
+    ) -> TypeId {
+        match kind {
+            radix_syntax::SpaceParamKind::Space => {
+                if let Some(path) = source.bare_path()
+                    && let Some(id) = self.resolver.resolve_space_path_def_id(path)
+                {
+                    return self.types.space(id);
+                }
+                if let Some(path) = source.bare_path()
+                    && let [ident] = path
+                    && self.lexical_space_param_kind(ident.name)
+                        == Some(radix_syntax::SpaceParamKind::Space)
+                    && let Some((id, _)) = self.lexical_type_param(ident.name)
+                {
+                    return self.types.space(id);
+                }
+                if emit_errors {
+                    self.error(radix_diagnostics::DiagnosticId::GenericArgumentKindMismatch);
+                }
+                self.types.intern(Type::Error)
+            }
+            radix_syntax::SpaceParamKind::Point => {
+                let is_space_path = source.bare_path().is_some_and(|path| {
+                    self.resolver.resolve_space_path_def_id(path).is_some()
+                        || matches!(
+                            path,
+                            [ident]
+                                if self.lexical_space_param_kind(ident.name)
+                                    == Some(radix_syntax::SpaceParamKind::Space)
+                        )
+                });
+                if is_space_path {
+                    if emit_errors {
+                        self.error(radix_diagnostics::DiagnosticId::GenericArgumentKindMismatch);
+                    }
+                    return self.types.intern(Type::Error);
+                }
+                let lowered = self.lower_applied_arg(source);
+                let valid = match lowered {
+                    AppliedArg::Type(ty) => {
+                        let mut peeled = ty;
+                        let mut seen = handroll::FxHashSet::default();
+                        while seen.insert(peeled) {
+                            match self.types.get(peeled) {
+                                Type::Alias(_, inner) => peeled = *inner,
+                                _ => break,
+                            }
+                        }
+                        matches!(self.types.get(peeled), Type::Point(_) | Type::Error)
+                            || matches!(
+                                self.types.get(peeled),
+                                Type::Param(sym)
+                                    if self.lexical_space_param_kind(*sym)
+                                        == Some(radix_syntax::SpaceParamKind::Point)
+                            )
+                    }
+                    _ => false,
+                };
+                if valid && let AppliedArg::Type(ty) = lowered {
+                    return ty;
+                }
+                if emit_errors {
+                    self.error(radix_diagnostics::DiagnosticId::GenericArgumentKindMismatch);
+                }
+                self.types.intern(Type::Error)
+            }
+        }
+    }
+
     /// Retain named domains as domain witnesses in space specialization slots
     /// and enforce `space T` / `point P` witness kinds when declared.
     pub(super) fn retain_space_witness_args(

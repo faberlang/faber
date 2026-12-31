@@ -1249,6 +1249,10 @@ pub struct GenericParamContext {
     pub numeric_params: FxHashMap<Symbol, NumericParamKind>,
     /// HIR type parameter identities and their own constraints, including unconstrained parameters.
     pub width_params: FxHashMap<DefId, (Symbol, Option<NumericParamKind>)>,
+    /// Active `space S` witness parameter `DefId`s in the enclosing function or space scope.
+    pub space_params: FxHashSet<DefId>,
+    /// Active `point P` type parameter names in the enclosing function or space scope.
+    pub point_params: FxHashSet<Symbol>,
 }
 
 impl GenericParamContext {
@@ -1313,6 +1317,16 @@ impl FunctionScopeFrame {
     /// Restore numeric type parameters saved by [`Self::enter_numeric_params`].
     pub fn restore_numeric_params(&mut self, previous: FxHashMap<Symbol, NumericParamKind>) {
         self.generics.numeric_params = previous;
+    }
+
+    /// Install active `space S` witness parameter `DefId`s, returning the previous set.
+    pub fn enter_space_params(&mut self, next: FxHashSet<DefId>) -> FxHashSet<DefId> {
+        std::mem::replace(&mut self.generics.space_params, next)
+    }
+
+    /// Install active `point P` type parameter symbols, returning the previous set.
+    pub fn enter_point_params(&mut self, next: FxHashSet<Symbol>) -> FxHashSet<Symbol> {
+        std::mem::replace(&mut self.generics.point_params, next)
     }
 }
 
@@ -1672,6 +1686,12 @@ pub struct CallableDecls {
     /// Per declared function or method, which parameters are `axis`
     /// markers: the call must echo `axis` on exactly those positions.
     pub axis_params: FxHashMap<DefId, Vec<bool>>,
+
+    /// Per declared function, formal `space S` witness parameter `DefId -> name`.
+    pub space_witness_params: FxHashMap<DefId, FxHashMap<DefId, Symbol>>,
+
+    /// Per declared function, formal `point P` witness parameter names.
+    pub point_witness_params: FxHashMap<DefId, Vec<Symbol>>,
 
     /// Method kernel roles keyed by (struct-or-interface def, method name).
     pub kernel_methods: FxHashSet<(DefId, Symbol)>,

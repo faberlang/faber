@@ -679,6 +679,28 @@ impl TypeChecker<'_> {
                 HirItemKind::Function(func) => {
                     let sig = self.function_signature(func);
                     self.record_axis_params(item.def_id, func);
+                    let space_defs: FxHashMap<DefId, Symbol> = func
+                        .type_params
+                        .iter()
+                        .filter(|param| self.resolver.is_space_witness_param(param.def_id))
+                        .map(|param| (param.def_id, param.name))
+                        .collect();
+                    if !space_defs.is_empty() {
+                        self.callables
+                            .space_witness_params
+                            .insert(item.def_id, space_defs);
+                    }
+                    let point_names: Vec<Symbol> = func
+                        .type_params
+                        .iter()
+                        .filter(|param| self.resolver.is_point_type_param(param.def_id))
+                        .map(|param| param.name)
+                        .collect();
+                    if !point_names.is_empty() {
+                        self.callables
+                            .point_witness_params
+                            .insert(item.def_id, point_names);
+                    }
                     self.callables.functions.insert(item.def_id, sig);
                     if func.body.is_some() {
                         self.callables.local_body_functions.insert(item.def_id);

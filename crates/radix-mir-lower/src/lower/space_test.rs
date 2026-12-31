@@ -4570,3 +4570,40 @@ fn write_order(mut field<Worker, f32> op, point<Worker> p, f32 v) {
     assert_eq!(call_names("read_order"), vec!["recv", "key_fn"]);
     assert_eq!(call_names("write_order"), vec!["recv_mut", "key_fn", "rhs_fn"]);
 }
+
+#[test]
+fn generic_space_and_point_queries_fail_closed_at_mir_lowering_without_placeholder() {
+    let cases = [
+        (
+            "space_length",
+            r#"
+space Team { axis unsigned id ∈ [10, 20, 30] }
+fn space_len<space S>() → inf { return S.length() }
+fn call() → inf { return space_len<Team>() }
+"#,
+        ),
+        (
+            "space_ordinal",
+            r#"
+space Team { axis unsigned id ∈ [10, 20, 30] }
+fn space_ord<space S>(point<S> p) → inf { return S.ordinal(p) }
+fn call(point<Team> t) → inf { return space_ord<Team>(t) }
+"#,
+        ),
+        (
+            "point_ordinal",
+            r#"
+space Team { axis unsigned id ∈ [10, 20, 30] }
+fn point_ord<point P>(P p) → inf { return p.ordinal() }
+fn call(point<Team> t) → inf { return point_ord<point<Team>>(t) }
+"#,
+        ),
+    ];
+
+    for (label, source) in cases {
+        let err = try_lower_source_to_mir(source, crate::lower::MirLoweringOptions::default()).expect_err(&format!(
+            "{label}: unspecialized generic space/point query must fail closed at MIR lowering"
+        ));
+        assert!(!err.is_empty(), "{label}: expected explicit MIR lowering refusal");
+    }
+}

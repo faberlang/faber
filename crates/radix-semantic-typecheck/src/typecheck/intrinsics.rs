@@ -206,6 +206,8 @@ fn receiver_families_for_id(
         &[IntrinsicReceiver::Float, IntrinsicReceiver::Numeric]
     } else if checker.is_integer_param_type(payload_ty) {
         receiver_families(&Type::Primitive(Primitive::Int))
+    } else if checker.is_point_param_type(payload_ty) {
+        &[IntrinsicReceiver::Point]
     } else {
         radix_intrinsics::receivers_for_type_id(payload_ty, checker.types)
     }
@@ -245,6 +247,19 @@ pub(in crate::typecheck) fn is_rounding_method_symbol(
 /// Sign-negating `Numeric` methods an `unsigned U` body cannot call: its instances have no
 /// negative values to produce.
 const UNSIGNED_PARAM_REFUSED_METHODS: &[IntrinsicId] = &[IntrinsicId::Negate, IntrinsicId::Negated];
+
+/// `Space` queries guaranteed for every unconstrained `space S` witness parameter.
+/// Positional queries (`rank`, `shape`, `indices`) are excluded because a witness may
+/// instantiate to a non-rectangular mapping space `D → C`.
+const SPACE_PARAM_GUARANTEED_METHODS: &[IntrinsicId] = &[
+    IntrinsicId::Length,
+    IntrinsicId::Capacity,
+    IntrinsicId::Ordinal,
+];
+
+/// `Point` queries guaranteed for every unconstrained `point P` or `point<S>` receiver.
+/// Positional `indices()` is excluded because a witness may instantiate to a mapping point.
+const POINT_PARAM_GUARANTEED_METHODS: &[IntrinsicId] = &[IntrinsicId::Ordinal];
 
 /// Whether a normalized value type has at least one compiler-owned method family.
 ///
@@ -417,6 +432,31 @@ fn lookup_intrinsic_row_for_id(
             return None;
         }
         lookup_intrinsic_row(&Type::Primitive(Primitive::Int), method, arg_count)
+    } else if checker.is_point_param_type(payload_ty) {
+        if !IntrinsicId::from_canonical_key(method)
+            .is_some_and(|id| POINT_PARAM_GUARANTEED_METHODS.contains(&id))
+        {
+            return None;
+        }
+        lookup_method(IntrinsicReceiver::Point, method, arg_count)
+    } else if let Type::Point(radix_types::SpaceRef::Named(def_id)) = resolved
+        && checker.is_space_param_def(*def_id)
+    {
+        if !IntrinsicId::from_canonical_key(method)
+            .is_some_and(|id| POINT_PARAM_GUARANTEED_METHODS.contains(&id))
+        {
+            return None;
+        }
+        lookup_method(IntrinsicReceiver::Point, method, arg_count)
+    } else if let Type::Space(def_id) = resolved
+        && checker.is_space_param_def(*def_id)
+    {
+        if !IntrinsicId::from_canonical_key(method)
+            .is_some_and(|id| SPACE_PARAM_GUARANTEED_METHODS.contains(&id))
+        {
+            return None;
+        }
+        lookup_method(IntrinsicReceiver::Space, method, arg_count)
     } else if let Type::Ledger(key, value) = resolved {
         lookup_intrinsic_row(&Type::Map(*key, *value), method, arg_count)
     } else {
@@ -3814,6 +3854,25 @@ fn resolve_return_type(
                     Err(_) => NumericWidth::Inf,
                 };
                 return checker.types.sized_numeric(Primitive::Int, width);
+            }
+            if entry.receiver == IntrinsicReceiver::Point
+                && entry.faber_name == "ordinalis"
+                && ctx
+                    .receiver_ty
+                    .is_some_and(|ty| checker.is_point_param_type(ty))
+            {
+                return checker
+                    .types
+                    .sized_numeric(Primitive::Int, NumericWidth::Inf);
+            }
+            if entry.receiver == IntrinsicReceiver::Space
+                && matches!(entry.faber_name, "capacitas" | "longitudo" | "ordinalis")
+                && let Some(Type::Space(def_id)) = ctx.receiver_ty.map(|ty| checker.types.get(ty))
+                && checker.is_space_param_def(*def_id)
+            {
+                return checker
+                    .types
+                    .sized_numeric(Primitive::Int, NumericWidth::Inf);
             }
             if entry.receiver == IntrinsicReceiver::Space
                 && matches!(entry.faber_name, "capacitas" | "longitudo" | "ordinalis")

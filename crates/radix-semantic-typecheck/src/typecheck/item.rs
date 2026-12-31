@@ -64,6 +64,13 @@ impl TypeChecker<'_> {
         let func_name = self.function_display_name(def_id).unwrap_or_default();
         let mut numeric_params = numeric_type_param_families(genus_type_params);
         numeric_params.extend(numeric_type_param_families(&func.type_params));
+        let mut space_params = collect_space_param_defs(self.resolver, genus_type_params);
+        space_params.extend(collect_space_param_defs(self.resolver, &func.type_params));
+        let mut point_params = collect_point_param_symbols(self.resolver, genus_type_params);
+        point_params.extend(collect_point_param_symbols(
+            self.resolver,
+            &func.type_params,
+        ));
         // Keep method-local descriptor ordinals stable for other backends; append
         // the unshadowed owner descriptors for witnesses of associated supplies.
         let mut shape_type_params = func.type_params.clone();
@@ -103,6 +110,8 @@ impl TypeChecker<'_> {
                 policy_domains: collect_policy_domains(genus_type_params, &func.type_params),
                 numeric_params,
                 width_params: width_params(genus_type_params, &func.type_params),
+                space_params,
+                point_params,
             },
             size_params: SizeParamContext::from_type_params(&func.type_params),
             generic_bounds: GenericBoundsContext::default(),
@@ -511,6 +520,28 @@ pub(super) fn numeric_type_param_families(
     params
         .iter()
         .filter_map(|param| Some((param.name, param.constraint.numeric_family()?)))
+        .collect()
+}
+
+pub(super) fn collect_space_param_defs(
+    resolver: &crate::Resolver,
+    params: &[radix_hir::HirTypeParam],
+) -> FxHashSet<DefId> {
+    params
+        .iter()
+        .filter(|param| resolver.is_space_witness_param(param.def_id))
+        .map(|param| param.def_id)
+        .collect()
+}
+
+pub(super) fn collect_point_param_symbols(
+    resolver: &crate::Resolver,
+    params: &[radix_hir::HirTypeParam],
+) -> FxHashSet<Symbol> {
+    params
+        .iter()
+        .filter(|param| resolver.is_point_type_param(param.def_id))
+        .map(|param| param.name)
         .collect()
 }
 

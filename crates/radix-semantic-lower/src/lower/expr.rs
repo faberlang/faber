@@ -1110,6 +1110,14 @@ impl Lowerer<'_> {
         {
             return HirExpressionKind::Path(def_id);
         }
+        // Lexical `space S` witness parameters resolve to their own `DefId`
+        // so `S.length()`, `S.capacity()`, `S.ordinal(p)`, and `S[i]` lower
+        // through the exact same space-receiver path as concrete spaces.
+        if self.lexical_space_param_kind(ident.name) == Some(radix_syntax::SpaceParamKind::Space)
+            && let Some((def_id, _)) = self.lexical_type_param(ident.name)
+        {
+            return HirExpressionKind::Path(def_id);
+        }
         if let Some(def_id) = self.resolver.lookup(ident.name)
             && self
                 .resolver
@@ -3951,6 +3959,15 @@ fn lower_call_generic_arg(
     unmarked_index: usize,
     marked_policy_count: usize,
 ) -> TypeId {
+    if let Some(meta) = callee_params.and_then(|params| {
+        params
+            .iter()
+            .filter(|param| param.kind == radix_syntax::GenericParamKind::Type)
+            .nth(unmarked_index)
+    }) && let Some(space_kind) = meta.space_kind
+    {
+        return lowerer.retain_single_space_witness_arg(space_kind, arg, true);
+    }
     // The `size` marker is required on every explicit size argument, as the
     // `axis` marker is on an axis argument: a natural, a bare shape, a
     // dimension term, or the bare name of a caller size param says what it
@@ -4243,6 +4260,7 @@ fn callable_generic_params_from_sig(sig: &crate::FuncSig) -> Vec<super::Callable
                 radix_types::GenericParamSort::Policy => radix_syntax::GenericParamKind::Policy,
             },
             policy_domain: param.domain.clone(),
+            space_kind: None,
         })
         .collect()
 }

@@ -845,6 +845,8 @@ impl<'a> TypeChecker<'a> {
                 kernel_defs: FxHashSet::default(),
                 inlinable_kernels: FxHashSet::default(),
                 axis_params: FxHashMap::default(),
+                space_witness_params: FxHashMap::default(),
+                point_witness_params: FxHashMap::default(),
                 kernel_methods: FxHashSet::default(),
                 method_defs: FxHashMap::default(),
                 instance_method_defs: FxHashSet::default(),
