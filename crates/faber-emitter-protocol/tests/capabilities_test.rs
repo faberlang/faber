@@ -91,7 +91,7 @@ fn refusal_parsing_and_unsupported_emission_remain_intact() {
         .expect("structured target-bound not_yet refusal must decode");
     assert_eq!(
         diagnostic.diagnostic_id,
-        Some(radix::diagnostics::DiagnosticId::CodegenUnsupportedNotYet)
+        Some(radix_diagnostics::DiagnosticId::CodegenUnsupportedNotYet)
     );
     assert!(
         diagnostic
@@ -539,11 +539,11 @@ fn feature_admission_checks_subset_and_rejects_invalid_descriptors() {
     let missing_req = [
         RequiredFeature::new("targeted-break-v1").with_location(
             Some("src/calc.fab"),
-            Some(radix::diagnostics::Span::new(10, 20)),
+            Some(radix_diagnostics::Span::new(10, 20)),
         ),
         RequiredFeature::new("rational-v1").with_location(
             Some("src/calc.fab"),
-            Some(radix::diagnostics::Span::new(1, 5)),
+            Some(radix_diagnostics::Span::new(1, 5)),
         ),
     ];
     let negotiated = caps
@@ -554,15 +554,15 @@ fn feature_admission_checks_subset_and_rejects_invalid_descriptors() {
         .expect_err("missing features must produce diagnostic");
     assert_eq!(
         diag.diagnostic_id,
-        Some(radix::diagnostics::DiagnosticId::EmitterMissingFeatures)
+        Some(radix_diagnostics::DiagnosticId::EmitterMissingFeatures)
     );
     assert_eq!(diag.code, Some("E1979"));
     assert_eq!(
-        radix::diagnostics::parse_arg_value(&diag.args, "missing").as_deref(),
+        radix_diagnostics::parse_arg_value(&diag.args, "missing").as_deref(),
         Some("rational-v1,targeted-break-v1")
     );
     assert_eq!(diag.file, "src/calc.fab");
-    assert_eq!(diag.span, Some(radix::diagnostics::Span::new(1, 5)));
+    assert_eq!(diag.span, Some(radix_diagnostics::Span::new(1, 5)));
 
     let err = caps
         .check_dispatch_negotiated(
@@ -706,7 +706,7 @@ fn lir_negotiates_canonical_format_1_and_refuses_missing_features_pre_dispatch()
         RequiredFeature::new("int-64-v1").with_location(Some("src/main.fab"), None),
         RequiredFeature::new("func-addr-v1").with_location(
             Some("src/cb.fab"),
-            Some(radix::diagnostics::Span::new(10, 22)),
+            Some(radix_diagnostics::Span::new(10, 22)),
         ),
     ];
     let err = dual

@@ -46,6 +46,21 @@ pub use roles::*;
 /// Conservative lowerability classifiers for ordinary and target-entry policy, defined in `safe`.
 pub use safe::*;
 
+/// Borrowed device-facing view of a lowered MIR unit (`ValidatedMir`, symbol interner,
+/// companion map, and device function metadata), allowing device runtimes to consume
+/// lowered MIR without depending on `radix-mir-lower`, `radix-semantic`, or `radix-module`.
+#[derive(Clone, Copy)]
+pub struct MirDeviceUnitView<'b, 'a: 'b> {
+    /// Validated MIR program and its type/symbol validation context.
+    pub validated: &'b crate::ValidatedMir<'a>,
+    /// Lowering-extended symbol interner matching `validated`.
+    pub interner: &'b radix_lexer::Interner,
+    /// Primal-to-companion derivative relations for device functions.
+    pub companions: &'b MirCompanionMap,
+    /// Explicit per-function device role, visibility, and refusal facts.
+    pub device_function_metadata: &'b MirDeviceFunctionMetadataMap,
+}
+
 #[cfg(test)]
 mod safe_cfg_test;
 #[cfg(test)]

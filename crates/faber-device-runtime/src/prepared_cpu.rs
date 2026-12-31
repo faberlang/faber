@@ -12,13 +12,14 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use radix::module::diagnostics::Diagnostic;
-use radix::module::lexer::Interner;
-use radix::module::mir::{LoweredMirUnit, ValidatedMir};
-use radix::program::mir::mir_diag;
+use crate::session::mir_diag;
 use radix_device_core::backend::DeviceClass;
 use radix_device_core::runtime::DeviceRuntime;
+use radix_diagnostics::Diagnostic;
+use radix_lexer::Interner;
 use radix_mir::MirFunctionId;
+use radix_mir::ValidatedMir;
+use radix_mir::device::MirDeviceUnitView;
 use radix_mir_clif::capability::DeviceRoute;
 use radix_mir_values::dense::RecordLayout;
 
@@ -172,15 +173,16 @@ impl PreparedCpuDeviceImage {
 
 /// Lower and compile a unit's CPU KIR kernels once in the single-threaded parent without spawning
 /// any `WorkerPool` threads. Refusals are checked against the selected case roots.
-pub fn prepare_cpu_device_image(
+pub fn prepare_cpu_device_image<'b, 'a: 'b>(
     input: &Path,
-    lowered: &LoweredMirUnit<'_>,
+    lowered: impl Into<MirDeviceUnitView<'b, 'a>>,
     validated: &ValidatedMir<'_>,
     workers: Option<NonZeroU32>,
     deterministic_kernels: bool,
     providers_none: bool,
     entries: &[MirFunctionId],
 ) -> Result<PreparedCpuDeviceImage, Vec<Diagnostic>> {
+    let lowered = lowered.into();
     let worker_budget = workers
         .or_else(default_cpu_workers)
         .map_or(NonZeroUsize::MIN, |count| {
@@ -257,7 +259,7 @@ pub fn prepare_cpu_device_image(
                 emissions: &image.emissions,
                 functions: &validated.program().functions,
                 validation: lowered.validated.validation(),
-                metadata: &lowered.device_function_metadata,
+                metadata: lowered.device_function_metadata,
             },
             KirSelection {
                 providers_none,

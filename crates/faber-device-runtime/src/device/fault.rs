@@ -31,12 +31,12 @@
 //! this module neither releases it itself nor accesses files or processes.
 
 use super::device_error;
-use radix::module::lexer::Span;
 use radix_device_core::error::{E_DEVICE_OUT_OF_MEMORY, HostError, HostResult};
 use radix_device_core::runtime::{
     BUFFER_BINDING_ALIGNMENT_BYTES, FAULT_RECORD_BYTES, LaunchId, fault_lane_word,
 };
 use radix_device_core::session::{DeviceSession, SessionHandle};
+use radix_lexer::Span;
 use radix_mir::MirFunctionId;
 use radix_mir_values::RunnerError;
 use std::collections::BTreeMap;

@@ -27,25 +27,26 @@ use self::empty_reduction::{EmptyReduction, empty_reduction};
 use super::cpu_engine::{CpuImage, cpu_image};
 use super::session_dispatch::{ELEMENT_COUNT_AXIS, ExtentArg, FunctionReturnShape};
 use super::session_dispatch::{FaultKind, FaultSite};
-use radix::module::diagnostics::Diagnostic;
-use radix::module::lexer::Symbol;
-use radix::module::mir::{LoweredMirUnit, MirKernelShaderStage};
-use radix::module::semantic::{Type, TypeTable};
+use radix_diagnostics::Diagnostic;
 use radix_kir_lower::device_program::launch_geometry::launched_entries;
 use radix_kir_lower::device_program::{
     BufferId, DeviceProgram, KernelUnit, LaunchId, LaunchUnit, PreparedRegion,
 };
 use radix_kir_lower::device_semantics::DeviceSemantics;
 use radix_kir_lower::kernel_plan::CollectionKernelPlan;
+use radix_lexer::Symbol;
 use radix_mir::MirFaultKind;
 use radix_mir::MirKernelReflection;
 use radix_mir::MirKernelResultLayout;
+use radix_mir::MirKernelShaderStage;
 use radix_mir::MirKernelSignature;
 use radix_mir::MirSlabOriginBinding;
 use radix_mir::MirStructLayout;
 use radix_mir::device::MirDeviceFunctionMetadataMap;
+use radix_mir::device::MirDeviceUnitView;
 use radix_mir::{MirFunctionId, MirLocalId};
 use radix_mir::{MirKernelResourceAccess, MirKernelResourceKind, MirKernelResourceRole};
+use radix_types::{Type, TypeTable};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -320,7 +321,7 @@ fn diagnostics_reason(diagnostics: &[Diagnostic]) -> String {
 /// lose its issue and named arguments. This helper does not print or preserve other issue IDs.
 fn image_failure(reason: String) -> Vec<Diagnostic> {
     vec![Diagnostic::from_id_bridged_with_message(
-        radix::module::diagnostics::DiagnosticId::DeviceDescriptorInvalid,
+        radix_diagnostics::DiagnosticId::DeviceDescriptorInvalid,
         reason,
     )]
 }
@@ -342,12 +343,13 @@ struct AdmittedImage {
 
 /// The reflection of each kernel of `kernels` that KIR owns, derived from the emission KIR
 /// lowers (its body, signature and, for a decomposed group, its type table).
-pub fn kir_owned_reflections(
-    lowered: &LoweredMirUnit<'_>,
+pub fn kir_owned_reflections<'b, 'a: 'b>(
+    lowered: impl Into<MirDeviceUnitView<'b, 'a>>,
     kernels: &[KernelUnit],
     emissions: &BTreeMap<String, radix_kir_lower::KernelEmission>,
     kir_owned: &BTreeSet<String>,
 ) -> Result<Vec<MirKernelReflection>, String> {
+    let lowered = lowered.into();
     let validation = lowered.validated.validation();
     let mut reflections = Vec::new();
     for unit in kernels
@@ -389,7 +391,7 @@ pub fn kir_owned_reflections(
 /// backend, and timer-overflow failures become descriptor diagnostics. No dispatcher or device
 /// work is started.
 fn lower_admitted(
-    lowered: &LoweredMirUnit<'_>,
+    lowered: MirDeviceUnitView<'_, '_>,
     metadata: &MirDeviceFunctionMetadataMap,
     companions: &radix_mir::device::MirCompanionMap,
     backend: DeviceImageBackend,
@@ -434,8 +436,8 @@ fn lower_admitted(
     });
     let Some((program, semantics, step_ids, emissions)) =
         super::program::device_program_with_scoped_emissions(
-            &lowered.validated,
-            &lowered.interner,
+            lowered.validated,
+            lowered.interner,
             companions,
             metadata,
             &radix_kir_lower::device_program::DeviceProgramBuildOptions {
@@ -510,7 +512,7 @@ fn lower_admitted(
         .iter()
         .map(|kernel| kernel.function)
         .collect();
-    let folded = radix_kir_lower::fold_validated_device_program(&lowered.validated, &kernel_ids)
+    let folded = radix_kir_lower::fold_validated_device_program(lowered.validated, &kernel_ids)
         .map_err(|error| image_failure(format!("shape fold: {}", error.message)))?;
 
     let mut cpu = None;
@@ -584,7 +586,7 @@ fn lower_admitted(
 /// unmapped and follows the conservative whole-buffer path. This is analysis metadata only; it
 /// does not alter emitted code or infer a fallback when recognition declines.
 fn collect_lane_maps(
-    lowered: &LoweredMirUnit<'_>,
+    lowered: MirDeviceUnitView<'_, '_>,
     program: &DeviceProgram,
     folded: &radix_mir::ValidatedMir<'_>,
     reflected: &mut ReflectedArgs,
@@ -597,7 +599,7 @@ fn collect_lane_maps(
             MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(
                 function,
                 folded.validation(),
-                &lowered.interner,
+                lowered.interner,
             )
         else {
             continue;
@@ -671,7 +673,7 @@ fn collect_lane_maps(
 /// rows use binding order. Other optional rows are omitted when empty. Per-function access and
 /// identity-sum proofs are filled separately after this projection, not inferred from reflection.
 fn reflect_args(
-    lowered: &LoweredMirUnit<'_>,
+    lowered: MirDeviceUnitView<'_, '_>,
     kernels: &[MirKernelReflection],
 ) -> Result<ReflectedArgs, String> {
     let mut reflected = ReflectedArgs::default();
@@ -878,13 +880,13 @@ fn reflected_extents(kernel: &MirKernelReflection) -> Vec<ExtentArg> {
 /// # Panics
 /// Inherits the shared constructor's internal consistency assertions for incoherent companion
 /// inputs or buffers; the lowered package and its side tables must describe one snapshot.
-pub fn device_image_for_lowered(
-    lowered: &LoweredMirUnit<'_>,
+pub fn device_image_for_lowered<'b, 'a: 'b>(
+    lowered: impl Into<MirDeviceUnitView<'b, 'a>>,
     backend: DeviceImageBackend,
     gpu_library: Option<&Path>,
 ) -> Result<(DeviceImage, Vec<Omission>, DeviceImageTiming), Vec<Diagnostic>> {
     device_image_for_lowered_in(
-        lowered,
+        lowered.into(),
         backend,
         gpu_library,
         radix_kir::Determinism::Bounded,
@@ -923,8 +925,8 @@ pub fn device_image_for_lowered(
 ///
 /// # Panics
 /// Inherits shared-constructor consistency assertions for selected functions and buffers.
-pub fn device_image_for_lowered_in(
-    lowered: &LoweredMirUnit<'_>,
+pub fn device_image_for_lowered_in<'b, 'a: 'b>(
+    lowered: impl Into<MirDeviceUnitView<'b, 'a>>,
     backend: DeviceImageBackend,
     gpu_library: Option<&Path>,
     _determinism: radix_kir::Determinism,
@@ -938,7 +940,8 @@ pub fn device_image_for_lowered_in(
     ),
     Vec<Diagnostic>,
 > {
-    let all = &lowered.device_function_metadata;
+    let lowered = lowered.into();
+    let all = lowered.device_function_metadata;
     let mut omitted: Vec<Omission> = Vec::new();
     let mut metadata = all.clone();
     let mut companions = lowered.companions.clone();
@@ -1145,7 +1148,7 @@ pub fn device_image_for_lowered_in(
                 .find(|item| item.id == *function)
                 .map_or_else(
                     || function.0.to_string(),
-                    |item| radix_mir::kernel_entry_name(item, &lowered.interner),
+                    |item| radix_mir::kernel_entry_name(item, lowered.interner),
                 );
             // Every symbol the unit launches carries its origin's source, not just the base
             // entry: a staged combine or scan name and a matmul class would otherwise be
@@ -1488,10 +1491,7 @@ fn take_reflected_args(
 ///
 /// `None` includes scalars, tensors, structs, and empty tuples; it is not a missing-type marker.
 /// `types` must interpret the semantic return-type ID of `function`.
-fn tuple_return_arity(
-    function: &radix::module::mir::MirFunction,
-    types: &TypeTable,
-) -> Option<usize> {
+fn tuple_return_arity(function: &radix_mir::MirFunction, types: &TypeTable) -> Option<usize> {
     match types.get(function.return_ty.semantic_id()) {
         Type::Tuple(elements) if !elements.is_empty() => Some(elements.len()),
         _ => None,
@@ -1571,10 +1571,10 @@ pub fn sequence_refusal(
 /// The caller compares the row against the return type's arity and refuses an incomplete tuple
 /// row; equal length alone is not a general proof of returned-value identity.
 fn function_result_buffers(
-    function: &radix::module::mir::MirFunction,
+    function: &radix_mir::MirFunction,
     buffer_of: impl Fn(MirLocalId) -> Option<BufferId>,
 ) -> Vec<BufferId> {
-    use radix::module::mir::{MirOperand, MirPlace, MirStatementKind, MirTerminatorKind};
+    use radix_mir::{MirOperand, MirPlace, MirStatementKind, MirTerminatorKind};
     let Some(block) = function.blocks.first() else {
         return Vec::new();
     };
@@ -1602,7 +1602,7 @@ fn function_result_buffers(
             let MirOperand::Place(place) = field else {
                 return Vec::new();
             };
-            let radix::module::mir::MirPlaceBase::Local(local) = place.base else {
+            let radix_mir::MirPlaceBase::Local(local) = place.base else {
                 return Vec::new();
             };
             let Some(buffer) = buffer_of(local) else {

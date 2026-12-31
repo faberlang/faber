@@ -62,20 +62,19 @@ use super::cpu_kir::KirWriteStripes;
 use super::element::{ElementKind, decode_scalar, dense_kind_of, encode_backing, unpack_genus};
 use super::image::GenusArg;
 use super::session_dispatch::{ExtentArg, FaultKind, FaultSite};
-use radix::module::hir::DefId;
-use radix::module::lexer::Interner;
-use radix::module::semantic::{Type, TypeTable};
 use radix_device_core::runtime::ModuleSource;
 use radix_device_cpu::{
     Kernel, KernelEngine, KernelResult, LaunchContext,
     native::{self, changed_element_ranges},
 };
+use radix_hir::DefId;
 use radix_kir_lower::device_program::KernelUnit;
 use radix_kir_lower::device_program::launch_geometry::{
     MATMUL_CLASSES, grid_reduce_combine_entry, matmul_class_entry, scan_apply_entry,
     scan_carries_entry,
 };
 use radix_kir_lower::kernel_plan::{CollectionKernelPlan, MatMulDims};
+use radix_lexer::Interner;
 use radix_mir::abi::{LaneWriteMap, MirKernelResourceAccess};
 use radix_mir::{
     DetachedMir, MirFunction, MirFunctionId, MirKernelBuiltinInput, MirStructLayout, ValidatedMir,
@@ -84,6 +83,7 @@ use radix_mir_values::Value;
 use radix_mir_values::dense::{DenseCell, DenseStorage};
 use radix_mir_values::value::TensorValue;
 use radix_types::{IndexExpr, Primitive};
+use radix_types::{Type, TypeTable};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;

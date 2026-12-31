@@ -31,25 +31,25 @@ use super::span_plan::{
     Role, SlabRole, StaticSpan, Verdict, fusable_with_previous, output_gather_for_next_reader,
     static_span,
 };
-#[cfg(test)]
-use radix::module::diagnostics::Severity;
-use radix::module::diagnostics::{Diagnostic, DiagnosticPhase};
-use radix::module::lexer::Symbol;
-use radix::module::mir::LoweredMirUnit;
-use radix::module::semantic::{Type, TypeTable};
 use radix_device_core::runtime::{InlineWord, SpanFallback};
+#[cfg(test)]
+use radix_diagnostics::Severity;
+use radix_diagnostics::{Diagnostic, DiagnosticPhase};
 use radix_kir_lower::host_partition::callee_function_ids;
 use radix_kir_lower::kernel_plan::CollectionKernelPlan;
 use radix_kir_lower::{
     device_program::{BufferId, KernelUnit},
     recipes::{Recipe, recipe_of},
 };
+use radix_lexer::Symbol;
 use radix_mir::abi::MirKernelResourceAccess;
+use radix_mir::device::MirDeviceUnitView;
 use radix_mir::{
     MirBlock, MirBlockId, MirCallee, MirFunctionId, MirKernelSignature, MirOperand, MirPlace,
     MirPlaceBase, MirStatementKind, MirTerminatorKind,
 };
 use radix_types::{IndexExpr, IndexId, RuntimeExtentId};
+use radix_types::{Type, TypeTable};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Image/classification policy for `faber check --device`, not an opened device handle.
@@ -109,8 +109,8 @@ pub enum Serialized {
 
 impl Serialized {
     /// Central registry diagnostic ID for this serialization case.
-    const fn diagnostic_id(&self) -> radix::module::diagnostics::DiagnosticId {
-        use radix::module::diagnostics::DiagnosticId;
+    const fn diagnostic_id(&self) -> radix_diagnostics::DiagnosticId {
+        use radix_diagnostics::DiagnosticId;
         match self {
             Self::SingleLane => DiagnosticId::SingleLane,
             Self::NotSplit(_) => DiagnosticId::NotSplit,
@@ -173,11 +173,12 @@ const fn image_backend(device: AdviceDevice, spanned: bool) -> DeviceImageBacken
 /// # Errors
 /// Returns the image builder's diagnostic batch when the admitted kernels cannot form one image.
 /// Individual omissions that the builder can isolate are advice, not an error from this function.
-pub fn split_advice(
-    lowered: &LoweredMirUnit<'_>,
+pub fn split_advice<'b, 'a: 'b>(
+    lowered: impl Into<MirDeviceUnitView<'b, 'a>>,
     device: AdviceDevice,
     partitions: u32,
 ) -> Result<Vec<KernelAdvice>, Vec<Diagnostic>> {
+    let lowered = lowered.into();
     let spanned = partitions > 1;
     let backend = image_backend(device, spanned);
     // Match the run route's image construction: the advice reads the same KIR launch image, so
@@ -224,7 +225,7 @@ pub fn split_advice(
                 &image.emissions,
                 &lowered.validated.program().functions,
                 lowered.validated.validation(),
-                &lowered.device_function_metadata,
+                lowered.device_function_metadata,
                 radix_kir::Determinism::Bounded,
                 nominal,
                 spanned && device != AdviceDevice::Cpu,
@@ -233,7 +234,7 @@ pub fn split_advice(
             )
             .map_err(|reason| {
                 vec![Diagnostic::from_id_bridged_with_message(
-                    radix::module::diagnostics::DiagnosticId::DeviceDescriptorInvalid,
+                    radix_diagnostics::DiagnosticId::DeviceDescriptorInvalid,
                     reason,
                 )]
             })?;
@@ -285,11 +286,12 @@ pub fn split_advice(
 /// # Errors
 /// Returns the image builder's diagnostic batch when the admitted kernels cannot form one image,
 /// or a device-descriptor diagnostic if a lowered lane unit is missing its emitted body.
-pub fn lane_advisories(
-    lowered: &LoweredMirUnit<'_>,
+pub fn lane_advisories<'b, 'a: 'b>(
+    lowered: impl Into<MirDeviceUnitView<'b, 'a>>,
     device: AdviceDevice,
     partitions: u32,
 ) -> Result<Vec<KernelAdvice>, Vec<Diagnostic>> {
+    let lowered = lowered.into();
     let spanned = partitions > 1;
     let backend = image_backend(device, spanned);
     let (image, _, _) = device_image_for_lowered(lowered, backend, None)?;
@@ -320,14 +322,14 @@ pub fn lane_advisories(
                 &image.emissions,
                 &lowered.validated.program().functions,
                 lowered.validated.validation(),
-                &lowered.device_function_metadata,
+                lowered.device_function_metadata,
                 radix_kir::Determinism::Bounded,
                 nominal,
                 spanned_gpu,
             )
             .map_err(|reason| {
                 vec![Diagnostic::from_id_bridged_with_message(
-                    radix::module::diagnostics::DiagnosticId::DeviceDescriptorInvalid,
+                    radix_diagnostics::DiagnosticId::DeviceDescriptorInvalid,
                     reason,
                 )]
             })?;
@@ -375,7 +377,7 @@ pub fn lane_advisories(
 /// map table triggers this deferral; this helper does not check each written binding's coverage,
 /// selector values, or dense byte capacity. Those remain bound-call checks in `launch_spans`.
 fn kernel_static_span(
-    lowered: &LoweredMirUnit<'_>,
+    lowered: MirDeviceUnitView<'_, '_>,
     image: &super::image::DeviceImage,
     function: MirFunctionId,
     unit: &KernelUnit,
@@ -396,7 +398,7 @@ fn kernel_static_span(
                 emissions: &image.emissions,
                 functions: &lowered.validated.program().functions,
                 validation: lowered.validated.validation(),
-                metadata: &lowered.device_function_metadata,
+                metadata: lowered.device_function_metadata,
             },
             target,
             radix_kir::Determinism::Bounded,
@@ -463,7 +465,7 @@ fn kernel_static_span(
 /// split's stated read windows, so a split that reads whole buffers stays
 /// distinguishable from one that states windows.
 fn kernel_static_facts(
-    lowered: &LoweredMirUnit<'_>,
+    lowered: MirDeviceUnitView<'_, '_>,
     image: &super::image::DeviceImage,
     function: MirFunctionId,
     unit: &KernelUnit,
@@ -482,7 +484,7 @@ fn kernel_static_facts(
                     emissions: &image.emissions,
                     functions: &lowered.validated.program().functions,
                     validation: lowered.validated.validation(),
-                    metadata: &lowered.device_function_metadata,
+                    metadata: lowered.device_function_metadata,
                 },
                 target,
                 radix_kir::Determinism::Bounded,
@@ -515,13 +517,14 @@ fn kernel_static_facts(
 /// # Panics
 /// Alignment LCMs must fit in `u64`, as required by `PlacementPlan::build`. Unchecked
 /// multiplication can panic with overflow checks enabled or wrap otherwise; no diagnostic results.
-pub fn placement_plan(
-    lowered: &LoweredMirUnit<'_>,
+pub fn placement_plan<'b, 'a: 'b>(
+    lowered: impl Into<MirDeviceUnitView<'b, 'a>>,
     image: &super::image::DeviceImage,
     launchable: impl Fn(SlabRole) -> bool,
     kir_stated: Option<&radix_kir::Target>,
     limits: PlacementLimits,
 ) -> PlacementPlan {
+    let lowered = lowered.into();
     let names: Vec<String> = image
         .kernels
         .iter()
@@ -544,7 +547,7 @@ pub fn placement_plan(
                         emissions: &image.emissions,
                         functions: &lowered.validated.program().functions,
                         validation: lowered.validated.validation(),
-                        metadata: &lowered.device_function_metadata,
+                        metadata: lowered.device_function_metadata,
                     },
                     target,
                     radix_kir::Determinism::Bounded,
@@ -624,7 +627,7 @@ pub fn placement_plan(
 /// identity without following assignments or proving reachability, so these pairs are not a
 /// general alias-analysis result.
 fn host_aliases(
-    lowered: &LoweredMirUnit<'_>,
+    lowered: MirDeviceUnitView<'_, '_>,
     kernels: &BTreeMap<MirFunctionId, &KernelUnit>,
 ) -> Vec<(BufferId, BufferId)> {
     let program = lowered.validated.program();
@@ -695,11 +698,12 @@ fn host_aliases(
 ///
 /// # Panics
 /// Inherits `placement_plan`'s requirement that combined row alignments fit in `u64`.
-pub fn placement_table(
-    lowered: &LoweredMirUnit<'_>,
+pub fn placement_table<'b, 'a: 'b>(
+    lowered: impl Into<MirDeviceUnitView<'b, 'a>>,
     device: AdviceDevice,
     partitions: u32,
 ) -> Result<Vec<String>, Vec<Diagnostic>> {
+    let lowered = lowered.into();
     if device != AdviceDevice::Cuda || partitions < 2 {
         return Ok(Vec::new());
     }
@@ -806,11 +810,12 @@ fn audit_span(
 ///
 /// # Panics
 /// Inherits `placement_plan`'s requirement that combined row alignments fit in `u64`.
-pub fn span_audit(
-    lowered: &LoweredMirUnit<'_>,
+pub fn span_audit<'b, 'a: 'b>(
+    lowered: impl Into<MirDeviceUnitView<'b, 'a>>,
     device: AdviceDevice,
     partitions: u32,
 ) -> Result<Vec<AuditRow>, Vec<Diagnostic>> {
+    let lowered = lowered.into();
     if device != AdviceDevice::Cuda || partitions < 2 {
         return Ok(Vec::new());
     }
@@ -908,7 +913,7 @@ struct KernelCall {
 /// Only the first kernel unit/callee recognized per function/call is used. No cross-function pairs
 /// are formed, and unreachable starts are not removed.
 fn adjacent_kernel_calls(
-    lowered: &LoweredMirUnit<'_>,
+    lowered: MirDeviceUnitView<'_, '_>,
     kernels: &BTreeMap<MirFunctionId, &KernelUnit>,
     plan: &PlacementPlan,
 ) -> Vec<(KernelCall, KernelCall)> {
@@ -1059,7 +1064,7 @@ pub fn audit_diagnostic(
     );
     let mut diagnostic = info_row(
         message,
-        radix::module::diagnostics::DiagnosticId::AvoidableSync,
+        radix_diagnostics::DiagnosticId::AvoidableSync,
         &row.kernel,
         device,
         partitions,
@@ -1168,7 +1173,7 @@ pub fn advice_diagnostic(
 /// diagnostic catalog entry and are the interface for consumers and tests.
 fn info_row(
     message: String,
-    id: radix::module::diagnostics::DiagnosticId,
+    id: radix_diagnostics::DiagnosticId,
     kernel: &str,
     device: AdviceDevice,
     partitions: u32,
@@ -1182,7 +1187,7 @@ fn info_row(
 
 /// Resolve a source name with this lowered unit's interner, falling back to a decimal function ID.
 /// The numeric fallback is program-local and is not a persistent source identity.
-fn kernel_name(lowered: &LoweredMirUnit<'_>, function: MirFunctionId) -> String {
+fn kernel_name(lowered: MirDeviceUnitView<'_, '_>, function: MirFunctionId) -> String {
     lowered
         .validated
         .function_by_id(function)
@@ -1203,7 +1208,7 @@ fn kernel_name(lowered: &LoweredMirUnit<'_>, function: MirFunctionId) -> String 
 /// are consulted, and independently named dimensions are not solved for equality.
 /// The type table, interner, and function identities must all belong to `lowered`.
 fn declared_shapes(
-    lowered: &LoweredMirUnit<'_>,
+    lowered: MirDeviceUnitView<'_, '_>,
     unit: &KernelUnit,
 ) -> Vec<Option<Vec<Extent<SizeId>>>> {
     let types = lowered.validated.validation().types.as_table();
@@ -1218,7 +1223,7 @@ fn declared_shapes(
                     MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(
                         function,
                         lowered.validated.validation(),
-                        &lowered.interner,
+                        lowered.interner,
                     )
                     .ok()?;
                 let builtins: BTreeSet<_> = signature

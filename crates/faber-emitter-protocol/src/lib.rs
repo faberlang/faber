@@ -44,7 +44,22 @@ pub const HIR_SCHEMA: u32 = radix_hir_fhir::SCHEMA_VERSION;
 /// Canonical format major version supported for HIR.
 pub const HIR_CANONICAL_FORMAT: u32 = radix_hir_fhir::CANONICAL_FORMAT_VERSION;
 /// AIR codec schema, or the discovery schema when AIR support is unavailable.
-pub const AIR_SCHEMA: u32 = radix::services::air_validation::SCHEMA;
+#[cfg(feature = "device")]
+pub const AIR_SCHEMA: u32 = radix_air_nodes::sexp::SCHEMA_VERSION as u32;
+#[cfg(not(feature = "device"))]
+pub const AIR_SCHEMA: u32 = 1;
+
+#[cfg(feature = "device")]
+fn validate_air_document(text: &str) -> Result<(), String> {
+    radix_air_nodes::sexp::decode_document_validated(text, &mut radix_lexer::Interner::new())
+        .map(|_| ())
+        .map_err(|error| format!("invalid prepared AIR document: {error}"))
+}
+
+#[cfg(not(feature = "device"))]
+fn validate_air_document(_text: &str) -> Result<(), String> {
+    Err("AIR preparation is unavailable".to_owned())
+}
 pub const MIR_SCHEMA: u32 = radix_mir::sexp::SCHEMA_VERSION as u32;
 pub const PACKAGE_MIR_SCHEMA: u32 = radix_mir::sexp::serde_codec::ARENA_SCHEMA_VERSION as u32;
 #[cfg(feature = "lir")]
@@ -1534,7 +1549,7 @@ impl Capabilities {
         &self,
         negotiated: NegotiatedTier,
         program_requires: &[RequiredFeature],
-    ) -> Result<(), radix::diagnostics::Diagnostic> {
+    ) -> Result<(), radix_diagnostics::Diagnostic> {
         let emitter_features = self
             .input_tiers
             .iter()
@@ -1652,10 +1667,10 @@ pub enum RefusalSpan {
 impl Refusal {
     /// Render through the ordinary diagnostic stream, preserving category, message, and location.
     pub fn render(&self) -> String {
-        radix::module::diagnostics::render_plain(&self.diagnostic(None))
+        radix_diagnostics::render_plain(&self.diagnostic(None))
     }
 
-    pub fn diagnostic(&self, unsupported_target: Option<&str>) -> radix::diagnostics::Diagnostic {
+    pub fn diagnostic(&self, unsupported_target: Option<&str>) -> radix_diagnostics::Diagnostic {
         let mut text = format!("[{}] {}", self.category, self.message);
         if let Some(shape) = &self.shape {
             text.push_str(&format!(" [{shape}]"));
@@ -1664,10 +1679,10 @@ impl Refusal {
             text.push_str(&format!(" ({span})"));
         }
         let mut diagnostic = match unsupported_target {
-            Some(target) => radix::diagnostics::Diagnostic::codegen_error(&text)
+            Some(target) => radix_diagnostics::Diagnostic::codegen_error(&text)
                 .with_arg("target", target)
                 .with_arg("issue", "codegen_unsupported_not_yet"),
-            None => radix::diagnostics::Diagnostic::new(radix::diagnostics::Severity::Error, text),
+            None => radix_diagnostics::Diagnostic::new(radix_diagnostics::Severity::Error, text),
         };
         if let Some(file) = &self.file {
             diagnostic = diagnostic.with_file(file);
@@ -1675,7 +1690,7 @@ impl Refusal {
         if let Some(RefusalSpan::Bytes { start, end }) = self.span.as_ref()
             && start <= end
         {
-            diagnostic = diagnostic.with_span(radix::diagnostics::Span::new(*start, *end));
+            diagnostic = diagnostic.with_span(radix_diagnostics::Span::new(*start, *end));
         }
         diagnostic
     }
@@ -1821,7 +1836,7 @@ pub fn bundle(tier_documents: &[(Tier, String)]) -> Result<String, String> {
             if matches.next().is_some() {
                 return Err("prepared document has duplicate `+++ sexp air` sections".to_owned());
             }
-            radix::services::air_validation::validate(&section)?;
+            validate_air_document(&section)?;
         }
         sections.push((tier.spelling().to_owned(), section));
     }
@@ -1854,9 +1869,9 @@ impl Failure {
         }
     }
 
-    pub fn unsupported(diagnostic: &radix::diagnostics::Diagnostic) -> Self {
+    pub fn unsupported(diagnostic: &radix_diagnostics::Diagnostic) -> Self {
         Self {
-            message: radix::module::diagnostics::render_plain(diagnostic),
+            message: radix_diagnostics::render_plain(diagnostic),
             status: crate::exit_status::DATA_ERROR,
             rendered: true,
         }
@@ -1873,7 +1888,7 @@ impl Failure {
 
     /// Preserve a diagnostic's code, structured arguments, and message across host APIs
     /// that do not carry a loaded locale pack.
-    pub fn coded(diagnostic: &radix::diagnostics::Diagnostic) -> Self {
+    pub fn coded(diagnostic: &radix_diagnostics::Diagnostic) -> Self {
         Self {
             message: radix_codegen_shared::emitter_operation::schema_diagnostic_text(diagnostic),
             status: crate::exit_status::DATA_ERROR,
@@ -1943,7 +1958,7 @@ pub fn unsupported_emission(
     code: Option<i32>,
     stdout: &[u8],
     stderr: &[u8],
-) -> Option<radix::diagnostics::Diagnostic> {
+) -> Option<radix_diagnostics::Diagnostic> {
     if code != Some(2) || !stdout.is_empty() {
         return None;
     }

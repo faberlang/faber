@@ -420,7 +420,7 @@ radix-module	--lib	driver::tests::cli_codegen_tests::wasm_cli_program_routes_thr
 radix-mir-clif	--test link_and_run	packed_test::packed_image_object_recovers_count_mismatches
 radix-mir-clif	--test link_and_run	packed_test::packed_narrowing_and_lift_store_objects
 radix-mir-clif	--test link_and_run	packed_test::packed_transpose_object_traps_on_invalid_view
-radix-program	--lib	wasm_glue::tests::wasm_glue_seam_node_smoke
+radix-program	--lib	wasm_glue_test::wasm_glue_seam_node_smoke
 faber-emit-amd	--lib	amd::tests::amdgpu_ir_compiles_and_links_to_a_loadable_hsaco_with_kernel_descriptor
 faber-emit-amd	--lib	amd::tests::compile_to_code_object_removes_its_temp_directory
 faber-emit-amd	--lib	amd::tests::stub_device_libraries_are_linked_so_ocml_calls_resolve_in_the_code_object

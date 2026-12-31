@@ -25,6 +25,7 @@ mod diagnostic;
 mod edition;
 mod fix;
 mod registry;
+mod render_plain;
 mod span;
 mod spec;
 
@@ -53,6 +54,8 @@ pub use registry::{
     DEPRECATION_SPECS, DIAGNOSTIC_CODES, DiagnosticEntry, DiagnosticId, RETIRED_DIAGNOSTIC_CODES,
     diagnostics_in_group, is_flat_diagnostic_code, is_retired_code, lookup_by_code,
 };
+/// Packless plain-text diagnostic renderer shared with protocol and leaf crates.
+pub use render_plain::{render_plain, render_plain_with_interactive, retains_packless_prose};
 /// Source-buffer byte ranges; see `Span` for caller-maintained bounds and identity.
 pub use span::Span;
 /// Shared catalog metadata; phase-specific code mappings live in `radix-semantic`.

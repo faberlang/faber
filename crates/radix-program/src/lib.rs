@@ -51,8 +51,6 @@ mod mir_canonicalize;
 pub mod analyze;
 /// Inspectable package/output dependency plans and target-route admission.
 pub mod artifact_plan;
-/// Opt-in browser compute asset generation.
-pub mod browser_compute;
 /// Read-only, non-mutating package dependency closure queries over direct dependency facts.
 pub mod dependency_closure;
 /// Resolve source package entrypoints and derive output build layouts from explicit paths.
@@ -115,8 +113,14 @@ pub mod test_source_filter;
 #[cfg(test)]
 /// Package fixtures and analysis seams shared by this crate's focused tests.
 pub(crate) mod test_support;
-/// Validate Wasm imports and generate browser application glue.
-pub mod wasm_glue;
+
+#[cfg(test)]
+#[path = "browser_compute_vox_proof_test.rs"]
+mod browser_compute_vox_proof_test;
+
+#[cfg(test)]
+#[path = "wasm_glue_test.rs"]
+mod wasm_glue_test;
 
 /// Manifest filename shared by discovery and package-relative probes.
 pub(crate) const MANIFEST_FILE: &str = "faber.toml";

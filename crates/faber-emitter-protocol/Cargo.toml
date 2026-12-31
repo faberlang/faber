@@ -11,9 +11,11 @@ workspace = true
 
 [dependencies]
 faber-emitter-api = { path = "../faber-emitter-api" }
-radix = { path = "../radix", default-features = false }
+radix-air-nodes = { path = "../radix-air-nodes", optional = true }
 radix-codegen-shared = { path = "../radix-codegen-shared" }
+radix-diagnostics = { path = "../radix-diagnostics" }
 radix-hir-fhir = { path = "../radix-hir-fhir" }
+radix-lexer = { path = "../radix-lexer" }
 radix-mir = { path = "../radix-mir" }
 radix-lir = { path = "../radix-lir", optional = true }
 radix-kir = { path = "../radix-kir", optional = true }
@@ -22,8 +24,8 @@ serde_json = "1"
 
 [features]
 default = []
-hir-fhir = ["radix/hir-fhir"]
-device = ["radix/device"]
+hir-fhir = []
+device = ["dep:radix-air-nodes"]
 run = []
-lir = ["radix/lir", "dep:radix-lir"]
+lir = ["dep:radix-lir"]
 kir = ["dep:radix-kir"]

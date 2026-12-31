@@ -67,7 +67,7 @@ zone_latin_string_literals_public = 574
 # Lowered by 1 when `lower_loop_expr` and its `"loop expression with non-vacuum result"` message were removed.
 # Raised by 4 (0 public) for the `pagina` library provider name in
 # `crates/faber/src/package/product/controllers.rs` diagnostics and
-# `crates/radix-program/src/browser_compute.rs` closed browser seam host.
+# `crates/radix-browser-compute/src/browser_compute.rs` closed browser seam host.
 # Lowered when `radix-hir-c` moved out to external `faber-emit-c`.
 # Lowered when `radix-hir-ts` moved out to external `faber-emit-ts`.
 # Lowered when `radix-hir-go` moved out to external `faber-emit-go`.

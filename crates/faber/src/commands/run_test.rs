@@ -213,8 +213,8 @@ fn route_selection_reference_flag_selects_the_reference_route() {
         DeviceSelection::Cpu.kernel_lowering()
     );
     assert_eq!(
-        selection.kernel_policy(),
-        DeviceSelection::Cpu.kernel_policy()
+        radix::program::mir::selection_kernel_policy(selection),
+        radix::program::mir::selection_kernel_policy(DeviceSelection::Cpu)
     );
 
     let manifest_dir = temp_dir("device-reference-manifest");

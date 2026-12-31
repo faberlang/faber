@@ -1,8 +1,14 @@
 //! Thin package-MIR wrapper around `faber_device_runtime::device_kernels`.
 
 pub use faber_device_runtime::device_kernels::{
-    determinism, emit_ptx_lowered, print, printed_text, render, render_printed,
+    determinism as determinism_for_flag, emit_ptx_lowered, print, printed_text, render,
+    render_printed,
 };
+
+/// Map compiler config determinism setting to KIR determinism mode.
+pub fn determinism(config: &radix::module::Config) -> radix_kir::Determinism {
+    determinism_for_flag(config.deterministic_kernels)
+}
 
 /// Inspect every kernel on every built-in KIR target, without executing it.
 ///

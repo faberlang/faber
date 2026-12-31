@@ -776,7 +776,7 @@ impl ModuleSink {
 pub fn kir_row_units(
     units: &[radix_kir_lower::KernelUnit],
     emissions: &std::collections::BTreeMap<String, radix_kir_lower::KernelEmission>,
-    types: &radix::module::semantic::TypeTable,
+    types: &radix_types::TypeTable,
     functions: &[radix_mir::MirFunction],
     metadata: &radix_mir::device::MirDeviceFunctionMetadataMap,
     determinism: radix_kir::Determinism,
@@ -883,7 +883,7 @@ pub fn kir_row_units(
 pub fn kir_rope_units(
     units: &[radix_kir_lower::KernelUnit],
     emissions: &std::collections::BTreeMap<String, radix_kir_lower::KernelEmission>,
-    types: &radix::module::semantic::TypeTable,
+    types: &radix_types::TypeTable,
     metadata: &radix_mir::device::MirDeviceFunctionMetadataMap,
     determinism: radix_kir::Determinism,
     device: (DeviceClass, DeviceCapabilities),
@@ -992,7 +992,7 @@ pub fn kir_rope_units(
 pub fn kir_crux_entropia_units(
     units: &[radix_kir_lower::KernelUnit],
     emissions: &std::collections::BTreeMap<String, radix_kir_lower::KernelEmission>,
-    types: &radix::module::semantic::TypeTable,
+    types: &radix_types::TypeTable,
     metadata: &radix_mir::device::MirDeviceFunctionMetadataMap,
     determinism: radix_kir::Determinism,
     device: (DeviceClass, DeviceCapabilities),
@@ -1131,7 +1131,7 @@ pub fn kir_crux_entropia_units(
 pub fn kir_gather_units(
     units: &[radix_kir_lower::KernelUnit],
     emissions: &std::collections::BTreeMap<String, radix_kir_lower::KernelEmission>,
-    types: &radix::module::semantic::TypeTable,
+    types: &radix_types::TypeTable,
     metadata: &radix_mir::device::MirDeviceFunctionMetadataMap,
     determinism: radix_kir::Determinism,
     device: (DeviceClass, DeviceCapabilities),
@@ -1301,7 +1301,7 @@ fn gather_site(
 pub fn kir_scatter_add_units(
     units: &[radix_kir_lower::KernelUnit],
     emissions: &std::collections::BTreeMap<String, radix_kir_lower::KernelEmission>,
-    types: &radix::module::semantic::TypeTable,
+    types: &radix_types::TypeTable,
     metadata: &radix_mir::device::MirDeviceFunctionMetadataMap,
     determinism: radix_kir::Determinism,
     device: (DeviceClass, DeviceCapabilities),
@@ -1502,7 +1502,7 @@ fn indexed_bounds_site(
 pub(super) fn row_static_span(
     unit: &radix_kir_lower::KernelUnit,
     emissions: &std::collections::BTreeMap<String, radix_kir_lower::KernelEmission>,
-    types: &radix::module::semantic::TypeTable,
+    types: &radix_types::TypeTable,
     tier: radix_kir::KernelTier,
 ) -> Option<super::span_plan::StaticSpan> {
     let emission = emissions.get(&unit.entry)?;
@@ -1583,11 +1583,11 @@ pub use radix_kir_lower::profile_resources::{lane_resource_elems, resource_elems
 pub(super) fn restore_emission_types(
     entry: &str,
     emission: &radix_kir_lower::KernelEmission,
-) -> Result<Option<radix::module::semantic::TypeTable>, String> {
+) -> Result<Option<radix_types::TypeTable>, String> {
     emission
         .types
         .clone()
-        .map(radix::module::semantic::TypeTable::from_snapshot)
+        .map(radix_types::TypeTable::from_snapshot)
         .transpose()
         .map_err(|error| format!("kernel `{entry}` type table: {error}"))
 }
@@ -1770,7 +1770,7 @@ pub(super) fn printer_built(target: &Target) -> bool {
 pub fn row_wire_records(
     units: &[radix_kir_lower::KernelUnit],
     emissions: &std::collections::BTreeMap<String, radix_kir_lower::KernelEmission>,
-    types: &radix::module::semantic::TypeTable,
+    types: &radix_types::TypeTable,
     metadata: &radix_mir::device::MirDeviceFunctionMetadataMap,
 ) -> Result<Vec<radix_mir_fmir::schema::WireKirKernel>, String> {
     use radix_kir_lower::CollectionKernelPlan;

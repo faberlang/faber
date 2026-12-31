@@ -4,7 +4,7 @@
 //! implementation of the runtime ABI; this module refuses imports it cannot provide.
 
 use crate::browser_compute::BROWSER_HOST;
-use radix_module::diagnostics::{Diagnostic, DiagnosticId};
+use radix_diagnostics::{Diagnostic, DiagnosticId};
 use wasmparser::{ExternalKind, Parser, Payload, TypeRef, ValType, Validator};
 
 fn unresolved(module: &str, field: &str) -> Diagnostic {
@@ -24,7 +24,8 @@ fn invalid(detail: impl std::fmt::Display) -> Diagnostic {
 // Read exact method declarations from the embedded runtime object, not arbitrary
 // occurrences of the name in comments or code. This makes host additions available
 // without maintaining a second, independently drifting list of runtime rows.
-fn runtime_row(name: &str) -> bool {
+#[doc(hidden)]
+pub fn runtime_row(name: &str) -> bool {
     let Some((_, host)) = BROWSER_HOST.split_once("  const rtV1 = {") else {
         return false;
     };
@@ -242,7 +243,3 @@ export function browserSeams(browser = globalThis) {
   };
 }
 "#;
-
-#[cfg(test)]
-#[path = "wasm_glue_test.rs"]
-mod tests;

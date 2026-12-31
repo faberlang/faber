@@ -1,18 +1,18 @@
 //! Runtime consumers of device-program construction: source diagnostics and Metal admission.
 
-use radix::module::diagnostics::{Diagnostic, DiagnosticArg};
+use radix_diagnostics::{Diagnostic, DiagnosticArg};
 pub use radix_kir_lower::kir_build::program::{
     device_program_with_emissions, device_program_with_scoped_emissions,
 };
 use radix_mir::MirFunctionId;
 
 #[cfg(test)]
-use radix::module::lexer::Interner;
-#[cfg(test)]
 use radix_kir_lower::{
     device_program::{DeviceProgram, DeviceProgramBuildOptions},
     device_semantics::DeviceSemantics,
 };
+#[cfg(test)]
+use radix_lexer::Interner;
 #[cfg(test)]
 use radix_mir::{
     MirIntrinsic, MirStatementKind, ValidatedMir, device::MirDeviceFunctionMetadataMap,
@@ -101,7 +101,7 @@ pub fn attach_dependency_cycle_locations(diagnostics: &mut [Diagnostic], entry: 
     };
     for diagnostic in diagnostics.iter_mut() {
         if diagnostic.diagnostic_id()
-            != Some(radix::module::diagnostics::DiagnosticId::DeviceDependencyCycle)
+            != Some(radix_diagnostics::DiagnosticId::DeviceDependencyCycle)
             && diagnostic.issue() != Some("device_dependency_cycle")
         {
             continue;
@@ -127,12 +127,12 @@ pub fn attach_dependency_cycle_locations(diagnostics: &mut [Diagnostic], entry: 
             if primary {
                 // The writer side becomes the diagnostic's primary location;
                 // the reader side only gains its `reader_at` line arg below.
-                let span = radix::lexer::Span::new(start, end);
+                let span = radix_lexer::Span::new(start, end);
                 *diagnostic = diagnostic
                     .clone()
                     .with_source_context(&display, &source, span);
             }
-            let line = radix::diagnostics::offset_to_line(&source, start as usize);
+            let line = radix_diagnostics::offset_to_line(&source, start as usize);
             diagnostic
                 .args
                 .push(DiagnosticArg::new(at_name, format!("{display}:{line}")));
@@ -146,10 +146,64 @@ pub fn attach_dependency_cycle_locations(diagnostics: &mut [Diagnostic], entry: 
 /// it keeps the raw text and uses zero offset, as does a source with no frontmatter.
 fn read_entry_source(entry: &std::path::Path) -> Option<(String, u32)> {
     let raw = std::fs::read_to_string(entry).ok()?;
-    let offset = radix::module::driver::peel_raw_source(&entry.display().to_string(), &raw)
-        .ok()
-        .map_or(0, |peeled| peeled.body_byte_offset);
+    let offset = frontmatter_body_byte_offset(&raw);
     Some((raw, offset))
+}
+
+/// Compute the byte offset where the Faber body begins after an optional shebang and `+++`
+/// frontmatter/section headers, matching `radix_module::driver::split_frontmatter`.
+fn frontmatter_body_byte_offset(raw: &str) -> u32 {
+    let mut offset = 0usize;
+    if let Some(after_shebang) = raw.strip_prefix("#!") {
+        let Some(nl) = after_shebang.find('\n') else {
+            return u32::try_from(raw.len()).unwrap_or(0);
+        };
+        offset = 2 + nl + 1;
+    }
+    let rest = &raw[offset..];
+    let first_line_end = rest.find('\n').unwrap_or(rest.len());
+    let first_line = rest[..first_line_end].trim_end_matches('\r');
+    let after_first = offset + first_line_end + usize::from(first_line_end < rest.len());
+
+    if first_line == "+++ faber" {
+        return u32::try_from(after_first).unwrap_or(0);
+    }
+
+    if first_line == "+++" {
+        let mut cursor = after_first;
+        while cursor < raw.len() {
+            let slice = &raw[cursor..];
+            let line_end = slice.find('\n').unwrap_or(slice.len());
+            let line = slice[..line_end].trim_end_matches('\r');
+            cursor += line_end + usize::from(line_end < slice.len());
+            if line == "+++" {
+                return u32::try_from(cursor).unwrap_or(0);
+            }
+        }
+        return u32::try_from(offset).unwrap_or(0);
+    }
+
+    // Section-first files (including optional leading blank lines before the first `+++ ...`
+    // marker) place the program body right after the `+++ faber` section header.
+    let mut cursor = offset;
+    let mut saw_section = false;
+    while cursor < raw.len() {
+        let slice = &raw[cursor..];
+        let line_end = slice.find('\n').unwrap_or(slice.len());
+        let line = slice[..line_end].trim_end_matches('\r');
+        cursor += line_end + usize::from(line_end < slice.len());
+        if line == "+++ faber" {
+            return u32::try_from(cursor).unwrap_or(0);
+        }
+        if line.starts_with("+++ ") {
+            saw_section = true;
+            continue;
+        }
+        if !saw_section && !line.trim().is_empty() {
+            return u32::try_from(offset).unwrap_or(0);
+        }
+    }
+    u32::try_from(offset).unwrap_or(0)
 }
 
 /// Issue spelling embedded in the reason for a kernel refused by inferred target requirements.
@@ -167,11 +221,12 @@ pub const TARGET_REQUIREMENTS_ISSUE: &str = "kernel_target_requirements_not_met"
 /// `d64`, …) so the refusal is by name and never a silent narrowing; the refusal stays a
 /// per-target fact. Reason strings include `TARGET_REQUIREMENTS_ISSUE`; callers apply them
 /// before emission as omissions or package-build rejections. No I/O occurs.
-pub fn metal_refused_kernels(
-    lowered: &radix::module::mir::LoweredMirUnit<'_>,
+pub fn metal_refused_kernels<'b, 'a: 'b>(
+    lowered: impl Into<radix_mir::device::MirDeviceUnitView<'b, 'a>>,
 ) -> Vec<(MirFunctionId, String)> {
+    let lowered = lowered.into();
     radix_mir::device::functions_refused_by(
-        &lowered.device_function_metadata,
+        lowered.device_function_metadata,
         radix_mir::device::MirDeviceBackend::Metal,
     )
     .into_iter()
@@ -225,7 +280,7 @@ pub fn width_refusal_location(
     if (start as usize) > source.len() {
         return None;
     }
-    let line = radix::diagnostics::offset_to_line(&source, start as usize);
+    let line = radix_diagnostics::offset_to_line(&source, start as usize);
     Some(format!("{}:{}", entry.display(), line))
 }
 
@@ -236,3 +291,7 @@ mod tests;
 #[cfg(test)]
 #[path = "dependency_cycle_test.rs"]
 mod cycle_tests;
+
+#[cfg(test)]
+#[path = "program_test.rs"]
+mod program_tests;

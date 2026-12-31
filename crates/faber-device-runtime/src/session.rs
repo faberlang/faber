@@ -4,8 +4,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use radix::module::diagnostics::Diagnostic;
-use radix::program::mir::{DeviceSelection, mir_diag};
+use radix_diagnostics::{Diagnostic, DiagnosticId};
+use radix_types::DeviceSelection;
+
+/// Construct a file-scoped package error for MIR/device callers.
+#[must_use]
+pub fn mir_diag(path: &Path, message: impl Into<String>) -> Diagnostic {
+    Diagnostic::from_id_bridged_with_message(DiagnosticId::PackageBuildFailed, message)
+        .with_file(path.display().to_string())
+}
 
 pub use crate::radix_device_core::registry::DeviceRegistry;
 
@@ -232,10 +239,11 @@ pub fn add_stage_sources<'a, S>(
 
 /// Follow host calls and the compiler-generated device entries they select.
 #[cfg(feature = "mir-clif")]
-pub fn reachable_device_functions(
-    lowered: &radix::module::mir::LoweredMirUnit<'_>,
+pub fn reachable_device_functions<'b, 'a: 'b>(
+    lowered: impl Into<radix_mir::device::MirDeviceUnitView<'b, 'a>>,
     entries: &[radix_mir::MirFunctionId],
 ) -> std::collections::HashSet<radix_mir::MirFunctionId> {
+    let lowered = lowered.into();
     let program = lowered.validated.program();
     let mut reached: std::collections::HashSet<_> = entries.iter().copied().collect();
     loop {
@@ -244,7 +252,7 @@ pub fn reachable_device_functions(
         reached.extend(radix_mir_clif::capability::device_reachable_from_entries(
             program, &roots,
         ));
-        for (variant, row) in &lowered.device_function_metadata {
+        for (variant, row) in lowered.device_function_metadata {
             if row.origin == radix_mir::MirFunctionOrigin::InferredKernelEntry
                 && reached.contains(&row.identity.parent)
             {
@@ -265,17 +273,19 @@ pub fn reachable_device_functions(
 }
 
 /// The admission refusal of every reachable kernel a Metal, CUDA, AMD or CPU session cannot launch.
-pub fn kir_only_kernel_refusals(
+pub fn kir_only_kernel_refusals<'b, 'a: 'b>(
     input: &Path,
-    #[cfg_attr(not(feature = "mir-clif"), allow(unused_variables))]
-    lowered: &radix::module::mir::LoweredMirUnit<'_>,
-    validated: &radix::module::mir::ValidatedMir<'_>,
-    interner: &radix::module::lexer::Interner,
+    #[cfg_attr(not(feature = "mir-clif"), allow(unused_variables))] lowered: impl Into<
+        radix_mir::device::MirDeviceUnitView<'b, 'a>,
+    >,
+    validated: &radix_mir::ValidatedMir<'_>,
+    interner: &radix_lexer::Interner,
     refused: &BTreeMap<radix_mir::MirFunctionId, String>,
     #[cfg_attr(not(feature = "mir-clif"), allow(unused_variables))] entries: Option<
         &[radix_mir::MirFunctionId],
     >,
 ) -> Vec<Diagnostic> {
+    let lowered = lowered.into();
     if refused.is_empty() {
         return Vec::new();
     }
@@ -301,7 +311,7 @@ pub fn kir_only_kernel_refusals(
                     )
                     .into_iter()
                     .collect();
-                for (variant, row) in &lowered.device_function_metadata {
+                for (variant, row) in lowered.device_function_metadata {
                     if row.origin == radix_mir::MirFunctionOrigin::InferredKernelEntry
                         && reached.contains(&row.identity.parent)
                     {

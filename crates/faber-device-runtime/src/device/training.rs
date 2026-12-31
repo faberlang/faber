@@ -168,7 +168,7 @@ struct CompanionCalls {
 /// `None`. The returned `DefId` belongs to this package, not a source-independent global namespace.
 fn callee_definition_source(
     callee: &MirCallee,
-    program: &radix::module::mir::MirProgram,
+    program: &radix_mir::MirProgram,
 ) -> Option<DefId> {
     match callee {
         MirCallee::Definition { source, .. } => Some(*source),
@@ -189,7 +189,7 @@ fn callee_definition_source(
 /// a plain temp destination. Missing pieces do not emit diagnostics.
 fn companion_calls(
     entry: &MirFunction,
-    program: &radix::module::mir::MirProgram,
+    program: &radix_mir::MirProgram,
     companions: &radix_mir::device::MirCompanionMap,
     reachable: &BTreeMap<radix_mir::MirBlockId, FlowTrace>,
 ) -> CompanionCalls {
@@ -550,7 +550,7 @@ fn refuse_record_gradient_slots(
             let (_, payload) = types.peel_access_marker(selected.ty);
             if matches!(types.get(payload), Type::Record(_)) {
                 return Err(vec![Diagnostic::from_id_bridged_with_message(
-                    radix::module::diagnostics::DiagnosticId::TrainingRecordGradientSlotNotYet,
+                    radix_diagnostics::DiagnosticId::TrainingRecordGradientSlotNotYet,
                     format!(
                         "device program record gradient slot: companion DefId({}) selects primal parameter DefId({}) whose gradient slot is a record aggregate; the device constructor allocates one buffer per tensor leaf and has no record gradient ABI yet, so run this training shape on the host or CPU route",
                         companion.companion.0, selected.param.0
@@ -570,7 +570,7 @@ fn refuse_record_gradient_slots(
 /// Returns calls in traversal order and a destination-temp-to-function map (later entries win).
 fn entry_step_calls(
     entry: &MirFunction,
-    program: &radix::module::mir::MirProgram,
+    program: &radix_mir::MirProgram,
     companions: &radix_mir::device::MirCompanionMap,
     validated: &ValidatedMir<'_>,
     flow: &BTreeMap<radix_mir::MirBlockId, FlowTrace>,
@@ -661,7 +661,7 @@ fn entry_step_calls(
 /// Returns the first failure as a device descriptor diagnostic batch. Empty input succeeds.
 fn verify_step_writes(
     trainable: &[TrainableParam],
-    program: &radix::module::mir::MirProgram,
+    program: &radix_mir::MirProgram,
 ) -> Result<(), Vec<Diagnostic>> {
     for param in trainable {
         let step_function = program

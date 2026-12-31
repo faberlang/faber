@@ -686,7 +686,6 @@ dependencies = [
  "radix-hir-faber",
  "radix-hir-fhir",
  "radix-kir",
- "radix-kir-clif",
  "radix-kir-lower",
  "radix-lexer",
  "radix-lir",
@@ -712,7 +711,6 @@ dependencies = [
  "tar",
  "tempfile",
  "toml",
- "unicode-ident",
  "wasmparser 0.261.0",
  "zip",
  "zstd",
@@ -799,14 +797,13 @@ dependencies = [
  "radix-device-cpu",
  "radix-device-cuda",
  "radix-device-metal",
+ "radix-diagnostics",
  "radix-hir",
- "radix-hir-fhir",
  "radix-kir",
  "radix-kir-clif",
  "radix-kir-lower",
  "radix-kir-oracle",
  "radix-lexer",
- "radix-lir",
  "radix-mir",
  "radix-mir-clif",
  "radix-mir-fmir",
@@ -1045,10 +1042,12 @@ name = "faber-emitter-protocol"
 version = "1.38.0"
 dependencies = [
  "faber-emitter-api",
- "radix",
+ "radix-air-nodes",
  "radix-codegen-shared",
+ "radix-diagnostics",
  "radix-hir-fhir",
  "radix-kir",
+ "radix-lexer",
  "radix-lir",
  "radix-mir",
  "serde",
@@ -1761,6 +1760,9 @@ name = "proba"
 version = "0.1.0"
 dependencies = [
  "radix",
+ "radix-hir",
+ "radix-lexer",
+ "radix-syntax",
 ]
 
 [[package]]
@@ -1833,6 +1835,7 @@ name = "radix"
 version = "0.84.0"
 dependencies = [
  "faber",
+ "radix-browser-compute",
  "radix-kir",
  "radix-module",
  "radix-program",
@@ -1922,7 +1925,17 @@ dependencies = [
  "radix-amd",
  "radix-kir",
  "radix-kir-llvm",
- "radix-kir-math",
+]
+
+[[package]]
+name = "radix-browser-compute"
+version = "0.1.0"
+dependencies = [
+ "radix-diagnostics",
+ "serde_json",
+ "tempfile",
+ "wasmparser 0.261.0",
+ "wat",
 ]
 
 [[package]]
@@ -2104,7 +2117,6 @@ name = "radix-kir"
 version = "0.84.0"
 dependencies = [
  "radix-syntax",
- "radix-types",
  "serde",
  "serde_json",
  "stacker",
@@ -2118,7 +2130,6 @@ dependencies = [
  "cranelift-frontend",
  "cranelift-jit",
  "cranelift-module",
- "cranelift-native",
  "radix-clif-shared",
  "radix-kir",
  "radix-kir-lower",
@@ -2278,7 +2289,6 @@ dependencies = [
  "handroll",
  "radix-clif-shared",
  "radix-hir",
- "radix-kir",
  "radix-kir-lower",
  "radix-kir-math",
  "radix-kir-oracle",
@@ -2397,7 +2407,6 @@ dependencies = [
  "toml",
  "unicode-ident",
  "unicode-normalization",
- "wait-timeout",
 ]
 
 [[package]]
@@ -2420,6 +2429,7 @@ dependencies = [
  "handroll",
  "postcard",
  "proba",
+ "radix-browser-compute",
  "radix-codegen-shared",
  "radix-hir",
  "radix-hir-fhir",

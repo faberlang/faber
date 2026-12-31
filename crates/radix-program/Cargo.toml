@@ -22,7 +22,6 @@ radix-codegen-shared = { path = "../radix-codegen-shared" }
 # with the same serde derive surface faber's product view uses.
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1"
-wasmparser = "0.261"
 toml = "1.1.2"
 # RP5: the moved package-MIR/FMIR subset consumes the FMIR codec and schema
 # types directly (image construction/loading, route decisions, test support).
@@ -55,7 +54,9 @@ zstd = { version = "0.13", default-features = false }
 radix-hir-fhir = { path = "../radix-hir-fhir", optional = true }
 
 [dev-dependencies]
+radix-browser-compute = { path = "../radix-browser-compute" }
 radix-hir = { path = "../radix-hir" }
+wasmparser = "0.261"
 radix-hir-fhir = { path = "../radix-hir-fhir" }
 radix-kir = { path = "../radix-kir" }
 radix-kir-lower = { path = "../radix-kir-lower" }
@@ -97,7 +98,7 @@ package-mir = [
     "dep:radix-mir-values",
 ]
 hir-faber = ["radix-module/hir-faber"]
-hir-fhir = ["radix-module/hir-fhir", "dep:radix-hir-fhir", "dep:radix-mir-lower"]
+hir-fhir = ["radix-module/hir-fhir", "dep:radix-hir-fhir"]
 mir-fmir = ["package-mir", "radix-module/mir-fmir"]
 mir-metal = ["radix-module/mir-metal"]
 mir-clif = ["package-mir", "radix-module/mir-clif", "dep:radix-mir-clif", "dep:radix-mir-values"]

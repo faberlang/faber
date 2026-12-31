@@ -9,6 +9,7 @@ license = "MIT OR Apache-2.0"
 pedantic = { level = "deny", priority = -1 }
 
 [dependencies]
+radix-browser-compute = { path = "../radix-browser-compute" }
 radix-kir = { path = "../radix-kir", optional = true }
 radix-module = { path = "../radix-module", default-features = false }
 radix-program = { path = "../radix-program", default-features = false }

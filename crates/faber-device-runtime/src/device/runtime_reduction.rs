@@ -8,9 +8,9 @@
 //! resource order and the call's bound shapes; it performs no I/O and launches
 //! nothing.
 
-use radix::module::lexer::Span;
 use radix_kir_lower::device_program::KernelUnit;
 use radix_kir_lower::kernel_plan::ReductionPlan;
+use radix_lexer::Span;
 use radix_mir::abi::MirKernelResourceAccess;
 
 use super::{E_INVALID_ARGS, missing_fact};

@@ -19,11 +19,11 @@
 //! file access or process execution. CPU execution uses the same codec as the
 //! session dispatcher's upload/readback paths.
 
-use radix::module::hir::DefId;
-use radix::module::semantic::{Type, TypeTable};
+use radix_hir::DefId;
 use radix_mir::{MAX_STRUCT_LAYOUT_BYTES, MirDeviceViewElement, MirScalarLayout, MirStructLayout};
 use radix_mir_values::Value;
 use radix_mir_values::dense::{DenseCell, DenseKind, RecordLayout};
+use radix_types::{Type, TypeTable};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -344,7 +344,11 @@ impl UnsupportedElement {
 
 /// Append the shared not-yet suffix to a stable refusal reason, once.
 fn not_yet_reason(reason: &str) -> String {
-    radix_codegen_shared::not_yet_issue(reason)
+    if reason.ends_with("_not_yet") {
+        reason.to_owned()
+    } else {
+        format!("{reason}_not_yet")
+    }
 }
 
 impl ElementKind {
@@ -742,7 +746,7 @@ pub fn genus_scalar_kind(scalar: MirScalarLayout) -> Option<ScalarKind> {
 pub fn pack_genus(
     value: &Value,
     layout: &MirStructLayout,
-    interner: &radix::module::lexer::Interner,
+    interner: &radix_lexer::Interner,
 ) -> Result<Vec<u8>, String> {
     pack_genus_expected(value, layout, interner, None)
 }
@@ -750,7 +754,7 @@ pub fn pack_genus(
 fn pack_genus_expected(
     value: &Value,
     layout: &MirStructLayout,
-    interner: &radix::module::lexer::Interner,
+    interner: &radix_lexer::Interner,
     expected_def: Option<DefId>,
 ) -> Result<Vec<u8>, String> {
     let Value::Struct(def, fields) = value else {
@@ -929,7 +933,7 @@ pub fn unpack_genus(
     bytes: &[u8],
     layout: &MirStructLayout,
     def: DefId,
-    interner: &radix::module::lexer::Interner,
+    interner: &radix_lexer::Interner,
 ) -> Result<Value, String> {
     unpack_genus_expected(bytes, layout, def, interner)
 }
@@ -938,7 +942,7 @@ fn unpack_genus_expected(
     bytes: &[u8],
     layout: &MirStructLayout,
     def: DefId,
-    interner: &radix::module::lexer::Interner,
+    interner: &radix_lexer::Interner,
 ) -> Result<Value, String> {
     if bytes.len() != layout.size as usize {
         return Err(format!(

@@ -25,7 +25,7 @@
 //! external compilers, and session execution has device and host effects. Feature availability,
 //! target admission, and executable device support are separate checks.
 
-use radix::module::diagnostics::Diagnostic;
+use radix_diagnostics::Diagnostic;
 use radix_kir_lower::device_program::{
     BufferId, BufferIdentity, BufferLifetime, BufferRole, BufferVersion, DeviceProgram,
     DeviceProgramLifetime, DeviceResource, LaunchId,
@@ -63,7 +63,7 @@ use std::collections::BTreeMap;
 /// diagnostic so a fixture can assert the rejection without a launch.
 fn boundary_abi_diag(class: &'static str, message: impl Into<String>) -> Diagnostic {
     Diagnostic::from_id_bridged_with_message(
-        radix::module::diagnostics::DiagnosticId::DeviceBoundaryAbiViolation,
+        radix_diagnostics::DiagnosticId::DeviceBoundaryAbiViolation,
         format!("boundary call ABI: {}", message.into()),
     )
     .with_arg("class", class)
@@ -236,13 +236,14 @@ pub use program::{
 /// Inherits shared-constructor consistency assertions; the MIR and separately supplied interner
 /// must describe the same snapshot.
 #[allow(dead_code)] // seam kept for the NGAB1 host-partition tests/consumers
-pub fn host_partition_for_lowered(
-    lowered: &radix::module::mir::LoweredMirUnit<'_>,
+pub fn host_partition_for_lowered<'b, 'a: 'b>(
+    lowered: impl Into<radix_mir::device::MirDeviceUnitView<'b, 'a>>,
 ) -> Result<Option<radix_kir_lower::HostPartition>, Vec<Diagnostic>> {
+    let lowered = lowered.into();
     use radix_kir_lower::host_partition::HostPartitionError;
     match radix_kir_lower::host_partition::derive_host_partition(
-        &lowered.validated,
-        &lowered.interner,
+        lowered.validated,
+        lowered.interner,
     ) {
         Ok(partition) if partition.has_device() => Ok(Some(partition)),
         Ok(_) => Ok(None),
