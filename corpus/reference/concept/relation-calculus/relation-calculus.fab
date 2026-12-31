@@ -1,0 +1,315 @@
++++ toml
+term = "relation-calculus"
+kind = "concept"
+category = "type"
+grammar = ["spatium_decl", "space_expr", "punctum_type"]
+summary = "Bounded finite binary relation calculus oracle: converse, pointwise ops, pairs, fibers, composition, placement, and directed graph."
+locale = "en"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+space A {
+    axis unsigned i ∈ 0 ‥ 3
+}
+
+space B {
+    axis unsigned j ∈ 0 ‥ 2
+}
+
+space C {
+    axis unsigned k ∈ 0 ‥ 4
+}
+
+space Empty {
+    axis unsigned e ∈ 0 ‥ 0
+}
+
+space Rel = A ↔ B
+
+space Rev = B ↔ A
+
+space Right = B ↔ C
+
+space Comp = A ↔ C
+
+space CurriedOracle = A → (B → Bit)
+
+space LeftEmpty = Empty ↔ A
+
+space RightEmpty = A ↔ Empty
+
+space SelfA = A ↔ A
+
+space Node {
+    axis unsigned id ∈ [0, 2, 5]
+}
+
+space Edge = Node ↔ Node
+
+space Task {
+    axis unsigned id ∈ 0 ‥ 3
+}
+
+space Slot {
+    axis unsigned id ∈ 0 ‥ 2
+}
+
+space Placement = Task ↔ Slot
+
+space Worker {
+    axis unsigned team ∈ exclusive 4
+    axis unsigned slot ∈ exclusive 8
+}
+
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+
+    with sender.team ≡ receiver.team
+    without sender.slot ≡ receiver.slot
+}
+
+space WorkerRel = Worker ↔ Worker
+
+fn bit_at(inf value, inf pos) → bool {
+    mut inf rem ← value
+
+    for range 0 ‥ pos {
+        rem ← rem / 2
+    }
+
+    return rem % 2 ≡ 1
+}
+
+fn oracle_compose_bit(inf r_ord, inf s_ord, inf i, inf l) → bool {
+    for range 0 ‥ 2 let j {
+        let inf r_pos ← 5 - (i * 2 + j)
+        let inf s_pos ← 7 - (j * 4 + l)
+
+        if bit_at(r_ord, r_pos) and bit_at(s_ord, s_pos) {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn oracle_compose(inf r_ord, inf s_ord) → inf {
+    mut inf out ← 0
+
+    for range 0 ‥ 3 let i {
+        for range 0 ‥ 4 let l {
+            out ← out * 2
+
+            if oracle_compose_bit(r_ord, s_ord, i, l) {
+                out ↑
+            }
+        }
+    }
+
+    return out
+}
+
+fn check_relation_oracle_entry(inf ord) → void {
+    let point<Rel> r ← Rel[ord]
+    let point<CurriedOracle> curried ← CurriedOracle[ord]
+    let point<Rev> rt ← r.converse()
+    assert rt.converse() ≡ r
+    assert rt.converse().ordinal() ≡ ord
+
+    let _ ps ← r.pairs()
+    mut signed pair_idx ← 0
+    mut unsigned left_sum ← 0
+
+    for range 0 ‥ 3 let i {
+        let _ lf ← r.left_fiber(A[i])
+        left_sum ← left_sum + lf.length()
+
+        for range 0 ‥ 2 let j {
+            let inf k ← i * 2 + j
+            let bool exp ← bit_at(ord, 5 - k)
+            assert r(A[i], B[j]) ≡ exp
+            assert curried(A[i])(B[j]).value ≡ exp
+            assert rt(B[j], A[i]) ≡ exp
+
+            if exp {
+                assert ps[pair_idx].left.i ≡ i
+                assert ps[pair_idx].right.j ≡ j
+                pair_idx ← pair_idx + 1
+            }
+        }
+    }
+
+    mut unsigned right_sum ← 0
+
+    for range 0 ‥ 2 let j {
+        let _ rf ← r.right_fiber(B[j])
+        right_sum ← right_sum + rf.length()
+    }
+
+    assert ps.length() ≡ pair_idx ↦ unsigned ⊥ 0
+    assert left_sum ≡ ps.length()
+    assert right_sum ≡ ps.length()
+}
+
+fn verify_all_64() → unsigned {
+    assert A.length() * B.length() ≡ 6
+    assert Rel.length() ≡ 64
+    assert CurriedOracle.length() ≡ 64
+    assert Rev.length() ≡ 64
+
+    for range 0 ‥ 64 let ord {
+        check_relation_oracle_entry(ord)
+    }
+
+    return 64
+}
+
+fn verify_transpose_and_fiber() → unsigned {
+    let point<Rel> r ← Rel[38]
+    let point<Rev> rt ← r.converse()
+    assert rt.ordinal() ≡ 42
+    assert rt.converse().ordinal() ≡ 38
+
+    let _ ps ← r.pairs()
+    assert ps.length() ≡ 3
+    assert ps.length() ≺ A.length() * B.length()
+
+    let _ lf0 ← r.left_fiber(A[0])
+    assert lf0.length() ≡ 1
+    assert lf0[0].j ≡ 0
+
+    let _ rf0 ← r.right_fiber(B[0])
+    assert rf0.length() ≡ 2
+    assert rf0[0].i ≡ 0
+    assert rf0[1].i ≡ 2
+
+    let _ rf1 ← r.right_fiber(B[1])
+    assert rf1.length() ≡ 1
+    assert rf1[0].i ≡ 1
+    return rf0.length()
+}
+
+fn verify_pointwise() → void {
+    let point<Rel> r1 ← Rel[38]
+    let point<Rel> r2 ← Rel[27]
+    let point<Rel> empty ← Rel[0]
+    let point<Rel> full ← Rel[63]
+
+    let point<Rel> u ← r1.union(r2)
+    let point<Rel> inter ← r1.intersection(r2)
+    let point<Rel> diff ← r1.difference(r2)
+    assert u.ordinal() ≡ 63
+    assert inter.ordinal() ≡ 2
+    assert diff.ordinal() ≡ 36
+    assert r1.union(empty) ≡ r1
+    assert r1.intersection(empty) ≡ empty
+    assert r1.union(full) ≡ full
+    assert r1.intersection(full) ≡ r1
+    assert full.difference(u) ≡ full.difference(r1).intersection(full.difference(r2))
+    assert full.difference(inter) ≡ full.difference(r1).union(full.difference(r2))
+}
+
+fn verify_composition_case(inf r_ord, inf s_ord) → void {
+    let point<Rel> r ← Rel[r_ord]
+    let point<Right> s ← Right[s_ord]
+    let point<Comp> got ← r.compose(s)
+    let inf expected ← oracle_compose(r_ord, s_ord)
+    assert got.ordinal() ≡ expected
+
+    for range 0 ‥ 3 let i {
+        for range 0 ‥ 4 let l {
+            assert got(A[i], C[l]) ≡ bit_at(expected, 11 - (i * 4 + l))
+        }
+    }
+}
+
+fn verify_composition() → void {
+    assert Right.length() ≡ 256
+    assert Comp.length() ≡ 4096
+    verify_composition_case(0, 255)
+    verify_composition_case(38, 0)
+    verify_composition_case(38, 173)
+    verify_composition_case(63, 255)
+
+    assert LeftEmpty.length() ≡ 1
+    assert RightEmpty.length() ≡ 1
+    let point<SelfA> empty_mid ← RightEmpty[0].compose(LeftEmpty[0])
+    assert empty_mid.ordinal() ≡ 0
+    assert empty_mid.pairs().length() ≡ 0
+}
+
+fn verify_placement_and_graph() → unsigned {
+    let point<Placement> assign ← Placement[38]
+    assert assign.pairs().length() ≡ 3
+    assert Task.length() * Slot.length() ≡ 6
+    assert assign.right_fiber(Slot[0]).length() ≡ 2
+
+    let point<Edge> zero_self ← Edge[256]
+    assert zero_self(Node[0], Node[0])
+    assert ¬ zero_self(Node[0], Node[2])
+    assert zero_self.pairs().length() ≡ 1
+    assert zero_self.left_fiber(Node[0]).length() ≡ 1
+    assert zero_self.right_fiber(Node[0]).length() ≡ 1
+
+    let point<Edge> directed ← Edge[64]
+    assert directed(Node[0], Node[2])
+    assert ¬ directed(Node[2], Node[0])
+    assert Node[2].id ≡ 5
+    return zero_self.ordinal()
+}
+
+fn verify_worker_link_domains() → void {
+    assert Worker.length() ≡ 32
+    assert Link.capacity() ≡ 1024
+    assert Link.length() ≡ 224
+
+    let inf expected_rel ← 1 ⇐ 1024
+    assert WorkerRel.length() ≡ expected_rel
+
+    let point<Worker> w0 ← Worker[0]
+    let point<Worker> w1 ← Worker[1]
+    let inf self_bit ← 1 ⇐ 1023
+    let point<WorkerRel> self_edge ← WorkerRel[self_bit]
+    assert self_edge(w0, w0)
+    assert ¬ self_edge(w0, w1)
+}
+
+main {
+    let unsigned checked ← verify_all_64()
+    let unsigned fiber_len ← verify_transpose_and_fiber()
+    verify_pointwise()
+    verify_composition()
+    let unsigned zero_ord ← verify_placement_and_graph()
+    verify_worker_link_domains()
+    console.out ⇇ "§ § § § § § §\n"(checked, Rel[38].ordinal(), Rel[38].converse().ordinal(), fiber_len, Rel[38].pairs().length(), zero_ord, Link.length())
+}
+
++++ text stdout
+64 38 42 2 3 256 224

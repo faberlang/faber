@@ -1,0 +1,178 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "faber:console"
+
+spatium Sinistra {
+    axis insignatus i ∈ 0 ‥ 3
+}
+
+spatium Dextra {
+    axis insignatus j ∈ 0 ‥ 2
+}
+
+spatium Tertia {
+    axis insignatus k ∈ 0 ‥ 4
+}
+
+spatium Vacuum {
+    axis insignatus e ∈ 0 ‥ 0
+}
+
+spatium Rel = Sinistra ↔ Dextra
+
+spatium Rev = Dextra ↔ Sinistra
+
+spatium Iuncta = Dextra ↔ Tertia
+
+spatium Comp = Sinistra ↔ Tertia
+
+spatium VacSinistra = Vacuum ↔ Sinistra
+
+spatium VacDextra = Sinistra ↔ Vacuum
+
+spatium Sui = Sinistra ↔ Sinistra
+
+spatium Nodus {
+    axis insignatus id ∈ [0, 2, 5]
+}
+
+spatium Arcus = Nodus ↔ Nodus
+
+spatium Opus {
+    axis insignatus id ∈ 0 ‥ 3
+}
+
+spatium Sedes {
+    axis insignatus id ∈ 0 ‥ 2
+}
+
+spatium Collocatio = Opus ↔ Sedes
+
+spatium Opifex {
+    axis insignatus turma ∈ ante 4
+    axis insignatus locus ∈ ante 8
+}
+
+spatium Nexus {
+    axis punctum<Opifex> mittor ∈ Opifex
+    axis punctum<Opifex> receptor ∈ Opifex
+
+    cum mittor.turma ≡ receptor.turma
+    sine mittor.locus ≡ receptor.locus
+}
+
+spatium OpifexRel = Opifex ↔ Opifex
+
+functio proba_conversa_et_algebra() → insignatus {
+    sit punctum<Rel> a ← Rel[38]
+    sit punctum<Rel> b ← Rel[27]
+    sit punctum<Rev> rt ← a.conversa()
+    adfirma rt.ordinalis() ≡ 42
+    adfirma rt.conversa() ≡ a
+    adfirma a.unio(b).ordinalis() ≡ 63
+    adfirma a.intersectio(b).ordinalis() ≡ 2
+    adfirma a.differentia(b).ordinalis() ≡ 36
+    redde rt.ordinalis()
+}
+
+functio proba_paria_et_fibrae() → insignatus {
+    sit punctum<Rel> r ← Rel[38]
+    sit _ ps ← r.paria()
+    adfirma ps.longitudo() ≡ 3
+    adfirma ps.longitudo() ≺ Sinistra.longitudo() * Dextra.longitudo()
+    adfirma ps[0].left.i ≡ 0
+    adfirma ps[0].right.j ≡ 0
+    adfirma ps[1].left.i ≡ 1
+    adfirma ps[1].right.j ≡ 1
+    adfirma ps[2].left.i ≡ 2
+    adfirma ps[2].right.j ≡ 0
+
+    sit _ lf ← r.fibra_sinistra(Sinistra[0])
+    adfirma lf.longitudo() ≡ 1
+    adfirma lf[0].j ≡ 0
+
+    sit _ rf ← r.fibra_dextra(Dextra[0])
+    adfirma rf.longitudo() ≡ 2
+    adfirma rf[0].i ≡ 0
+    adfirma rf[1].i ≡ 2
+    redde rf.longitudo()
+}
+
+functio proba_compositio() → insignatus {
+    sit punctum<Rel> r ← Rel[38]
+    sit punctum<Iuncta> s ← Iuncta[173]
+    sit punctum<Comp> got ← r.compone(s)
+    adfirma got.ordinalis() ≡ 2778
+    adfirma got(Sinistra[0], Tertia[0])
+    adfirma ¬ got(Sinistra[0], Tertia[1])
+    adfirma got(Sinistra[1], Tertia[1])
+    adfirma got(Sinistra[2], Tertia[0])
+
+    adfirma VacSinistra.longitudo() ≡ 1
+    adfirma VacDextra.longitudo() ≡ 1
+    sit punctum<Sui> vac ← VacDextra[0].compone(VacSinistra[0])
+    adfirma vac.ordinalis() ≡ 0
+    adfirma vac.paria().longitudo() ≡ 0
+    redde got.ordinalis()
+}
+
+functio proba_collocatio_et_graphum() → insignatus {
+    sit punctum<Collocatio> assign ← Collocatio[38]
+    adfirma Opus.longitudo() * Sedes.longitudo() ≡ 6
+    adfirma assign.paria().longitudo() ≡ 3
+    adfirma assign.fibra_dextra(Sedes[0]).longitudo() ≡ 2
+
+    sit punctum<Arcus> zerum ← Arcus[256]
+    adfirma zerum(Nodus[0], Nodus[0])
+    adfirma ¬ zerum(Nodus[0], Nodus[2])
+    adfirma zerum.paria().longitudo() ≡ 1
+
+    sit inf sui_bit ← 1 ⇐ 1023
+    sit punctum<OpifexRel> sui_arcus ← OpifexRel[sui_bit]
+    adfirma Opifex.longitudo() ≡ 32
+    adfirma Nexus.capacitas() ≡ 1024
+    adfirma Nexus.longitudo() ≡ 224
+    sit inf exp_rel ← 1 ⇐ 1024
+    adfirma OpifexRel.longitudo() ≡ exp_rel
+    adfirma sui_arcus(Opifex[0], Opifex[0])
+    adfirma ¬ sui_arcus(Opifex[0], Opifex[1])
+    redde zerum.ordinalis()
+}
+
+incipit {
+    sit insignatus rt_ord ← proba_conversa_et_algebra()
+    sit insignatus rf_len ← proba_paria_et_fibrae()
+    sit insignatus comp_ord ← proba_compositio()
+    sit insignatus zero_ord ← proba_collocatio_et_graphum()
+    adfirma rt_ord ≡ 42
+    adfirma rf_len ≡ 2
+    adfirma comp_ord ≡ 2778
+    adfirma zero_ord ≡ 256
+    console.out ⇇ "§ § § § § §\n"(rt_ord, rf_len, comp_ord, zero_ord, Nexus.longitudo(), Nexus.capacitas())
+}
+
++++ text stdout
+42 2 2778 256 224 1024

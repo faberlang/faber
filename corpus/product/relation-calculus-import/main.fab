@@ -1,0 +1,99 @@
++++ toml
+[case]
+category = "package"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "./domain"
+import from "faber:console"
+
+fn verify_imported_calculus() → unsigned {
+    let point<domain.Rel> r ← domain.Rel[38]
+    let point<domain.Rel> other ← domain.Rel[27]
+    let point<domain.Rev> rt ← r.converse()
+    assert rt.ordinal() ≡ 42
+    assert rt.converse() ≡ r
+    assert r.union(other).ordinal() ≡ 63
+    assert r.intersection(other).ordinal() ≡ 2
+    assert r.difference(other).ordinal() ≡ 36
+
+    let _ ps ← r.pairs()
+    assert ps.length() ≡ 3
+    assert ps[0].left.i ≡ 0
+    assert ps[0].right.j ≡ 0
+    assert ps[1].left.i ≡ 1
+    assert ps[1].right.j ≡ 1
+    assert ps[2].left.i ≡ 2
+    assert ps[2].right.j ≡ 0
+
+    let _ rf0 ← r.right_fiber(domain.B[0])
+    assert rf0.length() ≡ 2
+    let _ lf1 ← r.left_fiber(domain.A[1])
+    assert lf1.length() ≡ 1
+
+    let point<domain.Right> s ← domain.Right[173]
+    let point<domain.Comp> comp ← r.compose(s)
+    assert comp(domain.A[0], domain.C[0])
+    assert ¬ comp(domain.A[0], domain.C[1])
+    assert comp(domain.A[1], domain.C[1])
+    assert comp(domain.A[2], domain.C[0])
+    return comp.ordinal()
+}
+
+fn verify_imported_placement_and_graph() → unsigned {
+    let point<domain.Placement> p ← domain.Placement[38]
+    assert domain.Task.length() * domain.Slot.length() ≡ 6
+    assert p.pairs().length() ≡ 3
+    assert p.right_fiber(domain.Slot[0]).length() ≡ 2
+
+    let point<domain.Edge> g ← domain.Edge[256]
+    assert g(domain.Node[0], domain.Node[0])
+    assert ¬ g(domain.Node[0], domain.Node[2])
+    assert g.pairs().length() ≡ 1
+    return g.ordinal()
+}
+
+fn verify_imported_worker_link_domains() → void {
+    assert domain.Worker.length() ≡ 32
+    assert domain.Link.capacity() ≡ 1024
+    assert domain.Link.length() ≡ 224
+    assert domain.Topology.length() ≡ 1 ⇐ 224
+    assert domain.WorkerRel.length() ≡ 1 ⇐ 1024
+
+    let point<domain.Worker> w0 ← domain.Worker[0]
+    let point<domain.Worker> w1 ← domain.Worker[1]
+    let inf self_bit ← 1 ⇐ 1023
+    let point<domain.WorkerRel> self_edge ← domain.WorkerRel[self_bit]
+    assert self_edge(w0, w0)
+    assert ¬ self_edge(w0, w1)
+}
+
+main {
+    let unsigned comp_ord ← verify_imported_calculus()
+    let unsigned graph_ord ← verify_imported_placement_and_graph()
+    verify_imported_worker_link_domains()
+    console.out ⇇ "§ § § §\n"(comp_ord, graph_ord, domain.Link.length(), domain.Link.capacity())
+}
+
++++ text stdout
+2778 256 224 1024
