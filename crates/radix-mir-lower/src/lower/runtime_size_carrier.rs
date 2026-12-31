@@ -5,9 +5,9 @@
 //! body lowering borrows the type table; function builders then append matching hidden formals.
 
 use radix_hir::{HirTypeParam, visit::HirVisitor};
-use radix_lexer::{Span, Symbol};
+use radix_lexer::Span;
 use radix_mir::{MirLocal as MirLocalDecl, MirParam, MirParamMode, MirType};
-use radix_semantic_core::{IndexExpr, IndexId, Primitive, TypeId, TypeTable};
+use radix_semantic_core::{IndexExpr, IndexId, Primitive, TypeTable};
 
 /// Pre-intern runtime scalar parameter terms used as hidden size carriers during monomorphization.
 /// The arena is immutable once the body lowerer borrows it, so reserve positions from authored
@@ -123,25 +123,3 @@ impl super::FunctionBuilder<'_> {
 #[cfg(test)]
 #[path = "runtime_size_carrier_test.rs"]
 mod tests;
-
-/// A return-only runtime scalar must retain the caller witness in the result
-/// type. Its separate hidden formal still carries the value into the body.
-pub(super) fn return_tensor_carries_size(types: &TypeTable, ty: TypeId, name: Symbol) -> bool {
-    fn contains(types: &TypeTable, index: IndexId, name: Symbol) -> bool {
-        match types.get_index(index) {
-            IndexExpr::Param(symbol) => *symbol == name,
-            IndexExpr::Tuple(items) => items.iter().any(|item| contains(types, *item, name)),
-            IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => contains(types, *base, name),
-            IndexExpr::Divide { numerator, .. } => contains(types, *numerator, name),
-            IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
-                contains(types, *lhs, name) || contains(types, *rhs, name)
-            }
-            _ => false,
-        }
-    }
-    match types.get(ty) {
-        radix_semantic_core::Type::Tensor(_, shape) => contains(types, *shape, name),
-        radix_semantic_core::Type::Alias(_, inner) => return_tensor_carries_size(types, *inner, name),
-        _ => false,
-    }
-}

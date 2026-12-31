@@ -26,6 +26,8 @@ radix-hir = { path = "../radix-hir" }
 radix-intrinsics = { path = "../radix-intrinsics" }
 radix-lexer = { path = "../radix-lexer" }
 radix-mir = { path = "../radix-mir" }
+radix-mir-fragment = { path = "../radix-mir-fragment" }
+radix-mir-monomorphize = { path = "../radix-mir-monomorphize" }
 radix-runtime-contract = { path = "../radix-runtime-contract" }
 radix-semantic-core = { path = "../radix-semantic-core" }
 radix-semantic-facts = { path = "../radix-semantic-facts" }
@@ -44,6 +46,7 @@ radix-kir-clif = { path = "../radix-kir-clif" }
 radix-kir = { path = "../radix-kir" }
 radix-kir-lower = { path = "../radix-kir-lower" }
 radix-parser = { path = "../radix-parser" }
+radix-mir-core = { path = "../radix-mir-core" }
 radix-mir-clif = { path = "../radix-mir-clif" }
 object = { version = "0.40.0", default-features = false, features = ["read"] }
 

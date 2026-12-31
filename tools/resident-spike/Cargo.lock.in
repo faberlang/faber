@@ -2152,6 +2152,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "radix-mir-fragment"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-lexer",
+ "radix-mir",
+ "radix-semantic-core",
+ "radix-types",
+]
+
+[[package]]
 name = "radix-mir-lower"
 version = "0.84.0"
 dependencies = [
@@ -2162,11 +2175,28 @@ dependencies = [
  "radix-intrinsics",
  "radix-lexer",
  "radix-mir",
+ "radix-mir-fragment",
+ "radix-mir-monomorphize",
  "radix-runtime-contract",
  "radix-semantic-core",
  "radix-semantic-facts",
  "radix-syntax",
  "radix-target",
+ "radix-types",
+]
+
+[[package]]
+name = "radix-mir-monomorphize"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-hir",
+ "radix-lexer",
+ "radix-mir",
+ "radix-mir-fragment",
+ "radix-semantic-core",
+ "radix-semantic-facts",
+ "radix-syntax",
  "radix-types",
 ]
 

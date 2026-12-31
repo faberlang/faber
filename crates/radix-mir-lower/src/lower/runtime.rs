@@ -3373,18 +3373,6 @@ mod text_bytes_view_test;
 #[path = "word_bit_test.rs"]
 mod word_bit_test;
 
-/// Resolve an authored or canonical policy spelling against a semantic-checked
-/// per-site map, returning its canonical keyword key when present.
-pub(super) fn canonicalize_deferred_policy_word<'a>(
-    word: &'a str,
-    policy_map: &[(String, radix_lexer::KeywordId)],
-) -> &'a str {
-    policy_map
-        .iter()
-        .find_map(|(authored, key)| (authored == word).then_some(key.canonical_key()))
-        .unwrap_or(word)
-}
-
 /// Map a canonical sort-direction policy key to its descending flag.
 pub(super) fn sort_direction_descending(word: &str) -> Option<bool> {
     match radix_lexer::KeywordId::from_canonical_key(word) {

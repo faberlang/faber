@@ -1,0 +1,31 @@
+[package]
+name = "radix-mir-monomorphize"
+version = "0.84.0"
+edition = "2024"
+description = "MIR monomorphization, package generic instantiation, shape finalization, and carrier passes for Radix"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+handroll = { path = "../handroll" }
+radix-hir = { path = "../radix-hir" }
+radix-lexer = { path = "../radix-lexer" }
+radix-mir = { path = "../radix-mir" }
+radix-mir-fragment = { path = "../radix-mir-fragment" }
+radix-semantic-core = { path = "../radix-semantic-core" }
+radix-semantic-facts = { path = "../radix-semantic-facts" }
+radix-syntax = { path = "../radix-syntax" }
+radix-types = { path = "../radix-types" }
+
+[features]
+default = []
+private-tests = []
+
+[dev-dependencies]
+radix-parser = { path = "../radix-parser" }
+radix-runtime-contract = { path = "../radix-runtime-contract" }
+radix-semantic = { path = "../radix-semantic", features = ["test-support"] }
+radix-target = { path = "../radix-target" }
