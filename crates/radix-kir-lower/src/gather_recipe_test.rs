@@ -918,35 +918,116 @@ fn crux_routes_refuse_a_different_returned_value() {
 fn indexed_gather_nonzero_axis_lowers_through_real_plan_and_runs() {
     use crate::device_program_plans::{
         kernel_plan_for_function, resolve_subchain_plan,
-        tests::{gather_function, rank3_tensor_ty},
         transformer_subchain_signature_for_emission,
     };
     use radix_kir::{KernelTier, Target};
-    use radix_mir::MirValidationContext;
+    use radix_lexer::Span;
+    use radix_mir::{
+        MirBlock, MirBlockId, MirCollectionOp, MirConstant, MirFunction, MirFunctionId,
+        MirIntrinsic, MirLocal, MirLocalId, MirOperand, MirParam, MirParamMode, MirPlace,
+        MirRuntimeCall, MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind, MirType,
+        MirValidationContext,
+    };
     use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeTable};
+
+    let rank3_tensor_ty = |types: &mut TypeTable, dims: [u64; 3]| {
+        let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+        let dim_ids = dims
+            .iter()
+            .map(|&dim| types.intern_index(IndexExpr::Literal(dim)))
+            .collect::<Vec<_>>();
+        let shape = types.intern_index(IndexExpr::Tuple(dim_ids));
+        MirType::semantic(types.intern(Type::Tensor(f32_ty, shape)))
+    };
 
     for width in [NumericWidth::I32, NumericWidth::U32] {
         let mut types = TypeTable::new();
-        let mut function = gather_function(&mut types);
         let table = rank3_tensor_ty(&mut types, [2, 3, 2]);
         let output = rank3_tensor_ty(&mut types, [2, 2, 2]);
         let elem = types.sized_numeric(Primitive::Int, width);
         let extent = types.intern_index(IndexExpr::Literal(2));
         let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
         let ids = MirType::semantic(types.intern(Type::Tensor(elem, shape)));
-        function.params[0].ty = table;
-        function.params[1].ty = ids;
-        function.locals[0].ty = table;
-        function.locals[1].ty = ids;
-        function.locals[2].ty = output;
-        function.return_ty = output;
-        let MirStatementKind::RuntimeCall { call, .. } = &mut function.blocks[0].statements[0].kind
-        else {
-            unreachable!()
+        let span = Span::default();
+        let function = MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![
+                MirParam {
+                    local: MirLocalId(0),
+                    name: None,
+                    ty: table,
+                    mode: MirParamMode::Owned,
+                    span,
+                },
+                MirParam {
+                    local: MirLocalId(1),
+                    name: None,
+                    ty: ids,
+                    mode: MirParamMode::Owned,
+                    span,
+                },
+            ],
+            locals: vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: table,
+                    mutable: false,
+                    span,
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: ids,
+                    mutable: false,
+                    span,
+                },
+                MirLocal {
+                    id: MirLocalId(2),
+                    name: None,
+                    ty: output,
+                    mutable: false,
+                    span,
+                },
+            ],
+            temps: Vec::new(),
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(2))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Collection(
+                                MirCollectionOp::TensorIndexedGather,
+                            ),
+                            args: vec![
+                                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                MirOperand::Constant(MirConstant::Int(1)),
+                            ],
+                            return_ty: output,
+                        },
+                    },
+                    span,
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(2),
+                    )))),
+                    span,
+                },
+                span,
+            }],
+            return_ty: output,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span,
         };
-        call.intrinsic = MirIntrinsic::Collection(MirCollectionOp::TensorIndexedGather);
-        call.args.push(MirOperand::Constant(MirConstant::Int(1)));
-        call.return_ty = output;
         let validation = MirValidationContext::new(&types);
         let plan = resolve_subchain_plan(&function, &function, &validation).unwrap();
         plan.validate().unwrap();

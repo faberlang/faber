@@ -1,10 +1,10 @@
 //! KIR builder, recipe, and oracle tests for ordered scatter-add.
 
-use super::{SCATTER_ADD_LANES, ScatterAddParam, ScatterAddSpec, build};
 use crate::kernel_plan::{PlanDim, ScatterAddPlan};
 use crate::recipes::{
     ScatterAddOperands, lower_scatter_add_kernel, scatter_add_operands, scatter_add_spec,
 };
+use crate::scatter_add::{SCATTER_ADD_LANES, ScatterAddParam, ScatterAddSpec, build};
 use crate::{KernelEmission, LowerError};
 use radix_kir::{
     Determinism, FAULT_FATAL_GATHER_BOUNDS, FAULT_FATAL_GATHER_SIGNED_BOUNDS, KernelTier,

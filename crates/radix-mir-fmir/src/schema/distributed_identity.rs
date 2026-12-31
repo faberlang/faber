@@ -1,6 +1,6 @@
 //! Logical distributed-plan identity, separate from program and artifact identity.
 //!
-//! Hashes the field-ordered encoding from `radix_kir_lower::distributed::encode_logical_plan` and
+//! Hashes the field-ordered encoding from `radix_kir_plan::distributed::encode_logical_plan` and
 //! returns the shared `sha256:<64 lowercase hex digits>` spelling. The plan supplies its own
 //! version and ordered lists; this module neither sorts nor validates them. Admission in
 //! `schema/admit.rs` validates the delivered plan, compares it with a fresh derivation, and
@@ -12,7 +12,7 @@
 //! need not equal the producer's arena-local IDs. No files, devices, or processes are used.
 
 #[cfg(feature = "kir")]
-use radix_kir_lower::distributed::{DistributedExecutionPlan, encode_logical_plan};
+use radix_kir_plan::distributed::{DistributedExecutionPlan, encode_logical_plan};
 
 /// Prefix for SHA-256 identities, followed by 64 lowercase hexadecimal digits.
 ///

@@ -13,8 +13,8 @@ use crate::device_program_oracle::{
 };
 use crate::nodes::AirProgram;
 use radix_hir::DefId;
-use radix_kir_lower::device_program::DeviceProgram;
-use radix_kir_lower::device_semantics::DeviceSemantics;
+use radix_kir_plan::device_program::DeviceProgram;
+use radix_kir_plan::device_semantics::DeviceSemantics;
 use radix_mir::device::MirCompanionMap;
 use radix_types::TypeTable;
 
@@ -35,7 +35,7 @@ pub struct MaterializedProgram {
 pub enum EquivalenceViolationKind {
     /// The materialized subject itself violates the frozen contract
     /// (F1–F7) — validation of program + carried semantics failed.
-    SubjectInvalid(radix_kir_lower::device_program::DeviceProgramError),
+    SubjectInvalid(radix_kir_plan::device_program::DeviceProgramError),
     /// The oracle could not derive the expected facts from the AIR program
     /// and the carried relation (unsupported/uninterpretable shape).
     OracleDerivation(OracleDerivationError),

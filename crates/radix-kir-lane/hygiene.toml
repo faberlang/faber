@@ -1,0 +1,16 @@
+subtract_self_expect = false
+companion_convention = false
+exclude_path_suffixes = []
+
+[budgets]
+unwrap = 0
+# WHY: inherited from radix-kir-lower split; ratchet down only.
+expect = 5
+panic = 0
+# WHY: inherited from radix-kir-lower split; ratchet down only.
+unreachable = 1
+todo = 0
+unimplemented = 0
+let_underscore = 2
+inline_test_modules = 1
+test_attr_in_production = 1

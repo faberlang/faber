@@ -39,7 +39,7 @@ radix-intrinsics = { path = "../radix-intrinsics" }
 radix-semantic = { path = "../radix-semantic" }
 radix-hir-faber = { path = "../radix-hir-faber", optional = true }
 radix-mir = { path = "../radix-mir", optional = true }
-radix-kir-lower = { path = "../radix-kir-lower", optional = true }
+radix-kir-plan = { path = "../radix-kir-plan", optional = true }
 radix-mir-lower = { path = "../radix-mir-lower", optional = true }
 radix-mir-clif = { path = "../radix-mir-clif", optional = true }
 radix-abi = { path = "../radix-abi" }
@@ -113,7 +113,7 @@ mir-clif = ["mir-core", "dep:radix-mir-clif", "radix-target/mir-clif"]
 # mir-core admits the MIR lane (types, HIR→MIR lowering, validation);
 # device (autodiff/AIR) implies mir-core and is otherwise independent of
 # every target leaf.
-kir-lower = ["dep:radix-kir-lower"]
+kir-lower = ["dep:radix-kir-plan"]
 mir-core = ["dep:radix-mir", "dep:radix-mir-lower", "dep:radix-mir-values"]
 device = ["mir-core", "dep:radix-air", "dep:radix-air-bridge", "kir", "kir-lower"]
 # MIR-to-LIR document emission. Follows `radix-lir-lower`: the MIR lane plus

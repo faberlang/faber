@@ -2,18 +2,21 @@
 name = "radix-kir-lower"
 version = "0.84.0"
 edition = "2024"
-description = "Faber MIR to KIR lowering: record layouts, recipe builders, lane-kernel lowering"
+description = "Faber MIR to KIR lowering facade: recipes, grid reductions, scans, and profiling"
 license = "MIT OR Apache-2.0"
 publish = false
 
 [dependencies]
+handroll = { path = "../handroll" }
 radix-diagnostics = { path = "../radix-diagnostics" }
 radix-hir = { path = "../radix-hir" }
 radix-kir = { path = "../radix-kir" }
-radix-mir = { path = "../radix-mir" }
+radix-kir-builders = { path = "../radix-kir-builders" }
+radix-kir-lane = { path = "../radix-kir-lane" }
+radix-kir-plan = { path = "../radix-kir-plan" }
 radix-lexer = { path = "../radix-lexer" }
+radix-mir = { path = "../radix-mir" }
 radix-types = { path = "../radix-types" }
-handroll = { path = "../handroll" }
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]

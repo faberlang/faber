@@ -13,7 +13,7 @@ publish = false
 # entries (`to_mir_program` / `to_mir_bridge`) are unnameable from this
 # crate. `radix-hir` is required by `origin_preservation`'s `DefId`.
 [dependencies]
-radix-kir-lower = { path = "../radix-kir-lower" }
+radix-kir-plan = { path = "../radix-kir-plan" }
 radix-air-nodes = { path = "../radix-air-nodes" }
 radix-hir = { path = "../radix-hir" }
 radix-mir = { path = "../radix-mir" }

@@ -4,7 +4,7 @@
 //! checked separately when a containing program representation is introduced.
 
 #[cfg(feature = "kir")]
-use radix_kir_lower::kernel_plan::{PlanDim, ScatterAddPlan};
+use radix_kir_plan::kernel_plan::{PlanDim, ScatterAddPlan};
 use radix_mir_core::MirScalarLayout;
 use serde::{Deserialize, Serialize};
 

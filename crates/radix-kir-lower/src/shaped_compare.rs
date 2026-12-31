@@ -19,7 +19,6 @@ use crate::grid_reduce::GRID_LANES;
 use radix_kir::build::expr::{convert, eq, lit_u32, thread_x};
 use radix_kir::build::{KernelBuilder, ProgramBuilder};
 use radix_kir::fold::{FoldOp, FoldOrder, FoldScope};
-use radix_kir::ir::CompareOp;
 use radix_kir::target::TargetKind;
 use radix_kir::{
     Access, Determinism, Expr, Feature, KernelTier, Launch, Program, ScalarType, Size, Target,
@@ -60,15 +59,8 @@ pub struct ShapedCompareSpec {
 }
 
 /// Map a [`ShapedCompareOp`] to its ordered KIR [`CompareOp`].
-#[must_use]
-pub const fn kir_compare_op(op: ShapedCompareOp) -> CompareOp {
-    match op {
-        ShapedCompareOp::Below => CompareOp::Lt,
-        ShapedCompareOp::BelowEq => CompareOp::Le,
-        ShapedCompareOp::Above => CompareOp::Gt,
-        ShapedCompareOp::AboveEq => CompareOp::Ge,
-    }
-}
+/// Map a MIR shaped comparison operator onto the KIR `CompareOp`.
+pub use radix_kir_builders::helpers::kir_compare_op;
 
 fn resolve_type(types: &radix_types::TypeTable, ty: MirType) -> radix_types::TypeId {
     let mut id = types.peel_access_marker(ty.semantic_id()).1;

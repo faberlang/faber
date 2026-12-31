@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 
 use radix_kir::{Determinism, KernelTier, Program, ScalarType, Size, Target};
 use radix_mir::{
-    MirCollectionOp, MirConstant, MirFunction, MirIntrinsic, MirKernelResource,
-    MirKernelResourceAccess, MirKernelResourceKind, MirOperand, MirProjection, MirStatementKind,
-    MirTerminatorKind, MirValueKind, abi::recipe_shape::TopkCall,
+    MirCollectionOp, MirIntrinsic, MirKernelResource, MirKernelResourceAccess,
+    MirKernelResourceKind, MirStatementKind, MirTerminatorKind, MirValueKind,
+    abi::recipe_shape::TopkCall,
 };
 
 use crate::kernel_plan::{PlanDim, TopkPlan, multi_output_contract_valid};
@@ -18,45 +18,7 @@ use crate::recipes::buffer_name;
 use crate::tensor_topk::{TopkParam, TopkSpec, build, build_indices_only};
 use crate::{KernelEmission, LowerError, RefusalClass};
 
-/// Recognize the direct indices projection of an isolated top-k call.
-pub(crate) fn returns_indices(function: &MirFunction) -> bool {
-    let [block] = function.blocks.as_slice() else {
-        return false;
-    };
-    let [statement, tail @ ..] = block.statements.as_slice() else {
-        return false;
-    };
-    let MirStatementKind::RuntimeCall {
-        destination: Some(dest),
-        call,
-    } = &statement.kind
-    else {
-        return false;
-    };
-    if call.intrinsic != MirIntrinsic::Collection(MirCollectionOp::TensorTopk)
-        || !dest.projections.is_empty()
-    {
-        return false;
-    }
-    let mut result = dest.clone();
-    result
-        .projections
-        .push(MirProjection::Index(MirOperand::Constant(
-            MirConstant::Int(1),
-        )));
-    for statement in tail {
-        let MirStatementKind::Assign { place, value } = &statement.kind else {
-            return false;
-        };
-        if !place.projections.is_empty()
-            || !matches!(&value.kind, MirValueKind::Operand(MirOperand::Place(source)) if *source == result)
-        {
-            return false;
-        }
-        result = place.clone();
-    }
-    matches!(&block.terminator.kind, MirTerminatorKind::Return(Some(MirOperand::Place(place))) if *place == result)
-}
+pub(crate) use radix_kir_builders::helpers::returns_indices;
 
 /// Lower an isolated `TensorTopk` kernel emission to a KIR [`Program`].
 ///
