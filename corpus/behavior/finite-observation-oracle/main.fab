@@ -105,6 +105,7 @@ fn oracle_bit_at(unsigned board, unsigned time_step) → bool {
 
 fn oracle_mask(unsigned horizon) → b8 {
     let unsigned distinct_cells ← horizon + 1 ⊓ CELL_COUNT
+
     if distinct_cells ≡ CELL_COUNT then return 255 ∷ b8
 
     let unsigned raw ← (1 ⇐ distinct_cells) - 1
