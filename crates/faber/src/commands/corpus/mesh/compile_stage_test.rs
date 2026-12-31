@@ -108,7 +108,12 @@ impl InProcessEmitter for MockEmitter {
                 message: "expected document input".to_owned(),
             }));
         }
-        Ok(EmitterPayload::text(format!("// emitted {}\n", self.name)))
+        let payload = match self.name {
+            "wasm" => EmitterPayload::bytes(b"\0asm\x01\0\0\0".to_vec()),
+            "basic" => EmitterPayload::text("10 REM emitted\n".to_owned()),
+            other => EmitterPayload::text(format!("// emitted {other}\n")),
+        };
+        Ok(payload)
     }
 }
 
