@@ -10,6 +10,7 @@ pub mod device_program_plans;
 pub mod device_semantics;
 /// Target-neutral placement and execution plans above a single-device semantic program.
 pub mod distributed;
+pub mod field_view;
 pub mod host_partition;
 pub mod kernel_decomposition;
 pub mod kernel_plan;
@@ -67,6 +68,7 @@ pub use device_program_plans::{
     kernel_plan_for_function, launch_descriptors, plan_for_collection_op,
     subchain_signature_for_emission,
 };
+pub use field_view::{ScalarFieldViewDescriptor, ScalarFieldViewError};
 pub use host_partition::{
     CallsiteId, CallsiteRecord, EffectBoundaryRecord, HostPartition, HostPartitionError,
     PartitionMember, PartitionRecord, PartitionRole, RegionRecord, callee_function_ids,

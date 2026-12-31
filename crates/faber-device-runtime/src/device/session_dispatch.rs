@@ -114,6 +114,12 @@ pub enum FunctionReturnShape {
     OptionalTuple { arity: usize },
 }
 
+#[path = "field_session.rs"]
+pub mod field_session;
+pub use field_session::{
+    BoundFieldView, FieldDispatchOutcome, FieldLaunchArg, FieldViewSnapshot,
+    to_core_field_descriptor,
+};
 #[path = "partition_dispatch.rs"]
 mod partition_dispatch;
 #[path = "session_args.rs"]
@@ -537,6 +543,25 @@ pub struct BufferState {
     laid_out_by: String,
 }
 
+impl BufferState {
+    pub(super) fn new_field(
+        handle: SessionHandle,
+        kind: ElementKind,
+        len: usize,
+        data: std::sync::Weak<DenseCell>,
+        layout: LayoutKind,
+    ) -> Self {
+        Self {
+            handle,
+            kind,
+            len,
+            data,
+            layout,
+            laid_out_by: "field_view".to_owned(),
+        }
+    }
+}
+
 /// Host backing registered for a streamed tensor before its first device use.
 pub struct StreamedBacking {
     pub kind: ElementKind,
@@ -857,6 +882,10 @@ pub struct SessionKernelDispatcher {
     records: HashMap<radix_types::TypeId, Arc<RecordLayout>>,
     /// Every device buffer the dispatcher owns, keyed by residency token.
     pub residency: ResidencyTable<Residency>,
+    /// Semantic identity and layout stamps for bound scalar field views, keyed by `field_id`.
+    field_stamps: BTreeMap<u64, radix_device_core::session_backing::FieldResidencyStamp>,
+    /// Current device residency token bound to each logical `field_id` (updated on swap).
+    field_tokens: BTreeMap<u64, DeviceToken>,
     /// Descending IDs reserved for pre-allocation streamed residency tokens.
     next_stream_token: u64,
     /// Output byte-size/layout pairs for which one spare has already been

@@ -130,6 +130,7 @@ mod assumptions;
 mod body;
 mod exact_f32;
 mod extents;
+mod field_view;
 mod flow_walk;
 mod nested;
 mod proven_index;
@@ -150,6 +151,7 @@ pub use advice::{
 };
 #[doc(hidden)]
 pub use extents::{tensor_field_rank, tensor_rank, tensor_static_extents};
+pub use field_view::{KirFieldBinding, lower_scalar_field_binding, scalar_field_kir_cell};
 #[doc(hidden)]
 pub use proven_index::{
     TERM_PROOF_BUDGET, replace_expr_children, term_int_range, term_value_expr,
