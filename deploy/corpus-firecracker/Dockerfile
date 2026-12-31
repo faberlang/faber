@@ -13,11 +13,9 @@ ARG TARGET_LANG=c
 
 FROM rust:1.88-slim-bookworm AS builder
 WORKDIR /src
-COPY Cargo.toml Cargo.lock ./
-COPY crates/faber-channel-wire crates/faber-channel-wire
-COPY crates/faber-leaf crates/faber-leaf
-COPY crates/faber-corpus-worker crates/faber-corpus-worker
-# Build only the thin standalone worker binary (no radix or Cranelift deps).
+# Copy the full workspace context so Cargo resolves the locked root manifest verbatim,
+# while still building only the thin standalone worker binary (no radix or Cranelift codegen).
+COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --locked --release -p faber-corpus-worker \
@@ -48,7 +46,9 @@ COPY --from=rust:1.88-slim-bookworm /usr/local/cargo /usr/local/cargo
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH="/usr/local/cargo/bin:${PATH}"
 
 FROM base AS target-ts
-RUN apt-get update && apt-get install -y --no-install-recommends nodejs \
+RUN apt-get update && apt-get install -y --no-install-recommends nodejs npm \
+    && npm install -g --no-audit --no-fund typescript \
+    && npm cache clean --force \
     && rm -rf /var/lib/apt/lists/*
 COPY tools/corpus-workers/ts /opt/corpus-workers/ts
 

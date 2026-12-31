@@ -1,0 +1,6 @@
+# Keep Docker build context fast and exclude local build outputs/VCS metadata.
+.git
+target
+**/target
+node_modules
+**/node_modules

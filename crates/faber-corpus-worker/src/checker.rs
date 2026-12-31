@@ -128,7 +128,7 @@ const TARGET_SPECS: &[TargetSpec] = &[
     },
     TargetSpec {
         target: "ts",
-        bins: &["tsc", "node"],
+        bins: &["tsc"],
         version_flag: "--version",
         mode: CheckMode::TypeScriptCheck,
     },
@@ -227,6 +227,8 @@ impl ExternalTargetChecker {
             ],
             CheckMode::RustMetadata => vec![
                 bin,
+                "--edition".to_owned(),
+                "2021".to_owned(),
                 "--emit=metadata".to_owned(),
                 "--out-dir".to_owned(),
                 workdir.display().to_string(),
@@ -270,10 +272,9 @@ impl ExternalTargetChecker {
                 "--".to_owned(),
                 e,
             ],
-            CheckMode::TypeScriptCheck if self.bin_name == "tsc" => {
+            CheckMode::TypeScriptCheck => {
                 vec![bin, "--noEmit".to_owned(), "--strict".to_owned(), e]
             }
-            CheckMode::TypeScriptCheck => vec![bin, "--check".to_owned(), e],
             CheckMode::PythonCompile => vec![
                 bin,
                 "-m".to_owned(),
