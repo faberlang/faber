@@ -56,7 +56,7 @@ impl PackageInstanceId {
         format!("{}@{}#{}", self.name, self.version, self.source_id)
     }
 
-    pub(crate) fn hash_into(&self, hasher: &mut handroll::Sha256) {
+    pub fn hash_into(&self, hasher: &mut handroll::Sha256) {
         hash_len_prefixed_str(hasher, &self.name);
         hash_len_prefixed_str(hasher, &self.version);
         hash_len_prefixed_str(hasher, &self.source_id);
@@ -126,7 +126,7 @@ impl LogicalModuleId {
         format!("{}:{}", self.package.canonical_label(), self.source_path)
     }
 
-    pub(crate) fn hash_into(&self, hasher: &mut handroll::Sha256) {
+    pub fn hash_into(&self, hasher: &mut handroll::Sha256) {
         self.package.hash_into(hasher);
         hash_len_prefixed_str(hasher, &self.source_path);
     }
@@ -245,7 +245,7 @@ impl ArtifactTier {
         }
     }
 
-    pub(crate) const fn tag_byte(self) -> u8 {
+    pub const fn tag_byte(self) -> u8 {
         match self {
             Self::Iface => 1,
             Self::Hir => 2,
@@ -270,7 +270,7 @@ pub enum ProviderCarriageMode {
 }
 
 impl ProviderCarriageMode {
-    pub(crate) const fn tag_byte(self) -> u8 {
+    pub const fn tag_byte(self) -> u8 {
         match self {
             Self::IncludeCarried => 1,
             Self::OmitCarried => 2,
@@ -293,7 +293,7 @@ pub enum HirInitMode {
 }
 
 impl HirInitMode {
-    pub(crate) const fn tag_byte(self) -> u8 {
+    pub const fn tag_byte(self) -> u8 {
         match self {
             Self::Eager => 1,
             Self::DeferredImportedPrefix => 2,
@@ -346,7 +346,7 @@ impl TierProfile {
         })
     }
 
-    pub(crate) fn hash_into(&self, hasher: &mut handroll::Sha256) {
+    pub fn hash_into(&self, hasher: &mut handroll::Sha256) {
         hasher.update(&self.schema_version.to_be_bytes());
         hasher.update(&[self.provider_carriage.tag_byte()]);
         self.policy.hash_into(hasher);
@@ -427,7 +427,7 @@ impl TierPolicy {
         }
     }
 
-    pub(crate) fn hash_into(&self, hasher: &mut handroll::Sha256) {
+    pub fn hash_into(&self, hasher: &mut handroll::Sha256) {
         hasher.update(&[self.tier().tag_byte()]);
         match self {
             Self::Iface {

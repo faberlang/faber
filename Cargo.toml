@@ -45,6 +45,7 @@ members = [
     # member through faber's Cranelift path.
     "crates/radix-browser-compute",
     "crates/radix-program-core",
+    "crates/radix-ir-cache",
     "crates/radix-program",
     # Proba runner/support leaf: a default member through faber's `run` feature.
     "crates/proba",
@@ -165,6 +166,7 @@ default-members = [
     "crates/radix-mir-clif",
     "crates/radix-browser-compute",
     "crates/radix-program-core",
+    "crates/radix-ir-cache",
     "crates/radix-program",
     "crates/proba",
     "crates/radix-parser",

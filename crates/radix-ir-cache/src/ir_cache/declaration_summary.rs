@@ -21,7 +21,7 @@ use std::fmt;
 use radix_module::hir::WordPolicySlot;
 use radix_module::lexer::{Interner, Span};
 use radix_module::syntax::{FieldModifier, GenericParamKind, MemberVisibility};
-use radix_semantic::file_interface::{
+use radix_semantic_core::file_interface::{
     FileExport, FileExportKind, FileInterface, FileInterfaceError, InterfaceAliasExport,
     InterfaceAnnotationContract, InterfaceAnnotationContractField, InterfaceAppliedArg,
     InterfaceAssocSizeSupply, InterfaceAssocSizeSupplyRow, InterfaceBodyChannel, InterfaceCallable,
@@ -38,8 +38,8 @@ use radix_semantic::file_interface::{
     InterfaceTensorEdgePolicyRequirement, InterfaceTypeParamConstraint, InterfaceTypeSnapshot,
     InterfaceUnavailable, RouteExport, RouteHandlerKind,
 };
-use radix_semantic::scope::FileInterfaceSkippedExport;
-use radix_semantic::{Resolver, TypeTable};
+use radix_semantic_core::scope::FileInterfaceSkippedExport;
+use radix_semantic_core::{Resolver, TypeTable};
 use radix_types::{
     BitsWidth, BuiltinTensorEdgePolicy, DeviceMode, FloatPolicy, HeapDirection, InstansPrecision,
     IntPolicy, NumericWidth, Primitive, SemanticMutability, SemanticParamMode, SpacePredicateBinOp,
@@ -738,7 +738,7 @@ pub struct SummaryRouteExport {
 
 impl SummaryRouteExport {
     /// Rebuild a portable [`RouteExport`] carrying the supplied body-relative `span`.
-    pub(crate) fn to_route_export_with_span(&self, span: Span) -> RouteExport {
+    pub fn to_route_export_with_span(&self, span: Span) -> RouteExport {
         RouteExport {
             route: self.route.clone(),
             handler: self.handler.clone(),
@@ -2178,15 +2178,15 @@ impl BuildContext<'_> {
     fn build_space_ref(
         &mut self,
         label: &str,
-        space: &radix_semantic::file_interface::InterfaceSpaceRef,
+        space: &radix_semantic_core::file_interface::InterfaceSpaceRef,
     ) -> SummarySpaceRef {
         match space {
-            radix_semantic::file_interface::InterfaceSpaceRef::Named(nominal) => {
+            radix_semantic_core::file_interface::InterfaceSpaceRef::Named(nominal) => {
                 SummarySpaceRef::Named {
                     nominal: self.anchor_nominal(label, nominal),
                 }
             }
-            radix_semantic::file_interface::InterfaceSpaceRef::Specialize { base, args } => {
+            radix_semantic_core::file_interface::InterfaceSpaceRef::Specialize { base, args } => {
                 SummarySpaceRef::Specialize {
                     base: Box::new(self.build_space_ref(label, base)),
                     args: args
@@ -2212,7 +2212,7 @@ impl BuildContext<'_> {
                         .collect(),
                 }
             }
-            radix_semantic::file_interface::InterfaceSpaceRef::Refine {
+            radix_semantic_core::file_interface::InterfaceSpaceRef::Refine {
                 base,
                 span,
                 predicate,
@@ -2223,20 +2223,21 @@ impl BuildContext<'_> {
                     .as_ref()
                     .map(|predicate| Box::new(self.build_space_predicate_expr(label, predicate))),
             },
-            radix_semantic::file_interface::InterfaceSpaceRef::Mapping { domain, codomain } => {
-                SummarySpaceRef::Mapping {
-                    domain: Box::new(self.build_space_ref(label, domain)),
-                    codomain: Box::new(self.build_space_ref(label, codomain)),
-                }
-            }
-            radix_semantic::file_interface::InterfaceSpaceRef::Binary { left, op, right } => {
+            radix_semantic_core::file_interface::InterfaceSpaceRef::Mapping {
+                domain,
+                codomain,
+            } => SummarySpaceRef::Mapping {
+                domain: Box::new(self.build_space_ref(label, domain)),
+                codomain: Box::new(self.build_space_ref(label, codomain)),
+            },
+            radix_semantic_core::file_interface::InterfaceSpaceRef::Binary { left, op, right } => {
                 SummarySpaceRef::Binary {
                     left: Box::new(self.build_space_ref(label, left)),
                     op: *op,
                     right: Box::new(self.build_space_ref(label, right)),
                 }
             }
-            radix_semantic::file_interface::InterfaceSpaceRef::Relation { left, right } => {
+            radix_semantic_core::file_interface::InterfaceSpaceRef::Relation { left, right } => {
                 SummarySpaceRef::Relation {
                     left: Box::new(self.build_space_ref(label, left)),
                     right: Box::new(self.build_space_ref(label, right)),
@@ -3512,7 +3513,7 @@ impl DeclarationSummary {
                         relation: space.relation.as_ref().map(rebuild_space_ref),
                         domain: space.domain.as_ref().map(rebuild_space_domain),
                         mapping: space.mapping.as_ref().map(|mapping| {
-                            radix_semantic::file_interface::InterfaceSpaceMapping {
+                            radix_semantic_core::file_interface::InterfaceSpaceMapping {
                                 type_param_names: mapping.type_param_names.clone(),
                                 domain: rebuild_space_ref(&mapping.domain),
                                 codomain: rebuild_space_ref(&mapping.codomain),
@@ -4430,10 +4431,12 @@ fn rebuild_type(ty: &SummaryType) -> InterfaceTypeSnapshot {
     }
 }
 
-fn rebuild_space_ref(space: &SummarySpaceRef) -> radix_semantic::file_interface::InterfaceSpaceRef {
+fn rebuild_space_ref(
+    space: &SummarySpaceRef,
+) -> radix_semantic_core::file_interface::InterfaceSpaceRef {
     match space {
         SummarySpaceRef::Named { nominal } => {
-            radix_semantic::file_interface::InterfaceSpaceRef::Named(InterfaceNominalType {
+            radix_semantic_core::file_interface::InterfaceSpaceRef::Named(InterfaceNominalType {
                 kind: nominal.kind.into(),
                 name: nominal.name.clone(),
                 identity: nominal.identity.clone(),
@@ -4441,7 +4444,7 @@ fn rebuild_space_ref(space: &SummarySpaceRef) -> radix_semantic::file_interface:
             })
         }
         SummarySpaceRef::Specialize { base, args } => {
-            radix_semantic::file_interface::InterfaceSpaceRef::Specialize {
+            radix_semantic_core::file_interface::InterfaceSpaceRef::Specialize {
                 base: Box::new(rebuild_space_ref(base)),
                 args: args
                     .iter()
@@ -4466,7 +4469,7 @@ fn rebuild_space_ref(space: &SummarySpaceRef) -> radix_semantic::file_interface:
             base,
             span,
             predicate,
-        } => radix_semantic::file_interface::InterfaceSpaceRef::Refine {
+        } => radix_semantic_core::file_interface::InterfaceSpaceRef::Refine {
             base: Box::new(rebuild_space_ref(base)),
             span: *span,
             predicate: predicate
@@ -4474,20 +4477,20 @@ fn rebuild_space_ref(space: &SummarySpaceRef) -> radix_semantic::file_interface:
                 .map(|predicate| Box::new(rebuild_space_predicate_expr(predicate))),
         },
         SummarySpaceRef::Mapping { domain, codomain } => {
-            radix_semantic::file_interface::InterfaceSpaceRef::Mapping {
+            radix_semantic_core::file_interface::InterfaceSpaceRef::Mapping {
                 domain: Box::new(rebuild_space_ref(domain)),
                 codomain: Box::new(rebuild_space_ref(codomain)),
             }
         }
         SummarySpaceRef::Binary { left, op, right } => {
-            radix_semantic::file_interface::InterfaceSpaceRef::Binary {
+            radix_semantic_core::file_interface::InterfaceSpaceRef::Binary {
                 left: Box::new(rebuild_space_ref(left)),
                 op: *op,
                 right: Box::new(rebuild_space_ref(right)),
             }
         }
         SummarySpaceRef::Relation { left, right } => {
-            radix_semantic::file_interface::InterfaceSpaceRef::Relation {
+            radix_semantic_core::file_interface::InterfaceSpaceRef::Relation {
                 left: Box::new(rebuild_space_ref(left)),
                 right: Box::new(rebuild_space_ref(right)),
             }
@@ -4666,19 +4669,21 @@ impl From<SummaryNominalKind> for InterfaceNominalKind {
     }
 }
 
-impl From<radix_semantic::file_interface::InterfaceBuiltinNominal> for SummaryBuiltinNominal {
-    fn from(value: radix_semantic::file_interface::InterfaceBuiltinNominal) -> Self {
+impl From<radix_semantic_core::file_interface::InterfaceBuiltinNominal> for SummaryBuiltinNominal {
+    fn from(value: radix_semantic_core::file_interface::InterfaceBuiltinNominal) -> Self {
         match value {
-            radix_semantic::file_interface::InterfaceBuiltinNominal::Sermo => Self::Conversation,
-            radix_semantic::file_interface::InterfaceBuiltinNominal::Scrinium => Self::Vault,
-            radix_semantic::file_interface::InterfaceBuiltinNominal::Meus => Self::Mine,
-            radix_semantic::file_interface::InterfaceBuiltinNominal::Tuus => Self::Yours,
-            radix_semantic::file_interface::InterfaceBuiltinNominal::Status => Self::Status,
+            radix_semantic_core::file_interface::InterfaceBuiltinNominal::Sermo => {
+                Self::Conversation
+            }
+            radix_semantic_core::file_interface::InterfaceBuiltinNominal::Scrinium => Self::Vault,
+            radix_semantic_core::file_interface::InterfaceBuiltinNominal::Meus => Self::Mine,
+            radix_semantic_core::file_interface::InterfaceBuiltinNominal::Tuus => Self::Yours,
+            radix_semantic_core::file_interface::InterfaceBuiltinNominal::Status => Self::Status,
         }
     }
 }
 
-impl From<SummaryBuiltinNominal> for radix_semantic::file_interface::InterfaceBuiltinNominal {
+impl From<SummaryBuiltinNominal> for radix_semantic_core::file_interface::InterfaceBuiltinNominal {
     fn from(value: SummaryBuiltinNominal) -> Self {
         match value {
             SummaryBuiltinNominal::Conversation => Self::Sermo,

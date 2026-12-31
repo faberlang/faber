@@ -42,7 +42,7 @@ const INPUT_FINGERPRINT_DOMAIN_V1: &[u8] = b"faber.ir-cache.input-fingerprint.v1
 const NORMA_IDENTITY_DOMAIN_V1: &[u8] = b"faber.ir-cache.norma-identity.v1\0";
 const LOCKED_PROVIDER_ROOT_DOMAIN_V1: &[u8] = b"faber.ir-cache.locked-provider-root.v1\0";
 const TARGET_DIR_NAME: &str = "target";
-pub(super) const EXTERNAL_TEMPLATE_ROOT: &str = "<external>";
+pub const EXTERNAL_TEMPLATE_ROOT: &str = "<external>";
 const LOCKED_ROOT_LABEL: &str = "locked";
 const LIBRARY_HOME_EXPLICIT_LABEL: &str = "library_home:explicit";
 const LIBRARY_HOME_MANAGED_LABEL: &str = "library_home:managed";
@@ -1419,7 +1419,8 @@ fn capture_templates(
     Ok(out)
 }
 
-pub(super) fn capture_search_roots(resolver: &LibraryResolver) -> Vec<LibrarySearchRootSnapshot> {
+#[doc(hidden)]
+pub fn capture_search_roots(resolver: &LibraryResolver) -> Vec<LibrarySearchRootSnapshot> {
     let mut roots = Vec::new();
     let locked = resolver.locked_packages();
     if !locked.is_empty() {
@@ -2246,7 +2247,8 @@ pub(super) fn locate_library_resolution_source(
     (rank, label, candidate)
 }
 
-fn locate_library_resolution_with_home(
+#[doc(hidden)]
+pub fn locate_library_resolution_with_home(
     provider: &str,
     search_roots: &[LibrarySearchRootSnapshot],
     negative_lookups: &mut BTreeMap<String, NegativeLookupRecord>,
@@ -2293,7 +2295,8 @@ fn locate_library_resolution_with_home(
     (search_roots.len(), "unknown".to_owned(), None, None)
 }
 
-pub(super) fn record_all_library_absent_slots(
+#[doc(hidden)]
+pub fn record_all_library_absent_slots(
     provider: &str,
     search_roots: &[LibrarySearchRootSnapshot],
     negative_lookups: &mut BTreeMap<String, NegativeLookupRecord>,
@@ -2782,7 +2785,3 @@ pub(super) fn hash_str_set(hasher: &mut handroll::Sha256, set: &BTreeSet<String>
         hash_len_prefixed_str(hasher, item);
     }
 }
-
-#[cfg(test)]
-#[path = "input_fingerprint_test.rs"]
-mod input_fingerprint_test;

@@ -1276,7 +1276,7 @@ impl HostMirCache {
     ///
     /// Returns [`HostMirCacheError`] if `inputs` are invalid or strict-mode storage fails.
     #[cfg(test)]
-    pub(crate) fn publish_prevalidated(
+    pub fn publish_prevalidated(
         &self,
         inputs: &HostMirCacheKeyInputs,
         payload: &[u8],
@@ -1295,7 +1295,7 @@ impl HostMirCache {
     /// # Errors
     ///
     /// Returns [`HostMirCacheError`] if any key is invalid or strict-mode storage fails.
-    pub(crate) fn publish_prevalidated_batch(
+    pub fn publish_prevalidated_batch(
         &self,
         entries: &[(HostMirCacheKeyInputs, Vec<u8>)],
         encoding: PayloadEncoding,

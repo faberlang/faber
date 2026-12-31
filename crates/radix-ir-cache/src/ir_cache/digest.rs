@@ -66,7 +66,7 @@ impl Sha256Hex {
         &self.0
     }
 
-    pub(crate) fn from_hasher(hasher: handroll::Sha256) -> Self {
+    pub fn from_hasher(hasher: handroll::Sha256) -> Self {
         Self(hasher.finalize_hex())
     }
 }
@@ -351,7 +351,7 @@ pub fn compute_package_derivation_inputs_digest(
     Ok(Sha256Hex(hasher.finalize_hex()))
 }
 
-pub(crate) fn hash_optional_digest(hasher: &mut handroll::Sha256, digest: Option<&Sha256Hex>) {
+pub fn hash_optional_digest(hasher: &mut handroll::Sha256, digest: Option<&Sha256Hex>) {
     match digest {
         Some(value) => {
             hasher.update(&[1]);
@@ -361,7 +361,7 @@ pub(crate) fn hash_optional_digest(hasher: &mut handroll::Sha256, digest: Option
     }
 }
 
-pub(crate) fn hash_str_map(hasher: &mut handroll::Sha256, map: &BTreeMap<String, String>) {
+pub fn hash_str_map(hasher: &mut handroll::Sha256, map: &BTreeMap<String, String>) {
     hasher.update(&(map.len() as u64).to_be_bytes());
     for (key, value) in map {
         hash_len_prefixed_str(hasher, key);
@@ -369,7 +369,7 @@ pub(crate) fn hash_str_map(hasher: &mut handroll::Sha256, map: &BTreeMap<String,
     }
 }
 
-pub(crate) fn hash_digest_map(hasher: &mut handroll::Sha256, map: &BTreeMap<String, Sha256Hex>) {
+pub fn hash_digest_map(hasher: &mut handroll::Sha256, map: &BTreeMap<String, Sha256Hex>) {
     hasher.update(&(map.len() as u64).to_be_bytes());
     for (key, digest) in map {
         hash_len_prefixed_str(hasher, key);

@@ -1345,8 +1345,13 @@ fn v2_disposable_paths_have_zero_sync_calls_while_exports_retain_sync_all() {
     let v2_blobs = BlobStore::new_v2(store.root().join("v2-check"));
     assert_eq!(v2_blobs.durability(), BlobDurability::DisposableCache);
 
-    let store_v2_code = strip_line_comments(include_str!("store_v2.rs"));
-    let store_v2_budget_code = strip_line_comments(include_str!("store_v2_budget.rs"));
+    let ir_cache_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../radix-ir-cache/src/ir_cache");
+    let store_v2_raw =
+        fs::read_to_string(ir_cache_src.join("store_v2.rs")).expect("read store_v2.rs");
+    let store_v2_budget_raw = fs::read_to_string(ir_cache_src.join("store_v2_budget.rs"))
+        .expect("read store_v2_budget.rs");
+    let store_v2_code = strip_line_comments(&store_v2_raw);
+    let store_v2_budget_code = strip_line_comments(&store_v2_budget_raw);
     for (name, code) in [
         ("store_v2.rs", &store_v2_code),
         ("store_v2_budget.rs", &store_v2_budget_code),
@@ -1365,7 +1370,9 @@ fn v2_disposable_paths_have_zero_sync_calls_while_exports_retain_sync_all() {
         );
     }
 
-    let blob_store_code = strip_line_comments(include_str!("blob_store.rs"));
+    let blob_store_raw =
+        fs::read_to_string(ir_cache_src.join("blob_store.rs")).expect("read blob_store.rs");
+    let blob_store_code = strip_line_comments(&blob_store_raw);
     assert!(
         blob_store_code.contains("BlobDurability::Durable"),
         "blob_store.rs must gate sync calls behind BlobDurability::Durable"

@@ -2148,6 +2148,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "radix-ir-cache"
+version = "0.1.0"
+dependencies = [
+ "handroll",
+ "postcard",
+ "radix-hir",
+ "radix-hir-fhir",
+ "radix-mir",
+ "radix-mir-lower",
+ "radix-module",
+ "radix-program-core",
+ "radix-semantic-core",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zstd",
+]
+
+[[package]]
 name = "radix-kir"
 version = "0.84.0"
 dependencies = [
@@ -2486,6 +2506,7 @@ dependencies = [
  "radix-codegen-shared",
  "radix-hir",
  "radix-hir-fhir",
+ "radix-ir-cache",
  "radix-kir",
  "radix-kir-lower",
  "radix-kir-oracle",

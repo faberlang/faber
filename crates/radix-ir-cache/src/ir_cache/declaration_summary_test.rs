@@ -993,7 +993,7 @@ fn known_empty_vs_missing_metadata_and_reexports_round_trip_exactly() {
 
 #[test]
 fn space_export_roundtrips_preserving_axis_and_method_order() {
-    use radix_semantic::file_interface::{
+    use radix_semantic_core::file_interface::{
         InterfaceSpaceAxis, InterfaceSpaceExport, InterfaceSpaceMethod,
     };
 

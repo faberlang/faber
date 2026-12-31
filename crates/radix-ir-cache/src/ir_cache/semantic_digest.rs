@@ -26,7 +26,7 @@ use radix_module::hir::HirItemKind;
 use radix_module::hir::WordPolicySlot;
 use radix_module::lexer::Span;
 use radix_module::syntax::{FieldModifier, GenericParamKind, MemberVisibility};
-use radix_semantic::file_interface::{FileInterface, InterfaceLibraryIdentity};
+use radix_semantic_core::file_interface::{FileInterface, InterfaceLibraryIdentity};
 use radix_types::{
     BitsWidth, BuiltinTensorEdgePolicy, DeviceMode, FloatPolicy, HeapDirection, InstansPrecision,
     IntPolicy, NumericWidth, Primitive, SemanticMutability, SemanticParamMode, SpacePredicateBinOp,
