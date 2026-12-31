@@ -2085,6 +2085,6 @@ fn hash_type_json(hasher: &mut handroll::Sha256, ty: &radix_types::Type) -> Resu
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "package-mir"))]
 #[path = "host_mir_test.rs"]
 mod host_mir_test;
