@@ -2931,7 +2931,12 @@ pub(crate) fn type_needs_faber_zero(ty: TypeId, types: &TypeTable) -> bool {
             | radix_types::SpaceRef::Apply { base, .. } => {
                 space_ref_contains_type_param(base, types, seen)
             }
-            radix_types::SpaceRef::Mapping { domain, codomain } => {
+            radix_types::SpaceRef::Mapping { domain, codomain }
+            | radix_types::SpaceRef::Binder {
+                domain,
+                body: codomain,
+                ..
+            } => {
                 space_ref_contains_type_param(domain, types, seen)
                     || space_ref_contains_type_param(codomain, types, seen)
             }

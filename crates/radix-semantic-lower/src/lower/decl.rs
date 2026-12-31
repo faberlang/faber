@@ -1858,6 +1858,27 @@ impl Lowerer<'_> {
                     .map(|arg| super::expr::lower_expr(self, arg))
                     .collect(),
             },
+            radix_syntax::SpaceExprKind::Binder {
+                op,
+                binder,
+                domain,
+                body,
+            } => {
+                let lowered_domain = Box::new(self.lower_space_expr_inner(domain, validate_args));
+                self.push_scope();
+                let binder_def_id = self.next_def_id();
+                self.bind_local(binder.name, binder_def_id);
+                let lowered_body = Box::new(self.lower_space_expr_inner(body, validate_args));
+                self.pop_scope();
+                HirSpaceExprKind::Binder {
+                    op: *op,
+                    binder_def_id,
+                    binder: binder.name,
+                    binder_span: binder.span,
+                    domain: lowered_domain,
+                    body: lowered_body,
+                }
+            }
             radix_syntax::SpaceExprKind::Specialize { base, args } => {
                 let lowered_base = self.lower_space_expr_inner(base, validate_args);
                 let mut lowered_args = match (&lowered_base.kind, validate_args) {

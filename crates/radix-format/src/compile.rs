@@ -1995,6 +1995,25 @@ fn space_expr_shape(
                 args
             )
         }
+        HirSpaceExprKind::Binder {
+            op,
+            binder,
+            domain,
+            body,
+            ..
+        } => {
+            let op = match op {
+                radix_syntax::SpaceBinderOp::Sum => "sum",
+                radix_syntax::SpaceBinderOp::Product => "prod",
+            };
+            format!(
+                "binder<{};{};{};{}>",
+                op,
+                analysis.interner.resolve(*binder),
+                space_expr_shape(analysis, domain, active),
+                space_expr_shape(analysis, body, active),
+            )
+        }
         HirSpaceExprKind::Specialize { base, args } => {
             let args = args
                 .iter()
@@ -2061,6 +2080,13 @@ pub(super) fn space_ref_shape(
         SpaceRef::Apply { base, .. } => format!(
             "apply<{};authored-witness>",
             space_ref_shape(analysis, base, active)
+        ),
+        SpaceRef::Binder {
+            op, domain, body, ..
+        } => format!(
+            "binder<{op:?};{};{}>",
+            space_ref_shape(analysis, domain, active),
+            space_ref_shape(analysis, body, active)
         ),
         SpaceRef::Specialize { base, args } => {
             let args = args

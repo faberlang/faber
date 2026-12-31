@@ -384,6 +384,27 @@ fn encode_space_ref(
                 encode_u64(u64::from(span.1)),
             ],
         ),
+        SpaceRef::Binder {
+            op,
+            domain,
+            body,
+            span,
+        } => node(
+            "binder",
+            [
+                Sexp::Symbol(
+                    match op {
+                        radix_syntax::SpaceBinderOp::Sum => "sum",
+                        radix_syntax::SpaceBinderOp::Product => "product",
+                    }
+                    .into(),
+                ),
+                encode_space_ref(domain, interner)?,
+                encode_space_ref(body, interner)?,
+                encode_u64(u64::from(span.0)),
+                encode_u64(u64::from(span.1)),
+            ],
+        ),
         SpaceRef::Relation { left, right } => node(
             "relation",
             [
@@ -451,6 +472,24 @@ fn decode_space_ref(
             }
             SpaceRef::Apply {
                 base: Box::new(decode_space_ref(base, interner)?),
+                span: (start, end),
+            }
+        }
+        ("binder", [op, domain, body, start, end]) => {
+            let op = match op {
+                Sexp::Symbol(s) if s == "sum" => radix_syntax::SpaceBinderOp::Sum,
+                Sexp::Symbol(s) if s == "product" => radix_syntax::SpaceBinderOp::Product,
+                _ => return Err(invalid("unexpected space binder operator")),
+            };
+            let start = index_number(start)?;
+            let end = index_number(end)?;
+            if start > end {
+                return Err(invalid("invalid space binder span"));
+            }
+            SpaceRef::Binder {
+                op,
+                domain: Box::new(decode_space_ref(domain, interner)?),
+                body: Box::new(decode_space_ref(body, interner)?),
                 span: (start, end),
             }
         }

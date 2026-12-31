@@ -3523,6 +3523,46 @@ impl Lowerer<'_> {
                     hir,
                 )
             }
+            radix_syntax::SpaceExprKind::Binder {
+                op,
+                binder,
+                domain,
+                body,
+            } => {
+                let (domain_ref, domain_hir) =
+                    self.lower_space_expr_to_ref_and_hir(domain, capture_hir);
+                self.push_scope();
+                let binder_def_id = self.next_def_id();
+                self.bind_local(binder.name, binder_def_id);
+                let (body_ref, body_hir) = self.lower_space_expr_to_ref_and_hir(body, capture_hir);
+                self.pop_scope();
+                let (Some(domain_ref), Some(body_ref)) = (domain_ref, body_ref) else {
+                    return (None, None);
+                };
+                let hir = match (domain_hir, body_hir) {
+                    (Some(domain), Some(body)) => Some(wrap(
+                        self,
+                        radix_hir::HirSpaceExprKind::Binder {
+                            op: *op,
+                            binder_def_id,
+                            binder: binder.name,
+                            binder_span: binder.span,
+                            domain: Box::new(domain),
+                            body: Box::new(body),
+                        },
+                    )),
+                    _ => None,
+                };
+                (
+                    Some(radix_types::SpaceRef::Binder {
+                        op: *op,
+                        domain: Box::new(domain_ref),
+                        body: Box::new(body_ref),
+                        span: (space.span.start, space.span.end),
+                    }),
+                    hir,
+                )
+            }
             radix_syntax::SpaceExprKind::Specialize { base, args } => {
                 let (base_ref, base_hir) = self.lower_space_expr_to_ref_and_hir(base, capture_hir);
                 let Some(base_ref) = base_ref else {

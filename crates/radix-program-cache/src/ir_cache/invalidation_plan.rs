@@ -2237,6 +2237,14 @@ fn compute_space_bodies_digest(
                     self.hasher.update(&[7]);
                     self.hasher.update(&(args.len() as u64).to_be_bytes());
                 }
+                HirSpaceExprKind::Binder { op, binder, .. } => {
+                    self.hasher.update(&[8]);
+                    self.hasher.update(&[match op {
+                        radix_module::syntax::SpaceBinderOp::Sum => 0,
+                        radix_module::syntax::SpaceBinderOp::Product => 1,
+                    }]);
+                    self.hash_sym(*binder);
+                }
                 HirSpaceExprKind::Specialize { args, .. } => {
                     self.hasher.update(&[3]);
                     self.hasher.update(&(args.len() as u64).to_be_bytes());

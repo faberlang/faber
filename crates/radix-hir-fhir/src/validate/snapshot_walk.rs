@@ -404,6 +404,18 @@ pub(super) fn validate_type(
                         }
                         check_space_ref(base, checks)
                     }
+                    radix_types::SpaceRef::Binder {
+                        domain, body, span, ..
+                    } => {
+                        if span.0 > span.1 {
+                            return Err(HirArtifactError::MalformedSnapshot {
+                                kind: "types",
+                                detail: "invalid space binder span".to_owned(),
+                            });
+                        }
+                        check_space_ref(domain, checks)?;
+                        check_space_ref(body, checks)
+                    }
                     radix_types::SpaceRef::Mapping {
                         domain: left,
                         codomain: right,

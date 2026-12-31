@@ -251,6 +251,11 @@ fn collect_space_expr_deps(
             domain: left,
             codomain: right,
         }
+        | radix_syntax::SpaceExprKind::Binder {
+            domain: left,
+            body: right,
+            ..
+        }
         | radix_syntax::SpaceExprKind::Binary { left, right, .. }
         | radix_syntax::SpaceExprKind::Relation { left, right } => {
             collect_space_expr_deps(resolver, left, deps);

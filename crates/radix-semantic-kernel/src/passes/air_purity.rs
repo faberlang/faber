@@ -421,6 +421,10 @@ impl AirPurityChecker<'_> {
                                 checker.check_expr(arg);
                             }
                         }
+                        radix_hir::HirSpaceExprKind::Binder { domain, body, .. } => {
+                            check_space(checker, domain);
+                            check_space(checker, body);
+                        }
                         radix_hir::HirSpaceExprKind::Paren(inner)
                         | radix_hir::HirSpaceExprKind::Specialize { base: inner, .. } => {
                             check_space(checker, inner);

@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-# Views into the validated, ordered schema-180 interner, index arena, and type arena.
+# Views into the validated, ordered schema-181 interner, index arena, and type arena.
 # Decodes all 60 radix_types::Type variants and all 12 IndexExpr / 14 RuntimeExtentId variants.
 import from "faber:hir/envelope"
 import from "faber:ir/wire"
@@ -130,6 +130,13 @@ union SpaceRef {
     },
     Apply {
         signed base_node
+        signed start
+        signed end
+    },
+    Binder {
+        string op
+        signed domain_node
+        signed body_node
         signed start
         signed end
     }
@@ -1211,7 +1218,28 @@ fn decode_space_ref_at(Tables tables, signed node, signed depth) → SpaceRef �
         return variant Apply { base_node = base, start = start, end = end }
     }
 
+    if stag ≡ "binder" then return decode_space_binder_ref_at(tables, node, depth)
+
     throw variant Malformed { reason = "invalid space ref", node = node }
+}
+
+fn decode_space_binder_ref_at(Tables tables, signed node, signed depth) → SpaceRef ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    shape(tree, node, "binder", 6)
+    let string op ← tag_at(tree, child(tree, node, 1))
+
+    if op ∉ ["sum", "product"] then throw variant Malformed { reason = "unexpected space binder operator", node = node }
+
+    let signed domain ← child(tree, node, 2)
+    let signed body ← child(tree, node, 3)
+    let signed start ← parse_uint_int(tree, child(tree, node, 4))
+    let signed end ← parse_uint_int(tree, child(tree, node, 5))
+
+    if start ≻ end then throw variant Malformed { reason = "invalid space binder span", node = node }
+
+    let SpaceRef ? ← decode_space_ref_at(tables, domain, depth + 1)
+    let SpaceRef ? ← decode_space_ref_at(tables, body, depth + 1)
+    return variant Binder { op = op, domain_node = domain, body_node = body, start = start, end = end }
 }
 
 fn decode_symbolic_type(Tables tables, signed node, string tag) → TypeNode ∪ none ⇥ envelope.HirError {
@@ -1355,7 +1383,7 @@ fn nth_child(sexp.Tree tree, signed parent, signed idx) → signed ⇥ envelope.
 
 fn make_envelope_doc(string table_sexp) → string {
     let string resolved_table ← table_sexp.replace("@", "\u{0023}")
-    let string pre ← «(artifact (header 180 1102591725344453730) (source "abc123" "test.faber") (interner "Salve, Munde!") »
+    let string pre ← «(artifact (header 181 1102591725344453730) (source "abc123" "test.faber") (interner "Salve, Munde!") »
     let string mid ← « (resolved-generic-calls) (tensor-edge-policies (calls) (shifted-expressions) (shifted-view-expressions) (shifted-bindings) (shifted-view-bindings) (checked-call-contexts) (function-requirements) (provider-impls) (ordering-comparisons) (word-routes)) (shape-obligations (calls) (call-size-bindings) (functions) (stores) (function-size-bindings) (proven-indexes)) (provenance) (kernel-requirements) (discard-exprs) (module (items) (block (statements (statement 0 (span 0 0) (expr (expression 2 (span 0 0) 5 (output print (arguments (expression 1 (span 0 0) 0 (literal (string "Salve, Munde!"))))))))) @nil (span 0 0) (discipline @false @false @false) @nil @nil) (annotations) @nil @false) (presentation (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 0)) implicit @nil) (exprs (marks) (payloads)) (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords)) (bindings (discards) (destructures) (modifiers)) (decls (dmarks) (ordered-enums) (variant-paths)) (authored-types) (reduction-preludes) (test-hooks)) @nil (resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles)) (libraries (bindings) (items) (exports) (reexports)) (function-facts (entries) @nil) (resolved-uses) (lanes) (gpu-builtins) (providers) (contract-roles (ordering @nil) (ordering-bindings) (closing @nil) (sinking @nil) (sinking-bindings)) (kernel-eligibility) (display-tokens "true" "false" "none" "tuple") @nil (deprecations (module @nil) (policies) (definitions) (members)) (stamp 42) (portable-policy "") (callable-discipline) (conversion-policy-verdicts) (local-constant-facts))»
     return pre + resolved_table + mid.replace("@", "\u{0023}")
 }

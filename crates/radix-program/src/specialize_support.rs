@@ -710,7 +710,7 @@ pub(crate) fn import_semantic_type_basic(
             ) -> radix_types::SpaceRef {
                 use radix_types::SpaceRef;
                 match domain {
-                    apply @ SpaceRef::Apply { .. } => apply,
+                    apply @ (SpaceRef::Apply { .. } | SpaceRef::Binder { .. }) => apply,
                     SpaceRef::Named(id) => SpaceRef::Named(id),
                     SpaceRef::Specialize { base, args } => SpaceRef::Specialize {
                         base: Box::new(import_domain(source, target, *base, imported)),
@@ -1197,7 +1197,7 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable, require_concrete_sizes:
     ) -> bool {
         use radix_types::SpaceRef;
         match domain {
-            SpaceRef::Apply { .. } => true,
+            SpaceRef::Apply { .. } | SpaceRef::Binder { .. } => true,
             SpaceRef::Named(_) => false,
             SpaceRef::Specialize { base, args } => {
                 domain_contains_symbolic(base, types, require_concrete_sizes)

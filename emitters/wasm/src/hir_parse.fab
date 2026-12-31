@@ -710,7 +710,7 @@ fn check_single_doc(string doc) → string {
     }
 }
 
-test "parse_single_hir_document admits shared schema 180 identity and rejects incompatible headers" {
+test "parse_single_hir_document admits shared schema 181 identity and rejects incompatible headers" {
     let signed ver ← envelope.schema_version()
     let string shape ← envelope.shape_hash()
     assert check_single_doc("+++ sexp hir\n(artifact (header § §))"(ver, shape)) ≡ "ok"
@@ -726,5 +726,5 @@ test "parse_single_hir_document admits shared schema 180 identity and rejects in
     assert check_single_doc("+++ sexp hir\n(artifact (header § 99999999999999999999))"(ver)) ≡ "invalid HIR shape hash"
     assert check_single_doc("+++ sexp hir\n(artifact (header §))"(ver)) ≡ "missing or invalid HIR artifact header"
     assert check_single_doc(«+++ sexp hir
-(artifact (header "180" 1102591725344453730))») ≡ "invalid HIR schema version"
+(artifact (header "181" 1102591725344453730))») ≡ "invalid HIR schema version"
 }

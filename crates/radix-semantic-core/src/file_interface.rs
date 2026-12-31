@@ -2111,7 +2111,7 @@ fn snapshot_applied_arg(
 fn space_ref_refinements_present(space: &radix_types::SpaceRef, types: &TypeTable) -> bool {
     use radix_types::SpaceRef;
     match space {
-        SpaceRef::Apply { .. } => false,
+        SpaceRef::Apply { .. } | SpaceRef::Binder { .. } => false,
         SpaceRef::Named(_) => true,
         SpaceRef::Specialize { base, .. } => space_ref_refinements_present(base, types),
         SpaceRef::Refine { base, span } => {
@@ -2176,7 +2176,8 @@ fn is_distinct_relation_target(
             | radix_types::SpaceRef::Refine { .. }
             | radix_types::SpaceRef::Mapping { .. }
             | radix_types::SpaceRef::Binary { .. }
-            | radix_types::SpaceRef::Apply { .. } => return false,
+            | radix_types::SpaceRef::Apply { .. }
+            | radix_types::SpaceRef::Binder { .. } => return false,
         }
     }
     false
@@ -2197,7 +2198,9 @@ pub fn snapshot_space_ref(
         return Err(FileInterfaceError::FamilyWitnessUnsupported);
     }
     match space {
-        radix_types::SpaceRef::Apply { .. } => Err(FileInterfaceError::FamilyWitnessUnsupported),
+        radix_types::SpaceRef::Apply { .. } | radix_types::SpaceRef::Binder { .. } => {
+            Err(FileInterfaceError::FamilyWitnessUnsupported)
+        }
         radix_types::SpaceRef::Named(def_id) => {
             Ok(InterfaceSpaceRef::Named(snapshot_nominal_descriptor(
                 *def_id,
@@ -3042,7 +3045,7 @@ fn validate_space_ref_inner(
         return false;
     }
     match source {
-        radix_types::SpaceRef::Apply { .. } => false,
+        radix_types::SpaceRef::Apply { .. } | radix_types::SpaceRef::Binder { .. } => false,
         radix_types::SpaceRef::Named(def_id) => {
             if let Some(spec) = types.space_mapping(*def_id).cloned() {
                 if require_monomorphic_mapping && !spec.type_param_names.is_empty() {

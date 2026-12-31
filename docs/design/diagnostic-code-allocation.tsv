@@ -2143,3 +2143,7 @@ E2054	SpaceFamilyWitnessEscape	Error			active
 E2055	FieldKeyMustBePoint	Error			active
 E2056	FieldKeyDomainMismatch	Error			active
 E2057	FieldKeyTransportUnproved	Error			active
+E2058	SpaceBinderArity	Error			active
+E2059	SpaceBinderDomainExpected	Error			active
+E2060	SpaceBinderBodyDelimiter	Error			active
+E2061	SpaceBinderLiveUnsupported	Error			active

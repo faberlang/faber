@@ -1852,6 +1852,33 @@ impl super::FaberCodegen<'_> {
                 }
                 writer.write(")");
             }
+            HirSpaceExprKind::Binder {
+                op,
+                binder,
+                domain,
+                body,
+                ..
+            } => {
+                writer.write(match op {
+                    radix_syntax::SpaceBinderOp::Sum => "∑ ",
+                    radix_syntax::SpaceBinderOp::Product => "∏ ",
+                });
+                writer.write(&self.symbol_to_string(*binder));
+                writer.write(" ∈ ");
+                // Unparenthesized trailing refinements are disallowed in binder domains
+                // so `{ ... }` always opens the binder body; wrap synthetic bare refinements.
+                let wrap_domain = space_expr_ends_with_unparenthesized_refinement(domain);
+                if wrap_domain {
+                    writer.write("(");
+                }
+                self.write_space_expr_prec(domain, 0, names, surface, writer);
+                if wrap_domain {
+                    writer.write(")");
+                }
+                writer.write(" { ");
+                self.write_space_expr_prec(body, 0, names, surface, writer);
+                writer.write(" }");
+            }
             HirSpaceExprKind::Refine { base, constraints } => {
                 self.write_space_expr_prec(base, 4, names, surface, writer);
                 if constraints.is_empty() {
@@ -1910,6 +1937,22 @@ impl super::FaberCodegen<'_> {
                 writer.write(&self.generic_policy_arg_to_faber(*policy, surface));
             }
         }
+    }
+}
+
+fn space_expr_ends_with_unparenthesized_refinement(expr: &HirSpaceExpr) -> bool {
+    match &expr.kind {
+        HirSpaceExprKind::Refine { .. } => true,
+        HirSpaceExprKind::Mapping { codomain: tail, .. }
+        | HirSpaceExprKind::Relation { right: tail, .. }
+        | HirSpaceExprKind::Binary { right: tail, .. } => {
+            space_expr_ends_with_unparenthesized_refinement(tail)
+        }
+        HirSpaceExprKind::Named { .. }
+        | HirSpaceExprKind::Paren(_)
+        | HirSpaceExprKind::Specialize { .. }
+        | HirSpaceExprKind::Apply { .. }
+        | HirSpaceExprKind::Binder { .. } => false,
     }
 }
 

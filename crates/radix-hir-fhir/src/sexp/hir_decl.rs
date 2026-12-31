@@ -729,6 +729,30 @@ pub(super) fn encode_space_expr(
                 ),
             ],
         ),
+        K::Binder {
+            op,
+            binder_def_id,
+            binder,
+            binder_span,
+            domain,
+            body,
+        } => node(
+            "binder",
+            [
+                Sexp::Symbol(
+                    match op {
+                        radix_syntax::SpaceBinderOp::Sum => "sum",
+                        radix_syntax::SpaceBinderOp::Product => "product",
+                    }
+                    .into(),
+                ),
+                encode_def_id(*binder_def_id)?,
+                encode_symbol(*binder, i),
+                encode_span(*binder_span),
+                encode_space_expr(domain, i)?,
+                encode_space_expr(body, i)?,
+            ],
+        ),
         K::Specialize { base, args } => node(
             "specialize",
             [
@@ -804,6 +828,18 @@ pub(super) fn decode_space_expr(
                 .iter()
                 .map(|arg| decode_hir_expression(arg, i, t))
                 .collect::<Result<Vec<_>, _>>()?,
+        },
+        ("binder", [op, binder_def, binder, binder_span, domain, body]) => K::Binder {
+            op: match op {
+                Sexp::Symbol(s) if s == "sum" => radix_syntax::SpaceBinderOp::Sum,
+                Sexp::Symbol(s) if s == "product" => radix_syntax::SpaceBinderOp::Product,
+                _ => return Err(invalid("unexpected space binder operator")),
+            },
+            binder_def_id: decode_def_id(binder_def)?,
+            binder: decode_symbol(binder, i)?,
+            binder_span: decode_span(binder_span)?,
+            domain: Box::new(decode_space_expr(domain, i, t)?),
+            body: Box::new(decode_space_expr(body, i, t)?),
         },
         ("specialize", [base, args_node]) => {
             let decoded_args = rows(args_node, "args")?

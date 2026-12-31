@@ -44,6 +44,11 @@ impl TypeChecker<'_> {
                 | HirSpaceExprKind::Specialize { base: inner, .. }
                 | HirSpaceExprKind::Refine { base: inner, .. } => partial(inner, families),
                 HirSpaceExprKind::Binary { left, right, .. }
+                | HirSpaceExprKind::Binder {
+                    domain: left,
+                    body: right,
+                    ..
+                }
                 | HirSpaceExprKind::Relation { left, right }
                 | HirSpaceExprKind::Mapping {
                     domain: left,
@@ -327,6 +332,11 @@ impl TypeChecker<'_> {
                 domain: left,
                 codomain: right,
             }
+            | SpaceRef::Binder {
+                domain: left,
+                body: right,
+                ..
+            }
             | SpaceRef::Binary { left, right, .. }
             | SpaceRef::Relation { left, right } => {
                 self.space_ref_bases_ready_in(left, local_spaces)
@@ -355,6 +365,11 @@ impl TypeChecker<'_> {
             HirSpaceExprKind::Mapping {
                 domain: left,
                 codomain: right,
+            }
+            | HirSpaceExprKind::Binder {
+                domain: left,
+                body: right,
+                ..
             }
             | HirSpaceExprKind::Binary { left, right, .. }
             | HirSpaceExprKind::Relation { left, right } => {
@@ -496,6 +511,12 @@ impl TypeChecker<'_> {
         }
         let type_params = space.type_params.clone();
         let space_name = space.name;
+        // Dependent sum and product binders are retained for declaration and
+        // round-trip fidelity; typing, count evaluation, and lowering are
+        // deferred to #4425–#4427.
+        if hir_contains_binder(derived) {
+            return true;
+        }
         self.with_space_member_scope(&type_params, |tc| {
             tc.validate_numeric_type_param_defaults(&type_params);
             if hir_contains_relation(derived, tc.types) {
@@ -547,6 +568,11 @@ impl TypeChecker<'_> {
             HirSpaceExprKind::Mapping {
                 domain: left,
                 codomain: right,
+            }
+            | HirSpaceExprKind::Binder {
+                domain: left,
+                body: right,
+                ..
             }
             | HirSpaceExprKind::Binary { left, right, .. }
             | HirSpaceExprKind::Relation { left, right } => {
@@ -800,7 +826,7 @@ impl TypeChecker<'_> {
                 SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => {
                     partial(base, families)
                 }
-                SpaceRef::Apply { .. } => false,
+                SpaceRef::Apply { .. } | SpaceRef::Binder { .. } => false,
                 SpaceRef::Mapping {
                     domain: left,
                     codomain: right,
@@ -830,7 +856,7 @@ impl TypeChecker<'_> {
         fn contains_mapping(space: &SpaceRef, types: &TypeTable) -> bool {
             match space {
                 SpaceRef::Mapping { .. } => true,
-                SpaceRef::Apply { .. } => false,
+                SpaceRef::Apply { .. } | SpaceRef::Binder { .. } => false,
                 SpaceRef::Named(id) => types.space_mapping(*id).is_some(),
                 SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => {
                     contains_mapping(base, types)
@@ -957,6 +983,14 @@ impl TypeChecker<'_> {
                 self.error_id(
                     SemanticErrorKind::TypeMismatch,
                     DiagnosticId::SpaceFamilyLiveUnsupported,
+                    span,
+                );
+                None
+            }
+            HirSpaceExprKind::Binder { .. } => {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    DiagnosticId::SpaceBinderLiveUnsupported,
                     span,
                 );
                 None
@@ -1204,6 +1238,11 @@ impl TypeChecker<'_> {
                 HirSpaceExprKind::Mapping {
                     domain: left,
                     codomain: right,
+                }
+                | HirSpaceExprKind::Binder {
+                    domain: left,
+                    body: right,
+                    ..
                 }
                 | HirSpaceExprKind::Binary { left, right, .. }
                 | HirSpaceExprKind::Relation { left, right } => {
@@ -2357,6 +2396,7 @@ fn space_expr_base_def(expr: &HirSpaceExpr) -> Option<DefId> {
         | HirSpaceExprKind::Specialize { base: inner, .. }
         | HirSpaceExprKind::Refine { base: inner, .. } => space_expr_base_def(inner),
         HirSpaceExprKind::Binary { .. }
+        | HirSpaceExprKind::Binder { .. }
         | HirSpaceExprKind::Mapping { .. }
         | HirSpaceExprKind::Relation { .. } => None,
     }
@@ -2366,9 +2406,26 @@ fn hir_space_reference(expr: &HirSpaceExpr) -> Option<SpaceRef> {
     expr.to_space_ref()
 }
 
+fn hir_contains_binder(expr: &HirSpaceExpr) -> bool {
+    match &expr.kind {
+        HirSpaceExprKind::Binder { .. } => true,
+        HirSpaceExprKind::Named { .. } => false,
+        HirSpaceExprKind::Paren(inner)
+        | HirSpaceExprKind::Apply { base: inner, .. }
+        | HirSpaceExprKind::Specialize { base: inner, .. }
+        | HirSpaceExprKind::Refine { base: inner, .. } => hir_contains_binder(inner),
+        HirSpaceExprKind::Binary { left, right, .. }
+        | HirSpaceExprKind::Relation { left, right }
+        | HirSpaceExprKind::Mapping {
+            domain: left,
+            codomain: right,
+        } => hir_contains_binder(left) || hir_contains_binder(right),
+    }
+}
+
 fn hir_contains_relation(expr: &HirSpaceExpr, types: &TypeTable) -> bool {
     match &expr.kind {
-        HirSpaceExprKind::Apply { .. } => false,
+        HirSpaceExprKind::Apply { .. } | HirSpaceExprKind::Binder { .. } => false,
         HirSpaceExprKind::Relation { .. } => true,
         HirSpaceExprKind::Named { def_id, .. } => {
             def_id.is_some_and(|id| types.space_relation(id).is_some())
@@ -3933,6 +3990,11 @@ fn hir_space_expr_bases_ready_in(
             domain: left,
             codomain: right,
         }
+        | HirSpaceExprKind::Binder {
+            domain: left,
+            body: right,
+            ..
+        }
         | HirSpaceExprKind::Binary { left, right, .. }
         | HirSpaceExprKind::Relation { left, right } => {
             hir_space_expr_bases_ready_in(left, local_spaces, types)
@@ -4269,7 +4331,8 @@ fn reconstruct_hir_space_expr(
     match &expr.kind {
         HirSpaceExprKind::Mapping { .. }
         | HirSpaceExprKind::Relation { .. }
-        | HirSpaceExprKind::Apply { .. } => None,
+        | HirSpaceExprKind::Apply { .. }
+        | HirSpaceExprKind::Binder { .. } => None,
         HirSpaceExprKind::Named { def_id, .. } => {
             def_id.and_then(|id| types.space_domain(id).cloned())
         }

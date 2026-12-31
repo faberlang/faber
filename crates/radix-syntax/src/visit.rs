@@ -599,6 +599,16 @@ pub fn walk_space_expr<V: Visitor>(visitor: &mut V, space: &SpaceExpr) {
                 visitor.visit_expr(arg);
             }
         }
+        SpaceExprKind::Binder {
+            binder,
+            domain,
+            body,
+            ..
+        } => {
+            visitor.visit_space_expr(domain);
+            visitor.visit_ident(binder);
+            visitor.visit_space_expr(body);
+        }
         SpaceExprKind::Refine { base, refinement } => {
             visitor.visit_space_expr(base);
             for constraint in &refinement.constraints {

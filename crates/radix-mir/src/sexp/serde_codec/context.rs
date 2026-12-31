@@ -151,6 +151,11 @@ pub(super) fn check_arena(
                                 domain: left,
                                 codomain: right,
                             }
+                            | radix_types::SpaceRef::Binder {
+                                domain: left,
+                                body: right,
+                                ..
+                            }
                             | radix_types::SpaceRef::Binary { left, right, .. }
                             | radix_types::SpaceRef::Relation { left, right } => {
                                 add_space(left, add);

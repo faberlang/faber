@@ -1539,6 +1539,26 @@ pub(super) fn resolve_space_expr(
                 super::expr::resolve_expr(resolver, interner, arg, errors);
             }
         }
+        radix_syntax::SpaceExprKind::Binder {
+            binder,
+            domain,
+            body,
+            ..
+        } => {
+            // Domain resolves outside the binder's scope; only the braced body sees it.
+            resolve_space_expr(resolver, interner, domain, errors);
+            resolver.enter_scope(crate::ScopeKind::Block);
+            super::stmt::define_symbol(
+                resolver,
+                binder.name,
+                binder.span,
+                SymbolKind::Local,
+                false,
+                errors,
+            );
+            resolve_space_expr(resolver, interner, body, errors);
+            resolver.exit_scope();
+        }
         radix_syntax::SpaceExprKind::Specialize { base, args } => {
             resolve_space_expr(resolver, interner, base, errors);
             let witness_kinds = space_expr_witness_kinds(resolver, base);

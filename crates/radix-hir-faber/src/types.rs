@@ -688,6 +688,12 @@ impl super::FaberCodegen<'_> {
                     vec![],
                 ))
             }
+            radix_types::SpaceRef::Binder { .. } => {
+                self.record_type_emission_error(CodegenError::impossible(
+                    "dependent space binder requires authored binder expression",
+                    vec![],
+                ))
+            }
             radix_types::SpaceRef::Named(def_id) => self.name_for_def_imported(*def_id, names),
             radix_types::SpaceRef::Specialize { base, args } => {
                 let base_s = self.format_space_ref_prec(base, 4, names, surface);

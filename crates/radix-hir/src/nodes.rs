@@ -1584,6 +1584,21 @@ pub enum HirSpaceExprKind {
         /// Authored argument expressions.
         args: Vec<HirExpression>,
     },
+    /// Dependent sum or product binder (`∑ t ∈ Team { Roster(t) }`, `∏ t ∈ Team { Roster(t) }`).
+    Binder {
+        /// Whether this binder is a dependent sum (`∑`) or product (`∏`).
+        op: radix_syntax::SpaceBinderOp,
+        /// Fresh definition identity assigned to the scoped binder.
+        binder_def_id: DefId,
+        /// Authored binder identifier name.
+        binder: Symbol,
+        /// Source span of the binder declaration identifier.
+        binder_span: Span,
+        /// Base domain space expression (outside `binder`'s scope).
+        domain: Box<HirSpaceExpr>,
+        /// Fiber domain space expression (with `binder` in scope).
+        body: Box<HirSpaceExpr>,
+    },
 }
 
 impl HirSpaceExpr {
@@ -1599,6 +1614,14 @@ impl HirSpaceExpr {
             HirSpaceExprKind::Paren(inner) => inner.to_space_ref(),
             HirSpaceExprKind::Apply { base, .. } => Some(radix_types::SpaceRef::Apply {
                 base: Box::new(base.to_space_ref()?),
+                span: (self.span.start, self.span.end),
+            }),
+            HirSpaceExprKind::Binder {
+                op, domain, body, ..
+            } => Some(radix_types::SpaceRef::Binder {
+                op: *op,
+                domain: Box::new(domain.to_space_ref()?),
+                body: Box::new(body.to_space_ref()?),
                 span: (self.span.start, self.span.end),
             }),
             HirSpaceExprKind::Specialize { base, args } => {

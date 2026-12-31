@@ -193,6 +193,24 @@ fn space_expr_shape(interner: &Interner, expr: &HirSpaceExpr) -> String {
             format!("{}<..>", space_expr_shape(interner, base))
         }
         HirSpaceExprKind::Apply { base, .. } => format!("{}(..)", space_expr_shape(interner, base)),
+        HirSpaceExprKind::Binder {
+            op,
+            binder,
+            domain,
+            body,
+            ..
+        } => {
+            let sym = match op {
+                radix_syntax::SpaceBinderOp::Sum => "∑",
+                radix_syntax::SpaceBinderOp::Product => "∏",
+            };
+            format!(
+                "({sym} {} ∈ {} {{ {} }})",
+                interner.resolve(*binder),
+                space_expr_shape(interner, domain),
+                space_expr_shape(interner, body)
+            )
+        }
         HirSpaceExprKind::Refine { base, constraints } => {
             let polarities: Vec<&str> = constraints
                 .iter()
@@ -640,6 +658,19 @@ fn space_ref_shape(
             format!("{}<..>", space_ref_shape(names, interner, base))
         }
         SpaceRef::Apply { base, .. } => format!("{}(..)", space_ref_shape(names, interner, base)),
+        SpaceRef::Binder {
+            op, domain, body, ..
+        } => {
+            let sym = match op {
+                radix_syntax::SpaceBinderOp::Sum => "∑",
+                radix_syntax::SpaceBinderOp::Product => "∏",
+            };
+            format!(
+                "({sym} _ ∈ {} {{ {} }})",
+                space_ref_shape(names, interner, domain),
+                space_ref_shape(names, interner, body)
+            )
+        }
         SpaceRef::Refine { base, .. } => {
             format!("{}{{..}}", space_ref_shape(names, interner, base))
         }
@@ -1923,4 +1954,239 @@ fn ordinal(point<Team> team, point<Staff(team)> worker) → unsigned { return wo
         "{:?}",
         analysis.diagnostics
     );
+}
+
+#[test]
+fn space_binders_roundtrip_both_locales_and_preserve_precedence() {
+    let source = "\
+space Team {
+    axis unsigned id ∈ exclusive 3
+}
+
+space Slot {
+    axis unsigned index ∈ exclusive 4
+}
+
+space Roster(point<Team> t) {
+    axis unsigned slot ∈ exclusive 4
+}
+
+space SubRoster(point<Team> t, point<Roster(t)> s) {
+    axis unsigned lane ∈ exclusive 2
+}
+
+space AllAssignments = ∑ t ∈ Team { Roster(t) }
+space CompleteSchedules = ∏ t ∈ Team { Roster(t) }
+space ArrowAfter = ∑ t ∈ Team { Roster(t) } → Slot
+space ArrowBefore = Team → ∑ t ∈ Team { Roster(t) }
+space ArrowInside = ∑ t ∈ Team { (Roster(t) → Slot) }
+space RelAfter = ∑ t ∈ Team { Roster(t) } ↔ Slot
+space Nested = ∑ t ∈ Team { ∏ s ∈ Roster(t) { SubRoster(t, s) } }
+space RefinedDomain = ∑ t ∈ (Team { with id ≺ 2 }) { Roster(t) }
+";
+    let (en, _, _) = analyze_and_emit(source, "en", "en", FormatStyle::Preserve);
+    let (la, _, _) = analyze_and_emit(source, "en", "la", FormatStyle::Preserve);
+    for expected in [
+        "space AllAssignments = ∑ t ∈ Team { Roster(t) }",
+        "space CompleteSchedules = ∏ t ∈ Team { Roster(t) }",
+        "space ArrowAfter = ∑ t ∈ Team { Roster(t) } → Slot",
+        "space ArrowBefore = Team → ∑ t ∈ Team { Roster(t) }",
+        "space ArrowInside = ∑ t ∈ Team { (Roster(t) → Slot) }",
+        "space RelAfter = ∑ t ∈ Team { Roster(t) } ↔ Slot",
+        "space Nested = ∑ t ∈ Team { ∏ s ∈ Roster(t) { SubRoster(t, s) } }",
+        "space RefinedDomain = ∑ t ∈ (Team { with id ≺ 2 }) { Roster(t) }",
+    ] {
+        assert!(en.contains(expected), "missing `{expected}` in:\n{en}");
+    }
+    for expected in [
+        "spatium AllAssignments = ∑ t ∈ Team { Roster(t) }",
+        "spatium CompleteSchedules = ∏ t ∈ Team { Roster(t) }",
+        "spatium ArrowAfter = ∑ t ∈ Team { Roster(t) } → Slot",
+        "spatium ArrowBefore = Team → ∑ t ∈ Team { Roster(t) }",
+        "spatium ArrowInside = ∑ t ∈ Team { (Roster(t) → Slot) }",
+        "spatium RelAfter = ∑ t ∈ Team { Roster(t) } ↔ Slot",
+        "spatium Nested = ∑ t ∈ Team { ∏ s ∈ Roster(t) { SubRoster(t, s) } }",
+        "spatium RefinedDomain = ∑ t ∈ (Team { cum id ≺ 2 }) { Roster(t) }",
+    ] {
+        assert!(la.contains(expected), "missing `{expected}` in:\n{la}");
+    }
+    let (again, _, _) = analyze_and_emit(&la, "la", "en", FormatStyle::Preserve);
+    assert_eq!(en, again);
+}
+
+#[test]
+fn space_binder_preserves_scoping_shadowing_and_bound_use_spans() {
+    let source = "\
+space Team { axis unsigned id ∈ exclusive 3 }
+space Roster(point<Team> t) { axis unsigned slot ∈ exclusive 4 }
+space Leaf(point<Team> t) { axis unsigned lane ∈ exclusive 2 }
+space Shadow = ∑ t ∈ Team { ∏ t ∈ Roster(t) { Leaf(t) } }
+";
+    let pack = load_pack("en");
+    let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(
+        &parsed.program.take().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+
+    let shadow = analysis
+        .hir
+        .as_ref()
+        .expect("hir")
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Space(space) if parsed.interner.resolve(space.name) == "Shadow" => {
+                Some(space)
+            }
+            _ => None,
+        })
+        .expect("Shadow space");
+    let Some(HirSpaceExpr {
+        kind:
+            HirSpaceExprKind::Binder {
+                binder_def_id: outer_def,
+                binder_span: outer_span,
+                body: outer_body,
+                ..
+            },
+        ..
+    }) = shadow.derived.as_ref()
+    else {
+        panic!("expected outer binder");
+    };
+    assert_eq!(
+        &source[outer_span.start as usize..outer_span.end as usize],
+        "t"
+    );
+    let HirSpaceExprKind::Binder {
+        binder_def_id: inner_def,
+        binder_span: inner_span,
+        domain: inner_domain,
+        body: inner_body,
+        ..
+    } = &outer_body.kind
+    else {
+        panic!("expected inner binder");
+    };
+    assert_ne!(
+        *outer_def, *inner_def,
+        "shadowing binder must get distinct DefId"
+    );
+    assert_eq!(
+        &source[inner_span.start as usize..inner_span.end as usize],
+        "t"
+    );
+    // Domain `Roster(t)` must reference the OUTER binder `t` with exact source span.
+    let HirSpaceExprKind::Apply {
+        args: domain_args, ..
+    } = &inner_domain.kind
+    else {
+        panic!("expected Roster(t) apply");
+    };
+    let HirExpressionKind::Path(domain_use_def) = domain_args[0].kind else {
+        panic!(
+            "expected Path(t) in inner domain: {:?}",
+            domain_args[0].kind
+        );
+    };
+    assert_eq!(domain_use_def, *outer_def);
+    assert_eq!(
+        &source[domain_args[0].span.start as usize..domain_args[0].span.end as usize],
+        "t"
+    );
+    // Body `Leaf(t)` must reference the INNER binder `t` with exact source span.
+    let HirSpaceExprKind::Apply {
+        args: body_args, ..
+    } = &inner_body.kind
+    else {
+        panic!("expected Leaf(t) apply");
+    };
+    let HirExpressionKind::Path(body_use_def) = body_args[0].kind else {
+        panic!("expected Path(t) in inner body: {:?}", body_args[0].kind);
+    };
+    assert_eq!(body_use_def, *inner_def);
+    assert_eq!(
+        &source[body_args[0].span.start as usize..body_args[0].span.end as usize],
+        "t"
+    );
+}
+
+#[test]
+fn space_binder_rejects_non_space_body_and_out_of_scope_binder() {
+    let pack = load_pack("en");
+    let bare_binder = "\
+space Team { axis unsigned id ∈ exclusive 3 }
+space Bad = ∑ t ∈ Team { t }
+";
+    let mut parsed = radix_parser::parse(lex_with_locale_pack(bare_binder, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(pack.clone());
+    let analysis = radix_semantic::analyze(
+        &parsed.program.take().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::SpaceNameNotSpace)),
+        "{:?}",
+        analysis.diagnostics
+    );
+
+    let escaped = "\
+space Team { axis unsigned id ∈ exclusive 3 }
+space Roster(point<Team> t) { axis unsigned slot ∈ exclusive 4 }
+space Bad = ∑ t ∈ Team { Roster(t) } × Roster(t)
+";
+    let mut parsed_esc = radix_parser::parse(lex_with_locale_pack(escaped, &pack));
+    assert!(parsed_esc.success(), "{:?}", parsed_esc.errors);
+    let mut config_esc = radix_semantic::PassConfig::base();
+    config_esc.locale_pack = Some(pack);
+    let analysis_esc = radix_semantic::analyze(
+        &parsed_esc.program.take().unwrap(),
+        &config_esc,
+        &mut parsed_esc.interner,
+    );
+    assert!(
+        !analysis_esc.success(),
+        "out-of-scope binder use was accepted"
+    );
+}
+
+#[test]
+fn space_binder_live_point_operation_refused_and_numeric_sum_roundtrips() {
+    let live_source = "\
+space Team { axis unsigned id ∈ exclusive 3 }
+space Roster(point<Team> t) { axis unsigned slot ∈ exclusive 4 }
+fn ordinal(point<∑ t ∈ Team { Roster(t) }> p) → unsigned { return p.ordinal() }
+";
+    let pack = load_pack("en");
+    let mut parsed = radix_parser::parse(lex_with_locale_pack(live_source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(
+        &parsed.program.take().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(
+        analysis.diagnostics.iter().any(|d| d.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::SpaceBinderLiveUnsupported)),
+        "{:?}",
+        analysis.diagnostics
+    );
+
+    let numeric = "fn total() → signed {\n    return ∑ from 1 … 4 let x ∴ x\n}\n";
+    let (en, _, _) = analyze_and_emit(numeric, "en", "en", FormatStyle::Preserve);
+    assert!(en.contains("∑ from 1 … 4 let x ∴ x"), "{en}");
 }

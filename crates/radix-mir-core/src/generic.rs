@@ -2000,6 +2000,21 @@ fn instantiate_type_id<W: InstantiateWalk>(
                             span: *aspan,
                         })
                     }
+                    radix_types::SpaceRef::Binder {
+                        op,
+                        domain,
+                        body,
+                        span: bspan,
+                    } => {
+                        let domain = instantiate_space(types, domain, env, span, index)?;
+                        let body = instantiate_space(types, body, env, span, index)?;
+                        Ok(radix_types::SpaceRef::Binder {
+                            op: *op,
+                            domain: Box::new(domain),
+                            body: Box::new(body),
+                            span: *bspan,
+                        })
+                    }
                     radix_types::SpaceRef::Mapping { domain, codomain } => {
                         Ok(radix_types::SpaceRef::Mapping {
                             domain: Box::new(instantiate_space(types, domain, env, span, index)?),
@@ -2861,6 +2876,11 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
                     radix_types::SpaceRef::Mapping {
                         domain: left,
                         codomain: right,
+                    }
+                    | radix_types::SpaceRef::Binder {
+                        domain: left,
+                        body: right,
+                        ..
                     }
                     | radix_types::SpaceRef::Binary { left, right, .. }
                     | radix_types::SpaceRef::Relation { left, right } => {

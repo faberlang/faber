@@ -214,6 +214,10 @@ impl OwnerTypeProjector {
                     stack.push(base);
                     preds.extend(args.iter());
                 }
+                HirSpaceExprKind::Binder { domain, body, .. } => {
+                    stack.push(domain);
+                    stack.push(body);
+                }
                 HirSpaceExprKind::Specialize { base, args } => {
                     stack.push(base);
                     for arg in args {

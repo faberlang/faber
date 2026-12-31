@@ -205,18 +205,30 @@ impl Parser {
     /// 4. Union (`∪`) and Difference (`∖`), same precedence, left-associative
     /// 5. Function space (`→`), right-associative
     pub(crate) fn parse_space_expr(&mut self) -> Result<SpaceExpr, ParseError> {
-        let start = self.current_span();
-        self.nested(
-            ParseErrorKind::TypeInvalid,
-            start,
-            Self::parse_space_mapping_expr,
-        )
+        self.parse_space_expr_with_refinement(true)
     }
 
-    fn parse_space_mapping_expr(&mut self) -> Result<SpaceExpr, ParseError> {
-        let domain = self.parse_space_union_expr()?;
+    fn parse_space_expr_without_trailing_refinement(&mut self) -> Result<SpaceExpr, ParseError> {
+        self.parse_space_expr_with_refinement(false)
+    }
+
+    fn parse_space_expr_with_refinement(
+        &mut self,
+        allow_refinement: bool,
+    ) -> Result<SpaceExpr, ParseError> {
+        let start = self.current_span();
+        self.nested(ParseErrorKind::TypeInvalid, start, |parser| {
+            parser.parse_space_mapping_expr(allow_refinement)
+        })
+    }
+
+    fn parse_space_mapping_expr(
+        &mut self,
+        allow_refinement: bool,
+    ) -> Result<SpaceExpr, ParseError> {
+        let domain = self.parse_space_union_expr(allow_refinement)?;
         if self.eat(&TokenKind::RelationArrow) {
-            let right = self.parse_space_union_expr()?;
+            let right = self.parse_space_union_expr(allow_refinement)?;
             if self.check(&TokenKind::Arrow) || self.check(&TokenKind::RelationArrow) {
                 return Err(ParseError::from_id(
                     DiagnosticId::SpaceRelationChain,
@@ -237,11 +249,9 @@ impl Parser {
             return Ok(domain);
         }
         let start = self.current_span();
-        let codomain = self.nested(
-            ParseErrorKind::TypeInvalid,
-            start,
-            Self::parse_space_mapping_tail,
-        )?;
+        let codomain = self.nested(ParseErrorKind::TypeInvalid, start, |parser| {
+            parser.parse_space_mapping_tail(allow_refinement)
+        })?;
         let span = domain.span.merge(codomain.span);
         Ok(SpaceExpr {
             kind: SpaceExprKind::Mapping {
@@ -252,8 +262,11 @@ impl Parser {
         })
     }
 
-    fn parse_space_mapping_tail(&mut self) -> Result<SpaceExpr, ParseError> {
-        let domain = self.parse_space_union_expr()?;
+    fn parse_space_mapping_tail(
+        &mut self,
+        allow_refinement: bool,
+    ) -> Result<SpaceExpr, ParseError> {
+        let domain = self.parse_space_union_expr(allow_refinement)?;
         if self.check(&TokenKind::RelationArrow) {
             return Err(ParseError::from_id(
                 DiagnosticId::SpaceRelationChain,
@@ -265,11 +278,9 @@ impl Parser {
             return Ok(domain);
         }
         let start = self.current_span();
-        let codomain = self.nested(
-            ParseErrorKind::TypeInvalid,
-            start,
-            Self::parse_space_mapping_tail,
-        )?;
+        let codomain = self.nested(ParseErrorKind::TypeInvalid, start, |parser| {
+            parser.parse_space_mapping_tail(allow_refinement)
+        })?;
         let span = domain.span.merge(codomain.span);
         Ok(SpaceExpr {
             kind: SpaceExprKind::Mapping {
@@ -280,9 +291,12 @@ impl Parser {
         })
     }
 
-    pub(super) fn parse_space_union_expr(&mut self) -> Result<SpaceExpr, ParseError> {
+    pub(super) fn parse_space_union_expr(
+        &mut self,
+        allow_refinement: bool,
+    ) -> Result<SpaceExpr, ParseError> {
         let start = self.current_span();
-        let mut expr = self.parse_space_inter_expr()?;
+        let mut expr = self.parse_space_inter_expr(allow_refinement)?;
         loop {
             let op = if self.eat(&TokenKind::Cup) {
                 SpaceBinOp::Union
@@ -292,7 +306,7 @@ impl Parser {
                 break;
             };
             self.charge_fold(start)?;
-            let right = self.parse_space_inter_expr()?;
+            let right = self.parse_space_inter_expr(allow_refinement)?;
             let span = expr.span.merge(right.span);
             expr = SpaceExpr {
                 kind: SpaceExprKind::Binary {
@@ -306,12 +320,15 @@ impl Parser {
         Ok(expr)
     }
 
-    pub(super) fn parse_space_inter_expr(&mut self) -> Result<SpaceExpr, ParseError> {
+    pub(super) fn parse_space_inter_expr(
+        &mut self,
+        allow_refinement: bool,
+    ) -> Result<SpaceExpr, ParseError> {
         let start = self.current_span();
-        let mut expr = self.parse_space_product_expr()?;
+        let mut expr = self.parse_space_product_expr(allow_refinement)?;
         while self.eat(&TokenKind::Cap) {
             self.charge_fold(start)?;
-            let right = self.parse_space_product_expr()?;
+            let right = self.parse_space_product_expr(allow_refinement)?;
             let span = expr.span.merge(right.span);
             expr = SpaceExpr {
                 kind: SpaceExprKind::Binary {
@@ -325,12 +342,15 @@ impl Parser {
         Ok(expr)
     }
 
-    pub(super) fn parse_space_product_expr(&mut self) -> Result<SpaceExpr, ParseError> {
+    pub(super) fn parse_space_product_expr(
+        &mut self,
+        allow_refinement: bool,
+    ) -> Result<SpaceExpr, ParseError> {
         let start = self.current_span();
-        let mut expr = self.parse_space_postfix_expr()?;
+        let mut expr = self.parse_space_postfix_expr(allow_refinement)?;
         while self.eat(&TokenKind::Cross) {
             self.charge_fold(start)?;
-            let right = self.parse_space_postfix_expr()?;
+            let right = self.parse_space_postfix_expr(allow_refinement)?;
             let span = expr.span.merge(right.span);
             expr = SpaceExpr {
                 kind: SpaceExprKind::Binary {
@@ -344,7 +364,10 @@ impl Parser {
         Ok(expr)
     }
 
-    pub(super) fn parse_space_postfix_expr(&mut self) -> Result<SpaceExpr, ParseError> {
+    pub(super) fn parse_space_postfix_expr(
+        &mut self,
+        allow_refinement: bool,
+    ) -> Result<SpaceExpr, ParseError> {
         let mut expr = self.parse_space_primary()?;
         loop {
             if self.check(&TokenKind::LtAscii) {
@@ -374,7 +397,10 @@ impl Parser {
                     },
                     span,
                 };
-            } else if !self.raw_newline_before_next_word() && self.check(&TokenKind::LBrace) {
+            } else if allow_refinement
+                && !self.raw_newline_before_next_word()
+                && self.check(&TokenKind::LBrace)
+            {
                 let refinement = self.parse_space_refinement()?;
                 let span = expr.span.merge(refinement.span);
                 expr = SpaceExpr {
@@ -398,6 +424,12 @@ impl Parser {
                 ParseErrorKind::Expected,
                 self.current_span(),
             ));
+        }
+        if self.check(&TokenKind::Sigma) {
+            return self.parse_space_binder_expr(SpaceBinderOp::Sum);
+        }
+        if self.check(&TokenKind::Pi) {
+            return self.parse_space_binder_expr(SpaceBinderOp::Product);
         }
         let start = self.current_span();
         if self.eat(&TokenKind::LParen) {
@@ -423,6 +455,77 @@ impl Parser {
         let span = start.merge(self.previous_span());
         Ok(SpaceExpr {
             kind: SpaceExprKind::Named(path),
+            span,
+        })
+    }
+
+    /// Parse a dependent sum or product binder (`∑ t ∈ Team { Roster(t) }` or
+    /// `∏ t ∈ Team { Roster(t) }`).
+    ///
+    /// WHY: unparenthesized trailing `space_refinement` is suppressed inside the
+    /// domain slot so `∑ t ∈ Team { Roster(t) }` always reads `{ Roster(t) }` as
+    /// the binder body; parenthesized refinements `∑ t ∈ (Team { with ... }) { ... }`
+    /// re-enable refinement inside `(...)`.
+    fn parse_space_binder_expr(&mut self, op: SpaceBinderOp) -> Result<SpaceExpr, ParseError> {
+        let start = self.current_span();
+        self.advance(); // consume `∑` or `∏`
+        if !matches!(self.peek().kind, TokenKind::Ident(_) | TokenKind::Tag) {
+            return Err(ParseError::from_id(
+                DiagnosticId::SpaceBinderArity,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            ));
+        }
+        let binder = self.parse_ident()?;
+        if self.check(&TokenKind::Comma)
+            || matches!(self.peek().kind, TokenKind::Ident(_) | TokenKind::Tag)
+        {
+            return Err(ParseError::from_id(
+                DiagnosticId::SpaceBinderArity,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            ));
+        }
+        if !self.eat(&TokenKind::ElementOf) {
+            return Err(ParseError::from_id(
+                DiagnosticId::SpaceBinderDomainExpected,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            ));
+        }
+        if self.check(&TokenKind::LBrace) || self.at_space_expr_operand_missing() {
+            return Err(ParseError::from_id(
+                DiagnosticId::SpaceBinderDomainExpected,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            ));
+        }
+        let domain = self.parse_space_expr_without_trailing_refinement()?;
+        if !self.eat(&TokenKind::LBrace) {
+            return Err(ParseError::from_id(
+                DiagnosticId::SpaceBinderBodyDelimiter,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            )
+            .with_arg("delimiter", "{"));
+        }
+        let body = self.parse_space_expr()?;
+        if !self.eat(&TokenKind::RBrace) {
+            return Err(ParseError::from_id(
+                DiagnosticId::SpaceBinderBodyDelimiter,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            )
+            .with_arg("delimiter", "}"));
+        }
+        let span = start.merge(self.previous_span());
+        Ok(SpaceExpr {
+            kind: SpaceExprKind::Binder {
+                op,
+                binder,
+                domain: Box::new(domain),
+                body: Box::new(body),
+            },
             span,
         })
     }

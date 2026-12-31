@@ -633,6 +633,18 @@ pub(super) fn validate_space_expr(
                 validate_expr(arg, checks)?;
             }
         }
+        radix_hir::HirSpaceExprKind::Binder {
+            binder_def_id,
+            binder,
+            domain,
+            body,
+            ..
+        } => {
+            checks.check_def(*binder_def_id)?;
+            checks.check_symbol(*binder)?;
+            validate_space_expr(domain, checks)?;
+            validate_space_expr(body, checks)?;
+        }
         radix_hir::HirSpaceExprKind::Specialize { base, args } => {
             validate_space_expr(base, checks)?;
             for arg in args {

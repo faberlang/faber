@@ -476,6 +476,10 @@ pub(crate) fn collect_hir_registry_for_hir<'a>(
                     collect_expr(arg, registry);
                 }
             }
+            radix_hir::HirSpaceExprKind::Binder { domain, body, .. } => {
+                collect_space_expr_ids(domain, registry);
+                collect_space_expr_ids(body, registry);
+            }
             radix_hir::HirSpaceExprKind::Refine { base, constraints } => {
                 collect_space_expr_ids(base, registry);
                 for constraint in constraints {

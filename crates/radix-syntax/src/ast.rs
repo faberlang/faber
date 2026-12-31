@@ -865,6 +865,15 @@ pub enum SpaceBinOp {
     Difference,
 }
 
+/// Dependent binder operator on computational spaces (`∑` or `∏`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SpaceBinderOp {
+    /// Dependent sum `∑ t ∈ Domain { Body }`.
+    Sum,
+    /// Dependent product / section space `∏ t ∈ Domain { Body }`.
+    Product,
+}
+
 /// Shared body of an inline space refinement (`{ with ... without ... }`) so
 /// [`SpaceExpr`] and [`TypeExpr`] remain `Clone` without cloning `Expr` trees.
 #[derive(Debug, Serialize)]
@@ -984,6 +993,17 @@ pub enum SpaceExprKind {
         base: Box<SpaceExpr>,
         /// Authored runtime witness expressions.
         args: SpaceArguments,
+    },
+    /// Dependent sum or product binder (`∑ t ∈ Team { Roster(t) }`, `∏ t ∈ Team { Roster(t) }`).
+    Binder {
+        /// Whether this binder denotes a dependent sum (`∑`) or product (`∏`).
+        op: SpaceBinderOp,
+        /// Point binder identifier scoped to `body`.
+        binder: Ident,
+        /// Base domain space expression (evaluated outside `binder`'s scope).
+        domain: Box<SpaceExpr>,
+        /// Fiber domain space expression (with `binder` in scope).
+        body: Box<SpaceExpr>,
     },
 }
 

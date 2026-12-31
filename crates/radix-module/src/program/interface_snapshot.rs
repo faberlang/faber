@@ -1640,7 +1640,7 @@ pub(super) fn family_surface_ids(hir: &radix_module::hir::HirModule) -> handroll
         match &expr.kind {
             HirSpaceExprKind::Named { def_id: Some(id), .. } => pending.push(*id),
             HirSpaceExprKind::Named { def_id: None, .. } => {}
-            HirSpaceExprKind::Apply { .. } => return true,
+            HirSpaceExprKind::Apply { .. } | HirSpaceExprKind::Binder { .. } => return true,
             HirSpaceExprKind::Paren(inner)
             | HirSpaceExprKind::Specialize { base: inner, .. }
             | HirSpaceExprKind::Refine { base: inner, .. } => return dependencies(inner, pending),

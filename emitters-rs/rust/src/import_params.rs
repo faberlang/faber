@@ -1909,6 +1909,17 @@ fn remap_space_ref(
             base: Box::new(remap_space_ref(base, from_types, to_types, remap)),
             span: *span,
         },
+        SpaceRef::Binder {
+            op,
+            domain,
+            body,
+            span,
+        } => SpaceRef::Binder {
+            op: *op,
+            domain: Box::new(remap_space_ref(domain, from_types, to_types, remap)),
+            body: Box::new(remap_space_ref(body, from_types, to_types, remap)),
+            span: *span,
+        },
         SpaceRef::Mapping { domain, codomain } => SpaceRef::Mapping {
             domain: Box::new(remap_space_ref(domain, from_types, to_types, remap)),
             codomain: Box::new(remap_space_ref(codomain, from_types, to_types, remap)),

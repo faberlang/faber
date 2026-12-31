@@ -763,6 +763,42 @@ pub(super) fn encode_space_expr(
             );
             record.build()?
         }
+        K::Binder {
+            op,
+            binder_def_id,
+            binder,
+            binder_span,
+            domain,
+            body,
+        } => {
+            let binder_path = child(&kind_path, "space-binder");
+            let mut record = RecordBuilder::new("space-binder", &binder_path)?;
+            record.field(
+                "op",
+                Sexp::Symbol(
+                    match op {
+                        radix_syntax::SpaceBinderOp::Sum => "sum",
+                        radix_syntax::SpaceBinderOp::Product => "product",
+                    }
+                    .into(),
+                ),
+            );
+            record.field(
+                "binder-def",
+                def_at(*binder_def_id, &child(&binder_path, "binder-def"))?,
+            );
+            record.field("binder", crate::sexp::encode_symbol(*binder, interner));
+            record.field("binder-span", crate::sexp::encode_span(*binder_span));
+            record.field(
+                "domain",
+                encode_space_expr(domain, interner, &child(&binder_path, "domain"))?,
+            );
+            record.field(
+                "body",
+                encode_space_expr(body, interner, &child(&binder_path, "body"))?,
+            );
+            record.build()?
+        }
         K::Specialize { base, args } => {
             let spec_path = child(&kind_path, "space-specialize");
             let mut record = RecordBuilder::new("space-specialize", &spec_path)?;
