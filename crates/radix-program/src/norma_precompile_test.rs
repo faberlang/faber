@@ -249,7 +249,7 @@ fn norma_precompile_console_output_matches_cache_paths() {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
-                    "norma_precompile::tests::norma_precompile_console_output_matches_cache_paths",
+                    "norma_precompile_test::norma_precompile_console_output_matches_cache_paths",
                     "--nocapture",
                 ])
                 .env(CHILD, mode)
