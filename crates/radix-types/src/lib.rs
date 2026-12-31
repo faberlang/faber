@@ -129,9 +129,11 @@ pub use filter::{
 };
 /// Execution/lowering vocabulary re-exported from [`vocabulary`].
 pub use vocabulary::{
-    CapabilityGap, CharClassification, DeviceSelection, FloatClassification, KernelLowering,
-    KernelModule, Lowerability, MirAtomicOp, MirBinaryMathFunction, MirCollectionOp, MirComplexOp,
-    MirKernelAxis, MirKernelBuiltin, MirMathFunction, WordBitOp,
+    CapabilityGap, CharClassification, DEPRECATED_IO_CONSOLE_NAMESPACE, DeviceSelection,
+    FaultFamilyKind, FloatClassification, ImportedLibraryMemberRef, ImportedLibraryMembers,
+    InterfaceLibraryIdentity, InterfaceMemberKind, KernelLowering, KernelModule, Lowerability,
+    MirAtomicOp, MirBinaryMathFunction, MirCollectionOp, MirComplexOp, MirKernelAxis,
+    MirKernelBuiltin, MirMathFunction, WordBitOp,
 };
 
 /// First resolver-allocated authored definition ID, separating user and builtin bands.

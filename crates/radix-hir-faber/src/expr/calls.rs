@@ -577,12 +577,12 @@ impl crate::FaberCodegen<'_> {
                 match &value.kind {
                     HirExpressionKind::Binary(op, _, argument) => Some((
                         place,
-                        radix_semantic::passes::in_place_binary_twin_name(*op)?,
+                        radix_locale::numeric_twins::in_place_binary_twin_name(*op)?,
                         Some(argument),
                     )),
                     HirExpressionKind::Unary(op, _) => Some((
                         place,
-                        radix_semantic::passes::in_place_unary_twin_name(*op)?,
+                        radix_locale::numeric_twins::in_place_unary_twin_name(*op)?,
                         None,
                     )),
                     _ => None,
@@ -590,12 +590,12 @@ impl crate::FaberCodegen<'_> {
             }
             HirExpressionKind::Binary(op, receiver, argument) => Some((
                 receiver,
-                radix_semantic::passes::binary_twin_name(*op)?,
+                radix_locale::numeric_twins::binary_twin_name(*op)?,
                 Some(argument),
             )),
             HirExpressionKind::Unary(op, receiver) => Some((
                 receiver,
-                radix_semantic::passes::unary_twin_name(*op)?,
+                radix_locale::numeric_twins::unary_twin_name(*op)?,
                 None,
             )),
             _ => None,
@@ -698,12 +698,13 @@ impl crate::FaberCodegen<'_> {
         let value = strip_store_wrappers(&inlined_value);
         let (name, argument) = match &value.kind {
             HirExpressionKind::Binary(op, _, argument) => (
-                radix_semantic::passes::in_place_binary_twin_name(*op)?,
+                radix_locale::numeric_twins::in_place_binary_twin_name(*op)?,
                 Some((**argument).clone()),
             ),
-            HirExpressionKind::Unary(op, _) => {
-                (radix_semantic::passes::in_place_unary_twin_name(*op)?, None)
-            }
+            HirExpressionKind::Unary(op, _) => (
+                radix_locale::numeric_twins::in_place_unary_twin_name(*op)?,
+                None,
+            ),
             _ => return None,
         };
         Some((inline_place_temps(place, &temps), name, argument))

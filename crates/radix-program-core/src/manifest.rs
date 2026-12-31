@@ -916,7 +916,3 @@ pub fn read_manifest(path: &Path) -> Result<FaberManifest, Box<Diagnostic>> {
     reject_retired_manifest_aliases(&source, &manifest.package.edition, path)?;
     Ok(manifest)
 }
-
-#[cfg(test)]
-#[path = "manifest_test.rs"]
-mod tests;

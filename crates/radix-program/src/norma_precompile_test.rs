@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use radix_module::driver::{Config, split_frontmatter};
 use radix_semantic::locale::LocalePack;
 
-use super::precompile_norma_sources;
 use crate::library::take_hir_section_cache_hits;
 use crate::mir::{take_mir_section_cache_hits, with_interpreted_lowered_package_mir};
+use crate::norma_precompile::precompile_norma_sources;
 use crate::test_support::CACHE_HIT_SERIAL as SERIAL;
 
 fn repo_root() -> PathBuf {
@@ -44,7 +44,7 @@ fn tracked_norma_bytes(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 pub(crate) fn stage_stamped_norma_home(
     dir: &Path,
     root: &Path,
-) -> (PathBuf, super::NormaPrecompileReport) {
+) -> (PathBuf, crate::norma_precompile::NormaPrecompileReport) {
     let en_pack = load_en_pack(root);
     let lib_home = dir.join("lib");
     let norma_root = lib_home.join("norma");

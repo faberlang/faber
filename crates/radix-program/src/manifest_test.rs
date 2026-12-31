@@ -4,8 +4,11 @@
 //! view); this file covers the moved compiler surface: projection parsing
 //! (including tolerance of product-only sections) and build-target mapping.
 
-use super::*;
+use crate::manifest::*;
+use radix_module::codegen::Target;
+use radix_module::diagnostics::Edition;
 use radix_module::diagnostics::{DiagnosticId, DiagnosticPhase};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;

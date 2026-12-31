@@ -51,8 +51,7 @@ pub use module_graph::{
 #[path = "analyze_frontend_skip.rs"]
 mod analyze_frontend_skip;
 /// Opt-in thread-local counters for package analysis phases.
-#[path = "analyze_phase_counts.rs"]
-pub mod phase_counts;
+pub use radix_program_core::analyze_phase_counts as phase_counts;
 
 #[cfg(feature = "hir-fhir")]
 pub use analyze_frontend_skip::analyze_package_with_frontend_skip_and_lazy_reload;
@@ -2082,23 +2081,7 @@ pub(crate) fn holds_deferred_praefixum(analysis: &AnalyzedModule) -> bool {
 
 /// Clone an analyzed module's provider facts into a [`ProviderUnit`] without
 /// cloning non-provider fields (`presentation`, `scoped_policies`, etc.).
-pub(crate) fn provider_unit_from_analyzed(analysis: &AnalyzedModule) -> ProviderUnit {
-    let mut diagnostics = analysis.diagnostics.clone();
-    let _provider_summary = radix_module::cap_provider_diagnostics(&mut diagnostics);
-    ProviderUnit {
-        hir: analysis.hir.clone(),
-        types: analysis.types.clone(),
-        interner: analysis.interner.clone(),
-        resolver: analysis.resolver.clone(),
-        tensor_edge_policies: analysis.tensor_edge_policies.clone(),
-        radix_lanes: analysis.radix_lanes.clone(),
-        kernel_eligibility: analysis.kernel_eligibility.clone(),
-        shape_obligations: analysis.shape_obligations.clone(),
-        diagnostics,
-        nested: analysis.provider_units.clone(),
-        local_constant_facts: analysis.local_constant_facts.clone(),
-    }
-}
+pub(crate) use radix_program_core::provider_unit_from_analyzed;
 
 /// Clone an analyzed module's provider facts into shared emission carriage
 /// without cloning non-provider fields (`presentation`, `scoped_policies`, etc.).

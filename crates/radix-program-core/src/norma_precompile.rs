@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use radix_locale::LocalePack;
 use radix_mir::sexp::serde_codec::{
     ARENA_SCHEMA_VERSION, decode_self_contained, encode_arena_document,
 };
@@ -20,7 +21,6 @@ use radix_module::driver::{
     portable_hir_imported_interface_digests, portable_mir_freshness_stamp, splice_hir_section,
     split_frontmatter,
 };
-use radix_semantic::locale::LocalePack;
 
 use crate::LibraryImportBinding;
 use crate::library::{
@@ -135,7 +135,7 @@ fn process_norma_sources(
         let manifest_bytes = fs::read(&manifest_path)
             .map_err(|err| format!("read {}: {err}", manifest_path.display()))?;
         Some(
-            crate::fhir::bundle_reader_policy(en_pack, &manifest_bytes)
+            crate::fhir_bundle::bundle_reader_policy(en_pack, &manifest_bytes)
                 .ok_or_else(|| "encode norma bundle reader policy failed".to_owned())?,
         )
     } else {
@@ -155,7 +155,9 @@ fn process_norma_sources(
     let config = Config::default()
         .with_target(Target::HirFhir)
         .with_library_home(lib_root.to_path_buf());
-    debug_assert!(crate::fhir::bundle_analysis_policy_is_neutral(&config));
+    debug_assert!(crate::fhir_bundle::bundle_analysis_policy_is_neutral(
+        &config
+    ));
 
     let _guard = EnPackGuard::install(en_pack.clone());
     let resolver = LibraryResolver::new(lib_root.to_path_buf());
@@ -192,7 +194,7 @@ fn process_norma_sources(
             .map_err(|diag| format!("analyze {specifier}: {diag:?}"))?;
 
         let Some(out_src_dir) = out_src_dir else {
-            if crate::mir::lower::is_cacheable_plain_host_library_mir(&analysis)
+            if crate::is_cacheable_plain_host_library_mir(&analysis)
                 && let Ok(lowered) = lower_analyzed_unit(
                     analysis.application_view(),
                     MirLoweringOptions::canonical(),
@@ -263,7 +265,7 @@ fn stamp_norma_module(
         .map_err(|err| format!("splice HIR section for {specifier}: {err}"))?;
 
     let mut has_mir = false;
-    if crate::mir::lower::is_cacheable_plain_host_library_mir(analysis) {
+    if crate::is_cacheable_plain_host_library_mir(analysis) {
         let options = MirLoweringOptions::canonical();
         let infer_kernel_helpers = options.infer_kernel_helpers;
         if let Ok(lowered) = lower_analyzed_unit(analysis.application_view(), options) {
@@ -319,7 +321,3 @@ fn collect_fab_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "norma_precompile_test.rs"]
-pub(crate) mod tests;

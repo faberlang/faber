@@ -13,13 +13,14 @@ radix-diagnostics = { path = "../radix-diagnostics" }
 radix-hir = { path = "../radix-hir" }
 radix-intrinsics = { path = "../radix-intrinsics" }
 radix-lexer = { path = "../radix-lexer" }
+radix-locale = { path = "../radix-locale" }
 radix-syntax = { path = "../radix-syntax" }
-radix-semantic = { path = "../radix-semantic" }
 radix-types = { path = "../radix-types" }
 unicode-width = "0.2"
 
 [dev-dependencies]
 radix-parser = { path = "../radix-parser" }
+radix-semantic = { path = "../radix-semantic" }
 
 [lints.clippy]
 # Group first at lower priority so per-lint allows below win package-wide.

@@ -28,8 +28,6 @@ use std::path::{Path, PathBuf};
 // pin it (`src/build_env.rs`, tested through the lib target).
 #[path = "src/build_env.rs"]
 mod build_env;
-#[path = "build_support/clif_std.rs"]
-mod clif_std;
 #[path = "build_support/corpus_embed.rs"]
 mod corpus_embed;
 #[path = "build_support/corpus_frontmatter.rs"]
@@ -38,8 +36,6 @@ mod corpus_frontmatter;
 mod corpus_index;
 #[path = "build_support/corpus_policy.rs"]
 mod corpus_policy;
-#[path = "build_support/stdlib_bundle.rs"]
-mod stdlib_bundle;
 
 fn main() {
     // Windows defaults to a 1 MiB main-thread stack (vs 8 MiB on macOS/Linux),
@@ -68,7 +64,7 @@ fn run_build() {
     println!("cargo:rerun-if-changed={}", registry_path.display());
     let registry_source = fs::read_to_string(&registry_path)
         .unwrap_or_else(|err| panic!("read {}: {err}", registry_path.display()));
-    let registry = radix_semantic::locale::load_locale_registry_from_str(&registry_source)
+    let registry = radix_locale::load_locale_registry_from_str(&registry_source)
         .unwrap_or_else(|err| panic!("locale registry {}: {err}", registry_path.display()));
     let artifact_dir = out_dir.join("locale");
     fs::create_dir_all(&artifact_dir).unwrap_or_else(|err| {
@@ -88,10 +84,8 @@ fn run_build() {
         &out_dir,
     );
     corpus_embed::embed_corpus(&manifest_dir.join("../.."), &out_dir, &locale_ids);
-    stdlib_bundle::generate(&manifest_dir.join("../.."), &out_dir);
     embed_runtime(&manifest_dir.join("../.."), &out_dir);
     embed_clif_runtime_archive(&manifest_dir.join("../.."), &out_dir);
-    clif_std::build(&manifest_dir.join("../.."), &out_dir);
     let build_commit = emit_build_commit(&manifest_dir.join("../.."));
     emit_build_version(&manifest_dir.join("../.."), &build_commit);
 }
@@ -707,8 +701,8 @@ fn compile_pack(locale_root: &Path, artifact_dir: &Path, locale: &str) {
     if stamp_matches(&stamp_path, &pack_stamp) && dest.is_file() {
         return;
     }
-    let pack = radix_semantic::locale::LocalePack::from_toml_path(&src).unwrap_or_else(|err| {
-        let details = radix_semantic::locale::format_locale_pack_load_error(&err);
+    let pack = radix_locale::LocalePack::from_toml_path(&src).unwrap_or_else(|err| {
+        let details = radix_locale::format_locale_pack_load_error(&err);
         panic!("reader pack {} failed validation: {details}", src.display());
     });
     let bytes = postcard::to_allocvec(&pack.to_image()).unwrap_or_else(|err| {

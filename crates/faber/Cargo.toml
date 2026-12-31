@@ -87,6 +87,8 @@ radix-sexp = { workspace = true }
 radix-runtime-contract = { path = "../radix-runtime-contract" }
 # Shared native leaves (core-norma N2): plan-time `solum:*` classification.
 faber-leaf = { path = "../faber-leaf" }
+faber-stdlib-bundle = { path = "../faber-stdlib-bundle" }
+faber-clif-std = { path = "../faber-clif-std", optional = true }
 faber-emitter-protocol = { path = "../faber-emitter-protocol" }
 faber-device-runtime = { path = "../faber-device-runtime", default-features = false, optional = true }
 # `faber agent` (spike): in-process compiler-route host + generated agent library.
@@ -109,8 +111,6 @@ libc = "0.2"
 objc = "0.2"
 
 [build-dependencies]
-zstd = { version = "0.13", default-features = false }
-cc = "1"
 flate2 = "1"
 postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
 serde = { version = "1.0.228", features = ["derive"] }
@@ -118,13 +118,7 @@ toml = "1.1.2"
 # Build-time pack compilation parses and validates the reader packs with the
 # same loader the driver uses, so an invalid pack fails the build, not the
 # first runtime use of its locale.
-radix-semantic = { path = "../radix-semantic" }
-# Build-time Norma interface generation uses the ordinary package analyzer.
-radix-module = { path = "../radix-module", default-features = false, features = ["hir-fhir"] }
-handroll = { path = "../handroll" }
-radix-program = { path = "../radix-program", default-features = false, features = ["hir-fhir", "package-mir"] }
-radix-mir-clif = { path = "../radix-mir-clif" }
-radix-mir = { path = "../radix-mir" }
+radix-locale = { path = "../radix-locale" }
 
 [dev-dependencies]
 radix-hir = { path = "../radix-hir" }
@@ -146,7 +140,7 @@ device-runtime = ["dep:faber-device-runtime", "faber-device-runtime?/device-runt
 test-device = ["device-runtime", "faber-device-runtime?/test-device"]
 # Embeds the host-target `runtime/clif` archive for `faber build --target clif`;
 # without a matching archive, that command refuses instead of building a fallback.
-prebuilt-clif-runtime = []
+prebuilt-clif-runtime = ["dep:faber-clif-std"]
 # WHY: the Rust corpus lanes (`faber corpus --target rust` and `--target canonical`) build
 # plugin-emitted Rust against the private Rust runtime sources. The public export ships neither
 # the executor (`commands/corpus/{rust,canonical}*`) nor that runtime, so this feature is
@@ -176,7 +170,7 @@ kir-amdgcn = ["device", "faber-device-runtime?/kir-amdgcn"]
 # An explicit opt-in that selects this producer for the AMDGCN target and never
 # falls back to `kir-amdgcn`.
 kir-amdgcn-direct = ["device", "faber-device-runtime?/kir-amdgcn-direct"]
-mir-clif = ["radix/mir-clif", "dep:faber-host-clif", "dep:radix-mir-clif", "faber-device-runtime?/mir-clif"]
+mir-clif = ["radix/mir-clif", "dep:faber-host-clif", "dep:radix-mir-clif", "faber-device-runtime?/mir-clif", "faber-clif-std?/mir-clif"]
 # Feature-granularity axes: `faber run` executes host, CPU, GPU, and cluster programs in-process
 # on the Cranelift JIT and in-tree `faber-device-runtime`; `faber test` runs host and CPU device
 # cases directly in-process.

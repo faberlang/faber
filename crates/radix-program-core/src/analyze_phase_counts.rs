@@ -83,39 +83,39 @@ fn bump(update: impl FnOnce(&mut AnalysisPhaseCounts)) {
     }
 }
 
-pub(crate) fn record_module_analyzed() {
+pub fn record_module_analyzed() {
     bump(|counts| counts.modules_analyzed += 1);
 }
 
-pub(crate) fn record_module_reused_portable() {
+pub fn record_module_reused_portable() {
     bump(|counts| counts.modules_reused_portable += 1);
 }
 
-pub(crate) fn record_module_skipped_frontend() {
+pub fn record_module_skipped_frontend() {
     bump(|counts| counts.modules_skipped_frontend += 1);
 }
 
-pub(crate) fn record_module_reloaded_lazy() {
+pub fn record_module_reloaded_lazy() {
     bump(|counts| counts.modules_reloaded_lazy += 1);
 }
 
-pub(crate) fn record_lazy_reload_fallback() {
+pub fn record_lazy_reload_fallback() {
     bump(|counts| counts.lazy_reload_fallbacks += 1);
 }
 
 #[cfg_attr(not(feature = "hir-fhir"), allow(dead_code))]
-pub(crate) fn record_hir_document_decode() {
+pub fn record_hir_document_decode() {
     bump(|counts| counts.hir_document_decodes += 1);
 }
 
-pub(crate) fn record_provider_unit_minted() {
+pub fn record_provider_unit_minted() {
     bump(|counts| counts.provider_units_minted += 1);
 }
 
-pub(crate) fn record_library_interface_analyzed() {
+pub fn record_library_interface_analyzed() {
     bump(|counts| counts.library_interfaces_analyzed += 1);
 }
 
-pub(crate) fn record_library_interface_reused_portable() {
+pub fn record_library_interface_reused_portable() {
     bump(|counts| counts.library_interfaces_reused_portable += 1);
 }

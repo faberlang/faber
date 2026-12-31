@@ -1,22 +1,120 @@
-//! Generate the embedded Norma bundle from the checked source modules.
+//! Generate the embedded Norma interface bundle from the checked source modules.
 
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use std::cell::RefCell;
+use std::env;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use flate2::Compression;
-use flate2::write::GzEncoder;
-
 thread_local! {
-    static EN_PACK: RefCell<Option<radix_semantic::locale::LocalePack>> = const { RefCell::new(None) };
+    static EN_PACK: RefCell<Option<radix_locale::LocalePack>> = const { RefCell::new(None) };
+}
+
+fn main() {
+    // Windows defaults to a 1 MiB main-thread stack (vs 8 MiB on macOS/Linux),
+    // which overflows while precompiling Norma in debug-mode build scripts.
+    const BUILD_STACK_BYTES: usize = 16 * 1024 * 1024;
+    let handle = std::thread::Builder::new()
+        .name("faber-stdlib-bundle-build".to_owned())
+        .stack_size(BUILD_STACK_BYTES)
+        .spawn(run_build)
+        .expect("spawn faber-stdlib-bundle build thread");
+    if let Err(payload) = handle.join() {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+fn run_build() {
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    generate(&manifest_dir.join("../.."), &out_dir);
+}
+
+struct Fnv1a64(u64);
+
+impl Fnv1a64 {
+    const fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+
+    fn feed(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 ^= u64::from(*byte);
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+
+    fn feed_len_bytes(&mut self, bytes: &[u8]) {
+        self.feed(&(bytes.len() as u64).to_le_bytes());
+        self.feed(bytes);
+    }
+
+    fn feed_file_contents(&mut self, path: &Path) {
+        self.feed_len_bytes(path.to_string_lossy().as_bytes());
+        if let Ok(bytes) = fs::read(path) {
+            self.feed_len_bytes(&bytes);
+        } else {
+            self.feed(&[0xff]);
+        }
+    }
+
+    fn feed_build_script_identity(&mut self) {
+        self.feed(b"build-script-v1");
+        if let Ok(exe) = env::current_exe()
+            && let Ok(meta) = fs::metadata(&exe)
+        {
+            self.feed(&meta.len().to_le_bytes());
+            if let Ok(modified) = meta.modified()
+                && let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH)
+            {
+                self.feed(&dur.as_nanos().to_le_bytes());
+            }
+        }
+    }
+
+    fn finish_hex(self) -> String {
+        format!("{:016x}", self.0)
+    }
+}
+
+fn write_if_changed(path: &Path, bytes: &[u8]) {
+    if let Ok(existing) = fs::read(path)
+        && existing == bytes
+    {
+        return;
+    }
+    fs::write(path, bytes).unwrap_or_else(|err| panic!("write {}: {err}", path.display()));
+}
+
+fn stamp_matches(stamp_path: &Path, expected: &str) -> bool {
+    fs::read_to_string(stamp_path).is_ok_and(|stored| stored == expected)
+}
+
+fn collect_runtime_files(dir: &Path, files: &mut Vec<PathBuf>) {
+    let entries = fs::read_dir(dir).unwrap_or_else(|err| {
+        panic!("read {}: {err}", dir.display());
+    });
+    for entry in entries {
+        let path = entry
+            .unwrap_or_else(|err| panic!("read {}: {err}", dir.display()))
+            .path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if path.is_dir() {
+            if !matches!(name, "target" | "node_modules" | ".git") {
+                collect_runtime_files(&path, files);
+            }
+        } else if path.is_file() {
+            files.push(path);
+        }
+    }
 }
 
 fn locale_loader(
     path: &Path,
     locale: Option<&str>,
-) -> Result<Option<radix_semantic::locale::LocalePack>, Box<radix_module::diagnostics::Diagnostic>>
-{
+) -> Result<Option<radix_locale::LocalePack>, Box<radix_module::diagnostics::Diagnostic>> {
     match locale {
         None | Some("en") => EN_PACK.with(|pack| Ok(pack.borrow().clone())),
         Some(other) => Err(Box::new(
@@ -44,13 +142,12 @@ fn collect_sources(dir: &Path, root: &Path, paths: &mut Vec<PathBuf>) {
     }
 }
 
-/// Compile all interfaces once, preserving the source for source-emitting targets.
-/// The bundle is serialized with the same typed HIR representation used by the
-/// portable artifact codec. No generated files are written into the source tree.
-pub(super) fn generate(repo: &Path, out: &Path) {
-    use radix_program::LibraryImportBinding;
-    use radix_program::library::{LibraryInterfaceCache, LibraryResolver, library_cached_analysis};
-    use radix_program::stdlib_bundle::{StdlibBundle, StdlibModule};
+fn generate(repo: &Path, out: &Path) {
+    use radix_program_core::LibraryImportBinding;
+    use radix_program_core::library::{
+        LibraryInterfaceCache, LibraryResolver, library_cached_analysis,
+    };
+    use radix_program_core::stdlib_bundle::{StdlibBundle, StdlibModule};
 
     let norma = repo.join("native/norma");
     let src = norma.join("src");
@@ -62,17 +159,21 @@ pub(super) fn generate(repo: &Path, out: &Path) {
         norma.join("cista.toml"),
         repo.join("locale/en"),
     ];
+    println!("cargo:rerun-if-changed=build.rs");
     let mut inputs = Vec::new();
     for path in &watched {
         println!("cargo:rerun-if-changed={}", path.display());
         if path.is_dir() {
-            super::collect_runtime_files(path, &mut inputs);
+            collect_runtime_files(path, &mut inputs);
         } else {
             inputs.push(path.clone());
         }
     }
     inputs.sort();
-    let mut hasher = super::Fnv1a64::new();
+    for path in &inputs {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+    let mut hasher = Fnv1a64::new();
     hasher.feed_build_script_identity();
     for path in &inputs {
         hasher.feed_file_contents(path);
@@ -80,11 +181,10 @@ pub(super) fn generate(repo: &Path, out: &Path) {
     let stamp = hasher.finish_hex();
     let stamp_path = out.join(".stdlib-interface.stamp");
     let bundle_path = out.join("stdlib_interface.postcard.gz");
-    if super::stamp_matches(&stamp_path, &stamp) && bundle_path.is_file() {
+    if stamp_matches(&stamp_path, &stamp) && bundle_path.is_file() {
         return;
     }
-    let en = radix_semantic::locale::LocalePack::from_toml_path(&en_path)
-        .expect("load English reader pack");
+    let en = radix_locale::LocalePack::from_toml_path(&en_path).expect("load English reader pack");
     EN_PACK.with(|pack| pack.replace(Some(en.clone())));
 
     let config = radix_module::driver::Config::default()
@@ -151,12 +251,11 @@ pub(super) fn generate(repo: &Path, out: &Path) {
     }
     let bundle = StdlibBundle { modules, locales };
     let bytes = postcard::to_allocvec(&bundle).expect("serialize Norma interface bundle");
-    // Check the actual runtime decoder before publishing the bundle.
     let _: StdlibBundle = postcard::from_bytes(&bytes).expect("decode Norma interface bundle");
     let mut gzip = GzEncoder::new(Vec::new(), Compression::default());
     gzip.write_all(&bytes)
         .expect("compress Norma interface bundle");
     let compressed = gzip.finish().expect("finish Norma interface bundle");
-    super::write_if_changed(&bundle_path, &compressed);
-    super::write_if_changed(&stamp_path, stamp.as_bytes());
+    write_if_changed(&bundle_path, &compressed);
+    write_if_changed(&stamp_path, stamp.as_bytes());
 }

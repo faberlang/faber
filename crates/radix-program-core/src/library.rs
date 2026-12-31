@@ -288,7 +288,6 @@ pub struct LibraryResolver {
     norma_fallback_home: Option<PathBuf>,
     /// Embedded-library extraction failure, when ambient resolution failed to unpack the cache.
     embedded_cache_error: Option<EmbeddedCacheError>,
-    #[cfg(test)]
     omit_in_tree_home: bool,
     /// Authoritative provider-keyed roots; validation and path context are the caller's duty.
     locked: BTreeMap<String, LockedLibraryPackage>,
@@ -310,7 +309,6 @@ impl LibraryResolver {
             home_kind: LibraryHomeKind::Explicit,
             norma_fallback_home: None,
             embedded_cache_error: None,
-            #[cfg(test)]
             omit_in_tree_home: false,
             locked: BTreeMap::new(),
             declared: BTreeMap::new(),
@@ -330,7 +328,6 @@ impl LibraryResolver {
             home_kind: LibraryHomeKind::Explicit,
             norma_fallback_home: None,
             embedded_cache_error: None,
-            #[cfg(test)]
             omit_in_tree_home: false,
             locked: BTreeMap::new(),
             declared: BTreeMap::new(),
@@ -338,8 +335,8 @@ impl LibraryResolver {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn without_in_tree_home(mut self) -> Self {
+    #[doc(hidden)]
+    pub fn without_in_tree_home(mut self) -> Self {
         self.omit_in_tree_home = true;
         self
     }
@@ -382,26 +379,25 @@ impl LibraryResolver {
 
     /// Authoritative locked library packages configured on this resolver.
     #[must_use]
-    pub(crate) fn locked_packages(&self) -> &BTreeMap<String, LockedLibraryPackage> {
+    pub fn locked_packages(&self) -> &BTreeMap<String, LockedLibraryPackage> {
         &self.locked
     }
 
     /// Declared dependency pins from `faber.toml`.
     #[must_use]
-    pub(crate) fn declared_dependencies(&self) -> &BTreeMap<String, String> {
+    pub fn declared_dependencies(&self) -> &BTreeMap<String, String> {
         &self.declared
     }
 
     /// Package-local `[dependencies]` aliases (`alias -> "@<owner>/<pkg>"`).
     #[must_use]
-    pub(crate) fn dependency_aliases(&self) -> &BTreeMap<String, String> {
+    pub fn dependency_aliases(&self) -> &BTreeMap<String, String> {
         &self.aliases
     }
 
     /// Active in-tree Norma fallback home, honoring test overrides.
     #[must_use]
-    pub(crate) fn effective_in_tree_home(&self) -> Option<PathBuf> {
-        #[cfg(test)]
+    pub fn effective_in_tree_home(&self) -> Option<PathBuf> {
         if self.omit_in_tree_home {
             return None;
         }
@@ -614,7 +610,6 @@ impl LibraryResolver {
         // Search the preferred home, the configured Norma-only fallback, then the in-tree
         // `<repo>/native/norma`, even when embedded extraction failed.
         let in_tree_home = in_tree_library_home();
-        #[cfg(test)]
         let in_tree_home = if self.omit_in_tree_home {
             None
         } else {
@@ -1368,7 +1363,8 @@ struct LibraryInterfaceItem {
 /// `analysis` and `file_interface` remain `None` until analysis and interface extraction both
 /// succeed; `expanded_imports` is installed with them. Failed analysis leaves the parse reusable.
 /// The mutable-analysis callback can subsequently change analysis without rebuilding its peers.
-struct CachedLibraryInterface {
+#[doc(hidden)]
+pub struct CachedLibraryInterface {
     /// Identity of the exact source read for this entry.
     source_path: PathBuf,
     source_hash: String,
@@ -1376,24 +1372,29 @@ struct CachedLibraryInterface {
     /// fact derives from, and the mapping source for body-relative spans.
     peeled_body: String,
     /// Parsed top-level statements of the interface.
-    program: Program,
+    #[doc(hidden)]
+    pub program: Program,
     /// Symbols of `program`, for resolving names during interface scans.
-    interner: Interner,
+    #[doc(hidden)]
+    pub interner: Interner,
     /// Full driver analysis, filled on demand.
     analysis: Option<AnalyzedModule>,
     /// Extracted file interface (exports), filled together with `analysis`.
-    file_interface: Option<FileInterface>,
+    #[doc(hidden)]
+    pub file_interface: Option<FileInterface>,
     /// Shared provider-carriage handle derived lazily from `analysis`.
     provider_unit: Option<radix_module::driver::CarriedProviderUnit>,
     /// Authored `(import_path, binding)` pairs for direct non-target imports, used to populate
     /// `ProviderUnit.nested` in memory without inflating `analysis.provider_units`.
-    direct_imports: Vec<(String, LibraryImportBinding)>,
+    #[doc(hidden)]
+    pub direct_imports: Vec<(String, LibraryImportBinding)>,
     /// Dependencies-first closure including this module; empty before analysis is installed.
     expanded_imports: Vec<LibraryImportBinding>,
     /// Reader pack chosen from this file's frontmatter, its package manifest, or default `en`.
     /// Successful reads store `Some`, so later driver analysis uses the same reader surface.
     /// The optional representation is accepted by session construction but is not a pending load.
-    locale_pack: Option<radix_module::locale::LocalePack>,
+    #[doc(hidden)]
+    pub locale_pack: Option<radix_module::locale::LocalePack>,
     /// Merged `[routes]` aliases from the library's `faber.toml` and this file's frontmatter.
     route_aliases: BTreeMap<String, String>,
 }
@@ -1401,7 +1402,7 @@ struct CachedLibraryInterface {
 /// Comparable identity: provider-class tag (`norma`/built-in = 0, other/package = 1), provider
 /// spelling, and ordered module segments. Paths and versions deliberately do not participate;
 /// the caller must not map one identity to different source files while reusing the cache.
-pub(crate) type LibraryIdentityKey = (u8, String, Vec<String>);
+pub type LibraryIdentityKey = (u8, String, Vec<String>);
 
 /// Product callback for loading a library interface's declared reader locale.
 ///
@@ -1446,10 +1447,12 @@ pub type LocaleLoader =
 /// population reads files and returns diagnostics; construction does not load interface source.
 pub struct LibraryInterfaceCache {
     /// Loaded interfaces by identity key.
-    entries: BTreeMap<LibraryIdentityKey, CachedLibraryInterface>,
+    #[doc(hidden)]
+    pub entries: BTreeMap<LibraryIdentityKey, CachedLibraryInterface>,
     /// Consumer analysis config with provider diagnostics capped and bodyless interfaces enabled.
     /// Reader packs are installed per module rather than inherited from the consumer.
-    analysis_config: Config,
+    #[doc(hidden)]
+    pub analysis_config: Config,
     /// Whether the consumer policy permits reuse of producer-neutral HIR.
     #[cfg(feature = "hir-fhir")]
     bundle_policy_neutral: bool,
@@ -1466,7 +1469,8 @@ pub struct LibraryInterfaceCache {
     /// the same key and never terminate.
     analyzing: BTreeSet<LibraryIdentityKey>,
     /// Modules whose nested provider units are currently being resolved.
-    resolving_provider: BTreeSet<LibraryIdentityKey>,
+    #[doc(hidden)]
+    pub resolving_provider: BTreeSet<LibraryIdentityKey>,
 }
 
 impl Default for LibraryInterfaceCache {
@@ -1486,7 +1490,7 @@ impl LibraryInterfaceCache {
         Self {
             entries: BTreeMap::new(),
             #[cfg(feature = "hir-fhir")]
-            bundle_policy_neutral: crate::fhir::bundle_analysis_policy_is_neutral(config),
+            bundle_policy_neutral: crate::fhir_bundle::bundle_analysis_policy_is_neutral(config),
             #[cfg(feature = "hir-fhir")]
             bundles: BTreeMap::new(),
             analysis_config,
@@ -1500,11 +1504,12 @@ impl LibraryInterfaceCache {
     ///
     /// Discovery parses do not depend on post-manifest `route_aliases` or `import_path_templates`,
     /// so retaining `entries` avoids re-reading and re-parsing every imported library module.
-    pub(crate) fn update_config(&mut self, config: &Config) {
+    pub fn update_config(&mut self, config: &Config) {
         self.analysis_config = Self::normalize_analysis_config(config);
         #[cfg(feature = "hir-fhir")]
         {
-            self.bundle_policy_neutral = crate::fhir::bundle_analysis_policy_is_neutral(config);
+            self.bundle_policy_neutral =
+                crate::fhir_bundle::bundle_analysis_policy_is_neutral(config);
         }
     }
 
@@ -1548,9 +1553,8 @@ impl LibraryInterfaceCache {
     ) -> Option<&radix_module::hir::package::LoadedHirPackage> {
         let root = root.canonicalize().ok()?;
         if !self.bundles.contains_key(&root) {
-            #[cfg(test)]
             LIBRARY_BUNDLE_LOADS.with(|loads| loads.set(loads.get() + 1));
-            let package = crate::fhir::load_bundle(&root).ok()?;
+            let package = crate::fhir_bundle::load_bundle(&root).ok()?;
             self.bundles.insert(root.clone(), package);
         }
         self.bundles.get(&root)
@@ -1561,7 +1565,7 @@ impl LibraryInterfaceCache {
     /// This checks analysis policy only, not entries, resolver roots, source freshness, or the
     /// callback's external state. Equal callback addresses are not proof of byte-identical
     /// results. Callers must also preserve the cache's stable-input assumptions.
-    pub(crate) fn analyzes_like(&self, other: &Self) -> bool {
+    pub fn analyzes_like(&self, other: &Self) -> bool {
         #[cfg(feature = "hir-fhir")]
         if self.bundle_policy_neutral != other.bundle_policy_neutral {
             return false;
@@ -1615,7 +1619,7 @@ impl LibraryInterfaceCache {
 thread_local! {
     /// Test counter: one `(target, library identity)` record per library
     /// interface analysis performed on this thread.
-    pub(crate) static LIBRARY_ANALYSIS_LOG: std::cell::RefCell<Vec<(String, String)>> =
+    pub static LIBRARY_ANALYSIS_LOG: std::cell::RefCell<Vec<(String, String)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -1631,10 +1635,11 @@ pub fn take_hir_section_cache_hits() -> usize {
     HIR_SECTION_CACHE_HITS.swap(0, std::sync::atomic::Ordering::SeqCst)
 }
 
-#[cfg(all(test, feature = "hir-fhir"))]
+#[cfg(feature = "hir-fhir")]
 thread_local! {
     /// Test counter: bundle loads attempted on this thread.
-    pub(crate) static LIBRARY_BUNDLE_LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    #[doc(hidden)]
+    pub static LIBRARY_BUNDLE_LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Clone a loaded package file's peeled body for module-driver analysis.
@@ -1719,7 +1724,7 @@ fn library_module_label(import: &LibraryImportBinding) -> String {
 }
 
 /// Comparable cache key of a library identity (see `LibraryIdentityKey`).
-pub(crate) fn library_identity_key(identity: &LibraryIdentity) -> LibraryIdentityKey {
+pub fn library_identity_key(identity: &LibraryIdentity) -> LibraryIdentityKey {
     match &identity.provider {
         LibraryProvider::Builtin(package) => (0, package.clone(), identity.module_path.clone()),
         LibraryProvider::Package(package) => (1, package.clone(), identity.module_path.clone()),
@@ -2141,7 +2146,8 @@ fn read_and_parse_library_interface(
 /// Never analyzes or checks source freshness. Identity excludes the path, so an existing entry
 /// wins even if this request carries a different path. Read/parse failures do not insert an
 /// entry; the impossible missing-after-insert case is a diagnostic rather than a panic.
-fn load_cached_library_interface<'a>(
+#[doc(hidden)]
+pub fn load_cached_library_interface<'a>(
     module: &ResolvedLibraryModule,
     library_cache: &'a mut LibraryInterfaceCache,
 ) -> Result<&'a CachedLibraryInterface, Diagnostic> {
@@ -2182,7 +2188,7 @@ pub fn library_module_region_name(
 /// A cache miss reads, peels, locale-resolves, and parses the source, propagating any diagnostic.
 /// No driver analysis is requested here. The returned body's spans exclude frontmatter, and
 /// its reader context must still be supplied by the provider-analysis route.
-pub(crate) fn library_interface_source(
+pub fn library_interface_source(
     module: &ResolvedLibraryModule,
     library_cache: &mut LibraryInterfaceCache,
 ) -> Result<String, Diagnostic> {
@@ -2236,7 +2242,7 @@ pub fn library_cached_file_interface(
 /// Reuses the single `LibraryInterfaceCache` analysis (or admitted bundle unit) and lazily
 /// populates `ProviderUnit.nested` via shared `Arc` handles without mutating
 /// `cached.analysis.provider_units` (keeping serialized `+++ sexp hir` outputs compact).
-pub(crate) fn library_cached_provider_unit(
+pub fn library_cached_provider_unit(
     import: &LibraryImportBinding,
     library_resolver: &LibraryResolver,
     library_cache: &mut LibraryInterfaceCache,
@@ -2271,7 +2277,7 @@ fn library_cached_provider_unit_body(
 ) -> Result<radix_module::driver::CarriedProviderUnit, Diagnostic> {
     let mut provider = {
         let analysis = library_cached_analysis(import, library_resolver, library_cache)?;
-        crate::analyze::provider_unit_from_analyzed(analysis)
+        crate::provider_unit_from_analyzed(analysis)
     };
     let direct_imports = library_cache
         .entries
@@ -2433,7 +2439,7 @@ pub fn with_library_cached_analysis_mut<T>(
 
 /// Like [`with_library_cached_analysis_mut`], also lending the cached library's
 /// resolved reader [`radix_module::locale::LocalePack`] for locale-aware post-specialization gates.
-pub(crate) fn with_library_cached_analysis_and_locale_mut<T>(
+pub fn with_library_cached_analysis_and_locale_mut<T>(
     import: &LibraryImportBinding,
     library_resolver: &LibraryResolver,
     library_cache: &mut LibraryInterfaceCache,
@@ -2666,7 +2672,7 @@ fn analyze_cached_library_interface_body(
     let cached_unit: Option<AnalyzedModule> = None;
     let mut analysis = match cached_unit {
         Some(mut analysis) => {
-            crate::analyze::phase_counts::record_library_interface_reused_portable();
+            crate::analyze_phase_counts::record_library_interface_reused_portable();
             #[cfg(feature = "hir-fhir")]
             HIR_SECTION_CACHE_HITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let _provider_summary =
@@ -2674,7 +2680,7 @@ fn analyze_cached_library_interface_body(
             analysis
         }
         None => {
-            crate::analyze::phase_counts::record_library_interface_analyzed();
+            crate::analyze_phase_counts::record_library_interface_analyzed();
             match analyze_source_with_kernel_template_admissions(
                 &session,
                 &import.module.interface_path.display().to_string(),
@@ -2754,7 +2760,10 @@ fn load_bundle_library_unit(
 ) -> Option<AnalyzedModule> {
     let path = module.interface_path.canonicalize().ok()?;
     for root in module.interface_path.ancestors().skip(1) {
-        if !root.join(crate::fhir::BUNDLE_MANIFEST_FILE).is_file() {
+        if !root
+            .join(crate::fhir_bundle::BUNDLE_MANIFEST_FILE)
+            .is_file()
+        {
             continue;
         }
         let package = library_cache.loaded_bundle(&root)?;
@@ -2807,7 +2816,7 @@ fn load_hir_section_library_unit(
     let section = split.hir_section()?;
     let artifact = radix_hir_fhir::decode_sexp(section.content).ok()?;
     let manifest = fs::read(root.join(crate::MANIFEST_FILE)).ok()?;
-    if artifact.portable_policy != crate::fhir::bundle_reader_policy(reader, &manifest)? {
+    if artifact.portable_policy != crate::fhir_bundle::bundle_reader_policy(reader, &manifest)? {
         return None;
     }
     let unit = match indexed {
@@ -2838,7 +2847,7 @@ fn load_hir_section_library_unit(
                 Some(unit) => unit.relative_path.as_str(),
                 None => relative_bundle_path(path, root)?,
             };
-            if !crate::fhir::unstamped_section_source_matches(
+            if !crate::fhir_bundle::unstamped_section_source_matches(
                 &document,
                 &section,
                 &artifact.source_identity,
@@ -2854,7 +2863,7 @@ fn load_hir_section_library_unit(
 /// Rebuild the import contract a library unit's `+++ sexp mir` freshness check needs,
 /// returning the first failure diagnostic on error.
 #[cfg(feature = "hir-fhir")]
-pub(crate) fn library_mir_import_contract_result(
+pub fn library_mir_import_contract_result(
     import: &LibraryImportBinding,
     library_resolver: &LibraryResolver,
     library_cache: &mut LibraryInterfaceCache,
@@ -2918,7 +2927,7 @@ pub(crate) fn library_mir_import_contract_result(
 /// resolve an import yields `None`, which the consumer treats as stale so
 /// [`radix_module::driver::portable_mir_freshness_matches`] can refuse an incomplete list.
 #[cfg(feature = "hir-fhir")]
-pub(crate) fn library_mir_import_contract(
+pub fn library_mir_import_contract(
     import: &LibraryImportBinding,
     library_resolver: &LibraryResolver,
     library_cache: &mut LibraryInterfaceCache,
@@ -3019,7 +3028,7 @@ type LibraryImportInterfaceMaps = (
 /// adding source bindings. The ordinary unfinished-library guard also covers
 /// dependency backedges (e.g. console → fault → console); no partially analyzed
 /// interface is used to break a cycle.
-pub(crate) fn install_deprecated_console(
+pub fn install_deprecated_console(
     consumer: &Path,
     file_interfaces: &mut BTreeMap<String, FileInterface>,
     resolver: &LibraryResolver,
@@ -3075,7 +3084,7 @@ pub(crate) fn install_deprecated_console(
 }
 
 /// Add compatibility provider bodies required by a unit or any nested authored library.
-pub(crate) fn extend_deprecated_console_closure(
+pub fn extend_deprecated_console_closure(
     imports: &mut Vec<LibraryImportBinding>,
     cache: &LibraryInterfaceCache,
 ) {
@@ -3115,7 +3124,7 @@ pub(crate) fn extend_deprecated_console_closure(
 }
 
 /// Carry the exact installed provider for source emitters and portable units.
-pub(crate) fn carry_deprecated_console(
+pub fn carry_deprecated_console(
     analysis: &mut AnalyzedModule,
     import: &LibraryImportBinding,
     library_resolver: &LibraryResolver,
@@ -3205,7 +3214,7 @@ fn library_analysis_session(
     // consuming-package locale: a Latin consumer must analyze an en library
     // under the en pack, and vice versa.
     let mut analysis_config = library_cache.analysis_config.clone();
-    let numeric_policy = crate::qualify::package_numeric_specialize_policy(analysis_config.target);
+    let numeric_policy = crate::package_numeric_specialize_policy(analysis_config.target);
     analysis_config = analysis_config.with_cross_module_numeric_specialize_policy(numeric_policy);
     {
         let cached = load_cached_library_interface(&import.module, library_cache)?;
@@ -3664,7 +3673,7 @@ fn lookup_library_item_def_id(
 /// Select a provider class by spelling alone: `norma` is `Builtin`, all others are `Package`.
 /// Locked and home-resolved Norma modules share this identity; install path/version do not
 /// distinguish cache entries or provenance identities.
-pub(crate) fn library_identity(module: &ResolvedLibraryModule) -> LibraryIdentity {
+pub fn library_identity(module: &ResolvedLibraryModule) -> LibraryIdentity {
     let provider = if module.package == "norma" {
         LibraryProvider::Builtin(module.package.clone())
     } else {
@@ -3850,28 +3859,12 @@ fn hir_item_name_and_kind(
     }
 }
 
-#[cfg(test)]
-#[path = "library_test.rs"]
-mod tests;
-
+// Depth-limit rejection pins the failure-shape scan: an incomplete walk must not masquerade
+// as a function with no host-stream operations.
 #[cfg(test)]
 #[path = "norma_dead_defaults_test.rs"]
 mod norma_dead_defaults_test;
 
 #[cfg(test)]
-#[path = "library_transitive_nominal_test.rs"]
-mod transitive_nominal_tests;
-
-#[cfg(test)]
-#[path = "library_air_import_boundary_test.rs"]
-mod air_import_boundary_tests;
-
-// Depth-limit rejection pins the failure-shape scan: an incomplete walk must not masquerade
-// as a function with no host-stream operations.
-#[cfg(test)]
 #[path = "ad_finder_budget_test.rs"]
 mod ad_finder_budget_test;
-
-#[cfg(all(test, feature = "hir-fhir"))]
-#[path = "library_bundle_test.rs"]
-mod bundle_tests;

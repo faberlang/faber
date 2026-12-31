@@ -1,8 +1,13 @@
-use super::*;
+use crate::LibraryImportBinding;
+use crate::library::*;
+use radix_module::diagnostics::Diagnostic;
+use radix_module::driver::Config;
+use radix_module::hir::{LibraryIdentity, LibraryItemKind, LibraryProvider};
 use radix_module::program::program_declaration_surface;
-use std::collections::BTreeMap;
+use radix_module::semantic::passes::visibility_annotation::VisibilityTier;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn temp_root(label: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!(

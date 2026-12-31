@@ -1719,75 +1719,8 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
     Ok(PackageUnitOutput::Merged(merged))
 }
 
-/// Whether a unit is strictly plain-host with respect to `KernelLowering::Device` vs
-/// `KernelLowering::Host`: no kernels, kernel regions, eligible helpers, tensor-edge-policy
-/// providers, device roles, imported device interfaces, or kernel-lowering-sensitive expressions.
-///
-/// Such units lower to identical canonical MIR under both host and device lowering, so cached
-/// plain-host MIR sections and `HostMirCache` entries are reusable regardless of consumer mode.
-fn is_plain_host_unit(analysis: &AnalyzedModule) -> bool {
-    analysis.kernel_requirements.kernels.is_empty()
-        && analysis.kernel_requirements.regions.is_empty()
-        && analysis.kernel_eligibility.eligible_helpers().is_empty()
-        && analysis.tensor_edge_policies.provider_impls.is_empty()
-        && analysis
-            .package_import_identities
-            .as_ref()
-            .is_none_or(|identities| identities.device_interfaces.is_empty())
-        && radix_mir::device_roles_from_hir(&analysis.hir).is_empty()
-        && !hir_uses_kernel_lowering_sensitive_expr(&analysis.hir)
-}
-
-fn hir_uses_kernel_lowering_sensitive_expr(hir: &radix_module::hir::HirModule) -> bool {
-    use radix_module::hir::visit::{HirVisitor, walk_expr, walk_program};
-
-    struct SensitivityVisitor {
-        sensitive: bool,
-    }
-
-    impl HirVisitor for SensitivityVisitor {
-        fn visit_expr(&mut self, expr: &radix_module::hir::HirExpression) {
-            if self.sensitive {
-                return;
-            }
-            if matches!(
-                expr.kind,
-                radix_module::hir::HirExpressionKind::Scan { .. }
-                    | radix_module::hir::HirExpressionKind::Reduction { .. }
-                    | radix_module::hir::HirExpressionKind::CarriedReduce { .. }
-            ) {
-                self.sensitive = true;
-                return;
-            }
-            walk_expr(self, expr);
-        }
-    }
-
-    let mut visitor = SensitivityVisitor { sensitive: false };
-    walk_program(&mut visitor, hir);
-    visitor.sensitive
-}
-
-/// Whether a library unit's HIR → MIR lowering is a strictly plain-host, sidecar-free lowering
-/// whose canonical MIR survives the `+++ sexp mir` schema identically under both host and device
-/// lowering.
-///
-/// The arena document carries the validated program, its type/symbol arenas, closure
-/// environments and display tokens only. Device kernel metadata, generic monomorphizations and
-/// templates, and tensor-edge-policy providers/templates are lowering sidecars the schema does
-/// not carry, so a unit that would populate any of them must lower from HIR.
-pub(crate) fn is_cacheable_plain_host_library_mir(analysis: &AnalyzedModule) -> bool {
-    is_plain_host_unit(analysis)
-        && !analysis.hir.items.iter().any(|item| match &item.kind {
-            HirItemKind::Function(f) => !f.type_params.is_empty(),
-            HirItemKind::Struct(s) => {
-                !s.type_params.is_empty()
-                    || s.methods.iter().any(|m| !m.func.type_params.is_empty())
-            }
-            HirItemKind::Enum(e) => !e.type_params.is_empty(),
-            _ => false,
-        })
-}
+pub(crate) use radix_program_core::is_cacheable_plain_host_library_mir;
+use radix_program_core::is_plain_host_unit;
 
 /// Library units served from a fresh `+++ sexp mir` section, for tests that must observe a hit.
 static MIR_SECTION_CACHE_HITS: std::sync::atomic::AtomicUsize =

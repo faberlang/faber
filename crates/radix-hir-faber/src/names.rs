@@ -48,7 +48,7 @@ impl super::FaberCodegen<'_> {
         }
         let sym = names.get(&def_id)?;
         let name = self.interner.resolve(*sym);
-        radix_semantic::builtins::faults::FaultFamilyKind::ALL
+        radix_types::FaultFamilyKind::ALL
             .into_iter()
             .find(|kind| kind.latin() == name)
             .map(crate::surface::TypeBindingKind::FaultFamily)

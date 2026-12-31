@@ -31,6 +31,7 @@ const SEAM2_LATIN_ZONE_CRATE: &str = "radix-lexer";
 
 /// Boundary roles classify counted literals; they do not exempt whole files.
 const SEAM2_LATIN_BOUNDARY_FILES: &[(&str, &str)] = &[
+    ("crates/radix-locale/src/lib.rs", "projection"),
     ("crates/radix-semantic/src/locale.rs", "projection"),
     ("crates/radix-intrinsics/src/registry.rs", "spec"),
     ("crates/radix-types/src/types.rs", "spec"),
@@ -94,8 +95,10 @@ const SEAM2_LATIN_FRAGMENT_BOUNDARIES: &[&str] = &["proba"];
 /// Entirely Latin enums that belong to a named projection boundary rather
 /// than to English Zone naming. `FrameTypeKind` is owned by `locale.rs`, the
 /// canonical source-projection table.
-const SEAM2_LATIN_ENUM_BOUNDARIES: &[(&str, &str)] =
-    &[("crates/radix-semantic/src/locale.rs", "FrameTypeKind")];
+const SEAM2_LATIN_ENUM_BOUNDARIES: &[(&str, &str)] = &[
+    ("crates/radix-locale/src/lib.rs", "FrameTypeKind"),
+    ("crates/radix-semantic/src/locale.rs", "FrameTypeKind"),
+];
 
 /// Rowless Latin stems counted in English Zone `pub enum` variants.
 ///

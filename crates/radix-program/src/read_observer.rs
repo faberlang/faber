@@ -8,13 +8,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum Kind {
-    Root,
-    Discovery,
-    Body,
-    Fingerprint,
-}
+pub(crate) use radix_program_core::read_observer::Kind;
 
 thread_local! {
     static RECORDS: RefCell<Option<Vec<(Kind, PathBuf)>>> = const { RefCell::new(None) };
@@ -28,14 +22,17 @@ impl Observer {
             assert!(records.is_none(), "observer already installed");
             *records = Some(Vec::new());
         });
+        let _ = radix_program_core::read_observer::install_hook(Some(record));
         Self(std::marker::PhantomData)
     }
     pub(crate) fn collect(self) -> Vec<(Kind, PathBuf)> {
+        let _ = radix_program_core::read_observer::install_hook(None);
         RECORDS.with(|records| records.borrow_mut().take().unwrap())
     }
 }
 impl Drop for Observer {
     fn drop(&mut self) {
+        let _ = radix_program_core::read_observer::install_hook(None);
         RECORDS.with(|records| {
             records.borrow_mut().take();
         });

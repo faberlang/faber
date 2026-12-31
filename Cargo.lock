@@ -665,14 +665,15 @@ dependencies = [
 name = "faber"
 version = "1.46.0"
 dependencies = [
- "cc",
  "clap",
+ "faber-clif-std",
  "faber-compiler-host",
  "faber-device-runtime",
  "faber-emitter-protocol",
  "faber-gen-agent",
  "faber-host-clif",
  "faber-leaf",
+ "faber-stdlib-bundle",
  "flate2",
  "handroll",
  "libc",
@@ -689,6 +690,7 @@ dependencies = [
  "radix-kir-lower",
  "radix-lexer",
  "radix-lir",
+ "radix-locale",
  "radix-lsp",
  "radix-mcp",
  "radix-mir",
@@ -696,7 +698,6 @@ dependencies = [
  "radix-mir-fmir",
  "radix-mir-lower",
  "radix-mir-values",
- "radix-module",
  "radix-parser",
  "radix-program",
  "radix-runtime-contract",
@@ -713,7 +714,6 @@ dependencies = [
  "toml",
  "wasmparser 0.261.0",
  "zip",
- "zstd",
 ]
 
 [[package]]
@@ -751,6 +751,17 @@ name = "faber-channel-wire"
 version = "0.1.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "faber-clif-std"
+version = "1.46.0"
+dependencies = [
+ "cc",
+ "radix-locale",
+ "radix-mir",
+ "radix-mir-clif",
+ "radix-program-core",
 ]
 
 [[package]]
@@ -1210,6 +1221,19 @@ version = "0.1.0"
 [[package]]
 name = "faber-rt-v1-core"
 version = "0.1.0"
+
+[[package]]
+name = "faber-stdlib-bundle"
+version = "1.46.0"
+dependencies = [
+ "flate2",
+ "handroll",
+ "postcard",
+ "radix-locale",
+ "radix-module",
+ "radix-program-core",
+ "zstd",
+]
 
 [[package]]
 name = "fallible-iterator"
@@ -2077,6 +2101,7 @@ dependencies = [
  "radix-hir",
  "radix-intrinsics",
  "radix-lexer",
+ "radix-locale",
  "radix-parser",
  "radix-semantic",
  "radix-syntax",
@@ -2249,6 +2274,23 @@ name = "radix-lir-oracle"
 version = "0.84.0"
 dependencies = [
  "radix-lir",
+]
+
+[[package]]
+name = "radix-locale"
+version = "0.84.0"
+dependencies = [
+ "postcard",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-intrinsics",
+ "radix-lexer",
+ "radix-runtime-contract",
+ "radix-syntax",
+ "radix-types",
+ "serde",
+ "toml",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -2452,6 +2494,7 @@ dependencies = [
  "radix-mir-lower",
  "radix-mir-values",
  "radix-module",
+ "radix-program-core",
  "radix-semantic",
  "radix-types",
  "serde",
@@ -2461,6 +2504,25 @@ dependencies = [
  "wasmi",
  "wasmparser 0.261.0",
  "wat",
+ "zstd",
+]
+
+[[package]]
+name = "radix-program-core"
+version = "0.1.0"
+dependencies = [
+ "handroll",
+ "postcard",
+ "radix-codegen-shared",
+ "radix-hir-fhir",
+ "radix-locale",
+ "radix-mir",
+ "radix-mir-lower",
+ "radix-module",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "toml",
  "zstd",
 ]
 
@@ -2480,6 +2542,7 @@ dependencies = [
  "radix-hir-fhir",
  "radix-intrinsics",
  "radix-lexer",
+ "radix-locale",
  "radix-parser",
  "radix-runtime-contract",
  "radix-sexp",

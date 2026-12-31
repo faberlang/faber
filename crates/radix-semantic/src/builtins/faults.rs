@@ -28,7 +28,6 @@
 use radix_hir::{DefId, HirEnum, HirId, HirItem, HirItemKind, HirVariant, HirVariantField};
 use radix_lexer::{Interner, Span};
 use radix_types::Primitive;
-use serde::{Deserialize, Serialize};
 
 use crate::{Resolver, TypeId, TypeTable};
 
@@ -36,46 +35,7 @@ use crate::{Resolver, TypeId, TypeTable};
 /// Public source exports must include `runtime/faults.fab` at this relative path.
 const FAULTS_SOURCE: &str = include_str!("../../../../runtime/faults.fab");
 
-/// The five built-in fault families, in declaration order.
-///
-/// Locale packs surface other reader spellings (en `ConversionFault` /
-/// `ArithmeticFault`); these are the names used in resolver and HIR identities.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum FaultFamilyKind {
-    /// Failed or unfittable conversion (`ConversioFault`).
-    Conversio,
-    /// Bound that does not address the collection (`IndexFault`).
-    Index,
-    /// Keyed or bounded collection broken in use (`MapFault`).
-    Map,
-    /// Range or interval that cannot yield members (`RangeFault`).
-    Range,
-    /// Integer arithmetic that cannot produce a value (`ArithmeticaFault`).
-    Arithmetica,
-}
-
-impl FaultFamilyKind {
-    /// Every family, in declaration order.
-    pub const ALL: [Self; 5] = [
-        Self::Conversio,
-        Self::Index,
-        Self::Map,
-        Self::Range,
-        Self::Arithmetica,
-    ];
-
-    /// Canonical Latin spelling (the registered union name).
-    #[must_use]
-    pub const fn latin(self) -> &'static str {
-        match self {
-            Self::Conversio => "ConversioFault",
-            Self::Index => "IndexFault",
-            Self::Map => "MapFault",
-            Self::Range => "RangeFault",
-            Self::Arithmetica => "ArithmeticaFault",
-        }
-    }
-}
+pub use radix_types::FaultFamilyKind;
 
 /// One variant of a [`FamilyShape`], as read from the embedded source.
 struct VariantShape {

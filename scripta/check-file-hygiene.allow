@@ -125,7 +125,7 @@
 2209 crates/radix-program/src/ir_cache/semantic_digest.rs
 3625 crates/radix-program/src/ir_cache/store_v2.rs
 4353 crates/radix-program/src/ir_cache/template_deps.rs
-3848 crates/radix-program/src/library.rs
+3848 crates/radix-program-core/src/library.rs
 2331 crates/radix-program/src/mir/cli_plan.rs
 4202 crates/radix-program/src/mir/link.rs
 4033 crates/radix-program/src/mir/lower.rs
@@ -133,7 +133,7 @@
 2239 crates/radix-semantic/src/catalog_semantic.rs
 2538 crates/radix-semantic/src/file_interface.rs
 2107 crates/radix-semantic/src/lib.rs
-5000 crates/radix-semantic/src/locale.rs
+5000 crates/radix-locale/src/lib.rs
 4707 crates/radix-semantic/src/lower/expr.rs
 2064 crates/radix-semantic/src/lower/mod.rs
 3682 crates/radix-semantic/src/lower/stmt.rs

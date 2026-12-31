@@ -165,7 +165,3 @@ pub fn self_import_source_line(
         names.join(", "),
     ))
 }
-
-#[cfg(test)]
-#[path = "test_sections_test.rs"]
-mod test_sections_test;
