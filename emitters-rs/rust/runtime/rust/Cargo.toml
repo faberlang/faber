@@ -34,6 +34,7 @@ tokio = ["dep:tokio"]
 # The same `faberlang/faber` revision as the emitter's own dependencies. `build.rs`
 # embeds that checkout's copy and turns this line into a path, so a generated
 # program never clones the compiler repository.
+faber-rt-rust-base = { path = "../rust-base" }
 faber-leaf = { path = "../../../../crates/faber-leaf", optional = true }
 libm = "0.2"
 regex = { version = "1", optional = true }

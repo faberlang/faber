@@ -477,3 +477,50 @@ fn fallback_descriptors_respect_precedence_and_stop_on_error() {
     ];
     assert_eq!(subset.len(), 10);
 }
+
+#[test]
+fn leaf_routes_crate_matches_full_registry() {
+    let full = full_registry();
+    for table in faber_leaf_routes::ALL_ROUTE_TABLES {
+        for &route in *table {
+            assert!(
+                full.is_route(route),
+                "faber-leaf-routes lists `{route}` which faber-leaf does not claim"
+            );
+            assert!(
+                faber_leaf_routes::is_route(route),
+                "faber-leaf-routes::is_route must accept its own table entry `{route}`"
+            );
+        }
+    }
+    for canonical in [
+        "faber:db/open",
+        "faber:fs/lege",
+        "faber:lock/acquire",
+        "faber:package_fs/read",
+        "faber:console/dic",
+        "faber:stdio/dic",
+        "faber:process/argumenta",
+        "faber:clock/nunc",
+        "faber:entropy/uuid",
+        "faber:tcp/necte",
+        "faber:http/get",
+        "faber:machine/specimen",
+        "faber:websocket/connect",
+        "faber:channel/connect",
+        "faber:mesh/routes",
+        "faber:unknown/op",
+        "faber:echo",
+    ] {
+        assert_eq!(
+            faber_leaf_routes::normalize_route(canonical),
+            full.normalize_route(canonical),
+            "normalization mismatch for `{canonical}`"
+        );
+        assert_eq!(
+            faber_leaf_routes::is_route(canonical),
+            full.is_route(canonical),
+            "is_route mismatch for `{canonical}`"
+        );
+    }
+}

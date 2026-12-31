@@ -8,6 +8,7 @@ members = [
     "crates/faber-channel-wire",
     "crates/faber-corpus-worker",
     "crates/faber-leaf",
+    "crates/faber-leaf-routes",
     "crates/faber-emitter-api",
     "crates/faber-emitter-protocol",
     "crates/radix-device-core",
@@ -94,6 +95,7 @@ members = [
     "emitters-rs/python",
     "emitters-rs/rust",
     "emitters-rs/rust/runtime/rust",
+    "emitters-rs/rust/runtime/rust-base",
     "emitters-rs/swift",
     "emitters-rs/ts",
     # Stage-2 generated Rust libraries compiled from pure-Faber `emitters/*`.
@@ -125,6 +127,7 @@ default-members = [
     "crates/radix-sexp",
     "crates/faber-channel-wire",
     "crates/faber-leaf",
+    "crates/faber-leaf-routes",
     "crates/faber-emitter-api",
     "crates/faber-emitter-protocol",
     "crates/radix-device-core",

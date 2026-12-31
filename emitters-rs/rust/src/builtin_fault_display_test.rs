@@ -241,9 +241,9 @@ fn builtin_fault_enums_and_unions_emit_coded_display_matching_clif() {
     );
 
     // Compile and execute the emitted Display impls against the real runtime fault table.
-    let runtime_contract_trap = include_str!("../runtime/rust/src/contract/trap.rs");
-    let runtime_contract_tensor = include_str!("../runtime/rust/src/contract/tensor.rs");
-    let runtime_trap = include_str!("../runtime/rust/src/trap.rs");
+    let runtime_contract_trap = include_str!("../runtime/rust-base/src/contract/trap.rs");
+    let runtime_contract_tensor = include_str!("../runtime/rust-base/src/contract/tensor.rs");
+    let runtime_trap = include_str!("../runtime/rust-base/src/trap.rs");
     let authority_rows = radix_runtime_contract::fault_codes::FAULT_CODES
         .iter()
         .map(|entry| {

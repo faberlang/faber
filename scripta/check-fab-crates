@@ -60,6 +60,8 @@ FORBIDDEN_DEP_KEYS = ("version", "git", "registry", "workspace")
 UNTARGETED_IMPORT_WORDS = frozenset({"from", "ex"})
 RT_RUST_RELPATH = Path("emitters-rs") / "rust" / "runtime" / "rust"
 RT_RUST_PACKAGE = "faber-rt-rust"
+RT_RUST_BASE_RELPATH = Path("emitters-rs") / "rust" / "runtime" / "rust-base"
+RT_RUST_BASE_PACKAGE = "faber-rt-rust-base"
 
 # Mask comments and string bodies so target-import scanning ignores comments and
 # string literals while preserving line numbers.
@@ -130,6 +132,7 @@ def check_fab_crate(
     crates_root: Path,
     native_root: Path,
     rt_rust_root: Path,
+    rt_rust_base_root: Path,
     crate_dir: Path,
     all_fab_crates: set[str],
     violations: list[str],
@@ -185,6 +188,14 @@ def check_fab_crate(
 
                     resolved = (crate_dir / spec["path"]).resolve()
                     expected_pkg = spec.get("package", dep_key)
+
+                    if resolved == rt_rust_base_root:
+                        if expected_pkg != RT_RUST_BASE_PACKAGE:
+                            violations.append(
+                                f"{rel_crate}/Cargo.toml: [{table_label}].{dep_key} expects "
+                                f"package {expected_pkg!r}, expected {RT_RUST_BASE_PACKAGE!r}"
+                            )
+                        continue
 
                     if resolved == rt_rust_root:
                         if expected_pkg != RT_RUST_PACKAGE:
@@ -445,6 +456,7 @@ def check_repo(root: Path) -> list[str]:
 
     native_root = (root / "native").resolve()
     rt_rust_root = (root / RT_RUST_RELPATH).resolve()
+    rt_rust_base_root = (root / RT_RUST_BASE_RELPATH).resolve()
 
     fab_crate_dirs = sorted(
         p for p in crates_root.iterdir() if p.is_dir() and p.name.endswith("-fab")
@@ -459,6 +471,7 @@ def check_repo(root: Path) -> list[str]:
             crates_root,
             native_root,
             rt_rust_root,
+            rt_rust_base_root,
             crate_dir,
             all_fab_crates,
             violations,

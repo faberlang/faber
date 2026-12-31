@@ -10,6 +10,7 @@ publish = false
 # httparse + tungstenite are the HTTP/1.1 and WebSocket stacks.
 [dependencies]
 faber-channel-wire = { path = "../faber-channel-wire" }
+faber-leaf-routes = { path = "../faber-leaf-routes" }
 rusqlite = { version = "0.32", features = ["bundled", "column_decltype", "hooks"] }
 httparse = "1.10.1"
 rustls = { version = "0.23.45", default-features = false, features = ["std", "ring", "tls12"] }

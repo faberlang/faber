@@ -1165,6 +1165,7 @@ name = "faber-leaf"
 version = "0.1.0"
 dependencies = [
  "faber-channel-wire",
+ "faber-leaf-routes",
  "httparse",
  "libc",
  "rcgen",
@@ -1176,6 +1177,10 @@ dependencies = [
  "tungstenite",
  "webpki-roots",
 ]
+
+[[package]]
+name = "faber-leaf-routes"
+version = "0.1.0"
 
 [[package]]
 name = "faber-lir-bridge"
@@ -1190,12 +1195,17 @@ name = "faber-rt-rust"
 version = "0.1.0"
 dependencies = [
  "faber-leaf",
+ "faber-rt-rust-base",
  "libm",
  "rayon",
  "regex",
  "regex-syntax",
  "tokio",
 ]
+
+[[package]]
+name = "faber-rt-rust-base"
+version = "0.1.0"
 
 [[package]]
 name = "faber-rt-v1-core"
@@ -2368,7 +2378,7 @@ version = "0.84.0"
 dependencies = [
  "ariadne",
  "faber",
- "faber-leaf",
+ "faber-leaf-routes",
  "handroll",
  "libc",
  "metal",
@@ -2425,7 +2435,7 @@ name = "radix-program"
 version = "0.1.0"
 dependencies = [
  "faber",
- "faber-leaf",
+ "faber-leaf-routes",
  "handroll",
  "postcard",
  "proba",
@@ -2508,7 +2518,7 @@ dependencies = [
 name = "radix-target-fab"
 version = "0.84.0"
 dependencies = [
- "faber-rt-rust",
+ "faber-rt-rust-base",
 ]
 
 [[package]]

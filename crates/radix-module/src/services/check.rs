@@ -1158,7 +1158,7 @@ fn single_source_unknown_routes(
                     && !(crate::semantic::passes::routes::ad_route_shape_is_valid(name)
                         && crate::semantic::passes::routes::expand_route(name, &Default::default()).is_err())
                     && !crate::semantic::passes::routes::ad_route_is_reserved(name)
-                    && !faber_leaf::is_route(name)
+                    && !faber_leaf_routes::is_route(name)
                 {
                     self.errors.push(
                         crate::diagnostics::Diagnostic::from_id_bridged_with_message(

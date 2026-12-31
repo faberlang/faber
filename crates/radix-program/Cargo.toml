@@ -6,7 +6,7 @@ description = "Compiler-owned multi-file package compilation surface"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-faber-leaf = { path = "../faber-leaf" }
+faber-leaf-routes = { path = "../faber-leaf-routes" }
 # Private compiler workspace (local org layout). Not published with this crate.
 # radix-program sits above the radix facade and composes its existing
 # single-unit analysis/codegen — never a second pipeline (package-api.md §5).

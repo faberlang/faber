@@ -4,7 +4,7 @@ Thin Stage-0 build wrapper for the Faber-authored `native/radix-target` core use
 
 - **Source:** `native/radix-target/faber.toml`, `native/radix-target/src/leaf.fab`, `native/radix-target/src/target.fab`
 - **Generated Rust:** produced outside git at `$FABER_GENERATED_NATIVE_DIR/radix-target.rs` (or `<target-dir>/generated-native/radix-target.rs`) and included from `build.rs` via `OUT_DIR/generated.rs`
-- **Runtime dependency:** `faber-rt-rust` with `default-features = false` (`faber = { package = "faber-rt-rust", path = "../../emitters-rs/rust/runtime/rust", default-features = false }`)
+- **Runtime dependency:** `faber-rt-rust-base` (`faber = { package = "faber-rt-rust-base", path = "../../emitters-rs/rust/runtime/rust-base" }`)
 
 ## Generating
 

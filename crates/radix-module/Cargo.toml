@@ -32,7 +32,7 @@ name = "rust_import"
 required-features = ["hir-faber", "hir-fhir"]
 
 [dependencies]
-faber-leaf = { path = "../faber-leaf" }
+faber-leaf-routes = { path = "../faber-leaf-routes" }
 radix-codegen-shared = { path = "../radix-codegen-shared" }
 radix-target = { path = "../radix-target" }
 radix-intrinsics = { path = "../radix-intrinsics" }

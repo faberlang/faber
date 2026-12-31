@@ -261,7 +261,7 @@ pub(crate) fn unknown_call_diagnostics(
                 let name = self.analysis.interner.resolve(*route);
                 if !self.routes.serves(name)
                     && !radix_module::semantic::passes::routes::ad_route_is_reserved(name)
-                    && !faber_leaf::is_route(name)
+                    && !faber_leaf_routes::is_route(name)
                 {
                     self.errors
                         .push(unknown_route_diagnostic(self.path, name, expr.span));
