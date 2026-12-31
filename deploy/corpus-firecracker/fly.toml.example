@@ -1,0 +1,54 @@
+# Example Fly.io Firecracker microVM configuration for a single-language corpus worker.
+#
+# Workers dial outbound over `wss://` (NAT-friendly) or `tls://` (Fly 6PN private network + mTLS),
+# so no public ports or `[[services]]` blocks are required.
+#
+# One app per language is recommended so each toolchain scales independently:
+#   fly launch --copy-config --no-deploy --name faber-corpus-rust
+#   fly secrets set COORD_AUTH_HEADER="Authorization=Bearer <token>" \
+#                   TLS_CA_PEM="$(cat ca.pem)" \
+#                   TLS_CERT_PEM="$(cat worker.pem)" \
+#                   TLS_KEY_PEM="$(cat worker.key)"
+#   fly deploy --build-arg TARGET_LANG=rust
+
+app = "faber-corpus-worker-example"
+primary_region = "iad"
+
+[build]
+  dockerfile = "deploy/corpus-firecracker/Dockerfile"
+  [build.args]
+    TARGET_LANG = "rust"
+
+[env]
+  COORD_ENDPOINT = "wss://corpus-coord.example.internal:443/fch1"
+  COORD_NODE_ID = "65000"
+  WORKER_SLOTS = "4"
+
+[experimental]
+  # Override ENTRYPOINT args; inject TLS certs and auth headers from mounted files or secrets.
+  cmd = [
+    "--connect", "wss://corpus-coord.example.internal:443/fch1",
+    "--targets", "rust",
+    "--slots", "4",
+    "--node-id", "10",
+    "--coord-node-id", "65000",
+    "--worker-id", "fly-rust-1",
+    "--tls-ca", "/etc/faber-tls/ca.pem",
+    "--tls-cert", "/etc/faber-tls/worker.pem",
+    "--tls-key", "/etc/faber-tls/worker.key",
+    "--tls-server-name", "corpus-coord.example.internal",
+    "--ws-header", "Authorization=Bearer ${COORD_TOKEN}",
+    "--max-reconnect-attempts", "10",
+    "--reconnect-base-ms", "200",
+    "--reconnect-max-ms", "10000",
+  ]
+
+# Optional per-language process group pattern if co-locating multiple targets in one app:
+# [processes]
+#   rust = "--connect wss://... --targets rust --node-id 10 --worker-id fly-rust-1"
+#   go   = "--connect wss://... --targets go   --node-id 11 --worker-id fly-go-1"
+
+[[vm]]
+  cpu_kind = "performance"
+  cpus = 4
+  memory_mb = 4096
