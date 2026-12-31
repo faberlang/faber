@@ -6,14 +6,14 @@ pub use method_receiver_mutation::{
 };
 pub use radix_semantic_borrow::passes::borrow;
 pub use radix_semantic_core::passes::{
-    air_tensor_intrinsics, binary_twin_name, borrow_region, borrow_region_cfg,
-    companion_predeclare, companion_signature, comptime, const_int, const_int_exact,
-    const_int_value, coverage, device_helpers, device_region_types, exhaustive, float_literal_fold,
-    import_seam, import_target, in_place_binary_twin_name, in_place_unary_twin_name, is_const_int,
-    kernel_eligibility_pure_static, method_receiver_mutation, normal_exit, policy_domain,
-    return_path, routes, shared, space_axis_bounds, tensor_window, unary_twin_name,
-    visibility_annotation,
+    air_tensor_intrinsics, binary_twin_name, companion_predeclare, companion_signature, comptime,
+    const_int, const_int_exact, const_int_value, coverage, device_helpers, device_region_types,
+    exhaustive, float_literal_fold, import_seam, import_target, in_place_binary_twin_name,
+    in_place_unary_twin_name, is_const_int, kernel_eligibility_pure_static,
+    method_receiver_mutation, normal_exit, policy_domain, return_path, routes, shared,
+    space_axis_bounds, tensor_window, unary_twin_name, visibility_annotation,
 };
+pub use radix_semantic_facts::passes::{borrow_origins, borrow_region, borrow_region_cfg};
 pub use radix_semantic_kernel::passes::{
     air_closure_lift, air_purity, air_specialize, air_unroll, batch_sync, callable_discipline,
     callable_purity, device_helper_specialize, device_region, float_widen, helper_demand,

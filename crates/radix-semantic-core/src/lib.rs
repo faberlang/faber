@@ -1,21 +1,12 @@
 //! Core semantic data structures, resolver, file interfaces, facts, and shared pass helpers.
 
-pub mod access_facts;
-pub mod analyzed_application;
 pub mod annotation_contract;
-pub mod artifact_expr_facts;
 pub mod axis_concat;
 pub mod axis_correspondence;
 pub mod broadcast_reduction;
 pub mod builtins;
-pub mod capability;
-pub mod catalog;
-pub mod catalog_semantic;
-pub mod catalog_syntax;
 pub mod cli;
 pub mod coverage;
-pub mod def_id_closure;
-pub mod dependency_facts;
 pub mod deprecated_io {
     /// Non-identifier import contract key, also the provider specifier.
     pub const CONSOLE: &str = "norma:console";
@@ -31,7 +22,6 @@ pub mod file_interface;
 pub mod file_interface_default;
 pub mod file_interface_field_walk;
 pub mod format_type;
-pub mod function_facts;
 pub mod heap_type;
 pub mod index;
 pub mod index_infer;
@@ -45,16 +35,13 @@ pub mod locale;
 pub mod matrix_shape;
 pub mod numeric_width;
 pub mod passes;
-pub mod qualified_identity;
 pub mod radix_contract;
 pub mod radix_lane;
-pub mod resolved_use;
 pub mod routed_contraction;
 pub mod scaled_contraction;
 pub mod scope;
 pub mod shape;
 pub mod shape_obligations;
-pub mod target_qualification;
 pub mod template_holes;
 pub mod tensor_bracket;
 pub mod tensor_edge_policy;
@@ -67,18 +54,13 @@ pub mod vector_width;
 pub mod view_qualification;
 
 pub use list_tensor_conversion as lista_tensor_conversio;
+pub use radix_semantic_catalog::{
+    all_diagnostic_specs, arg_value, catalog, catalog_semantic, catalog_syntax, lex_spec,
+    parse_message, parse_spec, quote_arg, semantic_spec,
+};
 pub use radix_types::companion_abi;
 pub use radix_types::{AirForwardOriginFacts, AirUnrollOrigin};
 
-pub use access_facts::{
-    AccessFact, AccessFactTable, DeadSourceFact, DeadSourceReason, analyze_access_facts,
-    analyze_access_facts_with_types,
-};
-pub use analyzed_application::{
-    AnalysisStamp, AnalyzedApplication, AnalyzedApplicationDriverFields, AnalyzedApplicationError,
-    AnalyzedApplicationParts, AnalyzedModuleApplicationView, PackageImportIdentities,
-    QualificationStatus, TargetQualification, qualify_for_target,
-};
 pub use annotation_contract::{
     AnnotationAttachmentTarget, AnnotationContract, AnnotationContractField,
     AnnotationContractMetadata, AnnotationContractRegistry, ContractFieldType,
@@ -87,39 +69,6 @@ pub use annotation_contract::{
     validate_applications as validate_annotation_contract_applications,
 };
 pub use broadcast_reduction::compute_cotangent_reduction_axes;
-pub use capability::{
-    CAPABILITY_VOCABULARY_VERSION, CapabilityAnswer, CapabilityFamily, CapabilityKind,
-    CapabilityQueries, CapabilityQuery, CapabilityReason, CapturePosture, CaptureRequirement,
-    DerivedCapabilityQueries, EffectPosture, ExportVisibility, FailClosedCapabilityQueries,
-    FunctionCapabilityAnswer, FunctionCapabilityKind, FunctionCapabilityProof,
-    FunctionCapabilityQueries, FunctionCapabilitySummary, FunctionProof, FunctionProvenanceSummary,
-    FunctionProvenanceTable, FunctionSummary, IndexCapabilityAnswer, IndexCapabilityKind,
-    IndexCapabilityProof, IndexCapabilityQueries, IndexCapabilitySummary, IndexProof, IndexSummary,
-    LastUseFact, Liveness, ParameterAccess, ParameterAccessPosture, PlaceCapabilityAnswer,
-    PlaceCapabilityKind, PlaceCapabilityProof, PlaceCapabilityQueries, PlaceCapabilitySummary,
-    PlaceProof, RecursionOutcome, RegionRelationship, RequiredRegionRelationships,
-    ReturnedBorrowProvenance, SolvedIndexedIdentity, TypeCapabilityAnswer, TypeCapabilityKind,
-    TypeCapabilityProof, TypeCapabilityQueries, TypeCapabilitySummary, TypeProof, TypeSummary,
-};
-pub use catalog::{arg_value, quote_arg};
-pub use catalog_semantic::semantic_spec;
-pub use catalog_syntax::{lex_spec, parse_message, parse_spec};
-pub use def_id_closure::{
-    DEF_ID_CLOSURE_CODE, DEF_ID_CLOSURE_ISSUE, check_def_id_closure, def_id_closure_gaps,
-    emit_def_table_name, missing_emit_def_diagnostic, resolved_reference_defs,
-};
-pub use dependency_facts::{
-    DependencyAnalysisInput, DependencyEdge, DependencyEdgeKind, DependencyEdgeProvenance,
-    DependencyEvidenceOrigin, DependencyFactInvalidation, DependencyFactProvenance,
-    DependencyFactTable, DependencyModuleKey, DependencyOwner, DependencyPhase, DependencyTarget,
-    EvidenceStatus, HostContractFact, HostContractOrigin, ImportBindingKind, ImportDeclarationFact,
-    IncompleteEvidenceReason, IntrinsicCallFact, LocalHandlerDeclaration, LocalHandlerRegistration,
-    NestedCallableMetadata, OpenCallableKind, OpenCallableSet, OwnerDependencyRow, RouteEvidence,
-    RouteEvidenceKind, RouteIdentity, RouteOperandEvidence, RouteOperandRole, RouteOperandValue,
-    StaticHandlerOp, TypeDemandRole, TypeDependencyFact, ValidatedDependencyFacts,
-    analyze_dependency_facts, analyze_dependency_facts_with_presentation, compute_module_revision,
-    compute_type_arena_revision, hash_provider_revisions, remap_dependency_facts,
-};
 pub use error::{SemanticError, SemanticErrorKind, WarningKind};
 pub use faber_annotations::{
     FaberAnnotationFacts, ScopedPolicyDirective, deprecated_api_use_error,
@@ -127,9 +76,6 @@ pub use faber_annotations::{
 };
 pub use file_interface::InterfaceDeprecation;
 pub use format_type::{format_faber_type, format_faber_type_for_locale};
-pub use function_facts::{
-    CaptureFact, CaptureMode, FunctionFact, FunctionFactTable, analyze_function_facts,
-};
 pub use handroll::{FxHashMap, FxHashSet};
 pub use index::{IndexExpr, IndexId, IndexVar, RuntimeExtentId};
 pub use index_infer::{
@@ -149,14 +95,8 @@ pub use numeric_width::{
     TENSOR_INDEX_VECTOR_MSG, is_tensor_element_type, tensor_element_conversio_allowed,
 };
 pub use passes::shared::{LoweredProgram, PassConfig, try_parse_nondum_annotation};
-pub use qualified_identity::{
-    QualifiedDeclKind, QualifiedIdentity, QualifiedIdentityTable, build_qualified_identities,
-};
 pub use radix_hir::{DefId, HirAnnotation, HirAnnotationField, HirAnnotationValue};
 pub use radix_lane::{RadixBackward, RadixLane, RadixLaneMetadata};
-pub use resolved_use::{
-    ResolvedUse, ResolvedUseIndex, ResolvedUseKey, ResolvedUseKind, analyze_resolved_uses,
-};
 pub use scope::{
     BareVariantLookup, CommuneField, ConversionPair, ConversionRow, ConversionRowConflict,
     QualifiedVariantPathLookup, Resolver, Scope, ScopeId, ScopeKind, Symbol, SymbolKind,
@@ -197,40 +137,4 @@ pub use vector_width::{
 /// Convert a position to the `u32` ordinal stored by HIR position carriers.
 pub fn ordinal_u32(ordinal: usize) -> u32 {
     u32::try_from(ordinal).expect("HIR ordinal must fit in u32")
-}
-
-/// Assemble the diagnostic schema used to validate reader-locale templates.
-pub fn all_diagnostic_specs() -> Vec<radix_diagnostics::DiagnosticSpec> {
-    let mut specs = vec![
-        radix_diagnostics::locale_suggestion_spec(),
-        radix_diagnostics::locale_unknown_spec(),
-        radix_diagnostics::mixed_script_identifier_spec(),
-        radix_diagnostics::package_diagnostic_spec(),
-        radix_diagnostics::generic_air_specialization_spec(),
-        radix_diagnostics::serialized_by_backend_spec(),
-        radix_diagnostics::host_interpreter_spec(),
-        radix_diagnostics::lane_interpreter_spec(),
-    ];
-    specs.extend(
-        catalog_syntax::LEX_ERROR_KINDS
-            .iter()
-            .copied()
-            .map(catalog_syntax::lex_spec),
-    );
-    specs.extend(
-        catalog_syntax::PARSE_ERROR_KINDS
-            .iter()
-            .copied()
-            .map(catalog_syntax::parse_spec),
-    );
-    specs.extend(
-        catalog_semantic::SEMANTIC_ERROR_KINDS
-            .iter()
-            .copied()
-            .map(catalog_semantic::semantic_spec),
-    );
-    specs.extend(catalog_semantic::WARNING_KINDS.iter().copied().map(|kind| {
-        catalog_semantic::semantic_spec(crate::error::SemanticErrorKind::Warning(kind))
-    }));
-    specs
 }

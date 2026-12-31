@@ -27,9 +27,8 @@
 //! `render.rs` selects display text using the diagnostic and optional pack, not `semantic_help`.
 
 use super::catalog::{DiagnosticSpec, arg_value};
-use crate::numeric_width::WidthLowerIssue;
-use crate::{SemanticErrorKind, WarningKind};
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::{DiagnosticArg, SemanticErrorKind, WarningKind};
+use radix_types::WidthLowerIssue;
 
 // ANALYSIS KINDS
 

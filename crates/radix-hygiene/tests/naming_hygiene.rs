@@ -36,11 +36,11 @@ const SEAM2_LATIN_BOUNDARY_FILES: &[(&str, &str)] = &[
     ("crates/radix-intrinsics/src/registry.rs", "spec"),
     ("crates/radix-types/src/types.rs", "spec"),
     (
-        "crates/radix-semantic-core/src/catalog_syntax.rs",
+        "crates/radix-semantic-catalog/src/catalog_syntax.rs",
         "catalog",
     ),
     (
-        "crates/radix-semantic-core/src/catalog_semantic.rs",
+        "crates/radix-semantic-catalog/src/catalog_semantic.rs",
         "catalog",
     ),
     ("crates/radix-semantic-core/src/builtins/faults.rs", "spec"),
@@ -351,8 +351,9 @@ fn rust_built_catalog_syntax_strings_follow_latin_placeholder_ratchet() {
         // spellings of five or more letters and reviewed short spellings, whole-word boundaries.
         .filter(|spelling| message_spelling_is_scanned(spelling))
         .collect();
-    let source = fs::read_to_string(root.join("crates/radix-semantic-core/src/catalog_syntax.rs"))
-        .expect("catalog_syntax.rs is readable");
+    let source =
+        fs::read_to_string(root.join("crates/radix-semantic-catalog/src/catalog_syntax.rs"))
+            .expect("catalog_syntax.rs is readable");
 
     let mut contaminated = Vec::new();
     for (line_number, literal) in rust_string_literals(&source) {
@@ -680,7 +681,7 @@ fn seam2_inventory_classifies_each_literal_occurrence() {
 fn seam2_boundary_counts_and_export_ratchet() {
     let vocab = BTreeSet::from(["lista".to_owned()]);
     let source = r#"let x = "lista"; let y = "other";"#;
-    let path = "crates/radix-semantic-core/src/catalog_syntax.rs";
+    let path = "crates/radix-semantic-catalog/src/catalog_syntax.rs";
     assert_eq!(
         count_zone_latin_inventory_matches(source, path, &vocab, &vocab),
         (0, 1)

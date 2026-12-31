@@ -56,13 +56,13 @@ use radix_mir::{
     MirUnOp, MirValidationContext, MirValue, MirValueId, MirValueKind, MirVectorOp, ValidatedMir, dump_program,
     terminator_successors, type_contains_param,
 };
-use radix_semantic_core::analyzed_application::AnalyzedModuleApplicationView;
 use radix_semantic_core::cli::{CliDefault, CliOperand, CliOption, CliType};
 use radix_semantic_core::file_interface::InterfaceConstValue;
 use radix_semantic_core::{
     ConversionPair, IndexExpr, IndexId, NumericWidth, Primitive, RuntimeExtentId, RuntimeSizeBinding, ShapeRelation,
     ShapeRelationBoundary, Type, TypeId, TypeTable,
 };
+use radix_semantic_facts::analyzed_application::AnalyzedModuleApplicationView;
 use radix_types::{AppliedArg, MirCollectionOp, MirKernelBuiltin, MirMathFunction, SemanticMutability};
 use register_lift::LaneSource;
 use std::sync::{Arc, Mutex};
