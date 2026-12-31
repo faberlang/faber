@@ -1759,6 +1759,17 @@ impl super::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         match &expr.kind {
+            HirSpaceExprKind::Relation { left, right } => {
+                if parent_prec > 0 {
+                    writer.write("(");
+                }
+                self.write_space_expr_prec(left, 1, names, surface, writer);
+                writer.write(" ↔ ");
+                self.write_space_expr_prec(right, 1, names, surface, writer);
+                if parent_prec > 0 {
+                    writer.write(")");
+                }
+            }
             HirSpaceExprKind::Mapping { domain, codomain } => {
                 let needs_parens = parent_prec > 0;
                 if needs_parens {
@@ -1766,7 +1777,13 @@ impl super::FaberCodegen<'_> {
                 }
                 self.write_space_expr_prec(domain, 1, names, surface, writer);
                 writer.write(" → ");
-                self.write_space_expr_prec(codomain, 0, names, surface, writer);
+                self.write_space_expr_prec(
+                    codomain,
+                    u8::from(matches!(codomain.kind, HirSpaceExprKind::Relation { .. })),
+                    names,
+                    surface,
+                    writer,
+                );
                 if needs_parens {
                     writer.write(")");
                 }

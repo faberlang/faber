@@ -396,7 +396,8 @@ pub(super) fn validate_type(
                         domain: left,
                         codomain: right,
                     }
-                    | radix_types::SpaceRef::Binary { left, right, .. } => {
+                    | radix_types::SpaceRef::Binary { left, right, .. }
+                    | radix_types::SpaceRef::Relation { left, right } => {
                         check_space_ref(left, checks)?;
                         check_space_ref(right, checks)
                     }

@@ -519,6 +519,8 @@ pub enum TokenKind {
     Dot, // .
     /// Arrow `→` used by signatures, arms, and finite function spaces.
     Arrow, // →
+    /// Binary relation domain arrow `↔`.
+    RelationArrow,
     /// Exit/recovery arrow `⇥`, distinct from conversion or assignment.
     ExitArrow, // ⇥
     /// Default-channel marker `⊥` following a conversion target.

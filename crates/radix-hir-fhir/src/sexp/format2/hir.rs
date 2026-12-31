@@ -665,6 +665,19 @@ pub(super) fn encode_space_expr(
 
     let kind_path = child(path, "kind");
     let kind = match &expr.kind {
+        K::Relation { left, right } => {
+            let relation_path = child(&kind_path, "space-relation");
+            let mut record = RecordBuilder::new("space-relation", &relation_path)?;
+            record.field(
+                "left",
+                encode_space_expr(left, interner, &child(&relation_path, "left"))?,
+            );
+            record.field(
+                "right",
+                encode_space_expr(right, interner, &child(&relation_path, "right"))?,
+            );
+            record.build()?
+        }
         K::Mapping { domain, codomain } => {
             let mapping_path = child(&kind_path, "space-mapping");
             let mut record = RecordBuilder::new("space-mapping", &mapping_path)?;

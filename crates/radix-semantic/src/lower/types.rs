@@ -3258,6 +3258,31 @@ impl Lowerer<'_> {
             span: space.span,
         };
         match &space.kind {
+            radix_syntax::SpaceExprKind::Relation { left, right } => {
+                let (left_ref, left_hir) = self.lower_space_expr_to_ref_and_hir(left, capture_hir);
+                let (right_ref, right_hir) =
+                    self.lower_space_expr_to_ref_and_hir(right, capture_hir);
+                let (Some(left_ref), Some(right_ref)) = (left_ref, right_ref) else {
+                    return (None, None);
+                };
+                let hir = match (left_hir, right_hir) {
+                    (Some(left), Some(right)) => Some(wrap(
+                        self,
+                        radix_hir::HirSpaceExprKind::Relation {
+                            left: Box::new(left),
+                            right: Box::new(right),
+                        },
+                    )),
+                    _ => None,
+                };
+                (
+                    Some(radix_types::SpaceRef::Relation {
+                        left: Box::new(left_ref),
+                        right: Box::new(right_ref),
+                    }),
+                    hir,
+                )
+            }
             radix_syntax::SpaceExprKind::Mapping { domain, codomain } => {
                 let (domain_ref, domain_hir) =
                     self.lower_space_expr_to_ref_and_hir(domain, capture_hir);

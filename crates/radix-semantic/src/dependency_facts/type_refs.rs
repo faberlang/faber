@@ -235,7 +235,8 @@ impl OwnerTypeProjector {
                     domain: left,
                     codomain: right,
                 }
-                | HirSpaceExprKind::Binary { left, right, .. } => {
+                | HirSpaceExprKind::Binary { left, right, .. }
+                | HirSpaceExprKind::Relation { left, right } => {
                     stack.push(right);
                     stack.push(left);
                 }

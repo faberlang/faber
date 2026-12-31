@@ -8767,6 +8767,14 @@ help = "scribe `∴` sequente una expressione pro trunco aut corpore omisso"
 message = "exspectabatur expressio `{spatium}`"
 help = "praebe nomen spatii, specializationem, refectionem, aut expressionem copiae (`×`, `∩`, `∪`, `∖`)"
 
+[diagnostics.E2045]
+message = "operatores spatii relationis inclusionem apertam requirunt"
+help = "include catenas `↔` et mixturas `↔` atque `→` parenthesibus"
+
+[diagnostics.E2046]
+message = "operationes spatii relationis nondum implentur"
+help = "spatia relationis in declarationibus et annotationibus punctorum scribi possunt, sed nondum adhiberi tempore executionis"
+
 [diagnostics.E1991]
 message = "exspectabatur `)` ad expressionem `{spatium}` claudendam"
 help = "adde `)` post expressionem spatii inclusam"

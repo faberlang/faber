@@ -1422,7 +1422,8 @@ pub(super) fn resolve_space_expr(
             resolve_space_expr(resolver, interner, left, errors);
             resolve_space_expr(resolver, interner, right, errors);
         }
-        radix_syntax::SpaceExprKind::Binary { left, right, .. } => {
+        radix_syntax::SpaceExprKind::Binary { left, right, .. }
+        | radix_syntax::SpaceExprKind::Relation { left, right } => {
             resolve_space_expr(resolver, interner, left, errors);
             resolve_space_expr(resolver, interner, right, errors);
         }

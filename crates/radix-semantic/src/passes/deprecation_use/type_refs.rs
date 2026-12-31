@@ -289,7 +289,8 @@ impl DeprecationUseChecker<'_> {
                 domain: left,
                 codomain: right,
             }
-            | radix_syntax::SpaceExprKind::Binary { left, right, .. } => {
+            | radix_syntax::SpaceExprKind::Binary { left, right, .. }
+            | radix_syntax::SpaceExprKind::Relation { left, right } => {
                 self.walk_space_expr(left);
                 self.walk_space_expr(right);
             }

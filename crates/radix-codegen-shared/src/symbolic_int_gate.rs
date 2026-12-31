@@ -364,7 +364,8 @@ pub(crate) fn push_child_types(ty: &Type, pending: &mut Vec<TypeId>) {
                         domain: left,
                         codomain: right,
                     }
-                    | radix_types::SpaceRef::Binary { left, right, .. } => {
+                    | radix_types::SpaceRef::Binary { left, right, .. }
+                    | radix_types::SpaceRef::Relation { left, right } => {
                         push_space_types(left, pending);
                         push_space_types(right, pending);
                     }

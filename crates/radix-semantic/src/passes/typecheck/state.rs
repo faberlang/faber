@@ -1845,6 +1845,8 @@ pub(crate) struct ConstValueDecls {
 /// Cohesive `TypeChecker` sub-table: PresentationOutputs.
 #[derive(Default)]
 pub(crate) struct PresentationOutputs {
+    /// Authored space forms retained until their point types are checked in scope.
+    pub(crate) authored_spaces: FxHashMap<TypeId, radix_hir::HirSpaceExpr>,
     /// Authored destructuring runs retained to resolve space loop projections.
     pub(crate) destructures: Vec<radix_hir::HirDestructureBinding>,
     /// Node IDs of expressions normalized from numeric twin methods: the outer operator,

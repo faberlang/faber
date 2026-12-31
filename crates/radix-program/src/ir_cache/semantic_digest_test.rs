@@ -882,7 +882,7 @@ fn injected_serialization_failures_fail_closed_and_never_hash_error_text() {
     ));
 
     // Also verify schema version constant matches the current framing contract.
-    assert_eq!(SEMANTIC_DIGEST_SCHEMA_VERSION, 4);
+    assert_eq!(SEMANTIC_DIGEST_SCHEMA_VERSION, 5);
     assert_eq!(
         SummaryConstValue::FloatBits(0.0_f64.to_bits()),
         SummaryConstValue::FloatBits(0)
@@ -1006,6 +1006,7 @@ fn space_semantic_digest_invalidates_on_axis_method_order_and_derived_changes() 
                     axes,
                     methods,
                     is_derived,
+                    relation: None,
                     mapping: None,
                     domain: None,
                 }),
@@ -1081,6 +1082,7 @@ fn space_method_size_bindings_roundtrip_and_change_digest() {
                 axes: vec![],
                 methods: vec![],
                 is_derived: true,
+                relation: None,
                 mapping: None,
                 domain: Some(InterfaceSpaceDomain {
                     type_param_names: vec![],
@@ -1174,6 +1176,7 @@ fn mapping_operands_survive_summary_and_change_digest() {
                 methods: vec![],
                 is_derived: true,
                 domain: None,
+                relation: None,
                 mapping: Some(InterfaceSpaceMapping {
                     type_param_names: vec![],
                     domain: reference("Input"),

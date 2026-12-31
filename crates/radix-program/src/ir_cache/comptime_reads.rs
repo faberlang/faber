@@ -3075,6 +3075,11 @@ impl<'a> BodyHasher<'a> {
                 self.hash_space_expr(domain);
                 self.hash_space_expr(codomain);
             }
+            HirSpaceExprKind::Relation { left, right } => {
+                self.tag(7);
+                self.hash_space_expr(left);
+                self.hash_space_expr(right);
+            }
         }
     }
 }

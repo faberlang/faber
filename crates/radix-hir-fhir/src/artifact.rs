@@ -1049,7 +1049,8 @@ pub struct FunctionProvenanceTableWire {
 /// Version 175 adds semantic mapping space references.
 /// Version 176 adds the `DeprecatedDebugOutput` presentation mark.
 /// Version 177 adds `SpaceSpecialize` loop source expressions.
-pub const SCHEMA_VERSION: u32 = 177;
+/// Version 178 adds ordered finite relation expressions and space references.
+pub const SCHEMA_VERSION: u32 = 178;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

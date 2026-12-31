@@ -259,6 +259,8 @@ pub struct TypeTable {
     pub(crate) space_domains: FxHashMap<DefId, crate::space::SpaceDomainSpec>,
     /// Checked finite mapping declarations; not rectangular axis domains.
     pub(crate) space_mappings: FxHashMap<DefId, crate::space::SpaceMappingSpec>,
+    /// Ordered relation syntax retained for declared relation domains.
+    pub(crate) space_relations: FxHashMap<DefId, SpaceRef>,
     /// Normalized static membership predicates for [`SpaceRef::Refine`] spans `(start, end)`.
     /// Populated during typechecking so MIR lowering and `resolve_space_ref_domain*`
     /// preserve refinements across type aliases, return types, and specialization.

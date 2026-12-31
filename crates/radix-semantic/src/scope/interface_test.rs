@@ -686,6 +686,7 @@ fn imported_spellings_record_bare_name_for_selective_space_import() {
             axes: Vec::new(),
             methods: Vec::new(),
             is_derived: false,
+            relation: None,
             mapping: None,
             domain: None,
         }),
@@ -1283,6 +1284,7 @@ fn portable_mapping_cycle_is_rejected() {
                 methods: vec![],
                 is_derived: true,
                 domain: None,
+                relation: None,
                 mapping: Some(InterfaceSpaceMapping {
                     type_param_names: vec![],
                     domain: named(target),
@@ -1362,6 +1364,7 @@ fn refined_point_snapshot_import_preserves_unknown_predicate_and_unique_witnesse
             methods: vec![],
             is_derived: false,
             domain: None,
+            relation: None,
             mapping: None,
         }),
     });
@@ -1482,6 +1485,7 @@ fn refined_point_snapshot_import_reuses_witness_for_matching_known_predicate() {
             methods: vec![],
             is_derived: false,
             domain: None,
+            relation: None,
             mapping: None,
         }),
     });
@@ -1684,6 +1688,7 @@ fn nested_domain_witnesses_deduplicate_and_dangling_projections_fail() {
             methods: vec![],
             is_derived: false,
             domain: Some(worker_domain.clone()),
+            relation: None,
             mapping: None,
         }),
     });
@@ -1906,6 +1911,7 @@ fn nested_domain_witnesses_deduplicate_and_dangling_projections_fail() {
                     ty: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
                 },
             }),
+            relation: None,
             mapping: None,
         }),
     });
@@ -1919,6 +1925,7 @@ fn nested_domain_witnesses_deduplicate_and_dangling_projections_fail() {
             methods: vec![],
             is_derived: false,
             domain: Some(worker_domain),
+            relation: None,
             mapping: None,
         }),
     });
@@ -1988,6 +1995,7 @@ fn mapping_axis_roundtrip_validation_and_corrupt_ref_refusals() {
             is_derived,
             domain,
             mapping,
+            relation: None,
         }),
     };
     let bit_domain = InterfaceSpaceDomain {

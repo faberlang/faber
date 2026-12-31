@@ -2801,6 +2801,14 @@ impl TypeChecker<'_> {
         // through the selective-import index; the qualified arm above already resolved
         // its nominal definition, for which this is the identity.
         let space_def = self.resolver.bare_space_def_id(def_id)?;
+        if self.types.space_relation(space_def).is_some() {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SpaceRelationNotImplemented,
+                iter.span,
+            );
+            return Some(self.error_type);
+        }
         if !allow_mapping && self.types.space_mapping(space_def).is_some() {
             self.error_id(
                 SemanticErrorKind::TypeMismatch,
