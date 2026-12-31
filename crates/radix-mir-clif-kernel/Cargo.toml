@@ -1,0 +1,36 @@
+[package]
+name = "radix-mir-clif-kernel"
+version = "0.84.0"
+edition = "2024"
+description = "Cranelift lane-kernel JIT backend for CPU device execution in Radix"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+handroll = { path = "../handroll" }
+cranelift-codegen = { version = "=0.136.2", default-features = false, features = ["std", "unwind", "host-arch", "x86", "arm64"] }
+target-lexicon = "0.13.5"
+cranelift-frontend = "=0.136.2"
+cranelift-jit = "=0.136.2"
+cranelift-module = "=0.136.2"
+cranelift-native = "=0.136.2"
+cranelift-object = "=0.136.2"
+radix-clif-shared = { path = "../radix-clif-shared" }
+radix-hir = { path = "../radix-hir" }
+radix-kir-math = { path = "../radix-kir-math" }
+radix-lexer = { path = "../radix-lexer" }
+radix-mir-abi = { path = "../radix-mir-abi" }
+radix-mir-clif-abi = { path = "../radix-mir-clif-abi" }
+radix-mir-core = { path = "../radix-mir-core" }
+radix-mir-validate = { path = "../radix-mir-validate" }
+radix-runtime-contract = { path = "../radix-runtime-contract" }
+radix-types = { path = "../radix-types" }
+
+[dev-dependencies]
+radix-kir-lower = { path = "../radix-kir-lower" }
+radix-kir-oracle = { path = "../radix-kir-oracle" }
+radix-mir = { path = "../radix-mir" }
+radix-mir-values = { path = "../radix-mir-values" }
+
+[lints]
+workspace = true

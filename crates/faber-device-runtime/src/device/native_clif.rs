@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use radix_device_cpu::{GatherRows, GatherSite, NativeSignature};
-use radix_mir_clif::kernel::LaneKernelJit;
+use radix_mir_clif_kernel::LaneKernelJit;
 
 use crate::device::cpu_kir::KirWriteStripes;
 
@@ -32,7 +32,7 @@ impl std::fmt::Debug for NativeChunk {
 
 impl NativeChunk {
     /// The compiled entry pointer; the image keeps it alive.
-    pub fn entry(&self) -> radix_mir_clif::kernel::ChunkEntry {
+    pub fn entry(&self) -> radix_mir_clif_kernel::ChunkEntry {
         self.jit.entry()
     }
 

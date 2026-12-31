@@ -20,7 +20,7 @@ radix-types = { path = "../radix-types" }
 radix-mir = { path = "../radix-mir" }
 radix-mir-fmir = { path = "../radix-mir-fmir" }
 radix-mir-values = { path = "../radix-mir-values" }
-radix-mir-clif = { path = "../radix-mir-clif", optional = true }
+radix-mir-clif-kernel = { path = "../radix-mir-clif-kernel", optional = true }
 radix-kir = { path = "../radix-kir" }
 radix-kir-lower = { path = "../radix-kir-lower" }
 radix-kir-clif = { path = "../radix-kir-clif", optional = true }
@@ -54,7 +54,7 @@ device-runtime = []
 kir = ["faber-emitter-protocol/kir"]
 device = ["faber-emitter-protocol/device", "kir"]
 mir-metal = []
-mir-clif = ["dep:radix-kir-clif", "dep:radix-mir-clif"]
+mir-clif = ["dep:radix-kir-clif", "dep:radix-mir-clif-kernel"]
 hir-fhir = ["faber-emitter-protocol/hir-fhir"]
 lir = ["faber-emitter-protocol/lir"]
 kir-amdgcn = ["device"]

@@ -58,7 +58,7 @@ radix-kir-clif = { path = "../radix-kir-clif" }
 radix-kir-lower = { path = "../radix-kir-lower" }
 radix-kir-oracle = { path = "../radix-kir-oracle" }
 radix-mir = { path = "../radix-mir" }
-radix-mir-clif = { path = "../radix-mir-clif" }
+radix-mir-clif-kernel = { path = "../radix-mir-clif-kernel" }
 radix-mir-values = { path = "../radix-mir-values" }
 radix-types = { path = "../radix-types" }
 serde = { version = "1.0.228", features = ["derive"] }

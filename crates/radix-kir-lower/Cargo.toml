@@ -29,7 +29,7 @@ radix-air-bridge = { path = "../radix-air-bridge" }
 radix-mir-values = { path = "../radix-mir-values" }
 radix-kir-oracle = { path = "../radix-kir-oracle" }
 radix-kir-clif = { path = "../radix-kir-clif" }
-radix-mir-clif = { path = "../radix-mir-clif" }
+radix-mir-clif-kernel = { path = "../radix-mir-clif-kernel" }
 radix-mir-lower = { path = "../radix-mir-lower" }
 radix-parser = { path = "../radix-parser" }
 radix-runtime-contract = { path = "../radix-runtime-contract" }

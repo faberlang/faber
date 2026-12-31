@@ -1517,7 +1517,7 @@ fn raw_template_trap_hits(
 }
 
 const TRAP_LABEL_FILES: &[(&str, &str)] = &[(
-    "crates/radix-mir-clif/src/lower/lift.rs",
+    "crates/radix-mir-clif-lower/src/lower/lift.rs",
     "fn mismatch_operation(",
 )];
 
@@ -2515,7 +2515,7 @@ fn clif_trap_calls_use_english() {
     let no_collisions = HashSet::new();
     for path in [
         "runtime/clif/src",
-        "crates/radix-mir-clif/src/lower",
+        "crates/radix-mir-clif-lower/src/lower",
         "crates/faber-package/src/package/clif_device.rs",
         "crates/faber-package/src/package/clif_device_cells.rs",
     ] {

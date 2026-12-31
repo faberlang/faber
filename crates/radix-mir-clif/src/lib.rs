@@ -26,56 +26,30 @@
 /// Runtime import signatures, tagged payload conventions and entry symbol names.
 ///
 /// These declarations describe the matching `runtime/clif` ABI; they do not load or call it.
-pub mod abi;
-mod abi_device_packed;
+pub use radix_mir_clif_abi::abi;
+/// Cranelift lane kernels for the CPU device (native chunk executors).
+pub use radix_mir_clif_kernel as kernel;
 /// Structural target-support checks, separate from MIR validation and code emission.
 ///
 /// A capable verdict means no known gap was found by that walk, not guaranteed emission.
-pub mod capability;
-mod emit;
-/// Cranelift lane kernels for the CPU device (native chunk executors).
-pub mod kernel;
-mod lower;
+pub use radix_mir_clif_lower::capability;
+#[cfg(test)]
+pub(crate) use radix_mir_clif_lower::lower;
 
-/// Emission entry points and their owned object/error carriers, implemented in `emit`.
+/// Emission entry points and their owned object/error carriers, implemented in `radix-mir-clif-lower`.
 ///
 /// Prefer `emit_object` or `emit_jit` for compiler output; `emit_program` requires prepared facts.
-pub use emit::{
-    ClifError, ClifLibraryObject, ClifObject, NO_VALUE_SHAPE, emit_jit, emit_jit_function,
-    emit_jit_functions, emit_jit_value, emit_jit_with_device, emit_library_object, emit_object,
-    emit_object_with_cli_help, emit_object_with_device, emit_program, emit_program_with_cli_help,
-    emit_program_with_device,
+pub use radix_mir_clif_lower::{
+    ClifBinding, ClifError, ClifLibraryObject, ClifObject, JitBundle, JitProgram, NO_VALUE_SHAPE,
+    StructMeta, emit_jit, emit_jit_function, emit_jit_functions, emit_jit_value,
+    emit_jit_with_device, emit_library_object, emit_object, emit_object_with_cli_help,
+    emit_object_with_device, emit_program, emit_program_with_cli_help, emit_program_with_device,
+    install_norma_symbols,
 };
-/// Lowering-owned JIT image and aggregate metadata used at the emission boundary.
-///
-/// `JitProgram` owns finalized code and exposes its unsafe-to-call entry; `JitBundle` exposes
-/// multiple finalized entrypoints sharing one compiled graph; `StructMeta` supplies caller-prepared
-/// record, closure and route facts for `emit_program`. Their owners live in `lower/jit.rs` and
-/// `lower.rs`, respectively.
-pub use lower::{ClifBinding, JitBundle, JitProgram, StructMeta};
-
-/// Install the symbols actually present in the linked Norma archive.
-///
-/// Repeated installation must use the same registry. An absent registry leaves
-/// ordinary local compilation enabled.
-pub fn install_norma_symbols(symbols: &[(&str, &str)]) -> Result<(), &'static str> {
-    emit::install_norma_symbols(symbols)
-}
 
 #[cfg(test)]
-#[path = "arena_lower_test.rs"]
-mod arena_lower_test;
-#[cfg(test)]
-#[path = "axis_concat_test.rs"]
-mod axis_concat_test;
-#[cfg(test)]
-mod capability_test;
-#[cfg(test)]
-#[path = "permute_test.rs"]
-mod permute_test;
-#[cfg(test)]
-#[path = "shape_projection_test.rs"]
-mod shape_projection_test;
+#[path = "shaped_compare_test.rs"]
+mod shaped_compare_test;
 
 use cranelift_codegen::ir::AbiParam;
 use cranelift_codegen::ir::InstBuilder;

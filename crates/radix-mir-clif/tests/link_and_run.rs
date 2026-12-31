@@ -276,9 +276,8 @@ fn binary(op: MirBinOp, lhs: MirOperand, rhs: MirOperand) -> MirValueKind {
     MirValueKind::Binary { op, lhs, rhs }
 }
 
-#[path = "../src/console_fixture_test.rs"]
-mod console_fixture_test;
-use console_fixture_test::line as nota;
+use radix_mir_clif_abi::test_support as console_fixture_test;
+use radix_mir_clif_abi::test_support::line as nota;
 fn function(
     id: u32,
     params: Vec<MirParam>,

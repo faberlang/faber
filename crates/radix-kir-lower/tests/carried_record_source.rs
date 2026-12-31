@@ -697,9 +697,8 @@ main { let i32 n ← caller(1) }
                     .id
             };
             let caller = id("caller");
-            let direct = radix_mir_clif::capability::device_reachability_edges(program, &[caller]);
-            let edges =
-                radix_mir_clif::capability::device_reachable_from_entries(program, &[caller]);
+            let direct = radix_mir_clif_kernel::device_reachability_edges(program, &[caller]);
+            let edges = radix_mir_clif_kernel::device_reachable_from_entries(program, &[caller]);
             assert!(
                 program
                     .functions
@@ -721,7 +720,7 @@ main { let i32 n ← caller(1) }
             assert!(edges.contains(&id("add_one")), "{edges:?}");
             assert!(edges.contains(&id("kernel_helper")), "{edges:?}");
             assert!(edges.contains(&id("fill")), "{edges:?}");
-            let old = radix_mir_clif::capability::reachable_from(program, Some(caller));
+            let old = radix_mir_clif_kernel::reachable_from(program, Some(caller));
             assert!(
                 !old.contains(&id("kernel_helper")),
                 "fixture must require closure-body reachability"

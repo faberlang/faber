@@ -49,6 +49,9 @@ members = [
     "crates/radix-mir-lower",
     "crates/radix-mir-values",
     "crates/radix-mir-fmir",
+    "crates/radix-mir-clif-abi",
+    "crates/radix-mir-clif-kernel",
+    "crates/radix-mir-clif-lower",
     "crates/radix-mir-clif",
     # radix-program goal: compiler-owned package compilation surface, a default
     # member through faber's Cranelift path.
@@ -189,6 +192,9 @@ default-members = [
     "crates/radix-mir",
     "crates/radix-mir-lower",
     "crates/radix-mir-values",
+    "crates/radix-mir-clif-abi",
+    "crates/radix-mir-clif-kernel",
+    "crates/radix-mir-clif-lower",
     "crates/radix-mir-clif",
     "crates/radix-browser-compute",
     "crates/radix-program-core",
@@ -293,6 +299,15 @@ opt-level = 1
 opt-level = 1
 
 [profile.dev.package.radix-kir-clif]
+opt-level = 1
+
+[profile.dev.package.radix-mir-clif-abi]
+opt-level = 1
+
+[profile.dev.package.radix-mir-clif-kernel]
+opt-level = 1
+
+[profile.dev.package.radix-mir-clif-lower]
 opt-level = 1
 
 [profile.dev.package.radix-mir-clif]

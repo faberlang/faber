@@ -226,7 +226,7 @@ pub fn reachable_device_functions<'b, 'a: 'b>(
     loop {
         let before = reached.len();
         let roots: Vec<_> = reached.iter().copied().collect();
-        reached.extend(radix_mir_clif::capability::device_reachable_from_entries(
+        reached.extend(radix_mir_clif_kernel::device_reachable_from_entries(
             program, &roots,
         ));
         for (variant, row) in lowered.device_function_metadata {
@@ -281,7 +281,7 @@ pub fn kir_only_kernel_refusals<'b, 'a: 'b>(
                 reachable_device_functions(lowered, &roots)
             } else {
                 let mut reached: std::collections::HashSet<_> =
-                    radix_mir_clif::capability::reachable_from_entries_with_device(
+                    radix_mir_clif_kernel::reachable_from_entries_with_device(
                         validated.program(),
                         &roots,
                         None,

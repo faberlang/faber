@@ -1,0 +1,18 @@
+subtract_self_expect = false
+companion_convention = false
+exclude_path_suffixes = []
+
+[budgets]
+unwrap = 0
+# WHY: transferred from radix-mir-clif split (total across lower + facade stays <= prior ceiling); ratchet down only.
+expect = 40
+panic = 0
+unreachable = 0
+todo = 0
+unimplemented = 0
+# WHY: transferred from radix-mir-clif split; ratchet down only.
+let_underscore = 2
+# WHY: transferred from radix-mir-clif split; ratchet down only.
+inline_test_modules = 2
+# WHY: transferred from radix-mir-clif split; ratchet down only.
+test_attr_in_production = 2

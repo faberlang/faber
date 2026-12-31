@@ -216,7 +216,7 @@ fn device_const_lut_runs_on_cpu_and_emits_metal_text() {
     use radix_kir_clif::kir::compile_lane_stage;
     use radix_kir_lower::kernel_plan::CollectionKernelPlan;
     use radix_kir_lower::lane::{LaneKernel, lower_lane_kernel};
-    use radix_mir_clif::kernel::abi::{PackedArgRepr, STATUS_OK};
+    use radix_mir_clif_kernel::abi::{PackedArgRepr, STATUS_OK};
 
     let entry =
         corpus("behavior/device-const-lut/e2m1-fp4-magnitude-table-in-lane-kernel/main.fab");
@@ -350,7 +350,7 @@ fn device_2d_const_lut_runs_on_cpu_and_emits_metal_text() {
     use radix_kir_clif::kir::compile_lane_stage;
     use radix_kir_lower::kernel_plan::CollectionKernelPlan;
     use radix_kir_lower::lane::{LaneKernel, lower_lane_kernel};
-    use radix_mir_clif::kernel::abi::{PackedArgRepr, STATUS_OK};
+    use radix_mir_clif_kernel::abi::{PackedArgRepr, STATUS_OK};
 
     let entry = corpus("behavior/device-const-lut/const-2d-tensor-lookup-in-lane-kernel/main.fab");
     let config = radix::module::driver::Config::default()
