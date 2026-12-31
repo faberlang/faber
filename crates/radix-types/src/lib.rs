@@ -78,6 +78,8 @@ pub mod shaped_conversion;
 pub mod space;
 /// Exact concrete counts for space metrics and ordinal arithmetic.
 pub mod space_count;
+/// Normalized dependent space bounds and evaluation helpers (`#4421`).
+pub mod space_dependent;
 /// Bounded symbolic expressions for space cardinalities.
 pub mod space_expr;
 /// Finite mapping member-count resolution.
@@ -193,6 +195,12 @@ pub use space::{
     SpaceFamilySpec, SpaceFamilyValueParam, SpaceMethodSpec, SpacePointValue, SpacePredicateBinOp,
     SpacePredicateEvalError, SpacePredicateExpr, SpacePredicateProjectionStep, SpacePredicateUnOp,
     SpaceSpecializeError, SpaceWitnessArg,
+};
+/// Normalized dependent space bounds re-exported from [`space_dependent`].
+pub use space_dependent::{
+    DependentAxisDomain, DependentAxisSpec, DependentSpaceMetrics, DependentSpaceSpec,
+    SpaceBoundBinder, SpaceBoundExpr, SpaceDependentEvalError, bound_expr_to_size_index,
+    eval_space_bound_expr,
 };
 /// Semantic type carriers, arena storage, and type-family catalogs, defined in `types.rs`.
 pub use types::{

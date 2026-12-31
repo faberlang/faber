@@ -266,6 +266,13 @@ pub struct TypeTable {
     /// Checked signatures and equivalence metadata for space families and partial aliases.
     /// Transient per-analysis fact; serialization is tracked separately (`#4423`).
     pub(crate) space_families: FxHashMap<DefId, crate::space::SpaceFamilySpec>,
+    /// Normalized dependent bodies for non-family spaces with earlier-axis dependencies (`#4421`).
+    /// Transient per-analysis fact; serialization is tracked separately (`#4423`).
+    pub(crate) space_dependent_domains:
+        FxHashMap<DefId, crate::space_dependent::DependentSpaceSpec>,
+    /// Normalized pure bodies for validated zero-argument `spatium` methods (`#4421`).
+    /// Transient per-analysis fact; serialization is tracked separately (`#4423`).
+    pub(crate) space_method_bodies: FxHashMap<(DefId, u32), crate::space::SpacePredicateExpr>,
     /// Checked scoped witness evidence for [`SpaceRef::Apply`] spans `(start, end)`.
     /// Transient per-analysis fact; serialization is tracked separately (`#4423`).
     pub(crate) space_applications: FxHashMap<(u32, u32), crate::space::SpaceApplicationWitness>,

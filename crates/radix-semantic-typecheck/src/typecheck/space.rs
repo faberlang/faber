@@ -26,7 +26,7 @@ use radix_types::{
     add_index_terms, divide_index_exact, scale_index, subtract_index_terms,
 };
 
-enum StaticValueError {
+pub(super) enum StaticValueError {
     Unbounded,
     RuntimeDependent,
     Arithmetic(IndexArithmeticError),
@@ -206,6 +206,15 @@ impl TypeChecker<'_> {
         if space.derived.is_some() {
             return None;
         }
+        if super::space_dependent::axes_have_domain_dependencies(&space.axes) {
+            if let Some(dep_spec) =
+                self.check_dependent_space_decl_spec(space_def_id, space_span, space)
+            {
+                self.types
+                    .register_space_dependent_domain(space_def_id, dep_spec);
+            }
+            return None;
+        }
         let type_params = space.type_params.clone();
         let space_name = space.name;
         self.with_space_member_scope(&type_params, |tc| {
@@ -227,7 +236,7 @@ impl TypeChecker<'_> {
                 }
             }
             let method_specs =
-                tc.check_space_methods(&type_params, &space.axes, &mut space.methods);
+                tc.check_space_methods(space_def_id, &type_params, &space.axes, &mut space.methods);
 
             tc.push_scope();
             for axis in &space.axes {
@@ -380,13 +389,13 @@ impl TypeChecker<'_> {
     }
 
     /// Resolve a bare or module-qualified named space used as an axis domain.
-    fn named_space_axis_source(&self, expr: &HirExpression) -> Option<DefId> {
+    pub(super) fn named_space_axis_source(&self, expr: &HirExpression) -> Option<DefId> {
         named_space_axis_source_with(expr, self.resolver)
     }
 
     /// Check a named finite space or mapping domain supplying coordinates for a
     /// point-valued axis (Rulings 2, 3, and 5).
-    fn check_space_axis_named_domain(
+    pub(super) fn check_space_axis_named_domain(
         &mut self,
         space_name: Symbol,
         axis: &mut HirSpaceAxis,
@@ -1634,7 +1643,7 @@ impl TypeChecker<'_> {
         )
     }
 
-    fn extract_static_int_axis_value(
+    pub(super) fn extract_static_int_axis_value(
         &mut self,
         expr: &HirExpression,
     ) -> Result<SpaceAxisValue, StaticValueError> {
@@ -1646,7 +1655,7 @@ impl TypeChecker<'_> {
         )
     }
 
-    fn emit_axis_error(
+    pub(super) fn emit_axis_error(
         &mut self,
         id: DiagnosticId,
         kind: SemanticErrorKind,
@@ -1684,7 +1693,7 @@ impl TypeChecker<'_> {
         );
     }
 
-    fn emit_axis_arithmetic_error(
+    pub(super) fn emit_axis_arithmetic_error(
         &mut self,
         axis_name: Symbol,
         error: IndexArithmeticError,
@@ -1781,8 +1790,9 @@ impl TypeChecker<'_> {
         }
     }
 
-    fn check_space_methods(
+    pub(super) fn check_space_methods(
         &mut self,
+        space_def_id: DefId,
         type_params: &[radix_hir::HirTypeParam],
         axes: &[HirSpaceAxis],
         methods: &mut Vec<HirSpaceMethod>,
@@ -1838,6 +1848,7 @@ impl TypeChecker<'_> {
             std::mem::take(methods).into_iter().map(Some).collect();
         let count = slots.len();
         let mut ctx = SpaceMethodCheckCtx {
+            space_def_id,
             axis_order_by_def: &axis_order_by_def,
             size_param_defs: &size_param_defs,
             method_index_by_def: &method_index_by_def,
@@ -1929,19 +1940,57 @@ impl TypeChecker<'_> {
             let _ = self.check_store_expr(&mut method.body, method.ret_ty, site);
         }
 
-        // Omit colliding methods from the domain spec so recovery still resolves
-        // `p.<intrinsic>()` to the compiler-owned intrinsic rather than shadowing it.
-        if !collides_with_intrinsic {
+        // Omit colliding or impure/invalid methods from the domain spec so recovery
+        // still resolves `p.<intrinsic>()` and dependent bounds only admit proved-pure
+        // zero-argument methods (`#4421`).
+        if !collides_with_intrinsic && restricted_ok && valid_ret {
+            let order = u32::try_from(idx).unwrap_or(u32::MAX);
             let resolved_ret = self.resolve_inferred_type(method.ret_ty);
             ctx.specs[idx] = Some(SpaceMethodSpec {
                 def_id: method.def_id,
                 origin: None,
                 name: method.name,
-                order: u32::try_from(idx).unwrap_or(u32::MAX),
+                order,
                 return_ty: resolved_ret,
                 axis_deps: ordered_deps,
                 size_bindings: Vec::new(),
             });
+            let mut numeric_tys = FxHashSet::default();
+            self.collect_predicate_cmp_numeric_tys_expr(&method.body, &mut numeric_tys);
+            let axis_types: FxHashMap<DefId, TypeId> = ctx
+                .axis_order_by_def
+                .keys()
+                .filter_map(|&def_id| self.lookup_binding(def_id).map(|b| (def_id, b.ty)))
+                .collect();
+            let error_type = self.error_type;
+            let norm = normalize_space_predicate_with(
+                &method.body,
+                Some(ctx.axis_order_by_def),
+                self.types,
+                &SpacePredicateEnv {
+                    size_param_for_def: &|def_id| self.fn_scope.size_params.name_for_def(def_id),
+                    axis_type_for_def: &|def_id| axis_types.get(&def_id).copied(),
+                    const_int_values: &self.const_values.const_int_values,
+                    is_static_const_int: &|def_id| {
+                        (self.const_values.module_const_ints.contains(&def_id)
+                            || self.const_values.compile_time_locals.contains(&def_id))
+                            && self.const_values.const_int_values.contains_key(&def_id)
+                    },
+                    const_float_values: &self.const_values.const_float_values,
+                    const_bool_values: &self.const_values.const_bool_values,
+                    const_text_values: &self.const_values.const_text_values,
+                    is_variant: &|def_id| self.variants.variant_parent.contains_key(&def_id),
+                    is_space_axis: &|def_id| ctx.axis_order_by_def.contains_key(&def_id),
+                    is_numeric: &|_, ty| numeric_tys.contains(&ty),
+                    is_missing_symbol: &|def_id| self.resolver.get_symbol(def_id).is_none(),
+                    error_type,
+                },
+                &mut |_, _| {},
+            );
+            if let Ok(Some(body_pred)) = norm {
+                self.types
+                    .register_space_method_body(ctx.space_def_id, order, body_pred);
+            }
         }
         ctx.slots[idx] = Some(method);
         ctx.states[idx] = SpaceMethodVisitState::Done;
@@ -2491,6 +2540,7 @@ enum SpaceMethodVisitState {
 }
 
 struct SpaceMethodCheckCtx<'a> {
+    space_def_id: DefId,
     axis_order_by_def: &'a FxHashMap<DefId, u32>,
     size_param_defs: &'a FxHashSet<DefId>,
     method_index_by_def: &'a FxHashMap<DefId, usize>,
@@ -2621,7 +2671,7 @@ impl TypeChecker<'_> {
         result
     }
 
-    fn collect_predicate_cmp_numeric_tys_expr(
+    pub(super) fn collect_predicate_cmp_numeric_tys_expr(
         &self,
         expr: &HirExpression,
         out: &mut FxHashSet<TypeId>,
@@ -2944,7 +2994,7 @@ fn expr_to_size_index_with(
     }
 }
 
-fn static_const_int_expr_with(
+pub(super) fn static_const_int_expr_with(
     expr: &HirExpression,
     const_int_values: &FxHashMap<DefId, i128>,
     is_static_const_int: &dyn Fn(DefId) -> bool,
@@ -4684,7 +4734,7 @@ impl TypeChecker<'_> {
     }
 }
 
-fn peel_implicit_store_wrappers(mut expr: &HirExpression) -> &HirExpression {
+pub(super) fn peel_implicit_store_wrappers(mut expr: &HirExpression) -> &HirExpression {
     loop {
         match &expr.kind {
             HirExpressionKind::Conversion {
@@ -4698,7 +4748,7 @@ fn peel_implicit_store_wrappers(mut expr: &HirExpression) -> &HirExpression {
     }
 }
 
-fn is_unbounded_or_nonfinite_expr(expr: &HirExpression) -> bool {
+pub(super) fn is_unbounded_or_nonfinite_expr(expr: &HirExpression) -> bool {
     let expr = peel_implicit_store_wrappers(expr);
     match &expr.kind {
         HirExpressionKind::Literal(HirLiteral::Infinity | HirLiteral::NaN) => true,
@@ -4710,7 +4760,7 @@ fn is_unbounded_or_nonfinite_expr(expr: &HirExpression) -> bool {
     }
 }
 
-const fn index_arithmetic_reason(error: IndexArithmeticError) -> &'static str {
+pub(super) const fn index_arithmetic_reason(error: IndexArithmeticError) -> &'static str {
     match error {
         IndexArithmeticError::DivideByZero => "division by zero",
         IndexArithmeticError::Negative => "negative extent",

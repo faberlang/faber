@@ -1676,7 +1676,8 @@ impl Lowerer<'_> {
         let mut axis_lookup = handroll::FxHashMap::default();
         let mut seen_axes = handroll::FxHashSet::default();
         for (order, axis) in decl.axes.iter().enumerate() {
-            let axis_def_id = if seen_axes.insert(axis.name.name) {
+            let is_new_axis = seen_axes.insert(axis.name.name);
+            let axis_def_id = if is_new_axis {
                 self.resolver
                     .space_axis_def_id(def_id, axis.name.name)
                     .unwrap_or_else(|| self.next_def_id())
@@ -1704,6 +1705,11 @@ impl Lowerer<'_> {
                 order: crate::ordinal_u32(order),
                 span: axis.span,
             });
+            // Bind strictly earlier axes after lowering each axis domain so later
+            // domains see earlier coordinates by DefId without shadowing outer names.
+            if is_new_axis {
+                self.bind_local(axis.name.name, axis_def_id);
+            }
         }
 
         let derived = decl

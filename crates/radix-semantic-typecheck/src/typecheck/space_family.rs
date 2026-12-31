@@ -491,22 +491,41 @@ impl TypeChecker<'_> {
             )
         });
 
-        let constant_domain = if used_value_params.is_empty() && !body_references_witness_type {
-            // Check body without registering it as a concrete domain so the
-            // family head remains partial until applied.
-            let mut spec = self.check_base_space_decl_spec(space_def_id, space_span, space);
-            if let Some(domain) = &mut spec {
-                let size_names: FxHashSet<Symbol> = params
-                    .iter()
-                    .filter(|p| p.is_size)
-                    .map(|p| p.name)
-                    .collect();
-                domain.type_param_names.retain(|n| size_names.contains(n));
+        for param in &space.value_params {
+            if matches!(param.mode, radix_hir::HirParamMode::Mut) {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    DiagnosticId::SpaceFamilyWitnessMismatch,
+                    param.span,
+                );
             }
-            spec
-        } else {
-            None
-        };
+        }
+
+        let (constant_domain, dependent_domain) =
+            if used_value_params.is_empty() && !body_references_witness_type {
+                // Check body without registering it as a concrete domain so the
+                // family head remains partial until applied.
+                let mut spec = self.check_base_space_decl_spec(space_def_id, space_span, space);
+                if let Some(domain) = &mut spec {
+                    let size_names: FxHashSet<Symbol> = params
+                        .iter()
+                        .filter(|p| p.is_size)
+                        .map(|p| p.name)
+                        .collect();
+                    domain.type_param_names.retain(|n| size_names.contains(n));
+                }
+                let dep = if spec.is_none() {
+                    self.types.space_dependent_domain(space_def_id).cloned()
+                } else {
+                    None
+                };
+                (spec, dep)
+            } else {
+                // Dependent family body: normalize axis domains and filters by DefId
+                // without creating a fake static domain (#4421).
+                let dep = self.check_dependent_space_decl_spec(space_def_id, space_span, space);
+                (None, dep)
+            };
 
         self.types.register_space_family(
             space_def_id,
@@ -516,6 +535,7 @@ impl TypeChecker<'_> {
                 params,
                 value_params,
                 constant_domain,
+                dependent_domain,
             },
         );
         true
@@ -673,12 +693,30 @@ impl TypeChecker<'_> {
             None => None,
         };
 
+        let dependent_domain = match &base.dependent_domain {
+            Some(dep)
+                if !dep.type_param_names.is_empty()
+                    && size_args.len() == dep.type_param_names.len() =>
+            {
+                match dep.specialize_sizes(&size_args, self.types) {
+                    Ok(spec) => Some(spec),
+                    Err(err) => {
+                        self.emit_space_specialize_error(None, &err, span);
+                        None
+                    }
+                }
+            }
+            Some(dep) => Some(dep.clone()),
+            None => None,
+        };
+
         Some(SpaceFamilySpec {
             root_def_id: base.root_def_id,
             partial_args,
             params: Vec::new(),
             value_params,
             constant_domain,
+            dependent_domain,
         })
     }
 
