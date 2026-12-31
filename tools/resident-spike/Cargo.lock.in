@@ -641,6 +641,7 @@ dependencies = [
  "faber-cli-core",
  "faber-clif-std",
  "faber-corpus",
+ "faber-device-cli",
  "faber-emitter-protocol",
 ]
 
@@ -656,8 +657,6 @@ name = "faber-cli-core"
 version = "1.46.0"
 dependencies = [
  "clap",
- "faber-cluster-runtime",
- "faber-device-runtime",
  "faber-emitter-protocol",
  "faber-explain",
  "faber-leaf-core",
@@ -673,8 +672,6 @@ dependencies = [
  "radix-codegen-shared",
  "radix-hir-faber",
  "radix-hir-fhir",
- "radix-kir",
- "radix-kir-lower",
  "radix-lir",
  "radix-lsp",
  "radix-mcp",
@@ -734,6 +731,7 @@ version = "1.46.0"
 dependencies = [
  "faber-cli-core",
  "faber-cluster-runtime",
+ "faber-device-cli",
  "faber-device-runtime",
  "faber-emitter-protocol",
  "faber-explain",
@@ -758,6 +756,34 @@ dependencies = [
  "tempfile",
  "toml",
  "wasmparser",
+]
+
+[[package]]
+name = "faber-device-cli"
+version = "1.46.0"
+dependencies = [
+ "faber-cli-core",
+ "faber-cluster-runtime",
+ "faber-device-runtime",
+ "faber-leaf-core",
+ "faber-leaf-net",
+ "faber-package",
+ "handroll",
+ "proba",
+ "radix",
+ "radix-codegen-shared",
+ "radix-kir",
+ "radix-kir-lower",
+ "radix-mir",
+ "radix-mir-clif",
+ "radix-mir-fmir",
+ "radix-mir-values",
+ "radix-program",
+ "radix-runtime-contract",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

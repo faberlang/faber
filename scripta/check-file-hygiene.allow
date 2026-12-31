@@ -34,7 +34,7 @@
 2831 crates/faber-cli-core/src/commands/perf.rs
 3017 crates/faber-cli-core/src/commands/update.rs
 # Updated for Phase 3 --cluster-mesh topology pass-through
-2441 crates/faber-cli-core/src/device_cli/clif_device.rs
+2441 crates/faber-device-cli/src/clif_device.rs
 2188 crates/faber-package/src/package/clif_device_cells.rs
 2744 crates/faber-package/src/package/clif_device_lift.rs
 2465 crates/faber-package/src/package/cmd.rs

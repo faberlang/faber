@@ -1,7 +1,7 @@
-//! Device, cluster, and GPU runtime CLI execution module.
+//! Device, cluster, and GPU runtime CLI execution crate.
 //!
 //! Houses device-session, cluster, GPU, and KIR-inspection CLI execution,
-//! sharing CLI argument definitions and host-tensor ABI primitives with `faber_cli`.
+//! sharing CLI argument definitions and host-tensor ABI primitives with `faber_cli_core`.
 
 pub mod clif_device;
 pub mod commands;
@@ -18,6 +18,22 @@ pub mod test_cmd;
 #[path = "cross_entropy_integer_device_test.rs"]
 mod cross_entropy_integer_device_test;
 
+#[cfg(test)]
+#[path = "test_adapter_parity_test.rs"]
+mod test_adapter_parity_test;
+
+pub(crate) mod device_cli {
+    pub use crate::*;
+}
+
+#[cfg(test)]
+pub(crate) use faber_cli_core::test_discovery;
+pub(crate) use faber_cli_core::{
+    cli_surface, engine_route, exit_status, faber_rt_clif, input_shape, library, package,
+    package_diagnostic_error, postprocess, source_probe, test_command, test_execution, test_report,
+    test_selection,
+};
+
 #[cfg(all(feature = "device", feature = "device-runtime"))]
 pub use faber_device_runtime::device::metal_schedule;
 
@@ -27,6 +43,22 @@ pub use faber_device_runtime::{
     device, device_kernels_metal, host_factory, prepared_cpu, receipt, registry_source, session,
     system_registry,
 };
+
+/// Install the process-wide in-tree device CLI callbacks into `faber_cli_core`.
+pub fn install_device_cli_hooks() {
+    faber_cli_core::device_hook::install(faber_cli_core::device_hook::DeviceCliHooks {
+        cmd_run: run_cmd::cmd_run,
+        cmd_test: test_cmd::cmd_test,
+        cmd_shell_raw: commands::cmd_shell_raw,
+        cmd_debug_device_kernels: commands::cmd_debug_device_kernels,
+        cmd_build_metal_text: commands::cmd_build_metal_text,
+        cmd_worker: commands::cmd_worker,
+        cmd_controller: commands::cmd_controller,
+        cmd_emit_ptx: commands::cmd_emit_ptx,
+        cmd_emit_metal_text: commands::cmd_emit_metal_text,
+        cmd_check_device: commands::cmd_check_device,
+    });
+}
 
 /// Validate `--allow`, `--warn`, and `--deny` selectors identically to `faber`.
 pub fn validate_diagnostic_args(diagnostics: &crate::cli_surface::DiagnosticsArgs) {

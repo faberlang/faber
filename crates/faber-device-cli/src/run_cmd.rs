@@ -126,7 +126,7 @@ pub fn cmd_run(args: &RunArgs) {
             || input_path
                 .extension()
                 .and_then(std::ffi::OsStr::to_str)
-                .is_some_and(|ext| ext == crate::run_stats::ROUTE || ext == "fmir")
+                .is_some_and(|ext| ext == faber_cli_core::run_stats::ROUTE || ext == "fmir")
             || is_zip_archive(&input_path)
         {
             eprintln!(

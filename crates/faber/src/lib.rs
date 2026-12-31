@@ -4,6 +4,11 @@
 
 pub use faber_cli_core::*;
 
+/// In-tree device, GPU, and cluster CLI execution runtime.
+#[cfg(all(feature = "run", feature = "device-runtime"))]
+#[doc(hidden)]
+pub use faber_device_cli as device_cli;
+
 /// Register the build-time precompiled CLIF standard-library archive and symbol
 /// hooks into `faber_cli_core` when `mir-clif` and `prebuilt-clif-runtime` are enabled.
 pub fn install_prebuilt_clif_std() {
@@ -37,6 +42,8 @@ pub mod package {
 /// Run the `faber` command-line interface for the current process.
 pub fn run_cli() {
     install_prebuilt_clif_std();
+    #[cfg(all(feature = "run", feature = "device-runtime"))]
+    faber_device_cli::install_device_cli_hooks();
     faber_corpus::install_corpus_hooks();
     faber_cli_core::run_cli();
 }
@@ -48,6 +55,8 @@ where
     T: Into<std::ffi::OsString>,
 {
     install_prebuilt_clif_std();
+    #[cfg(all(feature = "run", feature = "device-runtime"))]
+    faber_device_cli::install_device_cli_hooks();
     faber_corpus::install_corpus_hooks();
     faber_cli_core::run_cli_with_args(args);
 }
@@ -60,6 +69,8 @@ where
     F: FnOnce(CliInvocation) -> bool,
 {
     install_prebuilt_clif_std();
+    #[cfg(all(feature = "run", feature = "device-runtime"))]
+    faber_device_cli::install_device_cli_hooks();
     faber_corpus::install_corpus_hooks();
     faber_cli_core::run_cli_with_args_filtered(args, allow)
 }

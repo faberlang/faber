@@ -439,7 +439,7 @@ pub(super) fn verify_clif_jit(
                         route.dispatch_targets.insert(func.id);
                     }
                 }
-                symbols.extend(faber_cli_core::device_cli::clif_device::bridge_symbols());
+                symbols.extend(faber_device_cli::clif_device::bridge_symbols());
                 radix_mir_clif::emit_jit_with_device(validated, interner, &symbols, &route)
             } else if has_tensors {
                 symbols.extend(faber_cli_core::package::host_bridge::host_tensor_bridge_symbols());

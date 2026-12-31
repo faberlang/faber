@@ -12,7 +12,7 @@ use std::path::Path;
 
 /// Wall observations kept outside proba's execution report for both reporting formats and stats.
 #[derive(Debug, Default)]
-pub(crate) struct RunMetadata {
+pub struct RunMetadata {
     /// Case-batch milliseconds keyed by `result_key`; missing entries render as zero. Listing and
     /// synthesized unit-block reports have no entries. Equal display keys overwrite earlier times.
     durations_ms: HashMap<String, u128>,
@@ -20,13 +20,13 @@ pub(crate) struct RunMetadata {
 
 impl RunMetadata {
     /// Store elapsed wall milliseconds for `result`, replacing any earlier entry with the same key.
-    pub(crate) fn record_duration(&mut self, result: &CaseResult, elapsed_ms: u128) {
+    pub fn record_duration(&mut self, result: &CaseResult, elapsed_ms: u128) {
         self.durations_ms.insert(result_key(result), elapsed_ms);
     }
 
     /// Look up elapsed wall milliseconds by `result_key`, defaulting to zero when absent.
     #[must_use]
-    pub(crate) fn duration_ms(&self, key: &str) -> u128 {
+    pub fn duration_ms(&self, key: &str) -> u128 {
         self.durations_ms.get(key).copied().unwrap_or(0)
     }
 }
@@ -36,13 +36,13 @@ impl RunMetadata {
 /// The unit path disambiguates equal titles in different sources; no escaping or uniqueness
 /// validation is performed on authored titles or path strings.
 #[must_use]
-pub(crate) fn result_key(result: &CaseResult) -> String {
+pub fn result_key(result: &CaseResult) -> String {
     format!("{}::{}", result.unit_path.display(), result.display_path())
 }
 
 /// Failed and blocked outcomes trigger fail-fast; source/runtime skips do not.
 #[must_use]
-pub(crate) fn result_is_failure(result: &CaseResult) -> bool {
+pub fn result_is_failure(result: &CaseResult) -> bool {
     matches!(
         result.outcome,
         CaseOutcome::Failed { .. } | CaseOutcome::Blocked { .. }
@@ -54,7 +54,7 @@ pub(crate) fn result_is_failure(result: &CaseResult) -> bool {
 /// signal: true when the batch holds a failure or block. Every result in the batch receives the
 /// same elapsed wall milliseconds; callers currently pass one selected case per batch. Existing
 /// durations with the same display key are replaced, and result order is preserved.
-pub(crate) fn record_case_results(
+pub fn record_case_results(
     report: &mut ProbaReport,
     metadata: &mut RunMetadata,
     mut one: ProbaReport,
@@ -76,7 +76,7 @@ pub(crate) fn record_case_results(
 /// `nocapture`; successful-case output is replayed only when requested, after execution rather
 /// than streamed live. Block/skip rows print reasons but do not replay output. JSON delegates to
 /// its own renderer and does not replay captured output even with `nocapture`.
-pub(crate) fn print_report(
+pub fn print_report(
     report: &ProbaReport,
     nocapture: bool,
     json: bool,
@@ -98,7 +98,7 @@ pub(crate) fn print_report(
 }
 
 /// Stream text report lines to caller-supplied stdout/stderr sinks in exact emission order.
-pub(crate) fn emit_text_report(
+pub fn emit_text_report(
     report: &ProbaReport,
     nocapture: bool,
     metadata: &RunMetadata,
@@ -144,7 +144,7 @@ pub(crate) fn emit_text_report(
 /// suffix and known diagnostic prefixes. This is a text heuristic, not a stable diagnostic code;
 /// unrecognized wording remains its own group.
 #[must_use]
-pub(crate) fn blocking_gap(reason: &str) -> String {
+pub fn blocking_gap(reason: &str) -> String {
     classify_blocking_gap(strip_trailing_unit_path(reason))
 }
 
@@ -203,7 +203,7 @@ fn classify_blocking_gap(reason: &str) -> String {
 /// durations are zero; reasons remain null for passed cases. Empty-run exit policy is applied
 /// by the command, not by this report's `success` field.
 #[must_use]
-pub(crate) fn json_report_value(
+pub fn json_report_value(
     report: &ProbaReport,
     metadata: &RunMetadata,
     list: bool,
@@ -249,7 +249,7 @@ pub(crate) fn json_report_value(
 /// Each group's case keys are sorted without deduplication. Listing returns empty census arrays
 /// because no lowering/execution gap was observed.
 #[must_use]
-pub(crate) fn json_census_value(report: &ProbaReport, list: bool) -> serde_json::Value {
+pub fn json_census_value(report: &ProbaReport, list: bool) -> serde_json::Value {
     if list {
         return serde_json::json!({
             "blocked": [],

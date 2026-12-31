@@ -21,7 +21,7 @@ use std::path::Path;
 /// Select single-file closure scoping for a named source file unless `--package` forced
 /// package-wide mode.
 #[must_use]
-pub(crate) fn effective_test_scope(input: &Path, package_wide: bool) -> TestDiscoveryScope {
+pub fn effective_test_scope(input: &Path, package_wide: bool) -> TestDiscoveryScope {
     if !package_wide && input.is_file() && input.file_name().is_none_or(|name| name != "faber.toml")
     {
         TestDiscoveryScope::SingleFile
@@ -35,7 +35,7 @@ pub(crate) fn effective_test_scope(input: &Path, package_wide: bool) -> TestDisc
 /// Include filters only `*.proba` at load; product `.fab` units stay in the
 /// graph. A no-match include must not run those leftover inline tests.
 #[must_use]
-pub(crate) fn unmatched_include_filter<I, P>(include: &[String], unit_paths: I) -> bool
+pub fn unmatched_include_filter<I, P>(include: &[String], unit_paths: I) -> bool
 where
     I: IntoIterator<Item = P>,
     P: AsRef<Path>,
@@ -51,7 +51,7 @@ where
 /// Internally these use skipped outcomes with a listing reason and no observations. Renderers
 /// use the separate list flag to print paths or `listed` status rather than execution results.
 #[must_use]
-pub(crate) fn list_report(unit_path: &Path, cases: &[TestCase]) -> ProbaReport {
+pub fn list_report(unit_path: &Path, cases: &[TestCase]) -> ProbaReport {
     ProbaReport {
         results: cases
             .iter()
@@ -76,7 +76,7 @@ pub(crate) fn list_report(unit_path: &Path, cases: &[TestCase]) -> ProbaReport {
 /// returns an empty report with `unmatched_include = true` so inline `.fab` tests cannot silently
 /// widen the listing.
 #[must_use]
-pub(crate) fn collect_listed_inventory_report(
+pub fn collect_listed_inventory_report(
     inventory: &ParsedTestInventory,
     options: &TestRunOptions,
     proba_filter: Option<&TestSourceFilter>,
@@ -120,7 +120,7 @@ pub(crate) fn collect_listed_inventory_report(
 ///
 /// # Errors
 /// Returns discovery, manifest, I/O, frontmatter, locale, or lex/parse diagnostics.
-pub(crate) fn list_package_with_options(
+pub fn list_package_with_options(
     config: &Config,
     input: &Path,
     options: &TestRunOptions,
@@ -147,7 +147,7 @@ pub(crate) fn list_package_with_options(
 /// # Errors
 /// Returns the error produced by `map_diagnostics` on discovery/analysis failure, or any error
 /// returned by `run_analyzed`.
-pub(crate) fn run_no_package_file_with_options<E, M, R>(
+pub fn run_no_package_file_with_options<E, M, R>(
     config: &Config,
     input: &Path,
     options: &TestRunOptions,
@@ -176,9 +176,8 @@ where
 ///
 /// Exclusively for in-memory sources (`run_source_with_options`); real files always go through
 /// [`run_no_package_file_with_options`].
-#[cfg(test)]
 #[must_use]
-pub(crate) fn merge_in_memory_test_section(source: &str) -> Option<String> {
+pub fn merge_in_memory_test_section(source: &str) -> Option<String> {
     let split = radix::module::driver::split_frontmatter(source).ok()?;
     let test = split.test?;
     let mut merged = String::new();

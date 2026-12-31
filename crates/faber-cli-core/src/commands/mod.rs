@@ -174,7 +174,8 @@ mod space_inspect;
 /// Display target capabilities reported by the current binary.
 pub(crate) mod targets;
 #[cfg(feature = "run")]
-pub(crate) mod test;
+#[doc(hidden)]
+pub mod test;
 #[cfg(all(feature = "run", feature = "hir-fhir"))]
 mod test_ir_cache;
 #[cfg(all(test, feature = "hir-faber"))]
@@ -540,7 +541,7 @@ fn dispatch_debug_command(command: crate::cli::DebugCommand) {
 fn cmd_device_kernels(args: &crate::cli::DeviceKernelsArgs) {
     #[cfg(all(feature = "run", feature = "device-runtime"))]
     {
-        faber_cli::device_cli::commands::cmd_debug_device_kernels(args);
+        crate::device_hook::run_cmd_debug_device_kernels(args);
         return;
     }
     #[cfg(not(all(feature = "run", feature = "device-runtime")))]
@@ -709,7 +710,7 @@ fn dispatch(command: Command) {
             );
             #[cfg(all(feature = "mir-metal", feature = "run", feature = "device-runtime"))]
             if target == Some(crate::cli::FaberCliTarget::MirMetal) {
-                faber_cli::device_cli::commands::cmd_build_metal_text(&args);
+                crate::device_hook::run_cmd_build_metal_text(&args);
                 return;
             }
             #[cfg(all(
@@ -896,7 +897,7 @@ fn dispatch(command: Command) {
         Command::Worker(args) => {
             #[cfg(all(feature = "run", feature = "device-runtime"))]
             {
-                faber_cli::device_cli::commands::cmd_worker(&args);
+                crate::device_hook::run_cmd_worker(&args);
                 return;
             }
             #[cfg(not(all(feature = "run", feature = "device-runtime")))]
@@ -911,7 +912,7 @@ fn dispatch(command: Command) {
         Command::Controller(args) => {
             #[cfg(all(feature = "run", feature = "device-runtime"))]
             {
-                faber_cli::device_cli::commands::cmd_controller(&args);
+                crate::device_hook::run_cmd_controller(&args);
                 return;
             }
             #[cfg(not(all(feature = "run", feature = "device-runtime")))]
@@ -1151,7 +1152,7 @@ fn dispatch(command: Command) {
                 }
                 #[cfg(all(feature = "run", feature = "device-runtime"))]
                 {
-                    faber_cli::device_cli::commands::cmd_emit_ptx(&args, &diagnostic_policy);
+                    crate::device_hook::run_cmd_emit_ptx(&args, &diagnostic_policy);
                     return;
                 }
                 #[cfg(not(all(feature = "run", feature = "device-runtime")))]
@@ -1162,7 +1163,7 @@ fn dispatch(command: Command) {
             }
             #[cfg(all(feature = "mir-metal", feature = "run", feature = "device-runtime"))]
             if target == crate::cli::FaberCliTarget::MirMetal {
-                faber_cli::device_cli::commands::cmd_emit_metal_text(&args, &diagnostic_policy);
+                crate::device_hook::run_cmd_emit_metal_text(&args, &diagnostic_policy);
                 return;
             }
             #[cfg(all(
@@ -1587,7 +1588,7 @@ fn cmd_check(
     }
     #[cfg(all(feature = "run", feature = "device-runtime"))]
     if args.device.is_some() || args.target == Some(crate::cli::FaberCliTarget::MirMetal) {
-        faber_cli::device_cli::commands::cmd_check_device(args);
+        crate::device_hook::run_cmd_check_device(args);
         return;
     }
     #[cfg(not(all(feature = "run", feature = "device-runtime")))]

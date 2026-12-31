@@ -79,7 +79,7 @@ fn cmd_test_source_has_no_cargo_or_rust_executor() {
         .split("\n#[cfg(test)]\n#[path")
         .next()
         .expect("host production source");
-    let device_source = include_str!("../device_cli/test_cmd.rs")
+    let device_source = include_str!("../../../faber-device-cli/src/test_cmd.rs")
         .split("\n#[cfg(test)]\n#[path")
         .next()
         .expect("device production source");

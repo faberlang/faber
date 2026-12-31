@@ -8,27 +8,17 @@
 use crate::cli_surface::TestArgs;
 use crate::device_cli::clif_device::{CaseDeviceSession, UnitJitPlan};
 use crate::package;
-#[cfg(test)]
-use crate::test_command::PackageAnalysisFailure;
-use crate::test_command::TestBackend;
+use crate::test_command::{PackageAnalysisFailure, SourceRunError, TestBackend};
 #[cfg(test)]
 use crate::test_discovery::effective_test_scope;
 use crate::test_execution::{
     UnitFailure, UnitJitSession, resolve_parallel_cpu_workers,
     run_package_test_unit_with_options as run_shared_package_test_unit,
 };
-use crate::test_report::RunMetadata;
-#[cfg(test)]
-use crate::test_report::result_key;
-use crate::test_selection::TestRunOptions;
-#[cfg(test)]
-use crate::test_selection::case_matches_options;
-use proba::ProbaReport;
-#[cfg(test)]
-use proba::{CaseOutcome, CaseResult, inventory_cases};
-use radix::module::driver::Config;
-#[cfg(test)]
-use radix::module::driver::Session;
+use crate::test_report::{RunMetadata, result_key};
+use crate::test_selection::{TestRunOptions, case_matches_options};
+use proba::{CaseOutcome, CaseResult, ProbaReport, inventory_cases};
+use radix::module::driver::{Config, Session};
 use radix::program::mir::DeviceSelection;
 #[cfg(test)]
 use radix::program::test_source_filter::TestSourceFilter;
@@ -199,7 +189,6 @@ impl TestBackend for DeviceTestBackend {
         )
     }
 
-    #[cfg(test)]
     fn run_lowered_source_cases(
         &self,
         session: &Session,
@@ -321,9 +310,6 @@ pub(crate) fn run_package_with_options(
         &DeviceTestBackend,
     )
 }
-
-#[cfg(test)]
-use crate::test_command::SourceRunError;
 
 #[cfg(test)]
 #[path = "test_device_selection_test.rs"]

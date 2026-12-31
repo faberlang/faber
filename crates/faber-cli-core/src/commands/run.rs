@@ -87,7 +87,7 @@ pub(super) fn cmd_run(
     install_run_ir_cache(args, ir_cache_mode);
     #[cfg(feature = "device-runtime")]
     if !external_emitter_run {
-        faber_cli::device_cli::run_cmd::cmd_run(args);
+        crate::device_hook::run_cmd_run(args);
         return;
     }
     crate::commands::validate_diagnostic_args(&args.diagnostics);

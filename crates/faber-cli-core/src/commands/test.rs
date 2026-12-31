@@ -11,7 +11,7 @@
 use crate::cli::TestArgs;
 #[cfg(any(not(feature = "device-runtime"), test))]
 pub(crate) use crate::test_command::partition_selection_refusal;
-#[cfg(any(not(feature = "device-runtime"), test))]
+#[cfg(any(not(feature = "device-runtime"), test, feature = "test-support"))]
 use crate::test_command::{PackageAnalysisFailure, TestBackend};
 #[cfg(test)]
 use crate::test_command::{
@@ -22,39 +22,45 @@ use crate::test_command::{
 use crate::test_discovery::{list_report, unmatched_include_filter};
 #[cfg(test)]
 use crate::test_execution::resolve_parallel_cpu_workers;
-#[cfg(any(not(feature = "device-runtime"), test))]
+#[cfg(any(not(feature = "device-runtime"), test, feature = "test-support"))]
 use crate::test_execution::{
     UnitFailure, UnitJitSession, run_package_test_unit_with_options as run_shared_package_test_unit,
 };
-#[cfg(any(not(feature = "device-runtime"), test))]
+#[cfg(any(not(feature = "device-runtime"), test, feature = "test-support"))]
 use crate::test_report::RunMetadata;
 #[cfg(test)]
 use crate::test_report::{blocking_gap, json_report_value, result_is_failure};
-#[cfg(any(not(feature = "device-runtime"), test))]
+#[cfg(any(not(feature = "device-runtime"), test, feature = "test-support"))]
 pub(super) use crate::test_selection::TestRunOptions;
 #[cfg(test)]
 use crate::test_selection::{case_matches_options, case_query_matches};
 #[cfg(feature = "hir-fhir")]
 use faber_cli::exit_status;
-#[cfg(any(feature = "hir-fhir", not(feature = "device-runtime"), test))]
+#[cfg(any(
+    feature = "hir-fhir",
+    not(feature = "device-runtime"),
+    test,
+    feature = "test-support"
+))]
 use faber_cli::package;
-#[cfg(any(not(feature = "device-runtime"), test))]
+#[cfg(any(not(feature = "device-runtime"), test, feature = "test-support"))]
 use faber_cli::package::{CaseDeviceSession, UnitJitPlan};
 #[cfg(test)]
 use proba::CaseResult;
-#[cfg(any(not(feature = "device-runtime"), test))]
+#[cfg(any(not(feature = "device-runtime"), test, feature = "test-support"))]
 use proba::ProbaReport;
-#[cfg(any(not(feature = "device-runtime"), test))]
+#[cfg(any(not(feature = "device-runtime"), test, feature = "test-support"))]
 use radix::module::driver::Config;
-#[cfg(any(not(feature = "device-runtime"), test))]
+#[cfg(any(not(feature = "device-runtime"), test, feature = "test-support"))]
 use radix::program::mir::DeviceSelection;
-#[cfg(any(not(feature = "device-runtime"), test))]
+#[cfg(any(not(feature = "device-runtime"), test, feature = "test-support"))]
 use radix::program::test_source_filter::TestSourceFilter;
-#[cfg(any(not(feature = "device-runtime"), test))]
+#[cfg(any(not(feature = "device-runtime"), test, feature = "test-support"))]
 use std::path::Path;
 
 /// Host-only pre-fork JIT session adapter over `package::UnitJitPlan`.
-#[cfg(any(not(feature = "device-runtime"), test))]
+#[cfg(any(not(feature = "device-runtime"), test, feature = "test-support"))]
+#[allow(dead_code)]
 struct HostUnitJitSession<'v, 'mir, 'i, 's, 'sa, 'sm> {
     plan: UnitJitPlan,
     validated: &'v radix::module::mir::ValidatedMir<'mir>,
@@ -62,7 +68,8 @@ struct HostUnitJitSession<'v, 'mir, 'i, 's, 'sa, 'sm> {
     session: &'s CaseDeviceSession<'sa, 'sm>,
 }
 
-#[cfg(any(not(feature = "device-runtime"), test))]
+#[cfg(any(not(feature = "device-runtime"), test, feature = "test-support"))]
+#[allow(dead_code)]
 impl<'v, 'mir, 'i, 's, 'sa, 'sm> HostUnitJitSession<'v, 'mir, 'i, 's, 'sa, 'sm> {
     fn prepare(
         validated: &'v radix::module::mir::ValidatedMir<'mir>,
@@ -79,7 +86,7 @@ impl<'v, 'mir, 'i, 's, 'sa, 'sm> HostUnitJitSession<'v, 'mir, 'i, 's, 'sa, 'sm> 
     }
 }
 
-#[cfg(any(not(feature = "device-runtime"), test))]
+#[cfg(any(not(feature = "device-runtime"), test, feature = "test-support"))]
 impl UnitJitSession for HostUnitJitSession<'_, '_, '_, '_, '_, '_> {
     fn run_case(&self, function: radix::module::mir::MirFunctionId) -> std::convert::Infallible {
         self.plan
@@ -93,10 +100,11 @@ impl UnitJitSession for HostUnitJitSession<'_, '_, '_, '_, '_, '_> {
 }
 
 /// Host-only backend adapter supplying plugin forwarding and `CaseDeviceSession::Absent`.
-#[cfg(any(not(feature = "device-runtime"), test))]
+#[cfg(any(not(feature = "device-runtime"), test, feature = "test-support"))]
+#[allow(dead_code)]
 struct HostTestBackend;
 
-#[cfg(any(not(feature = "device-runtime"), test))]
+#[cfg(any(not(feature = "device-runtime"), test, feature = "test-support"))]
 impl TestBackend for HostTestBackend {
     type DeviceSession = ();
 
@@ -160,7 +168,6 @@ impl TestBackend for HostTestBackend {
         )
     }
 
-    #[cfg(test)]
     fn run_lowered_source_cases(
         &self,
         _session: &radix::module::driver::Session,
@@ -207,7 +214,7 @@ pub(super) fn cmd_test(
     install_test_ir_cache(args, ir_cache_mode);
     #[cfg(feature = "device-runtime")]
     {
-        faber_cli::device_cli::test_cmd::cmd_test(args);
+        crate::device_hook::run_cmd_test(args);
     }
     #[cfg(not(feature = "device-runtime"))]
     {
@@ -291,8 +298,9 @@ pub(super) fn run_source_with_options(
 }
 
 /// Analyze and run a package through the host-only backend.
-#[cfg(any(not(feature = "device-runtime"), test))]
-pub(crate) fn run_package_with_options(
+#[cfg(any(not(feature = "device-runtime"), test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn run_package_with_options(
     config: &Config,
     input: &Path,
     options: &TestRunOptions,

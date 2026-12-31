@@ -1,6 +1,6 @@
-//! Device/cluster/span receipt projections into `crate::run_stats` JSON schemas.
+//! Device/cluster/span receipt projections into `faber_cli_core::run_stats` JSON schemas.
 
-pub use crate::run_stats::*;
+pub use faber_cli_core::run_stats::*;
 
 /// The block of a receipt, or `None` when it had no KIR launch and no
 /// not-yet-lowered row kernel.

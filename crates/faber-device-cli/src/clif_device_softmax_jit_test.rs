@@ -1,6 +1,6 @@
-//! The corpus `empty-runtime-rope` stdout through the run command's
-//! clif-jit CPU device route: it checks argument evaluation order and the
-//! empty result, driving the same engine path in-process,
+//! The corpus `kernel-fused-softmax` case's stdout through the run command's
+//! own clif-jit CPU device route: the case checks the fused row softmax's
+//! numerical results, and this test drives the same engine path in-process,
 //! so the committed stdout section and the engine cannot drift apart
 //! unnoticed between corpus runs.
 
@@ -13,7 +13,7 @@ fn run_corpus_case() {
         .join("../..")
         .canonicalize()
         .expect("repository root")
-        .join("corpus/behavior/device-programs/empty-runtime-rope/main.fab");
+        .join("corpus/product/kernel-fused-softmax/src/main.fab");
     let config = radix::module::driver::Config::default()
         .with_target(radix::module::codegen::Target::MirClif);
     let route_timing = std::cell::Cell::new(None);
@@ -35,19 +35,19 @@ fn run_corpus_case() {
     );
     match outcome {
         DeviceJitOutcome::Ran(never) => match never {},
-        DeviceJitOutcome::KernelFree => panic!("the empty RoPE case is a kernel package"),
+        DeviceJitOutcome::KernelFree => panic!("the fused softmax case is a kernel package"),
         DeviceJitOutcome::PrepareFailed(diagnostics)
         | DeviceJitOutcome::Failed(diagnostics)
         | DeviceJitOutcome::HostDeclined(diagnostics)
         | DeviceJitOutcome::Refused(diagnostics) => {
-            panic!("the empty RoPE case must run: {diagnostics:?}");
+            panic!("the fused softmax case must run: {diagnostics:?}");
         }
     }
 }
 
 #[test]
-fn empty_runtime_rope_prints_evaluations_in_order_on_cpu() {
-    const CHILD: &str = "FABER_EMPTY_ROPE_CPU_CHILD";
+fn kernel_fused_softmax_corpus_case_prints_the_committed_stdout_on_cpu() {
+    const CHILD: &str = "FABER_FUSED_SOFTMAX_CPU_CHILD";
     if std::env::var(CHILD).is_ok() {
         run_corpus_case();
         return;
@@ -58,14 +58,14 @@ fn empty_runtime_rope_prints_evaluations_in_order_on_cpu() {
         .args([
             "--exact",
             &format!(
-                "{}::empty_runtime_rope_prints_evaluations_in_order_on_cpu",
+                "{}::kernel_fused_softmax_corpus_case_prints_the_committed_stdout_on_cpu",
                 module_path!().split_once("::").expect("crate module").1
             ),
             "--nocapture",
         ])
         .env(CHILD, "1")
         .output()
-        .expect("run empty RoPE child");
+        .expect("run fused softmax child");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success(),
@@ -73,8 +73,7 @@ fn empty_runtime_rope_prints_evaluations_in_order_on_cpu() {
         output.status.code(),
         String::from_utf8_lossy(&output.stderr),
     );
-    let case =
-        include_str!("../../../../corpus/behavior/device-programs/empty-runtime-rope/main.fab");
+    let case = include_str!("../../../corpus/product/kernel-fused-softmax/src/main.fab");
     let expected = case
         .split("+++ text stdout")
         .nth(1)
