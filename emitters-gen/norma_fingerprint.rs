@@ -26,6 +26,7 @@ const INPUTS: &[&str] = &[
     "emitters-rs/rust/src",
     "crates/faber-bundle/Cargo.toml",
     "crates/faber-bundle/src/stage1.rs",
+    "crates/faber/build.rs",
     "crates/faber-cli-core/build.rs",
     "crates/faber-cli-core/build_support",
     "crates/faber-stdlib-bundle/build.rs",

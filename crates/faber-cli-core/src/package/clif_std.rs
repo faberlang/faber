@@ -57,6 +57,8 @@ pub(crate) fn install() {
     }
     static INSTALLED: OnceLock<()> = OnceLock::new();
     INSTALLED.get_or_init(|| {
-        radix_mir_clif::install_norma_symbols(signatures()).expect("install linked Norma symbols");
+        if let Err(err) = radix_mir_clif::install_norma_symbols(signatures()) {
+            eprintln!("warning: linked Norma symbols unavailable: {err}");
+        }
     });
 }
