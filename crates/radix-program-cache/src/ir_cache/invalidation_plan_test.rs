@@ -2516,3 +2516,61 @@ fn relation_import_roundtrip_warm_reload_and_endpoint_invalidation() {
         );
     }
 }
+
+#[test]
+fn space_bodies_digest_invalidates_edited_bound_and_alpha_normalizes_binders() {
+    use super::compute_space_bodies_digest;
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+    use radix_module::locale::LocalePack;
+
+    let analyze = |src: &str| {
+        let pack =
+            LocalePack::from_toml_path(radix_module::locale::workspace_locale_pack_path("en"))
+                .expect("en pack");
+        let session = Session::new(Config::default().with_resolved_locale_pack(pack));
+        analyze_source(&session, "fam.fab", src, AnalyzeRequest::default()).expect("analyze")
+    };
+
+    let bound_8 = analyze(
+        "space Team { axis unsigned id ∈ exclusive 2 }\n\
+         space Worker<size N>(point<Team> team) { axis unsigned slot ∈ exclusive N }\n\
+         space Staff = Worker<size 8>\n",
+    );
+    let bound_16 = analyze(
+        "space Team { axis unsigned id ∈ exclusive 2 }\n\
+         space Worker<size N>(point<Team> team) { axis unsigned slot ∈ exclusive N }\n\
+         space Staff = Worker<size 16>\n",
+    );
+    let d_bound_8 = compute_space_bodies_digest(&bound_8.hir, &bound_8.types, &bound_8.interner)
+        .expect("digest 8")
+        .expect("some 8");
+    let d_bound_16 =
+        compute_space_bodies_digest(&bound_16.hir, &bound_16.types, &bound_16.interner)
+            .expect("digest 16")
+            .expect("some 16");
+    assert_ne!(
+        d_bound_8, d_bound_16,
+        "editing a partial family specialization bound must invalidate space_bodies_digest"
+    );
+
+    let binder_t = analyze(
+        "space Team { axis unsigned id ∈ exclusive 2 }\n\
+         space Roster(point<Team> t) { axis unsigned slot ∈ exclusive 2 }\n\
+         space All = ∑ t ∈ Team { Roster(t) }\n",
+    );
+    let binder_u = analyze(
+        "space Team { axis unsigned id ∈ exclusive 2 }\n\
+         space Roster(point<Team> t) { axis unsigned slot ∈ exclusive 2 }\n\
+         space All = ∑ u ∈ Team { Roster(u) }\n",
+    );
+    let d_t = compute_space_bodies_digest(&binder_t.hir, &binder_t.types, &binder_t.interner)
+        .expect("digest t")
+        .expect("some t");
+    let d_u = compute_space_bodies_digest(&binder_u.hir, &binder_u.types, &binder_u.interner)
+        .expect("digest u")
+        .expect("some u");
+    assert_eq!(
+        d_t, d_u,
+        "alpha-renaming a dependent space binder must preserve space_bodies_digest"
+    );
+}

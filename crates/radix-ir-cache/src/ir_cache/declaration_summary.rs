@@ -33,10 +33,11 @@ use radix_semantic_core::file_interface::{
     InterfaceParam, InterfacePolicyArg, InterfaceQualifiedIdentity, InterfaceSpaceAxis,
     InterfaceSpaceAxisDomain, InterfaceSpaceAxisValue, InterfaceSpaceDomain,
     InterfaceSpaceDomainAxis, InterfaceSpaceDomainMethod, InterfaceSpaceEnumVariant,
-    InterfaceSpaceExport, InterfaceSpaceMethod, InterfaceSpacePredicateExpr,
-    InterfaceSpacePredicateProjectionStep, InterfaceStructExport, InterfaceStructField,
-    InterfaceTensorEdgePolicyRequirement, InterfaceTypeParamConstraint, InterfaceTypeSnapshot,
-    InterfaceUnavailable, RouteExport, RouteHandlerKind,
+    InterfaceSpaceExport, InterfaceSpaceFamily, InterfaceSpaceFamilyParam, InterfaceSpaceMethod,
+    InterfaceSpacePredicateExpr, InterfaceSpacePredicateProjectionStep, InterfaceSpaceValueParam,
+    InterfaceStructExport, InterfaceStructField, InterfaceTensorEdgePolicyRequirement,
+    InterfaceTypeParamConstraint, InterfaceTypeSnapshot, InterfaceUnavailable, RouteExport,
+    RouteHandlerKind,
 };
 use radix_semantic_core::scope::FileInterfaceSkippedExport;
 use radix_semantic_core::{Resolver, TypeTable};
@@ -50,7 +51,7 @@ use serde::{Deserialize, Serialize};
 use super::{LogicalModuleId, Sha256Hex, StoreContractError};
 
 /// Schema version of the internal v1 declaration summary payload.
-pub const DECLARATION_SUMMARY_SCHEMA_VERSION: u32 = 6;
+pub const DECLARATION_SUMMARY_SCHEMA_VERSION: u32 = 7;
 
 const INTERNAL_PROVIDER_NAME: &str = "ir-cache";
 const SUMMARY_PKG_DOMAIN_V1: &[u8] = b"faber.ir-cache.declaration-summary.pkg.v1\0";
@@ -908,6 +909,51 @@ pub struct SummaryNominalExport {
     pub radix_contract: Option<String>,
 }
 
+/// Generic/witness parameter summary on an exported space family.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummarySpaceFamilyParam {
+    /// Declared parameter spelling.
+    pub name: String,
+    /// Explicit `space`/`point` witness kind when authored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<radix_module::syntax::SpaceParamKind>,
+    /// Whether this parameter is a compile-time `size` witness.
+    pub is_size: bool,
+}
+
+/// Immutable value parameter summary on an exported space family.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummarySpaceValueParam {
+    /// Declared parameter spelling.
+    pub name: String,
+    /// Declared parameter type (generic `space T` witnesses encoded as [`SummarySpaceRef::Param`]).
+    pub ty: SummaryType,
+    /// Whether the family body references this value parameter.
+    pub used: bool,
+}
+
+/// Checked space-family or partial-alias summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummarySpaceFamily {
+    /// Canonical root family nominal target.
+    pub root: SummaryNominalType,
+    /// Pre-bound generic/size/witness arguments accumulated by partial aliases.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub partial_args: Vec<SummaryAppliedArg>,
+    /// Remaining generic/witness parameters awaiting specialization.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<SummarySpaceFamilyParam>,
+    /// Remaining immutable value parameters awaiting application.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub value_params: Vec<SummarySpaceValueParam>,
+    /// Checked domain when independent of all value arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub constant_domain: Option<SummarySpaceDomain>,
+}
+
 /// Computational space (`spatium`) declaration summary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -916,6 +962,12 @@ pub struct SummarySpaceExport {
     pub name: String,
     /// Generic parameters in declaration order.
     pub params: Vec<SummaryGenericParam>,
+    /// Declaration-ordered `space`/`point` witness kinds parallel to `params`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub witness_kinds: Vec<Option<radix_module::syntax::SpaceParamKind>>,
+    /// Immutable value parameters awaiting application.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub value_params: Vec<SummarySpaceValueParam>,
     /// Coordinate axes in declaration order.
     pub axes: Vec<SummarySpaceAxis>,
     /// Zero-argument expression methods in declaration order.
@@ -931,6 +983,9 @@ pub struct SummarySpaceExport {
     /// Portable relation descriptor with ordered endpoints.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relation: Option<SummarySpaceRef>,
+    /// Portable space-family / partial-alias descriptor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<SummarySpaceFamily>,
 }
 
 /// Portable function-space operands.
@@ -1906,6 +1961,27 @@ pub enum SummarySpaceRef {
         /// Right endpoint.
         right: Box<SummarySpaceRef>,
     },
+    /// Positional reference to an enclosing generic `space T` witness parameter.
+    Param {
+        /// Zero-based index into the enclosing family's generic parameter list.
+        index: u32,
+    },
+    /// Dependent sum (`∑`) or product (`∏`) binder with alpha-invariant scope.
+    Binder {
+        /// Whether this binder is a dependent sum (`∑`) or product (`∏`).
+        op: radix_module::syntax::SpaceBinderOp,
+        /// Base domain space reference.
+        domain: Box<SummarySpaceRef>,
+        /// Fiber domain space reference.
+        body: Box<SummarySpaceRef>,
+        /// Source interval `(start, end)`.
+        span: (u32, u32),
+    },
+    /// De Bruijn reference to an enclosing [`Self::Binder`] (`0` = innermost).
+    BinderVar {
+        /// Zero-based binder depth relative to the enclosing `Binder` stack.
+        depth: u32,
+    },
 }
 
 struct BuildContext<'a> {
@@ -2242,6 +2318,23 @@ impl BuildContext<'_> {
                     left: Box::new(self.build_space_ref(label, left)),
                     right: Box::new(self.build_space_ref(label, right)),
                 }
+            }
+            radix_semantic_core::file_interface::InterfaceSpaceRef::Param { index } => {
+                SummarySpaceRef::Param { index: *index }
+            }
+            radix_semantic_core::file_interface::InterfaceSpaceRef::Binder {
+                op,
+                domain,
+                body,
+                span,
+            } => SummarySpaceRef::Binder {
+                op: *op,
+                domain: Box::new(self.build_space_ref(label, domain)),
+                body: Box::new(self.build_space_ref(label, body)),
+                span: *span,
+            },
+            radix_semantic_core::file_interface::InterfaceSpaceRef::BinderVar { depth } => {
+                SummarySpaceRef::BinderVar { depth: *depth }
             }
         }
     }
@@ -2954,6 +3047,19 @@ impl DeclarationSummary {
                     let summary_space = SummarySpaceExport {
                         name: space.name.clone(),
                         params: ctx.build_generic_params(export_name, &space.params),
+                        witness_kinds: space.witness_kinds.clone(),
+                        value_params: space
+                            .value_params
+                            .iter()
+                            .map(|param| SummarySpaceValueParam {
+                                name: param.name.clone(),
+                                ty: ctx.build_type(
+                                    &format!("{export_name}({})", param.name),
+                                    &param.ty,
+                                ),
+                                used: param.used,
+                            })
+                            .collect(),
                         axes: space
                             .axes
                             .iter()
@@ -2992,6 +3098,56 @@ impl DeclarationSummary {
                             .domain
                             .as_ref()
                             .map(|domain| ctx.build_space_domain(export_name, domain)),
+                        family: space.family.as_ref().map(|family| SummarySpaceFamily {
+                            root: ctx.anchor_nominal(export_name, &family.root),
+                            partial_args: family
+                                .partial_args
+                                .iter()
+                                .map(|arg| match arg {
+                                    InterfaceAppliedArg::Type(ty) => {
+                                        SummaryAppliedArg::Type(ctx.build_type(export_name, ty))
+                                    }
+                                    InterfaceAppliedArg::Size(index) => {
+                                        SummaryAppliedArg::Size(build_index(index))
+                                    }
+                                    InterfaceAppliedArg::Via(policy) => {
+                                        SummaryAppliedArg::Via(match policy {
+                                            InterfacePolicyArg::Policy(name) => {
+                                                SummaryPolicyArg::Policy(name.clone())
+                                            }
+                                            InterfacePolicyArg::Param(name) => {
+                                                SummaryPolicyArg::Param(name.clone())
+                                            }
+                                        })
+                                    }
+                                })
+                                .collect(),
+                            params: family
+                                .params
+                                .iter()
+                                .map(|param| SummarySpaceFamilyParam {
+                                    name: param.name.clone(),
+                                    kind: param.kind,
+                                    is_size: param.is_size,
+                                })
+                                .collect(),
+                            value_params: family
+                                .value_params
+                                .iter()
+                                .map(|param| SummarySpaceValueParam {
+                                    name: param.name.clone(),
+                                    ty: ctx.build_type(
+                                        &format!("{export_name}({})", param.name),
+                                        &param.ty,
+                                    ),
+                                    used: param.used,
+                                })
+                                .collect(),
+                            constant_domain: family
+                                .constant_domain
+                                .as_ref()
+                                .map(|domain| ctx.build_space_domain(export_name, domain)),
+                        }),
                     };
                     let comparable_type_params = presence_from_opt(
                         interface.comparable_type_params.get(export_name).cloned(),
@@ -3196,6 +3352,9 @@ impl DeclarationSummary {
                 return Err(DeclarationSummaryError::InvalidSummary {
                     detail: format!("export `{key}` id.kind does not match payload kind"),
                 });
+            }
+            if let SummaryExportKind::Space { space, .. } = &export.kind {
+                validate_summary_space_export(key, space)?;
             }
         }
         for (route_key, route) in &self.routes {
@@ -3493,6 +3652,16 @@ impl DeclarationSummary {
                     FileExportKind::Space(InterfaceSpaceExport {
                         name: space.name.clone(),
                         params: rebuild_generic_params(&space.params),
+                        witness_kinds: space.witness_kinds.clone(),
+                        value_params: space
+                            .value_params
+                            .iter()
+                            .map(|param| InterfaceSpaceValueParam {
+                                name: param.name.clone(),
+                                ty: rebuild_type(&param.ty),
+                                used: param.used,
+                            })
+                            .collect(),
                         axes: space
                             .axes
                             .iter()
@@ -3519,6 +3688,58 @@ impl DeclarationSummary {
                                 codomain: rebuild_space_ref(&mapping.codomain),
                                 alias: mapping.alias.as_ref().map(rebuild_space_ref),
                             }
+                        }),
+                        family: space.family.as_ref().map(|family| InterfaceSpaceFamily {
+                            root: InterfaceNominalType {
+                                kind: family.root.kind.into(),
+                                name: family.root.name.clone(),
+                                identity: family.root.identity.clone(),
+                                kind_guessed: family.root.kind_guessed,
+                            },
+                            partial_args: family
+                                .partial_args
+                                .iter()
+                                .map(|arg| match arg {
+                                    SummaryAppliedArg::Type(ty) => {
+                                        InterfaceAppliedArg::Type(rebuild_type(ty))
+                                    }
+                                    SummaryAppliedArg::Size(index) => {
+                                        InterfaceAppliedArg::Size(rebuild_index(index))
+                                    }
+                                    SummaryAppliedArg::Via(policy) => {
+                                        InterfaceAppliedArg::Via(match policy {
+                                            SummaryPolicyArg::Policy(name) => {
+                                                InterfacePolicyArg::Policy(name.clone())
+                                            }
+                                            SummaryPolicyArg::Param(name) => {
+                                                InterfacePolicyArg::Param(name.clone())
+                                            }
+                                        })
+                                    }
+                                })
+                                .collect(),
+                            params: family
+                                .params
+                                .iter()
+                                .map(|param| InterfaceSpaceFamilyParam {
+                                    name: param.name.clone(),
+                                    kind: param.kind,
+                                    is_size: param.is_size,
+                                })
+                                .collect(),
+                            value_params: family
+                                .value_params
+                                .iter()
+                                .map(|param| InterfaceSpaceValueParam {
+                                    name: param.name.clone(),
+                                    ty: rebuild_type(&param.ty),
+                                    used: param.used,
+                                })
+                                .collect(),
+                            constant_domain: family
+                                .constant_domain
+                                .as_ref()
+                                .map(rebuild_space_domain),
                         }),
                     })
                 }
@@ -4431,6 +4652,246 @@ fn rebuild_type(ty: &SummaryType) -> InterfaceTypeSnapshot {
     }
 }
 
+fn validate_summary_space_export(
+    key: &str,
+    space: &SummarySpaceExport,
+) -> Result<(), DeclarationSummaryError> {
+    if !space.witness_kinds.is_empty() {
+        if space.witness_kinds.len() != space.params.len() {
+            return Err(DeclarationSummaryError::InvalidSummary {
+                detail: format!("space export `{key}` witness_kinds length does not match params"),
+            });
+        }
+        for (param, kind) in space.params.iter().zip(&space.witness_kinds) {
+            if kind.is_some() && param.kind != GenericParamKind::Type {
+                return Err(DeclarationSummaryError::InvalidSummary {
+                    detail: format!("space export `{key}` witness kind requires a type parameter"),
+                });
+            }
+        }
+    }
+    for param in &space.value_params {
+        validate_summary_type_binders(key, &param.ty, space.params.len(), 0)?;
+    }
+    if let Some(family) = &space.family {
+        for param in &family.params {
+            if param.kind.is_some() && param.is_size {
+                return Err(DeclarationSummaryError::InvalidSummary {
+                    detail: format!(
+                        "space family `{key}` parameter `{}` cannot be both size and witness kind",
+                        param.name
+                    ),
+                });
+            }
+        }
+        if !space.witness_kinds.is_empty()
+            && space.witness_kinds.len() == family.params.len()
+            && space
+                .witness_kinds
+                .iter()
+                .zip(&family.params)
+                .any(|(expected, actual)| *expected != actual.kind)
+        {
+            return Err(DeclarationSummaryError::InvalidSummary {
+                detail: format!("space family `{key}` witness_kinds disagrees with family.params"),
+            });
+        }
+        for arg in &family.partial_args {
+            if let SummaryAppliedArg::Type(ty) = arg {
+                validate_summary_type_binders(key, ty, family.params.len(), 0)?;
+            }
+        }
+        for param in &family.value_params {
+            validate_summary_type_binders(key, &param.ty, family.params.len(), 0)?;
+        }
+    }
+    if let Some(relation) = &space.relation {
+        validate_summary_space_ref_binders(key, relation, space.params.len(), 0)?;
+    }
+    if let Some(mapping) = &space.mapping {
+        validate_summary_space_ref_binders(key, &mapping.domain, space.params.len(), 0)?;
+        validate_summary_space_ref_binders(key, &mapping.codomain, space.params.len(), 0)?;
+        if let Some(alias) = &mapping.alias {
+            validate_summary_space_ref_binders(key, alias, space.params.len(), 0)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_summary_space_ref_binders(
+    key: &str,
+    space: &SummarySpaceRef,
+    space_param_count: usize,
+    binder_depth: u32,
+) -> Result<(), DeclarationSummaryError> {
+    match space {
+        SummarySpaceRef::Named { .. } => Ok(()),
+        SummarySpaceRef::Param { index } => {
+            if (*index as usize) >= space_param_count {
+                return Err(DeclarationSummaryError::InvalidSummary {
+                    detail: format!(
+                        "space export `{key}` references unbound parameter index {index}"
+                    ),
+                });
+            }
+            Ok(())
+        }
+        SummarySpaceRef::BinderVar { depth } => {
+            if *depth >= binder_depth {
+                return Err(DeclarationSummaryError::InvalidSummary {
+                    detail: format!("space export `{key}` references unbound binder depth {depth}"),
+                });
+            }
+            Ok(())
+        }
+        SummarySpaceRef::Binder {
+            domain, body, span, ..
+        } => {
+            if span.0 > span.1 {
+                return Err(DeclarationSummaryError::InvalidSummary {
+                    detail: format!("space export `{key}` has inverted binder span"),
+                });
+            }
+            validate_summary_space_ref_binders(key, domain, space_param_count, binder_depth)?;
+            let next_depth = binder_depth.checked_add(1).ok_or_else(|| {
+                DeclarationSummaryError::InvalidSummary {
+                    detail: format!("space export `{key}` binder depth overflow"),
+                }
+            })?;
+            validate_summary_space_ref_binders(key, body, space_param_count, next_depth)
+        }
+        SummarySpaceRef::Specialize { base, args } => {
+            validate_summary_space_ref_binders(key, base, space_param_count, binder_depth)?;
+            for arg in args {
+                if let SummaryAppliedArg::Type(ty) = arg {
+                    validate_summary_type_binders(key, ty, space_param_count, binder_depth)?;
+                }
+            }
+            Ok(())
+        }
+        SummarySpaceRef::Refine { base, span, .. } => {
+            if span.0 > span.1 {
+                return Err(DeclarationSummaryError::InvalidSummary {
+                    detail: format!("space export `{key}` has inverted refine span"),
+                });
+            }
+            validate_summary_space_ref_binders(key, base, space_param_count, binder_depth)
+        }
+        SummarySpaceRef::Mapping { domain, codomain } => {
+            validate_summary_space_ref_binders(key, domain, space_param_count, binder_depth)?;
+            validate_summary_space_ref_binders(key, codomain, space_param_count, binder_depth)
+        }
+        SummarySpaceRef::Binary { left, right, .. } | SummarySpaceRef::Relation { left, right } => {
+            validate_summary_space_ref_binders(key, left, space_param_count, binder_depth)?;
+            validate_summary_space_ref_binders(key, right, space_param_count, binder_depth)
+        }
+    }
+}
+
+fn validate_summary_type_binders(
+    key: &str,
+    ty: &SummaryType,
+    space_param_count: usize,
+    binder_depth: u32,
+) -> Result<(), DeclarationSummaryError> {
+    match ty {
+        SummaryType::Point { space } => {
+            validate_summary_space_ref_binders(key, space, space_param_count, binder_depth)
+        }
+        SummaryType::Field {
+            domain, element, ..
+        } => {
+            validate_summary_space_ref_binders(key, domain, space_param_count, binder_depth)?;
+            validate_summary_type_binders(key, element, space_param_count, binder_depth)
+        }
+        SummaryType::Array { element }
+        | SummaryType::BoundedArray { element, .. }
+        | SummaryType::RangedArray { element, .. }
+        | SummaryType::Queue { element }
+        | SummaryType::BoundedQueue { element, .. }
+        | SummaryType::Stack { element }
+        | SummaryType::BoundedStack { element, .. }
+        | SummaryType::Heap { element, .. }
+        | SummaryType::Set { element }
+        | SummaryType::Tensor { element, .. }
+        | SummaryType::Vector { element, .. }
+        | SummaryType::Matrix { element, .. }
+        | SummaryType::Sparse { element, .. }
+        | SummaryType::Atomic { element }
+        | SummaryType::Complex { element }
+        | SummaryType::Promise { inner: element }
+        | SummaryType::Cursor { item: element }
+        | SummaryType::Interval { bound: element }
+        | SummaryType::Option { inner: element }
+        | SummaryType::Ref { inner: element, .. } => {
+            validate_summary_type_binders(key, element, space_param_count, binder_depth)
+        }
+        SummaryType::Map { key: a, value: b }
+        | SummaryType::Ledger { key: a, value: b }
+        | SummaryType::PromiseFailable {
+            success: a,
+            alternate: b,
+        }
+        | SummaryType::AsyncCursor {
+            item: a,
+            alternate: b,
+        } => {
+            validate_summary_type_binders(key, a, space_param_count, binder_depth)?;
+            validate_summary_type_binders(key, b, space_param_count, binder_depth)
+        }
+        SummaryType::Record { fields } => {
+            for field_ty in fields.values() {
+                validate_summary_type_binders(key, field_ty, space_param_count, binder_depth)?;
+            }
+            Ok(())
+        }
+        SummaryType::Union { members } | SummaryType::Intersection { members } => {
+            for member in members {
+                validate_summary_type_binders(key, member, space_param_count, binder_depth)?;
+            }
+            Ok(())
+        }
+        SummaryType::Tuple { elements } => {
+            for element in elements {
+                validate_summary_type_binders(key, element, space_param_count, binder_depth)?;
+            }
+            Ok(())
+        }
+        SummaryType::Applied { base, args } => {
+            validate_summary_type_binders(key, base, space_param_count, binder_depth)?;
+            for arg in args {
+                if let SummaryAppliedArg::Type(ty) = arg {
+                    validate_summary_type_binders(key, ty, space_param_count, binder_depth)?;
+                }
+            }
+            Ok(())
+        }
+        SummaryType::Func { callable } => {
+            for param in &callable.params {
+                validate_summary_type_binders(key, &param.ty, space_param_count, binder_depth)?;
+            }
+            validate_summary_type_binders(key, &callable.ret, space_param_count, binder_depth)?;
+            if let Some(err) = &callable.err {
+                validate_summary_type_binders(key, err, space_param_count, binder_depth)?;
+            }
+            Ok(())
+        }
+        SummaryType::Primitive { .. }
+        | SummaryType::TensorEdgePolicy { .. }
+        | SummaryType::SizedNumeric { .. }
+        | SummaryType::Bits { .. }
+        | SummaryType::Pages { .. }
+        | SummaryType::ModularWord { .. }
+        | SummaryType::SaturatingWord { .. }
+        | SummaryType::RangedInt { .. }
+        | SummaryType::PolicyFloat { .. }
+        | SummaryType::SizedInstant { .. }
+        | SummaryType::Param { .. }
+        | SummaryType::BuiltinNominal { .. }
+        | SummaryType::Nominal { .. } => Ok(()),
+    }
+}
+
 fn rebuild_space_ref(
     space: &SummarySpaceRef,
 ) -> radix_semantic_core::file_interface::InterfaceSpaceRef {
@@ -4494,6 +4955,23 @@ fn rebuild_space_ref(
                 left: Box::new(rebuild_space_ref(left)),
                 right: Box::new(rebuild_space_ref(right)),
             }
+        }
+        SummarySpaceRef::Param { index } => {
+            radix_semantic_core::file_interface::InterfaceSpaceRef::Param { index: *index }
+        }
+        SummarySpaceRef::Binder {
+            op,
+            domain,
+            body,
+            span,
+        } => radix_semantic_core::file_interface::InterfaceSpaceRef::Binder {
+            op: *op,
+            domain: Box::new(rebuild_space_ref(domain)),
+            body: Box::new(rebuild_space_ref(body)),
+            span: *span,
+        },
+        SummarySpaceRef::BinderVar { depth } => {
+            radix_semantic_core::file_interface::InterfaceSpaceRef::BinderVar { depth: *depth }
         }
     }
 }

@@ -1661,7 +1661,7 @@ fn apply_checked_space_exports(
         let HirItemKind::Space(space) = &item.kind else {
             continue;
         };
-        if family_spaces.contains(&item.def_id) {
+        if family_spaces.contains(&item.def_id) && unit.types.space_family(item.def_id).is_none() {
             continue;
         }
         let name = unit.interner.resolve(space.name).to_owned();
@@ -1712,7 +1712,17 @@ fn apply_checked_space_exports(
                 )
                 .ok()
             });
-        if domain.is_none() && mapping.is_none() && relation.is_none() {
+        let family = unit.types.space_family(item.def_id).and_then(|spec| {
+            crate::file_interface::snapshot_space_family_with_identity(
+                spec,
+                &unit.types,
+                &unit.interner,
+                &unit.resolver,
+                interface.identity.as_ref(),
+            )
+            .ok()
+        });
+        if domain.is_none() && mapping.is_none() && relation.is_none() && family.is_none() {
             continue;
         }
         let descriptors = unit
@@ -1751,17 +1761,50 @@ fn apply_checked_space_exports(
             })
             .map(|method| InterfaceSpaceMethod { name: method.name.clone(), ret: method.return_ty.clone() })
             .collect();
+        let space_param_defs: Vec<radix_types::DefId> = space.type_params.iter().map(|param| param.def_id).collect();
+        let value_params = space
+            .value_params
+            .iter()
+            .filter_map(|param| {
+                let ty = crate::file_interface::snapshot_interface_type_with_params(
+                    param.ty,
+                    &unit.types,
+                    &unit.interner,
+                    &unit.resolver,
+                    interface.identity.as_ref(),
+                    &space_param_defs,
+                )
+                .ok()?;
+                let used = unit
+                    .types
+                    .space_family(item.def_id)
+                    .and_then(|spec| {
+                        spec.value_params
+                            .iter()
+                            .find(|vp| vp.def_id == param.def_id)
+                    })
+                    .is_some_and(|vp| vp.used);
+                Some(crate::file_interface::InterfaceSpaceValueParam {
+                    name: unit.interner.resolve(param.name).to_owned(),
+                    ty,
+                    used,
+                })
+            })
+            .collect();
         interface.insert(FileExport {
             name: name.clone(),
             kind: FileExportKind::Space(InterfaceSpaceExport {
                 name,
                 params,
+                witness_kinds: space.witness_kinds.clone(),
+                value_params,
                 axes,
                 methods,
                 is_derived: space.derived.is_some(),
                 mapping,
                 relation,
                 domain,
+                family,
             }),
         });
     }

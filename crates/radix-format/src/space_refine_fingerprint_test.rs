@@ -555,3 +555,98 @@ fn composite_mapping_corpus_formats_idempotently_en_and_la() {
         }
     }
 }
+
+#[test]
+fn family_apply_fingerprints_include_witness_and_constant_predicate() {
+    use radix_types::{AppliedArg, SpaceApplicationWitness, SpaceDomainSpec, SpaceWitnessArg};
+
+    let mut analysis = analyze(
+        "family_fp.fab",
+        r#"space Team {
+    axis unsigned id ∈ exclusive 2
+}
+
+space Worker<size N>(point<Team> team) {
+    axis unsigned slot ∈ exclusive N
+}
+
+main {}
+"#,
+    );
+    let team_def = analysis
+        .hir
+        .items
+        .iter()
+        .find(|item| {
+            matches!(&item.kind, HirItemKind::Space(s) if analysis.interner.resolve(s.name) == "Team")
+        })
+        .expect("Team")
+        .def_id;
+    let worker_def = analysis
+        .hir
+        .items
+        .iter()
+        .find(|item| {
+            matches!(&item.kind, HirItemKind::Space(s) if analysis.interner.resolve(s.name) == "Worker")
+        })
+        .expect("Worker")
+        .def_id;
+    let team_point = analysis.types.point(SpaceRef::Named(team_def));
+    let eight = analysis
+        .types
+        .intern_index(radix_types::IndexExpr::Literal(8));
+    let make_witness = |arg_def: DefId, pred: SpacePredicateExpr| SpaceApplicationWitness {
+        root_def_id: worker_def,
+        generic_args: vec![AppliedArg::Size(eight)],
+        value_args: vec![SpaceWitnessArg {
+            def_id: arg_def,
+            ty: team_point,
+        }],
+        dependent_value_args: vec![],
+        constant_domain: Some(SpaceDomainSpec {
+            space_def_id: worker_def,
+            type_param_names: vec![],
+            axes: vec![],
+            methods: vec![],
+            predicate: pred,
+        }),
+    };
+
+    let span_a = (100, 110);
+    let span_b = (120, 130);
+    let span_c = (140, 150);
+    let span_missing = (160, 170);
+    analysis
+        .types
+        .register_space_application(span_a, make_witness(DefId(9001), predicate_le(4)));
+    analysis
+        .types
+        .register_space_application(span_b, make_witness(DefId(9001), predicate_le(2)));
+    analysis
+        .types
+        .register_space_application(span_c, make_witness(DefId(9002), predicate_le(4)));
+
+    let app_ref = |span| SpaceRef::Apply {
+        base: Box::new(SpaceRef::Named(worker_def)),
+        span,
+    };
+    assert_ne!(
+        space_ref_debug(&app_ref(span_a), &analysis.types),
+        space_ref_debug(&app_ref(span_b), &analysis.types),
+        "meaning fingerprint must distinguish constant-domain predicates inside SpaceRef::Apply"
+    );
+    assert_ne!(
+        space_ref_debug(&app_ref(span_a), &analysis.types),
+        space_ref_debug(&app_ref(span_c), &analysis.types),
+        "meaning fingerprint must distinguish witness DefIds inside SpaceRef::Apply"
+    );
+    assert!(space_ref_debug(&app_ref(span_missing), &analysis.types).contains("<missing>"));
+
+    let mut active = BTreeSet::new();
+    assert_ne!(
+        space_ref_shape(&analysis, &app_ref(span_a), &mut active),
+        space_ref_shape(&analysis, &app_ref(span_b), &mut active),
+        "compile fingerprint must distinguish constant-domain predicates inside SpaceRef::Apply"
+    );
+    assert!(space_ref_shape(&analysis, &app_ref(span_missing), &mut active).contains("<missing>"));
+}

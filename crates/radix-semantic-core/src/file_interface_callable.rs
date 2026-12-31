@@ -53,10 +53,7 @@ pub fn import_interface_callable_with_identity(
         callable,
         types,
         interner,
-        super::ImportContext {
-            resolver: Some(resolver),
-            interface_identity,
-        },
+        super::ImportContext::new(Some(resolver), interface_identity),
     )
 }
 

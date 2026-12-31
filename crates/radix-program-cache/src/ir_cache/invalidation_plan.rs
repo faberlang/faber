@@ -2032,6 +2032,7 @@ fn compute_space_bodies_digest(
         hasher: handroll::Sha256,
         types: &'a radix_module::semantic::TypeTable,
         interner: &'a Interner,
+        binders: Vec<radix_types::DefId>,
     }
 
     impl<'a> SpaceBodyHasher<'a> {
@@ -2152,6 +2153,7 @@ fn compute_space_bodies_digest(
             for param in &space.value_params {
                 self.hash_sym(param.name);
                 self.hash_type(param.ty);
+                self.hasher.update(&[u8::from(param.default.is_some())]);
             }
             for tp in &space.type_params {
                 self.hash_sym(tp.name);
@@ -2234,16 +2236,28 @@ fn compute_space_bodies_digest(
                     self.hasher.update(&[2]);
                 }
                 HirSpaceExprKind::Apply { args, .. } => {
-                    self.hasher.update(&[7]);
+                    self.hasher.update(&[8]);
                     self.hasher.update(&(args.len() as u64).to_be_bytes());
                 }
-                HirSpaceExprKind::Binder { op, binder, .. } => {
-                    self.hasher.update(&[8]);
+                HirSpaceExprKind::Binder {
+                    op,
+                    binder_def_id,
+                    domain,
+                    body,
+                    ..
+                } => {
+                    self.hasher.update(&[9]);
                     self.hasher.update(&[match op {
                         radix_module::syntax::SpaceBinderOp::Sum => 0,
                         radix_module::syntax::SpaceBinderOp::Product => 1,
                     }]);
-                    self.hash_sym(*binder);
+                    // Domain is outside the binder's scope; alpha-normalize body uses
+                    // via De Bruijn depth so renaming the binder preserves the digest.
+                    self.visit_space_expr(domain);
+                    self.binders.push(*binder_def_id);
+                    self.visit_space_expr(body);
+                    self.binders.pop();
+                    return;
                 }
                 HirSpaceExprKind::Specialize { args, .. } => {
                     self.hasher.update(&[3]);
@@ -2348,7 +2362,12 @@ fn compute_space_bodies_digest(
             match &expr.kind {
                 HirExpressionKind::Literal(lit) => self.hash_literal(lit),
                 HirExpressionKind::Path(def_id) => {
-                    self.hasher.update(&def_id.0.to_be_bytes());
+                    if let Some(pos) = self.binders.iter().rev().position(|id| *id == *def_id) {
+                        self.hash_str("binder-var");
+                        self.hasher.update(&(pos as u64).to_be_bytes());
+                    } else {
+                        self.hasher.update(&def_id.0.to_be_bytes());
+                    }
                 }
                 HirExpressionKind::Binary(op, _, _) => {
                     self.hash_str(&format!("{op:?}"));
@@ -2395,6 +2414,7 @@ fn compute_space_bodies_digest(
         hasher,
         types,
         interner,
+        binders: Vec::new(),
     };
     for space in spaces {
         visitor.visit_space(space);

@@ -2077,10 +2077,49 @@ pub(super) fn space_ref_shape(
 ) -> String {
     match space {
         SpaceRef::Named(def_id) => declaration_name(analysis, *def_id),
-        SpaceRef::Apply { base, .. } => format!(
-            "apply<{};authored-witness>",
-            space_ref_shape(analysis, base, active)
-        ),
+        SpaceRef::Apply { base, span } => {
+            let witness = analysis.types.space_application(*span).map_or_else(
+                || "<missing>".to_owned(),
+                |w| {
+                    let generic_args = w
+                        .generic_args
+                        .iter()
+                        .map(|arg| applied_arg_shape(analysis, arg, active))
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    let value_args = w
+                        .value_args
+                        .iter()
+                        .map(|arg| {
+                            format!(
+                                "{}:{}",
+                                declaration_name(analysis, arg.def_id),
+                                canonical_type_shape(analysis, arg.ty, active)
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    let dep_args = w
+                        .dependent_value_args
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    let constant = w.constant_domain.as_ref().map_or_else(
+                        || "none".to_owned(),
+                        |domain| space_predicate_shape(analysis, &domain.predicate),
+                    );
+                    format!(
+                        "{};[{generic_args}];[{value_args}];[{dep_args}];{constant}",
+                        declaration_name(analysis, w.root_def_id)
+                    )
+                },
+            );
+            format!(
+                "apply<{};{witness}>",
+                space_ref_shape(analysis, base, active)
+            )
+        }
         SpaceRef::Binder {
             op, domain, body, ..
         } => format!(

@@ -688,6 +688,17 @@ fn render_type(snapshot: &InterfaceTypeSnapshot, surface: &KeywordSurface) -> St
                 render_space_ref(space, surface),
             )
         }
+        InterfaceTypeSnapshot::Field { domain, element, layout } => {
+            let layout_s = match layout {
+                radix_module::syntax::FieldLayout::Compact => "compact",
+                radix_module::syntax::FieldLayout::Masked => "masked",
+            };
+            format!(
+                "field<{}, {}, {layout_s}>",
+                render_space_ref(domain, surface),
+                render_type(element, surface),
+            )
+        }
     }
 }
 
@@ -719,6 +730,26 @@ fn render_space_ref(space: &radix_module::file_interface::InterfaceSpaceRef, sur
                 render_space_ref(left, surface),
                 render_space_ref(right, surface)
             )
+        }
+        radix_module::file_interface::InterfaceSpaceRef::Relation { left, right } => {
+            format!("({} ↔ {})", render_space_ref(left, surface), render_space_ref(right, surface))
+        }
+        radix_module::file_interface::InterfaceSpaceRef::Param { index } => {
+            format!("param({index})")
+        }
+        radix_module::file_interface::InterfaceSpaceRef::Binder { op, domain, body, .. } => {
+            let op_s = match op {
+                radix_module::syntax::SpaceBinderOp::Sum => "∑",
+                radix_module::syntax::SpaceBinderOp::Product => "∏",
+            };
+            format!(
+                "{op_s} ∈ {} {{ {} }}",
+                render_space_ref(domain, surface),
+                render_space_ref(body, surface)
+            )
+        }
+        radix_module::file_interface::InterfaceSpaceRef::BinderVar { depth } => {
+            format!("var({depth})")
         }
     }
 }

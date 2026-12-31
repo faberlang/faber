@@ -12,23 +12,64 @@ use crate::hir::serialize::from_analyzed;
 use crate::locale::latin_locale_pack;
 
 #[test]
-fn family_exports_fail_closed_before_witness_transport_exists() {
+fn family_exports_serialize_witnesses_and_reject_unmodeled_compositions() {
     let source = "\
 space Team { axis unsigned id ∈ exclusive 2 }\n\
 space Worker<size N>(point<Team> team) { axis unsigned slot ∈ exclusive N }\n\
 space Staff = Worker<size 8>\n\
 space Mixed = Staff × Team\n\
-space Generic<space T> { axis unsigned slot ∈ exclusive 2 }\n";
+space Generic<space T>(point<T> item) { axis unsigned slot ∈ exclusive 2 }\n";
     let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap();
     let session = Session::new(Config::default().with_resolved_locale_pack(pack));
     let analyzed = analyze_source(&session, "family.fab", source, AnalyzeRequest::default()).expect("analyze");
-    for name in ["Worker", "Staff", "Mixed", "Generic"] {
-        let error =
-            extract_file_interface_with_identity(&analyzed, &[name.to_owned()], "family.fab", None).unwrap_err();
-        assert_eq!(error.diagnostic_id, Some(DiagnosticId::InterfaceExportUnrepresentable));
-        assert!(format!("{error:?}").contains("FamilyWitnessUnsupported"), "{error:?}");
-    }
-    assert!(extract_file_interface_with_identity(&analyzed, &["Team".to_owned()], "family.fab", None).is_ok());
+
+    let exported = extract_file_interface_with_identity(
+        &analyzed,
+        &[
+            "Team".to_owned(),
+            "Worker".to_owned(),
+            "Staff".to_owned(),
+            "Generic".to_owned(),
+        ],
+        "family.fab",
+        None,
+    )
+    .expect("family declarations with checked SpaceFamilySpec must export");
+
+    let Some(FileExportKind::Space(worker)) = exported.exports.get("Worker").map(|e| &e.kind) else {
+        panic!("expected Worker space export");
+    };
+    assert_eq!(worker.value_params.len(), 1);
+    assert!(worker.family.is_some());
+
+    let Some(FileExportKind::Space(staff)) = exported.exports.get("Staff").map(|e| &e.kind) else {
+        panic!("expected Staff partial alias export");
+    };
+    let staff_family = staff.family.as_ref().expect("Staff family metadata");
+    assert_eq!(staff_family.root.name, "Worker");
+    assert_eq!(staff_family.partial_args.len(), 1);
+
+    let Some(FileExportKind::Space(generic)) = exported.exports.get("Generic").map(|e| &e.kind) else {
+        panic!("expected Generic space export");
+    };
+    assert_eq!(generic.witness_kinds, vec![Some(radix_syntax::SpaceParamKind::Space)]);
+    assert_eq!(generic.value_params.len(), 1);
+    assert!(
+        matches!(
+            &generic.value_params[0].ty,
+            crate::file_interface::InterfaceTypeSnapshot::Point(space)
+                if matches!(
+                    space.as_ref(),
+                    crate::file_interface::InterfaceSpaceRef::Param { index: 0 }
+                )
+        ),
+        "generic `space T` witness must serialize as positional Param {{ index: 0 }}, got {:?}",
+        generic.value_params[0].ty
+    );
+
+    let error = extract_file_interface_with_identity(&analyzed, &["Mixed".to_owned()], "family.fab", None).unwrap_err();
+    assert_eq!(error.diagnostic_id, Some(DiagnosticId::InterfaceExportUnrepresentable));
+    assert!(format!("{error:?}").contains("FamilyWitnessUnsupported"), "{error:?}");
 }
 
 fn roundtrip_interface_contract_role(source: &str, interface_name: &str) -> Option<String> {

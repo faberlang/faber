@@ -596,7 +596,7 @@ fn insert_file_export_items(
                 FileExportKind::Const(ty, value)
             }
             HirItemKind::Space(space) => {
-                if family_spaces.contains(&item.def_id) {
+                if family_spaces.contains(&item.def_id) && analysis.types.space_family(item.def_id).is_none() {
                     return Err(interface_error(
                         file_label,
                         &name,
@@ -1620,15 +1620,57 @@ fn snapshot_space(
         })
         .transpose()
         .map_err(|err| interface_error(file_label, &name, &err, Some(span)))?;
+    let identity_ref = export_identity.map(identity_for);
+    let space_param_defs: Vec<DefId> = space.type_params.iter().map(|param| param.def_id).collect();
+    let mut value_params = Vec::with_capacity(space.value_params.len());
+    for param in &space.value_params {
+        let param_name = analysis.interner.resolve(param.name).to_owned();
+        let ty = radix_module::file_interface::snapshot_interface_type_with_params(
+            param.ty,
+            &analysis.types,
+            &analysis.interner,
+            &analysis.resolver,
+            identity_ref.as_ref(),
+            &space_param_defs,
+        )
+        .map_err(|err| interface_error(file_label, &format!("{name}({param_name})"), &err, Some(param.span)))?;
+        let used = analysis
+            .types
+            .space_family(item_def_id)
+            .and_then(|spec| {
+                spec.value_params
+                    .iter()
+                    .find(|vp| vp.def_id == param.def_id)
+            })
+            .is_some_and(|vp| vp.used);
+        value_params.push(radix_module::file_interface::InterfaceSpaceValueParam { name: param_name, ty, used });
+    }
+    let family = analysis
+        .types
+        .space_family(item_def_id)
+        .map(|spec| {
+            radix_module::file_interface::snapshot_space_family_with_identity(
+                spec,
+                &analysis.types,
+                &analysis.interner,
+                &analysis.resolver,
+                identity_ref.as_ref(),
+            )
+            .map_err(|err| interface_error(file_label, &name, &err, Some(span)))
+        })
+        .transpose()?;
     Ok(InterfaceSpaceExport {
         name,
         params: interface_generic_params(def_id, &space.type_params, analysis, export_identity),
+        witness_kinds: space.witness_kinds.clone(),
+        value_params,
         axes,
         methods,
         is_derived: space.derived.is_some(),
         domain,
         mapping,
         relation,
+        family,
     })
 }
 

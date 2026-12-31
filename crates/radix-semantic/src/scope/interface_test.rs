@@ -683,12 +683,15 @@ fn imported_spellings_record_bare_name_for_selective_space_import() {
         kind: FileExportKind::Space(InterfaceSpaceExport {
             name: "Grid".to_owned(),
             params: Vec::new(),
+            witness_kinds: Vec::new(),
+            value_params: Vec::new(),
             axes: Vec::new(),
             methods: Vec::new(),
             is_derived: false,
             relation: None,
             mapping: None,
             domain: None,
+            family: None,
         }),
     });
     resolver
@@ -1281,6 +1284,8 @@ fn portable_mapping_cycle_is_rejected() {
             kind: FileExportKind::Space(InterfaceSpaceExport {
                 name: name.into(),
                 params: vec![],
+                witness_kinds: vec![],
+                value_params: vec![],
                 axes: vec![],
                 methods: vec![],
                 is_derived: true,
@@ -1292,6 +1297,7 @@ fn portable_mapping_cycle_is_rejected() {
                     codomain: named("Leaf"),
                     alias: None,
                 }),
+                family: None,
             }),
         });
     }
@@ -1361,12 +1367,15 @@ fn refined_point_snapshot_import_preserves_unknown_predicate_and_unique_witnesse
         kind: FileExportKind::Space(InterfaceSpaceExport {
             name: "Grid".into(),
             params: vec![],
+            witness_kinds: vec![],
+            value_params: vec![],
             axes: vec![],
             methods: vec![],
             is_derived: false,
             domain: None,
             relation: None,
             mapping: None,
+            family: None,
         }),
     });
     assert!(
@@ -1482,12 +1491,15 @@ fn refined_point_snapshot_import_reuses_witness_for_matching_known_predicate() {
         kind: FileExportKind::Space(InterfaceSpaceExport {
             name: "Grid".into(),
             params: vec![],
+            witness_kinds: vec![],
+            value_params: vec![],
             axes: vec![],
             methods: vec![],
             is_derived: false,
             domain: None,
             relation: None,
             mapping: None,
+            family: None,
         }),
     });
     assert!(
@@ -1685,12 +1697,15 @@ fn nested_domain_witnesses_deduplicate_and_dangling_projections_fail() {
         kind: FileExportKind::Space(InterfaceSpaceExport {
             name: "Worker".into(),
             params: vec![],
+            witness_kinds: vec![],
+            value_params: vec![],
             axes: vec![],
             methods: vec![],
             is_derived: false,
             domain: Some(worker_domain.clone()),
             relation: None,
             mapping: None,
+            family: None,
         }),
     });
 
@@ -1889,6 +1904,8 @@ fn nested_domain_witnesses_deduplicate_and_dangling_projections_fail() {
         kind: FileExportKind::Space(InterfaceSpaceExport {
             name: "BadLink".into(),
             params: vec![],
+            witness_kinds: vec![],
+            value_params: vec![],
             axes: vec![],
             methods: vec![],
             is_derived: false,
@@ -1914,6 +1931,7 @@ fn nested_domain_witnesses_deduplicate_and_dangling_projections_fail() {
             }),
             relation: None,
             mapping: None,
+            family: None,
         }),
     });
     let mut zeta_iface = FileInterface::new().with_identity(zeta_id);
@@ -1922,12 +1940,15 @@ fn nested_domain_witnesses_deduplicate_and_dangling_projections_fail() {
         kind: FileExportKind::Space(InterfaceSpaceExport {
             name: "Worker".into(),
             params: vec![],
+            witness_kinds: vec![],
+            value_params: vec![],
             axes: vec![],
             methods: vec![],
             is_derived: false,
             domain: Some(worker_domain),
             relation: None,
             mapping: None,
+            family: None,
         }),
     });
 
@@ -1991,12 +2012,15 @@ fn mapping_axis_roundtrip_validation_and_corrupt_ref_refusals() {
         kind: FileExportKind::Space(InterfaceSpaceExport {
             name: name.into(),
             params,
+            witness_kinds: vec![],
+            value_params: vec![],
             axes: vec![],
             methods: vec![],
             is_derived,
             domain,
             mapping,
             relation: None,
+            family: None,
         }),
     };
     let bit_domain = InterfaceSpaceDomain {
@@ -2370,12 +2394,15 @@ fn field_consumer_import_rebinds_domain_preserves_contract_and_rejects_dangling_
         kind: FileExportKind::Space(InterfaceSpaceExport {
             name: name.into(),
             params,
+            witness_kinds: vec![],
+            value_params: vec![],
             axes: vec![],
             methods: vec![],
             is_derived: false,
             domain: None,
             mapping: None,
             relation: None,
+            family: None,
         }),
     };
     let field_snapshot =
@@ -2731,12 +2758,15 @@ fn relation_interface_roundtrip_and_corrupt_operand_refusals() {
         kind: FileExportKind::Space(InterfaceSpaceExport {
             name: name.into(),
             params,
+            witness_kinds: vec![],
+            value_params: vec![],
             axes: vec![],
             methods: vec![],
             is_derived: domain.is_none(),
             domain,
             mapping,
             relation,
+            family: None,
         }),
     };
     let a = named_space(&prov_id, "A");
@@ -3071,4 +3101,252 @@ fn relation_interface_roundtrip_and_corrupt_operand_refusals() {
             );
         }
     }
+}
+
+#[test]
+fn family_binders_isolate_shadowed_consumers_and_reject_unbound_indices() {
+    use crate::file_interface::{
+        InterfaceAppliedArg, InterfaceGenericParam, InterfaceIndexSnapshot,
+        InterfaceLibraryIdentity, InterfaceNominalKind, InterfaceNominalType, InterfaceSpaceFamily,
+        InterfaceSpaceFamilyParam, InterfaceSpaceRef, InterfaceSpaceValueParam,
+        import_space_ref_with_params, validate_interface_space_ref_binders,
+        validate_space_export_witnesses,
+    };
+    use radix_syntax::{GenericParamKind, SpaceBinderOp, SpaceParamKind};
+    use radix_types::SpaceRef;
+
+    let prov_id = InterfaceLibraryIdentity {
+        provider: "fam".into(),
+        package: Some("fam".into()),
+        module_path: vec!["family".into()],
+    };
+    let make_worker = |space_param: &str, point_param: &str, value_param: &str| {
+        let mut iface = FileInterface::new().with_identity(prov_id.clone());
+        let worker_nom = InterfaceNominalType {
+            kind: InterfaceNominalKind::Space,
+            name: "Worker".into(),
+            identity: Some(prov_id.clone()),
+            kind_guessed: false,
+        };
+        let params = vec![
+            InterfaceGenericParam::new(space_param, GenericParamKind::Type),
+            InterfaceGenericParam::new(point_param, GenericParamKind::Type),
+            InterfaceGenericParam::new("MaxSlots", GenericParamKind::Size),
+        ];
+        let witness_kinds = vec![
+            Some(SpaceParamKind::Space),
+            Some(SpaceParamKind::Point),
+            None,
+        ];
+        let value_params = vec![InterfaceSpaceValueParam {
+            name: value_param.into(),
+            ty: InterfaceTypeSnapshot::Point(Box::new(InterfaceSpaceRef::Param { index: 0 })),
+            used: true,
+        }];
+        iface.insert(FileExport {
+            name: "Worker".into(),
+            kind: FileExportKind::Space(InterfaceSpaceExport {
+                name: "Worker".into(),
+                params,
+                witness_kinds,
+                value_params: value_params.clone(),
+                axes: vec![],
+                methods: vec![],
+                is_derived: false,
+                domain: None,
+                mapping: None,
+                relation: None,
+                family: Some(InterfaceSpaceFamily {
+                    root: worker_nom.clone(),
+                    partial_args: vec![],
+                    params: vec![
+                        InterfaceSpaceFamilyParam {
+                            name: space_param.into(),
+                            kind: Some(SpaceParamKind::Space),
+                            is_size: false,
+                        },
+                        InterfaceSpaceFamilyParam {
+                            name: point_param.into(),
+                            kind: Some(SpaceParamKind::Point),
+                            is_size: false,
+                        },
+                        InterfaceSpaceFamilyParam {
+                            name: "MaxSlots".into(),
+                            kind: None,
+                            is_size: true,
+                        },
+                    ],
+                    value_params: value_params.clone(),
+                    constant_domain: None,
+                }),
+            }),
+        });
+        iface.insert(FileExport {
+            name: "Staff".into(),
+            kind: FileExportKind::Space(InterfaceSpaceExport {
+                name: "Staff".into(),
+                params: vec![
+                    InterfaceGenericParam::new(space_param, GenericParamKind::Type),
+                    InterfaceGenericParam::new(point_param, GenericParamKind::Type),
+                ],
+                witness_kinds: vec![Some(SpaceParamKind::Space), Some(SpaceParamKind::Point)],
+                value_params: value_params.clone(),
+                axes: vec![],
+                methods: vec![],
+                is_derived: true,
+                domain: None,
+                mapping: None,
+                relation: None,
+                family: Some(InterfaceSpaceFamily {
+                    root: worker_nom,
+                    partial_args: vec![InterfaceAppliedArg::Size(InterfaceIndexSnapshot::Literal(
+                        8,
+                    ))],
+                    params: vec![
+                        InterfaceSpaceFamilyParam {
+                            name: space_param.into(),
+                            kind: Some(SpaceParamKind::Space),
+                            is_size: false,
+                        },
+                        InterfaceSpaceFamilyParam {
+                            name: point_param.into(),
+                            kind: Some(SpaceParamKind::Point),
+                            is_size: false,
+                        },
+                    ],
+                    value_params,
+                    constant_domain: None,
+                }),
+            }),
+        });
+        iface
+    };
+
+    // Two consumers each declare their own local `space T` shadowing the provider's param name.
+    let provider_iface = make_worker("T", "P", "team");
+    let mut consumer_space_defs = Vec::new();
+    for consumer_label in ["consumer_a", "consumer_b"] {
+        let mut interner = Interner::new();
+        let mut types = TypeTable::new();
+        let mut resolver = Resolver::new();
+        let t_sym = interner.intern("T");
+        let local_t = resolver.fresh_def_id();
+        resolver
+            .define(Symbol {
+                def_id: local_t,
+                name: t_sym,
+                kind: SymbolKind::Space,
+                ty: None,
+                mutable: false,
+                span: Span::default(),
+            })
+            .expect(consumer_label);
+        resolver.ensure_space_metadata(local_t);
+        let mut ifaces = BTreeMap::new();
+        ifaces.insert("fam".to_owned(), provider_iface.clone());
+        let skipped = resolver
+            .set_file_interfaces_from_snapshots(&ifaces, &mut interner, &mut types)
+            .expect(consumer_label);
+        assert!(skipped.is_empty(), "{consumer_label} skipped: {skipped:?}");
+
+        let lookup_def = |resolver: &Resolver, interner: &mut Interner, name: &str| {
+            let ns = interner.intern("fam");
+            let name_sym = interner.intern(name);
+            match resolver
+                .imported_interfaces
+                .file_interfaces
+                .get(&ns)
+                .and_then(|iface| iface.exports.get(&name_sym))
+            {
+                Some(ImportedFileExport::Type(ty)) => ty.def_id.expect("def_id"),
+                other => panic!("expected fam.{name}, got {other:?}"),
+            }
+        };
+        let worker_def = lookup_def(&resolver, &mut interner, "Worker");
+        assert_eq!(
+            resolver.space_witness_kinds(worker_def),
+            Some(
+                [
+                    Some(SpaceParamKind::Space),
+                    Some(SpaceParamKind::Point),
+                    None,
+                ]
+                .as_slice()
+            )
+        );
+        let spec = types.space_family(worker_def).expect("Worker family spec");
+        assert_ne!(
+            spec.params[0].def_id, local_t,
+            "{consumer_label}: imported family witness param must not bind to consumer's shadowed `space T`"
+        );
+        assert_eq!(
+            types.get(spec.value_params[0].ty),
+            &Type::Point(SpaceRef::Named(spec.params[0].def_id)),
+            "{consumer_label}: value param type must reference the fresh witness DefId"
+        );
+        let staff_def = lookup_def(&resolver, &mut interner, "Staff");
+        let staff_spec = types.space_family(staff_def).expect("Staff family spec");
+        assert_eq!(staff_spec.root_def_id, worker_def);
+        assert_eq!(staff_spec.partial_args.len(), 1);
+        assert_ne!(staff_spec.params[0].def_id, local_t);
+        consumer_space_defs.push((local_t, spec.params[0].def_id));
+    }
+    assert_eq!(consumer_space_defs.len(), 2);
+
+    // Reject unbound positional parameter index and unbound De Bruijn binder depth.
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let unbound_param = InterfaceSpaceRef::Param { index: 3 };
+    assert!(matches!(
+        import_space_ref_with_params(
+            &unbound_param,
+            &mut types,
+            &mut interner,
+            Some(&resolver),
+            None,
+            &[]
+        ),
+        Err(crate::file_interface::FileInterfaceError::UnboundFamilyBinder { index: 3 })
+    ));
+    let unbound_binder = InterfaceSpaceRef::Binder {
+        op: SpaceBinderOp::Sum,
+        domain: Box::new(InterfaceSpaceRef::Param { index: 0 }),
+        body: Box::new(InterfaceSpaceRef::BinderVar { depth: 1 }),
+        span: (0, 10),
+    };
+    assert!(matches!(
+        validate_interface_space_ref_binders(&unbound_binder, 1, 0),
+        Err(crate::file_interface::FileInterfaceError::UnboundFamilyBinder { index: 1 })
+    ));
+    let valid_binder = InterfaceSpaceRef::Binder {
+        op: SpaceBinderOp::Product,
+        domain: Box::new(InterfaceSpaceRef::Param { index: 0 }),
+        body: Box::new(InterfaceSpaceRef::BinderVar { depth: 0 }),
+        span: (0, 10),
+    };
+    assert!(validate_interface_space_ref_binders(&valid_binder, 1, 0).is_ok());
+
+    // Reject invalid witness_kinds metadata (arity mismatch or witness on a Size param).
+    assert!(matches!(
+        validate_space_export_witnesses(
+            &[InterfaceGenericParam::new("N", GenericParamKind::Size)],
+            &[Some(SpaceParamKind::Space)],
+        ),
+        Err(crate::file_interface::FileInterfaceError::InvalidWitnessKinds)
+    ));
+    assert!(matches!(
+        validate_space_export_witnesses(
+            &[InterfaceGenericParam::new("T", GenericParamKind::Type)],
+            &[],
+        ),
+        Ok(())
+    ));
+    assert!(matches!(
+        validate_space_export_witnesses(
+            &[InterfaceGenericParam::new("T", GenericParamKind::Type)],
+            &[Some(SpaceParamKind::Space), None],
+        ),
+        Err(crate::file_interface::FileInterfaceError::InvalidWitnessKinds)
+    ));
 }

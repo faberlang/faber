@@ -262,9 +262,40 @@ fn sort_space_lookup_entries(text: &str) -> String {
 pub(super) fn space_ref_debug(space: &SpaceRef, types: &TypeTable) -> String {
     match space {
         SpaceRef::Named(def_id) => format!("Named(DefId({}))", def_id.0),
-        SpaceRef::Apply { base, .. } => {
+        SpaceRef::Apply { base, span } => {
+            let witness = types.space_application(*span).map_or_else(
+                || "<missing>".to_owned(),
+                |w| {
+                    let generic_args = w
+                        .generic_args
+                        .iter()
+                        .map(applied_arg_debug)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let value_args = w
+                        .value_args
+                        .iter()
+                        .map(|arg| format!("(DefId({}), TypeId({}))", arg.def_id.0, arg.ty.0))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let dep_args = w
+                        .dependent_value_args
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let constant = w.constant_domain.as_ref().map_or_else(
+                        || "None".to_owned(),
+                        |domain| format!("Some({})", space_predicate_debug(&domain.predicate, types)),
+                    );
+                    format!(
+                        "root: DefId({}), generic_args: [{generic_args}], value_args: [{value_args}], dependent: [{dep_args}], constant_predicate: {constant}",
+                        w.root_def_id.0
+                    )
+                },
+            );
             format!(
-                "Apply {{ base: {}, witness: authored }}",
+                "Apply {{ base: {}, witness: {witness} }}",
                 space_ref_debug(base, types)
             )
         }
