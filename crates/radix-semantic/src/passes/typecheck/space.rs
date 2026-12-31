@@ -538,7 +538,7 @@ impl TypeChecker<'_> {
         Some(reference)
     }
 
-    /// Validate any [`Type::Point`] references nested inside `ty`, including specialized
+    /// Validate domain references nested inside `ty`, including specialized
     /// parameterized domains (`Patch<size 8>`, `Patch<size 16>`, etc.).
     pub(crate) fn validate_point_types_in_type(&mut self, ty: TypeId, span: Span) {
         let mut seen = FxHashSet::default();
@@ -554,6 +554,12 @@ impl TypeChecker<'_> {
         match cloned {
             Type::Point(space_ref) => {
                 self.validate_space_ref(&space_ref, span);
+            }
+            Type::Field {
+                domain, element, ..
+            } => {
+                self.validate_space_ref(&domain, span);
+                self.validate_point_types_inner(element, span, seen);
             }
             Type::Array(inner)
             | Type::BoundedArray { element: inner, .. }
@@ -617,7 +623,7 @@ impl TypeChecker<'_> {
     }
 
     /// Validate specialization and rectangular capacity metrics of a [`SpaceRef`] inside
-    /// `Type::Point`.
+    /// `Type::Point` or `Type::Field`.
     pub(crate) fn validate_space_ref(&mut self, space_ref: &SpaceRef, span: Span) {
         fn contains_mapping(space: &SpaceRef, types: &TypeTable) -> bool {
             match space {
