@@ -13,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, TryLockError};
 use std::thread::ThreadId;
 
 #[path = "owner_lifecycle_report.rs"]
-mod report;
+pub(crate) mod report;
 
 pub use report::{
     CleanupError, CloseOutcome, CloseReport, EntryHandle, OwnerLifecycleError, OwnerPhase,
