@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 /// Scoped `@owner/package[@ver]` release package specifier.
 pub use super::release_registry::ScopedSpec;
 /// HTTP response supplied to an injected GitHub request transport.
-pub use faber_leaf::http::Fetched as HttpResponse;
+pub use faber_leaf_net::http::Fetched as HttpResponse;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GithubSpec {
@@ -89,7 +89,7 @@ fn token() -> Option<String> {
 
 fn get(url: &str, credential: Option<&str>) -> Result<Vec<u8>, String> {
     request_using(url, credential, |url, headers| {
-        faber_leaf::http::fetch_https(url, headers, LIMIT).map_err(|_| ())
+        faber_leaf_net::http::fetch_https(url, headers, LIMIT).map_err(|_| ())
     })
 }
 
@@ -152,7 +152,7 @@ pub fn asset_name(executable: &str) -> String {
 pub fn request_asset(url: &str) -> Result<Vec<u8>, String> {
     let credential = token();
     request_asset_using(url, credential.as_deref(), |url, headers| {
-        faber_leaf::http::fetch_https(url, headers, LIMIT).map_err(|_| ())
+        faber_leaf_net::http::fetch_https(url, headers, LIMIT).map_err(|_| ())
     })
 }
 

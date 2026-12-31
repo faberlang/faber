@@ -10,7 +10,7 @@ publish = false
 workspace = true
 
 [dependencies]
-faber-leaf = { path = "../faber-leaf" }
+faber-leaf-core = { path = "../faber-leaf-core" }
 faber-emitter-protocol = { path = "../faber-emitter-protocol", default-features = false, features = ["hir-fhir"] }
 radix-diagnostics = { path = "../radix-diagnostics" }
 radix-hir = { path = "../radix-hir" }

@@ -40,7 +40,8 @@ semver = "1"
 handroll = { path = "../handroll" }
 radix-sexp = { workspace = true }
 radix-runtime-contract = { path = "../radix-runtime-contract" }
-faber-leaf = { path = "../faber-leaf" }
+faber-leaf-core = { path = "../faber-leaf-core" }
+faber-leaf-net = { path = "../faber-leaf-net" }
 faber-stdlib-bundle = { path = "../faber-stdlib-bundle" }
 faber-emitter-protocol = { path = "../faber-emitter-protocol" }
 faber-cluster-runtime = { path = "../faber-cluster-runtime", default-features = false, optional = true }
@@ -52,6 +53,7 @@ faber-gen-agent = { path = "../../emitters-gen/agent", optional = true }
 libc = "0.2"
 
 [dev-dependencies]
+faber-leaf = { path = "../faber-leaf" }
 radix-hir = { path = "../radix-hir" }
 radix-lexer = { path = "../radix-lexer" }
 radix-mir-lower = { path = "../radix-mir-lower" }

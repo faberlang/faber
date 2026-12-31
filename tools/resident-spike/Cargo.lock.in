@@ -289,6 +289,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "corosensei"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6886a0c0f263965933c438626e7179139a62b978a33aa18281cbf0cd5a975f34"
+dependencies = [
+ "autocfg",
+ "cfg-if",
+ "libc",
+ "scopeguard",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "cpufeatures"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -622,49 +635,12 @@ dependencies = [
 
 [[package]]
 name = "faber"
-version = "1.45.0"
+version = "1.46.0"
 dependencies = [
- "cc",
- "clap",
- "faber-device-runtime",
+ "faber-cli-core",
+ "faber-clif-std",
+ "faber-corpus",
  "faber-emitter-protocol",
- "faber-host-clif",
- "faber-leaf",
- "flate2",
- "handroll",
- "libc",
- "postcard",
- "proba",
- "radix",
- "radix-codegen-shared",
- "radix-hir-faber",
- "radix-hir-fhir",
- "radix-kir",
- "radix-kir-clif",
- "radix-kir-lower",
- "radix-lir",
- "radix-lsp",
- "radix-mcp",
- "radix-mir",
- "radix-mir-clif",
- "radix-mir-fmir",
- "radix-mir-values",
- "radix-module",
- "radix-program",
- "radix-runtime-contract",
- "radix-semantic",
- "radix-sexp",
- "radix-types",
- "semver",
- "serde",
- "serde_json",
- "serde_yaml",
- "tar",
- "tempfile",
- "toml",
- "unicode-ident",
- "zip",
- "zstd",
 ]
 
 [[package]]
@@ -675,28 +651,135 @@ dependencies = [
 ]
 
 [[package]]
-name = "faber-device-runtime"
-version = "1.38.0"
+name = "faber-cli-core"
+version = "1.46.0"
 dependencies = [
+ "clap",
+ "faber-cluster-runtime",
+ "faber-device-runtime",
  "faber-emitter-protocol",
- "faber-leaf",
+ "faber-explain",
+ "faber-leaf-core",
+ "faber-leaf-net",
+ "faber-package",
+ "faber-stdlib-bundle",
+ "flate2",
  "handroll",
+ "libc",
  "postcard",
+ "proba",
  "radix",
  "radix-codegen-shared",
- "radix-device-amd",
+ "radix-hir-faber",
+ "radix-hir-fhir",
+ "radix-kir",
+ "radix-kir-lower",
+ "radix-lir",
+ "radix-lsp",
+ "radix-mcp",
+ "radix-mir",
+ "radix-mir-clif",
+ "radix-mir-fmir",
+ "radix-mir-values",
+ "radix-program",
+ "radix-runtime-contract",
+ "radix-sexp",
+ "radix-types",
+ "semver",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tar",
+ "tempfile",
+ "toml",
+ "zip",
+]
+
+[[package]]
+name = "faber-clif-std"
+version = "1.46.0"
+dependencies = [
+ "cc",
+ "radix-locale",
+ "radix-mir",
+ "radix-mir-clif",
+ "radix-program-core",
+]
+
+[[package]]
+name = "faber-cluster-runtime"
+version = "1.38.0"
+dependencies = [
+ "faber-device-runtime",
+ "faber-emitter-protocol",
  "radix-device-cluster",
  "radix-device-core",
  "radix-device-cpu",
  "radix-device-cuda",
  "radix-device-metal",
+ "radix-diagnostics",
+ "radix-mir",
+ "radix-mir-values",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "zip",
+]
+
+[[package]]
+name = "faber-corpus"
+version = "1.46.0"
+dependencies = [
+ "faber-cli-core",
+ "faber-cluster-runtime",
+ "faber-device-runtime",
+ "faber-emitter-protocol",
+ "faber-explain",
+ "faber-leaf",
+ "faber-package",
+ "handroll",
+ "libc",
+ "objc",
+ "object 0.39.1",
+ "postcard",
+ "radix",
  "radix-hir-fhir",
  "radix-kir",
- "radix-kir-clif",
  "radix-kir-lower",
  "radix-lir",
  "radix-mir",
  "radix-mir-clif",
+ "radix-mir-values",
+ "radix-program",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "wasmparser",
+]
+
+[[package]]
+name = "faber-device-runtime"
+version = "1.38.0"
+dependencies = [
+ "faber-emitter-protocol",
+ "faber-leaf-core",
+ "handroll",
+ "postcard",
+ "radix-device-amd",
+ "radix-device-core",
+ "radix-device-cpu",
+ "radix-device-cuda",
+ "radix-device-metal",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-kir",
+ "radix-kir-clif",
+ "radix-kir-lower",
+ "radix-lexer",
+ "radix-mir",
+ "radix-mir-clif-kernel",
  "radix-mir-fmir",
  "radix-mir-values",
  "radix-runtime-contract",
@@ -792,14 +875,30 @@ name = "faber-emitter-protocol"
 version = "1.38.0"
 dependencies = [
  "faber-emitter-api",
- "radix",
+ "radix-air-nodes",
  "radix-codegen-shared",
+ "radix-diagnostics",
  "radix-hir-fhir",
  "radix-kir",
+ "radix-lexer",
  "radix-lir",
- "radix-mir",
+ "radix-mir-core",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "faber-explain"
+version = "1.46.0"
+dependencies = [
+ "faber-package",
+ "flate2",
+ "postcard",
+ "radix",
+ "radix-locale",
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]
@@ -826,6 +925,7 @@ name = "faber-host-clif"
 version = "0.84.0"
 dependencies = [
  "allocator-api2",
+ "corosensei",
  "faber-leaf",
  "faber-rt-v1-core",
  "radix-runtime-contract",
@@ -838,15 +938,49 @@ name = "faber-leaf"
 version = "0.1.0"
 dependencies = [
  "faber-channel-wire",
+ "faber-leaf-core",
+ "faber-leaf-db",
+ "faber-leaf-net",
+ "faber-leaf-routes",
+ "libc",
+]
+
+[[package]]
+name = "faber-leaf-core"
+version = "0.1.0"
+dependencies = [
+ "faber-channel-wire",
+ "faber-leaf-routes",
+ "libc",
+]
+
+[[package]]
+name = "faber-leaf-db"
+version = "0.1.0"
+dependencies = [
+ "faber-leaf-core",
+ "rusqlite",
+]
+
+[[package]]
+name = "faber-leaf-net"
+version = "0.1.0"
+dependencies = [
+ "faber-channel-wire",
+ "faber-leaf-core",
+ "faber-leaf-routes",
  "httparse",
  "libc",
- "rusqlite",
  "rustls",
  "rustls-native-certs",
  "rustls-pemfile",
  "tungstenite",
  "webpki-roots",
 ]
+
+[[package]]
+name = "faber-leaf-routes"
+version = "0.1.0"
 
 [[package]]
 name = "faber-lir-bridge"
@@ -857,10 +991,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "faber-package"
+version = "1.46.0"
+dependencies = [
+ "clap",
+ "faber-emitter-protocol",
+ "faber-host-clif",
+ "faber-leaf-core",
+ "faber-leaf-net",
+ "faber-stdlib-bundle",
+ "flate2",
+ "handroll",
+ "libc",
+ "postcard",
+ "proba",
+ "radix",
+ "radix-codegen-shared",
+ "radix-hir-fhir",
+ "radix-kir",
+ "radix-kir-lower",
+ "radix-lir",
+ "radix-locale",
+ "radix-mir",
+ "radix-mir-clif",
+ "radix-mir-fmir",
+ "radix-mir-values",
+ "radix-program",
+ "radix-runtime-contract",
+ "radix-sexp",
+ "radix-types",
+ "semver",
+ "serde",
+ "serde_json",
+ "tar",
+ "tempfile",
+ "toml",
+ "zip",
+]
+
+[[package]]
 name = "faber-rt-rust"
 version = "0.1.0"
 dependencies = [
  "faber-leaf",
+ "faber-rt-rust-base",
  "libm",
  "rayon",
  "regex",
@@ -868,8 +1042,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "faber-rt-rust-base"
+version = "0.1.0"
+
+[[package]]
 name = "faber-rt-v1-core"
 version = "0.1.0"
+
+[[package]]
+name = "faber-stdlib-bundle"
+version = "1.46.0"
+dependencies = [
+ "flate2",
+ "handroll",
+ "postcard",
+ "radix-locale",
+ "radix-module",
+ "radix-program-core",
+ "zstd",
+]
 
 [[package]]
 name = "fallible-iterator"
@@ -1355,7 +1546,9 @@ dependencies = [
 name = "proba"
 version = "0.1.0"
 dependencies = [
- "radix",
+ "radix-hir",
+ "radix-lexer",
+ "radix-syntax",
 ]
 
 [[package]]
@@ -1402,9 +1595,13 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 name = "radix"
 version = "0.84.0"
 dependencies = [
+ "radix-browser-compute",
+ "radix-format",
  "radix-kir",
  "radix-module",
  "radix-program",
+ "radix-program-mir",
+ "radix-services",
 ]
 
 [[package]]
@@ -1431,7 +1628,8 @@ dependencies = [
  "radix-codegen-shared",
  "radix-hir",
  "radix-lexer",
- "radix-mir",
+ "radix-mir-core",
+ "radix-mir-validate",
  "radix-types",
 ]
 
@@ -1445,6 +1643,15 @@ dependencies = [
  "radix-lexer",
  "radix-sexp",
  "radix-types",
+]
+
+[[package]]
+name = "radix-browser-compute"
+version = "0.1.0"
+dependencies = [
+ "radix-diagnostics",
+ "serde_json",
+ "wasmparser",
 ]
 
 [[package]]
@@ -1535,6 +1742,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "radix-format"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-lexer",
+ "radix-module",
+ "radix-parser",
+ "radix-syntax",
+ "radix-types",
+]
+
+[[package]]
 name = "radix-hir"
 version = "0.84.0"
 dependencies = [
@@ -1556,7 +1777,7 @@ dependencies = [
  "radix-hir",
  "radix-intrinsics",
  "radix-lexer",
- "radix-semantic",
+ "radix-locale",
  "radix-syntax",
  "radix-types",
  "unicode-width 0.2.2",
@@ -1584,6 +1805,7 @@ name = "radix-ide"
 version = "0.84.0"
 dependencies = [
  "radix-module",
+ "radix-services",
 ]
 
 [[package]]
@@ -1596,14 +1818,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "radix-ir-cache"
+version = "0.1.0"
+dependencies = [
+ "handroll",
+ "postcard",
+ "radix-hir-fhir",
+ "radix-mir",
+ "radix-mir-lower",
+ "radix-module",
+ "radix-program-core",
+ "radix-semantic-core",
+ "radix-services",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "zstd",
+]
+
+[[package]]
 name = "radix-kir"
 version = "0.84.0"
 dependencies = [
  "radix-syntax",
- "radix-types",
  "serde",
  "serde_json",
  "stacker",
+]
+
+[[package]]
+name = "radix-kir-builders"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-kir",
+ "radix-lexer",
+ "radix-mir-abi",
+ "radix-mir-core",
+ "radix-types",
+ "serde",
 ]
 
 [[package]]
@@ -1614,10 +1869,24 @@ dependencies = [
  "cranelift-frontend",
  "cranelift-jit",
  "cranelift-module",
- "cranelift-native",
  "radix-clif-shared",
  "radix-kir",
  "radix-kir-math",
+ "radix-types",
+]
+
+[[package]]
+name = "radix-kir-lane"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-kir",
+ "radix-kir-builders",
+ "radix-kir-plan",
+ "radix-lexer",
+ "radix-mir",
  "radix-types",
 ]
 
@@ -1629,6 +1898,9 @@ dependencies = [
  "radix-diagnostics",
  "radix-hir",
  "radix-kir",
+ "radix-kir-builders",
+ "radix-kir-lane",
+ "radix-kir-plan",
  "radix-lexer",
  "radix-mir",
  "radix-types",
@@ -1638,6 +1910,21 @@ dependencies = [
 [[package]]
 name = "radix-kir-math"
 version = "0.84.0"
+
+[[package]]
+name = "radix-kir-plan"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-kir",
+ "radix-kir-builders",
+ "radix-lexer",
+ "radix-mir",
+ "radix-types",
+ "serde",
+]
 
 [[package]]
 name = "radix-lexer"
@@ -1667,9 +1954,27 @@ dependencies = [
  "radix-hir",
  "radix-lexer",
  "radix-lir",
- "radix-mir",
+ "radix-mir-core",
+ "radix-mir-validate",
  "radix-runtime-contract",
  "radix-types",
+]
+
+[[package]]
+name = "radix-locale"
+version = "0.84.0"
+dependencies = [
+ "postcard",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-intrinsics",
+ "radix-lexer",
+ "radix-runtime-contract",
+ "radix-syntax",
+ "radix-types",
+ "serde",
+ "toml",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -1700,6 +2005,9 @@ dependencies = [
  "handroll",
  "radix-hir",
  "radix-lexer",
+ "radix-mir-abi",
+ "radix-mir-core",
+ "radix-mir-validate",
  "radix-runtime-contract",
  "radix-sexp",
  "radix-types",
@@ -1707,7 +2015,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "radix-mir-abi"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-hir",
+ "radix-lexer",
+ "radix-mir-core",
+ "radix-runtime-contract",
+ "radix-types",
+ "serde",
+]
+
+[[package]]
 name = "radix-mir-clif"
+version = "0.84.0"
+dependencies = [
+ "cranelift-codegen",
+ "cranelift-frontend",
+ "cranelift-module",
+ "cranelift-native",
+ "cranelift-object",
+ "radix-mir-clif-abi",
+ "radix-mir-clif-kernel",
+ "radix-mir-clif-lower",
+]
+
+[[package]]
+name = "radix-mir-clif-abi"
+version = "0.84.0"
+dependencies = [
+ "cranelift-codegen",
+ "cranelift-frontend",
+ "handroll",
+ "radix-hir",
+ "radix-lexer",
+ "radix-mir-core",
+ "radix-types",
+]
+
+[[package]]
+name = "radix-mir-clif-kernel"
 version = "0.84.0"
 dependencies = [
  "cranelift-codegen",
@@ -1719,13 +2067,51 @@ dependencies = [
  "handroll",
  "radix-clif-shared",
  "radix-hir",
- "radix-kir",
  "radix-kir-math",
  "radix-lexer",
- "radix-mir",
+ "radix-mir-abi",
+ "radix-mir-clif-abi",
+ "radix-mir-core",
+ "radix-mir-validate",
  "radix-runtime-contract",
  "radix-types",
  "target-lexicon",
+]
+
+[[package]]
+name = "radix-mir-clif-lower"
+version = "0.84.0"
+dependencies = [
+ "cranelift-codegen",
+ "cranelift-frontend",
+ "cranelift-jit",
+ "cranelift-module",
+ "cranelift-native",
+ "cranelift-object",
+ "handroll",
+ "radix-clif-shared",
+ "radix-hir",
+ "radix-kir-math",
+ "radix-lexer",
+ "radix-mir-abi",
+ "radix-mir-clif-abi",
+ "radix-mir-core",
+ "radix-mir-validate",
+ "radix-runtime-contract",
+ "radix-types",
+ "target-lexicon",
+]
+
+[[package]]
+name = "radix-mir-core"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-hir",
+ "radix-lexer",
+ "radix-runtime-contract",
+ "radix-types",
+ "serde",
 ]
 
 [[package]]
@@ -1735,8 +2121,9 @@ dependencies = [
  "handroll",
  "postcard",
  "radix-kir",
- "radix-kir-lower",
- "radix-mir",
+ "radix-kir-plan",
+ "radix-mir-abi",
+ "radix-mir-core",
  "radix-types",
  "serde",
  "serde_json",
@@ -1754,9 +2141,23 @@ dependencies = [
  "radix-lexer",
  "radix-mir",
  "radix-runtime-contract",
- "radix-semantic",
+ "radix-semantic-core",
+ "radix-semantic-facts",
  "radix-syntax",
  "radix-target",
+ "radix-types",
+]
+
+[[package]]
+name = "radix-mir-validate"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-hir",
+ "radix-lexer",
+ "radix-mir-abi",
+ "radix-mir-core",
+ "radix-runtime-contract",
  "radix-types",
 ]
 
@@ -1769,7 +2170,7 @@ dependencies = [
  "radix-codegen-shared",
  "radix-hir",
  "radix-lexer",
- "radix-mir",
+ "radix-mir-core",
  "radix-runtime-contract",
  "radix-types",
  "regex",
@@ -1781,7 +2182,7 @@ name = "radix-module"
 version = "0.84.0"
 dependencies = [
  "ariadne",
- "faber-leaf",
+ "faber-leaf-routes",
  "handroll",
  "libc",
  "postcard",
@@ -1795,7 +2196,7 @@ dependencies = [
  "radix-hir-fhir",
  "radix-intrinsics",
  "radix-kir",
- "radix-kir-lower",
+ "radix-kir-plan",
  "radix-lexer",
  "radix-lir",
  "radix-lir-lower",
@@ -1806,16 +2207,12 @@ dependencies = [
  "radix-parser",
  "radix-runtime-contract",
  "radix-semantic",
- "radix-sexp",
  "radix-syntax",
  "radix-target",
  "radix-types",
  "serde",
  "serde_json",
  "toml",
- "unicode-ident",
- "unicode-normalization",
- "wait-timeout",
 ]
 
 [[package]]
@@ -1833,24 +2230,63 @@ dependencies = [
 name = "radix-program"
 version = "0.1.0"
 dependencies = [
- "faber-leaf",
+ "faber-leaf-routes",
  "handroll",
  "postcard",
  "radix-codegen-shared",
  "radix-hir-fhir",
+ "radix-ir-cache",
+ "radix-module",
+ "radix-program-core",
+ "radix-semantic",
+ "radix-services",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
+name = "radix-program-core"
+version = "0.1.0"
+dependencies = [
+ "handroll",
+ "postcard",
+ "radix-codegen-shared",
+ "radix-hir-fhir",
+ "radix-locale",
+ "radix-mir",
+ "radix-mir-lower",
+ "radix-module",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "toml",
+ "zstd",
+]
+
+[[package]]
+name = "radix-program-mir"
+version = "0.1.0"
+dependencies = [
+ "handroll",
+ "postcard",
+ "radix-codegen-shared",
+ "radix-ir-cache",
  "radix-mir",
  "radix-mir-clif",
  "radix-mir-fmir",
  "radix-mir-lower",
  "radix-mir-values",
  "radix-module",
+ "radix-program",
+ "radix-program-core",
  "radix-semantic",
+ "radix-services",
  "radix-types",
  "serde",
  "serde_json",
  "toml",
- "wasmparser",
- "zstd",
 ]
 
 [[package]]
@@ -1862,22 +2298,185 @@ name = "radix-semantic"
 version = "0.84.0"
 dependencies = [
  "handroll",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-intrinsics",
+ "radix-lexer",
+ "radix-locale",
+ "radix-semantic-borrow",
+ "radix-semantic-catalog",
+ "radix-semantic-core",
+ "radix-semantic-facts",
+ "radix-semantic-kernel",
+ "radix-semantic-lower",
+ "radix-semantic-passes",
+ "radix-semantic-typecheck",
+ "radix-syntax",
+ "radix-target",
+ "radix-types",
+ "serde_json",
+]
+
+[[package]]
+name = "radix-semantic-borrow"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-intrinsics",
+ "radix-lexer",
+ "radix-semantic-core",
+ "radix-semantic-facts",
+ "radix-syntax",
+ "radix-types",
+]
+
+[[package]]
+name = "radix-semantic-catalog"
+version = "0.84.0"
+dependencies = [
+ "radix-diagnostics",
+ "radix-lexer",
+ "radix-types",
+]
+
+[[package]]
+name = "radix-semantic-core"
+version = "0.84.0"
+dependencies = [
+ "handroll",
  "postcard",
  "radix-diagnostics",
  "radix-hir",
- "radix-hir-fhir",
  "radix-intrinsics",
  "radix-lexer",
- "radix-parser",
+ "radix-locale",
  "radix-runtime-contract",
- "radix-sexp",
+ "radix-semantic-catalog",
  "radix-syntax",
  "radix-target",
  "radix-types",
  "serde",
  "serde_json",
- "toml",
  "unicode-normalization",
+]
+
+[[package]]
+name = "radix-semantic-facts"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "postcard",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-intrinsics",
+ "radix-lexer",
+ "radix-runtime-contract",
+ "radix-semantic-core",
+ "radix-syntax",
+ "radix-target",
+ "radix-types",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "radix-semantic-kernel"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-intrinsics",
+ "radix-lexer",
+ "radix-locale",
+ "radix-runtime-contract",
+ "radix-semantic-core",
+ "radix-semantic-facts",
+ "radix-syntax",
+ "radix-target",
+ "radix-types",
+]
+
+[[package]]
+name = "radix-semantic-lower"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-intrinsics",
+ "radix-lexer",
+ "radix-locale",
+ "radix-runtime-contract",
+ "radix-semantic-core",
+ "radix-syntax",
+ "radix-target",
+ "radix-types",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "radix-semantic-passes"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-intrinsics",
+ "radix-lexer",
+ "radix-locale",
+ "radix-runtime-contract",
+ "radix-semantic-core",
+ "radix-semantic-kernel",
+ "radix-semantic-lower",
+ "radix-syntax",
+ "radix-target",
+ "radix-types",
+]
+
+[[package]]
+name = "radix-semantic-typecheck"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-intrinsics",
+ "radix-lexer",
+ "radix-locale",
+ "radix-runtime-contract",
+ "radix-semantic-core",
+ "radix-syntax",
+ "radix-target",
+ "radix-types",
+ "serde_json",
+]
+
+[[package]]
+name = "radix-services"
+version = "0.84.0"
+dependencies = [
+ "faber-leaf-routes",
+ "handroll",
+ "postcard",
+ "radix-diagnostics",
+ "radix-format",
+ "radix-hir",
+ "radix-hir-fhir",
+ "radix-lexer",
+ "radix-lir",
+ "radix-lir-lower",
+ "radix-mir",
+ "radix-module",
+ "radix-parser",
+ "radix-semantic",
+ "radix-syntax",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]
@@ -1906,7 +2505,7 @@ dependencies = [
 name = "radix-target-fab"
 version = "0.84.0"
 dependencies = [
- "faber-rt-rust",
+ "faber-rt-rust-base",
 ]
 
 [[package]]
@@ -2419,7 +3018,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -2628,15 +3227,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
-name = "wait-timeout"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09ac3b126d3914f9849036f826e054cbabdc8519970b8998ddaf3b5bd3c65f11"
-dependencies = [
- "libc",
-]
-
-[[package]]
 name = "wasi"
 version = "0.11.1+wasi-snapshot-preview1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2705,6 +3295,15 @@ name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
+dependencies = [
+ "windows-targets",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.59.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
  "windows-targets",
 ]

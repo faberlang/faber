@@ -664,7 +664,7 @@ fn compute_deps_cache_key_with_version(
         hasher.update(rt.to_string_lossy().as_bytes());
         hasher.update(b"\0");
         hash_tree_into(&mut hasher, rt)?;
-        // Also hash sibling `faber-leaf` crate if present in extracted/workspace layout.
+        // Also hash sibling `faber-leaf` crate and its leaf subcrates if present in extracted/workspace layout.
         if let Ok(manifest) = fs::read_to_string(rt.join("Cargo.toml")) {
             for line in manifest.lines() {
                 if let Some(rest) = line.split("path = \"").nth(1)
@@ -673,6 +673,22 @@ fn compute_deps_cache_key_with_version(
                     let dep_dir = rt.join(rel);
                     if dep_dir.is_dir() {
                         hash_tree_into(&mut hasher, &dep_dir)?;
+                        if dep_dir.file_name().is_some_and(|name| name == "faber-leaf")
+                            && let Some(crates_dir) = dep_dir.parent()
+                        {
+                            for sibling in [
+                                "faber-leaf-core",
+                                "faber-leaf-db",
+                                "faber-leaf-net",
+                                "faber-leaf-routes",
+                                "faber-channel-wire",
+                            ] {
+                                let sibling_dir = crates_dir.join(sibling);
+                                if sibling_dir.is_dir() {
+                                    hash_tree_into(&mut hasher, &sibling_dir)?;
+                                }
+                            }
+                        }
                     }
                 }
             }

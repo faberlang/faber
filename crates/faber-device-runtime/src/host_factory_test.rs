@@ -673,7 +673,7 @@ fn partitions_on_a_gpu_selection_fail_closed() {
 #[test]
 fn capability_provider_preserves_discovery_and_admission_facts() {
     use crate::capability_provider::{self, BackendSample, CapabilitySample};
-    use faber_leaf::machine_capability::CapabilityBackend;
+    use faber_leaf_core::machine_capability::CapabilityBackend;
     let snapshot = metal_snapshot_with_health(
         Some("fake"),
         DeviceHealth::Degraded("hot".into()),
@@ -738,7 +738,7 @@ fn capability_provider_preserves_discovery_and_admission_facts() {
 
 #[test]
 fn admit_opened_retains_capability_provider_from_opened_session() {
-    use faber_leaf::machine_capability::CapabilityBackend;
+    use faber_leaf_core::machine_capability::CapabilityBackend;
 
     let snapshot = metal_snapshot_with_health(
         Some("admitted-metal"),
@@ -798,7 +798,7 @@ fn admit_opened_retains_capability_provider_from_opened_session() {
 #[test]
 fn admitted_identities_excludes_worker_endpoint_partitions() {
     use crate::capability_provider;
-    use faber_leaf::machine_capability::CapabilityBackend;
+    use faber_leaf_core::machine_capability::CapabilityBackend;
     use radix_device_core::cluster_plan::{WorkerId, WorkerIdentity, WorkerIncarnation};
     use radix_device_core::partition::WorkerEndpointBinding;
 
@@ -927,7 +927,7 @@ fn admitted_identities_excludes_worker_endpoint_partitions() {
 #[test]
 fn capability_provider_discover_handles_success_and_probe_failure() {
     use crate::capability_provider;
-    use faber_leaf::machine_capability::CapabilityBackend;
+    use faber_leaf_core::machine_capability::CapabilityBackend;
 
     let mut registry = registry_with_fake_metal(metal_snapshot_with_health(
         Some("fake-metal"),

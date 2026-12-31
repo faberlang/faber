@@ -22,34 +22,13 @@
 //! leaves use process-global storage, so hosts must quiesce work before [`reset_execution_state`]
 //! and must not treat separate executions as isolated merely because they have separate callers.
 
-mod error;
-mod sha256;
-mod tls_roots;
-mod value;
-
-/// Non-blocking cross-process Unix-domain multiplexed channels for `channel:*`.
-pub mod channel;
 /// Wall/process clocks and blocking sleep for `tempus:*`; civil datetime logic lives in Norma.
 pub mod clock;
-/// SQLite sessions, prepared statements, transactions, and structured database faults for `db:*`.
-pub mod db;
-/// Generic monotonic min-heap deadline scheduler shared by native reactors.
-pub(crate) mod deadline_heap;
-/// Seedable random draws and OS-backed bytes/UUIDs for `aleator:*`.
-pub mod entropy;
 /// Filesystem and lexical path operations for `solum:*`, including owned file readers.
 pub mod fs;
 mod fs_lock;
-/// HTTP/1.1 client/server resources for `http:*` and the Rust-only binary download API.
-pub mod http;
-/// Non-blocking HTTP/1.1 codec, WebSocket framer, slab/timer, and Unix socket/TLS primitives.
-pub(crate) mod http_reactor;
 /// Host snapshots for `machina:specimen`: cached replay or wait-bounded macOS collection.
 pub mod machine;
-/// Host-installed device capability provider and neutral carrier.
-pub mod machine_capability;
-/// Autonomous OSPF-lite Link-State + zero-copy multi-hop routing mesh for `mesh:*`.
-pub mod mesh;
 /// Owner-thread multiplexer binding mixed leaf readiness sources onto one [`readiness::WaitSet`].
 pub mod mixed_wait;
 /// Child processes, environment reads, working directory, and program argv for `processus:*`.
@@ -57,31 +36,30 @@ pub mod mixed_wait;
 pub mod process;
 /// Non-blocking `kqueue`/`epoll` supervised child-process pool backing `faber:process/pool_*`.
 pub(crate) mod process_pool;
-/// Shared Unix command-queue wakeup, drain/recheck, and shutdown coordination over reactors.
-pub(crate) mod reactor_wake;
-/// Cancellable source readiness subscriptions, wait sets, and lock-safe wake batches.
-pub mod readiness;
-/// Owner-local generational registration table with an intrusive deduplicated FIFO ready queue.
-pub(crate) mod ready_queue;
 /// Console byte/text I/O, terminal size/raw/key controls, and terminal/EOF probes for
 /// `consolum:*`, not the `print` statement.
 pub mod stdio;
-/// Blocking TCP/TLS listeners and streams for `caelum:*`.
-pub mod tcp;
-/// WebSocket connection/framing routes, including upgrades of accepted HTTP request streams.
-pub mod websocket;
 
 /// Composable, independently referenceable per-family service descriptors and registry.
 pub mod registry;
 
-/// Error identities and structured failure records, defined in the internal `error` module.
-/// `FsError` and `FsErrorKind` are compatibility aliases for the shared leaf error types.
-pub use error::{FsError, FsErrorKind, LeafError, LeafErrorKind};
 /// Re-exported `FCH1` binary framing and OSPF-lite routing codecs for synchronous single-threaded peers.
 pub use faber_channel_wire;
-/// Owned positional input and result carriers, defined in the internal `value` module.
-/// Runtime adapters translate these carriers; the crate does not borrow their runtime containers.
-pub use value::{Arg, Reply};
+/// Core error, value, entropy, capability, and readiness exports shared across leaf subcrates.
+pub use faber_leaf_core::{
+    Arg, FsError, FsErrorKind, LeafError, LeafErrorKind, Reply, entropy, machine_capability,
+    readiness,
+};
+#[allow(unused_imports)]
+pub(crate) use faber_leaf_core::{
+    deadline_heap, error, reactor_wake, ready_queue, sha256, test_support, value,
+};
+/// SQLite sessions, prepared statements, transactions, and structured database faults for `db:*`.
+pub use faber_leaf_db as db;
+#[allow(unused_imports)]
+pub(crate) use faber_leaf_net::http_reactor;
+/// Network, TLS, HTTP/1.1, WebSocket, channel, and mesh leaf families.
+pub use faber_leaf_net::{channel, http, mesh, tcp, websocket};
 
 /// Map a canonical `faber:<family>/<op>` built-in leaf route onto its internal leaf spelling,
 /// leaving legacy `<prefix>:<op>` and unrecognized routes unchanged.
@@ -147,15 +125,12 @@ pub fn serve_external_fallback(route: &str, args: &[Arg]) -> Option<Result<Reply
 }
 
 #[cfg(test)]
-mod test_support;
-
-#[cfg(test)]
 #[path = "lib_test.rs"]
 mod tests;
 
 /// Serializes tests that mutate shared process-global leaf state.
 #[cfg(test)]
-pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) use faber_leaf_core::TEST_LOCK;
 
 /// Reset the listed stateful leaves between executions after all active work is quiescent.
 ///

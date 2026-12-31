@@ -752,7 +752,7 @@ pub trait RegistryTransport {
     fn fetch_bytes(&mut self, url: &str) -> Result<Vec<u8>, FetchError>;
 }
 
-/// Default live transport using `faber_leaf::http::fetch` (plus local paths for mirror directories).
+/// Default live transport using `faber_leaf_net::http::fetch` (plus local paths for mirror directories).
 #[derive(Debug, Default)]
 pub struct LiveTransport;
 
@@ -764,13 +764,13 @@ impl LiveTransport {
     }
 }
 
-/// Format a failure from [`faber_leaf::http::fetch`] for CLI and registry diagnostics.
+/// Format a failure from [`faber_leaf_net::http::fetch`] for CLI and registry diagnostics.
 ///
 /// Pre-head failures keep `cannot reach {url}: ...`, while a declared-length response body that
 /// closed early is reported as an interrupted download so callers know the server was reached.
 #[must_use]
-pub fn format_fetch_error(url: &str, err: &faber_leaf::LeafError) -> String {
-    if err.route() == faber_leaf::http::TRUNCATED_BODY_ROUTE {
+pub fn format_fetch_error(url: &str, err: &faber_leaf_core::LeafError) -> String {
+    if err.route() == faber_leaf_net::http::TRUNCATED_BODY_ROUTE {
         format!("download interrupted from {url}: {err}")
     } else {
         format!("cannot reach {url}: {err}")
@@ -801,7 +801,7 @@ impl RegistryTransport for LiveTransport {
                 headers.push(("Authorization".to_owned(), format!("Bearer {token}")));
             }
         }
-        let response = faber_leaf::http::fetch(url, &headers, MAX_DOWNLOAD_BYTES)
+        let response = faber_leaf_net::http::fetch(url, &headers, MAX_DOWNLOAD_BYTES)
             .map_err(|err| FetchError::Failed(format_fetch_error(url, &err)))?;
         if response.body.len() > MAX_DOWNLOAD_BYTES {
             return Err(FetchError::Failed(format!(

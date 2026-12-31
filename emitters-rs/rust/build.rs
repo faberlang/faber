@@ -55,40 +55,29 @@ fn main() {
         leaf.join("Cargo.toml"),
     ));
 
-    let leaf_routes = root.join("../../crates/faber-leaf-routes");
-    println!(
-        "cargo:rerun-if-changed={}",
-        leaf_routes.join("Cargo.toml").display()
-    );
-    println!(
-        "cargo:rerun-if-changed={}",
-        leaf_routes.join("src").display()
-    );
-    collect(
-        &leaf_routes.join("src"),
-        "crates/faber-leaf-routes/src",
-        &mut entries,
-    );
-    entries.push((
-        "crates/faber-leaf-routes/Cargo.toml".to_owned(),
-        leaf_routes.join("Cargo.toml"),
-    ));
-
-    let wire = root.join("../../crates/faber-channel-wire");
-    println!(
-        "cargo:rerun-if-changed={}",
-        wire.join("Cargo.toml").display()
-    );
-    println!("cargo:rerun-if-changed={}", wire.join("src").display());
-    collect(
-        &wire.join("src"),
-        "crates/faber-channel-wire/src",
-        &mut entries,
-    );
-    entries.push((
-        "crates/faber-channel-wire/Cargo.toml".to_owned(),
-        wire.join("Cargo.toml"),
-    ));
+    for sibling in [
+        "faber-leaf-core",
+        "faber-leaf-db",
+        "faber-leaf-net",
+        "faber-leaf-routes",
+        "faber-channel-wire",
+    ] {
+        let dir = root.join("../../crates").join(sibling);
+        println!(
+            "cargo:rerun-if-changed={}",
+            dir.join("Cargo.toml").display()
+        );
+        println!("cargo:rerun-if-changed={}", dir.join("src").display());
+        collect(
+            &dir.join("src"),
+            &format!("crates/{sibling}/src"),
+            &mut entries,
+        );
+        entries.push((
+            format!("crates/{sibling}/Cargo.toml"),
+            dir.join("Cargo.toml"),
+        ));
+    }
 
     let manifest = out_dir.join("runtime-Cargo.toml");
     write(&manifest, &path_dependency_manifest(&root));

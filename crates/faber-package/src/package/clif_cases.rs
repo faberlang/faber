@@ -100,7 +100,7 @@ pub fn run_image_with_capability_provider_or_refuse(
     emit: impl FnOnce() -> Result<
         (
             radix_mir_clif::JitProgram,
-            Option<faber_leaf::machine_capability::CapabilityProvider>,
+            Option<faber_leaf_core::machine_capability::CapabilityProvider>,
         ),
         String,
     >,
@@ -154,7 +154,10 @@ pub unsafe fn run_precompiled_or_refuse(
 /// Same safety contract as [`run_precompiled_or_refuse`].
 pub unsafe fn run_precompiled_with_capability_provider_or_refuse(
     entry: unsafe extern "C" fn(*const std::ffi::c_void) -> i32,
-    setup: impl FnOnce() -> Result<Option<faber_leaf::machine_capability::CapabilityProvider>, String>,
+    setup: impl FnOnce() -> Result<
+        Option<faber_leaf_core::machine_capability::CapabilityProvider>,
+        String,
+    >,
 ) -> std::convert::Infallible {
     let prepared = std::panic::catch_unwind(std::panic::AssertUnwindSafe(setup));
     let capability_provider = match prepared {
