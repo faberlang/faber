@@ -7,7 +7,6 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 faber-leaf-routes = { path = "../faber-leaf-routes" }
-radix-ir-cache = { path = "../radix-ir-cache", default-features = false }
 # Private compiler workspace (local org layout). Not published with this crate.
 # radix-program sits above the radix facade and composes its existing
 # single-unit analysis/codegen — never a second pipeline (package-api.md §5).
@@ -45,6 +44,7 @@ tempfile = { version = "3", optional = true }
 
 [dev-dependencies]
 zstd = { version = "0.13", default-features = false }
+radix-ir-cache = { path = "../radix-ir-cache", default-features = false, features = ["hir-fhir", "package-mir", "device"] }
 radix-browser-compute = { path = "../radix-browser-compute" }
 radix-format = { path = "../radix-format" }
 radix-hir = { path = "../radix-hir" }
@@ -93,15 +93,14 @@ full-targets = [
 package-mir = [
     "radix-module/mir-core",
     "radix-program-core/package-mir",
-    "radix-ir-cache/package-mir",
     "radix-services/mir-core",
 ]
 hir-faber = ["radix-module/hir-faber", "radix-program-core/hir-faber", "radix-services/hir-faber"]
-hir-fhir = ["radix-module/hir-fhir", "radix-program-core/hir-fhir", "radix-ir-cache/hir-fhir", "radix-services/hir-fhir", "dep:radix-hir-fhir"]
+hir-fhir = ["radix-module/hir-fhir", "radix-program-core/hir-fhir", "radix-services/hir-fhir", "dep:radix-hir-fhir"]
 mir-fmir = ["package-mir", "radix-module/mir-fmir", "radix-services/mir-fmir"]
 mir-metal = ["radix-module/mir-metal", "radix-services/mir-metal"]
 mir-clif = ["package-mir", "radix-module/mir-clif", "radix-program-core/mir-clif", "radix-services/mir-clif"]
-device = ["package-mir", "radix-module/device", "radix-ir-cache/device", "radix-services/device"]
+device = ["package-mir", "radix-module/device", "radix-services/device"]
 
 [lints]
 workspace = true

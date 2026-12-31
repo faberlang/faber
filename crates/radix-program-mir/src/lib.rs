@@ -37,13 +37,23 @@ pub fn install_deferred_evaluator() {
     );
 }
 
+#[cfg(not(test))]
+pub(crate) use radix_ir_cache::ir_cache;
+#[cfg(not(test))]
+pub(crate) use radix_program::analyze;
+#[cfg(test)]
+pub(crate) mod analyze {
+    pub use radix_program::analyze::*;
+    pub use radix_program_cache::analyze_frontend_skip::*;
+}
 #[cfg(test)]
 pub(crate) use radix_program::dependency_closure;
 pub(crate) use radix_program::{
-    LibraryImportBinding, analyze, discovery, import_graph, ir_cache, library,
-    package_diagnostic_error, paths, praefixum_imports, qualify, route_table, specialize_support,
-    stdlib_bundle,
+    LibraryImportBinding, discovery, import_graph, library, package_diagnostic_error, paths,
+    praefixum_imports, qualify, route_table, specialize_support, stdlib_bundle,
 };
+#[cfg(test)]
+pub(crate) use radix_program_cache::ir_cache;
 
 #[cfg(test)]
 pub(crate) mod test_support;

@@ -62,6 +62,7 @@ members = [
     "crates/radix-program-core",
     "crates/radix-ir-cache",
     "crates/radix-program",
+    "crates/radix-program-cache",
     "crates/radix-program-mir",
     # Proba runner/support leaf: a default member through faber's `run` feature.
     "crates/proba",
@@ -208,6 +209,7 @@ default-members = [
     "crates/radix-program-core",
     "crates/radix-ir-cache",
     "crates/radix-program",
+    "crates/radix-program-cache",
     "crates/radix-program-mir",
     "crates/proba",
     "crates/radix-parser",
@@ -339,6 +341,9 @@ opt-level = 1
 opt-level = 1
 
 [profile.dev.package.radix-program]
+opt-level = 1
+
+[profile.dev.package.radix-program-cache]
 opt-level = 1
 
 [profile.dev.package.radix-program-mir]

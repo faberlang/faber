@@ -2063,6 +2063,7 @@ dependencies = [
  "radix-kir",
  "radix-module",
  "radix-program",
+ "radix-program-cache",
  "radix-program-mir",
  "radix-services",
 ]
@@ -2624,6 +2625,7 @@ dependencies = [
  "radix-ide",
  "radix-module",
  "radix-program",
+ "radix-program-cache",
  "serde",
  "serde_json",
 ]
@@ -2953,6 +2955,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "radix-program-cache"
+version = "0.1.0"
+dependencies = [
+ "faber",
+ "faber-leaf-routes",
+ "handroll",
+ "postcard",
+ "radix-codegen-shared",
+ "radix-hir",
+ "radix-hir-fhir",
+ "radix-ir-cache",
+ "radix-kir",
+ "radix-kir-lower",
+ "radix-mir",
+ "radix-mir-clif",
+ "radix-mir-fmir",
+ "radix-mir-lower",
+ "radix-module",
+ "radix-program",
+ "radix-program-core",
+ "radix-program-mir",
+ "radix-semantic",
+ "radix-services",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "zstd",
+]
+
+[[package]]
 name = "radix-program-core"
 version = "0.1.0"
 dependencies = [
@@ -2994,6 +3028,7 @@ dependencies = [
  "radix-mir-values",
  "radix-module",
  "radix-program",
+ "radix-program-cache",
  "radix-program-core",
  "radix-semantic",
  "radix-services",

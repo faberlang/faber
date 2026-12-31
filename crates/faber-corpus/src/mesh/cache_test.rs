@@ -1,7 +1,7 @@
 use super::*;
 use faber_cli_core::package;
 use radix::module::driver::DiagnosticPolicy;
-use radix_program::ir_cache::{ENVELOPE_HEADER_LEN, ENVELOPE_MAGIC};
+use radix::program::ir_cache::{ENVELOPE_HEADER_LEN, ENVELOPE_MAGIC};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;

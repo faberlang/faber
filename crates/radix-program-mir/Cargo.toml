@@ -36,6 +36,7 @@ radix-kir-lower = { path = "../radix-kir-lower" }
 radix-kir-oracle = { path = "../radix-kir-oracle" }
 radix-format = { path = "../radix-format" }
 radix-program = { path = "../radix-program", features = ["full-targets", "test-support"] }
+radix-program-cache = { path = "../radix-program-cache", features = ["full-targets"] }
 tempfile = "3"
 zstd = { version = "0.13", default-features = false }
 

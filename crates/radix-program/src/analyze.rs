@@ -49,19 +49,12 @@ use module_graph::ModuleGraphBuilder;
 pub use module_graph::{
     ModuleGraph, SourceClosureEdge, SourceClosureEdgeKind, SourceClosureInventory,
 };
-#[path = "analyze_frontend_skip.rs"]
-mod analyze_frontend_skip;
+#[path = "analyze_preflight.rs"]
+mod analyze_preflight;
 /// Opt-in thread-local counters for package analysis phases.
 pub use radix_program_core::analyze_phase_counts as phase_counts;
 
-#[cfg(feature = "hir-fhir")]
-pub use analyze_frontend_skip::analyze_package_with_frontend_skip_and_lazy_reload;
-pub use analyze_frontend_skip::{
-    CapturedFrontendSkipPackage, FrontendSkipAttempt, IncrementalPackageNode,
-    IncrementalPackageProgram, SkippedProgramNode, analyze_package_capturing_frontend_skip,
-    analyze_package_capturing_frontend_skip_and_template_deps, analyze_package_with_frontend_skip,
-    preflight_external_emitter_node,
-};
+pub use analyze_preflight::preflight_external_emitter_node;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -78,32 +71,46 @@ use std::time::{Duration, Instant};
 pub const PACKAGE_TEST_ANALYSIS_BUDGET: Duration = Duration::from_secs(30);
 
 use radix_module::diagnostics::Diagnostic;
-use radix_module::driver::ProviderUnit;
-use radix_module::driver::{
-    AnalyzeRequest, AnalyzedModule, CarriedProviderUnit, Config, ModuleImportContract,
-    PackageKernelTemplateAdmissions, ProviderUnitView, Session,
-    analyze_source_forced_with_kernel_template_admissions,
+#[doc(hidden)]
+pub use radix_module::driver::{
+    AnalyzeRequest, Config, ModuleImportContract, PackageKernelTemplateAdmissions,
     analyze_source_with_kernel_template_admissions,
 };
+use radix_module::driver::{
+    AnalyzedModule, CarriedProviderUnit, ProviderUnit, ProviderUnitView, Session,
+    analyze_source_forced_with_kernel_template_admissions,
+};
+use radix_module::file_interface::FileInterface;
 use radix_module::lexer::{Interner, Span};
+#[doc(hidden)]
+pub use radix_module::program::{program_declaration_surface, program_export_surface};
 use radix_module::program::{provider_unit_for_peeled_target, provider_unit_for_target};
-use radix_module::semantic::passes::visibility_annotation::VisibilityTier;
+#[doc(hidden)]
+pub use radix_module::semantic::passes::visibility_annotation::VisibilityTier;
 use radix_module::syntax::{ImportDecl, ImportKind, Program, StmtKind};
 
+use crate::LibraryImportBinding;
+#[doc(hidden)]
+pub use crate::PackageFile;
 use crate::discovery::{PackageSpec, discover_build_layout, discover_package};
-use crate::frontmatter::manifest_path_for_spec;
+#[doc(hidden)]
+pub use crate::frontmatter::manifest_path_for_spec;
+#[doc(hidden)]
+pub use crate::import_graph::{ImportResolution, build_mount_plan, resolve_import};
 use crate::import_graph::{
-    ImportResolution, build_mount_plan, detect_import_cycles, import_unsupported_diagnostic,
-    library_import_binding, library_import_kind_diagnostic, resolve_import,
+    detect_import_cycles, import_unsupported_diagnostic, library_import_binding,
+    library_import_kind_diagnostic,
 };
 use crate::library::{
     LibraryHomeKind, LibraryIdentityKey, LibraryInterfaceCache, LibraryResolver, LocaleLoader,
-    analysis_source_for_file, attach_library_provenance_with_links, expand_library_imports,
-    library_cached_file_interface, library_identity, library_identity_key,
+    expand_library_imports, library_cached_file_interface, library_identity, library_identity_key,
     library_interface_declaration_surface, library_interface_export_surface,
     library_interface_has_module, library_interface_source, library_module_region_name,
 };
-use crate::manifest::read_manifest;
+#[doc(hidden)]
+pub use crate::library::{analysis_source_for_file, attach_library_provenance_with_links};
+#[doc(hidden)]
+pub use crate::manifest::read_manifest;
 use crate::modules::module_segments_for_file;
 use crate::paths::normalize_path;
 use crate::source_files::{
@@ -112,8 +119,6 @@ use crate::source_files::{
 };
 use crate::test_sections::{self_import_path, self_import_source_line, test_section_unit_path};
 use crate::test_source_filter::TestSourceFilter;
-use crate::{LibraryImportBinding, PackageFile};
-use radix_module::program::{program_declaration_surface, program_export_surface};
 
 // Tests can exercise the portable error path when the driver falls back to
 // the source frontend after package discovery selected a dual document.
@@ -122,7 +127,8 @@ thread_local! {
     static FORCE_PORTABLE_SOURCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-fn resolve_scoped_deprecations(
+#[doc(hidden)]
+pub fn resolve_scoped_deprecations(
     diagnostics: &mut Vec<Diagnostic>,
     config: &Config,
     scopes: &[radix_module::semantic::ScopedPolicyDirective],
@@ -441,8 +447,9 @@ pub fn analyze_package_forced_source(
         .map(|(package, _)| package)
 }
 
+#[doc(hidden)]
 #[derive(Clone, Copy)]
-enum SourceSelection {
+pub enum SourceSelection {
     Automatic,
     Forced,
 }
@@ -450,7 +457,8 @@ enum SourceSelection {
 /// Redirect a staged inline/stdin entry's package and source roots to the caller's anchor
 /// directory so relative imports (`./helper`) resolve and contain against CWD even when CWD is
 /// read-only and the staged source lives in a temporary directory.
-pub(crate) fn apply_import_base_override(config: &Config, spec: &mut PackageSpec) {
+#[doc(hidden)]
+pub fn apply_import_base_override(config: &Config, spec: &mut PackageSpec) {
     if let Some((staged, anchor_dir)) = &config.import_base_override
         && normalize_path(staged) == spec.entry
     {
@@ -830,7 +838,7 @@ fn analyze_package_spec_retaining_library_cache_with_scope(
     selection: SourceSelection,
 ) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
     let deadline = include_proba.then(|| Instant::now() + PACKAGE_TEST_ANALYSIS_BUDGET);
-    analyze_package_spec_with_optional_skip_capture(
+    analyze_package_spec_with_observer(
         config,
         spec,
         library_resolver,
@@ -856,7 +864,7 @@ fn analyze_package_spec_with_deadline(
     seams: &AnalysisSeams,
     selection: SourceSelection,
 ) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
-    analyze_package_spec_with_optional_skip_capture(
+    analyze_package_spec_with_observer(
         config,
         spec,
         library_resolver,
@@ -870,172 +878,52 @@ fn analyze_package_spec_with_deadline(
     )
 }
 
-/// Analyze a package as [`analyze_package_retaining_library_cache`] while recording per-module
-/// linked compile-time read closures and republished folded constant facts (G1, #345).
-///
-/// The returned map contains an entry for every module that executed deferred compile-time
-/// evaluation (`praefixum` / `comptime`) and succeeded; modules that failed evaluation emit their
-/// exact diagnostics with no stale or partial manifest recorded.
-///
-/// # Errors
-///
-/// Returns the exact same diagnostics as [`analyze_package_retaining_library_cache`].
-pub fn analyze_package_capturing_comptime_reads(
-    config: &Config,
-    input: &Path,
-    seams: &AnalysisSeams,
-    root_package: &crate::ir_cache::PackageInstanceId,
-) -> Result<
-    (
-        AnalyzedProgram,
-        LibraryInterfaceCache,
-        BTreeMap<crate::ir_cache::LogicalModuleId, crate::ir_cache::ComptimeReadManifest>,
-    ),
-    Vec<Diagnostic>,
-> {
-    let config = effective_package_config(config, input, seams.locale_loader)?;
-    let mut spec = discover_package(input).map_err(|diag| vec![*diag])?;
-    apply_import_base_override(&config, &mut spec);
-    let package_root = package_root_for_input(input);
-    let library_resolver = (seams.resolver_for_package)(&config, &package_root)?;
-    let mut captured = BTreeMap::new();
-    let (program, library_cache) = analyze_package_spec_with_captures(
-        &config,
-        spec,
-        &library_resolver,
-        false,
-        None,
-        TestDiscoveryScope::PackageWide,
-        None,
-        seams,
-        SourceSelection::Automatic,
-        None,
-        false,
-        Some((root_package, &mut captured)),
-    )?;
-    Ok((program, library_cache, captured))
+/// Snapshot passed to [`AnalysisCacheObserver::on_pre_eval_comptime`] before deferred `comptime`
+/// evaluation rewrites `HirExpressionKind::Comptime` nodes in place.
+#[doc(hidden)]
+pub struct PreEvalComptimeContext<'a> {
+    pub package_root: &'a Path,
+    pub imports: &'a ModuleGraph,
+    pub deferred_nodes: &'a BTreeMap<ModuleId, AnalyzedProgramNode>,
+    pub module_id: &'a ModuleId,
+    pub analysis: &'a AnalyzedModule,
+    pub file_path: &'a Path,
+    pub is_evaluated_shadow: bool,
 }
 
-/// Analyze a package capturing both `#339` frontend-skip evidence (when eligible) and per-module
-/// G1 linked compile-time read manifests (`#345`, `#601`) in a single analysis pass.
-///
-/// # Errors
-///
-/// Returns the exact same diagnostics as [`analyze_package_retaining_library_cache`].
-pub fn analyze_package_capturing_skip_and_comptime_reads(
-    config: &Config,
-    input: &Path,
-    seams: &AnalysisSeams,
-    root_package: &crate::ir_cache::PackageInstanceId,
-) -> Result<
-    (
-        AnalyzedProgram,
-        LibraryInterfaceCache,
-        Option<CapturedFrontendSkipPackage>,
-        BTreeMap<crate::ir_cache::LogicalModuleId, crate::ir_cache::ComptimeReadManifest>,
-    ),
-    Vec<Diagnostic>,
-> {
-    let config = effective_package_config(config, input, seams.locale_loader)?;
-    let mut spec = discover_package(input).map_err(|diag| vec![*diag])?;
-    apply_import_base_override(&config, &mut spec);
-    let package_root = package_root_for_input(input);
-    let library_resolver = (seams.resolver_for_package)(&config, &package_root)?;
-    let mut captured_skip: Option<CapturedFrontendSkipPackage> = None;
-    let mut captured_comptime = BTreeMap::new();
-    let (program, library_cache) = analyze_package_spec_with_captures(
-        &config,
-        spec,
-        &library_resolver,
-        false,
-        None,
-        TestDiscoveryScope::PackageWide,
-        None,
-        seams,
-        SourceSelection::Automatic,
-        Some((root_package, &mut captured_skip)),
-        false,
-        Some((root_package, &mut captured_comptime)),
-    )?;
-    Ok((program, library_cache, captured_skip, captured_comptime))
+/// Snapshot passed to [`AnalysisCacheObserver::on_program_completed`] when a non-test analysis
+/// completes without error diagnostics.
+#[doc(hidden)]
+pub struct CompletedProgramContext<'a> {
+    pub spec: &'a PackageSpec,
+    pub package_name: Option<&'a str>,
+    pub files: &'a [PackageFile],
+    pub files_by_path: &'a BTreeMap<PathBuf, &'a PackageFile>,
+    pub export_surfaces_by_path: &'a BTreeMap<PathBuf, BTreeMap<String, VisibilityTier>>,
+    pub declaration_surfaces_by_path: &'a BTreeMap<PathBuf, BTreeMap<String, VisibilityTier>>,
+    pub imports: &'a ModuleGraph,
+    pub real_nodes: &'a BTreeMap<ModuleId, PathBuf>,
+    pub nodes: &'a BTreeMap<ModuleId, AnalyzedProgramNode>,
+    pub library_resolver: &'a LibraryResolver,
 }
 
-/// Analyze a package capturing `#339` frontend-skip evidence (admitting G2-tracked local
-/// generics/defaults/field-walks when clean), per-module G1 linked compile-time read manifests
-/// (`#345`, `#601`), and a `#346` [`crate::ir_cache::PackageTemplateDeps`] snapshot (`#602`) in a
-/// single analysis pass.
-///
-/// Fails closed: if `PackageTemplateDeps` capture fails or records any conservative miss reason,
-/// `frontend_skip` is cleared to `None` while `comptime_reads` and `template_deps` are still
-/// returned so exact-hit and comptime checks keep their full fail-closed signal.
-///
-/// # Errors
-///
-/// Returns the exact same diagnostics as [`analyze_package_retaining_library_cache`].
-pub fn analyze_package_capturing_skip_comptime_and_template_deps(
-    config: &Config,
-    input: &Path,
-    seams: &AnalysisSeams,
-    root_package: &crate::ir_cache::PackageInstanceId,
-    policy_digest: Option<crate::ir_cache::Sha256Hex>,
-) -> Result<
-    (
-        AnalyzedProgram,
-        LibraryInterfaceCache,
-        Option<CapturedFrontendSkipPackage>,
-        BTreeMap<crate::ir_cache::LogicalModuleId, crate::ir_cache::ComptimeReadManifest>,
-        Option<crate::ir_cache::PackageTemplateDeps>,
-    ),
-    Vec<Diagnostic>,
-> {
-    let config = effective_package_config(config, input, seams.locale_loader)?;
-    let mut spec = discover_package(input).map_err(|diag| vec![*diag])?;
-    apply_import_base_override(&config, &mut spec);
-    let package_root = package_root_for_input(input);
-    let library_resolver = (seams.resolver_for_package)(&config, &package_root)?;
-    let mut captured_skip: Option<CapturedFrontendSkipPackage> = None;
-    let mut captured_comptime = BTreeMap::new();
-    let (program, library_cache) = analyze_package_spec_with_captures(
-        &config,
-        spec,
-        &library_resolver,
-        false,
-        None,
-        TestDiscoveryScope::PackageWide,
-        None,
-        seams,
-        SourceSelection::Automatic,
-        Some((root_package, &mut captured_skip)),
-        true,
-        Some((root_package, &mut captured_comptime)),
-    )?;
-    let template_deps = if !program.diagnostics.iter().any(Diagnostic::is_error) {
-        crate::ir_cache::capture_template_deps_from_analyzed_program(
-            root_package.clone(),
-            &program,
-            policy_digest,
-        )
-        .ok()
-    } else {
-        None
-    };
-    let safe_for_skip = template_deps
-        .as_ref()
-        .is_some_and(|deps| !deps.has_conservative_miss());
-    if !safe_for_skip {
-        captured_skip = None;
+/// Observer seam used by `radix-program-cache` to capture comptime reads and frontend-skip
+/// evidence during a single package analysis pass without coupling `radix-program` to cache types.
+#[doc(hidden)]
+pub trait AnalysisCacheObserver {
+    fn on_pre_eval_comptime(&mut self, _ctx: PreEvalComptimeContext<'_>) {}
+    fn on_post_eval_comptime(&mut self, _file_interface: &FileInterface) {}
+    fn on_program_completed(
+        &mut self,
+        _ctx: CompletedProgramContext<'_>,
+        _library_cache: &mut LibraryInterfaceCache,
+    ) {
     }
-    Ok((
-        program,
-        library_cache,
-        captured_skip,
-        captured_comptime,
-        template_deps,
-    ))
 }
 
+#[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
-fn analyze_package_spec_with_optional_skip_capture(
+pub fn analyze_package_spec_with_observer(
     config: &Config,
     spec: PackageSpec,
     library_resolver: &LibraryResolver,
@@ -1045,80 +933,7 @@ fn analyze_package_spec_with_optional_skip_capture(
     deadline: Option<Instant>,
     seams: &AnalysisSeams,
     selection: SourceSelection,
-    capture_skip: Option<(
-        &crate::ir_cache::PackageInstanceId,
-        &mut Option<CapturedFrontendSkipPackage>,
-    )>,
-) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
-    analyze_package_spec_with_skip_mode(
-        config,
-        spec,
-        library_resolver,
-        include_proba,
-        proba_filter,
-        test_scope,
-        deadline,
-        seams,
-        selection,
-        capture_skip,
-        false,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn analyze_package_spec_with_skip_mode(
-    config: &Config,
-    spec: PackageSpec,
-    library_resolver: &LibraryResolver,
-    include_proba: bool,
-    proba_filter: Option<&TestSourceFilter>,
-    test_scope: TestDiscoveryScope,
-    deadline: Option<Instant>,
-    seams: &AnalysisSeams,
-    selection: SourceSelection,
-    capture_skip: Option<(
-        &crate::ir_cache::PackageInstanceId,
-        &mut Option<CapturedFrontendSkipPackage>,
-    )>,
-    allow_template_deps: bool,
-) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
-    analyze_package_spec_with_captures(
-        config,
-        spec,
-        library_resolver,
-        include_proba,
-        proba_filter,
-        test_scope,
-        deadline,
-        seams,
-        selection,
-        capture_skip,
-        allow_template_deps,
-        None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn analyze_package_spec_with_captures(
-    config: &Config,
-    spec: PackageSpec,
-    library_resolver: &LibraryResolver,
-    include_proba: bool,
-    proba_filter: Option<&TestSourceFilter>,
-    test_scope: TestDiscoveryScope,
-    deadline: Option<Instant>,
-    seams: &AnalysisSeams,
-    selection: SourceSelection,
-    capture_skip: Option<(
-        &crate::ir_cache::PackageInstanceId,
-        &mut Option<CapturedFrontendSkipPackage>,
-    )>,
-    allow_template_deps: bool,
-    #[cfg_attr(not(feature = "mir-clif"), allow(unused_mut, unused_variables))]
-    mut capture_comptime: Option<(
-        &crate::ir_cache::PackageInstanceId,
-        &mut BTreeMap<crate::ir_cache::LogicalModuleId, crate::ir_cache::ComptimeReadManifest>,
-    )>,
+    mut observer: Option<&mut dyn AnalysisCacheObserver>,
 ) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
     // Sharing one session's memo identity avoids repeating import-target parsing
     // and package-root discovery when loading and per-file analysis revisit paths.
@@ -1787,18 +1602,17 @@ fn analyze_package_spec_with_captures(
             // Capture transitive body/helper/constant/embedded-input reads BEFORE
             // `evaluate_deferred_module` replaces `HirExpressionKind::Comptime` nodes
             // with literals.
-            let pre_eval_reads = capture_comptime.as_ref().map(|(root_pkg, _)| {
-                crate::ir_cache::capture_comptime_reads_before_eval(
-                    root_pkg,
-                    &spec.package_root,
-                    &imports,
+            if let Some(obs) = observer.as_deref_mut() {
+                obs.on_pre_eval_comptime(PreEvalComptimeContext {
+                    package_root: &spec.package_root,
+                    imports: &imports,
                     deferred_nodes,
-                    &module_id,
-                    deferred_analysis,
-                    &file.path,
+                    module_id: &module_id,
+                    analysis: deferred_analysis,
+                    file_path: &file.path,
                     is_evaluated_shadow,
-                )
-            });
+                });
+            }
             let deferred = crate::deferred_comptime::evaluate_deferred_module(
                 &crate::deferred_comptime::DeferredLink {
                     spec: &spec,
@@ -1859,10 +1673,8 @@ fn analyze_package_spec_with_captures(
                 deferred_analysis,
             );
             analyzed_interfaces_by_path.insert(file.path.clone(), file_interface.clone());
-            if let (Some(reads), Some((_, out))) = (pre_eval_reads, capture_comptime.as_mut())
-                && let Ok(manifest) = reads.finalize_after_eval(&file_interface)
-            {
-                out.insert(manifest.module.clone(), manifest);
+            if let Some(obs) = observer.as_deref_mut() {
+                obs.on_post_eval_comptime(&file_interface);
             }
         }
 
@@ -1999,28 +1811,26 @@ fn analyze_package_spec_with_captures(
         }
     }
 
-    if let Some((root_package, out)) = capture_skip
+    if let Some(obs) = observer
         && !program.diagnostics.iter().any(Diagnostic::is_error)
         && !include_proba
     {
         let mut capture_lib_cache = library_cache;
-        if let Ok(captured) = analyze_frontend_skip::capture_from_completed_program(
-            root_package,
-            &program.spec,
-            package_name.as_deref(),
-            &files,
-            &files_by_path,
-            &export_surfaces_by_path,
-            &declaration_surfaces_by_path,
-            &program.imports,
-            &real_nodes,
-            &program.nodes,
-            library_resolver,
+        obs.on_program_completed(
+            CompletedProgramContext {
+                spec: &program.spec,
+                package_name: package_name.as_deref(),
+                files: &files,
+                files_by_path: &files_by_path,
+                export_surfaces_by_path: &export_surfaces_by_path,
+                declaration_surfaces_by_path: &declaration_surfaces_by_path,
+                imports: &program.imports,
+                real_nodes: &real_nodes,
+                nodes: &program.nodes,
+                library_resolver,
+            },
             &mut capture_lib_cache,
-            allow_template_deps,
-        ) {
-            *out = Some(captured);
-        }
+        );
         return Ok((program, capture_lib_cache));
     }
 
@@ -2044,9 +1854,8 @@ pub(crate) use radix_program_core::provider_unit_from_analyzed;
 
 /// Clone an analyzed module's provider facts into shared emission carriage
 /// without cloning non-provider fields (`presentation`, `scoped_policies`, etc.).
-pub(crate) fn carried_provider_unit_from_analyzed(
-    analysis: &AnalyzedModule,
-) -> CarriedProviderUnit {
+#[doc(hidden)]
+pub fn carried_provider_unit_from_analyzed(analysis: &AnalyzedModule) -> CarriedProviderUnit {
     CarriedProviderUnit::Unit(std::sync::Arc::new(std::sync::Mutex::new(
         provider_unit_from_analyzed(analysis),
     )))
@@ -2098,7 +1907,8 @@ fn carried_provider_unit_from_evaluated(analysis: AnalyzedModule) -> CarriedProv
 /// on import analysis to have diagnosed it; route snapshot failures are collected
 /// along with duplicate diagnostics. Cache population can read library data;
 /// duplicate diagnostics may also read the defining sources for line context.
-fn program_route_table(
+#[doc(hidden)]
+pub fn program_route_table(
     nodes: &BTreeMap<ModuleId, AnalyzedProgramNode>,
     package_name: Option<&String>,
     library_resolver: &LibraryResolver,
@@ -2251,7 +2061,8 @@ fn node_is_test_root(node: &AnalyzedProgramNode) -> bool {
 /// sorted sets, so its order never depends on file discovery order.
 /// `Unsupported`/`Error` resolutions record nothing, preserving the
 /// loader's missing-import diagnostics.
-fn build_module_graph(
+#[doc(hidden)]
+pub fn build_module_graph(
     spec: &PackageSpec,
     files: &[PackageFile],
     path_to_id: &BTreeMap<PathBuf, ModuleId>,
@@ -2304,7 +2115,8 @@ fn build_module_graph(
 /// lowering needs it to recognize imported kernels and their fault boundaries
 /// rather than treating calls as ordinary per-call synchronization points.
 /// Dependency-first analysis makes successful target interfaces available here.
-fn package_import_identities_for_file(
+#[doc(hidden)]
+pub fn package_import_identities_for_file(
     spec: &PackageSpec,
     file: &PackageFile,
     files_by_path: &BTreeMap<PathBuf, &PackageFile>,
@@ -2411,7 +2223,8 @@ pub fn load_package_with_config(
 /// memo identity with later module analysis. Validation, file ordering, filtering,
 /// and error policy match `load_package_with_config`; warnings collected locally
 /// are dropped on success because the return type carries only files.
-fn load_package_with_session(
+#[doc(hidden)]
+pub fn load_package_with_session(
     spec: &PackageSpec,
     library_resolver: &LibraryResolver,
     session: &Session,
@@ -3067,7 +2880,8 @@ fn merge_library_locale_pack_for_file(
 /// order. The loader must already have rejected cycles; this walk only orders
 /// files and silently ignores unresolved or unloaded targets. Library interfaces
 /// have their own cache/expansion path rather than entries in this vector.
-fn package_analysis_order<'a>(
+#[doc(hidden)]
+pub fn package_analysis_order<'a>(
     spec: &PackageSpec,
     files: &'a [PackageFile],
     files_by_path: &BTreeMap<PathBuf, &'a PackageFile>,
@@ -3166,7 +2980,8 @@ fn provider_session_for_library_resolver(
     session.re_wrap(config)
 }
 
-fn provider_carriage_for_file(
+#[doc(hidden)]
+pub fn provider_carriage_for_file(
     spec: &PackageSpec,
     file: &PackageFile,
     files_by_path: &BTreeMap<PathBuf, &PackageFile>,
@@ -3277,7 +3092,8 @@ struct LocalInterfaceInstallState<'a> {
 /// [`install_library_interface_entry`]). Expanded library entries are installed
 /// last. Target-qualified imports are excluded, and resolution failures are left
 /// to the loader's diagnostics.
-fn file_interfaces_for_file(
+#[doc(hidden)]
+pub fn file_interfaces_for_file(
     spec: &PackageSpec,
     file: &PackageFile,
     files_by_path: &BTreeMap<PathBuf, &PackageFile>,
@@ -3605,7 +3421,8 @@ fn install_library_interface_entry(
 /// Expanded libraries are installed last and can replace an existing binding.
 /// Missing local surfaces and failed/unsupported resolutions are omitted here;
 /// library surface failures return a diagnostic. An empty map installs no facts.
-fn namespace_exports_for_file(
+#[doc(hidden)]
+pub fn namespace_exports_for_file(
     spec: &PackageSpec,
     file: &PackageFile,
     export_surfaces_by_path: &BTreeMap<PathBuf, BTreeMap<String, VisibilityTier>>,
@@ -3656,7 +3473,8 @@ fn namespace_exports_for_file(
 /// Target-qualified and failed/unsupported imports have no entry. This reruns
 /// import resolution against the prepared resolver; it does not construct a new
 /// resolver or itself parse a manifest.
-fn namespace_seams_for_file(
+#[doc(hidden)]
+pub fn namespace_seams_for_file(
     spec: &PackageSpec,
     file: &PackageFile,
     library_resolver: &LibraryResolver,
@@ -3694,7 +3512,8 @@ fn namespace_seams_for_file(
 /// cache and return load/analysis diagnostics. Missing local maps and unresolved
 /// imports are omitted, and expanded libraries overwrite bindings last, as in
 /// `namespace_exports_for_file`. An empty map means no declaration facts.
-fn namespace_declarations_for_file(
+#[doc(hidden)]
+pub fn namespace_declarations_for_file(
     spec: &PackageSpec,
     file: &PackageFile,
     declaration_surfaces_by_path: &BTreeMap<PathBuf, BTreeMap<String, VisibilityTier>>,
@@ -3867,11 +3686,11 @@ pub fn preflight_external_emitter(
     plugin: &str,
 ) -> Result<(), Diagnostic> {
     for node in package.nodes.values() {
-        analyze_frontend_skip::reject_own_views(&node.path, &node.analysis, target)?;
+        analyze_preflight::reject_own_views(&node.path, &node.analysis, target)?;
     }
     // A later module's live mapping must win over an earlier module's synthetic `inf` type.
     for node in package.nodes.values() {
-        analyze_frontend_skip::reject_function_spaces(&node.path, &node.analysis, target, plugin)?;
+        analyze_preflight::reject_function_spaces(&node.path, &node.analysis, target, plugin)?;
     }
     for node in package.nodes.values() {
         preflight_external_emitter_node(&node.path, &node.analysis, target, plugin)?;
