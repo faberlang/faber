@@ -14,13 +14,13 @@ pub enum OwnerPhase {
 /// Never valid on the wire or across owners/revisions; invalidated on close.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct EntryHandle {
-    pub(super) key: OwnerKey,
-    pub(super) generation: u64,
+    pub(crate) key: OwnerKey,
+    pub(crate) generation: u64,
 }
 
 impl EntryHandle {
     #[must_use]
-    pub(super) fn new(key: OwnerKey, generation: u64) -> Self {
+    pub(crate) fn new(key: OwnerKey, generation: u64) -> Self {
         Self { key, generation }
     }
 
@@ -109,7 +109,7 @@ pub struct CloseReport<C> {
 
 impl<C> CloseReport<C> {
     #[must_use]
-    pub(super) fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Self {
             confirmed_entries: 0,
             cancelled_pending: 0,
@@ -119,7 +119,7 @@ impl<C> CloseReport<C> {
     }
 
     #[must_use]
-    pub(super) fn reentrant_close() -> Self {
+    pub(crate) fn reentrant_close() -> Self {
         Self {
             confirmed_entries: 0,
             cancelled_pending: 0,
@@ -139,7 +139,7 @@ impl<C> CloseReport<C> {
     }
 }
 
-pub(super) fn record_unconfirmed<C>(
+pub(crate) fn record_unconfirmed<C>(
     key: Option<OwnerKey>,
     source: String,
     reason: String,

@@ -43,6 +43,7 @@ pub mod mesh_auth;
 pub mod network;
 pub mod owner_address;
 pub mod owner_key;
+pub mod owner_lazy;
 pub mod owner_lifecycle;
 pub mod owner_session_adapter;
 mod run_tool;
