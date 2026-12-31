@@ -2518,6 +2518,428 @@ impl FunctionBuilder<'_> {
             expr.span,
         ))
     }
+
+    fn relation_operands_checked(
+        &mut self,
+        space: &radix_types::SpaceRef,
+        span: Span,
+    ) -> Option<SpaceRelationOperands> {
+        let mut types = self.types.clone();
+        let Ok(Some(info)) = relation_operands(space, &mut types) else {
+            self.errors
+                .push(MirError::not_yet(span, "relation operation requires resolved endpoints"));
+            return None;
+        };
+        if !info.refinements.is_empty()
+            || self.types.is_relation_ref(&info.left)
+            || self.types.is_relation_ref(&info.right)
+        {
+            self.errors
+                .push(MirError::not_yet(span, "nested or refined relation operation"));
+            return None;
+        }
+        let types_len = self.types.type_count();
+        let indices_len = self.types.index_count();
+        if !info.left.refs_in_bounds(types_len, indices_len) || !info.right.refs_in_bounds(types_len, indices_len) {
+            self.errors
+                .push(MirError::not_yet(span, "relation operation requires retained endpoint types"));
+            return None;
+        }
+        Some(info)
+    }
+
+    fn mapping_pow2_runtime(&mut self, exponent: MirOperand, inf: MirType, span: Span) -> MirOperand {
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let zero = self.mapping_constant(&SpaceCount::ZERO, inf, span);
+        let one = self.mapping_constant(&SpaceCount::ONE, inf, span);
+        let two = self.mapping_constant(&SpaceCount::from(2), inf, span);
+        let acc = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: acc, name: None, ty: inf, mutable: true, span });
+        self.assign(MirPlace::local(acc), one.clone(), inf, span);
+        let rem = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: rem, name: None, ty: inf, mutable: true, span });
+        self.assign(MirPlace::local(rem), exponent, inf, span);
+        let cond = self.fresh_block(span);
+        let body = self.fresh_block(span);
+        let done = self.fresh_block(span);
+        self.terminate_current(MirTerminatorKind::Goto(cond), span);
+        self.switch_to(cond);
+        let is_zero = self.binary_temp(MirBinOp::Eq, MirOperand::Place(MirPlace::local(rem)), zero, boolean, span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_zero, then_block: done, else_block: body },
+            span,
+        );
+        self.switch_to(body);
+        let doubled = self.binary_temp(MirBinOp::Mul, MirOperand::Place(MirPlace::local(acc)), two, inf, span);
+        self.assign(MirPlace::local(acc), doubled, inf, span);
+        let dec = self.binary_temp(MirBinOp::Sub, MirOperand::Place(MirPlace::local(rem)), one, inf, span);
+        self.assign(MirPlace::local(rem), dec, inf, span);
+        self.terminate_current(MirTerminatorKind::Goto(cond), span);
+        self.switch_to(done);
+        self.assign_temp(MirValueKind::Operand(MirOperand::Place(MirPlace::local(acc))), inf, span)
+    }
+
+    pub(super) fn lower_relation_composition(
+        &mut self,
+        receiver: &HirExpression,
+        args: &[HirCallArg],
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        if self.is_device_lowering() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "device relation composition"));
+            return None;
+        }
+        let [right_arg] = args else {
+            self.errors
+                .push(MirError::validation(expr.span, "relation composition arity mismatch"));
+            return None;
+        };
+        let left_ty = self.expr_ty(receiver)?;
+        let right_ty = self.expr_ty(&right_arg.expr)?;
+        let Type::Point(left_space) = self.normalized_type(left_ty.semantic_id()).clone() else {
+            return None;
+        };
+        let Type::Point(right_space) = self.normalized_type(right_ty.semantic_id()).clone() else {
+            return None;
+        };
+        let left_info = self.relation_operands_checked(&left_space, expr.span)?;
+        let right_info = self.relation_operands_checked(&right_space, right_arg.expr.span)?;
+        if self
+            .types
+            .space_ref_relation(&left_info.right, &right_info.left, radix_types::space::SpaceRelation::Equal)
+            != Some(true)
+        {
+            self.errors.push(MirError::validation(
+                right_arg.expr.span,
+                "relation composition requires equivalent middle domains",
+            ));
+            return None;
+        }
+        // Bind the shared middle domain once from the left relation's right endpoint.
+        let mut scratch = self.types.clone();
+        let middle_count = numeric_count(&left_info.right, &mut scratch);
+        let left_count = numeric_count(&left_info.left, &mut scratch);
+        let right_count = numeric_count(&right_info.right, &mut scratch);
+        let Some(inf) = self.mapping_inf() else {
+            self.errors
+                .push(MirError::not_yet(expr.span, "relation composition requires inf type"));
+            return None;
+        };
+        let result_ty = self.expr_ty(expr)?;
+        let r_val = self.lower_expr_value(receiver)?;
+        let s_val = self.lower_expr_value(&right_arg.expr)?;
+        let r_payload = self.relation_indexed_payload(r_val, left_ty, expr.span);
+        let r_payload = self.assign_temp(MirValueKind::Operand(r_payload), inf, expr.span);
+        let s_payload = self.relation_indexed_payload(s_val, right_ty, right_arg.expr.span);
+        let s_payload = self.assign_temp(MirValueKind::Operand(s_payload), inf, right_arg.expr.span);
+        let zero = self.mapping_constant(&SpaceCount::ZERO, inf, expr.span);
+        if matches!(&left_count, Ok(n) if *n == SpaceCount::ZERO)
+            || matches!(&middle_count, Ok(n) if *n == SpaceCount::ZERO)
+            || matches!(&right_count, Ok(n) if *n == SpaceCount::ZERO)
+        {
+            return Some(self.mapping_construct(zero, result_ty, expr.span));
+        }
+        let (Ok(m_count), Ok(k_count), Ok(n_count)) = (left_count, middle_count, right_count) else {
+            self.errors.push(MirError::not_yet(
+                expr.span,
+                "relation composition requires materializable endpoint counts",
+            ));
+            return None;
+        };
+        let r_pair_count = &m_count * &k_count;
+        let s_pair_count = &k_count * &n_count;
+        let out_pair_count = &m_count * &n_count;
+        let budget = SpaceCount::from(4096);
+        if r_pair_count > budget || s_pair_count > budget || out_pair_count > budget {
+            self.errors.push(MirError::not_yet(
+                expr.span,
+                "relation composition exceeds host traversal budget",
+            ));
+            return None;
+        }
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let one = self.mapping_constant(&SpaceCount::ONE, inf, expr.span);
+        let two = self.mapping_constant(&SpaceCount::from(2), inf, expr.span);
+        let m_val = self.mapping_constant(&m_count, inf, expr.span);
+        let k_val = self.mapping_constant(&k_count, inf, expr.span);
+        let n_val = self.mapping_constant(&n_count, inf, expr.span);
+        let m_minus_1_k = &m_count.checked_sub(&SpaceCount::ONE)? * &k_count;
+        let k_minus_1 = k_count.checked_sub(&SpaceCount::ONE)?;
+        let s_last = s_pair_count.checked_sub(&SpaceCount::ONE)?;
+        let r_row_step = self.mapping_pow2_runtime(k_val.clone(), inf, expr.span);
+        let s_col_step = self.mapping_pow2_runtime(n_val.clone(), inf, expr.span);
+        let r_row_div_init_exp = self.mapping_constant(&m_minus_1_k, inf, expr.span);
+        let r_row_div_init = self.mapping_pow2_runtime(r_row_div_init_exp, inf, expr.span);
+        let r_bit_div_init_exp = self.mapping_constant(&k_minus_1, inf, expr.span);
+        let r_bit_div_init = self.mapping_pow2_runtime(r_bit_div_init_exp, inf, expr.span);
+        let s_col_div_init_exp = self.mapping_constant(&s_last, inf, expr.span);
+        let s_col_div_init = self.mapping_pow2_runtime(s_col_div_init_exp, inf, expr.span);
+
+        let out_ord = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: out_ord, name: None, ty: inf, mutable: true, span: expr.span });
+        self.assign(MirPlace::local(out_ord), zero.clone(), inf, expr.span);
+        let i_local = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: i_local, name: None, ty: inf, mutable: true, span: expr.span });
+        self.assign(MirPlace::local(i_local), zero.clone(), inf, expr.span);
+        let r_row_div = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: r_row_div, name: None, ty: inf, mutable: true, span: expr.span });
+        self.assign(MirPlace::local(r_row_div), r_row_div_init, inf, expr.span);
+        let l_local = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: l_local, name: None, ty: inf, mutable: true, span: expr.span });
+        let s_col_div = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: s_col_div, name: None, ty: inf, mutable: true, span: expr.span });
+        let j_local = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: j_local, name: None, ty: inf, mutable: true, span: expr.span });
+        let r_bit_div = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: r_bit_div, name: None, ty: inf, mutable: true, span: expr.span });
+        let s_cell_div = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: s_cell_div, name: None, ty: inf, mutable: true, span: expr.span });
+        let r_row_local = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: r_row_local, name: None, ty: inf, mutable: true, span: expr.span });
+        let witness = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: witness, name: None, ty: boolean, mutable: true, span: expr.span });
+
+        let outer_cond = self.fresh_block(expr.span);
+        let outer_body = self.fresh_block(expr.span);
+        let outer_step = self.fresh_block(expr.span);
+        let outer_done = self.fresh_block(expr.span);
+        let mid_cond = self.fresh_block(expr.span);
+        let mid_body = self.fresh_block(expr.span);
+        let inner_cond = self.fresh_block(expr.span);
+        let inner_body = self.fresh_block(expr.span);
+        let check_s = self.fresh_block(expr.span);
+        let set_witness = self.fresh_block(expr.span);
+        let inner_step = self.fresh_block(expr.span);
+        let witness_done = self.fresh_block(expr.span);
+        let emit_one = self.fresh_block(expr.span);
+        let mid_step = self.fresh_block(expr.span);
+
+        self.terminate_current(MirTerminatorKind::Goto(outer_cond), expr.span);
+        self.switch_to(outer_cond);
+        let i_lt_m = self.binary_temp(
+            MirBinOp::Lt,
+            MirOperand::Place(MirPlace::local(i_local)),
+            m_val,
+            boolean,
+            expr.span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: i_lt_m, then_block: outer_body, else_block: outer_done },
+            expr.span,
+        );
+        self.switch_to(outer_body);
+        let r_shifted = self.binary_temp(
+            MirBinOp::Div,
+            r_payload,
+            MirOperand::Place(MirPlace::local(r_row_div)),
+            inf,
+            expr.span,
+        );
+        let r_row = self.binary_temp(MirBinOp::Mod, r_shifted, r_row_step.clone(), inf, expr.span);
+        self.assign(MirPlace::local(r_row_local), r_row, inf, expr.span);
+        self.assign(MirPlace::local(l_local), zero.clone(), inf, expr.span);
+        self.assign(MirPlace::local(s_col_div), s_col_div_init, inf, expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(mid_cond), expr.span);
+
+        self.switch_to(mid_cond);
+        let l_lt_n = self.binary_temp(
+            MirBinOp::Lt,
+            MirOperand::Place(MirPlace::local(l_local)),
+            n_val,
+            boolean,
+            expr.span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: l_lt_n, then_block: mid_body, else_block: outer_step },
+            expr.span,
+        );
+        self.switch_to(mid_body);
+        self.assign(
+            MirPlace::local(witness),
+            MirOperand::Constant(MirConstant::Bool(false)),
+            boolean,
+            expr.span,
+        );
+        self.assign(MirPlace::local(j_local), zero, inf, expr.span);
+        self.assign(MirPlace::local(r_bit_div), r_bit_div_init.clone(), inf, expr.span);
+        self.assign(
+            MirPlace::local(s_cell_div),
+            MirOperand::Place(MirPlace::local(s_col_div)),
+            inf,
+            expr.span,
+        );
+        self.terminate_current(MirTerminatorKind::Goto(inner_cond), expr.span);
+
+        // Existential witness reduction: true iff ∃ b ∈ B with r(a, b) ∧ s(b, c).
+        self.switch_to(inner_cond);
+        let j_lt_k = self.binary_temp(
+            MirBinOp::Lt,
+            MirOperand::Place(MirPlace::local(j_local)),
+            k_val,
+            boolean,
+            expr.span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: j_lt_k, then_block: inner_body, else_block: witness_done },
+            expr.span,
+        );
+        self.switch_to(inner_body);
+        let r_bit_shifted = self.binary_temp(
+            MirBinOp::Div,
+            MirOperand::Place(MirPlace::local(r_row_local)),
+            MirOperand::Place(MirPlace::local(r_bit_div)),
+            inf,
+            expr.span,
+        );
+        let r_bit = self.binary_temp(MirBinOp::Mod, r_bit_shifted, two.clone(), inf, expr.span);
+        let r_holds = self.binary_temp(MirBinOp::Eq, r_bit, one.clone(), boolean, expr.span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: r_holds, then_block: check_s, else_block: inner_step },
+            expr.span,
+        );
+        self.switch_to(check_s);
+        let s_bit_shifted = self.binary_temp(
+            MirBinOp::Div,
+            s_payload,
+            MirOperand::Place(MirPlace::local(s_cell_div)),
+            inf,
+            expr.span,
+        );
+        let s_bit = self.binary_temp(MirBinOp::Mod, s_bit_shifted, two.clone(), inf, expr.span);
+        let s_holds = self.binary_temp(MirBinOp::Eq, s_bit, one.clone(), boolean, expr.span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: s_holds, then_block: set_witness, else_block: inner_step },
+            expr.span,
+        );
+        self.switch_to(set_witness);
+        self.assign(
+            MirPlace::local(witness),
+            MirOperand::Constant(MirConstant::Bool(true)),
+            boolean,
+            expr.span,
+        );
+        self.terminate_current(MirTerminatorKind::Goto(witness_done), expr.span);
+        self.switch_to(inner_step);
+        let next_r_bit_div = self.binary_temp(
+            MirBinOp::Div,
+            MirOperand::Place(MirPlace::local(r_bit_div)),
+            two.clone(),
+            inf,
+            expr.span,
+        );
+        self.assign(MirPlace::local(r_bit_div), next_r_bit_div, inf, expr.span);
+        let next_s_cell_div = self.binary_temp(
+            MirBinOp::Div,
+            MirOperand::Place(MirPlace::local(s_cell_div)),
+            s_col_step.clone(),
+            inf,
+            expr.span,
+        );
+        self.assign(MirPlace::local(s_cell_div), next_s_cell_div, inf, expr.span);
+        let next_j = self.binary_temp(
+            MirBinOp::Add,
+            MirOperand::Place(MirPlace::local(j_local)),
+            one.clone(),
+            inf,
+            expr.span,
+        );
+        self.assign(MirPlace::local(j_local), next_j, inf, expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(inner_cond), expr.span);
+
+        self.switch_to(witness_done);
+        let shifted_out = self.binary_temp(
+            MirBinOp::Mul,
+            MirOperand::Place(MirPlace::local(out_ord)),
+            two.clone(),
+            inf,
+            expr.span,
+        );
+        self.assign(MirPlace::local(out_ord), shifted_out, inf, expr.span);
+        self.terminate_current(
+            MirTerminatorKind::Branch {
+                condition: MirOperand::Place(MirPlace::local(witness)),
+                then_block: emit_one,
+                else_block: mid_step,
+            },
+            expr.span,
+        );
+        self.switch_to(emit_one);
+        let inc_out = self.binary_temp(
+            MirBinOp::Add,
+            MirOperand::Place(MirPlace::local(out_ord)),
+            one.clone(),
+            inf,
+            expr.span,
+        );
+        self.assign(MirPlace::local(out_ord), inc_out, inf, expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(mid_step), expr.span);
+
+        self.switch_to(mid_step);
+        let next_s_col_div = self.binary_temp(
+            MirBinOp::Div,
+            MirOperand::Place(MirPlace::local(s_col_div)),
+            two,
+            inf,
+            expr.span,
+        );
+        self.assign(MirPlace::local(s_col_div), next_s_col_div, inf, expr.span);
+        let next_l = self.binary_temp(
+            MirBinOp::Add,
+            MirOperand::Place(MirPlace::local(l_local)),
+            one.clone(),
+            inf,
+            expr.span,
+        );
+        self.assign(MirPlace::local(l_local), next_l, inf, expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(mid_cond), expr.span);
+
+        self.switch_to(outer_step);
+        let next_r_row_div = self.binary_temp(
+            MirBinOp::Div,
+            MirOperand::Place(MirPlace::local(r_row_div)),
+            r_row_step,
+            inf,
+            expr.span,
+        );
+        self.assign(MirPlace::local(r_row_div), next_r_row_div, inf, expr.span);
+        let next_i = self.binary_temp(MirBinOp::Add, MirOperand::Place(MirPlace::local(i_local)), one, inf, expr.span);
+        self.assign(MirPlace::local(i_local), next_i, inf, expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(outer_cond), expr.span);
+
+        self.switch_to(outer_done);
+        let final_ord = self.assign_temp(
+            MirValueKind::Operand(MirOperand::Place(MirPlace::local(out_ord))),
+            inf,
+            expr.span,
+        );
+        self.mapping_check_ordinal(final_ord.clone(), &out_pair_count, &SpaceCount::from(2), expr.span)?;
+        Some(self.mapping_construct(final_ord, result_ty, expr.span))
+    }
 }
 
 #[cfg(test)]

@@ -4857,3 +4857,219 @@ fn call(point<Team> t) → inf { return point_ord<point<Team>>(t) }
         assert!(!err.is_empty(), "{label}: expected explicit MIR lowering refusal");
     }
 }
+
+#[test]
+fn relation_composition_matches_oracle_on_host_clif_jit() {
+    let source = r#"
+space A { axis unsigned i ∈ 0 ‥ 3 }
+space B { axis unsigned j ∈ 0 ‥ 2 }
+space C { axis unsigned k ∈ 0 ‥ 4 }
+space Empty { axis unsigned e ∈ 0 ‥ 0 }
+
+space AB = A ↔ B
+space BC = B ↔ C
+space AC = A ↔ C
+space AA = A ↔ A
+space BB = B ↔ B
+
+space AEmpty = A ↔ Empty
+space EmptyC = Empty ↔ C
+space EmptyB = Empty ↔ B
+space BEmpty = B ↔ Empty
+
+# Filtered endpoints with holes (admitted coordinates exclude 1 / 2).
+space ARaw { axis unsigned id ∈ [0, 1, 2, 5] }
+space BRaw { axis unsigned code ∈ [0, 2, 4] }
+space CRaw { axis unsigned slot ∈ [0, 1, 3, 5, 7] }
+space AF = ARaw { without id ≡ 1 }
+space BF = BRaw { without code ≡ 2 }
+space CF = CRaw { without slot ≡ 1 }
+space ABF = AF ↔ BF
+space BCF = BF ↔ CF
+space ACF = AF ↔ CF
+
+fn bit_at(inf value, inf pos) → bool {
+    mut inf rem ← value
+    mut inf steps ← 0
+    for range 0 ‥ pos let step {
+        steps ← step
+        rem ← rem / 2
+    }
+    return steps ≽ 0 and (rem % 2) ≡ 1
+}
+
+fn oracle_has_witness(inf r_ord, inf s_ord, inf i, inf l, inf m, inf k, inf n) → bool {
+    for range 0 ‥ k let j {
+        let inf r_pos ← (m * k) - 1 - (i * k + j)
+        let inf s_pos ← (k * n) - 1 - (j * n + l)
+        if bit_at(r_ord, r_pos) and bit_at(s_ord, s_pos) {
+            return true
+        }
+    }
+    return false
+}
+
+# Independent triple-loop Boolean witness oracle for (m × k) ; (k × n).
+fn oracle_compose(inf r_ord, inf s_ord, inf m, inf k, inf n) → inf {
+    mut inf out ← 0
+    for range 0 ‥ m let i {
+        for range 0 ‥ n let l {
+            out ← out * 2
+            if oracle_has_witness(r_ord, s_ord, i, l, m, k, n) {
+                out ← out + 1
+            }
+        }
+    }
+    return out
+}
+
+fn check_pair(inf r_ord, inf s_ord) → signed {
+    let point<AB> r ← AB[r_ord]
+    let point<BC> s ← BC[s_ord]
+    let point<AC> got ← r.compose(s)
+    let inf expected ← oracle_compose(r_ord, s_ord, 3, 2, 4)
+    if got.ordinal() ≢ expected { return 1 }
+    if AC.ordinal(got) ≢ expected { return 2 }
+    for range 0 ‥ 3 let i {
+        for range 0 ‥ 4 let l {
+            let inf bit_pos ← 11 - (i * 4 + l)
+            let bool exp_bit ← bit_at(expected, bit_pos)
+            if got(A[i], C[l]) ≢ exp_bit { return 3 }
+        }
+    }
+    return 0
+}
+
+fn demo() → signed {
+    # 1. No witnesses: empty inputs and disjoint middle support.
+    if check_pair(0, 0) ≢ 0 { return 10 }
+    if check_pair(0, 255) ≢ 0 { return 11 }
+    if check_pair(63, 0) ≢ 0 { return 12 }
+    # r uses only b0 (rows 10, 10, 10 => 42); s uses only b1 (row1 = 1111 => 15).
+    if check_pair(42, 15) ≢ 0 { return 13 }
+
+    # 2. Multiple witnesses: idempotent Boolean OR (NOT integer count!).
+    if check_pair(63, 255) ≢ 0 { return 20 }
+    # r connects a0 to both b0 & b1 (110000 = 48); s connects both b0 & b1 to c0 (10001000 = 136).
+    let point<AC> multi ← AB[48].compose(BC[136])
+    if multi.ordinal() ≢ 2048 { return 21 }
+    if ¬multi(A[0], C[0]) { return 22 }
+    if multi(A[0], C[1]) { return 23 }
+
+    # 3. Varied 3×2 by 2×4 inputs checked against independent triple-loop oracle.
+    if check_pair(38, 173) ≢ 0 { return 30 }
+    if check_pair(21, 90) ≢ 0 { return 31 }
+    if check_pair(1, 1) ≢ 0 { return 32 }
+    if check_pair(32, 128) ≢ 0 { return 33 }
+    if check_pair(19, 203) ≢ 0 { return 34 }
+    if check_pair(53, 71) ≢ 0 { return 35 }
+    if check_pair(10, 102) ≢ 0 { return 36 }
+    if check_pair(45, 195) ≢ 0 { return 37 }
+    if check_pair(38, 240) ≢ 0 { return 38 }
+    if check_pair(38, 15) ≢ 0 { return 39 }
+
+    # 4. Zero-length middle domain and zero-length outer domains -> ordinal 0.
+    let point<AC> zero_mid ← AEmpty[0].compose(EmptyC[0])
+    if zero_mid.ordinal() ≢ 0 { return 40 }
+    for range 0 ‥ 3 let i {
+        for range 0 ‥ 4 let l {
+            if zero_mid(A[i], C[l]) { return 41 }
+        }
+    }
+    let point<EmptyC> zero_left ← EmptyB[0].compose(BC[173])
+    if zero_left.ordinal() ≢ 0 { return 42 }
+    let point<AEmpty> zero_right ← AB[38].compose(BEmpty[0])
+    if zero_right.ordinal() ≢ 0 { return 43 }
+
+    # 5. Filtered endpoints with holes + valid zero coordinate (id=0, code=0, slot=0).
+    if AF.length() ≢ 3 { return 50 }
+    if BF.length() ≢ 2 { return 51 }
+    if CF.length() ≢ 4 { return 52 }
+    let point<ABF> rf ← ABF[38]
+    let point<BCF> sf ← BCF[173]
+    let point<ACF> gf ← rf.compose(sf)
+    let inf ef ← oracle_compose(38, 173, 3, 2, 4)
+    if gf.ordinal() ≢ ef { return 53 }
+    for range 0 ‥ 3 let i {
+        for range 0 ‥ 4 let l {
+            let bool exp_bit ← bit_at(ef, 11 - (i * 4 + l))
+            if gf(AF[i], CF[l]) ≢ exp_bit { return 54 }
+        }
+    }
+    # Present zero coordinate witness: (id=0, code=0) ; (code=0, slot=0) -> (id=0, slot=0).
+    let point<ACF> zero_witness ← ABF[32].compose(BCF[128])
+    if zero_witness.ordinal() ≢ 2048 { return 55 }
+    if ¬zero_witness(AF[0], CF[0]) { return 56 }
+    if AF[0].id ≢ 0 or BF[0].code ≢ 0 or CF[0].slot ≢ 0 { return 57 }
+
+    # 6. Identity laws on 3×2: id_A = 100_010_001 = 273, id_B = 10_01 = 9.
+    let point<AB> base ← AB[38]
+    if AA[273].compose(base).ordinal() ≢ 38 { return 60 }
+    if base.compose(BB[9]).ordinal() ≢ 38 { return 61 }
+
+    # 7. Associativity on 2×2: (r ; s) ; u == r ; (s ; u).
+    let point<BB> b1 ← BB[13]
+    let point<BB> b2 ← BB[6]
+    let point<BB> b3 ← BB[11]
+    if b1.compose(b2).compose(b3) ≢ b1.compose(b2.compose(b3)) { return 70 }
+
+    # 8. Ordinary reduction order stays unchanged (numeric matmul lowers separately).
+    mut signed acc ← 0
+    for range 1 ‥ 5 let v {
+        acc ← acc * 10 + v
+    }
+    if acc ≢ 1234 { return 81 }
+
+    return 0
+}
+
+fn matmul_unchanged(matrix<f64, [1, 3]> vx, matrix<f64, [3, 1]> vy) → matrix<f64, [1, 1]> ∴ vx ⋅ vy
+"#;
+    let lowered = lower_source_to_mir(source);
+    let demo = find_mir_function(&lowered, "demo");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
+}
+
+#[test]
+fn relation_composition_refuses_device_and_over_budget() {
+    let device_compose = r#"
+space A { axis unsigned i ∈ 0 ‥ 3 }
+space B { axis unsigned j ∈ 0 ‥ 2 }
+space C { axis unsigned k ∈ 0 ‥ 4 }
+space AB = A ↔ B
+space BC = B ↔ C
+kernel k(point<AB> r, point<BC> s, point<A> a, point<C> c) → u64 {
+    let _ t ← r.compose(s)
+    return when t(a, c) then 1 else 0
+}
+"#;
+    let options = crate::lower::MirLoweringOptions {
+        kernel_lowering: crate::lower::KernelLowering::Device,
+        ..crate::lower::MirLoweringOptions::default()
+    };
+    let err = try_lower_source_to_mir(device_compose, options).expect_err("device relation compose must be refused");
+    assert!(
+        err.iter()
+            .any(|e| e.message.contains("device relation composition") && e.issue.ends_with("_not_yet")),
+        "expected MirError::not_yet for device relation composition, got: {err:?}"
+    );
+
+    let over_budget = r#"
+space Big { axis unsigned i ∈ 0 ‥ 65 }
+space Rel = Big ↔ Big
+fn bad(point<Rel> r, point<Rel> s) → unsigned {
+    return r.compose(s).ordinal()
+}
+"#;
+    let err = try_lower_source_to_mir(over_budget, crate::lower::MirLoweringOptions::default())
+        .expect_err("over-budget relation compose must be refused");
+    assert!(
+        err.iter().any(|e| {
+            e.message
+                .contains("relation composition exceeds host traversal budget")
+                && e.issue.ends_with("_not_yet")
+        }),
+        "expected MirError::not_yet for over-budget relation composition, got: {err:?}"
+    );
+}

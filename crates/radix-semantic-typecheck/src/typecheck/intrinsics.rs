@@ -1176,7 +1176,13 @@ pub(super) fn check_intrinsic_method_call(
         if entry.receiver != IntrinsicReceiver::Point
             || !matches!(
                 entry.faber_name,
-                "ordinalis" | "paria" | "conversa" | "unio" | "intersectio" | "differentia"
+                "ordinalis"
+                    | "paria"
+                    | "conversa"
+                    | "unio"
+                    | "intersectio"
+                    | "differentia"
+                    | "compone"
             )
             || !radix_types::space_mapping::is_direct_relation_ref(&space_ref, checker.types)
         {
@@ -1352,6 +1358,11 @@ pub(super) fn check_intrinsic_method_call(
             args,
             span,
         ));
+    }
+    if entry.receiver == IntrinsicReceiver::Point
+        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Compose)
+    {
+        return Some(checker.check_relation_compose(payload_ty, explicit_type_args, args, span));
     }
     if let IntrinsicMirKind::WordBit(op) = entry.mir_kind {
         return Some(super::intrinsics_word_bit::check_word_bit_intrinsic(

@@ -5941,6 +5941,25 @@ impl TypeTable {
         if self.space_refs_equal(source, destination) {
             return Some(true);
         }
+        if let (Some((sl, sr)), Some((dl, dr))) = (
+            self.direct_relation_endpoints(source),
+            self.direct_relation_endpoints(destination),
+        ) {
+            if self.is_relation_ref(sl)
+                || self.is_relation_ref(sr)
+                || self.is_relation_ref(dl)
+                || self.is_relation_ref(dr)
+            {
+                return None;
+            }
+            return match (
+                self.space_ref_relation(sl, dl, SpaceRelation::Equal),
+                self.space_ref_relation(sr, dr, SpaceRelation::Equal),
+            ) {
+                (Some(true), Some(true)) => Some(true),
+                _ => None,
+            };
+        }
         if !self.space_ref_refinements_known(source)
             || !self.space_ref_refinements_known(destination)
         {

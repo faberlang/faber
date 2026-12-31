@@ -221,3 +221,56 @@ fn relation_space_refs_equal_resolves_ordered_aliases_only() {
             .is_none()
     );
 }
+
+#[test]
+fn direct_relation_subset_resolves_aliases_and_rejects_distinct_domains() {
+    use crate::{DefId, SpaceRef, TypeTable};
+
+    let mut types = TypeTable::new();
+    let a = SpaceRef::Named(DefId(1));
+    let b = SpaceRef::Named(DefId(2));
+    let c = SpaceRef::Named(DefId(3));
+    let ab = SpaceRef::Relation {
+        left: Box::new(a.clone()),
+        right: Box::new(b.clone()),
+    };
+    let ba = SpaceRef::Relation {
+        left: Box::new(b.clone()),
+        right: Box::new(a.clone()),
+    };
+    let cb = SpaceRef::Relation {
+        left: Box::new(c.clone()),
+        right: Box::new(b.clone()),
+    };
+    let ab_alias = DefId(10);
+    let ab_alias2 = DefId(11);
+    let nested_id = DefId(12);
+    types.register_space_relation(ab_alias, ab.clone());
+    types.register_space_relation(ab_alias2, SpaceRef::Named(ab_alias));
+    types.register_space_relation(
+        nested_id,
+        SpaceRef::Relation {
+            left: Box::new(SpaceRef::Named(ab_alias)),
+            right: Box::new(c.clone()),
+        },
+    );
+
+    assert_eq!(
+        types.direct_relation_endpoints(&SpaceRef::Named(ab_alias2)),
+        Some((&a, &b))
+    );
+    assert_eq!(
+        types.space_ref_subset(&ab, &SpaceRef::Named(ab_alias)),
+        Some(true)
+    );
+    assert_eq!(
+        types.space_ref_subset(&SpaceRef::Named(ab_alias2), &ab),
+        Some(true)
+    );
+    assert_eq!(types.space_ref_subset(&ab, &ba), None);
+    assert_eq!(types.space_ref_subset(&ab, &cb), None);
+    assert_eq!(
+        types.space_ref_subset(&SpaceRef::Named(nested_id), &ab),
+        None
+    );
+}
