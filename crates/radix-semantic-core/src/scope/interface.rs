@@ -1398,6 +1398,7 @@ impl Resolver {
                 params,
                 value_params,
                 constant_domain,
+                dependent_domain: None,
             },
         );
         Ok(())
