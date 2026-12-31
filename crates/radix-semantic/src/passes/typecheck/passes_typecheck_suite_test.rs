@@ -780,6 +780,8 @@ mod space_coordinate_range_test;
 mod space_decode_test;
 #[path = "space_domain_metrics_test.rs"]
 mod space_domain_metrics_test;
+#[path = "space_family_test.rs"]
+mod space_family_test;
 #[path = "space_method_test.rs"]
 mod space_method_test;
 #[path = "space_point_test.rs"]

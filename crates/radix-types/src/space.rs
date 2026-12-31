@@ -1209,6 +1209,94 @@ pub struct SpaceMappingSpec {
     pub alias: Option<SpaceRef>,
 }
 
+/// Immutable runtime value witness supplied to a space family application.
+///
+/// Distinct from [`AppliedArg::Size`]: identity is keyed by binding [`DefId`],
+/// never by source spelling or numeric ordinal payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SpaceWitnessArg {
+    /// Resolved binding identity of the immutable witness in scope.
+    pub def_id: DefId,
+    /// Semantic type of the supplied witness argument.
+    pub ty: TypeId,
+}
+
+/// Declared generic/witness parameter of a parameterized space family.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpaceFamilyParam {
+    /// Generic parameter definition identity.
+    pub def_id: DefId,
+    /// Declared parameter name (used only for diagnostics and display).
+    pub name: LexSymbol,
+    /// Explicit `space`/`point` witness kind when authored.
+    pub kind: Option<radix_syntax::SpaceParamKind>,
+    /// Whether this parameter is a compile-time `size` witness.
+    pub is_size: bool,
+}
+
+/// Declared immutable value parameter of a space family.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpaceFamilyValueParam {
+    /// Parameter definition identity inside the family declaration.
+    pub def_id: DefId,
+    /// Declared parameter name (used only for diagnostics and display).
+    pub name: LexSymbol,
+    /// Declared parameter type (may reference generic `space T` / `point P` witnesses).
+    pub ty: TypeId,
+    /// Whether the family's axes, constraints, or methods reference this parameter.
+    pub used: bool,
+}
+
+/// Checked signature and equivalence metadata for a space family or partial alias.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpaceFamilySpec {
+    /// Canonical root family declaration (follows partial alias chains).
+    pub root_def_id: DefId,
+    /// Pre-bound generic/size/witness arguments accumulated by partial specialization aliases.
+    pub partial_args: Vec<AppliedArg>,
+    /// Generic/witness parameters still awaiting specialization at this family head.
+    pub params: Vec<SpaceFamilyParam>,
+    /// Immutable value parameters awaiting application.
+    pub value_params: Vec<SpaceFamilyValueParam>,
+    /// Checked domain when the family body does not depend on any value parameter
+    /// (may still retain generic `size` parameters substituted through `partial_args`).
+    pub constant_domain: Option<SpaceDomainSpec>,
+}
+
+/// Checked scoped evidence attached to a [`SpaceRef::Apply`] anchor.
+///
+/// Under Revised Ruling 8, a family application creates no new nominal domain:
+/// compatibility compares canonical root family, generic args, immutable witness
+/// [`DefId`]s, and — when provably value-independent — normalized [`SpaceDomainSpec`]s.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpaceApplicationWitness {
+    /// Canonical root family declaration identity (resolved through partial aliases).
+    pub root_def_id: DefId,
+    /// Applied generic/size/witness arguments in `root_def_id`'s parameter order.
+    pub generic_args: Vec<AppliedArg>,
+    /// Immutable runtime value arguments in `root_def_id`'s value parameter order.
+    pub value_args: Vec<SpaceWitnessArg>,
+    /// Indices of value arguments actually referenced by the family definition.
+    /// Empty means the applied domain is provably constant with respect to its arguments.
+    pub dependent_value_args: Vec<usize>,
+    /// Checked local domain when independent of all value arguments (after generic specialization).
+    pub constant_domain: Option<SpaceDomainSpec>,
+}
+
+/// Explicit three-valued compatibility result for dependent space references.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpaceFamilyCompatibility {
+    /// Provably equivalent (same canonical family with identical dependent witnesses,
+    /// or provably equivalent constant local domains).
+    Equivalent,
+    /// Provably incompatible (different root domains, mismatched axis domains/types,
+    /// or non-equivalent constant member sets — even with equal cardinality).
+    Incompatible,
+    /// Equality cannot be established statically (e.g., value-dependent family with
+    /// distinct or unregistered witness bindings).
+    Unknown,
+}
+
 /// Failure while resolving or specializing a `spatium` domain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpaceSpecializeError {
@@ -5646,6 +5734,15 @@ impl TypeTable {
     /// Unknown or incompatible domains return `None` rather than granting containment.
     #[must_use]
     pub fn space_ref_subset(&self, source: &SpaceRef, destination: &SpaceRef) -> Option<bool> {
+        if let (SpaceRef::Apply { span: a_span, .. }, SpaceRef::Apply { span: b_span, .. }) =
+            (source, destination)
+        {
+            return match self.space_application_compatibility(*a_span, *b_span) {
+                SpaceFamilyCompatibility::Equivalent => Some(true),
+                SpaceFamilyCompatibility::Incompatible => Some(false),
+                SpaceFamilyCompatibility::Unknown => None,
+            };
+        }
         if source.has_application() || destination.has_application() {
             return None;
         }
@@ -5682,6 +5779,12 @@ impl TypeTable {
     /// (same axis structure, origins, types, domains, and method bindings).
     #[must_use]
     pub fn space_refs_compatible(&self, source: &SpaceRef, destination: &SpaceRef) -> bool {
+        if let (SpaceRef::Apply { span: a_span, .. }, SpaceRef::Apply { span: b_span, .. }) =
+            (source, destination)
+        {
+            return self.space_application_compatibility(*a_span, *b_span)
+                == SpaceFamilyCompatibility::Equivalent;
+        }
         if source.has_application() || destination.has_application() {
             return false;
         }
@@ -5841,6 +5944,9 @@ impl TypeTable {
         self.space_domains.clone_from(&other.space_domains);
         self.space_mappings.clone_from(&other.space_mappings);
         self.space_relations.clone_from(&other.space_relations);
+        self.space_families.clone_from(&other.space_families);
+        self.space_applications
+            .clone_from(&other.space_applications);
         self.space_refinements.clone_from(&other.space_refinements);
         self.imported_space_refinements
             .clone_from(&other.imported_space_refinements);
@@ -5971,9 +6077,152 @@ impl TypeTable {
         !self.space_domains.is_empty()
             || !self.space_mappings.is_empty()
             || !self.space_relations.is_empty()
+            || !self.space_families.is_empty()
+            || !self.space_applications.is_empty()
             || !self.space_refinements.is_empty()
     }
 
+    /// Register checked signature and equivalence metadata for a space family or partial alias.
+    pub fn register_space_family(&mut self, id: DefId, spec: SpaceFamilySpec) {
+        self.space_families.insert(id, spec);
+        self.invalidate_equals_memo();
+        self.invalidate_assignability_memo();
+    }
+
+    /// Look up checked metadata for a space family or partial alias.
+    #[must_use]
+    pub fn space_family(&self, id: DefId) -> Option<&SpaceFamilySpec> {
+        self.space_families.get(&id)
+    }
+
+    /// Register scoped witness evidence for a [`SpaceRef::Apply`] source anchor.
+    pub fn register_space_application(
+        &mut self,
+        span: (u32, u32),
+        witness: SpaceApplicationWitness,
+    ) {
+        self.has_family_applications = true;
+        self.space_applications.insert(span, witness);
+        self.invalidate_equals_memo();
+        self.invalidate_assignability_memo();
+    }
+
+    /// Look up scoped witness evidence for a [`SpaceRef::Apply`] source anchor.
+    #[must_use]
+    pub fn space_application(&self, span: (u32, u32)) -> Option<&SpaceApplicationWitness> {
+        self.space_applications.get(&span)
+    }
+
+    /// Iterate registered scoped witness applications in this table.
+    pub fn space_applications(
+        &self,
+    ) -> impl Iterator<Item = ((u32, u32), &SpaceApplicationWitness)> {
+        self.space_applications
+            .iter()
+            .map(|(&span, witness)| (span, witness))
+    }
+
+    /// Evaluate compatibility between two [`SpaceRef::Apply`] witnesses under Revised Ruling 8.
+    ///
+    /// Equal cardinality alone never yields [`SpaceFamilyCompatibility::Equivalent`], and
+    /// unregistered or distinct-witness value-dependent applications return
+    /// [`SpaceFamilyCompatibility::Unknown`].
+    #[must_use]
+    pub fn space_application_compatibility(
+        &self,
+        a_span: (u32, u32),
+        b_span: (u32, u32),
+    ) -> SpaceFamilyCompatibility {
+        let (Some(wa), Some(wb)) = (
+            self.space_applications.get(&a_span),
+            self.space_applications.get(&b_span),
+        ) else {
+            return SpaceFamilyCompatibility::Unknown;
+        };
+
+        if wa.root_def_id == wb.root_def_id {
+            let generic_equal = wa.generic_args.len() == wb.generic_args.len()
+                && wa
+                    .generic_args
+                    .iter()
+                    .zip(wb.generic_args.iter())
+                    .all(|(a, b)| self.applied_args_equal(*a, *b));
+            if generic_equal {
+                if wa.dependent_value_args.is_empty() && wb.dependent_value_args.is_empty() {
+                    return SpaceFamilyCompatibility::Equivalent;
+                }
+                if wa.dependent_value_args == wb.dependent_value_args
+                    && wa.value_args.len() == wb.value_args.len()
+                    && wa.dependent_value_args.iter().all(|&idx| {
+                        wa.value_args
+                            .get(idx)
+                            .zip(wb.value_args.get(idx))
+                            .is_some_and(|(va, vb)| {
+                                va.def_id == vb.def_id && self.equals(va.ty, vb.ty)
+                            })
+                    })
+                {
+                    return SpaceFamilyCompatibility::Equivalent;
+                }
+                return SpaceFamilyCompatibility::Unknown;
+            }
+        }
+
+        if let (Some(da), Some(db)) = (&wa.constant_domain, &wb.constant_domain) {
+            return constant_domains_compatibility(da, db, self);
+        }
+
+        if wa.root_def_id == wb.root_def_id
+            && wa.generic_args.len() == wb.generic_args.len()
+            && wa
+                .generic_args
+                .iter()
+                .zip(wb.generic_args.iter())
+                .any(|(a, b)| {
+                    matches!(
+                        (a, b),
+                        (AppliedArg::Size(ia), AppliedArg::Size(ib))
+                            if matches!(
+                                (self.get_index(*ia), self.get_index(*ib)),
+                                (IndexExpr::Literal(la), IndexExpr::Literal(lb)) if la != lb
+                            )
+                    )
+                })
+        {
+            return SpaceFamilyCompatibility::Incompatible;
+        }
+
+        SpaceFamilyCompatibility::Unknown
+    }
+}
+
+fn constant_domains_compatibility(
+    a: &SpaceDomainSpec,
+    b: &SpaceDomainSpec,
+    types: &TypeTable,
+) -> SpaceFamilyCompatibility {
+    let (Ok(ab), Ok(ba)) = (
+        a.set_operation(b, radix_syntax::SpaceBinOp::Difference, types),
+        b.set_operation(a, radix_syntax::SpaceBinOp::Difference, types),
+    ) else {
+        return SpaceFamilyCompatibility::Incompatible;
+    };
+    let (Ok(ab_metrics), Ok(ba_metrics)) = (ab.metrics(types), ba.metrics(types)) else {
+        return SpaceFamilyCompatibility::Unknown;
+    };
+    match (ab_metrics.cardinality, ba_metrics.cardinality) {
+        (SpaceCardinality::Exact(left), SpaceCardinality::Exact(right)) => {
+            if left == SpaceCount::ZERO && right == SpaceCount::ZERO {
+                SpaceFamilyCompatibility::Equivalent
+            } else {
+                SpaceFamilyCompatibility::Incompatible
+            }
+        }
+        _ => SpaceFamilyCompatibility::Unknown,
+    }
+}
+
+impl TypeTable {
     /// Register an ordered relation descriptor without admitting its operations.
     pub fn register_space_relation(&mut self, id: DefId, relation: SpaceRef) {
         collect_space_refinement_spans(&relation, &mut self.reserved_space_refinements);

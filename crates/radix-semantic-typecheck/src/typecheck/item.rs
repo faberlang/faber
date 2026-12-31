@@ -107,11 +107,13 @@ impl TypeChecker<'_> {
             size_params: SizeParamContext::from_type_params(&func.type_params),
             generic_bounds: GenericBoundsContext::default(),
             shape_sources: ShapeParamSources::default(),
+            witness_param_scope_depth: None,
         };
         self.with_function_scope(scope_frame, |tc| {
             tc.validate_numeric_type_param_defaults(&func.type_params);
             tc.fn_scope.generic_bounds = tc.collect_validated_generic_bounds(&func.type_params);
             tc.push_scope();
+            tc.fn_scope.witness_param_scope_depth = Some(tc.scopes.depth().saturating_sub(1));
             // Signature extents cannot depend on runtime value parameters. Keep
             // their spellings available for a diagnostic suggesting size parameters.
             let value_param_names: Vec<radix_lexer::Symbol> =

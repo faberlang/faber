@@ -202,6 +202,10 @@ impl TypeChecker<'_> {
             return self.error_type;
         }
         if !refused_value {
+            if let HirExpressionKind::Path(def_id) = target.kind {
+                let escape_ty = self.witness_escape_source_ty(value, value_ty);
+                self.check_family_witness_escape_at_assign(def_id, escape_ty, value.span);
+            }
             self.unify_carrier_assign(
                 value_ty,
                 target_ty,

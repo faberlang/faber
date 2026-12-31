@@ -57,6 +57,210 @@ fn family_witness_types_do_not_prove_equality_or_assignment() {
 }
 
 #[test]
+fn family_application_witness_compatibility_is_explicit_and_sound() {
+    use crate::{
+        SpaceApplicationWitness, SpaceAxisDomain, SpaceAxisSpec, SpaceAxisValue, SpaceDomainSpec,
+        SpaceFamilyCompatibility, SpacePredicateExpr, SpaceRef, SpaceWitnessArg,
+    };
+
+    let mut types = TypeTable::new();
+    let u64_ty = types.sized_numeric(Primitive::Int, NumericWidth::U64);
+    let team_ty = types.point(SpaceRef::Named(DefId(10)));
+    let other_team_ty = types.point(SpaceRef::Named(DefId(11)));
+    let size4 = types.intern_index(IndexExpr::Literal(4));
+    let size8 = types.intern_index(IndexExpr::Literal(8));
+
+    let same_a = SpaceRef::Apply {
+        base: Box::new(SpaceRef::Named(DefId(100))),
+        span: (10, 20),
+    };
+    let same_b = SpaceRef::Apply {
+        base: Box::new(SpaceRef::Named(DefId(100))),
+        span: (30, 40),
+    };
+    let diff_team = SpaceRef::Apply {
+        base: Box::new(SpaceRef::Named(DefId(100))),
+        span: (50, 60),
+    };
+    let diff_size = SpaceRef::Apply {
+        base: Box::new(SpaceRef::Named(DefId(100))),
+        span: (70, 80),
+    };
+
+    // Unregistered applications remain explicitly Unknown.
+    assert_eq!(
+        types.space_application_compatibility((10, 20), (30, 40)),
+        SpaceFamilyCompatibility::Unknown
+    );
+
+    // Value-dependent family: same bound witness DefId is Equivalent; distinct DefId is Unknown.
+    types.register_space_application(
+        (10, 20),
+        SpaceApplicationWitness {
+            root_def_id: DefId(100),
+            generic_args: vec![AppliedArg::Size(size4)],
+            value_args: vec![SpaceWitnessArg {
+                def_id: DefId(1),
+                ty: team_ty,
+            }],
+            dependent_value_args: vec![0],
+            constant_domain: None,
+        },
+    );
+    types.register_space_application(
+        (30, 40),
+        SpaceApplicationWitness {
+            root_def_id: DefId(100),
+            generic_args: vec![AppliedArg::Size(size4)],
+            value_args: vec![SpaceWitnessArg {
+                def_id: DefId(1),
+                ty: team_ty,
+            }],
+            dependent_value_args: vec![0],
+            constant_domain: None,
+        },
+    );
+    types.register_space_application(
+        (50, 60),
+        SpaceApplicationWitness {
+            root_def_id: DefId(100),
+            generic_args: vec![AppliedArg::Size(size4)],
+            value_args: vec![SpaceWitnessArg {
+                def_id: DefId(2),
+                ty: team_ty,
+            }],
+            dependent_value_args: vec![0],
+            constant_domain: None,
+        },
+    );
+    types.register_space_application(
+        (70, 80),
+        SpaceApplicationWitness {
+            root_def_id: DefId(100),
+            generic_args: vec![AppliedArg::Size(size8)],
+            value_args: vec![SpaceWitnessArg {
+                def_id: DefId(1),
+                ty: team_ty,
+            }],
+            dependent_value_args: vec![0],
+            constant_domain: None,
+        },
+    );
+
+    assert_eq!(
+        types.space_application_compatibility((10, 20), (30, 40)),
+        SpaceFamilyCompatibility::Equivalent
+    );
+    assert!(types.space_refs_equal(&same_a, &same_b));
+    assert_eq!(types.space_ref_subset(&same_a, &same_b), Some(true));
+    let pa = types.point(same_a.clone());
+    let pb = types.point(same_b.clone());
+    assert!(types.is_assignable(pa, pb));
+
+    // Distinct witness DefIds on a value-dependent family are explicitly Unknown.
+    assert_eq!(
+        types.space_application_compatibility((10, 20), (50, 60)),
+        SpaceFamilyCompatibility::Unknown
+    );
+    assert!(!types.space_refs_equal(&same_a, &diff_team));
+    assert_eq!(types.space_ref_subset(&same_a, &diff_team), None);
+
+    // Distinct concrete size arguments are Incompatible.
+    assert_eq!(
+        types.space_application_compatibility((10, 20), (70, 80)),
+        SpaceFamilyCompatibility::Incompatible
+    );
+    assert_eq!(types.space_ref_subset(&same_a, &diff_size), Some(false));
+
+    // Equal-cardinality unrelated constant domains are Incompatible (never alias by count).
+    let even_dom = SpaceDomainSpec {
+        space_def_id: DefId(200),
+        type_param_names: vec![],
+        axes: vec![SpaceAxisSpec {
+            def_id: DefId(201),
+            origin: None,
+            name: radix_lexer::Symbol(1),
+            order: 0,
+            ty: u64_ty,
+            domain: SpaceAxisDomain::Values(vec![SpaceAxisValue::Int(0), SpaceAxisValue::Int(2)]),
+            extent: types.intern_index(IndexExpr::Literal(2)),
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: vec![],
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    let odd_dom = SpaceDomainSpec {
+        space_def_id: DefId(300),
+        type_param_names: vec![],
+        axes: vec![SpaceAxisSpec {
+            def_id: DefId(301),
+            origin: None,
+            name: radix_lexer::Symbol(1),
+            order: 0,
+            ty: u64_ty,
+            domain: SpaceAxisDomain::Values(vec![SpaceAxisValue::Int(1), SpaceAxisValue::Int(3)]),
+            extent: types.intern_index(IndexExpr::Literal(2)),
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: vec![],
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    types.register_space_application(
+        (90, 100),
+        SpaceApplicationWitness {
+            root_def_id: DefId(200),
+            generic_args: vec![],
+            value_args: vec![SpaceWitnessArg {
+                def_id: DefId(1),
+                ty: team_ty,
+            }],
+            dependent_value_args: vec![],
+            constant_domain: Some(even_dom.clone()),
+        },
+    );
+    types.register_space_application(
+        (110, 120),
+        SpaceApplicationWitness {
+            root_def_id: DefId(200),
+            generic_args: vec![],
+            value_args: vec![SpaceWitnessArg {
+                def_id: DefId(2),
+                ty: other_team_ty,
+            }],
+            dependent_value_args: vec![],
+            constant_domain: Some(even_dom),
+        },
+    );
+    types.register_space_application(
+        (130, 140),
+        SpaceApplicationWitness {
+            root_def_id: DefId(300),
+            generic_args: vec![],
+            value_args: vec![SpaceWitnessArg {
+                def_id: DefId(1),
+                ty: team_ty,
+            }],
+            dependent_value_args: vec![],
+            constant_domain: Some(odd_dom),
+        },
+    );
+
+    // Same constant family with distinct arguments is Equivalent (Revised Ruling 8).
+    assert_eq!(
+        types.space_application_compatibility((90, 100), (110, 120)),
+        SpaceFamilyCompatibility::Equivalent
+    );
+    // Disjoint equal-cardinality constant families are Incompatible.
+    assert_eq!(
+        types.space_application_compatibility((90, 100), (130, 140)),
+        SpaceFamilyCompatibility::Incompatible
+    );
+    // Unrelated point domains with identical ordinal payloads never alias.
+    assert!(!types.is_assignable(team_ty, other_team_ty));
+    assert!(!types.equals(team_ty, other_team_ty));
+}
+
+#[test]
 fn concrete_parameterized_integer_interns_and_checks_extents() {
     use crate::WidthLowerIssue;
 

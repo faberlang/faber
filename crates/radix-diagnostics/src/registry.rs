@@ -2232,6 +2232,8 @@ define_diagnostic_registry! {
     (FieldOperationNotImplemented, "E2050", Error),
     (SpaceFamilyPartial, "E2051", Error),
     (SpaceFamilyLiveUnsupported, "E2052", Error),
+    (SpaceFamilyWitnessMismatch, "E2053", Error),
+    (SpaceFamilyWitnessEscape, "E2054", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

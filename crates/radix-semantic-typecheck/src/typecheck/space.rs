@@ -187,8 +187,19 @@ impl TypeChecker<'_> {
         space_span: Span,
         space: &mut HirSpaceDecl,
     ) {
+        if let Some(spec) = self.check_base_space_decl_spec(space_def_id, space_span, space) {
+            self.types.register_space_domain(space_def_id, spec);
+        }
+    }
+
+    pub(super) fn check_base_space_decl_spec(
+        &mut self,
+        space_def_id: DefId,
+        space_span: Span,
+        space: &mut HirSpaceDecl,
+    ) -> Option<SpaceDomainSpec> {
         if space.derived.is_some() {
-            return;
+            return None;
         }
         let type_params = space.type_params.clone();
         let space_name = space.name;
@@ -225,9 +236,7 @@ impl TypeChecker<'_> {
             );
             tc.pop_scope();
 
-            let Some(predicate) = normalized_predicate else {
-                return;
-            };
+            let predicate = normalized_predicate?;
             if all_valid {
                 let spec = SpaceDomainSpec {
                     space_def_id,
@@ -237,10 +246,11 @@ impl TypeChecker<'_> {
                     predicate,
                 };
                 if tc.validate_space_domain_metrics(&spec, space_span) {
-                    tc.types.register_space_domain(space_def_id, spec);
+                    return Some(spec);
                 }
             }
-        });
+            None
+        })
     }
 
     /// Check any `spatium` declaration (base or derived) once its local space dependencies
@@ -253,10 +263,14 @@ impl TypeChecker<'_> {
         local_spaces: &FxHashSet<DefId>,
         final_pass: bool,
     ) -> bool {
-        // Family bodies have value-dependent meaning. Do not register their
-        // envelope as a concrete domain while witness checking is deferred.
         if self.family_spaces.contains(&space_def_id) {
-            return true;
+            return self.try_register_family_space_decl(
+                space_def_id,
+                space_span,
+                space,
+                local_spaces,
+                final_pass,
+            );
         }
         if let Some(derived) = &space.derived {
             if !final_pass && !self.space_expr_bases_ready_in(derived, local_spaces) {
@@ -271,7 +285,11 @@ impl TypeChecker<'_> {
         true
     }
 
-    fn space_axis_deps_ready(&self, space: &HirSpaceDecl, local_spaces: &FxHashSet<DefId>) -> bool {
+    pub(super) fn space_axis_deps_ready(
+        &self,
+        space: &HirSpaceDecl,
+        local_spaces: &FxHashSet<DefId>,
+    ) -> bool {
         for axis in &space.axes {
             if let Some(source_def) = self.named_space_axis_source(&axis.domain)
                 && self.local_space_pending(source_def, local_spaces)
@@ -292,9 +310,14 @@ impl TypeChecker<'_> {
             && self.types.space_domain(def_id).is_none()
             && self.types.space_mapping(def_id).is_none()
             && self.types.space_relation(def_id).is_none()
+            && self.types.space_family(def_id).is_none()
     }
 
-    fn space_ref_bases_ready_in(&self, space: &SpaceRef, local_spaces: &FxHashSet<DefId>) -> bool {
+    pub(super) fn space_ref_bases_ready_in(
+        &self,
+        space: &SpaceRef,
+        local_spaces: &FxHashSet<DefId>,
+    ) -> bool {
         match space {
             SpaceRef::Named(def_id) => !self.local_space_pending(*def_id, local_spaces),
             SpaceRef::Specialize { base, .. }
@@ -312,7 +335,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    fn space_expr_bases_ready_in(
+    pub(super) fn space_expr_bases_ready_in(
         &self,
         expr: &HirSpaceExpr,
         local_spaces: &FxHashSet<DefId>,
@@ -796,6 +819,14 @@ impl TypeChecker<'_> {
             );
             return;
         }
+        if let SpaceRef::Apply {
+            base,
+            span: app_span,
+        } = space_ref
+        {
+            self.validate_space_application_ref(base, *app_span, span);
+            return;
+        }
         fn contains_mapping(space: &SpaceRef, types: &TypeTable) -> bool {
             match space {
                 SpaceRef::Mapping { .. } => true,
@@ -832,6 +863,17 @@ impl TypeChecker<'_> {
             self.validate_space_ref(left, span);
             self.validate_space_ref(right, span);
             return;
+        }
+        if let SpaceRef::Binary { left, right, .. } = space_ref {
+            if left.has_application() {
+                self.validate_space_ref(left, span);
+            }
+            if right.has_application() {
+                self.validate_space_ref(right, span);
+            }
+            if left.has_application() || right.has_application() {
+                return;
+            }
         }
         if let SpaceRef::Specialize { base, .. } = space_ref
             && matches!(base.as_ref(), SpaceRef::Named(id) if self.types.space_mapping(*id).is_some())
@@ -1624,7 +1666,7 @@ impl TypeChecker<'_> {
         );
     }
 
-    fn emit_space_specialize_error(
+    pub(super) fn emit_space_specialize_error(
         &mut self,
         _space_name: Option<Symbol>,
         error: &SpaceSpecializeError,

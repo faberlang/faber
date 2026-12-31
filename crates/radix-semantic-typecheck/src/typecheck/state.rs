@@ -710,8 +710,17 @@ impl<D: Copy + Eq + Hash, B: Copy> ScopeStack<D, B> {
         }
     }
 
+    /// Look up the 0-based scope index of `def_id`, searching from innermost outward.
+    #[must_use]
+    pub fn binding_depth(&self, def_id: &D) -> Option<usize> {
+        self.scopes
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(idx, scope)| scope.contains_key(def_id).then_some(idx))
+    }
+
     /// Number of currently open lexical scopes.
-    #[cfg(test)]
     #[must_use]
     pub fn depth(&self) -> usize {
         self.scopes.len()
@@ -1275,6 +1284,8 @@ pub struct FunctionScopeFrame {
     pub size_params: SizeParamContext,
     pub generic_bounds: GenericBoundsContext,
     pub shape_sources: ShapeParamSources,
+    /// Zero-based scope index holding this function's parameters (for witness escape checks).
+    pub witness_param_scope_depth: Option<usize>,
 }
 
 impl FunctionScopeFrame {
@@ -1842,6 +1853,8 @@ pub struct ConstValueDecls {
 pub struct PresentationOutputs {
     /// Authored space forms retained until their point types are checked in scope.
     pub authored_spaces: FxHashMap<TypeId, radix_hir::HirSpaceExpr>,
+    /// Authored [`radix_hir::HirSpaceExprKind::Apply`] nodes indexed by `(start, end)`.
+    pub authored_space_exprs_by_span: FxHashMap<(u32, u32), radix_hir::HirSpaceExpr>,
     /// Authored destructuring runs retained to resolve space loop projections.
     pub destructures: Vec<radix_hir::HirDestructureBinding>,
     /// Node IDs of expressions normalized from numeric twin methods: the outer operator,

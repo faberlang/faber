@@ -9208,6 +9208,14 @@ help = "apply the family to immutable witnesses in scope"
 message = "live operations on applied space families are not yet supported"
 help = "use the family only in declarations and type annotations"
 
+[diagnostics.E2053]
+message = "invalid space family witness argument"
+help = "supply an immutable binding matching the family's declared witness parameter and domain"
+
+[diagnostics.E2054]
+message = "space family value escapes the scope of its immutable witness"
+help = "keep the value inside its witness scope or return it under a parameter owned by the caller"
+
 [diagnostics.E2008]
 message = "invalid result type `{ty}` for `{spatium}` method `{method}`"
 help = "return a concrete value type such as `{magnitudo}`, an integer, float, boolean, or text type"

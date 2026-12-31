@@ -236,7 +236,7 @@ impl TypeTable {
     #[must_use]
     pub fn equals(&self, a: TypeId, b: TypeId) -> bool {
         if self.contains_family_application(a) || self.contains_family_application(b) {
-            return false;
+            return self.type_equal(self.get(a), self.get(b));
         }
         if a == b {
             return true;
@@ -252,7 +252,7 @@ impl TypeTable {
 
     /// Compare two checked application arguments: types by [`Self::equals`],
     /// sizes by [`Self::index_equals`], policies by exact equality; distinct sorts never match.
-    pub(super) fn applied_args_equal(&self, a: AppliedArg, b: AppliedArg) -> bool {
+    pub(crate) fn applied_args_equal(&self, a: AppliedArg, b: AppliedArg) -> bool {
         match (a, b) {
             (AppliedArg::Type(a), AppliedArg::Type(b)) => self.equals(a, b),
             (AppliedArg::Size(a), AppliedArg::Size(b)) => self.index_equals(a, b),
@@ -793,7 +793,7 @@ impl TypeTable {
     #[allow(clippy::match_same_arms)]
     pub fn is_assignable(&self, from: TypeId, to: TypeId) -> bool {
         if self.contains_family_application(from) || self.contains_family_application(to) {
-            return false;
+            return self.is_assignable_inner(from, to);
         }
         if self.equals(from, to) {
             return true;
@@ -813,6 +813,10 @@ impl TypeTable {
 
     pub(crate) fn invalidate_assignability_memo(&self) {
         self.assignable_memo.borrow_mut().clear();
+    }
+
+    pub(crate) fn invalidate_equals_memo(&self) {
+        self.equals_memo.borrow_mut().clear();
     }
 
     /// Unmemoized recursion core of [`Self::is_assignable`].
