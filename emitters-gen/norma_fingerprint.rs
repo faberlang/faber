@@ -70,6 +70,7 @@ const COMPILER_CRATES: &[&str] = &[
     "radix-module",
     "radix-parser",
     "radix-program",
+    "radix-program-cache",
     "radix-program-core",
     "radix-program-mir",
     "radix-runtime-contract",

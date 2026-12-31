@@ -96,7 +96,8 @@ pub fn require_contract_execution_targets(
 /// backend construct support. Existing diagnostics must be checked independently by the caller.
 /// Choose the per-unit cross-module numeric-generic policy for a package analysis or
 /// qualification run targeting `target`.
-pub(crate) use radix_program_core::package_numeric_specialize_policy;
+#[doc(hidden)]
+pub use radix_program_core::package_numeric_specialize_policy;
 
 /// One device specialization clone synthesized during package qualification.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -176,13 +177,15 @@ pub struct QualificationDeviceReport {
     pub refusals: Vec<QualifiedRefusal>,
     /// Pre-qualification direct caller demand summaries captured before any call retargeting
     /// mutates HIR (used by `ir_cache::device_demand` for exact fixed-point recomputation).
-    pub(crate) module_demands: BTreeMap<ModuleId, RawModuleCallerDemand>,
+    #[doc(hidden)]
+    pub module_demands: BTreeMap<ModuleId, RawModuleCallerDemand>,
 }
 
 /// Direct caller-side host and device demand facts extracted from one analyzed module
 /// before cross-module fixed-point propagation.
+#[doc(hidden)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct RawModuleCallerDemand {
+pub struct RawModuleCallerDemand {
     /// Whether this module owns a program entry block or test function.
     pub has_local_entry_or_test: bool,
     /// Names of local explicit device roots (AIR-lane bodies and graphics stages).
@@ -347,7 +350,8 @@ fn resolve_import_call_edges_checked(
 
 /// Extract direct caller-side device and host demand edges plus per-function forwarding deltas
 /// from a single analyzed module using the same helper-demand scans as [`qualify_program`].
-pub(crate) fn collect_module_caller_demand(
+#[doc(hidden)]
+pub fn collect_module_caller_demand(
     analysis: &AnalyzedModule,
     local_edges: &[(String, ModuleId)],
 ) -> RawModuleCallerDemand {

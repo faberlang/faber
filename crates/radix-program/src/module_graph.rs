@@ -283,7 +283,8 @@ impl ModuleGraph {
     }
 
     /// Iterate local targets across all importers in graph order.
-    pub(crate) fn local_targets(&self) -> impl Iterator<Item = &ModuleId> {
+    #[doc(hidden)]
+    pub fn local_targets(&self) -> impl Iterator<Item = &ModuleId> {
         self.local
             .values()
             .flat_map(|entry| entry.edges.iter().map(|(_, target)| target))

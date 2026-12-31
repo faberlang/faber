@@ -1,5 +1,5 @@
 //! Thin LSP projection over [`radix_ide::DocumentIndex`] and per-workspace
-//! semantic summary caching backed by `radix_program::ir_cache`.
+//! semantic summary caching backed by `radix_program_cache::ir_cache`.
 //!
 //! Converts protocol-neutral byte spans, outline trees, and hover cards into
 //! UTF-16 LSP [`DocumentSymbol`], [`Hover`], and [`Location`] values, and
@@ -23,7 +23,7 @@ use radix_module::program::interface_snapshot::{
 };
 use radix_module::program::{prepare_program_module, program_export_surface, program_region_name};
 use radix_module::syntax::{StmtKind, Visibility};
-use radix_program::ir_cache::{
+use radix_program_cache::ir_cache::{
     ContractAccessSeam, DeclarationSummary, DigestFreshness, INVALIDATION_PLAN_SCHEMA_VERSION,
     ImportContractEligibility, InvalidationPlan, LogicalModuleId, PackageInstanceId,
     PackagePlanSnapshot, ProviderCarriageMode, ResolvedDependencyEdge, SemanticInterfaceDigest,
@@ -167,7 +167,7 @@ pub struct WorkspaceCacheMetrics {
     pub last_reanalyzed_uris: Vec<String>,
     /// URIs skipped during the most recent workspace update.
     pub last_skipped_uris: Vec<String>,
-    /// Most recent invalidation plan emitted by `radix_program::ir_cache::plan_invalidation`.
+    /// Most recent invalidation plan emitted by `radix_program_cache::ir_cache::plan_invalidation`.
     pub last_plan: Option<InvalidationPlan>,
 }
 
@@ -404,7 +404,7 @@ impl WorkspaceSemanticCache {
     }
 
     /// Plan frontend invalidation between `baseline` and `current` using
-    /// [`radix_program::ir_cache::plan_invalidation`].
+    /// [`radix_program_cache::ir_cache::plan_invalidation`].
     #[must_use]
     pub fn plan(
         &self,

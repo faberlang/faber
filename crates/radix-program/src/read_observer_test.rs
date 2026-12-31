@@ -1,11 +1,11 @@
 use super::*;
-use crate::ir_cache::{
+use crate::read_observer::{Kind, Observer};
+use radix_ir_cache::ir_cache::{
     BlobReadOutcome, CommitOutcome, DerivationKey, EntryMetadata, GenerationManifest, HirInitMode,
     InputCaptureContext, LogicalModuleId, ModuleArtifactRecord, NormaIdentity, PINS_DIR_NAME,
     PackageInputFingerprint, PackageInstanceId, PayloadEncoding, ProviderCarriageMode, Sha256Hex,
     TierPolicy, TierProfile, V2MissReason, V2OpenOutcome, V2Store,
 };
-use crate::read_observer::{Kind, Observer};
 use std::collections::{BTreeMap, BTreeSet};
 
 struct ClosureFixture {

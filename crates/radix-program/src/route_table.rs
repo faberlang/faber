@@ -240,7 +240,8 @@ where
 }
 
 /// Check literal calls only after the whole package route table is available.
-pub(crate) fn unknown_call_diagnostics(
+#[doc(hidden)]
+pub fn unknown_call_diagnostics(
     nodes: &BTreeMap<crate::analyze::ModuleId, crate::analyze::AnalyzedProgramNode>,
     routes: &RouteTable,
     library_resolver: &crate::library::LibraryResolver,
@@ -307,7 +308,8 @@ pub(crate) fn unknown_call_diagnostics(
 }
 
 /// Build an `UnknownCallRoute` diagnostic with best-effort source context matching fresh analysis.
-pub(crate) fn unknown_route_diagnostic(
+#[doc(hidden)]
+pub fn unknown_route_diagnostic(
     path: &Path,
     name: &str,
     span: radix_module::lexer::Span,

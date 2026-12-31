@@ -155,6 +155,11 @@ pub mod program {
             compile_package_clif_with_timing,
         };
     }
+    /// Package analysis, incremental frontend-skip, and comptime-read capture APIs.
+    pub mod analyze {
+        pub use radix_program::analyze::*;
+        pub use radix_program_cache::analyze_frontend_skip::*;
+    }
     /// Package inputs and graph/metadata/dispatch namespaces owned by [`radix_program`].
     /// `PackageFile` keeps parsed source with its interner, reader context, and bindings;
     /// `LibraryImportBinding` identifies a resolved source import, not an emitted artifact.
@@ -162,16 +167,18 @@ pub mod program {
     /// Follow `analyze` for coherent analyzed packages, `artifact_plan` for route admission,
     /// `emit` for product callbacks, and the other namespaces for discovery and graph policy.
     pub use radix_program::{
-        LibraryImportBinding, PYTHON_ENTRY_FILE, PackageFile, analyze, artifact_plan, discovery,
-        file_interface, frontmatter, import_graph, ir_cache, library, lockfile, manifest,
-        member_path, modules, paths, qualify, route_table, source_files, test_list, test_plan,
-        test_sections, test_source_filter,
+        LibraryImportBinding, PYTHON_ENTRY_FILE, PackageFile, artifact_plan, discovery,
+        file_interface, frontmatter, import_graph, library, lockfile, manifest, member_path,
+        modules, paths, qualify, route_table, source_files, test_list, test_plan, test_sections,
+        test_source_filter,
     };
     /// Analyzed-HIR package writing and device-fragment metadata/sidecar assembly in
     /// `radix_program::fhir` and `radix_program::nucleum`; serialized data is not an execution
     /// proof.
     #[cfg(feature = "hir-fhir")]
     pub use radix_program::{fhir, nucleum};
+    /// Package-integrated IR cache invalidation, lazy reload, and dual/standalone HIR export.
+    pub use radix_program_cache::ir_cache;
 }
 
 /// Typed tooling services returning values, diagnostic collections, or inspection text.

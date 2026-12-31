@@ -1079,7 +1079,7 @@ impl Server {
         &mut self,
         baseline: &BTreeMap<PathBuf, CachedModuleSummary>,
         current: &mut BTreeMap<PathBuf, CachedModuleSummary>,
-        mut live_plan: radix_program::ir_cache::InvalidationPlan,
+        mut live_plan: radix_program_cache::ir_cache::InvalidationPlan,
         mut visited: BTreeSet<PathBuf>,
         mut invalidated_paths: BTreeSet<PathBuf>,
         mut reanalyzed_uris: Vec<String>,
@@ -1089,7 +1089,7 @@ impl Server {
         Vec<String>,
         Vec<String>,
         bool,
-        radix_program::ir_cache::InvalidationPlan,
+        radix_program_cache::ir_cache::InvalidationPlan,
     ) {
         let mut outgoing = Vec::new();
         let mut skipped_uris = Vec::new();

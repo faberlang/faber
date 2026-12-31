@@ -63,8 +63,6 @@ pub use radix_program_core::file_interface;
 pub use radix_program_core::frontmatter;
 /// Local/library import routing, local cycle detection, and CLI mount plans.
 pub use radix_program_core::import_graph;
-/// Versioned identities, derivation keys, and manifest contract for the local IR cache store.
-pub mod ir_cache;
 /// Explicit library resolution, dependency expansion, and analyzed interface caches.
 pub use radix_program_core::library;
 /// Compiler consumption and validation of installed dependency paths in `faber.lock`.

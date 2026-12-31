@@ -14,6 +14,7 @@ radix-format = { path = "../radix-format", optional = true }
 radix-kir = { path = "../radix-kir", optional = true }
 radix-module = { path = "../radix-module", default-features = false }
 radix-program = { path = "../radix-program", default-features = false }
+radix-program-cache = { path = "../radix-program-cache", default-features = false }
 radix-program-mir = { path = "../radix-program-mir", default-features = false, optional = true }
 radix-services = { path = "../radix-services", default-features = false }
 
@@ -36,12 +37,12 @@ full-targets = [
     "device",
     "lir",
 ]
-hir-faber = ["radix-module/hir-faber", "radix-services/hir-faber", "radix-program/hir-faber", "dep:radix-format"]
-hir-fhir = ["radix-module/hir-fhir", "radix-services/hir-fhir", "radix-program/hir-fhir", "radix-program-mir?/hir-fhir"]
+hir-faber = ["radix-module/hir-faber", "radix-services/hir-faber", "radix-program/hir-faber", "radix-program-cache/hir-faber", "dep:radix-format"]
+hir-fhir = ["radix-module/hir-fhir", "radix-services/hir-fhir", "radix-program/hir-fhir", "radix-program-cache/hir-fhir", "radix-program-mir?/hir-fhir"]
 # U8: every mir-* leaf implies mir-core. FMIR has no façade leaf crate.
-mir-fmir = ["mir-core", "radix-module/mir-fmir", "radix-services/mir-fmir", "radix-program/mir-fmir", "dep:radix-program-mir"]
-mir-metal = ["mir-core", "radix-module/mir-metal", "radix-services/mir-metal", "radix-program/mir-metal"]
-mir-clif = ["mir-core", "radix-module/mir-clif", "radix-services/mir-clif", "radix-program/mir-clif", "dep:radix-program-mir", "radix-program-mir/mir-clif"]
+mir-fmir = ["mir-core", "radix-module/mir-fmir", "radix-services/mir-fmir", "radix-program/mir-fmir", "radix-program-cache/mir-fmir", "dep:radix-program-mir"]
+mir-metal = ["mir-core", "radix-module/mir-metal", "radix-services/mir-metal", "radix-program/mir-metal", "radix-program-cache/mir-metal"]
+mir-clif = ["mir-core", "radix-module/mir-clif", "radix-services/mir-clif", "radix-program/mir-clif", "radix-program-cache/mir-clif", "dep:radix-program-mir", "radix-program-mir/mir-clif"]
 mir-core = ["radix-module/mir-core", "radix-services/mir-core"]
 # The kernel IR alone: re-exported as `radix::kir` exactly when the private
 # `radix-kir` dependency is built (radix-module's `kir` feature mirrors this
@@ -49,7 +50,7 @@ mir-core = ["radix-module/mir-core", "radix-services/mir-core"]
 kir = ["dep:radix-kir"]
 # Device forwarding stays on radix-program (AIR companions). That crate
 # already forwards device onto radix-module.
-device = ["mir-core", "kir", "radix-services/device", "radix-program/device", "dep:radix-program-mir", "radix-program-mir/device"]
+device = ["mir-core", "kir", "radix-services/device", "radix-program/device", "radix-program-cache/device", "dep:radix-program-mir", "radix-program-mir/device"]
 # Standalone LIR documents. The feature follows radix-module's `lir` gate
 # (`mir-core` plus `radix-lir` and `radix-lir-lower`).
 lir = ["mir-core", "radix-module/lir", "radix-services/lir"]
