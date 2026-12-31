@@ -1032,6 +1032,7 @@ fn space_export_roundtrips_preserving_axis_and_method_order() {
             mapping: None,
             domain: None,
             family: None,
+            binder: None,
         }),
     });
     iface
@@ -1102,6 +1103,7 @@ fn field_consumer_summary_roundtrips_and_rejects_stale_schema_and_dangling_domai
             mapping: None,
             domain: None,
             family: None,
+            binder: None,
         }),
     });
     iface.insert(FileExport {
@@ -1319,7 +1321,9 @@ fn family_summary_roundtrips_and_rejects_unbound_or_stale_payloads() {
                 ],
                 value_params,
                 constant_domain: None,
+                dependent_domain: None,
             }),
+            binder: None,
         }),
     });
 

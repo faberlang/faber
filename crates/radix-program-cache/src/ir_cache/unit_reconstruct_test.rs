@@ -1630,3 +1630,385 @@ fn persisted_relation_reconstructs_and_refuses_corrupt_provider() {
         }
     }
 }
+
+#[test]
+fn persisted_dependent_family_sum_and_product_reconstruct_invalidate_and_reject_stale() {
+    use radix_ir_cache::{
+        DECLARATION_SUMMARY_SCHEMA_VERSION, DeclarationSummary, DigestFreshness, LogicalModuleId,
+        PackageInstanceId, compute_semantic_digest,
+    };
+    use radix_module::file_interface::{FileExportKind, InterfaceSpaceBoundBinder};
+    use radix_types::{
+        SpaceRef,
+        space_count::SpaceCount,
+        space_expr::{SpaceExprArena, SpaceMemberCount},
+        space_mapping::member_count,
+    };
+
+    let provider_v1 = "\
+@ public\n\
+space Team { axis unsigned id ∈ exclusive 3 }\n\
+@ public\n\
+space Roster(point<Team> t) {\n\
+    axis unsigned slot ∈ exclusive 4\n\
+    without t.id ≡ 0 and slot ≽ 2\n\
+    without t.id ≡ 1 and slot ≽ 3\n\
+}\n\
+@ public\n\
+space AllAssignments = ∑ t ∈ Team { Roster(t) }\n\
+@ public\n\
+space CompleteSchedules = ∏ t ∈ Team { Roster(t) }\n";
+    let provider_v2 = provider_v1.replace("slot ≽ 3", "slot ≽ 2");
+    let main_src = "\
+import from \"./provider\" prov\n\
+@ public\n\
+fn check() → signed {\n\
+    return prov.AllAssignments.length() + prov.CompleteSchedules.length()\n\
+}\n";
+
+    let dir = TempDir::new().expect("tempdir");
+    let root = dir.path().join("pkg");
+    write_file(&root.join("src/provider.fab"), provider_v1.as_bytes());
+    write_file(&root.join("src/main.fab"), main_src.as_bytes());
+    let session = Session::new(Config::default().with_target(Target::HirFhir));
+    let fresh = analyze_package(&session.config, &root.join("src/main.fab"), &test_seams())
+        .expect("analyze v1");
+    let main = &fresh.entry_node().expect("entry").analysis;
+    let provider_node = fresh
+        .node_by_path(&root.join("src/provider.fab"))
+        .expect("provider")
+        .1;
+    let provider = &provider_node.analysis;
+
+    let find_surface = |resolver: &radix_module::semantic::Resolver,
+                        interner: &radix_module::lexer::Interner,
+                        name: &str| {
+        resolver
+            .imported_space_surfaces()
+            .iter()
+            .find(|s| interner.resolve(s.canonical_name) == name)
+            .map(|s| s.space_def_id)
+            .unwrap_or_else(|| panic!("missing imported surface {name}"))
+    };
+
+    // Direct analysis sees dependent_domain + binders with exact counts 9 and 24.
+    let direct_roster = find_surface(&main.resolver, &main.interner, "Roster");
+    let direct_sum = find_surface(&main.resolver, &main.interner, "AllAssignments");
+    let direct_prod = find_surface(&main.resolver, &main.interner, "CompleteSchedules");
+    assert!(
+        main.types
+            .space_family(direct_roster)
+            .and_then(|f| f.dependent_domain.as_ref())
+            .is_some(),
+        "direct import must hydrate SpaceFamilySpec::dependent_domain"
+    );
+    let mut direct_types = main.types.clone();
+    let mut direct_arena = SpaceExprArena::default();
+    let Some(SpaceMemberCount::Exact(dc_sum)) = member_count(
+        &SpaceRef::Named(direct_sum),
+        &mut direct_types,
+        &mut direct_arena,
+    )
+    .expect("direct sum count") else {
+        panic!("expected exact direct sum count");
+    };
+    let Some(SpaceMemberCount::Exact(dc_prod)) = member_count(
+        &SpaceRef::Named(direct_prod),
+        &mut direct_types,
+        &mut direct_arena,
+    )
+    .expect("direct prod count") else {
+        panic!("expected exact direct prod count");
+    };
+    assert_eq!(
+        direct_arena.materialize(dc_sum, 128),
+        Some(SpaceCount::from(9_u128))
+    );
+    assert_eq!(
+        direct_arena.materialize(dc_prod, 128),
+        Some(SpaceCount::from(24_u128))
+    );
+
+    // DeclarationSummary JSON roundtrip & semantic digest for v1.
+    let mod_id = LogicalModuleId::new(
+        PackageInstanceId::new("depfam", "0.1.0", "root").expect("pkg id"),
+        "src/provider.fab",
+    )
+    .expect("mod id");
+    let mut iface_v1 = provider_node.file_interface.clone();
+    iface_v1.device_source_bodies = None;
+    let summary_v1 =
+        DeclarationSummary::from_file_interface(mod_id.clone(), &iface_v1).expect("summary v1");
+    let json_v1 = summary_v1.to_canonical_json().expect("encode v1");
+    let decoded_v1 = DeclarationSummary::from_canonical_json(&json_v1).expect("decode v1");
+    assert_eq!(decoded_v1, summary_v1);
+    let digest_v1 = match compute_semantic_digest(&summary_v1) {
+        DigestFreshness::Provable(digest) => digest,
+        other => panic!("expected provable v1 digest, got {other:?}"),
+    };
+
+    // Persist consumer + provider and reload via reconstruct_package_unit.
+    let fixture = persist_package(
+        main_src,
+        provider_v1,
+        serialize_reduced_module(main, "main", "src/main.fab"),
+        serialize_reduced_module(provider, "provider", "src/provider.fab"),
+    );
+    let mut providers = ProviderUnitView::default();
+    providers.insert(
+        "./provider",
+        provider_unit_for_target(
+            &session,
+            &fixture.root.join("src/provider.fab"),
+            provider_v1,
+        ),
+    );
+    let table = empty_relocation_table(&fixture.pkg, "src/main.fab");
+    let request = AnalyzeRequest::default();
+    let admissions = PackageKernelTemplateAdmissions::default();
+    let provider_exports = ProviderExportMap::new();
+    let ctx = UnitReconstructContext {
+        session: &session,
+        request: &request,
+        admissions: &admissions,
+        expected_derivation_digest: &fixture.loaded.admission_record.exact_key.derivation_digest,
+        expected_policy_digest: &fixture.loaded.admission_record.policy.digest,
+        expected_target: WASM_TARGET_NAME,
+        expected_route: PackageRouteKind::Build,
+        source_text: Some(main_src),
+        provider_exports: &provider_exports,
+        current_providers: &providers,
+    };
+    let UnitReconstructOutcome::Reconstructed(restored) =
+        reconstruct_package_unit(&fixture.loaded, "src/main.fab", &table, &ctx)
+    else {
+        panic!("expected persisted cache hit");
+    };
+    let unit = restored.unit;
+    let reloaded_roster = find_surface(&unit.resolver, &unit.interner, "Roster");
+    let reloaded_sum = find_surface(&unit.resolver, &unit.interner, "AllAssignments");
+    let reloaded_prod = find_surface(&unit.resolver, &unit.interner, "CompleteSchedules");
+    assert!(
+        unit.types
+            .space_family(reloaded_roster)
+            .and_then(|f| f.dependent_domain.as_ref())
+            .is_some(),
+        "reloaded consumer must restore dependent_domain"
+    );
+    assert!(unit.types.space_binder(reloaded_sum).is_some());
+    assert!(unit.types.space_binder(reloaded_prod).is_some());
+    let mut reloaded_types = unit.types.clone();
+    let mut reloaded_arena = SpaceExprArena::default();
+    let Some(SpaceMemberCount::Exact(rc_sum)) = member_count(
+        &SpaceRef::Named(reloaded_sum),
+        &mut reloaded_types,
+        &mut reloaded_arena,
+    )
+    .expect("reloaded sum count") else {
+        panic!("expected exact reloaded sum count");
+    };
+    let Some(SpaceMemberCount::Exact(rc_prod)) = member_count(
+        &SpaceRef::Named(reloaded_prod),
+        &mut reloaded_types,
+        &mut reloaded_arena,
+    )
+    .expect("reloaded prod count") else {
+        panic!("expected exact reloaded prod count");
+    };
+    assert_eq!(
+        reloaded_arena.materialize(rc_sum, 128),
+        Some(SpaceCount::from(9_u128))
+    );
+    assert_eq!(
+        reloaded_arena.materialize(rc_prod, 128),
+        Some(SpaceCount::from(24_u128))
+    );
+
+    // Change one provider bound (slot >= 3 -> slot >= 2): digest must invalidate and
+    // re-reconstructed counts must update to [2, 2, 4] -> 8 sum members and 16 sections.
+    let dir_v2 = TempDir::new().expect("tempdir v2");
+    let root_v2 = dir_v2.path().join("pkg");
+    write_file(&root_v2.join("src/provider.fab"), provider_v2.as_bytes());
+    write_file(&root_v2.join("src/main.fab"), main_src.as_bytes());
+    let fresh_v2 = analyze_package(
+        &session.config,
+        &root_v2.join("src/main.fab"),
+        &test_seams(),
+    )
+    .expect("analyze v2");
+    let provider_v2_node = fresh_v2
+        .node_by_path(&root_v2.join("src/provider.fab"))
+        .expect("provider v2")
+        .1;
+    let mut iface_v2 = provider_v2_node.file_interface.clone();
+    iface_v2.device_source_bodies = None;
+    let summary_v2 =
+        DeclarationSummary::from_file_interface(mod_id, &iface_v2).expect("summary v2");
+    let digest_v2 = match compute_semantic_digest(&summary_v2) {
+        DigestFreshness::Provable(digest) => digest,
+        other => panic!("expected provable v2 digest, got {other:?}"),
+    };
+    assert_ne!(
+        digest_v1, digest_v2,
+        "editing a provider dependent-family bound must change the semantic digest"
+    );
+    let mut updated_types = unit.types.clone();
+    for surface in unit.resolver.imported_space_surfaces() {
+        updated_types.remove_space_domain(surface.space_def_id);
+        updated_types.remove_space_binder(surface.space_def_id);
+        updated_types.remove_space_family(surface.space_def_id);
+    }
+    let mut updated_resolver = unit.resolver.clone();
+    let mut updated_interner = unit.interner.clone();
+    let extra_v2 = std::collections::BTreeMap::from([(
+        "./provider".into(),
+        summary_v2
+            .to_file_interface()
+            .expect("rebuild provider v2 interface"),
+    )]);
+    radix_module::hir::artifact::reconstruct_unit_space_domains_with_providers(
+        &unit.hir,
+        &mut updated_types,
+        &mut updated_resolver,
+        &mut updated_interner,
+        &radix_module::driver::ProviderUnitView::default(),
+        &extra_v2,
+    );
+    let mut v2_arena = SpaceExprArena::default();
+    let Some(SpaceMemberCount::Exact(v2_sum)) = member_count(
+        &SpaceRef::Named(reloaded_sum),
+        &mut updated_types,
+        &mut v2_arena,
+    )
+    .expect("v2 sum count") else {
+        panic!("expected exact v2 sum count");
+    };
+    let Some(SpaceMemberCount::Exact(v2_prod)) = member_count(
+        &SpaceRef::Named(reloaded_prod),
+        &mut updated_types,
+        &mut v2_arena,
+    )
+    .expect("v2 prod count") else {
+        panic!("expected exact v2 prod count");
+    };
+    assert_eq!(
+        v2_arena.materialize(v2_sum, 128),
+        Some(SpaceCount::from(8_u128))
+    );
+    assert_eq!(
+        v2_arena.materialize(v2_prod, 128),
+        Some(SpaceCount::from(16_u128))
+    );
+
+    // Reject stale schema version and tampered witness metadata in DeclarationSummary.
+    let stale_schema = json_v1.replace(
+        &format!("\"schema_version\":{DECLARATION_SUMMARY_SCHEMA_VERSION}"),
+        &format!(
+            "\"schema_version\":{}",
+            DECLARATION_SUMMARY_SCHEMA_VERSION - 1
+        ),
+    );
+    assert!(DeclarationSummary::from_canonical_json(&stale_schema).is_err());
+
+    let mut bad_json: serde_json::Value = serde_json::from_str(&json_v1).expect("parse json");
+    bad_json["exports"]["Roster"]["kind"]["space"]["family"]["dependent_domain"]["value_param_deps"] =
+        serde_json::json!([99]);
+    assert!(
+        DeclarationSummary::from_canonical_json(&serde_json::to_string(&bad_json).unwrap())
+            .is_err()
+    );
+
+    let mut bad_binder_json: serde_json::Value =
+        serde_json::from_str(&json_v1).expect("parse json");
+    bad_binder_json["exports"]["AllAssignments"]["kind"]["space"]["binder"]["span"] =
+        serde_json::json!([50, 10]);
+    assert!(
+        DeclarationSummary::from_canonical_json(&serde_json::to_string(&bad_binder_json).unwrap())
+            .is_err()
+    );
+
+    // Reject tampered witness metadata directly at FileInterface hydration time.
+    let mut bad_iface = provider_node.file_interface.clone();
+    if let Some(FileExportKind::Space(space)) =
+        bad_iface.exports.get_mut("Roster").map(|e| &mut e.kind)
+        && let Some(fam) = space.family.as_mut()
+        && let Some(dep) = fam.dependent_domain.as_mut()
+    {
+        dep.axes[0]
+            .deps
+            .push(InterfaceSpaceBoundBinder::ValueParam { index: 7 });
+    }
+    let mut bad_types = unit.types.clone();
+    for surface in unit.resolver.imported_space_surfaces() {
+        bad_types.remove_space_family(surface.space_def_id);
+        bad_types.remove_space_binder(surface.space_def_id);
+    }
+    let mut bad_resolver = unit.resolver.clone();
+    let mut bad_interner = unit.interner.clone();
+    let extra_bad = std::collections::BTreeMap::from([("./provider".into(), bad_iface)]);
+    radix_module::hir::artifact::reconstruct_unit_space_domains_with_providers(
+        &unit.hir,
+        &mut bad_types,
+        &mut bad_resolver,
+        &mut bad_interner,
+        &radix_module::driver::ProviderUnitView::default(),
+        &extra_bad,
+    );
+    assert!(
+        bad_types.space_family(reloaded_roster).is_none(),
+        "stale/out-of-bounds witness metadata must be rejected during reload"
+    );
+}
+
+#[test]
+fn imported_generic_point_query_matches_concrete_after_import_and_refuses_mir() {
+    let provider_src = "\
+@ public\n\
+space Team { axis unsigned id ∈ exclusive 3 }\n\
+@ public\n\
+space Roster(point<Team> t) {\n\
+    axis unsigned slot ∈ exclusive 4\n\
+    without t.id ≡ 0 and slot ≽ 2\n\
+    without t.id ≡ 1 and slot ≽ 3\n\
+}\n\
+@ public\n\
+space AllAssignments = ∑ t ∈ Team { Roster(t) }\n\
+@ public\n\
+space CompleteSchedules = ∏ t ∈ Team { Roster(t) }\n";
+    let main_src = "\
+import from \"./provider\" prov\n\
+fn generic_ord<point P>(P p) → inf ∴ p.ordinal()\n\
+fn generic_len<space S>() → inf ∴ S.length()\n\
+@ public\n\
+fn compare(point<prov.Team> t, point<prov.AllAssignments> a, point<prov.CompleteSchedules> s) → void {\n\
+    let signed tc ← t.ordinal()\n\
+    let inf tg ← generic_ord<point<prov.Team>>(t)\n\
+    let signed ac ← a.ordinal()\n\
+    let inf ag ← generic_ord<point<prov.AllAssignments>>(a)\n\
+    let signed sc ← s.ordinal()\n\
+    let inf sg ← generic_ord<point<prov.CompleteSchedules>>(s)\n\
+    let inf al ← generic_len<prov.AllAssignments>()\n\
+    let inf sl ← generic_len<prov.CompleteSchedules>()\n\
+    assert tg ≡ tc and ag ≡ ac and sg ≡ sc\n\
+    assert al ≡ 9 and sl ≡ 24\n\
+}\n";
+
+    let dir = TempDir::new().expect("tempdir");
+    let root = dir.path().join("pkg");
+    write_file(&root.join("src/provider.fab"), provider_src.as_bytes());
+    write_file(&root.join("src/main.fab"), main_src.as_bytes());
+    let session = Session::new(Config::default().with_target(Target::MirClif));
+    let analyzed = analyze_package(&session.config, &root.join("src/main.fab"), &test_seams())
+        .expect("analyze cross-module generic point query");
+    let entry = analyzed.entry_node().expect("entry");
+    let errors: Vec<_> = entry
+        .analysis
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "expected generic point/space queries over imported family/sum/product to typecheck cleanly, got: {errors:?}"
+    );
+}

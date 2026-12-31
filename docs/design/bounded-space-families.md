@@ -442,6 +442,7 @@ This table records **when** each class of invalid program must fail. The enforci
 
 - **Architecture & planning:** `faberlang/faber#4374` (Composable computational spaces and typed instantiation), `#4397` (Bounded space families, dependent sums and sections), `#4418` (this specification).
 - **Current space conformance evidence:** [`docs/verification/space-conformance.md`](../verification/space-conformance.md).
+- **Dependent family, sum, and section conformance evidence (`#4428`):** [`docs/verification/dependent-family-conformance.md`](../verification/dependent-family-conformance.md).
 - **Finite function-space target admission:** [`docs/design/function-space-targets.md`](function-space-targets.md).
 - **Live grammar and locale registries:** [`grammar/sources/source.fg`](../../grammar/sources/source.fg), [`locale/en/pack.toml`](../../locale/en/pack.toml), [`locale/la/pack.toml`](../../locale/la/pack.toml), [`docs/design/diagnostic-code-allocation.tsv`](diagnostic-code-allocation.tsv).
 - **Live corpus exemplars (current baseline):**

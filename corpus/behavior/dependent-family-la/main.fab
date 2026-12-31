@@ -1,0 +1,141 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E2061"]
+
+[case.targets.go]
+diagnostics = ["E2061"]
+
+[case.targets.python]
+diagnostics = ["E2061"]
+
+[case.targets.rust]
+diagnostics = ["E2061"]
+
+[case.targets.swift]
+diagnostics = ["E2061"]
+
+[case.targets.ts]
+diagnostics = ["E2061"]
+
++++ faber
+importa ex "faber:console"
+
+spatium Turma {
+    axis insignatus id ∈ ante 3
+}
+
+spatium Index(punctum<Turma> t) {
+    axis insignatus locus ∈ ante 4
+    sine t.id ≡ 0 et locus ≽ 2
+    sine t.id ≡ 1 et locus ≽ 3
+}
+
+spatium Omnes = ∑ t ∈ Turma { Index(t) }
+
+spatium Ordines = ∏ t ∈ Turma { Index(t) }
+
+spatium IndexVac(punctum<Turma> t) {
+    axis insignatus locus ∈ ante 4
+    sine t.id ≡ 0 et locus ≽ 2
+    sine t.id ≡ 1
+}
+
+spatium SummaVac = ∑ t ∈ Turma { IndexVac(t) }
+
+spatium ProductumVac = ∏ t ∈ Turma { IndexVac(t) }
+
+spatium Bit {
+    axis bivalens valor ∈ [falsum, verum]
+}
+
+spatium PunctumVisus {
+    axis insignatus id ∈ ante 3
+}
+
+spatium Mappa = PunctumVisus → Bit
+
+functio longitudo_fibrae(insignatus id) → insignatus {
+    si id ≡ 0 ergo redde 2
+
+    si id ≡ 1 ergo redde 3
+
+    redde 4
+}
+
+functio proba_summam() → signatus {
+    adfirma Omnes.longitudo() ≡ 9
+    varia signatus idx ← 0
+
+    itera ante 3 sit id {
+        sit insignatus lim ← longitudo_fibrae(id ↦ insignatus)
+
+        itera ante lim sit locus {
+            sit punctum<Omnes> p ← Omnes[idx]
+            adfirma p.base.id ≡ id ↦ insignatus
+            adfirma p.member.locus ≡ locus
+            adfirma p.ordinalis() ≡ idx
+            adfirma Omnes.ordinalis(p) ≡ idx
+            idx ← idx + 1
+        }
+    }
+
+    adfirma idx ≡ 9
+    redde idx
+}
+
+functio proba_sectiones() → signatus {
+    adfirma Ordines.longitudo() ≡ 24
+    sit punctum<Turma> t0 ← Turma[0]
+    sit punctum<Turma> t1 ← Turma[1]
+    sit punctum<Turma> t2 ← Turma[2]
+    varia signatus k ← 0
+
+    itera ante 2 sit s0 {
+        itera ante 3 sit s1 {
+            itera ante 4 sit s2 {
+                sit punctum<Ordines> sec ← Ordines[k]
+                adfirma sec(t0).locus ≡ s0
+                adfirma sec(t1).locus ≡ s1
+                adfirma sec(t2).locus ≡ s2
+                adfirma sec.ordinalis() ≡ k
+                adfirma Ordines.ordinalis(sec) ≡ k
+                k ← k + 1
+            }
+        }
+    }
+
+    adfirma k ≡ 24
+    redde k
+}
+
+functio proba_vacuum_et_mappam() → vacuum {
+    adfirma SummaVac.longitudo() ≡ 6
+    adfirma ProductumVac.longitudo() ≡ 0
+    adfirma Mappa.longitudo() ≡ 8
+    sit punctum<Mappa> m ← Mappa[5]
+    adfirma m(PunctumVisus[0]).valor
+    adfirma ¬ m(PunctumVisus[1]).valor
+    adfirma m(PunctumVisus[2]).valor
+    adfirma m.ordinalis() ≡ 5
+}
+
+incipit {
+    sit signatus n_sum ← proba_summam()
+    sit signatus n_sec ← proba_sectiones()
+    proba_vacuum_et_mappam()
+    console.out ⇇ "§ § § § §\n"(
+        n_sum,
+        n_sec,
+        SummaVac.longitudo(),
+        ProductumVac.longitudo(),
+        Mappa.longitudo()
+    )
+}
+
++++ text stdout
+9 24 6 0 8

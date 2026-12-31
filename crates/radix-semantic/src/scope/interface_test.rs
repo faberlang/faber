@@ -692,6 +692,7 @@ fn imported_spellings_record_bare_name_for_selective_space_import() {
             mapping: None,
             domain: None,
             family: None,
+            binder: None,
         }),
     });
     resolver
@@ -1298,6 +1299,7 @@ fn portable_mapping_cycle_is_rejected() {
                     alias: None,
                 }),
                 family: None,
+                binder: None,
             }),
         });
     }
@@ -1376,6 +1378,7 @@ fn refined_point_snapshot_import_preserves_unknown_predicate_and_unique_witnesse
             relation: None,
             mapping: None,
             family: None,
+            binder: None,
         }),
     });
     assert!(
@@ -1500,6 +1503,7 @@ fn refined_point_snapshot_import_reuses_witness_for_matching_known_predicate() {
             relation: None,
             mapping: None,
             family: None,
+            binder: None,
         }),
     });
     assert!(
@@ -1706,6 +1710,7 @@ fn nested_domain_witnesses_deduplicate_and_dangling_projections_fail() {
             relation: None,
             mapping: None,
             family: None,
+            binder: None,
         }),
     });
 
@@ -1932,6 +1937,7 @@ fn nested_domain_witnesses_deduplicate_and_dangling_projections_fail() {
             relation: None,
             mapping: None,
             family: None,
+            binder: None,
         }),
     });
     let mut zeta_iface = FileInterface::new().with_identity(zeta_id);
@@ -1949,6 +1955,7 @@ fn nested_domain_witnesses_deduplicate_and_dangling_projections_fail() {
             relation: None,
             mapping: None,
             family: None,
+            binder: None,
         }),
     });
 
@@ -2021,6 +2028,7 @@ fn mapping_axis_roundtrip_validation_and_corrupt_ref_refusals() {
             mapping,
             relation: None,
             family: None,
+            binder: None,
         }),
     };
     let bit_domain = InterfaceSpaceDomain {
@@ -2403,6 +2411,7 @@ fn field_consumer_import_rebinds_domain_preserves_contract_and_rejects_dangling_
             mapping: None,
             relation: None,
             family: None,
+            binder: None,
         }),
     };
     let field_snapshot =
@@ -2767,6 +2776,7 @@ fn relation_interface_roundtrip_and_corrupt_operand_refusals() {
             mapping,
             relation,
             family: None,
+            binder: None,
         }),
     };
     let a = named_space(&prov_id, "A");
@@ -3178,7 +3188,9 @@ fn family_binders_isolate_shadowed_consumers_and_reject_unbound_indices() {
                     ],
                     value_params: value_params.clone(),
                     constant_domain: None,
+                    dependent_domain: None,
                 }),
+                binder: None,
             }),
         });
         iface.insert(FileExport {
@@ -3216,7 +3228,9 @@ fn family_binders_isolate_shadowed_consumers_and_reject_unbound_indices() {
                     ],
                     value_params,
                     constant_domain: None,
+                    dependent_domain: None,
                 }),
+                binder: None,
             }),
         });
         iface

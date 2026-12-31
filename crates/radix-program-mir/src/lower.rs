@@ -1674,10 +1674,8 @@ fn rehome_space_refinement_spans(
         use radix_types::SpaceRef;
         match space {
             SpaceRef::Named(_) => {}
-            SpaceRef::Specialize { base, .. } | SpaceRef::Apply { base, .. } => {
-                collect_ref(base, spans)
-            }
-            SpaceRef::Refine { base, span } => {
+            SpaceRef::Specialize { base, .. } => collect_ref(base, spans),
+            SpaceRef::Apply { base, span } | SpaceRef::Refine { base, span } => {
                 spans.insert(*span);
                 collect_ref(base, spans);
             }
@@ -1698,7 +1696,11 @@ fn rehome_space_refinement_spans(
         }
     }
     fn collect(table: &TypeTable) -> HashSet<(u32, u32)> {
-        let mut spans: HashSet<_> = table.space_refinements().map(|(span, _)| span).collect();
+        let mut spans: HashSet<_> = table
+            .space_refinements()
+            .map(|(span, _)| span)
+            .chain(table.space_applications().map(|(span, _)| span))
+            .collect();
         for index in 0..table.type_count() {
             if let Type::Point(space) | Type::Field { domain: space, .. } =
                 table.get(TypeId(u32::try_from(index).unwrap_or(u32::MAX)))
@@ -2138,6 +2140,69 @@ fn rehome_space_metadata(
             .copied()
             .ok_or_else(|| "space refinement has no destination key".to_owned())?;
         target.register_space_refinement(destination, remapped);
+    }
+    for (span, witness) in source.space_applications() {
+        let Some(destination) = spans.get(&span).copied() else {
+            continue;
+        };
+        if target.space_application(destination).is_some() {
+            continue;
+        }
+        let root_def_id = definitions
+            .get(&witness.root_def_id)
+            .copied()
+            .unwrap_or(witness.root_def_id);
+        let generic_args = witness
+            .generic_args
+            .iter()
+            .map(|arg| match arg {
+                radix_types::AppliedArg::Type(ty) => radix_types::AppliedArg::Type(
+                    types
+                        .iter()
+                        .find_map(|(from, to)| (*from == *ty).then_some(*to))
+                        .unwrap_or(*ty),
+                ),
+                radix_types::AppliedArg::Size(index) => radix_types::AppliedArg::Size(
+                    import_shape_size_index(source, target, *index, params, fields),
+                ),
+                radix_types::AppliedArg::Policy(policy) => {
+                    radix_types::AppliedArg::Policy(match policy {
+                        radix_types::GenericPolicyArg::Policy(name) => {
+                            radix_types::GenericPolicyArg::Policy(
+                                params.get(name).copied().unwrap_or(*name),
+                            )
+                        }
+                        radix_types::GenericPolicyArg::Param(name) => {
+                            radix_types::GenericPolicyArg::Param(
+                                params.get(name).copied().unwrap_or(*name),
+                            )
+                        }
+                        other => *other,
+                    })
+                }
+            })
+            .collect();
+        let value_args = witness
+            .value_args
+            .iter()
+            .map(|arg| radix_types::SpaceWitnessArg {
+                def_id: definitions.get(&arg.def_id).copied().unwrap_or(arg.def_id),
+                ty: types
+                    .iter()
+                    .find_map(|(from, to)| (*from == arg.ty).then_some(*to))
+                    .unwrap_or(arg.ty),
+            })
+            .collect();
+        target.register_space_application(
+            destination,
+            radix_types::SpaceApplicationWitness {
+                root_def_id,
+                generic_args,
+                value_args,
+                dependent_value_args: witness.dependent_value_args.clone(),
+                constant_domain: None,
+            },
+        );
     }
     Ok(())
 }

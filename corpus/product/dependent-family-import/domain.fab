@@ -1,0 +1,46 @@
++++ faber
+@ public
+space Team {
+    axis unsigned id ∈ exclusive 3
+}
+
+@ public
+space Roster(point<Team> t) {
+    axis unsigned slot ∈ exclusive 4
+
+    without t.id ≡ 0 and slot ≽ 2
+    without t.id ≡ 1 and slot ≽ 3
+}
+
+@ public
+space AllAssignments = ∑ t ∈ Team { Roster(t) }
+
+@ public
+space CompleteSchedules = ∏ t ∈ Team { Roster(t) }
+
+@ public
+space Roster204(point<Team> t) {
+    axis unsigned slot ∈ exclusive 4
+
+    without t.id ≡ 0 and slot ≽ 2
+    without t.id ≡ 1
+}
+
+@ public
+space Sum204 = ∑ t ∈ Team { Roster204(t) }
+
+@ public
+space Prod204 = ∏ t ∈ Team { Roster204(t) }
+
+@ public
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+@ public
+space Pixel {
+    axis unsigned id ∈ exclusive 3
+}
+
+@ public
+space PlainMap = Pixel → Bit

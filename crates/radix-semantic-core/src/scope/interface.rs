@@ -1168,9 +1168,9 @@ impl Resolver {
             return;
         }
         if let Some(family) = &space.family {
-            if let Err(err) = self.try_install_space_family_snapshot(
+            if let Err(err) = self.install_space_family_snapshot_with_identity(
                 space_def_id,
-                space,
+                &space.witness_kinds,
                 family,
                 ctx.types,
                 ctx.interner,
@@ -1212,8 +1212,29 @@ impl Resolver {
                 }
             }
         }
+        if let Some(binder) = &space.binder {
+            if let Err(err) = self.install_space_binder_snapshot_with_identity(
+                space_def_id,
+                binder,
+                ctx.types,
+                ctx.interner,
+                imported.identity.as_ref(),
+            ) {
+                skipped.push(FileInterfaceSkippedExport::from_error(
+                    ctx.namespace_name,
+                    projected.export_identity.as_ref(),
+                    None,
+                    projected.member_kind,
+                    member,
+                    projected.projected_members.clone(),
+                    &err,
+                ));
+                return;
+            }
+        }
         if let Some(domain) = &space.domain
             && space.family.is_none()
+            && space.binder.is_none()
             && space.value_params.is_empty()
             && let Err(err) = self.try_install_space_domain_snapshot_with_identity(
                 space_def_id,
@@ -1238,10 +1259,10 @@ impl Resolver {
     /// Install a portable [`crate::file_interface::InterfaceSpaceFamily`] into the consumer's
     /// arenas, allocating fresh consumer-local `DefId`s for every generic witness parameter and
     /// value parameter so shadowed names in different consumers never collide.
-    fn try_install_space_family_snapshot(
+    pub fn install_space_family_snapshot_with_identity(
         &mut self,
         space_def_id: DefId,
-        space: &crate::file_interface::InterfaceSpaceExport,
+        witness_kinds: &[Option<radix_syntax::SpaceParamKind>],
         family: &crate::file_interface::InterfaceSpaceFamily,
         types: &mut TypeTable,
         interner: &mut radix_lexer::Interner,
@@ -1261,10 +1282,9 @@ impl Resolver {
                 },
             );
         };
-        if !space.witness_kinds.is_empty()
-            && space.witness_kinds.len() == family.params.len()
-            && space
-                .witness_kinds
+        if !witness_kinds.is_empty()
+            && witness_kinds.len() == family.params.len()
+            && witness_kinds
                 .iter()
                 .zip(&family.params)
                 .any(|(expected, actual)| *expected != actual.kind)
@@ -1390,6 +1410,22 @@ impl Resolver {
         } else {
             None
         };
+        let value_param_defs: Vec<DefId> = value_params.iter().map(|param| param.def_id).collect();
+        let dependent_domain = family
+            .dependent_domain
+            .as_ref()
+            .map(|dep| {
+                crate::file_interface::import_dependent_space_with_identity(
+                    dep,
+                    root_def_id,
+                    &value_param_defs,
+                    types,
+                    interner,
+                    self,
+                    interface_identity,
+                )
+            })
+            .transpose()?;
         types.register_space_family(
             space_def_id,
             radix_types::SpaceFamilySpec {
@@ -1398,7 +1434,329 @@ impl Resolver {
                 params,
                 value_params,
                 constant_domain,
-                dependent_domain: None,
+                dependent_domain,
+            },
+        );
+        Ok(())
+    }
+
+    /// Install a portable [`crate::file_interface::InterfaceSpaceBinder`] into the consumer's
+    /// arenas, reconstructing fresh consumer-local `DefId`s, `SpaceApplicationWitness` anchors
+    /// for dependent sum payloads, and pre-interned point types for immutable lowering.
+    pub fn install_space_binder_snapshot_with_identity(
+        &mut self,
+        space_def_id: DefId,
+        binder: &crate::file_interface::InterfaceSpaceBinder,
+        types: &mut TypeTable,
+        interner: &mut radix_lexer::Interner,
+        interface_identity: Option<&InterfaceLibraryIdentity>,
+    ) -> Result<(), crate::file_interface::FileInterfaceError> {
+        use crate::file_interface::{InterfaceSpaceBinderBody, InterfaceSpaceBinderFiber};
+        if binder.span.0 > binder.span.1 {
+            return Err(crate::file_interface::FileInterfaceError::SpaceRefinementInvalid);
+        }
+        let domain_ref = crate::file_interface::import_space_ref_with_identity(
+            &binder.domain,
+            types,
+            interner,
+            Some(self),
+            interface_identity,
+        )?;
+        let binder_def_id = self.fresh_def_id();
+        let binder_name = interner.intern(&binder.binder_name);
+        let domain_point_ty = types.point(domain_ref.clone());
+        let mut body = match &binder.body {
+            InterfaceSpaceBinderBody::Ref(reference) => {
+                crate::file_interface::import_space_ref_with_identity(
+                    reference,
+                    types,
+                    interner,
+                    Some(self),
+                    interface_identity,
+                )?
+            }
+            InterfaceSpaceBinderBody::Apply { base, span } => {
+                if span.0 > span.1 {
+                    return Err(crate::file_interface::FileInterfaceError::SpaceRefinementInvalid);
+                }
+                let imported_base = crate::file_interface::import_space_ref_with_identity(
+                    base,
+                    types,
+                    interner,
+                    Some(self),
+                    interface_identity,
+                )?;
+                radix_types::SpaceRef::Apply {
+                    base: Box::new(imported_base),
+                    span: *span,
+                }
+            }
+        };
+        let import_root_and_args =
+            |root: &crate::file_interface::InterfaceNominalType,
+             generic_args: &[crate::file_interface::InterfaceAppliedArg],
+             types: &mut TypeTable,
+             interner: &mut radix_lexer::Interner,
+             resolver: &mut Self|
+             -> Result<
+                (DefId, Vec<radix_types::AppliedArg>),
+                crate::file_interface::FileInterfaceError,
+            > {
+                let root_ref = crate::file_interface::import_space_ref_with_identity(
+                    &crate::file_interface::InterfaceSpaceRef::Named(root.clone()),
+                    types,
+                    interner,
+                    Some(resolver),
+                    interface_identity,
+                )?;
+                let radix_types::SpaceRef::Named(root_def_id) = root_ref else {
+                    return Err(
+                        crate::file_interface::FileInterfaceError::NominalTypeUnsupported {
+                            kind: crate::file_interface::InterfaceNominalKind::Space,
+                        },
+                    );
+                };
+                let mut args = Vec::with_capacity(generic_args.len());
+                for arg in generic_args {
+                    let lowered = match arg {
+                        crate::file_interface::InterfaceAppliedArg::Type(ty) => {
+                            radix_types::AppliedArg::Type(
+                                crate::file_interface::import_interface_type_with_identity(
+                                    ty,
+                                    types,
+                                    interner,
+                                    resolver,
+                                    interface_identity,
+                                )?,
+                            )
+                        }
+                        crate::file_interface::InterfaceAppliedArg::Size(index) => {
+                            radix_types::AppliedArg::Size(
+                                crate::file_interface::import_interface_index(
+                                    index, types, interner,
+                                )?,
+                            )
+                        }
+                        crate::file_interface::InterfaceAppliedArg::Via(policy) => {
+                            radix_types::AppliedArg::Policy(match policy {
+                                crate::file_interface::InterfacePolicyArg::Policy(name) => {
+                                    radix_types::GenericPolicyArg::Policy(interner.intern(name))
+                                }
+                                crate::file_interface::InterfacePolicyArg::Param(name) => {
+                                    radix_types::GenericPolicyArg::Param(interner.intern(name))
+                                }
+                            })
+                        }
+                    };
+                    args.push(lowered);
+                }
+                Ok((root_def_id, args))
+            };
+        let body_fiber = match &binder.body_fiber {
+            None => None,
+            Some(InterfaceSpaceBinderFiber::Constant(fiber_ref)) => {
+                Some(radix_types::SpaceBinderFiber::Constant(
+                    crate::file_interface::import_space_ref_with_identity(
+                        fiber_ref,
+                        types,
+                        interner,
+                        Some(self),
+                        interface_identity,
+                    )?,
+                ))
+            }
+            Some(InterfaceSpaceBinderFiber::ConstantDomain {
+                root,
+                generic_args,
+                domain,
+            }) => {
+                let (root_def_id, imported_args) =
+                    import_root_and_args(root, generic_args, types, interner, self)?;
+                let parts = crate::file_interface::import_space_domain_parts_with_identity(
+                    domain,
+                    types,
+                    interner,
+                    self,
+                    interface_identity,
+                )?;
+                let mut axes = Vec::with_capacity(parts.axes.len());
+                let mut axis_defs_by_order = Vec::with_capacity(parts.axes.len());
+                for axis in parts.axes {
+                    let def_id = self.fresh_def_id();
+                    axis_defs_by_order.push(def_id);
+                    axes.push(radix_types::SpaceAxisSpec {
+                        def_id,
+                        origin: axis.origin,
+                        name: axis.name,
+                        order: axis.order,
+                        ty: axis.ty,
+                        domain: axis.domain,
+                        extent: axis.extent,
+                        requires_runtime_uniqueness_check: axis.requires_runtime_uniqueness_check,
+                    });
+                }
+                let methods = parts
+                    .methods
+                    .into_iter()
+                    .map(|method| radix_types::SpaceMethodSpec {
+                        def_id: self.fresh_def_id(),
+                        origin: method.origin,
+                        name: method.name,
+                        order: method.order,
+                        return_ty: method.return_ty,
+                        axis_deps: method
+                            .axis_deps
+                            .into_iter()
+                            .filter_map(|ord| axis_defs_by_order.get(ord as usize).copied())
+                            .collect(),
+                        size_bindings: method.size_bindings,
+                    })
+                    .collect();
+                Some(radix_types::SpaceBinderFiber::ConstantDomain {
+                    root_def_id,
+                    generic_args: imported_args,
+                    domain: radix_types::SpaceDomainSpec {
+                        space_def_id: root_def_id,
+                        type_param_names: parts.type_param_names,
+                        axes,
+                        methods,
+                        predicate: parts.predicate,
+                    },
+                })
+            }
+            Some(InterfaceSpaceBinderFiber::Family {
+                root,
+                generic_args,
+                dependent_domain,
+                binder_param_index,
+                binder_param_ty,
+            }) => {
+                let (root_def_id, imported_args) =
+                    import_root_and_args(root, generic_args, types, interner, self)?;
+                let binder_param_ty = crate::file_interface::import_interface_type_with_identity(
+                    binder_param_ty,
+                    types,
+                    interner,
+                    self,
+                    interface_identity,
+                )?;
+                let binder_param_def_id = self.fresh_def_id();
+                if *binder_param_index > 1024 {
+                    return Err(
+                        crate::file_interface::FileInterfaceError::UnboundFamilyBinder {
+                            index: u32::try_from(*binder_param_index).unwrap_or(u32::MAX),
+                        },
+                    );
+                }
+                let mut value_param_defs = vec![DefId(0); *binder_param_index + 1];
+                for slot in &mut value_param_defs {
+                    *slot = self.fresh_def_id();
+                }
+                value_param_defs[*binder_param_index] = binder_param_def_id;
+                let dependent_domain = dependent_domain
+                    .as_ref()
+                    .map(|dep| {
+                        crate::file_interface::import_dependent_space_with_identity(
+                            dep,
+                            root_def_id,
+                            &value_param_defs,
+                            types,
+                            interner,
+                            self,
+                            interface_identity,
+                        )
+                    })
+                    .transpose()?;
+                Some(radix_types::SpaceBinderFiber::Family {
+                    root_def_id,
+                    generic_args: imported_args,
+                    dependent_domain,
+                    binder_param_def_id: Some(binder_param_def_id),
+                    binder_param_index: *binder_param_index,
+                    binder_param_ty,
+                })
+            }
+            Some(InterfaceSpaceBinderFiber::Nested) => Some(radix_types::SpaceBinderFiber::Nested),
+        };
+        if binder.op == radix_syntax::SpaceBinderOp::Sum {
+            if let radix_types::SpaceRef::Apply {
+                span: body_span, ..
+            } = &mut body
+            {
+                let chosen_span = if types.space_application(*body_span).is_some() {
+                    let mut candidate = u32::MAX - 1;
+                    while types.space_application((candidate, candidate)).is_some() && candidate > 0
+                    {
+                        candidate -= 1;
+                    }
+                    (candidate, candidate)
+                } else {
+                    *body_span
+                };
+                *body_span = chosen_span;
+                match &body_fiber {
+                    Some(radix_types::SpaceBinderFiber::ConstantDomain {
+                        root_def_id,
+                        generic_args,
+                        domain,
+                    }) => {
+                        types.register_space_application(
+                            chosen_span,
+                            radix_types::SpaceApplicationWitness {
+                                root_def_id: *root_def_id,
+                                generic_args: generic_args.clone(),
+                                value_args: Vec::new(),
+                                dependent_value_args: Vec::new(),
+                                constant_domain: Some(domain.clone()),
+                            },
+                        );
+                    }
+                    Some(radix_types::SpaceBinderFiber::Family {
+                        root_def_id,
+                        generic_args,
+                        binder_param_index,
+                        ..
+                    }) => {
+                        types.register_space_application(
+                            chosen_span,
+                            radix_types::SpaceApplicationWitness {
+                                root_def_id: *root_def_id,
+                                generic_args: generic_args.clone(),
+                                value_args: vec![radix_types::SpaceWitnessArg {
+                                    def_id: binder_def_id,
+                                    ty: domain_point_ty,
+                                }],
+                                dependent_value_args: vec![*binder_param_index],
+                                constant_domain: None,
+                            },
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            match &body_fiber {
+                Some(radix_types::SpaceBinderFiber::Constant(fiber_ref)) => {
+                    let _ = types.point(fiber_ref.clone());
+                }
+                Some(
+                    radix_types::SpaceBinderFiber::ConstantDomain { .. }
+                    | radix_types::SpaceBinderFiber::Family { .. },
+                ) => {
+                    let _ = types.point(body.clone());
+                }
+                Some(radix_types::SpaceBinderFiber::Nested) | None => {}
+            }
+        }
+        types.register_space_binder(
+            space_def_id,
+            radix_types::SpaceBinderSpec {
+                op: binder.op,
+                domain: domain_ref,
+                binder_def_id,
+                binder_name,
+                body,
+                body_fiber,
+                span: binder.span,
             },
         );
         Ok(())
