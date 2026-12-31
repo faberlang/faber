@@ -1054,3 +1054,193 @@ fn space_export_roundtrips_preserving_axis_and_method_order() {
     assert_eq!(restored.methods[0].name, "area");
     assert!(!restored.is_derived);
 }
+
+#[test]
+fn field_consumer_summary_roundtrips_and_rejects_stale_schema_and_dangling_domain() {
+    use radix_module::file_interface::{
+        InterfaceIndexSnapshot, InterfaceSpaceExport, InterfaceSpaceRef,
+    };
+    use radix_types::FieldLayout;
+
+    let identity = InterfaceLibraryIdentity {
+        provider: "pkg".to_owned(),
+        package: Some("fields".to_owned()),
+        module_path: vec!["grid".to_owned()],
+    };
+    let named_space = |name: &str| {
+        InterfaceSpaceRef::Named(InterfaceNominalType {
+            kind: InterfaceNominalKind::Space,
+            kind_guessed: false,
+            name: name.to_owned(),
+            identity: Some(identity.clone()),
+        })
+    };
+    let size_n = InterfaceGenericParam {
+        name: "N".to_owned(),
+        kind: GenericParamKind::Size,
+        default: None,
+        domain: None,
+        domain_named: false,
+    };
+    let mut iface = FileInterface::new().with_identity(identity.clone());
+    iface.insert(FileExport {
+        name: "Grid".to_owned(),
+        kind: FileExportKind::Space(InterfaceSpaceExport {
+            name: "Grid".to_owned(),
+            params: vec![size_n.clone()],
+            axes: vec![],
+            methods: vec![],
+            is_derived: false,
+            relation: None,
+            mapping: None,
+            domain: None,
+        }),
+    });
+    iface.insert(FileExport {
+        name: "consume".to_owned(),
+        kind: FileExportKind::Function(InterfaceCallable {
+            type_params: vec![radix_module::file_interface::InterfaceCallableParam {
+                name: "N".to_owned(),
+                kind: GenericParamKind::Size,
+                constraint: radix_module::file_interface::InterfaceTypeParamConstraint::Any,
+                default: None,
+                domain: None,
+                domain_named: false,
+            }],
+            tensor_edge_policy_requirements: vec![],
+            params: vec![InterfaceParam {
+                ty: InterfaceTypeSnapshot::Field {
+                    domain: Box::new(InterfaceSpaceRef::Specialize {
+                        base: Box::new(named_space("Grid")),
+                        args: vec![radix_module::file_interface::InterfaceAppliedArg::Size(
+                            InterfaceIndexSnapshot::Param("N".to_owned()),
+                        )],
+                    }),
+                    element: Box::new(InterfaceTypeSnapshot::SizedNumeric(
+                        Primitive::Float,
+                        NumericWidth::F32,
+                    )),
+                    layout: FieldLayout::Masked,
+                },
+                mode: SemanticParamMode::MutRef,
+                optional: false,
+                sponte: false,
+                axis: false,
+                has_default: false,
+            }],
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
+            err: None,
+            is_async: false,
+            is_generator: false,
+            is_capturing: false,
+            is_pure: true,
+            is_readonly: false,
+            is_static: false,
+            mutates_receiver: Some(false),
+            eligibility: None,
+            device: None,
+        }),
+    });
+
+    let mod_id = module_id("fields", "1.0.0", "root", "src/grid.fab");
+    let summary =
+        DeclarationSummary::from_file_interface(mod_id.clone(), &iface).expect("build summary");
+    let json = summary.to_canonical_json().expect("encode json");
+    let decoded = DeclarationSummary::from_canonical_json(&json).expect("decode json");
+    assert_eq!(decoded, summary);
+
+    // Stale schema version (5, immediately before field types landed in 6) is rejected.
+    let stale_json = json.replace(
+        &format!("\"schema_version\":{DECLARATION_SUMMARY_SCHEMA_VERSION}"),
+        "\"schema_version\":5",
+    );
+    assert_ne!(stale_json, json);
+    assert!(matches!(
+        DeclarationSummary::from_canonical_json(&stale_json),
+        Err(DeclarationSummaryError::UnsupportedVersion {
+            found: 5,
+            expected: DECLARATION_SUMMARY_SCHEMA_VERSION,
+        })
+    ));
+
+    // Injecting an unknown live-handle field into SummaryType::Field is rejected.
+    let mut handle_value: serde_json::Value = serde_json::from_str(&json).expect("parse json");
+    handle_value["exports"]["consume"]["kind"]["callable"]["params"][0]["ty"]["handle"] =
+        serde_json::json!(42);
+    let handle_json = serde_json::to_string(&handle_value).expect("serialize handle json");
+    assert!(matches!(
+        DeclarationSummary::from_canonical_json(&handle_json),
+        Err(DeclarationSummaryError::InvalidEncoding { .. })
+    ));
+
+    // Unknown layout variant is rejected.
+    let mut bad_layout_value: serde_json::Value = serde_json::from_str(&json).expect("parse json");
+    bad_layout_value["exports"]["consume"]["kind"]["callable"]["params"][0]["ty"]["layout"] =
+        serde_json::json!("Strided");
+    let bad_layout_json =
+        serde_json::to_string(&bad_layout_value).expect("serialize bad layout json");
+    assert!(matches!(
+        DeclarationSummary::from_canonical_json(&bad_layout_json),
+        Err(DeclarationSummaryError::InvalidEncoding { .. })
+    ));
+
+    // Projecting the valid summary rebinds the field domain and preserves mode and layout.
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let mut resolver = Resolver::new();
+    let skipped = project_summaries_into_arenas(
+        &[("grid", &decoded)],
+        &mut interner,
+        &mut types,
+        &mut resolver,
+    )
+    .expect("project valid summary");
+    assert!(
+        skipped.is_empty(),
+        "unexpected skipped exports: {skipped:?}"
+    );
+    let ns_sym = interner.intern("grid");
+    let grid_sym = interner.intern("Grid");
+    let grid_def = resolver
+        .namespace_file_type_def(ns_sym, grid_sym)
+        .expect("Grid def_id");
+    let fn_sym = interner.intern("consume");
+    let func = resolver
+        .namespace_file_function(ns_sym, fn_sym)
+        .expect("consume export");
+    assert_eq!(func.params[0].mode, SemanticParamMode::MutRef);
+    assert!(matches!(
+        types.get(func.params[0].ty),
+        radix_types::Type::Field {
+            domain: radix_types::SpaceRef::Specialize { base, .. },
+            layout: FieldLayout::Masked,
+            ..
+        } if **base == radix_types::SpaceRef::Named(grid_def)
+    ));
+
+    // Projecting a summary with a dangling space identity inside the field domain skips it.
+    let mut dangling_value: serde_json::Value = serde_json::from_str(&json).expect("parse json");
+    dangling_value["exports"]["consume"]["kind"]["callable"]["params"][0]["ty"]["domain"]["base"]
+        ["nominal"]["name"] = serde_json::json!("MissingGrid");
+    let dangling_json = serde_json::to_string(&dangling_value).expect("serialize dangling json");
+    let dangling_summary =
+        DeclarationSummary::from_canonical_json(&dangling_json).expect("decode dangling json");
+    let mut d_interner = Interner::new();
+    let mut d_types = TypeTable::new();
+    let mut d_resolver = Resolver::new();
+    let d_skipped = project_summaries_into_arenas(
+        &[("grid", &dangling_summary)],
+        &mut d_interner,
+        &mut d_types,
+        &mut d_resolver,
+    )
+    .expect("project dangling summary");
+    assert_eq!(d_skipped.len(), 1);
+    assert_eq!(d_skipped[0].export, "consume");
+    let d_ns = d_interner.intern("grid");
+    let d_fn = d_interner.intern("consume");
+    assert!(
+        d_resolver.namespace_file_function(d_ns, d_fn).is_none(),
+        "dangling field consumer must not be installed"
+    );
+}

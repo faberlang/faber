@@ -1325,3 +1325,97 @@ fn relation_space_roundtrips_order_and_validates_point_forms() {
     missing_ref.presentation.authored_types.clear();
     assert!(validate_hir_artifact_with_external_defs(&missing_ref, &ext).is_err());
 }
+
+#[test]
+fn field_type_rejects_stale_schema_unknown_layout_and_dangling_or_wrong_kind_domain() {
+    let provider = DefId(USER_DEF_ID_BASE + 900);
+    let (mut artifact, external, _, _, _) = sample_space_fixture(provider);
+    let mut types = TypeTable::from_snapshot(artifact.types.clone()).expect("restore types");
+    let element = types.intern(Type::Primitive(Primitive::Float));
+    let n_sym = artifact
+        .interner
+        .iter()
+        .position(|s| s == "N")
+        .map(|i| Symbol(i as u32))
+        .unwrap_or_else(|| {
+            let sym = Symbol(artifact.interner.len() as u32);
+            artifact.interner.push("N".to_owned());
+            sym
+        });
+    let param_n = types.intern_index(IndexExpr::Param(n_sym));
+    let generic_domain = SpaceRef::Specialize {
+        base: Box::new(SpaceRef::Named(provider)),
+        args: vec![AppliedArg::Size(param_n)],
+    };
+    let field_ty = types.intern(Type::Field {
+        domain: generic_domain.clone(),
+        element,
+        layout: radix_syntax::FieldLayout::Masked,
+    });
+    artifact.types = types.snapshot();
+    validate_hir_artifact_with_external_defs(&artifact, &external).expect("valid generic field");
+
+    let encoded = encode_sexp(&artifact).expect("encode generic field");
+    let decoded =
+        decode_sexp_with_external_defs(&encoded, &external).expect("decode generic field");
+    let restored = TypeTable::from_snapshot(decoded.types).expect("restore decoded types");
+    assert_eq!(
+        restored.get(field_ty),
+        &Type::Field {
+            domain: generic_domain,
+            element,
+            layout: radix_syntax::FieldLayout::Masked,
+        }
+    );
+
+    // Stale schema version (178, immediately before field types landed in 179) fails closed.
+    let mut stale = artifact.clone();
+    stale.schema_version = 178;
+    let stale_encoded = encode_sexp(&stale).expect("encode stale schema");
+    assert!(matches!(
+        decode_sexp_with_external_defs(&stale_encoded, &external),
+        Err(HirArtifactError::UnsupportedSchemaVersion {
+            found: 178,
+            expected: radix_hir_fhir::SCHEMA_VERSION,
+        })
+    ));
+
+    // Unknown field layout symbol fails decoding.
+    let bad_layout = encoded.replace("masked", "strided");
+    assert_ne!(bad_layout, encoded);
+    assert!(decode_sexp_with_external_defs(&bad_layout, &external).is_err());
+
+    // Dangling domain DefId fails validation.
+    let mut dangling = artifact.clone();
+    let mut dangling_types = TypeTable::from_snapshot(dangling.types.clone()).expect("types");
+    dangling_types.intern(Type::Field {
+        domain: SpaceRef::Named(DefId(USER_DEF_ID_BASE + 999)),
+        element,
+        layout: radix_syntax::FieldLayout::Compact,
+    });
+    dangling.types = dangling_types.snapshot();
+    assert!(validate_hir_artifact_with_external_defs(&dangling, &external).is_err());
+
+    // Non-space domain DefId (Struct) fails validation.
+    let wrong_def = DefId(USER_DEF_ID_BASE + 901);
+    let mut wrong_ext = external;
+    wrong_ext
+        .insert(
+            wrong_def,
+            ExternalDefExpectation {
+                kind: ExternalDefKind::Struct,
+                provider: "pkg::provider".to_owned(),
+                target: "struct:Marker".to_owned(),
+            },
+        )
+        .expect("insert external struct def");
+    let mut wrong_kind = artifact;
+    let mut wrong_types = TypeTable::from_snapshot(wrong_kind.types.clone()).expect("types");
+    wrong_types.intern(Type::Field {
+        domain: SpaceRef::Named(wrong_def),
+        element,
+        layout: radix_syntax::FieldLayout::Compact,
+    });
+    wrong_kind.types = wrong_types.snapshot();
+    assert!(validate_hir_artifact_with_external_defs(&wrong_kind, &wrong_ext).is_err());
+}

@@ -2340,3 +2340,346 @@ fn mapping_axis_roundtrip_validation_and_corrupt_ref_refusals() {
         &cfg_clone, &mut types, false,
     ));
 }
+
+#[test]
+fn field_consumer_import_rebinds_domain_preserves_contract_and_rejects_dangling_identities() {
+    use crate::file_interface::{
+        FileInterfaceError, InterfaceIndexSnapshot, InterfaceSpaceRef,
+        import_interface_type_with_identity,
+    };
+    use crate::format_type::format_faber_type_for_locale;
+    use crate::locale::LocalePack;
+    use radix_syntax::FieldLayout;
+    use radix_types::{AppliedArg, IndexExpr, SpaceRef, Type};
+
+    let provider_id = InterfaceLibraryIdentity {
+        provider: "pkg".into(),
+        package: Some("fields".into()),
+        module_path: vec!["grid".into()],
+    };
+    let named_space = |name: &str| {
+        InterfaceSpaceRef::Named(InterfaceNominalType {
+            kind: InterfaceNominalKind::Space,
+            kind_guessed: false,
+            name: name.into(),
+            identity: Some(provider_id.clone()),
+        })
+    };
+    let space_export = |name: &str, params: Vec<InterfaceGenericParam>| FileExport {
+        name: name.into(),
+        kind: FileExportKind::Space(InterfaceSpaceExport {
+            name: name.into(),
+            params,
+            axes: vec![],
+            methods: vec![],
+            is_derived: false,
+            domain: None,
+            mapping: None,
+            relation: None,
+        }),
+    };
+    let field_snapshot =
+        |domain: InterfaceSpaceRef, layout: FieldLayout| InterfaceTypeSnapshot::Field {
+            domain: Box::new(domain),
+            element: Box::new(InterfaceTypeSnapshot::SizedNumeric(
+                Primitive::Float,
+                radix_types::NumericWidth::F32,
+            )),
+            layout,
+        };
+    let field_fn = |name: &str,
+                    params: Vec<InterfaceCallableParam>,
+                    ty: InterfaceTypeSnapshot,
+                    mode: SemanticParamMode| FileExport {
+        name: name.into(),
+        kind: FileExportKind::Function(InterfaceCallable {
+            type_params: params,
+            params: vec![InterfaceParam {
+                ty,
+                mode,
+                optional: false,
+                sponte: false,
+                axis: false,
+                has_default: false,
+            }],
+            ..plain_callable(InterfaceTypeSnapshot::Primitive(Primitive::Void))
+        }),
+    };
+    let size_n = InterfaceGenericParam {
+        name: "N".into(),
+        kind: GenericParamKind::Size,
+        default: None,
+        domain: None,
+        domain_named: false,
+    };
+    let size_n_callable = InterfaceCallableParam {
+        name: "N".into(),
+        kind: GenericParamKind::Size,
+        constraint: InterfaceTypeParamConstraint::Any,
+        default: None,
+        domain: None,
+        domain_named: false,
+    };
+    let generic_domain = InterfaceSpaceRef::Specialize {
+        base: Box::new(named_space("Patch")),
+        args: vec![crate::file_interface::InterfaceAppliedArg::Size(
+            InterfaceIndexSnapshot::Param("N".into()),
+        )],
+    };
+
+    let mut provider = FileInterface::new().with_identity(provider_id.clone());
+    provider.insert(space_export("GridA", vec![]));
+    provider.insert(space_export("Patch", vec![size_n.clone()]));
+    provider.insert(FileExport {
+        name: "Marker".into(),
+        kind: FileExportKind::Struct(InterfaceStructExport {
+            is_json: false,
+            implements: vec![],
+            name: "Marker".into(),
+            params: vec![],
+            fields: vec![],
+            methods: vec![],
+            annotation_contract: None,
+        }),
+    });
+    provider.insert(field_fn(
+        "consume_compact",
+        vec![],
+        field_snapshot(named_space("GridA"), FieldLayout::Compact),
+        SemanticParamMode::Owned,
+    ));
+    provider.insert(field_fn(
+        "consume_masked",
+        vec![],
+        field_snapshot(named_space("GridA"), FieldLayout::Masked),
+        SemanticParamMode::Owned,
+    ));
+    provider.insert(field_fn(
+        "consume_mut",
+        vec![],
+        field_snapshot(named_space("GridA"), FieldLayout::Compact),
+        SemanticParamMode::MutRef,
+    ));
+    provider.insert(field_fn(
+        "consume_generic",
+        vec![size_n_callable],
+        field_snapshot(generic_domain.clone(), FieldLayout::Masked),
+        SemanticParamMode::Ref,
+    ));
+
+    // Serialized metadata carries only domain, element, and layout (no live handles).
+    let json = serde_json::to_value(field_snapshot(named_space("GridA"), FieldLayout::Masked))
+        .expect("serialize field snapshot");
+    let obj = json["Field"].as_object().expect("field snapshot object");
+    let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, vec!["domain", "element", "layout"]);
+
+    // Consumer already defines an unrelated local `GridA` space.
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let mut resolver = Resolver::new();
+    let local_name = interner.intern("GridA");
+    let local_grid_def = resolver.fresh_def_id();
+    let local_grid_ty = types.intern(Type::Space(local_grid_def));
+    resolver.register_unbound_symbol(Symbol {
+        def_id: local_grid_def,
+        name: local_name,
+        kind: SymbolKind::Space,
+        ty: Some(local_grid_ty),
+        mutable: false,
+        span: Span::default(),
+    });
+
+    let mut interfaces = BTreeMap::new();
+    interfaces.insert("grid".to_owned(), provider);
+    let skipped = resolver
+        .set_file_interfaces_from_snapshots(&interfaces, &mut interner, &mut types)
+        .expect("install provider interface");
+    assert!(
+        skipped.is_empty(),
+        "unexpected skipped exports: {skipped:?}"
+    );
+
+    let ns_sym = interner.intern("grid");
+    let grid_a_sym = interner.intern("GridA");
+    let imported_grid_a = resolver
+        .namespace_file_type_def(ns_sym, grid_a_sym)
+        .expect("rebound GridA def_id");
+    assert_ne!(
+        imported_grid_a, local_grid_def,
+        "imported field domain must rebind to provider space, never local same-named space"
+    );
+    let patch_sym = interner.intern("Patch");
+    let imported_patch = resolver
+        .namespace_file_type_def(ns_sym, patch_sym)
+        .expect("rebound Patch def_id");
+
+    let mut check_fn =
+        |name: &str, expected_mode: SemanticParamMode, expected_layout: FieldLayout| {
+            let sym = interner.intern(name);
+            let func = resolver
+                .namespace_file_function(ns_sym, sym)
+                .unwrap_or_else(|| panic!("expected imported function {name}"));
+            assert_eq!(func.params.len(), 1);
+            assert_eq!(func.params[0].mode, expected_mode);
+            let Type::Field {
+                domain,
+                element,
+                layout,
+            } = types.get(func.params[0].ty)
+            else {
+                panic!("expected Type::Field on {name}");
+            };
+            assert_eq!(*layout, expected_layout);
+            assert_eq!(
+                types.get(*element),
+                &Type::SizedNumeric(Primitive::Float, radix_types::NumericWidth::F32)
+            );
+            domain.clone()
+        };
+
+    assert_eq!(
+        check_fn(
+            "consume_compact",
+            SemanticParamMode::Owned,
+            FieldLayout::Compact
+        ),
+        SpaceRef::Named(imported_grid_a)
+    );
+    assert_eq!(
+        check_fn(
+            "consume_masked",
+            SemanticParamMode::Owned,
+            FieldLayout::Masked
+        ),
+        SpaceRef::Named(imported_grid_a)
+    );
+    assert_eq!(
+        check_fn(
+            "consume_mut",
+            SemanticParamMode::MutRef,
+            FieldLayout::Compact
+        ),
+        SpaceRef::Named(imported_grid_a)
+    );
+    let generic_sym = interner.intern("consume_generic");
+    let generic_fn = resolver
+        .namespace_file_function(ns_sym, generic_sym)
+        .expect("expected imported generic function");
+    assert_eq!(generic_fn.params[0].mode, SemanticParamMode::Ref);
+    let generic_field_ty = generic_fn.params[0].ty;
+    let Type::Field {
+        domain: SpaceRef::Specialize { base, args },
+        layout: FieldLayout::Masked,
+        ..
+    } = types.get(generic_field_ty)
+    else {
+        panic!("expected specialized masked field type");
+    };
+    assert_eq!(**base, SpaceRef::Named(imported_patch));
+    assert!(matches!(
+        args.as_slice(),
+        [AppliedArg::Size(idx)] if matches!(types.get_index(*idx), IndexExpr::Param(sym) if interner.resolve(*sym) == "N")
+    ));
+
+    // Formatted generic field signatures retain their domain reference in both locales.
+    let resolve_def = |def: DefId| {
+        if def == imported_patch {
+            "Patch".to_owned()
+        } else {
+            format!("Def{}", def.0)
+        }
+    };
+    let en_pack = LocalePack::from_toml_path(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locale/en/pack.toml"),
+    )
+    .expect("en pack");
+    let la_pack = LocalePack::from_toml_path(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locale/la/pack.toml"),
+    )
+    .expect("la pack");
+    assert_eq!(
+        format_faber_type_for_locale(
+            generic_field_ty,
+            &types,
+            &interner,
+            Some(&en_pack),
+            &resolve_def
+        ),
+        "field<Patch<N>, f32, via masked>"
+    );
+    assert_eq!(
+        format_faber_type_for_locale(
+            generic_field_ty,
+            &types,
+            &interner,
+            Some(&la_pack),
+            &resolve_def
+        ),
+        "ager<Patch<N>, f32, via masked>"
+    );
+
+    // Dangling space identity is rejected rather than falling back to local `GridA` or `Missing`.
+    let dangling = field_snapshot(named_space("Missing"), FieldLayout::Compact);
+    assert!(matches!(
+        import_interface_type_with_identity(
+            &dangling,
+            &mut types,
+            &mut interner,
+            &resolver,
+            Some(&provider_id),
+        ),
+        Err(FileInterfaceError::NominalIdentityUnknown {
+            kind: InterfaceNominalKind::Space,
+            name,
+        }) if name == "Missing"
+    ));
+
+    // Wrong-category nominal inside field domain is rejected.
+    let wrong_kind = field_snapshot(
+        InterfaceSpaceRef::Named(InterfaceNominalType {
+            kind: InterfaceNominalKind::Struct,
+            kind_guessed: false,
+            name: "Marker".into(),
+            identity: Some(provider_id.clone()),
+        }),
+        FieldLayout::Compact,
+    );
+    assert!(matches!(
+        import_interface_type_with_identity(
+            &wrong_kind,
+            &mut types,
+            &mut interner,
+            &resolver,
+            Some(&provider_id),
+        ),
+        Err(FileInterfaceError::NominalTypeUnsupported {
+            kind: InterfaceNominalKind::Space,
+        })
+    ));
+
+    // Dangling base inside a specialized generic field domain is rejected.
+    let dangling_generic = field_snapshot(
+        InterfaceSpaceRef::Specialize {
+            base: Box::new(named_space("MissingPatch")),
+            args: vec![crate::file_interface::InterfaceAppliedArg::Size(
+                InterfaceIndexSnapshot::Param("N".into()),
+            )],
+        },
+        FieldLayout::Masked,
+    );
+    assert!(matches!(
+        import_interface_type_with_identity(
+            &dangling_generic,
+            &mut types,
+            &mut interner,
+            &resolver,
+            Some(&provider_id),
+        ),
+        Err(FileInterfaceError::NominalIdentityUnknown {
+            kind: InterfaceNominalKind::Space,
+            name,
+        }) if name == "MissingPatch"
+    ));
+}
