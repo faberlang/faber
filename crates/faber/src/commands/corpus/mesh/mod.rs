@@ -8,6 +8,10 @@
 #[allow(dead_code)]
 pub(super) mod cache;
 #[allow(dead_code)]
+pub(super) mod check_gpu_ir;
+#[allow(dead_code)]
+pub(super) mod check_gpu_ir_pool;
+#[allow(dead_code)]
 pub(super) mod check_rust;
 #[allow(dead_code)]
 pub(super) mod compile_stage;
