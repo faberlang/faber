@@ -1228,6 +1228,140 @@ fn space_requires_point_type_error(name: &str, span: radix_lexer::Span) -> Seman
     .with_arg("name", name)
 }
 
+fn generic_argument_kind_mismatch_error(span: radix_lexer::Span) -> SemanticError {
+    SemanticError::from_id(
+        radix_diagnostics::DiagnosticId::GenericArgumentKindMismatch,
+        SemanticErrorKind::TypeMismatch,
+        span,
+    )
+}
+
+fn space_expr_witness_kinds(
+    resolver: &Resolver,
+    base: &radix_syntax::SpaceExpr,
+) -> Option<Vec<Option<radix_syntax::SpaceParamKind>>> {
+    match &base.kind {
+        radix_syntax::SpaceExprKind::Paren(inner) => space_expr_witness_kinds(resolver, inner),
+        radix_syntax::SpaceExprKind::Named(path) => {
+            let def_id = resolver.resolve_space_path_def_id(path)?;
+            resolver.space_witness_kinds(def_id).map(ToOwned::to_owned)
+        }
+        _ => None,
+    }
+}
+
+fn validate_space_witness_arg(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    arg: &GenericArgExpr,
+    errors: &mut Vec<SemanticError>,
+) {
+    if let Some(path) = arg.bare_path() {
+        if resolver.resolve_space_path_def_id(path).is_some() {
+            if path.len() > 1 {
+                resolver.mark_namespace_used(path[0].name);
+            }
+            return;
+        }
+        if let [ident] = path
+            && resolver.lookup(ident.name).is_none()
+            && resolver.lookup_type(ident.name).is_none()
+            && resolver.lookup_selective_import_type(ident.name).is_none()
+            && !is_builtin_type(interner.resolve(ident.name))
+        {
+            errors.push(
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::SpaceUnknown,
+                    SemanticErrorKind::TypeUndefined,
+                    ident.span,
+                )
+                .with_arg("name", interner.resolve(ident.name)),
+            );
+            return;
+        }
+        errors.push(generic_argument_kind_mismatch_error(generic_arg_span(arg)));
+        return;
+    }
+    if let GenericArgExpr::Type(ty) = arg {
+        resolve_type_expr(resolver, interner, ty, errors);
+        errors.push(generic_argument_kind_mismatch_error(ty.span));
+        return;
+    }
+    errors.push(generic_argument_kind_mismatch_error(generic_arg_span(arg)));
+}
+
+fn validate_point_type_witness_arg(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    arg: &GenericArgExpr,
+    errors: &mut Vec<SemanticError>,
+) {
+    match arg {
+        GenericArgExpr::Type(ty) if matches!(ty.kind, TypeExprKind::Point(_)) => {
+            resolve_type_expr(resolver, interner, ty, errors);
+        }
+        GenericArgExpr::Type(ty)
+            if matches!(&ty.kind, TypeExprKind::Named(_, args) if args.is_empty())
+                && ty.mode.is_none()
+                && !ty.nullable
+                && ty.iuncta_label.is_none() =>
+        {
+            let TypeExprKind::Named(ident, _) = &ty.kind else {
+                return;
+            };
+            validate_point_type_witness_ident(resolver, interner, ident, errors);
+        }
+        GenericArgExpr::Name(ident) => {
+            validate_point_type_witness_ident(resolver, interner, ident, errors);
+        }
+        GenericArgExpr::Type(ty) => {
+            resolve_type_expr(resolver, interner, ty, errors);
+            errors.push(generic_argument_kind_mismatch_error(ty.span));
+        }
+        _ => {
+            errors.push(generic_argument_kind_mismatch_error(generic_arg_span(arg)));
+        }
+    }
+}
+
+fn validate_point_type_witness_ident(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    ident: &radix_syntax::Ident,
+    errors: &mut Vec<SemanticError>,
+) {
+    if is_selective_space(resolver, ident.name) {
+        resolver.mark_namespace_used(ident.name);
+        errors.push(generic_argument_kind_mismatch_error(ident.span));
+        return;
+    }
+    if let Some(def_id) = resolver
+        .lookup_type(ident.name)
+        .or_else(|| resolver.lookup(ident.name))
+    {
+        if resolver.is_point_type_param(def_id) {
+            return;
+        }
+        // Defer type-alias target verification until alias bodies have lowered.
+        if resolver
+            .get_symbol(def_id)
+            .is_some_and(|s| s.kind == SymbolKind::TypeAlias)
+        {
+            return;
+        }
+        errors.push(generic_argument_kind_mismatch_error(ident.span));
+        return;
+    }
+    if is_builtin_type(interner.resolve(ident.name)) {
+        errors.push(generic_argument_kind_mismatch_error(ident.span));
+        return;
+    }
+    errors.push(unknown_type_name_error(
+        interner.resolve(ident.name),
+        ident.span,
+    ));
+}
+
 /// Resolve space references, domain algebra operands, generic arguments, and inline refinements.
 pub(super) fn resolve_space_expr(
     resolver: &mut Resolver,
@@ -1407,16 +1541,41 @@ pub(super) fn resolve_space_expr(
         }
         radix_syntax::SpaceExprKind::Specialize { base, args } => {
             resolve_space_expr(resolver, interner, base, errors);
-            for arg in args {
-                if let Some(path) = arg.bare_path()
-                    && resolver.resolve_space_path_def_id(path).is_some()
-                {
-                    if path.len() > 1 {
-                        resolver.mark_namespace_used(path[0].name);
+            let witness_kinds = space_expr_witness_kinds(resolver, base);
+            for (index, arg) in args.iter().enumerate() {
+                match witness_kinds.as_deref() {
+                    Some(kinds) => match kinds.get(index).copied().flatten() {
+                        Some(radix_syntax::SpaceParamKind::Space) => {
+                            validate_space_witness_arg(resolver, interner, arg, errors);
+                        }
+                        Some(radix_syntax::SpaceParamKind::Point) => {
+                            validate_point_type_witness_arg(resolver, interner, arg, errors);
+                        }
+                        None => {
+                            if let Some(path) = arg.bare_path()
+                                && resolver.resolve_space_path_def_id(path).is_some()
+                            {
+                                if path.len() > 1 {
+                                    resolver.mark_namespace_used(path[0].name);
+                                }
+                                errors.push(generic_argument_kind_mismatch_error(path[0].span));
+                                continue;
+                            }
+                            resolve_generic_arg(resolver, interner, arg, errors);
+                        }
+                    },
+                    None => {
+                        if let Some(path) = arg.bare_path()
+                            && resolver.resolve_space_path_def_id(path).is_some()
+                        {
+                            if path.len() > 1 {
+                                resolver.mark_namespace_used(path[0].name);
+                            }
+                            continue;
+                        }
+                        resolve_generic_arg(resolver, interner, arg, errors);
                     }
-                    continue;
                 }
-                resolve_generic_arg(resolver, interner, arg, errors);
             }
         }
         radix_syntax::SpaceExprKind::Refine { base, refinement } => {

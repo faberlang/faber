@@ -261,6 +261,102 @@ fn family_application_witness_compatibility_is_explicit_and_sound() {
 }
 
 #[test]
+fn space_witness_and_point_type_param_yield_same_arg_type_and_stay_distinct() {
+    let mut types = TypeTable::new();
+    let team_def = DefId(10);
+    let other_def = DefId(11);
+    let t_witness = DefId(20);
+    let u_witness = DefId(21);
+    let p_sym = radix_lexer::Symbol(30);
+    let size_n = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(31)));
+    let eight = types.intern_index(IndexExpr::Literal(8));
+
+    let team_ref = crate::SpaceRef::Named(team_def);
+    let other_ref = crate::SpaceRef::Named(other_def);
+    let team_point = types.point(team_ref.clone());
+    let specialized_team = crate::SpaceRef::Specialize {
+        base: Box::new(team_ref.clone()),
+        args: vec![AppliedArg::Size(eight)],
+    };
+    let specialized_point = types.point(specialized_team.clone());
+
+    // Form A: `space T` with `point<T> team`.
+    let form_a_arg = types.point(crate::SpaceRef::Named(t_witness));
+    // Form B: `point P` with `P team`.
+    let form_b_arg = types.intern(Type::Param(p_sym));
+
+    // Independent parameters have no invented tie before substitution.
+    assert!(!types.equals(form_a_arg, form_b_arg));
+    assert!(!types.is_assignable(form_a_arg, form_b_arg));
+    assert!(!types.is_assignable(form_b_arg, form_a_arg));
+    assert_eq!(
+        types.space_ref_subset(
+            &crate::SpaceRef::Named(t_witness),
+            &crate::SpaceRef::Named(u_witness)
+        ),
+        None
+    );
+
+    // Substituting `T -> Team` and `P -> point<Team>` independently yields the same type.
+    let mut space_map = handroll::FxHashMap::default();
+    space_map.insert(t_witness, team_ref.clone());
+    let empty_points = handroll::FxHashMap::default();
+    let empty_spaces = handroll::FxHashMap::default();
+    let mut point_map = handroll::FxHashMap::default();
+    point_map.insert(p_sym, team_point);
+
+    let sub_a = types.substitute_space_family_type(form_a_arg, &space_map, &empty_points);
+    let sub_b = types.substitute_space_family_type(form_b_arg, &empty_spaces, &point_map);
+    assert!(types.equals(sub_a, sub_b));
+    assert!(types.equals(sub_a, team_point));
+
+    // Substituting `space T` never touches `point P`, and substituting `point P` never touches `T`.
+    let b_with_space_map =
+        types.substitute_space_family_type(form_b_arg, &space_map, &empty_points);
+    assert!(types.equals(b_with_space_map, form_b_arg));
+    let a_with_point_map =
+        types.substitute_space_family_type(form_a_arg, &empty_spaces, &point_map);
+    assert!(types.equals(a_with_point_map, form_a_arg));
+
+    // Originating specialized `SpaceRef` is preserved verbatim through substitution.
+    let mut spec_space_map = handroll::FxHashMap::default();
+    spec_space_map.insert(t_witness, specialized_team.clone());
+    let sub_spec_a = types.substitute_space_family_type(form_a_arg, &spec_space_map, &empty_points);
+    let mut spec_point_map = handroll::FxHashMap::default();
+    spec_point_map.insert(p_sym, specialized_point);
+    let sub_spec_b = types.substitute_space_family_type(form_b_arg, &empty_spaces, &spec_point_map);
+    assert!(types.equals(sub_spec_a, specialized_point));
+    assert!(types.equals(sub_spec_b, specialized_point));
+
+    // Nested `Specialize` rewrites domain witness `Type::Space(T)` without touching `Size`.
+    let nested = crate::SpaceRef::Specialize {
+        base: Box::new(crate::SpaceRef::Named(DefId(99))),
+        args: vec![
+            AppliedArg::Type(types.space(t_witness)),
+            AppliedArg::Size(size_n),
+        ],
+    };
+    let rewritten = types.substitute_space_ref_witnesses(&nested, &space_map);
+    assert!(matches!(
+        rewritten,
+        crate::SpaceRef::Specialize { args, .. }
+            if args.len() == 2
+                && args[0] == AppliedArg::Type(types.space(team_def))
+                && args[1] == AppliedArg::Size(size_n)
+    ));
+    // Distinct domain witnesses remain distinct after substitution.
+    let mut other_map = handroll::FxHashMap::default();
+    other_map.insert(u_witness, other_ref);
+    let u_point = types.point(crate::SpaceRef::Named(u_witness));
+    let sub_other = types.substitute_space_family_type(u_point, &other_map, &empty_points);
+    assert!(!types.equals(sub_a, sub_other));
+    // Bare `space` is never interchangeable with `point<space>`.
+    let team_space = types.space(team_def);
+    assert!(!types.equals(team_space, team_point));
+    assert!(!types.is_assignable(team_space, team_point));
+}
+
+#[test]
 fn concrete_parameterized_integer_interns_and_checks_extents() {
     use crate::WidthLowerIssue;
 

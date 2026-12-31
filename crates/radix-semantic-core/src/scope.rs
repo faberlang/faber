@@ -3085,6 +3085,38 @@ impl Resolver {
         meta.derived_deps = deps;
     }
 
+    /// Record declaration-ordered witness kinds (`space T` / `point P` / `None`)
+    /// parallel to `space_def_id`'s generic parameter list.
+    pub fn register_space_witness_kinds(
+        &mut self,
+        space_def_id: DefId,
+        kinds: Vec<Option<radix_syntax::SpaceParamKind>>,
+    ) {
+        let meta = self.declarations.spaces.entry(space_def_id).or_default();
+        meta.witness_kinds = kinds;
+    }
+
+    /// Return the declaration-ordered witness kinds recorded for `space_def_id`.
+    #[must_use]
+    pub fn space_witness_kinds(
+        &self,
+        space_def_id: DefId,
+    ) -> Option<&[Option<radix_syntax::SpaceParamKind>]> {
+        let meta = self.declarations.spaces.get(&space_def_id)?;
+        (!meta.witness_kinds.is_empty()).then_some(meta.witness_kinds.as_slice())
+    }
+
+    /// Record `def_id` as a declared `point P` generic type parameter.
+    pub fn mark_point_type_param(&mut self, def_id: DefId) {
+        self.side_tables.point_type_params.insert(def_id);
+    }
+
+    /// Whether `def_id` was declared as a `point P` generic type parameter.
+    #[must_use]
+    pub fn is_point_type_param(&self, def_id: DefId) -> bool {
+        self.side_tables.point_type_params.contains(&def_id)
+    }
+
     /// Record named space `DefId`s referenced by `space_def_id`'s axis domains.
     pub fn register_space_axis_domain_deps(&mut self, space_def_id: DefId, deps: Vec<DefId>) {
         let meta = self.declarations.spaces.entry(space_def_id).or_default();

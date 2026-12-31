@@ -1540,6 +1540,14 @@ pub(super) fn define_generic_param(
         false,
         errors,
     );
+    if param.space_kind == Some(radix_syntax::SpaceParamKind::Point)
+        && let Some(def_id) = resolver.lookup_type(param.name.name)
+        && resolver
+            .get_symbol(def_id)
+            .is_some_and(|s| s.kind == SymbolKind::TypeParam && s.span == param.name.span)
+    {
+        resolver.mark_point_type_param(def_id);
+    }
 }
 
 /// Resolve the `implet` bounds of a function or method generic row.

@@ -1168,19 +1168,102 @@ impl Lowerer<'_> {
         lowered
     }
 
-    /// Retain named domains as domain witnesses in space specialization slots.
-    /// Kind compatibility is checked by the later family generic work.
+    /// Retain named domains as domain witnesses in space specialization slots
+    /// and enforce `space T` / `point P` witness kinds when declared.
     pub(super) fn retain_space_witness_args(
         &mut self,
+        base_def: Option<crate::DefId>,
         written: &[GenericArgExpr],
         args: &mut [AppliedArg],
+        emit_errors: bool,
     ) {
-        for (source, result) in written.iter().zip(args) {
-            if matches!(result, AppliedArg::Type(_))
-                && let Some(path) = source.bare_path()
-                && let Some(id) = self.resolver.resolve_space_path_def_id(path)
-            {
-                *result = AppliedArg::Type(self.types.space(id));
+        let witness_kinds = base_def
+            .and_then(|id| self.resolver.space_witness_kinds(id))
+            .map(ToOwned::to_owned);
+        for (index, (source, result)) in written.iter().zip(args).enumerate() {
+            match witness_kinds.as_deref() {
+                Some(kinds) => match kinds.get(index).copied().flatten() {
+                    Some(radix_syntax::SpaceParamKind::Space) => {
+                        if let Some(path) = source.bare_path()
+                            && let Some(id) = self.resolver.resolve_space_path_def_id(path)
+                        {
+                            *result = AppliedArg::Type(self.types.space(id));
+                        } else if let Some(path) = source.bare_path()
+                            && let [ident] = path
+                            && self.lexical_space_param_kind(ident.name)
+                                == Some(radix_syntax::SpaceParamKind::Space)
+                            && let Some((id, _)) = self.lexical_type_param(ident.name)
+                        {
+                            *result = AppliedArg::Type(self.types.space(id));
+                        } else {
+                            if emit_errors
+                                && !matches!(result, AppliedArg::Type(ty) if matches!(self.types.get(*ty), Type::Error))
+                            {
+                                self.error(
+                                    radix_diagnostics::DiagnosticId::GenericArgumentKindMismatch,
+                                );
+                            }
+                            *result = AppliedArg::Type(self.types.intern(Type::Error));
+                        }
+                    }
+                    Some(radix_syntax::SpaceParamKind::Point) => {
+                        let is_space_path = source.bare_path().is_some_and(|path| {
+                            self.resolver.resolve_space_path_def_id(path).is_some()
+                                || matches!(
+                                    path,
+                                    [ident]
+                                        if self.lexical_space_param_kind(ident.name)
+                                            == Some(radix_syntax::SpaceParamKind::Space)
+                                )
+                        });
+                        if is_space_path {
+                            if emit_errors {
+                                self.error(
+                                    radix_diagnostics::DiagnosticId::GenericArgumentKindMismatch,
+                                );
+                            }
+                            *result = AppliedArg::Type(self.types.intern(Type::Error));
+                            continue;
+                        }
+                        let valid = match *result {
+                            AppliedArg::Type(ty) => {
+                                let mut peeled = ty;
+                                let mut seen = handroll::FxHashSet::default();
+                                while seen.insert(peeled) {
+                                    match self.types.get(peeled) {
+                                        Type::Alias(_, inner) => peeled = *inner,
+                                        _ => break,
+                                    }
+                                }
+                                matches!(self.types.get(peeled), Type::Point(_) | Type::Error)
+                                    || matches!(
+                                        self.types.get(peeled),
+                                        Type::Param(sym)
+                                            if self.lexical_space_param_kind(*sym)
+                                                == Some(radix_syntax::SpaceParamKind::Point)
+                                    )
+                            }
+                            _ => false,
+                        };
+                        if !valid {
+                            if emit_errors {
+                                self.error(
+                                    radix_diagnostics::DiagnosticId::GenericArgumentKindMismatch,
+                                );
+                            }
+                            *result = AppliedArg::Type(self.types.intern(Type::Error));
+                        }
+                    }
+                    None => {}
+                },
+                None => {
+                    if matches!(result, AppliedArg::Type(_))
+                        && let Some(path) = source.bare_path()
+                        && let Some(id) = self.resolver.resolve_space_path_def_id(path)
+                    {
+                        *result = AppliedArg::Type(self.types.space(id));
+                    }
+                }
             }
         }
     }
@@ -3379,7 +3462,10 @@ impl Lowerer<'_> {
             }
             radix_syntax::SpaceExprKind::Named(path) => {
                 let def_id = self.resolver.resolve_space_path_def_id(path).or_else(|| {
-                    if let [ident] = path.as_slice() {
+                    if let [ident] = path.as_slice()
+                        && self.lexical_space_param_kind(ident.name)
+                            == Some(radix_syntax::SpaceParamKind::Space)
+                    {
                         self.lexical_type_param(ident.name).map(|(id, _)| id)
                     } else {
                         None
@@ -3451,7 +3537,11 @@ impl Lowerer<'_> {
                     }
                     _ => args.iter().map(|arg| self.lower_applied_arg(arg)).collect(),
                 };
-                self.retain_space_witness_args(args, &mut lowered_args);
+                let base_def_opt = match &base_ref {
+                    radix_types::SpaceRef::Named(base_def) => Some(*base_def),
+                    _ => None,
+                };
+                self.retain_space_witness_args(base_def_opt, args, &mut lowered_args, true);
                 let hir = base_hir.map(|base_hir| {
                     wrap(
                         self,

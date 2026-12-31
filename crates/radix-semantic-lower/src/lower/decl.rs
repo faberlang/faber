@@ -645,10 +645,11 @@ impl Lowerer<'_> {
         // The synthesized CLI argument is not a member of this row.
         let previous_parameter_ordinals = std::mem::take(&mut self.parameter_ordinals);
         let mut type_params = self.lower_type_params(&decl.type_params);
-        self.push_type_params(
+        self.push_type_params_with_space_kinds(
             type_params
                 .iter()
-                .map(|param| (param.def_id, param.name, param.kind)),
+                .zip(&decl.type_params)
+                .map(|(param, raw)| (param.def_id, param.name, param.kind, raw.space_kind)),
         );
 
         self.lower_type_param_bounds(&mut type_params, &decl.type_params);
@@ -865,10 +866,11 @@ impl Lowerer<'_> {
         let type_params = self.lower_type_params(&decl.type_params);
         self.reject_type_declaration_bounds(&decl.type_params);
 
-        self.push_type_params(
+        self.push_type_params_with_space_kinds(
             type_params
                 .iter()
-                .map(|param| (param.def_id, param.name, param.kind)),
+                .zip(&decl.type_params)
+                .map(|(param, raw)| (param.def_id, param.name, param.kind, raw.space_kind)),
         );
         let mut annotations = Vec::new();
         for annotation in &stmt.annotations {
@@ -1306,10 +1308,11 @@ impl Lowerer<'_> {
         let type_params = self.lower_type_params(&decl.type_params);
         self.reject_type_declaration_bounds(&decl.type_params);
 
-        self.push_type_params(
+        self.push_type_params_with_space_kinds(
             type_params
                 .iter()
-                .map(|param| (param.def_id, param.name, param.kind)),
+                .zip(&decl.type_params)
+                .map(|(param, raw)| (param.def_id, param.name, param.kind, raw.space_kind)),
         );
 
         let commune = self.lower_commune_fields(def_id, decl);
@@ -1465,10 +1468,11 @@ impl Lowerer<'_> {
         let type_params = self.lower_type_params(&decl.type_params);
         self.reject_type_declaration_bounds(&decl.type_params);
 
-        self.push_type_params(
+        self.push_type_params_with_space_kinds(
             type_params
                 .iter()
-                .map(|param| (param.def_id, param.name, param.kind)),
+                .zip(&decl.type_params)
+                .map(|(param, raw)| (param.def_id, param.name, param.kind, raw.space_kind)),
         );
 
         let methods = decl
@@ -1546,10 +1550,11 @@ impl Lowerer<'_> {
         let annotations = self.lower_item_annotations(def_id, &stmt.annotations);
         let type_params = self.lower_type_params(&decl.type_params);
         self.reject_type_declaration_bounds(&decl.type_params);
-        self.push_type_params(
+        self.push_type_params_with_space_kinds(
             type_params
                 .iter()
-                .map(|param| (param.def_id, param.name, param.kind)),
+                .zip(&decl.type_params)
+                .map(|(param, raw)| (param.def_id, param.name, param.kind, raw.space_kind)),
         );
         let ty = self.lower_authored_type(
             radix_hir::HirTypeSite {
@@ -1648,10 +1653,11 @@ impl Lowerer<'_> {
         let type_params = self.lower_type_params(&decl.type_params);
         self.reject_type_declaration_bounds(&decl.type_params);
 
-        self.push_type_params(
+        self.push_type_params_with_space_kinds(
             type_params
                 .iter()
-                .map(|param| (param.def_id, param.name, param.kind)),
+                .zip(&decl.type_params)
+                .map(|(param, raw)| (param.def_id, param.name, param.kind, raw.space_kind)),
         );
 
         self.push_scope();
@@ -1830,7 +1836,10 @@ impl Lowerer<'_> {
             }
             radix_syntax::SpaceExprKind::Named(path) => HirSpaceExprKind::Named {
                 def_id: self.resolver.resolve_space_path_def_id(path).or_else(|| {
-                    if let [ident] = path.as_slice() {
+                    if let [ident] = path.as_slice()
+                        && self.lexical_space_param_kind(ident.name)
+                            == Some(radix_syntax::SpaceParamKind::Space)
+                    {
                         self.lexical_type_param(ident.name).map(|(id, _)| id)
                     } else {
                         None
@@ -1865,7 +1874,19 @@ impl Lowerer<'_> {
                         }),
                     _ => args.iter().map(|arg| self.lower_applied_arg(arg)).collect(),
                 };
-                self.retain_space_witness_args(args, &mut lowered_args);
+                let base_def_opt = match &lowered_base.kind {
+                    HirSpaceExprKind::Named {
+                        def_id: Some(base_def),
+                        ..
+                    } => Some(*base_def),
+                    _ => None,
+                };
+                self.retain_space_witness_args(
+                    base_def_opt,
+                    args,
+                    &mut lowered_args,
+                    validate_args,
+                );
                 HirSpaceExprKind::Specialize {
                     base: Box::new(lowered_base),
                     args: lowered_args,

@@ -152,6 +152,13 @@ pub fn collect(
                     SymbolKind::Space,
                 ) {
                     resolver.ensure_space_metadata(space_def);
+                    resolver.register_space_witness_kinds(
+                        space_def,
+                        decl.type_params
+                            .iter()
+                            .map(|param| param.space_kind)
+                            .collect(),
+                    );
                     if decl.derived.is_some() {
                         resolver.register_space_derived(space_def, Vec::new());
                     }

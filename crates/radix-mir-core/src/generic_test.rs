@@ -1080,6 +1080,130 @@ fn instantiate_field_preserves_layout_and_substitutes_domain_and_element() {
 }
 
 #[test]
+fn instantiate_space_witness_and_point_param_yield_same_point_type() {
+    let mut types = TypeTable::new();
+    let team_def = DefId(200);
+    let other_def = DefId(201);
+    let t_witness = DefId(210);
+    let p_sym = Symbol(220);
+    let size_sym = Symbol(221);
+    let eight = types.intern_index(IndexExpr::Literal(8));
+    let size_param = types.intern_index(IndexExpr::Param(size_sym));
+
+    let team_ref = radix_types::SpaceRef::Named(team_def);
+    let team_point = types.point(team_ref.clone());
+    let specialized_team = radix_types::SpaceRef::Specialize {
+        base: Box::new(team_ref.clone()),
+        args: vec![radix_types::AppliedArg::Size(eight)],
+    };
+
+    // Form A: `point<T>` with `space T` witness.
+    let form_a = types.point(radix_types::SpaceRef::Named(t_witness));
+    // Form B: `P` with `point P` type parameter.
+    let form_b = types.intern(Type::Param(p_sym));
+
+    let mut space_bindings = MirSpaceBindings::default();
+    space_bindings.insert(t_witness, team_ref.clone());
+    let mut generic_bindings = MirGenericBindings::default();
+    generic_bindings.insert(p_sym, MirType::semantic(team_point));
+    let mut shape_bindings = MirShapeBindings::default();
+    shape_bindings.insert(size_sym, eight);
+    let index = ExistingTypeIndex::build(&types);
+
+    let instantiated_a = instantiate_existing_generic_type_with_space_witnesses(
+        &types,
+        MirType::semantic(form_a),
+        &MirGenericBindings::default(),
+        &shape_bindings,
+        &space_bindings,
+        Span::default(),
+        &index,
+    )
+    .expect("read-only space witness substitution must succeed");
+    let instantiated_b = instantiate_existing_generic_type_with_space_witnesses(
+        &types,
+        MirType::semantic(form_b),
+        &generic_bindings,
+        &shape_bindings,
+        &MirSpaceBindings::default(),
+        Span::default(),
+        &index,
+    )
+    .expect("read-only point type substitution must succeed");
+    assert!(types.equals(instantiated_a.semantic_id(), instantiated_b.semantic_id()));
+    assert!(types.equals(instantiated_a.semantic_id(), team_point));
+
+    // Space witness bindings never satisfy `point P`, and point bindings never satisfy `space T`.
+    assert!(
+        instantiate_existing_generic_type_with_space_witnesses(
+            &types,
+            MirType::semantic(form_b),
+            &MirGenericBindings::default(),
+            &shape_bindings,
+            &space_bindings,
+            Span::default(),
+            &index,
+        )
+        .is_err()
+    );
+    let unchanged_a = instantiate_existing_generic_type_with_space_witnesses(
+        &types,
+        MirType::semantic(form_a),
+        &generic_bindings,
+        &shape_bindings,
+        &MirSpaceBindings::default(),
+        Span::default(),
+        &index,
+    )
+    .expect("unmatched space witness stays untouched");
+    assert!(types.equals(unchanged_a.semantic_id(), form_a));
+
+    // Originating `SpaceRef::Specialize` and `size N` witness are retained together.
+    let nested_field = types.intern(Type::Field {
+        domain: radix_types::SpaceRef::Specialize {
+            base: Box::new(radix_types::SpaceRef::Named(t_witness)),
+            args: vec![radix_types::AppliedArg::Size(size_param)],
+        },
+        element: types.primitive(Primitive::Float),
+        layout: radix_types::FieldLayout::Compact,
+    });
+    let field_index = ExistingTypeIndex::build(&types);
+    let instantiated_field = instantiate_generic_type_with_space_witnesses(
+        &mut types,
+        MirType::semantic(nested_field),
+        &MirGenericBindings::default(),
+        &shape_bindings,
+        &space_bindings,
+        Span::default(),
+        &field_index,
+    )
+    .expect("mutable space witness + size substitution must succeed");
+    assert!(matches!(
+        types.get(instantiated_field.semantic_id()),
+        Type::Field { domain, .. } if domain == &specialized_team
+    ));
+
+    // Distinct `space` witnesses remain distinct.
+    let mut other_space_bindings = MirSpaceBindings::default();
+    other_space_bindings.insert(t_witness, radix_types::SpaceRef::Named(other_def));
+    let other_index = ExistingTypeIndex::build(&types);
+    let other_instantiated = instantiate_generic_type_with_space_witnesses(
+        &mut types,
+        MirType::semantic(form_a),
+        &MirGenericBindings::default(),
+        &shape_bindings,
+        &other_space_bindings,
+        Span::default(),
+        &other_index,
+    )
+    .expect("other space witness substitution must succeed");
+    assert!(!types.equals(
+        instantiated_a.semantic_id(),
+        other_instantiated.semantic_id()
+    ));
+}
+
+#[test]
 fn witness_binds_shape_params_through_tuple_elements() {
     let mut types = TypeTable::new();
     let element = f32_ty(&mut types);

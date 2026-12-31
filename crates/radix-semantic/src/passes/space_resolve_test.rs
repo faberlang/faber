@@ -1155,3 +1155,258 @@ fn cyclic_mapping_metadata_is_rejected_when_counted() {
         Err(radix_types::space_mapping::MappingCountError::Recursion)
     );
 }
+
+#[test]
+fn space_witness_and_point_param_specialize_and_combine_with_size_witness() {
+    let fixture = analyze_ok_la(
+        r#"
+spatium Team { axis insignatus id ∈ ante 2 }
+spatium Other { axis insignatus id ∈ ante 2 }
+spatium WorkerA<spatium T, magnitudo MaxSlots>(punctum<T> team) {
+    axis insignatus slot ∈ ante MaxSlots
+}
+spatium WorkerB<punctum P, magnitudo MaxSlots>(P team) {
+    axis insignatus slot ∈ ante MaxSlots
+}
+spatium Pair<spatium T, punctum P, magnitudo N>(punctum<T> first, P second) {
+    axis insignatus slot ∈ ante N
+}
+spatium Wrap<spatium S, punctum Q>(punctum<S> first, Q second) = Pair<S, Q, magnitudo 4>
+spatium WrapPointOfS<spatium S>(punctum<S> first) = Pair<S, punctum<S>, magnitudo 4>
+spatium StaffA = WorkerA<Team, magnitudo 8>
+spatium StaffB = WorkerB<punctum<Team>, magnitudo 8>
+spatium MixedPair = Pair<Team, punctum<Other>, magnitudo 4>
+functio add<fractus F>(F a, F b) → F { redde a + b }
+functio use(
+    punctum<Team> team,
+    punctum<WorkerA<Team, magnitudo 8>(team)> wa,
+    punctum<WorkerB<punctum<Team>, magnitudo 8>(team)> wb
+) → vacuum {}
+"#,
+    );
+    let hir = fixture.result.hir.as_ref().expect("hir");
+    let mut types = fixture.result.types.clone();
+
+    let find_space = |name: &str| {
+        hir.items
+            .iter()
+            .find_map(|item| match &item.kind {
+                HirItemKind::Space(space) if fixture.interner.resolve(space.name) == name => {
+                    Some(space)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing space {name}"))
+    };
+
+    let team_def = fixture
+        .result
+        .resolver
+        .lookup(fixture.interner.lookup("Team").unwrap())
+        .unwrap();
+    let other_def = fixture
+        .result
+        .resolver
+        .lookup(fixture.interner.lookup("Other").unwrap())
+        .unwrap();
+    let worker_a = find_space("WorkerA");
+    let worker_b = find_space("WorkerB");
+    let pair = find_space("Pair");
+
+    assert_eq!(
+        worker_a.witness_kinds,
+        vec![Some(radix_syntax::SpaceParamKind::Space), None]
+    );
+    assert_eq!(
+        worker_b.witness_kinds,
+        vec![Some(radix_syntax::SpaceParamKind::Point), None]
+    );
+    assert_eq!(
+        pair.witness_kinds,
+        vec![
+            Some(radix_syntax::SpaceParamKind::Space),
+            Some(radix_syntax::SpaceParamKind::Point),
+            None,
+        ]
+    );
+
+    // Unspecialized independent `space T` and `point P` parameters have no invented tie.
+    let pair_a_ty = pair.value_params[0].ty;
+    let pair_b_ty = pair.value_params[1].ty;
+    assert!(!types.equals(pair_a_ty, pair_b_ty));
+    assert!(!types.is_assignable(pair_a_ty, pair_b_ty));
+    assert!(!types.is_assignable(pair_b_ty, pair_a_ty));
+
+    // Substituting `T -> Team` and `P -> point<Team>` yields the exact same argument type.
+    let team_point = types.point(SpaceRef::Named(team_def));
+    let mut a_spaces = handroll::FxHashMap::default();
+    a_spaces.insert(worker_a.type_params[0].def_id, SpaceRef::Named(team_def));
+    let mut b_points = handroll::FxHashMap::default();
+    b_points.insert(worker_b.type_params[0].name, team_point);
+    let empty_spaces = handroll::FxHashMap::default();
+    let empty_points = handroll::FxHashMap::default();
+
+    let arg_a =
+        types.substitute_space_family_type(worker_a.value_params[0].ty, &a_spaces, &empty_points);
+    let arg_b =
+        types.substitute_space_family_type(worker_b.value_params[0].ty, &empty_spaces, &b_points);
+    assert!(types.equals(arg_a, arg_b));
+    assert!(types.equals(arg_a, team_point));
+
+    // Independent specialization preserves `Team` vs `Other`.
+    let other_point = types.point(SpaceRef::Named(other_def));
+    let mut pair_spaces = handroll::FxHashMap::default();
+    pair_spaces.insert(pair.type_params[0].def_id, SpaceRef::Named(team_def));
+    let mut pair_points = handroll::FxHashMap::default();
+    pair_points.insert(pair.type_params[1].name, other_point);
+    let sub_first = types.substitute_space_family_type(pair_a_ty, &pair_spaces, &pair_points);
+    let sub_second = types.substitute_space_family_type(pair_b_ty, &pair_spaces, &pair_points);
+    assert!(types.equals(sub_first, team_point));
+    assert!(types.equals(sub_second, other_point));
+    assert!(!types.equals(sub_first, sub_second));
+
+    // Confirm numeric generic parameter `add<float F>` remains preserved.
+    assert!(hir.items.iter().any(|item| matches!(
+        &item.kind,
+        HirItemKind::Function(func)
+            if fixture.interner.resolve(func.name) == "add"
+                && func.type_params.len() == 1
+                && func.type_params[0].constraint == radix_hir::HirTypeParamConstraint::Float
+    )));
+}
+
+#[test]
+fn rejects_swapped_space_and_point_witness_kinds_and_value_in_type_slot() {
+    let cases = [
+        (
+            "point_in_space_slot",
+            r#"
+spatium Team { axis insignatus id ∈ ante 2 }
+spatium WorkerA<spatium T, magnitudo N>(punctum<T> team) { axis insignatus slot ∈ ante N }
+spatium Bad = WorkerA<punctum<Team>, magnitudo 8>
+"#,
+            DiagnosticId::GenericArgumentKindMismatch,
+        ),
+        (
+            "space_in_point_slot",
+            r#"
+spatium Team { axis insignatus id ∈ ante 2 }
+spatium WorkerB<punctum P, magnitudo N>(P team) { axis insignatus slot ∈ ante N }
+spatium Bad = WorkerB<Team, magnitudo 8>
+"#,
+            DiagnosticId::GenericArgumentKindMismatch,
+        ),
+        (
+            "non_space_type_in_space_slot",
+            r#"
+spatium WorkerA<spatium T, magnitudo N>(punctum<T> team) { axis insignatus slot ∈ ante N }
+spatium Bad = WorkerA<insignatus, magnitudo 8>
+"#,
+            DiagnosticId::GenericArgumentKindMismatch,
+        ),
+        (
+            "non_point_type_in_point_slot",
+            r#"
+spatium WorkerB<punctum P, magnitudo N>(P team) { axis insignatus slot ∈ ante N }
+spatium Bad = WorkerB<insignatus, magnitudo 8>
+"#,
+            DiagnosticId::GenericArgumentKindMismatch,
+        ),
+        (
+            "size_in_space_slot",
+            r#"
+spatium WorkerA<spatium T, magnitudo N>(punctum<T> team) { axis insignatus slot ∈ ante N }
+spatium Bad = WorkerA<magnitudo 8, magnitudo 8>
+"#,
+            DiagnosticId::GenericArgumentKindMismatch,
+        ),
+        (
+            "space_in_size_slot",
+            r#"
+spatium Team { axis insignatus id ∈ ante 2 }
+spatium WorkerA<spatium T, magnitudo N>(punctum<T> team) { axis insignatus slot ∈ ante N }
+spatium Bad = WorkerA<Team, Team>
+"#,
+            DiagnosticId::GenericArgumentKindMismatch,
+        ),
+        (
+            "swapped_generic_params_in_forwarding_space",
+            r#"
+spatium Pair<spatium T, punctum P>(punctum<T> a, P b) { axis insignatus slot ∈ ante 2 }
+spatium Bad<spatium S, punctum Q>(punctum<S> a, Q b) = Pair<Q, S>
+"#,
+            DiagnosticId::GenericArgumentKindMismatch,
+        ),
+        (
+            "point_value_in_point_type_slot",
+            r#"
+spatium Team { axis insignatus id ∈ ante 2 }
+spatium WorkerB<punctum P, magnitudo N>(P team) { axis insignatus slot ∈ ante N }
+functio use(punctum<Team> t, punctum<WorkerB<t, magnitudo 8>(t)> w) → vacuum {}
+"#,
+            DiagnosticId::GenericArgumentKindMismatch,
+        ),
+        (
+            "point_value_in_space_witness_slot",
+            r#"
+spatium Team { axis insignatus id ∈ ante 2 }
+spatium WorkerA<spatium T, magnitudo N>(punctum<T> team) { axis insignatus slot ∈ ante N }
+functio use(punctum<Team> t, punctum<WorkerA<t, magnitudo 8>(t)> w) → vacuum {}
+"#,
+            DiagnosticId::GenericArgumentKindMismatch,
+        ),
+        (
+            "point_param_used_as_space_in_point",
+            r#"
+spatium Bad<punctum P>(punctum<P> team) { axis insignatus slot ∈ ante 2 }
+"#,
+            DiagnosticId::SpaceNameNotSpace,
+        ),
+        (
+            "space_witness_used_as_value_type",
+            r#"
+spatium Bad<spatium T>(T team) { axis insignatus slot ∈ ante 2 }
+"#,
+            DiagnosticId::SpaceRequiresPointType,
+        ),
+    ];
+
+    for (label, source, expected) in cases {
+        let fixture = analyze_source_la(source);
+        assert!(
+            fixture
+                .result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(expected)),
+            "{label}: expected {expected:?}, got {:?}",
+            fixture.result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn point_type_alias_checked_after_alias_lowering() {
+    let valid = analyze_ok_la(
+        r#"
+spatium Team { axis insignatus id ∈ ante 2 }
+typus TeamPoint = punctum<Team>
+spatium WorkerB<punctum P, magnitudo N>(P team) { axis insignatus slot ∈ ante N }
+spatium Staff = WorkerB<TeamPoint, magnitudo 8>
+"#,
+    );
+    assert!(
+        valid.result.diagnostics.is_empty(),
+        "{:?}",
+        valid.result.diagnostics
+    );
+
+    let invalid = analyze_source_la(
+        r#"
+typus NotAPoint = insignatus
+spatium WorkerB<punctum P, magnitudo N>(P team) { axis insignatus slot ∈ ante N }
+spatium Staff = WorkerB<NotAPoint, magnitudo 8>
+"#,
+    );
+    expect_diagnostic(&invalid, DiagnosticId::GenericArgumentKindMismatch);
+}
