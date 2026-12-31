@@ -11,6 +11,26 @@ use crate::hir::artifact::load_package_unit_sexp;
 use crate::hir::serialize::from_analyzed;
 use crate::locale::latin_locale_pack;
 
+#[test]
+fn family_exports_fail_closed_before_witness_transport_exists() {
+    let source = "\
+space Team { axis unsigned id ∈ exclusive 2 }\n\
+space Worker<size N>(point<Team> team) { axis unsigned slot ∈ exclusive N }\n\
+space Staff = Worker<size 8>\n\
+space Mixed = Staff × Team\n\
+space Generic<space T> { axis unsigned slot ∈ exclusive 2 }\n";
+    let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap();
+    let session = Session::new(Config::default().with_resolved_locale_pack(pack));
+    let analyzed = analyze_source(&session, "family.fab", source, AnalyzeRequest::default()).expect("analyze");
+    for name in ["Worker", "Staff", "Mixed", "Generic"] {
+        let error =
+            extract_file_interface_with_identity(&analyzed, &[name.to_owned()], "family.fab", None).unwrap_err();
+        assert_eq!(error.diagnostic_id, Some(DiagnosticId::InterfaceExportUnrepresentable));
+        assert!(format!("{error:?}").contains("FamilyWitnessUnsupported"), "{error:?}");
+    }
+    assert!(extract_file_interface_with_identity(&analyzed, &["Team".to_owned()], "family.fab", None).is_ok());
+}
+
 fn roundtrip_interface_contract_role(source: &str, interface_name: &str) -> Option<String> {
     let config = Config::default().with_locale_pack(latin_locale_pack());
     let session = Session::new(config);

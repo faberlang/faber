@@ -525,6 +525,7 @@ fn insert_file_export_items(
         &analysis.types,
         &analysis.kernel_eligibility,
     );
+    let family_spaces = family_surface_ids(&analysis.hir);
     for item in &analysis.hir.items {
         let Some(name) = hir_item_name(&item.kind, analysis) else {
             continue;
@@ -594,14 +595,24 @@ fn insert_file_export_items(
                 );
                 FileExportKind::Const(ty, value)
             }
-            HirItemKind::Space(space) => FileExportKind::Space(snapshot_space(
-                item.def_id,
-                space,
-                analysis,
-                file_label,
-                item.span,
-                export_identity,
-            )?),
+            HirItemKind::Space(space) => {
+                if family_spaces.contains(&item.def_id) {
+                    return Err(interface_error(
+                        file_label,
+                        &name,
+                        &FileInterfaceError::FamilyWitnessUnsupported,
+                        Some(item.span),
+                    ));
+                }
+                FileExportKind::Space(snapshot_space(
+                    item.def_id,
+                    space,
+                    analysis,
+                    file_label,
+                    item.span,
+                    export_identity,
+                )?)
+            }
             HirItemKind::Schema(_) | HirItemKind::Import(_) => continue,
         };
 
@@ -1604,6 +1615,54 @@ fn snapshot_space(
         domain,
         mapping,
     })
+}
+
+/// Family binders are not represented by the current file-interface schema.
+/// Follow derived operands so a partial alias cannot escape as an ordinary space.
+pub(super) fn family_surface_ids(hir: &radix_module::hir::HirModule) -> handroll::FxHashSet<DefId> {
+    use radix_module::hir::{HirSpaceExpr, HirSpaceExprKind};
+    fn dependencies(expr: &HirSpaceExpr, pending: &mut Vec<DefId>) -> bool {
+        match &expr.kind {
+            HirSpaceExprKind::Named { def_id: Some(id), .. } => pending.push(*id),
+            HirSpaceExprKind::Named { def_id: None, .. } => {}
+            HirSpaceExprKind::Apply { .. } => return true,
+            HirSpaceExprKind::Paren(inner)
+            | HirSpaceExprKind::Specialize { base: inner, .. }
+            | HirSpaceExprKind::Refine { base: inner, .. } => return dependencies(inner, pending),
+            HirSpaceExprKind::Binary { left, right, .. }
+            | HirSpaceExprKind::Mapping { domain: left, codomain: right } => {
+                return dependencies(left, pending) || dependencies(right, pending);
+            }
+        }
+        false
+    }
+    let mut dependents: handroll::FxHashMap<DefId, Vec<DefId>> = handroll::FxHashMap::default();
+    let mut pending = Vec::new();
+    for item in &hir.items {
+        let HirItemKind::Space(space) = &item.kind else {
+            continue;
+        };
+        let mut refs = Vec::new();
+        let applied = space
+            .derived
+            .as_ref()
+            .is_some_and(|expr| dependencies(expr, &mut refs));
+        if applied || !space.value_params.is_empty() || space.witness_kinds.iter().any(Option::is_some) {
+            pending.push(item.def_id);
+        }
+        for dependency in refs {
+            dependents.entry(dependency).or_default().push(item.def_id);
+        }
+    }
+    let mut families = handroll::FxHashSet::default();
+    while let Some(id) = pending.pop() {
+        if families.insert(id)
+            && let Some(next) = dependents.get(&id)
+        {
+            pending.extend(next.iter().copied());
+        }
+    }
+    families
 }
 
 /// Resolve a declaration's name with its own interner; schemas and imports have no export here.

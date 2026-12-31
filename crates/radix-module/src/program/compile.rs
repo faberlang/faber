@@ -1652,10 +1652,14 @@ fn apply_checked_space_exports(
                 .then(|| interner.resolve(space.name.name).to_owned())
         })
         .collect();
+    let family_spaces = super::interface_snapshot::family_surface_ids(&unit.hir);
     for item in &unit.hir.items {
         let HirItemKind::Space(space) = &item.kind else {
             continue;
         };
+        if family_spaces.contains(&item.def_id) {
+            continue;
+        }
         let name = unit.interner.resolve(space.name).to_owned();
         if !allowed.contains(&name) {
             continue;

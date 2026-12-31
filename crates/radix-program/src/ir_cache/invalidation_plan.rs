@@ -2378,7 +2378,7 @@ fn compute_space_bodies_digest(
     }
 
     let mut hasher = handroll::Sha256::new();
-    hasher.update(b"faber.ir-cache.space-bodies.v1\0");
+    hasher.update(b"faber.ir-cache.space-bodies.v2\0");
     hasher.update(&(spaces.len() as u64).to_be_bytes());
     let mut visitor = SpaceBodyHasher {
         hasher,
