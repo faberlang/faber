@@ -5,7 +5,7 @@
 use crate::agent_address::RuntimeId;
 use radix_types::space::{
     SpaceAxisValue, SpaceCardinality, SpaceCardinalityUnknownReason, SpaceDecodeError,
-    SpaceDomainSpec, SpaceWideCoordinateCodec, WideSpaceDecodeError,
+    SpaceDomainSpec, SpaceWideCoordinateCodec, WideDensePosition, WideSpaceDecodeError,
 };
 use radix_types::space_count::SpaceCount;
 use radix_types::{SpaceRef, TypeTable};
@@ -100,12 +100,169 @@ impl<'a> OwnerDomain<'a> {
             .ok_or(OwnerKeyError::UnresolvedDomain)?;
         checked_ordinal(&source_spec, self.types, coordinates, self.budget)?;
         let ordinal = checked_ordinal(&self.spec, self.types, coordinates, self.budget)?;
-        Ok(OwnerKey {
+        Ok(self.make_key(ordinal))
+    }
+
+    fn make_key(&self, ordinal: SpaceCount) -> OwnerKey {
+        OwnerKey {
             owner: self.owner.clone(),
             revision: self.revision.clone(),
             ordinal,
-        })
+        }
     }
+}
+
+/// Entry cleanup error recorded during reverse-order eager rollback.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RollbackError<C> {
+    pub key: OwnerKey,
+    pub error: C,
+}
+
+/// Failure returned by [`EagerOwner::init`]; no usable partial owner is exposed.
+#[derive(Debug, PartialEq, Eq)]
+pub enum EagerInitError<E, C> {
+    /// Domain or affordability check failed before any factory call ran.
+    Domain(OwnerKeyError),
+    /// Domain coordinate decoding failed mid-initialization; earlier entries were rolled back.
+    DecodeFailed {
+        cause: OwnerKeyError,
+        rollback_errors: Vec<RollbackError<C>>,
+    },
+    /// A factory call failed; earlier ready entries were rolled back in LIFO order.
+    InitFailed {
+        failed_key: OwnerKey,
+        cause: E,
+        rollback_errors: Vec<RollbackError<C>>,
+    },
+}
+
+/// Atomically published eager collection keyed by checked [`OwnerKey`]s.
+///
+/// Entries live in compact member-ordinal order (domain order with holes skipped).
+/// No mutation or shutdown API is exposed here; those belong to downstream lifecycle work.
+pub struct EagerOwner<'a, T> {
+    domain: OwnerDomain<'a>,
+    entries: Vec<T>,
+}
+
+impl<'a, T> EagerOwner<'a, T> {
+    /// Construct one instance per admitted point in domain order.
+    ///
+    /// On factory failure, earlier ready entries are passed to `destroy` once in
+    /// reverse creation order (LIFO), all cleanup errors are preserved, and no
+    /// partial owner is returned.
+    pub fn init<F, D, E, C>(
+        domain: OwnerDomain<'a>,
+        mut create: F,
+        mut destroy: D,
+    ) -> Result<Self, EagerInitError<E, C>>
+    where
+        F: FnMut(&OwnerKey, &[SpaceAxisValue]) -> Result<T, E>,
+        D: FnMut(&OwnerKey, T) -> Result<(), C>,
+    {
+        let count = domain.len().map_err(EagerInitError::Domain)?;
+        if count == SpaceCount::ZERO {
+            return Ok(Self {
+                domain,
+                entries: Vec::new(),
+            });
+        }
+        let codec = SpaceWideCoordinateCodec::new(&domain.spec, domain.types)
+            .map_err(|_| EagerInitError::Domain(OwnerKeyError::UnresolvedDomain))?;
+        let capacity = codec
+            .layout
+            .capacity
+            .to_u128()
+            .ok_or(EagerInitError::Domain(OwnerKeyError::Unaffordable))?;
+        if capacity > domain.budget {
+            return Err(EagerInitError::Domain(OwnerKeyError::Unaffordable));
+        }
+        let count_u128 = count
+            .to_u128()
+            .ok_or(EagerInitError::Domain(OwnerKeyError::Unaffordable))?;
+        if usize::try_from(count_u128).is_err() {
+            return Err(EagerInitError::Domain(OwnerKeyError::Unaffordable));
+        }
+
+        let mut entries = Vec::new();
+        for pos in 0_u128..capacity {
+            let point = match codec.decode_position(&WideDensePosition(SpaceCount::from(pos))) {
+                Ok(point) => point,
+                Err(_) => {
+                    let rollback_errors = rollback_entries(&domain, &mut entries, &mut destroy);
+                    return Err(EagerInitError::DecodeFailed {
+                        cause: OwnerKeyError::InvalidPoint,
+                        rollback_errors,
+                    });
+                }
+            };
+            if !point.is_member {
+                continue;
+            }
+            let key = domain.make_key(SpaceCount::from(entries.len() as u128));
+            match create(&key, &point.coordinates) {
+                Ok(value) => entries.push(value),
+                Err(cause) => {
+                    let rollback_errors = rollback_entries(&domain, &mut entries, &mut destroy);
+                    return Err(EagerInitError::InitFailed {
+                        failed_key: key,
+                        cause,
+                        rollback_errors,
+                    });
+                }
+            }
+        }
+
+        Ok(Self { domain, entries })
+    }
+
+    /// Number of live admitted instances held by this owner.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether this owner holds zero admitted instances.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Validate `source` membership and normalize a proven subset key into this owner.
+    pub fn key(
+        &self,
+        source: &SpaceRef,
+        coordinates: &[SpaceAxisValue],
+    ) -> Result<OwnerKey, OwnerKeyError> {
+        self.domain.key(source, coordinates)
+    }
+
+    /// Resolve a checked key to its single published instance without invoking any factory.
+    pub fn get(&self, key: &OwnerKey) -> Result<&T, OwnerKeyError> {
+        if key.owner != self.domain.owner || key.revision != self.domain.revision {
+            return Err(OwnerKeyError::DomainMismatch);
+        }
+        let raw = key.ordinal.to_u128().ok_or(OwnerKeyError::Unaffordable)?;
+        let index = usize::try_from(raw).map_err(|_| OwnerKeyError::Unaffordable)?;
+        self.entries.get(index).ok_or(OwnerKeyError::InvalidPoint)
+    }
+}
+
+fn rollback_entries<T, D, C>(
+    domain: &OwnerDomain<'_>,
+    entries: &mut Vec<T>,
+    destroy: &mut D,
+) -> Vec<RollbackError<C>>
+where
+    D: FnMut(&OwnerKey, T) -> Result<(), C>,
+{
+    let mut rollback_errors = Vec::new();
+    while let Some(value) = entries.pop() {
+        let key = domain.make_key(SpaceCount::from(entries.len() as u128));
+        if let Err(error) = destroy(&key, value) {
+            rollback_errors.push(RollbackError { key, error });
+        }
+    }
+    rollback_errors
 }
 
 fn checked_ordinal(
