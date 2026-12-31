@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-const CACHE_META_SCHEMA: u32 = 1;
+const CACHE_META_SCHEMA: u32 = 2;
 const SNAPSHOT_SLOT: &str = "snapshot.bfab";
 const META_SLOT: &str = "meta.json";
 
@@ -34,6 +34,7 @@ pub(super) struct CacheMeta {
     policy_digest: Sha256Hex,
     diag_policy_digest: Sha256Hex,
     pub(super) manifest_digest: Option<String>,
+    pub(super) manifest_backed: bool,
     pub(super) providers: BTreeMap<String, QualifiedProviderEvidence>,
     pub(super) multi_provider: bool,
     pub(super) baseline: Option<BaselineWire>,
@@ -199,7 +200,7 @@ pub(super) fn reconstruct(
     profile: &CacheProfile,
     meta: &CacheMeta,
 ) -> Result<AnalyzedProgram, CacheMissReason> {
-    match snap {
+    let mut graph = match snap {
         Snapshot::Local(s) => reconstruct_local_package_with_manifest_identity(
             s,
             root,
@@ -220,7 +221,9 @@ pub(super) fn reconstruct(
         detail: d
             .first()
             .map_or_else(|| "reconstruct failed".to_owned(), |x| x.message.clone()),
-    })
+    })?;
+    graph.spec.manifest_backed = meta.manifest_backed;
+    Ok(graph)
 }
 
 pub(super) fn make_record(
@@ -282,6 +285,7 @@ pub(super) fn persist_entry(
         policy_digest: policy_digest.clone(),
         diag_policy_digest: diag_digest.clone(),
         manifest_digest,
+        manifest_backed: program.spec.manifest_backed,
         providers,
         multi_provider,
         baseline,

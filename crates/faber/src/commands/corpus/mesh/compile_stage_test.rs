@@ -493,7 +493,20 @@ fn compile_stage_with_v2_cache_warm_hit_zero_frontend_analyses() {
         "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"norma:console\"\n\nmain {\n    console.out ⇇ \"§\\n\"(77)\n}\n",
     )
     .unwrap();
-    let targets = ["hir", "mir", "clif-jit"];
+    let targets = [
+        "roundtrip",
+        "wgsl",
+        "basic",
+        "c",
+        "go",
+        "ts",
+        "python",
+        "rust",
+        "swift",
+        "hir",
+        "mir",
+        "clif-jit",
+    ];
     let set = manifest::load_single_manifest(&path, &targets)
         .unwrap_or_else(|e| panic!("manifest load failed: {e}"));
     let entry = &set.cases[0];
@@ -511,6 +524,34 @@ fn compile_stage_with_v2_cache_warm_hit_zero_frontend_analyses() {
     assert_eq!(warm.frontend_analyses, 0);
     assert_eq!(warm.dispatched_reanalyses, 0);
     assert!(warm.cache_telemetry.is_some_and(|t| !t.verdicts_reused));
+
+    let strip_timing = |outcomes: &[PreJudgedOutcome]| -> Vec<PreJudgedOutcome> {
+        outcomes
+            .iter()
+            .map(|o| {
+                let mut cloned = o.clone();
+                cloned.timing_ms = 0;
+                cloned
+            })
+            .collect()
+    };
+    assert_eq!(
+        strip_timing(&warm.response.outcomes),
+        strip_timing(&cold.response.outcomes),
+        "warm-cache outcomes must match cold outcomes identically (ignoring timing_ms)"
+    );
+    assert_eq!(
+        warm.response.artifacts, cold.response.artifacts,
+        "warm-cache artifacts must match cold artifacts identically"
+    );
+    for t in ["roundtrip", "wgsl", "basic"] {
+        if let Some(o) = warm.response.outcomes.iter().find(|o| o.target == t) {
+            assert_ne!(
+                o.phase, "not-applicable",
+                "single-file target {t} must not become not-applicable on warm V2Store hit"
+            );
+        }
+    }
 }
 
 #[test]

@@ -122,6 +122,11 @@ fn single_file_cold_then_warm_hit_zero_reanalysis_and_fbrb_envelope() {
     assert!(!warm.telemetry.verdicts_reused);
     assert!(warm.graph.entry.is_some());
     assert!(warm.graph.nodes.len() >= cold.graph.nodes.len());
+    assert!(!cold.graph.spec.manifest_backed);
+    assert_eq!(
+        warm.graph.spec.manifest_backed,
+        cold.graph.spec.manifest_backed
+    );
 }
 
 #[test]
@@ -160,6 +165,11 @@ fn multi_file_package_cold_then_warm_hit_and_leaf_edit_invalidates() {
     assert_eq!(warm.frontend_analyses, 0);
     assert_eq!(warm.telemetry.skipped_modules, 2);
     assert!(!warm.telemetry.verdicts_reused);
+    assert!(cold.graph.spec.manifest_backed);
+    assert_eq!(
+        warm.graph.spec.manifest_backed,
+        cold.graph.spec.manifest_backed
+    );
 
     // Edit helper body; cache must miss and never serve stale IR.
     fs::write(
@@ -345,4 +355,57 @@ fn corrupt_blob_fails_closed_to_miss_and_recovers() {
     ));
     assert_eq!(recovered.frontend_analyses, 1);
     assert!(!recovered.telemetry.verdicts_reused);
+}
+
+#[test]
+fn identical_content_at_distinct_paths_do_not_collide_in_single_file_cache() {
+    let dir_a = tempfile::TempDir::new().unwrap();
+    let dir_b = tempfile::TempDir::new().unwrap();
+    let cache_dir = tempfile::TempDir::new().unwrap();
+    let src = "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"norma:console\"\n\nmain {\n    console.out ⇇ \"§\\n\"(7)\n}\n";
+    let entry_a = write_single_fab(dir_a.path(), "f002_foo.fab", src);
+    let entry_b = write_single_fab(dir_b.path(), "f020_foo.fab", src);
+    let cfg = single_file_cfg();
+    let profile = CacheProfile::default();
+    let seams = package::faber_analysis_seams();
+
+    let cold_a = load_or_analyze_case(
+        cache_dir.path(),
+        "f002_foo.fab",
+        &entry_a,
+        &cfg,
+        &profile,
+        &seams,
+    )
+    .unwrap();
+    assert_eq!(cold_a.telemetry.status, CacheStatus::Miss);
+
+    let cold_b = load_or_analyze_case(
+        cache_dir.path(),
+        "f020_foo.fab",
+        &entry_b,
+        &cfg,
+        &profile,
+        &seams,
+    )
+    .unwrap();
+    assert_eq!(cold_b.telemetry.status, CacheStatus::Miss);
+    assert_eq!(cold_b.frontend_analyses, 1);
+
+    let warm_b = load_or_analyze_case(
+        cache_dir.path(),
+        "f020_foo.fab",
+        &entry_b,
+        &cfg,
+        &profile,
+        &seams,
+    )
+    .unwrap();
+    assert_eq!(warm_b.telemetry.status, CacheStatus::Hit);
+    let entry_node = warm_b
+        .graph
+        .nodes
+        .get(&warm_b.graph.entry.unwrap())
+        .unwrap();
+    assert_eq!(entry_node.path, entry_b);
 }

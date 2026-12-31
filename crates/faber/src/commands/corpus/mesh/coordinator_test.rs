@@ -797,3 +797,128 @@ fn local_bridge_node_id_satisfies_dialer_tie_breaker() {
         "bridge node {LOCAL_BRIDGE_NODE_ID} must learn coordinator route from {COORD_NODE_ID}"
     );
 }
+
+#[test]
+fn timed_out_compile_worker_is_evicted_before_retry_and_bridge_node_id_is_capped() {
+    use super::{
+        COORD_NODE_ID, CallKind, LOCAL_BRIDGE_NODE_ID, ReactorState, SpawnStatus, TrackedProc,
+    };
+    use crate::commands::corpus::mesh::coordinator_spawn::LocalWorkerSpec;
+    use crate::commands::corpus::mesh::scheduler::{
+        MeshScheduler, SchedulerAction, SchedulerConfig,
+    };
+
+    let cases = vec![make_case(
+        0,
+        "c-timeout",
+        "/fake/timeout.fab",
+        vec![contract("mir", &[])],
+    )];
+    let mut sched_cfg = SchedulerConfig::default_for(Tier::Check, vec!["mir".to_owned()], 2);
+    sched_cfg.compile_timeout = Duration::from_millis(50);
+    sched_cfg.max_retries = 2;
+    let mut sched = MeshScheduler::new(cases, sched_cfg);
+
+    for (wid, nid) in [("compile-1", 100u16), ("compile-2", 101u16)] {
+        sched.on_worker_registered(RegisterRequest {
+            protocol_version: PROTOCOL_VERSION,
+            worker_id: wid.to_owned(),
+            node_id: nid.to_string(),
+            route: compile_worker_route(wid),
+            kind: WorkerKind::Compile,
+            slots: 1,
+            max_inflight_bytes: 1024 * 1024,
+            capabilities: Vec::new(),
+        });
+    }
+    sched.mark_worker_discovery_complete();
+
+    let t0 = Instant::now();
+    let initial = sched.poll_actions(t0);
+    assert_eq!(initial.len(), 1);
+    let (req_id, first_wid) = match &initial[0] {
+        SchedulerAction::DispatchCompile {
+            req_id, worker_id, ..
+        } => (*req_id, worker_id.clone()),
+        other => panic!("unexpected initial action: {other:?}"),
+    };
+
+    let make_proc = |wid: &str, nid: u16| TrackedProc {
+        spec: LocalWorkerSpec {
+            proc_id: wid.to_owned(),
+            worker_id: wid.to_owned(),
+            node_id: nid,
+            coord_node_id: LOCAL_BRIDGE_NODE_ID,
+            argv: vec!["/nonexistent/faber".to_owned()],
+            cwd: None,
+            kind: WorkerLaunchKind::Compile,
+        },
+        status: SpawnStatus::Registered,
+        respawns_used: 0,
+    };
+    let mut procs = BTreeMap::new();
+    let mut worker_to_proc = BTreeMap::new();
+    for (wid, nid) in [("compile-1", 100u16), ("compile-2", 101u16)] {
+        worker_to_proc.insert(wid.to_owned(), wid.to_owned());
+        procs.insert(wid.to_owned(), make_proc(wid, nid));
+    }
+    let mut state = ReactorState {
+        coord_handle: -1,
+        scheduler: sched,
+        pending_calls: BTreeMap::from([(req_id, CallKind::Compile)]),
+        procs,
+        worker_to_proc,
+        // Sit right at COORD_NODE_ID so bridge-mode orig.coord_node_id (65_001) would collide without the cap.
+        next_worker_node_id: COORD_NODE_ID,
+        max_compile_respawns: 3,
+        respawns: 0,
+        workers_registered: 2,
+        discovery_done: true,
+        discovery_deadline: t0 + Duration::from_secs(5),
+        has_remote_listener: true,
+        stop: false,
+        broken_pipe: false,
+    };
+
+    // Timeout fires: drain_expired -> execute_actions evicts wedged compile worker before poll_actions.
+    let t1 = t0 + Duration::from_millis(60);
+    let cancels = state.scheduler.drain_expired(t1);
+    assert!(matches!(
+        cancels.as_slice(),
+        [SchedulerAction::CancelCall { req_id: id, worker_id }] if *id == req_id && worker_id == &first_wid
+    ));
+    state.execute_actions(cancels);
+    assert!(!state.pending_calls.contains_key(&req_id));
+    assert_eq!(state.procs[&first_wid].status, SpawnStatus::Killing);
+    assert_eq!(state.scheduler.telemetry().worker_losses, 1);
+
+    // A duplicate CancelCall on the same Killing worker must be a no-op (no double-evict).
+    state.execute_actions(vec![SchedulerAction::CancelCall {
+        req_id,
+        worker_id: first_wid.clone(),
+    }]);
+    assert_eq!(state.scheduler.telemetry().worker_losses, 1);
+
+    // Next poll_actions must route the retried job exclusively to the healthy replica (no dead socket, no wasted attempt).
+    let retried = state.scheduler.poll_actions(t1);
+    assert_eq!(retried.len(), 1);
+    match &retried[0] {
+        SchedulerAction::DispatchCompile { worker_id, .. } => {
+            assert_ne!(
+                worker_id, &first_wid,
+                "retried job must not land on evicted timed-out compile worker"
+            );
+        }
+        other => panic!("expected DispatchCompile retry, got {other:?}"),
+    }
+    assert_eq!(state.scheduler.telemetry().retries, 1);
+    assert_eq!(state.scheduler.telemetry().exhausted_retries, 0);
+
+    // When the killed bridge-mode worker exits, next_worker_node_id == COORD_NODE_ID must prevent respawn collision.
+    state.on_worker_exit(&first_wid, 0, 9);
+    assert_eq!(state.procs[&first_wid].status, SpawnStatus::Exited);
+    assert_eq!(
+        state.respawns, 0,
+        "respawn must not allocate COORD_NODE_ID when orig.coord_node_id is LOCAL_BRIDGE_NODE_ID"
+    );
+}

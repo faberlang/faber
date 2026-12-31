@@ -186,7 +186,8 @@ fn load_or_analyze_single(
         );
     };
     let key = format!(
-        "sf|{src_sha}|{}|{}|{}|{}",
+        "sf|{}|{src_sha}|{}|{}|{}|{}",
+        entry.display(),
         policy_digest.as_str(),
         norma.version,
         norma.source_id,
