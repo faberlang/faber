@@ -1871,3 +1871,164 @@ functio ok(punctum<Rel> r) → signatus {
     );
     assert!(la_ok.success(), "{:?}", la_ok.result.diagnostics);
 }
+
+#[test]
+fn relation_compose_typecheck_and_rulings() {
+    let prefix = r#"
+space A { axis unsigned i ∈ 0 ‥ 3 }
+space B { axis unsigned j ∈ 0 ‥ 2 }
+space C { axis unsigned k ∈ 0 ‥ 4 }
+space BSameAxis { axis unsigned j ∈ 0 ‥ 2 }
+space BDiffAxis { axis unsigned m ∈ 0 ‥ 2 }
+space BSub = B { without j ≡ 1 }
+space BCopy = B { with j ≼ 1 }
+space AB = A ↔ B
+space BC = B ↔ C
+space AC = A ↔ C
+space BDiffC = BDiffAxis ↔ C
+space BSameC = BSameAxis ↔ C
+space BSubC = BSub ↔ C
+space BCopyC = BCopy ↔ C
+space Bit { axis bool value ∈ [false, true] }
+space MapAB = A → (B → Bit)
+"#;
+
+    // Positive: inferred, inline relation, named alias, equivalent filtered middle, chaining.
+    let ok = analyze_source_en(&format!(
+        r#"{prefix}
+space CA = C ↔ A
+fn check_ok(
+    point<AB> r,
+    point<BC> s,
+    point<BCopyC> s_copy,
+    point<CA> u,
+    point<A> a,
+    point<C> c
+) → bool {{
+    let _ inferred ← r.compose(s)
+    let point<A ↔ C> inline_out ← r.compose(s)
+    let point<AC> named_out ← r.compose(s)
+    let point<AC> equiv_mid ← r.compose(s_copy)
+    let point<A ↔ A> chained ← r.compose(s).compose(u)
+    return inferred(a, c) and inline_out(a, c) and named_out(a, c) and equiv_mid(a, c) and chained(a, a)
+}}
+"#
+    ));
+    assert!(ok.success(), "{:?}", ok.result.diagnostics);
+
+    // Negative: equal-size unrelated middle domains (different axis name AND same axis name).
+    for (label, rhs_ty) in [
+        ("diff_axis", "point<BDiffC>"),
+        ("same_axis", "point<BSameC>"),
+        ("strict_subset", "point<BSubC>"),
+    ] {
+        let bad = analyze_source_en(&format!(
+            "{prefix}\nfn bad(point<AB> r, {rhs_ty} s) → bool {{ return r.compose(s).ordinal() ≡ 0 }}"
+        ));
+        expect_error_diag(&bad, DiagnosticId::SpaceRelationNotProvable);
+        assert!(!bad.success(), "{label} must reject middle domain");
+    }
+
+    // Negative: wrong argument types, arities, explicit type args, non-relation receivers.
+    for (label, body, expected_diag) in [
+        (
+            "scalar_arg",
+            "fn bad(point<AB> r) → bool { return r.compose(1).ordinal() ≡ 0 }",
+            DiagnosticId::SemanticArgumentTypeMismatch011,
+        ),
+        (
+            "non_rel_point_arg",
+            "fn bad(point<AB> r, point<B> b) → bool { return r.compose(b).ordinal() ≡ 0 }",
+            DiagnosticId::SemanticArgumentTypeMismatch011,
+        ),
+        (
+            "mapping_point_arg",
+            "fn bad(point<AB> r, point<MapAB> m) → bool { return r.compose(m).ordinal() ≡ 0 }",
+            DiagnosticId::SemanticArgumentTypeMismatch011,
+        ),
+        (
+            "explicit_type_arg",
+            "fn bad(point<AB> r, point<BC> s) → bool { return r.compose<bool>(s).ordinal() ≡ 0 }",
+            DiagnosticId::IntrinsicMethodTypeArgs,
+        ),
+        (
+            "ordinary_point_receiver",
+            "fn bad(point<A> a, point<AB> r) → bool { return a.compose(r).ordinal() ≡ 0 }",
+            DiagnosticId::SpaceRelationNotImplemented,
+        ),
+        (
+            "mapping_point_receiver",
+            "fn bad(point<MapAB> m, point<BC> s) → bool { return m.compose(s).ordinal() ≡ 0 }",
+            DiagnosticId::SpaceMappingNotImplemented,
+        ),
+        (
+            "space_receiver",
+            "fn bad(point<BC> s) → bool { return AB.compose(s).ordinal() ≡ 0 }",
+            DiagnosticId::UnknownMethod,
+        ),
+    ] {
+        let bad = analyze_source_en(&format!("{prefix}\n{body}"));
+        expect_error_diag(&bad, expected_diag);
+        assert!(!bad.success(), "{label} must fail");
+    }
+
+    // Wrong arity (0, 2 args).
+    for call in ["r.compose()", "r.compose(s, s)"] {
+        let bad = analyze_source_en(&format!(
+            "{prefix}\nfn bad(point<AB> r, point<BC> s) → bool {{ return {call}.ordinal() ≡ 0 }}"
+        ));
+        assert!(!bad.success(), "wrong arity `{call}` must fail");
+    }
+
+    // Ruling 7: `compose` is reserved on spaces/relations, free on unrelated classes.
+    let collision = analyze_source_en(
+        r#"
+space S {
+    axis unsigned i ∈ 0 ‥ 2
+    fn compose() → signed ∴ 0
+}
+"#,
+    );
+    expect_error_diag(&collision, DiagnosticId::SpaceIntrinsicMethodCollision);
+    let dialogue_ok = analyze_source_en(
+        r#"
+class Dialogue {
+    let string topic
+    fn compose() → string { return self.topic }
+}
+"#,
+    );
+    assert!(
+        dialogue_ok.success(),
+        "{:?}",
+        dialogue_ok.result.diagnostics
+    );
+
+    // Latin spelling `compone` parses and typechecks cleanly with equivalent proof rules.
+    let la_src = r#"
+spatium A { axis u64 i ∈ 0 ‥ 3 }
+spatium B { axis u64 j ∈ 0 ‥ 2 }
+spatium C { axis u64 k ∈ 0 ‥ 4 }
+spatium AB = A ↔ B
+spatium BC = B ↔ C
+spatium AC = A ↔ C
+functio proba(punctum<AB> r, punctum<BC> s, punctum<A> a, punctum<C> c) → bivalens {
+    sit punctum<AC> t ← r.compone(s)
+    redde t(a, c)
+}
+"#;
+    let res = crate::test_support::analyze_source_la(la_src);
+    assert!(
+        res.success(),
+        "la compose failed: {:?}",
+        res.result.diagnostics
+    );
+
+    // Numeric dot product remains unchanged.
+    let dot_ok = analyze_source_en(
+        r#"
+fn dot_check(vector<f64, size 3> x, vector<f64, size 3> y) → f64 ∴ x ⋅ y
+"#,
+    );
+    assert!(dot_ok.success(), "{:?}", dot_ok.result.diagnostics);
+}

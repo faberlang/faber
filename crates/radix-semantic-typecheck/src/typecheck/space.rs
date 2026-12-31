@@ -229,6 +229,113 @@ impl TypeChecker<'_> {
         }
         payload_ty
     }
+
+    /// Typecheck left-to-right Boolean relation composition `r.compose(s)` (`r.compone(s)`).
+    ///
+    /// Requires both operands to be direct binary relation points whose shared
+    /// middle domain (`r.right` and `s.left`) is provably equivalent under
+    /// domain identity rules (Revised Ruling 8), never equal cardinality alone.
+    pub(in crate::typecheck) fn check_relation_compose(
+        &mut self,
+        receiver_payload_ty: TypeId,
+        explicit_type_args: &[TypeId],
+        args: &mut [radix_hir::HirCallArg],
+        span: Span,
+    ) -> TypeId {
+        let Type::Point(left_space) = self.types.get(receiver_payload_ty).clone() else {
+            self.typecheck_call_arg_exprs(args);
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceRelationNotImplemented,
+                span,
+            );
+            return self.error_type;
+        };
+        if !radix_types::space_mapping::is_direct_relation_ref(&left_space, self.types) {
+            self.typecheck_call_arg_exprs(args);
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceRelationNotImplemented,
+                span,
+            );
+            return self.error_type;
+        }
+        if !self.require_relation_operation_ref(&left_space, span) {
+            self.typecheck_call_arg_exprs(args);
+            return self.error_type;
+        }
+        if self.reject_explicit_type_args_on_dynamic_callee(
+            explicit_type_args,
+            args,
+            span,
+            DiagnosticId::CalleeTypeArgsUnsupported,
+        ) {
+            return self.error_type;
+        }
+        let [arg] = args else {
+            self.typecheck_call_arg_exprs(args);
+            self.wrong_arity(DiagnosticId::WrongNumberOfArguments, span);
+            return self.error_type;
+        };
+        let arg_ty = self.check_expr(&mut arg.expr);
+        let arg_ty = self.value_carrier_type(arg_ty);
+        let arg_ty = self.types.peel_access_marker(arg_ty).1;
+        let arg_ty = self.resolve_inferred_type(arg_ty);
+        if arg_ty == self.error_type {
+            return self.error_type;
+        }
+        let Type::Point(right_space) = self.types.get(arg_ty).clone() else {
+            self.invalid_operand_types(DiagnosticId::SemanticArgumentTypeMismatch011, arg.span);
+            return self.error_type;
+        };
+        if !radix_types::space_mapping::is_direct_relation_ref(&right_space, self.types) {
+            self.invalid_operand_types(DiagnosticId::SemanticArgumentTypeMismatch011, arg.span);
+            return self.error_type;
+        }
+        if !self.require_relation_operation_ref(&right_space, arg.span) {
+            return self.error_type;
+        }
+        let Ok(Some(left_ops)) =
+            radix_types::space_mapping::relation_operands(&left_space, self.types)
+        else {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceRelationNotImplemented,
+                span,
+            );
+            return self.error_type;
+        };
+        let Ok(Some(right_ops)) =
+            radix_types::space_mapping::relation_operands(&right_space, self.types)
+        else {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceRelationNotImplemented,
+                arg.span,
+            );
+            return self.error_type;
+        };
+        if self.types.space_ref_relation(
+            &left_ops.right,
+            &right_ops.left,
+            radix_types::space::SpaceRelation::Equal,
+        ) != Some(true)
+        {
+            self.error_id_with_args(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceRelationNotProvable,
+                arg.span,
+                &[("op", "≡".to_owned())],
+            );
+            return self.error_type;
+        }
+        self.types
+            .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
+        self.types.point(SpaceRef::Relation {
+            left: Box::new(left_ops.left),
+            right: Box::new(right_ops.right),
+        })
+    }
     /// Type two named space operands without treating a space as an ordinary value.
     pub(in crate::typecheck) fn check_space_relation_operands(
         &mut self,

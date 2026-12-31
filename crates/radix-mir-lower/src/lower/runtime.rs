@@ -678,6 +678,9 @@ impl FunctionBuilder<'_> {
                                 expr,
                             );
                         }
+                        "compone" => {
+                            return self.lower_relation_composition(receiver, args, expr);
+                        }
                         _ => {}
                     }
                 }

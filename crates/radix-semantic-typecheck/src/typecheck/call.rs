@@ -263,7 +263,7 @@ impl TypeChecker<'_> {
     /// Returns `true` after appending the supplied issue and checking all argument expressions for
     /// recovery. An empty type-argument list returns `false` without checking the value arguments;
     /// the caller must then select the ordinary call path.
-    fn reject_explicit_type_args_on_dynamic_callee(
+    pub(in crate::typecheck) fn reject_explicit_type_args_on_dynamic_callee(
         &mut self,
         explicit_type_args: &[TypeId],
         args: &mut [HirCallArg],

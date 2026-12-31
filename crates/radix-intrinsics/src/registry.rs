@@ -183,6 +183,7 @@ intrinsic_ids! {
     Ordinal => "ordinalis",
     Indices => "indices",
     Pairs => "paria",
+    Compose => "compone",
     Lower => "lower",
     Greater => "maior",
     Uppercase => "maiuscula",
@@ -1918,6 +1919,14 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         CodegenOnly
     ),
     intrinsic!(Point, "paria", 0, &[], RelationPairs, CodegenOnly),
+    intrinsic!(
+        Point,
+        "compone",
+        1,
+        &[IntrinsicParamKind::ReceiverSelf],
+        SameAsReceiver,
+        CodegenOnly
+    ),
     intrinsic!(
         Tensor,
         "reshape",
