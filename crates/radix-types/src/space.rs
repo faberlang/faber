@@ -28,7 +28,12 @@ pub(crate) fn collect_space_refinement_spans(space: &SpaceRef, out: &mut FxHashS
             out.insert(*span);
             collect_space_refinement_spans(base, out);
         }
-        SpaceRef::Mapping { domain, codomain } => {
+        SpaceRef::Mapping { domain, codomain }
+        | SpaceRef::Binder {
+            domain,
+            body: codomain,
+            ..
+        } => {
             collect_space_refinement_spans(domain, out);
             collect_space_refinement_spans(codomain, out);
         }
@@ -478,6 +483,11 @@ fn space_ref_index_refs_in_bounds(space: &SpaceRef, indices_len: usize) -> bool 
         SpaceRef::Mapping {
             domain: left,
             codomain: right,
+        }
+        | SpaceRef::Binder {
+            domain: left,
+            body: right,
+            ..
         }
         | SpaceRef::Binary { left, right, .. }
         | SpaceRef::Relation { left, right } => {
@@ -6189,7 +6199,7 @@ impl TypeTable {
     fn space_ref_refinements_known(&self, space: &SpaceRef) -> bool {
         match space {
             SpaceRef::Named(_) => true,
-            SpaceRef::Apply { .. } => false,
+            SpaceRef::Apply { .. } | SpaceRef::Binder { .. } => false,
             SpaceRef::Specialize { base, .. } => self.space_ref_refinements_known(base),
             SpaceRef::Refine { base, span } => {
                 self.space_refinement(*span).is_some() && self.space_ref_refinements_known(base)
@@ -6532,7 +6542,7 @@ impl TypeTable {
     pub fn is_relation_ref(&self, space: &SpaceRef) -> bool {
         match space {
             SpaceRef::Relation { .. } => true,
-            SpaceRef::Apply { .. } => false,
+            SpaceRef::Apply { .. } | SpaceRef::Binder { .. } => false,
             SpaceRef::Named(id) => self.space_relation(*id).is_some(),
             SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => {
                 self.is_relation_ref(base)
@@ -6647,7 +6657,8 @@ impl TypeTable {
             SpaceRef::Mapping { .. }
             | SpaceRef::Binary { .. }
             | SpaceRef::Relation { .. }
-            | SpaceRef::Apply { .. } => None,
+            | SpaceRef::Apply { .. }
+            | SpaceRef::Binder { .. } => None,
         }
     }
 
@@ -6661,9 +6672,10 @@ impl TypeTable {
     ) -> Result<Option<SpaceDomainSpec>, SpaceSpecializeError> {
         match space {
             SpaceRef::Named(def_id) => Ok(self.space_domains.get(def_id).cloned()),
-            SpaceRef::Mapping { .. } | SpaceRef::Relation { .. } | SpaceRef::Apply { .. } => {
-                Ok(None)
-            }
+            SpaceRef::Mapping { .. }
+            | SpaceRef::Relation { .. }
+            | SpaceRef::Apply { .. }
+            | SpaceRef::Binder { .. } => Ok(None),
             SpaceRef::Specialize { base, args } => {
                 let Some(base_spec) = self.resolve_space_ref_domain_readonly(base)? else {
                     return Ok(None);
@@ -6710,9 +6722,10 @@ impl TypeTable {
     ) -> Result<Option<SpaceDomainSpec>, SpaceSpecializeError> {
         match space {
             SpaceRef::Named(def_id) => Ok(self.space_domains.get(def_id).cloned()),
-            SpaceRef::Mapping { .. } | SpaceRef::Relation { .. } | SpaceRef::Apply { .. } => {
-                Ok(None)
-            }
+            SpaceRef::Mapping { .. }
+            | SpaceRef::Relation { .. }
+            | SpaceRef::Apply { .. }
+            | SpaceRef::Binder { .. } => Ok(None),
             SpaceRef::Specialize { base, args } => {
                 let Some(base_spec) = self.resolve_space_ref_domain(base)? else {
                     return Ok(None);

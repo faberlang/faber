@@ -397,14 +397,14 @@ glyph = "∑"
 codepoint = "U+2211"
 unicode_name = "N-ARY SUMMATION"
 role = "reduction_head"
-claiming_slots = ["reducta_head"]
+claiming_slots = ["reducta_head", "space_binder_expr"]
 
 [[glyphs]]
 glyph = "∏"
 codepoint = "U+220F"
 unicode_name = "N-ARY PRODUCT"
 role = "reduction_head"
-claiming_slots = ["reducta_head"]
+claiming_slots = ["reducta_head", "space_binder_expr"]
 
 [[glyphs]]
 glyph = "∀"
@@ -551,7 +551,7 @@ glyph = "∈"
 codepoint = "U+2208"
 unicode_name = "ELEMENT OF"
 role = "comparison"
-claiming_slots = ["comparison"]
+claiming_slots = ["comparison", "space_binder_expr"]
 
 [[glyphs]]
 glyph = "∉"
@@ -1593,6 +1593,9 @@ space_constraint   := ('cum' | 'sine') expression
 #   5. Function space (`→`, right-associative) and relation domain (`↔`)
 # Parenthesize chains containing `↔`. Binary operators permit multiline continuations; a
 # postfix `space_refinement` opens on the same line (`NO_NEWLINE '{' ... '}'`).
+# Dependent sum (`∑`) and product (`∏`) binders are self-delimited `space_primary` forms;
+# an unparenthesized trailing `space_refinement` is disallowed in the binder domain slot
+# so `∑ t ∈ Team { Roster(t) }` always reads `{ Roster(t) }` as the binder body.
 # Existing tensor `×` (`multiplicative_expr`) and type `∪`/`∩` (`type_annotation`)
 # keep their readings outside space-expression slots.
 @status planned
@@ -1612,7 +1615,9 @@ space_value_args   := '(' (expression (',' expression)*)? ')'
 @status planned
 space_refinement   := NO_NEWLINE '{' space_constraint+ '}'
 @status planned
-space_primary      := qualified_ident | '(' space_expr ')'
+space_primary      := qualified_ident | space_binder_expr | '(' space_expr ')'
+@status planned
+space_binder_expr  := ('∑' | '∏') IDENTIFIER '∈' space_expr '{' space_expr '}'
 
 importa_decl     := importa_record | importa_sugar
 importa_record   := 'importa' '{' import_field_list '}'

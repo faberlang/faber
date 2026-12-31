@@ -732,6 +732,91 @@ fn family_parameters_and_witness_arguments_roundtrip_and_validate() {
 }
 
 #[test]
+fn dependent_space_binder_roundtrips_all_fhir_codecs() {
+    let provider = DefId(USER_DEF_ID_BASE + 901);
+    let (mut artifact, ext, _, _, _) = sample_space_fixture(provider);
+    let mut types = TypeTable::from_snapshot(artifact.types.clone()).expect("restore types");
+    types.intern(Type::Point(SpaceRef::Binder {
+        op: radix_syntax::SpaceBinderOp::Sum,
+        domain: Box::new(SpaceRef::Named(provider)),
+        body: Box::new(SpaceRef::Named(provider)),
+        span: (0, 30),
+    }));
+    artifact.types = types.snapshot();
+    let binder_def = DefId(USER_DEF_ID_BASE + 99);
+    let binder_sym = sym(2);
+    let grid_sym = sym(1);
+    let body_domain = HirSpaceExpr {
+        id: HirId(301),
+        span: Span::new(10, 14),
+        kind: HirSpaceExprKind::Named {
+            def_id: Some(provider),
+            path: vec![grid_sym],
+        },
+    };
+    let body_fiber = body_domain.clone();
+    let int_ty = {
+        let HirItemKind::Space(grid) = &artifact.hir.items[0].kind else {
+            panic!("space")
+        };
+        grid.axes[0].ty
+    };
+    let HirItemKind::Space(derived) = &mut artifact.hir.items[1].kind else {
+        panic!("space")
+    };
+    derived.derived = Some(HirSpaceExpr {
+        id: HirId(300),
+        span: Span::new(0, 30),
+        kind: HirSpaceExprKind::Binder {
+            op: radix_syntax::SpaceBinderOp::Sum,
+            binder_def_id: binder_def,
+            binder: binder_sym,
+            binder_span: Span::new(4, 5),
+            domain: Box::new(body_domain),
+            body: Box::new(body_fiber),
+        },
+    });
+    validate_hir_artifact_with_external_defs(&artifact, &ext).expect("binder validates");
+    let text = encode_sexp(&artifact).expect("encode binder");
+    assert_eq!(
+        decode_sexp_with_external_defs(&text, &ext)
+            .expect("decode binder")
+            .hir,
+        artifact.hir
+    );
+    assert_eq!(
+        decode_sexp_with_external_defs(&text, &ext)
+            .expect("decode binder types")
+            .types,
+        artifact.types
+    );
+    let canonical = encode_canonical_sexp(&artifact).expect("canonical binder");
+    assert_eq!(
+        decode_canonical_sexp_with_external_defs(&canonical, &ext)
+            .expect("decode canonical binder")
+            .artifact
+            .hir,
+        artifact.hir
+    );
+    let bytes = encode_canonical_bfab(&artifact).expect("bfab binder");
+    assert_eq!(
+        decode_canonical_bfab_with_external_defs(&bytes, &ext)
+            .expect("decode bfab binder")
+            .artifact
+            .hir,
+        artifact.hir
+    );
+    let mut fmt2_artifact = artifact.clone();
+    let HirItemKind::Space(grid) = &mut fmt2_artifact.hir.items[0].kind else {
+        panic!("space")
+    };
+    grid.axes[0].domain = lit_int(1, int_ty, 8, Span::new(10, 14));
+    grid.axes[1].domain = lit_int(4, int_ty, 16, Span::new(20, 25));
+    let format2 = encode_format2_sexp(&fmt2_artifact).expect("format 2 binder");
+    assert!(format2.contains("space-binder"), "{format2}");
+}
+
+#[test]
 fn self_contained_space_rejects_old_corrupt_and_incomplete_records() {
     let self_def = DefId(USER_DEF_ID_BASE + 1);
     let (mut artifact, _, _, _, _) = sample_space_fixture(self_def);

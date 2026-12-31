@@ -423,6 +423,16 @@ pub(super) fn collect_space_expr_defs(
                 collect_expr_defs(arg, registry);
             }
         }
+        radix_hir::HirSpaceExprKind::Binder {
+            binder_def_id,
+            domain,
+            body,
+            ..
+        } => {
+            registry.insert(*binder_def_id);
+            collect_space_expr_defs(domain, registry);
+            collect_space_expr_defs(body, registry);
+        }
         radix_hir::HirSpaceExprKind::Refine { base, constraints } => {
             collect_space_expr_defs(base, registry);
             for constraint in constraints {

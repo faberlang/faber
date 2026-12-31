@@ -8912,6 +8912,22 @@ help = "utere puncto ex `{spatium}` vel subspatio probato potius quam dominio al
 message = "probari non potest clavem ex `{key}` ad dominium agri `{spatium}` pertinere"
 help = "converte vel coarta clavem ad subspatium probatum ex `{spatium}` antequam agrum indicas"
 
+[diagnostics.E2058]
+message = "vinculum `{spatium}` dependens unum exacte nomen requirit"
+help = "scribe unum nomen vinculi ut in `∑ t ∈ Team {{ Roster(t) }}` aut `∏ t ∈ Team {{ Roster(t) }}`"
+
+[diagnostics.E2059]
+message = "deest dominium post vinculum `{spatium}`"
+help = "praebe dominium per `∈`, ut in `∑ t ∈ Team {{ Roster(t) }}`"
+
+[diagnostics.E2060]
+message = "exspectabatur `{delimiter}` pro corpore vinculi `{spatium}`"
+help = "include expressionem spatii corporis in `{{ ... }}`, ut in `∑ t ∈ Team {{ Roster(t) }}`"
+
+[diagnostics.E2061]
+message = "operationes vivae expressionum `{spatium}` summae et producti dependentium nondum sustinentur"
+help = "utere vinculis dependentibus tantum in declarationibus et annotationibus typorum donec demissio effecta sit"
+
 [diagnostics.E2008]
 message = "typus exitus invalidus `{ty}` pro methodo `{spatium}` `{method}`"
 help = "redde typum valoris concretum ut `{magnitudo}`, integrum, fractum, bivalens, aut textum"

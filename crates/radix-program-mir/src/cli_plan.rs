@@ -1394,6 +1394,11 @@ pub(super) fn intern_param_symbols(
                 domain: left,
                 codomain: right,
             }
+            | SpaceRef::Binder {
+                domain: left,
+                body: right,
+                ..
+            }
             | SpaceRef::Binary { left, right, .. }
             | SpaceRef::Relation { left, right } => {
                 space_policy_symbols(left, symbols);
@@ -1907,6 +1912,17 @@ fn remap_space_ref(
     match space {
         radix_types::SpaceRef::Apply { base, span } => radix_types::SpaceRef::Apply {
             base: Box::new(remap_space_ref(source, target, *base, imported, nominal)),
+            span,
+        },
+        radix_types::SpaceRef::Binder {
+            op,
+            domain,
+            body,
+            span,
+        } => radix_types::SpaceRef::Binder {
+            op,
+            domain: Box::new(remap_space_ref(source, target, *domain, imported, nominal)),
+            body: Box::new(remap_space_ref(source, target, *body, imported, nominal)),
             span,
         },
         radix_types::SpaceRef::Named(def) => {

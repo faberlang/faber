@@ -240,6 +240,11 @@ fn collect_space_ref_deps(root: &SpaceRef, types_len: usize, out: &mut DirectTyp
                 domain: left,
                 codomain: right,
             }
+            | SpaceRef::Binder {
+                domain: left,
+                body: right,
+                ..
+            }
             | SpaceRef::Binary { left, right, .. }
             | SpaceRef::Relation { left, right } => {
                 stack.push(right);

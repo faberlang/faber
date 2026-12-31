@@ -126,7 +126,7 @@ fn find_flags_mut(v: &mut Sexp) -> Option<&mut Vec<Sexp>> {
 
 #[test]
 fn hir_function_is_arena_roundtrips_at_current_schema() {
-    assert_eq!(SCHEMA_VERSION, 180);
+    assert_eq!(SCHEMA_VERSION, 181);
     // Mapping, Relation, and Apply variants are checked separately by direct reflection.
     assert_eq!(wire_shape_hash(), 1_102_591_725_344_453_730);
 

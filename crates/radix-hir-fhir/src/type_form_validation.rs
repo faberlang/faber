@@ -3096,6 +3096,39 @@ fn validate_space_expr_matches_ref(
                 check_index,
             )
         }
+        (
+            radix_hir::HirSpaceExprKind::Binder {
+                op, domain, body, ..
+            },
+            radix_types::SpaceRef::Binder {
+                op: expected_op,
+                domain: expected_domain,
+                body: expected_body,
+                span,
+            },
+        ) => {
+            if op != expected_op || (space_expr.span.start, space_expr.span.end) != *span {
+                return Err(type_presentation_issue("space_witness_mismatch", site));
+            }
+            validate_space_expr_matches_ref(
+                domain,
+                expected_domain,
+                site,
+                check_symbol,
+                check_def,
+                check_type,
+                check_index,
+            )?;
+            validate_space_expr_matches_ref(
+                body,
+                expected_body,
+                site,
+                check_symbol,
+                check_def,
+                check_type,
+                check_index,
+            )
+        }
         (radix_hir::HirSpaceExprKind::Paren(inner), _) => validate_space_expr_matches_ref(
             inner,
             space_ref,

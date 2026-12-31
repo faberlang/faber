@@ -3284,6 +3284,11 @@ impl Resolver {
                     domain: left,
                     codomain: right,
                 }
+                | radix_syntax::SpaceExprKind::Binder {
+                    domain: left,
+                    body: right,
+                    ..
+                }
                 | radix_syntax::SpaceExprKind::Binary { left, right, .. }
                 | radix_syntax::SpaceExprKind::Relation { left, right } => {
                     visit_expr(resolver, left, seen_axes, out);

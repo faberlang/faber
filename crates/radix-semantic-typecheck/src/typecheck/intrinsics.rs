@@ -1067,12 +1067,15 @@ pub(super) fn check_intrinsic_method_call(
     let receiver_resolved = checker.value_carrier_type(receiver_ty);
     let (_, payload_ty) = checker.types.peel_access_marker(receiver_resolved);
     let payload_ty = checker.value_carrier_type(payload_ty);
-    if matches!(checker.types.get(payload_ty), Type::Point(space) if space.has_application()) {
-        checker.error_id(
-            SemanticErrorKind::TypeMismatch,
-            radix_diagnostics::DiagnosticId::SpaceFamilyLiveUnsupported,
-            span,
-        );
+    if let Type::Point(space) = checker.types.get(payload_ty)
+        && space.has_application()
+    {
+        let diag = if space.has_binder() {
+            radix_diagnostics::DiagnosticId::SpaceBinderLiveUnsupported
+        } else {
+            radix_diagnostics::DiagnosticId::SpaceFamilyLiveUnsupported
+        };
+        checker.error_id(SemanticErrorKind::TypeMismatch, diag, span);
         checker.typecheck_call_arg_exprs(args);
         return Some(checker.error_type);
     }

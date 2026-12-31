@@ -9228,6 +9228,22 @@ help = "use a point from `{spatium}` or a proven subset rather than an unrelated
 message = "cannot prove key from `{key}` belongs to field domain `{spatium}`"
 help = "convert or narrow the key to a proven subset of `{spatium}` before indexing the field"
 
+[diagnostics.E2058]
+message = "a dependent `{spatium}` binder requires exactly one identifier"
+help = "write a single binder name as in `∑ t ∈ Team {{ Roster(t) }}` or `∏ t ∈ Team {{ Roster(t) }}`"
+
+[diagnostics.E2059]
+message = "missing domain after `{spatium}` binder"
+help = "specify a domain with `∈`, as in `∑ t ∈ Team {{ Roster(t) }}`"
+
+[diagnostics.E2060]
+message = "expected `{delimiter}` for `{spatium}` binder body"
+help = "wrap the body space expression in `{{ ... }}`, as in `∑ t ∈ Team {{ Roster(t) }}`"
+
+[diagnostics.E2061]
+message = "live operations on dependent sum and product `{spatium}` expressions are not yet supported"
+help = "use dependent binders only in declarations and type annotations until lowering is implemented"
+
 [diagnostics.E2008]
 message = "invalid result type `{ty}` for `{spatium}` method `{method}`"
 help = "return a concrete value type such as `{magnitudo}`, an integer, float, boolean, or text type"

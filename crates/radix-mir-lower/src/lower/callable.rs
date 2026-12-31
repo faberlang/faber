@@ -1062,6 +1062,7 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
                             visit_space(types, base, st, si, out)
                         }
                         SpaceRef::Mapping { domain: left, codomain: right }
+                        | SpaceRef::Binder { domain: left, body: right, .. }
                         | SpaceRef::Binary { left, right, .. }
                         | SpaceRef::Relation { left, right } => {
                             visit_space(types, left, st, si, out);

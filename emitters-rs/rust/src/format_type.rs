@@ -391,6 +391,17 @@ fn format_space_ref<F: Fn(DefId) -> String>(
             "{}(…)",
             format_space_ref(base, types, interner, resolve_def)
         ),
+        SpaceRef::Binder {
+            op, domain, body, ..
+        } => format!(
+            "({} _ ∈ {} {{ {} }})",
+            match op {
+                radix_syntax::SpaceBinderOp::Sum => "∑",
+                radix_syntax::SpaceBinderOp::Product => "∏",
+            },
+            format_space_ref(domain, types, interner, resolve_def),
+            format_space_ref(body, types, interner, resolve_def),
+        ),
         SpaceRef::Mapping { domain, codomain } => format!(
             "({} → {})",
             format_space_ref(domain, types, interner, resolve_def),

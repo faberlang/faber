@@ -2395,7 +2395,7 @@ impl TypeChecker<'_> {
     ) -> radix_types::SpaceRef {
         use radix_types::{AppliedArg, SpaceRef};
         match domain {
-            apply @ SpaceRef::Apply { .. } => apply,
+            apply @ (SpaceRef::Apply { .. } | SpaceRef::Binder { .. }) => apply,
             SpaceRef::Named(id) => SpaceRef::Named(id),
             SpaceRef::Specialize { base, args } => {
                 let base = Box::new(self.substitute_field_domain(

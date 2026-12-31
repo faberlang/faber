@@ -68,14 +68,43 @@ pub enum SpaceRef {
         /// Source interval of the complete application.
         span: (u32, u32),
     },
+    /// Opaque source anchor for a dependent sum or product binder
+    /// (`∑ t ∈ Team { Roster(t) }`, `∏ t ∈ Team { Roster(t) }`).
+    /// Typing, equivalence, and count lowering are deferred to #4425–#4427.
+    Binder {
+        /// Whether this binder is a dependent sum (`∑`) or product (`∏`).
+        op: radix_syntax::SpaceBinderOp,
+        /// Base domain space reference.
+        domain: Box<SpaceRef>,
+        /// Fiber domain space reference.
+        body: Box<SpaceRef>,
+        /// Source interval of the complete binder expression.
+        span: (u32, u32),
+    },
 }
 
 impl SpaceRef {
-    /// Whether this reference needs deferred family witness resolution.
+    /// Whether this reference contains a dependent sum or product binder.
+    #[must_use]
+    pub fn has_binder(&self) -> bool {
+        match self {
+            Self::Binder { .. } => true,
+            Self::Named(_) => false,
+            Self::Specialize { base, .. }
+            | Self::Refine { base, .. }
+            | Self::Apply { base, .. } => base.has_binder(),
+            Self::Mapping { domain, codomain } => domain.has_binder() || codomain.has_binder(),
+            Self::Binary { left, right, .. } | Self::Relation { left, right } => {
+                left.has_binder() || right.has_binder()
+            }
+        }
+    }
+
+    /// Whether this reference needs deferred family witness or binder resolution.
     #[must_use]
     pub fn has_application(&self) -> bool {
         match self {
-            Self::Apply { .. } => true,
+            Self::Apply { .. } | Self::Binder { .. } => true,
             Self::Named(_) => false,
             Self::Specialize { base, .. } | Self::Refine { base, .. } => base.has_application(),
             Self::Mapping { domain, codomain } => {
@@ -100,6 +129,11 @@ impl SpaceRef {
             Self::Mapping {
                 domain: left,
                 codomain: right,
+            }
+            | Self::Binder {
+                domain: left,
+                body: right,
+                ..
             }
             | Self::Binary { left, right, .. }
             | Self::Relation { left, right } => {
@@ -138,6 +172,17 @@ impl SpaceRef {
                 domain: Box::new(domain.substitute_witnesses(witnesses)),
                 codomain: Box::new(codomain.substitute_witnesses(witnesses)),
             },
+            Self::Binder {
+                op,
+                domain,
+                body,
+                span,
+            } => Self::Binder {
+                op: *op,
+                domain: Box::new(domain.substitute_witnesses(witnesses)),
+                body: Box::new(body.substitute_witnesses(witnesses)),
+                span: *span,
+            },
             Self::Binary { left, op, right } => Self::Binary {
                 left: Box::new(left.substitute_witnesses(witnesses)),
                 op: *op,
@@ -169,6 +214,11 @@ impl SpaceRef {
             Self::Mapping {
                 domain: left,
                 codomain: right,
+            }
+            | Self::Binder {
+                domain: left,
+                body: right,
+                ..
             }
             | Self::Binary { left, right, .. }
             | Self::Relation { left, right } => {

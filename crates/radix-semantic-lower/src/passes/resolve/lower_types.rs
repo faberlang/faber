@@ -697,6 +697,22 @@ fn lower_space_expr_to_ref(
                 span: (space.span.start, space.span.end),
             }))
         }
+        radix_syntax::SpaceExprKind::Binder {
+            op, domain, body, ..
+        } => {
+            let Some(domain) = lower_space_expr_to_ref(domain, resolver, interner, types)? else {
+                return Ok(None);
+            };
+            let Some(body) = lower_space_expr_to_ref(body, resolver, interner, types)? else {
+                return Ok(None);
+            };
+            Ok(Some(radix_types::SpaceRef::Binder {
+                op: *op,
+                domain: Box::new(domain),
+                body: Box::new(body),
+                span: (space.span.start, space.span.end),
+            }))
+        }
         radix_syntax::SpaceExprKind::Specialize { base, args } => {
             let Some(base_ref) = lower_space_expr_to_ref(base, resolver, interner, types)? else {
                 return Ok(None);

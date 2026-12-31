@@ -3043,6 +3043,26 @@ impl<'a> BodyHasher<'a> {
                     self.hash_expr(arg);
                 }
             }
+            HirSpaceExprKind::Binder {
+                op,
+                binder_def_id,
+                binder,
+                binder_span,
+                domain,
+                body,
+            } => {
+                self.tag(8);
+                self.tag(match op {
+                    radix_module::syntax::SpaceBinderOp::Sum => 0,
+                    radix_module::syntax::SpaceBinderOp::Product => 1,
+                });
+                self.hash_def(*binder_def_id);
+                self.hash_sym(*binder);
+                self.hash_usize(binder_span.start as usize);
+                self.hash_usize(binder_span.end as usize);
+                self.hash_space_expr(domain);
+                self.hash_space_expr(body);
+            }
             HirSpaceExprKind::Specialize { base, args } => {
                 self.tag(3);
                 self.hash_space_expr(base);

@@ -886,6 +886,7 @@ impl TypeTable {
                             }
                             SpaceRef::Refine { base, .. } | SpaceRef::Apply { base, .. } => space_visit(types, base, seen),
                             SpaceRef::Mapping { domain: left, codomain: right }
+                            | SpaceRef::Binder { domain: left, body: right, .. }
                             | SpaceRef::Binary { left, right, .. } | SpaceRef::Relation { left, right } => {
                                 space_visit(types, left, seen) || space_visit(types, right, seen)
                             }
@@ -983,7 +984,7 @@ impl TypeTable {
                 seen: &mut FxHashSet<TypeId>,
             ) -> bool {
                 match space {
-                    SpaceRef::Apply { .. } => true,
+                    SpaceRef::Apply { .. } | SpaceRef::Binder { .. } => true,
                     SpaceRef::Named(_) => false,
                     SpaceRef::Specialize { base, args } => {
                         space_visit(types, base, seen)

@@ -367,6 +367,17 @@ pub fn walk_space_expr<V: HirVisitor>(visitor: &mut V, space: &HirSpaceExpr) {
                 visitor.visit_expr(arg);
             }
         }
+        HirSpaceExprKind::Binder {
+            binder_def_id,
+            binder,
+            domain,
+            body,
+            ..
+        } => {
+            visitor.visit_space_expr(domain);
+            visitor.visit_def(*binder_def_id, *binder);
+            visitor.visit_space_expr(body);
+        }
         HirSpaceExprKind::Refine { base, constraints } => {
             visitor.visit_space_expr(base);
             for constraint in constraints {
@@ -1448,6 +1459,10 @@ pub fn walk_space_expr_mut<V: HirVisitorMut>(visitor: &mut V, space: &mut HirSpa
             for arg in args {
                 visitor.visit_expr_mut(arg);
             }
+        }
+        HirSpaceExprKind::Binder { domain, body, .. } => {
+            visitor.visit_space_expr_mut(domain);
+            visitor.visit_space_expr_mut(body);
         }
         HirSpaceExprKind::Refine { base, constraints } => {
             visitor.visit_space_expr_mut(base);

@@ -974,6 +974,23 @@ fn space_point_algebra_binary_precedence_and_associativity() {
                 format!("{}<..>", render(interner, base))
             }
             SpaceExprKind::Apply { base, .. } => format!("{}(..)", render(interner, base)),
+            SpaceExprKind::Binder {
+                op,
+                binder,
+                domain,
+                body,
+            } => {
+                let sym = match op {
+                    radix_syntax::SpaceBinderOp::Sum => "∑",
+                    radix_syntax::SpaceBinderOp::Product => "∏",
+                };
+                format!(
+                    "({sym} {} ∈ {} {{ {} }})",
+                    interner.resolve(binder.name),
+                    render(interner, domain),
+                    render(interner, body)
+                )
+            }
             SpaceExprKind::Refine { base, .. } => {
                 format!("{}{{..}}", render(interner, base))
             }
@@ -1036,6 +1053,230 @@ fn space_point_algebra_binary_precedence_and_associativity() {
         let expr = derived_expr(&result);
         assert_eq!(render(&result.interner, expr), expected, "for `{source}`");
     }
+}
+
+#[test]
+fn space_binders_parse_precedence_nesting_and_locales() {
+    use radix_syntax::{SpaceBinOp, SpaceBinderOp, SpaceExpr, SpaceExprKind};
+
+    fn render(interner: &radix_lexer::Interner, expr: &SpaceExpr) -> String {
+        match &expr.kind {
+            SpaceExprKind::Named(path) => path
+                .iter()
+                .map(|ident| interner.resolve(ident.name))
+                .collect::<Vec<_>>()
+                .join("."),
+            SpaceExprKind::Paren(inner) => format!("({})", render(interner, inner)),
+            SpaceExprKind::Specialize { base, .. } => format!("{}<..>", render(interner, base)),
+            SpaceExprKind::Apply { base, .. } => format!("{}(..)", render(interner, base)),
+            SpaceExprKind::Refine { base, .. } => format!("{}{{..}}", render(interner, base)),
+            SpaceExprKind::Binder {
+                op,
+                binder,
+                domain,
+                body,
+            } => {
+                let sym = match op {
+                    SpaceBinderOp::Sum => "∑",
+                    SpaceBinderOp::Product => "∏",
+                };
+                format!(
+                    "({sym} {} ∈ {} {{ {} }})",
+                    interner.resolve(binder.name),
+                    render(interner, domain),
+                    render(interner, body)
+                )
+            }
+            SpaceExprKind::Mapping { domain, codomain } => {
+                format!(
+                    "({} → {})",
+                    render(interner, domain),
+                    render(interner, codomain)
+                )
+            }
+            SpaceExprKind::Relation { left, right } => {
+                format!("({} ↔ {})", render(interner, left), render(interner, right))
+            }
+            SpaceExprKind::Binary { left, op, right } => {
+                let sym = match op {
+                    SpaceBinOp::Product => "×",
+                    SpaceBinOp::Intersection => "∩",
+                    SpaceBinOp::Union => "∪",
+                    SpaceBinOp::Difference => "∖",
+                };
+                format!(
+                    "[{} {} {}]",
+                    render(interner, left),
+                    sym,
+                    render(interner, right)
+                )
+            }
+        }
+    }
+
+    let cases = [
+        (
+            "space S = ∑ t ∈ Team { Roster(t) }\n",
+            "(∑ t ∈ Team { Roster(..) })",
+        ),
+        (
+            "space S = ∏ t ∈ Team { Roster(t) }\n",
+            "(∏ t ∈ Team { Roster(..) })",
+        ),
+        (
+            "space S = ∑ t ∈ Team { Roster(t) } → Slot\n",
+            "((∑ t ∈ Team { Roster(..) }) → Slot)",
+        ),
+        (
+            "space S = Team → ∑ t ∈ Team { Roster(t) }\n",
+            "(Team → (∑ t ∈ Team { Roster(..) }))",
+        ),
+        (
+            "space S = ∑ t ∈ Team { Roster(t) → Slot }\n",
+            "(∑ t ∈ Team { (Roster(..) → Slot) })",
+        ),
+        (
+            "space S = ∑ t ∈ Team { Roster(t) } ↔ Slot\n",
+            "((∑ t ∈ Team { Roster(..) }) ↔ Slot)",
+        ),
+        (
+            "space S = ∑ t ∈ Team { Roster(t) ↔ Slot }\n",
+            "(∑ t ∈ Team { (Roster(..) ↔ Slot) })",
+        ),
+        (
+            "space S = ∑ t ∈ Team { Roster(t) } × Extra\n",
+            "[(∑ t ∈ Team { Roster(..) }) × Extra]",
+        ),
+        (
+            "space S = ∑ t ∈ Team { ∏ s ∈ Roster(t) { Slot(t, s) } }\n",
+            "(∑ t ∈ Team { (∏ s ∈ Roster(..) { Slot(..) }) })",
+        ),
+        (
+            "space S = ∑ t ∈ Team { (Roster(t) → Slot) }\n",
+            "(∑ t ∈ Team { ((Roster(..) → Slot)) })",
+        ),
+        (
+            "space S = ∑ t ∈ (Team { with id ≺ 2 }) { Roster(t) }\n",
+            "(∑ t ∈ (Team{..}) { Roster(..) })",
+        ),
+        (
+            "space S = ∑ t ∈ A × B { Roster(t) }\n",
+            "(∑ t ∈ [A × B] { Roster(..) })",
+        ),
+        (
+            "space S = ∑ t ∈ A → B { Roster(t) }\n",
+            "(∑ t ∈ (A → B) { Roster(..) })",
+        ),
+    ];
+
+    for (source, expected) in cases {
+        let result = parse_en(source);
+        assert!(
+            result.success(),
+            "source: {source}\nerrors: {:?}",
+            result.errors
+        );
+        let expr = derived_expr(&result);
+        assert_eq!(render(&result.interner, expr), expected, "for `{source}`");
+    }
+
+    let latin = "spatium S = ∑ t ∈ Team { Roster(t) } → Slot\n";
+    let result_la = parse_la(latin);
+    assert!(result_la.success(), "{:?}", result_la.errors);
+    let expr_la = derived_expr(&result_la);
+    assert_eq!(
+        render(&result_la.interner, expr_la),
+        "((∑ t ∈ Team { Roster(..) }) → Slot)"
+    );
+}
+
+#[test]
+fn space_binders_reject_malformed_domain_arity_and_numeric_bodies() {
+    let cases = [
+        (
+            "space S = ∑ t { Roster(t) }\n",
+            DiagnosticId::SpaceBinderDomainExpected,
+        ),
+        (
+            "space S = ∑ t ∈ { Roster(t) }\n",
+            DiagnosticId::SpaceBinderDomainExpected,
+        ),
+        (
+            "space S = ∏ t { Roster(t) }\n",
+            DiagnosticId::SpaceBinderDomainExpected,
+        ),
+        (
+            "space S = ∏ t ∈ { Roster(t) }\n",
+            DiagnosticId::SpaceBinderDomainExpected,
+        ),
+        (
+            "space S = ∑ ∈ Team { Roster(t) }\n",
+            DiagnosticId::SpaceBinderArity,
+        ),
+        (
+            "space S = ∑ { Roster(t) }\n",
+            DiagnosticId::SpaceBinderArity,
+        ),
+        (
+            "space S = ∑ t, u ∈ Team { Roster(t) }\n",
+            DiagnosticId::SpaceBinderArity,
+        ),
+        (
+            "space S = ∑ t u ∈ Team { Roster(t) }\n",
+            DiagnosticId::SpaceBinderArity,
+        ),
+        (
+            "space S = ∏ (t, u) ∈ Team { Roster(t) }\n",
+            DiagnosticId::SpaceBinderArity,
+        ),
+        (
+            "space S = ∑ [t, u] ∈ Team { Roster(t) }\n",
+            DiagnosticId::SpaceBinderArity,
+        ),
+        (
+            "space S = ∑ t ∈ Team { 1 }\n",
+            DiagnosticId::SpaceExprExpected,
+        ),
+        (
+            "space S = ∑ t ∈ Team { t + 1 }\n",
+            DiagnosticId::SpaceBinderBodyDelimiter,
+        ),
+        (
+            "space S = ∏ t ∈ Team { Roster(t) + 1 }\n",
+            DiagnosticId::SpaceBinderBodyDelimiter,
+        ),
+        (
+            "space S = ∑ t ∈ Team\n",
+            DiagnosticId::SpaceBinderBodyDelimiter,
+        ),
+        (
+            "space S = ∑ t ∈ Team { Roster(t)\n",
+            DiagnosticId::SpaceBinderBodyDelimiter,
+        ),
+    ];
+
+    for (source, expected) in cases {
+        let result = parse_en(source);
+        assert!(
+            result
+                .errors
+                .iter()
+                .any(|e| e.diagnostic_id == Some(expected)),
+            "source: {source}\nexpected: {expected:?}\nerrors: {:?}",
+            result.errors
+        );
+    }
+
+    let numeric = "fn total(list<signed> xs) → signed { return ∑ from xs let x ∴ x }\n";
+    let parsed_num = parse_en(numeric);
+    assert!(parsed_num.success(), "{:?}", parsed_num.errors);
+    assert!(
+        parsed_num
+            .program
+            .as_ref()
+            .is_some_and(|p| format!("{p:?}").contains("Reduce(")),
+        "ordinary numeric sum did not stay on Reduce path"
+    );
 }
 
 #[test]

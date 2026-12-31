@@ -519,6 +519,17 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
                         "{}(…)",
                         format_space_ref(base, types, interner, via, resolve_def, rec)
                     ),
+                    radix_types::SpaceRef::Binder {
+                        op, domain, body, ..
+                    } => format!(
+                        "({} _ ∈ {} {{ {} }})",
+                        match op {
+                            radix_syntax::SpaceBinderOp::Sum => "∑",
+                            radix_syntax::SpaceBinderOp::Product => "∏",
+                        },
+                        format_space_ref(domain, types, interner, via, resolve_def, rec),
+                        format_space_ref(body, types, interner, via, resolve_def, rec),
+                    ),
                     radix_types::SpaceRef::Specialize { base, args } => {
                         let base_str =
                             format_space_ref(base, types, interner, via, resolve_def, rec);

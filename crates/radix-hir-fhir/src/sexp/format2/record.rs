@@ -469,6 +469,18 @@ pub(super) const RECORD_SCHEMAS: &[RecordSchema] = &[
         optional: &["args"],
     },
     RecordSchema {
+        tag: "space-binder",
+        required: &[
+            "op",
+            "binder-def",
+            "binder",
+            "binder-span",
+            "domain",
+            "body",
+        ],
+        optional: &[],
+    },
+    RecordSchema {
         tag: "space-specialize",
         required: &["base"],
         optional: &["args"],

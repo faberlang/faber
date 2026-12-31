@@ -1685,6 +1685,11 @@ fn rehome_space_refinement_spans(
                 domain: left,
                 codomain: right,
             }
+            | SpaceRef::Binder {
+                domain: left,
+                body: right,
+                ..
+            }
             | SpaceRef::Binary { left, right, .. }
             | SpaceRef::Relation { left, right } => {
                 collect_ref(left, spans);

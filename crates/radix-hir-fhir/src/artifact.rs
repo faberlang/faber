@@ -1052,7 +1052,8 @@ pub struct FunctionProvenanceTableWire {
 /// Version 178 adds ordered finite relation expressions and space references.
 /// Version 179 adds domain-indexed field types and their authored presentation.
 /// Version 180 adds space family parameters and value applications.
-pub const SCHEMA_VERSION: u32 = 180;
+/// Version 181 adds dependent sum and product space binders.
+pub const SCHEMA_VERSION: u32 = 181;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

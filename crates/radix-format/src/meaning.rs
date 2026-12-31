@@ -268,6 +268,15 @@ pub(super) fn space_ref_debug(space: &SpaceRef, types: &TypeTable) -> String {
                 space_ref_debug(base, types)
             )
         }
+        SpaceRef::Binder {
+            op, domain, body, ..
+        } => {
+            format!(
+                "Binder {{ op: {op:?}, domain: {}, body: {} }}",
+                space_ref_debug(domain, types),
+                space_ref_debug(body, types)
+            )
+        }
         SpaceRef::Specialize { base, args } => {
             let args = args
                 .iter()

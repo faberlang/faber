@@ -1604,6 +1604,9 @@ fn validate_space_expr_kind_at(types.Tables tables, signed kind, signed depth) �
         validate_space_expr_at(tables, child(tree, kind, 1), depth + 1)
         validate_space_application_args(tree, child(tree, kind, 2))
     }
+    elif ktag ≡ "binder" {
+        validate_space_binder_at(tables, kind, depth)
+    }
     elif ktag ≡ "refine" {
         shape(tree, kind, ktag, 3)
         validate_space_expr_at(tables, child(tree, kind, 1), depth + 1)
@@ -1626,6 +1629,20 @@ fn validate_space_expr_kind_at(types.Tables tables, signed kind, signed depth) �
     else {
         throw variant Malformed { reason = "invalid space expr kind", node = kind }
     }
+}
+
+fn validate_space_binder_at(types.Tables tables, signed kind, signed depth) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    shape(tree, kind, "binder", 7)
+    let string op ← tag(tree, child(tree, kind, 1))
+
+    if op ∉ ["sum", "product"] then throw variant Malformed { reason = "unexpected space binder operator", node = kind }
+
+    referenced_def(tables, child(tree, kind, 2))
+    symbol_index(tables, child(tree, kind, 3))
+    validate_span(tables, child(tree, kind, 4))
+    validate_space_expr_at(tables, child(tree, kind, 5), depth + 1)
+    validate_space_expr_at(tables, child(tree, kind, 6), depth + 1)
 }
 
 fn validate_space_expr_at(types.Tables tables, signed node, signed depth) → void ⇥ envelope.HirError {
@@ -2698,7 +2715,7 @@ import from "faber:hir/types" let types
 import from "faber:sexp" let sexp
 
 fn make_tables(string table_src, string interner_src, string items_src) → types.Tables ⇥ envelope.HirError {
-    let string head ← "(\n  artifact\n  (header 180 1102591725344453730)\n  (source \"abc123\" \"test.fab\")\n  " + interner_src + "\n  " + table_src + "\n  "
+    let string head ← "(\n  artifact\n  (header 181 1102591725344453730)\n  (source \"abc123\" \"test.fab\")\n  " + interner_src + "\n  " + table_src + "\n  "
     let string mid ← ("(resolved-generic-calls) (tensor-edge-policies (calls) (shifted-expressions) (shifted-view-expressions) (shifted-bindings) (shifted-view-bindings) (checked-call-contexts) (function-requirements) (provider-impls) (ordering-comparisons) (word-routes)) (shape-obligations (calls) (call-size-bindings) (functions) (stores) (function-size-bindings) (proven-indexes)) (provenance) (kernel-requirements) (discard-exprs) (module " + items_src + " ~nil (annotations) ~nil ~false) (presentation (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 0)) implicit ~nil) (exprs (marks) (payloads)) (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords)) (bindings (discards) (destructures) (modifiers)) (decls (dmarks) (ordered-enums) (variant-paths)) (authored-types) (reduction-preludes) (test-hooks)) ~nil (resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles)) (libraries (bindings) (items) (exports) (reexports)) (function-facts (entries) ~nil) (resolved-uses) (lanes) (gpu-builtins) (providers) (contract-roles (ordering ~nil) (ordering-bindings) (closing ~nil) (sinking ~nil) (sinking-bindings)) (kernel-eligibility) (display-tokens \"true\" \"false\" \"none\" \"tuple\") ~nil (deprecations (module ~nil) (policies) (definitions) (members)) (stamp 42) (portable-policy \"\") (callable-discipline) (conversion-policy-verdicts) (local-constant-facts))").replace("~", "#")
     let sexp.Limits budget ← sexp.Limits { bytes = 65536, nodes = 8192, children = 8192, atom_bytes = 4096, depth = 128 }
     let envelope.Envelope art ← envelope.decode((head + mid) ↦ list<b8>, envelope.OwnerId { value = 1 }, envelope.Limits { wire = budget, sections = 10 })
@@ -2740,7 +2757,7 @@ fn find_expr_node(types.Tables tables) → signed {
     return found
 }
 
-describe "schema 170-180 body and module reader boundaries" {
+describe "schema 170-181 body and module reader boundaries" {
     test "distinguishes targeted break and continue from untargeted jumps" {
         let string interner ← "(interner \"f\" \"i\")"
         let string tbl ← "(type-table (next-index-var 0) (unspecified-shape ~nil) (authored-bits 0) (authored-page-width ~f) (indices) (types (primitive int)))".replace("~", "#")

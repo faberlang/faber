@@ -735,6 +735,17 @@ impl TypeTable {
                 domain: Box::new(self.substitute_space_ref_witnesses(domain, space_witnesses)),
                 codomain: Box::new(self.substitute_space_ref_witnesses(codomain, space_witnesses)),
             },
+            SpaceRef::Binder {
+                op,
+                domain,
+                body,
+                span,
+            } => SpaceRef::Binder {
+                op: *op,
+                domain: Box::new(self.substitute_space_ref_witnesses(domain, space_witnesses)),
+                body: Box::new(self.substitute_space_ref_witnesses(body, space_witnesses)),
+                span: *span,
+            },
             SpaceRef::Binary { left, op, right } => SpaceRef::Binary {
                 left: Box::new(self.substitute_space_ref_witnesses(left, space_witnesses)),
                 op: *op,

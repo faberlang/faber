@@ -130,7 +130,8 @@ pub fn relation_operands(
             | SpaceRef::Refine { .. }
             | SpaceRef::Binary { .. }
             | SpaceRef::Mapping { .. }
-            | SpaceRef::Apply { .. } => Ok(None),
+            | SpaceRef::Apply { .. }
+            | SpaceRef::Binder { .. } => Ok(None),
         }
     }
     let Some((left, right)) = resolve(space, types, &mut FxHashSet::default(), 0)? else {
@@ -153,7 +154,8 @@ pub fn is_mapping_ref(space: &SpaceRef, types: &TypeTable) -> bool {
         SpaceRef::Refine { .. }
         | SpaceRef::Binary { .. }
         | SpaceRef::Relation { .. }
-        | SpaceRef::Apply { .. } => false,
+        | SpaceRef::Apply { .. }
+        | SpaceRef::Binder { .. } => false,
     }
 }
 
@@ -256,7 +258,8 @@ pub fn mapping_operands(
             SpaceRef::Refine { .. }
             | SpaceRef::Binary { .. }
             | SpaceRef::Relation { .. }
-            | SpaceRef::Apply { .. } => Ok(None),
+            | SpaceRef::Apply { .. }
+            | SpaceRef::Binder { .. } => Ok(None),
         }
     }
     let mut refinements = FxHashMap::default();
@@ -322,7 +325,7 @@ fn count_ref(
         return Ok(*cached);
     }
     let result = match space {
-        SpaceRef::Apply { .. } => Ok(None),
+        SpaceRef::Apply { .. } | SpaceRef::Binder { .. } => Ok(None),
         SpaceRef::Relation { left, right } => {
             count_relation(left, right, types, arena, active, overlay, memo, depth + 1)
         }
@@ -542,7 +545,10 @@ fn resolve_domain(
     }
     match space {
         SpaceRef::Named(id) => Ok(types.space_domain(*id).cloned()),
-        SpaceRef::Mapping { .. } | SpaceRef::Relation { .. } | SpaceRef::Apply { .. } => Ok(None),
+        SpaceRef::Mapping { .. }
+        | SpaceRef::Relation { .. }
+        | SpaceRef::Apply { .. }
+        | SpaceRef::Binder { .. } => Ok(None),
         SpaceRef::Specialize { base, args } => {
             let Some(domain) = resolve_domain(base, types, overlay, depth + 1)? else {
                 return Ok(None);
@@ -703,6 +709,31 @@ fn substitute_ref(
         return Err(MappingCountError::Recursion);
     }
     Ok(match space {
+        SpaceRef::Binder {
+            op,
+            domain,
+            body,
+            span,
+        } => SpaceRef::Binder {
+            op: *op,
+            domain: Box::new(substitute_ref(
+                domain,
+                types,
+                subst,
+                overlay,
+                visited,
+                depth + 1,
+            )?),
+            body: Box::new(substitute_ref(
+                body,
+                types,
+                subst,
+                overlay,
+                visited,
+                depth + 1,
+            )?),
+            span: *span,
+        },
         SpaceRef::Apply { base, span } => SpaceRef::Apply {
             base: Box::new(substitute_ref(
                 base,

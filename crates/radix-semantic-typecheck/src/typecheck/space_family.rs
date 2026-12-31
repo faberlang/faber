@@ -75,6 +75,11 @@ fn collect_apply_exprs_from_space(
             domain: left,
             codomain: right,
         }
+        | HirSpaceExprKind::Binder {
+            domain: left,
+            body: right,
+            ..
+        }
         | HirSpaceExprKind::Binary { left, right, .. }
         | HirSpaceExprKind::Relation { left, right } => {
             collect_apply_exprs_from_space(left, out);
@@ -109,9 +114,12 @@ fn space_ref_contains_def(space: &SpaceRef, target: DefId) -> bool {
         SpaceRef::Specialize { base, .. }
         | SpaceRef::Refine { base, .. }
         | SpaceRef::Apply { base, .. } => space_ref_contains_def(base, target),
-        SpaceRef::Mapping { domain, codomain } => {
-            space_ref_contains_def(domain, target) || space_ref_contains_def(codomain, target)
-        }
+        SpaceRef::Mapping { domain, codomain }
+        | SpaceRef::Binder {
+            domain,
+            body: codomain,
+            ..
+        } => space_ref_contains_def(domain, target) || space_ref_contains_def(codomain, target),
         SpaceRef::Binary { left, right, .. } | SpaceRef::Relation { left, right } => {
             space_ref_contains_def(left, target) || space_ref_contains_def(right, target)
         }
@@ -190,6 +198,27 @@ fn substitute_space_ref_witnesses(
         SpaceRef::Apply { base, span } => SpaceRef::Apply {
             base: Box::new(substitute_space_ref_witnesses(
                 base,
+                space_subst,
+                type_subst,
+                types,
+            )),
+            span: *span,
+        },
+        SpaceRef::Binder {
+            op,
+            domain,
+            body,
+            span,
+        } => SpaceRef::Binder {
+            op: *op,
+            domain: Box::new(substitute_space_ref_witnesses(
+                domain,
+                space_subst,
+                type_subst,
+                types,
+            )),
+            body: Box::new(substitute_space_ref_witnesses(
+                body,
                 space_subst,
                 type_subst,
                 types,
@@ -318,7 +347,12 @@ fn collect_apply_spans_in_type(
             SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => {
                 collect_in_space(base, out);
             }
-            SpaceRef::Mapping { domain, codomain } => {
+            SpaceRef::Mapping { domain, codomain }
+            | SpaceRef::Binder {
+                domain,
+                body: codomain,
+                ..
+            } => {
                 collect_in_space(domain, out);
                 collect_in_space(codomain, out);
             }

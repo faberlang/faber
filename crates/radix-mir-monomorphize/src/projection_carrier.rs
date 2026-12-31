@@ -453,6 +453,11 @@ fn collect_type_projection_symbols(
                         domain: left,
                         codomain: right,
                     }
+                    | SpaceRef::Binder {
+                        domain: left,
+                        body: right,
+                        ..
+                    }
                     | SpaceRef::Binary { left, right, .. }
                     | SpaceRef::Relation { left, right } => {
                         visit_space(types, interner, left, seen, out);
