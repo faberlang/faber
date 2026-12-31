@@ -44,19 +44,6 @@ fn json_value_literal_rejects_duplicate_keys_in_nested_object() {
     );
 }
 
-#[test]
-#[cfg(feature = "hir-faber")]
-fn json_value_literal_round_trips_through_faber_codegen() {
-    let source = "incipit {\n    sit _ d ← { \"a\": 1, \"b\": true }\n    nota d\n}";
-    let first = super::faber_emit("rt1.fab", source);
-    assert!(first.success(), "first compile failed: {:?}", first.diagnostics);
-    let Some(out) = first.output else {
-        panic!("expected faber output")
-    };
-    assert!(out.code.contains("{ \"a\": 1"), "expected JSON round-trip, got:\n{}", out.code);
-    assert!(out.code.contains("true"), "expected JSON true wire token, got:\n{}", out.code);
-}
-
 // ── JSON value → tabula<K,V> ascribe ──
 
 #[test]

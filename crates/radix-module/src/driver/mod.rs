@@ -127,10 +127,6 @@ pub use qualify::{
 };
 /// Output surface style policy (`Preserve`, `Canonical`, `Compact`) for Faber re-emission.
 pub use radix_codegen_shared::FormatStyle;
-#[cfg(all(test, feature = "hir-faber"))]
-pub(crate) use radix_format as faber_format;
-#[cfg(all(test, feature = "hir-faber"))]
-pub(crate) use radix_format::{FaberReemitResult, emit_from_analyzed, reemit_faber, reemit_faber_test_section};
 /// Kernel-lowering posture owned by `radix_types`.
 pub use radix_types::KernelLowering;
 pub(crate) use session::lexical_normalize_overlay_path;
@@ -4302,11 +4298,6 @@ mod device_entry_gate_tests;
 mod device_orphan_admission_tests;
 
 #[cfg(test)]
-#[cfg(feature = "hir-faber")]
-#[path = "locale_fanout_test.rs"]
-mod locale_fanout_tests;
-
-#[cfg(test)]
 #[cfg(feature = "device")]
 #[path = "backward_integration_test.rs"]
 mod backward_integration_tests;
@@ -4421,10 +4412,6 @@ mod bounded_octets_acquisition_tests;
 mod metal_coordinate_gate_tests;
 
 #[cfg(test)]
-#[path = "compile_analyzed_test.rs"]
-mod compile_analyzed_tests;
-
-#[cfg(test)]
 #[path = "codegen_analysis_test.rs"]
 mod codegen_analysis_tests;
 
@@ -4433,20 +4420,12 @@ mod codegen_analysis_tests;
 mod driver_behavior_tests;
 
 #[cfg(test)]
-#[path = "carried_reduce_refusal_test.rs"]
-mod carried_reduce_refusal_tests;
-
-#[cfg(test)]
 #[path = "portable_hir_test.rs"]
 mod portable_hir_tests;
 
 #[cfg(all(test, feature = "hir-fhir"))]
 #[path = "portable_hir_policy_test.rs"]
 mod portable_hir_policy_tests;
-
-#[cfg(test)]
-#[path = "faber_annotation_test.rs"]
-mod faber_annotation_tests;
 
 #[cfg(test)]
 #[path = "reference_regression_test.rs"]

@@ -833,7 +833,3 @@ fn qualify_provider_unit_for_target(
 #[cfg(test)]
 #[path = "qualify_test.rs"]
 mod tests;
-
-#[cfg(all(test, feature = "hir-fhir"))]
-#[path = "view_qualification_test.rs"]
-mod view_qualification_test;

@@ -30,7 +30,8 @@ fn is_pack_reserved(pack: &LocalePack, name: &str) -> bool {
         || pack.deprecated_type_spelling(name).is_some()
 }
 
-pub(crate) fn is_reserved_surface(
+#[doc(hidden)]
+pub fn is_reserved_surface(
     source_pack: Option<&LocalePack>,
     emit_pack: &LocalePack,
     name: &str,
@@ -86,7 +87,8 @@ fn allocate_probe_names<'a>(
 
 /// Distinct user-identifier spellings in `source` (encounter order, capped)
 /// that are plain identifiers in the source locale but keywords in `emit_pack`.
-pub(crate) fn candidates(
+#[doc(hidden)]
+pub fn candidates(
     session: &Session,
     name: &str,
     source: &str,
@@ -134,7 +136,8 @@ pub(crate) fn candidates(
 /// Rename every occurrence of each name in `rename_set` to a distinct fresh
 /// probe identifier absent from source identifiers and reserved surfaces,
 /// replacing only lexer `Ident` token spans in the source body.
-pub(crate) fn renamed_source(
+#[doc(hidden)]
+pub fn renamed_source(
     session: &Session,
     name: &str,
     source: &str,
@@ -197,7 +200,8 @@ pub(crate) fn renamed_source(
 /// returns true when re-emitting the (renamed) source into the target locale
 /// succeeds. Returns `None` when renaming all candidates does not fix the
 /// failure (not a keyword collision) or there are no candidates.
-pub(crate) fn attribute<F: FnMut(&str) -> bool>(
+#[doc(hidden)]
+pub fn attribute<F: FnMut(&str) -> bool>(
     session: &Session,
     name: &str,
     source: &str,

@@ -57,10 +57,6 @@ mod coverage_test;
 mod unix_leaf_gate_test;
 
 #[cfg(test)]
-#[path = "indexed_apud_emit_test.rs"]
-mod indexed_apud_emit_test;
-
-#[cfg(test)]
 #[path = "copy_into_emit_test.rs"]
 mod copy_into_emit_test;
 

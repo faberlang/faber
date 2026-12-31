@@ -43,37 +43,3 @@ fn assert_list_to_tensor_conversion_rust_emit(source: &str, must_contain: &[&str
 // ── tensor element width lattice ──
 
 // ── static ascription ──
-
-// ── roundtrip through faber codegen ──
-
-#[test]
-#[cfg(feature = "hir-faber")]
-fn conversion_glyph_form_roundtrips_through_faber_codegen() {
-    let source = r#"incipit {
-  sit _ n ← "22" ↦ signatus
-  nota n
-}"#;
-    let result = super::faber_emit("test.fab", source);
-
-    assert!(result.success());
-    let Some(output) = result.output else {
-        panic!("expected faber output");
-    };
-    assert!(output.code.contains("↦ signatus"));
-}
-
-#[test]
-#[cfg(feature = "hir-faber")]
-fn conversion_with_recovery_roundtrips_through_faber_codegen() {
-    let source = r#"incipit {
-  sit _ n ← "bad" ↦ signatus ⊥ 0
-  nota n
-}"#;
-    let result = super::faber_emit("test.fab", source);
-
-    assert!(result.success());
-    let Some(output) = result.output else {
-        panic!("expected faber output");
-    };
-    assert!(output.code.contains("↦ signatus ⊥ 0"));
-}

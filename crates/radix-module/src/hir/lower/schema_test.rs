@@ -147,24 +147,3 @@ fn schema_artifact_round_trip_preserves_ordered_metadata() {
     assert_eq!(decoded, original, "schema item must round-trip deterministically");
     assert_eq!(decoded.columns.len(), original.columns.len());
 }
-
-#[test]
-#[cfg(feature = "hir-faber")]
-fn canonical_reemits_schema_decl() {
-    // The HIR-backed emitter must preserve schema decls (no silent drop, no
-    // crash) so the schema surface still has a re-emit smoke.
-    let pack = crate::locale::latin_locale_pack();
-    let session = crate::driver::Session::new(
-        crate::driver::Config::default()
-            .with_latin_locale()
-            .with_resolved_locale_pack(pack.clone())
-            .with_dev_locale_root(),
-    );
-    let result = crate::driver::reemit_faber(&session, &pack, "schema_test.fab", PERSONA_BREVIS);
-    assert!(result.success(), "canonical emit failed: {:?}", result.diagnostics);
-    let code = result.output.expect("canonical output").code;
-    assert!(code.contains("schema PersonaBrevis"));
-    assert!(code.contains("columna signatus id"));
-    assert!(code.contains("nomen : plenum"));
-    assert!(code.contains("activa : statim"));
-}

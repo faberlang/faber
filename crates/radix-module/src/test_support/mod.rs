@@ -24,6 +24,8 @@ pub use loose_parts::generate_from_loose_parts;
 
 /// Thread-local library-home override for tests in `radix-module` and `radix-services`.
 #[doc(hidden)]
+pub use crate::import_resolve::in_tree_library_home;
+#[doc(hidden)]
 pub mod library_home_test_support {
     use std::cell::RefCell;
     use std::path::PathBuf;

@@ -18,9 +18,7 @@ mod console_migration_test;
 mod conversio_assign_backend_test;
 mod convert_test;
 mod deprecated_io_test;
-mod faber_render_trivia;
 mod fhir_explicit_size_roundtrip;
-mod fhir_locale_roundtrip;
 mod fhir_malformed;
 mod for_until_guard_test;
 mod frontmatter_signature_test;
@@ -55,20 +53,7 @@ mod intersection_map_test;
 mod apud_admission_clif_test;
 #[cfg(feature = "mir-clif")]
 mod targeted_control_clif_test;
-#[cfg(all(feature = "mir-clif", feature = "hir-faber"))]
-mod targeted_control_surface_test;
 mod value_ascii_clif_test;
 
 mod family_record_variant_clif_test;
 mod optional_nested_shared_clif_test;
-
-#[cfg(feature = "hir-faber")]
-mod common_style_test;
-#[cfg(feature = "hir-faber")]
-mod format_norma_invariants_test;
-#[cfg(feature = "hir-faber")]
-mod open_and_direct_call_test;
-#[cfg(feature = "hir-faber")]
-mod preserve_surface;
-#[cfg(feature = "hir-faber")]
-mod tacet_literal_roundtrip_test;

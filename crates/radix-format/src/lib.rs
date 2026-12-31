@@ -73,3 +73,6 @@ mod standalone_kernel_format_test;
 mod structured_point_axes_test;
 #[cfg(test)]
 mod text_bytes_view_test;
+
+#[cfg(test)]
+mod reemit_tests;

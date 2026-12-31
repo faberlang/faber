@@ -17,7 +17,12 @@ radix-syntax = { path = "../radix-syntax" }
 radix-types = { path = "../radix-types" }
 
 [dev-dependencies]
+faber = { path = "../faber", default-features = false, features = ["run", "hir-faber", "hir-fhir"] }
+radix-codegen-shared = { path = "../radix-codegen-shared" }
+radix-hir-faber = { path = "../radix-hir-faber" }
+radix-hir-fhir = { path = "../radix-hir-fhir" }
 radix-module = { path = "../radix-module", features = ["test-support"] }
+radix-program-mir = { path = "../radix-program-mir" }
 tempfile = "3"
 toml = "1.1.2"
 

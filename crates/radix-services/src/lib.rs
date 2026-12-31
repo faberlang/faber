@@ -171,3 +171,6 @@ mod tests;
 #[cfg(test)]
 #[path = "route_check_test.rs"]
 mod route_check_test;
+
+#[cfg(test)]
+mod module_service_tests;

@@ -67,7 +67,6 @@ toml = "1.1.2"
 tempfile = { version = "3", optional = true }
 
 [dev-dependencies]
-radix-format = { path = "../radix-format" }
 radix-services = { path = "../radix-services" }
 radix-semantic = { path = "../radix-semantic", features = ["test-support"] }
 radix-kir-lower = { path = "../radix-kir-lower" }

@@ -6,7 +6,7 @@
 //! identically to the single-crate layout.
 
 use crate::analyze::{AnalyzedProgramNode, ModuleGraph, ModuleId};
-use radix_module::diagnostics::Diagnostic;
+use radix_module::diagnostics::{Diagnostic, DiagnosticId};
 use radix_module::driver::{AnalyzedModule, Config};
 use radix_program_core::discovery::PackageSpec;
 use radix_program_core::library::{LibraryInterfaceCache, LibraryResolver};
@@ -46,10 +46,33 @@ pub fn install_deferred_module_evaluator(evaluator: DeferredModuleEvaluator) {
     DEFERRED_EVALUATOR.get_or_init(|| evaluator);
 }
 
-/// Invoke the installed deferred `comptime` evaluator, or succeed as a no-op if none is installed.
+fn evaluate_with_slot(
+    slot: &OnceLock<DeferredModuleEvaluator>,
+    link: &DeferredLink<'_>,
+    module: &ModuleId,
+    analysis: &mut AnalyzedModule,
+    anchor_path: &Path,
+    source: &str,
+    library_cache: &mut LibraryInterfaceCache,
+) -> Result<(), Vec<Diagnostic>> {
+    match slot.get() {
+        Some(evaluator) => evaluator(link, module, analysis, anchor_path, source, library_cache),
+        None => Err(vec![
+            Diagnostic::from_id_bridged_with_message(
+                DiagnosticId::PackageBuildFailed,
+                "deferred compile-time evaluation requires a registered MIR evaluator",
+            )
+            .with_file(anchor_path.display().to_string())
+            .with_arg("issue", "deferred_comptime_evaluator_unregistered"),
+        ]),
+    }
+}
+
+/// Invoke the installed deferred `comptime` evaluator, failing closed if none is installed.
 ///
 /// # Errors
-/// Propagates diagnostics from the installed package MIR deferred evaluator.
+/// Returns a fail-closed diagnostic when no evaluator has been registered, or propagates
+/// diagnostics from the installed package MIR deferred evaluator.
 pub fn evaluate_deferred_module(
     link: &DeferredLink<'_>,
     module: &ModuleId,
@@ -58,8 +81,17 @@ pub fn evaluate_deferred_module(
     source: &str,
     library_cache: &mut LibraryInterfaceCache,
 ) -> Result<(), Vec<Diagnostic>> {
-    match DEFERRED_EVALUATOR.get() {
-        Some(evaluator) => evaluator(link, module, analysis, anchor_path, source, library_cache),
-        None => Ok(()),
-    }
+    evaluate_with_slot(
+        &DEFERRED_EVALUATOR,
+        link,
+        module,
+        analysis,
+        anchor_path,
+        source,
+        library_cache,
+    )
 }
+
+#[cfg(test)]
+#[path = "deferred_comptime_test.rs"]
+mod tests;

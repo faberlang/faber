@@ -1168,8 +1168,8 @@ fn merge_extra_contract(target: &mut ModuleImportContract, extra: &ModuleImportC
     target.is_test_section |= extra.is_test_section || extra.self_test_import.is_some();
 }
 
-#[cfg(test)]
-pub(crate) fn revalidate_emitted_output(
+#[doc(hidden)]
+pub fn revalidate_emitted_output(
     session: &Session,
     name: &str,
     emitted: &str,

@@ -1615,34 +1615,6 @@ main {
             .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
-
-    // The reported symptom was `faber format`, whose checked re-emission uses
-    // the discovery-built contract: the same import must stay warning-free there.
-    let config = english_config();
-    let pack = config.locale_pack.clone().expect("English pack");
-    let session = crate::driver::Session::new(config);
-    let reemit = crate::driver::faber_format::reemit_faber(&session, &pack, &app.display().to_string(), &source);
-    assert!(
-        reemit.success(),
-        "format re-emission must succeed: {:?}",
-        reemit
-            .diagnostics
-            .iter()
-            .map(|d| (d.diagnostic_id, d.args.clone()))
-            .collect::<Vec<_>>()
-    );
-    assert!(
-        !reemit
-            .diagnostics
-            .iter()
-            .any(|d| d.diagnostic_id == Some(DiagnosticId::FileInterfaceExportSkipped)),
-        "format re-emission must not skip exit_process: {:?}",
-        reemit
-            .diagnostics
-            .iter()
-            .map(|d| (d.diagnostic_id, d.args.clone()))
-            .collect::<Vec<_>>()
-    );
 }
 
 /// gradus S1 regression: a public callable whose signature references an
@@ -5531,73 +5503,7 @@ main {
 }
 
 #[test]
-fn local_sibling_namespace_and_selective_class_import_unifies_without_w0027() {
-    let (_td, dir) = temp_dir("sibling-class-export-149");
-    let schema = dir.join("schema.fab");
-    let worker = dir.join("worker.fab");
-    let main = dir.join("main.fab");
-    fs::write(
-        &schema,
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nclass Item {\n    let string name\n}\n\n@ public\nfn make_item(string n) → Item {\n    return Item { name ← n }\n}\n",
-    )
-    .expect("write schema");
-    fs::write(
-        &worker,
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./schema\" let schema\nimport from \"./schema\" let { Item }\n\n@ public\nfn run() → string {\n    let Item it ← schema.make_item(\"alpha\")\n    return it.name\n}\n",
-    )
-    .expect("write worker");
-    let main_src = "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./worker\" let worker\n\nmain {\n    assert worker.run() ≡ \"alpha\"\n}\n";
-    fs::write(&main, main_src).expect("write main");
-
-    let result = crate::services::check_diagnostics_for_source(&main.display().to_string(), main_src, false);
-    assert!(
-        result.success,
-        "main importing worker with namespace+selective sibling class import must succeed: {:?}",
-        result
-            .diagnostics
-            .iter()
-            .map(|d| (d.diagnostic_id, d.args.clone()))
-            .collect::<Vec<_>>()
-    );
-    assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|d| d.diagnostic_id == Some(DiagnosticId::FileInterfaceExportSkipped)),
-        "must not emit W0027: {:?}",
-        result.diagnostics
-    );
-
-    let hir = crate::services::emit_portable_hir_document(
-        &crate::driver::Config::default(),
-        &main.display().to_string(),
-        main_src,
-    );
-    assert!(
-        hir.is_ok(),
-        "emit_portable_hir_document must succeed for carried sibling class providers: {:?}",
-        hir.err()
-    );
-}
-
-#[test]
-fn deprecated_io_single_file_hir_accepts_faber_alias_in_norma_console() {
-    let (_td, dir) = temp_dir("deprecated-io-faber-alias");
-    let main = dir.join("main.fab");
-    let main_src = "print \"Salve, munde!\"\n";
-    fs::write(&main, main_src).expect("write main");
-
-    let config = crate::driver::Config::default()
-        .with_dev_locale_root()
-        .with_locale_pack(en_locale_pack());
-    let prepared =
-        crate::services::try_prepare_executable_hir_artifact(&config, &main.display().to_string(), main_src, true);
-    assert!(
-        prepared.is_ok(),
-        "deprecated print must prepare executable HIR with faber:* imports in Norma console: {:?}",
-        prepared.err()
-    );
-
+fn faber_sink_import_target_canonicalizes_to_norma_sink() {
     let canonical = super::import_target_identity("faber:sink", None).expect("faber:sink identity");
     assert_eq!(canonical.provider, "norma");
     assert_eq!(canonical.module_path, vec!["sink".to_owned()]);

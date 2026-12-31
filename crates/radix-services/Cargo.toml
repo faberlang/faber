@@ -29,9 +29,11 @@ toml = "1.1.2"
 
 [dev-dependencies]
 faber = { path = "../faber", default-features = false, features = ["run", "hir-faber", "hir-fhir"] }
+radix-codegen-shared = { path = "../radix-codegen-shared" }
 radix-format = { path = "../radix-format" }
 radix-module = { path = "../radix-module", features = ["test-support"] }
 radix-sexp = { workspace = true }
+radix-target = { path = "../radix-target" }
 tempfile = "3"
 
 [features]

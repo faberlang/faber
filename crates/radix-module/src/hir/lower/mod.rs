@@ -35,13 +35,13 @@ mod annotation_test;
 mod generic_call_test;
 
 #[cfg(test)]
-#[path = "schema_test.rs"]
-mod schema_test;
-
-#[cfg(test)]
 #[path = "mod_test.rs"]
 mod tests;
 
 #[cfg(test)]
 #[path = "instans_type_test.rs"]
 mod instans_type_tests;
+
+#[cfg(test)]
+#[path = "schema_test.rs"]
+mod schema_tests;

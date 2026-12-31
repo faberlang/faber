@@ -77,10 +77,6 @@ mod word_literal_equality_test;
 mod policy_float_store_test;
 
 #[cfg(test)]
-#[path = "via_hint_test.rs"]
-mod via_hint_test;
-
-#[cfg(test)]
 #[path = "inf_type_test.rs"]
 mod inf_type_test;
 
