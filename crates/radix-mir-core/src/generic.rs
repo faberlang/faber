@@ -80,6 +80,13 @@ pub type MirShapeBindings = FxHashMap<Symbol, IndexId>;
 /// formal `via` parameter symbol to its bound canonical policy word symbol.
 pub type MirPolicyBindings = FxHashMap<Symbol, Symbol>;
 
+/// Space-witness bindings parallel to [`MirGenericBindings`], mapping each
+/// formal `space T` parameter `DefId` to its originating [`radix_types::SpaceRef`].
+/// Kept separate from `MirGenericBindings` (which carries `point P` and ordinary
+/// type parameters) and `MirShapeBindings` (which carries `size N` terms) so
+/// domain witnesses, point types, and sizes can never be conflated.
+pub type MirSpaceBindings = FxHashMap<radix_types::DefId, radix_types::SpaceRef>;
+
 struct WitnessEnv<'a> {
     generic: &'a mut MirGenericBindings,
     shape: &'a mut MirShapeBindings,
@@ -90,6 +97,7 @@ struct InstantiateEnv<'a> {
     generic: &'a MirGenericBindings,
     shape: &'a MirShapeBindings,
     policy: Option<&'a MirPolicyBindings>,
+    space: Option<&'a MirSpaceBindings>,
 }
 
 /// Substitution failure for a caller to report or, for missing metadata, explicitly defer.
@@ -1238,6 +1246,7 @@ pub fn instantiate_existing_generic_type_with_index(
         generic: generic_bindings,
         shape: shape_bindings,
         policy: None,
+        space: None,
     };
     let instantiated = instantiate_type_id(&mut walk, ty.semantic_id(), &env, span, index)?;
     Ok(MirType::semantic(instantiated))
@@ -1261,6 +1270,33 @@ pub fn instantiate_existing_generic_type_with_policies(
         generic: generic_bindings,
         shape: shape_bindings,
         policy: Some(policy_bindings),
+        space: None,
+    };
+    let instantiated = instantiate_type_id(&mut walk, ty.semantic_id(), &env, span, index)?;
+    Ok(MirType::semantic(instantiated))
+}
+
+/// Read-only instantiation that substitutes `point P` / type parameters, `size N`
+/// terms, and `space T` domain witnesses independently, retaining each witness's
+/// originating [`radix_types::SpaceRef`].
+///
+/// # Errors
+/// Returns [`MirGenericError`] at `span` for an unbound type parameter or missing metadata.
+pub fn instantiate_existing_generic_type_with_space_witnesses(
+    types: &TypeTable,
+    ty: MirType,
+    generic_bindings: &MirGenericBindings,
+    shape_bindings: &MirShapeBindings,
+    space_bindings: &MirSpaceBindings,
+    span: Span,
+    index: &ExistingTypeIndex,
+) -> Result<MirType, MirGenericError> {
+    let mut walk = types;
+    let env = InstantiateEnv {
+        generic: generic_bindings,
+        shape: shape_bindings,
+        policy: None,
+        space: Some(space_bindings),
     };
     let instantiated = instantiate_type_id(&mut walk, ty.semantic_id(), &env, span, index)?;
     Ok(MirType::semantic(instantiated))
@@ -1329,6 +1365,7 @@ pub fn instantiate_generic_type_with_shapes_with_index(
         generic: generic_bindings,
         shape: shape_bindings,
         policy: None,
+        space: None,
     };
     let instantiated = instantiate_type_id(types, ty.semantic_id(), &env, span, index)?;
     Ok(MirType::semantic(instantiated))
@@ -1351,6 +1388,32 @@ pub fn instantiate_generic_type_with_policies(
         generic: generic_bindings,
         shape: shape_bindings,
         policy: Some(policy_bindings),
+        space: None,
+    };
+    let instantiated = instantiate_type_id(types, ty.semantic_id(), &env, span, index)?;
+    Ok(MirType::semantic(instantiated))
+}
+
+/// Mutable instantiation that substitutes `point P` / type parameters, `size N`
+/// terms, and `space T` domain witnesses independently, retaining each witness's
+/// originating [`radix_types::SpaceRef`].
+///
+/// # Errors
+/// Returns [`MirGenericError`] at `span` for an unbound type parameter.
+pub fn instantiate_generic_type_with_space_witnesses(
+    types: &mut TypeTable,
+    ty: MirType,
+    generic_bindings: &MirGenericBindings,
+    shape_bindings: &MirShapeBindings,
+    space_bindings: &MirSpaceBindings,
+    span: Span,
+    index: &ExistingTypeIndex,
+) -> Result<MirType, MirGenericError> {
+    let env = InstantiateEnv {
+        generic: generic_bindings,
+        shape: shape_bindings,
+        policy: None,
+        space: Some(space_bindings),
     };
     let instantiated = instantiate_type_id(types, ty.semantic_id(), &env, span, index)?;
     Ok(MirType::semantic(instantiated))
@@ -1888,9 +1951,11 @@ fn instantiate_type_id<W: InstantiateWalk>(
                 index: &ExistingTypeIndex,
             ) -> Result<radix_types::SpaceRef, MirGenericError> {
                 match space {
-                    radix_types::SpaceRef::Named(def_id) => {
-                        Ok(radix_types::SpaceRef::Named(*def_id))
-                    }
+                    radix_types::SpaceRef::Named(def_id) => Ok(env
+                        .space
+                        .and_then(|map| map.get(def_id))
+                        .cloned()
+                        .unwrap_or(radix_types::SpaceRef::Named(*def_id))),
                     radix_types::SpaceRef::Specialize { base, args } => {
                         let base = instantiate_space(types, base, env, span, index)?;
                         let args = args
@@ -1974,6 +2039,15 @@ fn instantiate_type_id<W: InstantiateWalk>(
             };
             resolve_type(types, &result, span, index)
         }
+        Type::Space(def_id) => {
+            if let Some(radix_types::SpaceRef::Named(target)) =
+                env.space.and_then(|map| map.get(&def_id))
+            {
+                resolve_type(types, &Type::Space(*target), span, index)
+            } else {
+                Ok(ty)
+            }
+        }
         Type::Rational
         | Type::Primitive(_)
         | Type::TensorEdgePolicy(_)
@@ -1989,7 +2063,6 @@ fn instantiate_type_id<W: InstantiateWalk>(
         | Type::Struct(_)
         | Type::Enum(_)
         | Type::Interface(_)
-        | Type::Space(_)
         | Type::Infer(_)
         | Type::InferUnion(_)
         | Type::MarkerHole { .. }

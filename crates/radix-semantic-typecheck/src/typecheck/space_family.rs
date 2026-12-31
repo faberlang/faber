@@ -384,7 +384,16 @@ impl TypeChecker<'_> {
             if !final_pass && !self.space_expr_bases_ready_in(&derived, local_spaces) {
                 return false;
             }
-            if let Some(spec) = self.resolve_family_spec_from_hir(&derived, space_span) {
+            let enclosing_point_params: FxHashSet<Symbol> = space
+                .type_params
+                .iter()
+                .zip(&space.witness_kinds)
+                .filter(|(_, kind)| matches!(kind, Some(SpaceParamKind::Point)))
+                .map(|(param, _)| param.name)
+                .collect();
+            if let Some(spec) =
+                self.resolve_family_spec_from_hir(&derived, space_span, &enclosing_point_params)
+            {
                 self.types.register_space_family(space_def_id, spec);
             }
             return true;
@@ -482,16 +491,20 @@ impl TypeChecker<'_> {
         &mut self,
         expr: &HirSpaceExpr,
         span: Span,
+        enclosing_point_params: &FxHashSet<Symbol>,
     ) -> Option<SpaceFamilySpec> {
         match &expr.kind {
             HirSpaceExprKind::Named {
                 def_id: Some(def_id),
                 ..
             } => self.types.space_family(*def_id).cloned(),
-            HirSpaceExprKind::Paren(inner) => self.resolve_family_spec_from_hir(inner, span),
+            HirSpaceExprKind::Paren(inner) => {
+                self.resolve_family_spec_from_hir(inner, span, enclosing_point_params)
+            }
             HirSpaceExprKind::Specialize { base, args } => {
-                let base_spec = self.resolve_family_spec_from_hir(base, span)?;
-                self.specialize_family_spec(&base_spec, args, expr.span)
+                let base_spec =
+                    self.resolve_family_spec_from_hir(base, span, enclosing_point_params)?;
+                self.specialize_family_spec(&base_spec, args, expr.span, enclosing_point_params)
             }
             _ => None,
         }
@@ -502,11 +515,12 @@ impl TypeChecker<'_> {
         space: &SpaceRef,
         span: Span,
     ) -> Option<SpaceFamilySpec> {
+        let empty = FxHashSet::default();
         match space {
             SpaceRef::Named(def_id) => self.types.space_family(*def_id).cloned(),
             SpaceRef::Specialize { base, args } => {
                 let base_spec = self.resolve_family_spec_from_ref(base, span)?;
-                self.specialize_family_spec(&base_spec, args, span)
+                self.specialize_family_spec(&base_spec, args, span, &empty)
             }
             _ => None,
         }
@@ -517,6 +531,7 @@ impl TypeChecker<'_> {
         base: &SpaceFamilySpec,
         args: &[AppliedArg],
         span: Span,
+        enclosing_point_params: &FxHashSet<Symbol>,
     ) -> Option<SpaceFamilySpec> {
         if base.params.len() != args.len() {
             self.error_id(
@@ -548,8 +563,19 @@ impl TypeChecker<'_> {
                     }
                 }
                 (Some(SpaceParamKind::Point), _, AppliedArg::Type(ty)) => {
-                    match self.types.get(*ty) {
+                    let mut peeled = *ty;
+                    let mut seen = FxHashSet::default();
+                    while seen.insert(peeled) {
+                        match self.types.get(peeled) {
+                            Type::Alias(_, inner) => peeled = *inner,
+                            _ => break,
+                        }
+                    }
+                    match self.types.get(peeled) {
                         Type::Point(_) => {
+                            type_subst.insert(param.name, peeled);
+                        }
+                        Type::Param(sym) if enclosing_point_params.contains(sym) => {
                             type_subst.insert(param.name, *ty);
                         }
                         _ => {

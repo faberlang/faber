@@ -86,6 +86,70 @@ impl SpaceRef {
             }
         }
     }
+    /// Whether this reference mentions any `space` witness parameter in `witnesses`.
+    #[must_use]
+    pub fn contains_witness(&self, witnesses: &FxHashSet<DefId>) -> bool {
+        if witnesses.is_empty() {
+            return false;
+        }
+        match self {
+            Self::Named(def_id) => witnesses.contains(def_id),
+            Self::Specialize { base, .. }
+            | Self::Refine { base, .. }
+            | Self::Apply { base, .. } => base.contains_witness(witnesses),
+            Self::Mapping {
+                domain: left,
+                codomain: right,
+            }
+            | Self::Binary { left, right, .. }
+            | Self::Relation { left, right } => {
+                left.contains_witness(witnesses) || right.contains_witness(witnesses)
+            }
+        }
+    }
+
+    /// Substitute `space` witness parameters (`DefId -> SpaceRef`), retaining the
+    /// originating space reference structure. Does not touch `Type::Param` or
+    /// `IndexId` slots; use [`TypeTable::substitute_space_ref_witnesses`] when
+    /// nested `Specialize` type arguments must also be rewritten.
+    #[must_use]
+    pub fn substitute_witnesses(&self, witnesses: &FxHashMap<DefId, Self>) -> Self {
+        if witnesses.is_empty() {
+            return self.clone();
+        }
+        match self {
+            Self::Named(def_id) => witnesses
+                .get(def_id)
+                .cloned()
+                .unwrap_or_else(|| Self::Named(*def_id)),
+            Self::Specialize { base, args } => Self::Specialize {
+                base: Box::new(base.substitute_witnesses(witnesses)),
+                args: args.clone(),
+            },
+            Self::Refine { base, span } => Self::Refine {
+                base: Box::new(base.substitute_witnesses(witnesses)),
+                span: *span,
+            },
+            Self::Apply { base, span } => Self::Apply {
+                base: Box::new(base.substitute_witnesses(witnesses)),
+                span: *span,
+            },
+            Self::Mapping { domain, codomain } => Self::Mapping {
+                domain: Box::new(domain.substitute_witnesses(witnesses)),
+                codomain: Box::new(codomain.substitute_witnesses(witnesses)),
+            },
+            Self::Binary { left, op, right } => Self::Binary {
+                left: Box::new(left.substitute_witnesses(witnesses)),
+                op: *op,
+                right: Box::new(right.substitute_witnesses(witnesses)),
+            },
+            Self::Relation { left, right } => Self::Relation {
+                left: Box::new(left.substitute_witnesses(witnesses)),
+                right: Box::new(right.substitute_witnesses(witnesses)),
+            },
+        }
+    }
+
     /// Check whether every `TypeId` and `IndexId` embedded in this space reference is in bounds.
     #[must_use]
     pub fn refs_in_bounds(&self, types_len: usize, indices_len: usize) -> bool {

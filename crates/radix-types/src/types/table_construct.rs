@@ -687,6 +687,125 @@ impl TypeTable {
         self.intern(Type::Point(space))
     }
 
+    /// Substitute `space` witness parameters inside a [`SpaceRef`], rewriting
+    /// nested `Specialize` domain witnesses (`Type::Space`) and `Type::Point`
+    /// arguments while leaving `Type::Param` and `IndexId` slots untouched.
+    pub fn substitute_space_ref_witnesses(
+        &mut self,
+        space: &SpaceRef,
+        space_witnesses: &FxHashMap<DefId, SpaceRef>,
+    ) -> SpaceRef {
+        if space_witnesses.is_empty() {
+            return space.clone();
+        }
+        match space {
+            SpaceRef::Named(def_id) => space_witnesses
+                .get(def_id)
+                .cloned()
+                .unwrap_or_else(|| SpaceRef::Named(*def_id)),
+            SpaceRef::Specialize { base, args } => {
+                let base = self.substitute_space_ref_witnesses(base, space_witnesses);
+                let args = args
+                    .iter()
+                    .map(|arg| match *arg {
+                        AppliedArg::Type(ty) => {
+                            AppliedArg::Type(self.substitute_space_family_type(
+                                ty,
+                                space_witnesses,
+                                &FxHashMap::default(),
+                            ))
+                        }
+                        other => other,
+                    })
+                    .collect();
+                SpaceRef::Specialize {
+                    base: Box::new(base),
+                    args,
+                }
+            }
+            SpaceRef::Refine { base, span } => SpaceRef::Refine {
+                base: Box::new(self.substitute_space_ref_witnesses(base, space_witnesses)),
+                span: *span,
+            },
+            SpaceRef::Apply { base, span } => SpaceRef::Apply {
+                base: Box::new(self.substitute_space_ref_witnesses(base, space_witnesses)),
+                span: *span,
+            },
+            SpaceRef::Mapping { domain, codomain } => SpaceRef::Mapping {
+                domain: Box::new(self.substitute_space_ref_witnesses(domain, space_witnesses)),
+                codomain: Box::new(self.substitute_space_ref_witnesses(codomain, space_witnesses)),
+            },
+            SpaceRef::Binary { left, op, right } => SpaceRef::Binary {
+                left: Box::new(self.substitute_space_ref_witnesses(left, space_witnesses)),
+                op: *op,
+                right: Box::new(self.substitute_space_ref_witnesses(right, space_witnesses)),
+            },
+            SpaceRef::Relation { left, right } => SpaceRef::Relation {
+                left: Box::new(self.substitute_space_ref_witnesses(left, space_witnesses)),
+                right: Box::new(self.substitute_space_ref_witnesses(right, space_witnesses)),
+            },
+        }
+    }
+
+    /// Substitute `space` witnesses (`DefId -> SpaceRef`) and `point` type
+    /// parameters (`LexSymbol -> TypeId`) independently without introducing
+    /// implicit links between the two parameter kinds.
+    pub fn substitute_space_family_type(
+        &mut self,
+        ty: TypeId,
+        space_witnesses: &FxHashMap<DefId, SpaceRef>,
+        point_witnesses: &FxHashMap<LexSymbol, TypeId>,
+    ) -> TypeId {
+        match self.get(ty).clone() {
+            Type::Param(sym) => point_witnesses.get(&sym).copied().unwrap_or(ty),
+            Type::Space(def_id) => match space_witnesses.get(&def_id) {
+                Some(SpaceRef::Named(target)) => self.space(*target),
+                _ => ty,
+            },
+            Type::Point(space) => {
+                let space = self.substitute_space_ref_witnesses(&space, space_witnesses);
+                self.point(space)
+            }
+            Type::Field {
+                domain,
+                element,
+                layout,
+            } => {
+                let domain = self.substitute_space_ref_witnesses(&domain, space_witnesses);
+                let element =
+                    self.substitute_space_family_type(element, space_witnesses, point_witnesses);
+                self.intern(Type::Field {
+                    domain,
+                    element,
+                    layout,
+                })
+            }
+            Type::Ref(mode, inner) => {
+                let inner =
+                    self.substitute_space_family_type(inner, space_witnesses, point_witnesses);
+                self.intern(Type::Ref(mode, inner))
+            }
+            Type::Option(inner) => {
+                let inner =
+                    self.substitute_space_family_type(inner, space_witnesses, point_witnesses);
+                self.option(inner)
+            }
+            Type::Tuple(members) => {
+                let members = members
+                    .into_iter()
+                    .map(|m| self.substitute_space_family_type(m, space_witnesses, point_witnesses))
+                    .collect();
+                self.intern(Type::Tuple(members))
+            }
+            Type::Array(inner) => {
+                let inner =
+                    self.substitute_space_family_type(inner, space_witnesses, point_witnesses);
+                self.intern(Type::Array(inner))
+            }
+            _ => ty,
+        }
+    }
+
     /// Structural equality for computational space references inside [`Type::Point`].
     #[must_use]
     pub fn space_refs_equal(&self, a: &SpaceRef, b: &SpaceRef) -> bool {

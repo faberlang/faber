@@ -926,6 +926,8 @@ pub struct LocaleWordTables {
 /// Semantic metadata retained for one computational space (`spatium`) declaration.
 #[derive(Debug, Clone, Default)]
 pub struct SpaceMetadata {
+    /// Declared witness kinds parallel to the space's `type_params`.
+    pub witness_kinds: Vec<Option<radix_syntax::SpaceParamKind>>,
     /// Declared axes in declaration order (`(DefId, Name)`), empty for derived spaces.
     pub axes: Vec<(DefId, LexSymbol)>,
     /// Fast lookup from axis name to its resolved `DefId`.
@@ -965,4 +967,7 @@ pub struct AnalysisSideTables {
     pub shadowed_builtins: FxHashMap<radix_syntax::NodeId, DefId>,
     pub tuple_element_labels: FxHashMap<DefId, Vec<Option<LexSymbol>>>,
     pub subject_member_sets: FxHashMap<DefId, Vec<String>>,
+    /// Generic `point P` type-parameter declarations, kept distinct from ordinary
+    /// type parameters, numeric generics, and `space T` domain witnesses.
+    pub point_type_params: FxHashSet<DefId>,
 }

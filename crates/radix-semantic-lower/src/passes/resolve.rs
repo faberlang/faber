@@ -611,6 +611,7 @@ pub fn lowering_diagnostic_id(issue: &'static str) -> radix_diagnostics::Diagnos
     use radix_diagnostics::DiagnosticId;
     match issue {
         "ascii_format_hint_not_capacity" => DiagnosticId::SemanticAsciiFormatHintNotCapacity,
+        "generic_argument_kind_mismatch" => DiagnosticId::GenericArgumentKindMismatch,
         "atomic_arity" => DiagnosticId::SemanticAtomicArity,
         "atomic_element" => DiagnosticId::SemanticAtomicElement,
         "atomic_incomplete" => DiagnosticId::SemanticAtomicIncomplete,

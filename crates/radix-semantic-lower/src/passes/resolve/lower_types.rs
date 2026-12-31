@@ -639,6 +639,17 @@ fn lower_type_expr_with_context(
     apply_type_modifiers(base_ty, ty, allow_scalar_ref_mut, types)
 }
 
+fn peel_alias_readonly(types: &TypeTable, mut ty: TypeId) -> TypeId {
+    let mut seen = handroll::FxHashSet::default();
+    while seen.insert(ty) {
+        match types.get(ty) {
+            Type::Alias(_, inner) => ty = *inner,
+            _ => break,
+        }
+    }
+    ty
+}
+
 fn lower_space_expr_to_ref(
     space: &radix_syntax::SpaceExpr,
     resolver: &Resolver,
@@ -690,15 +701,65 @@ fn lower_space_expr_to_ref(
             let Some(base_ref) = lower_space_expr_to_ref(base, resolver, interner, types)? else {
                 return Ok(None);
             };
+            let witness_kinds = match &base_ref {
+                radix_types::SpaceRef::Named(def_id) => resolver.space_witness_kinds(*def_id),
+                _ => None,
+            };
             let lowered_args = args
                 .iter()
-                .map(|arg| {
-                    if let Some(path) = arg.bare_path()
-                        && let Some(def_id) = resolver.resolve_space_path_def_id(path)
-                    {
-                        return Ok(radix_types::AppliedArg::Type(types.space(def_id)));
+                .enumerate()
+                .map(|(index, arg)| {
+                    let expected = witness_kinds.and_then(|kinds| kinds.get(index).copied().flatten());
+                    match expected {
+                        Some(radix_syntax::SpaceParamKind::Space) => {
+                            let Some(path) = arg.bare_path() else {
+                                return Err(TypeLowerError::Issue(
+                                    "generic_argument_kind_mismatch",
+                                ));
+                            };
+                            let Some(def_id) = resolver.resolve_space_path_def_id(path) else {
+                                return Err(TypeLowerError::Issue(
+                                    "generic_argument_kind_mismatch",
+                                ));
+                            };
+                            Ok(radix_types::AppliedArg::Type(types.space(def_id)))
+                        }
+                        Some(radix_syntax::SpaceParamKind::Point) => {
+                            if let Some(path) = arg.bare_path()
+                                && resolver.resolve_space_path_def_id(path).is_some()
+                            {
+                                return Err(TypeLowerError::Issue(
+                                    "generic_argument_kind_mismatch",
+                                ));
+                            }
+                            let lowered =
+                                super::named_types::lower_applied_arg(arg, resolver, interner, types)?;
+                            let radix_types::AppliedArg::Type(ty) = lowered else {
+                                return Err(TypeLowerError::Issue(
+                                    "generic_argument_kind_mismatch",
+                                ));
+                            };
+                            let peeled = peel_alias_readonly(types, ty);
+                            let valid = matches!(types.get(peeled), Type::Point(_))
+                                || matches!(types.get(peeled), Type::Param(sym)
+                                    if resolver.lookup_type(*sym).is_some_and(|id| resolver.is_point_type_param(id)));
+                            if !valid {
+                                return Err(TypeLowerError::Issue(
+                                    "generic_argument_kind_mismatch",
+                                ));
+                            }
+                            Ok(radix_types::AppliedArg::Type(ty))
+                        }
+                        None => {
+                            if witness_kinds.is_none()
+                                && let Some(path) = arg.bare_path()
+                                && let Some(def_id) = resolver.resolve_space_path_def_id(path)
+                            {
+                                return Ok(radix_types::AppliedArg::Type(types.space(def_id)));
+                            }
+                            super::named_types::lower_applied_arg(arg, resolver, interner, types)
+                        }
                     }
-                    super::named_types::lower_applied_arg(arg, resolver, interner, types)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Some(radix_types::SpaceRef::Specialize {

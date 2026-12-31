@@ -315,6 +315,9 @@ pub struct Lowerer<'a> {
     /// Lexical generic-parameter names visible while lowering signatures.
     type_param_scopes: Vec<FxHashMap<Symbol, (radix_hir::DefId, GenericParamKind)>>,
 
+    /// Space/point witness kinds parallel to `type_param_scopes` for `spatium` declarations.
+    space_param_kind_scopes: Vec<FxHashMap<Symbol, radix_syntax::SpaceParamKind>>,
+
     /// Current self type for lowering `ego` inside methods; `None` outside that
     /// context makes an `ego` reference a lowering error.
     current_ego_struct: Option<radix_hir::DefId>,
@@ -457,6 +460,7 @@ impl<'a> Lowerer<'a> {
             figura_lift_nesting: 0,
             signature_type_nesting: 0,
             type_param_scopes: Vec::new(),
+            space_param_kind_scopes: Vec::new(),
             current_ego_struct: None,
             allow_bare_generic_construction: false,
             kernel_glob_imports: FxHashMap::default(),
@@ -554,11 +558,55 @@ impl<'a> Lowerer<'a> {
             layer.insert(name, (def_id, kind));
         }
         self.type_param_scopes.push(layer);
+        self.space_param_kind_scopes.push(FxHashMap::default());
+    }
+
+    /// Enter a lexical scope of generic parameters that may carry `space`/`point` witness kinds.
+    pub(super) fn push_type_params_with_space_kinds(
+        &mut self,
+        params: impl IntoIterator<
+            Item = (
+                radix_hir::DefId,
+                Symbol,
+                GenericParamKind,
+                Option<radix_syntax::SpaceParamKind>,
+            ),
+        >,
+    ) {
+        let mut layer = FxHashMap::default();
+        let mut space_layer = FxHashMap::default();
+        for (def_id, name, kind, space_kind) in params {
+            layer.insert(name, (def_id, kind));
+            if let Some(space_kind) = space_kind {
+                space_layer.insert(name, space_kind);
+            }
+        }
+        self.type_param_scopes.push(layer);
+        self.space_param_kind_scopes.push(space_layer);
     }
 
     /// Leave the innermost type-parameter scope; an empty stack is a no-op.
     pub(super) fn pop_type_params(&mut self) {
         self.type_param_scopes.pop();
+        self.space_param_kind_scopes.pop();
+    }
+
+    /// Return the declared `space`/`point` witness kind of a lexical generic parameter, if any.
+    pub(super) fn lexical_space_param_kind(
+        &self,
+        name: Symbol,
+    ) -> Option<radix_syntax::SpaceParamKind> {
+        for (type_layer, space_layer) in self
+            .type_param_scopes
+            .iter()
+            .rev()
+            .zip(self.space_param_kind_scopes.iter().rev())
+        {
+            if type_layer.contains_key(&name) {
+                return space_layer.get(&name).copied();
+            }
+        }
+        None
     }
 
     /// True when `name` is a body-visible `typus` (type) generic parameter.
