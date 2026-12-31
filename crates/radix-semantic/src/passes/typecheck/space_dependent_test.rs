@@ -604,6 +604,38 @@ space S(unsigned n) {
         Err(SpaceDependentEvalError::DuplicateCoordinate { .. })
     ));
 
+    // Ragged dependent axis with duplicate evaluated coordinates `[r, r]` must fail cleanly.
+    let ragged_duplicate = r#"
+space RaggedDup {
+    axis unsigned r ∈ exclusive 2
+    axis unsigned c ∈ [r, r]
+}
+"#;
+    let mut ragged_fixture = analyze_ok_en(ragged_duplicate);
+    let (_, ragged_spec) = nonfamily_dep_spec(&ragged_fixture, "RaggedDup");
+    assert!(matches!(
+        ragged_spec.metrics_with_values(&FxHashMap::default(), &mut ragged_fixture.result.types),
+        Err(SpaceDependentEvalError::DuplicateCoordinate { .. })
+    ));
+
+    // Outer axis over a dependent-only inner space must report SpaceAxisDomainShapeUnsupported.
+    let dependent_inner = r#"
+space Triangle {
+    axis unsigned row ∈ exclusive 4
+    axis unsigned col ∈ exclusive row
+}
+space OuterOverTriangle {
+    axis point<Triangle> t ∈ Triangle
+}
+"#;
+    let dep_inner_res = analyze_en(dependent_inner);
+    expect_error_diag_at_snippet(
+        &dep_inner_res,
+        dependent_inner,
+        DiagnosticId::SpaceAxisDomainShapeUnsupported,
+        "Triangle",
+    );
+
     let live = analyze_en(
         r#"
 space DirectSlots(unsigned n) {

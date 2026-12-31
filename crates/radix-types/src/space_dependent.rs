@@ -566,12 +566,6 @@ impl DependentSpaceSpec {
         let mut axes = Vec::with_capacity(self.axes.len());
         for axis in &self.axes {
             let domain = instantiate_axis_domain(axis, value_bindings, types)?;
-            if let Some((_, dup)) = domain.find_static_duplicate(types) {
-                return Err(SpaceDependentEvalError::DuplicateCoordinate {
-                    axis_name: axis.name,
-                    value: dup,
-                });
-            }
             let extent = domain.compute_extent(types)?;
             axes.push(SpaceAxisSpec {
                 def_id: axis.def_id,
@@ -824,7 +818,10 @@ fn point_base_space_def(space: &SpaceRef) -> Option<DefId> {
         SpaceRef::Specialize { base, .. }
         | SpaceRef::Refine { base, .. }
         | SpaceRef::Apply { base, .. } => point_base_space_def(base),
-        SpaceRef::Mapping { .. } | SpaceRef::Binary { .. } | SpaceRef::Relation { .. } => None,
+        SpaceRef::Mapping { .. }
+        | SpaceRef::Binder { .. }
+        | SpaceRef::Binary { .. }
+        | SpaceRef::Relation { .. } => None,
     }
 }
 
@@ -841,7 +838,14 @@ fn instantiate_axis_domain(
                 check_value_in_axis_type(axis.name, axis.ty, &val, types)?;
                 values.push(val);
             }
-            Ok(SpaceAxisDomain::Values(values))
+            let domain = SpaceAxisDomain::Values(values);
+            if let Some((_, dup)) = domain.find_static_duplicate(types) {
+                return Err(SpaceDependentEvalError::DuplicateCoordinate {
+                    axis_name: axis.name,
+                    value: dup,
+                });
+            }
+            Ok(domain)
         }
         DependentAxisDomain::IntRange {
             start,

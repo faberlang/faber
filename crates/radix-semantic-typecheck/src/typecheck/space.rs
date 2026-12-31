@@ -322,6 +322,7 @@ impl TypeChecker<'_> {
     fn local_space_pending(&self, def_id: DefId, local_spaces: &FxHashSet<DefId>) -> bool {
         local_spaces.contains(&def_id)
             && self.types.space_domain(def_id).is_none()
+            && self.types.space_dependent_domain(def_id).is_none()
             && self.types.space_mapping(def_id).is_none()
             && self.types.space_relation(def_id).is_none()
             && self.types.space_family(def_id).is_none()
@@ -460,6 +461,14 @@ impl TypeChecker<'_> {
             }
         } else {
             let Some(source_spec) = self.types.space_domain(source_def) else {
+                if self.types.space_dependent_domain(source_def).is_some() {
+                    self.emit_axis_error(
+                        DiagnosticId::SpaceAxisDomainShapeUnsupported,
+                        SemanticErrorKind::TypeMismatch,
+                        axis_name,
+                        domain_span,
+                    );
+                }
                 return None;
             };
             if !source_spec.type_param_names.is_empty() {
