@@ -8,7 +8,12 @@
 #[allow(dead_code)]
 pub(super) mod cache;
 #[allow(dead_code)]
+#[allow(dead_code)]
 pub(super) mod check_apple;
+#[allow(dead_code)]
+pub(super) mod check_extended;
+#[allow(dead_code)]
+pub(super) mod check_extended_session;
 #[allow(dead_code)]
 pub(super) mod check_gpu_ir;
 #[allow(dead_code)]
