@@ -237,7 +237,7 @@ impl FunctionBuilder<'_> {
     /// `false` means coverage was not established by this helper, not that this module has
     /// diagnosed a non-exhaustive source match. Enum membership uses the collected context.
     fn discerne_is_total(&self, scrutinees: &[HirExpression], arms: &[HirMatchArm]) -> bool {
-        radix_semantic::passes::exhaustive::discerne_definitely_covered(
+        radix_semantic_core::passes::exhaustive::discerne_definitely_covered(
             scrutinees,
             arms,
             self.types,

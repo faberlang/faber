@@ -229,7 +229,7 @@ impl FunctionBuilder<'_> {
             && range.step.is_none()
             && range.guard.is_none()
             && range.filter.is_none()
-            && !radix_semantic::passes::const_int_value(range.end).is_some_and(|end| end >= 0)
+            && !radix_semantic_core::passes::const_int_value(range.end).is_some_and(|end| end >= 0)
         {
             self.nonnegative_carried_count(end_local, index_ty, range.span)
         } else {
@@ -632,7 +632,8 @@ impl FunctionBuilder<'_> {
                 if !self.current_is_open() {
                     return None;
                 }
-                let proven_positive = radix_semantic::passes::const_int_value(step_expr).is_some_and(|value| value > 0);
+                let proven_positive =
+                    radix_semantic_core::passes::const_int_value(step_expr).is_some_and(|value| value > 0);
                 if !proven_positive {
                     let positive = self.binary_temp(
                         MirBinOp::Gt,
@@ -2164,7 +2165,7 @@ impl FunctionBuilder<'_> {
     ) -> RangeFacts {
         let step = match step {
             None => StepFact::Default,
-            Some(step) => radix_semantic::passes::const_int_value(step).map_or_else(
+            Some(step) => radix_semantic_core::passes::const_int_value(step).map_or_else(
                 || {
                     if self.lane_positive_size_parameter(step) {
                         StepFact::ProvenPositive
@@ -2179,8 +2180,8 @@ impl FunctionBuilder<'_> {
             Some(true)
         } else {
             match (
-                radix_semantic::passes::const_int_value(start),
-                radix_semantic::passes::const_int_value(end),
+                radix_semantic_core::passes::const_int_value(start),
+                radix_semantic_core::passes::const_int_value(end),
             ) {
                 (Some(start), Some(end)) => (start <= end).then_some(true),
                 (Some(start), None) => [self.range_end_floor(end), self.integer_floor(index_ty.semantic_id())]
@@ -2277,7 +2278,7 @@ impl FunctionBuilder<'_> {
         let HirExpressionKind::Binary(op, lhs, rhs) = &cond.kind else {
             return;
         };
-        let literal = radix_semantic::passes::const_int_value;
+        let literal = radix_semantic_core::passes::const_int_value;
         let (bound, floor) = match op {
             HirBinOp::And => {
                 self.record_guard_floors(lhs);
@@ -2319,7 +2320,7 @@ impl FunctionBuilder<'_> {
         if local.mutable || !self.binding_is_immutable(local.def_id) {
             return;
         }
-        let floor = if let Some(value) = radix_semantic::passes::const_int_value(init) {
+        let floor = if let Some(value) = radix_semantic_core::passes::const_int_value(init) {
             Some(value)
         } else {
             let same_type = match (local.ty.or(init.ty), init.ty) {

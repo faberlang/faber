@@ -33,7 +33,7 @@ use radix_mir::{
     MirLayoutTable, MirMonomorphization, MirOperand, MirParamMode, MirPlace, MirPlaceBase, MirStatementKind,
     MirTerminatorKind, MirType, MirValueId, type_contains_param,
 };
-use radix_semantic::{Primitive, Type, TypeId, TypeTable, arg_value};
+use radix_semantic_core::{Primitive, Type, TypeId, TypeTable, arg_value};
 
 /// Diagnostic issue for a call forbidden by the caller/callee role matrix.
 /// Indirect calls from device code also use this issue when no direct callee can be checked.
@@ -787,7 +787,7 @@ impl<'a> InstantiationChecker<'a> {
         &self,
         expected: MirType,
         actual: MirType,
-    ) -> Option<(radix_semantic::IndexId, radix_semantic::IndexId)> {
+    ) -> Option<(radix_semantic_core::IndexId, radix_semantic_core::IndexId)> {
         match (
             self.types
                 .get(resolve_ty(self.types, expected.semantic_id())),

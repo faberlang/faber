@@ -460,7 +460,7 @@ impl FunctionBuilder<'_> {
         let Type::Matrix(element, shape) = self.normalized_type(payload).clone() else {
             return None;
         };
-        let Some((rows, columns)) = radix_semantic::literal_matrix_shape(shape, self.types) else {
+        let Some((rows, columns)) = radix_semantic_core::literal_matrix_shape(shape, self.types) else {
             self.errors.push(MirError::not_yet(
                 span,
                 "matrix lift with non-literal shape before MIR lowering",

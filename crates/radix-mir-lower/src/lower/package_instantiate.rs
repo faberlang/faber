@@ -48,10 +48,10 @@ use radix_mir::{
     MirLocal, MirMonomorphization, MirMonomorphizationKey, MirOperand, MirParam, MirPlace, MirPlaceBase, MirProgram,
     MirProjection, MirStatementKind, MirTerminatorKind, MirType, MirValue, MirValueKind, type_contains_param,
 };
-use radix_semantic::file_interface::{
+use radix_semantic_core::file_interface::{
     FileExportKind, FileInterface, InterfaceDeviceContract, InterfaceDeviceRole, InterfaceDeviceVisibility,
 };
-use radix_semantic::{IndexExpr, IndexId, Primitive, Type, TypeId, TypeTable};
+use radix_semantic_core::{IndexExpr, IndexId, Primitive, Type, TypeId, TypeTable};
 use radix_types::RuntimeExtentId;
 use std::collections::HashMap;
 
@@ -300,7 +300,7 @@ pub struct PackageStructMetadata<'a> {
     pub struct_type_params: &'a HashMap<DefId, Vec<radix_lexer::Symbol>>,
     /// Checked nominal associated-size supplies in the merged definition namespace; `None` refuses conflicts.
     pub assoc_size_supplies:
-        &'a HashMap<DefId, Option<Vec<radix_semantic::file_interface::InterfaceAssocSizeSupplyRow>>>,
+        &'a HashMap<DefId, Option<Vec<radix_semantic_core::file_interface::InterfaceAssocSizeSupplyRow>>>,
     /// Names of source scalar bindings used by runtime size witnesses; `None` refuses conflicts.
     pub size_binding_names: &'a HashMap<DefId, Option<Symbol>>,
 }
@@ -616,7 +616,7 @@ pub fn instantiate_merged_generic_calls_with_closure_environments(
     if let Some(metadata) = struct_metadata {
         for rows in metadata.assoc_size_supplies.values().flatten() {
             for row in rows {
-                if let radix_semantic::file_interface::InterfaceAssocSizeSupply::Literal(value) = row.supply {
+                if let radix_semantic_core::file_interface::InterfaceAssocSizeSupply::Literal(value) = row.supply {
                     types.intern_index(IndexExpr::Literal(value));
                 }
             }
@@ -1084,7 +1084,7 @@ struct PendingCall {
 /// This prevents a failed explicit argument from reporting both lookup and kind-mismatch errors.
 enum ExplicitShapeWitness {
     /// Existing index-arena witness, possibly forwarded from the calling instance.
-    Found(radix_semantic::IndexId),
+    Found(radix_semantic_core::IndexId),
     /// Lookup already recorded the specific error; the caller must not add another one.
     MissingReported,
     /// No size marker was recognized; the caller supplies the kind-mismatch diagnostic.
@@ -2083,10 +2083,10 @@ impl PackageInstantiate<'_> {
                 continue;
             };
             let index = match &row.supply {
-                radix_semantic::file_interface::InterfaceAssocSizeSupply::Literal(value) => {
+                radix_semantic_core::file_interface::InterfaceAssocSizeSupply::Literal(value) => {
                     find_literal_index(self.types, *value)
                 }
-                radix_semantic::file_interface::InterfaceAssocSizeSupply::ParamRef(name) => metadata
+                radix_semantic_core::file_interface::InterfaceAssocSizeSupply::ParamRef(name) => metadata
                     .struct_type_params
                     .get(&owner)
                     .and_then(|params| {
@@ -3315,7 +3315,7 @@ impl PackageInstantiate<'_> {
             MirConstant::UInt(_) => {
                 return Some(MirType::semantic(
                     self.types
-                        .find_sized_numeric(Primitive::Int, radix_semantic::NumericWidth::U64)
+                        .find_sized_numeric(Primitive::Int, radix_semantic_core::NumericWidth::U64)
                         .unwrap_or_else(|| self.types.primitive(Primitive::Int)),
                 ));
             }
@@ -3323,7 +3323,7 @@ impl PackageInstantiate<'_> {
             MirConstant::Magnus(_) => {
                 return Some(MirType::semantic(
                     self.types
-                        .find_sized_numeric(Primitive::Int, radix_semantic::NumericWidth::Inf)
+                        .find_sized_numeric(Primitive::Int, radix_semantic_core::NumericWidth::Inf)
                         .unwrap_or_else(|| self.types.primitive(Primitive::Int)),
                 ));
             }
@@ -3334,12 +3334,12 @@ impl PackageInstantiate<'_> {
                     .map(MirType::semantic);
             }
             MirConstant::Decimal { bits, scale, .. } => {
-                let width = radix_semantic::NumericWidth::decimal_bits(*bits, *scale)?;
+                let width = radix_semantic_core::NumericWidth::decimal_bits(*bits, *scale)?;
                 return self
                     .types
                     .find_sized_numeric(Primitive::Int, width)
                     .or_else(|| {
-                        (width == radix_semantic::NumericWidth::D64)
+                        (width == radix_semantic_core::NumericWidth::D64)
                             .then(|| {
                                 self.types
                                     .find_interned(&radix_types::Type::Primitive(Primitive::Decimal))
@@ -3364,7 +3364,7 @@ impl PackageInstantiate<'_> {
     /// Render a mismatch type using the merged interner, with numeric placeholders for nominal
     /// defs.
     fn format_ty(&self, ty: MirType) -> String {
-        radix_semantic::format_faber_type(ty.semantic_id(), self.types, self.interner, &|def_id| {
+        radix_semantic_core::format_faber_type(ty.semantic_id(), self.types, self.interner, &|def_id| {
             format!("def{}", def_id.0)
         })
     }
@@ -3592,7 +3592,7 @@ fn tensor_shape_for_operand(
     types: &TypeTable,
     function: &MirFunction,
     operand: &MirOperand,
-) -> Option<radix_semantic::IndexId> {
+) -> Option<radix_semantic_core::IndexId> {
     let ty = match operand {
         MirOperand::Place(place) if place.projections.is_empty() => match place.base {
             MirPlaceBase::Local(id) => function
@@ -3847,10 +3847,10 @@ fn finalize_ty(
 
 /// Find the first existing literal witness by arena order; `None` does not intern a missing
 /// literal.
-fn find_literal_index(types: &TypeTable, value: u64) -> Option<radix_semantic::IndexId> {
+fn find_literal_index(types: &TypeTable, value: u64) -> Option<radix_semantic_core::IndexId> {
     (0..types.index_count()).find_map(|index| {
         #[expect(clippy::cast_possible_truncation, reason = "IndexId is a u32 arena index by design")]
-        let id = radix_semantic::IndexId(index as u32);
+        let id = radix_semantic_core::IndexId(index as u32);
         matches!(types.get_index(id), IndexExpr::Literal(found) if *found == value).then_some(id)
     })
 }

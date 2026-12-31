@@ -349,6 +349,6 @@ fn the_matcher_flags_a_planted_retired_literal() {
         "crates/radix-hygiene/tests/probe.rs"
     )));
     assert!(!is_test_path(Path::new(
-        "crates/radix-semantic/src/lower/expr.rs"
+        "crates/radix-semantic-passes/src/lower/expr.rs"
     )));
 }

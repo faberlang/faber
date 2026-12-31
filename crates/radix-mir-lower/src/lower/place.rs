@@ -205,7 +205,7 @@ impl FunctionBuilder<'_> {
                 && let Type::Vector(vec_elem, vec_width) = self
                     .normalized_type(self.types.peel_access_marker(val_ty).1)
                     .clone()
-                && radix_semantic::literal_vector_width(vec_width, self.types) == Some(extent)
+                && radix_semantic_core::literal_vector_width(vec_width, self.types) == Some(extent)
                 && let Some(target_ty) = target.ty
                 && let Type::Tensor(base_elem, _) = self
                     .normalized_type(self.types.peel_access_marker(target_ty).1)
@@ -356,7 +356,7 @@ impl FunctionBuilder<'_> {
         let Type::Vector(_, width) = self.normalized_type(ty) else {
             return None;
         };
-        let width = radix_semantic::literal_vector_width(*width, self.types)?;
+        let width = radix_semantic_core::literal_vector_width(*width, self.types)?;
         if !(1..=4).contains(&width) {
             return None;
         }
@@ -470,7 +470,7 @@ impl FunctionBuilder<'_> {
         }
         let object_is_coordinate = object
             .ty
-            .is_some_and(|ty| radix_semantic::tensor_bracket::is_coordinate_bracket_receiver(self.types, ty));
+            .is_some_and(|ty| radix_semantic_core::tensor_bracket::is_coordinate_bracket_receiver(self.types, ty));
         // A composed slice can itself be indexed to produce a tensor window. Host
         // windows become views; kernel windows still fail before alias lowering.
         if self.is_tensor_window(expr) {
@@ -635,7 +635,8 @@ impl FunctionBuilder<'_> {
         // Static lane projections carry the coordinate directly, so no runtime index operand or
         // proven-index marker is needed for this case. Source-width validity still comes from HIR.
         if base_ty.is_some_and(|ty| self.is_vector_lane_base(ty))
-            && let Some(lane) = radix_semantic::passes::const_int_value(index).and_then(|lane| u8::try_from(lane).ok())
+            && let Some(lane) =
+                radix_semantic_core::passes::const_int_value(index).and_then(|lane| u8::try_from(lane).ok())
         {
             return Some(MirProjection::VectorLane(lane));
         }
@@ -794,7 +795,7 @@ impl FunctionBuilder<'_> {
                         .and_then(|n| i64::try_from(n).ok())
                 })
                 .collect(),
-            _ => match radix_semantic::shape::i64s_from_literal_index(shape, self.types) {
+            _ => match radix_semantic_core::shape::i64s_from_literal_index(shape, self.types) {
                 Some(literal) => literal.into_iter().map(Some).collect(),
                 // WHY: a non-tuple symbolic shape states no rank; the index list does.
                 None => vec![None; elements.len()],
@@ -927,7 +928,7 @@ impl FunctionBuilder<'_> {
         }
         let coordinate = base
             .ty
-            .is_some_and(|ty| radix_semantic::tensor_bracket::is_coordinate_bracket_receiver(self.types, ty));
+            .is_some_and(|ty| radix_semantic_core::tensor_bracket::is_coordinate_bracket_receiver(self.types, ty));
         coordinate.then_some((base, inner))
     }
 
@@ -992,13 +993,16 @@ impl FunctionBuilder<'_> {
             };
             if let HirExpressionKind::Range { start, step, .. } = &slot.kind {
                 let Some(start) =
-                    radix_semantic::passes::const_int_value(start).and_then(|start| i64::try_from(start).ok())
+                    radix_semantic_core::passes::const_int_value(start).and_then(|start| i64::try_from(start).ok())
                 else {
                     self.errors
                         .push(MirError::unsupported(slot.span, "kernel tensor slice used as a value"));
                     return None;
                 };
-                let step = match step.as_deref().map(radix_semantic::passes::const_int_value) {
+                let step = match step
+                    .as_deref()
+                    .map(radix_semantic_core::passes::const_int_value)
+                {
                     Some(Some(step)) => match i64::try_from(step) {
                         Ok(step) if step != 0 => step,
                         _ => {
@@ -1159,7 +1163,7 @@ impl FunctionBuilder<'_> {
                         .and_then(|n| i64::try_from(n).ok())
                 })
                 .collect(),
-            _ => match radix_semantic::shape::i64s_from_literal_index(shape, self.types) {
+            _ => match radix_semantic_core::shape::i64s_from_literal_index(shape, self.types) {
                 Some(literal) => literal.into_iter().map(Some).collect(),
                 None => Vec::new(),
             },
@@ -1459,7 +1463,7 @@ impl FunctionBuilder<'_> {
                 "matrix bracket slot coordinate out of range",
             );
         }
-        let Some(value) = radix_semantic::passes::const_int_value(slot) else {
+        let Some(value) = radix_semantic_core::passes::const_int_value(slot) else {
             self.errors
                 .push(MirError::not_yet(span, "matrix bracket slot needs a literal coordinate"));
             return None;
@@ -1488,10 +1492,10 @@ impl FunctionBuilder<'_> {
         bounds_error: &'static str,
         coordinate_error: &'static str,
     ) -> Option<Vec<u8>> {
-        let step = step.map_or(Some(1), radix_semantic::passes::const_int_value);
+        let step = step.map_or(Some(1), radix_semantic_core::passes::const_int_value);
         let (Some(start), Some(end), Some(step)) = (
-            radix_semantic::passes::const_int_value(start),
-            radix_semantic::passes::const_int_value(end),
+            radix_semantic_core::passes::const_int_value(start),
+            radix_semantic_core::passes::const_int_value(end),
             step,
         ) else {
             self.errors.push(MirError::not_yet(span, bounds_error));
@@ -1549,7 +1553,7 @@ impl FunctionBuilder<'_> {
     /// Returns `None` on index lowering failure or a missing scalar type. A missing interned
     /// wrapper type also returns `None` and records `MirError::missing_type`.
     pub(super) fn lower_tensor_index_list_operand(&mut self, index: &HirExpression) -> Option<MirOperand> {
-        if radix_semantic::tensor_bracket::is_bracket_index_list_expr(index, self.types) {
+        if radix_semantic_core::tensor_bracket::is_bracket_index_list_expr(index, self.types) {
             return self.lower_expr_value(index);
         }
         // Scalar coordinates must use the same list-shaped call interface as rank-N coordinates.
@@ -1641,7 +1645,7 @@ impl FunctionBuilder<'_> {
         if self.is_device_lowering()
             || !object
                 .ty
-                .is_some_and(|ty| radix_semantic::tensor_bracket::is_coordinate_bracket_receiver(self.types, ty))
+                .is_some_and(|ty| radix_semantic_core::tensor_bracket::is_coordinate_bracket_receiver(self.types, ty))
             || matches!(index.kind, HirExpressionKind::Range { .. })
             || tensor_bracket_index_has_range(index)
         {

@@ -7,7 +7,7 @@
 //! to [`radix_types::space`].
 
 use radix_hir::DefId;
-use radix_semantic::analyzed_application::AnalyzedModuleApplicationView;
+use radix_semantic_core::analyzed_application::AnalyzedModuleApplicationView;
 use radix_types::space::{
     decode_axis_indices_with_optional_types, dense_position_to_member_ordinal_with_layout,
     encode_coordinates_with_optional_types, member_ordinal_to_dense_position_with_layout,

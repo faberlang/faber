@@ -30,6 +30,9 @@
 /// Canonical reader-pack identity for the rational type word.
 pub const RATIONAL_TYPE_KEY: &str = "rationalis";
 
+/// Retired binding keywords across locales, shared by parser recovery and semantic resolution.
+pub const RETIRED_VAR_WORDS: &[&str] = &["var", "متغير", "चर", "แปร", "biến", "变量", "變值"];
+
 mod confusables;
 mod confusables_table;
 mod cursor;

@@ -34,7 +34,7 @@ use radix_mir::{
     MirParamMode, MirPlace, MirPlaceBase, MirProjection, MirRuntimeCall, MirStatement, MirStatementKind, MirTemp,
     MirTempId, MirTerminator, MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind,
 };
-use radix_semantic::arg_value;
+use radix_semantic_core::arg_value;
 use radix_types::TypeTable;
 use std::cell::Cell;
 use std::rc::Rc;

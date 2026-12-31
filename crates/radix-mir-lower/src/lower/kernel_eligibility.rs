@@ -1,6 +1,6 @@
 //! Demand-driven inference of device variants from proven ordinary functions.
 //!
-//! Semantic eligibility in `radix_semantic::passes::kernel_eligibility` is an input, not permission
+//! Semantic eligibility in `radix_semantic_core::passes::kernel_eligibility` is an input, not permission
 //! to clone arbitrary host MIR. This module adds a scalar-f32 MIR whitelist, closes direct-call
 //! dependencies, and creates only variants demanded by existing device bodies or reachable calls
 //! in authored eligible scopes. `host_roots` owns that HIR reachability scan; authored device
@@ -556,8 +556,8 @@ fn tensor_sources(unit: AnalyzedModuleApplicationView<'_>, types: &TypeTable) ->
             (unit
                 .kernel_eligibility
                 .get(item.def_id)
-                .is_some_and(radix_semantic::passes::kernel_eligibility::FunctionEligibility::is_eligible)
-                && radix_semantic::passes::kernel_eligibility::fixed_tensor_signature(function, types))
+                .is_some_and(radix_semantic_core::passes::kernel_eligibility_report::FunctionEligibility::is_eligible)
+                && radix_semantic_core::passes::kernel_eligibility_report::fixed_tensor_signature(function, types))
             .then_some(item.def_id)
         })
         .collect()

@@ -3245,11 +3245,16 @@ fn width_issue_literals_are_not_duplicated_in_semantic_production_sources() {
     let names = width_issue_names(
         &std::fs::read_to_string(&numeric_width).expect("read radix-types numeric_width.rs"),
     );
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    production_sources(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-        &mut files,
-    );
+    for rel in [
+        "src",
+        "../radix-semantic-core/src",
+        "../radix-semantic-typecheck/src",
+        "../radix-semantic-passes/src",
+    ] {
+        production_sources(&manifest.join(rel), &mut files);
+    }
     assert!(
         files.len() > 50,
         "expected the radix-semantic production tree"

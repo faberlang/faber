@@ -9,7 +9,7 @@ use radix_mir::{
     MirOptionOp, MirPlace, MirProjection, MirRuntimeCall, MirStatementKind, MirTerminatorKind, MirValue, MirValueKind,
     type_contains_param,
 };
-use radix_semantic::TypeTable;
+use radix_semantic_core::TypeTable;
 
 /// One reference to a synthetic helper function or its closure environment inside a MIR body.
 pub(crate) enum SyntheticRef<'a> {

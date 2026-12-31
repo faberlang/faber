@@ -997,9 +997,10 @@ fn assoc_size_import_availability_and_conflicts() {
             resolver.snapshot_assoc_size_supplies(id, &interner),
             expected
         );
-        #[cfg(feature = "hir-fhir")]
         {
-            let restored = Resolver::from_snapshot(resolver.to_snapshot());
+            let restored = radix::module::hir::resolver_snapshot::resolver_from_snapshot(
+                radix::module::hir::resolver_snapshot::resolver_to_snapshot(&resolver),
+            );
             assert_eq!(restored.snapshot_assoc_size_supplies(id, &interner), None);
         }
     }

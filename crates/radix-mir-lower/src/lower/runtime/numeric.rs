@@ -474,7 +474,7 @@ impl FunctionBuilder<'_> {
         {
             return None;
         }
-        let exponent = radix_semantic::passes::const_int_value(exponent_expr)?;
+        let exponent = radix_semantic_core::passes::const_int_value(exponent_expr)?;
         if exponent < 0 || exponent % 2 != 0 {
             return None;
         }

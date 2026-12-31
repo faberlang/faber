@@ -14,36 +14,36 @@ too_many_lines = "allow"
 # Operator ruling 2026-10-30: implicit_hasher remains allowed at this scope.
 implicit_hasher = "allow"
 
-
 [dependencies]
 handroll = { path = "../handroll" }
-radix-sexp = { workspace = true }
 radix-diagnostics = { path = "../radix-diagnostics" }
 radix-hir = { path = "../radix-hir" }
-radix-hir-fhir = { path = "../radix-hir-fhir", optional = true }
 radix-intrinsics = { path = "../radix-intrinsics" }
 radix-lexer = { path = "../radix-lexer" }
 radix-locale = { path = "../radix-locale" }
-radix-parser = { path = "../radix-parser" }
-radix-runtime-contract = { path = "../radix-runtime-contract" }
+radix-parser = { path = "../radix-parser", optional = true }
+radix-semantic-core = { path = "../radix-semantic-core" }
+radix-semantic-passes = { path = "../radix-semantic-passes" }
+radix-semantic-typecheck = { path = "../radix-semantic-typecheck" }
 radix-syntax = { path = "../radix-syntax" }
 radix-target = { path = "../radix-target" }
 radix-types = { path = "../radix-types" }
 serde_json = "1"
-unicode-normalization = "0.1"
-serde = { version = "1.0.228", features = ["derive"] }
-postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
+radix-parser = { path = "../radix-parser" }
+radix-runtime-contract = { path = "../radix-runtime-contract" }
+radix-sexp = { workspace = true }
 radix-hir-fhir = { path = "../radix-hir-fhir" }
+postcard = { version = "1", features = ["alloc"] }
 toml = "1.1.2"
+unicode-normalization = "0.1"
 # CC-U4 census harness (tests/complexity_census.rs): in-process analysis
 # entries (driver single-unit + radix-program library cache). Dev-only edge,
 # so the leaf keeps its normal dependency direction.
-radix = { path = "../radix", default-features = false }
+radix = { path = "../radix", default-features = false, features = ["hir-fhir"] }
 
 [features]
 default = []
 private-tests = []
-# FHIR file-interface integration (scope.rs + file_interface.rs gates).
-hir-fhir = ["dep:radix-hir-fhir"]
+test-support = ["dep:radix-parser"]

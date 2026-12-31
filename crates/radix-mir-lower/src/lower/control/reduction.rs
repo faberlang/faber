@@ -1583,8 +1583,8 @@ impl<'a> FunctionBuilder<'a> {
             let length = |source: &HirExpression| -> Option<u64> {
                 match &source.kind {
                     radix_hir::HirExpressionKind::Range { start, end, step, kind, implied_start, .. } => {
-                        let start = radix_semantic::passes::const_int_value(start)?;
-                        let end = radix_semantic::passes::const_int_value(end)?;
+                        let start = radix_semantic_core::passes::const_int_value(start)?;
+                        let end = radix_semantic_core::passes::const_int_value(end)?;
                         // Zero or one member is independent of any valid step;
                         // the authored step is still checked at entry.
                         if end < start || (end == start && matches!(kind, radix_hir::HirRangeKind::Exclusive)) {
@@ -1594,7 +1594,7 @@ impl<'a> FunctionBuilder<'a> {
                             return Some(1);
                         }
                         let stride = match step {
-                            Some(step) => radix_semantic::passes::const_int_value(step)?,
+                            Some(step) => radix_semantic_core::passes::const_int_value(step)?,
                             None => 1,
                         };
                         super::collection_loop::lockstep_range_length(
@@ -1620,7 +1620,7 @@ impl<'a> FunctionBuilder<'a> {
                 matches!(
                     &source.kind,
                     radix_hir::HirExpressionKind::Range { step: Some(step), .. }
-                        if radix_semantic::passes::const_int_value(step).is_some_and(|step| step <= 0)
+                        if radix_semantic_core::passes::const_int_value(step).is_some_and(|step| step <= 0)
                 )
             };
             if !invalid_step(source) && !lockstep.iter().any(|extra| invalid_step(&extra.source)) {
@@ -1634,7 +1634,7 @@ impl<'a> FunctionBuilder<'a> {
                     .any(|axis| {
                         matches!(&axis.kind,
                         radix_hir::HirExpressionKind::Range { step: Some(step), .. }
-                            if radix_semantic::passes::const_int_value(step).is_none())
+                            if radix_semantic_core::passes::const_int_value(step).is_none())
                     });
                 let known_length_mismatch = dynamic_step
                     && primary.is_some_and(|n| i64::try_from(n).is_ok())
@@ -1711,10 +1711,10 @@ impl<'a> FunctionBuilder<'a> {
             // Preserve the named refusal for a statically known member outside
             // its binder carrier; dynamic members are converted at the walk.
             if let (Some(start), Some(end), Some(stride)) = (
-                radix_semantic::passes::const_int_value(range_start),
-                radix_semantic::passes::const_int_value(range_end),
+                radix_semantic_core::passes::const_int_value(range_start),
+                radix_semantic_core::passes::const_int_value(range_end),
                 step.as_deref()
-                    .map_or(Some(1), radix_semantic::passes::const_int_value),
+                    .map_or(Some(1), radix_semantic_core::passes::const_int_value),
             ) && stride > 0
                 && let Some(length) = super::collection_loop::lockstep_range_length(
                     start,

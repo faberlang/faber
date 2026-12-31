@@ -7,7 +7,7 @@
 use radix_hir::{HirTypeParam, visit::HirVisitor};
 use radix_lexer::{Span, Symbol};
 use radix_mir::{MirLocal as MirLocalDecl, MirParam, MirParamMode, MirType};
-use radix_semantic::{IndexExpr, IndexId, Primitive, TypeId, TypeTable};
+use radix_semantic_core::{IndexExpr, IndexId, Primitive, TypeId, TypeTable};
 
 /// Pre-intern runtime scalar parameter terms used as hidden size carriers during monomorphization.
 /// The arena is immutable once the body lowerer borrows it, so reserve positions from authored
@@ -140,8 +140,8 @@ pub(super) fn return_tensor_carries_size(types: &TypeTable, ty: TypeId, name: Sy
         }
     }
     match types.get(ty) {
-        radix_semantic::Type::Tensor(_, shape) => contains(types, *shape, name),
-        radix_semantic::Type::Alias(_, inner) => return_tensor_carries_size(types, *inner, name),
+        radix_semantic_core::Type::Tensor(_, shape) => contains(types, *shape, name),
+        radix_semantic_core::Type::Alias(_, inner) => return_tensor_carries_size(types, *inner, name),
         _ => false,
     }
 }

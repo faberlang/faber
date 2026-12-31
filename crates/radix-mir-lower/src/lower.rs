@@ -56,10 +56,10 @@ use radix_mir::{
     MirUnOp, MirValidationContext, MirValue, MirValueId, MirValueKind, MirVectorOp, ValidatedMir, dump_program,
     terminator_successors, type_contains_param,
 };
-use radix_semantic::analyzed_application::AnalyzedModuleApplicationView;
-use radix_semantic::cli::{CliDefault, CliOperand, CliOption, CliType};
-use radix_semantic::file_interface::InterfaceConstValue;
-use radix_semantic::{
+use radix_semantic_core::analyzed_application::AnalyzedModuleApplicationView;
+use radix_semantic_core::cli::{CliDefault, CliOperand, CliOption, CliType};
+use radix_semantic_core::file_interface::InterfaceConstValue;
+use radix_semantic_core::{
     ConversionPair, IndexExpr, IndexId, NumericWidth, Primitive, RuntimeExtentId, RuntimeSizeBinding, ShapeRelation,
     ShapeRelationBoundary, Type, TypeId, TypeTable,
 };
@@ -1006,7 +1006,7 @@ fn attach_backend_refusals(
     metadata: &mut MirDeviceFunctionMetadataMap,
 ) {
     use radix_mir::device::{MirDeviceBackend, MirKernelWidthRefusal, MirRefusedBackends};
-    use radix_semantic::passes::kernel_requirements::KernelRequirementFailure;
+    use radix_semantic_core::passes::kernel_requirements_report::KernelRequirementFailure;
     use radix_target::Target;
 
     if unit.kernel_requirements.kernels.is_empty() {
@@ -1207,7 +1207,7 @@ fn apply_device_form_lowering(
     // separate. AIR functions on a host-runtime lane remain ordinary host-callable functions.
     let mut roles = radix_mir::device_roles_from_hir(unit.hir);
     if air_lanes_as_host {
-        roles.retain(|source, _| unit.radix_lanes.lane_for(*source) != Some(radix_semantic::RadixLane::Air));
+        roles.retain(|source, _| unit.radix_lanes.lane_for(*source) != Some(radix_semantic_core::RadixLane::Air));
     }
     // `⇇` on a device function lowers as the output-buffer store the recipes already write; the
     // host keeps the storage-preserving copy. Host kernel lowering keeps the host copy for every
@@ -1239,7 +1239,7 @@ fn apply_device_form_lowering(
         .map(|(source, _)| source)
         .collect::<FxHashSet<_>>();
     if air_lanes_as_host {
-        launch_entries.retain(|source| unit.radix_lanes.lane_for(*source) != Some(radix_semantic::RadixLane::Air));
+        launch_entries.retain(|source| unit.radix_lanes.lane_for(*source) != Some(radix_semantic_core::RadixLane::Air));
     }
     let layouts = MirLayoutTable::from_types(types);
     // Same-module inferred helpers and explicit source helpers alike stay ordinary calls for
@@ -1965,12 +1965,12 @@ fn ensure_tensor_bracket_index_array_types(hir: &radix_hir::HirModule, types: &m
     impl HirVisitor for TensorBracketIndexArrayCollector<'_> {
         fn visit_expr(&mut self, expr: &HirExpression) {
             if let HirExpressionKind::Index(object, index) = &expr.kind {
-                let object_is_coordinate = object
-                    .ty
-                    .is_some_and(|ty| radix_semantic::tensor_bracket::is_coordinate_bracket_receiver(self.types, ty));
+                let object_is_coordinate = object.ty.is_some_and(|ty| {
+                    radix_semantic_core::tensor_bracket::is_coordinate_bracket_receiver(self.types, ty)
+                });
                 let index_is_list = index
                     .ty
-                    .is_some_and(|ty| radix_semantic::tensor_bracket::is_bracket_index_list_type(self.types, ty));
+                    .is_some_and(|ty| radix_semantic_core::tensor_bracket::is_bracket_index_list_type(self.types, ty));
                 // Ranges lack entry-list types in HIR. Slice lowering needs numeric axis entries
                 // and boolean flags, but its read-only arena lookup cannot intern them later.
                 if object_is_coordinate
@@ -2115,7 +2115,7 @@ impl DiagnosticSymbols {
 /// Whole-module coordinator; owns emitted functions/errors while borrowing lowering-owned arenas.
 struct MirLowerer<'a> {
     unit: AnalyzedModuleApplicationView<'a>,
-    shape_obligations: &'a radix_semantic::ShapeObligationTable,
+    shape_obligations: &'a radix_semantic_core::ShapeObligationTable,
     /// Lowering-owned extension arena (a per-call clone of `unit.types` that this lowering alone
     /// extends). Every type read during the walk goes through this table so synthesized shapes
     /// resolve like analyzed ones.
@@ -2639,7 +2639,7 @@ impl<'a> MirLowerer<'a> {
         )]
         let parent_function_id = MirFunctionId(self.functions.len() as u32);
         let device_role = if self.options.air_lanes_as_host
-            && self.unit.radix_lanes.lane_for(def_id) == Some(radix_semantic::RadixLane::Air)
+            && self.unit.radix_lanes.lane_for(def_id) == Some(radix_semantic_core::RadixLane::Air)
         {
             None
         } else {
@@ -2892,7 +2892,7 @@ impl<'a> MirLowerer<'a> {
             HirExpressionKind::Path(def_id) => uniform_defs.contains(def_id),
             HirExpressionKind::Field(object, _) => {
                 matches!(&object.kind, HirExpressionKind::Path(def_id)
-                    if self.unit.resolver.get_symbol(*def_id).is_some_and(|sym| sym.kind == radix_semantic::SymbolKind::Module))
+                    if self.unit.resolver.get_symbol(*def_id).is_some_and(|sym| sym.kind == radix_semantic_core::SymbolKind::Module))
                     && expr
                         .ty
                         .is_none_or(|ty| is_prelaunch_scalar_param_ty(self.types, ty))
@@ -3123,7 +3123,7 @@ impl<'a> MirLowerer<'a> {
         );
         builder.carried_hir_ids = Arc::clone(&body_ctx.carried_hir_ids);
         builder.device.air_coordinates =
-            self.unit.radix_lanes.lane_for(config.def_id) == Some(radix_semantic::RadixLane::Air);
+            self.unit.radix_lanes.lane_for(config.def_id) == Some(radix_semantic_core::RadixLane::Air);
         builder.signature.declared_return = Some(MirType::semantic(config.declared_return_ty));
         builder.device.kernel_slice_aliases_admitted = config.kernel_slice_aliases_admitted;
         builder.signature.function_shape_relations = function_shape_relations;
@@ -3404,7 +3404,7 @@ impl MirLowerer<'_> {
                     && let Some(compare) = self
                         .unit
                         .interner
-                        .lookup(radix_semantic::radix_contract::ORDERING_METHOD)
+                        .lookup(radix_semantic_core::radix_contract::ORDERING_METHOD)
                 {
                     targets
                         .entry((param.name, compare))

@@ -11,7 +11,7 @@
 use super::FxHashSet;
 use radix_lexer::{Interner, Symbol};
 use radix_mir::{MirConstant, MirFunction, MirGenericBindings, MirIntrinsic, MirOperand, MirPlace, MirStatementKind};
-use radix_semantic::{IndexExpr, IndexId, Type, TypeId, TypeTable};
+use radix_semantic_core::{IndexExpr, IndexId, Type, TypeId, TypeTable};
 
 /// Deterministic runtime scalar carrier layout for one generic instance's
 /// associated-size projections.
@@ -150,7 +150,7 @@ pub(super) fn collect_template_projection_symbols(
 /// Resolve one encoded projection `M.N` against `type_bindings` using checked
 /// nominal metadata only. Missing metadata or an unbound base returns `None`.
 pub(super) fn resolve_checked_projection(
-    resolver: &radix_semantic::scope::Resolver,
+    resolver: &radix_semantic_core::scope::Resolver,
     interner: &Interner,
     scratch: &mut TypeTable,
     type_bindings: &MirGenericBindings,
@@ -183,7 +183,7 @@ pub(super) fn find_existing_index(scratch: &TypeTable, index: IndexId, types: &T
 pub(super) fn plan_projection_carriers(
     template: &MirFunction,
     types: &TypeTable,
-    resolver: &radix_semantic::scope::Resolver,
+    resolver: &radix_semantic_core::scope::Resolver,
     interner: &Interner,
     type_bindings: &MirGenericBindings,
     existing_carriers: &[(IndexId, u32)],
@@ -284,10 +284,10 @@ pub(super) fn rewrite_projection_shape_check_operands(
 /// `relations`.
 pub(super) fn substitute_call_assoc_size_projections(
     types: &mut TypeTable,
-    resolver: &radix_semantic::scope::Resolver,
+    resolver: &radix_semantic_core::scope::Resolver,
     interner: &mut Interner,
     type_bindings: &MirGenericBindings,
-    relations: &mut [radix_semantic::ShapeRelation],
+    relations: &mut [radix_semantic_core::ShapeRelation],
 ) {
     let mut symbols = Vec::new();
     for relation in relations.iter() {
@@ -537,7 +537,7 @@ fn collect_type_projection_symbols(
 /// Resolve only projections backed by checked nominal metadata for this instance.
 pub(super) fn bind_assoc_size_projections(
     types: &mut TypeTable,
-    resolver: &radix_semantic::scope::Resolver,
+    resolver: &radix_semantic_core::scope::Resolver,
     interner: &radix_lexer::Interner,
     type_bindings: &MirGenericBindings,
     shape_bindings: &mut radix_mir::generic::MirShapeBindings,

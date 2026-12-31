@@ -250,7 +250,7 @@ pub(super) fn carried_step_range_admitted(source: &HirExpression) -> bool {
                 && radix_hir::unbounded_range_direction(end).is_none()
                 && (*implied_start
                     || (matches!(start.kind, HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0)))
-                        && radix_semantic::passes::const_int_value(end).is_some_and(|end| end >= 0)))
+                        && radix_semantic_core::passes::const_int_value(end).is_some_and(|end| end >= 0)))
         }
         _ => false,
     }

@@ -78,14 +78,14 @@ impl FunctionBuilder<'_> {
                         VectorMethodKind::Cross => MirVectorOp::Cross,
                         VectorMethodKind::Dot4 => {
                             let peer_ty = args[0].expr.ty?;
-                            let (a, b) = radix_semantic::dot4::concrete_dot4_operands(
+                            let (a, b) = radix_semantic_core::dot4::concrete_dot4_operands(
                                 self.types,
                                 self.method_receiver_payload_id(receiver_ty),
                                 self.method_receiver_payload_id(peer_ty),
                             )?;
                             MirVectorOp::IntDot {
-                                a_signed: a == radix_semantic::dot4::Dot4Sign::Signed,
-                                b_signed: b == radix_semantic::dot4::Dot4Sign::Signed,
+                                a_signed: a == radix_semantic_core::dot4::Dot4Sign::Signed,
+                                b_signed: b == radix_semantic_core::dot4::Dot4Sign::Signed,
                             }
                         }
                         _ => MirVectorOp::Dot,
@@ -182,7 +182,7 @@ impl FunctionBuilder<'_> {
         let Type::Matrix(element_ty, shape) = self.normalized_type(receiver_ty).clone() else {
             return None;
         };
-        let Some((rows, columns)) = radix_semantic::literal_matrix_shape(shape, self.types) else {
+        let Some((rows, columns)) = radix_semantic_core::literal_matrix_shape(shape, self.types) else {
             self.errors.push(MirError::not_yet(
                 expr.span,
                 "matrix method with non-literal shape before MIR lowering",
@@ -254,7 +254,8 @@ impl FunctionBuilder<'_> {
                 ));
                 return None;
             };
-            let Some((rhs_rows, rhs_columns)) = radix_semantic::literal_matrix_shape(peer_shape, self.types) else {
+            let Some((rhs_rows, rhs_columns)) = radix_semantic_core::literal_matrix_shape(peer_shape, self.types)
+            else {
                 self.errors.push(MirError::not_yet(
                     expr.span,
                     "matrix matmul peer with non-literal shape before MIR lowering",
@@ -333,11 +334,11 @@ impl FunctionBuilder<'_> {
         let t = self.lower_expr_value(weight)?;
         let (element_ty, lanes, rows, columns, kind) = match self.normalized_type(receiver_ty).clone() {
             Type::Vector(element_ty, width) => {
-                let lanes = radix_semantic::literal_vector_width(width, self.types)?;
+                let lanes = radix_semantic_core::literal_vector_width(width, self.types)?;
                 (element_ty, Some(lanes), 0u8, 0u8, MirAggregateKind::Vector)
             }
             Type::Matrix(element_ty, shape) => {
-                let (rows, columns) = radix_semantic::literal_matrix_shape(shape, self.types)?;
+                let (rows, columns) = radix_semantic_core::literal_matrix_shape(shape, self.types)?;
                 (element_ty, None, rows, columns, MirAggregateKind::Matrix)
             }
             _ => return None,
@@ -508,12 +509,12 @@ impl FunctionBuilder<'_> {
                 .push(MirError::unsupported(expr.span, "vector⋅matrix requires a matrix peer"));
             return None;
         };
-        let Some(lanes) = radix_semantic::literal_vector_width(width, self.types) else {
+        let Some(lanes) = radix_semantic_core::literal_vector_width(width, self.types) else {
             self.errors
                 .push(MirError::not_yet(expr.span, "vector⋅matrix vector width before MIR lowering"));
             return None;
         };
-        let Some((rows, columns)) = radix_semantic::literal_matrix_shape(shape, self.types) else {
+        let Some((rows, columns)) = radix_semantic_core::literal_matrix_shape(shape, self.types) else {
             self.errors.push(MirError::not_yet(
                 expr.span,
                 "vector⋅matrix with non-literal matrix shape before MIR lowering",
@@ -882,17 +883,17 @@ impl FunctionBuilder<'_> {
         let neg_eps = MirOperand::Constant(MirConstant::Float(-0.000_001));
         let gt = self.assign_temp(
             MirValueKind::Binary { op: MirBinOp::Gt, lhs: det.clone(), rhs: eps },
-            MirType::semantic(self.types.primitive(radix_semantic::Primitive::Bool)),
+            MirType::semantic(self.types.primitive(radix_semantic_core::Primitive::Bool)),
             expr.span,
         );
         let lt = self.assign_temp(
             MirValueKind::Binary { op: MirBinOp::Lt, lhs: det.clone(), rhs: neg_eps },
-            MirType::semantic(self.types.primitive(radix_semantic::Primitive::Bool)),
+            MirType::semantic(self.types.primitive(radix_semantic_core::Primitive::Bool)),
             expr.span,
         );
         let invertible = self.assign_temp(
             MirValueKind::Binary { op: MirBinOp::Or, lhs: gt, rhs: lt },
-            MirType::semantic(self.types.primitive(radix_semantic::Primitive::Bool)),
+            MirType::semantic(self.types.primitive(radix_semantic_core::Primitive::Bool)),
             expr.span,
         );
 
@@ -1165,7 +1166,7 @@ impl FunctionBuilder<'_> {
             );
         }
         let (result_elem_id, declared) = match self.normalized_type(result_ty.semantic_id()) {
-            Type::Matrix(elem, shape) => (Some(*elem), radix_semantic::literal_matrix_shape(*shape, self.types)),
+            Type::Matrix(elem, shape) => (Some(*elem), radix_semantic_core::literal_matrix_shape(*shape, self.types)),
             _ => (None, None),
         };
         if !matches!(declared, Some((r, c)) if r == rows && c == rhs_columns) {

@@ -368,7 +368,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                     self.lowerer
                         .unit
                         .types
-                        .find_sized_numeric(Primitive::Int, radix_semantic::NumericWidth::U64)
+                        .find_sized_numeric(Primitive::Int, radix_semantic_core::NumericWidth::U64)
                         .unwrap_or_else(|| self.lowerer.types.primitive(Primitive::Int)),
                 ));
             }
@@ -378,7 +378,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                     self.lowerer
                         .unit
                         .types
-                        .find_sized_numeric(Primitive::Int, radix_semantic::NumericWidth::Inf)
+                        .find_sized_numeric(Primitive::Int, radix_semantic_core::NumericWidth::Inf)
                         .unwrap_or_else(|| self.lowerer.types.primitive(Primitive::Int)),
                 ));
             }
@@ -391,14 +391,14 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                     .map(MirType::semantic);
             }
             MirConstant::Decimal { bits, scale, .. } => {
-                let width = radix_semantic::NumericWidth::decimal_bits(*bits, *scale)?;
+                let width = radix_semantic_core::NumericWidth::decimal_bits(*bits, *scale)?;
                 return self
                     .lowerer
                     .unit
                     .types
                     .find_sized_numeric(Primitive::Int, width)
                     .or_else(|| {
-                        (width == radix_semantic::NumericWidth::D64)
+                        (width == radix_semantic_core::NumericWidth::D64)
                             .then(|| {
                                 self.lowerer
                                     .unit
@@ -452,7 +452,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// Render an inference diagnostic using the matching resolver and interner;
     /// definitions without symbols receive a numeric `def` fallback name.
     pub(super) fn format_ty(&self, ty: MirType) -> String {
-        radix_semantic::format_faber_type(ty.semantic_id(), self.types(), self.lowerer.interner, &|def_id| {
+        radix_semantic_core::format_faber_type(ty.semantic_id(), self.types(), self.lowerer.interner, &|def_id| {
             self.lowerer.unit.resolver.get_symbol(def_id).map_or_else(
                 || format!("def{}", def_id.0),
                 |symbol| self.lowerer.interner.resolve(symbol.name).to_owned(),

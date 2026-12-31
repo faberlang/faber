@@ -190,14 +190,10 @@ fn optional_chain_method_wraps_result_once_and_annotates_callee() {
     methods.insert(opt_name, simple_sig(Vec::new(), opt_num_ty));
 
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-    checker.nominals.structs.insert(
-        struct_def,
-        StructInfo {
-            fields: FxHashMap::default(),
-            methods,
-            method_visibility: FxHashMap::default(),
-        },
-    );
+    checker
+        .nominals
+        .structs
+        .insert(struct_def, StructInfo::with_methods(methods));
 
     let mut plain_callee = expr(
         0,
@@ -260,14 +256,10 @@ fn optional_chain_unavailable_method_rejects_and_checks_args() {
     methods.insert(method_name, simple_sig(vec![num_ty], num_ty));
 
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-    checker.nominals.structs.insert(
-        struct_def,
-        StructInfo {
-            fields: FxHashMap::default(),
-            methods,
-            method_visibility: FxHashMap::default(),
-        },
-    );
+    checker
+        .nominals
+        .structs
+        .insert(struct_def, StructInfo::with_methods(methods));
     checker.callables.unavailable_methods.insert(
         (struct_def, method_name),
         vec![InterfaceUnavailable {

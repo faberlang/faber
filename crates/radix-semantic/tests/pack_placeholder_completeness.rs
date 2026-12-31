@@ -12,10 +12,29 @@
 //! function, so a pack or emit-site drift fails here.
 
 use radix_diagnostics::{DIAGNOSTIC_CODES, Diagnostic, DiagnosticId, DiagnosticPhase};
+use radix_semantic::PassConfig;
 use radix_semantic::locale::{LocalePack, installed_locale_registry};
-use radix_semantic::test_support::analyze_source_la;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+
+fn analyze_source_with_config(source: &str, config: PassConfig) -> radix_semantic::SemanticResult {
+    let pack = config
+        .locale_pack
+        .as_ref()
+        .expect("analyze_source_with_config requires config.locale_pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(
+        source,
+        pack as &dyn radix_lexer::KeywordPack,
+    ));
+    let program = parsed.program.expect("fixture must parse");
+    radix_semantic::analyze(&program, &config, &mut parsed.interner)
+}
+
+fn analyze_source_la(source: &str) -> radix_semantic::SemanticResult {
+    let mut config = PassConfig::base();
+    config.locale_pack = Some(radix_semantic::locale::latin_locale_pack());
+    analyze_source_with_config(source, config)
+}
 
 /// Args supplied by the emit sites of a `DiagnosticId`, beyond keyword/type bindings.
 const SUPPLIED: &[(DiagnosticId, &[&str])] = &[
@@ -1641,7 +1660,7 @@ fn tuple_arity_rendered_counts() {
             let rendered = pack.render_diagnostic_text(&diagnostic).unwrap().unwrap();
             assert_eq!(rendered.message, expected_message);
         } else {
-            assert!(result.is_ok(), "{:?}", result.diagnostics);
+            assert!(result.success(), "{:?}", result.diagnostics);
             assert!(errors.is_empty());
         }
     }
@@ -1658,7 +1677,7 @@ fn await_non_promise_renders_english_await() {
     for (source, reader) in [(latin, load_pack("la")), (english, load_pack("en"))] {
         let mut config = radix_semantic::PassConfig::base();
         config.locale_pack = Some(reader);
-        let result = radix_semantic::test_support::analyze_source_with_config(source, config);
+        let result = analyze_source_with_config(source, config);
         let error = result
             .diagnostics
             .iter()
@@ -1690,8 +1709,6 @@ fn await_non_promise_renders_english_await() {
     assert!(yield_text.help.unwrap().contains("`yield`"));
 }
 
-use radix_semantic::PassConfig;
-use radix_semantic::test_support::analyze_source_with_config;
 use radix_target::Target;
 
 #[test]

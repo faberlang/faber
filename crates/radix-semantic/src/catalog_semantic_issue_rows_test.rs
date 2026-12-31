@@ -185,11 +185,16 @@ fn emitted_diagnostic_ids(source: &str) -> BTreeSet<String> {
 
 #[test]
 fn every_emitted_semantic_issue_slug_has_an_en_message_row() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    production_sources(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-        &mut files,
-    );
+    for rel in [
+        "src",
+        "../radix-semantic-core/src",
+        "../radix-semantic-typecheck/src",
+        "../radix-semantic-passes/src",
+    ] {
+        production_sources(&manifest.join(rel), &mut files);
+    }
     let mut emitted_variants = BTreeSet::new();
     for file in &files {
         let text = fs::read_to_string(file).expect("read source");

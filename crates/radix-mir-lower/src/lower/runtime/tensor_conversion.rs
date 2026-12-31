@@ -154,7 +154,7 @@ impl FunctionBuilder<'_> {
         let Type::Vector(element, width) = self.normalized_type(target).clone() else {
             return None;
         };
-        let Some(lanes) = radix_semantic::literal_vector_width(width, self.types) else {
+        let Some(lanes) = radix_semantic_core::literal_vector_width(width, self.types) else {
             self.errors
                 .push(MirError::not_yet(span, "vector width before MIR lowering"));
             return None;
@@ -198,7 +198,7 @@ impl FunctionBuilder<'_> {
         let Type::Matrix(element, shape) = self.normalized_type(target).clone() else {
             return None;
         };
-        let Some((rows, columns)) = radix_semantic::literal_matrix_shape(shape, self.types) else {
+        let Some((rows, columns)) = radix_semantic_core::literal_matrix_shape(shape, self.types) else {
             self.errors
                 .push(MirError::not_yet(span, "matrix shape before MIR lowering"));
             return None;
