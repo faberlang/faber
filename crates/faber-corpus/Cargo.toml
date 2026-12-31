@@ -48,7 +48,6 @@ corpus-rust = ["faber-cli-core/corpus-rust"]
 default = ["run", "prebuilt-clif-runtime", "hir-faber", "hir-fhir"]
 device-runtime = [
     "faber-cli-core/device-runtime",
-    "dep:faber-device-cli",
     "faber-device-cli?/device-runtime",
     "dep:faber-device-runtime",
     "faber-device-runtime?/device-runtime",
@@ -96,6 +95,7 @@ run = [
     "device-runtime",
     "test-device",
     "faber-cli-core/run",
+    "dep:faber-device-cli",
     "faber-device-cli?/run",
     "faber-package/run",
     "faber-emitter-protocol/run",

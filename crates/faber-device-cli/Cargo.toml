@@ -7,7 +7,7 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [dependencies]
-faber-cli-core = { path = "../faber-cli-core", default-features = false }
+faber-cli-core = { path = "../faber-cli-core", default-features = false, optional = true }
 faber-cluster-runtime = { path = "../faber-cluster-runtime", default-features = false }
 faber-device-runtime = { path = "../faber-device-runtime", default-features = false }
 faber-leaf-core = { path = "../faber-leaf-core" }
@@ -42,22 +42,22 @@ radix-target = { path = "../radix-target" }
 
 [features]
 default = ["run", "device-runtime", "test-device", "hir-faber", "hir-fhir"]
-private-tests = ["faber-cli-core/private-tests", "faber-device-runtime/private-tests", "faber-cluster-runtime/private-tests"]
-clif-test-counters = ["faber-cli-core/clif-test-counters"]
+private-tests = ["faber-cli-core?/private-tests", "faber-device-runtime/private-tests", "faber-cluster-runtime/private-tests"]
+clif-test-counters = ["faber-cli-core?/clif-test-counters"]
 device-runtime = ["faber-package/device-runtime", "faber-device-runtime/device-runtime", "faber-cluster-runtime/device-runtime"]
 test-device = ["device-runtime", "faber-device-runtime/test-device", "faber-cluster-runtime/test-device"]
-prebuilt-clif-runtime = ["faber-cli-core/prebuilt-clif-runtime"]
-hir-faber = ["faber-cli-core/hir-faber", "radix/hir-faber"]
-hir-fhir = ["faber-cli-core/hir-fhir", "radix/hir-fhir"]
-mir-fmir = ["faber-cli-core/mir-fmir", "radix/mir-fmir"]
-mir-metal = ["faber-cli-core/mir-metal", "radix/mir-metal", "faber-device-runtime/mir-metal", "faber-cluster-runtime/mir-metal"]
+prebuilt-clif-runtime = ["faber-cli-core?/prebuilt-clif-runtime"]
+hir-faber = ["faber-cli-core?/hir-faber", "radix/hir-faber"]
+hir-fhir = ["faber-cli-core?/hir-fhir", "radix/hir-fhir"]
+mir-fmir = ["faber-cli-core?/mir-fmir", "radix/mir-fmir"]
+mir-metal = ["faber-cli-core?/mir-metal", "radix/mir-metal", "faber-device-runtime/mir-metal", "faber-cluster-runtime/mir-metal"]
 kir-amdgcn = ["device", "faber-device-runtime/kir-amdgcn"]
 kir-amdgcn-direct = ["device", "faber-device-runtime/kir-amdgcn-direct"]
-mir-clif = ["faber-cli-core/mir-clif", "radix/mir-clif", "faber-device-runtime/mir-clif", "faber-cluster-runtime/mir-clif"]
-run = ["mir-clif", "mir-metal", "device", "device-runtime", "test-device", "faber-cli-core/run", "faber-device-runtime/run", "faber-cluster-runtime/run"]
+mir-clif = ["faber-cli-core?/mir-clif", "radix/mir-clif", "faber-device-runtime/mir-clif", "faber-cluster-runtime/mir-clif"]
+run = ["mir-clif", "mir-metal", "device", "device-runtime", "test-device", "dep:faber-cli-core", "faber-cli-core?/run", "faber-device-runtime/run", "faber-cluster-runtime/run"]
 kir = ["faber-package/kir", "faber-device-runtime/kir", "faber-cluster-runtime/kir"]
-device = ["radix/device", "kir", "faber-cli-core/device", "faber-device-runtime/device", "faber-cluster-runtime/device"]
-lir = ["radix/lir", "faber-cli-core/lir", "faber-device-runtime/lir"]
+device = ["radix/device", "kir", "faber-cli-core?/device", "faber-device-runtime/device", "faber-cluster-runtime/device"]
+lir = ["radix/lir", "faber-cli-core?/lir", "faber-device-runtime/lir"]
 
 [lints.clippy]
 pedantic = { level = "deny", priority = -1 }
