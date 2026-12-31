@@ -207,15 +207,20 @@ impl TypeChecker<'_> {
         let expected_return = self.body.return_channel.expected();
         let errors_before_value = self.errors.len();
         let inferred_value_ty = self.with_shape_return_expr(value_id, |tc| {
-            let value_ty = match value {
+            let (value_ty, escape_ty) = match value {
                 Some(expr) => {
-                    if let Some(expected) = expected_return {
+                    let ty = if let Some(expected) = expected_return {
                         tc.check_store_expr(expr, expected, StoreSite::new(HirStoreKind::Return))
                     } else {
                         tc.check_expr(expr)
-                    }
+                    };
+                    let esc = tc.witness_escape_source_ty(expr, ty);
+                    (ty, esc)
                 }
-                None => tc.vacuum_type(),
+                None => {
+                    let ty = tc.vacuum_type();
+                    (ty, ty)
+                }
             };
 
             if unresolved_edge_value {
@@ -240,6 +245,7 @@ impl TypeChecker<'_> {
             }
 
             if let Some(expected) = expected_return {
+                tc.check_family_witness_escape_at_return(escape_ty, span);
                 tc.unify_carrier_assign(
                     value_ty,
                     expected,
@@ -248,6 +254,7 @@ impl TypeChecker<'_> {
                 );
                 return None;
             }
+            tc.check_family_witness_escape_at_return(escape_ty, span);
             Some(value_ty)
         });
 

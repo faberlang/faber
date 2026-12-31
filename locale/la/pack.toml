@@ -8892,6 +8892,14 @@ help = "applica familiam testibus immutabilibus in ambitu"
 message = "operationes vivae familiarum spatiorum applicatarum nondum sustinentur"
 help = "utere familia tantum in declarationibus et annotationibus typorum"
 
+[diagnostics.E2053]
+message = "argumentum testis familiae spatiorum invalidum est"
+help = "praebe vinculum immutabile quod parametro testis et dominio familiae declaratis convenit"
+
+[diagnostics.E2054]
+message = "valor familiae spatiorum ambitum testis immutabilis sui effugit"
+help = "tene valorem intra ambitum testis aut redde eum sub parametro a vocante possesso"
+
 [diagnostics.E2008]
 message = "typus exitus invalidus `{ty}` pro methodo `{spatium}` `{method}`"
 help = "redde typum valoris concretum ut `{magnitudo}`, integrum, fractum, bivalens, aut textum"

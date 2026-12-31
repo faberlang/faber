@@ -167,6 +167,8 @@ mod rational;
 mod sort_expr;
 /// Typed finite axis domains and specialization for computational spaces.
 pub mod space;
+/// Scoped family witness registration, compatibility, and escape checks.
+mod space_family;
 mod words;
 /// Pre-intern rewrite-local names while semantic analysis still owns the mutable interner.
 pub use numeric_twin::intern_place_temporaries;
@@ -633,22 +635,12 @@ pub fn typecheck_with_config(
     // Lowering retains authored distinctions outside HIR. Read the ones needed by checking
     // before any rewrite, then publish normalized witnesses only after inference has settled.
     if let Some(presentation) = presentation.as_deref() {
-        fn collect_spaces(
-            form: &radix_hir::HirTypeForm,
-            out: &mut FxHashMap<TypeId, radix_hir::HirSpaceExpr>,
-        ) {
-            for arg in &form.args {
-                match arg {
-                    radix_hir::HirTypeFormArg::Space(space) => {
-                        out.insert(form.ty, (**space).clone());
-                    }
-                    radix_hir::HirTypeFormArg::Type(child) => collect_spaces(child, out),
-                    _ => {}
-                }
-            }
-        }
         for authored in &presentation.authored_types {
-            collect_spaces(&authored.form, &mut checker.presentation.authored_spaces);
+            space_family::collect_authored_space_exprs(
+                &authored.form,
+                &mut checker.presentation.authored_spaces,
+                &mut checker.presentation.authored_space_exprs_by_span,
+            );
         }
         checker.presentation.destructures = presentation.bindings.destructures.clone();
         checker.const_values.compile_time_locals.extend(
@@ -906,6 +898,7 @@ impl<'a> TypeChecker<'a> {
             },
             presentation: PresentationOutputs {
                 authored_spaces: FxHashMap::default(),
+                authored_space_exprs_by_span: FxHashMap::default(),
                 destructures: Vec::new(),
                 numeric_twin_ids: Vec::new(),
                 empty_dense_ids: Vec::new(),

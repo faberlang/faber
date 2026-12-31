@@ -690,10 +690,12 @@ impl TypeTable {
     /// Structural equality for computational space references inside [`Type::Point`].
     #[must_use]
     pub fn space_refs_equal(&self, a: &SpaceRef, b: &SpaceRef) -> bool {
-        if a.has_application() || b.has_application() {
-            return false;
-        }
         match (a, b) {
+            (SpaceRef::Apply { span: a_span, .. }, SpaceRef::Apply { span: b_span, .. }) => {
+                self.space_application_compatibility(*a_span, *b_span)
+                    == crate::SpaceFamilyCompatibility::Equivalent
+            }
+            (SpaceRef::Apply { .. }, _) | (_, SpaceRef::Apply { .. }) => false,
             (SpaceRef::Named(a_def), SpaceRef::Named(b_def)) => a_def == b_def,
             (
                 SpaceRef::Specialize {

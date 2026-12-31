@@ -94,7 +94,7 @@ pub struct TypeId(pub u32);
 pub struct TypeTable {
     types: Vec<Type>,
     /// Fast guard for deferred witness scans; reconstructed from snapshots.
-    has_family_applications: bool,
+    pub(crate) has_family_applications: bool,
     /// Content-addressed index for O(1) [`Self::intern`] lookup (hash-cons).
     /// Key is the structural [`Type`] (derived `PartialEq` / content hash).
     intern_map: FxHashMap<Type, TypeId>,
@@ -263,6 +263,12 @@ pub struct TypeTable {
     pub(crate) space_mappings: FxHashMap<DefId, crate::space::SpaceMappingSpec>,
     /// Ordered relation syntax retained for declared relation domains.
     pub(crate) space_relations: FxHashMap<DefId, SpaceRef>,
+    /// Checked signatures and equivalence metadata for space families and partial aliases.
+    /// Transient per-analysis fact; serialization is tracked separately (`#4423`).
+    pub(crate) space_families: FxHashMap<DefId, crate::space::SpaceFamilySpec>,
+    /// Checked scoped witness evidence for [`SpaceRef::Apply`] spans `(start, end)`.
+    /// Transient per-analysis fact; serialization is tracked separately (`#4423`).
+    pub(crate) space_applications: FxHashMap<(u32, u32), crate::space::SpaceApplicationWitness>,
     /// Normalized static membership predicates for [`SpaceRef::Refine`] spans `(start, end)`.
     /// Populated during typechecking so MIR lowering and `resolve_space_ref_domain*`
     /// preserve refinements across type aliases, return types, and specialization.
