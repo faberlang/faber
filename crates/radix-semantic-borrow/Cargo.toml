@@ -1,0 +1,20 @@
+[package]
+name = "radix-semantic-borrow"
+version = "0.84.0"
+edition = "2024"
+description = "Borrow, exclusivity, and move-access checking passes for Radix semantic analysis"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+handroll = { path = "../handroll" }
+radix-diagnostics = { path = "../radix-diagnostics" }
+radix-hir = { path = "../radix-hir" }
+radix-intrinsics = { path = "../radix-intrinsics" }
+radix-lexer = { path = "../radix-lexer" }
+radix-semantic-core = { path = "../radix-semantic-core" }
+radix-syntax = { path = "../radix-syntax" }
+radix-types = { path = "../radix-types" }

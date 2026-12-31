@@ -1,7 +1,7 @@
 //! Small shared pass-level modules and report types owned by `radix-semantic-core`.
 
 pub mod air_tensor_intrinsics;
-pub mod borrow;
+pub mod borrow_origins;
 pub mod borrow_region;
 pub mod borrow_region_cfg;
 pub mod companion_predeclare;
@@ -33,7 +33,3 @@ pub use const_int::{const_int_exact, const_int_value, is_const_int};
 pub use radix_locale::numeric_twins::{
     binary_twin_name, in_place_binary_twin_name, in_place_unary_twin_name, unary_twin_name,
 };
-
-#[cfg(test)]
-#[path = "borrow_proof_test.rs"]
-mod borrow_proof_test;

@@ -859,7 +859,7 @@ pub fn analyze_with_interner(
                 {
                     self.sites.insert(expr.id, *def);
                 }
-                if super::borrow::method_retains_receiver_storage(
+                if super::borrow_origins::method_retains_receiver_storage(
                     receiver,
                     *method,
                     args.len(),
@@ -893,7 +893,7 @@ pub fn analyze_with_interner(
             if proven_call_sources.contains_key(id) {
                 continue;
             }
-            let Some(indexes) = super::borrow::returned_parameter_indexes_with_calls(
+            let Some(indexes) = super::borrow_origins::returned_parameter_indexes_with_calls(
                 function,
                 *receiver,
                 &proven_call_sources,
@@ -908,7 +908,7 @@ pub fn analyze_with_interner(
             };
             if !indexes.is_empty()
                 && indexes.iter().all(|&i| {
-                    (i == super::borrow::RECEIVER_ORIGIN && receiver.is_some())
+                    (i == super::borrow_origins::RECEIVER_ORIGIN && receiver.is_some())
                         || function.params.get(i).is_some_and(|p| {
                             matches!(p.mode, radix_hir::HirParamMode::Ref)
                                 || types.is_ref_view(p.ty)
@@ -2193,7 +2193,7 @@ fn bounded_call_actuals<'a>(
     ordered.sort_unstable();
     let mut places = Vec::new();
     for index in ordered {
-        let actual = if index == super::borrow::RECEIVER_ORIGIN {
+        let actual = if index == super::borrow_origins::RECEIVER_ORIGIN {
             receiver
         } else {
             args.get(index).map(|arg| &arg.expr)

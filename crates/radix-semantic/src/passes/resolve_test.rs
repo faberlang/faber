@@ -3249,7 +3249,10 @@ fn width_issue_literals_are_not_duplicated_in_semantic_production_sources() {
     let mut files = Vec::new();
     for rel in [
         "src",
+        "../radix-semantic-borrow/src",
         "../radix-semantic-core/src",
+        "../radix-semantic-kernel/src",
+        "../radix-semantic-lower/src",
         "../radix-semantic-typecheck/src",
         "../radix-semantic-passes/src",
     ] {

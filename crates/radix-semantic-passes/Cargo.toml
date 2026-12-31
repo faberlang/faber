@@ -2,7 +2,7 @@
 name = "radix-semantic-passes"
 version = "0.84.0"
 edition = "2024"
-description = "AST resolution, HIR lowering, and post-typecheck semantic passes for Radix"
+description = "Post-typecheck host, lint, numeric, constant, and arena semantic passes for Radix"
 license = "MIT OR Apache-2.0"
 publish = false
 
@@ -18,9 +18,8 @@ radix-lexer = { path = "../radix-lexer" }
 radix-locale = { path = "../radix-locale" }
 radix-runtime-contract = { path = "../radix-runtime-contract" }
 radix-semantic-core = { path = "../radix-semantic-core" }
+radix-semantic-kernel = { path = "../radix-semantic-kernel" }
+radix-semantic-lower = { path = "../radix-semantic-lower" }
 radix-syntax = { path = "../radix-syntax" }
 radix-target = { path = "../radix-target" }
 radix-types = { path = "../radix-types" }
-serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1"
-unicode-normalization = "0.1"

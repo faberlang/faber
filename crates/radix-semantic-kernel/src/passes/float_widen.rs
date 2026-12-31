@@ -271,11 +271,11 @@ fn tree_info(expr: &HirExpression, types: &TypeTable, interner: &Interner) -> Op
     }
 }
 
-pub(super) fn widens_store(expr: &HirExpression, types: &TypeTable, interner: &Interner) -> bool {
+pub fn widens_store(expr: &HirExpression, types: &TypeTable, interner: &Interner) -> bool {
     tree_info(expr, types, interner).is_some_and(TreeInfo::needs_store_rewrite)
 }
 
-pub(super) fn is_tree(expr: &HirExpression, types: &TypeTable, interner: &Interner) -> bool {
+pub fn is_tree(expr: &HirExpression, types: &TypeTable, interner: &Interner) -> bool {
     tree_info(expr, types, interner).is_some()
 }
 

@@ -4,8 +4,9 @@ pub use method_receiver_mutation::{
     MutatingMethods, collect as collect_receiver_mutations,
     collect_with_seed as collect_receiver_mutations_with_seed, proves_no_receiver_mutation,
 };
+pub use radix_semantic_borrow::passes::borrow;
 pub use radix_semantic_core::passes::{
-    air_tensor_intrinsics, binary_twin_name, borrow, borrow_region, borrow_region_cfg,
+    air_tensor_intrinsics, binary_twin_name, borrow_region, borrow_region_cfg,
     companion_predeclare, companion_signature, comptime, const_int, const_int_exact,
     const_int_value, coverage, device_helpers, device_region_types, exhaustive, float_literal_fold,
     import_seam, import_target, in_place_binary_twin_name, in_place_unary_twin_name, is_const_int,
@@ -13,17 +14,19 @@ pub use radix_semantic_core::passes::{
     return_path, routes, shared, space_axis_bounds, tensor_window, unary_twin_name,
     visibility_annotation,
 };
-
+pub use radix_semantic_kernel::passes::{
+    air_closure_lift, air_purity, air_specialize, air_unroll, batch_sync, callable_discipline,
+    callable_purity, device_helper_specialize, device_region, float_widen, helper_demand,
+    kernel_eligibility, kernel_legality, kernel_legality_body, kernel_legality_types,
+    kernel_namespace, kernel_requirements, kernel_tier, thread_independence,
+};
+pub use radix_semantic_lower::passes::{collect, resolve};
 pub use radix_semantic_passes::passes::{
-    air_closure_lift, air_purity, air_specialize, air_unroll, arena, bare_numeric_family_param,
-    batch_sync, callable_discipline, callable_purity, collect, compat, complexity,
-    confusable_ident, decimal_integer_literal, definite_assignment, deprecation_use,
-    device_helper_specialize, device_region, embed_fold, float_widen, header_comment,
-    helper_demand, import_path, kernel_eligibility, kernel_legality, kernel_legality_body,
-    kernel_legality_types, kernel_namespace, kernel_requirements, kernel_tier, leading_underscore,
-    ledger_gate, lint, live_receive_cursor_escape, local_constants, numeric_specialize,
-    operator_policy_validate, prefer_membership, reduction_lockstep_desugar, resolve, statics,
-    thread_independence, unit_step_loop,
+    arena, bare_numeric_family_param, compat, complexity, confusable_ident,
+    decimal_integer_literal, definite_assignment, deprecation_use, embed_fold, header_comment,
+    import_path, leading_underscore, ledger_gate, lint, live_receive_cursor_escape,
+    local_constants, numeric_specialize, operator_policy_validate, prefer_membership,
+    reduction_lockstep_desugar, statics, unit_step_loop,
 };
 
 #[cfg(not(test))]
