@@ -1,0 +1,36 @@
++++ faber
+@ public
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+@ public
+space Worker {
+    axis unsigned team ∈ exclusive 4
+    axis unsigned slot ∈ exclusive 8
+
+    fn key() → unsigned ∴ team * 100 + slot
+}
+
+@ public
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+
+    with sender.team ≡ receiver.team
+    without sender.slot ≡ receiver.slot
+}
+
+@ public
+space Topology = Link → Bit
+
+@ public
+space Config {
+    axis point<Topology> topology ∈ Topology
+    axis unsigned mode ∈ exclusive 4
+}
+
+@ public
+fn constant_one_topology() → point<Topology> {
+    return fn (point<Link> ?) ∴ Bit[1]
+}

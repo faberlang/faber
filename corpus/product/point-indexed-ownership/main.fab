@@ -1,0 +1,367 @@
++++ toml
+[case]
+category = "package"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "./domain"
+import from "faber:console"
+
+# Ordinary Faber model of a simulation owner table over the 32-worker domain.
+# Demonstrates Track 6 (#4454) invariants without inventing unapproved Norma syntax.
+class WorkerInstance {
+    let unsigned owner_id
+    let unsigned instance_id
+    let unsigned worker_ord
+    let unsigned key
+    mut unsigned state
+    mut bool closed
+}
+
+class SimCounters {
+    mut unsigned next_instance_id
+    mut unsigned factory_calls
+    mut unsigned teardown_calls
+    mut unsigned endpoint_resolutions
+}
+
+class SimOwner {
+    let unsigned owner_id
+    mut bool closed
+    mut list<WorkerInstance ∪ none> slots
+    mut list<unsigned> creation_order
+    mut list<unsigned> teardown_order
+}
+
+class EagerSummary {
+    let unsigned factories
+    let unsigned distinct
+    let unsigned resolutions
+    let unsigned teardowns
+}
+
+class LazySummary {
+    let unsigned factories
+    let unsigned resolutions
+    let unsigned teardowns
+}
+
+fn new_counters() → SimCounters {
+    return SimCounters {
+        next_instance_id ← 1,
+        factory_calls ← 0,
+        teardown_calls ← 0,
+        endpoint_resolutions ← 0
+    }
+}
+
+fn new_owner(unsigned owner_id) → SimOwner {
+    mut list<WorkerInstance ∪ none> slots ← []
+
+    for exclusive 32 {
+        slots.append(null)
+    }
+
+    return SimOwner {
+        owner_id ← owner_id,
+        closed ← false,
+        slots ← slots,
+        creation_order ← [],
+        teardown_order ← []
+    }
+}
+
+fn slot_index(unsigned ord) → signed {
+    return ord ↦ signed ⊥ 0
+}
+
+fn require_slot(SimOwner owner, unsigned ord) → WorkerInstance {
+    let WorkerInstance ∪ none slot ← owner.slots[slot_index(ord)]
+
+    if slot ≡ null {
+        panic "missing worker slot"
+    }
+
+    return slot
+}
+
+fn create_slot(mut SimOwner owner, unsigned ord, mut SimCounters counters) → WorkerInstance {
+    assert ¬owner.closed
+    let unsigned id ← counters.next_instance_id
+    counters.next_instance_id ← id + 1
+    counters.factory_calls ← counters.factory_calls + 1
+    let point<domain.Worker> worker ← domain.Worker[ord]
+    let WorkerInstance inst ← WorkerInstance {
+        owner_id ← owner.owner_id,
+        instance_id ← id,
+        worker_ord ← ord,
+        key ← worker.key(),
+        state ← 0,
+        closed ← false
+    }
+    owner.slots[slot_index(ord)] ← inst
+    owner.creation_order.append(ord)
+    return inst
+}
+
+fn init_eager(mut SimOwner owner, mut SimCounters counters) → void {
+    for exclusive 32 let ord {
+        let WorkerInstance ? ← create_slot(mut owner, ord, mut counters)
+    }
+}
+
+fn resolve_eager(SimOwner owner, unsigned ord, mut SimCounters counters) → WorkerInstance {
+    assert ¬owner.closed
+    counters.endpoint_resolutions ← counters.endpoint_resolutions + 1
+    let WorkerInstance inst ← require_slot(owner, ord)
+    assert inst.owner_id ≡ owner.owner_id
+    assert ¬inst.closed
+    return inst
+}
+
+fn resolve_lazy(mut SimOwner owner, unsigned ord, mut SimCounters counters) → WorkerInstance {
+    assert ¬owner.closed
+    counters.endpoint_resolutions ← counters.endpoint_resolutions + 1
+    let WorkerInstance ∪ none existing ← owner.slots[slot_index(ord)]
+
+    if existing ≢ null {
+        return existing
+    }
+
+    return create_slot(mut owner, ord, mut counters)
+}
+
+fn close_owner(mut SimOwner owner, mut SimCounters counters) → void {
+    if owner.closed then return
+
+    owner.closed ← true
+    let unsigned count ← owner.creation_order.length()
+
+    if count ≡ 0 then return
+
+    for reverse 0 ‥ count let i {
+        let unsigned ord ← owner.creation_order[i]
+        mut WorkerInstance inst ← require_slot(owner, ord)
+        assert ¬inst.closed
+        inst.closed ← true
+        counters.teardown_calls ← counters.teardown_calls + 1
+        owner.teardown_order.append(ord)
+    }
+}
+
+fn pow2(signed n) → inf {
+    mut inf acc ← 1
+
+    for exclusive n {
+        acc ← acc * 2
+    }
+
+    return acc
+}
+
+fn inspect_domains_without_factory(SimCounters counters) → unsigned {
+    let inf two_224 ← pow2(224)
+    assert domain.Bit.length() ≡ 2
+    assert domain.Worker.length() ≡ 32
+    assert domain.Link.capacity() ≡ 1024
+    assert domain.Link.length() ≡ 224
+    assert domain.Topology.length() ≡ two_224
+    assert domain.Config.length() ≡ two_224 * 4
+
+    let point<domain.Link> first_link ← domain.Link[0]
+    let point<domain.Link> last_link ← domain.Link[223]
+    let point<domain.Topology> const_one ← domain.constant_one_topology()
+    let point<domain.Config> cfg ← point<domain.Config> { topology ← const_one, mode ← 2 }
+    assert cfg.topology(first_link) ≡ domain.Bit[1]
+    assert cfg.topology(last_link) ≡ domain.Bit[1]
+
+    mut unsigned observed ← 0
+
+    for from domain.Link let link {
+        assert domain.Worker.ordinal(link.sender) ≺ 32
+        assert domain.Worker.ordinal(link.receiver) ≺ 32
+        observed ← observed + 2
+    }
+
+    assert observed ≡ 448
+    assert counters.factory_calls ≡ 0
+    return observed
+}
+
+fn traverse_eager_links(SimOwner owner, mut SimCounters counters) → unsigned {
+    mut list<bool> seen ← []
+
+    for exclusive 32 {
+        seen.append(false)
+    }
+
+    mut unsigned distinct ← 0
+
+    for from domain.Link let link {
+        let unsigned s_ord ← domain.Worker.ordinal(link.sender)
+        let unsigned r_ord ← domain.Worker.ordinal(link.receiver)
+        let WorkerInstance s_inst ← resolve_eager(owner, s_ord, mut counters)
+        let WorkerInstance r_inst ← resolve_eager(owner, r_ord, mut counters)
+        assert s_inst.key ≡ link.sender.key()
+        assert r_inst.key ≡ link.receiver.key()
+
+        let signed s_idx ← slot_index(s_ord)
+        let signed r_idx ← slot_index(r_ord)
+
+        if ¬seen[s_idx] {
+            seen[s_idx] ← true
+            distinct ← distinct + 1
+        }
+
+        if ¬seen[r_idx] {
+            seen[r_idx] ← true
+            distinct ← distinct + 1
+        }
+    }
+
+    return distinct
+}
+
+fn verify_isolation(SimOwner a, SimOwner b, mut SimCounters counters) → void {
+    let unsigned target ← 10
+    mut WorkerInstance a1 ← resolve_eager(a, target, mut counters)
+    let WorkerInstance a2 ← resolve_eager(a, target, mut counters)
+    let WorkerInstance b1 ← resolve_eager(b, target, mut counters)
+    assert a1.instance_id ≡ a2.instance_id
+    assert a1.instance_id ≢ b1.instance_id
+
+    a1.state ← 77
+    assert a2.state ≡ 77
+    assert b1.state ≡ 0
+
+    for exclusive 32 let ord {
+        let WorkerInstance cur_a ← require_slot(a, ord)
+        let WorkerInstance cur_b ← require_slot(b, ord)
+        assert cur_b.state ≡ 0
+
+        if ord ≢ target {
+            assert cur_a.state ≡ 0
+        }
+    }
+}
+
+fn run_eager_proof() → EagerSummary {
+    mut SimCounters counters ← new_counters()
+    let unsigned inspected ← inspect_domains_without_factory(counters)
+    assert inspected ≡ 448
+
+    mut SimOwner sim_a ← new_owner(1)
+    mut SimOwner sim_b ← new_owner(2)
+    init_eager(mut sim_a, mut counters)
+    init_eager(mut sim_b, mut counters)
+    assert counters.factory_calls ≡ 64
+
+    let unsigned distinct_a ← traverse_eager_links(sim_a, mut counters)
+    let unsigned distinct_b ← traverse_eager_links(sim_b, mut counters)
+    assert distinct_a ≡ 32
+    assert distinct_b ≡ 32
+    assert counters.endpoint_resolutions ≡ 896
+    assert counters.factory_calls ≡ 64
+
+    verify_isolation(sim_a, sim_b, mut counters)
+    assert counters.endpoint_resolutions ≡ 899
+
+    close_owner(mut sim_a, mut counters)
+    close_owner(mut sim_b, mut counters)
+    assert counters.teardown_calls ≡ 64
+    assert sim_a.teardown_order[0] ≡ 31
+    assert sim_a.teardown_order[31] ≡ 0
+    assert sim_b.teardown_order[0] ≡ 31
+    assert sim_b.teardown_order[31] ≡ 0
+
+    close_owner(mut sim_a, mut counters)
+    close_owner(mut sim_b, mut counters)
+    assert counters.teardown_calls ≡ 64
+    return EagerSummary {
+        factories ← counters.factory_calls,
+        distinct ← distinct_a + distinct_b,
+        resolutions ← counters.endpoint_resolutions,
+        teardowns ← counters.teardown_calls
+    }
+}
+
+fn run_lazy_proof() → LazySummary {
+    mut SimCounters counters ← new_counters()
+    mut SimOwner lazy_a ← new_owner(3)
+    mut SimOwner lazy_b ← new_owner(4)
+    assert counters.factory_calls ≡ 0
+
+    # Demand all links belonging to team 0 (56 links -> 112 endpoints over 8 workers).
+    for from domain.Link let link {
+        if link.sender.team ≡ 0 {
+            let unsigned s_ord ← domain.Worker.ordinal(link.sender)
+            let unsigned r_ord ← domain.Worker.ordinal(link.receiver)
+            let WorkerInstance ? ← resolve_lazy(mut lazy_a, s_ord, mut counters)
+            let WorkerInstance ? ← resolve_lazy(mut lazy_a, r_ord, mut counters)
+        }
+    }
+
+    assert counters.factory_calls ≡ 8
+    assert counters.endpoint_resolutions ≡ 112
+
+    let WorkerInstance a0 ← resolve_lazy(mut lazy_a, 0, mut counters)
+    let WorkerInstance a0_again ← resolve_lazy(mut lazy_a, 0, mut counters)
+    assert a0.instance_id ≡ a0_again.instance_id
+    assert counters.factory_calls ≡ 8
+
+    mut WorkerInstance b0 ← resolve_lazy(mut lazy_b, 0, mut counters)
+    assert counters.factory_calls ≡ 9
+    assert b0.instance_id ≢ a0.instance_id
+    b0.state ← 42
+    assert a0.state ≡ 0
+    assert b0.state ≡ 42
+
+    close_owner(mut lazy_a, mut counters)
+    close_owner(mut lazy_b, mut counters)
+    assert counters.teardown_calls ≡ 9
+    close_owner(mut lazy_a, mut counters)
+    close_owner(mut lazy_b, mut counters)
+    assert counters.teardown_calls ≡ 9
+    return LazySummary {
+        factories ← counters.factory_calls,
+        resolutions ← counters.endpoint_resolutions,
+        teardowns ← counters.teardown_calls
+    }
+}
+
+main {
+    let EagerSummary eager ← run_eager_proof()
+    let LazySummary lazy ← run_lazy_proof()
+    console.out ⇇ "§ § § § | § § §\n"(
+        eager.factories,
+        eager.distinct,
+        eager.resolutions,
+        eager.teardowns,
+        lazy.factories,
+        lazy.resolutions,
+        lazy.teardowns
+    )
+}
+
++++ text stdout
+64 64 899 64 | 9 115 9
