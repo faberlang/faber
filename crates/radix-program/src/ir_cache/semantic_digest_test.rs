@@ -882,7 +882,7 @@ fn injected_serialization_failures_fail_closed_and_never_hash_error_text() {
     ));
 
     // Also verify schema version constant matches the current framing contract.
-    assert_eq!(SEMANTIC_DIGEST_SCHEMA_VERSION, 4);
+    assert_eq!(SEMANTIC_DIGEST_SCHEMA_VERSION, 5);
     assert_eq!(
         SummaryConstValue::FloatBits(0.0_f64.to_bits()),
         SummaryConstValue::FloatBits(0)

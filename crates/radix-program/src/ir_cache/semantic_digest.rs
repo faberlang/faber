@@ -61,7 +61,7 @@ use super::{
 };
 
 /// Schema version of the semantic interface digest framing contract.
-pub const SEMANTIC_DIGEST_SCHEMA_VERSION: u32 = 4;
+pub const SEMANTIC_DIGEST_SCHEMA_VERSION: u32 = 5;
 
 const SEMANTIC_DIGEST_DOMAIN_V1: &[u8] = b"faber.ir-cache.semantic-digest.v1\0";
 
