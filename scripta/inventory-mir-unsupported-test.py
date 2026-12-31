@@ -22,7 +22,7 @@ class InventoryTest(unittest.TestCase):
         (self.root / "scripta").mkdir()
         for name in (SCRIPT, TSV, MD):
             shutil.copy2(ROOT / "scripta" / name, self.root / "scripta" / name)
-        for crate in ("radix-mir-lower",):
+        for crate in ("radix-mir-fragment", "radix-mir-lower", "radix-mir-monomorphize"):
             shutil.copytree(ROOT / "crates" / crate / "src", self.root / "crates" / crate / "src")
         spec = importlib.util.spec_from_file_location("inventory_fixture", self.root / "scripta" / SCRIPT)
         self.inventory = importlib.util.module_from_spec(spec)
