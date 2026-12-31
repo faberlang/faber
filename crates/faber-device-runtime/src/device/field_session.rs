@@ -17,7 +17,7 @@ use radix_device_core::runtime::Layout;
 use radix_device_core::session::SessionHandle;
 use radix_device_core::session_backing::{
     BackingSource, BindingTransfer, FieldBindingError, FieldResidencyStamp, FieldViewDescriptor,
-    FieldViewLayoutKind, ResidentBinding, ScalarFieldElem,
+    FieldViewLayoutKind, MappingPayloadContract, ResidentBinding, ScalarFieldElem,
 };
 use radix_device_core::stream::StreamOutcome;
 use radix_kir_lower::ScalarFieldViewDescriptor;
@@ -108,6 +108,45 @@ impl FieldViewSnapshot {
         )
     }
 
+    /// Reinterpret captured `u8` bytes for verification.
+    #[must_use]
+    pub fn as_u8_values(&self) -> Option<Vec<u8>> {
+        (self.stamp.elem == ScalarFieldElem::U8).then(|| self.values_bytes.clone())
+    }
+
+    /// Reinterpret captured little-endian `u32` bytes for verification.
+    #[must_use]
+    pub fn as_u32_values(&self) -> Option<Vec<u32>> {
+        if self.stamp.elem != ScalarFieldElem::U32 || !self.values_bytes.len().is_multiple_of(4) {
+            return None;
+        }
+        Some(
+            self.values_bytes
+                .chunks_exact(4)
+                .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+                .collect(),
+        )
+    }
+
+    /// Reinterpret captured little-endian `u64` bytes for verification.
+    #[must_use]
+    pub fn as_u64_values(&self) -> Option<Vec<u64>> {
+        if self.stamp.elem != ScalarFieldElem::U64 || !self.values_bytes.len().is_multiple_of(8) {
+            return None;
+        }
+        Some(
+            self.values_bytes
+                .chunks_exact(8)
+                .map(|chunk| {
+                    u64::from_le_bytes([
+                        chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6],
+                        chunk[7],
+                    ])
+                })
+                .collect(),
+        )
+    }
+
     /// Check whether rectangular position `pos` was admitted in the captured mask.
     #[must_use]
     pub fn is_active_position(&self, pos: u64) -> bool {
@@ -147,6 +186,12 @@ pub fn to_core_field_descriptor(desc: &ScalarFieldViewDescriptor) -> FieldViewDe
         shape: desc.shape.clone(),
         active_count: desc.active_count,
         mask_digest: desc.mask_digest,
+        mapping_payload: desc.mapping_payload.map(|p| MappingPayloadContract {
+            payload_digest: p.payload_digest,
+            cardinality_limit: p.cardinality_limit,
+            input_count: p.input_count,
+            output_radix: p.output_radix,
+        }),
         semantic_version: desc.semantic_version,
         writable: desc.writable,
     }
@@ -175,7 +220,8 @@ fn element_kind_of_field(elem: ScalarFieldElem) -> ElementKind {
 fn field_binding_error(span: Span, error: FieldBindingError) -> RunnerError {
     let code = match &error {
         FieldBindingError::MissingBacking { .. } => E_DEVICE_INVALID_HANDLE,
-        FieldBindingError::ReadOnlyWrite { .. } => E_DEVICE_UNSUPPORTED,
+        FieldBindingError::ReadOnlyWrite { .. }
+        | FieldBindingError::UnsupportedMappingCarrier { .. } => E_DEVICE_UNSUPPORTED,
         _ => E_INVALID_ARGS,
     };
     let mut err = missing_fact(span, code, format!("field session binding: {error:?}"));
@@ -189,6 +235,10 @@ fn field_binding_error(span: Span, error: FieldBindingError) -> RunnerError {
         FieldBindingError::ShapeMismatch { .. } => "field_shape_mismatch",
         FieldBindingError::ActiveCountMismatch { .. } => "field_active_count_mismatch",
         FieldBindingError::MaskMismatch => "field_mask_mismatch",
+        FieldBindingError::PayloadMismatch => "field_payload_mismatch",
+        FieldBindingError::UnsupportedMappingCarrier { .. } => "unsupported_mapping_carrier",
+        FieldBindingError::NonCanonicalPayload { .. } => "noncanonical_mapping_payload",
+        FieldBindingError::AlignmentMismatch { .. } => "field_alignment_mismatch",
         FieldBindingError::ByteLengthMismatch { .. } => "field_byte_length_mismatch",
         FieldBindingError::StaleDescriptor { .. } => "stale_field_descriptor",
         FieldBindingError::ReadOnlyWrite { .. } => "readonly_field_write",
@@ -202,6 +252,7 @@ struct FieldDenseBacking<'a> {
     data: &'a DenseCell,
     kind: ElementKind,
     bytes: u64,
+    align: u64,
 }
 
 impl BackingSource for FieldDenseBacking<'_> {
@@ -213,13 +264,15 @@ impl BackingSource for FieldDenseBacking<'_> {
         self.data.is_deferred_zeros()
     }
 
+    fn byte_align(&self) -> Option<u64> {
+        Some(self.align)
+    }
+
     fn with_typed_bytes<R>(&self, use_bytes: impl FnOnce(Cow<'_, [u8]>) -> R) -> Option<R> {
         if !element::backing_is_typed_for(self.kind, self.data) {
             return None;
         }
-        self.data
-            .to_bytes_le_be(false)
-            .map(|bytes| use_bytes(Cow::Owned(bytes)))
+        self.data.with_le_bytes(0..self.data.len(), use_bytes)
     }
 }
 
@@ -342,7 +395,7 @@ impl SessionKernelDispatcher {
                 })?;
         }
         // Validate semantic version and layout stamp independently of physical residency.
-        if let Some(stamp) = self.field_stamps.get(&core.field_id) {
+        let existing = if let Some(stamp) = self.field_stamps.get(&core.field_id) {
             core.validate_against_resident(stamp, backing_bytes)
                 .map_err(|err| field_binding_error(span, err))?;
             let Some(&token) = self.field_tokens.get(&core.field_id) else {
@@ -361,17 +414,45 @@ impl SessionKernelDispatcher {
                     },
                 ));
             };
-            return Ok((core, backing_bytes, Some((token, state.handle))));
-        }
-        if arg.require_resident {
+            Some((token, state.handle))
+        } else if arg.require_resident {
             return Err(field_binding_error(
                 span,
                 FieldBindingError::MissingBacking {
                     field_id: core.field_id,
                 },
             ));
+        } else {
+            None
+        };
+        // Reject noncanonical mapping-point ordinals during preflight (before any
+        // field in a multi-arg dispatch allocates or uploads). Already-current
+        // resident mirrors skip the host scan to preserve zero hot-loop reads.
+        let already_current = existing.is_some_and(|(token, _)| match tensor.device_residency() {
+            Some((tok, is_current)) if tok == token => is_current,
+            _ => true,
+        });
+        if let Some(payload) = core.mapping_payload
+            && !already_current
+            && !tensor.data.is_deferred_zeros()
+            && payload.cardinality_limit != 0
+        {
+            let check = tensor
+                .data
+                .with_le_bytes(0..tensor.data.len(), |bytes| {
+                    payload.validate_payload_bytes(core.elem, &bytes)
+                })
+                .ok_or_else(|| {
+                    field_binding_error(
+                        span,
+                        FieldBindingError::InvalidLayout(
+                            "mapping payload requires typed bytes for canonicality check",
+                        ),
+                    )
+                })?;
+            check.map_err(|err| field_binding_error(span, err))?;
         }
-        Ok((core, backing_bytes, None))
+        Ok((core, backing_bytes, existing))
     }
 
     /// Bind a validated bounded scalar field view over existing tensor backing,
@@ -392,7 +473,13 @@ impl SessionKernelDispatcher {
         let hook = self.hook(span)?;
         let tensor = arg.backing.borrow();
         let existing_stamp = self.field_stamps.get(&core.field_id).cloned();
-        let existing_marker = existing.map(|(token, _)| (token.0, true));
+        let existing_marker = existing.map(|(token, _)| {
+            let current = match tensor.device_residency() {
+                Some((tok, is_current)) if tok == token => is_current,
+                _ => true,
+            };
+            (token.0, current)
+        });
         let existing_resident = existing.map(|(_, handle)| (handle, layout.kind()));
         let len = tensor.data.len();
         let write_api_before = self.transfer_timing.write_api_ns;
@@ -408,6 +495,7 @@ impl SessionKernelDispatcher {
                 data: &tensor.data,
                 kind,
                 bytes: backing_bytes,
+                align: core.elem.elem_align(),
             }),
             |id| tensor.mark_device_resident(DeviceToken(id), hook.clone(), true),
             |err| field_binding_error(span, err),
@@ -471,9 +559,25 @@ impl SessionKernelDispatcher {
         extra_slots: &[LaunchSlot],
         span: Span,
     ) -> Result<FieldDispatchOutcome, RunnerError> {
-        // Phase 1: preflight every field argument before mutating state or launching.
+        // Phase 1: preflight every field argument and precompute post-write
+        // descriptors before mutating state or launching, so version overflow
+        // never partially advances stamps.
+        let mut updated_descriptors = Vec::with_capacity(fields.len());
         for arg in fields {
             self.preflight_field_arg(arg, span)?;
+            if arg.descriptor.writable {
+                let next_desc = arg.descriptor.next_version().map_err(|_| {
+                    field_binding_error(
+                        span,
+                        FieldBindingError::VersionOverflow {
+                            field_id: arg.descriptor.field_id,
+                        },
+                    )
+                })?;
+                updated_descriptors.push(next_desc);
+            } else {
+                updated_descriptors.push(arg.descriptor.clone());
+            }
         }
         // Phase 2: bind / reuse resident mirrors without host reads.
         let mut bound_fields = Vec::with_capacity(fields.len());
@@ -508,25 +612,17 @@ impl SessionKernelDispatcher {
         let stream = launch_result?;
         // Phase 4: advance semantic versions for writable fields (no host readback).
         let hook = self.hook(span)?;
-        let mut updated_descriptors = Vec::with_capacity(fields.len());
-        for (arg, bound) in fields.iter().zip(bound_fields.iter()) {
+        for ((arg, bound), next_desc) in fields
+            .iter()
+            .zip(bound_fields.iter())
+            .zip(updated_descriptors.iter())
+        {
             if arg.descriptor.writable {
-                let next_desc = arg.descriptor.next_version().map_err(|_| {
-                    field_binding_error(
-                        span,
-                        FieldBindingError::VersionOverflow {
-                            field_id: bound.field_id,
-                        },
-                    )
-                })?;
-                let next_core = to_core_field_descriptor(&next_desc);
+                let next_core = to_core_field_descriptor(next_desc);
                 self.field_stamps.insert(bound.field_id, next_core.stamp());
                 arg.backing
                     .borrow()
                     .mark_device_resident(bound.token, hook.clone(), false);
-                updated_descriptors.push(next_desc);
-            } else {
-                updated_descriptors.push(arg.descriptor.clone());
             }
         }
         Ok(FieldDispatchOutcome {
@@ -604,6 +700,12 @@ impl SessionKernelDispatcher {
         }
         if core_a.mask_digest != core_b.mask_digest {
             return Err(field_binding_error(span, FieldBindingError::MaskMismatch));
+        }
+        if core_a.mapping_payload != core_b.mapping_payload {
+            return Err(field_binding_error(
+                span,
+                FieldBindingError::PayloadMismatch,
+            ));
         }
         let byte_len = core_a.byte_len().ok_or_else(|| {
             field_binding_error(

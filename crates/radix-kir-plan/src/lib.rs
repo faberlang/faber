@@ -68,7 +68,9 @@ pub use device_program_plans::{
     kernel_plan_for_function, launch_descriptors, plan_for_collection_op,
     subchain_signature_for_emission,
 };
-pub use field_view::{ScalarFieldViewDescriptor, ScalarFieldViewError};
+pub use field_view::{
+    MappingPointPayloadDescriptor, ScalarFieldViewDescriptor, ScalarFieldViewError,
+};
 pub use host_partition::{
     CallsiteId, CallsiteRecord, EffectBoundaryRecord, HostPartition, HostPartitionError,
     PartitionMember, PartitionRecord, PartitionRole, RegionRecord, callee_function_ids,
