@@ -1,6 +1,70 @@
 # Space conformance evidence
 
-> **Current evidence vs. target specification:** This page records **measured** conformance on implemented ordinary spaces (`#3064`), finite function spaces (`#4278`), and **repeated-domain structured point axes** (`#4395` / `#4411`: Rulings 1–7 on the CLIF host). The design contract for Rulings 2–5 lives in [`docs/design/structured-point-axes.md`](../design/structured-point-axes.md); source emitters (`c`, `go`, `python`, `rust`, `swift`, `ts`) and device lanes/kernels remain explicitly refused as documented below.
+> **Current evidence vs. target specification:** This page records **measured** conformance on implemented ordinary spaces (`#3064`), finite function spaces (`#4278`), **repeated-domain structured point axes** (`#4395` / `#4411`: Rulings 1–7 on the CLIF host), and the **independent finite observation and horizon oracle** (`#4673`). The design contract for Rulings 2–5 lives in [`docs/design/structured-point-axes.md`](../design/structured-point-axes.md); source emitters (`c`, `go`, `python`, `rust`, `swift`, `ts`) and device lanes/kernels remain explicitly refused as documented below.
+
+## Independent finite observation and horizon oracle (#4673)
+
+The self-contained host fixture
+[`corpus/behavior/finite-observation-oracle/main.fab`](../../corpus/behavior/finite-observation-oracle/main.fab)
+establishes an independent reference for finite observation traces and horizon
+partitions over an eight-cell binary ring (256 boards, `b ∈ 0 ‥ 256`), with no
+dependency on `space` mapping (`D → C`) or partition implementations:
+
+- **Encoding, orientation, and initial time:** Cell `c ∈ 0 ‥ 8` sits at bit `c`
+  of board `b` (cell 0 is LSB). Each transition rotates left toward cell 0 by
+  one position (`next[c] = curr[(c + 1) % 8]`, wrapping cell 0 to cell 7;
+  cross-checked against `b8.rotr(1)`). Initial time `t = 0` reads cell 0 of the
+  unrotated board; horizon `h` reads times `0 … h` (`h + 1` outputs).
+- **Verified properties:**
+  - Across all 256 boards, horizons `0 … 8` yield group counts
+    `[2, 4, 8, 16, 32, 64, 128, 256, 256]`; step 8 leaves all 256 singleton
+    groups unchanged.
+  - Every horizon `0 … 8` matches the independent closed-form bit-position
+    oracle (`(1 ⇐ ((h + 1) ⊓ 8)) - 1`, `255` at 8 distinct cells) on **exact
+    group membership** and full board coverage, not just counts. Horizon 0
+    explicitly matches `[evens, odds]`.
+  - Every board's simulated trace at every step `t ∈ 0 … 8` matches the
+    independent `t % 8` bit read.
+  - Splitting pair `(0, 16)` (bit 4 differs) agrees on all observations and
+    shares a group at `h = 3`, then disagrees and splits into distinct groups at
+    `h = 4`.
+  - Degenerate regimes match exact partitions: no observations → `1` group of
+    all 256 boards; constant observation (`h = 8`) → `1` group of all 256
+    boards; full-state observation at `h = 0` → `256` singleton groups matching
+    `h = 7` and `h = 8`.
+
+### Verified route, limits, and refusals (#4673)
+
+Verified on installed `faber 1.45.0-danger-zone` (no Rust rebuild):
+
+| Route / Check | Observed result |
+| --- | --- |
+| `faber format --common --check corpus/behavior/finite-observation-oracle/main.fab` | Pass (`1 files already formatted`) |
+| `faber check --library-home native --deny W0046 corpus/behavior/finite-observation-oracle/main.fab` | Pass (`ok`) |
+| `faber run --library-home native corpus/behavior/finite-observation-oracle/main.fab` | Pass (`clif-jit`, exit `0`) |
+| `faber corpus corpus/behavior --filter finite-observation-oracle --library-home native --target clif-jit` | Pass (`1 passed, 0 failed`, `409.585 ms`) |
+| `faber corpus corpus/behavior --filter finite-observation-oracle --library-home native --target roundtrip` | Pass (`1 passed, 0 failed`, `447.386 ms`) |
+
+Limits and remaining refusals observed during #4673:
+
+- **Host-only independent oracle scope:** This fixture verifies the finite
+  8-cell / 256-board host oracle in plain Faber. It does not exercise `space`
+  mappings (`D → C`), relations, fields, source emitters, or device kernels;
+  target refusals for finite function spaces (`E1765` on `c`, `go`, `python`,
+  `rust`, `swift`, `ts`; `E1741` on `metal`) and structured point axes remain
+  recorded in the sections below.
+- **`faber corpus --target roundtrip` invocation:** Passing the single-case
+  directory path (`corpus/behavior/finite-observation-oracle --target roundtrip`)
+  exits `64` with `non-interpreter targets require a suite with a target recipe`;
+  run via the suite path with `--filter finite-observation-oracle`.
+- **MIR list index domain on `faber 1.45.0-danger-zone`:** Indexing a `list<T>`
+  with an `unsigned` value passes `faber check` but fails `faber check --lower`
+  with `E0470` (`invalid MIR: array index is not int`); the fixture converts
+  computed indices to `signed` (`↦ signed ⊥ 0`) until MIR accepts `unsigned`
+  list indices.
+- **`return copy ring` on `faber 1.45.0-danger-zone`:** Rejected with
+  `E0510`/`E0768` (`unknown identifier` on `copy`); `observe_full_state` copies
+  explicitly via a loop.
 
 ## Structured point axes and repeated domains (#4395, #4411)
 
