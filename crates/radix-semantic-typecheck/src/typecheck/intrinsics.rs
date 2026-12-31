@@ -1174,7 +1174,10 @@ pub(super) fn check_intrinsic_method_call(
         && checker.types.is_relation_ref(&space_ref)
     {
         if entry.receiver != IntrinsicReceiver::Point
-            || entry.faber_name != "ordinalis"
+            || !matches!(
+                entry.faber_name,
+                "ordinalis" | "conversa" | "unio" | "intersectio" | "differentia"
+            )
             || !radix_types::space_mapping::is_direct_relation_ref(&space_ref, checker.types)
         {
             checker.error_id(
@@ -1189,6 +1192,21 @@ pub(super) fn check_intrinsic_method_call(
             checker.typecheck_call_arg_exprs(args);
             return Some(checker.error_type);
         }
+    } else if entry.receiver == IntrinsicReceiver::Point
+        && matches!(
+            entry.faber_name,
+            "conversa" | "unio" | "intersectio" | "differentia"
+        )
+        && let Type::Point(space_ref) = checker.types.get(payload_ty).clone()
+        && !radix_types::space_mapping::is_mapping_ref(&space_ref, checker.types)
+    {
+        checker.error_id(
+            SemanticErrorKind::TypeMismatch,
+            radix_diagnostics::DiagnosticId::SpaceRelationNotImplemented,
+            span,
+        );
+        checker.typecheck_call_arg_exprs(args);
+        return Some(checker.error_type);
     }
     if matches!(checker.types.get(payload_ty), Type::Space(id) if checker.types.space_mapping(*id).is_some())
         && !matches!(entry.faber_name, "capacitas" | "longitudo" | "ordinalis")
@@ -1315,6 +1333,21 @@ pub(super) fn check_intrinsic_method_call(
     }
     if !validate_intrinsic_method_generics(checker, entry, explicit_type_args, args, span) {
         return Some(checker.error_type);
+    }
+    if entry.receiver == IntrinsicReceiver::Point
+        && matches!(
+            entry.faber_name,
+            "conversa" | "unio" | "intersectio" | "differentia"
+        )
+        && let Type::Point(space_ref) = checker.types.get(payload_ty).clone()
+    {
+        return Some(checker.check_relation_point_intrinsic(
+            entry.faber_name,
+            payload_ty,
+            &space_ref,
+            args,
+            span,
+        ));
     }
     if let IntrinsicMirKind::WordBit(op) = entry.mir_kind {
         return Some(super::intrinsics_word_bit::check_word_bit_intrinsic(

@@ -6686,6 +6686,29 @@ impl TypeTable {
         }
     }
 
+    /// Resolve a direct relation reference (following named aliases with cycle
+    /// detection) to its borrowed `(left, right)` endpoint references.
+    #[must_use]
+    pub fn direct_relation_endpoints<'a>(
+        &'a self,
+        space: &'a SpaceRef,
+    ) -> Option<(&'a SpaceRef, &'a SpaceRef)> {
+        let mut current = space;
+        for _ in 0..128 {
+            match current {
+                SpaceRef::Relation { left, right } => return Some((left, right)),
+                SpaceRef::Named(id) => current = self.space_relation(*id)?,
+                SpaceRef::Specialize { .. }
+                | SpaceRef::Refine { .. }
+                | SpaceRef::Binary { .. }
+                | SpaceRef::Mapping { .. }
+                | SpaceRef::Apply { .. }
+                | SpaceRef::Binder { .. } => return None,
+            }
+        }
+        None
+    }
+
     /// Register checked finite mapping metadata without manufacturing axes.
     pub fn register_space_mapping(&mut self, id: DefId, mapping: SpaceMappingSpec) {
         collect_space_refinement_spans(&mapping.domain, &mut self.reserved_space_refinements);

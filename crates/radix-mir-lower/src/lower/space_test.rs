@@ -4348,6 +4348,256 @@ kernel k(point<Rel> r, point<Left> a, point<Right> b) → u64 {
 }
 
 #[test]
+fn relation_converse_and_pointwise_ops_execute_via_clif_jit() {
+    let source = r#"
+space Empty { axis unsigned e ∈ 0 ‥ 0 }
+space One { axis unsigned z ∈ 0 ‥ 1 }
+space Left { axis unsigned i ∈ 0 ‥ 3 }
+space Right { axis unsigned j ∈ 0 ‥ 2 }
+space Rel = Left ↔ Right
+space Rev = Right ↔ Left
+space Row = One ↔ Left
+space Col = Left ↔ One
+space Node { axis unsigned id ∈ [0, 2, 5] }
+space SelfRel = Node ↔ Node
+space Big { axis size x ∈ 0 ‥ 5000 }
+space HugeMap = Big → Left
+space LeftEmpty = Empty ↔ HugeMap
+space RightEmpty = HugeMap ↔ Empty
+space Filtered = Left { without i ≡ 1 }
+space FilteredSelf = Filtered ↔ Filtered
+space InlineFilteredSelf = Left { without i ≡ 1 } ↔ Left { without i ≡ 1 }
+space Worker {
+    axis unsigned team ∈ exclusive 4
+    axis unsigned slot ∈ exclusive 8
+}
+space WorkerRel = Worker ↔ Worker
+
+fn pow2(unsigned n) → inf {
+    mut inf acc ← 1
+    for range 0 ‥ n {
+        acc ← acc * 2
+    }
+    return acc
+}
+
+fn demo() → signed {
+    # All 64 non-square 3x2 relations: converse pair membership, involution, and example 5 oracle.
+    if Rel[38].converse().ordinal() ≢ 42 { return 1 }
+    if Rev[42].converse().ordinal() ≢ 38 { return 2 }
+    for range 0 ‥ 64 let k {
+        let point<Rel> r ← Rel[k]
+        let point<Rev> rt ← r.converse()
+        let point<Rel> back ← rt.converse()
+        if back.ordinal() ≢ k { return 3 }
+        if back ≢ r { return 4 }
+        for range 0 ‥ 3 let i {
+            let point<Left> a ← Left[i]
+            for range 0 ‥ 2 let j {
+                let point<Right> b ← Right[j]
+                if rt(b, a) ≢ r(a, b) { return 5 }
+                if back(a, b) ≢ r(a, b) { return 6 }
+            }
+        }
+    }
+
+    # Single-row / single-column 1x3 <-> 3x1 fast path.
+    for range 0 ‥ 8 let k {
+        let point<Row> r ← Row[k]
+        let point<Col> rt ← r.converse()
+        if rt.converse().ordinal() ≢ k { return 7 }
+        for range 0 ‥ 3 let i {
+            if rt(Left[i], One[0]) ≢ r(One[0], Left[i]) { return 8 }
+        }
+    }
+
+    # Asymmetric self-relation including present zero (0, 0).
+    let point<Node> n0 ← Node[0]
+    let point<Node> n1 ← Node[1]
+    let point<SelfRel> r_00 ← SelfRel[256]
+    let point<SelfRel> r_01 ← SelfRel[128]
+    let point<SelfRel> r_10 ← SelfRel[32]
+    if r_00.converse().ordinal() ≢ 256 { return 9 }
+    if r_01.converse().ordinal() ≢ 32 { return 10 }
+    if r_10.converse().ordinal() ≢ 128 { return 11 }
+    if r_01.converse() ≢ r_10 { return 12 }
+    if ¬r_01.converse()(n1, n0) { return 13 }
+    if r_01.converse()(n0, n1) { return 14 }
+    if r_00.union(r_01).intersection(r_00).ordinal() ≢ 256 { return 15 }
+    if r_00.union(r_01).difference(r_00).ordinal() ≢ 128 { return 16 }
+
+    # Empty endpoints: unique empty relation ordinal 0.
+    let point<LeftEmpty> le ← LeftEmpty[0]
+    let point<RightEmpty> re ← RightEmpty[0]
+    if le.converse().ordinal() ≢ 0 { return 17 }
+    if re.converse().ordinal() ≢ 0 { return 18 }
+    if le.union(le).ordinal() ≢ 0 { return 19 }
+    if le.intersection(le).ordinal() ≢ 0 { return 20 }
+    if le.difference(le).ordinal() ≢ 0 { return 21 }
+
+    # Pointwise Boolean operations and algebraic identities on 3x2.
+    let point<Rel> empty ← Rel[0]
+    let point<Rel> full ← Rel[63]
+    for range 0 ‥ 64 let a {
+        let point<Rel> ra ← Rel[a]
+        if ra.union(ra) ≢ ra { return 22 }
+        if ra.intersection(ra) ≢ ra { return 23 }
+        if ra.difference(ra) ≢ empty { return 24 }
+        if ra.union(empty) ≢ ra { return 25 }
+        if ra.intersection(empty) ≢ empty { return 26 }
+        if ra.union(full) ≢ full { return 27 }
+        if ra.intersection(full) ≢ ra { return 28 }
+        if empty.difference(ra) ≢ empty { return 29 }
+    }
+    let point<Rel> s1 ← Rel[38]
+    let point<Rel> s2 ← Rel[27]
+    let point<Rel> u ← s1.union(s2)
+    let point<Rel> inter ← s1.intersection(s2)
+    let point<Rel> diff ← s1.difference(s2)
+    for range 0 ‥ 3 let i {
+        let point<Left> a ← Left[i]
+        for range 0 ‥ 2 let j {
+            let point<Right> b ← Right[j]
+            if u(a, b) ≢ (s1(a, b) or s2(a, b)) { return 30 }
+            if inter(a, b) ≢ (s1(a, b) and s2(a, b)) { return 31 }
+            if diff(a, b) ≢ (s1(a, b) and ¬s2(a, b)) { return 32 }
+        }
+    }
+    if u ≢ s2.union(s1) { return 33 }
+    if inter ≢ s2.intersection(s1) { return 34 }
+    if s1.union(inter) ≢ s1 { return 35 }
+    if s1.intersection(u) ≢ s1 { return 36 }
+    if full.difference(u) ≢ full.difference(s1).intersection(full.difference(s2)) { return 37 }
+    if full.difference(inter) ≢ full.difference(s1).union(full.difference(s2)) { return 38 }
+
+    # Filtered equivalent endpoints share compact admitted ordering.
+    let point<FilteredSelf> fa ← FilteredSelf[10]
+    let point<InlineFilteredSelf> fb ← InlineFilteredSelf[6]
+    if fa.union(fb).ordinal() ≢ 14 { return 39 }
+    if fa.intersection(fb).ordinal() ≢ 2 { return 40 }
+    if fa.difference(fb).ordinal() ≢ 8 { return 41 }
+
+    # Wide 1024-bit Worker ↔ Worker operations without expanding 2^1024.
+    let inf msb ← pow2(1023)
+    let inf bit_0_1 ← pow2(1022)
+    let inf bit_1_0 ← pow2(991)
+    let point<WorkerRel> w01 ← WorkerRel[bit_0_1]
+    let point<WorkerRel> w10 ← WorkerRel[bit_1_0]
+    let point<WorkerRel> w_hi ← WorkerRel[msb]
+    let point<WorkerRel> w_lo ← WorkerRel[1]
+    if w01.converse().ordinal() ≢ bit_1_0 { return 42 }
+    if w10.converse().ordinal() ≢ bit_0_1 { return 43 }
+    if w_hi.union(w_lo).ordinal() ≢ (msb + 1) { return 44 }
+    if w_hi.union(w_lo).intersection(w_lo).ordinal() ≢ 1 { return 45 }
+    if w_hi.union(w_lo).difference(w_hi).ordinal() ≢ 1 { return 46 }
+    return 0
+}
+"#;
+    let lowered = lower_source_to_mir(source);
+    let demo = find_mir_function(&lowered, "demo");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
+
+    let latin = r#"
+spatium Sinister { axis magnitudo i ∈ 0 ‥ 3 }
+spatium Dexter { axis magnitudo j ∈ 0 ‥ 2 }
+spatium Rel = Sinister ↔ Dexter
+spatium Rev = Dexter ↔ Sinister
+
+functio demo() → signatus {
+    sit punctum<Rel> a ← Rel[38]
+    sit punctum<Rel> b ← Rel[27]
+    sit punctum<Rev> rt ← a.conversa()
+    si rt.ordinalis() ≢ 42 { redde 1 }
+    si a.unio(b).ordinalis() ≢ 63 { redde 2 }
+    si a.intersectio(b).ordinalis() ≢ 2 { redde 3 }
+    si a.differentia(b).ordinalis() ≢ 36 { redde 4 }
+    redde 0
+}
+"#;
+    let latin_pack = LocalePack::from_toml_path(workspace_locale_pack_path("la")).expect("la locale pack");
+    let mut parsed_la = radix_parser::parse(radix_lexer::lex_with_locale_pack(latin, &latin_pack));
+    assert!(parsed_la.errors.is_empty(), "parse failed: {:?}", parsed_la.errors);
+    let program_la = parsed_la.program.as_ref().expect("parsed program");
+    let mut config_la = PassConfig::for_target(Target::MirClif);
+    config_la.locale_pack = Some(latin_pack);
+    let analysis_la = radix_semantic::analyze(program_la, &config_la, &mut parsed_la.interner);
+    assert!(analysis_la.success(), "semantic analysis failed: {:?}", analysis_la.diagnostics);
+    let analysis_la_box = Box::leak(Box::new(analysis_la));
+    let interner_la_box = Box::leak(Box::new(parsed_la.interner));
+    let view_la = AnalyzedModuleApplicationView {
+        stamp: radix_semantic::analyzed_application::AnalysisStamp::from_persisted(1),
+        hir: analysis_la_box.hir.as_ref().expect("analyzed HIR"),
+        types: &analysis_la_box.types,
+        shape_obligations: &analysis_la_box.shape_obligations,
+        kernel_requirements: &analysis_la_box.kernel_requirements,
+        kernel_eligibility: &analysis_la_box.kernel_eligibility,
+        tensor_edge_policies: &analysis_la_box.tensor_edge_policies,
+        resolver: &analysis_la_box.resolver,
+        annotation_contracts: &analysis_la_box.annotation_contracts,
+        libraries: Box::leak(Box::new(LibraryRegistry::default())),
+        function_facts: Box::leak(Box::new(FunctionFactTable::default())),
+        resolved_uses: Box::leak(Box::new(ResolvedUseIndex::default())),
+        qualified_identities: Box::leak(Box::new(QualifiedIdentityTable::default())),
+        package_import_identities: None,
+        provenance: Box::leak(Box::new(FunctionProvenanceTable::default())),
+        radix_lanes: &analysis_la_box.radix_lanes,
+        gpu_builtins: &analysis_la_box.gpu_builtins,
+        cli_program: None,
+        display_tokens: Box::leak(Box::new(DisplayTokens::latin())),
+        interner: interner_la_box,
+    };
+    let lowered_la = crate::lower::lower_analyzed_unit(view_la, crate::lower::MirLoweringOptions::default())
+        .expect("Latin MIR lowering");
+    let demo_la = find_mir_function(&lowered_la, "demo");
+    let stdout_la =
+        crate::clif_jit_test::run_clif_jit_function(&lowered_la.validated, &lowered_la.interner, demo_la.id);
+    assert!(stdout_la.is_empty());
+
+    // Device lowering explicitly refuses converse and pointwise operations.
+    let device_converse = r#"
+space Left { axis unsigned i ∈ 0 ‥ 3 }
+space Right { axis unsigned j ∈ 0 ‥ 2 }
+space Rel = Left ↔ Right
+space Rev = Right ↔ Left
+kernel k(point<Rel> r) → u64 {
+    let point<Rev> _rt ← r.converse()
+    return 0
+}
+"#;
+    let options = crate::lower::MirLoweringOptions {
+        kernel_lowering: crate::lower::KernelLowering::Device,
+        ..crate::lower::MirLoweringOptions::default()
+    };
+    let err = try_lower_source_to_mir(device_converse, options).expect_err("device relation converse must be refused");
+    assert!(
+        err.iter()
+            .any(|e| e.message.contains("device relation converse") && e.issue.ends_with("_not_yet")),
+        "expected MirError::not_yet for device relation converse, got: {err:?}"
+    );
+    let device_union = r#"
+space Left { axis unsigned i ∈ 0 ‥ 3 }
+space Right { axis unsigned j ∈ 0 ‥ 2 }
+space Rel = Left ↔ Right
+kernel k(point<Rel> a, point<Rel> b) → u64 {
+    let point<Rel> _u ← a.union(b)
+    return 0
+}
+"#;
+    let options = crate::lower::MirLoweringOptions {
+        kernel_lowering: crate::lower::KernelLowering::Device,
+        ..crate::lower::MirLoweringOptions::default()
+    };
+    let err = try_lower_source_to_mir(device_union, options)
+        .expect_err("device relation pointwise operation must be refused");
+    assert!(
+        err.iter()
+            .any(|e| e.message.contains("device relation pointwise operation") && e.issue.ends_with("_not_yet")),
+        "expected MirError::not_yet for device relation pointwise operation, got: {err:?}"
+    );
+}
+
+#[test]
 fn compact_scalar_field_read_write_and_view_lower_to_mir() {
     let source = r#"
 space Worker { axis u32 id ∈ [10, 20, 30] without id ≡ 20 }
