@@ -1,7 +1,7 @@
 +++ toml
 embed = true
 term = "spatium"
-explains = ["spatium", "punctum"]
+explains = ["spatium", "punctum", "↔"]
 kind = "keyword"
 grammar = ["fab_file", "program", "statement", "spatium_decl", "space_member", "space_axis_decl", "space_constraint", "space_expr", "punctum_type", "itera_stmt"]
 productions = ["spatium_decl", "punctum_type"]
@@ -23,6 +23,9 @@ A space declares ordered axes and a finite domain. A point carries the axis
 values for one member. A \texttt{with} predicate includes members, while
 \texttt{without} excludes the entire matching predicate. A method reads the
 point's axes; it does not add a dimension. A space is distinct from a tensor.
+The space expression \texttt{A ↔ B} denotes a directed relation domain with
+ordered endpoints. Parenthesize chains involving \texttt{↔} and \texttt{→}.
+Relation operations are not yet implemented and are refused.
 
 \subsection*{Positions and values}
 In \texttt{for from Patches at [i, j] let [e, c]}, \texttt{i} and \texttt{j}
