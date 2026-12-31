@@ -18,8 +18,257 @@
 //! cross-row invariant reads fail closed with `E0884`).
 
 use super::{Access, Coordinate, LoopCtx};
+use handroll::FxHashSet;
 use radix_hir::DefId;
 use radix_lexer::Span;
+use radix_types::{
+    BitsWidth, EXACT_COUNT_BUDGET, FieldAddress, FieldLayout, Primitive, SpaceCardinality,
+    SpaceRef, Type, TypeId, TypeTable,
+};
+
+/// Maximum admitted member count / base capacity examined when proving that
+/// distinct logical points in a bit-packed masked or filtered field land in
+/// disjoint 32-bit `u32` read-modify-write words. Larger domains fail closed.
+const PACKED_WORD_PROOF_BUDGET: u128 = 256;
+
+/// Physical write unit of a field element's backing storage (`#4458`).
+///
+/// WHY: Logical point uniqueness is necessary but not sufficient for race-free
+/// concurrent writes. Elements backed by `DenseStorage::PackedWords` /
+/// `DenseStorage::PackedFloatWords` share 32-bit `u32` read-modify-write words
+/// across adjacent slots when `bits % 32 != 0`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum FieldStorageUnit {
+    /// Each element occupies its own independently addressable cell (`f32`, `f64`,
+    /// `i32`, `i64`, `u8`, `u32`, `u64`, `bool` byte, `i8`, `i16`, `u16`, `f16`, `bf16`, etc.).
+    IndependentElement,
+    /// Bit-packed sub-word or unaligned element sharing 32-bit LSB-first RMW words.
+    PackedWordRmw { bits: u8 },
+}
+
+/// Classify a semantic field element type by its physical write unit.
+#[must_use]
+pub(super) fn field_storage_unit(types: &TypeTable, element: TypeId) -> FieldStorageUnit {
+    let mut current = types.peel_access_marker(element).1;
+    loop {
+        match types.get(current) {
+            Type::Alias(_, inner) => current = types.peel_access_marker(*inner).1,
+            Type::SizedNumeric(Primitive::Int, width) if width.is_non_native_int() => {
+                let bits = match width {
+                    radix_types::NumericWidth::SignedBits(b)
+                    | radix_types::NumericWidth::UnsignedBits(b)
+                        if *b > 0 && *b < 64 && *b % 32 != 0 =>
+                    {
+                        *b as u8
+                    }
+                    _ => return FieldStorageUnit::IndependentElement,
+                };
+                return FieldStorageUnit::PackedWordRmw { bits };
+            }
+            Type::SizedNumeric(Primitive::Float, width) if width.is_non_native_float() => {
+                let Some(bits) = width.float_bit_width() else {
+                    return FieldStorageUnit::IndependentElement;
+                };
+                if bits == 0 || bits % 32 == 0 {
+                    return FieldStorageUnit::IndependentElement;
+                }
+                return FieldStorageUnit::PackedWordRmw { bits };
+            }
+            Type::SizedNumeric(Primitive::Int, width) if width.is_non_native_decimal() => {
+                let Some(bits) = width.decimal_bit_width() else {
+                    return FieldStorageUnit::IndependentElement;
+                };
+                if bits == 0 || bits % 32 == 0 {
+                    return FieldStorageUnit::IndependentElement;
+                }
+                return FieldStorageUnit::PackedWordRmw { bits };
+            }
+            Type::Bits(BitsWidth::Width(bits)) => {
+                if *bits == 0 || *bits >= 64 || *bits % 32 == 0 {
+                    return FieldStorageUnit::IndependentElement;
+                }
+                return FieldStorageUnit::PackedWordRmw { bits: *bits as u8 };
+            }
+            _ => return FieldStorageUnit::IndependentElement,
+        }
+    }
+}
+
+/// Whether two distinct admitted points in `loop_domain` may touch the same
+/// 32-bit `u32` word when writing `field_domain` with `layout` and `bits` per
+/// element under ordinary non-atomic read-modify-write stores.
+///
+/// Fails closed (`true`) whenever domain resolution, cardinality, subset proof,
+/// or bounded enumeration cannot prove disjoint physical words.
+pub(super) fn packed_word_shares_cell(
+    bits: u8,
+    layout: FieldLayout,
+    loop_domain: &SpaceRef,
+    field_domain: &SpaceRef,
+    types: &TypeTable,
+) -> bool {
+    if bits == 0 || bits % 32 == 0 {
+        return false;
+    }
+    if types
+        .prove_field_key_domain(loop_domain, field_domain)
+        .is_err()
+    {
+        return true;
+    }
+    if radix_types::space_mapping::is_mapping_ref(loop_domain, types)
+        || radix_types::space_mapping::is_mapping_ref(field_domain, types)
+    {
+        return true;
+    }
+    let Ok(Some(loop_spec)) = types.resolve_space_ref_domain_readonly(loop_domain) else {
+        return true;
+    };
+    let Ok(Some(field_spec)) = types.resolve_space_ref_domain_readonly(field_domain) else {
+        return true;
+    };
+    let Ok(loop_metrics) = loop_spec.metrics_with_budget(types, EXACT_COUNT_BUDGET) else {
+        return true;
+    };
+    let Ok(field_metrics) = field_spec.metrics_with_budget(types, EXACT_COUNT_BUDGET) else {
+        return true;
+    };
+    let (SpaceCardinality::Exact(loop_count), SpaceCardinality::Exact(field_count)) =
+        (loop_metrics.cardinality, field_metrics.cardinality)
+    else {
+        return true;
+    };
+    let (Some(loop_len), Some(field_len)) = (loop_count.to_u128(), field_count.to_u128()) else {
+        return true;
+    };
+    if loop_len <= 1 {
+        return false;
+    }
+    // Compact layout packs admitted members contiguously in 1-D slots `0..field_len`.
+    // When every member is written (`loop_len == field_len >= 2`), adjacent slots
+    // always share word 0 for `bits % 32 != 0`.
+    if layout == FieldLayout::Compact && loop_len == field_len {
+        return true;
+    }
+    let Some(loop_cap) = loop_metrics.capacity.and_then(|c| c.to_u128()) else {
+        return true;
+    };
+    if loop_cap > PACKED_WORD_PROOF_BUDGET {
+        return true;
+    }
+    let bits_u128 = u128::from(bits);
+    let mut seen_words: FxHashSet<(u128, u128)> = FxHashSet::default();
+    let mut visited = 0_u128;
+    for raw_pos in 0..loop_cap {
+        let dense = radix_types::DensePosition(raw_pos);
+        let Ok(decoded) = loop_spec.decode_dense_position(dense, types) else {
+            return true;
+        };
+        if !decoded.is_member {
+            continue;
+        }
+        visited += 1;
+        let Ok(address) =
+            types.translate_field_coords(loop_domain, &decoded.coordinates, field_domain, layout)
+        else {
+            return true;
+        };
+        let (row, col) = match address {
+            FieldAddress::CompactOrdinal(ord) => (0_u128, u128::from(ord.0)),
+            FieldAddress::MaskedPosition {
+                dense_position,
+                axis_indices,
+            } => {
+                let inner_cols = axis_indices.last().copied().unwrap_or(0);
+                let row = if let Some(last_extent) = field_spec
+                    .extents()
+                    .last()
+                    .and_then(|id| {
+                        radix_types::evaluate_index_dimension(*id, types)
+                            .ok()
+                            .flatten()
+                    })
+                    .filter(|&e| e > 0)
+                {
+                    u128::from(dense_position.0) / u128::from(last_extent)
+                } else {
+                    0
+                };
+                (row, u128::from(inner_cols))
+            }
+        };
+        let Some(bit_start) = col.checked_mul(bits_u128) else {
+            return true;
+        };
+        let Some(bit_end) = bit_start
+            .checked_add(bits_u128)
+            .and_then(|end| end.checked_sub(1))
+        else {
+            return true;
+        };
+        let word_lo = bit_start / 32;
+        let word_hi = bit_end / 32;
+        for word in word_lo..=word_hi {
+            if !seen_words.insert((row, word)) {
+                return true;
+            }
+        }
+    }
+    visited != loop_len
+}
+
+/// Checked lane-to-storage disjoint-write certificate for a `Type::Field` root
+/// accessed inside a single `thread lane` space loop (`#4458`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct FieldLaneCertificate {
+    pub(super) lane: DefId,
+    pub(super) loop_domain: SpaceRef,
+    pub(super) field_domain: SpaceRef,
+    pub(super) layout: FieldLayout,
+    pub(super) storage_unit: FieldStorageUnit,
+}
+
+impl FieldLaneCertificate {
+    /// Whether this certificate allows concurrent writes on the field's backing
+    /// storage unit (either independent element cells or proven-disjoint packed words).
+    pub(super) fn to_hir_proof(
+        &self,
+        is_write: bool,
+    ) -> radix_hir::shape_obligations::FieldLaneProof {
+        let (independent_element, packed_bits) = match self.storage_unit {
+            FieldStorageUnit::IndependentElement => (true, None),
+            FieldStorageUnit::PackedWordRmw { bits } => (false, Some(bits)),
+        };
+        radix_hir::shape_obligations::FieldLaneProof {
+            loop_domain: self.loop_domain.clone(),
+            field_domain: self.field_domain.clone(),
+            layout: self.layout,
+            is_write,
+            independent_element,
+            packed_bits,
+        }
+    }
+}
+
+/// Field domain/layout metadata attached to a single `Type::Field` index access.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct FieldAccessInfo {
+    pub(super) field_domain: SpaceRef,
+    pub(super) layout: FieldLayout,
+    pub(super) element: TypeId,
+}
+
+/// Outcome of certifying a `Type::Field` write inside a lane loop.
+pub(super) enum FieldWriteVerdict {
+    /// Disjoint write proven with the given certificate.
+    Certified(FieldLaneCertificate),
+    /// Distinct logical points share a 32-bit packed read-modify-write word.
+    PackedWordConflict,
+    /// Key does not match the lane's own point binder or domain containment is unproved.
+    NotOwnCoordinate,
+}
 
 /// Whether `variable` is invariant across all lanes in `loops`: not declared
 /// inside any lane body and not one of the loops' lane coordinates.
@@ -122,6 +371,10 @@ pub enum RowOwnership {
         pitch: i128,
         offset: Coordinate,
     },
+    /// A single-level `thread lane` space loop writing a `Type::Field` root at its
+    /// own admitted point binder `cert.lane`, with physical storage-unit disjointness
+    /// verified (including packed-word RMW checks for sub-word/unaligned types).
+    FieldKey(FieldLaneCertificate),
 }
 
 /// Static two-axis geometry needed to prove an interleaved row write
@@ -647,6 +900,82 @@ pub(super) fn classify_row(
     }
 }
 
+/// Certify a `Type::Field` write inside a single-level `thread lane` space loop.
+///
+/// Separates logical point uniqueness (key matches the loop's admitted point
+/// binder and `loop_domain` is proven contained in `field_domain`) from physical
+/// storage-unit independence (`packed_word_shares_cell`).
+pub(super) fn classify_field_lane_write(
+    loops: &[LoopCtx],
+    access: &Access,
+    field_info: &FieldAccessInfo,
+    physical: Option<&[Coordinate]>,
+    types: &TypeTable,
+) -> FieldWriteVerdict {
+    if access.depth != 1 {
+        return FieldWriteVerdict::NotOwnCoordinate;
+    }
+    let Some((lane_def, loop_domain)) = loops
+        .get(access.owner)
+        .and_then(|ctx| ctx.space_binder.as_ref())
+    else {
+        return FieldWriteVerdict::NotOwnCoordinate;
+    };
+    let Some([coord]) = physical else {
+        return FieldWriteVerdict::NotOwnCoordinate;
+    };
+    if coord.plain_variable() != Some(*lane_def) {
+        return FieldWriteVerdict::NotOwnCoordinate;
+    }
+    if types
+        .prove_field_key_domain(loop_domain, &field_info.field_domain)
+        .is_err()
+    {
+        return FieldWriteVerdict::NotOwnCoordinate;
+    }
+    let storage_unit = field_storage_unit(types, field_info.element);
+    if let FieldStorageUnit::PackedWordRmw { bits } = storage_unit
+        && packed_word_shares_cell(
+            bits,
+            field_info.layout,
+            loop_domain,
+            &field_info.field_domain,
+            types,
+        )
+    {
+        return FieldWriteVerdict::PackedWordConflict;
+    }
+    FieldWriteVerdict::Certified(FieldLaneCertificate {
+        lane: *lane_def,
+        loop_domain: loop_domain.clone(),
+        field_domain: field_info.field_domain.clone(),
+        layout: field_info.layout,
+        storage_unit,
+    })
+}
+
+/// Whether a read of a root certified by [`FieldLaneCertificate`] accesses the
+/// exact same field domain, backing layout, and lane point binder.
+///
+/// WHY: Prevents a raw backing-tensor read (`buf[p]`) or a shifted field view
+/// (`other_view[p]`) from bypassing disjointness via matching local variable names.
+pub(super) fn read_in_certified_field(
+    certificate: &FieldLaneCertificate,
+    field_info: Option<&FieldAccessInfo>,
+    physical: Option<&[Coordinate]>,
+    types: &TypeTable,
+) -> bool {
+    let Some(info) = field_info else {
+        return false;
+    };
+    if info.layout != certificate.layout
+        || !types.space_refs_equal(&info.field_domain, &certificate.field_domain)
+    {
+        return false;
+    }
+    matches!(physical, Some([coord]) if coord.plain_variable() == Some(certificate.lane))
+}
+
 /// Whether a read's physical address stays inside the lane-owned row or channel
 /// axes that a write group's certificate proves. Every write to the root names
 /// the certificate's lane coordinates identically, so the slice is the lane's
@@ -741,5 +1070,6 @@ pub(super) fn read_in_certified_row(
                 .and_then(|residual| residual.interval(ranges))
                 .is_some_and(|(lo, hi)| lo >= 0 && hi < *pitch)
         }
+        RowOwnership::FieldKey(_) => false,
     }
 }

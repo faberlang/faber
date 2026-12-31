@@ -428,6 +428,8 @@ mod passes_thread_independence_tests {
     use radix_target::Target;
     #[allow(unused_imports)]
     use std::collections::{BTreeMap, BTreeSet};
+    #[path = "field_lane_test.rs"]
+    mod field_lane_test;
     #[path = "thread_independence_test.rs"]
     mod test;
 }

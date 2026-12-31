@@ -490,7 +490,7 @@ impl BorrowChecker<'_> {
                 .collect();
         }
         let record = expr.ty.and_then(|ty| self.record_def_id(ty));
-        if !self.has_tensor_value_type(expr) && record.is_none() {
+        if !self.has_tensor_value_type(expr) && !self.is_tensor_typed(expr) && record.is_none() {
             return Vec::new();
         }
         let mut storage = FxHashSet::default();

@@ -582,11 +582,11 @@ fn is_inlinable_ordinary(function: &HirFunction) -> bool {
         && !function.posture.is_stream()
 }
 
-/// A bare tensor (through an access marker): the one field type with a
-/// storage root of its own.
+/// A bare tensor or domain-indexed field (through an access marker): the field
+/// types that carry a backing storage root of their own.
 fn is_tensor_typed(types: &TypeTable, ty: TypeId) -> bool {
     let (_, inner) = types.peel_access_marker(ty);
-    matches!(types.get(inner), Type::Tensor(_, _))
+    matches!(types.get(inner), Type::Tensor(_, _) | Type::Field { .. })
 }
 
 /// Whether the receiver's type is a foreign value (`ignotum`): a method called
@@ -1157,6 +1157,7 @@ impl ReductionTerms<'_> {
             coords: Vec::new(),
             owned,
             source: Facts::default(),
+            space_binder: None,
         });
         proof.stack.push(0);
         let mut calls = TermCalls { proof };

@@ -193,10 +193,18 @@ impl FunctionBuilder<'_> {
             return None;
         };
         if self.is_device_lowering() {
-            self.errors.push(MirError::unsupported(
-                expr.span,
-                "device domain-indexed field access lowering is not implemented yet",
-            ));
+            let message = if self
+                .context
+                .shapes
+                .field_lane_proofs
+                .get(&expr.id)
+                .is_some_and(|proof| !proof.is_write)
+            {
+                "proven disjoint field-lane read awaits device session ABI binding (#4459)"
+            } else {
+                "device domain-indexed field access lowering is not implemented yet"
+            };
+            self.errors.push(MirError::unsupported(expr.span, message));
             return None;
         }
         let descriptor = self.require_supported_field_descriptor(&domain, element, layout, expr.span)?;
@@ -239,10 +247,18 @@ impl FunctionBuilder<'_> {
             return None;
         };
         if self.is_device_lowering() {
-            self.errors.push(MirError::unsupported(
-                span,
-                "device domain-indexed field access lowering is not implemented yet",
-            ));
+            let message = if self
+                .context
+                .shapes
+                .field_lane_proofs
+                .get(&lhs.id)
+                .is_some_and(|proof| proof.is_write)
+            {
+                "proven disjoint field-lane write awaits device session ABI binding (#4459)"
+            } else {
+                "device domain-indexed field access lowering is not implemented yet"
+            };
+            self.errors.push(MirError::unsupported(span, message));
             return None;
         }
         let descriptor = self.require_supported_field_descriptor(&domain, element, layout, span)?;
