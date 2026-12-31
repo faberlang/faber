@@ -1,0 +1,15 @@
+[package]
+name = "radix-semantic-catalog"
+version = "0.84.0"
+edition = "2024"
+description = "Diagnostic message specifications and spec inventories for Radix lex, parse, and semantic errors"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+radix-diagnostics = { path = "../radix-diagnostics" }
+radix-lexer = { path = "../radix-lexer" }
+radix-types = { path = "../radix-types" }

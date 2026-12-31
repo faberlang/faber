@@ -16,5 +16,6 @@ radix-hir = { path = "../radix-hir" }
 radix-intrinsics = { path = "../radix-intrinsics" }
 radix-lexer = { path = "../radix-lexer" }
 radix-semantic-core = { path = "../radix-semantic-core" }
+radix-semantic-facts = { path = "../radix-semantic-facts" }
 radix-syntax = { path = "../radix-syntax" }
 radix-types = { path = "../radix-types" }

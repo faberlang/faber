@@ -45,11 +45,11 @@ use radix_mir::MirExternalFunctionIdentity;
 use radix_mir::MirProviderKind;
 use radix_mir::{MirFunctionSignature, MirLayoutTable, MirParamSignature};
 use radix_semantic_core::SymbolKind;
-use radix_semantic_core::analyzed_application::AnalyzedModuleApplicationView;
 use radix_semantic_core::file_interface::InterfaceConstValue;
 use radix_semantic_core::kernel::{
     is_kernel_glob_import_path, is_kernel_import_path, resolve_kernel_module, resolve_kernel_module_name,
 };
+use radix_semantic_facts::analyzed_application::AnalyzedModuleApplicationView;
 use std::sync::Arc;
 
 /// One positional slot in a local callable's argument-lowering metadata.

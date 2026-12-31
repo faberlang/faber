@@ -1,9 +1,6 @@
 //! Small shared pass-level modules and report types owned by `radix-semantic-core`.
 
 pub mod air_tensor_intrinsics;
-pub mod borrow_origins;
-pub mod borrow_region;
-pub mod borrow_region_cfg;
 pub mod companion_predeclare;
 pub mod companion_signature;
 pub mod comptime;

@@ -18,6 +18,7 @@ radix-intrinsics = { path = "../radix-intrinsics" }
 radix-lexer = { path = "../radix-lexer" }
 radix-locale = { path = "../radix-locale" }
 radix-runtime-contract = { path = "../radix-runtime-contract" }
+radix-semantic-catalog = { path = "../radix-semantic-catalog" }
 radix-syntax = { path = "../radix-syntax" }
 radix-target = { path = "../radix-target" }
 radix-types = { path = "../radix-types" }
