@@ -914,6 +914,7 @@ tree_sitter_missing = []
 # | Type | `nihil` | none (the null type; design note) |
 # | Type | `own` | owned |
 # | Type | `punctum` | typed point in a computational space (en `point`; contextual) |
+# | Type | `ager` | domain-indexed field type (en `field`; contextual) |
 # | Iteration | `ab` | range iteration |
 # | Iteration | `ante` | zero-start exclusive (en `exclusive`) |
 # | Iteration | `ex` | for-of / import from / reduction source |
@@ -1651,13 +1652,15 @@ intersection_type := owned_type ('∩' owned_type)*
 owned_type      := ('de' | 'varia' | 'own' | 'copy')? base_type
 # In type position `(` opens a function type, not a grouping.
 # Put access markers on each union member (`de A ∪ B`).
-base_type       := hole_type | function_type | param_int_type | param_float_type | param_decimal_type | param_bits_type | bounded_text_type | width_type_sugar | ratio_type | punctum_type | 'magnitudo' | 'flumen' '<' type_annotation alternate_exit_clause? '>' | failable_promissum_type | qualified_type type_arguments?
+base_type       := hole_type | function_type | param_int_type | param_float_type | param_decimal_type | param_bits_type | bounded_text_type | width_type_sugar | ratio_type | punctum_type | ager_type | 'magnitudo' | 'flumen' '<' type_annotation alternate_exit_clause? '>' | failable_promissum_type | qualified_type type_arguments?
 # `punctum<S>` (en `point<S>`) is the typed point over space `S` (#3026).
 # `punctum` is contextual: claimed in type position when followed by `<`
 # and as a braced constructor head `punctum<S> { ... }` via `typed_constructor`;
 # calls (`point(x)`, `point<T>(x)`) and ordinary identifiers keep their readings.
 @status planned
 punctum_type    := 'punctum' '<' space_expr '>'
+# The optional layout identifier is `compact` or `masked` in both core locales.
+ager_type       := 'ager' '<' space_expr ',' type_annotation (',' 'via' IDENTIFIER)? '>'
 # Parameterized signed and unsigned integers; width bounds are checked during lowering.
 param_int_type := ('signatus' | 'insignatus') '[' figura ']'
 # Parameterized binary float: `fractus[E, M]` (shorthand for `fractus[1, E, M]`) or

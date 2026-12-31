@@ -111,6 +111,7 @@ fn contains_mapping_point(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet<Ty
         | Type::BoundedStack { element: inner, .. }
         | Type::Heap { element: inner, .. }
         | Type::Tensor(inner, _)
+        | Type::Field { element: inner, .. }
         | Type::Vector(inner, _)
         | Type::Matrix(inner, _)
         | Type::Sparse(inner, _)
@@ -1095,6 +1096,7 @@ impl<'a> ClifCapability<'a> {
                 Type::Primitive(Primitive::Int | Primitive::Signed)
             ))
             .then(|| gap_not_yet!("interval", "interval value")),
+            Type::Field { .. } => Some(gap_not_yet!("field", "domain-indexed field")),
             Type::Vector(element, _) => self.type_gap(MirType::semantic(*element)),
             // Register matrices are row-major lists addressed by literal cells; a shape that is
             // not two literal axes has no list extent to lower.

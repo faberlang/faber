@@ -347,7 +347,7 @@ pub(crate) fn push_child_types(ty: &Type, pending: &mut Vec<TypeId>) {
         Type::Union(members) | Type::Intersection(members) | Type::Tuple(members) => {
             pending.extend(members.iter().copied());
         }
-        Type::Point(space) => {
+        Type::Point(space) | Type::Field { domain: space, .. } => {
             fn push_space_types(space: &radix_types::SpaceRef, pending: &mut Vec<TypeId>) {
                 match space {
                     radix_types::SpaceRef::Named(_) => {}
@@ -372,6 +372,9 @@ pub(crate) fn push_child_types(ty: &Type, pending: &mut Vec<TypeId>) {
                 }
             }
             push_space_types(space, pending);
+            if let Type::Field { element, .. } = ty {
+                pending.push(*element);
+            }
         }
         Type::SymbolicSigned { .. }
         | Type::SymbolicUnsigned { .. }

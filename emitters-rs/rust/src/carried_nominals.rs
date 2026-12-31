@@ -395,6 +395,7 @@ pub(crate) fn try_remap_carried_field_type(
         // Fail closed on unmappable generic parameters, inference holes, and error sentinels.
         Type::Space(_)
         | Type::Point(_)
+        | Type::Field { .. }
         | Type::Param(_)
         | Type::Infer(_)
         | Type::InferUnion(_)

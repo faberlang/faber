@@ -50,7 +50,7 @@ use serde::{Deserialize, Serialize};
 use super::{LogicalModuleId, Sha256Hex, StoreContractError};
 
 /// Schema version of the internal v1 declaration summary payload.
-pub const DECLARATION_SUMMARY_SCHEMA_VERSION: u32 = 5;
+pub const DECLARATION_SUMMARY_SCHEMA_VERSION: u32 = 6;
 
 const INTERNAL_PROVIDER_NAME: &str = "ir-cache";
 const SUMMARY_PKG_DOMAIN_V1: &[u8] = b"faber.ir-cache.declaration-summary.pkg.v1\0";
@@ -1847,6 +1847,15 @@ pub enum SummaryType {
         /// Referenced space expression.
         space: Box<SummarySpaceRef>,
     },
+    /// Domain-indexed field signature.
+    Field {
+        /// Receiving domain.
+        domain: Box<SummarySpaceRef>,
+        /// Scalar payload.
+        element: Box<SummaryType>,
+        /// Static backing layout.
+        layout: radix_types::FieldLayout,
+    },
 }
 
 /// Portable space reference inside a declaration summary.
@@ -2153,6 +2162,15 @@ impl BuildContext<'_> {
             },
             InterfaceTypeSnapshot::Point(space) => SummaryType::Point {
                 space: Box::new(self.build_space_ref(label, space)),
+            },
+            InterfaceTypeSnapshot::Field {
+                domain,
+                element,
+                layout,
+            } => SummaryType::Field {
+                domain: Box::new(self.build_space_ref(label, domain)),
+                element: Box::new(self.build_type(label, element)),
+                layout: *layout,
             },
         }
     }
@@ -4400,6 +4418,15 @@ fn rebuild_type(ty: &SummaryType) -> InterfaceTypeSnapshot {
         SummaryType::Point { space } => {
             InterfaceTypeSnapshot::Point(Box::new(rebuild_space_ref(space)))
         }
+        SummaryType::Field {
+            domain,
+            element,
+            layout,
+        } => InterfaceTypeSnapshot::Field {
+            domain: Box::new(rebuild_space_ref(domain)),
+            element: Box::new(rebuild_type(element)),
+            layout: *layout,
+        },
     }
 }
 

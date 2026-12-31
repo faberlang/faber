@@ -1630,7 +1630,7 @@ fn contains_unresolved_type(
         | Type::Space(_)
         | Type::SizedNumeric(_, _)
         | Type::Error => false,
-        Type::Point(space) => {
+        Type::Point(space) | Type::Field { domain: space, .. } => {
             fn space_unresolved(
                 space: &radix_types::SpaceRef,
                 types: &TypeTable,
@@ -1676,6 +1676,7 @@ fn contains_unresolved_type(
                 }
             }
             space_unresolved(space, types, seen, require_concrete_sizes)
+                || matches!(types.get(type_id), Type::Field { element, .. } if contains_unresolved_type(*element, types, seen, require_concrete_sizes))
         }
         Type::Array(inner)
         | Type::Queue(inner)
@@ -2647,6 +2648,29 @@ fn substitute_type(
 ) -> TypeId {
     let current = types.get(type_id).clone();
     let replacement = match current {
+        Type::Field {
+            domain,
+            element,
+            layout,
+        } => Type::Field {
+            domain: substitute_field_domain(
+                domain,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            ),
+            element: substitute_type(
+                element,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            ),
+            layout,
+        },
         Type::Param(symbol) => {
             if let Some(ty) = type_map.get(&symbol) {
                 return *ty;
@@ -3035,6 +3059,115 @@ fn substitute_type(
         other => other,
     };
     types.intern(replacement)
+}
+
+fn substitute_field_domain(
+    domain: radix_types::SpaceRef,
+    type_map: &FxHashMap<Symbol, TypeId>,
+    index_map: &FxHashMap<Symbol, IndexId>,
+    policy_bindings: &[(Symbol, radix_types::GenericPolicyArg)],
+    types: &mut TypeTable,
+    interner: &mut Interner,
+) -> radix_types::SpaceRef {
+    use radix_types::{AppliedArg, SpaceRef};
+    match domain {
+        SpaceRef::Named(id) => SpaceRef::Named(id),
+        SpaceRef::Specialize { base, args } => SpaceRef::Specialize {
+            base: Box::new(substitute_field_domain(
+                *base,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            )),
+            args: args
+                .into_iter()
+                .map(|arg| match arg {
+                    AppliedArg::Type(ty) => AppliedArg::Type(substitute_type(
+                        ty,
+                        type_map,
+                        index_map,
+                        policy_bindings,
+                        types,
+                        interner,
+                    )),
+                    AppliedArg::Size(index) => {
+                        AppliedArg::Size(substitute_index(index, index_map, types))
+                    }
+                    AppliedArg::Policy(policy) => {
+                        AppliedArg::Policy(policy.substitute_bindings(policy_bindings))
+                    }
+                })
+                .collect(),
+        },
+        SpaceRef::Refine { base, span } => SpaceRef::Refine {
+            base: Box::new(substitute_field_domain(
+                *base,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            )),
+            span,
+        },
+        SpaceRef::Mapping { domain, codomain } => SpaceRef::Mapping {
+            domain: Box::new(substitute_field_domain(
+                *domain,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            )),
+            codomain: Box::new(substitute_field_domain(
+                *codomain,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            )),
+        },
+        SpaceRef::Relation { left, right } => SpaceRef::Relation {
+            left: Box::new(substitute_field_domain(
+                *left,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            )),
+            right: Box::new(substitute_field_domain(
+                *right,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            )),
+        },
+        SpaceRef::Binary { left, op, right } => SpaceRef::Binary {
+            left: Box::new(substitute_field_domain(
+                *left,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            )),
+            op,
+            right: Box::new(substitute_field_domain(
+                *right,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            )),
+        },
+    }
 }
 
 /// Substitute symbolic size names and fold supported affine/division expressions when possible.

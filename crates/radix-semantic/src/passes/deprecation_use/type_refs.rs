@@ -260,6 +260,12 @@ impl DeprecationUseChecker<'_> {
                 }
             }
             TypeExprKind::Point(space) => self.walk_space_expr(space),
+            TypeExprKind::Field {
+                domain, element, ..
+            } => {
+                self.walk_space_expr(domain);
+                self.walk_type_expr(element);
+            }
             TypeExprKind::Infer
             | TypeExprKind::UnionHole
             | TypeExprKind::FieldListHole

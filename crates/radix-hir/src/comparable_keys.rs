@@ -544,7 +544,7 @@ impl<'a> ComparableParamCollector<'a> {
                     self.collect_ty(*member);
                 }
             }
-            Type::Point(space) => {
+            Type::Point(space) | Type::Field { domain: space, .. } => {
                 fn collect_space_ref(
                     collector: &mut ComparableParamCollector<'_>,
                     space: &radix_types::SpaceRef,
@@ -574,6 +574,9 @@ impl<'a> ComparableParamCollector<'a> {
                     }
                 }
                 collect_space_ref(self, space);
+                if let Type::Field { element, .. } = self.types.get(ty) {
+                    self.collect_ty(*element);
+                }
             }
             Type::Rational
             | Type::Primitive(_)

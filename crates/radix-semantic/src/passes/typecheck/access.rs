@@ -344,6 +344,13 @@ impl TypeChecker<'_> {
             .1;
         let resolved = self.resolve_inferred_type(object_ty);
         let resolved_kind = self.types.get(resolved).clone();
+        if matches!(resolved_kind, Type::Field { .. }) {
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::FieldOperationNotImplemented,
+                object_span,
+            );
+            return self.error_type;
+        }
         // Text and ASCII share admissible index types, not scalar result types.
         // Range reads instead return a text substring for both receiver families.
         if matches!(

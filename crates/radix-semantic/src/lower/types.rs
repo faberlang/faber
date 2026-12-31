@@ -303,6 +303,12 @@ impl Lowerer<'_> {
             TypeExprKind::ParamWords { count } => self.lower_param_words_type(count),
             TypeExprKind::ParamPages { count } => self.lower_param_pages_type(count),
             TypeExprKind::Point(space) => self.lower_point_type(space),
+            TypeExprKind::Field {
+                domain,
+                element,
+                layout,
+                explicit_layout,
+            } => self.lower_field_type(domain, element, *layout, *explicit_layout),
             TypeExprKind::Atomic(elem) => self.lower_atomic_type(elem),
             TypeExprKind::AsyncCursor(item, alternate) => {
                 let item = self.lower_nested_type(item);
@@ -3218,6 +3224,51 @@ impl Lowerer<'_> {
         {
             Some(value) => Ok(self.types.intern_index(IndexExpr::Literal(value))),
             None => Ok(term),
+        }
+    }
+
+    fn lower_field_type(
+        &mut self,
+        domain: &radix_syntax::SpaceExpr,
+        element: &TypeExpr,
+        layout: radix_syntax::FieldLayout,
+        explicit_layout: bool,
+    ) -> TypeId {
+        if !crate::passes::resolve::field_domain_supported(domain) {
+            self.error(radix_diagnostics::DiagnosticId::FieldDomainInvalid);
+            return self.types.intern(Type::Error);
+        }
+        let saved_frames = std::mem::take(&mut self.form_frames);
+        let capture_hir = !saved_frames.is_empty();
+        let (domain_ref, domain_hir) = self.lower_space_expr_to_ref_and_hir(domain, capture_hir);
+        self.form_frames = saved_frames;
+        if let Some(hir) = domain_hir
+            && let Some(frame) = self.form_frames.last_mut()
+        {
+            frame
+                .args
+                .push(radix_hir::HirTypeFormArg::Space(Box::new(hir)));
+        }
+        let element = self.lower_nested_type(element);
+        if !crate::passes::resolve::field_element_supported(self.types, element) {
+            self.error(radix_diagnostics::DiagnosticId::FieldElementUnsupported);
+            return self.types.intern(Type::Error);
+        }
+        if explicit_layout {
+            let spelling = match layout {
+                radix_syntax::FieldLayout::Compact => "compact",
+                radix_syntax::FieldLayout::Masked => "masked",
+            };
+            let symbol = self.interner.intern(spelling);
+            self.capture_applied_policy_form(radix_types::GenericPolicyArg::Policy(symbol));
+        }
+        match domain_ref {
+            Some(domain) => self.types.intern(Type::Field {
+                domain,
+                element,
+                layout,
+            }),
+            None => self.types.intern(Type::Error),
         }
     }
 

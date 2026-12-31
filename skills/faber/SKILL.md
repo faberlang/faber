@@ -98,6 +98,13 @@ All examples use `en` (the product default).
 
 ### Space-domain queries
 
+A field signature names a domain and a tensor-storable scalar: `field<Patch, f32>`
+(Latin `ager<Patch, f32>`). Compact layout is the default; `via compact` and
+`via masked` spell the static layout explicitly. Domain, element, and layout
+are part of the type, so equal-size domains do not make fields interchangeable.
+Field formation and keyed access are not yet implemented; ordinary tensors and
+space `map` observation records retain their existing behavior.
+
 A concrete declared space name denotes a finite domain when used as an iteration source or as the receiver of its domain queries. It is not a class static-method receiver. Spaces and tensors remain distinct; moving between them requires an explicit mapping or conversion.
 
 For a concrete domain `Patches`, `Patches.rank()` returns the axis count, `Patches.shape()` the positional extents, `Patches.capacity()` the dense rectangular capacity, and `Patches.length()` the number of members. `Patches[i]` returns the member at compact ordinal `i`, trapping if it does not exist. `Patches.ordinal(p)` returns a member point's compact ordinal; `Patches.indices(p)` returns its positional axis indices. The argument must belong to that domain, or be a point whose domain is proven to be a subset. Holes change compact ordinals without changing the remaining positional indices.

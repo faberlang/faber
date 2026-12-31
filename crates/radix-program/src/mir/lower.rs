@@ -1694,7 +1694,8 @@ fn rehome_space_refinement_spans(
     fn collect(table: &TypeTable) -> HashSet<(u32, u32)> {
         let mut spans: HashSet<_> = table.space_refinements().map(|(span, _)| span).collect();
         for index in 0..table.type_count() {
-            if let Type::Point(space) = table.get(TypeId(u32::try_from(index).unwrap_or(u32::MAX)))
+            if let Type::Point(space) | Type::Field { domain: space, .. } =
+                table.get(TypeId(u32::try_from(index).unwrap_or(u32::MAX)))
             {
                 collect_ref(space, &mut spans);
             }

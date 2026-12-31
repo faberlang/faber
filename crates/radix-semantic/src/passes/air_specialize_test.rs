@@ -3,6 +3,38 @@ use crate::test_support::analyze_source_for_target_la;
 use radix_target::Target;
 
 #[test]
+fn field_substitution_updates_domain_and_element() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let t = interner.intern("T");
+    let n = interner.intern("N");
+    let element = types.intern(Type::Param(t));
+    let size = types.intern_index(IndexExpr::Param(n));
+    let concrete = types.primitive(crate::Primitive::Float);
+    let four = types.intern_index(IndexExpr::Literal(4));
+    let domain = radix_types::SpaceRef::Specialize {
+        base: Box::new(radix_types::SpaceRef::Named(DefId(500))),
+        args: vec![radix_types::AppliedArg::Size(size)],
+    };
+    let field = types.intern(Type::Field {
+        domain,
+        element,
+        layout: radix_syntax::FieldLayout::Masked,
+    });
+    let result = substitute_type(
+        field,
+        &FxHashMap::from_iter([(t, concrete)]),
+        &FxHashMap::from_iter([(n, four)]),
+        &[],
+        &mut types,
+        &mut interner,
+    );
+    assert!(
+        matches!(types.get(result), Type::Field { domain: radix_types::SpaceRef::Specialize { args, .. }, element, layout: radix_syntax::FieldLayout::Masked } if *element == concrete && args == &vec![radix_types::AppliedArg::Size(four)])
+    );
+}
+
+#[test]
 fn concrete_tuple_accepts_reused_literal_dimension_handles() {
     let mut types = TypeTable::default();
     let dimension = types.intern_index(IndexExpr::Literal(8));

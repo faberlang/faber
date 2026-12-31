@@ -42,6 +42,77 @@ fn load_pack(locale: &str) -> LocalePack {
     LocalePack::from_toml_path(workspace_locale_pack_path(locale)).expect("locale pack")
 }
 
+#[test]
+fn field_type_roundtrips_layout_and_specialized_domain_in_both_locales() {
+    let source = r#"
+space Patch<size Side> {
+    axis unsigned edge ∈ exclusive Side
+}
+
+space Other {
+    axis unsigned edge ∈ exclusive 4
+}
+
+fn fields(field<Patch<size 4>, f32> a, field<Other, f32, via masked> b, field<Other, f32, via compact> c) → void {}
+"#;
+    let (en, _, _) = analyze_and_emit(source, "en", "en", FormatStyle::Preserve);
+    let (la, _, _) = analyze_and_emit(source, "en", "la", FormatStyle::Preserve);
+    assert!(en.contains("field<Patch<size 4>, f32>"), "{en}");
+    assert!(en.contains("field<Other, f32, via masked>"), "{en}");
+    assert!(en.contains("field<Other, f32, via compact>"), "{en}");
+    assert!(la.contains("ager<Patch<magnitudo 4>, f32>"), "{la}");
+    assert!(la.contains("ager<Other, f32, via masked>"), "{la}");
+    assert!(la.contains("ager<Other, f32, via compact>"), "{la}");
+    let (again, _, _) = analyze_and_emit(&la, "la", "en", FormatStyle::Preserve);
+    assert_eq!(en, again);
+}
+
+#[test]
+fn field_type_head_is_localized_and_layout_is_checked() {
+    for (locale, head, wrong) in [("en", "field", "ager"), ("la", "ager", "field")] {
+        let pack = load_pack(locale);
+        let function = if locale == "en" { "fn" } else { "functio" };
+        for suffix in ["via invalid", "via"] {
+            let bad = format!("{function} f({head}<A, f32, {suffix}> x) {{}}\n");
+            let parsed = radix_parser::parse(lex_with_locale_pack(&bad, &pack));
+            assert!(
+                parsed.errors.iter().any(|e| e.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::FieldLayoutInvalid)),
+                "{:?}",
+                parsed.errors
+            );
+        }
+        for args in ["", "A", "A,"] {
+            let missing = format!("{function} f({head}<{args}> x) {{}}\n");
+            let parsed = radix_parser::parse(lex_with_locale_pack(&missing, &pack));
+            assert!(
+                !parsed.success(),
+                "missing field argument accepted: {missing}"
+            );
+        }
+        let annotation = if locale == "en" {
+            "@ annotation { target = field }\nclass Meta {}"
+        } else {
+            "@ annotatio { target = field }\ngenus Meta {}"
+        };
+        let parsed = radix_parser::parse(lex_with_locale_pack(annotation, &pack));
+        assert!(parsed.success(), "{:?}", parsed.errors);
+        let space = if locale == "en" { "space" } else { "spatium" };
+        let foreign = format!("{space} A {{}}\n{function} f({wrong}<A, f32> x) {{}}\n");
+        let mut parsed = radix_parser::parse(lex_with_locale_pack(&foreign, &pack));
+        if parsed.success() {
+            let mut config = radix_semantic::PassConfig::base();
+            config.locale_pack = Some(pack);
+            let analysis = radix_semantic::analyze(
+                parsed.program.as_ref().unwrap(),
+                &config,
+                &mut parsed.interner,
+            );
+            assert!(!analysis.success(), "wrong locale accepted: {foreign}");
+        }
+    }
+}
+
 fn analyze_and_emit(
     source: &str,
     from_locale: &str,

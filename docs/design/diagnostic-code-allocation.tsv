@@ -2132,3 +2132,7 @@ E2043	SpaceCountPredicateDeferred	Error			active
 E2044	SpaceIntrinsicMethodCollision	Error			active
 E2045	SpaceRelationChain	Error			active
 E2046	SpaceRelationNotImplemented	Error			active
+E2047	FieldElementUnsupported	Error			active
+E2048	FieldLayoutInvalid	Error			active
+E2049	FieldDomainInvalid	Error			active
+E2050	FieldOperationNotImplemented	Error			active

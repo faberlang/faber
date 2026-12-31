@@ -947,6 +947,114 @@ fn authored_point_type_space_arg_roundtrips_and_rejects_mismatches() {
 }
 
 #[test]
+fn field_specialized_domain_wire_roundtrip_and_validation() {
+    let provider = DefId(USER_DEF_ID_BASE + 900);
+    let (mut artifact, external, _, _, _) = sample_space_fixture(provider);
+    let mut types = TypeTable::from_snapshot(artifact.types.clone()).expect("restore types");
+    let element = types.intern(Type::Primitive(Primitive::Int));
+    let size = types.intern_index(IndexExpr::Literal(4));
+    let domain = SpaceRef::Specialize {
+        base: Box::new(SpaceRef::Named(provider)),
+        args: vec![AppliedArg::Size(size), AppliedArg::Type(element)],
+    };
+    let field = types.intern(Type::Field {
+        domain: domain.clone(),
+        element,
+        layout: radix_syntax::FieldLayout::Masked,
+    });
+    artifact.types = types.snapshot();
+    validate_hir_artifact_with_external_defs(&artifact, &external).expect("valid field");
+    let encoded = encode_sexp(&artifact).expect("encode field");
+    let decoded = decode_sexp_with_external_defs(&encoded, &external).expect("decode field");
+    let restored = TypeTable::from_snapshot(decoded.types).expect("restore decoded types");
+    assert_eq!(
+        restored.get(field),
+        &Type::Field {
+            domain,
+            element,
+            layout: radix_syntax::FieldLayout::Masked,
+        }
+    );
+    let mut invalid = TypeTable::from_snapshot(artifact.types.clone()).expect("restore types");
+    invalid.intern(Type::Field {
+        domain: SpaceRef::Named(provider),
+        element: radix_types::TypeId(u32::MAX),
+        layout: radix_syntax::FieldLayout::Compact,
+    });
+    artifact.types = invalid.snapshot();
+    assert!(validate_hir_artifact_with_external_defs(&artifact, &external).is_err());
+}
+
+#[test]
+fn authored_field_layout_roundtrips_and_rejects_mismatch() {
+    let provider = DefId(USER_DEF_ID_BASE + 900);
+    let (mut artifact, external, _, _, _) = sample_space_fixture(provider);
+    let HirItemKind::Space(subgrid) = &artifact.hir.items[1].kind else {
+        panic!("expected space")
+    };
+    let mut domain_expr = subgrid.derived.clone().expect("derived domain");
+    if let HirSpaceExprKind::Refine { base, .. } = &mut domain_expr.kind
+        && let HirSpaceExprKind::Specialize { base: paren, .. } = &mut base.kind
+        && let HirSpaceExprKind::Paren(bin) = &mut paren.kind
+        && let HirSpaceExprKind::Binary { right, .. } = &mut bin.kind
+        && let HirSpaceExprKind::Named { def_id, .. } = &mut right.kind
+    {
+        *def_id = Some(provider);
+    }
+    let mut types = TypeTable::from_snapshot(artifact.types.clone()).expect("restore types");
+    let HirItemKind::Function(function) = &artifact.hir.items[2].kind else {
+        panic!("expected function")
+    };
+    let Type::Point(domain) = types.get(function.ret_ty.expect("return")) else {
+        panic!("expected point")
+    };
+    let domain = domain.clone();
+    let element = types.intern(Type::Primitive(Primitive::Int));
+    let field = types.intern(Type::Field {
+        domain,
+        element,
+        layout: radix_syntax::FieldLayout::Masked,
+    });
+    artifact.types = types.snapshot();
+    let owner = artifact.hir.items[2].def_id;
+    let HirItemKind::Function(function) = &mut artifact.hir.items[2].kind else {
+        unreachable!()
+    };
+    function.ret_ty = Some(field);
+    let masked = Symbol(artifact.interner.len() as u32);
+    artifact.interner.push("masked".to_owned());
+    artifact.presentation.authored_types = vec![radix_hir::HirAuthoredTypeUse {
+        site: radix_hir::HirTypeSite {
+            owner: radix_hir::HirOwnerRef::Def(owner),
+            slot: radix_hir::HirTypeSlot::Return,
+        },
+        form: radix_hir::HirTypeForm {
+            ty: field,
+            head: radix_hir::HirTypeFormHead::Semantic(radix_syntax::TypeFormLevel::LONG),
+            args: vec![
+                radix_hir::HirTypeFormArg::Space(Box::new(domain_expr)),
+                radix_hir::HirTypeFormArg::Type(Box::new(radix_hir::HirTypeForm {
+                    ty: element,
+                    head: radix_hir::HirTypeFormHead::Semantic(radix_syntax::TypeFormLevel::LONG),
+                    args: vec![],
+                    label: None,
+                })),
+                radix_hir::HirTypeFormArg::Policy(radix_types::GenericPolicyArg::Policy(masked)),
+            ],
+            label: None,
+        },
+    }];
+    validate_hir_artifact_with_external_defs(&artifact, &external).expect("valid authored field");
+    let encoded = encode_sexp(&artifact).expect("encode");
+    let decoded = decode_sexp_with_external_defs(&encoded, &external).expect("decode");
+    assert_eq!(
+        decoded.presentation.authored_types,
+        artifact.presentation.authored_types
+    );
+    artifact.interner[masked.0 as usize] = "compact".to_owned();
+    assert!(validate_hir_artifact_with_external_defs(&artifact, &external).is_err());
+}
+#[test]
 fn relation_space_roundtrips_order_and_validates_point_forms() {
     let provider = DefId(USER_DEF_ID_BASE + 900);
     let (mut artifact, ext, local, _, _) = sample_space_fixture(provider);

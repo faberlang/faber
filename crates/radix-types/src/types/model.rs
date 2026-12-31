@@ -414,6 +414,15 @@ pub enum Type {
     Space(DefId),
     /// Typed point in a computational space (`punctum<S>` / `point<S>`).
     Point(SpaceRef),
+    /// A scalar field whose domain and layout are part of its identity.
+    Field {
+        /// Domain receiving keys.
+        domain: SpaceRef,
+        /// Scalar element type.
+        element: TypeId,
+        /// Static backing layout.
+        layout: radix_syntax::FieldLayout,
+    },
 }
 
 impl Hash for Type {
@@ -564,6 +573,15 @@ impl Hash for Type {
             Self::Complex(component) => component.hash(state),
             Self::Space(def_id) => def_id.hash(state),
             Self::Point(space) => space.hash(state),
+            Self::Field {
+                domain,
+                element,
+                layout,
+            } => {
+                domain.hash(state);
+                element.hash(state);
+                layout.hash(state);
+            }
             Self::Error | Self::Rational => {}
         }
     }

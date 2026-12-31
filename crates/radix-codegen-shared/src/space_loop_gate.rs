@@ -86,6 +86,19 @@ pub fn reject_space_loop(
     ) {
         return Ok(());
     }
+    if crate::symbolic_int_gate::types_in_hir(hir, types, |ty| {
+        matches!(ty, Type::Field { .. }).then_some(())
+    })
+    .is_some()
+    {
+        return Err(CodegenError::not_yet(
+            format!("field values are not supported on the {target} target"),
+            vec![
+                DiagnosticArg::new("issue", "field_target_unsupported"),
+                DiagnosticArg::new("target", target.as_str()),
+            ],
+        ));
+    }
     if function_space_use_in_hir(hir, types).is_some() {
         return Err(CodegenError::not_yet(
             format!(

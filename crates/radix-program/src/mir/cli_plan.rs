@@ -1421,7 +1421,7 @@ pub(super) fn intern_param_symbols(
                     }
                 }
             }
-            Type::Point(space) => {
+            Type::Point(space) | Type::Field { domain: space, .. } => {
                 let mut symbols = Vec::new();
                 space_policy_symbols(space, &mut symbols);
                 for symbol in symbols {
@@ -1839,7 +1839,7 @@ pub(super) fn import_semantic_type_with_nominal(
                 .unwrap_or(def);
             target.intern(Type::Space(remapped))
         }
-        Type::Point(space) => {
+        original @ (Type::Point(_) | Type::Field { .. }) => {
             fn remap_space_ref(
                 source: &TypeTable,
                 target: &mut TypeTable,
@@ -1958,13 +1958,32 @@ pub(super) fn import_semantic_type_with_nominal(
                     }
                 }
             }
+            let space = match &original {
+                Type::Point(space) | Type::Field { domain: space, .. } => space.clone(),
+                _ => unreachable!(),
+            };
             let space = remap_space_ref(source, target, space, imported, nominal);
             if nominal.is_some_and(|ctx| ctx.unmapped_space_refinement.get()) {
                 // The caller will report a refusal. Do not intern a source-local key into
                 // the destination arena while it is deciding whether the import is used.
                 target.intern(Type::Error)
             } else {
-                target.point(space)
+                match original {
+                    Type::Point(_) => target.point(space),
+                    Type::Field {
+                        element, layout, ..
+                    } => {
+                        let element = import_semantic_type_with_nominal(
+                            source, target, element, imported, nominal,
+                        );
+                        target.intern(Type::Field {
+                            domain: space,
+                            element,
+                            layout,
+                        })
+                    }
+                    _ => unreachable!(),
+                }
             }
         }
         other @ (Type::Infer(_) | Type::InferUnion(_) | Type::MarkerHole { .. } | Type::Error) => {

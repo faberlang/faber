@@ -3928,6 +3928,12 @@ fn validate_unique_spellings(pack: &LocalePack, issues: &mut Vec<LocalePackIssue
     // cell: a pack spells both with one word, so the shared spelling is the
     // single sanctioned duplicate.
     let mut sanctioned_shared_spellings = BTreeSet::new();
+    // The type head and annotation modifier occupy disjoint parser slots.
+    if let (Some(field), Some(ager)) = (pack.keywords.get("field"), pack.keywords.get("ager"))
+        && field.canonical == ager.canonical
+    {
+        sanctioned_shared_spellings.insert("ager");
+    }
     if let (Some(local), Some(parameter)) = (pack.keywords.get("varia"), pack.keywords.get("in"))
         && local.canonical == parameter.canonical
     {

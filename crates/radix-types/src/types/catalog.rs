@@ -1244,6 +1244,9 @@ pub(super) fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usiz
         | Type::SymbolicBits { width } => index_in_bounds(width),
         Type::SymbolicDecimal { width, scale } => index_in_bounds(width) && index_in_bounds(scale),
         Type::Point(space) => space.refs_in_bounds(types_len, indices_len),
+        Type::Field {
+            domain, element, ..
+        } => domain.refs_in_bounds(types_len, indices_len) && type_in_bounds(element),
         Type::Rational
         | Type::Primitive(_)
         | Type::TensorEdgePolicy(_)

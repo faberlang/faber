@@ -575,6 +575,28 @@ fn lower_type_expr_with_context(
                 None => types.intern(Type::Error),
             }
         }
+        TypeExprKind::Field {
+            domain,
+            element,
+            layout,
+            ..
+        } => {
+            if !field_domain_supported(domain) {
+                return Err(TypeLowerError::Issue("field_domain_invalid"));
+            }
+            let element = lower_type_expr(element, resolver, interner, types)?;
+            if !field_element_supported(types, element) {
+                return Err(TypeLowerError::Issue("field_element_unsupported"));
+            }
+            match lower_space_expr_to_ref(domain, resolver, interner, types)? {
+                Some(domain) => types.intern(Type::Field {
+                    domain,
+                    element,
+                    layout: *layout,
+                }),
+                None => types.intern(Type::Error),
+            }
+        }
         TypeExprKind::Atomic(elem) => lower_atomic_type_expr(elem, resolver, interner, types)?,
         TypeExprKind::AsyncCursor(item, alternate) => {
             let item = lower_type_expr(item, resolver, interner, types)?;
@@ -989,6 +1011,58 @@ fn reject_unbounded_element(types: &TypeTable, elem_ty: TypeId) -> Result<(), Ty
         ));
     }
     Ok(())
+}
+
+pub(crate) fn field_element_supported(types: &TypeTable, element: TypeId) -> bool {
+    let (_, element) = types.peel_access_marker(element);
+    match types.get(element) {
+        Type::Alias(_, inner) => field_element_supported(types, *inner),
+        Type::Primitive(Primitive::Bool | Primitive::String) => true,
+        Type::Bits(width) => width.bits_u16() <= 64,
+        Type::SizedNumeric(
+            Primitive::Int,
+            radix_types::NumericWidth::SignedBits(width)
+            | radix_types::NumericWidth::UnsignedBits(width),
+        ) => *width <= 64,
+        Type::Complex(_) => matches!(
+            types.complex_float_format(element),
+            Some(radix_types::FloatFormat::F32 | radix_types::FloatFormat::F64)
+        ),
+        Type::ModularWord(width) | Type::SaturatingWord(width) => matches!(
+            width,
+            radix_types::NumericWidth::I8
+                | radix_types::NumericWidth::I16
+                | radix_types::NumericWidth::I32
+                | radix_types::NumericWidth::I64
+                | radix_types::NumericWidth::U8
+                | radix_types::NumericWidth::U16
+                | radix_types::NumericWidth::U32
+                | radix_types::NumericWidth::U64
+        ),
+        Type::RangedInt { width, .. } | Type::WitnessRangedInt { width, .. } => matches!(
+            width,
+            radix_types::NumericWidth::I32
+                | radix_types::NumericWidth::I64
+                | radix_types::NumericWidth::U8
+                | radix_types::NumericWidth::U32
+                | radix_types::NumericWidth::U64
+        ),
+        Type::PolicyFloat(radix_types::FloatPolicy::Trapping, radix_types::NumericWidth::F32) => {
+            true
+        }
+        _ => crate::numeric_width::is_tensor_numeric_element(types, element),
+    }
+}
+
+pub(crate) fn field_domain_supported(space: &radix_syntax::SpaceExpr) -> bool {
+    match &space.kind {
+        radix_syntax::SpaceExprKind::Named(_) => true,
+        radix_syntax::SpaceExprKind::Paren(inner)
+        | radix_syntax::SpaceExprKind::Specialize { base: inner, .. } => {
+            field_domain_supported(inner)
+        }
+        _ => false,
+    }
 }
 
 /// Whether an interned index is static enough to appear in a parameterized binary float format.

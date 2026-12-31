@@ -1378,7 +1378,8 @@ impl Lowerer<'_> {
             | Type::Enum(_)
             | Type::Interface(_)
             | Type::Space(_)
-            | Type::Point(_) => true,
+            | Type::Point(_)
+            | Type::Field { .. } => true,
         }
     }
 }

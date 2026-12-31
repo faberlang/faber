@@ -206,6 +206,19 @@ class LocalePackToolTests(unittest.TestCase):
         ):
             self.assertTrue(validate(rows))
 
+    def test_field_type_and_annotation_share_only_their_canonical_spelling(self) -> None:
+        root = self.make_repo()
+        path = root / "locale" / "en" / "pack.toml"
+        original = path.read_text(encoding="utf-8")
+        def duplicates(rows: str) -> list[str]:
+            path.write_text(original.replace('[keywords]\n', '[keywords]\n' + rows), encoding="utf-8")
+            pack = TOOL.load_pack(root, "en")
+            errors, _ = TOOL.validate_pack(root, "en", pack, set())
+            return [error for error in errors if "duplicate spelling" in error]
+        self.assertEqual(duplicates('ager = "field"\nfield = "field"\n'), [])
+        self.assertTrue(duplicates('ager = "field"\nfield = "field"\nnomen = "field"\n'))
+        self.assertTrue(duplicates('ager = { canonical = "other", aliases = ["field"] }\nfield = "field"\n'))
+
     def test_find_collision_validation_through_cli(self) -> None:
         root = self.make_repo()
         path = root / "locale" / "en" / "pack.toml"

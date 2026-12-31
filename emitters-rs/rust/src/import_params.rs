@@ -1602,6 +1602,19 @@ fn remap_type(
             let space = remap_space_ref(space, from_types, to_types, remap);
             to_types.point(space)
         }
+        Type::Field {
+            domain,
+            element,
+            layout,
+        } => {
+            let domain = remap_space_ref(domain, from_types, to_types, remap);
+            let element = remap_type(*element, from_types, to_types, remap);
+            to_types.intern(Type::Field {
+                domain,
+                element,
+                layout: *layout,
+            })
+        }
         Type::TensorEdgePolicy(policy) => to_types.tensor_edge_policy(*policy),
         Type::Primitive(primitive) => to_types.primitive(*primitive),
         Type::SizedNumeric(primitive, width) => to_types.sized_numeric(*primitive, *width),
@@ -1895,6 +1908,10 @@ fn remap_space_ref(
         SpaceRef::Mapping { domain, codomain } => SpaceRef::Mapping {
             domain: Box::new(remap_space_ref(domain, from_types, to_types, remap)),
             codomain: Box::new(remap_space_ref(codomain, from_types, to_types, remap)),
+        },
+        SpaceRef::Relation { left, right } => SpaceRef::Relation {
+            left: Box::new(remap_space_ref(left, from_types, to_types, remap)),
+            right: Box::new(remap_space_ref(right, from_types, to_types, remap)),
         },
         SpaceRef::Binary { left, op, right } => SpaceRef::Binary {
             left: Box::new(remap_space_ref(left, from_types, to_types, remap)),

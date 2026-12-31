@@ -269,6 +269,7 @@ impl Walk<'_> {
             | Type::MarkerHole { .. }
             | Type::Space(_)
             | Type::Point(_)
+            | Type::Field { .. }
             | Type::Error => None,
         };
         family.filter(|family| {

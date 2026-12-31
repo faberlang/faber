@@ -56,6 +56,15 @@ fn symbolic_int_not_yet_error(spelling: &str) -> CodegenError {
 /// Returns [`CodegenError`] if a nested type cannot be spelled.
 pub fn type_to_ts(codegen: &TsCodegen<'_>, type_id: TypeId) -> Result<String, CodegenError> {
     Ok(match codegen.types.get(type_id) {
+        Type::Field { .. } => {
+            return Err(CodegenError::not_yet(
+                "domain-indexed field has no target lowering",
+                vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "field_target_unsupported",
+                )],
+            ));
+        }
         Type::Space(_) | Type::Point(_) => {
             return Err(radix_codegen_shared::space_loop_unsupported(
                 radix_target::Target::HirTypeScript,
