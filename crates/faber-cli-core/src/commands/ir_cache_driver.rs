@@ -2205,7 +2205,7 @@ pub(super) fn package_identity(
     }
 }
 
-pub(super) fn resolve_norma_identity(resolver: &LibraryResolver) -> Result<NormaIdentity, String> {
+pub fn resolve_norma_identity(resolver: &LibraryResolver) -> Result<NormaIdentity, String> {
     let version = env!("CARGO_PKG_VERSION");
     // The selected checkout always takes precedence over the bundled source.
     if let Some(home) = resolver.library_home() {

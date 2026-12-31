@@ -388,7 +388,7 @@ RUNTIME_CRATE_EDGES = (("runtime/clif", "crates/radix-runtime-contract"),)
 # operator direction 2026-10-28 (clif-jit, unit 1).
 COMPILER_CRATE_EDGES = (
     ("crates/faber", "runtime/clif"),
-    ("crates/faber-cli-core", "runtime/clif"),
+    ("crates/faber-package", "runtime/clif"),
 )
 
 

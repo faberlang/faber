@@ -67,8 +67,10 @@
 //! not-attempted rows are carried through. The report exits 0 whatever the ratios are and exits
 //! nonzero when a row has check=fail or verdict=not-attempted.
 
-use super::corpus::shared::{self, ChildError, directory_entries, parse_toml, run_bounded};
 use crate::cli::PerfArgs;
+use crate::corpus_shared::{
+    self as shared, ChildError, directory_entries, parse_toml, run_bounded,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

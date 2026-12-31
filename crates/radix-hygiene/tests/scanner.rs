@@ -579,9 +579,9 @@ fn diagnostic_text_assertion_allowlisted(root: &Path, path: &Path) -> bool {
         || rel == "crates/faber-cli-core/src/commands/check_test.rs"
         // Renderer contract: `faber explain` / reference-pack resolution pins
         // the template and help text it returns.
-        || rel == "crates/faber-cli-core/src/diagnostic_explain_test.rs"
-        || rel == "crates/faber-cli-core/src/reference_test.rs"
-        || rel == "crates/faber-cli-core/src/reference_parse_test.rs"
+        || rel == "crates/faber-package/src/diagnostic_explain_test.rs"
+        || rel == "crates/faber-explain/src/reference_test.rs"
+        || rel == "crates/faber-explain/src/reference_parse_test.rs"
         // radix-air reverse-AD call graph: `CallGraphCycleError` carries
         // `functions` and `message` only. Missing field: a kind/issue
         // distinguishing cross-package call, mutual-recursion cycle and
@@ -604,7 +604,7 @@ fn diagnostic_text_assertion_allowlisted(root: &Path, path: &Path) -> bool {
         || rel == "crates/radix-semantic/src/locale_schema_test.rs"
         // Renderer contract: the eligibility report's flat informational diagnostic
         // row must resolve to nonempty localized message text in both installed packs.
-        || rel == "crates/faber-cli-core/src/package/device_eligibility_report_test.rs"
+        || rel == "crates/faber-package/src/package/device_eligibility_report_test.rs"
 }
 
 fn display_relative(root: &Path, path: &Path) -> String {

@@ -1,0 +1,105 @@
+[package]
+name = "faber-corpus"
+version = "1.46.0"
+edition = "2024"
+description = "Corpus runner, manifest validation, target verification, and mesh coordinator/worker commands for Faber"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+faber-cli-core = { path = "../faber-cli-core", default-features = false }
+faber-package = { path = "../faber-package", default-features = false }
+faber-explain = { path = "../faber-explain", default-features = false }
+faber-emitter-protocol = { path = "../faber-emitter-protocol" }
+faber-leaf = { path = "../faber-leaf" }
+faber-device-runtime = { path = "../faber-device-runtime", default-features = false, optional = true }
+faber-cluster-runtime = { path = "../faber-cluster-runtime", default-features = false, optional = true }
+handroll = { path = "../handroll" }
+object = { version = "0.39", default-features = false, features = ["read", "std"] }
+postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
+radix = { path = "../radix", default-features = false, features = ["hir-fhir"] }
+radix-hir-fhir = { path = "../radix-hir-fhir" }
+radix-kir = { path = "../radix-kir", optional = true }
+radix-kir-lower = { path = "../radix-kir-lower", optional = true }
+radix-lir = { path = "../radix-lir" }
+radix-mir = { path = "../radix-mir" }
+radix-mir-clif = { path = "../radix-mir-clif", optional = true }
+radix-mir-values = { path = "../radix-mir-values", optional = true }
+radix-program = { path = "../radix-program", default-features = false, features = ["hir-fhir"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+toml = "1.1.2"
+wasmparser = "0.261"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc = "0.2"
+
+[dev-dependencies]
+clap = { version = "4.5", features = ["derive"] }
+
+[features]
+private-tests = ["faber-cli-core/private-tests", "faber-device-runtime?/private-tests", "faber-cluster-runtime?/private-tests"]
+corpus-rust = ["faber-cli-core/corpus-rust"]
+default = ["run", "prebuilt-clif-runtime", "hir-faber", "hir-fhir"]
+device-runtime = [
+    "faber-cli-core/device-runtime",
+    "dep:faber-device-runtime",
+    "faber-device-runtime?/device-runtime",
+    "dep:faber-cluster-runtime",
+    "faber-cluster-runtime?/device-runtime",
+]
+test-device = [
+    "device-runtime",
+    "faber-cli-core/test-device",
+    "faber-device-runtime?/test-device",
+    "faber-cluster-runtime?/test-device",
+]
+prebuilt-clif-runtime = ["faber-cli-core/prebuilt-clif-runtime", "faber-package/prebuilt-clif-runtime"]
+full-targets = [
+    "hir-faber",
+    "hir-fhir",
+    "mir-fmir",
+    "mir-metal",
+    "kir-amdgcn",
+    "mir-clif",
+    "run",
+    "device",
+    "lir",
+]
+hir-faber = ["faber-cli-core/hir-faber", "faber-package/hir-faber", "faber-explain/hir-faber", "radix/hir-faber"]
+hir-fhir = ["faber-cli-core/hir-fhir", "faber-package/hir-fhir", "faber-explain/hir-fhir", "radix/hir-fhir", "faber-emitter-protocol/hir-fhir"]
+mir-fmir = ["faber-cli-core/mir-fmir", "faber-package/mir-fmir", "radix/mir-fmir"]
+mir-metal = ["faber-cli-core/mir-metal", "faber-package/mir-metal", "radix/mir-metal", "faber-device-runtime?/mir-metal", "faber-cluster-runtime?/mir-metal"]
+kir-amdgcn = ["device", "faber-cli-core/kir-amdgcn", "faber-device-runtime?/kir-amdgcn"]
+kir-amdgcn-direct = ["device", "faber-cli-core/kir-amdgcn-direct", "faber-device-runtime?/kir-amdgcn-direct"]
+mir-clif = [
+    "faber-cli-core/mir-clif",
+    "faber-package/mir-clif",
+    "radix/mir-clif",
+    "dep:radix-mir-clif",
+    "faber-device-runtime?/mir-clif",
+    "faber-cluster-runtime?/mir-clif",
+]
+run = [
+    "mir-clif",
+    "mir-metal",
+    "device",
+    "device-runtime",
+    "test-device",
+    "faber-cli-core/run",
+    "faber-package/run",
+    "faber-emitter-protocol/run",
+    "faber-device-runtime?/run",
+    "faber-cluster-runtime?/run",
+    "dep:radix-mir-values",
+]
+kir = ["dep:radix-kir", "dep:radix-kir-lower", "faber-cli-core/kir", "faber-package/kir", "faber-emitter-protocol/kir", "faber-device-runtime?/kir", "faber-cluster-runtime?/kir"]
+device = ["radix/device", "kir", "faber-cli-core/device", "faber-package/device", "faber-emitter-protocol/device", "faber-device-runtime?/device", "faber-cluster-runtime?/device"]
+lir = ["radix/lir", "faber-cli-core/lir", "faber-package/lir", "faber-emitter-protocol/lir", "faber-device-runtime?/lir"]
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }

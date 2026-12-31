@@ -14,7 +14,7 @@ GATE = Path(__file__).resolve().parent / "check-case-manifests"
 class CheckCaseManifests(unittest.TestCase):
     def test_root_keys_match_loader(self):
         root = GATE.parent.parent
-        source = (root / "crates/faber-cli-core/src/commands/corpus.rs").read_text(encoding="utf-8")
+        source = (root / "crates/faber-corpus/src/lib.rs").read_text(encoding="utf-8")
         body = source.split("struct CaseManifest {", 1)[1].split("\n}", 1)[0]
         fields = set(re.findall(r"^    (\w+):", body, re.MULTILINE))
         # The loader's private _perf field has #[serde(rename = "perf")].

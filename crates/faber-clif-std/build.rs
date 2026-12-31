@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[path = "../faber-cli-core/src/build_env.rs"]
+#[path = "../faber-package/src/build_env.rs"]
 #[allow(dead_code)]
 mod build_env;
 #[path = "src/policy.rs"]
@@ -53,7 +53,7 @@ fn emit_rerun_directives(repo_root: &Path) {
     println!("cargo:rerun-if-changed=src/policy.rs");
     let norma = repo_root.join("native/norma");
     let watched = [
-        repo_root.join("crates/faber-cli-core/src/build_env.rs"),
+        repo_root.join("crates/faber-package/src/build_env.rs"),
         norma.join("src"),
         norma.join("faber.toml"),
         norma.join("cista.toml"),

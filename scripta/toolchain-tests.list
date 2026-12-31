@@ -76,11 +76,11 @@ faber-cli-core	--lib	commands::convert::tests::convert_thai_localizes_surface
 faber-cli-core	--lib	commands::convert::tests::convert_untagged_english_stdin_to_latin_without_from
 faber-cli-core	--lib	commands::convert::tests::convert_write_changes_only_files_that_drift
 faber-cli-core	--lib	commands::convert::tests::format_of_the_via_clause_is_a_fixpoint
-faber-cli-core	--lib	commands::corpus::external::test::stale_emit_pin_runs_remaining_phases_on_child_and_product_routes
-faber-cli-core	--lib --features private-tests	commands::corpus::runner_test::run_bounded_returns_output_when_child_and_pipes_close_promptly
-faber-cli-core	--lib --features private-tests	commands::corpus::runner_test::run_bounded_times_out_when_a_descendant_holds_the_pipe_after_the_parent_exits
-faber-cli-core	--lib --features private-tests,corpus-rust	commands::corpus::rust::test::cargo_failure_keeps_successful_member_runnable_with_relocated_target_dir
-faber-cli-core	--lib --features private-tests,corpus-rust	commands::corpus::rust::test::workspace_build_timeout_is_one_leg_level_report
+faber-corpus	--lib	external::test::stale_emit_pin_runs_remaining_phases_on_child_and_product_routes
+faber-corpus	--lib --features private-tests	runner_test::run_bounded_returns_output_when_child_and_pipes_close_promptly
+faber-corpus	--lib --features private-tests	runner_test::run_bounded_times_out_when_a_descendant_holds_the_pipe_after_the_parent_exits
+faber-corpus	--lib --features private-tests,corpus-rust	rust::test::cargo_failure_keeps_successful_member_runnable_with_relocated_target_dir
+faber-corpus	--lib --features private-tests,corpus-rust	rust::test::workspace_build_timeout_is_one_leg_level_report
 faber-cli-core	--lib	commands::cost_test::cli_cost_json_and_min_class_on_fixture
 faber-cli-core	--lib	commands::doctor_test::doctor_cli_exits_zero_with_structural_keys
 faber-cli-core	--lib	commands::doctor_test::doctor_cli_honors_explicit_library_home

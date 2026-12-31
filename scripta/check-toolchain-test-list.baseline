@@ -14,7 +14,7 @@
 # that is renamed or removed, fails the gate until its line is deleted here.
 # A new ignored toolchain test is never added: list it instead, or drop the
 # `toolchain test:` reason if scripta/toolchain-tests cannot run it.
-crates/faber-cli-core/src/commands/corpus/external_test.rs	ordinary_oracles_control_child_and_product_recipe_phases
+crates/faber-corpus/src/external_test.rs	ordinary_oracles_control_child_and_product_recipe_phases
 crates/faber-cli-core/src/commands/format_test.rs	convert_keeps_the_transpose_glyph_across_locales
 crates/faber-cli-core/src/commands/format_test.rs	format_cli_keeps_the_explicit_transpose_method
 crates/faber-cli-core/src/commands/run_test.rs	clif_jit_stats_file_refuses_no_package_inputs_without_artifact

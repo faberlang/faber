@@ -2481,8 +2481,8 @@ fn tensor_gather_trap_text_is_english() {
     for file in [
         "crates/radix-runtime-contract/src/trap.rs",
         "runtime/clif/src/tensor.rs",
-        "crates/faber-cli-core/src/package/clif_tensor_indexed.rs",
-        "crates/faber-cli-core/src/package/clif_tensor_rows.rs",
+        "crates/faber-package/src/package/clif_tensor_indexed.rs",
+        "crates/faber-package/src/package/clif_tensor_rows.rs",
     ] {
         let source = fs::read_to_string(root.join(file)).unwrap();
         assert!(
@@ -2516,8 +2516,8 @@ fn clif_trap_calls_use_english() {
     for path in [
         "runtime/clif/src",
         "crates/radix-mir-clif/src/lower",
-        "crates/faber-cli-core/src/package/clif_device.rs",
-        "crates/faber-cli-core/src/package/clif_device_cells.rs",
+        "crates/faber-package/src/package/clif_device.rs",
+        "crates/faber-package/src/package/clif_device_cells.rs",
     ] {
         for file in production_sources(&root.join(path), &["rs"]).unwrap() {
             let source = strip_cfg_test_modules(&fs::read_to_string(&file).unwrap());

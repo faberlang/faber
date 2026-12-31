@@ -89,6 +89,9 @@ members = [
     # stays opt-in behind explicit `-p` selection.
     "crates/faber",
     "crates/faber-cli-core",
+    "crates/faber-corpus",
+    "crates/faber-explain",
+    "crates/faber-package",
     "crates/faber-stdlib-bundle",
     "crates/faber-clif-std",
     "crates/faber-bundle",
@@ -217,6 +220,9 @@ default-members = [
     "crates/radix-mcp",
     "crates/faber",
     "crates/faber-cli-core",
+    "crates/faber-corpus",
+    "crates/faber-explain",
+    "crates/faber-package",
     "crates/faber-stdlib-bundle",
     "crates/faber-clif-std",
 ]
@@ -314,6 +320,18 @@ opt-level = 1
 opt-level = 1
 
 [profile.dev.package.faber]
+opt-level = 1
+
+[profile.dev.package.faber-cli-core]
+opt-level = 1
+
+[profile.dev.package.faber-package]
+opt-level = 1
+
+[profile.dev.package.faber-explain]
+opt-level = 1
+
+[profile.dev.package.faber-corpus]
 opt-level = 1
 
 [profile.dev.package.faber-cluster-runtime]
