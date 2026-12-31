@@ -165,6 +165,26 @@ fn cache_keys_validity_and_publish() {
     fs::write(sibling.join("lib.rs"), "two").unwrap();
     let changed = key("rustc 1", false, false, false);
     assert_ne!(base, changed);
+
+    // Changing a byte inside a transitive sibling leaf subcrate beside `faber-leaf`
+    // must also invalidate the cached dependency slot.
+    let crates_dir = root.path().join("crates");
+    let leaf_dir = crates_dir.join("faber-leaf");
+    let net_dir = crates_dir.join("faber-leaf-net");
+    fs::create_dir_all(&leaf_dir).unwrap();
+    fs::create_dir_all(&net_dir).unwrap();
+    fs::write(leaf_dir.join("lib.rs"), "leaf").unwrap();
+    fs::write(net_dir.join("lib.rs"), "net-v1").unwrap();
+    fs::write(
+        runtime.join("Cargo.toml"),
+        "faber-leaf = { path = \"../crates/faber-leaf\" }\n",
+    )
+    .unwrap();
+    let leaf_before = key("rustc 1", true, false, false);
+    fs::write(net_dir.join("lib.rs"), "net-v2").unwrap();
+    let leaf_after = key("rustc 1", true, false, false);
+    assert_ne!(leaf_before, leaf_after);
+
     fs::write(runtime.join("src/lib.rs"), "changed").unwrap();
     assert_ne!(changed, key("rustc 1", false, false, false));
     assert_eq!(
