@@ -752,6 +752,8 @@ dependencies = [
  "faber-explain",
  "faber-gen-agent",
  "faber-leaf",
+ "faber-leaf-core",
+ "faber-leaf-net",
  "faber-package",
  "faber-stdlib-bundle",
  "flate2",
@@ -892,7 +894,7 @@ name = "faber-device-runtime"
 version = "1.38.0"
 dependencies = [
  "faber-emitter-protocol",
- "faber-leaf",
+ "faber-leaf-core",
  "handroll",
  "postcard",
  "radix",
@@ -1286,11 +1288,43 @@ name = "faber-leaf"
 version = "0.1.0"
 dependencies = [
  "faber-channel-wire",
+ "faber-leaf-core",
+ "faber-leaf-db",
+ "faber-leaf-net",
+ "faber-leaf-routes",
+ "libc",
+ "tempfile",
+]
+
+[[package]]
+name = "faber-leaf-core"
+version = "0.1.0"
+dependencies = [
+ "faber-channel-wire",
+ "faber-leaf-routes",
+ "libc",
+ "tempfile",
+]
+
+[[package]]
+name = "faber-leaf-db"
+version = "0.1.0"
+dependencies = [
+ "faber-leaf-core",
+ "rusqlite",
+ "tempfile",
+]
+
+[[package]]
+name = "faber-leaf-net"
+version = "0.1.0"
+dependencies = [
+ "faber-channel-wire",
+ "faber-leaf-core",
  "faber-leaf-routes",
  "httparse",
  "libc",
  "rcgen",
- "rusqlite",
  "rustls",
  "rustls-native-certs",
  "rustls-pemfile",
@@ -1318,7 +1352,8 @@ dependencies = [
  "clap",
  "faber-emitter-protocol",
  "faber-host-clif",
- "faber-leaf",
+ "faber-leaf-core",
+ "faber-leaf-net",
  "faber-stdlib-bundle",
  "flate2",
  "handroll",

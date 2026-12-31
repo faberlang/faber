@@ -497,7 +497,7 @@ pub struct SessionDispatcher {
     pub(crate) metal_pipeline_compile_ns: u64,
     pub(crate) kir_prepare: Option<KirSessionPrepareReceipt>,
     pub(crate) module_compile_ns: u64,
-    pub capability_provider: Option<faber_leaf::machine_capability::CapabilityProvider>,
+    pub capability_provider: Option<faber_leaf_core::machine_capability::CapabilityProvider>,
 }
 
 /// Build/install an image and transfer the admitted session into its kernel dispatcher.

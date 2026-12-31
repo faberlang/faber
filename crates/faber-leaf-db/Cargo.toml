@@ -1,0 +1,20 @@
+[package]
+name = "faber-leaf-db"
+version = "0.1.0"
+edition = "2024"
+description = "SQLite native effect leaf (`db:*`) backed by bundled rusqlite for Faber"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+faber-leaf-core = { path = "../faber-leaf-core" }
+rusqlite = { version = "0.32", features = ["bundled", "column_decltype", "hooks"] }
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+implicit_hasher = "allow"
+must_use_candidate = "allow"
+too_many_lines = "allow"
+
+[dev-dependencies]
+tempfile = "3"

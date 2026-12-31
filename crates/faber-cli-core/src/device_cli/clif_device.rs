@@ -1454,7 +1454,7 @@ fn emit_test_case(
 ) -> Result<
     (
         radix_mir_clif::JitProgram,
-        Option<faber_leaf::machine_capability::CapabilityProvider>,
+        Option<faber_leaf_core::machine_capability::CapabilityProvider>,
     ),
     String,
 > {

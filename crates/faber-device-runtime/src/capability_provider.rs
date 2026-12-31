@@ -1,7 +1,7 @@
 //! Convert host-supplied discovery and admission samples without probing hardware.
 use std::sync::Arc;
 
-use faber_leaf::machine_capability::{
+use faber_leaf_core::machine_capability::{
     CapabilityBackend, CapabilityDevice, CapabilityProvider, CapabilityReport,
 };
 use radix_device_core::device_identity::PhysicalDeviceId;

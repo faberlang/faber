@@ -1,0 +1,23 @@
+[package]
+name = "faber-leaf-core"
+version = "0.1.0"
+edition = "2024"
+description = "Core error, value, entropy, capability, and readiness primitives shared by Faber native leaves"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+faber-channel-wire = { path = "../faber-channel-wire" }
+faber-leaf-routes = { path = "../faber-leaf-routes" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+implicit_hasher = "allow"
+must_use_candidate = "allow"
+too_many_lines = "allow"
+
+[dev-dependencies]
+tempfile = "3"

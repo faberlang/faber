@@ -21,7 +21,7 @@
 5108 crates/faber-device-runtime/src/device/session_dispatch.rs
 2676 crates/faber-device-runtime/src/device/session_residency.rs
 2151 crates/faber-device-runtime/src/device/span_plan.rs
-2220 crates/faber-leaf/src/http.rs
+2220 crates/faber-leaf-net/src/http.rs
 3594 crates/faber-corpus/src/lib.rs
 2739 crates/faber-corpus/src/external.rs
 2978 crates/faber-cli-core/src/commands/emitter_package.rs

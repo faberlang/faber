@@ -88,7 +88,7 @@ pub struct AdmittedDeviceSession {
     /// Configured stream backing limit; `None` keeps streaming admission off.
     pub stream_chunk_bytes: Option<std::num::NonZeroU64>,
     /// Point-in-time capability provider captured from the opened session without re-probing.
-    pub capability_provider: Option<faber_leaf::machine_capability::CapabilityProvider>,
+    pub capability_provider: Option<faber_leaf_core::machine_capability::CapabilityProvider>,
 }
 
 impl AdmittedDeviceSession {

@@ -41,7 +41,7 @@
 //! `NO_INPUT`; other update failures normally use `FAILURE`. Uninstall can leave partial removals.
 //! Check mode still uses the network but never inspects or changes the install: it exits 1 when a
 //! newer release exists, 2 on lookup/version failure, and otherwise returns success. Arguments are
-//! exposed by `cli` and dispatched by `commands/mod.rs`; `faber_leaf::http::fetch` owns HTTP/TLS
+//! exposed by `cli` and dispatched by `commands/mod.rs`; `faber_leaf_net::http::fetch` owns HTTP/TLS
 //! and redirect handling, while compiler/package flows do not participate here.
 
 #[path = "update_toolchain.rs"]
@@ -1613,7 +1613,10 @@ fn github_request_headers() -> Vec<(String, String)> {
 }
 
 /// Check HTTP status of a fetched updater response, formatting rate-limit guidance on 403/429.
-fn check_http_response(url: &str, response: faber_leaf::http::Fetched) -> Result<Vec<u8>, String> {
+fn check_http_response(
+    url: &str,
+    response: faber_leaf_net::http::Fetched,
+) -> Result<Vec<u8>, String> {
     let status = usize::from(response.status);
     if (200..300).contains(&status) {
         return Ok(response.body);
@@ -1640,7 +1643,7 @@ fn check_http_response(url: &str, response: faber_leaf::http::Fetched) -> Result
 /// this helper itself neither restricts hosts nor requires HTTPS.
 fn http_get(url: &str) -> Result<Vec<u8>, String> {
     let headers = github_request_headers();
-    let response = faber_leaf::http::fetch(url, &headers, MAX_DOWNLOAD_BYTES)
+    let response = faber_leaf_net::http::fetch(url, &headers, MAX_DOWNLOAD_BYTES)
         .map_err(|err| release_registry::format_fetch_error(url, &err))?;
     check_http_response(url, response)
 }
@@ -1650,7 +1653,7 @@ fn http_get_with_progress(url: &str) -> Result<Vec<u8>, String> {
     let headers = github_request_headers();
     let mut progress = super::update_progress::DownloadProgress::stdout();
     progress.start_connecting();
-    let response = faber_leaf::http::fetch_with_progress(
+    let response = faber_leaf_net::http::fetch_with_progress(
         url,
         &headers,
         MAX_DOWNLOAD_BYTES,

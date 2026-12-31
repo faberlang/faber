@@ -33,7 +33,8 @@ semver = "1"
 handroll = { path = "../handroll" }
 radix-sexp = { workspace = true }
 radix-runtime-contract = { path = "../radix-runtime-contract" }
-faber-leaf = { path = "../faber-leaf" }
+faber-leaf-core = { path = "../faber-leaf-core" }
+faber-leaf-net = { path = "../faber-leaf-net" }
 faber-stdlib-bundle = { path = "../faber-stdlib-bundle" }
 faber-emitter-protocol = { path = "../faber-emitter-protocol" }
 faber-host-clif = { path = "../../runtime/clif", optional = true }

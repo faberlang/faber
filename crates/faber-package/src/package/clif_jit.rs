@@ -1110,7 +1110,7 @@ pub fn run_device_image(image: &radix::module::ClifJitOutput, program_args: &[St
 pub fn run_device_image_with_capability_provider(
     image: &radix::module::ClifJitOutput,
     program_args: &[String],
-    capability_provider: Option<faber_leaf::machine_capability::CapabilityProvider>,
+    capability_provider: Option<faber_leaf_core::machine_capability::CapabilityProvider>,
 ) -> ! {
     let script_path = PENDING_SCRIPT_PATH.with(|slot| slot.borrow_mut().take());
     run_image_with_entry_policy(
@@ -1127,7 +1127,7 @@ fn run_image_with_entry_policy(
     program_args: &[String],
     script_path: Option<&Path>,
     require_entry: bool,
-    capability_provider: Option<faber_leaf::machine_capability::CapabilityProvider>,
+    capability_provider: Option<faber_leaf_core::machine_capability::CapabilityProvider>,
 ) -> ! {
     // MIR's runner refuses a library-shaped unit before invoking the always-present host shim;
     // that shim alone would otherwise return zero and incorrectly make an entry-less program pass.
