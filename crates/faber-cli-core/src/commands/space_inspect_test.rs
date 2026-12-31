@@ -254,3 +254,95 @@ space WithDeferredMap {
         "{numeric}"
     );
 }
+
+#[test]
+fn reports_relation_counts_empty_filtered_symbolic_and_huge() {
+    let source = r#"+++
+locale = "en"
++++
+space Left { axis unsigned i ∈ 0 ‥ 3 }
+space Right { axis unsigned j ∈ 0 ‥ 2 }
+space Rel3x2 = Left ↔ Right
+
+space Empty { axis unsigned e ∈ 0 ‥ 0 }
+space Big { axis size x ∈ 0 ‥ 5000 }
+space HugeMap = Big → Right
+space LeftEmpty = Empty ↔ HugeMap
+space RightEmpty = HugeMap ↔ Empty
+
+space Node {
+    axis unsigned id ∈ 0 ‥ 4
+    without id ≡ 2
+}
+space FilteredSelf = Node ↔ Node
+space InlineFilteredSelf = Left { without i ≡ 1 } ↔ Left { without i ≡ 1 }
+
+space HugeFiltered {
+    axis unsigned id ∈ 0 ‥ 1000000
+    with id ≡ 2
+}
+space DeferredSelf = HugeFiltered ↔ HugeFiltered
+space EmptyDeferred = Empty ↔ HugeFiltered
+
+space Generic<size N> { axis size x ∈ 0 ‥ N }
+space SymbolicRel<size N, size M> = Generic<size N> ↔ Generic<size M>
+
+space HugeA {
+    axis size a ∈ 0 ‥ 100000000000000
+    axis size b ∈ 0 ‥ 100000000000000
+}
+space HugeB {
+    axis size c ∈ 0 ‥ 100000000000000
+    axis size d ∈ 0 ‥ 100000000000000
+}
+space HugeRel = HugeA ↔ HugeB
+"#;
+    let mut unit = analyze_source(
+        &Session::new(Config::default()),
+        "relations.fab",
+        source,
+        AnalyzeRequest::default(),
+    )
+    .unwrap_or_else(|diags| panic!("{diags:?}"));
+    let render = |unit: &mut AnalyzedModule, numeric| {
+        let mut output = Vec::new();
+        inspect_spaces(unit, numeric, &mut output).unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    let factored = render(&mut unit, false);
+    assert!(factored.contains("Rel3x2: exact 64\n"), "{factored}");
+    assert!(factored.contains("LeftEmpty: exact 1\n"), "{factored}");
+    assert!(factored.contains("RightEmpty: exact 1\n"), "{factored}");
+    assert!(factored.contains("FilteredSelf: exact 512\n"), "{factored}");
+    assert!(
+        factored.contains("InlineFilteredSelf: exact 16\n"),
+        "{factored}"
+    );
+    assert!(
+        factored.contains("DeferredSelf: deferred predicate\n"),
+        "{factored}"
+    );
+    assert!(factored.contains("EmptyDeferred: exact 1\n"), "{factored}");
+    assert!(
+        factored.contains("SymbolicRel: symbolic (2 ^ (size(N) × size(M)))\n"),
+        "{factored}"
+    );
+    assert!(
+        factored.contains(
+            "HugeRel: exact (2 ^ 100000000000000000000000000000000000000000000000000000000)\n"
+        ),
+        "{factored}"
+    );
+    let numeric = render(&mut unit, true);
+    assert!(numeric.contains("Rel3x2: exact 64\n"), "{numeric}");
+    assert!(
+        numeric.contains("HugeRel: exact (2 ^ 100000000000000000000000000000000000000000000000000000000); numeric unavailable (exceeds 131072-bit budget)\n"),
+        "{numeric}"
+    );
+    assert!(
+        numeric.contains(
+            "DeferredSelf: deferred predicate; numeric unavailable (membership not counted)\n"
+        ),
+        "{numeric}"
+    );
+}

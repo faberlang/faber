@@ -102,7 +102,76 @@ fn capture_free_slot_refusal(tc: &TypeChecker<'_>, slot: TypeId) -> bool {
 }
 
 impl TypeChecker<'_> {
-    /// Type a finite mapping point as an application, without changing its HIR call form.
+    /// Type a finite binary relation point application as two ordered typed keys returning `bool`.
+    fn check_relation_point_call(
+        &mut self,
+        space: &radix_types::SpaceRef,
+        explicit_type_args: &[TypeId],
+        args: &mut [HirCallArg],
+        span: radix_lexer::Span,
+        expected: Option<TypeId>,
+    ) -> Option<TypeId> {
+        let operands = match radix_types::space_mapping::relation_operands(space, self.types) {
+            Ok(Some(operands)) => operands,
+            Ok(None) => return None,
+            Err(_) => {
+                self.typecheck_call_arg_exprs(args);
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::SpaceRelationNotImplemented,
+                    span,
+                );
+                return Some(self.error_type);
+            }
+        };
+        if !operands.refinements.is_empty() {
+            self.typecheck_call_arg_exprs(args);
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SpaceRelationNotImplemented,
+                span,
+            );
+            return Some(self.error_type);
+        }
+        if self.reject_explicit_type_args_on_dynamic_callee(
+            explicit_type_args,
+            args,
+            span,
+            radix_diagnostics::DiagnosticId::CalleeTypeArgsUnsupported,
+        ) {
+            return Some(self.error_type);
+        }
+        let left = self.types.point(operands.left);
+        let right = self.types.point(operands.right);
+        let sig = FuncSig {
+            type_params: Vec::new(),
+            params: vec![
+                ParamType {
+                    ty: left,
+                    mode: SemanticParamMode::Owned,
+                    optional: false,
+                    sponte: false,
+                },
+                ParamType {
+                    ty: right,
+                    mode: SemanticParamMode::Owned,
+                    optional: false,
+                    sponte: false,
+                },
+            ],
+            ret: self.bool_type(),
+            err: None,
+            is_async: false,
+            is_generator: false,
+            is_capturing: false,
+            is_pure: true,
+            is_readonly: true,
+            is_static: false,
+        };
+        Some(self.check_instantiated_call_marked(&sig, &[], args, span, expected, None))
+    }
+
+    /// Type a finite mapping or relation point as an application, without changing its HIR call form.
     fn check_mapping_point_call(
         &mut self,
         callee_ty: TypeId,
@@ -116,6 +185,11 @@ impl TypeChecker<'_> {
         let Type::Point(space) = self.types.get(payload).clone() else {
             return None;
         };
+        if let Some(result) =
+            self.check_relation_point_call(&space, explicit_type_args, args, span, expected)
+        {
+            return Some(result);
+        }
         if self.types.is_relation_ref(&space) {
             self.typecheck_call_arg_exprs(args);
             self.error_id(

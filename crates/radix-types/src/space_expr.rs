@@ -73,6 +73,28 @@ impl SpaceExprArena {
         }
     }
 
+    /// Count directed binary relations over ordered endpoints as `2^(left × right)`.
+    /// An empty side yields exactly one empty relation even when the other side
+    /// has an unknown predicate count.
+    pub fn relation_count(
+        &mut self,
+        left: SpaceMemberCount,
+        right: SpaceMemberCount,
+    ) -> Result<SpaceMemberCount, SpaceExprLimit> {
+        let pairs = match (left, right) {
+            (SpaceMemberCount::Exact(l), _) if self.value(l) == Some(&SpaceCount::ZERO) => {
+                self.constant(SpaceCount::ZERO)?
+            }
+            (_, SpaceMemberCount::Exact(r)) if self.value(r) == Some(&SpaceCount::ZERO) => {
+                self.constant(SpaceCount::ZERO)?
+            }
+            (SpaceMemberCount::Exact(l), SpaceMemberCount::Exact(r)) => self.product(l, r)?,
+            _ => return Ok(SpaceMemberCount::UnknownPredicate),
+        };
+        let two = self.constant(SpaceCount::from(2))?;
+        Ok(SpaceMemberCount::Exact(self.power(two, pairs)?))
+    }
+
     fn intern(&mut self, node: Node, depth: u16) -> Result<SpaceExprId, SpaceExprLimit> {
         if let Some(id) = self.intern.get(&node) {
             return Ok(*id);

@@ -2060,12 +2060,19 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         if let Some(callee_ty) = callee.ty
             && let Type::Point(space) = self.normalized_type(callee_ty).clone()
-            && radix_types::space_mapping::mapping_operands(&space, &mut self.types.clone())
+        {
+            if self.types.is_relation_ref(&space) {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "relation application"));
+                return None;
+            }
+            if radix_types::space_mapping::mapping_operands(&space, &mut self.types.clone())
                 .ok()
                 .flatten()
                 .is_some()
-        {
-            return self.lower_mapping_application(callee, args, expr);
+            {
+                return self.lower_mapping_application(callee, args, expr);
+            }
         }
         if let HirExpressionKind::Path(def) = callee.kind {
             let frozen = Arc::clone(&self.context.frozen);
