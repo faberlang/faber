@@ -523,6 +523,16 @@ impl ReactorState {
         };
         if !matches!(map_get(rows, "ok"), Some(Reply::Bool(true))) {
             let msg = map_str(rows, "error").unwrap_or("remote_error").to_owned();
+            if matches!(
+                msg.as_str(),
+                "no_route" | "peer_disconnected" | "link_closed" | "connection_reset"
+            ) && let Some(wid) = self.scheduler.inflight_worker_id(req_id)
+            {
+                self.scheduler.on_worker_disconnected(&wid);
+                if self.scheduler.inflight_worker_id(req_id).is_none() {
+                    return;
+                }
+            }
             return match kind {
                 CallKind::Compile => self.scheduler.on_compile_failed(req_id, msg),
                 CallKind::Target => self.scheduler.on_target_failed(req_id, msg),
@@ -570,7 +580,17 @@ impl ReactorState {
         }) else {
             return;
         };
+        let prev_discovery_done = self.discovery_done;
+        let will_attempt_respawn = !self.stop
+            && candidate
+                .as_ref()
+                .is_some_and(|(orig, _)| self.next_worker_node_id < orig.coord_node_id);
+        if will_attempt_respawn {
+            // Hold `resolve_unavailable` while the crashed compile worker respawns.
+            self.scheduler.set_discovery_pending();
+        }
         self.scheduler.on_worker_disconnected(&worker_id);
+        let mut respawned = false;
         if !self.stop
             && !self.scheduler.is_done()
             && let Some((orig, attempt)) = candidate
@@ -580,7 +600,11 @@ impl ReactorState {
             self.next_worker_node_id = nid.saturating_add(1);
             let new_spec = coordinator_spawn::respawn_spec(&orig, nid, attempt);
             if coordinator_spawn::spawn_worker(&new_spec).is_ok() {
+                respawned = true;
                 self.respawns = self.respawns.saturating_add(1);
+                self.scheduler.set_discovery_pending();
+                self.discovery_done = false;
+                self.discovery_deadline = Instant::now() + Duration::from_secs(5);
                 self.worker_to_proc
                     .insert(new_spec.worker_id.clone(), new_spec.proc_id.clone());
                 self.procs.insert(
@@ -592,6 +616,10 @@ impl ReactorState {
                     },
                 );
             }
+        }
+        if will_attempt_respawn && !respawned && prev_discovery_done {
+            self.discovery_done = true;
+            self.scheduler.mark_worker_discovery_complete();
         }
     }
 }

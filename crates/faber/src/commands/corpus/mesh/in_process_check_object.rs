@@ -7,7 +7,10 @@
 use object::{BinaryFormat, Object, ObjectSection, ObjectSymbol, RelocationTarget};
 
 /// Validate a native relocatable object file (Mach-O 64, ELF64, or COFF) on all platforms.
-pub(super) fn verify_object_bytes(bytes: &[u8], require_entry_symbol: bool) -> Result<(), String> {
+pub(super) fn verify_object_bytes(
+    bytes: &[u8],
+    require_code_and_entry: bool,
+) -> Result<(), String> {
     let file = object::File::parse(bytes).map_err(|e| format!("invalid native object: {e}"))?;
     if !matches!(
         file.format(),
@@ -25,7 +28,7 @@ pub(super) fn verify_object_bytes(bytes: &[u8], require_entry_symbol: bool) -> R
             .map_err(|e| format!("invalid section `{name}` data: {e}"))?;
         if matches!(name, "__text" | ".text") {
             has_text = true;
-            if data.is_empty() && section.size() == 0 {
+            if require_code_and_entry && data.is_empty() && section.size() == 0 {
                 return Err(format!("object code section `{name}` is empty"));
             }
         }
@@ -43,7 +46,7 @@ pub(super) fn verify_object_bytes(bytes: &[u8], require_entry_symbol: bool) -> R
             }
         }
     }
-    if !has_text {
+    if require_code_and_entry && !has_text {
         return Err("object missing code section (__text / .text)".to_owned());
     }
     let mut has_entry = false;
@@ -66,10 +69,10 @@ pub(super) fn verify_object_bytes(bytes: &[u8], require_entry_symbol: bool) -> R
             }
         }
     }
-    if !has_defined_sym {
+    if require_code_and_entry && !has_defined_sym {
         return Err("object contains no defined symbols".to_owned());
     }
-    if require_entry_symbol && !has_entry {
+    if require_code_and_entry && !has_entry {
         return Err(
             "object missing entry symbol (faber_clif_incipit / main / __faber_program_entry_v1)"
                 .to_owned(),

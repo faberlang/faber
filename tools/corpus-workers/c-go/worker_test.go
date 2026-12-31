@@ -626,3 +626,87 @@ func TestTLS13LoopbackHandshake(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNormalizeEndpointAndBareUnixDial(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"/var/folders/abc/coord.sock", "unix:///var/folders/abc/coord.sock"},
+		{"unix:///tmp/coord.sock", "unix:///tmp/coord.sock"},
+		{"tcp://127.0.0.1:9000", "tcp://127.0.0.1:9000"},
+		{"ws://127.0.0.1:9000/mesh", "ws://127.0.0.1:9000/mesh"},
+		{"relative.sock", "relative.sock"},
+	}
+	for _, tc := range cases {
+		if got := normalizeEndpoint(tc.in); got != tc.want {
+			t.Fatalf("normalizeEndpoint(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	tmpDir, err := os.MkdirTemp("/tmp", "fch1-bare-*")
+	if err != nil {
+		t.Fatalf("mkdtemp: %v", err)
+	}
+	defer os.RemoveAll(tmpDir)
+	sockPath := filepath.Join(tmpDir, "coord.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	defer ln.Close()
+	go func() {
+		if c, err := ln.Accept(); err == nil {
+			_ = c.Close()
+		}
+	}()
+	conn, err := dialFCH1(context.Background(), sockPath, DialOptions{})
+	if err != nil {
+		t.Fatalf("dialFCH1 bare unix path %q failed: %v", sockPath, err)
+	}
+	_ = conn.Close()
+}
+
+func TestGoCheckerSharesCanonicalStdPackagesAcrossJobs(t *testing.T) {
+	rtDir := filepath.Join(repoRoot(t), "emitters-rs", "go", "runtime")
+	if _, err := os.Stat(filepath.Join(rtDir, "go.mod")); err != nil {
+		t.Skip("faber/rt go runtime not present")
+	}
+	gc, err := newGoChecker(GoConfig{RuntimeDir: rtDir})
+	if err != nil {
+		t.Fatalf("newGoChecker: %v", err)
+	}
+
+	// Job 1 populates pkgCache["faber/rt"] referencing canonical math/big.
+	first := gc.Check(context.Background(), TargetJobRequest{
+		JobID: "rt-1", CaseID: "rt-first", Target: "go", Tier: "check", Entry: "main.go",
+		Files: []ArtifactFile{{Path: "main.go", Content: TextContent("package main\nimport rt \"faber/rt\"\nfunc main() { _ = rt.InfI(0) }\n")}},
+	})
+	if !first.Ok {
+		t.Fatalf("job 1 failed: %s", first.Diagnostics)
+	}
+
+	// Subsequent sequential and concurrent jobs import both faber/rt and math/big
+	// and must agree on *big.Int type identity.
+	src := "package main\nimport (\n\t\"math/big\"\n\trt \"faber/rt\"\n)\nfunc main() {\n\tvar x *big.Int = rt.InfI(0)\n\t_ = x\n}\n"
+	var wg sync.WaitGroup
+	errs := make(chan string, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			resp := gc.Check(context.Background(), TargetJobRequest{
+				JobID: "rt-big", CaseID: "rt-big", Target: "go", Tier: "check", Entry: "main.go",
+				Files: []ArtifactFile{{Path: "main.go", Content: TextContent(src)}},
+			})
+			if !resp.Ok {
+				errs <- resp.Diagnostics
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for msg := range errs {
+		t.Fatalf("concurrent faber/rt + math/big check failed: %s", msg)
+	}
+}

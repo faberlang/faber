@@ -26,14 +26,21 @@ use super::protocol::{
     ArtifactContent, ArtifactFile, CompileCaseRequest, CompileCaseResponse, PreJudgedOutcome,
     TargetArtifactSet,
 };
+use faber_cli::emitter_protocol::faber_emitter_api::{
+    EmitterError, EmitterPayload, EmitterRequest, InProcessEmitter,
+};
 use faber_cli::package;
 use radix::module::codegen::Target;
-use radix::module::diagnostics::render_expanded_diagnostics;
+use radix::module::diagnostics::{
+    Diagnostic, render_expanded_diagnostics, render_expanded_diagnostics_with_pack,
+};
 use radix::module::driver::{Config, DiagnosticPolicy};
+use radix::module::locale::LocalePack;
 use radix::program::analyze;
 use radix::program::qualify;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Instant;
 
 /// Targets whose multi-file packages invoke `EmitterVerb::BuildFiles` (`package_files_v1`).
@@ -41,7 +48,6 @@ pub(super) const BUILD_FILES_TARGETS: &[&str] = &["c", "ts", "go", "python"];
 /// Single-file-only Stage-2 / Document HIR emitters (`supports_package: false`).
 pub(super) const SINGLE_FILE_ONLY_HIR_TARGETS: &[&str] = &[
     "wgsl",
-    "basic",
     "fortran",
     "haskell",
     "odin",
@@ -197,8 +203,45 @@ pub(super) fn outcome_from_emit_err(
     }
 }
 
+/// Render an [`EmitterError`] so structured refusals retain both `error[E1765]` and JSON lines.
+pub(super) fn format_emitter_error(err: &EmitterError) -> String {
+    let bytes = err.to_stderr_bytes();
+    let raw = String::from_utf8_lossy(&bytes);
+    if matches!(err, EmitterError::Refusal(_)) {
+        format!("error[E1765] codegen\n{raw}")
+    } else {
+        raw.into_owned()
+    }
+}
+
+/// Extract a human-readable message from a caught panic payload.
+pub(super) fn panic_payload_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_owned()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "non-string panic payload".to_owned()
+    }
+}
+
+/// Execute an in-process emitter while isolating panics to the failing target.
+pub(super) fn execute_emitter_isolated(
+    emitter: &dyn InProcessEmitter,
+    req: EmitterRequest<'_>,
+) -> Result<EmitterPayload, String> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| emitter.execute(req))) {
+        Ok(Ok(payload)) => Ok(payload),
+        Ok(Err(err)) => Err(format_emitter_error(&err)),
+        Err(payload) => Err(format!(
+            "emitter panicked: {}",
+            panic_payload_message(payload)
+        )),
+    }
+}
+
 pub(super) fn is_single_file_only_target(target: &str) -> bool {
-    matches!(target, "roundtrip" | "faber" | "air")
+    matches!(target, "roundtrip" | "faber" | "air" | "basic")
         || SINGLE_FILE_ONLY_HIR_TARGETS.contains(&target)
 }
 
@@ -235,6 +278,7 @@ pub(super) fn is_mir_or_below_target(target: &str) -> bool {
             | "cuda"
             | "amd"
             | "sexp"
+            | "basic"
     )
 }
 
@@ -270,6 +314,26 @@ fn build_case_config(
     let mut cfg = package::KernelPolicy::default().apply(cfg, Some(canonical_entry));
     cfg.diagnostic_policy = stage_cfg.diagnostic_policy.clone();
     cfg
+}
+
+/// Render expanded diagnostics using `cfg.locale_pack` (falling back to embedded `"en"` so
+/// interpolated prose and fragment tokens match `faber run` / `faber check`).
+pub(super) fn render_case_diagnostics(diags: &[Diagnostic], cfg: &Config) -> String {
+    if diags.is_empty() {
+        return String::new();
+    }
+    static EN_PACK: OnceLock<Option<LocalePack>> = OnceLock::new();
+    let pack = cfg.locale_pack.as_ref().or_else(|| {
+        EN_PACK
+            .get_or_init(|| package::embedded_conversion_locale_pack("en").ok())
+            .as_ref()
+    });
+    if let Some(pack) = pack
+        && let Ok(rendered) = render_expanded_diagnostics_with_pack(diags, pack)
+    {
+        return rendered;
+    }
+    render_expanded_diagnostics(diags)
 }
 
 /// Analyze and emit all requested targets for `entry` in a single frontend pass.
@@ -377,7 +441,7 @@ pub(super) fn compile_case(
     let (mut graph, lib_cache) = match analysis_res {
         Ok(pair) => pair,
         Err(diags) => {
-            let text = render_expanded_diagnostics(&diags);
+            let text = render_case_diagnostics(&diags, &cfg);
             for c in &applicable {
                 outcomes.push(outcome_from_emit_err(
                     &c.target,
@@ -403,7 +467,7 @@ pub(super) fn compile_case(
     };
 
     if let Err(diags) = qualify::evaluate_emitter_initializers(&mut graph, &cfg) {
-        let text = render_expanded_diagnostics(&diags);
+        let text = render_case_diagnostics(&diags, &cfg);
         for c in &applicable {
             outcomes.push(outcome_from_emit_err(
                 &c.target,
@@ -463,6 +527,7 @@ pub(super) fn compile_case(
                 &canonical_entry,
                 &cfg,
                 req.tier,
+                is_multi_file,
                 &applicable,
                 &mut artifacts,
                 &mut outcomes,

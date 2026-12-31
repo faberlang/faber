@@ -278,6 +278,15 @@ impl MeshScheduler {
         self.resolve_unavailable();
     }
 
+    pub(crate) fn set_discovery_pending(&mut self) {
+        self.discovery_done = false;
+    }
+
+    #[must_use]
+    pub(crate) fn inflight_worker_id(&self, req_id: u64) -> Option<String> {
+        self.inflight.get(&req_id).map(|j| j.worker_id.clone())
+    }
+
     pub(crate) fn poll_actions(&mut self, now: Instant) -> Vec<SchedulerAction> {
         self.admit_cases();
         self.resolve_unavailable();

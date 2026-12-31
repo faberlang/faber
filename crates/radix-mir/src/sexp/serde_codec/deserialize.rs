@@ -80,7 +80,10 @@ impl<'de> de::Deserializer<'de> for Deserializer {
         }
         match self.value {
             Sexp::Bool(value) => visitor.visit_bool(value),
-            Sexp::Int(value) => visitor.visit_i128(value),
+            Sexp::Int(value) => match i64::try_from(value) {
+                Ok(v) => visitor.visit_i64(v),
+                Err(_) => visitor.visit_i128(value),
+            },
             Sexp::Uint(value) => visitor.visit_u64(value),
             Sexp::Float(value) => visitor.visit_f64(value),
             Sexp::Str(value) => visitor.visit_string(value),

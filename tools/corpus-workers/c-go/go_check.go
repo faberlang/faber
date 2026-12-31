@@ -37,9 +37,11 @@ type GoChecker struct {
 	goArch      string
 	sizes       types.Sizes
 	exports     map[string]string
-	toolchainID string
-	cacheMu     sync.Mutex
-	pkgCache    map[string]*types.Package
+	toolchainID    string
+	cacheMu        sync.Mutex
+	sharedFset     *token.FileSet
+	sharedImporter types.Importer
+	pkgCache       map[string]*types.Package
 }
 
 func normalizeGoVersion(v string) string {
@@ -71,9 +73,17 @@ func newGoChecker(cfg GoConfig) (*GoChecker, error) {
 		goArch:      goArch,
 		sizes:       sizes,
 		exports:     make(map[string]string),
+		sharedFset:  token.NewFileSet(),
 		pkgCache:    make(map[string]*types.Package),
 		toolchainID: fmt.Sprintf("go-types:%s/%s", runtime.Version(), goArch),
 	}
+	g.sharedImporter = importer.ForCompiler(g.sharedFset, "gc", func(importPath string) (io.ReadCloser, error) {
+		file, ok := g.exports[importPath]
+		if !ok {
+			return nil, fmt.Errorf("no export data for %s", importPath)
+		}
+		return os.Open(file)
+	})
 
 	listDir := ""
 	patterns := []string{"std"}
@@ -142,11 +152,11 @@ func (g *GoChecker) Capabilities() []TargetCapability {
 	}}
 }
 
-// perCallImporter shares cached read-only external packages safely across goroutines
-// while isolating missing-package tracking and local sub-packages per job.
+// perCallImporter shares one gcimporter and cached read-only external packages safely across
+// goroutines so every job sees canonical *types.Package identities, while isolating
+// missing-package tracking and local sub-packages per job.
 type perCallImporter struct {
 	g       *GoChecker
-	inner   types.Importer
 	local   map[string]*types.Package
 	missing string
 }
@@ -156,33 +166,21 @@ func (i *perCallImporter) Import(importPath string) (*types.Package, error) {
 		return p, nil
 	}
 	i.g.cacheMu.Lock()
+	defer i.g.cacheMu.Unlock()
 	if p, ok := i.g.pkgCache[importPath]; ok {
-		i.g.cacheMu.Unlock()
 		return p, nil
 	}
-	i.g.cacheMu.Unlock()
-
-	pkg, err := i.inner.Import(importPath)
+	pkg, err := i.g.sharedImporter.Import(importPath)
 	if err != nil {
 		i.missing = importPath
 		return nil, err
 	}
-	i.g.cacheMu.Lock()
 	i.g.pkgCache[importPath] = pkg
-	i.g.cacheMu.Unlock()
 	return pkg, nil
 }
 
-func (g *GoChecker) newCallImporter(fset *token.FileSet, local map[string]*types.Package) *perCallImporter {
-	ci := &perCallImporter{g: g, local: local}
-	ci.inner = importer.ForCompiler(fset, "gc", func(importPath string) (io.ReadCloser, error) {
-		file, ok := g.exports[importPath]
-		if !ok {
-			return nil, fmt.Errorf("no export data for %s", importPath)
-		}
-		return os.Open(file)
-	})
-	return ci
+func (g *GoChecker) newCallImporter(local map[string]*types.Package) *perCallImporter {
+	return &perCallImporter{g: g, local: local}
 }
 
 func (g *GoChecker) Check(_ context.Context, req TargetJobRequest) TargetJobResponse {
@@ -266,7 +264,7 @@ func (g *GoChecker) Check(_ context.Context, req TargetJobRequest) TargetJobResp
 		if dir != "." {
 			importPath = "preflight.local/" + dir
 		}
-		imp := g.newCallImporter(fset, localPkgs)
+		imp := g.newCallImporter(localPkgs)
 		cfg := types.Config{
 			Importer:  imp,
 			Sizes:     g.sizes,

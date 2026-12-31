@@ -12,9 +12,11 @@ mod in_process_check_test;
 pub(super) mod object_check;
 
 use super::super::RefusalClass;
-use super::compile_stage::{elapsed_ms, outcome_fail, outcome_from_emit_err, outcome_ok};
+use super::compile_stage::{
+    elapsed_ms, outcome_fail, outcome_from_emit_err, outcome_ok, panic_payload_message,
+    render_case_diagnostics,
+};
 use super::protocol::{PreJudgedOutcome, Tier};
-use radix::module::diagnostics::render_expanded_diagnostics;
 use radix::module::driver::Config;
 use std::path::Path;
 use std::time::Instant;
@@ -71,6 +73,11 @@ pub(super) fn unavailable_outcome(
     timing_ms: u64,
 ) -> PreJudgedOutcome {
     outcome_fail(target, phase, Some(RefusalClass::Never), reason, timing_ms)
+}
+
+/// Validate an emitted `isa` object artifact, requiring code and entry only when functions exist.
+pub(super) fn verify_isa_artifact(bytes: &[u8], has_functions: bool) -> Result<(), String> {
+    object_check::verify_object_bytes(bytes, has_functions)
 }
 
 /// Validate an emitted binary/text artifact for `wasm`, `wasm32`, `isa`, `basic`, or `evm`.
@@ -180,11 +187,12 @@ pub(super) fn check_air_from_source(source_path: &Path, cfg: &Config) -> PreJudg
             }
         };
         let name = source_path.display().to_string();
-        match radix::services::emit_portable_air_document(&name, &source, cfg.clone()) {
+        match radix::services::emit_portable_air_document_with_evidence(&name, &source, cfg.clone())
+        {
             Ok(out) => check_outcome(
                 "air",
                 "check",
-                verify_air_document(&out.text),
+                verify_air_document(&out.payload),
                 elapsed_ms(t0),
             ),
             Err(errs) => outcome_from_emit_err("air", "air", &errs.join("\n"), elapsed_ms(t0)),
@@ -251,7 +259,7 @@ pub(super) fn check_roundtrip_source(
             return outcome_from_emit_err(
                 target,
                 "check",
-                &render_expanded_diagnostics(&first.diagnostics),
+                &render_case_diagnostics(&first.diagnostics, cfg),
                 elapsed_ms(t0),
             );
         }
@@ -259,7 +267,7 @@ pub(super) fn check_roundtrip_source(
             return outcome_from_emit_err(
                 target,
                 "check",
-                &render_expanded_diagnostics(&first.diagnostics),
+                &render_case_diagnostics(&first.diagnostics, cfg),
                 elapsed_ms(t0),
             );
         };
@@ -272,7 +280,7 @@ pub(super) fn check_roundtrip_source(
             return outcome_from_emit_err(
                 target,
                 "check",
-                &render_expanded_diagnostics(&second.diagnostics),
+                &render_case_diagnostics(&second.diagnostics, cfg),
                 elapsed_ms(t0),
             );
         }
@@ -280,7 +288,7 @@ pub(super) fn check_roundtrip_source(
             return outcome_from_emit_err(
                 target,
                 "check",
-                &render_expanded_diagnostics(&second.diagnostics),
+                &render_case_diagnostics(&second.diagnostics, cfg),
                 elapsed_ms(t0),
             );
         };
@@ -321,16 +329,16 @@ pub(super) fn check_special_hir_target(
     if tier != Tier::Check {
         return None;
     }
-    match name {
+    let t0 = Instant::now();
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match name {
         "hir" | "fhir" => {
-            let t0 = Instant::now();
             #[cfg(feature = "hir-fhir")]
             {
                 let entry_str = canonical_entry.display().to_string();
                 let res = radix::services::prepare_portable_hir_package_artifact(
                     &entry_str, entry_unit, cfg, false,
                 )
-                .map_err(|d| render_expanded_diagnostics(&d))
+                .map_err(|d| render_case_diagnostics(&d, cfg))
                 .and_then(|art| verify_hir_artifact(&art));
                 Some(match res {
                     Ok(()) => outcome_ok(name, "check", elapsed_ms(t0)),
@@ -351,6 +359,16 @@ pub(super) fn check_special_hir_target(
         "roundtrip" | "faber" => Some(check_roundtrip_source(name, canonical_entry, cfg)),
         "air" => Some(check_air_from_source(canonical_entry, cfg)),
         _ => None,
+    }));
+    match res {
+        Ok(outcome) => outcome,
+        Err(payload) => Some(outcome_fail(
+            name,
+            "check",
+            None,
+            format!("emitter panicked: {}", panic_payload_message(payload)),
+            elapsed_ms(t0),
+        )),
     }
 }
 
@@ -361,7 +379,7 @@ pub(super) fn check_mir_target(
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
 ) -> PreJudgedOutcome {
     let t0 = Instant::now();
-    match target {
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match target {
         "mir" => check_outcome(
             target,
             "check",
@@ -371,6 +389,25 @@ pub(super) fn check_mir_target(
         "clif-jit" => verify_clif_jit(lowered, t0),
         "clif" => verify_clif_object(lowered, t0),
         _ => outcome_ok(target, "check", elapsed_ms(t0)),
+    }));
+    match res {
+        Ok(outcome) => outcome,
+        Err(payload) => outcome_fail(
+            target,
+            "check",
+            None,
+            format!("emitter panicked: {}", panic_payload_message(payload)),
+            elapsed_ms(t0),
+        ),
+    }
+}
+
+#[cfg(feature = "mir-clif")]
+fn format_clif_error(err: &radix_mir_clif::ClifError) -> String {
+    if err.message.contains("clif target declines:") {
+        format!("error[E1765] codegen: {}", err.message)
+    } else {
+        err.message.clone()
     }
 }
 
@@ -425,9 +462,12 @@ pub(super) fn verify_clif_jit(
                 drop(program);
                 outcome_ok("clif-jit", "check", elapsed_ms(started))
             }
-            Err(err) => {
-                outcome_from_emit_err("clif-jit", "jit", &format!("{err:?}"), elapsed_ms(started))
-            }
+            Err(err) => outcome_from_emit_err(
+                "clif-jit",
+                "jit",
+                &format_clif_error(&err),
+                elapsed_ms(started),
+            ),
         }
     }
     #[cfg(not(feature = "mir-clif"))]
@@ -476,9 +516,12 @@ pub(super) fn verify_clif_object(
                 object_check::verify_object_bytes(&obj.bytes, false),
                 elapsed_ms(started),
             ),
-            Err(err) => {
-                outcome_from_emit_err("clif", "emit", &format!("{err:?}"), elapsed_ms(started))
-            }
+            Err(err) => outcome_from_emit_err(
+                "clif",
+                "emit",
+                &format_clif_error(&err),
+                elapsed_ms(started),
+            ),
         }
     }
     #[cfg(not(feature = "mir-clif"))]

@@ -420,6 +420,60 @@ fn real_cargo_cache_build_stages_norma_against_same_faber_instance() {
     );
 }
 
+#[test]
+fn cache_build_resolves_renamed_runtime_package_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let rt = dir.path().join("rt");
+    let norma = dir.path().join("norma-src");
+    fs::create_dir_all(rt.join("src")).unwrap();
+    fs::create_dir_all(norma.join("src")).unwrap();
+    fs::write(
+        rt.join("Cargo.toml"),
+        "[package]\nname = \"faber-rt-rust\" # comment\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\nname = \"faber\"\n\n[features]\nleaf = []\nregex = []\n",
+    )
+    .unwrap();
+    fs::write(
+        rt.join("src/lib.rs"),
+        "pub struct Token(pub i32);\npub fn make() -> Token { Token(11) }\n",
+    )
+    .unwrap();
+    fs::write(
+        norma.join("src/lib.rs"),
+        "pub fn unwrap_token(t: faber::Token) -> i32 { t.0 }\n",
+    )
+    .unwrap();
+
+    let spec = RuntimeCacheSpec {
+        cache_dir: dir.path().join("cache"),
+        runtime_crate_dir: rt,
+        norma_crate_dir: Some(norma),
+        features: vec![],
+    };
+    let manifest = check_rust_cache::render_cache_cargo_toml(&spec, None);
+    assert!(
+        manifest.contains("package = \"faber-rt-rust\""),
+        "expected real package name in manifest: {manifest}"
+    );
+
+    let checker = RustChecker::with_runtime_cache(spec);
+    let req = text_request(
+        "renamed-rt",
+        "main.rs",
+        vec![(
+            "main.rs",
+            "fn main() { let t = faber::make(); let v: i32 = faber_gen_norma::unwrap_token(t); let _ = v; }\n",
+        )],
+        vec![],
+        30_000,
+    );
+    let resp = checker.check(&req);
+    assert!(
+        resp.ok,
+        "expected renamed runtime package check ok, got: {}",
+        resp.diagnostics
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn fallback_runner_drains_large_stderr_without_deadlocking() {

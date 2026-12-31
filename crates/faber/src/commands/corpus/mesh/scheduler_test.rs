@@ -808,3 +808,78 @@ fn ordered_jsonl_sink_splits_out_dir_legs_matching_combined_stream() {
         assert_eq!(leg_rows[0]["tier"], "check");
     }
 }
+
+#[test]
+fn dead_worker_eviction_reroutes_and_discovery_pending_holds_unavailable() {
+    let cases = vec![manifest_case(0, &["mir"]), manifest_case(1, &["mir"])];
+    let cfg = SchedulerConfig::default_for(Tier::Check, vec!["mir".to_owned()], 2);
+    let mut sched = MeshScheduler::new(cases, cfg);
+    sched.on_worker_registered(reg_compile("c1", 1));
+    sched.on_worker_registered(reg_compile("c2", 1));
+    sched.mark_worker_discovery_complete();
+
+    let now = Instant::now();
+    let actions = sched.poll_actions(now);
+    assert_eq!(actions.len(), 2);
+    let (dead_req, dead_wid) = match &actions[0] {
+        SchedulerAction::DispatchCompile {
+            req_id, worker_id, ..
+        } => (*req_id, worker_id.clone()),
+        _ => panic!("expected compile dispatch"),
+    };
+    assert_eq!(
+        sched.inflight_worker_id(dead_req).as_deref(),
+        Some(dead_wid.as_str())
+    );
+    // Simulate `no_route` eviction: remove dead worker and requeue its job onto healthy peer.
+    sched.on_worker_disconnected(&dead_wid);
+    assert!(sched.inflight_worker_id(dead_req).is_none());
+    let survivor_wid = if dead_wid == "c1" { "c2" } else { "c1" };
+    let (surv_req, surv_payload) = match &actions[1] {
+        SchedulerAction::DispatchCompile {
+            req_id, request, ..
+        } => (*req_id, request.clone()),
+        _ => panic!("expected survivor dispatch"),
+    };
+    sched.on_compile_complete(surv_req, compile_resp(&surv_payload, &["mir"], vec![]));
+
+    let rerouted = sched.poll_actions(now);
+    assert_eq!(rerouted.len(), 1);
+    let SchedulerAction::DispatchCompile {
+        req_id: retry_req,
+        worker_id: retry_wid,
+        ..
+    } = &rerouted[0]
+    else {
+        panic!("expected rerouted compile");
+    };
+    assert_eq!(retry_wid, survivor_wid);
+
+    // Simulate last compile worker crash while respawn is pending: jobs must NOT fail.
+    sched.set_discovery_pending();
+    sched.on_worker_disconnected(survivor_wid);
+    assert!(!sched.is_done());
+    assert!(sched.drain_verdicts().is_empty());
+    assert!(sched.inflight_worker_id(*retry_req).is_none());
+
+    // Once respawned worker registers, the held job completes cleanly.
+    sched.on_worker_registered(reg_compile("c2-r1", 1));
+    sched.mark_worker_discovery_complete();
+    let resumed = sched.poll_actions(now);
+    assert_eq!(resumed.len(), 1);
+    let SchedulerAction::DispatchCompile {
+        req_id: final_req,
+        worker_id: final_wid,
+        request: final_payload,
+        ..
+    } = &resumed[0]
+    else {
+        panic!("expected resumed compile");
+    };
+    assert_eq!(final_wid, "c2-r1");
+    sched.on_compile_complete(*final_req, compile_resp(final_payload, &["mir"], vec![]));
+    let verdicts = sched.drain_verdicts();
+    assert_eq!(verdicts.len(), 2);
+    assert!(verdicts.iter().all(|v| v.status == CaseStatus::Pass));
+    assert!(sched.is_done());
+}
