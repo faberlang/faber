@@ -771,6 +771,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "faber-corpus-worker"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "faber-channel-wire",
+ "faber-leaf",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "faber-device-runtime"
 version = "1.38.0"
 dependencies = [
