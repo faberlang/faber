@@ -3,7 +3,10 @@
 use super::super::super::RefusalClass;
 use super::super::super::manifest::TargetContract;
 use super::super::super::unified_targets::{rational_refusals_for_graph, view_refusals_for_graph};
-use super::super::protocol::{ArtifactContent, ArtifactFile, PreJudgedOutcome, TargetArtifactSet};
+use super::super::in_process_check;
+use super::super::protocol::{
+    ArtifactContent, ArtifactFile, PreJudgedOutcome, TargetArtifactSet, Tier,
+};
 use super::{
     BUILD_FILES_TARGETS, SINGLE_FILE_ONLY_HIR_TARGETS, elapsed_ms, hir_target_flags,
     is_hir_source_target, is_single_file_only_target, outcome_fail, outcome_from_emit_err,
@@ -254,6 +257,7 @@ pub(super) fn fan_out_hir_targets(
     graph: &AnalyzedProgram,
     canonical_entry: &Path,
     cfg: &Config,
+    tier: Tier,
     is_multi_file: bool,
     applicable: &[&TargetContract],
     artifacts: &mut Vec<TargetArtifactSet>,
@@ -327,7 +331,13 @@ pub(super) fn fan_out_hir_targets(
             ));
             continue;
         }
-        if matches!(name, "hir" | "fhir" | "roundtrip") {
+        if let Some(outcome) =
+            in_process_check::check_special_hir_target(name, tier, canonical_entry, entry_unit, cfg)
+        {
+            outcomes.push(outcome);
+            continue;
+        }
+        if matches!(name, "hir" | "fhir" | "roundtrip" | "faber") {
             let doc = doc_nowiden.get_or_insert_with(|| {
                 radix::services::prepare_portable_hir_package_document(
                     &entry_str, entry_unit, cfg, false,
@@ -453,22 +463,31 @@ pub(super) fn fan_out_hir_targets(
             };
             match res {
                 Ok(bytes) => {
-                    if !bytes.is_empty() {
-                        let file = format!("main.{}", default_ext(name));
-                        let content = match String::from_utf8(bytes) {
-                            Ok(s) => ArtifactContent::Text(s),
-                            Err(e) => ArtifactContent::Bytes(e.into_bytes()),
-                        };
-                        artifacts.push(TargetArtifactSet {
-                            target: name.to_owned(),
-                            entry: file.clone(),
-                            files: vec![ArtifactFile {
-                                path: file,
-                                content,
-                            }],
-                        });
+                    if tier == Tier::Check && in_process_check::is_artifact_check_target(name) {
+                        outcomes.push(in_process_check::check_outcome(
+                            name,
+                            "check",
+                            in_process_check::verify_emitted_artifact(name, &bytes),
+                            elapsed_ms(t0),
+                        ));
+                    } else {
+                        if !bytes.is_empty() {
+                            let file = format!("main.{}", default_ext(name));
+                            let content = match String::from_utf8(bytes) {
+                                Ok(s) => ArtifactContent::Text(s),
+                                Err(e) => ArtifactContent::Bytes(e.into_bytes()),
+                            };
+                            artifacts.push(TargetArtifactSet {
+                                target: name.to_owned(),
+                                entry: file.clone(),
+                                files: vec![ArtifactFile {
+                                    path: file,
+                                    content,
+                                }],
+                            });
+                        }
+                        outcomes.push(outcome_ok(name, "emit", elapsed_ms(t0)));
                     }
-                    outcomes.push(outcome_ok(name, "emit", elapsed_ms(t0)));
                 }
                 Err(msg) => {
                     outcomes.push(outcome_from_emit_err(name, "emit", &msg, elapsed_ms(t0)))

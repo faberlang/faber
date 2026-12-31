@@ -3,9 +3,10 @@
 use super::super::super::RefusalClass;
 use super::super::super::manifest::TargetContract;
 use super::super::super::unified_targets::view_refusals_for_graph;
+use super::super::in_process_check;
 #[cfg(any(feature = "lir", feature = "kir"))]
 use super::super::protocol::{ArtifactContent, ArtifactFile};
-use super::super::protocol::{PreJudgedOutcome, TargetArtifactSet};
+use super::super::protocol::{PreJudgedOutcome, TargetArtifactSet, Tier};
 #[cfg(any(feature = "lir", feature = "kir"))]
 use super::{default_ext, elapsed_ms};
 use super::{is_mir_or_below_target, outcome_fail, outcome_from_emit_err, outcome_ok};
@@ -29,6 +30,7 @@ pub(super) fn fan_out_mir_targets(
     lib_cache: Option<radix::program::library::LibraryInterfaceCache>,
     _canonical_entry: &Path,
     #[cfg_attr(not(feature = "kir"), allow(unused_variables))] cfg: &Config,
+    tier: Tier,
     applicable: &[&TargetContract],
     #[cfg_attr(not(any(feature = "lir", feature = "kir")), allow(unused_variables))]
     artifacts: &mut Vec<TargetArtifactSet>,
@@ -75,12 +77,18 @@ pub(super) fn fan_out_mir_targets(
                     c.target.as_str(),
                     "mir" | "clif-jit" | "clif" | "interpreter"
                 ) {
-                    outcomes.push(outcome_ok(&c.target, "check", 0));
+                    let o = if tier == Tier::Check {
+                        in_process_check::check_mir_target(&c.target, lowered)
+                    } else {
+                        outcome_ok(&c.target, "check", 0)
+                    };
+                    outcomes.push(o);
                 }
             }
             #[cfg(feature = "lir")]
             fan_out_lir_targets(
                 &lowered.validated,
+                tier,
                 &targets,
                 artifacts,
                 outcomes,
@@ -89,7 +97,7 @@ pub(super) fn fan_out_mir_targets(
             #[cfg(not(feature = "lir"))]
             emit_unavailable_lir_outcomes(&targets, outcomes);
             #[cfg(feature = "kir")]
-            fan_out_kir_targets(lowered, cfg, &targets, artifacts, outcomes);
+            fan_out_kir_targets(lowered, cfg, tier, &targets, artifacts, outcomes);
             #[cfg(not(feature = "kir"))]
             emit_unavailable_kir_outcomes(&targets, outcomes);
         },
@@ -151,6 +159,7 @@ fn emit_unavailable_kir_outcomes(
 #[cfg(feature = "lir")]
 fn fan_out_lir_targets(
     validated: &radix_mir::ValidatedMir<'_>,
+    tier: Tier,
     targets: &[&TargetContract],
     artifacts: &mut Vec<TargetArtifactSet>,
     outcomes: &mut Vec<PreJudgedOutcome>,
@@ -180,6 +189,15 @@ fn fan_out_lir_targets(
         let name = c.target.as_str();
         let t0 = Instant::now();
         if name == "lir" {
+            if tier == Tier::Check {
+                outcomes.push(in_process_check::check_outcome(
+                    name,
+                    "check",
+                    in_process_check::verify_lir_program(&program),
+                    elapsed_ms(t0),
+                ));
+                continue;
+            }
             let text = lir_doc.get_or_insert_with(|| {
                 let enc = radix_lir::sexp::encode_canonical(&program);
                 format!("+++ sexp lir\n{}\n", enc.to_string_pretty())
@@ -222,6 +240,15 @@ fn fan_out_lir_targets(
         };
         match emitter.execute(req) {
             Ok(p) => {
+                if tier == Tier::Check && in_process_check::is_artifact_check_target(name) {
+                    outcomes.push(in_process_check::check_outcome(
+                        name,
+                        "check",
+                        in_process_check::verify_emitted_artifact(name, &p.bytes),
+                        elapsed_ms(t0),
+                    ));
+                    continue;
+                }
                 let file = format!("main.{}", default_ext(name));
                 let content = match String::from_utf8(p.bytes) {
                     Ok(s) => ArtifactContent::Text(s),
@@ -250,6 +277,7 @@ fn fan_out_lir_targets(
 fn fan_out_kir_targets(
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
     cfg: &Config,
+    tier: Tier,
     targets: &[&TargetContract],
     artifacts: &mut Vec<TargetArtifactSet>,
     outcomes: &mut Vec<PreJudgedOutcome>,
@@ -341,6 +369,15 @@ fn fan_out_kir_targets(
             continue;
         }
         if name == "kir" {
+            if tier == Tier::Check {
+                outcomes.push(in_process_check::check_outcome(
+                    name,
+                    "check",
+                    in_process_check::verify_kir_programs(&programs),
+                    elapsed_ms(t0),
+                ));
+                continue;
+            }
             match radix_kir::program_codec::encode_programs(&programs) {
                 Ok(text) => {
                     artifacts.push(TargetArtifactSet {
@@ -376,6 +413,15 @@ fn fan_out_kir_targets(
         };
         match emitter.execute(EmitterRequest::emit_sealed_ir(&programs)) {
             Ok(p) => {
+                if tier == Tier::Check && in_process_check::is_artifact_check_target(name) {
+                    outcomes.push(in_process_check::check_outcome(
+                        name,
+                        "check",
+                        in_process_check::verify_emitted_artifact(name, &p.bytes),
+                        elapsed_ms(t0),
+                    ));
+                    continue;
+                }
                 let file = format!("main.{}", default_ext(name));
                 let content = match String::from_utf8(p.bytes) {
                     Ok(s) => ArtifactContent::Text(s),

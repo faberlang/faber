@@ -86,7 +86,6 @@ struct PackageFilesV1 {
     entry: String,
     files: Vec<PackageFileEntry>,
 }
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PackageFileEntry {
@@ -190,13 +189,24 @@ pub(super) fn outcome_from_emit_err(
 }
 
 pub(super) fn is_single_file_only_target(target: &str) -> bool {
-    target == "roundtrip" || SINGLE_FILE_ONLY_HIR_TARGETS.contains(&target)
+    matches!(target, "roundtrip" | "faber" | "air")
+        || SINGLE_FILE_ONLY_HIR_TARGETS.contains(&target)
 }
 
 pub(super) fn is_hir_source_target(target: &str) -> bool {
     matches!(
         target,
-        "c" | "go" | "python" | "rust" | "swift" | "ts" | "wasm" | "hir" | "fhir" | "roundtrip"
+        "c" | "go"
+            | "python"
+            | "rust"
+            | "swift"
+            | "ts"
+            | "wasm"
+            | "hir"
+            | "fhir"
+            | "roundtrip"
+            | "faber"
+            | "air"
     ) || SINGLE_FILE_ONLY_HIR_TARGETS.contains(&target)
 }
 
@@ -398,6 +408,7 @@ pub(super) fn compile_case(
             &graph,
             &canonical_entry,
             &cfg,
+            req.tier,
             is_multi_file,
             &applicable,
             &mut artifacts,
@@ -419,6 +430,7 @@ pub(super) fn compile_case(
                 lib_cache,
                 &canonical_entry,
                 &cfg,
+                req.tier,
                 &applicable,
                 &mut artifacts,
                 &mut outcomes,

@@ -18,6 +18,8 @@ pub(super) mod check_rust;
 #[allow(dead_code)]
 pub(super) mod compile_stage;
 #[allow(dead_code)]
+pub(super) mod in_process_check;
+#[allow(dead_code)]
 pub(super) mod jsonl_stream;
 #[allow(dead_code)]
 pub(super) mod judge;
