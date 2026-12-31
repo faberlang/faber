@@ -71,6 +71,10 @@ pub use workspace_tools::{WorkspaceToolConfig, register_workspace_tools};
 #[path = "lib_test.rs"]
 mod lib_test;
 
+#[cfg(test)]
+#[path = "owner_two_sim_test.rs"]
+mod owner_two_sim_test;
+
 /// Route family answered by this host.
 pub const ROUTE_PREFIX: &str = "faber:compiler/";
 
