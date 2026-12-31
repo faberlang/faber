@@ -1,0 +1,23 @@
++++ toml
+embed = true
+term = "domain field type"
+kind = "reference"
+grammar = ["fab_file", "spatium_decl", "ager_type", "functio_decl", "parameter", "type_annotation"]
+category = "space"
+canonical = false
+summary = "Field signatures retain their domain, scalar element, and static layout."
+syntax = "field<Patch, f32, via masked>"
+related = ["spatium", "tensor"]
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+space Patch {
+    axis unsigned index ∈ exclusive 4
+}
+
+fn inspect(field<Patch, f32> compact, field<Patch, f32, via masked> masked) → void {
+}

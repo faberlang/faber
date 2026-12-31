@@ -916,6 +916,7 @@ tree_sitter_missing = []
 # | Type | `nihil` | none (the null type; design note) |
 # | Type | `own` | owned |
 # | Type | `punctum` | typed point in a computational space (en `point`; contextual) |
+# | Type | `ager` | domain-indexed field type (en `field`; contextual) |
 # | Iteration | `ab` | range iteration |
 # | Iteration | `ante` | zero-start exclusive (en `exclusive`) |
 # | Iteration | `ex` | for-of / import from / reduction source |
@@ -1658,7 +1659,8 @@ base_type       := hole_type | function_type | param_int_type | param_float_type
 # calls (`point(x)`, `point<T>(x)`) and ordinary identifiers keep their readings.
 @status planned
 punctum_type    := 'punctum' '<' space_expr '>'
-ager_type       := 'ager' '<' space_expr ',' type_annotation (',' 'via' ('compact' | 'masked'))? '>'
+# The optional layout identifier is `compact` or `masked` in both core locales.
+ager_type       := 'ager' '<' space_expr ',' type_annotation (',' 'via' IDENTIFIER)? '>'
 # Parameterized signed and unsigned integers; width bounds are checked during lowering.
 param_int_type := ('signatus' | 'insignatus') '[' figura ']'
 # Parameterized binary float: `fractus[E, M]` (shorthand for `fractus[1, E, M]`) or
