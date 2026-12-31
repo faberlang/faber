@@ -1399,12 +1399,16 @@ fn unified_cache_provider_uses_pch_retries_and_reuses_go_path() {
     if std::env::var_os(PROBE).is_none() {
         let dir = TempDir::new().expect("tempdir");
         let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
-            .args(["--exact", "commands::corpus::unified::unified_test::unified_cache_provider_uses_pch_retries_and_reuses_go_path"])
+            .args([
+                "--exact",
+                "unified::unified_test::unified_cache_provider_uses_pch_retries_and_reuses_go_path",
+            ])
             .env(PROBE, dir.path())
             .env("CC", dir.path().join("fake-cc"))
             .env_remove("FABER_C_RUNTIME_DIR")
             .env_remove("FABER_GO_RUNTIME_DIR")
-            .output().expect("run isolated test");
+            .output()
+            .expect("run isolated test");
         assert!(
             output.status.success(),
             "{}",
@@ -1498,11 +1502,15 @@ fn static_preflight_skips_only_rejected_go_builds() {
     if std::env::var_os(PROBE).is_none() {
         let dir = TempDir::new().expect("tempdir");
         let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
-            .args(["--exact", "commands::corpus::unified::unified_test::static_preflight_skips_only_rejected_go_builds"])
+            .args([
+                "--exact",
+                "unified::unified_test::static_preflight_skips_only_rejected_go_builds",
+            ])
             .env(PROBE, dir.path())
             .env("PATH", dir.path())
             .env("FABER_GO_RUNTIME_DIR", dir.path().join("runtime"))
-            .output().expect("run isolated test");
+            .output()
+            .expect("run isolated test");
         assert!(
             output.status.success(),
             "{}",
@@ -1618,11 +1626,15 @@ fn static_preflight_skips_only_rejected_c_builds() {
     if std::env::var_os(PROBE).is_none() {
         let dir = TempDir::new().expect("tempdir");
         let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
-            .args(["--exact", "commands::corpus::unified::unified_test::static_preflight_skips_only_rejected_c_builds"])
+            .args([
+                "--exact",
+                "unified::unified_test::static_preflight_skips_only_rejected_c_builds",
+            ])
             .env(PROBE, dir.path())
             .env("CC", dir.path().join("fake-clang"))
             .env_remove("FABER_C_RUNTIME_DIR")
-            .output().expect("run isolated test");
+            .output()
+            .expect("run isolated test");
         assert!(
             output.status.success(),
             "{}",
@@ -1842,14 +1854,22 @@ fn real_static_preflight_preserves_c_go_verdicts_across_cases() {
             String::from_utf8_lossy(&output.stderr)
         );
         let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
-            .args(["--exact", "commands::corpus::unified::unified_test::real_static_preflight_preserves_c_go_verdicts_across_cases"])
-            .env(PROBE, root.path()).env("CC", cc_wrapper)
+            .args([
+                "--exact",
+                "unified::unified_test::real_static_preflight_preserves_c_go_verdicts_across_cases",
+            ])
+            .env(PROBE, root.path())
+            .env("CC", cc_wrapper)
             .env("PATH", std::env::join_paths(paths).expect("test PATH"))
-            .env("FABER_GO_RUNTIME_DIR", repo_root().join("emitters-rs/go/runtime"))
+            .env(
+                "FABER_GO_RUNTIME_DIR",
+                repo_root().join("emitters-rs/go/runtime"),
+            )
             .env_remove("FABER_C_RUNTIME_DIR")
             .env("GOWORK", "off")
             .env("GOPROXY", "off")
-            .output().expect("run isolated parity test");
+            .output()
+            .expect("run isolated parity test");
         assert!(
             output.status.success(),
             "parity test: {}",

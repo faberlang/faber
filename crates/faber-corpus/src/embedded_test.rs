@@ -142,7 +142,7 @@ fn cmd_show_converts_norma_console_entry_from_non_repo_cwd_without_on_disk_norma
         let output = Command::new(std::env::current_exe().expect("test executable"))
             .args([
                 "--exact",
-                "commands::corpus::embedded::tests::cmd_show_converts_norma_console_entry_from_non_repo_cwd_without_on_disk_norma",
+                "embedded::tests::cmd_show_converts_norma_console_entry_from_non_repo_cwd_without_on_disk_norma",
                 "--nocapture",
             ])
             .current_dir(&work_dir)

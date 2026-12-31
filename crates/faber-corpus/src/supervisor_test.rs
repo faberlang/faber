@@ -1718,7 +1718,7 @@ fn process_worker_backend_with_isolation_assigns_and_cleans_private_workspace() 
 fn isolated_command_backend_runs_concurrent_mensura_and_rss_control_through_supervisor() {
     let base = tempfile::tempdir().expect("base tempdir");
     let exe = std::env::current_exe().expect("current test binary");
-    let helper_filter = "commands::corpus::isolation::isolation_test::helper_entrypoint";
+    let helper_filter = "isolation::isolation_test::helper_entrypoint";
     let targets = ["clif-jit", "isa", "go", "c"];
     let mut jobs = Vec::new();
     for (idx, target) in targets.iter().enumerate() {

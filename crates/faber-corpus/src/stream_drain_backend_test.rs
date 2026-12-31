@@ -18,8 +18,7 @@ use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 #[cfg(unix)]
-const WORKER_FILTER: &str =
-    "commands::corpus::stream_drain::stream_drain_backend_test::fwr1_worker_entrypoint";
+const WORKER_FILTER: &str = "stream_drain::stream_drain_backend_test::fwr1_worker_entrypoint";
 
 #[cfg(unix)]
 fn pattern(seed: u8, len: usize) -> Vec<u8> {
