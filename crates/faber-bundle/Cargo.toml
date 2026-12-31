@@ -18,6 +18,12 @@ path = "src/all.rs"
 required-features = ["all-emitters"]
 
 [dependencies]
+# Match Stage-2 feature unification for `faber-rt-rust` (`leaf`, `regex`) and
+# `serde_json` (`raw_value`) during Stage-1 (`faber-thin`) builds so Cargo
+# reuses `radix-*`, `faber-emit-rust`, and `faber-device-runtime` `.rlib`s
+# instead of recompiling them from scratch in Stage 2 (`faber-full`).
+faber-rt-rust = { path = "../../emitters-rs/rust/runtime/rust", default-features = false, features = ["leaf", "regex"], optional = true }
+serde_json = { version = "1", features = ["raw_value"], optional = true }
 handroll = { path = "../handroll", optional = true }
 faber = { path = "../faber", default-features = false, features = ["full-targets"] }
 faber-emitter-api = { path = "../faber-emitter-api" }
@@ -54,7 +60,12 @@ emit-odin = ["dep:faber-gen-odin"]
 
 emit-metal = ["dep:faber-emit-metal"]
 emit-python = ["dep:faber-emit-python"]
-emit-rust = ["dep:faber-emit-rust", "dep:handroll"]
+emit-rust = [
+    "dep:faber-emit-rust",
+    "dep:handroll",
+    "dep:faber-rt-rust",
+    "dep:serde_json",
+]
 emit-swift = ["dep:faber-emit-swift"]
 emit-ts = ["dep:faber-emit-ts"]
 emit-basic = ["dep:faber-gen-basic"]
