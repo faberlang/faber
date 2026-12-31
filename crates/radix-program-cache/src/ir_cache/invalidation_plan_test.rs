@@ -2116,3 +2116,197 @@ fn mapping_axis_consumer_roundtrip_reload_and_codomain_invalidation() {
         "provider mapping codomain edit must invalidate downstream consumer"
     );
 }
+
+#[test]
+fn field_consumer_cold_warm_and_domain_or_layout_invalidation() {
+    use radix_module::hir::HirItemKind;
+    use radix_types::{FieldLayout, NumericWidth, Primitive, SpaceRef, Type};
+
+    let p = pkg("field-consumer-invalidation", "0.1.0", "root");
+    let main_id = mod_id(&p, "src/main.fab");
+
+    let write_fixture = |base: &std::path::Path,
+                         domain: &str,
+                         layout_suffix: &str,
+                         note: &str,
+                         main_src: &str| {
+        let vendor_home = base.join("vendor");
+        let extlib_dir = vendor_home.join("extlib");
+        let consumer_dir = base.join("consumer");
+        write_file(
+            &extlib_dir.join("faber.toml"),
+            "[package]\nname = \"extlib\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"extlib\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
+        );
+        write_file(
+            &extlib_dir.join("src/fields.fab"),
+            &format!(
+                "+++\nlocale = \"en\"\n+++\n\n{note}\n@ public\nspace GridA {{\n    axis unsigned x ∈ exclusive 4\n}}\n\n@ public\nspace GridB {{\n    axis unsigned x ∈ exclusive 4\n}}\n\n@ public\nfn consume(field<{domain}, f32{layout_suffix}> f) → void {{}}\n"
+            ),
+        );
+        write_file(
+            &consumer_dir.join("faber.toml"),
+            "[package]\nname = \"field-consumer-invalidation\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+        );
+        write_file(&consumer_dir.join("src/main.fab"), main_src);
+        (vendor_home, consumer_dir)
+    };
+
+    let typed_main = "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"extlib:fields\" let fields\n\nfn run(field<fields.GridA, f32> f) → void {\n    fields.consume(f)\n}\n";
+    let decl_main = "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"extlib:fields\" let fields\n\nfn hold(field<fields.GridA, f32> f) → void {}\n";
+
+    let tmp = TempDir::new().expect("tempdir");
+    let (vendor_dir, consumer_dir) = write_fixture(tmp.path(), "GridA", "", "# v1", typed_main);
+
+    let analyze = || {
+        let config = Config::default().with_target(Target::HirRust);
+        analyze_package_spec(
+            &config,
+            discover_package(&consumer_dir).expect("discover consumer"),
+            &LibraryResolver::with_optional_home(Some(vendor_dir.clone())),
+            false,
+            None,
+            &test_analysis_seams(),
+        )
+    };
+
+    // Cold analysis succeeds and rebinds `fields.GridA` inside `run`'s field parameter.
+    let program = analyze().expect("cold analyze field consumer");
+    let node = program
+        .nodes
+        .values()
+        .find(|node| {
+            node.analysis.hir.items.iter().any(|item| {
+                matches!(&item.kind, HirItemKind::Function(func) if node.analysis.interner.resolve(func.name) == "run")
+            })
+        })
+        .expect("consumer node");
+    let run_fn = node
+        .analysis
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(func) if node.analysis.interner.resolve(func.name) == "run" => {
+                Some(func)
+            }
+            _ => None,
+        })
+        .expect("run fn");
+    let Type::Field {
+        domain: SpaceRef::Named(cold_grid_a),
+        element: cold_elem,
+        layout: cold_layout,
+    } = node.analysis.types.get(run_fn.params[0].ty)
+    else {
+        panic!("expected Type::Field on run param");
+    };
+    assert_eq!(*cold_layout, FieldLayout::Compact);
+    assert_eq!(
+        node.analysis.types.get(*cold_elem),
+        &Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
+    );
+    let fields_sym = node.analysis.interner.lookup("fields").expect("fields sym");
+    let consume_sym = node
+        .analysis
+        .interner
+        .lookup("consume")
+        .expect("consume sym");
+    let consume_fn = node
+        .analysis
+        .resolver
+        .namespace_file_function(fields_sym, consume_sym)
+        .expect("expected imported fields.consume");
+    let Type::Field {
+        domain: SpaceRef::Named(imported_grid_a),
+        layout: imported_layout,
+        ..
+    } = node.analysis.types.get(consume_fn.params[0].ty)
+    else {
+        panic!("expected Type::Field on imported fields.consume");
+    };
+    assert_eq!(imported_grid_a, cold_grid_a);
+    assert_eq!(*imported_layout, FieldLayout::Compact);
+
+    // Changed domain (GridA -> GridB, unchanged element count 4) rejects typed consumer call.
+    write_fixture(tmp.path(), "GridB", "", "# v3", typed_main);
+    let Err(domain_diags) = analyze() else {
+        panic!("changed provider field domain must reject consumer call");
+    };
+    assert!(
+        domain_diags
+            .iter()
+            .any(|d| matches!(d.message.as_str(), "E0825" | "E0877" | "E0900" | "E1040")),
+        "expected type mismatch diagnostic after domain edit, got {domain_diags:?}"
+    );
+
+    // Changed layout (compact -> masked, unchanged element count 4) rejects typed consumer call.
+    write_fixture(tmp.path(), "GridA", ", via masked", "# v4", typed_main);
+    let Err(layout_diags) = analyze() else {
+        panic!("changed provider field layout must reject consumer call");
+    };
+    assert!(
+        layout_diags
+            .iter()
+            .any(|d| matches!(d.message.as_str(), "E0825" | "E0877" | "E0900" | "E1040")),
+        "expected type mismatch diagnostic after layout edit, got {layout_diags:?}"
+    );
+
+    // With a consumer that stays valid across provider edits, verify warm hit on comment-only
+    // edit and invalidation on changed domain or layout despite unchanged element count (4).
+    write_fixture(tmp.path(), "GridA", "", "# v1", decl_main);
+    let (base_snap, base_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &consumer_dir,
+        &vendor_dir,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    write_fixture(tmp.path(), "GridA", "", "# v2", decl_main);
+    let (noop_snap, noop_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &consumer_dir,
+        &vendor_dir,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    let noop_plan = plan_invalidation(Some(&base_snap), &noop_snap);
+    let noop_report = audit_plan_against_fresh_builds(&noop_plan, &base_gt, &noop_gt);
+    assert_eq!(noop_report.total_false_positives, 0);
+    assert!(
+        noop_plan.units[&main_id].frontend_analysis.is_hit(),
+        "comment-only edit on field consumer provider must stay a cache hit: {:?}",
+        noop_plan.units[&main_id].frontend_analysis
+    );
+
+    write_fixture(tmp.path(), "GridB", "", "# v3", decl_main);
+    let (domain_snap, domain_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &consumer_dir,
+        &vendor_dir,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    let domain_plan = plan_invalidation(Some(&base_snap), &domain_snap);
+    let domain_report = audit_plan_against_fresh_builds(&domain_plan, &base_gt, &domain_gt);
+    assert_eq!(domain_report.total_false_positives, 0);
+    assert!(
+        !domain_plan.units[&main_id].frontend_analysis.is_hit(),
+        "changed field domain with equal element count must invalidate consumer"
+    );
+
+    write_fixture(tmp.path(), "GridA", ", via masked", "# v4", decl_main);
+    let (layout_snap, layout_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &consumer_dir,
+        &vendor_dir,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    let layout_plan = plan_invalidation(Some(&base_snap), &layout_snap);
+    let layout_report = audit_plan_against_fresh_builds(&layout_plan, &base_gt, &layout_gt);
+    assert_eq!(layout_report.total_false_positives, 0);
+    assert!(
+        !layout_plan.units[&main_id].frontend_analysis.is_hit(),
+        "changed field layout with equal element count must invalidate consumer"
+    );
+}

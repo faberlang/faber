@@ -68,6 +68,28 @@ fn fields(field<Patch<size 4>, f32> a, field<Other, f32, via masked> b, field<Ot
 }
 
 #[test]
+fn generic_field_signature_retains_domain_reference_in_both_locales() {
+    let source = r#"
+space Patch<size N> {
+    axis unsigned edge ∈ exclusive N
+}
+
+fn consume<size N>(field<Patch<size N>, f32> a, field<Patch<size N>, f32, via masked> b) → void {}
+"#;
+    let (en, _, _) = analyze_and_emit(source, "en", "en", FormatStyle::Preserve);
+    let (la, _, _) = analyze_and_emit(source, "en", "la", FormatStyle::Preserve);
+    assert!(en.contains("field<Patch<size N>, f32>"), "{en}");
+    assert!(en.contains("field<Patch<size N>, f32, via masked>"), "{en}");
+    assert!(la.contains("ager<Patch<magnitudo N>, f32>"), "{la}");
+    assert!(
+        la.contains("ager<Patch<magnitudo N>, f32, via masked>"),
+        "{la}"
+    );
+    let (again, _, _) = analyze_and_emit(&la, "la", "en", FormatStyle::Preserve);
+    assert_eq!(en, again);
+}
+
+#[test]
 fn field_type_head_is_localized_and_layout_is_checked() {
     for (locale, head, wrong) in [("en", "field", "ager"), ("la", "ager", "field")] {
         let pack = load_pack(locale);

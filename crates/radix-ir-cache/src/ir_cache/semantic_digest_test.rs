@@ -1215,3 +1215,43 @@ fn mapping_operands_survive_summary_and_change_digest() {
         expect_provable(&make_summary("Other"))
     );
 }
+
+#[test]
+fn field_consumer_digest_tracks_domain_element_layout_and_access() {
+    let source = |domain: &str, elem: &str, layout: &str, mode: &str| {
+        format!(
+            "spatium GridA {{ axis magnitudo x ∈ ante 4 }}\nspatium GridB {{ axis magnitudo x ∈ ante 4 }}\nfunctio consume({mode}ager<{domain}, {elem}{layout}> f) → vacuum {{}}\n"
+        )
+    };
+    let digest_for = |domain: &str, elem: &str, layout: &str, mode: &str| {
+        let (summary, _) = build_from_source(
+            &module_id("fields", "1", "root", "grid.fab"),
+            "grid.fab",
+            &source(domain, elem, layout, mode),
+            &["GridA", "GridB", "consume"],
+        );
+        expect_provable(&summary)
+    };
+
+    let base = digest_for("GridA", "f32", "", "");
+    let explicit_compact = digest_for("GridA", "f32", ", via compact", "");
+    let diff_domain = digest_for("GridB", "f32", "", "");
+    let diff_layout = digest_for("GridA", "f32", ", via masked", "");
+    let diff_element = digest_for("GridA", "f64", "", "");
+    let diff_access_mut = digest_for("GridA", "f32", "", "in ");
+    let diff_access_ref = digest_for("GridA", "f32", "", "de ");
+
+    assert_eq!(base, explicit_compact);
+    assert_ne!(
+        base, diff_domain,
+        "domain change must alter digest despite equal element count"
+    );
+    assert_ne!(
+        base, diff_layout,
+        "layout change must alter digest despite equal element count"
+    );
+    assert_ne!(base, diff_element, "element change must alter digest");
+    assert_ne!(base, diff_access_mut, "mut access change must alter digest");
+    assert_ne!(base, diff_access_ref, "ref access change must alter digest");
+    assert_ne!(diff_access_mut, diff_access_ref);
+}
