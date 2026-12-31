@@ -291,3 +291,102 @@ fn bad(point<Team> t) {
         );
     }
 }
+
+#[test]
+fn filtered_point_axis_fiber_uses_admitted_cardinality_on_clif_jit() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Filtered {
+    axis unsigned v ∈ exclusive 3
+    without v ≡ 1
+}
+space Team { axis unsigned id ∈ exclusive 2 }
+# For t.id == 0: admitted = 2 (tag == 0, f in {0, 2}).
+# For t.id == 1: fiber predicate folds to true; admitted = 4 (f in {0, 2} × tag in {0, 1}),
+# NOT 6 (capacity 3 × 2).
+space FilteredFiber(point<Team> t) {
+    axis point<Filtered> f ∈ Filtered
+    axis unsigned tag ∈ exclusive 2
+    without t.id ≡ 0 and tag ≽ 1
+}
+space MixedFiltered = ∏ t ∈ Team { FilteredFiber(t) }
+
+# Pure predicate-true fiber over a filtered point-valued axis: admitted = 2 × 2 = 4, NOT 9.
+space PureFilteredFiber(point<Team> t) {
+    axis point<Filtered> f ∈ Filtered
+}
+space PureFiltered = ∏ t ∈ Team { PureFilteredFiber(t) }
+
+fn verify() {
+    assert Filtered.capacity() ≡ 3
+    assert Filtered.length() ≡ 2
+    assert MixedFiltered.length() ≡ 8
+    assert PureFiltered.length() ≡ 4
+
+    let point<Team> t0 ← Team[0]
+    let point<Team> t1 ← Team[1]
+
+    # Enumerate all 8 sections of MixedFiltered (radices [2, 4], last base member fastest).
+    mut signed seen_mixed ← 0
+    for from MixedFiltered let s {
+        let signed k ← s.ordinal()
+        assert k ≡ seen_mixed
+        assert MixedFiltered.ordinal(s) ≡ k
+        let signed d0 ← k / 4
+        let signed d1 ← k % 4
+        let unsigned expected_v0 ← when d0 ≡ 0 then 0 else 2
+        let unsigned expected_f1_idx ← d1 / 2
+        let unsigned expected_v1 ← when expected_f1_idx ≡ 0 then 0 else 2
+        let unsigned expected_tag1 ← d1 % 2
+        let point<FilteredFiber(t0)> p0 ← s(t0)
+        let point<FilteredFiber(t1)> p1 ← s(t1)
+        assert p0.f.v ≡ expected_v0
+        assert p0.tag ≡ 0
+        assert p1.f.v ≡ expected_v1
+        assert p1.tag ≡ expected_tag1
+        let point<MixedFiltered> roundtrip ← MixedFiltered[k]
+        assert roundtrip.ordinal() ≡ k
+        assert roundtrip(t0).f.v ≡ expected_v0
+        assert roundtrip(t1).f.v ≡ expected_v1
+        assert roundtrip(t1).tag ≡ expected_tag1
+        seen_mixed ← seen_mixed + 1
+    }
+    assert seen_mixed ≡ 8
+
+    # Enumerate all 4 sections of PureFiltered (radices [2, 2]).
+    mut signed seen_pure ← 0
+    for from PureFiltered let s {
+        let signed k ← s.ordinal()
+        assert k ≡ seen_pure
+        assert PureFiltered.ordinal(s) ≡ k
+        let unsigned ev0 ← when (k / 2) ≡ 0 then 0 else 2
+        let unsigned ev1 ← when (k % 2) ≡ 0 then 0 else 2
+        assert s(t0).f.v ≡ ev0
+        assert s(t1).f.v ≡ ev1
+        seen_pure ← seen_pure + 1
+    }
+    assert seen_pure ≡ 4
+}
+
+fn mixed_oob() {
+    let point<MixedFiltered> bad ← MixedFiltered[8]
+    assert bad.ordinal() ≡ 8
+}
+
+fn pure_oob() {
+    let point<PureFiltered> bad ← PureFiltered[4]
+    assert bad.ordinal() ≡ 4
+}
+"#,
+    );
+    let verify = find_mir_function(&lowered, "verify");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, verify.id);
+    assert!(stdout.is_empty());
+
+    for bad in ["mixed_oob", "pure_oob"] {
+        let func = find_mir_function(&lowered, bad);
+        let aborted =
+            crate::clif_jit_test::run_clif_jit_function_catch_abort(&lowered.validated, &lowered.interner, func.id);
+        assert!(aborted.is_err(), "expected trap for {bad}");
+    }
+}

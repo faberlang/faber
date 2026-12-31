@@ -805,11 +805,13 @@ impl DependentSpaceSpec {
         budget: u128,
     ) -> Result<DependentSpaceMetrics, SpaceDependentEvalError> {
         let is_ragged = self.has_axis_domain_dependency();
+        let mut inner_steps: u128 = 0;
         let (shape, capacity, pred_const) = if !is_ragged {
             let mut extents = Vec::with_capacity(self.axes.len());
             let mut cap = SpaceCount::ONE;
             let mut all_known = true;
             let mut shape_vec = Vec::with_capacity(self.axes.len());
+            let mut remaining = budget;
             for axis in &self.axes {
                 let domain = instantiate_axis_domain(axis, value_bindings, types)?;
                 let extent = match &domain {
@@ -828,9 +830,61 @@ impl DependentSpaceSpec {
                             None
                         }
                     }
-                    SpaceAxisDomain::Space(source_ref) => types
-                        .resolve_space_ref_domain_readonly(source_ref)?
-                        .and_then(|spec| spec.capacity(types).ok().flatten()),
+                    SpaceAxisDomain::Space(source_ref) => {
+                        match types.resolve_space_ref_domain_readonly(source_ref)? {
+                            Some(spec) if spec.type_param_names.is_empty() => {
+                                let metrics = spec.metrics_with_budget(types, remaining)?;
+                                if spec.predicate.constant_bool(Some(types)).is_none() {
+                                    let steps = metrics
+                                        .capacity
+                                        .as_ref()
+                                        .and_then(SpaceCount::to_u128)
+                                        .unwrap_or_else(|| remaining.saturating_add(1));
+                                    if steps > remaining {
+                                        return Ok(DependentSpaceMetrics {
+                                            rank: self.axes.len(),
+                                            shape: None,
+                                            capacity: None,
+                                            cardinality: SpaceCardinality::Unknown {
+                                                reason:
+                                                    SpaceCardinalityUnknownReason::BudgetExceeded {
+                                                        bound: SpaceCount::from(
+                                                            inner_steps.saturating_add(steps),
+                                                        ),
+                                                        limit: budget,
+                                                    },
+                                            },
+                                            enumerated_steps: inner_steps.saturating_add(steps),
+                                        });
+                                    }
+                                    remaining = remaining.saturating_sub(steps);
+                                    inner_steps = inner_steps.saturating_add(steps);
+                                }
+                                match metrics.cardinality {
+                                    SpaceCardinality::Exact(count) => count
+                                        .to_u128()
+                                        .and_then(|v| u64::try_from(v).ok())
+                                        .map(|u| SpaceCount::from(u128::from(u))),
+                                    SpaceCardinality::Unknown {
+                                        reason:
+                                            reason @ SpaceCardinalityUnknownReason::BudgetExceeded {
+                                                ..
+                                            },
+                                    } => {
+                                        return Ok(DependentSpaceMetrics {
+                                            rank: self.axes.len(),
+                                            shape: None,
+                                            capacity: None,
+                                            cardinality: SpaceCardinality::Unknown { reason },
+                                            enumerated_steps: inner_steps,
+                                        });
+                                    }
+                                    SpaceCardinality::Unknown { .. } => None,
+                                }
+                            }
+                            _ => None,
+                        }
+                    }
                 };
                 match extent {
                     Some(count) => {
@@ -863,7 +917,7 @@ impl DependentSpaceSpec {
                 shape,
                 capacity: Some(cap.clone()),
                 cardinality: SpaceCardinality::Exact(cap),
-                enumerated_steps: 0,
+                enumerated_steps: inner_steps,
             });
         }
         if !is_ragged && pred_const == Some(false) {
@@ -872,12 +926,12 @@ impl DependentSpaceSpec {
                 shape,
                 capacity,
                 cardinality: SpaceCardinality::Exact(SpaceCount::ZERO),
-                enumerated_steps: 0,
+                enumerated_steps: inner_steps,
             });
         }
 
         let mut env = value_bindings.clone();
-        let mut steps: u128 = 0;
+        let mut steps: u128 = inner_steps;
         let mut admitted: u128 = 0;
         let exceeded = !count_ragged_members(
             &self.axes,
