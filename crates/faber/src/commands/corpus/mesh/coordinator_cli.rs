@@ -11,6 +11,7 @@ use super::coordinator::{self, COORD_NODE_ID, CoordinatorConfig};
 use super::coordinator_spawn::{ExternalWorkerPaths, LocalSpawnConfig, discover_repo_root};
 use super::judge::TargetSummary;
 use super::protocol::Tier;
+use super::run_exec::{DEFAULT_RUN_TARGETS, RunChecker, RunRuntimeConfig};
 use super::target_worker::{self, TargetChecker, TlsOptions, WorkerConnectConfig};
 use crate::cli::{CorpusRunArgs, CorpusWorkerArgs};
 use crate::commands::corpus::manifest;
@@ -176,7 +177,11 @@ pub(crate) fn execute_mesh(args: &CorpusRunArgs) {
         fail_usage(&msg);
     }
     let tier = Tier::parse(&args.tier).unwrap_or_else(|err| fail_usage(&err.to_string()));
-    let targets = expand_targets(&args.targets);
+    let targets = if tier == Tier::Run {
+        expand_run_targets(&args.targets)
+    } else {
+        expand_targets(&args.targets)
+    };
     if targets.is_empty() {
         fail_usage("--targets produced an empty target list");
     }
@@ -255,7 +260,11 @@ pub(crate) fn execute_worker(args: &CorpusWorkerArgs) {
     )
     .unwrap_or_else(|err| fail_usage(&err));
     let ws_headers = parse_ws_headers(&args.ws_headers).unwrap_or_else(|err| fail_usage(&err));
-    let targets = expand_targets(&args.targets);
+    let targets = if tier == Tier::Run {
+        expand_run_targets(&args.targets)
+    } else {
+        expand_targets(&args.targets)
+    };
     if targets.is_empty() {
         fail_usage("--targets must specify at least one target");
     }
@@ -296,19 +305,57 @@ pub(crate) fn execute_worker(args: &CorpusWorkerArgs) {
     ));
 }
 
+fn expand_run_targets(raw: &[String]) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    let push_all = |seen: &mut BTreeSet<String>, out: &mut Vec<String>| {
+        for &t in DEFAULT_RUN_TARGETS {
+            if seen.insert(t.to_owned()) {
+                out.push(t.to_owned());
+            }
+        }
+    };
+    if raw.is_empty() {
+        push_all(&mut seen, &mut out);
+        return out;
+    }
+    for entry in raw {
+        let t = entry.trim();
+        if t == "all" {
+            push_all(&mut seen, &mut out);
+        } else if !t.is_empty() && seen.insert(t.to_owned()) {
+            out.push(t.to_owned());
+        }
+    }
+    out
+}
+
 fn build_checkers(
     targets: &[String],
     tier: Tier,
     cache_dir: Option<&Path>,
 ) -> Result<Vec<Box<dyn TargetChecker>>, String> {
-    if tier != Tier::Check {
-        return Err(
-            "built-in `faber corpus worker` currently supports `--tier check` only".to_owned(),
-        );
-    }
     let repo_root = std::env::current_exe()
         .ok()
         .and_then(|e| discover_repo_root(&e));
+    if tier == Tier::Run {
+        let mut enabled = BTreeSet::new();
+        for target in targets {
+            if DEFAULT_RUN_TARGETS.contains(&target.as_str()) {
+                enabled.insert(target.clone());
+            } else {
+                return Err(format!(
+                    "unsupported built-in run worker target `{target}` (expected c, go, rust, ts, python, wasm)"
+                ));
+            }
+        }
+        let runtimes = repo_root
+            .as_deref()
+            .map_or_else(RunRuntimeConfig::default, RunRuntimeConfig::from_repo_root);
+        return Ok(vec![Box::new(RunChecker::probe_targets(
+            &enabled, runtimes,
+        ))]);
+    }
     let (mut rust, mut swift, mut metal, mut gpu, mut ext) = (false, false, false, false, false);
     for target in targets {
         match target.as_str() {

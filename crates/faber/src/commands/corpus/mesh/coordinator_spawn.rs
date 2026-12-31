@@ -6,6 +6,7 @@
 //! workers (`c-go`, `ts`, `python`) via `faber-leaf::process_pool`.
 
 use super::protocol::Tier;
+use super::run_exec::DEFAULT_RUN_TARGETS;
 use super::target_worker::TlsOptions;
 use super::target_worker_pool::{leaf, map_int, map_str};
 use faber_leaf::{Arg, Reply};
@@ -100,6 +101,46 @@ pub(crate) fn plan_local_workers(
     }
 
     let slots = compile_count.clamp(1, 4);
+    if cfg.tier == Tier::Run {
+        let run_targets: Vec<&str> = cfg
+            .targets
+            .iter()
+            .map(String::as_str)
+            .filter(|t| DEFAULT_RUN_TARGETS.contains(t))
+            .collect();
+        if !run_targets.is_empty() {
+            let worker_id = "run-1".to_owned();
+            let node_id = alloc_node_id(&mut next_id, coord_node_id)?;
+            let mut argv = vec![
+                exe_str,
+                "corpus".to_owned(),
+                "worker".to_owned(),
+                "--connect".to_owned(),
+                connect_addr.to_owned(),
+                "--worker-id".to_owned(),
+                worker_id.clone(),
+                "--node-id".to_owned(),
+                node_id.to_string(),
+                "--coord-node-id".to_owned(),
+                coord_node_id.to_string(),
+                "--targets".to_owned(),
+                run_targets.join(","),
+                "--slots".to_owned(),
+                slots.to_string(),
+                "--tier".to_owned(),
+                cfg.tier.as_str().to_owned(),
+            ];
+            push_opt_path(&mut argv, "--cache-dir", cfg.cache_dir.as_deref());
+            specs.push(spec(
+                worker_id,
+                node_id,
+                coord_node_id,
+                argv,
+                WorkerLaunchKind::TargetFamily("run".to_owned()),
+            ));
+        }
+        return Ok((specs, next_id));
+    }
     for (family, members) in partition_builtin_targets(&cfg.targets) {
         let worker_id = format!("{family}-1");
         let node_id = alloc_node_id(&mut next_id, coord_node_id)?;
