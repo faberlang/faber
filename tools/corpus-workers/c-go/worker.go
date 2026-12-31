@@ -223,7 +223,15 @@ func runSingleSession(
 	}
 
 	workerCtx, cancelWorkers := context.WithCancel(ctx)
-	defer cancelWorkers()
+	var stopWorkersOnce sync.Once
+	stopWorkers := func() {
+		stopWorkersOnce.Do(func() {
+			_ = conn.Close()
+			cancelWorkers()
+			s.wg.Wait()
+		})
+	}
+	defer stopWorkers()
 	for i := 0; i < cfg.Slots; i++ {
 		s.wg.Add(1)
 		go s.workerLoop(workerCtx)
@@ -289,10 +297,7 @@ func runSingleSession(
 
 	select {
 	case err := <-readErrCh:
-		cancelWorkers()
-		close(s.jobQueue)
-		s.wg.Wait()
-		_ = conn.Close()
+		stopWorkers()
 		return s.snapshotStats(), false, err
 	case <-ctx.Done():
 		s.draining.Store(true)
@@ -326,15 +331,11 @@ func runSingleSession(
 		}
 		waitDrain.Stop()
 		ticker.Stop()
-		// Stop reader before closing jobQueue so handleOpen cannot send on a closed channel.
-		_ = conn.Close()
+		stopWorkers()
 		select {
 		case <-readErrCh:
 		case <-time.After(500 * time.Millisecond):
 		}
-		cancelWorkers()
-		close(s.jobQueue)
-		s.wg.Wait()
 		return s.snapshotStats(), false, nil
 	}
 }
@@ -684,20 +685,28 @@ func (s *peerSession) handleOpen(ctx context.Context, frame RawFrame) {
 
 func (s *peerSession) workerLoop(ctx context.Context) {
 	defer s.wg.Done()
-	for job := range s.jobQueue {
-		if job.done.Load() {
-			s.releaseJob(job)
-			continue
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case job, ok := <-s.jobQueue:
+			if !ok {
+				return
+			}
+			if job.done.Load() {
+				s.releaseJob(job)
+				continue
+			}
+			start := time.Now()
+			resp := job.chk.Check(job.ctx, job.req)
+			if resp.TimingMs == 0 {
+				resp.TimingMs = uint64(time.Since(start).Milliseconds())
+			}
+			if errors.Is(job.ctx.Err(), context.DeadlineExceeded) && !resp.Ok {
+				resp = timeoutResponse(job.req.JobID, job.req.TimeoutMs, resp.TimingMs)
+			}
+			s.finishJob(job, job.reqSeq, job.hops, resp)
 		}
-		start := time.Now()
-		resp := job.chk.Check(job.ctx, job.req)
-		if resp.TimingMs == 0 {
-			resp.TimingMs = uint64(time.Since(start).Milliseconds())
-		}
-		if errors.Is(job.ctx.Err(), context.DeadlineExceeded) && !resp.Ok {
-			resp = timeoutResponse(job.req.JobID, job.req.TimeoutMs, resp.TimingMs)
-		}
-		s.finishJob(job, job.reqSeq, job.hops, resp)
 	}
 }
 
