@@ -2,7 +2,8 @@ use super::*;
 use crate::commands::corpus::manifest;
 use crate::commands::corpus::mesh::protocol::Tier;
 use faber_cli::emitter_protocol::faber_emitter_api::{
-    self, EmitterError, EmitterPayload, EmitterRefusal, InProcessEmitter,
+    self, EmitterError, EmitterInput, EmitterPayload, EmitterRefusal, EmitterRequest, EmitterVerb,
+    InProcessEmitter,
 };
 use std::fs;
 use std::sync::{Mutex, Once};
@@ -423,4 +424,64 @@ fn compile_stage_with_v2_cache_warm_hit_zero_frontend_analyses() {
     assert_eq!(warm.frontend_analyses, 0);
     assert_eq!(warm.dispatched_reanalyses, 0);
     assert!(warm.cache_telemetry.is_some_and(|t| !t.verdicts_reused));
+}
+
+#[test]
+fn lir_and_kir_targets_always_emit_one_outcome_each() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_mock_emitters();
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("lir_kir.fab");
+    fs::write(
+        &path,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    let signed _x ← 1\n}\n",
+    )
+    .unwrap();
+    let targets = [
+        "mir", "lir", "isa", "llvm", "wasm32", "kir", "metal", "cuda", "amd",
+    ];
+    let set = manifest::load_single_manifest(&path, &targets)
+        .unwrap_or_else(|e| panic!("manifest load failed: {e}"));
+    let entry = &set.cases[0];
+    let req = make_request(&entry.id, &targets);
+    let compiled = compile_case(&req, entry, &CompileStageConfig::new("cpu"));
+
+    assert_eq!(compiled.dispatched_reanalyses, 0);
+    for t in targets {
+        let matches: Vec<_> = compiled
+            .response
+            .outcomes
+            .iter()
+            .filter(|o| o.target == t)
+            .collect();
+        assert_eq!(
+            matches.len(),
+            1,
+            "expected exactly one outcome for target `{t}`, got {matches:?}"
+        );
+        #[cfg(not(feature = "lir"))]
+        if matches!(t, "lir" | "isa" | "llvm" | "wasm32") {
+            let o = matches[0];
+            assert!(!o.ok, "{t} should report unavailable without `lir` feature");
+            assert_eq!(o.phase, "emit", "{t}");
+            assert_eq!(o.refusal_class.as_deref(), Some("never"), "{t}");
+            assert!(
+                o.diagnostics.contains("without `lir` feature"),
+                "{t}: {}",
+                o.diagnostics
+            );
+        }
+        #[cfg(not(feature = "kir"))]
+        if matches!(t, "kir" | "metal" | "cuda" | "amd") {
+            let o = matches[0];
+            assert!(!o.ok, "{t} should report unavailable without `kir` feature");
+            assert_eq!(o.phase, "emit", "{t}");
+            assert_eq!(o.refusal_class.as_deref(), Some("never"), "{t}");
+            assert!(
+                o.diagnostics.contains("without `kir` feature"),
+                "{t}: {}",
+                o.diagnostics
+            );
+        }
+    }
 }
