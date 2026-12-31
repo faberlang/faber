@@ -591,6 +591,13 @@ impl TypeChecker<'_> {
         let cloned = self.types.get(resolved).clone();
         match cloned {
             Type::Point(space_ref) => {
+                if self.types.is_relation_ref(&space_ref)
+                    && let Some(mut authored) = self.presentation.authored_spaces.remove(&resolved)
+                {
+                    if self.check_relation_operands(&mut authored) {
+                        self.copy_authored_relation_refinements(&authored, &space_ref);
+                    }
+                }
                 self.validate_space_ref(&space_ref, span);
             }
             Type::Array(inner)
@@ -649,6 +656,57 @@ impl TypeChecker<'_> {
                         self.validate_point_types_inner(arg_ty, span, seen);
                     }
                 }
+            }
+            _ => {}
+        }
+    }
+
+    fn copy_authored_relation_refinements(&mut self, expr: &HirSpaceExpr, space: &SpaceRef) {
+        match (&expr.kind, space) {
+            (HirSpaceExprKind::Paren(inner), _) => {
+                self.copy_authored_relation_refinements(inner, space)
+            }
+            (HirSpaceExprKind::Refine { base, .. }, SpaceRef::Refine { base: target, span }) => {
+                if let Some(predicate) = self
+                    .types
+                    .space_refinement((expr.span.start, expr.span.end))
+                    .cloned()
+                {
+                    self.types.register_space_refinement(*span, predicate);
+                }
+                self.copy_authored_relation_refinements(base, target);
+            }
+            (
+                HirSpaceExprKind::Specialize { base, .. },
+                SpaceRef::Specialize { base: target, .. },
+            ) => self.copy_authored_relation_refinements(base, target),
+            (
+                HirSpaceExprKind::Relation { left, right },
+                SpaceRef::Relation {
+                    left: target_left,
+                    right: target_right,
+                },
+            )
+            | (
+                HirSpaceExprKind::Binary { left, right, .. },
+                SpaceRef::Binary {
+                    left: target_left,
+                    right: target_right,
+                    ..
+                },
+            )
+            | (
+                HirSpaceExprKind::Mapping {
+                    domain: left,
+                    codomain: right,
+                },
+                SpaceRef::Mapping {
+                    domain: target_left,
+                    codomain: target_right,
+                },
+            ) => {
+                self.copy_authored_relation_refinements(left, target_left);
+                self.copy_authored_relation_refinements(right, target_right);
             }
             _ => {}
         }

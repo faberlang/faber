@@ -2156,6 +2156,24 @@ pub fn snapshot_space_ref(
     resolver: Option<&Resolver>,
     module_identity: Option<&InterfaceLibraryIdentity>,
 ) -> FileInterfaceResult<InterfaceSpaceRef> {
+    fn refinements_present(space: &radix_types::SpaceRef, types: &TypeTable) -> bool {
+        use radix_types::SpaceRef;
+        match space {
+            SpaceRef::Named(_) => true,
+            SpaceRef::Specialize { base, .. } => refinements_present(base, types),
+            SpaceRef::Refine { base, span } => {
+                types.space_refinement(*span).is_some() && refinements_present(base, types)
+            }
+            SpaceRef::Mapping {
+                domain: left,
+                codomain: right,
+            }
+            | SpaceRef::Binary { left, right, .. }
+            | SpaceRef::Relation { left, right } => {
+                refinements_present(left, types) && refinements_present(right, types)
+            }
+        }
+    }
     match space {
         radix_types::SpaceRef::Named(def_id) => {
             Ok(InterfaceSpaceRef::Named(snapshot_nominal_descriptor(
@@ -2219,22 +2237,27 @@ pub fn snapshot_space_ref(
                 module_identity,
             )?),
         }),
-        radix_types::SpaceRef::Relation { left, right } => Ok(InterfaceSpaceRef::Relation {
-            left: Box::new(snapshot_space_ref(
-                left,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
-            right: Box::new(snapshot_space_ref(
-                right,
-                types,
-                interner,
-                resolver,
-                module_identity,
-            )?),
-        }),
+        radix_types::SpaceRef::Relation { left, right } => {
+            if !refinements_present(left, types) || !refinements_present(right, types) {
+                return Err(FileInterfaceError::SpaceRefinementInvalid);
+            }
+            Ok(InterfaceSpaceRef::Relation {
+                left: Box::new(snapshot_space_ref(
+                    left,
+                    types,
+                    interner,
+                    resolver,
+                    module_identity,
+                )?),
+                right: Box::new(snapshot_space_ref(
+                    right,
+                    types,
+                    interner,
+                    resolver,
+                    module_identity,
+                )?),
+            })
+        }
         radix_types::SpaceRef::Binary { left, op, right } => Ok(InterfaceSpaceRef::Binary {
             left: Box::new(snapshot_space_ref(
                 left,

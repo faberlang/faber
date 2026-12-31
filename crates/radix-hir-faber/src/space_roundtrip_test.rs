@@ -211,6 +211,83 @@ fn relation_refined_endpoint_preserves_predicate() {
 }
 
 #[test]
+fn relation_refined_point_annotation_roundtrips() {
+    let source =
+        "space A { axis size x ∈ [0, 1] }\nspace B {}\nfn f(point<A { with x ≡ 1 } ↔ B> p) {}\n";
+    let (once, _, _) = analyze_and_emit(source, "en", "en", FormatStyle::Common);
+    let (twice, _, _) = analyze_and_emit(&once, "en", "en", FormatStyle::Common);
+    assert_eq!(once, twice);
+    let pack = load_pack("en");
+    let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(
+        &parsed.program.take().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    let function = analysis
+        .hir
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(f) => Some(f),
+            _ => None,
+        })
+        .unwrap();
+    let radix_types::Type::Point(space @ SpaceRef::Relation { left, .. }) =
+        analysis.types.get(function.params[0].ty)
+    else {
+        panic!("point relation");
+    };
+    let SpaceRef::Refine { span, .. } = left.as_ref() else {
+        panic!("refined endpoint");
+    };
+    assert!(
+        analysis.types.space_refinement(*span).is_some(),
+        "ty {:?}, forms {:?}, diagnostics {:?}",
+        function.params[0].ty,
+        analysis.presentation.authored_types,
+        analysis.diagnostics
+    );
+    let snapshot = radix_semantic::file_interface::snapshot_space_ref(
+        space,
+        &analysis.types,
+        &parsed.interner,
+        Some(&analysis.resolver),
+        None,
+    )
+    .unwrap();
+    assert!(
+        matches!(snapshot, radix_semantic::file_interface::InterfaceSpaceRef::Relation { left, .. } if matches!(*left, radix_semantic::file_interface::InterfaceSpaceRef::Refine { predicate: Some(_), .. }))
+    );
+    let restored = TypeTable::from_snapshot(analysis.types.snapshot()).unwrap();
+    assert!(matches!(
+        radix_semantic::file_interface::snapshot_space_ref(
+            space,
+            &restored,
+            &parsed.interner,
+            Some(&analysis.resolver),
+            None
+        ),
+        Err(radix_semantic::file_interface::FileInterfaceError::SpaceRefinementInvalid)
+    ));
+    let invalid = source.replace("x ≡ 1", "x ≡ true");
+    let pack = load_pack("en");
+    let mut parsed = radix_parser::parse(lex_with_locale_pack(&invalid, &pack));
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let invalid = radix_semantic::analyze(
+        &parsed.program.take().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(!invalid.success());
+}
+
+#[test]
 fn space_relation_export_import_refuses_live_use() {
     use radix_semantic::file_interface::{
         FileExport, FileExportKind, FileInterface, InterfaceSpaceExport,
