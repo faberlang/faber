@@ -1979,6 +1979,8 @@ fn function_sig_binder_rejects_async_mismatch() {
             generic: &mut generic_bindings,
             shape: &mut shape_bindings,
             policy: None,
+            space: None,
+            space_param_defs: None,
         },
         &mut seen,
     ));
@@ -2002,6 +2004,8 @@ fn function_sig_binder_rejects_generator_mismatch() {
             generic: &mut generic_bindings,
             shape: &mut shape_bindings,
             policy: None,
+            space: None,
+            space_param_defs: None,
         },
         &mut seen,
     ));
@@ -2027,6 +2031,8 @@ fn function_sig_binder_binds_matching_modifiers() {
             generic: &mut generic_bindings,
             shape: &mut shape_bindings,
             policy: None,
+            space: None,
+            space_param_defs: None,
         },
         &mut seen,
     ));
@@ -2109,6 +2115,8 @@ fn function_sig_binder_rejects_sponte_mismatch() {
             generic: &mut generic_bindings,
             shape: &mut shape_bindings,
             policy: None,
+            space: None,
+            space_param_defs: None,
         },
         &mut seen,
     ));
@@ -2463,6 +2471,8 @@ fn intersection_witness_refuses_invalid_member_sets() {
             generic: &mut bindings,
             shape: &mut shapes,
             policy: None,
+            space: None,
+            space_param_defs: None,
         };
         assert!(!try_bind_intersection_witness(
             &types,
@@ -2625,4 +2635,157 @@ fn seeded_intersection_pairs_before_nested_record_and_rolls_back_all_sorts() {
         &mut policies
     ));
     assert_eq!(before, (bindings, shapes, policies));
+}
+
+#[test]
+fn bind_space_witness_and_point_param_stay_distinct_and_round_trip() {
+    let mut types = TypeTable::new();
+    let team_def = DefId(500);
+    let other_def = DefId(501);
+    let bit_def = DefId(502);
+    let s_witness = DefId(510);
+    let p_sym = Symbol(520);
+    let size_sym = Symbol(521);
+    let eight = types.intern_index(IndexExpr::Literal(8));
+    let size_param = types.intern_index(IndexExpr::Param(size_sym));
+
+    let team_ref = radix_types::SpaceRef::Named(team_def);
+    let other_ref = radix_types::SpaceRef::Named(other_def);
+    let mapping_ref = radix_types::SpaceRef::Mapping {
+        domain: Box::new(radix_types::SpaceRef::Named(bit_def)),
+        codomain: Box::new(radix_types::SpaceRef::Named(bit_def)),
+    };
+    let specialized_team = radix_types::SpaceRef::Specialize {
+        base: Box::new(team_ref.clone()),
+        args: vec![radix_types::AppliedArg::Size(eight)],
+    };
+
+    let team_point = types.point(team_ref.clone());
+    let mapping_point = types.point(mapping_ref.clone());
+    let specialized_point = types.point(specialized_team.clone());
+
+    let formal_space_point = types.point(radix_types::SpaceRef::Named(s_witness));
+    let formal_spec_point = types.point(radix_types::SpaceRef::Specialize {
+        base: Box::new(radix_types::SpaceRef::Named(s_witness)),
+        args: vec![radix_types::AppliedArg::Size(size_param)],
+    });
+    let formal_point_param = types.intern(Type::Param(p_sym));
+
+    let space_params: FxHashSet<DefId> = [s_witness].into_iter().collect();
+
+    // 1. Bind `space S` witness from a mapping point without polluting `generic_bindings`.
+    let mut generics = MirGenericBindings::default();
+    let mut shapes = MirShapeBindings::default();
+    let mut spaces = MirSpaceBindings::default();
+    assert!(bind_generic_type_witness_with_space_witnesses(
+        &types,
+        MirType::semantic(formal_space_point),
+        MirType::semantic(mapping_point),
+        &space_params,
+        &mut generics,
+        &mut shapes,
+        &mut spaces,
+    ));
+    assert!(generics.is_empty());
+    assert!(shapes.is_empty());
+    assert_eq!(spaces.get(&s_witness), Some(&mapping_ref));
+
+    // Round-trip through read-only instantiation recovers the exact mapping point type.
+    let index = ExistingTypeIndex::build(&types);
+    let rebuilt = instantiate_existing_generic_type_with_space_witnesses(
+        &types,
+        MirType::semantic(formal_space_point),
+        &generics,
+        &shapes,
+        &spaces,
+        Span::default(),
+        &index,
+    )
+    .expect("instantiate mapping point from bound space witness");
+    assert!(types.equals(rebuilt.semantic_id(), mapping_point));
+
+    // 2. Bind `space S` and `size N` jointly from a specialized point.
+    let mut generics = MirGenericBindings::default();
+    let mut shapes = MirShapeBindings::default();
+    let mut spaces = MirSpaceBindings::default();
+    assert!(bind_generic_type_witness_with_space_witnesses(
+        &types,
+        MirType::semantic(formal_spec_point),
+        MirType::semantic(specialized_point),
+        &space_params,
+        &mut generics,
+        &mut shapes,
+        &mut spaces,
+    ));
+    assert!(generics.is_empty());
+    assert_eq!(spaces.get(&s_witness), Some(&team_ref));
+    assert_eq!(shapes.get(&size_sym), Some(&eight));
+
+    // 3. Repeated `space S` mismatch fails and rolls back all maps.
+    let formal_pair = types.intern(Type::Tuple(vec![formal_space_point, formal_space_point]));
+    let other_point = types.point(other_ref);
+    let actual_mismatch = types.intern(Type::Tuple(vec![team_point, other_point]));
+    let mut generics = MirGenericBindings::default();
+    let mut shapes = MirShapeBindings::default();
+    let mut spaces = MirSpaceBindings::default();
+    assert!(!bind_generic_type_witness_with_space_witnesses(
+        &types,
+        MirType::semantic(formal_pair),
+        MirType::semantic(actual_mismatch),
+        &space_params,
+        &mut generics,
+        &mut shapes,
+        &mut spaces,
+    ));
+    assert!(generics.is_empty());
+    assert!(shapes.is_empty());
+    assert!(spaces.is_empty());
+
+    // 4. `point P` binds into `generic_bindings`, never `space_bindings`.
+    let mut generics = MirGenericBindings::default();
+    let mut shapes = MirShapeBindings::default();
+    let mut spaces = MirSpaceBindings::default();
+    assert!(bind_generic_type_witness_with_space_witnesses(
+        &types,
+        MirType::semantic(formal_point_param),
+        MirType::semantic(team_point),
+        &space_params,
+        &mut generics,
+        &mut shapes,
+        &mut spaces,
+    ));
+    assert_eq!(generics.get(&p_sym), Some(&MirType::semantic(team_point)));
+    assert!(spaces.is_empty());
+
+    // 5. Concrete `SpaceRef::Named` not in `space_params` is never treated as a witness:
+    //    alone it takes the parameter-free fast path with empty bindings, and paired with a
+    //    parameter it must match structurally or fail with rollback.
+    let mut generics = MirGenericBindings::default();
+    let mut shapes = MirShapeBindings::default();
+    let mut spaces = MirSpaceBindings::default();
+    let concrete_team_point = types.point(team_ref.clone());
+    assert!(bind_generic_type_witness_with_space_witnesses(
+        &types,
+        MirType::semantic(concrete_team_point),
+        MirType::semantic(other_point),
+        &space_params,
+        &mut generics,
+        &mut shapes,
+        &mut spaces,
+    ));
+    assert!(spaces.is_empty());
+
+    let mixed_formal = types.intern(Type::Tuple(vec![concrete_team_point, formal_point_param]));
+    let mixed_actual = types.intern(Type::Tuple(vec![other_point, team_point]));
+    assert!(!bind_generic_type_witness_with_space_witnesses(
+        &types,
+        MirType::semantic(mixed_formal),
+        MirType::semantic(mixed_actual),
+        &space_params,
+        &mut generics,
+        &mut shapes,
+        &mut spaces,
+    ));
+    assert!(generics.is_empty());
+    assert!(spaces.is_empty());
 }

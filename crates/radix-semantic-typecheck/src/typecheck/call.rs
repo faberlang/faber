@@ -1731,6 +1731,7 @@ impl TypeChecker<'_> {
             || super::intrinsics_word_bit::is_word_bit_rejected_receiver(resolved_receiver)
             || self.is_float_param_type(receiver_carrier)
             || self.is_integer_param_type(receiver_carrier)
+            || self.is_point_param_type(receiver_carrier)
         {
             if let Some(result) = super::intrinsics::check_intrinsic_method_call(
                 self,

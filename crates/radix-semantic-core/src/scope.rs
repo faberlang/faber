@@ -3117,6 +3117,17 @@ impl Resolver {
         self.side_tables.point_type_params.contains(&def_id)
     }
 
+    /// Record `def_id` as a declared `space S` generic witness parameter.
+    pub fn mark_space_witness_param(&mut self, def_id: DefId) {
+        self.side_tables.space_witness_params.insert(def_id);
+    }
+
+    /// Whether `def_id` was declared as a `space S` generic witness parameter.
+    #[must_use]
+    pub fn is_space_witness_param(&self, def_id: DefId) -> bool {
+        self.side_tables.space_witness_params.contains(&def_id)
+    }
+
     /// Record named space `DefId`s referenced by `space_def_id`'s axis domains.
     pub fn register_space_axis_domain_deps(&mut self, space_def_id: DefId, deps: Vec<DefId>) {
         let meta = self.declarations.spaces.entry(space_def_id).or_default();

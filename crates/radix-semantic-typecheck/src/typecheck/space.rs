@@ -210,12 +210,19 @@ impl TypeChecker<'_> {
     ) -> T {
         let numeric_params = super::item::numeric_type_param_families(space_type_params);
         let width_params = super::item::width_params(space_type_params, &[]);
+        let space_params = super::item::collect_space_param_defs(self.resolver, space_type_params);
+        let point_params =
+            super::item::collect_point_param_symbols(self.resolver, space_type_params);
         let prev_numeric = self.fn_scope.enter_numeric_params(numeric_params);
         let prev_width = self.fn_scope.enter_width_params(width_params);
+        let prev_space = self.fn_scope.enter_space_params(space_params);
+        let prev_point = self.fn_scope.enter_point_params(point_params);
         let prev_size_params = std::mem::take(&mut self.fn_scope.size_params);
         self.fn_scope.size_params = SizeParamContext::from_type_params(space_type_params);
         let result = body(self);
         self.fn_scope.size_params = prev_size_params;
+        self.fn_scope.enter_point_params(prev_point);
+        self.fn_scope.enter_space_params(prev_space);
         self.fn_scope.enter_width_params(prev_width);
         self.fn_scope.restore_numeric_params(prev_numeric);
         result

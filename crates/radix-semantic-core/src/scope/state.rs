@@ -970,4 +970,7 @@ pub struct AnalysisSideTables {
     /// Generic `point P` type-parameter declarations, kept distinct from ordinary
     /// type parameters, numeric generics, and `space T` domain witnesses.
     pub point_type_params: FxHashSet<DefId>,
+    /// Lowered HIR `DefId`s for generic `space S` witness parameters, kept distinct
+    /// from concrete space declarations and `point P` type parameters.
+    pub space_witness_params: FxHashSet<DefId>,
 }

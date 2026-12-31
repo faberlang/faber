@@ -91,6 +91,8 @@ struct WitnessEnv<'a> {
     generic: &'a mut MirGenericBindings,
     shape: &'a mut MirShapeBindings,
     policy: Option<&'a mut MirPolicyBindings>,
+    space: Option<&'a mut MirSpaceBindings>,
+    space_param_defs: Option<&'a FxHashSet<radix_types::DefId>>,
 }
 
 struct InstantiateEnv<'a> {
@@ -204,6 +206,8 @@ pub fn bind_generic_type_witness_with_shapes(
             generic: generic_bindings,
             shape: shape_bindings,
             policy: None,
+            space: None,
+            space_param_defs: None,
         },
     )
 }
@@ -225,6 +229,35 @@ pub fn bind_generic_type_witness_with_policies(
             generic: generic_bindings,
             shape: shape_bindings,
             policy: Some(policy_bindings),
+            space: None,
+            space_param_defs: None,
+        },
+    )
+}
+
+/// Bind `point P` / type parameters, `size N` terms, and `space T` domain witnesses
+/// independently, preserving each witness's originating [`radix_types::SpaceRef`].
+/// `space_param_defs` identifies which `SpaceRef::Named(def_id)` nodes denote formal
+/// `space T` witness parameters rather than concrete spaces.
+pub fn bind_generic_type_witness_with_space_witnesses(
+    types: &TypeTable,
+    expected: MirType,
+    actual: MirType,
+    space_param_defs: &FxHashSet<radix_types::DefId>,
+    generic_bindings: &mut MirGenericBindings,
+    shape_bindings: &mut MirShapeBindings,
+    space_bindings: &mut MirSpaceBindings,
+) -> bool {
+    bind_generic_type_witness_inner(
+        types,
+        expected,
+        actual,
+        &mut WitnessEnv {
+            generic: generic_bindings,
+            shape: shape_bindings,
+            policy: None,
+            space: Some(space_bindings),
+            space_param_defs: Some(space_param_defs),
         },
     )
 }
@@ -237,13 +270,17 @@ fn bind_generic_type_witness_inner(
 ) -> bool {
     // Nongeneric compatibility belongs to the caller's ordinary type checks; this walk exists
     // to infer witnesses, not to replace assignability validation at the call boundary.
-    if !type_contains_param(types, expected.semantic_id()) {
+    let has_space_param = env
+        .space_param_defs
+        .is_some_and(|defs| type_contains_space_param(types, expected.semantic_id(), defs));
+    if !type_contains_param(types, expected.semantic_id()) && !has_space_param {
         return true;
     }
     let before = (
         env.generic.clone(),
         env.shape.clone(),
         env.policy.as_deref().cloned(),
+        env.space.as_deref().cloned(),
     );
     let matched = try_bind_generic_type_witness(
         types,
@@ -257,6 +294,9 @@ fn bind_generic_type_witness_inner(
         *env.shape = before.1;
         if let (Some(policy), Some(saved)) = (env.policy.as_deref_mut(), before.2) {
             *policy = saved;
+        }
+        if let (Some(space), Some(saved)) = (env.space.as_deref_mut(), before.3) {
+            *space = saved;
         }
     }
     matched
@@ -662,10 +702,237 @@ fn try_bind_generic_type_witness(
         (Type::Func(expected_sig), Type::Func(actual_sig)) => {
             try_bind_function_signature(types, expected_sig, actual_sig, env, seen)
         }
+        (Type::Space(expected_def), Type::Space(actual_def)) => try_bind_space_witness(
+            types,
+            &radix_types::SpaceRef::Named(*expected_def),
+            &radix_types::SpaceRef::Named(*actual_def),
+            env,
+            seen,
+        ),
+        (Type::Point(expected_space), Type::Point(actual_space)) => {
+            try_bind_space_witness(types, expected_space, actual_space, env, seen)
+        }
+        (
+            Type::Field {
+                domain: expected_domain,
+                element: expected_elem,
+                layout: expected_layout,
+            },
+            Type::Field {
+                domain: actual_domain,
+                element: actual_elem,
+                layout: actual_layout,
+            },
+        ) => {
+            expected_layout == actual_layout
+                && try_bind_space_witness(types, expected_domain, actual_domain, env, seen)
+                && try_bind_generic_type_witness(types, *expected_elem, *actual_elem, env, seen)
+        }
         // Remaining constructors do not infer parameters here. Preserve the semantic table's
         // directional compatibility rules rather than requiring identical arena handles.
         _ => types.is_assignable(actual, expected),
     }
+}
+
+fn try_bind_space_witness(
+    types: &TypeTable,
+    expected: &radix_types::SpaceRef,
+    actual: &radix_types::SpaceRef,
+    env: &mut WitnessEnv<'_>,
+    seen: &mut FxHashSet<TypeId>,
+) -> bool {
+    use radix_types::{AppliedArg, SpaceRef};
+    match (expected, actual) {
+        (SpaceRef::Named(def_id), actual_ref)
+            if env
+                .space_param_defs
+                .is_some_and(|defs| defs.contains(def_id)) =>
+        {
+            let Some(bindings) = env.space.as_deref_mut() else {
+                return false;
+            };
+            if let Some(bound) = bindings.get(def_id) {
+                types.space_refs_equal(bound, actual_ref)
+            } else {
+                bindings.insert(*def_id, actual_ref.clone());
+                true
+            }
+        }
+        (
+            SpaceRef::Specialize { base: eb, args: ea },
+            SpaceRef::Specialize { base: ab, args: aa },
+        ) => {
+            ea.len() == aa.len()
+                && try_bind_space_witness(types, eb, ab, env, seen)
+                && ea.iter().zip(aa.iter()).all(|(e, a)| match (e, a) {
+                    (AppliedArg::Type(et), AppliedArg::Type(at)) => {
+                        try_bind_generic_type_witness(types, *et, *at, env, seen)
+                    }
+                    (AppliedArg::Size(es), AppliedArg::Size(as_)) => {
+                        try_bind_index_witness(types, *es, *as_, env.shape)
+                    }
+                    (AppliedArg::Policy(ep), AppliedArg::Policy(ap)) => {
+                        bind_policy_arg(*ep, *ap, env.policy.as_deref_mut())
+                    }
+                    _ => false,
+                })
+        }
+        (
+            SpaceRef::Refine { base: eb, span: es },
+            SpaceRef::Refine {
+                base: ab,
+                span: as_,
+            },
+        )
+        | (
+            SpaceRef::Apply { base: eb, span: es },
+            SpaceRef::Apply {
+                base: ab,
+                span: as_,
+            },
+        ) => es == as_ && try_bind_space_witness(types, eb, ab, env, seen),
+        (
+            SpaceRef::Mapping {
+                domain: ed,
+                codomain: ec,
+            },
+            SpaceRef::Mapping {
+                domain: ad,
+                codomain: ac,
+            },
+        ) => {
+            try_bind_space_witness(types, ed, ad, env, seen)
+                && try_bind_space_witness(types, ec, ac, env, seen)
+        }
+        (
+            SpaceRef::Binary {
+                left: el,
+                op: eop,
+                right: er,
+            },
+            SpaceRef::Binary {
+                left: al,
+                op: aop,
+                right: ar,
+            },
+        ) => {
+            eop == aop
+                && try_bind_space_witness(types, el, al, env, seen)
+                && try_bind_space_witness(types, er, ar, env, seen)
+        }
+        (
+            SpaceRef::Binder {
+                op: eop,
+                domain: ed,
+                body: eb,
+                span: es,
+            },
+            SpaceRef::Binder {
+                op: aop,
+                domain: ad,
+                body: ab,
+                span: as_,
+            },
+        ) => {
+            eop == aop
+                && es == as_
+                && try_bind_space_witness(types, ed, ad, env, seen)
+                && try_bind_space_witness(types, eb, ab, env, seen)
+        }
+        (
+            SpaceRef::Relation {
+                left: el,
+                right: er,
+            },
+            SpaceRef::Relation {
+                left: al,
+                right: ar,
+            },
+        ) => {
+            try_bind_space_witness(types, el, al, env, seen)
+                && try_bind_space_witness(types, er, ar, env, seen)
+        }
+        _ => types.space_refs_equal(expected, actual),
+    }
+}
+
+fn type_contains_space_param(
+    types: &TypeTable,
+    ty: TypeId,
+    space_param_defs: &FxHashSet<radix_types::DefId>,
+) -> bool {
+    if space_param_defs.is_empty() {
+        return false;
+    }
+    fn space_contains(space: &radix_types::SpaceRef, defs: &FxHashSet<radix_types::DefId>) -> bool {
+        match space {
+            radix_types::SpaceRef::Named(def_id) => defs.contains(def_id),
+            radix_types::SpaceRef::Specialize { base, .. }
+            | radix_types::SpaceRef::Refine { base, .. }
+            | radix_types::SpaceRef::Apply { base, .. } => space_contains(base, defs),
+            radix_types::SpaceRef::Mapping {
+                domain: left,
+                codomain: right,
+            }
+            | radix_types::SpaceRef::Binder {
+                domain: left,
+                body: right,
+                ..
+            }
+            | radix_types::SpaceRef::Binary { left, right, .. }
+            | radix_types::SpaceRef::Relation { left, right } => {
+                space_contains(left, defs) || space_contains(right, defs)
+            }
+        }
+    }
+    fn inner(
+        types: &TypeTable,
+        ty: TypeId,
+        defs: &FxHashSet<radix_types::DefId>,
+        seen: &mut FxHashSet<TypeId>,
+    ) -> bool {
+        if !seen.insert(ty) {
+            return false;
+        }
+        match types.get(ty) {
+            Type::Space(def_id) => defs.contains(def_id),
+            Type::Point(space) => space_contains(space, defs),
+            Type::Field {
+                domain, element, ..
+            } => space_contains(domain, defs) || inner(types, *element, defs, seen),
+            Type::Alias(_, t)
+            | Type::Ref(_, t)
+            | Type::Option(t)
+            | Type::Array(t)
+            | Type::Queue(t)
+            | Type::Stack(t)
+            | Type::Set(t)
+            | Type::Promise(t)
+            | Type::Cursor(t)
+            | Type::Atomic(t)
+            | Type::BoundedArray { element: t, .. }
+            | Type::RangedArray { element: t, .. }
+            | Type::BoundedQueue { element: t, .. }
+            | Type::BoundedStack { element: t, .. }
+            | Type::Heap { element: t, .. } => inner(types, *t, defs, seen),
+            Type::Tuple(items) | Type::Union(items) | Type::Intersection(items) => {
+                items.iter().any(|item| inner(types, *item, defs, seen))
+            }
+            Type::Map(k, v)
+            | Type::Ledger(k, v)
+            | Type::PromiseFailable(k, v)
+            | Type::AsyncCursor(k, v) => {
+                inner(types, *k, defs, seen) || inner(types, *v, defs, seen)
+            }
+            Type::Func(sig) => {
+                sig.params.iter().any(|p| inner(types, p.ty, defs, seen))
+                    || inner(types, sig.ret, defs, seen)
+                    || sig.err.is_some_and(|e| inner(types, e, defs, seen))
+            }
+            _ => false,
+        }
+    }
+    inner(types, ty, space_param_defs, &mut FxHashSet::default())
 }
 
 fn bind_policy_arg(
@@ -711,6 +978,7 @@ fn try_bind_intersection_witness(
     let generic_before = env.generic.clone();
     let shape_before = env.shape.clone();
     let policy_before = env.policy.as_deref().cloned();
+    let space_before = env.space.as_deref().cloned();
     let ok = if let Type::Intersection(actual_members) = types.get(actual) {
         if expected_members.len() != actual_members.len() {
             false
@@ -755,6 +1023,9 @@ fn try_bind_intersection_witness(
         *env.shape = shape_before;
         if let (Some(policy), Some(before)) = (env.policy.as_deref_mut(), policy_before) {
             *policy = before;
+        }
+        if let (Some(space), Some(before)) = (env.space.as_deref_mut(), space_before) {
+            *space = before;
         }
     }
     ok
@@ -1070,6 +1341,10 @@ fn try_bind_union_member_at(
         .policy
         .as_deref()
         .map(|bindings| bindings.keys().copied().collect());
+    let space_keys_before: Option<FxHashSet<radix_types::DefId>> = env
+        .space
+        .as_deref()
+        .map(|bindings| bindings.keys().copied().collect());
 
     for actual_index in 0..actual_members.len() {
         if matched[actual_index] {
@@ -1098,6 +1373,10 @@ fn try_bind_union_member_at(
             (env.policy.as_deref_mut(), policy_keys_before.as_ref())
         {
             undo_bindings_to(policy, before);
+        }
+        if let (Some(space), Some(before)) = (env.space.as_deref_mut(), space_keys_before.as_ref())
+        {
+            space.retain(|key, _| before.contains(key));
         }
     }
 

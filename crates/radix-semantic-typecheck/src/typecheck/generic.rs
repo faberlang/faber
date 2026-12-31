@@ -465,6 +465,16 @@ impl TypeChecker<'_> {
             self.bind_explicit_type_args(&sig, explicit_type_args, &shape_symbols)
         };
 
+        if let Some(callee_def) = policy_callee
+            && let Some(space_defs) = self
+                .callables
+                .space_witness_params
+                .get(&callee_def)
+                .cloned()
+        {
+            self.substitute_space_witness_refs_in_sig(&space_defs, &param_vars, &mut sig);
+        }
+
         if !explicit_type_args.is_empty() && self.validate_complex_components_in_sig(&sig, span) {
             self.typecheck_call_arg_exprs(args);
             return self.error_type;
@@ -617,6 +627,32 @@ impl TypeChecker<'_> {
         // still solve linked holes before finalization validates or refuses them.
         let pending_policy_holes =
             self.collect_pending_policy_holes(&sig, &policy_vars, &explicit_policy_holes);
+        // Validate any solved `point P` witness against concrete point types or
+        // active enclosing `point` parameters before accepting the call.
+        if let Some(callee_def) = policy_callee
+            && let Some(point_names) = self
+                .callables
+                .point_witness_params
+                .get(&callee_def)
+                .cloned()
+        {
+            for name in point_names {
+                if let Some(&witness) = param_vars.get(&name) {
+                    let resolved = self.resolve_inferred_type(witness);
+                    if !self.is_infer(resolved)
+                        && !matches!(self.types.get(resolved), Type::Error)
+                        && !self.is_point_witness_type(resolved)
+                    {
+                        self.error_id(
+                            SemanticErrorKind::TypeMismatch,
+                            radix_diagnostics::DiagnosticId::GenericArgumentKindMismatch,
+                            span,
+                        );
+                        return self.error_type;
+                    }
+                }
+            }
+        }
         // Validate any policy witness already solved by inference against
         // declared policy domains or the active locale vocabulary before
         // specialization. Deferred holes are validated at finalization once
@@ -2384,6 +2420,38 @@ impl TypeChecker<'_> {
             }
             _ => ty,
         }
+    }
+
+    fn substitute_space_witness_refs_in_sig(
+        &mut self,
+        space_defs: &FxHashMap<radix_hir::DefId, Symbol>,
+        param_vars: &FxHashMap<Symbol, TypeId>,
+        sig: &mut FuncSig,
+    ) {
+        let mut subst = FxHashMap::default();
+        for (&def_id, &sym) in space_defs {
+            if let Some(&bound) = param_vars.get(&sym) {
+                let resolved = self.resolve_inferred_type(bound);
+                if let Type::Space(target) = self.types.get(resolved) {
+                    subst.insert(def_id, radix_types::SpaceRef::Named(*target));
+                }
+            }
+        }
+        if subst.is_empty() {
+            return;
+        }
+        for param in &mut sig.params {
+            param.ty =
+                self.types
+                    .substitute_space_family_type(param.ty, &subst, &FxHashMap::default());
+        }
+        sig.ret = self
+            .types
+            .substitute_space_family_type(sig.ret, &subst, &FxHashMap::default());
+        sig.err = sig.err.map(|err| {
+            self.types
+                .substitute_space_family_type(err, &subst, &FxHashMap::default())
+        });
     }
 
     fn substitute_field_domain(

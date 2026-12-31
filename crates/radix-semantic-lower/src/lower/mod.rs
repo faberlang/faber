@@ -69,6 +69,7 @@ pub mod types;
 pub(super) struct CallableGenericParamMeta {
     pub(super) kind: GenericParamKind,
     pub(super) policy_domain: Option<radix_types::PolicyDomain>,
+    pub(super) space_kind: Option<radix_syntax::SpaceParamKind>,
 }
 
 /// One in-progress authored form node while an authored site lowers.
@@ -1219,6 +1220,7 @@ impl<'a> Lowerer<'a> {
                 CallableGenericParamMeta {
                     kind: param.kind,
                     policy_domain,
+                    space_kind: param.space_kind,
                 }
             })
             .collect()

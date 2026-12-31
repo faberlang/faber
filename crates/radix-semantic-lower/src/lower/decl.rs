@@ -236,8 +236,18 @@ impl Lowerer<'_> {
                         }
                     })
                 });
+                let def_id = self.next_def_id();
+                match param.space_kind {
+                    Some(radix_syntax::SpaceParamKind::Point) => {
+                        self.resolver.mark_point_type_param(def_id);
+                    }
+                    Some(radix_syntax::SpaceParamKind::Space) => {
+                        self.resolver.mark_space_witness_param(def_id);
+                    }
+                    None => {}
+                }
                 HirTypeParam {
-                    def_id: self.next_def_id(),
+                    def_id,
                     kind: param.kind,
                     name: param.name.name,
                     span: param.span,
