@@ -6,6 +6,10 @@
 //! on `corpus:coord/register`.
 
 #[allow(dead_code)]
+pub(super) mod jsonl_stream;
+#[allow(dead_code)]
 pub(super) mod judge;
 #[allow(dead_code)]
 pub(super) mod protocol;
+#[allow(dead_code)]
+pub(super) mod scheduler;
