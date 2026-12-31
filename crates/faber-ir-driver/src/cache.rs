@@ -103,7 +103,7 @@ pub enum CacheCommand {
 }
 
 /// Execute `faber cache <subcommand>`.
-pub(super) fn cmd_cache(args: &CacheArgs) {
+pub fn cmd_cache(args: &CacheArgs) {
     match &args.command {
         CacheCommand::Status { json, path } => cmd_status(path, *json),
         CacheCommand::Clean { json, path } => cmd_clean(path, *json),

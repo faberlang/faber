@@ -24,11 +24,11 @@
 2220 crates/faber-leaf-net/src/http.rs
 3594 crates/faber-corpus/src/lib.rs
 2739 crates/faber-corpus/src/external.rs
-2978 crates/faber-cli-core/src/commands/emitter_package.rs
+2978 crates/faber-ir-driver/src/emitter_package.rs
 # Updated for Phase 3 --cluster-mesh RunArgs wiring
-4001 crates/faber-cli-core/src/commands/emitter_plugin.rs
+4001 crates/faber-ir-driver/src/emitter_plugin.rs
 2158 crates/faber-cli-core/src/commands/format.rs
-3574 crates/faber-cli-core/src/commands/ir_cache_driver.rs
+3574 crates/faber-ir-driver/src/ir_cache_driver.rs
 # Updated for Phase 3 faber controller subcommand dispatch
 2485 crates/faber-cli-core/src/commands/mod.rs
 2831 crates/faber-cli-core/src/commands/perf.rs

@@ -1,0 +1,74 @@
+[package]
+name = "faber-ir-driver"
+version = "1.46.0"
+edition = "2024"
+description = "Shared CLI argument surface, IR cache driver, and portable/external emitter orchestration for Faber"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+faber-emitter-api = { path = "../faber-emitter-api" }
+faber-emitter-protocol = { path = "../faber-emitter-protocol" }
+faber-package = { path = "../faber-package", default-features = false }
+handroll = { path = "../handroll" }
+proba = { path = "../proba", default-features = false, optional = true }
+radix = { path = "../radix", default-features = false, features = ["hir-fhir"] }
+radix-codegen-shared = { path = "../radix-codegen-shared" }
+radix-hir-faber = { path = "../radix-hir-faber", optional = true }
+radix-hir-fhir = { path = "../radix-hir-fhir" }
+radix-lir = { path = "../radix-lir" }
+radix-mir = { path = "../radix-mir" }
+radix-mir-clif = { path = "../radix-mir-clif", optional = true }
+radix-program = { path = "../radix-program", default-features = false, features = ["hir-fhir"] }
+radix-sexp = { workspace = true }
+radix-types = { path = "../radix-types" }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+toml = "1.1.2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+faber-leaf = { path = "../faber-leaf" }
+radix-hir = { path = "../radix-hir" }
+radix-kir = { path = "../radix-kir" }
+radix-lexer = { path = "../radix-lexer" }
+radix-mir-lower = { path = "../radix-mir-lower" }
+radix-parser = { path = "../radix-parser" }
+radix-semantic = { path = "../radix-semantic" }
+radix-target = { path = "../radix-target" }
+
+[features]
+test-support = []
+private-tests = ["faber-package/private-tests"]
+clif-test-counters = ["faber-package/clif-test-counters"]
+default = ["run", "prebuilt-clif-runtime", "hir-faber", "hir-fhir"]
+device-runtime = ["faber-package/device-runtime"]
+test-device = ["device-runtime"]
+prebuilt-clif-runtime = ["faber-package/prebuilt-clif-runtime"]
+hir-faber = ["faber-package/hir-faber", "radix/hir-faber", "dep:radix-hir-faber"]
+hir-fhir = ["faber-package/hir-fhir", "radix/hir-fhir", "faber-emitter-protocol/hir-fhir"]
+mir-fmir = ["faber-package/mir-fmir", "radix/mir-fmir"]
+mir-metal = ["faber-package/mir-metal", "radix/mir-metal"]
+kir-amdgcn = ["device"]
+kir-amdgcn-direct = ["device"]
+mir-clif = ["faber-package/mir-clif", "radix/mir-clif", "dep:radix-mir-clif"]
+run = [
+    "mir-clif",
+    "mir-metal",
+    "device",
+    "device-runtime",
+    "test-device",
+    "faber-package/run",
+    "faber-emitter-protocol/run",
+    "dep:proba",
+]
+kir = ["faber-package/kir", "faber-emitter-protocol/kir"]
+device = ["radix/device", "kir", "faber-package/device", "faber-emitter-protocol/device"]
+lir = ["radix/lir", "faber-package/lir", "faber-emitter-protocol/lir"]
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }

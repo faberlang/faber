@@ -254,7 +254,7 @@ pub(super) fn audit_cache(package_root: &Path) -> CacheDoctorReport {
     check_llvm_fragments(&v2_root, &canonical_root, &mut report);
     let lto_cache_dir = v2_root.join(LLVM_THINLTO_CACHE_DIR_NAME);
     let expected_lto_cache = canonical_root.join(LLVM_THINLTO_CACHE_DIR_NAME);
-    let _ = check_contained_dir_readable(
+    let _readable = check_contained_dir_readable(
         &lto_cache_dir,
         &canonical_root,
         &expected_lto_cache,

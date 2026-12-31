@@ -8,19 +8,16 @@ publish = false
 
 [dependencies]
 # Private compiler workspace (local org layout). Not published with this crate.
+faber-ir-driver = { path = "../faber-ir-driver", default-features = false }
 faber-package = { path = "../faber-package", default-features = false }
 faber-explain = { path = "../faber-explain", default-features = false }
 radix = { path = "../radix", default-features = false, features = ["hir-fhir"] }
 radix-program = { path = "../radix-program", default-features = false, features = ["hir-fhir"] }
 radix-lsp = { path = "../radix-lsp" }
 radix-mcp = { path = "../radix-mcp" }
-radix-codegen-shared = { path = "../radix-codegen-shared" }
 radix-hir-faber = { path = "../radix-hir-faber", optional = true }
 radix-types = { path = "../radix-types" }
-radix-hir-fhir = { path = "../radix-hir-fhir" }
 radix-mir = { path = "../radix-mir" }
-radix-lir = { path = "../radix-lir" }
-radix-mir-fmir = { path = "../radix-mir-fmir" }
 radix-mir-clif = { path = "../radix-mir-clif", optional = true }
 radix-mir-values = { path = "../radix-mir-values", optional = true }
 proba = { path = "../proba", default-features = false, optional = true }
@@ -36,7 +33,6 @@ flate2 = "1"
 tar = "0.4"
 semver = "1"
 handroll = { path = "../handroll" }
-radix-sexp = { workspace = true }
 radix-runtime-contract = { path = "../radix-runtime-contract" }
 faber-leaf-core = { path = "../faber-leaf-core" }
 faber-leaf-net = { path = "../faber-leaf-net" }
@@ -49,24 +45,29 @@ faber-gen-agent = { path = "../../emitters-gen/agent", optional = true }
 libc = "0.2"
 
 [dev-dependencies]
+faber-emitter-api = { path = "../faber-emitter-api" }
+faber-ir-driver = { path = "../faber-ir-driver", features = ["test-support"] }
 faber-leaf = { path = "../faber-leaf" }
+radix-codegen-shared = { path = "../radix-codegen-shared" }
 radix-hir = { path = "../radix-hir" }
+radix-hir-fhir = { path = "../radix-hir-fhir" }
 radix-kir = { path = "../radix-kir" }
 radix-lexer = { path = "../radix-lexer" }
+radix-lir = { path = "../radix-lir" }
 radix-mir-lower = { path = "../radix-mir-lower" }
 radix-parser = { path = "../radix-parser" }
 radix-semantic = { path = "../radix-semantic" }
 radix-target = { path = "../radix-target" }
 
 [features]
-test-support = []
-private-tests = ["faber-package/private-tests"]
+test-support = ["faber-ir-driver/test-support"]
+private-tests = ["faber-ir-driver/private-tests", "faber-package/private-tests"]
 agent = ["dep:faber-compiler-host", "dep:faber-gen-agent"]
-clif-test-counters = ["faber-package/clif-test-counters"]
+clif-test-counters = ["faber-ir-driver/clif-test-counters", "faber-package/clif-test-counters"]
 default = ["run", "prebuilt-clif-runtime", "hir-faber", "hir-fhir"]
-device-runtime = ["faber-package/device-runtime"]
-test-device = ["device-runtime"]
-prebuilt-clif-runtime = ["faber-package/prebuilt-clif-runtime"]
+device-runtime = ["faber-ir-driver/device-runtime", "faber-package/device-runtime"]
+test-device = ["device-runtime", "faber-ir-driver/test-device"]
+prebuilt-clif-runtime = ["faber-ir-driver/prebuilt-clif-runtime", "faber-package/prebuilt-clif-runtime"]
 corpus-rust = []
 full-targets = [
     "hir-faber",
@@ -79,17 +80,17 @@ full-targets = [
     "device",
     "lir",
 ]
-hir-faber = ["faber-package/hir-faber", "faber-explain/hir-faber", "radix/hir-faber", "dep:radix-hir-faber"]
-hir-fhir = ["faber-package/hir-fhir", "faber-explain/hir-fhir", "radix/hir-fhir", "faber-emitter-protocol/hir-fhir"]
-mir-fmir = ["faber-package/mir-fmir", "radix/mir-fmir"]
-mir-metal = ["faber-package/mir-metal", "radix/mir-metal"]
-kir-amdgcn = ["device"]
-kir-amdgcn-direct = ["device"]
-mir-clif = ["faber-package/mir-clif", "radix/mir-clif", "dep:radix-mir-clif"]
-run = ["mir-clif", "mir-metal", "device", "device-runtime", "test-device", "faber-package/run", "faber-emitter-protocol/run", "dep:radix-mir-values", "dep:proba"]
-kir = ["faber-package/kir", "faber-emitter-protocol/kir"]
-device = ["radix/device", "kir", "faber-package/device", "faber-emitter-protocol/device"]
-lir = ["radix/lir", "faber-package/lir", "faber-emitter-protocol/lir"]
+hir-faber = ["faber-ir-driver/hir-faber", "faber-package/hir-faber", "faber-explain/hir-faber", "radix/hir-faber", "dep:radix-hir-faber"]
+hir-fhir = ["faber-ir-driver/hir-fhir", "faber-package/hir-fhir", "faber-explain/hir-fhir", "radix/hir-fhir", "faber-emitter-protocol/hir-fhir"]
+mir-fmir = ["faber-ir-driver/mir-fmir", "faber-package/mir-fmir", "radix/mir-fmir"]
+mir-metal = ["faber-ir-driver/mir-metal", "faber-package/mir-metal", "radix/mir-metal"]
+kir-amdgcn = ["device", "faber-ir-driver/kir-amdgcn"]
+kir-amdgcn-direct = ["device", "faber-ir-driver/kir-amdgcn-direct"]
+mir-clif = ["faber-ir-driver/mir-clif", "faber-package/mir-clif", "radix/mir-clif", "dep:radix-mir-clif"]
+run = ["mir-clif", "mir-metal", "device", "device-runtime", "test-device", "faber-ir-driver/run", "faber-package/run", "faber-emitter-protocol/run", "dep:radix-mir-values", "dep:proba"]
+kir = ["faber-ir-driver/kir", "faber-package/kir", "faber-emitter-protocol/kir"]
+device = ["radix/device", "kir", "faber-ir-driver/device", "faber-package/device", "faber-emitter-protocol/device"]
+lir = ["radix/lir", "faber-ir-driver/lir", "faber-package/lir", "faber-emitter-protocol/lir"]
 
 [lints.clippy]
 pedantic = { level = "deny", priority = -1 }

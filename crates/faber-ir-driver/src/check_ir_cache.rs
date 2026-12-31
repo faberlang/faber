@@ -63,7 +63,7 @@ use faber_cli::package::{self, CheckTargetRefusalStep, KernelPolicy};
 /// Consumes the dispatch-resolved `cache_mode` and returns `None` when disabled or when the
 /// invocation uses an excluded mode (single file, stdin, `--no-package`, `--lower`, `--air`,
 /// `--verify-hir`, `--device`, `--permissive`).
-pub(super) fn check_cache_mode(
+pub fn check_cache_mode(
     cache_mode: Option<CacheControlMode>,
     package_shaped: bool,
     args: &crate::cli::CheckArgs,
@@ -92,7 +92,7 @@ pub(super) fn check_cache_mode(
 /// files or explicit standalone file inputs) so the caller falls through to standard uncached
 /// `cmd_check_package_with_routing`.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn try_cmd_check_package_cached(
+pub fn try_cmd_check_package_cached(
     cache_mode: CacheControlMode,
     command: &CheckCommand,
     complexity_budget: Option<u32>,
@@ -335,7 +335,7 @@ pub(super) fn try_cmd_check_package_cached(
 /// invocation is ineligible (`--no-package`, zip archive, external emitter target, cluster
 /// placement, run stats, shuffle seed, test-only file, or standalone explicit file input).
 #[cfg(feature = "run")]
-pub(super) fn run_cache_mode(
+pub fn run_cache_mode(
     cache_mode: Option<CacheControlMode>,
     args: &crate::cli::RunArgs,
     input_path: &Path,
@@ -376,7 +376,7 @@ pub(super) fn run_cache_mode(
 /// Returns `None` when the input is ineligible (manifestless test-only file, explicit standalone
 /// file, or discovery failure) so the caller falls back cleanly to uncached `check_package`.
 #[cfg(feature = "run")]
-pub(super) fn try_run_package_preflight_cached(
+pub fn try_run_package_preflight_cached(
     cache_mode: CacheControlMode,
     input_path: &Path,
     config: &radix::Config,
@@ -650,7 +650,7 @@ pub(super) fn build_check_effective_policy(
     )
     .map_err(|err| err.to_string())?;
 
-    let build_identity = option_env!("FABER_BUILD_COMMIT")
+    let build_identity = faber_package::EMBEDDED_BUILD_COMMIT
         .map(str::trim)
         .filter(|sha| !sha.is_empty())
         .map(|sha| format!("git:{sha}"));

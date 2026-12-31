@@ -8,8 +8,8 @@ use super::imp::{
     host_lir_abi_profile_for_target, refresh_portable_lir_cache_file, validate_lir_sexp_bytes,
     validate_lir_sexp_bytes_for_family,
 };
-use crate::commands::phase_counts;
-use crate::commands::source::read_source_file_with_limit;
+use crate::phase_counts;
+use crate::source::read_source_file_with_limit;
 
 const LIR_FIXTURE: &str = concat!(
     "+++ toml\n",

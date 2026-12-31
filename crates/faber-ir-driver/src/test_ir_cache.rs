@@ -56,7 +56,7 @@ use faber_cli::package;
 /// Consumes the dispatch-resolved `cache_mode` and returns `None` when disabled or when the
 /// invocation is standalone (`--no-package`, manifestless directory, or explicit standalone file
 /// input).
-pub(super) fn test_cache_mode(
+pub fn test_cache_mode(
     cache_mode: Option<CacheControlMode>,
     args: &crate::cli::TestArgs,
     input_path: &Path,
@@ -93,7 +93,7 @@ pub(super) fn test_cache_mode(
 /// On a verified exact preflight hit, records `ir_cache.exact_hits += 1` with zero preflight
 /// module analyses and invokes `analyze` under `phase_counts::measure_prepare` so live test
 /// inventory, focus, lowering, and JIT execution remain identical to clean runs.
-pub(super) fn run_test_package_preflight_cached(
+pub fn run_test_package_preflight_cached(
     config: &radix::Config,
     input: &Path,
     proba_filter: Option<&TestSourceFilter>,

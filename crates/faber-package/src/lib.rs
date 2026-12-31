@@ -55,6 +55,10 @@ pub mod target_catalog;
 /// Stable code for product/package diagnostics constructed by [`package_diagnostic_error`].
 pub const PACKAGE_DIAGNOSTIC_CODE: &str = "PKG001";
 
+/// Source commit SHA embedded at build time via `FABER_BUILD_COMMIT`, if non-empty.
+#[doc(hidden)]
+pub const EMBEDDED_BUILD_COMMIT: Option<&str> = option_env!("FABER_BUILD_COMMIT");
+
 /// Construct an error-severity product diagnostic carrying [`PACKAGE_DIAGNOSTIC_CODE`].
 pub fn package_diagnostic_error(
     message: impl Into<String>,

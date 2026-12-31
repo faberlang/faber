@@ -33,7 +33,7 @@ fn capture_bfab_dispatch(
     let output = dir.path().join("artifact");
 
     with_mock_env(dir.path(), &dir.path().join("unused"), None, |_| {
-        let _bfab = crate::commands::experimental_bfab::scoped(experimental_bfab_env == Some("1"));
+        let _bfab = crate::experimental_bfab::scoped(experimental_bfab_env == Some("1"));
         emit_with_mode(
             target,
             fixture.consumer_dir.to_str().unwrap(),
@@ -103,8 +103,7 @@ fn bfab_four_way_host_plugin_matrix_and_carriage_independence() {
     };
     let fixture = generate_shared_import_diamond(params);
     let analyzed = analyze_diamond_package(&fixture);
-    let selection =
-        crate::commands::emitter_package::select_local_provider_edges(&analyzed).unwrap();
+    let selection = crate::emitter_package::select_local_provider_edges(&analyzed).unwrap();
 
     // 4-way host x plugin matrix (default opt-out vs FABER_EXPERIMENTAL_BFAB=1;
     // old plugin without package_bfab_versions vs new plugin with [1]).
@@ -260,7 +259,7 @@ fn bfab_preserves_schema_mismatch_rational_and_standalone_invariance() {
         ),
     );
     let schema_err = with_mock_env(dir.path(), &dir.path().join("unused"), None, |_| {
-        let _bfab = crate::commands::experimental_bfab::scoped(true);
+        let _bfab = crate::experimental_bfab::scoped(true);
         emit_with_mode(
             "wasm",
             fixture.consumer_dir.to_str().unwrap(),
@@ -311,7 +310,7 @@ fn bfab_preserves_schema_mismatch_rational_and_standalone_invariance() {
         ),
     );
     let rat_err = with_mock_env(dir.path(), &dir.path().join("unused"), None, |_| {
-        let _bfab = crate::commands::experimental_bfab::scoped(true);
+        let _bfab = crate::experimental_bfab::scoped(true);
         emit_with_mode(
             "wasm",
             rat_dir.path().to_str().unwrap(),
@@ -374,7 +373,7 @@ fn bfab_preserves_schema_mismatch_rational_and_standalone_invariance() {
             "received_default.fab"
         });
         with_mock_env(dir.path(), &received, None, |_| {
-            let _bfab = crate::commands::experimental_bfab::scoped(env_val == Some("1"));
+            let _bfab = crate::experimental_bfab::scoped(env_val == Some("1"));
             emit_with_mode(
                 "wasm",
                 single_main.to_str().unwrap(),

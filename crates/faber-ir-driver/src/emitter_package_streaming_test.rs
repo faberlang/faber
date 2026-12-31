@@ -62,7 +62,7 @@ fn record_document_write_with_sizes(
 ) -> Result<(), Failure> {
     let raw_bytes: usize = tiers.iter().map(|(_, text)| text.len()).sum();
     sizes.push((document.to_owned(), raw_bytes));
-    let text = crate::commands::emitter_plugin::bundle(tiers).map_err(Failure::from)?;
+    let text = crate::emitter_plugin::bundle(tiers).map_err(Failure::from)?;
     std::fs::write(root.join(document), &text)
         .map_err(|error| Failure::new(faber_cli::exit_status::CANT_CREATE, error.to_string()))?;
     phase_counts::record_document_write(text.len());
@@ -82,7 +82,7 @@ fn hir_only_streaming_writes_in_deterministic_order_before_manifest() {
     let mut manifest_seen_during_doc_write = false;
 
     let (transport, report) = phase_counts::capture("emit", "wasm", || {
-        crate::commands::emitter_package::prepare_with_strategy_and_writer(
+        crate::emitter_package::prepare_with_strategy_and_writer(
             fixture.consumer_dir.to_str().unwrap(),
             Some(&fixture.vendor_home),
             true,
@@ -94,15 +94,15 @@ fn hir_only_streaming_writes_in_deterministic_order_before_manifest() {
             false,
             "wasm",
             false,
-            crate::commands::emitter_package::PackageProviderCarriage::OmitLocalDocuments,
-            crate::commands::emitter_package::PackageHirLayout::Compact,
+            crate::emitter_package::PackageProviderCarriage::OmitLocalDocuments,
+            crate::emitter_package::PackageHirLayout::Compact,
             true,
             &mut |root, document, tiers| {
                 if root.join("package.json").exists() {
                     manifest_seen_during_doc_write = true;
                 }
                 written_order.push(document.to_owned());
-                let text = crate::commands::emitter_plugin::bundle(tiers).map_err(Failure::from)?;
+                let text = crate::emitter_plugin::bundle(tiers).map_err(Failure::from)?;
                 std::fs::write(root.join(document), &text).map_err(|error| {
                     Failure::new(faber_cli::exit_status::CANT_CREATE, error.to_string())
                 })?;
@@ -153,25 +153,25 @@ fn hir_only_streaming_matches_buffered_diamond_byte_for_byte() {
 
     for (carriage, layout) in [
         (
-            crate::commands::emitter_package::PackageProviderCarriage::Full,
-            crate::commands::emitter_package::PackageHirLayout::Pretty,
+            crate::emitter_package::PackageProviderCarriage::Full,
+            crate::emitter_package::PackageHirLayout::Pretty,
         ),
         (
-            crate::commands::emitter_package::PackageProviderCarriage::Full,
-            crate::commands::emitter_package::PackageHirLayout::Compact,
+            crate::emitter_package::PackageProviderCarriage::Full,
+            crate::emitter_package::PackageHirLayout::Compact,
         ),
         (
-            crate::commands::emitter_package::PackageProviderCarriage::OmitLocalDocuments,
-            crate::commands::emitter_package::PackageHirLayout::Pretty,
+            crate::emitter_package::PackageProviderCarriage::OmitLocalDocuments,
+            crate::emitter_package::PackageHirLayout::Pretty,
         ),
         (
-            crate::commands::emitter_package::PackageProviderCarriage::OmitLocalDocuments,
-            crate::commands::emitter_package::PackageHirLayout::Compact,
+            crate::emitter_package::PackageProviderCarriage::OmitLocalDocuments,
+            crate::emitter_package::PackageHirLayout::Compact,
         ),
     ] {
         let mut buffered_sizes = Vec::new();
         let (buffered_dir, buffered_report) = phase_counts::capture("emit", "wasm", || {
-            crate::commands::emitter_package::prepare_with_strategy_and_writer(
+            crate::emitter_package::prepare_with_strategy_and_writer(
                 fixture.consumer_dir.to_str().unwrap(),
                 Some(&fixture.vendor_home),
                 true,
@@ -195,7 +195,7 @@ fn hir_only_streaming_matches_buffered_diamond_byte_for_byte() {
 
         let mut streaming_sizes = Vec::new();
         let (streaming_dir, streaming_report) = phase_counts::capture("emit", "wasm", || {
-            crate::commands::emitter_package::prepare_with_strategy_and_writer(
+            crate::emitter_package::prepare_with_strategy_and_writer(
                 fixture.consumer_dir.to_str().unwrap(),
                 Some(&fixture.vendor_home),
                 true,
@@ -270,7 +270,7 @@ fn hir_only_streaming_peak_pending_bytes_scales_with_max_module_not_sum() {
 
         let mut buffered_sizes = Vec::new();
         let (_buffered_dir, buffered_report) = phase_counts::capture("emit", "wasm", || {
-            crate::commands::emitter_package::prepare_with_strategy_and_writer(
+            crate::emitter_package::prepare_with_strategy_and_writer(
                 pkg.to_str().unwrap(),
                 None,
                 true,
@@ -282,8 +282,8 @@ fn hir_only_streaming_peak_pending_bytes_scales_with_max_module_not_sum() {
                 false,
                 "wasm",
                 false,
-                crate::commands::emitter_package::PackageProviderCarriage::OmitLocalDocuments,
-                crate::commands::emitter_package::PackageHirLayout::Compact,
+                crate::emitter_package::PackageProviderCarriage::OmitLocalDocuments,
+                crate::emitter_package::PackageHirLayout::Compact,
                 false,
                 &mut |root, document, tiers| {
                     record_document_write_with_sizes(root, document, tiers, &mut buffered_sizes)
@@ -294,7 +294,7 @@ fn hir_only_streaming_peak_pending_bytes_scales_with_max_module_not_sum() {
 
         let mut streaming_sizes = Vec::new();
         let (_streaming_dir, streaming_report) = phase_counts::capture("emit", "wasm", || {
-            crate::commands::emitter_package::prepare_with_strategy_and_writer(
+            crate::emitter_package::prepare_with_strategy_and_writer(
                 pkg.to_str().unwrap(),
                 None,
                 true,
@@ -306,8 +306,8 @@ fn hir_only_streaming_peak_pending_bytes_scales_with_max_module_not_sum() {
                 false,
                 "wasm",
                 false,
-                crate::commands::emitter_package::PackageProviderCarriage::OmitLocalDocuments,
-                crate::commands::emitter_package::PackageHirLayout::Compact,
+                crate::emitter_package::PackageProviderCarriage::OmitLocalDocuments,
+                crate::emitter_package::PackageHirLayout::Compact,
                 true,
                 &mut |root, document, tiers| {
                     record_document_write_with_sizes(root, document, tiers, &mut streaming_sizes)
@@ -365,7 +365,7 @@ fn simulated_mid_write_failure_drops_staging_dir_without_manifest() {
     let mut captured_staging: Option<PathBuf> = None;
     let mut written = Vec::new();
     let (result, report) = phase_counts::capture("emit", "wasm", || {
-        crate::commands::emitter_package::prepare_with_strategy_and_writer(
+        crate::emitter_package::prepare_with_strategy_and_writer(
             pkg.to_str().unwrap(),
             None,
             true,
@@ -377,8 +377,8 @@ fn simulated_mid_write_failure_drops_staging_dir_without_manifest() {
             false,
             "wasm",
             false,
-            crate::commands::emitter_package::PackageProviderCarriage::OmitLocalDocuments,
-            crate::commands::emitter_package::PackageHirLayout::Compact,
+            crate::emitter_package::PackageProviderCarriage::OmitLocalDocuments,
+            crate::emitter_package::PackageHirLayout::Compact,
             true,
             &mut |root, document, tiers| {
                 captured_staging = Some(root.to_path_buf());
@@ -392,7 +392,7 @@ fn simulated_mid_write_failure_drops_staging_dir_without_manifest() {
                         "simulated mid-write failure",
                     ));
                 }
-                let text = crate::commands::emitter_plugin::bundle(tiers).map_err(Failure::from)?;
+                let text = crate::emitter_plugin::bundle(tiers).map_err(Failure::from)?;
                 std::fs::write(root.join(document), &text).map_err(|error| {
                     Failure::new(faber_cli::exit_status::CANT_CREATE, error.to_string())
                 })?;
@@ -498,7 +498,7 @@ fn mixed_tier_hir_kir_and_hir_mir_remain_buffered_and_valid() {
     let config = faber_cli::package::product_locale_base();
     let kir = faber_cli::package::kir_document::emit_documents(&config, &kir_pkg, "metal").unwrap();
     let (kir_dir, kir_report) = phase_counts::capture("emit", "hybrid", || {
-        crate::commands::emitter_package::prepare_with_options(
+        crate::emitter_package::prepare_with_options(
             kir_pkg.to_str().unwrap(),
             None,
             true,
@@ -510,8 +510,8 @@ fn mixed_tier_hir_kir_and_hir_mir_remain_buffered_and_valid() {
             false,
             "hybrid",
             false,
-            crate::commands::emitter_package::PackageProviderCarriage::Full,
-            crate::commands::emitter_package::PackageHirLayout::Pretty,
+            crate::emitter_package::PackageProviderCarriage::Full,
+            crate::emitter_package::PackageHirLayout::Pretty,
         )
         .unwrap()
     });
@@ -541,7 +541,7 @@ fn mixed_tier_hir_kir_and_hir_mir_remain_buffered_and_valid() {
     let mir_pkg =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/product/module-literal-text");
     let (mir_dir, mir_report) = phase_counts::capture("emit", "mixed", || {
-        crate::commands::emitter_package::prepare_with_options(
+        crate::emitter_package::prepare_with_options(
             mir_pkg.to_str().unwrap(),
             None,
             true,
@@ -553,8 +553,8 @@ fn mixed_tier_hir_kir_and_hir_mir_remain_buffered_and_valid() {
             false,
             "mixed",
             false,
-            crate::commands::emitter_package::PackageProviderCarriage::Full,
-            crate::commands::emitter_package::PackageHirLayout::Pretty,
+            crate::emitter_package::PackageProviderCarriage::Full,
+            crate::emitter_package::PackageHirLayout::Pretty,
         )
         .unwrap()
     });

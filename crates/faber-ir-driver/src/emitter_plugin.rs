@@ -16,7 +16,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-pub(crate) use faber_cli::emitter_protocol::*;
+pub use faber_cli::emitter_protocol::*;
 
 use super::phase_counts;
 
@@ -310,7 +310,7 @@ pub(super) fn reject_document_rational(
 /// Discover all available emitters (in-process registered emitters, development overrides, and
 /// disk plugins), keeping the highest-precedence provider per canonical target name to match
 /// `discover()`.
-pub(crate) fn discover_all() -> Vec<Discovered> {
+pub fn discover_all() -> Vec<Discovered> {
     discover_all_with(is_builtin_target)
 }
 
@@ -370,7 +370,7 @@ fn prepare_external_tier(
         });
     }
     #[cfg(not(feature = "lir"))]
-    let _ = target;
+    let _target = target;
     spawn_prepare(tier, request, library_home)
 }
 
@@ -496,7 +496,7 @@ fn should_retain_preflight_package(
 ///
 /// Plugin stderr is rendered even on success; a structured refusal or non-zero exit fails before
 /// publishing stdout. Successful stdout is returned to the caller's sink.
-pub(crate) fn emit(
+pub fn emit(
     target: &str,
     input: &str,
     stdin: Option<&[u8]>,
@@ -3361,7 +3361,7 @@ mod library_tests;
 mod tests;
 
 /// Whether a spelling names a builtin `--target` (canonical name or clap alias).
-pub(crate) fn is_builtin_target(name: &str) -> bool {
+pub fn is_builtin_target(name: &str) -> bool {
     use clap::ValueEnum;
     crate::cli::FaberCliTarget::from_str(name, true).is_ok()
 }
@@ -3377,7 +3377,7 @@ use validate::refuse;
 /// request, including its failure exit. Options the external route cannot honor are refused
 /// explicitly rather than silently dropped, so a plugin request never loses policy the user
 /// asked for.
-pub(crate) fn dispatch_emit(
+pub fn dispatch_emit(
     args: &crate::cli::EmitArgs,
     cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
 ) -> ! {
@@ -3483,7 +3483,7 @@ pub(crate) fn dispatch_emit(
 }
 
 /// Build a source file or package with an external emitter that advertises support.
-pub(crate) fn dispatch_build(
+pub fn dispatch_build(
     args: &crate::cli::BuildArgs,
     cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
 ) -> ! {
@@ -3803,7 +3803,7 @@ fn python_interpreter() -> PathBuf {
     )
 }
 
-pub(crate) fn dispatch_external_run(
+pub fn dispatch_external_run(
     target: &str,
     args: &crate::cli::RunArgs,
     input: &Path,

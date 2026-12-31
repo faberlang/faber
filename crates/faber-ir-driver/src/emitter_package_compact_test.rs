@@ -65,8 +65,7 @@ fn dispatch_crosses_compact_layout_and_provider_omission_independently() {
     };
     let fixture = generate_shared_import_diamond(params);
     let analyzed = analyze_diamond_package(&fixture);
-    let selection =
-        crate::commands::emitter_package::select_local_provider_edges(&analyzed).unwrap();
+    let selection = crate::emitter_package::select_local_provider_edges(&analyzed).unwrap();
 
     // Absent capability defaults to pretty + full (old plugin compatibility).
     let (legacy_env, legacy_docs, legacy_stats) =

@@ -75,7 +75,7 @@ fn hybrid_package_transport_carries_real_device_document() {
     let package = faber_cli::package::absolutize_path(&package);
     let config = faber_cli::package::product_locale_base();
     let kir = faber_cli::package::kir_document::emit_documents(&config, &package, "metal").unwrap();
-    let transport = crate::commands::emitter_package::prepare(
+    let transport = crate::emitter_package::prepare(
         package.to_str().unwrap(),
         None,
         true,
@@ -139,7 +139,7 @@ fn hir_package_retains_external_provider_coordinates_and_payload() {
         "import from \"pluginfixture8811:gradient\" gradient\nmain { print gradient.marker(1.0, 2.0) }\n",
     )
     .unwrap();
-    let transport = crate::commands::emitter_package::prepare(
+    let transport = crate::emitter_package::prepare(
         consumer.to_str().unwrap(),
         Some(&home),
         true,
@@ -467,7 +467,7 @@ fn cli_operand_emits_nvptx_kir_to_external_cuda() {
     let entry = dir.path().join("main.fab");
     std::fs::write(
         &entry,
-        include_str!("../../../radix-program/tests/fixtures/kir-cli-operand.fab"),
+        include_str!("../../radix-program/tests/fixtures/kir-cli-operand.fab"),
     )
     .unwrap();
     let config = faber_cli::package::product_locale_base();
@@ -1129,6 +1129,51 @@ fn shared_import_diamond_transport_and_expansion() {
     assert!(reports[1].total_embedded_providers > reports[0].total_embedded_providers);
 }
 
+fn faber_binary() -> PathBuf {
+    if let Ok(path) = std::env::var("CARGO_BIN_EXE_faber-bare") {
+        return PathBuf::from(path);
+    }
+    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    BUILT.get_or_init(build_faber_binary).clone()
+}
+
+fn build_faber_binary() -> PathBuf {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut build = std::process::Command::new(cargo);
+    build
+        .args(["build", "--quiet", "-p", "faber", "--bin", "faber-bare"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"));
+    if !cfg!(debug_assertions) {
+        build.arg("--release");
+    }
+    let status = build
+        .status()
+        .expect("spawn `cargo build -p faber --bin faber-bare`");
+    assert!(
+        status.success(),
+        "`cargo build -p faber --bin faber-bare` failed; CLI-spawning tests need a fresh binary"
+    );
+
+    // The binary sits beside `deps/` of the running test executable (this
+    // honors CARGO_TARGET_DIR, --target-dir, target-triple, and shared-target layouts).
+    let exe = std::env::current_exe().expect("current test executable");
+    let profile_dir = exe
+        .parent()
+        .and_then(Path::parent)
+        .expect("test executable lives under <target>/<profile>/deps");
+    let binary = profile_dir.join(if cfg!(windows) {
+        "faber-bare.exe"
+    } else {
+        "faber-bare"
+    });
+    assert!(
+        binary.is_file(),
+        "built faber binary not found at {}",
+        binary.display()
+    );
+    binary
+}
+
 #[cfg(all(unix, feature = "hir-fhir", feature = "run"))]
 #[test]
 fn shared_import_diamond_returns_distinctive_values() {
@@ -1138,7 +1183,7 @@ fn shared_import_diamond_returns_distinctive_values() {
         body_lines: 0,
     };
     let fixture = generate_shared_import_diamond(params);
-    let output = std::process::Command::new(crate::commands::format_test::faber_binary())
+    let output = std::process::Command::new(faber_binary())
         .args([
             "run",
             "--library-home",
@@ -1208,7 +1253,7 @@ fn analyze_diamond_package(fixture: &DiamondFixture) -> radix::program::analyze:
 #[cfg(all(unix, feature = "hir-fhir"))]
 #[test]
 fn select_local_provider_edges_maps_diamond_relative_template_selective_and_library() {
-    use crate::commands::emitter_package::{RetainedProviderReason, select_local_provider_edges};
+    use crate::emitter_package::{RetainedProviderReason, select_local_provider_edges};
 
     let params = DiamondFixtureParams {
         fan_out: 3,
@@ -1334,7 +1379,7 @@ fn select_local_provider_edges_maps_diamond_relative_template_selective_and_libr
 #[cfg(all(unix, feature = "hir-fhir"))]
 #[test]
 fn select_local_provider_edges_retains_failures_missing_unproved_and_ambiguous() {
-    use crate::commands::emitter_package::{RetainedProviderReason, select_local_provider_edges};
+    use crate::emitter_package::{RetainedProviderReason, select_local_provider_edges};
     use radix::module::driver::{CarriedProviderUnit, ProviderUnitView};
 
     let params = DiamondFixtureParams {
@@ -1531,7 +1576,7 @@ fn select_local_provider_edges_retains_failures_missing_unproved_and_ambiguous()
 #[cfg(all(unix, feature = "hir-fhir"))]
 #[test]
 fn select_local_provider_edges_scales_with_graph_and_ignores_body_size() {
-    use crate::commands::emitter_package::select_local_provider_edges;
+    use crate::emitter_package::select_local_provider_edges;
 
     let cases = [
         DiamondFixtureParams {
@@ -1720,7 +1765,7 @@ fn measure_transport_dir(
 #[cfg(all(unix, feature = "hir-fhir"))]
 #[test]
 fn package_only_reduced_hir_avoids_diamond_snapshots_and_preserves_libraries() {
-    use crate::commands::emitter_package::{
+    use crate::emitter_package::{
         PackageProviderCarriage, prepare, prepare_with_carriage, select_local_provider_edges,
     };
 
@@ -1845,9 +1890,7 @@ fn package_only_reduced_hir_avoids_diamond_snapshots_and_preserves_libraries() {
 #[cfg(all(unix, feature = "hir-fhir"))]
 #[test]
 fn package_only_reduced_hir_never_locks_omitted_local_providers_before_encoding() {
-    use crate::commands::emitter_package::{
-        encode_package_module_hir, select_local_provider_edges,
-    };
+    use crate::emitter_package::{encode_package_module_hir, select_local_provider_edges};
 
     let params = DiamondFixtureParams {
         fan_out: 2,
@@ -2343,8 +2386,7 @@ fn dispatch_selects_reduced_package_carriage_strictly_by_capability() {
             );
 
             let analyzed = analyze_diamond_package(&fixture);
-            let selection =
-                crate::commands::emitter_package::select_local_provider_edges(&analyzed).unwrap();
+            let selection = crate::emitter_package::select_local_provider_edges(&analyzed).unwrap();
             if expect_reduced {
                 for module in &env.modules {
                     let split =

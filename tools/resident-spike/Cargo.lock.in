@@ -659,6 +659,7 @@ dependencies = [
  "clap",
  "faber-emitter-protocol",
  "faber-explain",
+ "faber-ir-driver",
  "faber-leaf-core",
  "faber-leaf-net",
  "faber-package",
@@ -669,19 +670,14 @@ dependencies = [
  "postcard",
  "proba",
  "radix",
- "radix-codegen-shared",
  "radix-hir-faber",
- "radix-hir-fhir",
- "radix-lir",
  "radix-lsp",
  "radix-mcp",
  "radix-mir",
  "radix-mir-clif",
- "radix-mir-fmir",
  "radix-mir-values",
  "radix-program",
  "radix-runtime-contract",
- "radix-sexp",
  "radix-types",
  "semver",
  "serde",
@@ -958,6 +954,33 @@ dependencies = [
  "radix-runtime-contract",
  "regex",
  "regex-syntax",
+]
+
+[[package]]
+name = "faber-ir-driver"
+version = "1.46.0"
+dependencies = [
+ "clap",
+ "faber-emitter-api",
+ "faber-emitter-protocol",
+ "faber-package",
+ "handroll",
+ "libc",
+ "proba",
+ "radix",
+ "radix-codegen-shared",
+ "radix-hir-faber",
+ "radix-hir-fhir",
+ "radix-lir",
+ "radix-mir",
+ "radix-mir-clif",
+ "radix-program",
+ "radix-sexp",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]

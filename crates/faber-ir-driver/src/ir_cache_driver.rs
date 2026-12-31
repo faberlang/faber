@@ -245,7 +245,7 @@ pub(super) fn v2_head_route_for_package_route(route: PackageRouteKind) -> V2Head
 
 /// Concrete producer build identity derived from `FABER_BUILD_COMMIT`, if embedded and non-empty.
 pub(super) fn producer_build_identity() -> Option<String> {
-    option_env!("FABER_BUILD_COMMIT")
+    faber_package::EMBEDDED_BUILD_COMMIT
         .map(str::trim)
         .filter(|sha| !sha.is_empty())
         .map(|sha| format!("git:{sha}"))

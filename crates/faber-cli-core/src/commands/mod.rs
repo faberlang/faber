@@ -20,14 +20,13 @@
 
 mod abi;
 pub(crate) mod agent;
-pub(super) mod cache;
-mod cache_doctor;
+pub(super) use faber_ir_driver::cache;
 mod check_air;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "check_air_test.rs"]
 mod check_air_test;
 #[cfg(feature = "hir-fhir")]
-mod check_ir_cache;
+pub(super) use faber_ir_driver::check_ir_cache;
 mod check_library;
 #[cfg(test)]
 #[path = "check_library_test.rs"]
@@ -53,21 +52,12 @@ mod doctor;
 #[path = "doctor_test.rs"]
 mod doctor_test;
 #[doc(hidden)]
-pub mod emit;
-mod emit_air;
-mod emit_hir;
-#[cfg(test)]
-#[path = "emit_kir_test.rs"]
-mod emit_kir_test;
-mod emit_lir;
+pub use faber_ir_driver::emit;
+use faber_ir_driver::{emit_air, emit_hir, emit_lir, experimental_bfab};
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "emit_test.rs"]
 mod emit_test;
-mod emitter_files;
-#[cfg(any(feature = "hir-fhir", feature = "run"))]
-mod emitter_package;
-pub(crate) mod emitter_plugin;
-mod experimental_bfab;
+pub(crate) use faber_ir_driver::emitter_plugin;
 mod explain;
 #[doc(hidden)]
 pub mod format;
@@ -109,30 +99,10 @@ pub(crate) mod init;
 #[path = "init_test.rs"]
 mod init_test;
 #[cfg(all(feature = "mir-clif", feature = "hir-fhir"))]
-mod ir_cache_clif;
-#[cfg(feature = "hir-fhir")]
-mod ir_cache_comptime;
+use faber_ir_driver::ir_cache_clif;
 #[doc(hidden)]
-pub mod ir_cache_driver;
-mod ir_cache_llvm_fragments;
-#[cfg(test)]
-#[path = "ir_cache_llvm_fragments_test.rs"]
-mod ir_cache_llvm_fragments_test;
-#[cfg(feature = "hir-fhir")]
-mod ir_cache_output;
-#[cfg(all(test, feature = "hir-fhir"))]
-#[path = "ir_cache_output_test.rs"]
-mod ir_cache_output_test;
-mod ir_cache_transport;
-#[cfg(test)]
-#[path = "ir_cache_transport_test.rs"]
-mod ir_cache_transport_test;
-#[cfg(feature = "hir-fhir")]
-mod ir_cache_wasm_fragments;
-#[cfg(all(test, feature = "hir-fhir"))]
-#[path = "ir_cache_wasm_fragments_test.rs"]
-mod ir_cache_wasm_fragments_test;
-mod ir_export;
+pub use faber_ir_driver::ir_cache_driver;
+use faber_ir_driver::ir_export;
 pub(crate) mod ir_view;
 pub(crate) mod library_links;
 #[cfg(test)]
@@ -149,7 +119,7 @@ mod migrate;
 mod mir_dump_test;
 mod model;
 mod perf;
-mod phase_counts;
+pub(super) use faber_ir_driver::phase_counts;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "regex_literal_format_test.rs"]
 mod regex_literal_format_test;
@@ -169,7 +139,7 @@ mod shell_interactive_test;
 #[path = "shell_test.rs"]
 mod shell_test;
 pub(crate) mod skills;
-mod source;
+pub(super) use faber_ir_driver::source;
 mod space_inspect;
 /// Display target capabilities reported by the current binary.
 pub(crate) mod targets;
@@ -177,7 +147,7 @@ pub(crate) mod targets;
 #[doc(hidden)]
 pub mod test;
 #[cfg(all(feature = "run", feature = "hir-fhir"))]
-mod test_ir_cache;
+use faber_ir_driver::test_ir_cache;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "type_range_format_test.rs"]
 mod type_range_format_test;
@@ -205,7 +175,7 @@ use faber_cli::input_shape::{
     verify_input_is_package_shaped,
 };
 use faber_cli::package;
-use radix::services::{BuildCommand, CheckCommand, DiagnosticMode, EmitCommand};
+use radix::services::{BuildCommand, CheckCommand, EmitCommand};
 
 use crate::corpus_hook::run_cmd_corpus as cmd_corpus;
 use check_library::cmd_check_library;
@@ -227,28 +197,18 @@ use targets::cmd_targets;
 use test::cmd_test;
 use update::{cmd_uninstall, cmd_update, cmd_versions};
 
-/// Install library lookup policy after a command has admitted the input that will use it.
-///
-/// Materializing the embedded fallback writes the complete runtime cache table, so this helper is
-/// deliberately called from admitted command paths rather than before dispatch. The command owns
-/// the policy decision; commands that do not need standalone import lookup pass `false`.
-pub fn configure_embedded_library_fallback_if_needed(needed: bool) {
-    if needed {
-        faber_cli::library::configure_embedded_library_home_if_unset();
-    }
-}
+pub use faber_ir_driver::configure_embedded_library_fallback_if_needed;
+#[cfg(not(feature = "run"))]
+use faber_ir_driver::exit_runner_feature_unavailable;
+use faber_ir_driver::{
+    diagnostic_mode, print_inspection, single_file_locale_config,
+    single_file_locale_config_and_pack,
+};
 
 /// Usage refusal for a package request that reaches the single-file check adapter.
 /// Includes the `error:` prefix because the caller prints the message verbatim.
 pub(crate) const PACKAGE_CHECK_MESSAGE: &str =
     "error: package checking is owned by the `faber` tool; rerun with `faber check --package`";
-
-/// Report a command whose execution support is absent and terminate with `UNAVAILABLE`.
-#[cfg(not(feature = "run"))]
-fn exit_runner_feature_unavailable(command: &str) -> ! {
-    eprintln!("error: {command} requires the run feature; rebuild with feature `run`");
-    exit_status::exit_unavailable();
-}
 
 /// Report a command that executes on the MIR interpreter in a build without it and terminate
 /// with `UNAVAILABLE`.
@@ -343,15 +303,6 @@ mod air_json {
             writeln!(out, "{json}")?;
         }
         Ok(())
-    }
-}
-
-/// Select the compact normal renderer for `--no-diagnostics`, not silence diagnostics entirely.
-fn diagnostic_mode(no_diagnostics: bool) -> DiagnosticMode {
-    if no_diagnostics {
-        DiagnosticMode::Normal
-    } else {
-        DiagnosticMode::Diagnostics
     }
 }
 
@@ -2054,18 +2005,6 @@ fn reject_reader_locale_without_package(
 
 /// Print the service's inspection text to stdout and error strings to stderr in order.
 /// Partial text is retained even on failure; `success == false` then exits with `DATA_ERROR`.
-fn print_inspection(result: &radix::services::SourceInspection) {
-    if !result.text.is_empty() {
-        print!("{}", result.text);
-    }
-    for error in &result.errors {
-        eprintln!("{error}");
-    }
-    if !result.success {
-        exit_status::exit_data_error();
-    }
-}
-
 /// Refuse a source whose only Faber section is a test.
 ///
 /// A test-only file has no program to check, build, or run; say so by name instead
@@ -2245,34 +2184,7 @@ fn cmd_inspect_cli_ir(input: &[String]) {
 /// Empty input and `-` use only product defaults. File input resolves package context from an
 /// absolute path but does not make the chosen pack an explicit override of frontmatter. Discovery
 /// or pack failures are rendered with path context and exit with their diagnostic class.
-pub(crate) fn single_file_locale_config(input: &[String]) -> radix::module::Config {
-    single_file_locale_config_and_pack(input, None, None).0
-}
-
-pub(crate) fn single_file_locale_config_and_pack(
-    input: &[String],
-    cli_locale: Option<&str>,
-    cli_diagnostics_locale: Option<&str>,
-) -> (
-    radix::module::Config,
-    Option<radix::module::locale::LocalePack>,
-) {
-    let target = package::product_locale_base().target;
-    let result = if input.is_empty() || input[0] == "-" {
-        package::no_package_config_with_locale(target, cli_locale, cli_diagnostics_locale)
-    } else {
-        let path = package::absolutize_path(std::path::Path::new(&input[0]));
-        package::config_with_locale(target, &path, cli_locale, cli_diagnostics_locale)
-    };
-    match result {
-        Ok(pair) => pair,
-        Err(diagnostic) => {
-            let diagnostic = package::attach_path_diagnostic_context(diagnostic);
-            eprintln!("{}", radix::module::diagnostics::render_plain(&diagnostic));
-            exit_status::exit_for_diagnostic(&diagnostic);
-        }
-    }
-}
+// Single-file locale helpers live in `faber_ir_driver::helpers`.
 
 /// Check one UTF-8 source and apply warning denial before deciding success.
 ///

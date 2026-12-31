@@ -43,29 +43,29 @@ const CLIF_EMITTER_IDENTITY_DOMAIN_V1: &[u8] = b"faber.ir-cache.clif-emitter-ide
 
 /// Request inputs describing one `faber build --target clif` invocation for L1 lookup/publish.
 #[allow(clippy::struct_excessive_bools)] // WHY: each bool is an independent CLI flag affecting build output or diagnostics.
-pub(super) struct ClifL1BuildRequest<'a> {
-    pub(super) input: &'a str,
-    pub(super) out_dir: &'a Path,
-    pub(super) out_dir_explicit: bool,
-    pub(super) package_flag: bool,
-    pub(super) no_package: bool,
-    pub(super) release: bool,
-    pub(super) safe: bool,
-    pub(super) deterministic: bool,
-    pub(super) format: bool,
-    pub(super) linter: bool,
-    pub(super) threads: Option<u32>,
-    pub(super) device_mode: radix::module::DeviceMode,
-    pub(super) diagnostic_policy: &'a DiagnosticPolicy,
-    pub(super) no_diagnostics: bool,
-    pub(super) locale: Option<&'a str>,
-    pub(super) diagnostics_locale: Option<&'a str>,
-    pub(super) library_home: Option<&'a Path>,
-    pub(super) linker: Option<&'a Path>,
+pub struct ClifL1BuildRequest<'a> {
+    pub input: &'a str,
+    pub out_dir: &'a Path,
+    pub out_dir_explicit: bool,
+    pub package_flag: bool,
+    pub no_package: bool,
+    pub release: bool,
+    pub safe: bool,
+    pub deterministic: bool,
+    pub format: bool,
+    pub linter: bool,
+    pub threads: Option<u32>,
+    pub device_mode: radix::module::DeviceMode,
+    pub diagnostic_policy: &'a DiagnosticPolicy,
+    pub no_diagnostics: bool,
+    pub locale: Option<&'a str>,
+    pub diagnostics_locale: Option<&'a str>,
+    pub library_home: Option<&'a Path>,
+    pub linker: Option<&'a Path>,
 }
 
 /// Verified pre-build plan retained across a cold CLIF miss for drift-checked L1 publication.
-pub(super) struct ClifL1Plan {
+pub struct ClifL1Plan {
     store_root: PathBuf,
     output_key: EmittedOutputKey,
     dest_dir: PathBuf,
@@ -78,7 +78,7 @@ pub(super) struct ClifL1Plan {
 }
 
 /// Outcome of probing the L1 CLIF executable output cache before `cmd_build`.
-pub(super) enum ClifL1LookupOutcome {
+pub enum ClifL1LookupOutcome {
     /// Verified executable materialized at `executable_path` with zero compiler/linker work.
     Hit {
         executable_path: PathBuf,
@@ -92,7 +92,7 @@ pub(super) enum ClifL1LookupOutcome {
 }
 
 /// Attempt a zero-write, pre-analysis L1 executable cache hit for `faber build --target clif`.
-pub(super) fn try_hit_clif_build_l1(req: &ClifL1BuildRequest<'_>) -> ClifL1LookupOutcome {
+pub fn try_hit_clif_build_l1(req: &ClifL1BuildRequest<'_>) -> ClifL1LookupOutcome {
     let plan = match build_clif_l1_plan(req) {
         Ok(plan) => plan,
         Err(reason) => {
@@ -178,7 +178,7 @@ pub(super) fn try_hit_clif_build_l1(req: &ClifL1BuildRequest<'_>) -> ClifL1Looku
 ///
 /// Warning-bearing builds are published only when `summary.rendered_warnings` contains the
 /// complete, replayable stderr output produced by the cold build.
-pub(super) fn publish_clif_build_l1(plan: &ClifL1Plan, summary: &ClifBuildOutputSummary) {
+pub fn publish_clif_build_l1(plan: &ClifL1Plan, summary: &ClifBuildOutputSummary) {
     if !summary.is_package
         || summary.error_count > 0
         || summary.executable_path != plan.dest_executable_path
