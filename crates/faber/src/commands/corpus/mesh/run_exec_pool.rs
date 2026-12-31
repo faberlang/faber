@@ -15,6 +15,7 @@ use std::time::Instant;
 /// Maximum captured bytes per output stream (`stdout` / `stderr`), well under FCH1's 16 MiB cap.
 pub(super) const MAX_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_DIAG_BYTES: usize = 16 * 1024;
+#[cfg(unix)]
 const STDIN_CHUNK_BYTES: usize = 64 * 1024;
 
 /// Outcome of one supervised subprocess execution.
@@ -379,7 +380,7 @@ pub(super) fn run_process(
     _timeout_ms: u64,
     deadline: Option<Instant>,
 ) -> ExecOutcome {
-    use std::io::{Read, Write};
+    use std::io::Write;
     use std::process::{Command, Stdio};
     use std::thread;
     use std::time::Duration;

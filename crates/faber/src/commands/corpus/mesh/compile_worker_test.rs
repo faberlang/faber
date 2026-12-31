@@ -1,12 +1,18 @@
 use super::*;
+#[cfg(unix)]
 use crate::commands::corpus::mesh::protocol::{
     COORD_REGISTER_ROUTE, CompileCaseResponse, RegisterAck, RegisterRequest, Tier, WorkerKind,
 };
+#[cfg(unix)]
 use faber_leaf::{Arg, Reply};
+#[cfg(unix)]
 use std::path::Path;
+#[cfg(unix)]
 use std::thread;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 struct TestCoord {
     handle: i64,
     socket_path: PathBuf,
@@ -14,6 +20,7 @@ struct TestCoord {
     next_req_id: i64,
 }
 
+#[cfg(unix)]
 impl TestCoord {
     fn start(node_id: u16, socket_path: PathBuf) -> Self {
         let endpoint = format!("unix://{}", socket_path.display());
@@ -140,6 +147,7 @@ impl TestCoord {
     }
 }
 
+#[cfg(unix)]
 impl Drop for TestCoord {
     fn drop(&mut self) {
         drop(faber_leaf::serve(
@@ -149,10 +157,12 @@ impl Drop for TestCoord {
     }
 }
 
+#[cfg(unix)]
 fn map_get<'a>(m: &'a [(String, Reply)], k: &str) -> Option<&'a Reply> {
     m.iter().find(|(n, _)| n == k).map(|(_, v)| v)
 }
 
+#[cfg(unix)]
 fn map_str<'a>(m: &'a [(String, Reply)], k: &str) -> Option<&'a str> {
     match map_get(m, k) {
         Some(Reply::Str(s)) => Some(s.as_str()),
@@ -160,6 +170,7 @@ fn map_str<'a>(m: &'a [(String, Reply)], k: &str) -> Option<&'a str> {
     }
 }
 
+#[cfg(unix)]
 fn map_int(m: &[(String, Reply)], k: &str) -> Option<i64> {
     match map_get(m, k) {
         Some(Reply::Int(v)) => Some(*v),
@@ -167,6 +178,7 @@ fn map_int(m: &[(String, Reply)], k: &str) -> Option<i64> {
     }
 }
 
+#[cfg(unix)]
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -250,6 +262,7 @@ fn parse_args_validates_required_and_rejects_invalid_flags() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn sync_fch1_worker_registers_and_compiles_reference_fixture_twice_over_real_mesh() {
     init_runtime();
@@ -320,6 +333,7 @@ fn sync_fch1_worker_registers_and_compiles_reference_fixture_twice_over_real_mes
     assert_eq!(served, 2);
 }
 
+#[cfg(unix)]
 #[test]
 fn simulated_worker_disconnect_is_observable_by_coordinator() {
     let dir = tempfile::TempDir::new().unwrap();
@@ -370,6 +384,7 @@ fn simulated_worker_disconnect_is_observable_by_coordinator() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn sync_fch1_client_answers_ping_with_pong_and_exits_on_eof() {
     use faber_leaf::faber_channel_wire::protocol::{
@@ -450,6 +465,7 @@ fn sync_fch1_client_answers_ping_with_pong_and_exits_on_eof() {
     assert!(client.next_frame().unwrap().is_none(), "expected clean EOF");
 }
 
+#[cfg(unix)]
 #[test]
 fn run_client_loop_rejects_multithreaded_process_when_enforced() {
     let dir = tempfile::TempDir::new().unwrap();

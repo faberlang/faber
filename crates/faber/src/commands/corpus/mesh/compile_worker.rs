@@ -11,12 +11,17 @@ mod compile_worker_test;
 #[path = "compile_worker_wire.rs"]
 mod wire;
 
-use self::wire::{SyncMeshClient, arg_to_value, strip_unix_scheme, value_to_reply};
+use self::wire::strip_unix_scheme;
+#[cfg(unix)]
+use self::wire::{SyncMeshClient, arg_to_value, value_to_reply};
+#[cfg(unix)]
 use super::super::manifest;
+#[cfg(unix)]
 use super::compile_stage::{self, CompileStageConfig};
-use super::protocol::{
-    self, CompileCaseRequest, MAX_WIRE_PAYLOAD_BYTES, PROTOCOL_VERSION, RegisterRequest, WorkerKind,
-};
+use super::protocol::{self, MAX_WIRE_PAYLOAD_BYTES};
+#[cfg(unix)]
+use super::protocol::{CompileCaseRequest, PROTOCOL_VERSION, RegisterRequest, WorkerKind};
+#[cfg(unix)]
 use faber_leaf::faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, decode_value};
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -53,6 +58,7 @@ impl CompileWorkerConfig {
         Ok(())
     }
 
+    #[cfg(unix)]
     fn stage_config(&self) -> CompileStageConfig {
         let mut cfg = CompileStageConfig::new("cpu");
         cfg.library_home.clone_from(&self.library_home);
@@ -60,6 +66,7 @@ impl CompileWorkerConfig {
         cfg
     }
 
+    #[cfg(unix)]
     fn register_request(&self) -> RegisterRequest {
         RegisterRequest {
             protocol_version: PROTOCOL_VERSION,
@@ -176,6 +183,7 @@ fn run_worker(_cfg: &CompileWorkerConfig) -> Result<(), String> {
 }
 
 /// Initialize the embedded Norma bundle and CLIF runtime once per resident worker process.
+#[cfg(unix)]
 pub(super) fn init_runtime() {
     crate::library::install_stdlib_bundle();
     #[cfg(feature = "mir-clif")]
@@ -207,6 +215,7 @@ fn raise_stack_limit() {
 }
 
 /// Return `true` only when the current process has exactly one live OS thread.
+#[cfg(unix)]
 pub(super) fn is_single_threaded() -> bool {
     super::super::unified_targets::is_single_threaded()
 }

@@ -5,23 +5,32 @@
 //! Speaking `FCH1` directly over a blocking [`UnixStream`] keeps the process strictly
 //! single-threaded while interoperating natively with a `faber-leaf::mesh` coordinator node.
 
+#[cfg(unix)]
 use super::protocol::{COORD_REGISTER_ROUTE, RegisterAck, RegisterRequest};
+#[cfg(unix)]
 use faber_leaf::faber_channel_wire::protocol::{
     DEFAULT_TTL, FLAG_END_STREAM, FrameDecoder, FrameKind, RawFrame, Value, decode_value,
     encode_raw_frame, encode_value_vec,
 };
+#[cfg(unix)]
 use faber_leaf::faber_channel_wire::routing::{
     decode_dbd_summary, decode_endpoint_dbd, decode_lsa, encode_dbd_summary, encode_endpoint_dbd,
     encode_lsa,
 };
+#[cfg(unix)]
 use faber_leaf::{Arg, Reply};
+#[cfg(unix)]
 use std::collections::VecDeque;
+#[cfg(unix)]
 use std::io::{ErrorKind, Read, Write};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
+#[cfg(unix)]
 use std::path::Path;
+#[cfg(unix)]
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(unix)]
 const READ_BUF_BYTES: usize = 64 * 1024;
 
 /// Strip an optional `unix://` scheme prefix from a Unix-domain socket address.
@@ -30,6 +39,7 @@ pub(super) fn strip_unix_scheme(raw: &str) -> &str {
 }
 
 /// Convert a native [`Arg`] into a wire [`Value`] losslessly.
+#[cfg(unix)]
 pub(super) fn arg_to_value(arg: &Arg) -> Value {
     match arg {
         Arg::Nil => Value::Nil,
@@ -49,6 +59,7 @@ pub(super) fn arg_to_value(arg: &Arg) -> Value {
 }
 
 /// Convert a wire [`Value`] into a native [`Reply`] losslessly.
+#[cfg(unix)]
 pub(super) fn value_to_reply(val: Value) -> Reply {
     match val {
         Value::Nil => Reply::Nil,

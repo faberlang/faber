@@ -420,6 +420,7 @@ pub(super) fn run_oneshot(argv: &[String], cwd: &Path, timeout_ms: u64) -> Onesh
 
 #[cfg(not(unix))]
 pub(super) fn run_oneshot(argv: &[String], cwd: &Path, timeout_ms: u64) -> OneshotOutcome {
+    use std::io::Read;
     let Some((bin, args)) = argv.split_first() else {
         return OneshotOutcome::Error("empty argv".to_owned());
     };
