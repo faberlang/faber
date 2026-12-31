@@ -37,6 +37,7 @@ pub mod package {
 /// Run the `faber` command-line interface for the current process.
 pub fn run_cli() {
     install_prebuilt_clif_std();
+    faber_corpus::install_corpus_hooks();
     faber_cli_core::run_cli();
 }
 
@@ -47,6 +48,7 @@ where
     T: Into<std::ffi::OsString>,
 {
     install_prebuilt_clif_std();
+    faber_corpus::install_corpus_hooks();
     faber_cli_core::run_cli_with_args(args);
 }
 
@@ -58,5 +60,6 @@ where
     F: FnOnce(CliInvocation) -> bool,
 {
     install_prebuilt_clif_std();
+    faber_corpus::install_corpus_hooks();
     faber_cli_core::run_cli_with_args_filtered(args, allow)
 }

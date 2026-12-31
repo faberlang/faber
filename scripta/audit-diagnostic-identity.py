@@ -43,11 +43,11 @@ TEST_EXEMPT_RELS = {
     "crates/radix-semantic/src/passes/typecheck/queue_stack_test.rs",
     "crates/radix-semantic/src/passes/typecheck/list_operator_test.rs",
     "crates/radix-semantic/src/passes/typecheck/tensor_permute_locale_test.rs",
-    "crates/faber-cli-core/src/diagnostic_explain_test.rs",
-    "crates/faber-cli-core/src/explain_test.rs",
-    "crates/faber-cli-core/src/reference_test.rs",
-    "crates/faber-cli-core/src/reference_parse_test.rs",
-    "crates/faber-cli-core/src/package_text_contract_test.rs",
+    "crates/faber-package/src/diagnostic_explain_test.rs",
+    "crates/faber-explain/src/explain_test.rs",
+    "crates/faber-explain/src/reference_test.rs",
+    "crates/faber-explain/src/reference_parse_test.rs",
+    "crates/faber-package/src/package_text_contract_test.rs",
 }
 
 TEST_COMPACT_PATTERNS = [

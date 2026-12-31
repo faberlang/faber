@@ -22,8 +22,8 @@
 2676 crates/faber-device-runtime/src/device/session_residency.rs
 2151 crates/faber-device-runtime/src/device/span_plan.rs
 2220 crates/faber-leaf/src/http.rs
-3594 crates/faber-cli-core/src/commands/corpus.rs
-2739 crates/faber-cli-core/src/commands/corpus/external.rs
+3594 crates/faber-corpus/src/lib.rs
+2739 crates/faber-corpus/src/external.rs
 2978 crates/faber-cli-core/src/commands/emitter_package.rs
 # Updated for Phase 3 --cluster-mesh RunArgs wiring
 4001 crates/faber-cli-core/src/commands/emitter_plugin.rs
@@ -35,10 +35,10 @@
 3017 crates/faber-cli-core/src/commands/update.rs
 # Updated for Phase 3 --cluster-mesh topology pass-through
 2441 crates/faber-cli-core/src/device_cli/clif_device.rs
-2188 crates/faber-cli-core/src/package/clif_device_cells.rs
-2744 crates/faber-cli-core/src/package/clif_device_lift.rs
-2465 crates/faber-cli-core/src/package/cmd.rs
-2686 crates/faber-cli-core/src/package/release_registry.rs
+2188 crates/faber-package/src/package/clif_device_cells.rs
+2744 crates/faber-package/src/package/clif_device_lift.rs
+2465 crates/faber-package/src/package/cmd.rs
+2686 crates/faber-package/src/package/release_registry.rs
 2036 crates/radix-air-bridge/src/same_shape_transform_proof.rs
 2010 crates/radix-air-bridge/src/to_mir.rs
 2185 crates/radix-air-nodes/src/nodes.rs

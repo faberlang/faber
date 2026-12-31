@@ -668,6 +668,7 @@ dependencies = [
  "clap",
  "faber-cli-core",
  "faber-clif-std",
+ "faber-corpus",
  "faber-emitter-protocol",
  "faber-host-clif",
  "faber-leaf",
@@ -748,15 +749,14 @@ dependencies = [
  "faber-compiler-host",
  "faber-device-runtime",
  "faber-emitter-protocol",
+ "faber-explain",
  "faber-gen-agent",
- "faber-host-clif",
  "faber-leaf",
+ "faber-package",
  "faber-stdlib-bundle",
  "flate2",
  "handroll",
  "libc",
- "objc",
- "object 0.39.1",
  "postcard",
  "proba",
  "radix",
@@ -768,7 +768,6 @@ dependencies = [
  "radix-kir-lower",
  "radix-lexer",
  "radix-lir",
- "radix-locale",
  "radix-lsp",
  "radix-mcp",
  "radix-mir",
@@ -790,7 +789,6 @@ dependencies = [
  "tar",
  "tempfile",
  "toml",
- "wasmparser 0.261.0",
  "zip",
 ]
 
@@ -842,6 +840,39 @@ dependencies = [
  "ring",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "faber-corpus"
+version = "1.46.0"
+dependencies = [
+ "clap",
+ "faber-cli-core",
+ "faber-cluster-runtime",
+ "faber-device-runtime",
+ "faber-emitter-protocol",
+ "faber-explain",
+ "faber-leaf",
+ "faber-package",
+ "handroll",
+ "libc",
+ "objc",
+ "object 0.39.1",
+ "postcard",
+ "radix",
+ "radix-hir-fhir",
+ "radix-kir",
+ "radix-kir-lower",
+ "radix-lir",
+ "radix-mir",
+ "radix-mir-clif",
+ "radix-mir-values",
+ "radix-program",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "wasmparser 0.261.0",
 ]
 
 [[package]]
@@ -1130,6 +1161,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "faber-explain"
+version = "1.46.0"
+dependencies = [
+ "faber-package",
+ "flate2",
+ "postcard",
+ "radix",
+ "radix-locale",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "faber-gen-agent"
 version = "0.1.0"
 dependencies = [
@@ -1263,6 +1309,50 @@ version = "1.42.0"
 dependencies = [
  "faber-gen-norma",
  "radix-lir",
+]
+
+[[package]]
+name = "faber-package"
+version = "1.46.0"
+dependencies = [
+ "clap",
+ "faber-emitter-protocol",
+ "faber-host-clif",
+ "faber-leaf",
+ "faber-stdlib-bundle",
+ "flate2",
+ "handroll",
+ "libc",
+ "postcard",
+ "proba",
+ "radix",
+ "radix-codegen-shared",
+ "radix-hir",
+ "radix-hir-fhir",
+ "radix-kir",
+ "radix-kir-lower",
+ "radix-lexer",
+ "radix-lir",
+ "radix-locale",
+ "radix-mir",
+ "radix-mir-clif",
+ "radix-mir-fmir",
+ "radix-mir-lower",
+ "radix-mir-values",
+ "radix-parser",
+ "radix-program",
+ "radix-runtime-contract",
+ "radix-semantic",
+ "radix-sexp",
+ "radix-target",
+ "radix-types",
+ "semver",
+ "serde",
+ "serde_json",
+ "tar",
+ "tempfile",
+ "toml",
+ "zip",
 ]
 
 [[package]]

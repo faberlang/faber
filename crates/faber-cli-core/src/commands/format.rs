@@ -584,7 +584,7 @@ pub(super) fn convert_single_doc(
 }
 
 #[cfg(feature = "hir-faber")]
-pub(crate) fn convert_single_doc_with_pack(
+pub fn convert_single_doc_with_pack(
     path: &Path,
     to: &str,
     from: Option<&str>,
@@ -814,7 +814,7 @@ pub(crate) fn format_single_doc_with_style(
 }
 
 #[cfg(not(feature = "hir-faber"))]
-pub(crate) fn convert_single_doc_with_pack(
+pub fn convert_single_doc_with_pack(
     _path: &Path,
     _to: &str,
     _from: Option<&str>,

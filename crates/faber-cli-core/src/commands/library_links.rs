@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use faber_cli::package::{local_install, release_registry};
 
 #[derive(clap::Args, Debug)]
-pub(crate) struct InstallArgs {
+pub struct InstallArgs {
     /// Local package directory, scoped `@owner/package[@ver]`, or GitHub package spec.
     spec: Option<String>,
     /// Replace a managed package of the same identity from the same source.
@@ -30,13 +30,13 @@ pub(crate) struct InstallArgs {
 }
 
 #[derive(clap::Args, Debug)]
-pub(crate) struct UpdateArgs {
+pub struct UpdateArgs {
     /// Package or plugin name; omit to update all managed installations.
     name: Option<String>,
 }
 
 #[derive(clap::Args, Debug)]
-pub(crate) struct RemoveArgs {
+pub struct RemoveArgs {
     /// Package or plugin name to remove.
     name: String,
 }

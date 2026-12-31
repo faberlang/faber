@@ -33,7 +33,7 @@ use radix::services::EmitCommand;
 /// retry without constructing an emit request. The slice and optional name must remain alive
 /// until the retry completes; the view owns no analyzed state.
 #[derive(Clone, Copy)]
-pub(super) struct PackageAnalysisRetry<'a> {
+pub struct PackageAnalysisRetry<'a> {
     /// Input arguments; only the first is considered. Empty, stdin, directory, and non-`.fab`
     /// candidates cannot trigger the retry.
     pub input: &'a [String],
@@ -437,7 +437,7 @@ pub(super) fn compile_regular_single_file_emit(
 /// default root discovery. A development checkout can use its workspace locale root; an installed
 /// binary without that root can still resolve frontmatter via the loader. Compiler input services
 /// copy the locale root/loader from this base, not its target or other configuration.
-pub(super) fn emit_locale_base() -> radix::module::driver::Config {
+pub fn emit_locale_base() -> radix::module::driver::Config {
     faber_cli::package::product_locale_base()
 }
 
@@ -649,7 +649,7 @@ pub(super) fn retry_single_file_via_package_analysis(
     retry_single_file_via_package_analysis_with_base(retry, code_pack, single_file, None)
 }
 
-pub(super) fn retry_single_file_via_package_analysis_with_base(
+pub fn retry_single_file_via_package_analysis_with_base(
     retry: PackageAnalysisRetry<'_>,
     code_pack: Option<&radix::module::locale::LocalePack>,
     single_file: radix::CompileResult,

@@ -39,7 +39,6 @@ mod check_perf_lints_test;
 #[path = "check_test.rs"]
 mod check_test;
 mod convert;
-pub(super) mod corpus;
 mod cost;
 #[cfg(test)]
 #[path = "cost_test.rs"]
@@ -53,7 +52,8 @@ mod doctor;
 #[cfg(test)]
 #[path = "doctor_test.rs"]
 mod doctor_test;
-mod emit;
+#[doc(hidden)]
+pub mod emit;
 mod emit_air;
 mod emit_hir;
 #[cfg(test)]
@@ -69,7 +69,8 @@ mod emitter_package;
 pub(crate) mod emitter_plugin;
 mod experimental_bfab;
 mod explain;
-pub(crate) mod format;
+#[doc(hidden)]
+pub mod format;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "format_blank_lines_test.rs"]
 mod format_blank_lines_test;
@@ -111,7 +112,8 @@ mod init_test;
 mod ir_cache_clif;
 #[cfg(feature = "hir-fhir")]
 mod ir_cache_comptime;
-mod ir_cache_driver;
+#[doc(hidden)]
+pub mod ir_cache_driver;
 mod ir_cache_llvm_fragments;
 #[cfg(test)]
 #[path = "ir_cache_llvm_fragments_test.rs"]
@@ -204,9 +206,9 @@ use faber_cli::input_shape::{
 use faber_cli::package;
 use radix::services::{BuildCommand, CheckCommand, DiagnosticMode, EmitCommand};
 
+use crate::corpus_hook::run_cmd_corpus as cmd_corpus;
 use check_library::cmd_check_library;
 use convert::cmd_convert;
-use corpus::cmd_corpus;
 use cost::cmd_cost;
 use doc::cmd_doc;
 use doctor::cmd_doctor;
@@ -229,7 +231,7 @@ use update::{cmd_uninstall, cmd_update, cmd_versions};
 /// Materializing the embedded fallback writes the complete runtime cache table, so this helper is
 /// deliberately called from admitted command paths rather than before dispatch. The command owns
 /// the policy decision; commands that do not need standalone import lookup pass `false`.
-fn configure_embedded_library_fallback_if_needed(needed: bool) {
+pub fn configure_embedded_library_fallback_if_needed(needed: bool) {
     if needed {
         faber_cli::library::configure_embedded_library_home_if_unset();
     }
@@ -2387,7 +2389,7 @@ fn cmd_check_file(
 
 /// Emit an embedded corpus entry (single file or package directory) to stdout
 /// using the standard `faber emit` target-gate and compilation pipeline.
-pub(super) fn emit_corpus_target(
+pub fn emit_corpus_target(
     target: crate::cli::FaberCliTarget,
     input_path: &std::path::Path,
     locale: Option<String>,
