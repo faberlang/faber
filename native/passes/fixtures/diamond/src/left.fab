@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./base"
+
+@ public
+fn left_val() → signed {
+    return base.target() + 100
+}

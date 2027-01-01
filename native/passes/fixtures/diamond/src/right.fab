@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./base"
+
+@ public
+fn right_val() → signed {
+    return base.base_control() + 200
+}

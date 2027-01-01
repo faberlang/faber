@@ -6,9 +6,11 @@ locale = "en"
 # (`cli` and `protocol`).
 
 import from "faber:console"
+import from "faber:fs"
 import from "faber:hir/envelope"
 import from "faber:json" let json_codec
 import from "faber:pass/cli"
+import from "faber:pass/package_transport" let pkg_transport
 import from "faber:pass/protocol" let pass_proto
 import from "faber:pass/scalar_return" let sr
 import from "faber:sexp"
@@ -35,8 +37,11 @@ fn check_cli() → void {
 
     let cli.CliOptions xform ← cli.parse_args(["transform", "-o", "out.hir", "-"]) ⊥ cli.CliOptions {}
     assert xform.command ≡ "transform"
+    assert ¬ cli.is_package_mode(xform)
     assert cli.uses_stdin(xform)
     assert ¬ cli.uses_stdout(xform)
+    let cli.CliOptions pkg_xform ← cli.parse_args(["transform", "--package", "in", "--out-dir", "out"]) ⊥ cli.CliOptions {}
+    assert cli.is_package_mode(pkg_xform)
     assert parse_err(["emit"]) ≢ ""
 }
 
@@ -100,10 +105,36 @@ fn check_scalar_return() → void {
     }
 }
 
+fn check_package_transport() → void {
+    let string root ← fs.create_temp_dir("", "norma-pass-pkg-") ⊥ ""
+    assert root ≢ ""
+    let string in_dir ← fs.join([root, "in"])
+    let string out_dir ← fs.join([root, "out"])
+    fs.create_dir(in_dir) ⊥ pass
+    let string body ← minimal_hir_body(envelope.schema_version(), envelope.shape_hash())
+    let string manifest ← «{"version":1,"manifest":"faber.toml","entry":"src/main.fab","modules":[{"source":"src/main.fab","segments":["main"],"document":"module-0.fab","imports":[],"providers":[],"kind":"module"}],"device":null}»
+    fs.write_file(fs.join([in_dir, "package.json"]), manifest) ⊥ pass
+    fs.write_file(fs.join([in_dir, "module-0.fab"]), "+++ sexp hir\n§\n"(body)) ⊥ pass
+
+    do {
+        let pkg_transport.LoadedHirPackage loaded ← pkg_transport.load_hir_package(in_dir)
+        assert loaded.modules.length() ≡ 1
+        pkg_transport.emit_hir_package(out_dir, loaded)
+    }
+    catch err {
+        let _ ? ← err
+        assert false
+    }
+
+    assert fs.exists(fs.join([out_dir, "package.json"]))
+    fs.remove_tree(root) ⊥ pass
+}
+
 main {
     check_cli()
     check_protocol()
     check_scalar_return()
+    check_package_transport()
     console.out ⇇ "ok\n"
 }
 

@@ -4,12 +4,14 @@ locale = "en"
 +++ faber
 # Reference external HIR identity pass (`faber-pass-identity`).
 #
-# First proof of the Protocol v1 external HIR pass contract (`docs/design/hir-passes.md`):
-# advertises `capabilities` dynamically from `faber:hir/envelope`, validates single-unit
-# `+++ sexp hir` documents on `transform`, and returns accepted HIR documents unchanged.
+# Protocol v1/D2 external HIR pass (`docs/design/hir-passes.md`): advertises
+# `capabilities` dynamically from `faber:hir/envelope` (`supports_package: true`),
+# validates single-unit `+++ sexp hir` documents or D2 package directories on
+# `transform`, and returns accepted HIR documents/packages unchanged.
 
 import from "faber:console"
 import from "faber:pass/cli" let pass_cli
+import from "faber:pass/package_transport" let pkg_transport
 import from "faber:pass/protocol" let pass_proto
 import from "faber:process"
 
@@ -21,13 +23,19 @@ const string PASS_DESCRIPTION = "Pure-Faber reference HIR identity pass"
 @ public
 fn identity_capabilities() → pass_proto.PassCapabilities {
     let pass_proto.PassHirContract contract ← pass_proto.current_hir_contract()
-    return pass_proto.PassCapabilities { name ← PASS_NAME, description ← PASS_DESCRIPTION, supports_package ← false, deterministic ← true, cacheable ← true, input ← contract, output ← contract }
+    return pass_proto.PassCapabilities { name ← PASS_NAME, description ← PASS_DESCRIPTION, supports_package ← true, deterministic ← true, cacheable ← true, input ← contract, output ← contract }
 }
 
 @ public
 fn transform_unit_bytes(list<b8> raw) → list<b8> ⇥ pass_proto.PassRefusal {
     let _ ? ← pass_proto.validate_hir_unit_bytes(raw)
     return raw
+}
+
+@ public
+fn transform_package_dir(string input_dir, string out_dir) → void ⇥ pass_proto.PassRefusal {
+    let pkg_transport.LoadedHirPackage loaded ← pkg_transport.load_hir_package(input_dir)
+    pkg_transport.emit_hir_package(out_dir, loaded)
 }
 
 fn fail_and_exit(signed status, string category, string issue, string shape, string message) → void {
@@ -44,7 +52,22 @@ fn run_capabilities() → void {
     }
 }
 
+fn run_package_transform(pass_cli.CliOptions opts) → void {
+    do {
+        transform_package_dir(opts.package_dir, opts.out_dir)
+    }
+    catch err {
+        pass_proto.write_refusal_record(PASS_NAME, err.refusal)
+        process.exit_process(err.status)
+    }
+}
+
 fn run_transform(pass_cli.CliOptions opts) → void {
+    if pass_cli.is_package_mode(opts) {
+        run_package_transform(opts)
+        return
+    }
+
     mut list<b8> raw ← empty
 
     do {
@@ -93,6 +116,7 @@ main {
 
 +++ faber test
 import from "./main" let identity
+import from "faber:fs"
 import from "faber:hir/envelope"
 import from "faber:json" let json_codec
 import from "faber:pass/protocol" let pass_proto
@@ -126,7 +150,7 @@ describe "faber-pass-identity capabilities" {
         assert value.get(root, "protocol_version") ↦ signed ⊥ -1 ≡ 1
         assert value.get(root, "role") ↦ string ⊥ "" ≡ "pass"
         assert value.get(root, "name") ↦ string ⊥ "" ≡ "identity"
-        assert ¬ (value.get(root, "supports_package") ↦ bool ⊥ true)
+        assert value.get(root, "supports_package") ↦ bool ⊥ false
         assert value.get(root, "deterministic") ↦ bool ⊥ false
         assert value.get(root, "cacheable") ↦ bool ⊥ false
 
@@ -166,5 +190,59 @@ describe "faber-pass-identity transform" {
         assert transform_outcome("+++ sexp hir\n§\n"(minimal_hir_body(current, "9999999999999999999")) ↦ list<b8>) ≡ "refused:65:unsupported_hir_shape"
         assert transform_outcome("+++ sexp hir\n(artifact (header\n" ↦ list<b8>) ≡ "refused:65:malformed_hir_artifact"
         assert transform_outcome("+++ sexp hir\n(not-an-artifact (header 1 2))\n" ↦ list<b8>) ≡ "refused:65:malformed_hir_artifact"
+    }
+}
+
+fn package_outcome(string in_dir, string out_dir) → string {
+    do {
+        identity.transform_package_dir(in_dir, out_dir)
+        return "ok"
+    }
+    catch err {
+        return "refused:§:§"(err.status, err.refusal.code)
+    }
+}
+
+describe "faber-pass-identity package transform" {
+    test "carries valid multi-module package and manifest across unchanged" {
+        let string root ← fs.create_temp_dir("", "pass-id-pkg-") ⊥ ""
+        assert root ≢ ""
+        let string in_dir ← fs.join([root, "in"])
+        let string out_dir ← fs.join([root, "out"])
+        fs.create_dir(in_dir) ⊥ pass
+        let string body ← minimal_hir_body(envelope.schema_version(), envelope.shape_hash())
+        let string doc0 ← "+++ sexp hir\n§\n"(body)
+        let string doc1 ← «+++ toml↵locale = "en"↵↵+++ sexp hir↵§↵»(body)
+        let string manifest ← «{"version":1,"manifest":"faber.toml","entry":"src/main.fab","modules":[{"source":"src/helper.fab","segments":["helper"],"document":"module-0.fab","imports":[],"providers":[],"kind":"module"},{"source":"src/main.fab","segments":["main"],"document":"module-1.fab","imports":[{"binding":"helper","source":"src/helper.fab"}],"providers":[],"kind":"module"}],"device":null}»
+        fs.write_file(fs.join([in_dir, "package.json"]), manifest) ⊥ pass
+        fs.write_file(fs.join([in_dir, "module-0.fab"]), doc0) ⊥ pass
+        fs.write_file(fs.join([in_dir, "module-1.fab"]), doc1) ⊥ pass
+
+        assert package_outcome(in_dir, out_dir) ≡ "ok"
+        assert (fs.read_file<string>(fs.join([out_dir, "package.json"])) ⊥ "") ≡ manifest
+        assert (fs.read_file<string>(fs.join([out_dir, "module-0.fab"])) ⊥ "") ≡ doc0
+        assert (fs.read_file<string>(fs.join([out_dir, "module-1.fab"])) ⊥ "") ≡ doc1
+        assert (fs.list_dir(out_dir) ⊥ []).length() ≡ 3
+        fs.remove_tree(root) ⊥ pass
+    }
+
+    test "refuses missing module and invalid HIR module in package mode" {
+        let string root ← fs.create_temp_dir("", "pass-id-pkg-err-") ⊥ ""
+        assert root ≢ ""
+        let string in_dir ← fs.join([root, "in"])
+        let string out_dir ← fs.join([root, "out"])
+        fs.create_dir(in_dir) ⊥ pass
+        let string manifest ← «{"version":1,"manifest":"faber.toml","entry":"src/main.fab","modules":[{"source":"src/helper.fab","segments":["helper"],"document":"module-0.fab","imports":[],"providers":[],"kind":"module"},{"source":"src/main.fab","segments":["main"],"document":"module-1.fab","imports":[{"binding":"helper","source":"src/helper.fab"}],"providers":[],"kind":"module"}],"device":null}»
+        let string body ← minimal_hir_body(envelope.schema_version(), envelope.shape_hash())
+        fs.write_file(fs.join([in_dir, "package.json"]), manifest) ⊥ pass
+        fs.write_file(fs.join([in_dir, "module-0.fab"]), "+++ sexp hir\n§\n"(body)) ⊥ pass
+
+        assert package_outcome(in_dir, out_dir) ≡ "refused:66:missing_input_file"
+        assert ¬ fs.exists(fs.join([out_dir, "package.json"]))
+
+        fs.write_file(fs.join([in_dir, "module-1.fab"]), "+++ sexp hir\n(not-an-artifact (header 1 2))\n") ⊥ pass
+        assert package_outcome(in_dir, out_dir) ≡ "refused:65:malformed_hir_artifact"
+        assert ¬ fs.exists(fs.join([out_dir, "package.json"]))
+        fs.remove_tree(root) ⊥ pass
     }
 }

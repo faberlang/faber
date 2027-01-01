@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./helper"
+
+fn entry_control() → signed {
+    return 1
+}
+
+main {
+    let signed total ← helper.target() + helper.control() + entry_control()
+    assert total ≻ 0
+}
