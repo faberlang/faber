@@ -193,6 +193,9 @@ use radix_kir::{
 };
 use std::collections::HashMap;
 
+#[path = "grid_reduce_rows.rs"]
+mod rows;
+pub(crate) use rows::build_rows;
 #[path = "grid_ordered_group.rs"]
 mod ordered_group;
 #[path = "grid_virtual_grouped.rs"]
@@ -814,7 +817,7 @@ fn is_arg(op: FoldOp) -> bool {
     matches!(op, FoldOp::ArgMax | FoldOp::ArgMin)
 }
 
-fn check(spec: &GridReduceSpec) -> Result<(), LowerError> {
+pub(crate) fn check(spec: &GridReduceSpec) -> Result<(), LowerError> {
     if spec.virtual_domain.is_some() {
         return Err(LowerError::NotYet {
             recipe: "virtual-domain grid reduction",
@@ -2900,6 +2903,17 @@ fn bind_grouped_term_captures(kernel: &mut KernelBuilder, spec: &GridReduceSpec)
     }
 }
 
+/// Shared chunk size for staged and contiguous-row grouped sums.
+fn grouped_block(count: Size, groups: u64) -> Size {
+    Size::Max(
+        Box::new(Size::lit(crate::scan::BLOCK)),
+        Box::new(Size::DivCeil(
+            Box::new(Size::Mul(Box::new(count), Box::new(Size::lit(groups)))),
+            Box::new(Size::lit(crate::scan::SUMMARY_SLOTS)),
+        )),
+    )
+}
+
 /// A grouped grid reduction (sum, product or float extremum): every bucket folds its own
 /// elements.
 ///
@@ -2933,7 +2947,7 @@ fn build_grouped(
     target: &Target,
     tier: KernelTier,
 ) -> Result<Program, LowerError> {
-    use crate::scan::{BLOCK, SUMMARY_SLOTS, coordinates, group_bucket};
+    use crate::scan::{coordinates, group_bucket};
     let shape = |reason| LowerError::Shape {
         reason,
         class: crate::RefusalClass::Impossible,
@@ -3043,16 +3057,7 @@ fn build_grouped(
     };
     let identity = || initial.clone();
     let count = spec.count.clone();
-    let block = Size::Max(
-        Box::new(Size::lit(BLOCK)),
-        Box::new(Size::DivCeil(
-            Box::new(Size::Mul(
-                Box::new(count.clone()),
-                Box::new(Size::lit(groups)),
-            )),
-            Box::new(Size::lit(SUMMARY_SLOTS)),
-        )),
-    );
+    let block = grouped_block(count.clone(), groups);
     let chunks = Size::DivCeil(Box::new(count.clone()), Box::new(block.clone()));
     let slots = Size::Mul(Box::new(chunks.clone()), Box::new(Size::lit(groups)));
     let staged = StageSpan::First {

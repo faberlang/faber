@@ -2393,11 +2393,28 @@ pub fn lower_grid_kernel(
             ));
         }
     }
-    let program = build(
-        &grid_spec(name, operands, elems, determinism, target)?,
-        target,
-        tier,
-    )?;
+    let spec = grid_spec(name, operands, elems, determinism, target)?;
+    if operands.retained_prefix.is_some() && operands.virtual_domain.is_none() {
+        crate::grid_reduce::check(&spec)?;
+    }
+    let rows = if matches!(
+        target.kind,
+        radix_kir::TargetKind::Cranelift | radix_kir::TargetKind::Metal
+    ) && !operands.cpu_only_group_copy
+        && !operands.cpu_only_group_key
+        && operands.virtual_domain.is_none()
+    {
+        operands
+            .retained_prefix
+            .as_ref()
+            .and_then(|prefix| crate::grid_reduce::build_rows(&spec, prefix, target, tier))
+    } else {
+        None
+    };
+    let program = match rows {
+        Some(program) => program,
+        None => build(&spec, target, tier)?,
+    };
     Ok(vec![precondition::prepend_preconditions(
         program,
         &operands.preconditions,

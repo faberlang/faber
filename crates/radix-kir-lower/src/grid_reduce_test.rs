@@ -13,6 +13,16 @@ use radix_kir::{
     Determinism, Expr, FoldOp, FoldOrder, KernelTier, ScalarType, Size, Target, VarId,
 };
 
+#[test]
+fn few_wide_rows_keep_parallel_chunks_on_metal_only() {
+    let metal = Target::metal();
+    assert!(super::rows::prefer_chunks(&metal, 1, 65536));
+    assert!(super::rows::prefer_chunks(&metal, 31, 4096));
+    assert!(!super::rows::prefer_chunks(&metal, 32, 4096));
+    assert!(!super::rows::prefer_chunks(&metal, 31, 4095));
+    assert!(!super::rows::prefer_chunks(&Target::cranelift(), 1, 65536));
+}
+
 fn spec(op: FoldOp, elem: ScalarType) -> GridReduceSpec {
     GridReduceSpec {
         virtual_domain: None,
