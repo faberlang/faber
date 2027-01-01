@@ -1,10 +1,11 @@
 use super::{
-    CallbackToken, DnsSdProvider, DnsServiceErrorType, DnsServiceFlags, DnsServiceQueryRecordReply,
-    DnsServiceRef, K_DNS_SERVICE_CLASS_IN, K_DNS_SERVICE_ERR_ALREADY_REGISTERED,
-    K_DNS_SERVICE_ERR_BAD_FLAGS, K_DNS_SERVICE_ERR_BAD_INTERFACE_INDEX,
-    K_DNS_SERVICE_ERR_BAD_PARAM, K_DNS_SERVICE_ERR_BAD_REFERENCE, K_DNS_SERVICE_ERR_BAD_STATE,
-    K_DNS_SERVICE_ERR_INVALID, K_DNS_SERVICE_ERR_NAME_CONFLICT, K_DNS_SERVICE_ERR_NO_ERROR,
-    K_DNS_SERVICE_ERR_NO_MEMORY, K_DNS_SERVICE_ERR_NO_SUCH_NAME, K_DNS_SERVICE_ERR_NO_SUCH_RECORD,
+    CallbackToken, DnsSdProvider, DnsServiceBrowseReply, DnsServiceErrorType, DnsServiceFlags,
+    DnsServiceQueryRecordReply, DnsServiceRef, DnsServiceResolveReply, K_DNS_SERVICE_CLASS_IN,
+    K_DNS_SERVICE_ERR_ALREADY_REGISTERED, K_DNS_SERVICE_ERR_BAD_FLAGS,
+    K_DNS_SERVICE_ERR_BAD_INTERFACE_INDEX, K_DNS_SERVICE_ERR_BAD_PARAM,
+    K_DNS_SERVICE_ERR_BAD_REFERENCE, K_DNS_SERVICE_ERR_BAD_STATE, K_DNS_SERVICE_ERR_INVALID,
+    K_DNS_SERVICE_ERR_NAME_CONFLICT, K_DNS_SERVICE_ERR_NO_ERROR, K_DNS_SERVICE_ERR_NO_MEMORY,
+    K_DNS_SERVICE_ERR_NO_SUCH_NAME, K_DNS_SERVICE_ERR_NO_SUCH_RECORD,
     K_DNS_SERVICE_ERR_NOT_INITIALIZED, K_DNS_SERVICE_ERR_SERVICE_NOT_RUNNING,
     K_DNS_SERVICE_ERR_TIMEOUT, K_DNS_SERVICE_ERR_UNKNOWN, K_DNS_SERVICE_ERR_UNSUPPORTED,
     K_DNS_SERVICE_TYPE_A, MAX_TIMEOUT_MS, ObservationQueue, RawServiceRef, ServiceFd,
@@ -163,6 +164,37 @@ impl DnsSdProvider for FakeDnsSdProvider {
         Err(super::LeafError::unavailable(
             route,
             "query_record not configured in base fake provider",
+        ))
+    }
+
+    fn browse(
+        &self,
+        route: &'static str,
+        _interface_index: u32,
+        _regtype: &CStr,
+        _domain: &CStr,
+        _callback: DnsServiceBrowseReply,
+        _context: *mut c_void,
+    ) -> Result<RawServiceRef, super::LeafError> {
+        Err(super::LeafError::unavailable(
+            route,
+            "browse not configured in base fake provider",
+        ))
+    }
+
+    fn resolve(
+        &self,
+        route: &'static str,
+        _interface_index: u32,
+        _name: &CStr,
+        _regtype: &CStr,
+        _domain: &CStr,
+        _callback: DnsServiceResolveReply,
+        _context: *mut c_void,
+    ) -> Result<RawServiceRef, super::LeafError> {
+        Err(super::LeafError::unavailable(
+            route,
+            "resolve not configured in base fake provider",
         ))
     }
 
@@ -358,6 +390,65 @@ unsafe extern "C" fn dummy_query_callback(
 ) {
 }
 
+unsafe extern "C" fn dummy_browse(
+    sd_ref: *mut DnsServiceRef,
+    _flags: DnsServiceFlags,
+    _interface_index: u32,
+    _regtype: *const c_char,
+    _domain: *const c_char,
+    _callback: DnsServiceBrowseReply,
+    _context: *mut c_void,
+) -> DnsServiceErrorType {
+    // SAFETY: Caller passes a valid non-null out-pointer `sd_ref`.
+    unsafe {
+        *sd_ref = 0x3010 as DnsServiceRef;
+    }
+    K_DNS_SERVICE_ERR_NO_ERROR
+}
+
+unsafe extern "C" fn dummy_browse_callback(
+    _sd_ref: DnsServiceRef,
+    _flags: DnsServiceFlags,
+    _interface_index: u32,
+    _error_code: DnsServiceErrorType,
+    _service_name: *const c_char,
+    _regtype: *const c_char,
+    _reply_domain: *const c_char,
+    _context: *mut c_void,
+) {
+}
+
+unsafe extern "C" fn dummy_resolve(
+    sd_ref: *mut DnsServiceRef,
+    _flags: DnsServiceFlags,
+    _interface_index: u32,
+    _name: *const c_char,
+    _regtype: *const c_char,
+    _domain: *const c_char,
+    _callback: DnsServiceResolveReply,
+    _context: *mut c_void,
+) -> DnsServiceErrorType {
+    // SAFETY: Caller passes a valid non-null out-pointer `sd_ref`.
+    unsafe {
+        *sd_ref = 0x3020 as DnsServiceRef;
+    }
+    K_DNS_SERVICE_ERR_NO_ERROR
+}
+
+unsafe extern "C" fn dummy_resolve_callback(
+    _sd_ref: DnsServiceRef,
+    _flags: DnsServiceFlags,
+    _interface_index: u32,
+    _error_code: DnsServiceErrorType,
+    _fullname: *const c_char,
+    _hosttarget: *const c_char,
+    _port: u16,
+    _txt_len: u16,
+    _txt_record: *const u8,
+    _context: *mut c_void,
+) {
+}
+
 unsafe extern "C" fn dummy_sock_fd(_sd_ref: DnsServiceRef) -> c_int {
     7
 }
@@ -373,6 +464,8 @@ fn unavailable_provider_missing_symbols_and_error_mapping() {
     let _guard = crate::test_support::handle_table_guard();
     let required = [
         "DNSServiceQueryRecord",
+        "DNSServiceBrowse",
+        "DNSServiceResolve",
         "DNSServiceRefSockFD",
         "DNSServiceProcessResult",
         "DNSServiceRefDeallocate",
@@ -387,6 +480,8 @@ fn unavailable_provider_missing_symbols_and_error_mapping() {
                 }
                 match name {
                     "DNSServiceQueryRecord" => Some(dummy_query_record as *const c_void),
+                    "DNSServiceBrowse" => Some(dummy_browse as *const c_void),
+                    "DNSServiceResolve" => Some(dummy_resolve as *const c_void),
                     "DNSServiceRefSockFD" => Some(dummy_sock_fd as *const c_void),
                     "DNSServiceProcessResult" => Some(dummy_process_result as *const c_void),
                     "DNSServiceRefDeallocate" => Some(dummy_deallocate as *const c_void),
@@ -405,6 +500,8 @@ fn unavailable_provider_missing_symbols_and_error_mapping() {
     let table = unsafe {
         resolve_dns_sd_table(TEST_ROUTE, |sym| match sym.to_str().expect("utf8") {
             "DNSServiceQueryRecord" => Some(dummy_query_record as *const c_void),
+            "DNSServiceBrowse" => Some(dummy_browse as *const c_void),
+            "DNSServiceResolve" => Some(dummy_resolve as *const c_void),
             "DNSServiceRefSockFD" => Some(dummy_sock_fd as *const c_void),
             "DNSServiceProcessResult" => Some(dummy_process_result as *const c_void),
             "DNSServiceRefDeallocate" => Some(dummy_deallocate as *const c_void),
@@ -425,6 +522,31 @@ fn unavailable_provider_missing_symbols_and_error_mapping() {
         .expect("query_record");
     assert_eq!(query_ref.as_ptr() as usize, 0x3000);
     table.deallocate(query_ref);
+    let browse_ref = table
+        .browse(
+            TEST_ROUTE,
+            1,
+            c"_http._tcp",
+            c"local.",
+            dummy_browse_callback,
+            std::ptr::null_mut(),
+        )
+        .expect("browse");
+    assert_eq!(browse_ref.as_ptr() as usize, 0x3010);
+    table.deallocate(browse_ref);
+    let resolve_ref = table
+        .resolve(
+            TEST_ROUTE,
+            1,
+            c"My Service",
+            c"_http._tcp",
+            c"local.",
+            dummy_resolve_callback,
+            std::ptr::null_mut(),
+        )
+        .expect("resolve");
+    assert_eq!(resolve_ref.as_ptr() as usize, 0x3020);
+    table.deallocate(resolve_ref);
     let fake_ref = RawServiceRef::new(0x2000 as DnsServiceRef).expect("non-null");
     assert_eq!(table.sock_fd(TEST_ROUTE, &fake_ref).expect("fd"), 7);
     table

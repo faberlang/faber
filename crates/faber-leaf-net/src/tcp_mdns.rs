@@ -13,10 +13,13 @@
 #[path = "tcp_mdns_test.rs"]
 mod tests;
 
+#[path = "tcp_mdns/browse.rs"]
+pub mod browse;
 #[path = "tcp_mdns/host.rs"]
 pub mod host;
 
 use crate::error::{LeafError, LeafErrorKind};
+use crate::value::{Arg, Reply};
 use std::any::{Any, TypeId};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::CStr;
@@ -44,6 +47,32 @@ pub type DnsServiceQueryRecordReply = unsafe extern "C" fn(
     rdlen: u16,
     rdata: *const c_void,
     ttl: u32,
+    context: *mut c_void,
+);
+
+/// `DNSServiceBrowseReply` callback signature from `dns_sd.h`.
+pub type DnsServiceBrowseReply = unsafe extern "C" fn(
+    sd_ref: DnsServiceRef,
+    flags: DnsServiceFlags,
+    interface_index: u32,
+    error_code: DnsServiceErrorType,
+    service_name: *const std::os::raw::c_char,
+    regtype: *const std::os::raw::c_char,
+    reply_domain: *const std::os::raw::c_char,
+    context: *mut c_void,
+);
+
+/// `DNSServiceResolveReply` callback signature from `dns_sd.h`.
+pub type DnsServiceResolveReply = unsafe extern "C" fn(
+    sd_ref: DnsServiceRef,
+    flags: DnsServiceFlags,
+    interface_index: u32,
+    error_code: DnsServiceErrorType,
+    fullname: *const std::os::raw::c_char,
+    hosttarget: *const std::os::raw::c_char,
+    port: u16,
+    txt_len: u16,
+    txt_record: *const u8,
     context: *mut c_void,
 );
 
@@ -201,6 +230,39 @@ pub trait DnsSdProvider: Send + Sync {
         context: *mut c_void,
     ) -> Result<RawServiceRef, LeafError>;
 
+    /// Open a `DNSServiceBrowse` operation on `interface_index` for `(regtype, domain)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LeafError`] when the daemon rejects the browse or returns a null handle.
+    #[allow(clippy::too_many_arguments)]
+    fn browse(
+        &self,
+        route: &'static str,
+        interface_index: u32,
+        regtype: &CStr,
+        domain: &CStr,
+        callback: DnsServiceBrowseReply,
+        context: *mut c_void,
+    ) -> Result<RawServiceRef, LeafError>;
+
+    /// Open a `DNSServiceResolve` operation on `interface_index` for `(name, regtype, domain)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LeafError`] when the daemon rejects the resolve or returns a null handle.
+    #[allow(clippy::too_many_arguments)]
+    fn resolve(
+        &self,
+        route: &'static str,
+        interface_index: u32,
+        name: &CStr,
+        regtype: &CStr,
+        domain: &CStr,
+        callback: DnsServiceResolveReply,
+        context: *mut c_void,
+    ) -> Result<RawServiceRef, LeafError>;
+
     /// Return the underlying socket descriptor for `sd_ref` without taking ownership.
     ///
     /// # Errors
@@ -231,6 +293,27 @@ pub struct DnsSdApiTable {
         rrtype: u16,
         rrclass: u16,
         callback: DnsServiceQueryRecordReply,
+        context: *mut c_void,
+    ) -> DnsServiceErrorType,
+    /// `DNSServiceBrowse`
+    pub browse: unsafe extern "C" fn(
+        sd_ref: *mut DnsServiceRef,
+        flags: DnsServiceFlags,
+        interface_index: u32,
+        regtype: *const std::os::raw::c_char,
+        domain: *const std::os::raw::c_char,
+        callback: DnsServiceBrowseReply,
+        context: *mut c_void,
+    ) -> DnsServiceErrorType,
+    /// `DNSServiceResolve`
+    pub resolve: unsafe extern "C" fn(
+        sd_ref: *mut DnsServiceRef,
+        flags: DnsServiceFlags,
+        interface_index: u32,
+        name: *const std::os::raw::c_char,
+        regtype: *const std::os::raw::c_char,
+        domain: *const std::os::raw::c_char,
+        callback: DnsServiceResolveReply,
         context: *mut c_void,
     ) -> DnsServiceErrorType,
     /// `DNSServiceRefSockFD`
@@ -284,6 +367,75 @@ impl DnsSdProvider for DnsSdApiTable {
             .ok_or_else(|| LeafError::unavailable(route, "DNSServiceQueryRecord returned null ref"))
     }
 
+    fn browse(
+        &self,
+        route: &'static str,
+        interface_index: u32,
+        regtype: &CStr,
+        domain: &CStr,
+        callback: DnsServiceBrowseReply,
+        context: *mut c_void,
+    ) -> Result<RawServiceRef, LeafError> {
+        let mut sd_ref: DnsServiceRef = std::ptr::null_mut();
+        // SAFETY: `sd_ref` is a valid out-pointer, `regtype` and `domain` are NUL-terminated for
+        // the call, and `callback` / `context` remain valid until `deallocate` completes.
+        let err = unsafe {
+            (self.browse)(
+                &raw mut sd_ref,
+                0,
+                interface_index,
+                regtype.as_ptr(),
+                domain.as_ptr(),
+                callback,
+                context,
+            )
+        };
+        if err != K_DNS_SERVICE_ERR_NO_ERROR {
+            if let Some(raw) = RawServiceRef::new(sd_ref) {
+                self.deallocate(raw);
+            }
+            return Err(map_dns_sd_error(route, err));
+        }
+        RawServiceRef::new(sd_ref)
+            .ok_or_else(|| LeafError::unavailable(route, "DNSServiceBrowse returned null ref"))
+    }
+
+    fn resolve(
+        &self,
+        route: &'static str,
+        interface_index: u32,
+        name: &CStr,
+        regtype: &CStr,
+        domain: &CStr,
+        callback: DnsServiceResolveReply,
+        context: *mut c_void,
+    ) -> Result<RawServiceRef, LeafError> {
+        let mut sd_ref: DnsServiceRef = std::ptr::null_mut();
+        // SAFETY: `sd_ref` is a valid out-pointer, `name`, `regtype`, and `domain` are
+        // NUL-terminated for the call, and `callback` / `context` remain valid until `deallocate`
+        // completes.
+        let err = unsafe {
+            (self.resolve)(
+                &raw mut sd_ref,
+                0,
+                interface_index,
+                name.as_ptr(),
+                regtype.as_ptr(),
+                domain.as_ptr(),
+                callback,
+                context,
+            )
+        };
+        if err != K_DNS_SERVICE_ERR_NO_ERROR {
+            if let Some(raw) = RawServiceRef::new(sd_ref) {
+                self.deallocate(raw);
+            }
+            return Err(map_dns_sd_error(route, err));
+        }
+        RawServiceRef::new(sd_ref)
+            .ok_or_else(|| LeafError::unavailable(route, "DNSServiceResolve returned null ref"))
+    }
+
     fn sock_fd(&self, route: &'static str, sd_ref: &RawServiceRef) -> Result<ServiceFd, LeafError> {
         // SAFETY: `sd_ref` is a live single-owner `DNSServiceRef` for the duration of this call.
         let fd = unsafe { (self.sock_fd)(sd_ref.as_ptr()) };
@@ -323,8 +475,9 @@ impl DnsSdProvider for DnsSdApiTable {
 /// # Safety
 ///
 /// Any non-null pointer returned by `lookup` for `"DNSServiceQueryRecord"`,
-/// `"DNSServiceRefSockFD"`, `"DNSServiceProcessResult"`, or `"DNSServiceRefDeallocate"` must match
-/// the exact `dns_sd.h` C ABI function signature and remain valid for the process lifetime.
+/// `"DNSServiceBrowse"`, `"DNSServiceResolve"`, `"DNSServiceRefSockFD"`,
+/// `"DNSServiceProcessResult"`, or `"DNSServiceRefDeallocate"` must match the exact `dns_sd.h`
+/// C ABI function signature and remain valid for the process lifetime.
 pub unsafe fn resolve_dns_sd_table<F>(
     route: &'static str,
     mut lookup: F,
@@ -337,6 +490,12 @@ where
         .ok_or_else(|| {
             LeafError::unavailable(route, "missing dns_sd symbol DNSServiceQueryRecord")
         })?;
+    let browse_ptr = lookup(c"DNSServiceBrowse")
+        .filter(|ptr| !ptr.is_null())
+        .ok_or_else(|| LeafError::unavailable(route, "missing dns_sd symbol DNSServiceBrowse"))?;
+    let resolve_ptr = lookup(c"DNSServiceResolve")
+        .filter(|ptr| !ptr.is_null())
+        .ok_or_else(|| LeafError::unavailable(route, "missing dns_sd symbol DNSServiceResolve"))?;
     let sock_ptr = lookup(c"DNSServiceRefSockFD")
         .filter(|ptr| !ptr.is_null())
         .ok_or_else(|| {
@@ -369,6 +528,31 @@ where
                     *mut c_void,
                 ) -> DnsServiceErrorType,
             >(query_ptr),
+            browse: std::mem::transmute::<
+                *const c_void,
+                unsafe extern "C" fn(
+                    *mut DnsServiceRef,
+                    DnsServiceFlags,
+                    u32,
+                    *const std::os::raw::c_char,
+                    *const std::os::raw::c_char,
+                    DnsServiceBrowseReply,
+                    *mut c_void,
+                ) -> DnsServiceErrorType,
+            >(browse_ptr),
+            resolve: std::mem::transmute::<
+                *const c_void,
+                unsafe extern "C" fn(
+                    *mut DnsServiceRef,
+                    DnsServiceFlags,
+                    u32,
+                    *const std::os::raw::c_char,
+                    *const std::os::raw::c_char,
+                    *const std::os::raw::c_char,
+                    DnsServiceResolveReply,
+                    *mut c_void,
+                ) -> DnsServiceErrorType,
+            >(resolve_ptr),
             sock_fd: std::mem::transmute::<
                 *const c_void,
                 unsafe extern "C" fn(DnsServiceRef) -> c_int,
@@ -387,8 +571,8 @@ where
 #[cfg(target_os = "macos")]
 mod platform_provider {
     use super::{
-        DnsSdApiTable, DnsSdProvider, DnsServiceErrorType, DnsServiceFlags,
-        DnsServiceQueryRecordReply, DnsServiceRef,
+        DnsSdApiTable, DnsSdProvider, DnsServiceBrowseReply, DnsServiceErrorType, DnsServiceFlags,
+        DnsServiceQueryRecordReply, DnsServiceRef, DnsServiceResolveReply,
     };
     use crate::error::LeafError;
     use std::os::raw::{c_char, c_int, c_void};
@@ -405,6 +589,25 @@ mod platform_provider {
             callback: DnsServiceQueryRecordReply,
             context: *mut c_void,
         ) -> DnsServiceErrorType;
+        fn DNSServiceBrowse(
+            sd_ref: *mut DnsServiceRef,
+            flags: DnsServiceFlags,
+            interface_index: u32,
+            regtype: *const c_char,
+            domain: *const c_char,
+            callback: DnsServiceBrowseReply,
+            context: *mut c_void,
+        ) -> DnsServiceErrorType;
+        fn DNSServiceResolve(
+            sd_ref: *mut DnsServiceRef,
+            flags: DnsServiceFlags,
+            interface_index: u32,
+            name: *const c_char,
+            regtype: *const c_char,
+            domain: *const c_char,
+            callback: DnsServiceResolveReply,
+            context: *mut c_void,
+        ) -> DnsServiceErrorType;
         fn DNSServiceRefSockFD(sd_ref: DnsServiceRef) -> c_int;
         fn DNSServiceProcessResult(sd_ref: DnsServiceRef) -> DnsServiceErrorType;
         fn DNSServiceRefDeallocate(sd_ref: DnsServiceRef);
@@ -413,6 +616,8 @@ mod platform_provider {
     pub(super) fn load_system(_route: &'static str) -> Result<Arc<dyn DnsSdProvider>, LeafError> {
         Ok(Arc::new(DnsSdApiTable {
             query_record: DNSServiceQueryRecord,
+            browse: DNSServiceBrowse,
+            resolve: DNSServiceResolve,
             sock_fd: DNSServiceRefSockFD,
             process_result: DNSServiceProcessResult,
             deallocate: DNSServiceRefDeallocate,
@@ -1361,6 +1566,18 @@ pub fn close_handle(id: i64) {
         let owned = entry.closeable.close_and_take_owned();
         drop(owned);
     }
+}
+
+/// Serve `caelum:mdns_close(id)` idempotently across all mDNS handle types.
+///
+/// # Errors
+///
+/// Returns [`LeafErrorKind::InvalidArgument`] when `id` is missing or not an integer.
+pub fn close_route(args: &[Arg]) -> Result<Reply, LeafError> {
+    const ROUTE: &str = "caelum:mdns_close";
+    let id = super::expect_int(ROUTE, args, 0, "id")?;
+    close_handle(id);
+    Ok(Reply::Unit)
 }
 
 /// Return a weak generational [`CallbackToken`] for a live handle `id`, if present.

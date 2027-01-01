@@ -3,11 +3,12 @@ use super::{
     resolve_host_with_provider_and_drop_hooks, validate_local_hostname,
 };
 use crate::tcp::mdns::{
-    DnsSdProvider, DnsServiceErrorType, DnsServiceFlags, DnsServiceQueryRecordReply, DnsServiceRef,
-    K_DNS_SERVICE_CLASS_IN, K_DNS_SERVICE_ERR_NO_ERROR, K_DNS_SERVICE_ERR_NO_SUCH_NAME,
-    K_DNS_SERVICE_ERR_NO_SUCH_RECORD, K_DNS_SERVICE_ERR_SERVICE_NOT_RUNNING,
-    K_DNS_SERVICE_FLAGS_ADD, K_DNS_SERVICE_FLAGS_MORE_COMING, K_DNS_SERVICE_TYPE_A,
-    K_DNS_SERVICE_TYPE_AAAA, MAX_TIMEOUT_MS, RawServiceRef, ServiceFd, system_load_count,
+    DnsSdProvider, DnsServiceBrowseReply, DnsServiceErrorType, DnsServiceFlags,
+    DnsServiceQueryRecordReply, DnsServiceRef, DnsServiceResolveReply, K_DNS_SERVICE_CLASS_IN,
+    K_DNS_SERVICE_ERR_NO_ERROR, K_DNS_SERVICE_ERR_NO_SUCH_NAME, K_DNS_SERVICE_ERR_NO_SUCH_RECORD,
+    K_DNS_SERVICE_ERR_SERVICE_NOT_RUNNING, K_DNS_SERVICE_FLAGS_ADD,
+    K_DNS_SERVICE_FLAGS_MORE_COMING, K_DNS_SERVICE_TYPE_A, K_DNS_SERVICE_TYPE_AAAA, MAX_TIMEOUT_MS,
+    RawServiceRef, ServiceFd, system_load_count,
 };
 use crate::{Arg, LeafError, LeafErrorKind, Reply};
 use std::collections::HashMap;
@@ -234,6 +235,37 @@ impl DnsSdProvider for FakeHostProvider {
             },
         );
         Ok(RawServiceRef::new(key as DnsServiceRef).expect("non-null fake ref"))
+    }
+
+    fn browse(
+        &self,
+        route: &'static str,
+        _interface_index: u32,
+        _regtype: &CStr,
+        _domain: &CStr,
+        _callback: DnsServiceBrowseReply,
+        _context: *mut c_void,
+    ) -> Result<RawServiceRef, LeafError> {
+        Err(LeafError::unavailable(
+            route,
+            "browse not configured in fake host provider",
+        ))
+    }
+
+    fn resolve(
+        &self,
+        route: &'static str,
+        _interface_index: u32,
+        _name: &CStr,
+        _regtype: &CStr,
+        _domain: &CStr,
+        _callback: DnsServiceResolveReply,
+        _context: *mut c_void,
+    ) -> Result<RawServiceRef, LeafError> {
+        Err(LeafError::unavailable(
+            route,
+            "resolve not configured in fake host provider",
+        ))
     }
 
     fn sock_fd(&self, route: &'static str, sd_ref: &RawServiceRef) -> Result<ServiceFd, LeafError> {

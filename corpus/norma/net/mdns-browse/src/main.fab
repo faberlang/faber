@@ -1,0 +1,121 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:fault"
+
+import from "norma:net/mdns"
+
+# mdns-browse: validation and lifecycle boundary for caelum:mdns_browse/next/close/resolve.
+fn assert_invalid(fault.IoFault err) → void {
+    mut bool rejected ← false
+
+    match err {
+        case fault.InvalidArgument let ? then rejected ← true
+        default then assert false panic "expected fault.InvalidArgument"
+    }
+
+    assert rejected
+}
+
+fn assert_closed(fault.IoFault err) → void {
+    mut bool closed ← false
+
+    match err {
+        case fault.Closed let ? then closed ← true
+        default then assert false panic "expected fault.Closed"
+    }
+
+    assert closed
+}
+
+fn expect_invalid_browse(string service_type, signed interface_index) → void {
+    mut bool failed ← false
+
+    do {
+        let mdns.Browser ? ← mdns.browse(service_type, interface_index)
+        assert false panic "expected InvalidArgument rejection"
+    }
+    catch err {
+        assert_invalid(err)
+        failed ← true
+    }
+
+    assert failed
+}
+
+fn expect_invalid_resolve(string instance, string service_type, signed interface_index, signed timeout_ms) → void {
+    mut bool failed ← false
+
+    do {
+        let mdns.ResolvedService ? ← mdns.resolve_service(instance, service_type, interface_index, timeout_ms)
+        assert false panic "expected InvalidArgument rejection"
+    }
+    catch err {
+        assert_invalid(err)
+        failed ← true
+    }
+
+    assert failed
+}
+
+main {
+    let mdns.BrowseEvent ev ← mdns.BrowseEvent { kind ← "added", interface_index ← 1, instance ← "My Printer.v2 (Lab)", service_type ← "_ipp._tcp", domain ← "local." }
+    assert ev.kind ≡ "added"
+    assert ev.instance ≡ "My Printer.v2 (Lab)"
+    assert ev.service_type ≡ "_ipp._tcp"
+    assert ev.domain ≡ "local."
+
+    let mdns.TxtEntry txt_bin ← mdns.TxtEntry { key ← "bin", value ← |ff 00 ab|, has_value ← true, raw ← |62 69 6e 3d ff 00 ab| }
+    let mdns.TxtEntry txt_flag ← mdns.TxtEntry { key ← "flag", value ← empty, has_value ← false, raw ← |66 6c 61 67| }
+    assert txt_bin.value ≡ |ff 00 ab|
+    assert txt_bin.has_value
+    assert ¬ txt_flag.has_value
+
+    let mdns.ResolvedService resolved ← mdns.ResolvedService { instance ← "My Printer.v2 (Lab)", service_type ← "_ipp._tcp", domain ← "local.", interface_index ← 1, host ← "lab-printer.local.", port ← 631, txt ← [txt_bin, txt_flag] }
+    assert resolved.host ≡ "lab-printer.local."
+    assert resolved.port ≡ 631
+    assert resolved.txt.length() ≡ 2
+
+    for from ["_services._dns-sd._udp", "_http._tcp,_sub", "http._tcp", "_http._sctp", "_a--b._tcp", "_123._tcp"] let bad_svc {
+        expect_invalid_browse(bad_svc, 1)
+        expect_invalid_resolve("Printer", bad_svc, 1, 50)
+    }
+
+    expect_invalid_browse("_http._tcp", 0)
+    expect_invalid_browse("_http._tcp", -1)
+
+    let string long_instance ← "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    expect_invalid_resolve("", "_http._tcp", 1, 50)
+    expect_invalid_resolve(long_instance, "_http._tcp", 1, 50)
+    expect_invalid_resolve("bad\nname", "_http._tcp", 1, 50)
+    expect_invalid_resolve("Printer", "_http._tcp", 0, 50)
+    expect_invalid_resolve("Printer", "_http._tcp", -1, 50)
+    expect_invalid_resolve("Printer", "_http._tcp", 1, -5)
+
+    let mdns.Browser browser ← mdns.Browser { id ← 0 }
+    mut bool saw_closed ← false
+
+    do {
+        let mdns.BrowseEvent ? ← browser.next(10)
+        assert false panic "expected fault.Closed"
+    }
+    catch err {
+        assert_closed(err)
+        saw_closed ← true
+    }
+
+    assert saw_closed
+    browser.close()
+    browser.close()
+
+    console.out ⇇ "§\n"("mdns-browse-ok")
+}
+
++++ text stdout
+mdns-browse-ok

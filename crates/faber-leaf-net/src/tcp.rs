@@ -151,6 +151,10 @@ pub(crate) const ROUTES: &[&str] = &[
     "caelum:udp_set_timeout",
     "caelum:udp_set_broadcast",
     "caelum:mdns_host",
+    "caelum:mdns_browse",
+    "caelum:mdns_next",
+    "caelum:mdns_close",
+    "caelum:mdns_resolve",
 ];
 
 /// Whether `route` is an exact, case-sensitive registered TCP name; opens no socket.
@@ -230,6 +234,10 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
         "caelum:udp_set_timeout" => udp::set_timeout(args),
         "caelum:udp_set_broadcast" => udp::set_broadcast(args),
         "caelum:mdns_host" => mdns::host::resolve_host_route(args),
+        "caelum:mdns_browse" => mdns::browse::browse_route(args),
+        "caelum:mdns_next" => mdns::browse::next_route(args),
+        "caelum:mdns_close" => mdns::close_route(args),
+        "caelum:mdns_resolve" => mdns::browse::resolve_service_route(args),
         _ => return None,
     };
     Some(result)
