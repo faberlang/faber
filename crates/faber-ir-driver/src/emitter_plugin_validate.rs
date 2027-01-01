@@ -19,7 +19,7 @@ pub(super) fn refuse_not_yet(shape: &str, message: &str) -> ! {
     exit_with(faber_cli::exit_status::UNAVAILABLE)
 }
 
-pub(super) fn validate_emit_args(target: &str, args: &crate::cli::EmitArgs) {
+pub(crate) fn validate_emit_args(target: &str, args: &crate::cli::EmitArgs) {
     if args.hir_format.is_some() {
         refuse(
             "`--hir-format` is supported only for `emit --target hir` and is not negotiated by \

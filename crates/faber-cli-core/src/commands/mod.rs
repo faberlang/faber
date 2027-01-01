@@ -53,7 +53,7 @@ mod doctor;
 mod doctor_test;
 #[doc(hidden)]
 pub use faber_ir_driver::emit;
-use faber_ir_driver::{emit_air, emit_hir, emit_lir, experimental_bfab};
+use faber_ir_driver::{emit_air, emit_hir, emit_lir, experimental_bfab, pass_emit};
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "emit_test.rs"]
 mod emit_test;
@@ -892,6 +892,9 @@ fn dispatch(command: Command) {
         Command::Debug(args) => dispatch_debug_command(args.command),
         Command::Ir(args) => ir_export::cmd_ir(&args),
         Command::Emit(args) => {
+            if !args.passes.is_empty() {
+                pass_emit::dispatch_pass_emit(&args);
+            }
             if args.asm
                 && !matches!(
                     emitter_plugin::canonical_external_target(&args.target),

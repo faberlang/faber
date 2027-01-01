@@ -3367,7 +3367,7 @@ pub fn is_builtin_target(name: &str) -> bool {
 }
 
 #[path = "emitter_plugin_validate.rs"]
-mod validate;
+pub(super) mod validate;
 
 use validate::refuse;
 
