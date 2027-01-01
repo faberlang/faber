@@ -917,6 +917,9 @@ impl<'a> Lexer<'a> {
             // Modifier letters normalize into identifiers; intercept before NFKC.
             '⊺' => return self.emit_token(TokenKind::Transpose, start),
             'ⅈ' => return self.emit_token(TokenKind::Imaginary, start),
+            '⁻' | '⁰' | '¹' | '²' | '³' | '⁴' | '⁵' | '⁶' | '⁷' | '⁸' | '⁹' => {
+                return self.scan_superscript_int(start, c);
+            }
             'ᵗ' | '⊤' => {
                 self.emit_error_with_args(
                     DiagnosticId::HomoglyphDidYouMean,
@@ -1294,7 +1297,8 @@ impl<'a> Lexer<'a> {
             | TokenKind::RBracket
             | TokenKind::RBrace
             | TokenKind::Transpose
-            | TokenKind::Imaginary => true,
+            | TokenKind::Imaginary
+            | TokenKind::SuperscriptInt { .. } => true,
             _ => false,
         }
     }
@@ -1596,6 +1600,62 @@ impl<'a> Lexer<'a> {
     }
 
     // =========================================================================
+    // SUPERSCRIPT INTEGER EXPONENT SCANNER
+    // =========================================================================
+
+    /// Scan a contiguous superscript integer exponent (`⁻? [⁰¹²³⁴⁵⁶⁷⁸⁹]+`).
+    ///
+    /// Consumes the entire contiguous run of superscript digits and minus signs
+    /// so malformed sequences (`⁻`, `⁻⁻²`, `²⁻³`) and values exceeding `u64::MAX`
+    /// report exact full-token spans. ASCII caret (`^`) is never accepted here.
+    fn scan_superscript_int(&mut self, start: u32, first: char) {
+        let negative = first == '⁻';
+        let mut value: u64 = 0;
+        let mut saw_digit = false;
+        let mut malformed = false;
+        let mut overflow = false;
+
+        if let Some(digit) = superscript_digit_value(first) {
+            value = digit;
+            saw_digit = true;
+        }
+
+        while let Some(c) = self.cursor.peek() {
+            if let Some(digit) = superscript_digit_value(c) {
+                self.cursor.advance();
+                saw_digit = true;
+                match value.checked_mul(10).and_then(|v| v.checked_add(digit)) {
+                    Some(next) => value = next,
+                    None => overflow = true,
+                }
+            } else if c == '⁻' {
+                self.cursor.advance();
+                malformed = true;
+            } else {
+                break;
+            }
+        }
+
+        if malformed || !saw_digit {
+            self.emit_id_error(
+                DiagnosticId::InvalidSuperscriptExponent,
+                LexErrorKind::NumberInvalid,
+                start,
+            );
+            self.emit_token(TokenKind::Error, start);
+        } else if overflow {
+            self.emit_id_error(
+                DiagnosticId::SuperscriptExponentOverflow,
+                LexErrorKind::NumberInvalid,
+                start,
+            );
+            self.emit_token(TokenKind::Error, start);
+        } else {
+            self.emit_token(TokenKind::SuperscriptInt { negative, value }, start);
+        }
+    }
+
+    // =========================================================================
     // IDENTIFIER AND KEYWORD SCANNER
     // =========================================================================
 
@@ -1824,6 +1884,23 @@ fn is_ident_start(c: char) -> bool {
 /// Return whether a character can continue a Faber identifier.
 fn is_ident_continue(c: char) -> bool {
     (unicode_ident::is_xid_continue(c) && c != '·') || c == '_'
+}
+
+/// Map a Unicode superscript decimal digit (`⁰`–`⁹`) to its numeric value.
+const fn superscript_digit_value(c: char) -> Option<u64> {
+    match c {
+        '⁰' => Some(0),
+        '¹' => Some(1),
+        '²' => Some(2),
+        '³' => Some(3),
+        '⁴' => Some(4),
+        '⁵' => Some(5),
+        '⁶' => Some(6),
+        '⁷' => Some(7),
+        '⁸' => Some(8),
+        '⁹' => Some(9),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

@@ -995,6 +995,10 @@ MATH_WORD ::=
 @status capture-pending
 NUMBER ::=
 
+# scan.rs scan_superscript_int; optional leading superscript minus '⁻' (U+207B) followed by one or more superscript digits '⁰'..'⁹' (U+2070, U+00B9, U+00B2, U+00B3, U+2074..U+2079); TokenKind::SuperscriptInt { negative, value }; malformed runs ('⁻', '⁻⁻²', '²⁻³') report E2062 and values exceeding u64::MAX report E2063; no ASCII caret ('^') spelling
+@status capture-pending
+SUPERSCRIPT_INT ::=
+
 # not a distinct lexer token; TokenKind::Integer (so at most u64::MAX; a BigInteger here is a parse error) used as magnitudo capacity in type position, as the count of a `proba` modifier (`temporis`, `repete`, `fragilis`; a float is `test_modifier_integer`), and as a function's `exitus` code (no fraction/exponent)
 @status capture-pending
 NATURAL ::=
@@ -2043,9 +2047,11 @@ via_clause            := NO_NEWLINE 'via' NO_NEWLINE IDENTIFIER
 # `⇥` only ever names an error type; it never carries a value.
 inline_default    := '⊥' unary_expr
 
-call_expr          := primary (call_suffix | member_suffix | transpose_suffix | imaginary_suffix | optional_suffix | non_null_suffix)*
+call_expr          := primary (call_suffix | member_suffix | superscript_power_suffix | transpose_suffix | imaginary_suffix | optional_suffix | non_null_suffix)*
 call_suffix    := call_type_args? '(' argument_list ')'
 member_suffix  := '.' IDENTIFIER | '[' expression ']'
+# Postfix superscript integer power (e.g. `x²`, `r⁻¹`, `evolve¹⁰`); sugar for the `power` intrinsic.
+superscript_power_suffix := SUPERSCRIPT_INT
 # Postfix tensor transpose (U+22BA), swapping the last two axes; sugar for the `transpose` intrinsic.
 transpose_suffix := '⊺'
 imaginary_suffix := 'ⅈ'

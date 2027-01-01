@@ -8933,6 +8933,14 @@ help = "include expressionem spatii corporis in `{{ ... }}`, ut in `∑ t ∈ Te
 message = "operationes vivae expressionum `{spatium}` summae et producti dependentium nondum sustinentur"
 help = "utere vinculis dependentibus tantum in declarationibus et annotationibus typorum donec demissio effecta sit"
 
+[diagnostics.E2062]
+message = "exponens superscribus invalidus"
+help = "scribe signum minus superscribum `⁻` ad libitum et deinde unam vel plures cifras superscribas (`⁰`–`⁹`)"
+
+[diagnostics.E2063]
+message = "exponens superscribus modum numeri integri sustentati excedit"
+help = "utere exponente superscribo minore aut `.power(n)` cum valore computato voca"
+
 [diagnostics.E2008]
 message = "typus exitus invalidus `{ty}` pro methodo `{spatium}` `{method}`"
 help = "redde typum valoris concretum ut `{magnitudo}`, integrum, fractum, bivalens, aut textum"

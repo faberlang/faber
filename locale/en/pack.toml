@@ -9249,6 +9249,14 @@ help = "wrap the body space expression in `{{ ... }}`, as in `∑ t ∈ Team {{ 
 message = "live operations on dependent sum and product `{spatium}` expressions are not yet supported"
 help = "use dependent binders only in declarations and type annotations until lowering is implemented"
 
+[diagnostics.E2062]
+message = "invalid superscript exponent"
+help = "write an optional superscript minus `⁻` followed by one or more superscript digits (`⁰`–`⁹`)"
+
+[diagnostics.E2063]
+message = "superscript exponent exceeds the supported integer range"
+help = "use a smaller superscript exponent or call `.power(n)` with a computed value"
+
 [diagnostics.E2008]
 message = "invalid result type `{ty}` for `{spatium}` method `{method}`"
 help = "return a concrete value type such as `{magnitudo}`, an integer, float, boolean, or text type"

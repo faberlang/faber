@@ -142,7 +142,7 @@ impl crate::FaberCodegen<'_> {
         writer.write(")");
     }
 
-    /// Recover authored glyph method calls (`⊔`/`⊓`, `⊂`/`⊆`/`⊃`/`⊇`, `⌊⌋`/`⌈⌉`/`⌊⌉`, `∜`, `√`/`∛`, `sin`, `⊺`).
+    /// Recover authored glyph method calls (`⊔`/`⊓`, `⊂`/`⊆`/`⊃`/`⊇`, `x²`/`r⁻¹`, `⌊⌋`/`⌈⌉`/`⌊⌉`, `∜`, `√`/`∛`, `sin`, `⊺`).
     fn try_write_glyph_method_call<S: KeywordSurface>(
         &self,
         expr: &HirExpression,
@@ -184,6 +184,21 @@ impl crate::FaberCodegen<'_> {
             self.write_expr_prec_env(receiver, 5, env, writer);
             writer.write(op);
             self.write_expr_prec_env(&args[0].expr, 5, env, writer);
+            return true;
+        }
+        if is_glyph
+            && let Some((negative, value)) = self.superscript_power_exponent(name, type_args, args)
+        {
+            // Parenthesize chained superscript powers (`(x²)³`) so emitting two
+            // adjacent superscript tokens never collapses into one multi-digit exponent (`x²³`).
+            if self.is_superscript_power_call(receiver) {
+                writer.write("(");
+                self.write_expr_env(receiver, env, writer);
+                writer.write(")");
+            } else {
+                self.write_expr_prec_env(receiver, 13, env, writer);
+            }
+            write_superscript_exponent(negative, value, writer);
             return true;
         }
         if !args.is_empty() {
@@ -721,6 +736,62 @@ impl crate::FaberCodegen<'_> {
             "supseteq" => Some(" ⊇ "),
             _ => None,
         }
+    }
+
+    /// Extract `(negative, magnitude)` when a `GLYPH`-marked `MethodCall` represents a
+    /// superscript integer power (`x²`, `x⁰`, `x⁻¹²`).
+    ///
+    /// On float/decimal receivers, typechecking converts integer literal exponents into
+    /// `FloatText` carrying exact integer digit text (e.g. `"2"`), so both `Int` and
+    /// integer-spelled `FloatText` are accepted here while `GLYPH` ensures explicit
+    /// `.power(2)` / `.power(2.0)` calls stay in method form.
+    fn superscript_power_exponent(
+        &self,
+        name: Symbol,
+        type_args: &[TypeId],
+        args: &[HirCallArg],
+    ) -> Option<(bool, u64)> {
+        if !type_args.is_empty() || self.interner.resolve(name) != "power" || args.len() != 1 {
+            return None;
+        }
+        let arg = &args[0];
+        if arg.name.is_some() || arg.spread || arg.marker.is_some() {
+            return None;
+        }
+        let expr = strip_store_wrappers(&arg.expr);
+        if let HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) = &expr.kind {
+            return self
+                .superscript_power_magnitude(inner)
+                .map(|value| (true, value));
+        }
+        self.superscript_power_magnitude(expr)
+            .map(|value| (false, value))
+    }
+
+    /// Parse an unsigned integer magnitude from an `Int` literal or an integer-spelled
+    /// `FloatText` literal produced by float/decimal literal coercion.
+    fn superscript_power_magnitude(&self, expr: &HirExpression) -> Option<u64> {
+        match &strip_store_wrappers(expr).kind {
+            HirExpressionKind::Literal(radix_hir::HirLiteral::Int(value)) => Some(*value),
+            HirExpressionKind::Literal(radix_hir::HirLiteral::FloatText { text, .. }) => {
+                self.interner.resolve(*text).parse::<u64>().ok()
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `expr` (after stripping implicit wrappers) itself formats as a superscript power.
+    fn is_superscript_power_call(&self, expr: &HirExpression) -> bool {
+        let inner = strip_store_wrappers(expr);
+        let HirExpressionKind::MethodCall(_, name, type_args, args, _) = &inner.kind else {
+            return false;
+        };
+        self.presentation
+            .expr_surface
+            .has_flag(inner.id, ExprWitnessFlags::GLYPH)
+            && self
+                .superscript_power_exponent(*name, type_args, args)
+                .is_some()
     }
 
     /// The glyph delimiters of a rounding twin (`floor`, `ceiling`, `round`).
@@ -1364,6 +1435,30 @@ fn strip_store_wrappers(mut value: &HirExpression) -> &HirExpression {
             HirExpressionKind::Widen { operand, .. } => value = operand,
             _ => return value,
         }
+    }
+}
+
+/// Write a signed/unsigned `u64` integer as Unicode superscript glyphs (`⁻`, `⁰`–`⁹`).
+fn write_superscript_exponent(negative: bool, value: u64, writer: &mut CodeWriter) {
+    if negative {
+        writer.write("⁻");
+    }
+    for ch in value.to_string().chars() {
+        let sup = match ch {
+            '0' => '⁰',
+            '1' => '¹',
+            '2' => '²',
+            '3' => '³',
+            '4' => '⁴',
+            '5' => '⁵',
+            '6' => '⁶',
+            '7' => '⁷',
+            '8' => '⁸',
+            '9' => '⁹',
+            _ => continue,
+        };
+        let mut buf = [0u8; 4];
+        writer.write(sup.encode_utf8(&mut buf));
     }
 }
 

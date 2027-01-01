@@ -95,6 +95,13 @@ const GLYPH_TRANSPOSE_MARKER: &str = "__faber_glyph_transpose";
 /// the authored ` ⅈ` glyph instead of the marker.
 const GLYPH_IMAGINARY_MARKER: &str = "__faber_glyph_imaginary";
 
+/// The parser's private method name for postfix superscript integer powers
+/// (`x²`, `r⁻¹`, `evolve¹⁰`). Lowering rewrites it directly to the canonical
+/// `power` intrinsic name and records `HirExprMarkKind::Glyph` so typechecking
+/// and every downstream backend see `.power(n)` while Faber re-emission restores
+/// the authored superscript spelling.
+const GLYPH_POWER_MARKER: &str = "__faber_glyph_power";
+
 /// Prefix of the private method name a rounding glyph lowers to; the canonical
 /// twin (`pavimentum`, `tectum`, `rotunda`) rides after the colon. The private
 /// marker spelling lets typecheck reject an ineligible operand (a tensor) by
@@ -1666,7 +1673,14 @@ impl Lowerer<'_> {
                 let (recv, name) = self.flatten_dotted_method_callee(member);
                 let name = self.canonicalize_namespace_member(&recv, name);
                 let method_spelling = self.interner.resolve(name);
-                if method_spelling == GLYPH_TRANSPOSE_MARKER
+                let (name, is_glyph_power) = if method_spelling == GLYPH_POWER_MARKER {
+                    (self.interner.intern("power"), true)
+                } else {
+                    (name, false)
+                };
+                let method_spelling = self.interner.resolve(name);
+                if is_glyph_power
+                    || method_spelling == GLYPH_TRANSPOSE_MARKER
                     || method_spelling == GLYPH_IMAGINARY_MARKER
                 {
                     self.presentation

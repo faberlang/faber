@@ -125,6 +125,10 @@ fn glyph_product_tokens_are_operators_not_registered_keywords() {
         TokenKind::SquareAboveEq,
         TokenKind::Transpose,
         TokenKind::Imaginary,
+        TokenKind::SuperscriptInt {
+            negative: false,
+            value: 2,
+        },
         TokenKind::Nabla,
     ] {
         assert_eq!(keyword_spelling_for_token(&kind), None, "{kind:?}");

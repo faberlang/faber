@@ -2975,3 +2975,123 @@ fn english_call_keyword_is_a_local_without_route_literal() {
     );
     assert!(result.errors.is_empty(), "{:?}", result.errors);
 }
+
+fn parse_expr_ast(source: &str) -> (Expr, radix_lexer::Interner) {
+    let wrapped = format!("sit _ v ← {source}");
+    let lexed = radix_lexer::lex(&wrapped);
+    assert!(lexed.errors.is_empty(), "{source}: {:?}", lexed.errors);
+    let mut parsed = crate::parse(lexed);
+    assert!(parsed.success(), "{source}: {:?}", parsed.errors);
+    let program = parsed.program.take().expect("program");
+    let stmt = program.statements.into_iter().next().expect("stmt");
+    let StmtKind::Var(decl) = stmt.kind else {
+        panic!("expected var decl for {source}");
+    };
+    let init = *decl.init.expect("init");
+    (init, parsed.interner)
+}
+
+fn assert_power_call<'a>(
+    expr: &'a Expr,
+    interner: &radix_lexer::Interner,
+    expected_neg: bool,
+    expected_val: u64,
+) -> &'a Expr {
+    let ExprKind::Call(call) = &expr.kind else {
+        panic!("expected Call, got {:?}", expr.kind);
+    };
+    assert!(call.type_args.is_empty());
+    assert_eq!(call.args.len(), 1);
+    let arg_val = &call.args[0].value;
+    if expected_neg {
+        let ExprKind::Unary(u) = &arg_val.kind else {
+            panic!("expected Neg unary exponent, got {:?}", arg_val.kind);
+        };
+        assert_eq!(u.op, radix_syntax::UnOp::Neg);
+        assert!(matches!(u.operand.kind, ExprKind::Literal(Literal::Int(v)) if v == expected_val));
+    } else {
+        assert!(
+            matches!(arg_val.kind, ExprKind::Literal(Literal::Int(v)) if v == expected_val),
+            "expected Int({expected_val}), got {:?}",
+            arg_val.kind
+        );
+    }
+    let ExprKind::Member(member) = &call.callee.kind else {
+        panic!("expected Member callee, got {:?}", call.callee.kind);
+    };
+    assert_eq!(
+        interner.resolve(member.member.name),
+        crate::expr::GLYPH_POWER_METHOD
+    );
+    &member.object
+}
+
+#[test]
+fn parses_superscript_integer_powers_precedence_and_adjacency() {
+    for (src, neg, val) in [
+        ("x⁰", false, 0),
+        ("x¹", false, 1),
+        ("x²", false, 2),
+        ("evolve¹⁰", false, 10),
+        ("x⁻¹", true, 1),
+        ("x⁻¹²", true, 12),
+    ] {
+        let (expr, interner) = parse_expr_ast(src);
+        let recv = assert_power_call(&expr, &interner, neg, val);
+        assert!(matches!(recv.kind, ExprKind::Ident(_)), "{src}: {recv:?}");
+    }
+
+    // Parenthesized receiver: `(a + b)²`
+    let (expr, interner) = parse_expr_ast("(a + b)²");
+    let recv = assert_power_call(&expr, &interner, false, 2);
+    assert!(matches!(recv.kind, ExprKind::Paren(_)));
+
+    // Unary precedence: `-x²` is `-(x²)` while `(-x)²` is `(-x)²`
+    let (neg_after, interner) = parse_expr_ast("-x²");
+    let ExprKind::Unary(u) = &neg_after.kind else {
+        panic!("expected outer Unary Neg for -x², got {:?}", neg_after.kind);
+    };
+    assert_eq!(u.op, radix_syntax::UnOp::Neg);
+    let recv = assert_power_call(&u.operand, &interner, false, 2);
+    assert!(matches!(recv.kind, ExprKind::Ident(_)));
+
+    let (neg_before, interner) = parse_expr_ast("(-x)²");
+    let recv = assert_power_call(&neg_before, &interner, false, 2);
+    assert!(matches!(recv.kind, ExprKind::Paren(_)));
+
+    // Postfix chaining: `f(x)²`, `a.b²`, `a[i]²`, `evolve²(seed)`
+    let (call_pow, interner) = parse_expr_ast("f(x)²");
+    let recv = assert_power_call(&call_pow, &interner, false, 2);
+    assert!(matches!(recv.kind, ExprKind::Call(_)));
+
+    let (member_pow, interner) = parse_expr_ast("a.b²");
+    let recv = assert_power_call(&member_pow, &interner, false, 2);
+    assert!(matches!(recv.kind, ExprKind::Member(_)));
+
+    let (index_pow, interner) = parse_expr_ast("a[i]²");
+    let recv = assert_power_call(&index_pow, &interner, false, 2);
+    assert!(matches!(recv.kind, ExprKind::Index(_)));
+
+    let (pow_call, interner) = parse_expr_ast("evolve²(seed)");
+    let ExprKind::Call(outer_call) = &pow_call.kind else {
+        panic!("expected outer Call for evolve²(seed)");
+    };
+    assert_eq!(outer_call.args.len(), 1);
+    let recv = assert_power_call(&outer_call.callee, &interner, false, 2);
+    assert!(matches!(recv.kind, ExprKind::Ident(_)));
+
+    // Binary precedence: `x² + y²` is `(x²) + (y²)`
+    let (sum, interner) = parse_expr_ast("x² + y²");
+    let ExprKind::Binary(bin) = &sum.kind else {
+        panic!("expected Binary Add for x² + y²");
+    };
+    assert_eq!(bin.op, BinOp::Add);
+    assert_power_call(&bin.lhs, &interner, false, 2);
+    assert_power_call(&bin.rhs, &interner, false, 2);
+
+    // Chained whitespace-separated superscripts: `x² ³` is `(x²)³`
+    let (chained, interner) = parse_expr_ast("x² ³");
+    let inner = assert_power_call(&chained, &interner, false, 3);
+    let base = assert_power_call(inner, &interner, false, 2);
+    assert!(matches!(base.kind, ExprKind::Ident(_)));
+}
