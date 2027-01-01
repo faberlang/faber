@@ -4,6 +4,7 @@ use super::names::MachineNames;
 use super::names::auth::NameTrustConfig;
 use super::names::publish::NamePublishError;
 use super::names::resolve::{ResolveError, ResolvedMachine};
+use super::ssh::SshDialProfile;
 pub(super) use super::wire::{MeshConn, WirePacket};
 use crate::channel::codec::value_to_reply;
 use crate::channel::tls::TlsClientBundle;
@@ -64,7 +65,6 @@ pub enum ConnProvenance {
     /// Direct listener accept or ordinary `desired_peers` outbound dial.
     Ordinary,
     /// Outbound SSH subsystem client launch pinned to one peer, policy generation, and attempt.
-    #[cfg_attr(not(test), allow(dead_code))]
     SshDial {
         peer_id: u16,
         generation: u64,
@@ -248,6 +248,11 @@ pub(super) enum NodeCmd {
         target: ResolvedEndpoint,
         tls: Option<TlsClientBundle>,
         headers: Vec<(String, String)>,
+        tx: mpsc::Sender<Result<bool, String>>,
+    },
+    AddLinkSsh {
+        peer_id: u16,
+        profile: SshDialProfile,
         tx: mpsc::Sender<Result<bool, String>>,
     },
     AcceptLinkSsh {
@@ -638,6 +643,28 @@ impl NodeHandle {
 
     pub(super) fn send_cmd(&self, cmd: NodeCmd) -> bool {
         self.cmd_sender.send(cmd).is_accepted()
+    }
+
+    /// Configure and launch an outbound SSH subsystem link to `peer_id`.
+    ///
+    /// Returns `Ok(true)` when newly configured and launched, `Ok(false)` on an
+    /// idempotent repeat for the same `peer_id` and `profile`, or `Err(...)`
+    /// on policy conflict, self-peer, or supervisor initialization failure.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn add_link_ssh(
+        &self,
+        peer_id: u16,
+        profile: SshDialProfile,
+    ) -> Result<bool, String> {
+        let (tx, rx) = mpsc::channel();
+        if !self.send_cmd(NodeCmd::AddLinkSsh {
+            peer_id,
+            profile,
+            tx,
+        }) {
+            return Err("mesh node stopped".to_owned());
+        }
+        rx.recv().map_err(|_| "mesh node stopped".to_owned())?
     }
 
     /// Bind and authorize a peer-specific SSH ingress Unix socket for `peer_id`.

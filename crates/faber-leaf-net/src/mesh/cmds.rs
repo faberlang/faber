@@ -10,7 +10,8 @@ use super::names::publish::NamePublishError;
 use super::names::resolve::ResolveError;
 use super::node::{NodeState, current_wall_ms};
 use super::ssh::{
-    SshConfigureOutcome, SshDialProfile, SshIngressError, SshPeerTarget, SshPolicyError,
+    SshConfigureOutcome, SshDialProfile, SshIngressError, SshLinkRole, SshPeerTarget,
+    SshPolicyError,
 };
 use super::types::{
     BestRoute, CALL_TTL, ConnProvenance, DesiredPeer, LocalLoopbackStream, NodeCmd, NodeConnRole,
@@ -55,6 +56,13 @@ impl NodeState {
                 }
                 drop(tx.send(Ok(true)));
             }
+            NodeCmd::AddLinkSsh {
+                peer_id,
+                profile,
+                tx,
+            } => {
+                drop(tx.send(self.cmd_add_link_ssh(peer_id, profile)));
+            }
             NodeCmd::AcceptLinkSsh {
                 peer_id,
                 socket_path,
@@ -66,7 +74,13 @@ impl NodeState {
                 let had_ingress = self
                     .ssh_ingress
                     .unregister_and_remove(peer_id, &mut self.reactor);
-                let had_ssh = self.ssh_policies.remove(peer_id).is_some();
+                let removed_policy = self.ssh_policies.remove(peer_id);
+                let had_ssh = removed_policy.is_some();
+                if let Some(policy) = removed_policy
+                    && policy.role() == SshLinkRole::Dial
+                {
+                    let _cancelled = self.ssh_supervisor.cancel_peer(peer_id);
+                }
                 let existed = self.desired_peers.remove(&peer_id).is_some()
                     | self.pending_dials.contains(&peer_id);
                 self.drop_pending_dial_conn(peer_id);
@@ -346,6 +360,7 @@ impl NodeState {
                 ]),
             );
         }
+        self.ssh_supervisor.shutdown();
         self.ssh_ingress.unregister_and_clear(&mut self.reactor);
         self.ssh_policies.clear();
         self.names.disable();
@@ -704,6 +719,42 @@ impl NodeState {
         };
         self.send_frame_to_cid(cid, &frame);
         Ok(stream_id)
+    }
+
+    fn cmd_add_link_ssh(&mut self, peer_id: u16, profile: SshDialProfile) -> Result<bool, String> {
+        if peer_id == self.my_id {
+            return Err(SshPolicyError::SelfPeer.to_string());
+        }
+        let target = SshPeerTarget::Dial(profile.clone());
+        if let Some(existing) = self.ssh_policies.get(peer_id) {
+            if existing.target == target {
+                return Ok(false);
+            }
+            return Err(SshPolicyError::RoleConflict.to_string());
+        }
+        let outcome = self
+            .ssh_policies
+            .configure(peer_id, target)
+            .map_err(|err| err.to_string())?;
+        let generation = outcome.generation();
+        let Some((alloc_gen, attempt_id)) = self.ssh_policies.allocate_attempt(peer_id) else {
+            self.ssh_policies.remove(peer_id);
+            return Err("failed to allocate ssh dial attempt".to_owned());
+        };
+        if alloc_gen != generation {
+            self.ssh_policies.remove(peer_id);
+            return Err("ssh dial generation mismatch".to_owned());
+        }
+        if let Err(err) = self
+            .ssh_supervisor
+            .launch(peer_id, generation, attempt_id, profile)
+        {
+            self.ssh_policies.remove(peer_id);
+            return Err(err.to_string());
+        }
+        self.retire_ordinary_peer_state(peer_id);
+        self.sync_retry_timer(std::time::Instant::now());
+        Ok(true)
     }
 
     fn cmd_accept_link_ssh(&mut self, peer_id: u16, socket_path: PathBuf) -> Result<bool, String> {

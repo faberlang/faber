@@ -85,23 +85,37 @@ impl NodeState {
             },
             None => return,
         };
+        let _installed =
+            self.install_outbound_mesh_stream(peer_id, upgraded, ConnProvenance::Ordinary);
+    }
+
+    pub(super) fn install_outbound_mesh_stream(
+        &mut self,
+        peer_id: u16,
+        stream: TransportStream,
+        provenance: ConnProvenance,
+    ) -> Option<u64> {
         let cid = self.next_conn_id;
         self.next_conn_id = self.next_conn_id.saturating_add(1);
-        if self.reactor.add_read(upgraded.as_raw_fd(), cid).is_err() {
-            return;
+        if self.reactor.add_read(stream.as_raw_fd(), cid).is_err() {
+            return None;
         }
-        let mut conn = NodeConn::new(
+        let mut conn = NodeConn::with_provenance(
             cid,
-            upgraded,
+            stream,
             NodeConnRole::Mesh {
                 peer_id,
                 handshake_done: false,
             },
+            provenance,
         );
         conn.init_parity(self.my_id, peer_id);
         self.register_conn(conn);
-        self.pending_dials.insert(peer_id);
+        if provenance == ConnProvenance::Ordinary {
+            self.pending_dials.insert(peer_id);
+        }
         self.send_hello_mesh(cid);
+        Some(cid)
     }
 
     pub(super) fn dial_peer(&mut self, peer_id: u16) {
