@@ -30,6 +30,13 @@ pub mod emitter_package;
 
 /// Lean reconstruction of decoded units and provider arenas.
 pub mod loaded;
+/// Authoritative validation boundary for HIR pass outputs and admitted semantic deltas.
+pub mod pass_result;
+pub use pass_result::{
+    AdmittedPassDelta, PassResultError, PassResultErrorKind, PassResultInput, PassStageContext,
+    ScalarIntReturnLiteralEdit, ValidatedPassResult, validate_pass_result,
+    validate_pass_result_artifact, validate_pass_result_sexp,
+};
 mod step_fact;
 mod validate;
 /// Direct typed validation of in-memory [`HirArtifact`] snapshots matching [`decode_sexp`],
