@@ -7,7 +7,7 @@ mod transit;
 pub use checkpoint::CheckpointError;
 
 use crate::protocol::{FrameDecoder, FrameKind, ProtoError, RawFrame, encode_raw_frame};
-use crate::routing::LsaData;
+use crate::routing::ExtendedLsaData;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -59,6 +59,7 @@ struct Connection {
     decoder: FrameDecoder,
     role: Role,
     endpoints: bool,
+    names: bool,
     next_conv: u32,
 }
 #[derive(Clone, Copy)]
@@ -76,7 +77,7 @@ pub struct Relay {
     conns: HashMap<ConnectionId, Connection>,
     generations: HashMap<u64, u64>,
     peers: HashMap<u16, ConnectionId>,
-    lsdb: HashMap<u16, LsaData>,
+    lsdb: HashMap<u16, ExtendedLsaData>,
     splices: HashMap<(ConnectionId, u32), Splice>,
     actions: Vec<Action>,
     endpoints: Vec<String>,
@@ -125,6 +126,7 @@ impl Relay {
                 decoder: FrameDecoder::default(),
                 role: peer.map_or(Role::Pending, Role::Dialing),
                 endpoints: false,
+                names: false,
                 next_conv: peer.map_or(1, |p| if self.node_id < p { 1 } else { 2 }),
             },
         );

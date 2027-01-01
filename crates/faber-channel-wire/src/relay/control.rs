@@ -1,8 +1,9 @@
 use super::{ConnectionId, Relay, Role};
 use crate::protocol::{FrameKind, RawFrame, Value, decode_value, encode_value_vec};
 use crate::routing::{
-    decode_dbd_summary, decode_endpoint_dbd, decode_lsa, encode_dbd_summary, encode_endpoint_dbd,
-    encode_lsa, encode_lsa_with_endpoints, should_accept_lsa,
+    ExtendedDbdEntry, ExtendedLsaData, LsaData, decode_dbd_summary, decode_endpoint_dbd,
+    decode_extended_dbd, decode_extended_lsa, encode_extended_lsa, merge_extended_lsa,
+    peer_needs_extended_lsa, project_extended_dbd, project_extended_lsa,
 };
 use std::collections::HashMap;
 
@@ -11,6 +12,7 @@ impl Relay {
         let payload = encode_value_vec(&Value::Map(vec![
             ("kind".into(), Value::Str("mesh".into())),
             ("lsa_endpoints".into(), Value::Int(1)),
+            ("lsa_names".into(), Value::Int(1)),
             ("node_id".into(), Value::Int(i64::from(self.node_id))),
         ]));
         self.send(id, &Self::frame(FrameKind::Hello, payload));
@@ -47,8 +49,10 @@ impl Relay {
             self.drop_connection(old, true);
         }
         if let Some(conn) = self.conns.get_mut(&id) {
+            let endpoints = value.get_i64("lsa_endpoints") == Some(1);
             conn.role = Role::Mesh(peer);
-            conn.endpoints = value.get_i64("lsa_endpoints") == Some(1);
+            conn.endpoints = endpoints;
+            conn.names = endpoints && value.get_i64("lsa_names") == Some(1);
             conn.next_conv = if self.node_id < peer { 1 } else { 2 };
         }
         self.peers.insert(peer, id);
@@ -63,40 +67,29 @@ impl Relay {
         self.seq = self.seq.saturating_add(1);
         let mut neighbors: Vec<_> = self.peers.keys().copied().collect();
         neighbors.sort_unstable();
-        let payload = encode_lsa_with_endpoints(
-            self.node_id,
-            self.incarnation,
-            self.seq,
-            &neighbors,
-            &[],
-            &self.endpoints,
-        )
-        .unwrap_or_default();
-        if let Some(lsa) = decode_lsa(&payload) {
+        let lsa = ExtendedLsaData {
+            base: LsaData {
+                origin: self.node_id,
+                incarnation: self.incarnation,
+                seq: self.seq,
+                neighbors,
+                routes: Vec::new(),
+                endpoints: self.endpoints.clone(),
+            },
+            names_record: None,
+        };
+        if encode_extended_lsa(&lsa).is_some() {
             self.lsdb.insert(self.node_id, lsa);
             self.flood(self.node_id, None);
         }
     }
     fn payload(&self, origin: u16, id: ConnectionId) -> Option<Vec<u8>> {
         let lsa = self.lsdb.get(&origin)?;
-        if self.conns.get(&id).is_some_and(|c| c.endpoints) {
-            encode_lsa_with_endpoints(
-                lsa.origin,
-                lsa.incarnation,
-                lsa.seq,
-                &lsa.neighbors,
-                &lsa.routes,
-                &lsa.endpoints,
-            )
-        } else {
-            Some(encode_lsa(
-                lsa.origin,
-                lsa.incarnation,
-                lsa.seq,
-                &lsa.neighbors,
-                &lsa.routes,
-            ))
-        }
+        let (endpoints, names) = self
+            .conns
+            .get(&id)
+            .map_or((false, false), |c| (c.endpoints, c.names));
+        project_extended_lsa(lsa, endpoints, names)
     }
     fn flood(&mut self, origin: u16, skip: Option<ConnectionId>) {
         let ids: Vec<_> = self
@@ -112,51 +105,75 @@ impl Relay {
         }
     }
     fn send_dbd(&mut self, id: ConnectionId) {
+        let (endpoints, names) = self
+            .conns
+            .get(&id)
+            .map_or((false, false), |c| (c.endpoints, c.names));
         let entries: Vec<_> = self
             .lsdb
             .values()
-            .map(|e| (e.origin, e.incarnation, e.seq, !e.endpoints.is_empty()))
+            .map(|e| ExtendedDbdEntry {
+                origin: e.base.origin,
+                incarnation: e.base.incarnation,
+                seq: e.base.seq,
+                has_endpoints: !e.base.endpoints.is_empty(),
+                has_names: e.names_record.is_some(),
+            })
             .collect();
-        let payload = if self.conns.get(&id).is_some_and(|c| c.endpoints) {
-            encode_endpoint_dbd(&entries)
-        } else {
-            encode_dbd_summary(
-                &entries
-                    .iter()
-                    .map(|&(o, i, s, _)| (o, i, s))
-                    .collect::<Vec<_>>(),
-            )
-        };
+        let payload = project_extended_dbd(&entries, endpoints, names);
         self.send(id, &Self::frame(FrameKind::Dbd, payload));
     }
     pub(super) fn dbd(&mut self, id: ConnectionId, payload: &[u8]) {
-        let supports = self.conns.get(&id).is_some_and(|c| c.endpoints);
-        let entries = if supports {
-            decode_endpoint_dbd(payload)
+        let (endpoints, names) = self
+            .conns
+            .get(&id)
+            .map_or((false, false), |c| (c.endpoints, c.names));
+        let entries = if endpoints && names {
+            decode_extended_dbd(payload)
+        } else if endpoints {
+            decode_endpoint_dbd(payload).map(|v| {
+                v.into_iter()
+                    .map(
+                        |(origin, incarnation, seq, has_endpoints)| ExtendedDbdEntry {
+                            origin,
+                            incarnation,
+                            seq,
+                            has_endpoints,
+                            has_names: false,
+                        },
+                    )
+                    .collect()
+            })
         } else {
-            decode_dbd_summary(payload)
-                .map(|v| v.into_iter().map(|(o, i, s)| (o, i, s, false)).collect())
+            decode_dbd_summary(payload).map(|v| {
+                v.into_iter()
+                    .map(|(origin, incarnation, seq)| ExtendedDbdEntry {
+                        origin,
+                        incarnation,
+                        seq,
+                        has_endpoints: false,
+                        has_names: false,
+                    })
+                    .collect()
+            })
         };
         let Some(entries) = entries else {
             return;
         };
-        let known: HashMap<_, _> = entries
-            .into_iter()
-            .map(|(o, i, s, e)| (o, (i, s, e)))
-            .collect();
+        let known: HashMap<u16, ExtendedDbdEntry> =
+            entries.into_iter().map(|e| (e.origin, e)).collect();
         let origins: Vec<_> = self
             .lsdb
             .values()
-            .filter(|e| {
-                known.get(&e.origin).is_none_or(|&(i, s, has)| {
-                    (e.incarnation, e.seq) > (i, s)
-                        || (supports
-                            && (e.incarnation, e.seq) == (i, s)
-                            && !e.endpoints.is_empty()
-                            && !has)
-                })
+            .filter(|entry| {
+                peer_needs_extended_lsa(
+                    entry,
+                    known.get(&entry.base.origin).copied(),
+                    endpoints,
+                    names,
+                )
             })
-            .map(|e| e.origin)
+            .map(|entry| entry.base.origin)
             .collect();
         for origin in origins {
             if let Some(payload) = self.payload(origin, id) {
@@ -165,32 +182,40 @@ impl Relay {
         }
     }
     pub(super) fn lsa(&mut self, id: ConnectionId, _peer: u16, payload: &[u8]) {
-        let Some(mut incoming) = decode_lsa(payload) else {
+        let Some(mut incoming) = decode_extended_lsa(payload) else {
             return;
         };
-        if !incoming.endpoints.is_empty() && !self.conns.get(&id).is_some_and(|c| c.endpoints) {
+        let (endpoints, names) = self
+            .conns
+            .get(&id)
+            .map_or((false, false), |c| (c.endpoints, c.names));
+        if (!incoming.base.endpoints.is_empty() && !endpoints)
+            || (incoming.names_record.is_some() && !names)
+        {
             return;
         }
-        if incoming.origin == self.node_id {
-            if (incoming.incarnation, incoming.seq) > (self.incarnation, self.seq) {
-                self.incarnation = incoming.incarnation.saturating_add(1);
+        if incoming.base.origin == self.node_id {
+            if (incoming.base.incarnation, incoming.base.seq) > (self.incarnation, self.seq) {
+                self.incarnation = incoming.base.incarnation.saturating_add(1);
                 self.originate();
             }
             return;
         }
-        incoming.neighbors.sort_unstable();
-        incoming.neighbors.dedup();
-        if self
-            .lsdb
-            .get(&incoming.origin)
-            .is_some_and(|old| !should_accept_lsa(old, &incoming))
-        {
-            return;
-        }
-        incoming.endpoints.sort();
-        incoming.endpoints.dedup();
-        let origin = incoming.origin;
-        self.lsdb.insert(origin, incoming);
+        incoming.base.neighbors.sort_unstable();
+        incoming.base.neighbors.dedup();
+        incoming.base.endpoints.sort();
+        incoming.base.endpoints.dedup();
+        let origin = incoming.base.origin;
+        let accepted = match self.lsdb.get(&origin) {
+            Some(old) => {
+                let Some(merged) = merge_extended_lsa(old, &incoming) else {
+                    return;
+                };
+                merged
+            }
+            None => incoming,
+        };
+        self.lsdb.insert(origin, accepted);
         self.route_cache.get_mut().take();
         self.flood(origin, Some(id));
     }
