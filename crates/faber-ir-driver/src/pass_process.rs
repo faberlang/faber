@@ -30,6 +30,13 @@ use radix_hir_fhir::HirArtifact;
 use super::pass_plan::{PlannedPassStage, ResolvedPassProvider};
 use super::phase_counts;
 
+pub use super::pass_package_transport::{
+    DEFAULT_MAX_MODULE_DOCUMENT_BYTES, DEFAULT_MAX_PACKAGE_MANIFEST_BYTES,
+    DEFAULT_MAX_TOTAL_PACKAGE_BYTES, PACKAGE_MANIFEST_FILE_NAME, PackageTransformLimits,
+    PassPackageTransformResult, PassPackageTransportError, PassPackageTransportErrorKind,
+    transform_hir_package, transform_planned_package_stage,
+};
+
 /// Default wall-clock timeout for one external HIR pass `transform` invocation.
 pub const DEFAULT_TRANSFORM_TIMEOUT: Duration = Duration::from_secs(60);
 

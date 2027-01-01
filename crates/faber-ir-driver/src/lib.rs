@@ -77,6 +77,8 @@ pub mod ir_export;
 #[doc(hidden)]
 pub mod pass_emit;
 #[doc(hidden)]
+pub mod pass_package_transport;
+#[doc(hidden)]
 pub mod pass_pipeline;
 #[doc(hidden)]
 pub mod pass_plan;
