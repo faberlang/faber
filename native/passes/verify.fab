@@ -1,0 +1,1170 @@
++++ toml
+locale = "en"
+
++++ faber
+# Reproducible end-to-end verification runner for external HIR pass pipelines.
+#
+# Builds the real pure-Faber passes (`identity`, `add-one`, `double`, `synthesize`)
+# into an isolated temporary plugin/toolchain workspace, probes `passes --json`
+# and `targets`, executes real HIR-consumer identity parity, Swift/Rust/Python/HIR
+# behavioral transformations, multi-module package pipelines, phase-count and
+# cold/warm cache isolation checks, and all 6 negative controls.
+#
+# Run: `<faber> shell --library-home native - < native/passes/verify.fab`
+# Test: `<faber> test --no-package --library-home native native/passes/verify.fab`
+
+import from "faber:console"
+import from "faber:fault"
+import from "faber:fs"
+import from "faber:json" let json_codec
+import from "faber:process"
+import from "faber:time"
+import from "faber:value"
+
+# =============================================================================
+# TYPES & STATE
+# =============================================================================
+@ public
+class TargetInfo {
+    let string name
+    let bool available
+    let string input_tiers
+    let string plugin
+}
+
+class RunEnv {
+    let string compiler
+    let string root
+    let string home_dir
+    let string toolchain_dir
+    let string passes_dir
+    let string emitters_dir
+    let string work_dir
+    let string out_dir
+    let string counts_dir
+}
+
+class ExecResult {
+    let signed status
+    let string stdout
+    let string stderr
+}
+
+class VerifyCounts {
+    mut signed passed = 0
+    mut signed failed = 0
+    mut signed unavailable = 0
+}
+
+# =============================================================================
+# PURE HELPERS (COVERED BY `+++ faber test`)
+# =============================================================================
+@ public
+fn resolve_compiler_bin(string env_override, bool has_full, bool has_bare, bool has_thin) → string {
+    if env_override ≢ "" then return env_override
+
+    if has_full then return "./target/debug/faber-full"
+
+    if has_bare then return "./target/debug/faber-bare"
+
+    if has_thin then return "./target/debug/faber-thin"
+
+    return "faber"
+}
+
+@ public
+fn shell_quote(string raw) → string {
+    let string escaped ← raw.replace("'", "'\\''")
+    return "'§'"(escaped)
+}
+
+fn extract_kv_field(list<string> tokens, string prefix) → string {
+    for from tokens let tok {
+        if tok.starts_with(prefix) then return tok.slice(prefix.length(), tok.length()) ⊥ ""
+    }
+
+    return ""
+}
+
+@ public
+fn parse_target_row(string line) → TargetInfo ∪ none {
+    let string trimmed ← line.trim()
+
+    if trimmed ≡ "" then return null
+
+    let list<string> tokens ← trimmed.split(" ")
+
+    if tokens.length() ≺ 2 then return null
+
+    let string name ← tokens[0]
+
+    if name ≡ "" then return null
+
+    let string avail_val ← extract_kv_field(tokens, "available=")
+
+    if avail_val ≡ "" then return null
+
+    let string tiers ← extract_kv_field(tokens, "input_tiers=")
+    let string plugin ← extract_kv_field(tokens, "plugin=")
+    let string resolved_plugin ← when plugin ≡ "" then "builtin" else plugin
+    return TargetInfo { name ← name, available ← avail_val ≡ "yes", input_tiers ← tiers, plugin ← resolved_plugin }
+}
+
+@ public
+fn classify_target_tier(TargetInfo row) → string {
+    if row.input_tiers ≡ "hir" then return "hir-sole"
+
+    if row.input_tiers.contains(",") then return "multi-tier"
+
+    if row.input_tiers ≢ "" then return "non-hir"
+
+    return "builtin"
+}
+
+@ public
+fn extract_swift_fn_section(string code, string fn_name) → string {
+    let string marker ← "func §("(fn_name)
+    let signed ∪ none idx ← code.find(marker)
+
+    if idx ⊨ none then return ""
+
+    let signed start ↤ idx
+    let string tail ← code.slice(start, code.length()) ⊥ ""
+    let signed ∪ none end_idx ← tail.find("\n}")
+
+    if end_idx ⊨ none then return tail
+
+    let signed end_off ↤ end_idx
+    return tail.slice(0, end_off + 2) ⊥ tail
+}
+
+@ public
+fn extract_rust_fn_section(string code, string fn_name) → string {
+    let string marker ← "fn §("(fn_name)
+    let signed ∪ none idx ← code.find(marker)
+
+    if idx ⊨ none then return ""
+
+    let signed start ↤ idx
+    let string tail ← code.slice(start, code.length()) ⊥ ""
+    let signed ∪ none end_idx ← tail.find("\n}")
+
+    if end_idx ⊨ none then return tail
+
+    let signed end_off ↤ end_idx
+    return tail.slice(0, end_off + 2) ⊥ tail
+}
+
+@ public
+fn extract_python_user_fns(string code) → list<string> {
+    mut list<string> out ← []
+
+    for from code.split("\ndef ") at [i] let blk {
+        if i ≡ 0 then continue
+
+        let string hdr ← blk.split("\n")[0]
+
+        if ¬ hdr.contains("fab_") then continue
+
+        let string body ← "def " + blk
+        let signed ∪ none main_idx ← body.find("\nif __name__")
+
+        if main_idx ⊭ none {
+            let signed off ↤ main_idx
+            out.append(body.slice(0, off) ⊥ body)
+        }
+        else {
+            out.append(body)
+        }
+    }
+
+    return out
+}
+
+@ public
+fn any_fn_contains(list<string> fns, string needle) → bool {
+    for from fns let body {
+        if body.contains(needle) then return true
+    }
+
+    return false
+}
+
+fn value_at_path(value root, list<string> path) → value ∪ none {
+    mut value cur ← root
+
+    for from path let key {
+        if ¬ value.is_map(cur) then return null
+
+        let map<string, value> m ↤ cur ⊥ empty
+        let value ∪ none next ← m.get(key)
+
+        if next ⊨ none then return null
+
+        let value v ↤ next
+        cur ← v
+    }
+
+    return cur
+}
+
+@ public
+fn json_int_at(value root, list<string> path, signed fallback) → signed {
+    let value ∪ none found ← value_at_path(root, path)
+
+    if found ⊨ none then return fallback
+
+    return found ↦ signed ⊥ fallback
+}
+
+@ public
+fn json_bool_at(value root, list<string> path, bool fallback) → bool {
+    let value ∪ none found ← value_at_path(root, path)
+
+    if found ⊨ none then return fallback
+
+    return found ↦ bool ⊥ fallback
+}
+
+@ public
+fn json_str_at(value root, list<string> path, string fallback) → string {
+    let value ∪ none found ← value_at_path(root, path)
+
+    if found ⊨ none then return fallback
+
+    return found ↦ string ⊥ fallback
+}
+
+# =============================================================================
+# PROCESS & ENVIRONMENT HELPERS
+# =============================================================================
+fn probe_supports_passes(string bin_path) → bool {
+    do {
+        let value res ← process.capture([bin_path, "passes", "--json"])
+        let signed status ↤ (value.get(res, "status")) ⊥ 1
+        return status ≡ 0
+    }
+    catch err {
+        let _ ? ← err
+        return false
+    }
+}
+
+fn detect_compiler_bin() → string {
+    let string env_bin ← process.read_env("FABER_BIN") ⁇ ""
+    let bool has_full ← fs.is_regular("./target/debug/faber-full") and probe_supports_passes("./target/debug/faber-full")
+    let bool has_bare ← fs.is_regular("./target/debug/faber-bare") and probe_supports_passes("./target/debug/faber-bare")
+    let bool has_thin ← fs.is_regular("./target/debug/faber-thin") and probe_supports_passes("./target/debug/faber-thin")
+    return resolve_compiler_bin(env_bin, has_full, has_bare, has_thin)
+}
+
+fn detect_rust_compiler(RunEnv env) → string {
+    if fs.is_regular("./target/debug/faber-thin") and probe_supports_passes("./target/debug/faber-thin") {
+        return "./target/debug/faber-thin"
+    }
+
+    return env.compiler
+}
+
+fn make_env_map(RunEnv env, string plugin_dir, string counts_path) → map<string, string> {
+    mut map<string, string> vars ← empty
+    vars.put("HOME", env.home_dir)
+    vars.put("FABER_TOOLCHAIN_DIR", env.toolchain_dir)
+    vars.put("FABER_BARE_PLUGIN_DIR", plugin_dir)
+
+    if counts_path ≢ "" {
+        vars.put("FABER_PHASE_COUNTS_PATH", counts_path)
+    }
+
+    return vars
+}
+
+fn run_cmd(list<string> argv, map<string, string> env_vars, string stdin_text) → ExecResult {
+    let list<string> remove_vars ← ["FABER_PHASE_COUNTS_PATH", "FABER_TOOLCHAIN_DIR", "FABER_BARE_PLUGIN_DIR", "LIBRARY_HOME", "HOME"]
+    let process.CaptureOptions opts ← process.CaptureOptions { stdin ← stdin_text, env ← env_vars, env_remove ← remove_vars, timeout_ms ← 60000 }
+
+    do {
+        let value raw ← process.capture_with(argv, opts)
+        let signed status ↤ (value.get(raw, "status")) ⊥ -1
+        let string stdout ↤ (value.get(raw, "stdout")) ⊥ ""
+        let string stderr ↤ (value.get(raw, "stderr")) ⊥ ""
+        return ExecResult { status ← status, stdout ← stdout, stderr ← stderr }
+    }
+    catch err {
+        return ExecResult { status ← -1, stdout ← "", stderr ← "capture failed: §"(err) }
+    }
+}
+
+fn run_faber_with(RunEnv env, string bin_path, list<string> args, string plugin_dir, string counts_path) → ExecResult {
+    mut list<string> argv ← [bin_path]
+    argv.extend(args)
+    return run_cmd(argv, make_env_map(env, plugin_dir, counts_path), "")
+}
+
+fn run_faber(RunEnv env, list<string> args, string plugin_dir, string counts_path) → ExecResult {
+    return run_faber_with(env, env.compiler, args, plugin_dir, counts_path)
+}
+
+fn run_plain(list<string> argv) → ExecResult {
+    return run_cmd(argv, empty, "")
+}
+
+fn parse_json_value(string wire) → value ∪ none {
+    do {
+        let json doc ← json_codec.parse(wire)
+        let value v ↤ doc
+        return v
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+fn record_check(mut VerifyCounts counts, string label, bool ok, string detail) → void {
+    if ok {
+        counts.passed ↑
+        console.out ⇇ "  [PASS] §: §\n"(label, detail)
+    }
+    else {
+        counts.failed ↑
+        console.out ⇇ "  [FAIL] §: §\n"(label, detail)
+    }
+}
+
+fn record_unavailable(mut VerifyCounts counts, string label, string reason) → void {
+    counts.unavailable ↑
+    console.out ⇇ "  [UNAVAILABLE] §: §\n"(label, reason)
+}
+
+fn write_text_file(string path, string content) → void {
+    fs.write_file(path, content) ⊥ pass
+}
+
+fn read_text_file(string path) → string {
+    return fs.read_file<string>(path) ⊥ ""
+}
+
+fn make_executable(string path, string body) → void {
+    write_text_file(path, body)
+    fs.set_mode(path, 493) ⊥ pass
+}
+
+fn log_line_count(string path) → signed {
+    if ¬ fs.exists(path) then return 0
+
+    let string raw ← read_text_file(path).trim()
+
+    if raw ≡ "" then return 0
+
+    return raw.split("\n").length()
+}
+
+# =============================================================================
+# WORKSPACE & PROVIDER SETUP
+# =============================================================================
+fn unit_fixture_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵fn target() → signed {↵    return 3↵}↵↵@ public↵fn control() → signed {↵    return 3↵}↵↵main {↵    let string label ← "3"↵    assert label ≡ "3"↵}↵»
+}
+
+fn scalar_fixture_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵fn target() → signed {↵    return 3↵}↵↵fn control() → signed {↵    return 3↵}↵»
+}
+
+fn synth_fixture_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵fn seed() → signed {↵    return 41↵}↵»
+}
+
+fn overflow_fixture_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵fn target() → signed {↵    return 9223372036854775807↵}↵↵@ public↵fn control() → signed {↵    return 3↵}↵»
+}
+
+fn two_stage_overflow_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵fn target() → signed {↵    return 9223372036854775806↵}↵↵@ public↵fn control() → signed {↵    return 3↵}↵»
+}
+
+fn copy_package_fixture(string src_root, string dst_root) → void {
+    fs.create_dir(fs.join([dst_root, "src"])) ⊥ pass
+    fs.copy(fs.join([src_root, "faber.toml"]), fs.join([dst_root, "faber.toml"])) ⊥ pass
+    let list<string> src_files ← fs.list_dir(fs.join([src_root, "src"])) ⊥ []
+
+    for from src_files let name {
+        fs.copy(fs.join([src_root, "src", name]), fs.join([dst_root, "src", name])) ⊥ pass
+    }
+}
+
+fn spawn_clif_build(RunEnv env, string pkg_dir, string out_dir) → process.Subprocess ⇥ fault.IoFault {
+    let list<string> argv ← [env.compiler, "build", "-t", "clif", "--library-home", "native", "--out-dir", out_dir, pkg_dir]
+    let list<string> remove_vars ← ["FABER_PHASE_COUNTS_PATH", "FABER_TOOLCHAIN_DIR", "FABER_BARE_PLUGIN_DIR", "LIBRARY_HOME", "HOME"]
+    let process.SpawnOptions opts ← process.SpawnOptions { env ← make_env_map(env, env.passes_dir, ""), env_remove ← remove_vars }
+    return process.spawn_with(argv, opts)
+}
+
+fn run_build_chunk(RunEnv env, list<tuple<string, string, string>> jobs, signed start_idx, signed end_idx, mut VerifyCounts counts) → void {
+    mut list<process.Subprocess> children ← []
+    mut list<tuple<string, string, string>> active ← []
+
+    for range start_idx ‥ end_idx let idx {
+        let tuple<string, string, string> job ← jobs[idx]
+
+        do {
+            children.append(spawn_clif_build(env, job[1], job[2]))
+            active.append(job)
+        }
+        catch err {
+            record_check(mut counts, "build §"(job[0]), false, "spawn failed: §"(err))
+        }
+    }
+
+    for from children at [i] let child {
+        let tuple<string, string, string> job ← active[i]
+        let signed code ← process.wait(child) ⊥ -1
+        let bool ok ← code ≡ 0 and fs.is_regular(fs.join([job[2], job[0]]))
+        record_check(mut counts, "build §"(job[0]), ok, when ok then "ready" else "exit §"(code))
+    }
+}
+
+fn build_batch_parallel(RunEnv env, list<tuple<string, string, string>> jobs, mut VerifyCounts counts) → void {
+    mut signed offset ← 0
+
+    for ∞ while offset ≺ jobs.length() {
+        let signed end_idx ← offset + 4 ⊓ jobs.length()
+        run_build_chunk(env, jobs, offset, end_idx, mut counts)
+        offset ← end_idx
+    }
+}
+
+fn setup_workspace(string compiler) → RunEnv {
+    let string root ← fs.create_temp_dir("", "hir-pass-verify-") ⊥ ""
+    assert root ≢ ""
+    let string home_dir ← fs.join([root, "home"])
+    let string toolchain_dir ← fs.join([root, "toolchain"])
+    let string passes_dir ← fs.join([toolchain_dir, "passes"])
+    let string emitters_dir ← fs.join([toolchain_dir, "emitters"])
+    let string work_dir ← fs.join([root, "work"])
+    let string out_dir ← fs.join([root, "out"])
+    let string counts_dir ← fs.join([root, "counts"])
+    fs.create_dir(home_dir) ⊥ pass
+    fs.create_dir(toolchain_dir) ⊥ pass
+    fs.create_dir(passes_dir) ⊥ pass
+    fs.create_link(passes_dir, emitters_dir) ⊥ pass
+    fs.create_dir(work_dir) ⊥ pass
+    fs.create_dir(out_dir) ⊥ pass
+    fs.create_dir(counts_dir) ⊥ pass
+    write_text_file(fs.join([work_dir, "unit.fab"]), unit_fixture_source())
+    write_text_file(fs.join([work_dir, "scalar.fab"]), scalar_fixture_source())
+    write_text_file(fs.join([work_dir, "synth_seed.fab"]), synth_fixture_source())
+    write_text_file(fs.join([work_dir, "overflow.fab"]), overflow_fixture_source())
+    write_text_file(fs.join([work_dir, "two_stage_overflow.fab"]), two_stage_overflow_source())
+    copy_package_fixture("native/passes/fixtures/two-module", fs.join([work_dir, "two-module"]))
+    copy_package_fixture("native/passes/fixtures/diamond", fs.join([work_dir, "diamond"]))
+    return RunEnv { compiler ← compiler, root ← root, home_dir ← home_dir, toolchain_dir ← toolchain_dir, passes_dir ← passes_dir, emitters_dir ← passes_dir, work_dir ← work_dir, out_dir ← out_dir, counts_dir ← counts_dir }
+}
+
+fn build_real_passes(RunEnv env, mut VerifyCounts counts) → void {
+    console.out ⇇ "\n[1] Building real Faber pass providers\n"
+    mut list<tuple<string, string, string>> jobs ← []
+
+    for from ["identity", "add-one", "double", "synthesize"] let name {
+        jobs.append(["faber-pass-§"(name), fs.join(["native/passes", name]), env.passes_dir])
+    }
+
+    build_batch_parallel(env, jobs, mut counts)
+}
+
+fn verify_passes_discovery(RunEnv env, mut VerifyCounts counts) → tuple<signed, string> {
+    console.out ⇇ "\n[2] Verifying pass discovery via `passes --json`\n"
+    let ExecResult res ← run_faber(env, ["passes", "--json"], env.passes_dir, "")
+    let value ∪ none parsed ← parse_json_value(res.stdout)
+
+    if res.status ≢ 0 or parsed ⊨ none {
+        record_check(mut counts, "passes --json", false, "status=§ stderr=§"(res.status, res.stderr.trim()))
+        return [0, ""]
+    }
+
+    let value root ↤ parsed
+    let signed host_schema ← json_int_at(root, ["host", "hir_schema"], -1)
+    let string host_shape ← json_str_at(root, ["host", "hir_shape_hash"], "")
+    let string faber_ver ← json_str_at(root, ["faber_version"], "")
+    console.out ⇇ "  host: faber=§ protocol=1 hir_schema=§ hir_shape_hash=§\n"(faber_ver, host_schema, host_shape)
+    let value passes_val ← value.get(root, "passes")
+    let list<value> empty_vals ← empty
+    let list<value> pass_rows ↤ passes_val ⊥ empty_vals
+    let list<tuple<string, bool>> expected ← [["identity", true], ["add-one", true], ["double", false], ["synthesize", false]]
+
+    for from expected let pair {
+        verify_one_pass_row(pass_rows, pair[0], pair[1], host_schema, host_shape, mut counts)
+    }
+
+    return [host_schema, host_shape]
+}
+
+fn verify_one_pass_row(list<value> pass_rows, string want_name, bool want_pkg, signed host_schema, string host_shape, mut VerifyCounts counts) → void {
+    for from pass_rows let row {
+        if json_str_at(row, ["name"], "") ≡ want_name {
+            let bool avail ← json_bool_at(row, ["available"], false)
+            let bool pkg ← json_bool_at(row, ["supports_package"], false)
+            let signed in_schema ← json_int_at(row, ["input", "schema_version"], -1)
+            let string in_shape ← json_str_at(row, ["input", "shape_hash"], "")
+            let signed out_schema ← json_int_at(row, ["output", "schema_version"], -1)
+            let string out_shape ← json_str_at(row, ["output", "shape_hash"], "")
+            let bool schema_ok ← in_schema ≡ host_schema and out_schema ≡ host_schema
+            let bool shape_ok ← in_shape ≡ host_shape and out_shape ≡ host_shape
+            let bool ok ← avail and pkg ≡ want_pkg and schema_ok and shape_ok
+            record_check(mut counts, "discover §"(want_name), ok, "available=§ supports_package=§ schema=§ shape=§"(avail, pkg, in_schema, in_shape))
+            return
+        }
+    }
+
+    record_check(mut counts, "discover §"(want_name), false, "missing from passes --json")
+}
+
+fn ensure_representative_emitters(RunEnv env, mut VerifyCounts counts) → void {
+    let ExecResult targets_res ← run_faber(env, ["targets", "--json"], env.passes_dir, "")
+    let value ∪ none parsed ← parse_json_value(targets_res.stdout)
+
+    if targets_res.status ≢ 0 or parsed ⊨ none {
+        record_check(mut counts, "targets --json", false, targets_res.stderr.trim())
+        return
+    }
+
+    let value root ↤ parsed
+    let value in_proc_val ← value.get(root, "in_process_emitters")
+    let list<value> empty_vals ← empty
+    let list<value> in_proc ↤ in_proc_val ⊥ empty_vals
+
+    if in_proc.length() ≻ 2 {
+        console.out ⇇ "  using § in-process emitters from matched compiler\n"(in_proc.length())
+        return
+    }
+
+    console.out ⇇ "\n[3a] Building pure-Faber reference emitters into isolated plugin workspace\n"
+    let list<string> extra_emitters ← ["python", "haskell", "odin", "fortran", "blood", "cobol", "wgsl", "sexp", "stablehlo", "wasm32"]
+    mut list<tuple<string, string, string>> jobs ← []
+
+    for from extra_emitters let target_name {
+        jobs.append(["faber-emit-§"(target_name), fs.join(["emitters", target_name]), env.passes_dir])
+    }
+
+    build_batch_parallel(env, jobs, mut counts)
+}
+
+# =============================================================================
+# MATRIX A: TARGET INVENTORY & IDENTITY PARITY
+# =============================================================================
+fn parse_all_targets(RunEnv env) → list<TargetInfo> {
+    let ExecResult res ← run_faber(env, ["targets"], env.passes_dir, "")
+    mut list<TargetInfo> out ← []
+
+    for from res.stdout.split("\n") let line {
+        let TargetInfo ∪ none parsed ← parse_target_row(line)
+
+        if parsed ≢ null {
+            let TargetInfo row ↤ parsed
+            out.append(row)
+        }
+    }
+
+    return out
+}
+
+fn run_identity_pair_args(RunEnv env, string bin_path, string target_name, string fixture_path, bool use_lib) → tuple<ExecResult, ExecResult> {
+    mut list<string> base_args ← ["emit", "--no-ir-cache", "--library-home", "native", "-t", target_name]
+
+    if use_lib {
+        base_args.append("--library")
+    }
+
+    base_args.append(fixture_path)
+    mut list<string> id_args ← ["emit", "--no-ir-cache", "--library-home", "native", "-p", "identity", "-t", target_name]
+
+    if use_lib {
+        id_args.append("--library")
+    }
+
+    id_args.append(fixture_path)
+    return [run_faber_with(env, bin_path, base_args, env.passes_dir, ""), run_faber_with(env, bin_path, id_args, env.passes_dir, "")]
+}
+
+fn check_identity_pair_for_target(RunEnv env, string bin_path, string target_name, string unit_path, string scalar_path, bool use_lib, mut VerifyCounts counts) → void {
+    let tuple<ExecResult, ExecResult> pair ← run_identity_pair_args(env, bin_path, target_name, unit_path, use_lib)
+    let ExecResult base_res ← pair[0]
+    let ExecResult id_res ← pair[1]
+
+    if base_res.status ≢ 0 and id_res.status ≢ 0 and scalar_path ≢ "" {
+        let tuple<ExecResult, ExecResult> sp ← run_identity_pair_args(env, bin_path, target_name, scalar_path, false)
+
+        if sp[0].status ≡ 0 and sp[1].status ≡ 0 {
+            let bool sok ← sp[0].stdout ≡ sp[1].stdout
+            record_check(mut counts, "identity-pair -t § (scalar)"(target_name), sok, "bytes=§ matched=§ (unit.fab unsupported)"(sp[0].stdout.length(), sok))
+            return
+        }
+
+        record_unavailable(mut counts, "identity-pair -t §"(target_name), "unsupported: unit={§} scalar={§}"(base_res.stderr.trim(), sp[0].stderr.trim()))
+        return
+    }
+
+    let bool ok ← base_res.status ≡ 0 and id_res.status ≡ 0 and base_res.stdout ≡ id_res.stdout
+    record_check(mut counts, "identity-pair -t §"(target_name), ok, "bytes=§ matched=§"(base_res.stdout.length(), base_res.stdout ≡ id_res.stdout))
+}
+
+fn run_target_inventory_and_identity(RunEnv env, mut VerifyCounts counts) → list<TargetInfo> {
+    console.out ⇇ "\n[3b] Enumerating target inventory & running identity pairs\n"
+    let list<TargetInfo> rows ← parse_all_targets(env)
+    let string unit_path ← fs.join([env.work_dir, "unit.fab"])
+    let string scalar_path ← fs.join([env.work_dir, "scalar.fab"])
+    check_identity_pair_for_target(env, env.compiler, "hir", unit_path, "", false, mut counts)
+
+    if ¬ has_available_target(rows, "rust") {
+        let string rust_bin ← detect_rust_compiler(env)
+
+        if rust_bin ≢ env.compiler {
+            check_identity_pair_for_target(env, rust_bin, "rust", unit_path, "", true, mut counts)
+        }
+    }
+
+    for from rows let row {
+        let string kind ← classify_target_tier(row)
+        console.out ⇇ "  target §: kind=§ available=§ input_tiers=§ plugin=§\n"(row.name, kind, row.available, when row.input_tiers ≡ "" then "-" else row.input_tiers, row.plugin)
+
+        if kind ≡ "hir-sole" and row.available {
+            let bool use_lib ← row.name ∈ ["rust", "swift"]
+            check_identity_pair_for_target(env, env.compiler, row.name, unit_path, scalar_path, use_lib, mut counts)
+        }
+    }
+
+    return rows
+}
+
+fn has_available_target(list<TargetInfo> rows, string name) → bool {
+    for from rows let row {
+        if row.name ≡ name and row.available {
+            return true
+        }
+    }
+
+    return false
+}
+
+# =============================================================================
+# MATRIX B: SWIFT LIBRARY EMISSION + SWIFTC TYPECHECK
+# =============================================================================
+fn build_swift_runtime_module(string rt_out_dir) → ExecResult {
+    let string rt_src_dir ← "emitters-rs/swift/runtime/Sources/FaberRuntime"
+    let list<string> entries ← fs.list_dir(rt_src_dir) ⊥ []
+    mut list<string> swift_files ← []
+
+    for from entries let name {
+        if name.ends_with(".swift") {
+            swift_files.append(fs.join([rt_src_dir, name]))
+        }
+    }
+
+    mut list<string> argv ← ["swiftc", "-target", "arm64-apple-macos15.0", "-swift-version", "6", "-parse-as-library", "-emit-module", "-emit-library", "-static", "-module-name", "FaberRuntime", "-emit-module-path", fs.join([rt_out_dir, "FaberRuntime.swiftmodule"]), "-o", fs.join([rt_out_dir, "libFaberRuntime.a"])]
+    argv.extend(swift_files)
+    return run_plain(argv)
+}
+
+fn swiftc_typecheck_snippet(string rt_out_dir, string swift_path, string code) → ExecResult {
+    write_text_file(swift_path, code)
+    return run_plain(["swiftc", "-target", "arm64-apple-macos15.0", "-swift-version", "6", "-typecheck", "-I", rt_out_dir, swift_path])
+}
+
+fn run_swift_matrix(RunEnv env, list<TargetInfo> rows, mut VerifyCounts counts) → void {
+    console.out ⇇ "\n[4] Terminal Swift library emission & swiftc typecheck\n"
+
+    if ¬ has_available_target(rows, "swift") {
+        record_unavailable(mut counts, "swift --library + swiftc", "swift emitter not linked in active compiler binary; verified separately via Cargo integration tests pass_order/pass_synthesis/pass_emit_package")
+        return
+    }
+
+    let string rt_dir ← fs.join([env.out_dir, "swift_rt"])
+    fs.create_dir(rt_dir) ⊥ pass
+    let ExecResult rt_build ← build_swift_runtime_module(rt_dir)
+
+    if rt_build.status ≢ 0 {
+        record_check(mut counts, "swiftc FaberRuntime", false, rt_build.stderr.trim())
+        return
+    }
+
+    let string unit_path ← fs.join([env.work_dir, "unit.fab"])
+    let string synth_path ← fs.join([env.work_dir, "synth_seed.fab"])
+    let ExecResult base_res ← run_faber(env, ["emit", "--no-ir-cache", "-t", "swift", "--library", unit_path], env.passes_dir, "")
+    let ExecResult id_res ← run_faber(env, ["emit", "--no-ir-cache", "-p", "identity", "-t", "swift", "--library", unit_path], env.passes_dir, "")
+    let ExecResult ad_res ← run_faber(env, ["emit", "--no-ir-cache", "-p", "add-one", "-p", "double", "-t", "swift", "--library", unit_path], env.passes_dir, "")
+    let ExecResult da_res ← run_faber(env, ["emit", "--no-ir-cache", "-p", "double", "-p", "add-one", "-t", "swift", "--library", unit_path], env.passes_dir, "")
+    let ExecResult aa_res ← run_faber(env, ["emit", "--no-ir-cache", "-p", "add-one", "-p", "add-one", "-t", "swift", "--library", unit_path], env.passes_dir, "")
+    let ExecResult sy_res ← run_faber(env, ["emit", "--no-ir-cache", "-p", "synthesize", "-t", "swift", "--library", synth_path], env.passes_dir, "")
+
+    record_check(mut counts, "swift baseline vs identity", base_res.status ≡ 0 and base_res.stdout ≡ id_res.stdout, "bytes=§"(base_res.stdout.length()))
+    record_check(mut counts, "swift [add-one, double] -> 8", ad_res.status ≡ 0 and extract_swift_fn_section(ad_res.stdout, "target").contains("return 8") and extract_swift_fn_section(ad_res.stdout, "control").contains("return 3"), "target returns 8, control=3")
+    record_check(mut counts, "swift [double, add-one] -> 7", da_res.status ≡ 0 and extract_swift_fn_section(da_res.stdout, "target").contains("return 7") and extract_swift_fn_section(da_res.stdout, "control").contains("return 3"), "target returns 7, control=3")
+    record_check(mut counts, "swift [add-one, add-one] -> 5", aa_res.status ≡ 0 and extract_swift_fn_section(aa_res.stdout, "target").contains("return 5") and extract_swift_fn_section(aa_res.stdout, "control").contains("return 3"), "target returns 5, control=3")
+    record_check(mut counts, "swift synthesize -> seed_synthesized", sy_res.status ≡ 0 and sy_res.stdout.contains("func seed()") and sy_res.stdout.contains("func seed_synthesized()") and sy_res.stdout.contains("return 42"), "seed=41, seed_synthesized=42")
+
+    let list<tuple<string, string>> tc_cases ← [["base", base_res.stdout], ["add-double", ad_res.stdout], ["double-add", da_res.stdout], ["add-add", aa_res.stdout], ["synthesize", sy_res.stdout]]
+
+    for from tc_cases let item {
+        let ExecResult tc ← swiftc_typecheck_snippet(rt_dir, fs.join([rt_dir, "check_§.swift"(item[0])]), item[1])
+        record_check(mut counts, "swiftc -typecheck (§)"(item[0]), tc.status ≡ 0, when tc.status ≡ 0 then "Swift 6 OK" else tc.stderr.trim())
+    }
+}
+
+# =============================================================================
+# MATRIX C & D: SECOND/THIRD HIR CONSUMERS (RUST + PYTHON) & HIR INSPECTION
+# =============================================================================
+fn run_rust_consumer(RunEnv env, string rust_bin, string unit_path, string synth_path, mut VerifyCounts counts) → void {
+    let ExecResult r_base ← run_faber_with(env, rust_bin, ["emit", "--no-ir-cache", "-t", "rust", "--library", unit_path], env.passes_dir, "")
+    let ExecResult r_ad ← run_faber_with(env, rust_bin, ["emit", "--no-ir-cache", "-p", "add-one", "-p", "double", "-t", "rust", "--library", unit_path], env.passes_dir, "")
+    let ExecResult r_da ← run_faber_with(env, rust_bin, ["emit", "--no-ir-cache", "-p", "double", "-p", "add-one", "-t", "rust", "--library", unit_path], env.passes_dir, "")
+    let ExecResult r_aa ← run_faber_with(env, rust_bin, ["emit", "--no-ir-cache", "-p", "add-one", "-p", "add-one", "-t", "rust", "--library", unit_path], env.passes_dir, "")
+    let ExecResult r_sy ← run_faber_with(env, rust_bin, ["emit", "--no-ir-cache", "-p", "synthesize", "-t", "rust", "--library", synth_path], env.passes_dir, "")
+
+    let bool b_ok ← r_base.status ≡ 0 and extract_rust_fn_section(r_base.stdout, "target").contains("3") and extract_rust_fn_section(r_base.stdout, "control").contains("3")
+    let bool ad_ok ← r_ad.status ≡ 0 and extract_rust_fn_section(r_ad.stdout, "target").contains("8") and extract_rust_fn_section(r_ad.stdout, "control").contains("3")
+    let bool da_ok ← r_da.status ≡ 0 and extract_rust_fn_section(r_da.stdout, "target").contains("7") and extract_rust_fn_section(r_da.stdout, "control").contains("3")
+    let bool aa_ok ← r_aa.status ≡ 0 and extract_rust_fn_section(r_aa.stdout, "target").contains("5") and extract_rust_fn_section(r_aa.stdout, "control").contains("3")
+    let bool sy_ok ← r_sy.status ≡ 0 and r_sy.stdout.contains("fn seed(") and r_sy.stdout.contains("fn seed_synthesized(") and r_sy.stdout.contains("42")
+    record_check(mut counts, "rust control", b_ok, "target=3 control=3")
+    record_check(mut counts, "rust [add-one, double] -> 8", ad_ok, "target=8 control=3")
+    record_check(mut counts, "rust [double, add-one] -> 7", da_ok, "target=7 control=3")
+    record_check(mut counts, "rust [add-one, add-one] -> 5", aa_ok, "target=5 control=3")
+    record_check(mut counts, "rust synthesize -> seed_synthesized", sy_ok, "seed=41, seed_synthesized=42")
+}
+
+fn run_python_consumer(RunEnv env, string unit_path, string synth_path, mut VerifyCounts counts) → void {
+    let ExecResult p_base ← run_faber(env, ["emit", "--no-ir-cache", "-t", "python", unit_path], env.passes_dir, "")
+    let ExecResult p_ad ← run_faber(env, ["emit", "--no-ir-cache", "-p", "add-one", "-p", "double", "-t", "python", unit_path], env.passes_dir, "")
+    let ExecResult p_da ← run_faber(env, ["emit", "--no-ir-cache", "-p", "double", "-p", "add-one", "-t", "python", unit_path], env.passes_dir, "")
+    let ExecResult p_aa ← run_faber(env, ["emit", "--no-ir-cache", "-p", "add-one", "-p", "add-one", "-t", "python", unit_path], env.passes_dir, "")
+    let ExecResult p_sy ← run_faber(env, ["emit", "--no-ir-cache", "-p", "synthesize", "-t", "python", synth_path], env.passes_dir, "")
+
+    let list<string> f_base ← extract_python_user_fns(p_base.stdout)
+    let list<string> f_ad ← extract_python_user_fns(p_ad.stdout)
+    let list<string> f_da ← extract_python_user_fns(p_da.stdout)
+    let list<string> f_aa ← extract_python_user_fns(p_aa.stdout)
+    let list<string> f_sy ← extract_python_user_fns(p_sy.stdout)
+    let bool b_ok ← p_base.status ≡ 0 and f_base.length() ≽ 2 and f_base[0].contains("return 3") and f_base[1].contains("return 3") and p_base.stdout.contains(«"3"»)
+    let bool ad_ok ← p_ad.status ≡ 0 and f_ad.length() ≽ 2 and f_ad[0].contains("return 8") and f_ad[1].contains("return 3")
+    let bool da_ok ← p_da.status ≡ 0 and f_da.length() ≽ 2 and f_da[0].contains("return 7") and f_da[1].contains("return 3")
+    let bool aa_ok ← p_aa.status ≡ 0 and f_aa.length() ≽ 2 and f_aa[0].contains("return 5") and f_aa[1].contains("return 3")
+    let bool sy_ok ← p_sy.status ≡ 0 and f_sy.length() ≡ 2 and any_fn_contains(f_sy, "return 41") and any_fn_contains(f_sy, "return 42")
+    record_check(mut counts, "python control", b_ok, «target=3 string="3"»)
+    record_check(mut counts, "python [add-one, double] -> 8", ad_ok and p_ad.stdout.contains(«"3"»), «target=8 control=3 string="3"»)
+    record_check(mut counts, "python [double, add-one] -> 7", da_ok, "target=7")
+    record_check(mut counts, "python [add-one, add-one] -> 5", aa_ok, "target=5")
+    record_check(mut counts, "python synthesize -> seed_synthesized", sy_ok, "seed=41, seed_synthesized=42")
+}
+
+fn run_hir_inspection(RunEnv env, string unit_path, string synth_path, mut VerifyCounts counts) → void {
+    let ExecResult h_id ← run_faber(env, ["emit", "--no-ir-cache", "-p", "identity", "-t", "hir", unit_path], env.passes_dir, "")
+    let ExecResult h_ad ← run_faber(env, ["emit", "--no-ir-cache", "-p", "add-one", "-p", "double", "-t", "hir", unit_path], env.passes_dir, "")
+    let ExecResult h_da ← run_faber(env, ["emit", "--no-ir-cache", "-p", "double", "-p", "add-one", "-t", "hir", unit_path], env.passes_dir, "")
+    let ExecResult h_aa ← run_faber(env, ["emit", "--no-ir-cache", "-p", "add-one", "-p", "add-one", "-t", "hir", unit_path], env.passes_dir, "")
+    let ExecResult h_sy ← run_faber(env, ["emit", "--no-ir-cache", "-p", "synthesize", "-t", "hir", synth_path], env.passes_dir, "")
+
+    record_check(mut counts, "hir -p identity", h_id.status ≡ 0 and h_id.stdout.contains("(literal (int 3))") and h_id.stdout.contains(«(literal (string "3"))»), "(literal (int 3)) preserved")
+    record_check(mut counts, "hir [add-one, double] -> 8", h_ad.status ≡ 0 and h_ad.stdout.contains("(literal (int 8))") and h_ad.stdout.contains(«(literal (string "3"))»), "(literal (int 8)) observed")
+    record_check(mut counts, "hir [double, add-one] -> 7", h_da.status ≡ 0 and h_da.stdout.contains("(literal (int 7))"), "(literal (int 7)) observed")
+    record_check(mut counts, "hir [add-one, add-one] -> 5", h_aa.status ≡ 0 and h_aa.stdout.contains("(literal (int 5))"), "(literal (int 5)) observed")
+    record_check(mut counts, "hir synthesize -> 42", h_sy.status ≡ 0 and h_sy.stdout.contains(«"seed_synthesized"») and h_sy.stdout.contains("(literal (int 42))"), "seed_synthesized + (literal (int 42))")
+}
+
+fn run_rust_and_python_consumers(RunEnv env, list<TargetInfo> rows, mut VerifyCounts counts) → void {
+    console.out ⇇ "\n[5] Compatible HIR consumers (`rust --library` and `python`) & HIR inspection\n"
+    let string unit_path ← fs.join([env.work_dir, "unit.fab"])
+    let string synth_path ← fs.join([env.work_dir, "synth_seed.fab"])
+    let string rust_bin ← when has_available_target(rows, "rust") then env.compiler else detect_rust_compiler(env)
+    run_rust_consumer(env, rust_bin, unit_path, synth_path, mut counts)
+
+    if has_available_target(rows, "python") {
+        run_python_consumer(env, unit_path, synth_path, mut counts)
+    }
+    else {
+        record_unavailable(mut counts, "python consumer", "python emitter unavailable")
+    }
+
+    run_hir_inspection(env, unit_path, synth_path, mut counts)
+}
+
+# =============================================================================
+# MATRIX E: PACKAGE CORRECTNESS (`two-module` & `diamond`)
+# =============================================================================
+fn verify_one_package(RunEnv env, string rust_bin, string name, string pkg_dir, string expected_target, string ctrl_fn, string ctrl_val, mut VerifyCounts counts) → void {
+    let ExecResult r_base ← run_faber_with(env, rust_bin, ["emit", "--no-ir-cache", "-t", "rust", pkg_dir], env.passes_dir, "")
+    let ExecResult r_id ← run_faber_with(env, rust_bin, ["emit", "--no-ir-cache", "--package", "-p", "identity", "-t", "rust", pkg_dir], env.passes_dir, "")
+    let ExecResult r_add1 ← run_faber_with(env, rust_bin, ["emit", "--no-ir-cache", "--package", "-p", "add-one", "-t", "rust", pkg_dir], env.passes_dir, "")
+
+    record_check(mut counts, "pkg § rust parity (identity)"(name), r_base.status ≡ 0 and r_id.status ≡ 0 and r_base.stdout ≡ r_id.stdout, "bytes=§"(r_base.stdout.length()))
+    let bool transformed ← r_add1.status ≡ 0 and extract_rust_fn_section(r_add1.stdout, "target").contains(expected_target) and extract_rust_fn_section(r_add1.stdout, ctrl_fn).contains(ctrl_val) and extract_rust_fn_section(r_add1.stdout, "entry_control").contains("1")
+    record_check(mut counts, "pkg § rust -p add-one"(name), transformed, "target=§ §=§ entry_control=1"(expected_target, ctrl_fn, ctrl_val))
+
+    let ExecResult p_base ← run_faber(env, ["emit", "--no-ir-cache", "-t", "python", pkg_dir], env.passes_dir, "")
+    let ExecResult p_id ← run_faber(env, ["emit", "--no-ir-cache", "--package", "-p", "identity", "-t", "python", pkg_dir], env.passes_dir, "")
+    let ExecResult p_add1 ← run_faber(env, ["emit", "--no-ir-cache", "--package", "-p", "add-one", "-t", "python", pkg_dir], env.passes_dir, "")
+    record_check(mut counts, "pkg § python parity (identity)"(name), p_base.status ≡ 0 and p_id.status ≡ 0 and p_base.stdout ≡ p_id.stdout, "bytes=§"(p_base.stdout.length()))
+    let list<string> py_fns ← extract_python_user_fns(p_add1.stdout)
+    let bool py_tx ← p_add1.status ≡ 0 and any_fn_contains(py_fns, "return §"(expected_target)) and any_fn_contains(py_fns, "return §"(ctrl_val))
+    record_check(mut counts, "pkg § python -p add-one"(name), py_tx, "target=§ §=§"(expected_target, ctrl_fn, ctrl_val))
+}
+
+fn run_package_matrix(RunEnv env, list<TargetInfo> rows, mut VerifyCounts counts) → void {
+    console.out ⇇ "\n[6] Package correctness (`two-module` & `diamond`)\n"
+    let string rust_bin ← when has_available_target(rows, "rust") then env.compiler else detect_rust_compiler(env)
+    verify_one_package(env, rust_bin, "two-module", fs.join([env.work_dir, "two-module"]), "11", "control", "100", mut counts)
+    verify_one_package(env, rust_bin, "diamond", fs.join([env.work_dir, "diamond"]), "6", "base_control", "50", mut counts)
+}
+
+# =============================================================================
+# MATRIX F: PHASE COUNTS & CACHE ISOLATION
+# =============================================================================
+fn read_counts_json(string path) → value ∪ none {
+    return parse_json_value(read_text_file(path))
+}
+
+fn read_counts_or_null(string path) → value {
+    let value ∪ none opt ← read_counts_json(path)
+    return opt ⁇ (null ↦ value)
+}
+
+fn run_unit_cache_checks(RunEnv env, string cache_bin, string cache_target, list<string> extra_flags, mut VerifyCounts counts) → void {
+    let string unit_dir ← fs.join([env.work_dir, "cache_unit_pkg"])
+    fs.create_dir(unit_dir) ⊥ pass
+    let string cache_unit ← fs.join([unit_dir, "answer.fab"])
+    write_text_file(cache_unit, unit_fixture_source())
+
+    mut list<string> base_args ← ["emit", "-p", "add-one", "-p", "double", "-t", cache_target]
+    base_args.extend(extra_flags)
+    base_args.append(cache_unit)
+
+    let string c1_path ← fs.join([env.counts_dir, "unit_cold.json"])
+    let signed t0 ← time.monotonic()
+    let ExecResult cold_res ← run_faber_with(env, cache_bin, base_args, env.passes_dir, c1_path)
+    let signed cold_ns ← time.monotonic() - t0
+    let value c1 ← read_counts_or_null(c1_path)
+    let bool c1_prep ← json_int_at(c1, ["preflight", "analyses"], -1) ≡ 1 and json_int_at(c1, ["prepare", "analyses"], -1) ≡ 0 and json_int_at(c1, ["transport", "prepare_subprocesses"], -1) ≡ 0 and json_int_at(c1, ["plugin", "launches"], -1) ≡ 1
+    let bool c1_cache ← json_bool_at(c1, ["ir_cache", "enabled"], false) and json_int_at(c1, ["ir_cache", "exact_misses"], -1) ≡ 1 and json_int_at(c1, ["ir_cache", "exact_hits"], -1) ≡ 0
+    record_check(mut counts, "single frontend prep + cold miss", cold_res.status ≡ 0 and c1_prep and c1_cache, "preflight=1 prepare=0 subproc=0 launches=1 misses=1 hits=0 elapsed_ms=§"(cold_ns / 1000000))
+
+    let string c2_path ← fs.join([env.counts_dir, "unit_warm.json"])
+    let signed t1 ← time.monotonic()
+    let ExecResult warm_res ← run_faber_with(env, cache_bin, base_args, env.passes_dir, c2_path)
+    let signed warm_ns ← time.monotonic() - t1
+    let value c2 ← read_counts_or_null(c2_path)
+    let bool warm_counts ← json_int_at(c2, ["preflight", "analyses"], -1) ≡ 0 and json_int_at(c2, ["prepare", "analyses"], -1) ≡ 0 and json_int_at(c2, ["plugin", "launches"], -1) ≡ 0 and json_int_at(c2, ["ir_cache", "exact_hits"], -1) ≡ 1
+    record_check(mut counts, "warm cache hit (zero work)", warm_res.status ≡ 0 and warm_res.stdout ≡ cold_res.stdout and warm_counts, "preflight=0 launches=0 hits=1 elapsed_ms=§"(warm_ns / 1000000))
+
+    mut list<string> byp_args ← ["emit", "--no-ir-cache", "-p", "add-one", "-p", "double", "-t", cache_target]
+    byp_args.extend(extra_flags)
+    byp_args.append(cache_unit)
+    let string c3_path ← fs.join([env.counts_dir, "unit_bypass.json"])
+    let ExecResult byp_res ← run_faber_with(env, cache_bin, byp_args, env.passes_dir, c3_path)
+    let value c3 ← read_counts_or_null(c3_path)
+    let bool byp_cache ← ¬ json_bool_at(c3, ["ir_cache", "enabled"], true) and json_int_at(c3, ["ir_cache", "exact_hits"], -1) ≡ 0 and json_str_at(c3, ["ir_cache", "last_miss_reason"], "") ≡ "bypassed"
+    let bool byp_prep ← json_int_at(c3, ["preflight", "analyses"], -1) ≡ 1 and json_int_at(c3, ["plugin", "launches"], -1) ≡ 1
+    record_check(mut counts, "--no-ir-cache bypass", byp_res.status ≡ 0 and byp_res.stdout ≡ cold_res.stdout and byp_cache and byp_prep, "enabled=false reason=bypassed preflight=1 launches=1")
+}
+
+fn run_package_cache_isolation(RunEnv env, string rust_bin, mut VerifyCounts counts) → void {
+    let string pkg_cache_dir ← fs.join([env.work_dir, "cache_two_pkg"])
+    copy_package_fixture("native/passes/fixtures/two-module", pkg_cache_dir)
+    let string pc0 ← fs.join([env.counts_dir, "pkg_zero.json"])
+    let ExecResult z_res ← run_faber_with(env, rust_bin, ["emit", "-t", "rust", pkg_cache_dir], env.passes_dir, pc0)
+    let string pc1 ← fs.join([env.counts_dir, "pkg_id.json"])
+    let ExecResult pi_res ← run_faber_with(env, rust_bin, ["emit", "--package", "-p", "identity", "-t", "rust", pkg_cache_dir], env.passes_dir, pc1)
+    let string pc2 ← fs.join([env.counts_dir, "pkg_add1.json"])
+    let ExecResult pa_res ← run_faber_with(env, rust_bin, ["emit", "--package", "-p", "add-one", "-t", "rust", pkg_cache_dir], env.passes_dir, pc2)
+    let string pc3 ← fs.join([env.counts_dir, "pkg_add1_warm.json"])
+    let ExecResult paw_res ← run_faber_with(env, rust_bin, ["emit", "--package", "-p", "add-one", "-t", "rust", pkg_cache_dir], env.passes_dir, pc3)
+    let string pc4 ← fs.join([env.counts_dir, "pkg_zero_warm.json"])
+    let ExecResult zw_res ← run_faber_with(env, rust_bin, ["emit", "-t", "rust", pkg_cache_dir], env.passes_dir, pc4)
+    let value v_pi ← read_counts_or_null(pc1)
+    let value v_pa ← read_counts_or_null(pc2)
+    let value v_paw ← read_counts_or_null(pc3)
+    let bool out_ok ← z_res.status ≡ 0 and pi_res.stdout ≡ z_res.stdout and extract_rust_fn_section(pa_res.stdout, "target").contains("11") and extract_rust_fn_section(zw_res.stdout, "target").contains("10") and paw_res.stdout ≡ pa_res.stdout
+    let bool cnt_ok ← json_int_at(v_pi, ["ir_cache", "exact_hits"], -1) ≡ 0 and json_int_at(v_pa, ["ir_cache", "exact_hits"], -1) ≡ 0 and json_int_at(v_paw, ["ir_cache", "exact_hits"], -1) ≡ 1 and json_int_at(v_paw, ["preflight", "analyses"], -1) ≡ 0
+    record_check(mut counts, "package zero-pass vs pass isolation", out_ok and cnt_ok, "zero=10 id_miss=1 add1=11 add1_warm_hit=1 zero_warm=10")
+}
+
+fn run_phase_and_cache_matrix(RunEnv env, list<TargetInfo> rows, mut VerifyCounts counts) → void {
+    console.out ⇇ "\n[7] Single frontend preparation & cold/warm cache isolation\n"
+    let string rust_bin ← when has_available_target(rows, "rust") then env.compiler else detect_rust_compiler(env)
+    run_unit_cache_checks(env, env.compiler, "python", [], mut counts)
+    run_package_cache_isolation(env, rust_bin, mut counts)
+}
+
+# =============================================================================
+# MATRIX G: ALL 6 NEGATIVE CONTROLS
+# =============================================================================
+fn install_counting_pass_shim(string dst_dir, string name, string real_bin, string log_path) → void {
+    let string script ← "#!/bin/sh\nif [ \"$1\" = \"transform\" ]; then\n  printf 'transform\\n' >> §\nfi\nexec § \"$@\"\n"(shell_quote(log_path), shell_quote(real_bin))
+    make_executable(fs.join([dst_dir, "faber-pass-§"(name)]), script)
+}
+
+fn install_bad_caps_pass(string dst_dir, string name, signed schema, string shape, string log_path) → void {
+    let string caps ← «{"protocol_version":1,"role":"pass","name":"§","supports_package":false,"deterministic":true,"cacheable":false,"input":{"tier":"hir","schema_version":§,"shape_hash":"§"},"output":{"tier":"hir","schema_version":§,"shape_hash":"§"}}»(name, schema, shape, schema, shape)
+    let string caps_file ← fs.join([dst_dir, "§.caps.json"(name)])
+    write_text_file(caps_file, caps)
+    let string script ← "#!/bin/sh\ncase \"$1\" in\n  capabilities) cat § ;;\n  transform) printf 'transform\\n' >> § ; cat ;;\n  *) exit 64 ;;\nesac\n"(shell_quote(caps_file), shell_quote(log_path))
+    make_executable(fs.join([dst_dir, "faber-pass-§"(name)]), script)
+}
+
+fn install_bad_transform_pass(string dst_dir, string name, signed schema, string shape, string mode, string log_path) → void {
+    let string caps ← «{"protocol_version":1,"role":"pass","name":"§","supports_package":false,"deterministic":true,"cacheable":false,"input":{"tier":"hir","schema_version":§,"shape_hash":"§"},"output":{"tier":"hir","schema_version":§,"shape_hash":"§"}}»(name, schema, shape, schema, shape)
+    let string caps_file ← fs.join([dst_dir, "§.caps.json"(name)])
+    write_text_file(caps_file, caps)
+    mut string body ← "cat >/dev/null\nprintf '+++ sexp hir\\n(artifact (header malformed))\\n'"
+
+    if mode ≡ "fail" {
+        body ← «cat >/dev/null↵printf '{"protocol_version":1,"kind":"refusal","category":"pass","target":"§","issue":"intentional_failure","message":"intentional stage failure"}\n' >&2↵exit 65»(name)
+    }
+
+    let string script ← "#!/bin/sh\ncase \"$1\" in\n  capabilities) cat § ;;\n  transform) printf 'transform\\n' >> § ; § ;;\n  *) exit 64 ;;\nesac\n"(shell_quote(caps_file), shell_quote(log_path), body)
+    make_executable(fs.join([dst_dir, "faber-pass-§"(name)]), script)
+}
+
+fn install_counting_hir_emitter(string dst_dir, string name, signed schema, string log_path) → void {
+    let string caps ← «{"protocol_version":1,"target":"§","description":"Counting mock HIR emitter","output_extension":"txt","supports_package":false,"input_tiers":[{"tier":"hir","schema_version":§}]}»(name, schema)
+    let string caps_file ← fs.join([dst_dir, "§.emit.caps.json"(name)])
+    write_text_file(caps_file, caps)
+    let string script ← "#!/bin/sh\ncase \"$1\" in\n  capabilities) cat § ;;\n  emit) printf 'emit\\n' >> § ; cat >/dev/null ; printf 'mockhir-ok\\n' ;;\n  *) exit 64 ;;\nesac\n"(shell_quote(caps_file), shell_quote(log_path))
+    make_executable(fs.join([dst_dir, "faber-emit-§"(name)]), script)
+}
+
+fn check_neg_incompatible(RunEnv neg_env, string neg_dir, string sentinel, string unit_path, string add_log, mut VerifyCounts counts) → void {
+    let signed b_add ← log_line_count(add_log)
+    let ExecResult inc_clif ← run_faber(neg_env, ["emit", "-p", "add-one", "-t", "clif", "-o", sentinel, unit_path], neg_dir, "")
+    let ExecResult inc_air ← run_faber(neg_env, ["emit", "-p", "add-one", "-t", "stablehlo", "-o", sentinel, unit_path], neg_dir, "")
+    let ExecResult inc_multi ← run_faber(neg_env, ["emit", "-p", "add-one", "-t", "sexp", "-o", sentinel, unit_path], neg_dir, "")
+    let bool statuses_ok ← inc_clif.status ≢ 0 and inc_air.status ≢ 0 and inc_multi.status ≢ 0
+    let bool side_ok ← log_line_count(add_log) ≡ b_add and read_text_file(sentinel) ≡ "SENTINEL_UNTOUCHED\n"
+    record_check(mut counts, "neg 1: incompatible final target (clif/stablehlo/sexp)", statuses_ok and side_ok, "preflight rejected, 0 pass runs, sentinel intact")
+}
+
+fn check_neg_middle_stage(RunEnv mock_env, string neg_dir, string sentinel, string unit_path, string add_log, string dbl_log, string emit_log, mut VerifyCounts counts) → void {
+    let signed b_add ← log_line_count(add_log)
+    let signed b_dbl ← log_line_count(dbl_log)
+    let signed b_emit ← log_line_count(emit_log)
+    let ExecResult mid_res ← run_faber(mock_env, ["emit", "-p", "add-one", "-p", "badhir", "-p", "double", "-t", "mockhir", "-o", sentinel, unit_path], neg_dir, "")
+    let bool logs_ok ← log_line_count(add_log) ≡ b_add + 1 and log_line_count(dbl_log) ≡ b_dbl and log_line_count(emit_log) ≡ b_emit
+    record_check(mut counts, "neg 2: invalid middle-stage HIR", mid_res.status ≢ 0 and logs_ok and read_text_file(sentinel) ≡ "SENTINEL_UNTOUCHED\n", "stage 0=1, stage 2=0, emitter=0, sentinel intact")
+}
+
+fn check_neg_nonzero_exit(RunEnv mock_env, string neg_dir, string sentinel, string unit_path, string add_log, string dbl_log, string emit_log, mut VerifyCounts counts) → void {
+    let signed b_add ← log_line_count(add_log)
+    let signed b_dbl ← log_line_count(dbl_log)
+    let signed b_emit ← log_line_count(emit_log)
+    let ExecResult nz_res ← run_faber(mock_env, ["emit", "-p", "add-one", "-p", "failpass", "-p", "double", "-t", "mockhir", "-o", sentinel, unit_path], neg_dir, "")
+    let bool logs_ok ← log_line_count(add_log) ≡ b_add + 1 and log_line_count(dbl_log) ≡ b_dbl and log_line_count(emit_log) ≡ b_emit
+    record_check(mut counts, "neg 3: nonzero pass exit", nz_res.status ≢ 0 and logs_ok and read_text_file(sentinel) ≡ "SENTINEL_UNTOUCHED\n", "stage 0=1, stage 2=0, emitter=0, sentinel intact")
+}
+
+fn check_neg_stale_wire(RunEnv mock_env, string neg_dir, string sentinel, string unit_path, string stale_log, string shape_log, string add_log, string emit_log, mut VerifyCounts counts) → void {
+    let signed b_add ← log_line_count(add_log)
+    let signed b_emit ← log_line_count(emit_log)
+    let ExecResult st_res ← run_faber(mock_env, ["emit", "-p", "staleschema", "-p", "add-one", "-t", "mockhir", "-o", sentinel, unit_path], neg_dir, "")
+    let ExecResult sh_res ← run_faber(mock_env, ["emit", "-p", "badshape", "-p", "add-one", "-t", "mockhir", "-o", sentinel, unit_path], neg_dir, "")
+    let bool zero_calls ← log_line_count(stale_log) ≡ 0 and log_line_count(shape_log) ≡ 0 and log_line_count(add_log) ≡ b_add and log_line_count(emit_log) ≡ b_emit
+    record_check(mut counts, "neg 4: stale wire identity (schema & shape)", st_res.status ≢ 0 and sh_res.status ≢ 0 and zero_calls and read_text_file(sentinel) ≡ "SENTINEL_UNTOUCHED\n", "preflight rejected, 0 transform/emitter calls, sentinel intact")
+}
+
+fn check_neg_repeated_stage1(RunEnv mock_env, string neg_dir, string sentinel, string two_stage_ovf, string add_log, string emit_log, mut VerifyCounts counts) → void {
+    let signed b_add ← log_line_count(add_log)
+    let signed b_emit ← log_line_count(emit_log)
+    let ExecResult rep_fail ← run_faber(mock_env, ["emit", "-p", "add-one", "-p", "add-one", "-t", "mockhir", "-o", sentinel, two_stage_ovf], neg_dir, "")
+    let bool logs_ok ← log_line_count(add_log) ≡ b_add + 2 and log_line_count(emit_log) ≡ b_emit
+    let bool err_ok ← rep_fail.status ≢ 0 and (rep_fail.stderr.contains("integer_overflow") or rep_fail.stderr.contains("overflow"))
+    record_check(mut counts, "neg 5: repeated-name stage 1 failure", err_ok and logs_ok and read_text_file(sentinel) ≡ "SENTINEL_UNTOUCHED\n", "stage 0 ok, stage 1 overflow reported, emitter=0, sentinel intact")
+}
+
+fn run_negative_controls(RunEnv env, signed host_schema, string host_shape, mut VerifyCounts counts) → void {
+    console.out ⇇ "\n[8] Negative controls (refusals, zero downstream invocation, zero partial output)\n"
+    let string neg_dir ← fs.join([env.root, "neg_plugins"])
+    fs.create_dir(neg_dir) ⊥ pass
+    let string add_log ← fs.join([env.root, "neg_add1.log"])
+    let string dbl_log ← fs.join([env.root, "neg_dbl.log"])
+    let string bad_log ← fs.join([env.root, "neg_bad.log"])
+    let string fail_log ← fs.join([env.root, "neg_fail.log"])
+    let string stale_log ← fs.join([env.root, "neg_stale.log"])
+    let string shape_log ← fs.join([env.root, "neg_shape.log"])
+    let string emit_log ← fs.join([env.root, "neg_emit.log"])
+
+    install_counting_pass_shim(neg_dir, "add-one", fs.join([env.passes_dir, "faber-pass-add-one"]), add_log)
+    install_counting_pass_shim(neg_dir, "double", fs.join([env.passes_dir, "faber-pass-double"]), dbl_log)
+    install_bad_transform_pass(neg_dir, "badhir", host_schema, host_shape, "corrupt", bad_log)
+    install_bad_transform_pass(neg_dir, "failpass", host_schema, host_shape, "fail", fail_log)
+    install_bad_caps_pass(neg_dir, "staleschema", host_schema - 1, host_shape, stale_log)
+    install_bad_caps_pass(neg_dir, "badshape", host_schema, "9999999999999999999", shape_log)
+    install_counting_hir_emitter(neg_dir, "mockhir", host_schema, emit_log)
+
+    let string sentinel ← fs.join([env.out_dir, "sentinel.out"])
+    write_text_file(sentinel, "SENTINEL_UNTOUCHED\n")
+    let string unit_path ← fs.join([env.work_dir, "unit.fab"])
+    let string two_stage_ovf ← fs.join([env.work_dir, "two_stage_overflow.fab"])
+
+    let string neg_tc ← fs.join([env.root, "neg_toolchain"])
+    fs.create_dir(neg_tc) ⊥ pass
+    fs.create_link(neg_dir, fs.join([neg_tc, "passes"])) ⊥ pass
+    fs.create_link(env.emitters_dir, fs.join([neg_tc, "emitters"])) ⊥ pass
+    let RunEnv neg_env ← RunEnv { compiler ← env.compiler, root ← env.root, home_dir ← env.home_dir, toolchain_dir ← neg_tc, passes_dir ← neg_dir, emitters_dir ← env.emitters_dir, work_dir ← env.work_dir, out_dir ← env.out_dir, counts_dir ← env.counts_dir }
+    let string neg_emit_tc ← fs.join([env.root, "neg_emit_tc"])
+    fs.create_dir(neg_emit_tc) ⊥ pass
+    fs.create_link(neg_dir, fs.join([neg_emit_tc, "passes"])) ⊥ pass
+    fs.create_link(neg_dir, fs.join([neg_emit_tc, "emitters"])) ⊥ pass
+    let RunEnv mock_env ← RunEnv { compiler ← env.compiler, root ← env.root, home_dir ← env.home_dir, toolchain_dir ← neg_emit_tc, passes_dir ← neg_dir, emitters_dir ← neg_dir, work_dir ← env.work_dir, out_dir ← env.out_dir, counts_dir ← env.counts_dir }
+
+    check_neg_incompatible(neg_env, neg_dir, sentinel, unit_path, add_log, mut counts)
+    check_neg_middle_stage(mock_env, neg_dir, sentinel, unit_path, add_log, dbl_log, emit_log, mut counts)
+    check_neg_nonzero_exit(mock_env, neg_dir, sentinel, unit_path, add_log, dbl_log, emit_log, mut counts)
+    check_neg_stale_wire(mock_env, neg_dir, sentinel, unit_path, stale_log, shape_log, add_log, emit_log, mut counts)
+    check_neg_repeated_stage1(mock_env, neg_dir, sentinel, two_stage_ovf, add_log, emit_log, mut counts)
+    run_changed_provider_cache_control(env, host_schema, host_shape, mut counts)
+}
+
+fn write_mutable_pass(string plugin_dir, string target_bin, string caps_file) → void {
+    let string script ← "#!/bin/sh\nif [ \"$1\" = \"capabilities\" ]; then\n  cat §\n  exit 0\nfi\nexec § \"$@\"\n"(shell_quote(caps_file), shell_quote(target_bin))
+    make_executable(fs.join([plugin_dir, "faber-pass-mutable"]), script)
+}
+
+fn run_changed_provider_cache_control(RunEnv env, signed host_schema, string host_shape, mut VerifyCounts counts) → void {
+    let string chg_tc ← fs.join([env.root, "chg_tc"])
+    let string chg_passes ← fs.join([chg_tc, "passes"])
+    let string chg_work ← fs.join([env.root, "chg_work"])
+    fs.create_dir(chg_passes) ⊥ pass
+    fs.create_link(env.emitters_dir, fs.join([chg_tc, "emitters"])) ⊥ pass
+    let string py_emit ← fs.join([env.passes_dir, "faber-emit-python"])
+
+    if fs.exists(py_emit) {
+        fs.create_link(py_emit, fs.join([chg_passes, "faber-emit-python"])) ⊥ pass
+    }
+
+    fs.create_dir(chg_work) ⊥ pass
+    let string chg_src ← fs.join([chg_work, "answer.fab"])
+    write_text_file(chg_src, unit_fixture_source())
+    let string caps ← «{"protocol_version":1,"role":"pass","name":"mutable","supports_package":false,"deterministic":true,"cacheable":true,"input":{"tier":"hir","schema_version":§,"shape_hash":"§"},"output":{"tier":"hir","schema_version":§,"shape_hash":"§"}}»(host_schema, host_shape, host_schema, host_shape)
+    let string caps_file ← fs.join([chg_passes, "mutable.caps.json"])
+    write_text_file(caps_file, caps)
+    write_mutable_pass(chg_passes, fs.join([env.passes_dir, "faber-pass-add-one"]), caps_file)
+
+    let RunEnv chg_env ← RunEnv { compiler ← env.compiler, root ← env.root, home_dir ← env.home_dir, toolchain_dir ← chg_tc, passes_dir ← chg_passes, emitters_dir ← env.emitters_dir, work_dir ← chg_work, out_dir ← env.out_dir, counts_dir ← env.counts_dir }
+    let string c_cold ← fs.join([env.counts_dir, "chg_cold.json"])
+    let string c_warm ← fs.join([env.counts_dir, "chg_warm.json"])
+    let string c_after ← fs.join([env.counts_dir, "chg_after.json"])
+
+    let ExecResult r1 ← run_faber(chg_env, ["emit", "-p", "mutable", "-t", "python", chg_src], chg_passes, c_cold)
+    let ExecResult r2 ← run_faber(chg_env, ["emit", "-p", "mutable", "-t", "python", chg_src], chg_passes, c_warm)
+    write_mutable_pass(chg_passes, fs.join([env.passes_dir, "faber-pass-double"]), caps_file)
+    let ExecResult r3 ← run_faber(chg_env, ["emit", "-p", "mutable", "-t", "python", chg_src], chg_passes, c_after)
+
+    let value v2 ← read_counts_or_null(c_warm)
+    let value v3 ← read_counts_or_null(c_after)
+    let list<string> f1 ← extract_python_user_fns(r1.stdout)
+    let list<string> f3 ← extract_python_user_fns(r3.stdout)
+    let bool hits_ok ← json_int_at(v2, ["ir_cache", "exact_hits"], -1) ≡ 1 and json_int_at(v3, ["ir_cache", "exact_hits"], -1) ≡ 0 and json_int_at(v3, ["ir_cache", "exact_misses"], -1) ≡ 1 and json_int_at(v3, ["plugin", "launches"], -1) ≡ 1
+    let bool out_ok ← r1.status ≡ 0 and r2.stdout ≡ r1.stdout and r3.status ≡ 0 and f1.length() ≽ 2 and f1[0].contains("return 4") and f3.length() ≽ 2 and f3[0].contains("return 6")
+    record_check(mut counts, "neg 6: changed-provider cache invalidation", out_ok and hits_ok, "warm_hit=1 (4) -> byte-replaced miss=1 (6)")
+}
+
+# =============================================================================
+# ENTRYPOINT
+# =============================================================================
+main {
+    let string compiler ← detect_compiler_bin()
+    console.out ⇇ "HIR Pass Verification Runner (compiler=§)\n"(compiler)
+    let RunEnv env ← setup_workspace(compiler)
+    mut VerifyCounts counts ← VerifyCounts {}
+
+    build_real_passes(env, mut counts)
+    let tuple<signed, string> host_id ← verify_passes_discovery(env, mut counts)
+    let signed host_schema ← host_id[0]
+    let string host_shape ← host_id[1]
+
+    if host_schema ≻ 0 and host_shape ≢ "" {
+        ensure_representative_emitters(env, mut counts)
+        let list<TargetInfo> rows ← run_target_inventory_and_identity(env, mut counts)
+        run_swift_matrix(env, rows, mut counts)
+        run_rust_and_python_consumers(env, rows, mut counts)
+        run_package_matrix(env, rows, mut counts)
+        run_phase_and_cache_matrix(env, rows, mut counts)
+        run_negative_controls(env, host_schema, host_shape, mut counts)
+    }
+
+    fs.remove_tree(env.root) ⊥ pass
+    console.out ⇇ "\nSummary: passed=§ failed=§ unavailable=§\n"(counts.passed, counts.failed, counts.unavailable)
+
+    if counts.failed ≻ 0 {
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+import from "./verify" let verify
+import from "faber:json" let json_codec
+import from "faber:value"
+
+describe "verify.fab pure helpers" {
+    test "resolves compiler executable precedence cleanly" {
+        assert verify.resolve_compiler_bin("/custom/faber", true, true, true) ≡ "/custom/faber"
+        assert verify.resolve_compiler_bin("", true, true, true) ≡ "./target/debug/faber-full"
+        assert verify.resolve_compiler_bin("", false, true, true) ≡ "./target/debug/faber-bare"
+        assert verify.resolve_compiler_bin("", false, false, true) ≡ "./target/debug/faber-thin"
+        assert verify.resolve_compiler_bin("", false, false, false) ≡ "faber"
+    }
+
+    test "parses targets table rows and classifies input tiers" {
+        let verify.TargetInfo ∪ none swift_opt ← verify.parse_target_row("swift available=yes check=no build=yes run=no package=yes leaves=- note=Swift HIR input_tiers=hir plugin=in-process://faber-emit-swift")
+        assert swift_opt ⊭ none
+        let verify.TargetInfo swift_row ↤ swift_opt
+        assert swift_row.name ≡ "swift"
+        assert swift_row.available
+        assert swift_row.input_tiers ≡ "hir"
+        assert verify.classify_target_tier(swift_row) ≡ "hir-sole"
+
+        let verify.TargetInfo ∪ none sexp_opt ← verify.parse_target_row("sexp available=yes check=no build=yes run=no package=yes leaves=- input_tiers=hir,mir plugin=/tmp/faber-emit-sexp")
+        assert sexp_opt ⊭ none
+        let verify.TargetInfo sexp_row ↤ sexp_opt
+        assert verify.classify_target_tier(sexp_row) ≡ "multi-tier"
+
+        let verify.TargetInfo ∪ none air_opt ← verify.parse_target_row("stablehlo available=yes check=no build=no run=no package=no leaves=- input_tiers=air plugin=/tmp/faber-emit-stablehlo")
+        assert air_opt ⊭ none
+        let verify.TargetInfo air_row ↤ air_opt
+        assert verify.classify_target_tier(air_row) ≡ "non-hir"
+
+        let verify.TargetInfo ∪ none clif_opt ← verify.parse_target_row("clif available=yes check=yes build=yes run=false package=yes leaves=- note=Cranelift")
+        assert clif_opt ⊭ none
+        let verify.TargetInfo clif_row ↤ clif_opt
+        assert verify.classify_target_tier(clif_row) ≡ "builtin"
+    }
+
+    test "extracts target function sections and quotes shell paths" {
+        let string swift_src ← "public func target() -> Int64 {\n    return 8\n}\n\npublic func control() -> Int64 {\n    return 3\n}\n"
+        assert verify.extract_swift_fn_section(swift_src, "target").contains("return 8")
+        assert ¬ verify.extract_swift_fn_section(swift_src, "target").contains("return 3")
+        assert verify.extract_swift_fn_section(swift_src, "control").contains("return 3")
+
+        let string rust_src ← "pub fn target() -> i64 {\n    8\n}\n\npub fn control() -> i64 {\n    3\n}\n"
+        assert verify.extract_rust_fn_section(rust_src, "target").contains("8")
+        assert verify.extract_rust_fn_section(rust_src, "control").contains("3")
+
+        let string py_src ← "def helper():\n    return 0\n\ndef fab_4096():\n    return 8\n\ndef fab_4097():\n    return 3\n\nif __name__ == '__main__':\n    pass\n"
+        let list<string> py_fns ← verify.extract_python_user_fns(py_src)
+        assert py_fns.length() ≡ 2
+        assert py_fns[0].contains("return 8")
+        assert ¬ py_fns[0].contains("return 3")
+        assert py_fns[1].contains("return 3")
+        assert verify.any_fn_contains(py_fns, "return 8")
+
+        assert verify.shell_quote("/a/b'c") ≡ "'/a/b'\\''c'"
+    }
+
+    test "reads nested JSON phase count fields safely" {
+        let json ∪ none doc_opt ← json_codec.try_parse(«{"preflight":{"analyses":1},"ir_cache":{"enabled":true,"exact_hits":0,"last_miss_reason":"bypassed"}}»)
+        assert doc_opt ⊭ none
+        let json doc ↤ doc_opt
+        let value root ↤ doc
+        assert verify.json_int_at(root, ["preflight", "analyses"], -1) ≡ 1
+        assert verify.json_int_at(root, ["missing", "key"], -1) ≡ -1
+        assert verify.json_bool_at(root, ["ir_cache", "enabled"], false)
+        assert verify.json_str_at(root, ["ir_cache", "last_miss_reason"], "") ≡ "bypassed"
+    }
+}
