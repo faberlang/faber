@@ -12,10 +12,12 @@ mod discovery;
 mod exit_status;
 
 pub use discovery::{
-    Discovered, TOOLCHAIN_DIR_ENV, allows_linked_target, canonical_exe_parent_root,
+    Discovered, ProviderKind, TOOLCHAIN_DIR_ENV, allows_linked_target, canonical_exe_parent_root,
     canonical_external_target, development_links_dir, discover, discover_all_in_with,
-    discover_all_with, discover_in, in_process_emitter, in_process_path, is_executable,
-    restrict_first_party_targets, search_dirs, search_dirs_from, valid_name,
+    discover_all_passes, discover_all_passes_in, discover_all_with, discover_in, discover_pass,
+    discover_pass_in, in_process_emitter, in_process_pass, in_process_pass_path, in_process_path,
+    is_executable, pass_search_dirs, pass_search_dirs_from, restrict_first_party_targets,
+    search_dirs, search_dirs_for, search_dirs_from, search_dirs_from_for, valid_name,
 };
 pub use faber_emitter_api;
 
