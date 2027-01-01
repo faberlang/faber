@@ -7,6 +7,7 @@ use super::names::delivery::{
     validate_named_open_parts, wrap_named_open,
 };
 use super::names::publish::NamePublishError;
+use super::names::resolve::ResolveError;
 use super::node::{NodeState, current_wall_ms};
 use super::types::{
     BestRoute, CALL_TTL, DesiredPeer, LocalLoopbackStream, NodeCmd, OutboundCall,
@@ -108,6 +109,12 @@ impl NodeState {
                     self.cmd_call(OutboundReplySink::Event { req_id }, route, payload);
                 }
             }
+            NodeCmd::CallNamed {
+                req_id,
+                name,
+                route,
+                payload,
+            } => self.cmd_call_named(req_id, &name, route, payload),
             NodeCmd::CancelCall { req_id, tx } => {
                 let cancelled = self.cancel_call(req_id);
                 tx.send(cancelled).ok();
@@ -451,6 +458,33 @@ impl NodeState {
         }
     }
 
+    fn resolve_error_code(err: &ResolveError) -> &'static str {
+        match err {
+            ResolveError::Denied => "naming_disabled",
+            ResolveError::Invalid(_) => "invalid_name",
+            ResolveError::Missing => "name_not_found",
+            ResolveError::Ambiguous(_) => "name_ambiguous",
+        }
+    }
+
+    fn cmd_call_named(&mut self, req_id: i64, name: &str, route: String, payload: Value) {
+        let sink = OutboundReplySink::Event { req_id };
+        match self.resolve_name(name) {
+            Ok(resolved) => {
+                self.deliver_named_call(
+                    sink,
+                    resolved.node_id,
+                    resolved.incarnation,
+                    route,
+                    payload,
+                );
+            }
+            Err(err) => {
+                self.deliver_outbound_err(sink, 0, Self::resolve_error_code(&err));
+            }
+        }
+    }
+
     /// Deliver a single-reply opening call directly to one resolved `(target_origin, target_incarnation)`.
     ///
     /// Local loopback validates local naming enablement, matching incarnation,
@@ -458,7 +492,6 @@ impl NodeState {
     /// forwarding elsewhere. Remote delivery wraps `(operation, payload)` into a
     /// version-1 opening envelope and sends a normal `FrameKind::Open` frame to
     /// `@faber/mesh-node-<target_origin>:i<target_incarnation>`.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(in crate::mesh) fn deliver_named_call(
         &mut self,
         sink: OutboundReplySink,

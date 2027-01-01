@@ -139,6 +139,7 @@ pub(crate) const ROUTES: &[&str] = &[
     "mesh:add_route",
     "mesh:remove_route",
     "mesh:call_async",
+    "mesh:call_named",
     "mesh:cancel_call",
     "mesh:open",
     "mesh:send",

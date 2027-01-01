@@ -374,6 +374,7 @@ pub fn transport_destination_slots(canonical: &str) -> Option<&'static [usize]> 
     match canonical {
         "faber:channel/call" | "faber:channel/open" => Some(&[0, 1]),
         "faber:mesh/call_async" => Some(&[2]),
+        "faber:mesh/call_named" => Some(&[3]),
         _ => None,
     }
 }
@@ -439,3 +440,7 @@ pub fn normalize_builtin_route(route: &str) -> Option<String> {
     };
     Some(format!("faber:{canonical_family}/{op}"))
 }
+
+#[cfg(test)]
+#[path = "routes_classify_test.rs"]
+mod tests;

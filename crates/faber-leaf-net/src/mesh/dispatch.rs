@@ -314,6 +314,7 @@ pub(super) fn serve(route: &str, opener: &[Arg]) -> Option<Result<Reply, LeafErr
         "mesh:add_route" => serve_add_route(&args),
         "mesh:remove_route" => serve_remove_route(&args),
         "mesh:call_async" => serve_call_async(&args),
+        "mesh:call_named" => serve_call_named(&args),
         "mesh:cancel_call" => serve_cancel_call(&args),
         "mesh:open" => serve_open(&args),
         "mesh:send" => serve_send(&args),
@@ -607,6 +608,25 @@ fn serve_call_async(args: &[Arg]) -> Result<Reply, LeafError> {
     if !node.send_cmd(NodeCmd::CallAsync {
         req_id,
         route: target_route,
+        payload,
+    }) {
+        return Err(LeafError::unavailable(R, "mesh node stopped"));
+    }
+    Ok(Reply::Unit)
+}
+
+fn serve_call_named(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:call_named";
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let req_id = arg_int(R, args, 1, "req_id")?;
+    let name = arg_str(R, args, 2, "name")?.to_owned();
+    let route = arg_str(R, args, 3, "operation")?.to_owned();
+    let payload = args.get(4).map_or(Value::Nil, arg_to_value);
+    let node = lookup_node(R, handle_id)?;
+    if !node.send_cmd(NodeCmd::CallNamed {
+        req_id,
+        name,
+        route,
         payload,
     }) {
         return Err(LeafError::unavailable(R, "mesh node stopped"));
