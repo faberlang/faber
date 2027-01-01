@@ -380,6 +380,7 @@ fn doctor_reports_intact_legacy_raw_outputs_as_info_with_clean_hint() {
             entry_file_name: Some("app.wasm".to_owned()),
             experimental_bfab: false,
             with_tests: false,
+            pass_pipeline_fingerprint: None,
         },
     )
     .unwrap();

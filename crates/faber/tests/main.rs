@@ -98,6 +98,8 @@ mod norma_integration_check_test;
 mod norma_module_check_test;
 mod package_lir_test;
 #[cfg(all(unix, feature = "hir-fhir", feature = "run"))]
+mod pass_cache;
+#[cfg(all(unix, feature = "hir-fhir", feature = "run"))]
 mod pass_emit;
 #[cfg(all(feature = "hir-fhir", feature = "run"))]
 mod pass_emit_package;

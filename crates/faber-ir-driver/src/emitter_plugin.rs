@@ -1969,6 +1969,7 @@ fn emit_with_artifact(
                     entry_file_name,
                     experimental_bfab: super::experimental_bfab::enabled(),
                     with_tests,
+                    pass_pipeline_fingerprint: None,
                 };
                 Some((emitter_sha256, options))
             });

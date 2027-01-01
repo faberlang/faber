@@ -375,6 +375,7 @@ fn build_clif_l1_plan(req: &ClifL1BuildRequest<'_>) -> Result<ClifL1Plan, String
         entry_file_name: Some(exe_file_name.clone()),
         experimental_bfab: false,
         with_tests: false,
+        pass_pipeline_fingerprint: None,
     };
 
     let output_key = EmittedOutputKey::compute(exact_key_digest, emitter_sha256, options)?;

@@ -252,6 +252,7 @@ fn pass_emit_package_entry_forms_diamond_library_and_phase_counts() {
             "directory path",
             vec![
                 "emit".into(),
+                "--no-ir-cache".into(),
                 "-p".into(),
                 "helper_add1".into(),
                 "-p".into(),
@@ -265,6 +266,7 @@ fn pass_emit_package_entry_forms_diamond_library_and_phase_counts() {
             "faber.toml manifest path",
             vec![
                 "emit".into(),
+                "--no-ir-cache".into(),
                 "-p".into(),
                 "helper_add1".into(),
                 "-p".into(),

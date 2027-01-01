@@ -76,6 +76,11 @@ mod ir_cache_wasm_fragments_test;
 pub mod ir_export;
 #[doc(hidden)]
 pub mod linked_pass;
+#[cfg(feature = "hir-fhir")]
+pub(crate) mod pass_cache;
+#[cfg(all(test, feature = "hir-fhir"))]
+#[path = "pass_cache_test.rs"]
+mod pass_cache_test;
 #[doc(hidden)]
 pub mod pass_emit;
 #[doc(hidden)]
