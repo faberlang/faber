@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
+
+class BadRow {
+    let f64 bad
+    let i64 units
+}
+
+@ public
+kernel bad_units(tensor<BadRow, [3, 2]> rows) → tensor<i64, [3]> {
+    return ∑ from rows at [year, slot] per [year] thread lane let a ∴ a.units
+}
+
+main {
+    let list<BadRow> rows ← [BadRow { bad = 1.0, units = 3 }, BadRow { bad = 2.0, units = 0 }, BadRow { bad = 3.0, units = 0 }, BadRow { bad = 4.0, units = 0 }, BadRow { bad = 5.0, units = 4 }, BadRow { bad = 6.0, units = 5 }]
+    let tensor<BadRow, [3, 2]> recs ↤ rows
+    console.out ⇇ "bad: §\n"(bad_units(recs))
+}

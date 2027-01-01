@@ -1,0 +1,72 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
+
+# Query B2 (#4952): scalar i64 record projection as a grouped grid sum term.
+# Compares the explicit numeric control against record-element tensors with:
+#   - a non-first `units` field and deliberately different leading field
+#   - internal and trailing struct padding (non-trivial offset and stride)
+#   - asymmetric extents `[3, 2]` and `[3, 5]` (last group non-power-of-two)
+class Row {
+    let i64 other
+    let i64 units
+}
+
+class PaddedRow {
+    let i8 tag
+    let i64 units
+    let i8 tail
+}
+
+@ public
+kernel numeric_control(tensor<i64, [3, 2]> rows) → tensor<i64, [3]> {
+    return ∑ from rows at [year, slot] per [year] thread lane let u ∴ u
+}
+
+@ public
+kernel record_units(tensor<Row, [3, 2]> rows) → tensor<i64, [3]> {
+    return ∑ from rows at [year, slot] per [year] thread lane let a ∴ a.units
+}
+
+@ public
+kernel padded_units(tensor<PaddedRow, [3, 2]> rows) → tensor<i64, [3]> {
+    return ∑ from rows at [year, slot] per [year] thread lane let a ∴ a.units
+}
+
+@ public
+kernel numeric_control_wide(tensor<i64, [3, 5]> rows) → tensor<i64, [3]> {
+    return ∑ from rows at [year, slot] per [year] thread lane let u ∴ u
+}
+
+@ public
+kernel padded_units_wide(tensor<PaddedRow, [3, 5]> rows) → tensor<i64, [3]> {
+    return ∑ from rows at [year, slot] per [year] thread lane let a ∴ a.units
+}
+
+main {
+    let tensor<i64, [3, 2]> nums ↤ [[3, 0], [0, 0], [4, 5]]
+    let list<Row> rows ← [Row { other = 100, units = 3 }, Row { other = 200, units = 0 }, Row { other = 300, units = 0 }, Row { other = 400, units = 0 }, Row { other = 500, units = 4 }, Row { other = 600, units = 5 }]
+    let tensor<Row, [3, 2]> recs ↤ rows
+    let list<PaddedRow> padded ← [PaddedRow { tag = 11, units = 3, tail = 1 }, PaddedRow { tag = 22, units = 0, tail = 2 }, PaddedRow { tag = 33, units = 0, tail = 3 }, PaddedRow { tag = 44, units = 0, tail = 4 }, PaddedRow { tag = 55, units = 4, tail = 5 }, PaddedRow { tag = 66, units = 5, tail = 6 }]
+    let tensor<PaddedRow, [3, 2]> pad_recs ↤ padded
+
+    let list<i64> wide_items ← [1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 4, -1, 6, 0, 0]
+    let tensor<i64, [3, 5]> nums_wide ↤ wide_items
+    let list<PaddedRow> padded_wide ← [PaddedRow { tag = 1, units = 1, tail = 9 }, PaddedRow { tag = 2, units = 2, tail = 9 }, PaddedRow { tag = 3, units = 0, tail = 9 }, PaddedRow { tag = 4, units = 0, tail = 9 }, PaddedRow { tag = 5, units = 0, tail = 9 }, PaddedRow { tag = 6, units = 0, tail = 9 }, PaddedRow { tag = 7, units = 0, tail = 9 }, PaddedRow { tag = 8, units = 0, tail = 9 }, PaddedRow { tag = 9, units = 0, tail = 9 }, PaddedRow { tag = 10, units = 0, tail = 9 }, PaddedRow { tag = 11, units = 4, tail = 9 }, PaddedRow { tag = 12, units = -1, tail = 9 }, PaddedRow { tag = 13, units = 6, tail = 9 }, PaddedRow { tag = 14, units = 0, tail = 9 }, PaddedRow { tag = 15, units = 0, tail = 9 }]
+    let tensor<PaddedRow, [3, 5]> pad_wide_recs ↤ padded_wide
+
+    console.out ⇇ "numeric: §\n"(numeric_control(nums))
+    console.out ⇇ "record: §\n"(record_units(recs))
+    console.out ⇇ "padded: §\n"(padded_units(pad_recs))
+    console.out ⇇ "numeric-wide: §\n"(numeric_control_wide(nums_wide))
+    console.out ⇇ "padded-wide: §\n"(padded_units_wide(pad_wide_recs))
+}
+
++++ text stdout
+numeric: [3, 0, 9]
+record: [3, 0, 9]
+padded: [3, 0, 9]
+numeric-wide: [3, 0, 9]
+padded-wide: [3, 0, 9]

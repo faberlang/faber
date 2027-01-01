@@ -114,6 +114,21 @@ pub(super) fn lower_term_with_config(
         lowered.push(match arg {
             TermParam::Scalar { expr, scalar } => TermArg::Scalar { expr, scalar },
             TermParam::Record(record) => TermArg::Record(record),
+            TermParam::RecordCell {
+                buffer_name,
+                element_ty,
+                row,
+                in_domain,
+            } => {
+                let record = record_tensor(context, element_ty)?
+                    .ok_or_else(|| internal("a record cell argument for a non-record type"))?;
+                TermArg::RecordCell {
+                    buffer_name,
+                    record,
+                    row,
+                    in_domain,
+                }
+            }
             TermParam::Vector(lanes) => TermArg::Vector(lanes),
             TermParam::TensorFields(record, fields) => {
                 let mut buffers = Vec::with_capacity(fields.len());

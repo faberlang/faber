@@ -315,6 +315,7 @@ fn declared_operands_from(
         cpu_only_group_key: false,
         cpu_only_group_copy: false,
         source: Some(source_resource.binding),
+        input_record: false,
         virtual_domain: None,
         output: emission.signature.output.binding,
         op: reduce.op,

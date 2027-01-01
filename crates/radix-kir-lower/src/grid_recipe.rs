@@ -209,6 +209,10 @@ pub struct GridOperands {
     pub cpu_only_group_copy: bool,
     /// The reduced tensor's binding, absent for a virtual domain.
     pub source: Option<u32>,
+    /// The reduced tensor holds packable record elements read as a packed byte
+    /// buffer (`ElemType::Packed { bits: 8, block: 1 }`) via a scalar `i64`
+    /// member projection term.
+    pub input_record: bool,
     /// Source-free term and membership over virtual coordinates.
     pub virtual_domain: Option<crate::grid_reduce::VirtualDomain>,
     /// The output tensor's binding.
@@ -361,6 +365,114 @@ pub(crate) fn output_index_from_place(
 /// literal shape, integer constants whose product is its `count` of cells.
 /// `axis_base` and `extent_count` select the contiguous source axes being folded;
 /// `count` must describe that selection, not the entire source.
+
+/// Whether `source` names a direct storage-buffer resource whose element type
+/// is a nominal record. Non-record sources return `Ok(None)`; nominal records
+/// with unsupported layouts return the lane kernel's named layout refusal.
+fn record_source_resource<'a>(
+    source: &MirOperand,
+    emission: &'a KernelEmission,
+    context: &MirValidationContext<'_>,
+) -> Result<Option<&'a radix_mir::MirKernelResource>, LowerError> {
+    let MirOperand::Place(MirPlace {
+        base: MirPlaceBase::Local(local),
+        projections,
+    }) = source
+    else {
+        return Ok(None);
+    };
+    if !projections.is_empty() {
+        return Ok(None);
+    }
+    let Some(resource) = std::iter::once(&emission.signature.input)
+        .chain(&emission.signature.extra_inputs)
+        .find(|r| {
+            r.kind == MirKernelResourceKind::StorageBuffer
+                && r.source_local == Some(*local)
+                && r.class_origin.is_none()
+        })
+    else {
+        return Ok(None);
+    };
+    if crate::lane::check_record_element(context, resource.element_ty)? {
+        Ok(Some(resource))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Whether `helper` is a capture-free projection of one scalar `i64` field
+/// from its trailing record-row parameter, optionally forwarded through plain
+/// whole-slot temp/local copies.
+fn is_scalar_i64_record_projection(
+    helper: &MirFunction,
+    rank: u8,
+    context: &MirValidationContext<'_>,
+) -> bool {
+    let types = context.types.as_table();
+    let mut ret = helper.return_ty.semantic_id();
+    while let radix_types::Type::Alias(_, inner) = types.get(ret) {
+        ret = *inner;
+    }
+    let exact_i64 = matches!(
+        types.get(ret),
+        radix_types::Type::Primitive(radix_types::Primitive::Int | radix_types::Primitive::Signed)
+            | radix_types::Type::SizedNumeric(
+                radix_types::Primitive::Int,
+                radix_types::NumericWidth::I64
+            )
+    );
+    if !exact_i64 || helper.params.len() != usize::from(rank) + 1 {
+        return false;
+    }
+    let Some(row_local) = helper.params.last().map(|param| param.local) else {
+        return false;
+    };
+    let [block] = helper.blocks.as_slice() else {
+        return false;
+    };
+    let MirTerminatorKind::Return(Some(returned)) = &block.terminator.kind else {
+        return false;
+    };
+    let mut copies: BTreeMap<Slot, MirOperand> = BTreeMap::new();
+    for statement in &block.statements {
+        let MirStatementKind::Assign { place, value } = &statement.kind else {
+            return false;
+        };
+        let MirValueKind::Operand(operand) = &value.kind else {
+            return false;
+        };
+        let Some(slot) = slot_of_place(place) else {
+            return false;
+        };
+        if copies.insert(slot, operand.clone()).is_some() {
+            return false;
+        }
+    }
+    let mut current = returned;
+    let mut seen = BTreeSet::new();
+    loop {
+        if let MirOperand::Place(MirPlace {
+            base: MirPlaceBase::Local(local),
+            projections,
+        }) = current
+            && *local == row_local
+            && matches!(projections.as_slice(), [MirProjection::Field(_)])
+        {
+            return true;
+        }
+        let Some(slot) = slot_of_operand(current) else {
+            return false;
+        };
+        if !seen.insert(slot) {
+            return false;
+        }
+        let Some(next) = copies.get(&slot) else {
+            return false;
+        };
+        current = next;
+    }
+}
 
 /// Whether `function` is a reduction term that returns its source element:
 /// the last parameter (after the coordinates), returned from the one block
@@ -699,6 +811,7 @@ pub(crate) fn lower_term_helper(
         context,
         op,
         false,
+        None,
         TERM_VAR_BASE,
     )
 }
@@ -713,6 +826,7 @@ fn lower_term_helper_at(
     context: &MirValidationContext<'_>,
     op: MirReduceOp,
     virtual_input: bool,
+    record_source: Option<(&str, radix_mir::MirType)>,
     local_base: u32,
 ) -> Result<GridTerm, LowerError> {
     let count_indicator = op == MirReduceOp::Count;
@@ -731,22 +845,33 @@ fn lower_term_helper_at(
         scalar: Some(ScalarType::U64),
     }));
     // A vector element is one variable per lane, each its own cell of the
-    // source; a scalar element is one.
+    // source; a record element passes the flat row index into `RecordCell`;
+    // a scalar element is one variable.
     let element_ty = helper
         .params
         .last()
         .ok_or(shape("the term's element parameter is missing"))?
         .ty;
-    let vector = crate::lane::vector_lanes(context, element_ty)
-        .map_err(|_| refuse("a grid reduction over vectors of a lane type KIR does not take"))?;
+    let vector = if record_source.is_some() {
+        None
+    } else {
+        crate::lane::vector_lanes(context, element_ty)
+            .map_err(|_| refuse("a grid reduction over vectors of a lane type KIR does not take"))?
+    };
     let element_lanes = vector.map_or(1, |(lanes, _)| lanes);
-    match vector {
-        Some((lanes, scalar)) => args.push(crate::lane::TermParam::Vector(
+    match (record_source, vector) {
+        (Some((buffer_name, record_ty)), _) => args.push(crate::lane::TermParam::RecordCell {
+            buffer_name: buffer_name.to_owned(),
+            element_ty: record_ty,
+            row: Expr::Var(element),
+            in_domain: true,
+        }),
+        (None, Some((lanes, scalar))) => args.push(crate::lane::TermParam::Vector(
             (0..u32::from(lanes))
                 .map(|lane| (Expr::Var(VarId(element.0 + lane)), scalar))
                 .collect(),
         )),
-        None => args.push(crate::lane::TermParam::Scalar {
+        (None, None) => args.push(crate::lane::TermParam::Scalar {
             expr: Expr::Var(element),
             scalar: None,
         }),
@@ -780,6 +905,13 @@ fn lower_term_helper_at(
             return Err(refuse("a grid all or any whose term is not boolean"));
         }
         ScalarType::Bool
+    } else if record_source.is_some() {
+        if term.scalar != ScalarType::I64 {
+            return Err(refuse(
+                "a record-element grid reduction term that is not a scalar i64",
+            ));
+        }
+        ScalarType::I64
     } else {
         if !virtual_input && !matches!(term.scalar, ScalarType::F32 | ScalarType::F64) {
             return Err(refuse("a grid reduction term that is not a float"));
@@ -1502,6 +1634,7 @@ fn analyze_grid_operands(
             context,
             op,
             true,
+            None,
             TERM_VAR_BASE,
         )?
         .stage;
@@ -1560,6 +1693,7 @@ fn analyze_grid_operands(
             context,
             MirReduceOp::All,
             true,
+            None,
             TERM_VAR_BASE + KEY_VAR_SPAN,
         )?
         .stage;
@@ -1619,6 +1753,7 @@ fn analyze_grid_operands(
             cpu_only_group_key,
             cpu_only_group_copy: false,
             source: None,
+            input_record: false,
             virtual_domain: Some(crate::grid_reduce::VirtualDomain {
                 extents: domain.extents.clone(),
                 fallback,
@@ -1686,7 +1821,7 @@ fn analyze_grid_operands(
     let Some((source, rest)) = call.args.split_first() else {
         return Err(shape("a reduction call with another operand list"));
     };
-    let (term, keys, prefix_len) = if let Some(captures) = reduce.term_captures {
+    let (term, keys, prefix_len, input_record) = if let Some(captures) = reduce.term_captures {
         let captures = usize::try_from(captures).map_err(|_| shape("too many captures"))?;
         if captures > 0
             && grouped
@@ -1709,8 +1844,47 @@ fn analyze_grid_operands(
             .find(|function| function.id == *id)
             .ok_or(shape("the reduction's term helper is not in the program"))?;
         let captured = &rest[term_at - captures..term_at];
-        let term = if returns_its_element(helper, *rank) {
-            None
+        let source_record = record_source_resource(source, emission, context)?;
+        let (term, input_record) = if let Some(record_resource) = source_record {
+            if !grouped || op != MirReduceOp::Sum || reduce.ordered || returned.is_none() {
+                return Err(refuse(
+                    "a record-element grid reduction that is not a grouped sum",
+                ));
+            }
+            if record_resource.access != MirKernelResourceAccess::Read {
+                return Err(refuse("a mutable record-element grid reduction source"));
+            }
+            if !captured.is_empty() {
+                return Err(refuse(
+                    "a record-element grouped grid reduction whose term captures",
+                ));
+            }
+            if !is_scalar_i64_record_projection(helper, *rank, context) {
+                return Err(refuse(
+                    "a record-element grouped grid reduction term that is not a scalar i64 field projection",
+                ));
+            }
+            let buf = buffer_name(record_resource.binding);
+            let lowered = lower_term_helper_at(
+                helper,
+                *rank,
+                captured,
+                emission,
+                functions,
+                context,
+                reduce.op,
+                false,
+                Some((&buf, record_resource.element_ty)),
+                TERM_VAR_BASE,
+            )?;
+            if !lowered.stage.captures.is_empty() {
+                return Err(refuse(
+                    "a record-element grouped grid reduction whose term captures",
+                ));
+            }
+            (Some(lowered), true)
+        } else if returns_its_element(helper, *rank) {
+            (None, false)
         } else {
             let lowered = lower_term_helper(
                 helper, *rank, captured, emission, functions, context, reduce.op,
@@ -1725,9 +1899,9 @@ fn analyze_grid_operands(
             {
                 return Err(refuse("a grouped grid reduction whose term captures"));
             }
-            Some(lowered)
+            (Some(lowered), false)
         };
-        (term, &rest[term_at + 1..], term_at - captures)
+        (term, &rest[term_at + 1..], term_at - captures, input_record)
     } else {
         // A declared identity body has no helper. Only a grouped sum or
         // extremum can derive its term directly from the source element.
@@ -1753,7 +1927,7 @@ fn analyze_grid_operands(
         if !(rank_usize..=rank_usize + 1).contains(&key_start) {
             return Err(shape("a reduction call with another operand list"));
         }
-        (None, &rest[key_start..], key_start)
+        (None, &rest[key_start..], key_start, false)
     };
     if rest.len() < rank_usize {
         return Err(shape("a reduction call with another operand list"));
@@ -2001,6 +2175,11 @@ fn analyze_grid_operands(
         return Err(fused());
     }
     let preconditions = precond.finalize(block, emission, &fused)?;
+    if input_record && (cpu_only_group_key || !group_captures.is_empty() || returned.is_none()) {
+        return Err(refuse(
+            "a record-element grouped grid reduction without a proven positional group key",
+        ));
+    }
     Ok(GridOperands {
         retained_prefix,
         ordered: reduce.ordered,
@@ -2012,6 +2191,7 @@ fn analyze_grid_operands(
         cpu_only_group_key,
         cpu_only_group_copy: grouped && returned.is_none(),
         source: Some(source_resource.binding),
+        input_record,
         virtual_domain: None,
         output: signature.output.binding,
         op,
@@ -2114,6 +2294,29 @@ pub fn grid_spec(
             .ok_or(shape("a reduction operand whose element type is not known"))
     };
     let source = match operands.source {
+        Some(_) if operands.input_record => {
+            if operands.group.is_none()
+                || operands.op != MirReduceOp::Sum
+                || operands.ordered
+                || operands.cpu_only_group_key
+                || operands.cpu_only_group_copy
+                || !operands.group_captures.is_empty()
+            {
+                return Err(refuse(
+                    "a record-element grid reduction that is not a grouped sum with positional keys",
+                ));
+            }
+            let term = operands
+                .term
+                .as_ref()
+                .ok_or(shape("a record-element grid reduction without a term"))?;
+            if !term.stage.captures.is_empty() || term.stage.value_scalar != ScalarType::I64 {
+                return Err(refuse(
+                    "a record-element grouped grid reduction term that is not a capture-free scalar i64",
+                ));
+            }
+            ScalarType::I64
+        }
         Some(source) => elem(source)?,
         None => {
             operands
@@ -2411,9 +2614,13 @@ pub fn lower_grid_kernel(
     } else {
         None
     };
-    let program = match rows {
-        Some(program) => program,
-        None => build(&spec, target, tier)?,
+    let program = if operands.input_record {
+        crate::grid_reduce::build_grouped_record(&spec, target, tier)?
+    } else {
+        match rows {
+            Some(program) => program,
+            None => build(&spec, target, tier)?,
+        }
     };
     Ok(vec![precondition::prepend_preconditions(
         program,

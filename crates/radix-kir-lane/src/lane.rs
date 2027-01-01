@@ -2252,8 +2252,30 @@ pub enum TermParam {
     ),
     /// A record the stage binds as one packed parameter, read by field.
     Record(RecordParam),
+    /// One element of a packable record-element tensor buffer, addressed by its
+    /// row index and decoded via `PackedLoad`.
+    RecordCell {
+        buffer_name: String,
+        element_ty: radix_mir::MirType,
+        row: radix_kir::Expr,
+        in_domain: bool,
+    },
     /// A vector, given lane by lane: each lane's expression and its type.
     Vector(Vec<(radix_kir::Expr, radix_kir::ScalarType)>),
+}
+
+/// Validate whether `element` is a packable record-element tensor cell type,
+/// reusing the lane-kernel layout rules. Returns `Ok(false)` for non-record
+/// types and `Err` for nominal records with unsupported layouts.
+///
+/// # Errors
+/// [`LowerError::Unsupported`] for a non-packable or unsupported record layout.
+#[doc(hidden)]
+pub fn check_record_element(
+    context: &MirValidationContext<'_>,
+    element: radix_mir::MirType,
+) -> Result<bool, LowerError> {
+    Ok(record_tensor(context, element)?.is_some())
 }
 
 /// The lane count and the cell type of a lane when `ty` is a register vector
